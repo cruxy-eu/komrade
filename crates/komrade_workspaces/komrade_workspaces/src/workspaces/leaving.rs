@@ -1,11 +1,14 @@
-//! Which workspaces are left in a factory, for whoever is to remove it.
+//! Which workspaces are left in a factory, for whoever is to remove it, and what becomes of its clones once it is gone.
 
 use std::collections::BTreeSet;
 
 use komrade_kernel::{FactoryName, WorkspaceAddress};
 
-use super::{Kept, Request, Step, Workspaces};
+use super::searching::Searched;
+use super::{Factory, Kept, Output, Request, Step, Workspaces, leave_children};
 use crate::contracts::WorkspaceStoreError;
+use crate::discovered::WorktreeKind;
+use crate::workspace::Workspace;
 
 /// Why it is not known which workspaces are left in a factory.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -24,8 +27,9 @@ pub enum LeftInError {
 }
 
 impl Workspaces {
-    /// The workspaces that are left in `factory`, by its own name: each but those that were archived, which have
-    /// nothing on a disk. Whether its directory can be read does not matter, because this is what was kept.
+    /// The workspaces that hold back the removal of `factory`, by its own name: each, also one whose record cannot be
+    /// read, but for those that were archived, which have nothing on a disk, and those that are a clone themselves.
+    /// Such a clone is only [forgotten](Workspaces::factory_removed) with its factory.
     ///
     /// # Errors
     ///
@@ -46,19 +50,94 @@ impl Workspaces {
                     error: error.clone(),
                 });
             }
-            Kept::Loaded { workspaces, .. } => workspaces,
+            Kept::Loaded {
+                workspaces,
+                unreadable,
+                ..
+            } => workspaces
+                .values()
+                .filter(|it| it.may_have_worktrees() && !self.is_clone(known, it))
+                .map(|it| &it.address)
+                .chain(unreadable.keys()),
         };
-        let left: BTreeSet<_> = workspaces
-            .values()
-            .filter(|workspace| workspace.may_have_worktrees())
-            .map(|workspace| workspace.address.clone())
-            .collect();
+        let left: BTreeSet<_> = workspaces.cloned().collect();
+        // Before the first search, one that is left may be a clone.
+        if !left.is_empty() && known.searched == Searched::NotYet {
+            return Err(not_loaded());
+        }
         if left.is_empty() && self.is_to_get_one(factory) {
             return Err(LeftInError::BeingMade {
                 factory: factory.clone(),
             });
         }
         Ok(left)
+    }
+
+    /// Whether `workspace`, of the factory `known`, is a clone itself, as the last search found it.
+    fn is_clone(&self, known: &Factory, workspace: &Workspace) -> bool {
+        let Some(directory) = known.stated.directory.as_deref() else {
+            return false;
+        };
+        let place = workspace.directory.below(directory);
+        workspace.machine == self.this_machine
+            && workspace.unfinished.is_none()
+            && !workspace.metadata.is_deleted()
+            && !workspace.has_directory_above()
+            && self
+                .found
+                .worktrees
+                .iter()
+                .any(|it| it.kind == WorktreeKind::Clone && it.path == place)
+    }
+
+    /// Forgets the workspaces of `factory` that are clones, because the factory was removed. Nothing on a disk is
+    /// touched, and no session ends. Their names stay taken, as those of all that were removed.
+    pub(super) fn factory_removed(&mut self, factory: &FactoryName) -> Vec<Output> {
+        let Some(known) = self.factories.get(factory) else {
+            return Vec::new();
+        };
+        let clones: BTreeSet<_> = self
+            .of_factory(factory)
+            .filter(|it| it.may_have_worktrees() && self.is_clone(known, it))
+            .map(|it| it.address.clone())
+            .collect();
+        if clones.is_empty() {
+            return Vec::new();
+        }
+        if let Some(Factory {
+            kept:
+                Kept::Loaded {
+                    workspaces,
+                    retired,
+                    ..
+                },
+            ..
+        }) = self.factories.get_mut(factory)
+        {
+            for clone in &clones {
+                workspaces.remove(clone);
+                leave_children(workspaces, clone);
+            }
+            retired.extend(clones.iter().cloned());
+        }
+        self.dropping.insert(factory.clone());
+        vec![Output::Drop {
+            factory: factory.clone(),
+            workspaces: clones,
+        }]
+    }
+
+    /// The records of `factory` were dropped: when it is declared again already, it is read only now.
+    pub(super) fn dropped(&mut self, factory: &FactoryName) -> Vec<Output> {
+        self.dropping.remove(factory);
+        let waits = self
+            .factories
+            .get(factory)
+            .is_some_and(|known| known.kept == Kept::Loading);
+        let load = waits.then(|| Output::Load {
+            factory: factory.clone(),
+        });
+        load.into_iter().collect()
     }
 
     /// Whether a request makes a workspace in `factory` that is not kept yet.
@@ -85,7 +164,10 @@ impl Workspaces {
         match request {
             Request::Adopt { path, .. } => self.factory_at(path).map(|(name, ..)| name),
             Request::Start(asked) => Some(&asked.factory),
-            Request::End { .. } | Request::Finish { .. } => None,
+            Request::End { .. }
+            | Request::Finish { .. }
+            | Request::Forget { .. }
+            | Request::Remove { .. } => None,
         }
     }
 }

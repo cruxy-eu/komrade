@@ -7,19 +7,22 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use komrade_kernel::{BranchName, FactoryName, RemoteUrl, WorkspaceAddress};
 
 use crate::contracts::{
-    Checkouts, HeadAt, KeptWorkspaces, MakeCloneError, MakeWorktreeError, ReadTakenError,
-    ReadWorktreeError, RemoveWorktreeError, Taken, WorkAt, WorkToLose, WorkspaceStore,
-    WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
+    BuildDirectoriesError, Checkouts, CloneAt, HeadAt, KeptWorkspaces, MakeCloneError,
+    MakeWorktreeError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken,
+    UnreadableWorkspace, WorkAt, WorkToLose, WorkspaceStore, WorkspaceStoreError, WorkspaceStores,
+    WorktreeToMake,
 };
 use crate::discovered::{FoundCheckouts, FoundWorktree, WorktreeKind};
 use crate::workspace::Workspace;
-use crate::workspaces::WorktreeToRemove;
+use crate::workspaces::{CloneToRemove, WorktreeToRemove};
 
 /// A [`WorkspaceStore`] that keeps workspaces in memory, for as long as it lives.
 #[derive(Debug, Default)]
 pub struct MemoryWorkspaceStore {
     /// Each workspace by its address, and none where one was removed.
     kept: Mutex<BTreeMap<WorkspaceAddress, Option<Workspace>>>,
+    /// Those whose records cannot be read.
+    unreadable: Mutex<Vec<UnreadableWorkspace>>,
 }
 
 impl MemoryWorkspaceStore {
@@ -35,7 +38,19 @@ impl MemoryWorkspaceStore {
             .map(|workspace| (workspace.address.clone(), Some(workspace)));
         Self {
             kept: Mutex::new(kept.collect()),
+            ..Self::default()
         }
+    }
+
+    /// The record of a workspace broke, as `unreadable` says.
+    pub fn break_one(&self, unreadable: UnreadableWorkspace) {
+        self.unreadable().push(unreadable);
+    }
+
+    fn unreadable(&self) -> MutexGuard<'_, Vec<UnreadableWorkspace>> {
+        self.unreadable
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn keep(&self, address: WorkspaceAddress, workspace: Option<Workspace>) {
@@ -50,6 +65,11 @@ impl WorkspaceStore for MemoryWorkspaceStore {
     async fn load(&self, factory: &FactoryName) -> Result<KeptWorkspaces, WorkspaceStoreError> {
         let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let mut loaded = KeptWorkspaces::default();
+        let unreadable = self.unreadable();
+        let of_factory = unreadable
+            .iter()
+            .filter(|it| &it.address.factory == factory);
+        loaded.unreadable.extend(of_factory.cloned());
         for (address, workspace) in kept
             .iter()
             .filter(|(address, _)| &address.factory == factory)
@@ -70,6 +90,7 @@ impl WorkspaceStore for MemoryWorkspaceStore {
     }
 
     async fn remove(&self, address: &WorkspaceAddress) -> Result<(), WorkspaceStoreError> {
+        self.unreadable().retain(|it| &it.address != address);
         self.keep(address.clone(), None);
         Ok(())
     }
@@ -109,6 +130,8 @@ pub struct MemoryCheckouts {
     work: Mutex<BTreeMap<PathBuf, WorkToLose>>,
     /// What was committed and not pushed, by the worktree it is in.
     heads: Mutex<BTreeMap<PathBuf, HeadAt>>,
+    /// How much the build directories of a worktree take.
+    built: Mutex<BTreeMap<PathBuf, u64>>,
 }
 
 impl MemoryCheckouts {
@@ -135,6 +158,15 @@ impl MemoryCheckouts {
     pub fn commit_on(&self, path: impl Into<PathBuf>, head: HeadAt) {
         let mut heads = self.heads.lock().unwrap_or_else(PoisonError::into_inner);
         heads.insert(path.into(), head);
+    }
+
+    /// Somebody builds in the worktree at `path`, which takes `bytes`.
+    pub fn build_in(&self, path: impl Into<PathBuf>, bytes: u64) {
+        self.built().insert(path.into(), bytes);
+    }
+
+    fn built(&self) -> MutexGuard<'_, BTreeMap<PathBuf, u64>> {
+        self.built.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn worktrees(&self) -> MutexGuard<'_, Vec<FoundWorktree>> {
@@ -248,6 +280,44 @@ impl Checkouts for MemoryCheckouts {
     ) -> Result<(), RemoveWorktreeError> {
         self.worktrees().retain(|it| it.path != worktree.path);
         Ok(())
+    }
+
+    async fn work_in_clone(
+        &self,
+        path: &Path,
+        within: &Path,
+    ) -> Result<CloneAt, ReadWorktreeError> {
+        let mut at = self.work_in(path, within).await?;
+        at.head = None;
+        let worktrees = self.worktrees();
+        let of_clone = worktrees.iter().filter(|it| {
+            it.kind == WorktreeKind::Linked
+                && it.origin.is_some()
+                && it.repository() == at.repository.as_ref()
+                && !it.path.starts_with(path)
+        });
+        Ok(CloneAt {
+            worktrees: of_clone.map(|it| it.path.clone()).collect(),
+            at,
+        })
+    }
+
+    async fn remove_clone(
+        &self,
+        clone: &CloneToRemove,
+        _: &Path,
+    ) -> Result<(), RemoveWorktreeError> {
+        self.worktrees()
+            .retain(|it| !it.path.starts_with(&clone.path));
+        Ok(())
+    }
+
+    async fn measure_build_directories(&self, path: &Path) -> Result<u64, BuildDirectoriesError> {
+        Ok(self.built().get(path).copied().unwrap_or_default())
+    }
+
+    async fn clean_build_directories(&self, path: &Path) -> Result<u64, BuildDirectoriesError> {
+        Ok(self.built().remove(path).unwrap_or_default())
     }
 
     async fn remove_if_empty(&self, _: &Path) {}

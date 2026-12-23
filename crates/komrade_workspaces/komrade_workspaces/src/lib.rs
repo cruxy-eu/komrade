@@ -14,10 +14,12 @@
 //! | [`Tree`] | Everything that is known of them, whole: stated each time it is another one. |
 //! | [`FoundWorktree`], [`Discovered`] | A worktree on this machine, and one below the directory of a factory that no workspace has. |
 //! | [`WorkspaceStore`], [`WorkspaceStores`] | Where workspaces are kept: the contract, and every store of the feature as one trait. |
-//! | [`Checkouts`] | The worktrees of this machine: the contract, which finds, makes and removes them, and makes the clones they share. |
-//! | [`Occupants`] | What runs in a workspace: the contract, which has it join a workspace that was adopted, and ends it before the worktrees go. |
+//! | [`UnreadableWorkspace`] | One whose record cannot be read: its name is taken, and nothing of it is touched. |
+//! | [`Checkouts`] | The worktrees of this machine: the contract, which finds, makes and removes them, makes and removes the clones they share, and cleans their build directories. |
+//! | [`Occupants`] | What runs in a workspace: the contract, which has it join a workspace that was adopted, and ends it before the worktrees go. It says what runs in any other directory. |
 //!
 //! Nothing is adopted by itself: a discovered worktree becomes a workspace when I ask for it.
+//! One that is no workspace is removed when I ask for that ([`Request::Remove`]), and so is a whole clone.
 //! A workspace is started from a prompt, in the clones that this machine has: a repository with none is cloned first.
 //! One whose worktrees were being made or removed when its daemon ended is [unfinished](Workspaces::unfinished), and
 //! is finished when that is asked for.
@@ -37,22 +39,26 @@ mod workspaces;
 pub use kibernetika_apimachinery::{Finalizer, ObjectMeta};
 
 pub use contracts::{
-    AtPath, BranchAt, BranchStart, Checkouts, EnrollError, HeadAt, IfWorkIsLost, KeptWorkspaces,
-    MakeCloneError, MakeWorktreeError, MergedAt, Merges, Nested, Occupants, Premises,
-    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt, WorkToLose,
+    AtPath, BranchAt, BranchStart, BuildDirectoriesError, Checkouts, CloneAt, EnrollError, HeadAt,
+    IfWorkIsLost, KeptWorkspaces, MakeCloneError, MakeWorktreeError, MergedAt, Merges, Nested,
+    Occupants, Premises, ReadOccupantsError, ReadTakenError, ReadWorktreeError,
+    RemoveWorktreeError, Taken, UnreadableWorkspace, VacateError, WorkAt, WorkToLose,
     WorkspaceStore, WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
 };
 pub use discovered::{Discovered, FoundBareClone, FoundCheckouts, FoundWorktree, WorktreeKind};
 #[cfg(feature = "memory")]
 pub use memory::{MemoryCheckouts, MemoryWorkspaceStore, MemoryWorkspaceStores};
 pub use naming::{BranchNaming, PromptWords};
-pub use tree::{Contents, FactoryStatus, FactoryTree, Folder, ListedWorkspace, Tree};
+pub use tree::{
+    Contents, FactoryStatus, FactoryTree, Folder, ListedUnreadable, ListedWorkspace, Tree,
+};
 pub use workspace::{
     FirstSession, Placement, Unfinished, WORKTREES, Workspace, WorkspaceDir, WorkspaceDirError,
     WorkspaceRepository,
 };
 pub use workspaces::{
-    AdoptError, Answer, Consent, End, EndWorkspaceError, FactoryUnavailable, HubFactory, Input,
-    LeftInError, Output, Request, RequestId, StartWorkspace, StartWorkspaceError, ToGiveUp,
-    Unknown, Workspaces, WorkspacesEvent, WorktreeToRemove,
+    AdoptError, Answer, CloneToRemove, Consent, End, EndWorkspaceError, FactoryUnavailable,
+    ForgetWorkspaceError, HubFactory, Input, LeftInError, Output, RemoveCheckoutError, Removed,
+    Request, RequestId, StartWorkspace, StartWorkspaceError, ToGiveUp, Unknown, WhatToRemove,
+    Workspaces, WorkspacesEvent, WorktreeToRemove,
 };

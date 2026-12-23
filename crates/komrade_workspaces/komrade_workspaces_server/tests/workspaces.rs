@@ -7,19 +7,24 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use komrade_control_api::{RunId, StreamMessage};
-use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError};
+use komrade_control_client::{
+    ControlClient, ControlClientConfiguration, SendError, SubjectStreamError,
+};
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
 use komrade_kernel::{BranchName, MachineName, RemoteUrl, WorkspaceAddress};
 use komrade_workspaces::{
-    self as core, BranchNaming, Checkouts, EnrollError, FoundCheckouts, FoundWorktree, HubFactory,
-    MakeCloneError, MakeWorktreeError, MemoryCheckouts, MemoryWorkspaceStores, Merges, Occupants,
-    Premises, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt,
+    self as core, BranchNaming, BuildDirectoriesError, Checkouts, CloneAt, CloneToRemove,
+    EnrollError, FoundCheckouts, FoundWorktree, HubFactory, MakeCloneError, MakeWorktreeError,
+    MemoryCheckouts, MemoryWorkspaceStores, Merges, Occupants, Premises, ReadOccupantsError,
+    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt,
     WorkspaceDir, WorkspaceStore, WorkspaceStores, WorkspacesEvent, WorktreeToMake,
 };
 use komrade_workspaces_client::{
-    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, Consent, EndWorkspaceError, FactoryStatus,
-    MergedAt, MergedWorktree, Placement, RemoveWorkspace, StartWorkspace, StartWorkspaceError,
-    ToGiveUp, Tree, UnfinishedWork, WorkToLose, Workspace, WorkspacesClient, WorktreeKind,
+    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BuildDirectoriesStream, BuildSizes,
+    CleanBuildDirectories, CleanBuildDirectoriesError, Consent, EndWorkspaceError, FactoryStatus,
+    ForgetWorkspace, InFactory, MergedAt, MergedWorktree, Placement, RemoveClone, RemoveWorkspace,
+    RemoveWorktree, StartWorkspace, StartWorkspaceError, ToGiveUp, Tree, UnfinishedWork,
+    WorkToLose, Workspace, WorkspacesClient, WorktreeKind,
 };
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 use tempfile::TempDir;
@@ -46,6 +51,8 @@ struct Disk {
     unseen: Mutex<BTreeSet<PathBuf>>,
     /// How often a worktree was asked for.
     tries: Mutex<usize>,
+    /// How often build directories were measured.
+    measured: Mutex<usize>,
     /// Says that a clone was asked for.
     clone_asked: Notify,
     /// Says that a search looked in a directory.
@@ -125,6 +132,31 @@ impl Checkouts for Disk {
         self.checkouts.remove(worktree, root).await
     }
 
+    async fn work_in_clone(
+        &self,
+        path: &Path,
+        within: &Path,
+    ) -> Result<CloneAt, ReadWorktreeError> {
+        self.checkouts.work_in_clone(path, within).await
+    }
+
+    async fn remove_clone(
+        &self,
+        clone: &CloneToRemove,
+        within: &Path,
+    ) -> Result<(), RemoveWorktreeError> {
+        self.checkouts.remove_clone(clone, within).await
+    }
+
+    async fn measure_build_directories(&self, path: &Path) -> Result<u64, BuildDirectoriesError> {
+        *held(&self.measured) += 1;
+        self.checkouts.measure_build_directories(path).await
+    }
+
+    async fn clean_build_directories(&self, path: &Path) -> Result<u64, BuildDirectoriesError> {
+        self.checkouts.clean_build_directories(path).await
+    }
+
     async fn remove_if_empty(&self, directory: &Path) {
         held(&self.left_empty).push(directory.into());
         self.checkouts.remove_if_empty(directory).await;
@@ -144,6 +176,8 @@ struct Machine {
     stays: Mutex<Option<String>>,
     /// Whoever holds it holds up the end of what runs in a workspace.
     ending: tokio::sync::Mutex<()>,
+    /// What runs in no workspace, by the directory it is in.
+    others: Mutex<BTreeMap<PathBuf, String>>,
     /// What its forge says of each branch.
     forge: Mutex<BTreeMap<String, core::MergedAt>>,
     /// Each branch that its forge was asked about.
@@ -188,6 +222,14 @@ impl Occupants for Running {
             Some(reason) => Err(VacateError { reason }),
             None => Ok(()),
         }
+    }
+
+    async fn within(&self, directory: &Path) -> Result<BTreeSet<String>, ReadOccupantsError> {
+        let others = held(&self.0.others);
+        let inside = others
+            .iter()
+            .filter(|(path, _)| path.starts_with(directory));
+        Ok(inside.map(|(_, name)| name.clone()).collect())
     }
 }
 
@@ -258,6 +300,7 @@ impl Daemon {
             WorkspacesServer::start(parts, running, forge, laptop(), factories, run);
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
         plane.mount(workspaces.clone()).expect("mounted");
+        plane.mount_subject(workspaces.clone()).expect("mounted");
         let server = ControlServer::start(plane, UnixListener::bind(&socket).expect("bound"));
         let control =
             ControlClient::new(ControlClientConfiguration::new(socket)).expect("a client");
@@ -1032,4 +1075,191 @@ async fn a_merge_is_asked_for_once_and_a_forge_that_does_not_answer_holds_up_an_
             pull_request: 12
         }]
     );
+}
+
+#[tokio::test]
+async fn a_discovered_worktree_and_a_whole_clone_are_removed_once_nothing_runs_there() {
+    let machine = Machine::default();
+    machine.disk.checkouts.put(by_hand());
+    let by_hand = by_hand().path;
+    held(&machine.others).insert(by_hand.join("docs"), "docs".into());
+    let daemon = Daemon::of_kp(machine).await;
+    let remove = || {
+        let (path, lose_work) = (by_hand.clone(), BTreeSet::new());
+        daemon
+            .client
+            .remove_worktree(RemoveWorktree { path, lose_work })
+    };
+
+    let occupied = remove().await.expect("answered");
+    held(&daemon.machine.others).clear();
+    let removed = remove().await.expect("answered").expect("removed");
+    let clone = daemon
+        .client
+        .remove_clone(RemoveClone {
+            path: "/git/kp/main".into(),
+            lose_work: BTreeSet::new(),
+        })
+        .await
+        .expect("answered")
+        .expect("removed");
+
+    assert_eq!(
+        occupied,
+        Err(
+            komrade_workspaces_client::RemoveWorktreeError::HoldsSessions {
+                path: by_hand.clone(),
+                sessions: vec!["docs".into()],
+            }
+        )
+    );
+    assert_eq!(removed.path, by_hand);
+    assert_eq!(clone.path, Path::new("/git/kp/main"));
+    daemon
+        .once(|tree| tree.factories[0].contents.discovered.is_empty())
+        .await;
+}
+
+#[tokio::test]
+async fn a_record_that_cannot_be_read_is_shown_until_it_is_forgotten() {
+    let broken: WorkspaceAddress = "kp/broken".parse().expect("an address");
+    let machine = Machine::default();
+    machine
+        .stores
+        .workspaces()
+        .break_one(core::UnreadableWorkspace {
+            address: broken.clone(),
+            directory: None,
+            reason: "it is no document".into(),
+        });
+    let daemon = Daemon::of_kp(machine).await;
+
+    let shown = daemon.client.tree().await.expect("the tree").factories[0]
+        .contents
+        .unreadable
+        .clone();
+    let forgotten = daemon
+        .client
+        .forget_workspace(ForgetWorkspace {
+            workspace: broken.clone(),
+        })
+        .await
+        .expect("answered")
+        .expect("forgotten");
+
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].address, broken);
+    assert_eq!(shown[0].reason, "it is no document");
+    assert_eq!(forgotten.workspace, broken);
+    daemon
+        .once(|tree| tree.factories[0].contents.unreadable.is_empty())
+        .await;
+    let kept = daemon.machine.stores.workspaces();
+    let kept = kept.load(&"kp".parse().expect("a name")).await;
+    assert!(kept.expect("loaded").retired.contains(&broken));
+}
+
+#[tokio::test]
+async fn a_clone_is_no_workspace_any_more_once_its_factory_is_removed() {
+    let daemon = Daemon::of_kp(Machine::default()).await;
+    let adopted = daemon.adopt("/git/kp/main").await.expect("adopted");
+    let name: komrade_kernel::FactoryName = "kp".parse().expect("a factory name");
+
+    let left = daemon.workspaces.left_in(&name).await;
+    daemon.workspaces.factory_removed(name);
+    daemon.workspaces.state_factories(vec![]);
+    daemon.once(|tree| tree.factories.is_empty()).await;
+    daemon
+        .workspaces
+        .state_factories(vec![factory("kp", &[DOCS])]);
+    let again = daemon
+        .once(|tree| {
+            tree.factories
+                .iter()
+                .any(|kp| kp.status == FactoryStatus::Ready)
+        })
+        .await;
+
+    assert_eq!(left.expect("answered"), Ok(BTreeSet::new()));
+    assert_eq!(adopted.address.to_string(), "kp/main");
+    let contents = &again.factories[0].contents;
+    assert_eq!(contents.workspaces, []);
+    assert_eq!(contents.discovered.len(), 1, "it stays on its disk");
+}
+
+/// The build directories once they are what `is_it` looks for.
+async fn sizes_once(
+    stream: &mut BuildDirectoriesStream,
+    is_it: impl Fn(&BuildSizes) -> bool,
+) -> BuildSizes {
+    let mut sizes = BuildSizes::default();
+    let becomes_it = async {
+        loop {
+            match stream.next().await.expect("the stream goes on") {
+                StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
+                    sizes = snapshot.state;
+                }
+                StreamMessage::Change(change) => sizes.apply(change.change),
+            }
+            if is_it(&sizes) {
+                return;
+            }
+        }
+    };
+    let in_time = tokio::time::timeout(LONG_ENOUGH, becomes_it).await;
+    assert!(in_time.is_ok(), "the sizes are something else: {sizes:?}");
+    sizes
+}
+
+#[tokio::test]
+async fn build_directories_are_measured_while_somebody_looks_and_again_once_they_are_cleaned() {
+    let main = Path::new("/git/kp/main");
+    let machine = Machine::default();
+    machine.disk.checkouts.build_in(main, 5);
+    let daemon = Daemon::of_kp(machine).await;
+    let of = |factory: &str| InFactory {
+        factory: factory.parse().expect("a factory name"),
+    };
+    let clean = |path: &Path| {
+        let path = path.to_path_buf();
+        daemon
+            .client
+            .clean_build_directories(CleanBuildDirectories { path })
+    };
+
+    let while_nobody_looked = *held(&daemon.machine.disk.measured);
+    let kp = of("kp");
+    let mut stream = daemon
+        .client
+        .follow_build_directories(&kp)
+        .await
+        .expect("followed");
+    let is = |bytes| {
+        move |sizes: &BuildSizes| {
+            let [size] = sizes.worktrees.as_slice() else {
+                return false;
+            };
+            size.path == main && size.bytes == bytes
+        }
+    };
+    sizes_once(&mut stream, is(5)).await;
+    let cleaned = clean(main).await.expect("answered").expect("cleaned");
+    sizes_once(&mut stream, is(0)).await;
+    let elsewhere = clean(Path::new("/git/elsewhere")).await.expect("answered");
+
+    assert_eq!(while_nobody_looked, 0);
+    assert_eq!(cleaned.bytes, 5);
+    assert_eq!(
+        elsewhere,
+        Err(CleanBuildDirectoriesError::UnknownWorktree {
+            path: "/git/elsewhere".into()
+        })
+    );
+    let mut unknown = daemon
+        .client
+        .follow_build_directories(&of("nowhere"))
+        .await
+        .expect("followed");
+    let ended = unknown.next().await.expect_err("no such factory");
+    assert!(matches!(*ended, SubjectStreamError::NotKnown));
 }

@@ -178,6 +178,13 @@ impl WorkspaceDir {
         }
     }
 
+    /// Where a workspace that is started at `address` is: its folders are directories. An adopted one may be
+    /// somewhere else.
+    pub(crate) fn proposed(address: &WorkspaceAddress) -> Self {
+        let folders = address.folders.iter().map(ToString::to_string);
+        Self(folders.chain([address.name.to_string()]).collect())
+    }
+
     pub fn as_path(&self) -> &Path {
         &self.0
     }

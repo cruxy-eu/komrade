@@ -4,7 +4,6 @@
 //! komrade_workspaces_conformance::check::<MyStoreUnderTest>().await;
 //! ```
 
-use std::collections::BTreeSet;
 use std::path::Path;
 
 use chrono::DateTime;
@@ -78,6 +77,7 @@ fn kept(workspaces: Vec<Workspace>, retired: &[&str]) -> KeptWorkspaces {
     KeptWorkspaces {
         workspaces,
         retired: retired.iter().copied().map(address).collect(),
+        unreadable: vec![],
     }
 }
 
@@ -94,10 +94,7 @@ async fn an_empty_store_holds_nothing<T: StoreUnderTest>() {
 
     assert_eq!(
         load(under_test.store()).await,
-        KeptWorkspaces {
-            workspaces: vec![],
-            retired: BTreeSet::new()
-        },
+        KeptWorkspaces::default(),
         "an empty store holds nothing"
     );
 }

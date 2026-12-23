@@ -4,17 +4,21 @@
 //! - **It works in the clones of the user**, as the user's own git does, and fetches nothing into them.
 //! - **It makes a clone that is not there**, with the user's own keys, and never asks for anything.
 //! - **It loses no work unasked**: a worktree with files that are not committed, or commits on no remote, is only
-//!   removed when it is told to lose them, and a clone is never removed.
+//!   removed when it is told to lose them. A whole clone goes only when that is asked for by itself, and what is lost
+//!   with it was named too.
+//! - **It cleans build directories**: those that git ignores, and has no file in.
 //!
 //! # IO
 //!
 //! This crate is part of the IO edge: it reads with gitoxide and changes with the `git` command, on Tokio's blocking
 //! pool. A clone is a process that Tokio waits for, so that a daemon which stops does not wait for it.
 
+mod build_directories;
 mod cloning;
 mod cut_off;
 mod nested;
 mod partial;
+mod whole_clone;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::ErrorKind;
@@ -26,9 +30,10 @@ use komrade_git::{
 };
 use komrade_kernel::{BranchName, RemoteUrl};
 use komrade_workspaces::{
-    AtPath, BranchStart, Checkouts, FoundBareClone, FoundCheckouts, FoundWorktree, HeadAt,
-    IfWorkIsLost, MakeCloneError, MakeWorktreeError, ReadTakenError, ReadWorktreeError,
-    RemoveWorktreeError, Taken, WorkAt, WorkToLose, WorktreeKind, WorktreeToMake, WorktreeToRemove,
+    AtPath, BranchStart, BuildDirectoriesError, Checkouts, CloneAt, CloneToRemove, FoundBareClone,
+    FoundCheckouts, FoundWorktree, HeadAt, IfWorkIsLost, MakeCloneError, MakeWorktreeError,
+    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, WorkAt, WorkToLose,
+    WorktreeKind, WorktreeToMake, WorktreeToRemove,
 };
 
 use crate::cut_off::{AtWork, Begun, CutOff, Gone, remove_all_but_its_link};
@@ -118,12 +123,64 @@ impl Checkouts for GitCheckouts {
             .unwrap_or_else(|error| Err(not_removed(&worktree.path, error)))
     }
 
+    async fn work_in_clone(
+        &self,
+        path: &Path,
+        within: &Path,
+    ) -> Result<CloneAt, ReadWorktreeError> {
+        let (clone, within) = (path.to_path_buf(), within.to_path_buf());
+        tokio::task::spawn_blocking(move || whole_clone::work_in(&clone, &within))
+            .await
+            .unwrap_or_else(|error| {
+                Err(ReadWorktreeError::NotRead {
+                    path: path.into(),
+                    reason: error.to_string(),
+                    nested: Vec::new(),
+                })
+            })
+    }
+
+    async fn remove_clone(
+        &self,
+        clone: &CloneToRemove,
+        within: &Path,
+    ) -> Result<(), RemoveWorktreeError> {
+        let (to_remove, within) = (clone.clone(), within.to_path_buf());
+        tokio::task::spawn_blocking(move || whole_clone::remove(&to_remove, &within))
+            .await
+            .unwrap_or_else(|error| Err(not_removed(&clone.path, error)))
+    }
+
+    async fn measure_build_directories(&self, path: &Path) -> Result<u64, BuildDirectoriesError> {
+        of_build_directories(path, build_directories::measure).await
+    }
+
+    async fn clean_build_directories(&self, path: &Path) -> Result<u64, BuildDirectoriesError> {
+        of_build_directories(path, build_directories::clean).await
+    }
+
     async fn remove_if_empty(&self, directory: &Path) {
         // It fails on a directory that holds something, which is what is asked.
         if let Err(error) = tokio::fs::remove_dir(directory).await {
             tracing::debug!(%error, directory = %directory.display(), "the directory of a workspace stays");
         }
     }
+}
+
+/// Runs `work` on the build directories of the worktree at `path`, where it may wait for the disk.
+async fn of_build_directories(
+    path: &Path,
+    work: fn(&Path) -> Result<u64, BuildDirectoriesError>,
+) -> Result<u64, BuildDirectoriesError> {
+    let worktree = path.to_path_buf();
+    tokio::task::spawn_blocking(move || work(&worktree))
+        .await
+        .unwrap_or_else(|error| {
+            Err(BuildDirectoriesError {
+                path: path.into(),
+                reason: error.to_string(),
+            })
+        })
 }
 
 fn open(path: &Path) -> Result<GitoxideBackend, GitError> {

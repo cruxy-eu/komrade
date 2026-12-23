@@ -2,11 +2,14 @@
 
 use komrade_control_api::{AnyOperation, OperationRequest};
 use komrade_workspaces_api::{
-    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, Consent, Contents, Discovered,
-    EndWorkspaceError, Ended, FactoryStatus, FactoryTree, FirstSession, Folder, MergedAt,
-    MergedWorktree, NestedRepository, NestedWork, Placement, RemoveWorkspace, StartWorkspace,
+    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BuildSize, BuildSizeChange, BuildSizes,
+    CleanBuildDirectories, Cleaned, Consent, Contents, Discovered, EndWorkspaceError, Ended,
+    FactoryStatus, FactoryTree, FirstSession, Folder, ForgetWorkspace, ForgetWorkspaceError,
+    InFactory, MergedAt, MergedWorktree, NestedRepository, NestedWork, Placement, RemoveClone,
+    RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed, StartWorkspace,
     StartWorkspaceError, ToGiveUp, Tree, TreeChange, Unfinished, UnfinishedWork, Unknown,
-    WorkToLose, Workspace, WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
+    UnreadableWorkspace, WorkToLose, Workspace, WorkspaceRepository, WorkspacesOperation, Worktree,
+    WorktreeKind,
 };
 use serde_json::json;
 
@@ -79,6 +82,7 @@ fn the_tree_is_its_factories_with_their_folders_and_what_is_outside() {
                             ..Contents::default()
                         },
                     }],
+                    ..Contents::default()
                 },
             ),
         ],
@@ -342,7 +346,11 @@ fn the_operations_are_read_by_their_name() {
             "start-workspace",
             "adopt-worktree",
             "archive-workspace",
-            "remove-workspace"
+            "remove-workspace",
+            "forget-workspace",
+            "remove-worktree",
+            "remove-clone",
+            "clean-build-directories",
         ]
     );
 }
@@ -561,5 +569,190 @@ fn the_errors_say_their_case_and_what_would_be_lost() {
             "workspace": "kp/0.19/authz",
             "reason": "the disk is full",
         })
+    );
+}
+
+#[test]
+fn removing_what_is_no_workspace_says_whether_a_whole_clone_goes_and_what_is_agreed_to() {
+    let operations = [
+        (
+            WorkspacesOperation::RemoveWorktree(RemoveWorktree {
+                path: "/git/kp/0.19/authz".into(),
+                lose_work: ["/git/kp/0.19/authz".into()].into(),
+            }),
+            json!({
+                "operation": "remove-worktree",
+                "path": "/git/kp/0.19/authz",
+                "lose_work": ["/git/kp/0.19/authz"],
+            }),
+        ),
+        (
+            WorkspacesOperation::RemoveClone(RemoveClone {
+                path: "/git/kp/main".into(),
+                lose_work: [].into(),
+            }),
+            json!({ "operation": "remove-clone", "path": "/git/kp/main" }),
+        ),
+        (
+            WorkspacesOperation::ForgetWorkspace(ForgetWorkspace {
+                workspace: "kp/main".parse().expect("an address"),
+            }),
+            json!({ "operation": "forget-workspace", "workspace": "kp/main" }),
+        ),
+        (
+            WorkspacesOperation::CleanBuildDirectories(CleanBuildDirectories {
+                path: "/git/kp/main".into(),
+            }),
+            json!({ "operation": "clean-build-directories", "path": "/git/kp/main" }),
+        ),
+    ];
+    for (operation, expected) in operations {
+        assert_eq!(serde_json::to_value(&operation).expect("written"), expected);
+        let read: WorkspacesOperation = serde_json::from_value(expected).expect("read");
+        assert_eq!(read, operation);
+    }
+}
+
+#[test]
+fn what_removing_a_worktree_or_a_clone_is_answered_with() {
+    let path = || "/git/kp/main".into();
+    let refused = RemoveWorktreeError::ConsentNeeded {
+        path: path(),
+        to_give_up: Box::new(ToGiveUp {
+            work: vec![WorkToLose {
+                path: path(),
+                uncommitted: 1,
+                unpushed: 0,
+                only_tagged: 0,
+                merged: None,
+            }],
+            ..ToGiveUp::default()
+        }),
+        worktrees: vec!["/git/kp/authz".into()],
+    };
+    let expected = json!({
+        "error": "consent-needed",
+        "path": "/git/kp/main",
+        "work": [{ "path": "/git/kp/main", "uncommitted": 1, "unpushed": 0, "only_tagged": 0 }],
+        "worktrees": ["/git/kp/authz"],
+    });
+    assert_eq!(serde_json::to_value(&refused).expect("written"), expected);
+    let read: RemoveWorktreeError = serde_json::from_value(expected).expect("read");
+    assert_eq!(read, refused);
+    assert_eq!(
+        refused.to_string(),
+        "`/git/kp/main` was not removed. Agree to lose this work: `/git/kp/main` has 1 files not committed and \
+         0 commits on no remote. Agree to leave these worktrees without their clone: `/git/kp/authz`"
+    );
+    for (error, expected) in [
+        (
+            RemoveWorktreeError::IsClone { path: path() },
+            json!({ "error": "is-clone", "path": "/git/kp/main" }),
+        ),
+        (
+            RemoveWorktreeError::HoldsSessions {
+                path: path(),
+                sessions: vec!["claude".into()],
+            },
+            json!({ "error": "holds-sessions", "path": "/git/kp/main", "sessions": ["claude"] }),
+        ),
+    ] {
+        assert_eq!(serde_json::to_value(error).expect("written"), expected);
+    }
+    let merged = Removed {
+        path: path(),
+        pull_request: Some(12),
+    };
+    assert_eq!(
+        serde_json::to_value(merged).expect("written"),
+        json!({ "path": "/git/kp/main", "pull_request": 12 })
+    );
+    let cleaned = Cleaned {
+        path: path(),
+        bytes: 4096,
+    };
+    assert_eq!(
+        serde_json::to_value(cleaned).expect("written"),
+        json!({ "path": "/git/kp/main", "bytes": 4096 })
+    );
+    let readable = ForgetWorkspaceError::Readable {
+        workspace: "kp/main".parse().expect("an address"),
+    };
+    assert_eq!(
+        serde_json::to_value(readable).expect("written"),
+        json!({ "error": "readable", "workspace": "kp/main" })
+    );
+}
+
+#[test]
+fn a_workspace_that_cannot_be_read_is_listed_with_its_reason() {
+    let contents = Contents {
+        unreadable: vec![UnreadableWorkspace {
+            address: "kp/main".parse().expect("an address"),
+            directory: Some("/git/kp/main".into()),
+            reason: "expected value at line 1".into(),
+        }],
+        ..Contents::default()
+    };
+    let expected = json!({
+        "workspaces": [],
+        "discovered": [],
+        "unreadable": [{
+            "address": "kp/main",
+            "directory": "/git/kp/main",
+            "reason": "expected value at line 1",
+        }],
+        "folders": [],
+    });
+    assert_eq!(serde_json::to_value(&contents).expect("written"), expected);
+
+    let from_an_older_daemon = json!({ "workspaces": [], "discovered": [], "folders": [] });
+    let read: Contents = serde_json::from_value(from_an_older_daemon.clone()).expect("read");
+    assert_eq!(read, Contents::default());
+    assert_eq!(
+        serde_json::to_value(&read).expect("written"),
+        from_an_older_daemon
+    );
+}
+
+#[test]
+fn the_sizes_of_build_directories_are_kept_by_worktree() {
+    let measured = |path: &str, bytes| {
+        BuildSizeChange::Measured(BuildSize {
+            path: path.into(),
+            bytes,
+        })
+    };
+    assert_eq!(
+        serde_json::to_value(InFactory {
+            factory: "kp".parse().expect("a factory name"),
+        })
+        .expect("written"),
+        json!({ "factory": "kp" })
+    );
+    assert_eq!(
+        serde_json::to_value(measured("/git/kp/main", 4096)).expect("written"),
+        json!({ "change": "measured", "path": "/git/kp/main", "bytes": 4096 })
+    );
+    let gone = BuildSizeChange::Gone {
+        path: "/git/kp/main".into(),
+    };
+    assert_eq!(
+        serde_json::to_value(&gone).expect("written"),
+        json!({ "change": "gone", "path": "/git/kp/main" })
+    );
+
+    let mut sizes = BuildSizes::default();
+    for change in [
+        measured("/git/kp/main", 1),
+        measured("/git/kp/authz", 2),
+        measured("/git/kp/authz", 3),
+        gone,
+    ] {
+        sizes.apply(change);
+    }
+    assert_eq!(
+        serde_json::to_value(sizes).expect("written"),
+        json!({ "worktrees": [{ "path": "/git/kp/authz", "bytes": 3 }] })
     );
 }

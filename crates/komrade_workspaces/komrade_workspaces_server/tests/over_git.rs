@@ -61,6 +61,10 @@ impl Occupants for Nobody {
     async fn vacate(&self, _: &WorkspaceAddress, _: &Premises) -> Result<(), VacateError> {
         Ok(())
     }
+
+    async fn within(&self, _: &Path) -> Result<BTreeSet<String>, core::ReadOccupantsError> {
+        Ok(BTreeSet::new())
+    }
 }
 
 impl core::Merges for Nobody {

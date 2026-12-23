@@ -276,6 +276,7 @@ fn an_adopted_worktree_is_found_again_after_a_restart_under_the_name_i_set() {
     let kept = KeptWorkspaces {
         workspaces: vec![workspace("kp/0.19/authz", "0.19/feat_authz", "feat/authz")],
         retired: BTreeSet::new(),
+        ..KeptWorkspaces::default()
     };
 
     // Another branch is checked out there now.
@@ -298,6 +299,7 @@ fn a_name_that_is_taken_or_was_once_is_refused_in_its_folder_alone() {
     let kept = KeptWorkspaces {
         workspaces: vec![workspace("kp/0.19/main", "0.19/main", "0.19")],
         retired: BTreeSet::from([at("kp/0.19/old")]),
+        ..KeptWorkspaces::default()
     };
     let mut hub = hub(
         kept,
@@ -331,6 +333,7 @@ fn what_cannot_be_adopted_is_refused_and_says_why() {
     let kept = KeptWorkspaces {
         workspaces: vec![workspace("kp/main", "main", "main")],
         retired: BTreeSet::new(),
+        ..KeptWorkspaces::default()
     };
     let mut hub = hub(
         kept,
@@ -555,6 +558,7 @@ fn hub_of_authz(kind: WorktreeKind) -> (Workspaces, Workspace) {
     let kept = KeptWorkspaces {
         workspaces: vec![authz.clone()],
         retired: BTreeSet::new(),
+        ..KeptWorkspaces::default()
     };
     let found = FoundWorktree {
         kind,

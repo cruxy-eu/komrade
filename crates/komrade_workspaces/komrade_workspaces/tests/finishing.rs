@@ -139,6 +139,7 @@ fn declare(hub: &mut Workspaces, kept: &[Workspace]) {
     let loaded = Ok(KeptWorkspaces {
         workspaces: kept.to_vec(),
         retired: BTreeSet::new(),
+        ..KeptWorkspaces::default()
     });
     let factory = kp();
     hears(hub, Input::Loaded { factory, loaded });
@@ -1351,6 +1352,7 @@ fn nothing_is_made_in_a_factory_that_is_empty_and_had_something() {
     let loaded = Ok(KeptWorkspaces {
         workspaces: vec![],
         retired: BTreeSet::from([at("kp/fix-links")]),
+        ..KeptWorkspaces::default()
     });
     let factory = kp();
     hears(&mut with_a_retired_name, Input::Loaded { factory, loaded });

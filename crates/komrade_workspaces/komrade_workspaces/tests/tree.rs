@@ -75,6 +75,7 @@ fn loaded(workspaces: Vec<Workspace>) -> Input {
         loaded: Ok(KeptWorkspaces {
             workspaces,
             retired: BTreeSet::new(),
+            ..KeptWorkspaces::default()
         }),
     }
 }

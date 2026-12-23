@@ -331,7 +331,7 @@ pub enum RemoveFactoryError {
     /// No factory has that name or alias.
     #[error("no factory is called `{name}`")]
     UnknownFactory { name: FactoryName },
-    /// Workspaces are left in it that are not archived.
+    /// Workspaces are left in it that are neither archived nor a clone.
     #[error(
         "the factory `{factory}` still has workspaces, and no command archives or removes one yet: {}",
         listed(workspaces)

@@ -9,10 +9,10 @@ use komrade_fleet::{FactoryWorkspaces, FactoryWorkspacesError, FleetDirectory};
 use komrade_kernel::{FactoryName, WorkspaceAddress};
 use komrade_review::{ChangeId, CommitId, MergedAt as ReviewSays};
 use komrade_review_server::ReviewServer;
-use komrade_sessions_api::{Place, StartSession};
+use komrade_sessions_api::{Place, SessionList, StartSession, TerminalState};
 use komrade_workspaces::{
     BranchAt, Contents, EnrollError, FirstSession, HubFactory, MergedAt, Merges, Occupants,
-    Premises, Tree, VacateError, Workspace,
+    Premises, ReadOccupantsError, Tree, VacateError, Workspace,
 };
 
 use crate::control::Mounted;
@@ -94,6 +94,35 @@ impl Occupants for SessionsInWorkspaces {
             reason: error.reason,
         })
     }
+
+    async fn within(&self, directory: &Path) -> Result<BTreeSet<String>, ReadOccupantsError> {
+        let not_known = |reason: &str| ReadOccupantsError {
+            reason: reason.to_owned(),
+        };
+        let Some(list_sessions) = self.0.list_sessions.get() else {
+            return Err(not_known(NO_SESSIONS));
+        };
+        let Some(list) = list_sessions().await else {
+            return Err(not_known("the sessions could not be listed"));
+        };
+        let directory = directory.to_path_buf();
+        tokio::task::spawn_blocking(move || sessions_within(&list, &directory))
+            .await
+            .map_err(|error| not_known(&error.to_string()))
+    }
+}
+
+/// The sessions of `list` in `directory`, or in one in it, by their tmux sessions: also one whose tmux session is down,
+/// which starts there again.
+fn sessions_within(list: &SessionList, directory: &Path) -> BTreeSet<String> {
+    let resolved = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.into());
+    let within = resolved(directory);
+    list.sessions
+        .iter()
+        .filter(|session| session.state != TerminalState::Gone)
+        .filter(|session| resolved(&session.directory).starts_with(&within))
+        .map(|session| session.terminal.clone())
+        .collect()
 }
 
 /// Review, as what the forges say of the branches of the workspaces. Without it, no forge is known.
@@ -165,6 +194,14 @@ pub(crate) fn places(tree: &Tree) -> BTreeMap<PathBuf, Place> {
                     &listed.of_others,
                 ));
             }
+        }
+        // What is there is not known, so nobody may take it for a free worktree.
+        for unreadable in &contents.unreadable {
+            places.extend(places_of(
+                &unreadable.address,
+                unreadable.directory.as_ref(),
+                &[],
+            ));
         }
         for discovered in &contents.discovered {
             let path = discovered.worktree.path.clone();
@@ -242,8 +279,8 @@ mod tests {
     #[test]
     fn the_place_of_a_directory_is_the_workspace_that_is_there_and_an_archived_one_is_nowhere() {
         use komrade_workspaces::{
-            Discovered, FactoryStatus, FactoryTree, Folder, FoundWorktree, ListedWorkspace,
-            Placement, WorkspaceDir, WorktreeKind,
+            Discovered, FactoryStatus, FactoryTree, Folder, FoundWorktree, ListedUnreadable,
+            ListedWorkspace, Placement, WorkspaceDir, WorktreeKind,
         };
         let kept = |address: &str| Workspace {
             metadata: Workspace::with_worktrees(),
@@ -283,6 +320,11 @@ mod tests {
         let in_folder = Contents {
             workspaces: vec![listed(kept("kp/0.19/main"), Some("/git/kp/0.19/main"))],
             discovered: vec![nested],
+            unreadable: vec![ListedUnreadable {
+                address: "kp/0.19/broken".parse().unwrap(),
+                directory: Some("/git/kp/0.19/broken".into()),
+                reason: "it is no document".into(),
+            }],
             folders: vec![],
         };
         // It was cut off while it was made, and somebody else's checkout is where it was to be.
@@ -301,6 +343,7 @@ mod tests {
                         in_the_way,
                     ],
                     discovered: vec![],
+                    unreadable: vec![],
                     folders: vec![Folder {
                         name: "0.19".parse().unwrap(),
                         contents: in_folder,
@@ -311,11 +354,15 @@ mod tests {
         };
 
         let workspace = "kp/0.19/main".parse().unwrap();
+        let unreadable = Place::Workspace {
+            workspace: "kp/0.19/broken".parse().unwrap(),
+        };
         assert_eq!(
             places(&tree),
             BTreeMap::from([
                 ("/git/kp/0.19/main".into(), Place::Workspace { workspace }),
                 ("/git/kp/0.19/main/nested".into(), Place::Free),
+                ("/git/kp/0.19/broken".into(), unreadable),
                 ("/git/kp/fix-links".into(), Place::Free),
             ])
         );

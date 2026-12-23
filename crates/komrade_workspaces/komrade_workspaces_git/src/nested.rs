@@ -178,7 +178,7 @@ fn submodules_of(path: &Path) -> BTreeSet<PathBuf> {
 }
 
 /// The work that would go with the clone or the linked worktree at `path`.
-fn work_in_checkout(path: &Path) -> std::result::Result<WorkToLose, GitError> {
+pub(crate) fn work_in_checkout(path: &Path) -> std::result::Result<WorkToLose, GitError> {
     let status = [
         "-c",
         "core.fsmonitor=false",

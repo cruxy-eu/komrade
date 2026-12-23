@@ -126,6 +126,7 @@ fn hub(workspaces: Vec<Workspace>, retired: &[&str], worktrees: Vec<FoundWorktre
             loaded: Ok(KeptWorkspaces {
                 workspaces,
                 retired: retired.iter().copied().map(at).collect(),
+                ..KeptWorkspaces::default()
             }),
         },
     );

@@ -1,7 +1,9 @@
 //! The workspaces of each factory, in the table `workspaces`: one row for each address that was ever used.
 
 use komrade_kernel::{FactoryName, WorkspaceAddress};
-use komrade_workspaces::{KeptWorkspaces, Workspace, WorkspaceStore, WorkspaceStoreError};
+use komrade_workspaces::{
+    KeptWorkspaces, UnreadableWorkspace, Workspace, WorkspaceStore, WorkspaceStoreError,
+};
 use turso::{Database, Row};
 
 use crate::kept_workspace;
@@ -17,7 +19,9 @@ pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS workspaces (
 ///
 /// A save replaces its row whole, in one statement. A removed workspace leaves its row with no document, so its
 /// address is never handed out again.
-/// A row that this build cannot read is an error, and is never left out: its name would be free again.
+/// A row that this build cannot read stays as it is, and is said by its address with why: the others are not held up,
+/// and its name is not free again. Removing it empties it as any other.
+/// One whose address is none is left out and logged, because no workspace could have that name.
 /// A clone is the same store.
 #[derive(Clone)]
 pub struct SqliteWorkspaceStore {
@@ -48,16 +52,37 @@ impl WorkspaceStore for SqliteWorkspaceStore {
             .map_err(failed)?;
         let mut kept = KeptWorkspaces::default();
         while let Some(row) = rows.next().await.map_err(failed)? {
-            let address = text(&row, 0)?.ok_or_else(|| failed("a workspace has no address"))?;
-            let address = kept_workspace::address(&address).map_err(failed)?;
-            match text(&row, 1)? {
-                Some(root) => kept
-                    .workspaces
-                    .push(kept_workspace::read(address, &root).map_err(failed)?),
-                None => {
-                    kept.retired.insert(address);
+            let address = text(&row, 0).and_then(|text| {
+                let text = text.ok_or_else(|| "a workspace has no address".to_owned())?;
+                kept_workspace::address(&text).map_err(|error| error.to_string())
+            });
+            let address = match address {
+                Ok(address) => address,
+                Err(reason) => {
+                    tracing::error!(%factory, reason, "a workspace that has no name is left out");
+                    continue;
                 }
-            }
+            };
+            let (directory, reason) = match text(&row, 1) {
+                Ok(None) => {
+                    kept.retired.insert(address);
+                    continue;
+                }
+                Ok(Some(root)) => match kept_workspace::read(address.clone(), &root) {
+                    Ok(workspace) => {
+                        kept.workspaces.push(workspace);
+                        continue;
+                    }
+                    Err(error) => (kept_workspace::directory(&root), error.to_string()),
+                },
+                Err(reason) => (None, reason),
+            };
+            tracing::error!(workspace = %address, reason, "the record of a workspace cannot be read");
+            kept.unreadable.push(UnreadableWorkspace {
+                address,
+                directory,
+                reason,
+            });
         }
         Ok(kept)
     }
@@ -95,8 +120,8 @@ impl WorkspaceStore for SqliteWorkspaceStore {
 }
 
 /// The text in the column `index` of `row`, or none where the column holds nothing.
-fn text(row: &Row, index: usize) -> Result<Option<String>, WorkspaceStoreError> {
-    let value = row.get_value(index).map_err(failed)?;
+fn text(row: &Row, index: usize) -> Result<Option<String>, String> {
+    let value = row.get_value(index).map_err(|error| error.to_string())?;
     if value.is_null() {
         return Ok(None);
     }
@@ -104,7 +129,7 @@ fn text(row: &Row, index: usize) -> Result<Option<String>, WorkspaceStoreError> 
         .as_text()
         .cloned()
         .map(Some)
-        .ok_or_else(|| failed("a workspace is kept as no text"))
+        .ok_or_else(|| "a workspace is kept as no text".to_owned())
 }
 
 #[cfg(test)]
@@ -115,27 +140,42 @@ mod tests {
     use crate::SqliteArchive;
 
     #[tokio::test]
-    async fn a_row_that_is_no_workspace_is_an_error_and_is_not_left_out() {
+    async fn a_row_that_is_no_workspace_is_said_with_its_address_and_holds_up_no_other() {
         let directory = tempfile::tempdir().expect("a temporary directory");
         let archive = SqliteArchive::open(directory.path().join("archive.db"))
             .await
             .expect("the archive opens");
         let store = archive.workspaces();
-        store
-            .database
-            .connect()
-            .expect("a connection")
-            .execute(
-                "INSERT INTO workspaces (address, factory, root) VALUES (?1, ?2, ?3)",
-                ["kp/main", "kp", "not a document"],
-            )
-            .await
-            .expect("the row is written");
+        let kp = FactoryName::new("kp").expect("a factory name");
+        let write = async |address: &str, root: Option<&str>| {
+            let connection = store.database.connect().expect("a connection");
+            connection
+                .execute(
+                    "INSERT INTO workspaces (address, factory, root) VALUES (?1, ?2, ?3)",
+                    (address, "kp", root),
+                )
+                .await
+                .expect("the row is written");
+        };
+        write("kp/main", Some("not a document")).await;
+        write("kp/authz", Some(r#"{ "directory": "0.19/feat_authz" }"#)).await;
+        write("not an address", Some("{}")).await;
+        write("kp/old", None).await;
 
-        let loaded = store
-            .load(&FactoryName::new("kp").expect("a factory name"))
-            .await;
+        let loaded = store.load(&kp).await.expect("the others are loaded");
+        let [authz, main] = loaded.unreadable.as_slice() else {
+            panic!("two cannot be read: {loaded:?}");
+        };
+        store.remove(&main.address).await.expect("removed");
+        let after = store.load(&kp).await.expect("loaded again");
 
-        assert!(loaded.is_err(), "{loaded:?}");
+        assert_eq!(main.address.to_string(), "kp/main");
+        assert_eq!(main.directory, None);
+        let kept = authz.directory.as_ref().map(ToString::to_string);
+        assert_eq!(kept.as_deref(), Some("0.19/feat_authz"));
+        assert!(!authz.reason.is_empty());
+        assert_eq!(loaded.retired.len(), 1);
+        assert_eq!(after.unreadable, std::slice::from_ref(authz));
+        assert!(after.retired.contains(&main.address));
     }
 }

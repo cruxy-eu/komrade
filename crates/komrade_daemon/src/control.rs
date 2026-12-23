@@ -1,18 +1,21 @@
 //! The control plane a daemon serves on its Unix socket, the features it mounts there,
 //! and the composition root of their events: the bus it is handed, and the one function that routes them.
 
+use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 
 use axum::Router;
 use exn::ResultExt;
 use komrade_control_api::RunId;
-use komrade_control_server::{ControlPlane, ControlServerConfiguration, ControlStreams};
+use komrade_control_server::{
+    ControlPlane, ControlServerConfiguration, ControlStreams, FeatureServer,
+};
 use komrade_events::{Bus, ReceiveError, Subscription};
 use komrade_fleet::FleetEvent;
 use komrade_fleet_server::{FleetContext, FleetEvents, FleetServer};
 use komrade_review::ReviewEvent;
 use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer};
-use komrade_sessions_api::Sessions;
+use komrade_sessions_api::{SessionList, Sessions};
 use komrade_sessions_server::{SessionsContext, SessionsHandle, SessionsServer};
 use komrade_workspaces::WorkspacesEvent;
 use komrade_workspaces_api::Workspaces;
@@ -69,7 +72,12 @@ pub(crate) struct Mounted {
     /// The rows of the inbox, which are the workspaces' where there are any.
     rows: OnceLock<WorkspaceRows>,
     pub(crate) sessions: OnceLock<SessionsHandle>,
+    pub(crate) list_sessions: OnceLock<ListSessions>,
 }
+
+/// Lists the sessions as they are now, or returns nothing when they cannot be listed.
+pub(crate) type ListSessions =
+    Box<dyn Fn() -> Pin<Box<dyn Future<Output = Option<SessionList>> + Send>> + Send + Sync>;
 
 /// A control plane that mounts no feature, with the default configuration.
 impl Default for Control {
@@ -209,11 +217,11 @@ impl Control {
             );
             WorkspacesServer::unavailable()
         };
-        self.plane
-            .mount(workspaces)
-            .or_raise(|| ControlError::NotMounted {
-                feature: <Workspaces as komrade_control_api::Feature>::NAME,
-            })?;
+        let not_mounted = || ControlError::NotMounted {
+            feature: <Workspaces as komrade_control_api::Feature>::NAME,
+        };
+        self.plane.mount(workspaces.clone()).or_raise(not_mounted)?;
+        self.plane.mount_subject(workspaces).or_raise(not_mounted)?;
         Ok(self)
     }
 
@@ -233,8 +241,14 @@ impl Control {
         };
         let sessions = SessionsServer::new(sessions, self.run);
         let handle = sessions.handle();
+        let listed = sessions.clone();
+        let list_sessions: ListSessions = Box::new(move || {
+            let sessions = listed.clone();
+            Box::pin(async move { Some(sessions.snapshot().await.ok()?.state) })
+        });
         self.plane.mount(sessions).or_raise(not_mounted)?;
         self.mounted.sessions.get_or_init(|| handle);
+        self.mounted.list_sessions.get_or_init(|| list_sessions);
         Ok(self)
     }
 
@@ -278,11 +292,16 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
                 workspaces.state_factories(hub_factories(&directory));
             }
         }
+        // It comes before the directory without it. When it is lost, the clones are workspaces again once their factory is
+        // declared again.
+        FeatureEvent::Fleet(FleetEvent::FactoryRemoved { name }) => {
+            if let Some(workspaces) = mounted.workspaces.get() {
+                workspaces.factory_removed(name);
+            }
+        }
         // For whoever tells me of it: review and the workspaces take the directory whole, so that a lost event is made up for.
         FeatureEvent::Fleet(
-            FleetEvent::FactoryDeclared { .. }
-            | FleetEvent::FactoryChanged { .. }
-            | FleetEvent::FactoryRemoved { .. },
+            FleetEvent::FactoryDeclared { .. } | FleetEvent::FactoryChanged { .. },
         ) => {}
         FeatureEvent::Workspaces(event) => {
             // The rows are told also where no sessions are served.
@@ -1345,6 +1364,67 @@ mod tests {
             })
         );
         assert_eq!(removed.unwrap().name, "widgets");
+    }
+
+    #[tokio::test]
+    async fn an_adopted_clone_does_not_keep_its_factory_and_is_no_workspace_of_the_next() {
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+        let adopted = served
+            .workspaces
+            .adopt_worktree(komrade_workspaces_client::AdoptWorktree {
+                path: served.root.join("main"),
+                name: None,
+            })
+            .await
+            .unwrap()
+            .unwrap();
+
+        let removed = served
+            .fleet
+            .remove_factory(komrade_fleet_client::RemoveFactory {
+                factory: "widgets".parse().unwrap(),
+            })
+            .await
+            .unwrap();
+        let dropped = async {
+            use komrade_workspaces::WorkspaceStore;
+            loop {
+                let kept = served.stores.load(&"widgets".parse().unwrap()).await;
+                if kept.unwrap().retired.contains(&adopted.address) {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        };
+
+        assert_eq!(removed.unwrap().name, "widgets");
+        let in_time = tokio::time::timeout(LONG_ENOUGH, dropped).await;
+        in_time.expect("its record is dropped");
+    }
+
+    #[tokio::test]
+    async fn a_worktree_that_nobody_adopted_stays_while_a_session_runs_in_it() {
+        use komrade_workspaces_client::{RemoveWorktree, RemoveWorktreeError};
+
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+        let path = served.root.join("by-hand");
+
+        let refused = served
+            .workspaces
+            .remove_worktree(RemoveWorktree {
+                path: path.clone(),
+                lose_work: std::collections::BTreeSet::from([path.clone()]),
+            })
+            .await
+            .unwrap();
+
+        let sessions = vec!["by-hand".to_owned()];
+        assert_eq!(
+            refused,
+            Err(RemoveWorktreeError::HoldsSessions { path, sessions })
+        );
     }
 
     #[tokio::test]
