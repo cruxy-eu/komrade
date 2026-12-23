@@ -21,7 +21,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use komrade_git::command::{self, run_git_at};
-use komrade_git::{CheckoutKind, GitBackend, GitError, GitoxideBackend};
+use komrade_git::{CheckoutKind, GitBackend, GitError, GitoxideBackend, UnpushedCommits};
 use komrade_kernel::{BranchName, RemoteUrl};
 use komrade_workspaces::{
     AtPath, BranchStart, Checkouts, FoundBareClone, FoundCheckouts, FoundWorktree, IfWorkIsLost,
@@ -501,11 +501,8 @@ fn work_to_lose(path: &Path) -> Result<WorkToLose, String> {
         let uncommitted = cut_off
             .files_of_others()
             .map_err(|error| error.to_string())?;
-        let unpushed = command::unpushed_commits(path).map_err(|error| error.to_string())?;
-        return Ok(WorkToLose {
-            uncommitted,
-            unpushed,
-        });
+        let commits = command::unpushed_commits(path).map_err(|error| error.to_string())?;
+        return Ok(work_of(uncommitted, commits));
     }
     work_in_whole(path)
 }
@@ -513,10 +510,15 @@ fn work_to_lose(path: &Path) -> Result<WorkToLose, String> {
 /// The work in the worktree at `path`, which has all its files.
 fn work_in_whole(path: &Path) -> Result<WorkToLose, String> {
     let work = command::unsaved_work(path).map_err(|error| error.to_string())?;
-    Ok(WorkToLose {
-        uncommitted: work.uncommitted,
-        unpushed: work.unpushed,
-    })
+    Ok(work_of(work.uncommitted, work.commits))
+}
+
+pub(crate) fn work_of(uncommitted: usize, commits: UnpushedCommits) -> WorkToLose {
+    WorkToLose {
+        uncommitted,
+        unpushed: commits.unpushed,
+        only_tagged: commits.only_tagged,
+    }
 }
 
 /// What git still knows of the worktree at `path`, where no `.git` is, when its making or its removal was cut off, with

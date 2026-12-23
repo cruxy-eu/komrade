@@ -182,27 +182,38 @@ pub struct WorkToLose {
     pub path: PathBuf,
     /// How many files are changed or new, and not committed. One that git ignores does not count.
     pub uncommitted: usize,
-    /// How many commits of what is checked out are on no remote.
+    /// How many commits of what is checked out are on no remote. In a submodule, those of every branch, stash and tag.
     pub unpushed: usize,
+    /// How many commits only a tag of a submodule holds: its remote may have the tag, and git does not know.
+    pub only_tagged: usize,
 }
 
 impl fmt::Display for WorkToLose {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "`{}` has {} files not committed and {} commits on no remote",
+            "`{}` has {}",
             self.path.display(),
-            self.uncommitted,
-            self.unpushed
+            of_work(self.uncommitted, self.unpushed, self.only_tagged)
         )
+    }
+}
+
+fn of_work(uncommitted: usize, unpushed: usize, only_tagged: usize) -> String {
+    let work = format!("{uncommitted} files not committed and {unpushed} commits on no remote");
+    match only_tagged {
+        0 => work,
+        _ => format!(
+            "{work}, and {only_tagged} commits that only a tag holds, which may be on no remote"
+        ),
     }
 }
 
 /// Another git repository or worktree in a worktree of a workspace, whether git ignores it or not. It would go with the
 /// worktree, so it is said also when it holds no work. A submodule is none: its work is the worktree's.
 ///
-/// With `serde`: `{ "path": "/git/komrade/fix-inbox/target/other", "uncommitted": 0, "unpushed": 1 }`, or with
-/// `"not_read": "<why>"` for the work.
+/// With `serde`: `{ "path": "/git/komrade/fix-inbox/target/other", "uncommitted": 0, "unpushed": 1,
+/// "only_tagged": 0 }`, or with `"not_read": "<why>"` for the work.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NestedRepository {
     pub path: PathBuf,
@@ -216,8 +227,11 @@ pub struct NestedRepository {
 pub enum NestedWork {
     Read {
         uncommitted: usize,
-        /// The commits on no remote: of what is checked out, or of every branch when it is a clone itself.
+        /// The commits on no remote: of what is checked out, or of every branch, stash and tag when it is a clone
+        /// itself.
         unpushed: usize,
+        /// The commits that only a tag holds, of a clone with a remote: that may have the tag, and git does not know.
+        only_tagged: usize,
     },
     /// It could not be read, for this reason. It may also be a directory that could not be searched.
     NotRead { not_read: String },
@@ -462,13 +476,16 @@ fn of_nested(nested: &[NestedRepository]) -> String {
             NestedWork::Read {
                 uncommitted: 0,
                 unpushed: 0,
+                only_tagged: 0,
             } => clean.push(format!("`{path}`")),
             NestedWork::Read {
                 uncommitted,
                 unpushed,
-            } => held.push(format!(
-                "`{path}` has {uncommitted} files not committed and {unpushed} commits on no remote"
-            )),
+                only_tagged,
+            } => {
+                let work = of_work(*uncommitted, *unpushed, *only_tagged);
+                held.push(format!("`{path}` has {work}"));
+            }
             NestedWork::NotRead { not_read } => {
                 held.push(format!("`{path}` could not be read ({not_read})"));
             }

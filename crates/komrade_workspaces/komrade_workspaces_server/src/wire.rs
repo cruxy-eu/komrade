@@ -341,6 +341,7 @@ fn work_to_lose(at: &core::WorkAt) -> api::WorkToLose {
         path: readable(&at.path),
         uncommitted: at.work.uncommitted,
         unpushed: at.work.unpushed,
+        only_tagged: at.work.only_tagged,
     }
 }
 
@@ -351,6 +352,7 @@ fn nested(nested: core::Nested) -> api::NestedRepository {
             Ok(work) => api::NestedWork::Read {
                 uncommitted: work.uncommitted,
                 unpushed: work.unpushed,
+                only_tagged: work.only_tagged,
             },
             Err(not_read) => api::NestedWork::NotRead { not_read },
         },

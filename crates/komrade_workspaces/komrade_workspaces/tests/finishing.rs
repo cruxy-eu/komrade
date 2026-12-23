@@ -182,6 +182,7 @@ fn work_at_links(on: &str, uncommitted: usize) -> WorkAt {
         work: WorkToLose {
             uncommitted,
             unpushed: 0,
+            only_tagged: 0,
         },
         nested: Vec::new(),
     }

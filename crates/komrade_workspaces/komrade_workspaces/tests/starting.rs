@@ -583,6 +583,7 @@ fn a_workspace_of_several_repositories_has_one_branch_and_ends_with_the_director
             work: WorkToLose {
                 uncommitted: 1,
                 unpushed: 0,
+                only_tagged: 0,
             },
             nested: Vec::new(),
         })

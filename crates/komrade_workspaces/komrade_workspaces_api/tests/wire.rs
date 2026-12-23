@@ -378,6 +378,7 @@ fn the_errors_say_their_case_and_what_would_be_lost() {
                 path: "/git/kp/0.19/authz/platform".into(),
                 uncommitted: 2,
                 unpushed: 0,
+                only_tagged: 0,
             }],
             nested: [
                 ("a", 0, 1),
@@ -385,12 +386,14 @@ fn the_errors_say_their_case_and_what_would_be_lost() {
                 ("c", 0, 0),
                 ("d", 0, 0),
                 ("e", 0, 0),
+                ("tagged", 0, 0),
             ]
             .map(|(name, uncommitted, unpushed)| NestedRepository {
                 path: format!("/git/kp/0.19/authz/platform/target/{name}").into(),
                 work: NestedWork::Read {
                     uncommitted,
                     unpushed,
+                    only_tagged: usize::from(name == "tagged"),
                 },
             })
             .into_iter()
@@ -417,6 +420,8 @@ fn the_errors_say_their_case_and_what_would_be_lost() {
         "the workspace `kp/0.19/authz` did not end. Agree to lose this work: `/git/kp/0.19/authz/platform` has 2 files \
          not committed and 0 commits on no remote. Agree to lose these nested git repositories: \
          `/git/kp/0.19/authz/platform/target/a` has 0 files not committed and 1 commits on no remote; \
+         `/git/kp/0.19/authz/platform/target/tagged` has 0 files not committed and 0 commits on no remote, and 1 commits \
+         that only a tag holds, which may be on no remote; \
          `/git/kp/0.19/authz/platform/target/f` could not be read (no git repository); nothing would be lost with \
          `/git/kp/0.19/authz/platform/target/b`, `/git/kp/0.19/authz/platform/target/c`, \
          `/git/kp/0.19/authz/platform/target/d` and 1 more. Agree to lose what could not be read at `/git/kp/0.19/authz/web` \
@@ -431,13 +436,15 @@ fn the_errors_say_their_case_and_what_would_be_lost() {
                 "path": "/git/kp/0.19/authz/platform",
                 "uncommitted": 2,
                 "unpushed": 0,
+                "only_tagged": 0,
             }],
             "nested": [
-                { "path": "/git/kp/0.19/authz/platform/target/a", "uncommitted": 0, "unpushed": 1 },
-                { "path": "/git/kp/0.19/authz/platform/target/b", "uncommitted": 0, "unpushed": 0 },
-                { "path": "/git/kp/0.19/authz/platform/target/c", "uncommitted": 0, "unpushed": 0 },
-                { "path": "/git/kp/0.19/authz/platform/target/d", "uncommitted": 0, "unpushed": 0 },
-                { "path": "/git/kp/0.19/authz/platform/target/e", "uncommitted": 0, "unpushed": 0 },
+                { "path": "/git/kp/0.19/authz/platform/target/a", "uncommitted": 0, "unpushed": 1, "only_tagged": 0 },
+                { "path": "/git/kp/0.19/authz/platform/target/b", "uncommitted": 0, "unpushed": 0, "only_tagged": 0 },
+                { "path": "/git/kp/0.19/authz/platform/target/c", "uncommitted": 0, "unpushed": 0, "only_tagged": 0 },
+                { "path": "/git/kp/0.19/authz/platform/target/d", "uncommitted": 0, "unpushed": 0, "only_tagged": 0 },
+                { "path": "/git/kp/0.19/authz/platform/target/e", "uncommitted": 0, "unpushed": 0, "only_tagged": 0 },
+                { "path": "/git/kp/0.19/authz/platform/target/tagged", "uncommitted": 0, "unpushed": 0, "only_tagged": 1 },
                 { "path": "/git/kp/0.19/authz/platform/target/f", "not_read": "no git repository" },
             ],
             "not_read": [{ "path": "/git/kp/0.19/authz/web", "reason": "its clone is gone" }],

@@ -3,6 +3,7 @@
 //! The core calls none of it: it says what to do in its outputs, and the edge does it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use komrade_kernel::{BranchName, FactoryName, RemoteUrl, Repository, WorkspaceAddress};
@@ -275,8 +276,28 @@ pub enum MakeWorktreeError {
 pub struct WorkToLose {
     /// The files that are changed or new, and not committed. One that git ignores does not count.
     pub uncommitted: usize,
-    /// The commits of what is checked out that are on no remote.
+    /// The commits of what is checked out that are on no remote. In a submodule, those of every branch, stash and tag.
     pub unpushed: usize,
+    /// The commits that only a tag holds, in a clone that would go too: its remote may have the tag, and git does not
+    /// know.
+    pub only_tagged: usize,
+}
+
+impl fmt::Display for WorkToLose {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} files not committed, {} commits on no remote",
+            self.uncommitted, self.unpushed
+        )?;
+        match self.only_tagged {
+            0 => Ok(()),
+            only_tagged => write!(
+                f,
+                ", {only_tagged} commits that only a tag holds, which may be on no remote"
+            ),
+        }
+    }
 }
 
 impl WorkToLose {
@@ -342,10 +363,8 @@ pub enum IfWorkIsLost {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RemoveWorktreeError {
     #[error(
-        "work in `{}` would be lost: {} files not committed, {} commits on no remote",
-        path.display(),
-        work.uncommitted,
-        work.unpushed
+        "work in `{}` would be lost: {work}",
+        path.display()
     )]
     WorkWouldBeLost { path: PathBuf, work: WorkToLose },
     /// Nobody agreed to lose it: I was not told of it, or did not name it.

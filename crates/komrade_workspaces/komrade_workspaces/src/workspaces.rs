@@ -407,14 +407,7 @@ pub struct ToGiveUp {
 
 impl fmt::Display for ToGiveUp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let holds = |path: &Path, work: &WorkToLose| {
-            format!(
-                "`{}` holds {} files not committed and {} commits on no remote",
-                path.display(),
-                work.uncommitted,
-                work.unpushed
-            )
-        };
+        let holds = |path: &Path, work: &WorkToLose| format!("`{}` holds {work}", path.display());
         let work = self.work.iter().map(|at| holds(&at.path, &at.work));
         let nested = self.nested.iter().map(|it| match &it.work {
             Ok(work) => format!("the git repository {}", holds(&it.path, work)),

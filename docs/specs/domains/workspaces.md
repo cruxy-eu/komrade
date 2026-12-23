@@ -367,7 +367,9 @@ stateDiagram-v2
   Git says nothing of what it ignores, and names a repository that it does not ignore as one file, so its work would go unseen.
   One without work is named too, also when a tool or a build put it there.
   One that cannot be read is said to be so, and so is a directory that cannot be searched.
-  A submodule is none: its work is looked at with the worktree's.
+  A submodule is none: its work is looked at with the worktree's, its stashes and tags too.
+  A commit that only a tag holds is unpushed in a clone without a remote, and is said apart in one with a remote, which may have the tag: git does not know.
+  I am asked about those too, in a nested clone as in a submodule.
   A repository that was added to git without a submodule is one.
 - **komrade looks for them again right before the first file goes**, also when the removal is forced, and one that I did not name keeps the worktree.
 - **A workspace in a worktree of another one refuses the end**, whatever I agree to, until I end that one first.

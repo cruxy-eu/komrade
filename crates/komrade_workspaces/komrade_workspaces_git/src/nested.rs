@@ -12,10 +12,13 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use komrade_git::GitError;
-use komrade_git::command::{output_in, unpushed_in_submodules};
+use komrade_git::command::{
+    output_in, unpushed_commits, unpushed_in_clone, unpushed_in_submodules,
+};
 use komrade_workspaces::{Nested, WorkToLose};
 
 use crate::cut_off::{entries, submodules_in};
+use crate::work_of;
 
 /// Something in a worktree that does not go without being named.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -84,7 +87,9 @@ pub(crate) fn read_nested_in(worktree: &Path) -> Result<Vec<Nested>> {
     let nested = nested_in(worktree)?.into_iter().map(|found| {
         let work = match found.kind {
             FoundKind::Checkout => work_in_checkout(&found.path).map_err(|error| error.to_string()),
-            FoundKind::Bare => work_in_bare(&found.path).map_err(|error| error.to_string()),
+            FoundKind::Bare => unpushed_in_clone(&found.path)
+                .map(|commits| work_of(0, commits))
+                .map_err(|error| error.to_string()),
             FoundKind::NotSearched { reason } => Err(reason),
         };
         Nested {
@@ -182,39 +187,15 @@ fn work_in_checkout(path: &Path) -> std::result::Result<WorkToLose, GitError> {
         "--untracked-files=normal",
         "--ignore-submodules=none",
     ];
-    let own = if is_linked(path) {
-        // Its branches stay in its clone. HEAD names no commit in one that has none.
-        match output_in(path, &["rev-parse", "--verify", "--quiet", "HEAD"]) {
-            Ok(_) => lines_in(path, &["rev-list", "HEAD", "--not", "--remotes"])?,
-            Err(_) => 0,
-        }
+    let commits = if is_linked(path) {
+        // Its branches, stashes and tags stay in its clone.
+        unpushed_commits(path)?
     } else {
-        unpushed_in_clone(path)?
+        let mut commits = unpushed_in_clone(path)?;
+        commits += unpushed_in_submodules(path)?;
+        commits
     };
-    Ok(WorkToLose {
-        uncommitted: lines_in(path, &status)?,
-        unpushed: own + unpushed_in_submodules(path)?,
-    })
-}
-
-fn work_in_bare(path: &Path) -> std::result::Result<WorkToLose, GitError> {
-    Ok(WorkToLose {
-        uncommitted: 0,
-        unpushed: unpushed_in_clone(path)?,
-    })
-}
-
-/// The commits of the clone at `path` that are on no remote, on whichever branch or stash. Those of a tag alone do not
-/// count: a remote may have the tag, and git does not know.
-fn unpushed_in_clone(path: &Path) -> std::result::Result<usize, GitError> {
-    let of_its_own = [
-        "rev-list",
-        "--exclude=refs/tags/*",
-        "--all",
-        "--not",
-        "--remotes",
-    ];
-    lines_in(path, &of_its_own)
+    Ok(work_of(lines_in(path, &status)?, commits))
 }
 
 /// Whether the checkout at `path` is a worktree of a clone that is somewhere else.

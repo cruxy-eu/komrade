@@ -598,6 +598,7 @@ fn work_at_authz(uncommitted: usize) -> WorkAt {
         work: WorkToLose {
             uncommitted,
             unpushed: 0,
+            only_tagged: 0,
         },
         nested: Vec::new(),
     }

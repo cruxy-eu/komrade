@@ -142,6 +142,7 @@ fn work_read(uncommitted: usize) -> Input {
         work: WorkToLose {
             uncommitted,
             unpushed: 0,
+            only_tagged: 0,
         },
         nested: Vec::new(),
     };

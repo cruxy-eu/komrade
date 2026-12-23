@@ -588,8 +588,8 @@ The stream carries review's state to its clients, and the bus carries what happe
 { "operation": "remove-workspace", "workspace": "kp/0.19/fix-inbox", "consent": {
     "lose_work": ["/git/kp/0.19/fix-inbox/platform"], "forget": ["/git/kp/0.19/fix-inbox/docs"] } }
 { "error": "consent-needed", "workspace": "kp/0.19/fix-inbox",
-  "work": [{ "path": "/git/kp/0.19/fix-inbox/platform", "uncommitted": 2, "unpushed": 0 }],
-  "nested": [{ "path": "/git/kp/0.19/fix-inbox/platform/target/other", "uncommitted": 0, "unpushed": 1 },
+  "work": [{ "path": "/git/kp/0.19/fix-inbox/platform", "uncommitted": 2, "unpushed": 0, "only_tagged": 0 }],
+  "nested": [{ "path": "/git/kp/0.19/fix-inbox/platform/target/other", "uncommitted": 0, "unpushed": 1, "only_tagged": 0 },
              { "path": "/git/kp/0.19/fix-inbox/platform/target/broken", "not_read": "not a git repository" }],
   "not_read": [{ "path": "/git/kp/0.19/fix-inbox/web", "reason": "its clone is gone" }],
   "not_found": [{ "path": "/git/kp/0.19/fix-inbox/docs", "reason": "its clone may be in `/git/kp/docs`, which cannot be read" }] }
@@ -601,6 +601,7 @@ The stream carries review's state to its clients, and the bus carries what happe
 - **Archiving and removing give up only what `consent` names**, by the path of each worktree and of each repository in one.
   `lose_work` covers what `work`, `nested` and `not_read` list, and `forget` what `not_found` lists; either may be missing, and so may `consent`.
   `nested` lists every other git repository or worktree in the worktrees, ignored or not, with its own work, or with `not_read`, which says why that is not known.
+  `only_tagged` counts the commits that only a tag holds, and that a remote may have.
   Naming a worktree does not name what is nested in it, and what changes later in a path that was named is covered.
   Another workspace in a worktree is `not-ended`, whatever the consent.
 - **`consent-needed` says everything at once**, also what was agreed to already, so one more try with its paths is enough when nothing changed.

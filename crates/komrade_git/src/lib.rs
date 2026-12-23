@@ -60,8 +60,22 @@ pub struct GitStatus {
 pub struct UnsavedWork {
     /// The files that are changed or new, and not committed.
     pub uncommitted: usize,
-    /// The commits of what is checked out that no remote is known to have.
+    pub commits: UnpushedCommits,
+}
+
+/// The commits that no branch of a remote has, as last fetched.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UnpushedCommits {
     pub unpushed: usize,
+    /// Those that only a tag holds, in a repository with a remote: the remote may have the tag, and git does not know.
+    pub only_tagged: usize,
+}
+
+impl std::ops::AddAssign for UnpushedCommits {
+    fn add_assign(&mut self, other: Self) {
+        self.unpushed += other.unpushed;
+        self.only_tagged += other.only_tagged;
+    }
 }
 
 /// A worktree of a repository: the main one, if the repository is not bare,

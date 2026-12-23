@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use komrade_workspaces::{
     AtPath, BranchStart, Checkouts, FoundBareClone, FoundWorktree, IfWorkIsLost, MakeCloneError,
-    MakeWorktreeError, Nested, ReadWorktreeError, RemoveWorktreeError, Taken, WorkToLose,
+    MakeWorktreeError, Nested, ReadWorktreeError, RemoveWorktreeError, Taken, WorkAt, WorkToLose,
     WorktreeKind, WorktreeToMake,
 };
 use komrade_workspaces_git::GitCheckouts;
@@ -276,6 +276,7 @@ async fn a_half_made_worktree_with_a_file_or_a_branch_of_somebody_else_stays() {
         let work = WorkToLose {
             uncommitted: 1,
             unpushed: 0,
+            only_tagged: 0,
         };
 
         let made = GitCheckouts.make(&slow.again()).await;
@@ -622,6 +623,7 @@ async fn a_change_in_a_submodule_is_work_also_when_its_removal_stopped_half_way(
     let one = WorkToLose {
         uncommitted: 1,
         unpushed: 0,
+        only_tagged: 0,
     };
     let would_be_lost = || {
         Err(RemoveWorktreeError::WorkWouldBeLost {
@@ -722,6 +724,7 @@ async fn a_commit_in_a_submodule_since_its_removal_stopped_is_work_when_no_remot
             work: WorkToLose {
                 uncommitted: 0,
                 unpushed: 1,
+                only_tagged: 0,
             },
         })
     );
@@ -784,6 +787,7 @@ fn work(uncommitted: usize, unpushed: usize) -> WorkToLose {
     WorkToLose {
         uncommitted,
         unpushed,
+        only_tagged: 0,
     }
 }
 
@@ -952,6 +956,111 @@ async fn every_nested_repository_is_told_with_its_own_work_and_each_has_to_be_na
     assert!(are_kept);
     assert_eq!(forced, Ok(()));
     assert!(!path.exists());
+}
+
+/// Leaves a commit in the repository at `path` that only the new tag `name` holds.
+fn commit_only_tagged(path: &Path, name: &str) {
+    git(path, &["switch", "--quiet", "--detach"]);
+    commit(path, name);
+    git(path, &["tag", name]);
+    git(path, &["switch", "--quiet", "--detach", "HEAD~1"]);
+}
+
+#[tokio::test]
+async fn commits_that_only_a_tag_holds_are_told_of_a_nested_repository() {
+    let machine = machine_that_ignores();
+    let path = machine.make("authz", "feat/authz").await;
+    let [alone, cloned] = ["ignored/alone", "ignored/cloned"].map(|below| path.join(below));
+    repository_at(&alone);
+    let target = cloned.to_str().expect("a path");
+    let origin = machine.origin.to_str().expect("a path");
+    git(&path, &["clone", "--quiet", origin, target]);
+    let before = GitCheckouts
+        .work_in(&path, &machine.factory)
+        .await
+        .expect("read");
+    for repository in [&alone, &cloned] {
+        commit_only_tagged(repository, "v1");
+    }
+
+    let after = GitCheckouts
+        .work_in(&path, &machine.factory)
+        .await
+        .expect("read");
+
+    let told = |at: WorkAt| at.nested.into_iter().map(|it| it.work).collect::<Vec<_>>();
+    assert_eq!(told(before), [Ok(work(0, 1)), Ok(work(0, 0))]);
+    let only_tagged = WorkToLose {
+        only_tagged: 1,
+        ..WorkToLose::default()
+    };
+    // The one without a remote has its tag from nowhere else.
+    assert_eq!(told(after), [Ok(work(0, 2)), Ok(only_tagged)]);
+}
+
+#[tokio::test]
+async fn a_stash_and_a_commit_that_only_a_tag_holds_in_a_submodule_are_work_of_its_worktree() {
+    let machine = Machine::new();
+    let lib = machine.factory.with_file_name("lib");
+    repository_at(&lib);
+    fs::write(lib.join("file"), "text").expect("written");
+    git(&lib, &["add", "--all"]);
+    commit(&lib, "a file");
+    let url = lib.to_str().expect("a path");
+    let from_disk = ["-c", "protocol.file.allow=always", "submodule", "--quiet"];
+    git(
+        &machine.origin,
+        &[&from_disk[..], &["add", url, "lib"]].concat(),
+    );
+    commit(&machine.origin, "a submodule");
+    git(&machine.at("main"), &["fetch", "--quiet"]);
+
+    for (name, expected) in [
+        ("untouched", WorkToLose::default()),
+        // A stash is two commits.
+        ("stashed", work(0, 2)),
+        (
+            "tagged",
+            WorkToLose {
+                only_tagged: 1,
+                ..WorkToLose::default()
+            },
+        ),
+    ] {
+        let path = machine.make(name, &format!("feat/{name}")).await;
+        git(&path, &[&from_disk[..], &["update", "--init"]].concat());
+        let lib = path.join("lib");
+        match name {
+            "stashed" => {
+                fs::write(lib.join("file"), "changed").expect("written");
+                git(&lib, &["stash", "--quiet"]);
+            }
+            "tagged" => commit_only_tagged(&lib, "v1"),
+            _ => {}
+        }
+
+        let at = GitCheckouts
+            .work_in(&path, &machine.factory)
+            .await
+            .expect("read");
+        let removed = GitCheckouts
+            .remove(
+                &path,
+                &machine.factory,
+                IfWorkIsLost::Refuse,
+                &BTreeSet::new(),
+            )
+            .await;
+
+        assert_eq!((at.work, at.nested), (expected, Vec::new()), "{name}");
+        let lost = Err(RemoveWorktreeError::WorkWouldBeLost {
+            path: path.clone(),
+            work: expected,
+        });
+        let is_kept = !expected.is_none();
+        assert_eq!(removed, if is_kept { lost } else { Ok(()) }, "{name}");
+        assert_eq!(lib.join(".git").exists(), is_kept, "{name}");
+    }
 }
 
 #[tokio::test]
@@ -1134,6 +1243,7 @@ async fn a_removal_that_stopped_half_way_goes_on_and_keeps_a_file_that_came_sinc
             work: WorkToLose {
                 uncommitted: 1,
                 unpushed: 0,
+                only_tagged: 0,
             },
         })
     );
@@ -1402,6 +1512,7 @@ async fn a_worktree_with_work_that_is_nowhere_else_is_only_removed_when_told_to_
     let work = WorkToLose {
         uncommitted: 1,
         unpushed: 1,
+        only_tagged: 0,
     };
 
     assert_eq!(
