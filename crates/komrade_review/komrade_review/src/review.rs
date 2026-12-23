@@ -129,10 +129,10 @@ pub enum Input {
         change: ChangeId,
         commit: CommitId,
     },
-    /// The forge answered the [question](Output::AskMergedFrom) of that number, or gave no answer in time.
-    /// An answer that arrives after that is taken too: review keeps what it says.
+    /// The forge answered the [question](Output::AskMergedFrom) that was asked for the request `id`, or gave no answer
+    /// in time. An answer that arrives after that is taken too: review keeps what it says.
     MergedFromAnswered {
-        question: u64,
+        id: RequestId,
         change: ChangeId,
         answer: Result<MergedBranch, FeedError>,
     },
@@ -161,9 +161,10 @@ pub enum Output {
         host: ForgeHost,
         branches: Vec<ChangeId>,
     },
-    /// Ask the feed of the forge of `change` at once what was merged from its branch, also while it rests, and hand
-    /// the answer back as [`Input::MergedFromAnswered`]. Someone waits, so the edge gives the forge a short time.
-    AskMergedFrom { question: u64, change: ChangeId },
+    /// Ask the feed of the forge of `change` at once what was merged from its branch, also while it rests, for the
+    /// one who asked under the number `id`, and hand the answer back as [`Input::MergedFromAnswered`].
+    /// Someone waits, so the edge gives the forge a short time.
+    AskMergedFrom { id: RequestId, change: ChangeId },
     /// Answer the one who asked whether a commit was merged, under that number.
     AnswerMergedAt { id: RequestId, answer: MergedAt },
     /// Ask review's clones for the commits and the diff of one head of `change`, fetching it when it is not there,
@@ -236,10 +237,8 @@ pub struct Review {
     looked_at: BTreeMap<ForgeHost, BTreeSet<PullRequestId>>,
     /// The branches that the feed of each forge was last told to look for merges of.
     looked_for: BTreeMap<ForgeHost, BTreeSet<ChangeId>>,
-    /// The question about each branch that someone waits for the answer of.
-    merge_questions: BTreeMap<ChangeId, MergeQuestion>,
-    /// How many of those questions were asked, which numbers the next one.
-    merge_questions_asked: u64,
+    /// Who waits for their forge to say whether a commit was merged: the change and the commit that they asked about.
+    ask_merged: BTreeMap<RequestId, (ChangeId, CommitId)>,
     /// The changes review knows: what its events are about.
     changes: KnownChanges,
     /// What each known change is now, with no head that counts, so with no read state.
@@ -249,14 +248,6 @@ pub struct Review {
     files: BTreeMap<ChangeId, ChangeFiles>,
     /// The changes whose files are held and that nobody follows any more, the one that was let go last at the end.
     let_go: VecDeque<ChangeId>,
-}
-
-/// A question to a forge about what was merged from one branch, and who waits for its answer.
-#[derive(Debug, Clone)]
-struct MergeQuestion {
-    number: u64,
-    /// Each one who asked, with the commit they asked about.
-    waiting: Vec<(RequestId, CommitId)>,
 }
 
 /// What review knows of its changes, to read: a view that changes nothing.
@@ -365,8 +356,7 @@ impl Review {
             counted: BTreeMap::new(),
             looked_at: BTreeMap::new(),
             looked_for: BTreeMap::new(),
-            merge_questions: BTreeMap::new(),
-            merge_questions_asked: 0,
+            ask_merged: BTreeMap::new(),
             changes: KnownChanges::default(),
             contents: BTreeMap::new(),
             files: BTreeMap::new(),
@@ -418,12 +408,8 @@ impl Review {
             Input::MergedAtAsked { id, change, commit } => {
                 self.asked_whether_merged(id, change, commit, &mut outputs);
             }
-            Input::MergedFromAnswered {
-                question,
-                change,
-                answer,
-            } => {
-                self.merged_from_answered(question, &change, answer, &mut outputs);
+            Input::MergedFromAnswered { id, change, answer } => {
+                self.merged_from_answered(id, &change, answer, &mut outputs);
             }
             Input::FeedFailed { host, error } => {
                 self.told_by(&host, &mut outputs, |known| known.failed(error, now));
@@ -980,8 +966,10 @@ impl Review {
         }));
     }
 
-    /// Answers from what is known when that says that `commit` was merged, and asks the forge otherwise: once for
-    /// everyone who waits for the same branch.
+    /// Answers from what is known when that says that `commit` was merged, and asks the forge otherwise.
+    ///
+    /// Everyone who asks has a question of their own: an older one can have been answered before the merge that they
+    /// ask about, and has used up a part of its time.
     fn asked_whether_merged(
         &mut self,
         id: RequestId,
@@ -989,66 +977,56 @@ impl Review {
         commit: CommitId,
         outputs: &mut Vec<Output>,
     ) {
-        let known = self.changes().merged_at(&change, &commit).cloned();
-        let answer = match known {
-            Some(merged) => MergedAt::Merged(merged),
-            None if !self.known.contains_key(&ForgeHost::of(&change.repository)) => {
-                MergedAt::NoForge
-            }
-            None => {
-                if let Some(question) = self.merge_questions.get_mut(&change) {
-                    question.waiting.push((id, commit));
-                    return;
-                }
-                self.merge_questions_asked += 1;
-                let number = self.merge_questions_asked;
-                let question = MergeQuestion {
-                    number,
-                    waiting: vec![(id, commit)],
-                };
-                self.merge_questions.insert(change.clone(), question);
-                outputs.push(Output::AskMergedFrom {
-                    question: number,
-                    change,
-                });
-                return;
-            }
-        };
-        outputs.push(Output::AnswerMergedAt { id, answer });
+        if let Some(merged) = self.changes().merged_at(&change, &commit) {
+            let answer = MergedAt::Merged(merged.clone());
+            outputs.push(Output::AnswerMergedAt { id, answer });
+        } else if self.known.contains_key(&ForgeHost::of(&change.repository)) {
+            self.ask_merged.insert(id, (change.clone(), commit));
+            outputs.push(Output::AskMergedFrom { id, change });
+        } else {
+            let answer = MergedAt::NoForge;
+            outputs.push(Output::AnswerMergedAt { id, answer });
+        }
     }
 
     /// Keeps what the forge said was merged from the branch of `change`, whether a checkout is known to have it or not,
-    /// and answers everyone who waits for that question. What is kept is saved before anyone is answered.
+    /// and answers the one whose question it was, and everyone else who asked about a commit that is known to be
+    /// merged now: a merge is never taken back. What is kept is saved before anyone is answered.
     fn merged_from_answered(
         &mut self,
-        question: u64,
+        id: RequestId,
         change: &ChangeId,
         answer: Result<MergedBranch, FeedError>,
         outputs: &mut Vec<Output>,
     ) {
-        let waiting = match self.merge_questions.get(change) {
-            Some(asked) if asked.number == question => self
-                .merge_questions
-                .remove(change)
-                .map(|asked| asked.waiting)
-                .unwrap_or_default(),
-            _ => Vec::new(),
-        };
         let without_a_merge = match answer {
             Ok(branch) => {
                 let mut commits = self.checked_out_at().remove(change).unwrap_or_default();
-                commits.extend(waiting.iter().map(|(_, commit)| commit.clone()));
+                commits.extend(
+                    self.ask_merged
+                        .values()
+                        .filter(|(asked, _)| asked == change)
+                        .map(|(_, commit)| commit.clone()),
+                );
                 let host = ForgeHost::of(&change.repository);
                 self.merged(&host, vec![(branch, commits)], outputs);
                 MergedAt::NotMerged
             }
             Err(error) => MergedAt::NotAnswered { error },
         };
-        for (id, commit) in waiting {
-            let answer = match self.changes().merged_at(change, &commit) {
-                Some(merged) => MergedAt::Merged(merged.clone()),
-                None => without_a_merge.clone(),
-            };
+        let answers: Vec<(RequestId, MergedAt)> = self
+            .ask_merged
+            .iter()
+            .filter(|(_, (asked, _))| asked == change)
+            .filter_map(
+                |(waiting, (_, commit))| match self.changes().merged_at(change, commit) {
+                    Some(merged) => Some((*waiting, MergedAt::Merged(merged.clone()))),
+                    None => (*waiting == id).then(|| (id, without_a_merge.clone())),
+                },
+            )
+            .collect();
+        for (id, answer) in answers {
+            self.ask_merged.remove(&id);
             outputs.push(Output::AnswerMergedAt { id, answer });
         }
     }

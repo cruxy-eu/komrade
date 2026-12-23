@@ -267,14 +267,10 @@ fn asked(scene: &Scene, id: u64, commit: &str) -> Input {
     }
 }
 
-/// The forge answers `question` about [`BRANCH`].
-fn answered(
-    scene: &Scene,
-    question: u64,
-    answer: Result<Vec<MergedPullRequest>, FeedError>,
-) -> Input {
+/// The forge answers the question about [`BRANCH`] that was asked for the request `id`.
+fn answered(scene: &Scene, id: u64, answer: Result<Vec<MergedPullRequest>, FeedError>) -> Input {
     Input::MergedFromAnswered {
-        question,
+        id: RequestId::new(id),
         change: one(scene),
         answer: answer.map(|pull_requests| MergedBranch {
             change: one(scene),
@@ -283,9 +279,9 @@ fn answered(
     }
 }
 
-fn question(scene: &Scene, question: u64) -> Output {
+fn question(scene: &Scene, id: u64) -> Output {
     Output::AskMergedFrom {
-        question,
+        id: RequestId::new(id),
         change: one(scene),
     }
 }
@@ -304,28 +300,40 @@ fn no_answer() -> FeedError {
 }
 
 #[test]
-fn whoever_asks_while_the_merge_is_not_known_shares_one_question_and_what_it_brings_is_kept() {
+fn a_merge_answers_everyone_who_asked_about_it_and_its_absence_only_the_one_whose_question_it_was()
+{
     let scene = Scene::new();
     let mut review = Review::new(Scene::config());
     let the_merge = merged(&scene, NUMBER, HEAD);
+    let is_merged = MergedAt::Merged(the_merge.clone());
 
-    let first = review.handle(asked(&scene, 1, HEAD), scene.at(4));
-    let second = review.handle(asked(&scene, 2, NEXT_HEAD), scene.at(4));
-    let outputs = review.handle(
-        answered(&scene, 1, Ok(vec![the_merge.clone()])),
-        scene.at(4),
-    );
+    for (id, commit) in [(1, HEAD), (2, NEXT_HEAD), (3, HEAD)] {
+        assert_eq!(
+            review.handle(asked(&scene, id, commit), scene.at(4)),
+            [question(&scene, id)]
+        );
+    }
+    let answer = |id| answered(&scene, id, Ok(vec![the_merge.clone()]));
+    let outputs = review.handle(answer(1), scene.at(4));
+    let second = review.handle(answer(2), scene.at(4));
+    let third = review.handle(answer(3), scene.at(4));
 
-    assert_eq!(first, [question(&scene, 1)]);
-    assert_eq!(second, []);
     assert_eq!(said(&outputs), [NUMBER]);
     let known =
         kept(&outputs).expect("it is saved, though no checkout is known to have the branch");
-    let position = |wanted: &Output| outputs.iter().position(|output| output == wanted);
-    let saved = position(&Output::SaveKnownPullRequests(known.clone()));
-    let is_merged = position(&told(1, MergedAt::Merged(the_merge.clone())));
-    assert!(saved < is_merged && saved.is_some(), "{outputs:?}");
-    assert!(outputs.contains(&told(2, MergedAt::NotMerged)));
+    assert_eq!(
+        outputs.first(),
+        Some(&Output::SaveKnownPullRequests(known.clone())),
+        "before anyone is answered"
+    );
+    let answers: Vec<_> = outputs
+        .iter()
+        .filter(|output| matches!(output, Output::AnswerMergedAt { .. }))
+        .cloned()
+        .collect();
+    assert_eq!(answers, [told(1, is_merged.clone()), told(3, is_merged)]);
+    assert_eq!(second, [told(2, MergedAt::NotMerged)]);
+    assert_eq!(third, [], "it was answered");
 
     let mut next_run = Review::new(Scene::config());
     next_run.handle(
@@ -374,4 +382,26 @@ fn a_change_on_a_host_with_no_forge_is_answered_at_once() {
         review.handle(asked(&scene, 1, HEAD), scene.at(0)),
         [told(1, MergedAt::NoForge)]
     );
+}
+
+#[test]
+fn a_merge_of_a_branch_that_no_checkout_has_is_let_go_after_the_same_days() {
+    let scene = Scene::new();
+    let mut review = Review::new(Scene::config());
+    let head = CommitId::new(HEAD).unwrap();
+    review.handle(asked(&scene, 1, HEAD), scene.at(4));
+    let answer = Ok(vec![merged(&scene, NUMBER, HEAD)]);
+    review.handle(answered(&scene, 1, answer), scene.at(4));
+    let first_statement = 5;
+    let keep = ReviewConfig::KEEP_MERGES_DAYS * DAY;
+
+    for minutes in [first_statement, first_statement + keep - 1] {
+        review.handle(scene.stated(minutes, Vec::new()), scene.at(minutes));
+        assert!(review.changes().merged_at(&one(&scene), &head).is_some());
+    }
+    let after = first_statement + keep;
+    let outputs = review.handle(scene.stated(after, Vec::new()), scene.at(after));
+
+    assert_eq!(review.changes().merged_at(&one(&scene), &head), None);
+    assert_eq!(kept(&outputs).unwrap().merges().count(), 0);
 }

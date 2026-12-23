@@ -110,7 +110,7 @@ Review holds a **summary** of every open pull request that concerns me:
 - **Review holds open pull requests only.**
   A pull request that is merged or closed leaves with the next delivery of its forge.
   Its change stays for as long as a worktree has its branch.
-- **Review learns which pull requests were merged from the branches that my checkouts have**, whoever opened them: the number, the moment, and the commit the head was at, which is not the commit that merged it.
+- **Review learns which pull requests were merged from the branches that my checkouts have, and from a branch that something I do asks about**, whoever opened them: the number, the moment, and the commit the head was at, which is not the commit that merged it.
   It says `PullRequestMerged` once for each, and the inbox does not show them.
   [Archiving a workspace](workspaces.md#the-life-of-a-workspace) needs it.
 - **Review answers whether a change was merged at exactly one commit.**
@@ -119,6 +119,7 @@ Review holds a **summary** of every open pull request that concerns me:
   It answers that the commit was merged, that the forge named no such merge, that the forge gave no answer and why, or that the repository has no forge here.
   What the forge says is kept before anyone is answered, so a merge counts offline and after a restart, also of a branch that no checkout is known to have.
   An answer that comes after those five seconds is kept too.
+  Everyone who asks has a question and five seconds of their own: a merge that an older question brings answers them too, but only their own question can say that there is none.
 - **A summary is cheap.**
   It is what an item of the inbox needs.
   The description, the checks one by one and the timeline are [content](reviewing.md#content), read for the pull request I have open.
@@ -717,7 +718,8 @@ What a forge last said about the pull requests that concern me.
 Invariants:
 
 - It holds one delivery, whole: a delivery replaces every open pull request it held.
-- What it holds of the merges of a branch is what every answer named: the last 20 to merge, and each one that a checkout is at, or that someone asked about. No delivery changes it.
+- What it holds of the merges of a branch is what every answer named: the last 20 to merge, and each one that a checkout is at. No delivery changes it.
+  One that someone asked about is kept with them, but no checkout has to be known at its commit: after 20 newer merges of that branch it may be let go, and offline the answer is then a refusal.
 - The merges of a branch go 30 days after the last checkout of it is gone, counted from the first statement without it.
 - A pull request number is there once for each repository.
 - Every summary is of a repository of this forge.

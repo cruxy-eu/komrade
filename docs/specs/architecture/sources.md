@@ -300,6 +300,7 @@ A round is one GraphQL query, and one more for each further page of a list:
 - **How it speaks HTTP is `komrade_github`'s own matter.**
   That crate is where GitHub lives, with the login of `gh`.
   It keeps one HTTP client, and asks `gh auth token` for the token: when it is first asked something, and again after GitHub refused the token it holds.
+  `gh` has ten seconds for it.
   The token stays in memory.
   It does not start `gh` for each question: it reads the status and the headers of an answer to know how long to wait, and it keeps one connection.
   What the session picker reads still goes through `gh`, as before.

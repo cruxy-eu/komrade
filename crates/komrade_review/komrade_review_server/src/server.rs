@@ -561,10 +561,10 @@ impl<C: ReviewContext> Task<C> {
                     forge.source.look_for_merges(branches).await;
                 }
             }
-            Output::AskMergedFrom { question, change } => {
+            Output::AskMergedFrom { id, change } => {
                 tokio::spawn(ask_merged_from(
                     Arc::clone(&self.context),
-                    question,
+                    id,
                     change,
                     self.messages.clone(),
                 ));
@@ -759,7 +759,7 @@ async fn fetch<C: ReviewContext>(
 /// It holds no handle of review while it waits: a forge that never answers does not keep review running.
 async fn ask_merged_from<C: ReviewContext>(
     context: Arc<C>,
-    question: u64,
+    id: RequestId,
     change: ChangeId,
     messages: mpsc::WeakUnboundedSender<Message>,
 ) {
@@ -767,7 +767,7 @@ async fn ask_merged_from<C: ReviewContext>(
         if let Some(messages) = messages.upgrade() {
             // Review may be gone by now, and then nobody waits for the answer.
             let _ = messages.send(Message::Input(Input::MergedFromAnswered {
-                question,
+                id,
                 change: change.clone(),
                 answer,
             }));
@@ -851,23 +851,43 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 mod tests {
     use super::*;
 
+    /// A handle of review, and what its task would take.
+    fn handle() -> (ReviewServer, mpsc::UnboundedReceiver<Message>) {
+        let (messages, task) = mpsc::unbounded_channel();
+        let live = Arc::new(Live {
+            snapshot: Mutex::new(Snapshot {
+                run: RunId::from_random_bits(1),
+                revision: Revision::INITIAL,
+                state: Inbox::default(),
+            }),
+            publisher: Publisher::new(),
+            changes: SubjectPublisher::new(),
+            inboxes: SubjectPublisher::new(),
+        });
+        (ReviewServer { messages, live }, task)
+    }
+
+    #[tokio::test]
+    async fn whoever_waits_to_hear_of_a_merge_when_review_ends_hears_that_it_is_gone() {
+        let (review, mut task) = handle();
+        let change = ChangeId {
+            repository: "example.com/acme/widgets".parse().expect("a repository"),
+            branch: komrade_review::BranchName::new("feature/one").expect("a branch"),
+        };
+        let commit = CommitId::new(&"1".repeat(40)).expect("a commit");
+        let asked = tokio::spawn(async move { review.merged_at(change, commit).await });
+
+        let taken = task.recv().await;
+        assert!(matches!(taken, Some(Message::MergedAt(..))));
+        drop((taken, task));
+
+        assert_eq!(asked.await.expect("the question ends"), None);
+    }
+
     #[tokio::test]
     async fn review_whose_task_is_gone_answers_an_operation_and_a_follower_as_unavailable() {
-        let (messages, task) = mpsc::unbounded_channel();
+        let (review, task) = handle();
         drop(task);
-        let review = ReviewServer {
-            messages,
-            live: Arc::new(Live {
-                snapshot: Mutex::new(Snapshot {
-                    run: RunId::from_random_bits(1),
-                    revision: Revision::INITIAL,
-                    state: Inbox::default(),
-                }),
-                publisher: Publisher::new(),
-                changes: SubjectPublisher::new(),
-                inboxes: SubjectPublisher::new(),
-            }),
-        };
 
         let reply = review
             .carry_out(ReviewOperation::Refresh(Refresh::default()))
