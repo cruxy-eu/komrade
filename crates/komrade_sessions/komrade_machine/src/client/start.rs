@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use komrade_git::GitBackend;
-use komrade_session::{Answer, Owner, Request, Session, SessionId, Show, StartSession};
+use komrade_session::{Answer, Called, Owner, Request, Session, SessionId, Show, StartSession};
 use nanoid::nanoid;
 
 use crate::client::Context;
@@ -115,6 +115,7 @@ pub(in crate::client) async fn start_session<C: Context>(
 
     let request = Request::Start(StartSession {
         id: new_session_id(),
+        called: Called::AfterDirectory,
         directory: worktree.path,
         branch: worktree.branch,
         prompt: prompt.to_owned(),

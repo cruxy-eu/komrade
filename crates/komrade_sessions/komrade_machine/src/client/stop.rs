@@ -2,7 +2,9 @@ use komrade_git::GitBackend;
 use komrade_session::{Caller, Session, TerminalName, TerminalState};
 
 use crate::client::Context;
-use crate::client::remove::{IfWorkIsLost, RemoveSessionError, remove};
+use crate::client::remove::{
+    IfWorkIsLost, RemoveSessionError, read_again, refuse_with_guests, remove,
+};
 use crate::client::run::Run;
 
 #[derive(thiserror::Error, Debug)]
@@ -64,13 +66,19 @@ pub(in crate::client) async fn stop_session<C: Context>(
     opts: StopSessionOpts,
 ) -> Result<StopSessionOutput, StopSessionError> {
     let mut run = load(ctx).await?;
-    let session = in_session(&run, &opts.caller)?;
+    let mut session = in_session(&run, &opts.caller)?;
+    let mut caller = opts.caller;
+    refuse_with_guests(&run, &session).map_err(|error| StopSessionError::RemoveFailed { error })?;
     let at_risk = at_risk(ctx, &run, &session)?;
     if !at_risk.is_nothing()
         && let WhenWorkWouldBeLost::Ask(ask) = opts.when_work_would_be_lost
-        && !ask(&session, &at_risk)
     {
-        return Err(StopSessionError::Cancelled);
+        if !ask(&session, &at_risk) {
+            return Err(StopSessionError::Cancelled);
+        }
+        (run, session, caller) = read_again(ctx, &session, caller)
+            .await
+            .map_err(|error| StopSessionError::RemoveFailed { error })?;
     }
 
     // What was at risk is given up by now, so the removal checks nothing
@@ -80,7 +88,7 @@ pub(in crate::client) async fn stop_session<C: Context>(
     } else {
         IfWorkIsLost::LoseIt
     };
-    match remove(ctx, &mut run, session, if_work_is_lost, opts.caller).await {
+    match remove(ctx, &mut run, session, if_work_is_lost, caller).await {
         Ok(output) => Ok(StopSessionOutput {
             session: output.session,
         }),
@@ -123,7 +131,7 @@ fn at_risk<C: Context>(
     run: &Run<'_, C>,
     session: &Session,
 ) -> Result<AtRisk, StopSessionError> {
-    if run.sessions.state_of(session) == TerminalState::Gone {
+    if !session.made_worktree() || run.sessions.state_of(session) == TerminalState::Gone {
         return Ok(AtRisk {
             uncommitted_changes: false,
             unpushed_commits: false,

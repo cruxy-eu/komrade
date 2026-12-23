@@ -3,22 +3,23 @@
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
-use komrade_kernel::SessionId;
+use komrade_kernel::{SessionId, SessionName};
 
 use crate::owner::Owner;
+use crate::place::Place;
 use crate::terminal::TerminalName;
 
 /// A session: a terminal in a directory, which runs on this machine.
 ///
 /// It is the aggregate root of the sessions, and what [`SessionStore`](crate::SessionStore) keeps.
-/// Today every session is a free one, in the worktree it was started for:
-/// its branch, its prompt and where it was started from go to its workspace with step A4 of the plan.
+/// A session is started in a directory it is handed, or in a worktree that was made for it.
+/// The second kind has the branch of that worktree, and goes with the old factory: see [`Session::made_worktree`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
     pub id: SessionId,
-    /// The directory it runs in: the worktree it was started for.
+    /// The directory it runs in.
     pub path: PathBuf,
-    /// The branch its worktree has.
+    /// The branch of the worktree that was made for it. Empty when none was: it was handed its directory.
     pub branch: String,
     /// What it was started for, in words.
     pub prompt: String,
@@ -30,6 +31,12 @@ pub struct Session {
     /// The name of its terminal, which it was handed when it started.
     /// `None` for a session that was kept before it had one: its terminal is then named after its directory.
     pub terminal: Option<TerminalName>,
+    /// Where it lives, as far as its record says. [`Place::Free`] also stands for a place that an older komrade
+    /// dropped from the record: [`Sessions::place_of`](crate::Sessions::place_of) works it out from the directory.
+    pub place: Place,
+    /// Its name in its place, when it was given one.
+    /// `None` for a session named after its directory: it is called what its terminal is.
+    pub name: Option<SessionName>,
     /// Who started it. Starting again with the same owner gives this session.
     pub owner: Option<Owner>,
 }
@@ -61,6 +68,15 @@ impl Session {
             .unwrap_or_else(|| TerminalName::for_directory(&self.path))
     }
 
+    /// Whether its directory is a worktree that was made for it, which removing the session removes too.
+    /// A session that was handed its directory leaves it alone.
+    ///
+    /// Its branch says so, and not a key of its own, because an older komrade keeps the branch when it writes the
+    /// record again, and would drop the key. A session with no branch is one that an older komrade does not read.
+    pub fn made_worktree(&self) -> bool {
+        !self.branch.is_empty()
+    }
+
     /// Whether it runs in `directory`.
     pub fn is_in(&self, directory: &Path) -> bool {
         self.path == directory
@@ -78,6 +94,8 @@ pub struct SessionBuilder {
     source_path: Option<PathBuf>,
     source_branch: Option<String>,
     terminal: Option<TerminalName>,
+    place: Place,
+    name: Option<SessionName>,
     owner: Option<Owner>,
 }
 
@@ -122,6 +140,16 @@ impl SessionBuilder {
         self
     }
 
+    pub fn place(mut self, place: Place) -> Self {
+        self.place = place;
+        self
+    }
+
+    pub fn name(mut self, name: SessionName) -> Self {
+        self.name = Some(name);
+        self
+    }
+
     pub fn owner(mut self, owner: impl Into<Owner>) -> Self {
         self.owner = Some(owner.into());
         self
@@ -142,6 +170,8 @@ impl SessionBuilder {
             source_path: self.source_path,
             source_branch: self.source_branch,
             terminal: self.terminal,
+            place: self.place,
+            name: self.name,
             owner: self.owner,
         }
     }

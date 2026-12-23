@@ -1,8 +1,10 @@
 //! What a terminal is called, and the names that the sessions hand out.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
+
+use crate::lobby::Lobby;
 
 /// The name of a terminal on this machine: the tmux session of a session, as `fix-login` or `komrade-lobby`.
 ///
@@ -31,14 +33,15 @@ impl TerminalName {
     }
 
     /// This name, or the first of `<name>-2`, `<name>-3`, … that is not `taken`:
-    /// another repository may have a worktree of the same name.
-    pub fn free_among(&self, taken: &BTreeSet<TerminalName>) -> Self {
-        if !taken.contains(self) {
+    /// another repository may have a worktree of the same name. The lobby's name is never free.
+    pub fn free_among<T>(&self, taken: &BTreeMap<TerminalName, T>) -> Self {
+        let is_free = |name: &Self| !taken.contains_key(name) && *name != Lobby::name();
+        if is_free(self) {
             return self.clone();
         }
         (2..)
             .map(|suffix| Self(format!("{}-{suffix}", self.0)))
-            .find(|name| !taken.contains(name))
+            .find(is_free)
             .expect("a finite set leaves a suffix free")
     }
 }
@@ -85,14 +88,22 @@ mod tests {
     fn a_name_that_is_free_is_kept() {
         let name = TerminalName::new("fix-login");
 
-        assert_eq!(name.free_among(&BTreeSet::new()), name);
+        assert_eq!(name.free_among(&BTreeMap::<_, ()>::new()), name);
+    }
+
+    #[test]
+    fn the_name_of_the_lobby_is_never_free() {
+        assert_eq!(
+            Lobby::name().free_among(&BTreeMap::<_, ()>::new()),
+            TerminalName::new("komrade-lobby-2")
+        );
     }
 
     #[test]
     fn a_name_that_is_taken_gets_the_first_free_number() {
-        let taken = BTreeSet::from([
-            TerminalName::new("fix-login"),
-            TerminalName::new("fix-login-2"),
+        let taken = BTreeMap::from([
+            (TerminalName::new("fix-login"), ()),
+            (TerminalName::new("fix-login-2"), ()),
         ]);
 
         assert_eq!(

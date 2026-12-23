@@ -3,7 +3,7 @@
 //! The core calls neither: it says what to ask in its outputs, and the edge asks.
 //! The traits are there so that the edge and every implementation agree on the words.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use komrade_kernel::SessionId;
@@ -35,10 +35,10 @@ pub struct SessionStoreError {
 
 /// The terminals of this machine: tmux sessions on its default server.
 pub trait Terminals: Send + Sync {
-    /// The names of the terminals that are alive.
+    /// The terminals that are alive, each with the directory it was started for.
     fn live(
         &self,
-    ) -> impl Future<Output = Result<BTreeSet<TerminalName>, ListTerminalsError>> + Send;
+    ) -> impl Future<Output = Result<BTreeMap<TerminalName, PathBuf>, ListTerminalsError>> + Send;
 
     /// Starts a terminal, detached.
     fn start(
@@ -53,6 +53,13 @@ pub trait Terminals: Send + Sync {
         name: &TerminalName,
         how: Show,
     ) -> impl Future<Output = Result<(), ShowTerminalError>> + Send;
+
+    /// Gives a terminal another name. What runs in it and the clients that show it stay.
+    fn rename(
+        &self,
+        from: &TerminalName,
+        to: &TerminalName,
+    ) -> impl Future<Output = Result<(), RenameTerminalError>> + Send;
 
     /// Shows `to` in every client that shows `from`, so that ending `from` closes no terminal window.
     fn send_clients(
@@ -116,6 +123,14 @@ pub struct StartTerminalError {
 #[error("the terminal `{name}` could not be shown: {reason}")]
 pub struct ShowTerminalError {
     pub name: TerminalName,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the terminal `{from}` could not be renamed to `{to}`: {reason}")]
+pub struct RenameTerminalError {
+    pub from: TerminalName,
+    pub to: TerminalName,
     pub reason: String,
 }
 

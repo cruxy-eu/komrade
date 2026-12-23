@@ -1,13 +1,15 @@
 //! The contracts of the sessions in memory: for tests, and for `komrade-dev`.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 use komrade_kernel::SessionId;
 
 use crate::contracts::{
-    AnnounceError, EndTerminalError, ListTerminalsError, SendClientsError, SessionStore,
-    SessionStoreError, Show, ShowTerminalError, StartTerminal, StartTerminalError, Terminals,
+    AnnounceError, EndTerminalError, ListTerminalsError, RenameTerminalError, SendClientsError,
+    SessionStore, SessionStoreError, Show, ShowTerminalError, StartTerminal, StartTerminalError,
+    Terminals,
 };
 use crate::session::Session;
 use crate::terminal::TerminalName;
@@ -62,6 +64,10 @@ impl SessionStore for MemorySessionStore {
 pub enum TerminalCall {
     Start(StartTerminal),
     Show(TerminalName, Show),
+    Rename {
+        from: TerminalName,
+        to: TerminalName,
+    },
     SendClients {
         from: TerminalName,
         to: TerminalName,
@@ -79,7 +85,7 @@ pub struct MemoryTerminals {
 
 #[derive(Debug, Default)]
 struct State {
-    live: BTreeSet<TerminalName>,
+    live: BTreeMap<TerminalName, PathBuf>,
     calls: Vec<TerminalCall>,
 }
 
@@ -88,11 +94,16 @@ impl MemoryTerminals {
         Self::default()
     }
 
-    /// Terminals of which `names` are alive from the start.
-    pub fn with_live<N: Into<TerminalName>>(names: impl IntoIterator<Item = N>) -> Self {
+    /// Terminals that are alive from the start, each by its name and the directory it was started for.
+    pub fn with_live<N: Into<TerminalName>, D: Into<PathBuf>>(
+        live: impl IntoIterator<Item = (N, D)>,
+    ) -> Self {
         Self {
             state: Mutex::new(State {
-                live: names.into_iter().map(Into::into).collect(),
+                live: live
+                    .into_iter()
+                    .map(|(name, directory)| (name.into(), directory.into()))
+                    .collect(),
                 calls: Vec::new(),
             }),
         }
@@ -111,31 +122,60 @@ impl MemoryTerminals {
 }
 
 impl Terminals for MemoryTerminals {
-    async fn live(&self) -> Result<BTreeSet<TerminalName>, ListTerminalsError> {
+    async fn live(&self) -> Result<BTreeMap<TerminalName, PathBuf>, ListTerminalsError> {
         Ok(self.state().live.clone())
     }
 
     async fn start(&self, start: &StartTerminal) -> Result<(), StartTerminalError> {
         let mut state = self.state();
         state.calls.push(TerminalCall::Start(start.clone()));
-        if !state.live.insert(start.name.clone()) {
+        if state.live.contains_key(&start.name) {
             return Err(StartTerminalError {
                 name: start.name.clone(),
                 reason: "a terminal of that name is alive".to_owned(),
             });
         }
+        state
+            .live
+            .insert(start.name.clone(), start.directory.clone());
         Ok(())
     }
 
     async fn show(&self, name: &TerminalName, how: Show) -> Result<(), ShowTerminalError> {
         let mut state = self.state();
         state.calls.push(TerminalCall::Show(name.clone(), how));
-        if !state.live.contains(name) {
+        if !state.live.contains_key(name) {
             return Err(ShowTerminalError {
                 name: name.clone(),
                 reason: "no terminal has that name".to_owned(),
             });
         }
+        Ok(())
+    }
+
+    async fn rename(
+        &self,
+        from: &TerminalName,
+        to: &TerminalName,
+    ) -> Result<(), RenameTerminalError> {
+        let mut state = self.state();
+        state.calls.push(TerminalCall::Rename {
+            from: from.clone(),
+            to: to.clone(),
+        });
+        let failed = |reason: &str| RenameTerminalError {
+            from: from.clone(),
+            to: to.clone(),
+            reason: reason.to_owned(),
+        };
+        if state.live.contains_key(to) {
+            return Err(failed("a terminal of that name is alive"));
+        }
+        let directory = state
+            .live
+            .remove(from)
+            .ok_or_else(|| failed("no terminal has that name"))?;
+        state.live.insert(to.clone(), directory);
         Ok(())
     }
 
@@ -161,7 +201,7 @@ impl Terminals for MemoryTerminals {
     async fn end(&self, name: &TerminalName) -> Result<(), EndTerminalError> {
         let mut state = self.state();
         state.calls.push(TerminalCall::End(name.clone()));
-        if !state.live.remove(name) {
+        if state.live.remove(name).is_none() {
             return Err(EndTerminalError {
                 name: name.clone(),
                 reason: "no terminal has that name".to_owned(),

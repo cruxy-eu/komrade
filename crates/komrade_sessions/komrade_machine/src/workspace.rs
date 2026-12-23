@@ -281,10 +281,10 @@ impl WorkspaceWorktree {
             .find(|name| backend.connect(name).is_err())
             .unwrap_or_else(|| {
                 let taken = backend
-                    .names()
+                    .alive()
                     .unwrap_or_default()
-                    .iter()
-                    .map(crate::terminals::terminal_name)
+                    .into_iter()
+                    .map(|pty| (crate::terminals::terminal_name(&pty.name), pty.directory))
                     .collect();
                 let free = crate::terminals::terminal_name(&longest).free_among(&taken);
                 crate::terminals::pty_name(&free)

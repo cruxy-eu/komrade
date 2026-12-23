@@ -2,12 +2,14 @@
 //!
 //! [`PtyTerminals`] fills [`Terminals`] of `komrade_session`. It translates, and decides nothing.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use komrade_pty::{Pty, PtyBackend, PtyName};
 use komrade_session::{
-    AnnounceError, EndTerminalError, ListTerminalsError, Runs, SendClientsError, Show,
-    ShowTerminalError, StartTerminal, StartTerminalError, TerminalName, Terminals,
+    AnnounceError, EndTerminalError, ListTerminalsError, RenameTerminalError, Runs,
+    SendClientsError, Show, ShowTerminalError, StartTerminal, StartTerminalError, TerminalName,
+    Terminals,
 };
 
 /// The terminals of a PTY backend, or none when the machine has no backend.
@@ -43,14 +45,17 @@ pub fn terminal_name(name: &PtyName) -> TerminalName {
 }
 
 impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
-    async fn live(&self) -> Result<BTreeSet<TerminalName>, ListTerminalsError> {
+    async fn live(&self) -> Result<BTreeMap<TerminalName, PathBuf>, ListTerminalsError> {
         let Some(backend) = self.backend else {
-            return Ok(BTreeSet::new());
+            return Ok(BTreeMap::new());
         };
-        let names = backend.names().map_err(|error| ListTerminalsError {
+        let alive = backend.alive().map_err(|error| ListTerminalsError {
             reason: error.to_string(),
         })?;
-        Ok(names.iter().map(terminal_name).collect())
+        Ok(alive
+            .into_iter()
+            .map(|pty| (terminal_name(&pty.name), pty.directory))
+            .collect())
     }
 
     async fn start(&self, start: &StartTerminal) -> Result<(), StartTerminalError> {
@@ -78,6 +83,21 @@ impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
             Show::Attach => pty.attach(),
         };
         shown.map_err(|error| failed(error.to_string()))
+    }
+
+    async fn rename(
+        &self,
+        from: &TerminalName,
+        to: &TerminalName,
+    ) -> Result<(), RenameTerminalError> {
+        let failed = |reason: String| RenameTerminalError {
+            from: from.clone(),
+            to: to.clone(),
+            reason,
+        };
+        let pty = self.pty(from).map_err(failed)?;
+        pty.rename(&pty_name(to))
+            .map_err(|error| failed(error.to_string()))
     }
 
     async fn send_clients(

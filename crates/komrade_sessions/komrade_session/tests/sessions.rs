@@ -1,14 +1,15 @@
 //! The sessions as a state machine, driven by plain calls.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use chrono::{DateTime, FixedOffset, Utc};
 use komrade_session::{
-    Answer, Bulletin, Caller, EndSessionError, EnterLobby, FindSessionError, ForgetSessionsError,
-    Input, LiveTerminals, Lobby, OpenSessionError, Opened, Output, RefusedRequest, Request, Runs,
-    Session, SessionStoreError, Sessions, SessionsEvent, Show, ShowTerminalError, Sight,
-    StartSession, StartSessionError, StartTerminal, StartTerminalError, TerminalName,
-    TerminalState, Ticket,
+    Answer, Bulletin, Called, Caller, EndSessionError, EnterLobby, FindSessionError,
+    ForgetSessionsError, Input, LiveTerminals, Lobby, OpenSessionError, Opened, Output,
+    RefusedRequest, Request, Runs, Session, SessionStoreError, Sessions, SessionsEvent, Show,
+    ShowTerminalError, Sight, StartSession, StartSessionError, StartTerminal, StartTerminalError,
+    TerminalName, TerminalState, Ticket,
 };
 
 const TICKET: Ticket = Ticket(1);
@@ -47,8 +48,13 @@ fn sessions(records: &[Session], live: &[&str], gone: &[&str]) -> Sessions {
     sessions.handle(
         Input::Seen {
             sight: Sight {
-                live: LiveTerminals::Listed(live.iter().map(|live| name(live)).collect()),
+                live: LiveTerminals::Listed(
+                    live.iter()
+                        .map(|live| (name(live), PathBuf::from("/elsewhere")))
+                        .collect(),
+                ),
                 gone: gone.iter().map(PathBuf::from).collect(),
+                resolved: BTreeMap::new(),
             },
         },
         now(),
@@ -273,6 +279,7 @@ fn a_terminal_that_cannot_be_shown_says_how_it_was_to_be_shown() {
 fn start(directory: &str) -> StartSession {
     StartSession {
         id: "new123".into(),
+        called: Called::AfterDirectory,
         directory: PathBuf::from(directory),
         branch: "feat/fix-login".to_owned(),
         prompt: "fix the login".to_owned(),
@@ -796,6 +803,7 @@ fn not_listed(records: &[Session]) -> Sessions {
                     reason: "tmux crashed".to_owned(),
                 },
                 gone: Default::default(),
+                resolved: BTreeMap::new(),
             },
         },
         now(),

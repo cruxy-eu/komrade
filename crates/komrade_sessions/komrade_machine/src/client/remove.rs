@@ -1,8 +1,21 @@
+use std::path::Path;
+
 use komrade_git::GitBackend;
-use komrade_session::{Answer, Caller, FindSessionError, Request, Session, TerminalState};
+use komrade_session::{
+    Answer, Caller, FindSessionError, Request, Session, SessionStoreError, TerminalState,
+};
 
 use crate::client::run::{NotAnswered, Run};
 use crate::client::{Context, SessionConfirmFn};
+
+/// The names of the terminals of `sessions`, as a message lists them.
+pub(in crate::client) fn names_of(sessions: &[Session]) -> String {
+    let names: Vec<String> = sessions
+        .iter()
+        .map(|session| format!("`{}`", session.terminal()))
+        .collect();
+    names.join(", ")
+}
 
 #[derive(thiserror::Error, Debug)]
 pub enum RemoveSessionError {
@@ -21,6 +34,11 @@ pub enum RemoveSessionError {
     UncommittedChanges,
     #[error("the session has unpushed commits; use --force to remove it anyway")]
     UnpushedCommits,
+    #[error(
+        "other sessions live in its worktree: {}; end them first",
+        names_of(sessions)
+    )]
+    WorktreeShared { sessions: Vec<Session> },
     #[error("the worktree could not be removed: {reason}")]
     WorktreeFailed { reason: String },
     #[error("this operation requires a git repository")]
@@ -109,7 +127,9 @@ pub(in crate::client) async fn remove_session<C: Context>(
     opts: RemoveSessionOpts,
 ) -> Result<RemoveSessionOutput, RemoveSessionError> {
     let mut run = load(ctx).await?;
-    let session = found(&run, query)?;
+    let mut session = found(&run, query)?;
+    let mut caller = opts.caller;
+    refuse_with_guests(&run, &session)?;
 
     if let Some(confirm) = opts.confirm {
         let info = RemoveSessionInfo {
@@ -118,6 +138,7 @@ pub(in crate::client) async fn remove_session<C: Context>(
         if !confirm(&info) {
             return Err(RemoveSessionError::Cancelled);
         }
+        (run, session, caller) = read_again(ctx, &session, caller).await?;
     }
 
     remove(
@@ -125,7 +146,7 @@ pub(in crate::client) async fn remove_session<C: Context>(
         &mut run,
         session,
         IfWorkIsLost::forced(opts.force),
-        opts.caller,
+        caller,
     )
     .await
 }
@@ -136,6 +157,23 @@ pub(in crate::client) async fn find_session<C: Context>(
     query: &str,
 ) -> Result<Session, RemoveSessionError> {
     found(&load(ctx).await?, query)
+}
+
+/// The sessions that lose their directory when `directory` is removed.
+pub(in crate::client) async fn guests_in<C: Context>(
+    ctx: &C,
+    directory: &Path,
+) -> Result<Vec<Session>, SessionStoreError> {
+    let run = Run::load(ctx).await?;
+    let resolved = directory
+        .canonicalize()
+        .unwrap_or_else(|_| directory.to_owned());
+    Ok(run
+        .sessions
+        .guests_in(&resolved)
+        .into_iter()
+        .cloned()
+        .collect())
 }
 
 async fn load<C: Context>(ctx: &C) -> Result<Run<'_, C>, RemoveSessionError> {
@@ -156,6 +194,58 @@ fn found<C: Context>(run: &Run<'_, C>, query: &str) -> Result<Session, RemoveSes
     }
 }
 
+/// `asked` and its caller as they are after a question about it. It may have been renamed while the question was
+/// open, and its terminal with it.
+pub(in crate::client) async fn read_again<'a, C: Context>(
+    ctx: &'a C,
+    asked: &Session,
+    caller: Caller,
+) -> Result<(Run<'a, C>, Session, Caller), RemoveSessionError> {
+    let run = load(ctx).await?;
+    let session = run
+        .sessions
+        .records()
+        .iter()
+        .find(|session| session.id == asked.id)
+        .cloned()
+        .ok_or_else(|| RemoveSessionError::NotFound {
+            query: asked.id.to_string(),
+        })?;
+    let caller = match caller {
+        Caller::InSession {
+            terminal,
+            lobby,
+            now,
+        } if terminal == asked.terminal() => Caller::InSession {
+            terminal: session.terminal(),
+            lobby,
+            now,
+        },
+        caller => caller,
+    };
+    Ok((run, session, caller))
+}
+
+/// Refuses to remove `session` while another session lives in the worktree that would go with it.
+pub(in crate::client) fn refuse_with_guests<C: Context>(
+    run: &Run<'_, C>,
+    session: &Session,
+) -> Result<(), RemoveSessionError> {
+    if run.sessions.state_of(session) == TerminalState::Gone {
+        return Ok(());
+    }
+    let sessions: Vec<Session> = run
+        .sessions
+        .guests_of(session)
+        .into_iter()
+        .cloned()
+        .collect();
+    if sessions.is_empty() {
+        return Ok(());
+    }
+    Err(RemoveSessionError::WorktreeShared { sessions })
+}
+
 /// Removes the worktree of `session`, unless its directory is gone, and then
 /// the session.
 pub(in crate::client) async fn remove<C: Context>(
@@ -165,7 +255,8 @@ pub(in crate::client) async fn remove<C: Context>(
     if_work_is_lost: IfWorkIsLost,
     caller: Caller,
 ) -> Result<RemoveSessionOutput, RemoveSessionError> {
-    if run.sessions.state_of(&session) != TerminalState::Gone {
+    if session.made_worktree() && run.sessions.state_of(&session) != TerminalState::Gone {
+        refuse_with_guests(run, &session)?;
         remove_worktree(ctx, &session, if_work_is_lost)?;
     }
 

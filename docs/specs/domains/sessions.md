@@ -73,6 +73,13 @@ A session lives in one of three places, and its place never changes, but for one
 - **A session names its place, and reads nothing of it.**
   It holds the name of its workspace or of its Komrade, and its directory.
   `sessions` never asks the feature `workspaces` or the feature `komrades` anything: the host routes what they tell each other.
+- **Its place follows from its directory when it is not kept.**
+  The host tells `sessions` which directory is which place, and a session in one of them, or below it, has that place.
+  An older komrade drops the place and the name of a session when it writes the record again: the place comes back from the directory, and the name from the name of its tmux session.
+- **A session that comes along when a worktree is adopted keeps the name of its running tmux session until its terminal is started again.**
+  Tom decided it on 2026-12-22.
+  Its tmux session is then named after its place, and it takes its name by the rule for every session: the one I gave it, else that of the agent CLI it runs, else `terminal`, with a number when it is taken.
+  No record says yet which agent CLI a session runs, so today `fix-inbox` becomes `komrade/fix-inbox/terminal`, and a second session of that workspace becomes `komrade/fix-inbox/terminal-2`.
 - **A session of a workspace is listed under it**, in HQ, in the picker and in the CLI.
 - **A home session is the Komrade's own.**
   Its wakes run there, one after the other: see [its home session](komrades.md#its-home-session).
@@ -102,6 +109,7 @@ Removing the session I am in drops me there, so my terminal stays open: see [rem
 - **It has no agent and no status.**
 - **It is not listed.**
   Nothing is done in it but picking.
+- **Its name is its own**, also while it does not run: no other session is called `komrade-lobby`.
 
 ### What the picker and HQ list
 
@@ -118,6 +126,9 @@ Removing the session I am in drops me there, so my terminal stays open: see [rem
 
 - **A tmux session that I started by hand in a workspace's directory is a session of that workspace.**
   komrade started no agent in it, so it is a terminal until I start one there with `komrade agent <cli>`.
+  The live state lists it with its place and with no ID, because komrade keeps nothing of it.
+  Its tmux name, its place and its directory are enough to show it.
+  Opening one over the control plane comes later: `open-session` takes an ID. The picker opens it as before.
 - **A home session is listed with its Komrade**, in the place Komrades of HQ.
 
 ## Agent
@@ -189,17 +200,35 @@ Its crates are `komrade_sessions_api`, `komrade_sessions_server` and `komrade_se
 | It serves | As | Built |
 |---|---|---|
 | Opening a session in my terminal | The operation `open-session`. | Yes. |
-| Starting a session in a place and a directory, with an agent or with none | `start-session` | Not yet. |
-| Ending one, renaming one | `end-session`, `rename-session` | Not yet. |
+| Starting a session in a place and a directory, with an agent or with none | `start-session` | Yes, with no agent. |
+| Ending one, renaming one | `end-session`, `rename-session` | Yes. |
 | Starting an agent in a session | `start-agent` | Not yet. |
 | Naming the main session of a workspace | `set-main-session` | Not yet. |
 | What a hook reports | `report`, from `komrade hook`, with the session's token | Not yet. |
 | What is on the screen of a session | `read-session` | Not yet. |
-| The sessions of the machine, each with its place, its name, whether it is live, its agent and its status | Its live state, followed. | Not yet: its snapshot is `{}`. |
+| The sessions of the machine, each with its place, its name, whether it is live, its agent and its status | Its live state, followed. | Yes, without the agent and the status. |
 | The terminal of one session | The subject `terminal`. | Not yet. |
 
 The names of the operations are not final.
-`open-session` is described in [the control plane](../architecture/control-plane.md#sessions).
+Those that are built are described in [the control plane](../architecture/control-plane.md#sessions).
+
+- **`start-session` starts a session in a directory that is there**, and makes no worktree.
+  `komrade session start` still makes a worktree for a prompt, as before.
+- **`end-session` leaves the directory.**
+  `komrade session rm` still removes the worktree that was made for the session, and leaves a directory that the session was handed.
+- **A worktree is not removed with its session while another session lives in it.**
+  `komrade session rm` and `komrade stop` refuse, with `--force` too, and say which sessions are there.
+  So does the picker, when it deletes a worktree or a clone in which a session lives that was handed its directory.
+- **An older komrade does not see a session that was handed its directory.**
+  It would take the directory for a worktree that was made for the session, and remove it, so the record has no `branch`, which an older komrade needs to read one.
+- **What the CLI, the picker or a hand on tmux did without the daemon is noticed by looking.**
+  Nothing tells the daemon of it, so it reads the records and lists the tmux sessions while someone follows: when they start, after each operation, and every five seconds.
+  A look costs one short `tmux` process, and a record is read again only when its file changed, by its modification time and its length. Such a change is seen about five seconds late at most.
+  A look that finds nothing new publishes nothing, and none starts before the one before it ended.
+- **What cannot be read takes nothing off the list.**
+  When tmux cannot list its sessions, the state of each is `unknown`, never `down`, and the tmux sessions komrade did not start stay listed as they were.
+  A record that cannot be read for once keeps what it last said.
+  While nobody follows, nothing runs, and looking is no activity of the daemon: an idle daemon stays idle.
 
 - **It names no other feature.**
   What it tells, it tells as [events](../architecture/events.md): a session started, a session ended, the status of a session changed, and the sessions of this machine changed.

@@ -9,5 +9,6 @@ description = "A typed client of the sessions on komrade's control plane"
 
 [dependencies]
 exn.workspace = true
+komrade_control_api.workspace = true
 komrade_control_client.workspace = true
 komrade_sessions_api.workspace = true

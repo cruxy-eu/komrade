@@ -6,18 +6,19 @@
 //! What it holds between two inputs is read through its views, which change nothing.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, FixedOffset, Utc};
-use komrade_kernel::SessionId;
+use komrade_kernel::{SessionId, SessionName};
 
 use crate::contracts::{
-    EndTerminalError, Runs, SessionStoreError, Show, ShowTerminalError, StartTerminal,
-    StartTerminalError,
+    EndTerminalError, RenameTerminalError, Runs, SessionStoreError, Show, ShowTerminalError,
+    StartTerminal, StartTerminalError,
 };
 use crate::lobby::{Bulletin, Lobby};
 use crate::matcher::SessionMatch;
 use crate::owner::Owner;
+use crate::place::Place;
 use crate::session::Session;
 use crate::terminal::TerminalName;
 
@@ -28,6 +29,9 @@ pub struct Sessions {
     records: Vec<Session>,
     live: LiveTerminals,
     gone: BTreeSet<PathBuf>,
+    resolved: BTreeMap<PathBuf, PathBuf>,
+    /// Whose each directory is, as the host last said.
+    places: BTreeMap<PathBuf, Place>,
     pending: BTreeMap<Ticket, Pending>,
 }
 
@@ -42,20 +46,22 @@ pub struct Sight {
     pub live: LiveTerminals,
     /// The directories of sessions that are no more.
     pub gone: BTreeSet<PathBuf>,
+    /// The directories of sessions that have a symbolic link in them, each with what it is without.
+    pub resolved: BTreeMap<PathBuf, PathBuf>,
 }
 
 /// The terminals that are alive, as far as the machine could list them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LiveTerminals {
-    /// These, and no others.
-    Listed(BTreeSet<TerminalName>),
+    /// These, and no others, each with the directory it was started for.
+    Listed(BTreeMap<TerminalName, PathBuf>),
     /// They could not be listed: whether one is alive is not known.
     NotListed { reason: String },
 }
 
 impl Default for LiveTerminals {
     fn default() -> Self {
-        Self::Listed(BTreeSet::new())
+        Self::Listed(BTreeMap::new())
     }
 }
 
@@ -63,7 +69,7 @@ impl LiveTerminals {
     /// Whether `name` is alive, when that is known.
     fn knows(&self, name: &TerminalName) -> Option<bool> {
         match self {
-            Self::Listed(live) => Some(live.contains(name)),
+            Self::Listed(live) => Some(live.contains_key(name)),
             Self::NotListed { .. } => None,
         }
     }
@@ -81,6 +87,9 @@ pub enum Input {
     Loaded { sessions: Vec<Session> },
     /// What the machine sees now. It replaces what it saw.
     Seen { sight: Sight },
+    /// Whose each directory is: the workspaces of this machine and the homes of its Komrades, whole.
+    /// It replaces what was stated. A session in one of them, or below it, that has no place of its own is there.
+    PlacesStated { places: BTreeMap<PathBuf, Place> },
     /// Someone asks something, under a ticket of their own.
     Asked { ticket: Ticket, request: Request },
     /// How keeping a record went.
@@ -103,6 +112,11 @@ pub enum Input {
         ticket: Ticket,
         result: Result<(), ShowTerminalError>,
     },
+    /// How renaming a terminal went.
+    Renamed {
+        ticket: Ticket,
+        result: Result<(), RenameTerminalError>,
+    },
     /// How ending a terminal went.
     Ended {
         ticket: Ticket,
@@ -117,6 +131,8 @@ pub enum Request {
     Open { query: String, how: Show },
     /// Start a session in a directory.
     Start(StartSession),
+    /// Give a session another name in its place, and its terminal the name that follows.
+    Rename { id: SessionId, name: SessionName },
     /// End a session: forget it, and end its terminal last.
     End { id: SessionId, caller: Caller },
     /// Forget sessions, and end their terminals first.
@@ -125,11 +141,27 @@ pub enum Request {
     Orphan { id: SessionId },
 }
 
+/// What a session that starts is called, and where it lives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Called {
+    /// What its terminal is, which is named after the directory: `fix-login`. It has no name of its own.
+    /// For a worktree that was made for the session, until those go with the old factory.
+    AfterDirectory,
+    /// `name` in `place`, or `terminal` when none is given, with a number when it is taken: `claude-2`.
+    /// A free session in the directory of a workspace is one of that workspace.
+    In {
+        place: Place,
+        name: Option<SessionName>,
+    },
+}
+
 /// A session to start, with its terminal: my shell in `directory`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartSession {
     pub id: SessionId,
+    pub called: Called,
     pub directory: PathBuf,
+    /// The branch of the worktree that was made for it, or nothing when it is handed its directory.
     pub branch: String,
     pub prompt: String,
     pub source_path: Option<PathBuf>,
@@ -172,6 +204,12 @@ pub enum Output {
         name: TerminalName,
         how: Show,
     },
+    /// Give a terminal another name. [`Input::Renamed`] says how it went.
+    Rename {
+        ticket: Ticket,
+        from: TerminalName,
+        to: TerminalName,
+    },
     /// End a terminal. [`Input::Ended`] says how it went.
     End { ticket: Ticket, name: TerminalName },
     /// Send the clients of a terminal to the lobby. Nothing comes back: when it fails, the clients close with the
@@ -201,6 +239,7 @@ pub struct EnterLobby {
 pub enum Answer {
     Opened(Result<Opened, OpenSessionError>),
     Started(Result<Session, StartSessionError>),
+    Renamed(Result<Session, RenameSessionError>),
     Ended(Result<Session, EndSessionError>),
     Forgotten(Result<Vec<Session>, ForgetSessionsError>),
     Orphaned(Result<Session, OrphanSessionError>),
@@ -258,6 +297,15 @@ pub enum TerminalState {
     Unknown,
 }
 
+/// A terminal that I started by hand in the directory of a workspace, or of a Komrade: a session there, of which
+/// nothing is kept. It is named as its terminal is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundTerminal {
+    pub terminal: TerminalName,
+    pub directory: PathBuf,
+    pub place: Place,
+}
+
 /// Why no one session matches a query.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum FindSessionError {
@@ -302,6 +350,27 @@ pub enum StartSessionError {
     NotStarted { name: TerminalName, reason: String },
     #[error("the terminal `{name}` could not be shown: {reason}")]
     NotShown { name: TerminalName, reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RenameSessionError {
+    #[error("no session has the ID `{id}`")]
+    NotKnown { id: SessionId },
+    /// Another session of its place has the name, or another terminal has the one that follows from it.
+    #[error("the name `{name}` is taken: the terminal `{terminal}` would have it")]
+    NameTaken {
+        name: SessionName,
+        terminal: TerminalName,
+    },
+    #[error("the terminals could not be listed to rename one: {reason}")]
+    TerminalsNotListed { reason: String },
+    #[error("the terminal `{terminal}` could not be renamed: {reason}")]
+    TerminalNotRenamed {
+        terminal: TerminalName,
+        reason: String,
+    },
+    #[error("the session `{id}` could not be kept under its new name: {reason}")]
+    NotSaved { id: SessionId, reason: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -366,6 +435,16 @@ enum About {
     Start {
         session: Session,
     },
+    Rename {
+        session: Session,
+        /// The name that its terminal had.
+        from: TerminalName,
+    },
+    /// The session could not be kept under its new name, and its terminal gets the old one back.
+    RenameUndone {
+        id: SessionId,
+        reason: String,
+    },
     End {
         session: Session,
     },
@@ -384,6 +463,10 @@ enum Step {
     Remove(Session),
     Start(StartTerminal),
     Show(TerminalName, Show),
+    Rename {
+        from: TerminalName,
+        to: TerminalName,
+    },
     /// Its failure is let go: the terminal may have ended by itself.
     End(TerminalName),
     EnterLobby(EnterLobby),
@@ -406,6 +489,11 @@ impl Sessions {
             Input::Seen { sight } => {
                 self.live = sight.live;
                 self.gone = sight.gone;
+                self.resolved = sight.resolved;
+                Vec::new()
+            }
+            Input::PlacesStated { places } => {
+                self.places = places;
                 Vec::new()
             }
             Input::Asked { ticket, request } => self.asked(ticket, request, now),
@@ -420,6 +508,9 @@ impl Sessions {
             }
             Input::Shown { ticket, result } => {
                 self.carried(ticket, Done::Shown, result.map_err(|e| e.reason))
+            }
+            Input::Renamed { ticket, result } => {
+                self.carried(ticket, Done::Renamed, result.map_err(|e| e.reason))
             }
             Input::Ended { ticket, result } => {
                 self.carried(ticket, Done::Ended, result.map_err(|e| e.reason))
@@ -459,6 +550,122 @@ impl Sessions {
         }
     }
 
+    /// Where `session` lives: where its record says, or whose its directory is when the record says nothing.
+    ///
+    /// The record says nothing of a free session, and of one that an older komrade wrote again, which drops the
+    /// place. So a session is one of a workspace as soon as its directory is, and stays one whoever writes it.
+    pub fn place_of(&self, session: &Session) -> Place {
+        match &session.place {
+            Place::Free => self.place_at(self.directory_of(session)),
+            place => place.clone(),
+        }
+    }
+
+    /// The directory of `session`, with every symbolic link in it followed.
+    fn directory_of<'a>(&'a self, session: &'a Session) -> &'a Path {
+        self.resolved.get(&session.path).unwrap_or(&session.path)
+    }
+
+    /// The sessions that were handed the worktree that was made for `session`, or a directory in it.
+    /// They lose their directory when that worktree is removed.
+    pub fn guests_of(&self, session: &Session) -> Vec<&Session> {
+        if !session.made_worktree() {
+            return Vec::new();
+        }
+        self.guests_in(self.directory_of(session))
+    }
+
+    /// The sessions that were handed `directory`, or one in it, that is there. No symbolic link is in `directory`.
+    pub fn guests_in(&self, directory: &Path) -> Vec<&Session> {
+        self.records
+            .iter()
+            .filter(|session| !session.made_worktree() && !self.gone.contains(&session.path))
+            .filter(|session| self.directory_of(session).starts_with(directory))
+            .collect()
+    }
+
+    /// What `session` is called in its place: its name, or what its terminal is called when it has none.
+    pub fn name_of(&self, session: &Session) -> String {
+        self.own_name_of(session).map_or_else(
+            || session.terminal().as_str().to_owned(),
+            |name| name.as_str().to_owned(),
+        )
+    }
+
+    /// The terminals that I started by hand in the directory of a workspace, or of a Komrade, by name.
+    ///
+    /// `None` when the terminals could not be listed: that says nothing of what runs.
+    pub fn found(&self) -> Option<Vec<FoundTerminal>> {
+        let LiveTerminals::Listed(live) = &self.live else {
+            return None;
+        };
+        let found = live
+            .iter()
+            .filter(|(name, _)| **name != Lobby::name() && self.of_terminal(name).is_none())
+            .filter_map(|(name, directory)| match self.place_at(directory) {
+                Place::Free => None,
+                place => Some(FoundTerminal {
+                    terminal: name.clone(),
+                    directory: directory.clone(),
+                    place,
+                }),
+            })
+            .collect();
+        Some(found)
+    }
+
+    /// Whose `directory` is: that of the nearest directory above it, or itself, that was stated.
+    fn place_at(&self, directory: &Path) -> Place {
+        directory
+            .ancestors()
+            .find_map(|above| self.places.get(above))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The name that `session` was given, also when an older komrade dropped it from the record: its terminal then
+    /// still has the one that follows from its place and its name.
+    fn own_name_of(&self, session: &Session) -> Option<SessionName> {
+        session
+            .name
+            .clone()
+            .or_else(|| self.place_of(session).name_of(&session.terminal()))
+    }
+
+    /// `wanted`, or the first of `<wanted>-2`, `<wanted>-3`, … that no other session of `place` than `but` has, and
+    /// whose terminal no other one is called.
+    fn free_name(
+        &self,
+        place: &Place,
+        wanted: &SessionName,
+        but: Option<&SessionId>,
+    ) -> SessionName {
+        (1_u32..)
+            .map(|number| numbered(wanted, number))
+            .find(|name| !self.is_taken(place, name, but))
+            .expect("finitely many sessions leave a number free")
+    }
+
+    /// Whether another session than `but` has `name` in `place`, or a terminal has the one that follows from it.
+    /// The lobby's is taken, also while no lobby runs.
+    fn is_taken(&self, place: &Place, name: &SessionName, but: Option<&SessionId>) -> bool {
+        let terminal = place.terminal_of(name);
+        if terminal == Lobby::name() {
+            return true;
+        }
+        let own = but.and_then(|id| self.record(id)).map(Session::terminal);
+        let is_anothers = self
+            .records
+            .iter()
+            .filter(|session| Some(&session.id) != but)
+            .any(|session| {
+                session.terminal() == terminal
+                    || (self.own_name_of(session).as_ref() == Some(name)
+                        && self.place_of(session) == *place)
+            });
+        is_anothers || (self.live.knows(&terminal) == Some(true) && own.as_ref() != Some(&terminal))
+    }
+
     /// The session that `owner` started, and whose directory is there.
     pub fn by_owner(&self, owner: &Owner) -> Option<&Session> {
         self.records.iter().find(|session| {
@@ -491,6 +698,7 @@ impl Sessions {
         let planned = match request {
             Request::Open { query, how } => self.open(&query, how),
             Request::Start(start) => self.start(start, now),
+            Request::Rename { id, name } => self.rename(&id, name),
             Request::End { id, caller } => self.end(&id, &caller),
             Request::Forget { ids } => self.forget(&ids),
             Request::Orphan { id } => self.orphan(&id),
@@ -534,10 +742,8 @@ impl Sessions {
                 [Step::Show(name, how)],
             )),
             TerminalState::Down => {
-                let restarted = Session {
-                    terminal: Some(name.clone()),
-                    ..session
-                };
+                let restarted = self.restarted(session);
+                let name = restarted.terminal();
                 Plan::steps(Pending::of(
                     About::Open {
                         opened: Opened::Restarted {
@@ -558,6 +764,74 @@ impl Sessions {
         }
     }
 
+    /// `session` as it is once its terminal is started again. One with a place gets the terminal that follows from its
+    /// place and its name there, `terminal` when it has none yet: a session whose worktree was adopted while it ran
+    /// kept the name of its terminal until now.
+    fn restarted(&self, session: Session) -> Session {
+        let place = self.place_of(&session);
+        if place == Place::Free {
+            return Session {
+                terminal: Some(session.terminal()),
+                ..session
+            };
+        }
+        let name = match self.own_name_of(&session) {
+            Some(name) => name,
+            None => self.free_name(&place, &default_name(), Some(&session.id)),
+        };
+        let terminal = match &self.live {
+            LiveTerminals::Listed(live) => place.terminal_of(&name).free_among(live),
+            LiveTerminals::NotListed { .. } => place.terminal_of(&name),
+        };
+        Session {
+            terminal: Some(terminal),
+            place,
+            name: Some(name),
+            ..session
+        }
+    }
+
+    fn rename(&self, id: &SessionId, name: SessionName) -> Plan {
+        let refused = |error| Plan::answer(Answer::Renamed(Err(error)));
+        let Some(session) = self.record(id) else {
+            return refused(RenameSessionError::NotKnown { id: id.clone() });
+        };
+        let from = session.terminal();
+        let is_live = match self.live.knows(&from) {
+            Some(is_live) => is_live,
+            None => {
+                let reason = self.not_listed().unwrap_or_default();
+                return refused(RenameSessionError::TerminalsNotListed { reason });
+            }
+        };
+        let place = self.place_of(session);
+        let to = place.terminal_of(&name);
+        if self.is_taken(&place, &name, Some(id)) {
+            return refused(RenameSessionError::NameTaken { name, terminal: to });
+        }
+        let renamed = Session {
+            place,
+            name: Some(name),
+            terminal: Some(to.clone()),
+            ..session.clone()
+        };
+        let mut steps = Vec::new();
+        if is_live && from != to {
+            steps.push(Step::Rename {
+                from: from.clone(),
+                to,
+            });
+        }
+        steps.push(Step::Save(renamed.clone()));
+        Plan::steps(Pending::of(
+            About::Rename {
+                session: renamed,
+                from,
+            },
+            steps,
+        ))
+    }
+
     /// Why the terminals could not be listed, when they could not.
     fn not_listed(&self) -> Option<String> {
         match &self.live {
@@ -573,7 +847,21 @@ impl Sessions {
                 StartSessionError::TerminalsNotListed { reason },
             )));
         };
-        let name = TerminalName::for_directory(&start.directory).free_among(live);
+        let (place, own_name, name) = match start.called {
+            Called::AfterDirectory => {
+                let name = TerminalName::for_directory(&start.directory).free_among(live);
+                (Place::Free, None, name)
+            }
+            Called::In { place, name } => {
+                let place = match place {
+                    Place::Free => self.place_at(&start.directory),
+                    place => place,
+                };
+                let name = self.free_name(&place, &name.unwrap_or_else(default_name), None);
+                let terminal = place.terminal_of(&name);
+                (place, Some(name), terminal)
+            }
+        };
         let session = Session {
             id: start.id,
             path: start.directory,
@@ -583,6 +871,8 @@ impl Sessions {
             source_path: start.source_path,
             source_branch: start.source_branch,
             terminal: Some(name.clone()),
+            place,
+            name: own_name,
             owner: start.owner,
         };
         let mut steps = vec![
@@ -751,13 +1041,16 @@ impl Sessions {
                 self.advance(ticket)
             }
             Err(_) if matches!(step, Step::End(_)) => self.advance(ticket),
-            Err(reason) => {
-                let pending = self
-                    .pending
-                    .remove(&ticket)
-                    .expect("the request is pending");
-                pending.about.failed(ticket, &step, reason)
-            }
+            Err(reason) => match pending.undo(&step, reason) {
+                Undo::Steps => self.advance(ticket),
+                Undo::Nothing { reason } => {
+                    let pending = self
+                        .pending
+                        .remove(&ticket)
+                        .expect("the request is pending");
+                    pending.about.failed(ticket, &step, reason)
+                }
+            },
         }
     }
 
@@ -773,7 +1066,14 @@ impl Sessions {
             Step::Remove(session) => self.records.retain(|kept| kept.id != session.id),
             Step::Start(start) => {
                 if let LiveTerminals::Listed(live) = &mut self.live {
-                    live.insert(start.name.clone());
+                    live.insert(start.name.clone(), start.directory.clone());
+                }
+            }
+            Step::Rename { from, to } => {
+                if let LiveTerminals::Listed(live) = &mut self.live
+                    && let Some(directory) = live.remove(from)
+                {
+                    live.insert(to.clone(), directory);
                 }
             }
             Step::End(name) => {
@@ -786,6 +1086,31 @@ impl Sessions {
     }
 }
 
+/// The name of a session that is started with none.
+fn default_name() -> SessionName {
+    SessionName::new("terminal").expect("`terminal` is a name")
+}
+
+/// `name` itself for 1, and `<name>-2` for 2, cut short when it would be longer than a name may be.
+fn numbered(name: &SessionName, number: u32) -> SessionName {
+    if number == 1 {
+        return name.clone();
+    }
+    let suffix = format!("-{number}");
+    // A name is ASCII, so any cut is one between characters.
+    let kept = name.as_str().len().min(SessionName::LONGEST - suffix.len());
+    SessionName::new(&format!("{}{suffix}", &name.as_str()[..kept]))
+        .expect("the start of a name and a number are a name")
+}
+
+/// What is left to do for a request whose step failed.
+enum Undo {
+    /// The steps that take back what was done, which are its steps now.
+    Steps,
+    /// Nothing: it failed with `reason`.
+    Nothing { reason: String },
+}
+
 /// Which input came back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Done {
@@ -793,6 +1118,7 @@ enum Done {
     Removed,
     Started,
     Shown,
+    Renamed,
     Ended,
 }
 
@@ -802,6 +1128,25 @@ impl Pending {
             about,
             current: None,
             steps: steps.into_iter().collect(),
+        }
+    }
+
+    /// Takes back what was done before `step` failed with `reason`. Only a rename leaves something behind: a
+    /// terminal with a name that no record has.
+    fn undo(&mut self, step: &Step, reason: String) -> Undo {
+        match (&self.about, step) {
+            (About::Rename { session, from }, Step::Save(_)) if session.terminal() != *from => {
+                self.steps = VecDeque::from([Step::Rename {
+                    from: session.terminal(),
+                    to: from.clone(),
+                }]);
+                self.about = About::RenameUndone {
+                    id: session.id.clone(),
+                    reason,
+                };
+                Undo::Steps
+            }
+            _ => Undo::Nothing { reason },
         }
     }
 }
@@ -826,6 +1171,11 @@ impl Step {
                 name: name.clone(),
                 how: *how,
             },
+            Step::Rename { from, to } => Output::Rename {
+                ticket,
+                from: from.clone(),
+                to: to.clone(),
+            },
             Step::End(name) => Output::End {
                 ticket,
                 name: name.clone(),
@@ -841,6 +1191,7 @@ impl Step {
                 | (Step::Remove(_), Done::Removed)
                 | (Step::Start(_), Done::Started)
                 | (Step::Show(..), Done::Shown)
+                | (Step::Rename { .. }, Done::Renamed)
                 | (Step::End(_), Done::Ended)
         )
     }
@@ -857,6 +1208,13 @@ impl About {
                 }),
                 answer(Answer::Started(Ok(session))),
             ],
+            About::Rename { session, .. } => vec![answer(Answer::Renamed(Ok(session)))],
+            About::RenameUndone { id, reason } => {
+                vec![answer(Answer::Renamed(Err(RenameSessionError::NotSaved {
+                    id,
+                    reason,
+                })))]
+            }
             About::End { session } => vec![
                 Output::Event(SessionsEvent::SessionEnded {
                     session: session.clone(),
@@ -917,6 +1275,27 @@ impl About {
                         reason,
                     },
                 )))]
+            }
+            (About::Rename { session, .. }, Step::Save(_)) => {
+                vec![answer(Answer::Renamed(Err(RenameSessionError::NotSaved {
+                    id: session.id,
+                    reason,
+                })))]
+            }
+            (About::Rename { from, .. }, _) => {
+                vec![answer(Answer::Renamed(Err(
+                    RenameSessionError::TerminalNotRenamed {
+                        terminal: from,
+                        reason,
+                    },
+                )))]
+            }
+            // Its terminal keeps the new name, which the record does not have: it is listed as one started by hand.
+            (About::RenameUndone { id, reason }, _) => {
+                vec![answer(Answer::Renamed(Err(RenameSessionError::NotSaved {
+                    id,
+                    reason,
+                })))]
             }
             (About::End { session }, _) => {
                 vec![answer(Answer::Ended(Err(EndSessionError::NotForgotten {

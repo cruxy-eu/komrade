@@ -6732,6 +6732,7 @@ name = "komrade_sessions_client"
 version = "0.1.0"
 dependencies = [
  "exn",
+ "komrade_control_api",
  "komrade_control_client",
  "komrade_sessions_api",
 ]
@@ -6748,7 +6749,9 @@ dependencies = [
  "komrade_sessions_api",
  "komrade_sessions_client",
  "tempfile",
+ "thiserror 2.0.17",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

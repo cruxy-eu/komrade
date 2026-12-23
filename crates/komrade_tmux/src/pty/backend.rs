@@ -2,7 +2,7 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
-use komrade_pty::{ConnectError, PtyBackend, PtyName, SpawnError};
+use komrade_pty::{AlivePty, ConnectError, PtyBackend, PtyName, SpawnError};
 
 use crate::client::{Client, Execute, Operations};
 use crate::prelude::*;
@@ -93,11 +93,14 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
     }
 
     /// Without a server there are no sessions; any other failure to list them is an error.
-    fn names(&self) -> exn::Result<Vec<PtyName>, ConnectError> {
+    fn alive(&self) -> exn::Result<Vec<AlivePty>, ConnectError> {
         match self.sessions() {
             Ok(sessions) => Ok(sessions
                 .into_iter()
-                .map(|session| PtyName::new(session.name))
+                .map(|session| AlivePty {
+                    name: PtyName::new(session.name),
+                    directory: session.belongs_to.unwrap_or(session.path),
+                })
                 .collect()),
             Err(error) if says_no_server(&error) => Ok(Vec::new()),
             Err(error) => bail!(ConnectError::NotListed {
@@ -154,15 +157,20 @@ mod tests {
     fn assert_sync<T: Sync>() {}
 
     #[test]
-    fn the_names_are_those_of_every_session_on_the_server() {
+    fn every_session_on_the_server_is_alive_in_the_directory_it_belongs_to() {
         let backend = mock_backend(MockBackend::new().with_stdout(
-            "fix-login\t1\t/work/fix-login\t\t10\t0\tzsh\t1\n\
-             notes\t0\t/home\t\t5\t0\tzsh\t1\n",
+            "fix-login\t1\t/work\t/work/fix-login\t10\t0\tzsh\t1\n\
+             notes\t0\t/work/notes\t\t5\t0\tzsh\t1\n",
         ));
 
         assert_eq!(
-            backend.names().unwrap(),
-            [PtyName::new("fix-login"), PtyName::new("notes")]
+            backend.alive().unwrap(),
+            [("fix-login", "/work/fix-login"), ("notes", "/work/notes")].map(
+                |(name, directory)| AlivePty {
+                    name: PtyName::new(name),
+                    directory: directory.into(),
+                }
+            )
         );
     }
 

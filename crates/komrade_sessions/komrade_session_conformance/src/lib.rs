@@ -6,7 +6,7 @@
 //! ```
 
 use chrono::DateTime;
-use komrade_session::{Session, SessionStore, TerminalName};
+use komrade_session::{Place, Session, SessionName, SessionStore, TerminalName};
 
 /// A store to check, made empty for each part of the check.
 pub trait StoreUnderTest {
@@ -61,6 +61,10 @@ async fn a_saved_session_is_loaded_whole<T: StoreUnderTest>() {
         source_path: Some("/work/main".into()),
         source_branch: Some("main".to_owned()),
         terminal: Some(TerminalName::new("fix-2")),
+        place: Place::Home {
+            komrade: "yuri".parse().expect("a name"),
+        },
+        name: Some(SessionName::new("yuri").expect("a name")),
         owner: Some("issue/42".into()),
         ..session("fix", 10)
     };

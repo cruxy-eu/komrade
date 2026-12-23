@@ -23,7 +23,7 @@ It brings its own operations, its own errors and its own live state.
 | `fleet` | The fleet directory, and the factories declared in it. See [the features](#the-features). | The factories of one machine are built, in [step A3](../plan.md#a3-the-fleet-of-one). |
 | `workspaces` | The tree of every factory, and starting, adopting, archiving and removing a workspace. See [workspaces on the control plane](#workspaces-on-the-control-plane). | Its crates are built, and no daemon mounts it yet: [step A5](../plan.md#a5-the-feature-and-the-host). |
 | `walkie-talkie`, `orchestration`, `komrades`, `journal` | The rest of komrade. See [the features](#the-features). | With the phases of [the plan](../plan.md). |
-| `sessions` | The sessions of a machine, the agents in them and their status, and the terminal of each. Today: opening a session in my terminal. See [sessions](#sessions). | `open-session` is built, and the rest comes with phases A and B. |
+| `sessions` | The sessions of a machine, the agents in them and their status, and the terminal of each. Today: the sessions, starting, opening, renaming and ending one. See [sessions](#sessions). | The sessions and those operations are built, and the rest comes with phases A and B. |
 
 - **The plumbing is shared, and knows no feature.**
   `komrade_control_api`, `komrade_control_server` and `komrade_control_client` carry any feature the same way.
@@ -660,10 +660,55 @@ It is a feature of the target in its own right, next to `workspaces`: its crates
 
 | It serves | As | Built |
 |---|---|---|
-| The sessions of the machine | Its live state, followed. | Not yet: its snapshot is `{}`, and nothing of it changes. |
+| The sessions of the machine | Its live state, followed. | Yes, without the agents and their status. |
 | Opening a session | The operation `open-session`. | Yes. |
-| Starting, ending and renaming a session, starting an agent in one, what a hook reports | Operations. | Not yet. |
+| Starting, renaming and ending a session | The operations `start-session`, `rename-session` and `end-session`. | Yes. |
+| Starting an agent in one, what a hook reports | Operations. | Not yet. |
 | The terminal of one session | The subject `terminal`. | Not yet. |
+
+The live state is the sessions of the machine, sorted by ID, and next to them the tmux sessions that komrade keeps nothing of and that run in the directory of a place:
+
+```json
+{
+  "sessions": [
+    {
+      "id": "a1b2c3d4",
+      "place": { "kind": "workspace", "workspace": "komrade/fix-inbox" },
+      "name": "claude",
+      "terminal": "komrade/fix-inbox/claude",
+      "state": "live",
+      "directory": "/home/me/git/komrade/fix-inbox"
+    }
+  ],
+  "terminals": [
+    { "name": "scratch", "place": { "kind": "home", "komrade": "yuri" }, "directory": "/home/me/yuri" }
+  ]
+}
+```
+
+A `place` is a `workspace`, a `home` or `free`.
+The `state` is `live`, `down`, `gone` (its directory is gone) or `unknown` (tmux could not be asked).
+The `name` of a session with no name of its own is what its tmux session is called.
+
+| Change | Says |
+|---|---|
+| `session-changed` | What one session is now, a new one among them: `session`. |
+| `session-removed` | The `id` of a session that is gone from the list. |
+| `terminals-changed` | Every one of the `terminals`. |
+
+A change that the CLI, the picker or tmux made without the daemon comes five seconds late at most: see [what the feature serves](../domains/sessions.md#what-the-feature-serves).
+
+The other operations answer the session as the live state has it, `end-session` as it was:
+
+| Operation | Takes | Refuses with |
+|---|---|---|
+| `start-session` | A `directory` that is there, as an absolute path. Its `place`: when it is left out or `free`, whose the directory is, so a session is free only in a directory of no place. Its `name`, `terminal` when it is left out, with a number when that is taken. | `directory-unusable`, `not-started` |
+| `rename-session` | The `id` and the new `name`. Its tmux session is renamed with it, also while it runs. | `unknown-session`, `name-taken`, `not-renamed` |
+| `end-session` | The `id`. The directory stays. | `unknown-session`, `not-ended` |
+
+```json
+{ "operation": "start-session", "directory": "/home/me/git/komrade/fix-inbox", "place": { "kind": "workspace", "workspace": "komrade/fix-inbox" }, "name": "claude" }
+```
 
 `open-session` names a session by its ID, and shows it in my terminal: the daemon opens it with `komrade_machine`, as `komrade session open` does.
 The terminal that shows tmux switches to it, and the command of `[terminal] focus` brings that terminal to the front.

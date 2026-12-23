@@ -41,16 +41,20 @@ pub struct PruneSessionsOutput {
     pub dry_run: bool,
 }
 
+async fn load<C: Context>(context: &C) -> Result<Run<'_, C>, PruneSessionsError> {
+    Run::load(context)
+        .await
+        .map_err(|error| PruneSessionsError::NotLoaded {
+            reason: error.reason,
+        })
+}
+
 #[tracing::instrument(skip_all)]
 pub(in crate::client) async fn prune_sessions<C: Context>(
     context: &C,
     opts: PruneSessionsOpts,
 ) -> Result<PruneSessionsOutput, PruneSessionsError> {
-    let mut run = Run::load(context)
-        .await
-        .map_err(|error| PruneSessionsError::NotLoaded {
-            reason: error.reason,
-        })?;
+    let mut run = load(context).await?;
     let stale: Vec<Session> = run.sessions.gone().into_iter().cloned().collect();
     if stale.is_empty() {
         return Ok(PruneSessionsOutput {
@@ -72,8 +76,15 @@ pub(in crate::client) async fn prune_sessions<C: Context>(
         });
     }
 
+    // A session may have been renamed or be back since the question was asked.
+    run = load(context).await?;
+    let still_gone = run.sessions.gone();
     let request = Request::Forget {
-        ids: stale.iter().map(|session| session.id.clone()).collect(),
+        ids: stale
+            .iter()
+            .map(|session| session.id.clone())
+            .filter(|id| still_gone.iter().any(|session| session.id == *id))
+            .collect(),
     };
     match run.ask(request).await {
         Ok(Answer::Forgotten(Ok(sessions))) => Ok(PruneSessionsOutput {

@@ -32,6 +32,12 @@ pub use prune::{PruneSessionsError, PruneSessionsOpts, PruneSessionsOutput};
 mod start;
 pub use start::{StartSessionError, StartSessionOpts, StartSessionOutput};
 
+mod handed;
+pub use handed::{
+    ChangedSession, EndSessionError, RenameSessionError, StartInDirectoryError,
+    StartInDirectoryOpts,
+};
+
 mod open;
 pub use open::{OpenMode, OpenSessionError, OpenSessionOpts, OpenSessionOutput};
 
@@ -244,6 +250,40 @@ impl<C: Context> Client<C> {
         start::start_session(&self.context, prompt, opts).await
     }
 
+    /// The sessions of this machine as they are now, with what tmux and the disk say of them: what is kept is read
+    /// again, so what another process did is in it.
+    pub async fn sessions_now(
+        &self,
+    ) -> std::result::Result<komrade_session::Sessions, komrade_session::SessionStoreError> {
+        handed::sessions_now(&self.context).await
+    }
+
+    /// Start a session in a directory that is there, with my shell in it. No worktree is made, and nothing shows it.
+    pub async fn start_in_directory(
+        &self,
+        opts: StartInDirectoryOpts,
+    ) -> std::result::Result<ChangedSession, StartInDirectoryError> {
+        handed::start(&self.context, opts).await
+    }
+
+    /// Give a session another name in its place, and its terminal the name that follows, also while it runs.
+    pub async fn rename_session(
+        &self,
+        id: komrade_session::SessionId,
+        name: komrade_session::SessionName,
+    ) -> std::result::Result<ChangedSession, RenameSessionError> {
+        handed::rename(&self.context, id, name).await
+    }
+
+    /// End a session and what runs in it. Its directory stays, also when it is a worktree that was made for it:
+    /// [`remove_session`](Self::remove_session) removes that one too.
+    pub async fn end_session(
+        &self,
+        id: komrade_session::SessionId,
+    ) -> std::result::Result<Session, EndSessionError> {
+        handed::end(&self.context, id).await
+    }
+
     /// List the sessions, the newest first, with their status checks.
     pub async fn list_sessions(
         &self,
@@ -348,7 +388,8 @@ impl<C: Context> Client<C> {
     /// 1. **Confirmation** — `opts.confirm`, when given, is asked first.
     /// 2. **Safety checks** — Unless `opts.force`, refuses when its worktree has
     ///    uncommitted changes or unpushed commits.
-    /// 3. **Worktree** — Removes it. Skipped when its directory is gone.
+    /// 3. **Worktree** — Removes it. Skipped when its directory is gone, and for a session that was handed its
+    ///    directory, which stays and is not checked.
     /// 4. **Session** — The sessions forget it, and end its terminal last,
     ///    sending the caller to the lobby first when they are in it.
     pub async fn remove_session(
@@ -400,12 +441,14 @@ impl<C: Context> Client<C> {
     /// - [`RemoveWorktreeError::GitRequired`] — No git repository available.
     /// - [`RemoveWorktreeError::Clone`] — It is a repository's own clone; see [`Client::remove_clone`].
     /// - [`RemoveWorktreeError::WorktreeFailed`] — Git refused.
-    pub fn remove_worktree(
+    /// - [`RemoveWorktreeError::SessionsInside`] — Sessions that were handed a directory in it live there (also when forced).
+    /// - [`RemoveWorktreeError::SessionsNotLoaded`] — Whether any does could not be read.
+    pub async fn remove_worktree(
         &self,
         path: &std::path::Path,
         opts: RemoveWorktreeOpts,
     ) -> Result<(), RemoveWorktreeError> {
-        remove_worktree::remove_worktree(&self.context, path, opts)
+        remove_worktree::remove_worktree(&self.context, path, opts).await
     }
 
     /// Remove the clone at `path`, the whole directory with its `.git`,
@@ -415,8 +458,10 @@ impl<C: Context> Client<C> {
     ///
     /// - [`RemoveCloneError::NotAClone`] — Its `.git` is not a directory, e.g. a linked worktree.
     /// - [`RemoveCloneError::RemoveFailed`] — The directory could not be removed.
-    pub fn remove_clone(&self, path: &std::path::Path) -> Result<(), RemoveCloneError> {
-        remove_clone::remove_clone(&self.context, path)
+    /// - [`RemoveCloneError::SessionsInside`] — Sessions that were handed a directory in it live there.
+    /// - [`RemoveCloneError::SessionsNotLoaded`] — Whether any does could not be read.
+    pub async fn remove_clone(&self, path: &std::path::Path) -> Result<(), RemoveCloneError> {
+        remove_clone::remove_clone(&self.context, path).await
     }
 }
 

@@ -99,6 +99,9 @@ pub async fn rm(args: RmArgs) -> Result<(), CmdError> {
                     "Unpushed commits found. Please push or stash them before removing the session."
                 ));
             }
+            RemoveSessionError::WorktreeShared { .. } => {
+                bail!(CmdError::failed(format!("Not removed: {e}.")));
+            }
             _ => {
                 return Err(e
                     .raise()
