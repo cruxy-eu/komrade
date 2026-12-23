@@ -36,6 +36,13 @@ pub enum Attachment {
     Stack(StackPlace),
 }
 
+/// How the worktree of a row stands with the factory that it is in, when that is worth saying.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Adoption {
+    /// It is in the directory of a factory, and is no workspace: I may adopt it.
+    NotAdopted,
+}
+
 /// The group a source puts a row in: a name that stays, and what to call it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatedGroup {
@@ -58,6 +65,8 @@ pub struct StatedRow {
     pub title: String,
     /// What it is called where it stands alone, `widgets/0.19/login`, when its title does not say it all.
     pub full_title: Option<String>,
+    /// There for a worktree that a factory has and that is no workspace of it, and for no other row.
+    pub adoption: Option<Adoption>,
     /// Short words that are shown next to the title.
     pub badges: Vec<String>,
     pub attachments: Vec<Attachment>,
@@ -80,6 +89,7 @@ impl StatedRow {
             parent: None,
             title: title.into(),
             full_title: None,
+            adoption: None,
             badges: Vec::new(),
             attachments: Vec::new(),
             started_at: None,

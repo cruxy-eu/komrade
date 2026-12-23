@@ -11,7 +11,7 @@ use komrade_review::{
 };
 
 use crate::names::{GroupId, RowId};
-use crate::row::{Attachment, StatedRow};
+use crate::row::{Adoption, Attachment, StatedRow};
 
 /// One row of the inbox. Its name and its title are all it needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +28,8 @@ pub struct Row {
     /// How I stand with the change of its branch, for the head that counts.
     /// `None` when the row names no branch, the change has no head to read, or no head counts.
     pub state: Option<ReadState>,
+    /// There for a worktree that a factory has and that is no workspace of it, and for no other row.
+    pub adoption: Option<Adoption>,
     /// Short words that are shown next to the title.
     pub badges: Vec<String>,
     /// What the row is about. There may be nothing.
@@ -321,6 +323,7 @@ impl Arranged<'_, '_> {
             full_title: stated.full_title.clone(),
             folders: Vec::new(),
             state: self.state_of(stated.branch().map(|(change, _)| change)),
+            adoption: stated.adoption,
             badges: stated.badges.clone(),
             attachments: self.attachments(stated),
             children,
@@ -384,6 +387,7 @@ impl Arranged<'_, '_> {
             full_title: None,
             folders: Vec::new(),
             state: self.state_of(Some(change)),
+            adoption: None,
             badges: Vec::new(),
             attachments: self.of_the_change(change),
             children,
@@ -514,6 +518,7 @@ impl Arranged<'_, '_> {
             full_title: None,
             folders: Vec::new(),
             state: self.state_of(Some(change)),
+            adoption: None,
             badges: Vec::new(),
             attachments: self.of_the_change(change),
             children,

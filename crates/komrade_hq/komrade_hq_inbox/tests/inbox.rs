@@ -53,6 +53,7 @@ fn row(id: &str) -> Row {
         full_title: None,
         folders: Vec::new(),
         state: None,
+        adoption: None,
         badges: Vec::new(),
         attachments: Vec::new(),
         children: Vec::new(),

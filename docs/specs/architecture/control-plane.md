@@ -419,7 +419,7 @@ Its state holds them all before the first goes out, so a snapshot never shows ha
 Content is no part of the inbox.
 It is the live state of the change that a client has open.
 
-A row has five fields beside its title, its badges and its attachments, and each is there only when it says something:
+A row has six fields beside its title, its badges and its attachments, and each is there only when it says something:
 
 | On the row | Holds | There when |
 |---|---|---|
@@ -427,6 +427,7 @@ A row has five fields beside its title, its badges and its attachments, and each
 | `new` | How many things are new since I read it. For a change: commits. | The row is unread, and the number is known. |
 | `folders` | The folders of its group that it is listed in, the outermost first: `["0.19"]`. | The row is an item, and is in one. |
 | `full_title` | What it is called where it stands alone: `platform/0.19/authz`. | Its title does not say it all. |
+| `adoption` | `not-adopted`: its worktree is in the directory of a factory and is no workspace. | The worktree is [discovered](../domains/workspaces.md#made-by-komrade-or-adopted). One in no factory has no such key. Its directory, which `adopt-worktree` takes, is in its `worktree` attachment. |
 | `changed_at` | The moment of the last activity of the row and everything under it. | The row is a row of a group, an item, and something is known of it. From [step 30](../plan.md#what-is-built). |
 
 A folder is no part of the state by itself: a client draws a line for it, once, above the items that are in it.

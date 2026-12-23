@@ -7,7 +7,7 @@ use komrade_review::{
     SourceStatus, StackPlace,
 };
 use komrade_review_api as api;
-use komrade_review_inbox::{Attachment, Group, Inbox, Row};
+use komrade_review_inbox::{Adoption, Attachment, Group, Inbox, Row};
 
 pub(crate) fn inbox(inbox: &Inbox) -> api::Inbox {
     api::Inbox {
@@ -243,6 +243,9 @@ fn row(row: &Row) -> api::Row {
         full_title: row.full_title.clone(),
         folders: row.folders.clone(),
         state: row.state.map(read_state),
+        adoption: row.adoption.map(|adoption| match adoption {
+            Adoption::NotAdopted => api::Adoption::NotAdopted,
+        }),
         badges: row.badges.clone(),
         attachments: row.attachments.iter().map(attachment).collect(),
         children: row.children.iter().map(self::row).collect(),

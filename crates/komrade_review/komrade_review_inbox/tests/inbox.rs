@@ -13,7 +13,9 @@ use komrade_review::{
     BranchName, Concern, Delivery, FeedError, ForgeHost, ForgeStack, Input, PullRequestSummary,
     Review, ReviewConfig, ReviewEvent, SourceId, SourceStatus,
 };
-use komrade_review_inbox::{Attachment, GroupId, InboxProjection, RowId, StatedGroup, StatedRow};
+use komrade_review_inbox::{
+    Adoption, Attachment, GroupId, InboxProjection, RowId, StatedGroup, StatedRow,
+};
 
 #[test]
 fn before_anything_is_said_the_inbox_is_empty_and_names_its_sources() {
@@ -111,6 +113,47 @@ acme/gadgets (repository:example.com/acme/gadgets)
   change 7 | branch feature/theirs onto main | pr #7
 ",
         "one is in the group that holds a checkout of its repository, and one in a group named after its repository"
+    );
+}
+
+#[test]
+fn a_row_says_that_its_worktree_is_not_adopted_where_its_source_did() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut desk = Scene::desk();
+    let not_adopted = StatedRow {
+        adoption: Some(Adoption::NotAdopted),
+        ..scene.worktree(&widgets, "feature/one")
+    };
+    let under_it = StatedRow {
+        parent: Some(not_adopted.id.clone()),
+        adoption: Some(Adoption::NotAdopted),
+        ..scene.worktree(&widgets, "feature/two")
+    };
+
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(
+            0,
+            vec![
+                not_adopted,
+                under_it,
+                scene.worktree(&widgets, DEFAULT_BRANCH),
+            ],
+        ),
+        scene.at(0),
+    );
+
+    assert_eq!(
+        Outline(desk.inbox()).to_string(),
+        "\
+Sessions: current at 2026-11-30T09:00:00Z
+Example: waiting
+acme/widgets (project:widgets)
+  feature/one (not adopted) | worktree /work/widgets/feature/one | branch feature/one
+    feature/two (not adopted) | worktree /work/widgets/feature/two | branch feature/two
+  main | worktree /work/widgets/main | branch main
+"
     );
 }
 

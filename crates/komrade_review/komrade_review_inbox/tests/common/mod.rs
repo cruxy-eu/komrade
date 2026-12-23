@@ -11,7 +11,8 @@ use komrade_review::{
     ReviewEvent, SourceId, SourceStatus, Timestamp,
 };
 use komrade_review_inbox::{
-    Attachment, GroupId, Inbox, InboxProjection, Row, RowId, RowsStated, StatedGroup, StatedRow,
+    Adoption, Attachment, GroupId, Inbox, InboxProjection, Row, RowId, RowsStated, StatedGroup,
+    StatedRow,
 };
 
 pub const DEFAULT_BRANCH: &str = "main";
@@ -275,6 +276,9 @@ fn write_row(f: &mut fmt::Formatter<'_>, row: &Row, depth: usize) -> fmt::Result
         Some(ReadState::Read) => f.write_str(" (read)")?,
         Some(ReadState::Unread { new: None }) => f.write_str(" (unread)")?,
         Some(ReadState::Unread { new: Some(new) }) => write!(f, " (unread, {new} new)")?,
+    }
+    if let Some(Adoption::NotAdopted) = row.adoption {
+        f.write_str(" (not adopted)")?;
     }
     for badge in &row.badges {
         write!(f, " [{badge}]")?;

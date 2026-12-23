@@ -117,6 +117,12 @@ pub struct Row {
     /// there on [the inbox that counts a head](crate::CountedInbox) for a row that has something to read.
     #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
     pub state: Option<ReadState>,
+    /// `"not-adopted"` on a worktree that a factory has and that is no workspace of it. Missing on every other row, one
+    /// of a worktree in no factory among them, and from an older daemon.
+    ///
+    /// Its directory, which `adopt-worktree` takes, is in its [`Worktree`](Attachment::Worktree) attachment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adoption: Option<Adoption>,
     /// Short words that are shown next to the title.
     pub badges: Vec<String>,
     /// What the row is about. There may be nothing.
@@ -127,6 +133,14 @@ pub struct Row {
     /// Missing on a row under another, and on an item of which nothing is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_at: Option<Timestamp>,
+}
+
+/// How the worktree of a row stands with the factory that it is in. With `serde`: `"not-adopted"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Adoption {
+    /// It is in the directory of a factory, and is no workspace: I may adopt it.
+    NotAdopted,
 }
 
 /// How I stand with what is behind a row, or with a change: read, or unread with how much is new when that is known.

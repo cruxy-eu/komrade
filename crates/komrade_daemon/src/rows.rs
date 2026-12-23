@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use komrade_kernel::{BranchName, FactoryName, Repository, WorkspaceAddress};
 use komrade_machine::workspace::WorkspaceWorktree;
 use komrade_review::{ChangeId, LocalHead};
-use komrade_review_inbox::{Attachment, GroupId, RowId, StatedGroup, StatedRow};
+use komrade_review_inbox::{Adoption, Attachment, GroupId, RowId, StatedGroup, StatedRow};
 use komrade_tmux::TmuxSession;
 use komrade_workspaces::{Contents, ListedWorkspace, Tree, Unfinished, WorkspaceRepository};
 
@@ -89,7 +89,8 @@ struct Drawn<'a> {
 ///   checkout is known. One of several has a row under it for each, with the branch of that one.
 /// - It is listed under the workspace that it was started from, else under the row of the session that started one of
 ///   its sessions. What is not listed has nothing under it: an archived workspace has no row.
-/// - A checkout below the directory of a factory is listed in that factory, in its folders, also before it is adopted.
+/// - A checkout below the directory of a factory is listed in that factory, in its folders, also before it is adopted, and
+///   its row says so while it is not.
 /// - One that is not there any more has no row, and one that an archived workspace left where it was has none either,
 ///   unless the tree says that it was discovered there since: that one is somebody's.
 ///
@@ -393,6 +394,8 @@ impl<'a> Known<'a> {
                 .iter()
                 .any(|session| attached(session) == *attachment)
         });
+        // Only a worktree that a factory has discovered has a spot here.
+        row.adoption = spot.is_some().then_some(Adoption::NotAdopted);
         Drawn {
             row,
             spot,
@@ -758,7 +761,17 @@ mod tests {
             Some("platform/0.19/login"),
             "its address"
         );
-        assert_eq!(found, after, "it was in its folder before it was adopted");
+        assert_eq!(found[0].adoption, Some(Adoption::NotAdopted));
+        assert_eq!(after[0].adoption, None);
+        let found_but_for_that = StatedRow {
+            adoption: None,
+            ..found[0].clone()
+        };
+        assert_eq!(
+            [found_but_for_that],
+            after[..],
+            "it was in its folder before it was adopted"
+        );
         assert_eq!(after.len(), before.len());
         assert_eq!(after[0].id, before[0].id);
         assert_eq!(after[0].attachments, before[0].attachments);
@@ -987,6 +1000,34 @@ mod tests {
         assert_eq!(branch_of(&rows[0]), Some(("login", None)));
         assert_eq!(rows[0].attachments.len(), 1, "it has no directory here");
         assert_eq!(rows[1..], before, "with the session that runs there");
+    }
+
+    #[test]
+    fn only_a_worktree_that_a_factory_discovered_is_said_to_be_not_adopted() {
+        let tree = platform(
+            vec![listed(workspace("main"))],
+            vec![discovered("main/nested"), discovered("0.19/login")],
+        );
+        let outside = PathBuf::from("/elsewhere/widgets");
+        let checkouts = vec![
+            of_widgets("main"),
+            of_widgets("main/nested"),
+            of_widgets("0.19/login"),
+            checkout(outside.clone(), WIDGETS, "outside"),
+        ];
+
+        let rows = with(checkouts, &[], &tree);
+
+        let not_adopted: Vec<PathBuf> = rows
+            .iter()
+            .filter(|row| row.adoption == Some(Adoption::NotAdopted))
+            .filter_map(path_of)
+            .collect();
+        assert_eq!(not_adopted, [at("main/nested"), at("0.19/login")]);
+        assert!(
+            rows.iter()
+                .any(|row| path_of(row).as_ref() == Some(&outside))
+        );
     }
 
     #[test]
