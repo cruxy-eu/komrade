@@ -373,6 +373,9 @@ stateDiagram-v2
     komrade names it and its directory, and ends nothing: I end that session first.
   - When one does not end, or tmux cannot say what runs, no worktree goes, and komrade says why.
     The sessions that ended before it stay ended.
+  - They have 30 seconds to end, so a tmux that hangs holds up nothing for good.
+    After that the workspace stays with its worktrees, and trying again goes on from there.
+    A session that komrade was ending by then may still end.
   - What changes in a worktree after komrade looked can still stop the end, and its sessions have ended by then.
   - Trying again ends the sessions that were started since, too.
   - A tmux session that I started in its directory by hand is [not part of it](sessions.md#what-the-picker-and-hq-list), and goes on.

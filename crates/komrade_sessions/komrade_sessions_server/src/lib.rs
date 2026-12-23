@@ -139,6 +139,8 @@ pub trait SessionsContext: Send + Sync + 'static {
     /// # Errors
     ///
     /// [`EndAllError`] when one of them may still run.
+    ///
+    /// It may be dropped before it is done. Whatever it began by then goes on, and still overlaps no other change.
     fn end_all_of(
         &self,
         workspace: WorkspaceAddress,

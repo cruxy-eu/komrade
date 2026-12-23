@@ -28,14 +28,14 @@ pub struct MachineSessions<C: Context = DefaultContext> {
     client: Arc<Client<C>>,
     /// Held while a session is started, opened, renamed, ended or given its place, so that two requests never hand out
     /// one name.
-    changing: Mutex<()>,
+    changing: Arc<Mutex<()>>,
 }
 
 impl<C: Context> MachineSessions<C> {
     pub(crate) fn new(client: Arc<Client<C>>) -> Self {
         Self {
             client,
-            changing: Mutex::new(()),
+            changing: Arc::default(),
         }
     }
 }
@@ -167,12 +167,14 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
         workspace: WorkspaceAddress,
         directory: Option<&Path>,
     ) -> Result<(), EndAllError> {
-        let _changing = self.changing.lock().await;
+        let changing = Arc::clone(&self.changing).lock_owned().await;
         let directory = directory.map(Path::to_path_buf);
         let ended = self
-            .carry_out(
-                |client| async move { client.end_all_of(workspace, directory.as_deref()).await },
-            )
+            .carry_out(|client| async move {
+                // Whoever asked may stop waiting, and this goes on: nothing else changes a session until it is done.
+                let _changing = changing;
+                client.end_all_of(workspace, directory.as_deref()).await
+            })
             .await
             .map_err(|reason| EndAllError { reason })?
             .map_err(|error| EndAllError {

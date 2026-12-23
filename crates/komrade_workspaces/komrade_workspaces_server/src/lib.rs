@@ -41,8 +41,8 @@ use komrade_control_server::{FeatureServer, Publisher, Reply, SnapshotError, Sna
 use komrade_kernel::{MachineName, WorkspaceAddress};
 use komrade_workspaces::{
     Answer, BranchNaming, Checkouts, HubFactory, Input, Occupants, Output, ReadWorktreeError,
-    RemoveWorktreeError, Request, RequestId, WorkAt, WorkspaceStore, WorkspaceStores, Workspaces,
-    WorkspacesEvent, WorktreeToRemove,
+    RemoveWorktreeError, Request, RequestId, VacateError, WorkAt, WorkspaceStore, WorkspaceStores,
+    Workspaces, WorkspacesEvent, WorktreeToRemove,
 };
 use komrade_workspaces_api::{
     AdoptWorktree, Ended, RemoveWorkspace, StartWorkspace, Tree, TreeChange, WorkspacesOperation,
@@ -71,10 +71,18 @@ pub trait WorkspacesContext: Send + Sync + 'static {
     fn search_every(&self) -> Duration {
         SEARCH_EVERY
     }
+
+    /// How long what runs in a workspace may take to end, before the end of the workspace is given up.
+    fn vacate_within(&self) -> Duration {
+        VACATE_WITHIN
+    }
 }
 
 /// A search of twenty checkouts takes milliseconds, and one of a hundred and fifty a second.
 const SEARCH_EVERY: Duration = Duration::from_mins(5);
+
+/// A terminal ends in milliseconds. One request is carried out at a time, so a tmux that hangs would hold up them all.
+const VACATE_WITHIN: Duration = Duration::from_secs(30);
 
 /// The workspaces inside a daemon: the handle of the task that owns them. A clone reaches the same task.
 #[derive(Clone)]
@@ -391,7 +399,14 @@ impl<C: WorkspacesContext, O: Occupants + 'static> Task<C, O> {
             } => {
                 let occupants = Arc::clone(&self.occupants);
                 self.spawn(async move {
-                    let vacated = occupants.vacate(&workspace, directory.as_deref()).await;
+                    let limit = context.vacate_within();
+                    let vacating = occupants.vacate(&workspace, directory.as_deref());
+                    let vacated = tokio::time::timeout(limit, vacating)
+                        .await
+                        .unwrap_or_else(|_| {
+                            let reason = format!("what runs there did not end within {limit:?}");
+                            Err(VacateError { reason })
+                        });
                     if let Err(error) = &vacated {
                         tracing::error!(%workspace, %error, "something still runs in the workspace, so its worktrees stay");
                     }

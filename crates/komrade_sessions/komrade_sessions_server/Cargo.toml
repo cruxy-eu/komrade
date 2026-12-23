@@ -14,7 +14,7 @@ komrade_control_server.workspace = true
 komrade_kernel.workspace = true
 komrade_sessions_api.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["sync", "rt", "time"] }
+tokio = { workspace = true, features = ["sync", "rt", "time", "macros"] }
 tracing.workspace = true
 
 [dev-dependencies]

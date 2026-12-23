@@ -134,6 +134,8 @@ pub trait Occupants: Send + Sync {
     /// `directory` is where the workspace is, when it has one: its worktrees go next. A terminal that I started there
     /// by hand is no part of the workspace, and goes on.
     ///
+    /// Whoever asks may stop waiting. What was being ended by then may still end, and nothing more is begun.
+    ///
     /// # Errors
     ///
     /// [`VacateError`] when something may still run there. What ended before that has ended.

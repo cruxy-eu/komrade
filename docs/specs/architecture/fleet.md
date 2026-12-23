@@ -145,6 +145,7 @@ Built today, on today's sessions, where a session is a worktree with its tmux se
 - **Removing the session I am in drops me in the lobby.**
   Before the session ends, every client that shows it is switched to the lobby, `komrade-lobby`, a tmux session komrade owns, so the terminal stays open.
   Removing a session from anywhere else, or through the daemon, sends nobody to the lobby.
+  Archiving or removing the workspace I am in is to drop me there too, and is not built: my client goes with its session.
 - **The lobby runs the session picker.**
   komrade starts the lobby when it is not there, and it ends when the picker does.
   After I pick a session the client is already there, and after I quit the picker the client detaches and the window closes, as quitting does.

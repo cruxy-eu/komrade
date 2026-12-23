@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use komrade_control_api::{Revision, RunId};
 use komrade_control_client::{ControlClient, ControlClientConfiguration};
@@ -48,6 +49,8 @@ struct Told {
     of_workspaces: Arc<Mutex<Vec<String>>>,
     /// Why no session of a workspace ends, when none does.
     stays: Arc<Mutex<Option<String>>>,
+    /// Whoever holds it holds up whatever it is told of the workspaces.
+    hanging: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// What of a look fails.
@@ -156,6 +159,7 @@ impl SessionsContext for Told {
     async fn state_places(&self, places: BTreeMap<PathBuf, Place>) -> Result<(), StatePlacesError> {
         // Whoever is told next waits for this one.
         tokio::task::yield_now().await;
+        let _hanging = self.hanging.lock().await;
         let told = format!("{} places", places.len());
         self.of_workspaces.lock().unwrap().push(told);
         Ok(())
@@ -166,6 +170,7 @@ impl SessionsContext for Told {
         workspace: WorkspaceAddress,
         directory: Option<&Path>,
     ) -> Result<(), EndAllError> {
+        let _hanging = self.hanging.lock().await;
         let told = format!("end {workspace} at {directory:?}");
         self.of_workspaces.lock().unwrap().push(told);
         match self.stays.lock().unwrap().clone() {
@@ -480,6 +485,32 @@ async fn what_the_sessions_are_told_of_workspaces_is_done_in_order_and_who_follo
             "end kp/login at Some(\"/git/kp/login\")",
             "end kp/login at None",
         ]
+    );
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn no_session_ends_for_somebody_who_stopped_waiting_and_the_next_one_is_answered() {
+    let told = Told::default();
+    let served = Served::start(told.clone());
+    let [late, queued, again]: [WorkspaceAddress; 3] =
+        ["kp/late", "kp/queued", "kp/again"].map(|address| address.parse().unwrap());
+    let soon = Duration::from_millis(50);
+
+    let hanging = told.hanging.lock().await;
+    // The first is being done when its time runs out.
+    let first = tokio::time::timeout(soon, served.handle.vacate(&late, None)).await;
+    // The second waits for the places, which hang, and is not begun.
+    served.handle.state_places(BTreeMap::new());
+    let second = tokio::time::timeout(soon, served.handle.vacate(&queued, None)).await;
+    drop(hanging);
+    let third = served.handle.vacate(&again, None).await;
+
+    assert!(first.is_err() && second.is_err());
+    assert_eq!(third, Ok(()));
+    assert_eq!(
+        *told.of_workspaces.lock().unwrap(),
+        ["0 places", "end kp/again at None"]
     );
     served.server.stop().await;
 }

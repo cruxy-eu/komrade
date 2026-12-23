@@ -50,7 +50,7 @@ impl SessionsHandle {
     }
 
     /// Ends every session of `workspace`, which is at `directory` when it has one, and says when none runs any more:
-    /// see [`SessionsContext::end_all_of`].
+    /// see [`SessionsContext::end_all_of`]. When this is dropped while others are done first, none is ended.
     ///
     /// # Errors
     ///
@@ -107,10 +107,14 @@ async fn take<C: SessionsContext>(
             Told::Vacate {
                 workspace,
                 directory,
-                answer,
+                mut answer,
             } => {
-                let ended = context.end_all_of(workspace, directory.as_deref()).await;
-                // Whoever stopped waiting asks again.
+                // Whoever stopped waiting was told that the workspace stays, and asks again.
+                let ended = tokio::select! {
+                    biased;
+                    () = answer.closed() => continue,
+                    ended = context.end_all_of(workspace, directory.as_deref()) => ended,
+                };
                 let _ = answer.send(ended);
             }
         }

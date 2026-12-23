@@ -134,6 +134,10 @@ struct Machine {
     vacated: Mutex<Vec<(WorkspaceAddress, Vec<PathBuf>)>>,
     /// Why what runs in a workspace does not end, when it does not.
     stays: Mutex<Option<String>>,
+    /// Whoever holds it holds up the end of what runs in a workspace.
+    ending: tokio::sync::Mutex<()>,
+    /// How long that may take, when not as long as it may in any daemon.
+    vacate_within: Option<Duration>,
     /// How often its daemon searches, when not as often as any does.
     search_every: Option<Duration>,
 }
@@ -149,6 +153,7 @@ impl Occupants for Running {
         workspace: &WorkspaceAddress,
         directory: Option<&Path>,
     ) -> Result<(), VacateError> {
+        let _ending = self.0.ending.lock().await;
         let mut worktrees = Vec::new();
         if let Some(directory) = directory {
             let found = self.0.disk.checkouts.find(directory, &[]).await;
@@ -181,6 +186,10 @@ impl WorkspacesContext for Parts {
     fn search_every(&self) -> Duration {
         // No test takes an hour: only one that says how often sees a search come due.
         self.0.search_every.unwrap_or(Duration::from_hours(1))
+    }
+
+    fn vacate_within(&self) -> Duration {
+        self.0.vacate_within.unwrap_or(LONG_ENOUGH)
     }
 }
 
@@ -540,6 +549,43 @@ async fn the_worktrees_go_once_what_runs_there_ended_and_a_refused_end_ends_noth
     // The worktree was there each time.
     let vacated = (workspace, vec![path]);
     assert_eq!(*held(&daemon.machine.vacated), [vacated.clone(), vacated]);
+}
+
+#[tokio::test]
+async fn a_workspace_whose_sessions_do_not_end_in_time_stays_and_ends_when_i_ask_again() {
+    let daemon = Daemon::of_kp(Machine {
+        vacate_within: Some(Duration::from_millis(200)),
+        ..Machine::default()
+    })
+    .await;
+    let started = daemon.start(PLATFORM).await.expect("started");
+    let (workspace, path) = (started.address, started.directory.expect("a directory"));
+    let checkouts = &daemon.machine.disk.checkouts;
+    let end = || async {
+        let remove = RemoveWorkspace {
+            workspace: workspace.clone(),
+            consent: Consent::default(),
+        };
+        let answer = daemon.client.remove_workspace(remove).await;
+        answer.expect("answered")
+    };
+
+    let hanging = daemon.machine.ending.lock().await;
+    let too_late = end().await;
+    let left = checkouts.find(&path, &[]).await.worktrees.len();
+    drop(hanging);
+    let removed = end().await;
+
+    assert_eq!(
+        too_late,
+        Err(EndWorkspaceError::NotEnded {
+            workspace: workspace.clone(),
+            reason: "what runs there did not end within 200ms".into(),
+        })
+    );
+    assert_eq!(left, 1);
+    assert!(removed.is_ok(), "{removed:?}");
+    assert_eq!(checkouts.find(&path, &[]).await.worktrees, []);
 }
 
 #[tokio::test]
