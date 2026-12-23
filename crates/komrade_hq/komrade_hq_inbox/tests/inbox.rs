@@ -72,6 +72,7 @@ fn branch(branch: &str, base: Option<&str>) -> Attachment {
 fn pull_request(number: u64, title: &str, author: &str) -> PullRequest {
     PullRequest {
         number,
+        code: None,
         title: title.to_owned(),
         author: author.to_owned(),
         draft: false,

@@ -403,6 +403,7 @@ impl Change {
             },
             Attachment::PullRequest(PullRequest {
                 number: self.number,
+                code: None,
                 title: self.title.to_owned(),
                 author: self.author.to_owned(),
                 draft: self.draft,
