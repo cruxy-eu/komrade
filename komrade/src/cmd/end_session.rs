@@ -168,7 +168,7 @@ mod tests {
     use komrade_sessions_client::{NestedRepository, Place};
 
     use super::*;
-    use crate::cmd::local_daemon::tests::{OlderDaemon, at};
+    use crate::cmd::local_daemon::tests::{OlderDaemon, at, soon};
     use crate::cmd::scripted_daemon::{ScriptedDaemon, holding, session_in};
 
     #[tokio::test]
@@ -180,7 +180,8 @@ mod tests {
         let session = session_in(Place::Free);
 
         let daemon = ControlPlane::at(at(&socket)).unwrap();
-        let ended = end_with_worktree(&daemon, &session, None, WhenWorkIsLost::LoseIt).await;
+        let ending = end_with_worktree(&daemon, &session, None, WhenWorkIsLost::LoseIt);
+        let ended = soon(ending).await;
 
         let said = ended.unwrap_err().to_string();
         assert!(said.starts_with("The daemon is older"), "{said}");
@@ -217,7 +218,8 @@ mod tests {
     const AGREED: &str = "end the session and its worktree, losing 2";
 
     async fn ended(daemon: &ScriptedDaemon, when: WhenWorkIsLost) -> Result<Outcome, CmdError> {
-        end_with_worktree(&daemon.plane, &session_in(Place::Free), None, when).await
+        let session = session_in(Place::Free);
+        soon(end_with_worktree(&daemon.plane, &session, None, when)).await
     }
 
     #[tokio::test]

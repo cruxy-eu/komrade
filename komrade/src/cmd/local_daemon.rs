@@ -210,6 +210,14 @@ pub(crate) mod tests {
 
     use super::*;
 
+    /// What `work` comes to, which a daemon of a test does at once. A command waits an hour for an operation on
+    /// worktrees, and a test does not.
+    pub(crate) async fn soon<T>(work: impl Future<Output = T>) -> T {
+        let limit = Duration::from_secs(20);
+        let done = tokio::time::timeout(limit, work).await;
+        done.expect("the daemon of the test answers in time")
+    }
+
     /// The sessions as a daemon had them before they had a live state.
     pub(crate) struct SessionsOfBefore;
 
@@ -314,7 +322,8 @@ pub(crate) mod tests {
         let socket = dir.path().join("daemon.sock");
         let _server = OlderDaemon::default().listen(&socket);
 
-        let list = ControlPlane::at(at(&socket)).unwrap().session_list().await;
+        let daemon = ControlPlane::at(at(&socket)).unwrap();
+        let list = soon(daemon.session_list()).await;
 
         let said = list.unwrap_err().to_string();
         assert!(said.starts_with("The daemon is older"), "{said}");

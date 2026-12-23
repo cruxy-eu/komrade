@@ -126,6 +126,7 @@ mod tests {
     use komrade_workspaces_api::{EndWorkspaceError, Ended, Placement, Workspace};
 
     use super::*;
+    use crate::cmd::local_daemon::tests::soon;
     use crate::cmd::scripted_daemon::{ScriptedDaemon, session_in};
 
     #[test]
@@ -142,7 +143,7 @@ mod tests {
     }
     /// Stopping the session of the daemon, from inside it.
     async fn stopped(daemon: &ScriptedDaemon) -> Result<(), CmdError> {
-        stop_as(&Here::in_terminal("login"), &daemon.plane, true).await
+        soon(stop_as(&Here::in_terminal("login"), &daemon.plane, true)).await
     }
 
     fn in_a_workspace() -> Session {

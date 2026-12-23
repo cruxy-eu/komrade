@@ -329,7 +329,7 @@ mod tests {
     use komrade_workspaces_client::{NestedRepository, WorkToLose};
 
     use super::*;
-    use crate::cmd::local_daemon::tests::{OlderDaemon, at};
+    use crate::cmd::local_daemon::tests::{OlderDaemon, at, soon};
 
     fn holding(uncommitted: usize, unpushed: usize) -> ToGiveUp {
         ToGiveUp {
@@ -387,7 +387,8 @@ mod tests {
         let workspace = "kp/authz".parse().unwrap();
 
         let how = How::Remove { caller: None };
-        let ended = end_workspace(&daemon, &workspace, &how, WhenSomethingIsLost::LoseIt).await;
+        let ending = end_workspace(&daemon, &workspace, &how, WhenSomethingIsLost::LoseIt);
+        let ended = soon(ending).await;
 
         assert!(matches!(ended, Ok(Outcome::NotKnown { .. })), "{ended:?}");
     }

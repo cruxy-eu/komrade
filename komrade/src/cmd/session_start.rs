@@ -92,7 +92,7 @@ pub async fn session_start(args: SessionStartArgs) -> Result<(), CmdError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cmd::local_daemon::tests::{OlderDaemon, at};
+    use crate::cmd::local_daemon::tests::{OlderDaemon, at, soon};
 
     #[tokio::test]
     async fn an_older_daemon_starts_no_session_where_a_worktree_was_asked_for() {
@@ -102,12 +102,12 @@ mod tests {
         let _server = older.listen(&socket);
 
         // The tests run in the repository of komrade.
-        let started = session_start(SessionStartArgs {
+        let started = soon(session_start(SessionStartArgs {
             description: vec!["the login".to_owned()],
             branch: None,
             switch: true,
             daemon: at(&socket),
-        })
+        }))
         .await;
 
         let said = started.unwrap_err().to_string();

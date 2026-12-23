@@ -594,6 +594,14 @@ mod tests {
         assert!(!worktree.exists());
     }
 
+    /// Longer than [`soon`] waits, all told, and not for ever.
+    const A_WHILE: Duration = Duration::from_mins(2);
+
+    async fn soon<T>(work: impl Future<Output = T>) -> T {
+        let done = tokio::time::timeout(Duration::from_secs(20), work).await;
+        done.expect("it is done in time")
+    }
+
     #[tokio::test]
     async fn other_sessions_open_while_a_worktree_goes_and_none_starts_in_it() {
         let dir = tempfile::tempdir().unwrap();
@@ -603,8 +611,9 @@ mod tests {
         let mounted = with_no_factory();
         let feed = MemoryFeed::new(forge(), []);
         mounted.review.get_or_init(|| review_with(feed.clone()));
-        // The forge keeps it waiting for as long as the test says, as a slow disk would.
-        let sessions = sessions_in(dir.path()).waiting_for_a_forge(Duration::MAX);
+        // The forge keeps it waiting, as a slow disk would, until the test lets it answer. When the test fails before
+        // that, the worktree lets go of its thread in the end.
+        let sessions = sessions_in(dir.path()).waiting_for_a_forge(A_WHILE);
         let sessions = Arc::new(sessions.next_to(mounted));
         let plain = |directory| api::StartSession {
             directory,
@@ -624,18 +633,21 @@ mod tests {
             let (sessions, end) = (Arc::clone(&sessions), end(&going.id, None));
             async move { sessions.end_with_worktree(end).await }
         });
-        while feed.asked_after().is_empty() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        soon(async {
+            while feed.asked_after().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
 
         let open = sessions.open(api::OpenTerminal {
             of: api::TerminalOf::Session { id: other.id },
             client: None,
         });
-        let opened = open.await;
-        let in_it = sessions.start(plain(going.directory.clone())).await;
+        let opened = soon(open).await;
+        let in_it = soon(sessions.start(plain(going.directory.clone()))).await;
         feed.answer();
-        let refused = ending.await.unwrap();
+        let refused = soon(ending).await.unwrap();
         let once_it_stays = sessions.start(plain(going.directory)).await;
 
         assert_eq!(opened, Ok(api::Opened::Shown));

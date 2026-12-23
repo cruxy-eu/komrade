@@ -195,6 +195,13 @@ const RUN: RunId = RunId::from_random_bits(0x9f86_d081_884c_7d65);
 /// How long a test waits for something that happens at once.
 const PATIENCE: Duration = Duration::from_secs(5);
 
+/// What `wait` gives, which a test does not wait for without an end.
+async fn soon<T>(wait: impl Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(60), wait)
+        .await
+        .expect("it comes in time")
+}
+
 /// The server side of the feature of the tests. A clone is the same feature.
 #[derive(Clone)]
 struct NotesServer {
@@ -718,13 +725,6 @@ mod followers {
         running.notes.wait_for_followers(1).await;
 
         running.notes.wait_for_followers(0).await;
-    }
-
-    /// What `wait` gives, which a test does not wait for without an end.
-    async fn soon<T>(wait: impl Future<Output = T>) -> T {
-        tokio::time::timeout(Duration::from_secs(60), wait)
-            .await
-            .expect("it comes in time")
     }
 
     /// A client of the same daemon whose streams may be silent for `limit`.
@@ -1279,11 +1279,11 @@ mod without_an_answer {
         let directory = tempfile::tempdir().expect("a directory for the socket");
         let (client, socket) = hasty(&directory);
 
-        let sent = client.send(note("first")).await;
-        let read = client.snapshot::<Notes>().await;
+        let sent = soon(client.send(note("first"))).await;
+        let read = soon(client.snapshot::<Notes>()).await;
         // The socket of a daemon that was killed stays.
         drop(UnixListener::bind(&socket).expect("a socket"));
-        let sent_later = client.send(note("first")).await;
+        let sent_later = soon(client.send(note("first"))).await;
 
         assert_eq!(*sent.expect_err("no daemon"), SendError::Unreachable);
         assert_eq!(*read.expect_err("no daemon"), StreamError::Unreachable);
@@ -1297,8 +1297,8 @@ mod without_an_answer {
         // It takes connections, and nobody serves them.
         let _listener = UnixListener::bind(&socket).expect("a socket");
 
-        let sent = client.send(note("first")).await;
-        let read = client.snapshot::<Notes>().await;
+        let sent = soon(client.send(note("first"))).await;
+        let read = soon(client.snapshot::<Notes>()).await;
 
         assert_eq!(*sent.expect_err("no answer"), UNANSWERED);
         assert_eq!(*read.expect_err("no answer"), StreamError::Unanswered);
@@ -1316,7 +1316,7 @@ mod without_an_answer {
             }
         });
 
-        let sent = client.send(note("first")).await;
+        let sent = soon(client.send(note("first"))).await;
 
         assert_eq!(*sent.expect_err("no answer"), UNANSWERED);
     }
@@ -1331,9 +1331,8 @@ mod without_an_answer {
             .expect("the feature mounts");
         let _server = ControlServer::start(plane, UnixListener::bind(&socket).expect("a socket"));
 
-        let read = tokio::time::timeout(PATIENCE, client.snapshot::<Notes>()).await;
+        let read = soon(client.snapshot::<Notes>()).await;
 
-        let read = read.expect("the client gives up in time");
         assert_eq!(*read.expect_err("no snapshot"), StreamError::Unanswered);
     }
 
@@ -1342,7 +1341,9 @@ mod without_an_answer {
         let running = start(ControlServerConfiguration::default());
         running.notes.add(note("first")).expect("a new note");
 
-        let read = running.client.snapshot::<Notes>().await.expect("a state");
+        let read = soon(running.client.snapshot::<Notes>())
+            .await
+            .expect("a state");
 
         assert_eq!(read.notes, notes(&["first"]));
         running.notes.wait_for_followers(0).await;
