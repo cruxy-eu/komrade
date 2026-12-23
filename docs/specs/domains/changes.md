@@ -379,7 +379,9 @@ It states the sessions of each machine, each with its place, its name, its agent
   Each is a row with its branch and its pull request attached, called by the title of its pull request, or by its branch.
 - **A row that names a branch of a stack gets the [position](#stack) of that branch.**
   It says which rows under an item are below it and which are stacked on it: no badge does.
-- **A row that is stated under another and names a branch of that stack is listed under that branch.**
+- **A row that is stated under an item, at any depth, and names a branch of its stack is the row of that branch.**
+  So a branch is listed once under an item, and by the name of the workspace that has it.
+  Of several rows that name one branch the first is that row, and the others are listed under it.
 - **A row that names a branch gets its [read state](#read-state).**
 - **An item gets its [last activity](#the-last-activity-of-an-item).**
 - **Showing only the items that have a pull request is a filter of the app**, and no part of the data.

@@ -60,7 +60,8 @@ impl Inbox {
     /// - A row that names a branch gets the pull request of that change, and the place of that change in its stack.
     /// - A row of a group that names a branch gets its stack as rows under it:
     ///   the changes below it, the nearest first, and the ones stacked on it, each under the one it is stacked on.
-    ///   A row under it that names a branch of that stack is listed under that branch.
+    ///   A row under it, at any depth, that names a branch of that stack is the row of that branch, so no branch is
+    ///   listed twice under an item. Of several that name one branch the first is, and the others are listed under it.
     ///   Which of them is below and which is stacked on it, their places say.
     /// - A change with a pull request that none of those rows names gets a row of a group of its own,
     ///   with its stack under it: in the first group, by name, that holds a row of its repository,
@@ -205,6 +206,9 @@ enum Side {
     Stacked,
 }
 
+/// The rows stated under an item that are in its stack, by the change that each names.
+type Placed<'a> = BTreeMap<&'a ChangeId, Vec<&'a StatedRow>>;
+
 /// The stated rows by the row each is listed under, and what review knows of the changes.
 struct Arranged<'a, 'r> {
     under: BTreeMap<&'a RowId, Vec<&'a StatedRow>>,
@@ -215,14 +219,59 @@ struct Arranged<'a, 'r> {
 impl Arranged<'_, '_> {
     /// A row of a group that a source stated: with the stack of its change, and the rows that are stated under it.
     fn item(&self, stated: &StatedRow) -> Row {
-        let under = self.under.get(&stated.id).map_or(&[][..], Vec::as_slice);
-        let mut placed = BTreeSet::new();
-        let mut children = match stated.branch() {
-            Some((change, _)) => self.stack_of(&stated.id, change, under, &mut placed),
-            None => Vec::new(),
+        let (mut children, placed) = match stated.branch() {
+            Some((change, _)) => {
+                let placed = self.placed_in_the_stack(stated, change);
+                (self.stack_of(&stated.id, change, &placed), placed)
+            }
+            None => (Vec::new(), Placed::new()),
         };
-        let others = under.iter().filter(|row| !placed.contains(&row.id));
-        children.extend(others.map(|row| self.stated_under(row)));
+        children.extend(self.under_in_no_stack(stated, &placed));
+        self.stated(stated, children)
+    }
+
+    /// The rows stated under `item`, at any depth, that name a change of the stack of `change`, by that change.
+    fn placed_in_the_stack(&self, item: &StatedRow, change: &ChangeId) -> Placed<'_> {
+        let mut stack: BTreeSet<&ChangeId> = self.changes.below(change).into_iter().collect();
+        let mut pending = self.changes.stacked_on(change);
+        while let Some(stacked) = pending.pop() {
+            if stack.insert(stacked) {
+                pending.extend(self.changes.stacked_on(stacked));
+            }
+        }
+        let mut placed = Placed::new();
+        let mut pending: Vec<&StatedRow> = self.stated_directly_under(item).rev().collect();
+        while let Some(row) = pending.pop() {
+            pending.extend(self.stated_directly_under(row).rev());
+            if let Some((named, _)) = row.branch()
+                && stack.contains(named)
+            {
+                placed.entry(named).or_default().push(row);
+            }
+        }
+        placed
+    }
+
+    fn stated_directly_under(
+        &self,
+        stated: &StatedRow,
+    ) -> impl DoubleEndedIterator<Item = &StatedRow> + use<'_> {
+        self.under.get(&stated.id).into_iter().flatten().copied()
+    }
+
+    /// The rows stated under `stated` that are not `placed` in the stack of the item they are under.
+    fn under_in_no_stack(&self, stated: &StatedRow, placed: &Placed<'_>) -> Vec<Row> {
+        self.stated_directly_under(stated)
+            .filter(|row| {
+                let of_its_change = row.branch().and_then(|(change, _)| placed.get(change));
+                !of_its_change.is_some_and(|rows| rows.iter().any(|it| it.id == row.id))
+            })
+            .map(|row| self.stated(row, self.under_in_no_stack(row, placed)))
+            .collect()
+    }
+
+    /// A row that a source stated, with `children` under it.
+    fn stated(&self, stated: &StatedRow, children: Vec<Row>) -> Row {
         Row {
             id: stated.id.clone(),
             title: stated.title.clone(),
@@ -241,44 +290,37 @@ impl Arranged<'_, '_> {
 
     /// The stack of the change of the item `item`, as rows: the changes below it, the nearest first,
     /// and then the ones stacked on it.
-    fn stack_of(
-        &self,
-        item: &RowId,
-        change: &ChangeId,
-        under: &[&StatedRow],
-        placed: &mut BTreeSet<RowId>,
-    ) -> Vec<Row> {
+    fn stack_of(&self, item: &RowId, change: &ChangeId, placed: &Placed<'_>) -> Vec<Row> {
         let below = self.changes.below(change).into_iter();
         let stacked = self.changes.stacked_on(change).into_iter();
         below
             .map(|below| (below, Side::Below))
             .chain(stacked.map(|stacked| (stacked, Side::Stacked)))
-            .map(|(of_the_stack, side)| self.of_the_stack(item, of_the_stack, side, under, placed))
+            .map(|(of_the_stack, side)| self.of_the_stack(item, of_the_stack, side, placed))
             .collect()
     }
 
-    /// The row of a change of the stack of the item `item`: named after the item and the branch,
-    /// with the rows stated under the item that name that branch, and, for a change stacked on the item's,
-    /// the changes stacked on it.
+    /// The row of a change of the stack of the item `item`: the first of the rows that are `placed` there, with the
+    /// others under it, or one named after the item and the branch when none is.
+    /// Under a change that is stacked on the item's are the changes stacked on it.
     fn of_the_stack(
         &self,
         item: &RowId,
         change: &ChangeId,
         side: Side,
-        under: &[&StatedRow],
-        placed: &mut BTreeSet<RowId>,
+        placed: &Placed<'_>,
     ) -> Row {
         let mut children = Vec::new();
         if side == Side::Stacked {
             for stacked in self.changes.stacked_on(change) {
-                children.push(self.of_the_stack(item, stacked, Side::Stacked, under, placed));
+                children.push(self.of_the_stack(item, stacked, Side::Stacked, placed));
             }
         }
-        for row in under {
-            let names_it = row.branch().is_some_and(|(named, _)| named == change);
-            if names_it && placed.insert(row.id.clone()) {
-                children.push(self.stated_under(row));
-            }
+        if let Some((first, others)) = placed.get(change).and_then(|rows| rows.split_first()) {
+            children.extend(self.under_in_no_stack(first, placed));
+            let others = others.iter();
+            children.extend(others.map(|it| self.stated(it, self.under_in_no_stack(it, placed))));
+            return self.stated(first, children);
         }
         Row {
             id: RowId::new(&format!("{item}/{}", change.branch)),
@@ -287,20 +329,6 @@ impl Arranged<'_, '_> {
             badges: Vec::new(),
             attachments: self.of_the_change(change),
             children,
-            changed_at: None,
-        }
-    }
-
-    /// A row that is stated under another: with the rows stated under it, and no stack of its own.
-    fn stated_under(&self, stated: &StatedRow) -> Row {
-        let under = self.under.get(&stated.id).map_or(&[][..], Vec::as_slice);
-        Row {
-            id: stated.id.clone(),
-            title: stated.title.clone(),
-            state: self.state_of(stated.branch().map(|(change, _)| change)),
-            badges: stated.badges.clone(),
-            attachments: self.attachments(stated),
-            children: under.iter().map(|row| self.stated_under(row)).collect(),
             changed_at: None,
         }
     }
@@ -420,7 +448,7 @@ impl Arranged<'_, '_> {
     /// called by the title of its pull request, with its stack under it.
     fn of_no_checkout(&self, change: &ChangeId) -> Row {
         let id = RowId::new(&format!("change:{}:{}", change.repository, change.branch));
-        let children = self.stack_of(&id, change, &[], &mut BTreeSet::new());
+        let children = self.stack_of(&id, change, &Placed::new());
         Row {
             id,
             title: self.title_of(change),

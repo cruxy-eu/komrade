@@ -565,13 +565,9 @@ mod tests {
         let login = &groups[2].rows[2];
         assert_eq!(
             titles(&login.children),
-            ["Add the auth middleware", "Remember me on login"],
-            "the session's stack: the pull request below it, and the one stacked on it"
+            ["Add the auth middleware", "remember-me"],
+            "the session's stack: the pull request below it, and the worktree it started on the one stacked on it"
         );
-        assert_eq!(
-            titles(&login.children[1].children),
-            ["remember-me"],
-            "the worktree it started, under the branch that worktree is on"
-        );
+        assert_eq!(login.children[1].children, []);
     }
 }
