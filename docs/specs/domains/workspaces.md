@@ -559,15 +559,22 @@ A worktree of a workspace goes with its workspace, and only so.
 - **Removing a worktree keeps its branch**, in its clone.
 - **Removing a clone removes every branch in it**, so its work is what is in no remote on any of them, in a stash, or in its checkout.
   No forge is asked whether a branch was merged.
+  A submodule that is not checked out any more counts too, as git keeps its commits in the clone, and so does a worktree that is inside `.git`.
 - **Work that would be lost has to be agreed to**, by the path of each, as [for a workspace](#the-life-of-a-workspace).
   So has each worktree that a clone has elsewhere: its files stay, and it is no worktree any more.
+  A clone whose work cannot be read says which worktrees it has all the same, and one whose worktrees cannot be listed stays, whatever I agree to.
 - **A session there ends only when the request names it.**
   A session that it does not name holds the removal back, and komrade answers with every session there.
   Those that it names end once every check passed, busy or not, and only then does the worktree go: a refusal has ended nothing.
   When one does not end, the worktree stays.
   So does it in the rare case that work turns up, or the disk fails, after they ended.
+  The answer then says which sessions ended, and whether some of the files may be gone.
+- **A clone that is gone may leave files behind**, when the disk does not let komrade delete them.
+  The answer says what is left and where: a hidden directory next to where the clone was.
 - **A tmux session that I started there by hand goes on**, and holds nothing back.
 - **Nothing with a workspace in it is removed**, nor is a clone of which a workspace has a worktree, or one that holds the directory of a factory.
+  What counts is where each really is, with every symbolic link followed.
+  While the workspaces of a factory with a directory on the machine are not known, nothing is removed.
 - **It works in the directory of a factory alone.**
 
 ### Build directories
@@ -581,6 +588,9 @@ A build leaves directories such as `target` and `node_modules` in a worktree, of
   A worktree that komrade does not know is refused.
 - **Only what git ignores goes**, and nothing that holds a file git tracks.
   A symbolic link is not followed, and another repository in the worktree is left alone.
+- **A build directory with another repository or worktree in it stays whole**, because its work may be nowhere else.
+  So does one that cannot be searched for that.
+  The answer names each, and what they take is not measured.
 
 ### What a client is shown
 

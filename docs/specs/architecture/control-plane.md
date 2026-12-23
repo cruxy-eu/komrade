@@ -604,8 +604,8 @@ The stream carries review's state to its clients, and the bus carries what happe
 | `remove-workspace` | Removes the worktrees and the record. | The same. |
 | `forget-workspace` | Drops [a record that cannot be read](../domains/workspaces.md#a-record-that-cannot-be-read), and touches nothing else. | `readable` for one that can be. |
 | `remove-worktree` | Removes a [discovered](../domains/workspaces.md#removing-a-worktree) linked worktree, by its path. | `is-clone` for a clone, `is-workspace` for a workspace, `holds-workspace`, `holds-sessions`, or `consent-needed`. |
-| `remove-clone` | Removes a whole discovered clone, with every branch in it. | The same, and `is-no-clone` for anything else. |
-| `clean-build-directories` | Removes the [build directories](../domains/workspaces.md#build-directories) of a worktree that is in the tree, by its path, and answers with how many `bytes` went. | `unknown-worktree`, or `not-cleaned` with why. |
+| `remove-clone` | Removes a whole discovered clone, with every branch in it. It answers with what is `left` when not all of it could be deleted. | The same, and `is-no-clone` for anything else. |
+| `clean-build-directories` | Removes the [build directories](../domains/workspaces.md#build-directories) of a worktree that is in the tree, by its path, and answers with how many `bytes` went, and which were `kept` because a repository is in them. | `unknown-worktree`, or `not-cleaned` with why. |
 
 ```json
 { "operation": "start-workspace", "factory": "kp", "folders": ["0.19"], "prompt": "Fix the inbox", "placement": "anywhere" }
@@ -638,6 +638,10 @@ The stream carries review's state to its clients, and the bus carries what happe
 - **They take the sessions that may end with it as `end_sessions`**, by their IDs.
   `holds-sessions` lists every session there, `[{ "id": "a1b2c3d4", "terminal": "by-hand" }]`, when one of them is not named, and then none ended.
   It comes after `consent-needed`, because the sessions are looked at last.
+- **`not-removed` says what happened before it**: `ended` lists the sessions that ended, in the form of `holds-sessions`, and `files` is `maybe-not-all` when some may be gone.
+  Each is missing when nothing did.
+- **`not-loaded` and `unavailable` may name another factory** than the one of the worktree: it may be a workspace of that one.
+- **`left` says where the rest of a clone is, and why**: `{ "path": "/git/kp/.main.cloning-x1Yz", "reason": "Permission denied" }`.
 - **`consent-needed` says everything at once**, also what was agreed to already, so one more try with its paths is enough when nothing changed.
   A list that is empty is missing.
 - **Every worktree is looked at before anything is removed**, and one that is refused keeps the others.
