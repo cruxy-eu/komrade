@@ -189,8 +189,10 @@ impl Feed {
                 self.joined(joined, now)
             }
             Event::AskNow => self.begin(AfterDelivery::WhatWasMerged, now),
-            Event::Answered { question, answer } => self.answered(question, answer),
-            Event::MergesAnswered { question, answer } => self.merges_answered(question, answer),
+            Event::Answered { question, answer } => self.answered(question, answer, now),
+            Event::MergesAnswered { question, answer } => {
+                self.merges_answered(question, answer, now)
+            }
         }
     }
 
@@ -208,12 +210,6 @@ impl Feed {
             }
             return Vec::new();
         }
-        if let Some(until) = self.wait_until {
-            if now < until {
-                return vec![Effect::Fail(FeedError::AskedToWait { until })];
-            }
-            self.wait_until = None;
-        }
         let round = Round {
             asked: 0,
             after,
@@ -221,7 +217,7 @@ impl Feed {
             asking_review: Vec::new(),
         };
         let first_page = page(self.limit(), None);
-        self.go_on(round, first_page.clone(), first_page)
+        self.go_on(round, first_page.clone(), first_page, now)
     }
 
     /// Takes the answer to the question of the round that is asking, and goes on with the round.
@@ -230,6 +226,7 @@ impl Feed {
         &mut self,
         question: u64,
         answer: Result<FoundPullRequests, AskError>,
+        now: Timestamp,
     ) -> Vec<Effect> {
         let Some(mut round) = self.round.take_if(|round| round.asked == question) else {
             return Vec::new();
@@ -253,15 +250,19 @@ impl Feed {
             limit.saturating_sub(round.opened.len() + round.asking_review.len());
         let asking_review =
             next_of_asking_review.and_then(|next| page(room_for_asking_review, Some(next)));
-        self.go_on(round, opened, asking_review)
+        self.go_on(round, opened, asking_review, now)
     }
 
     /// Asks for the pages that are still to read, or delivers when there is none.
+    ///
+    /// A round that has pages to read when GitHub asked to wait is given up, as one that GitHub did not answer:
+    /// what it read is not the whole set. Another question than its own can be what GitHub asked to wait after.
     fn go_on(
         &mut self,
         mut round: Round,
         opened: Option<Page>,
         asking_review: Option<Page>,
+        now: Timestamp,
     ) -> Vec<Effect> {
         if opened.is_none() && asking_review.is_none() {
             let after = round.after;
@@ -281,8 +282,12 @@ impl Feed {
             let mut effects = vec![Effect::Deliver(delivery)];
             // A look that is asking is given up for this one, which asks after its branches too.
             self.look = None;
-            effects.extend(self.look_for(self.looked_for.difference(&open).cloned().collect()));
+            effects
+                .extend(self.look_for(self.looked_for.difference(&open).cloned().collect(), now));
             return effects;
+        }
+        if let Some(error) = self.asked_to_wait(now) {
+            return vec![Effect::Fail(error)];
         }
         self.questions += 1;
         round.asked = self.questions;
@@ -299,25 +304,28 @@ impl Feed {
     /// Review looks for merges of `branches` too now. A feed that rests waits for its next round, and so does one
     /// whose round asks after every branch when it ends.
     fn joined(&mut self, branches: VecDeque<ChangeId>, now: Timestamp) -> Vec<Effect> {
-        let waits = self.asked_to_wait(now).is_some();
         let round_asks = self
             .round
             .as_ref()
             .is_some_and(|round| round.after == AfterDelivery::WhatWasMerged);
-        if !self.working || round_asks || waits {
+        if !self.working || round_asks {
             return Vec::new();
         }
         if let Some(look) = &mut self.look {
             look.rest.extend(branches);
             return Vec::new();
         }
-        self.look_for(branches).into_iter().collect()
+        self.look_for(branches, now).into_iter().collect()
     }
 
-    /// Asks after the first of `branches`, as many as one question takes. `None` when there is none.
+    /// Asks after the first of `branches`, as many as one question takes. `None` when there is none, and
+    /// while GitHub asked to wait: the next round asks after them.
     ///
     /// The default branch of a repository is left out once GitHub said which it is: pull requests merge into it.
-    fn look_for(&mut self, mut branches: VecDeque<ChangeId>) -> Option<Effect> {
+    fn look_for(&mut self, mut branches: VecDeque<ChangeId>, now: Timestamp) -> Option<Effect> {
+        if self.asked_to_wait(now).is_some() {
+            return None;
+        }
         branches
             .retain(|change| self.default_branches.get(&change.repository) != Some(&change.branch));
         let asked: Vec<HeadBranch> = branches
@@ -346,6 +354,7 @@ impl Feed {
         &mut self,
         question: u64,
         answer: Result<Vec<MergedBranch>, AskError>,
+        now: Timestamp,
     ) -> Vec<Effect> {
         let Some(look) = self.look.take_if(|look| look.asked == question) else {
             return Vec::new();
@@ -371,7 +380,7 @@ impl Feed {
                 .collect(),
         };
         let mut effects = vec![Effect::DeliverMerges(found)];
-        effects.extend(self.look_for(look.rest));
+        effects.extend(self.look_for(look.rest, now));
         effects
     }
 
@@ -408,7 +417,8 @@ impl Feed {
         match error {
             AskError::NotSignedIn => FeedError::NotSignedIn,
             AskError::AskedToWait { until } => {
-                self.wait_until = Some(until);
+                // Two questions can be with GitHub at once, and the longest wait it asked for counts.
+                self.wait_until = self.wait_until.max(Some(until));
                 FeedError::AskedToWait { until }
             }
             AskError::Unreachable { reason } => FeedError::Unreachable { reason },

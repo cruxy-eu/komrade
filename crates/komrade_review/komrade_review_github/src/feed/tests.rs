@@ -820,3 +820,85 @@ fn the_default_branch_is_not_asked_after_once_github_named_it() {
     );
     assert_eq!(asks_after(&second), Some((4, vec!["a".into()])));
 }
+
+/// GitHub asked to wait until `until` after another question than the one that is being answered.
+fn asked_to_wait_meanwhile(feed: &mut Feed, until: Timestamp) {
+    feed.failed(AskError::AskedToWait { until });
+}
+
+#[test]
+fn a_round_that_has_pages_to_read_when_github_asked_to_wait_asks_for_none_of_them() {
+    let github = GitHub::new();
+    let widgets = github.widgets();
+    let mut feed = Feed::new(GitHubFeedConfig::new(github.host()));
+    let until = github.at(10);
+
+    feed.handle(Event::Work, github.at(0));
+    asked_to_wait_meanwhile(&mut feed, until);
+    asked_to_wait_meanwhile(&mut feed, github.at(5));
+    let first_page = FoundPullRequests {
+        opened: Some(ListPage {
+            pull_requests: vec![github.pull_request(&widgets, 4)],
+            next: Some(Cursor::new(MORE_OPENED)),
+        }),
+        asking_review: the_whole_list(Vec::new()),
+    };
+    let answered = feed.handle(
+        Event::Answered {
+            question: 1,
+            answer: Ok(first_page),
+        },
+        github.at(0),
+    );
+
+    let waits = [Effect::Fail(FeedError::AskedToWait { until })];
+    assert_eq!(answered, waits);
+    assert_eq!(
+        feed.handle(Event::AskNow, github.at(9)),
+        waits,
+        "the longest wait counts"
+    );
+    assert_eq!(
+        feed.handle(Event::AskNow, github.at(10)),
+        [first_question(2)]
+    );
+}
+
+#[test]
+fn no_branch_is_asked_after_while_github_asked_to_wait_and_the_next_round_asks_after_them() {
+    let github = GitHub::new();
+    let mut feed = Feed::new(GitHubFeedConfig::new(github.host()));
+    let many = (0..=BRANCHES_PER_QUESTION)
+        .map(|number| change(&format!("b{number:02}")))
+        .collect();
+    feed.handle(Event::LookForMerges(many), github.at(0));
+    feed.handle(Event::Work, github.at(0));
+    let first = feed.handle(lists(1, Vec::new()), github.at(0));
+    assert_eq!(asks_after(&first).map(|(question, _)| question), Some(2));
+
+    asked_to_wait_meanwhile(&mut feed, github.at(10));
+    let answered = feed.handle(
+        Event::MergesAnswered {
+            question: 2,
+            answer: Ok(Vec::new()),
+        },
+        github.at(0),
+    );
+    assert!(
+        matches!(answered[..], [Effect::DeliverMerges(_)]),
+        "{answered:?}"
+    );
+
+    feed.handle(Event::AskNow, github.at(10));
+    asked_to_wait_meanwhile(&mut feed, github.at(20));
+    let delivered = feed.handle(lists(3, Vec::new()), github.at(11));
+    assert!(
+        matches!(delivered[..], [Effect::Deliver(_)]),
+        "{delivered:?}"
+    );
+
+    feed.handle(Event::AskNow, github.at(20));
+    let next_round = feed.handle(lists(4, Vec::new()), github.at(20));
+    let (_, branches) = asks_after(&next_round).unwrap();
+    assert_eq!(branches.len(), BRANCHES_PER_QUESTION);
+}

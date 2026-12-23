@@ -60,6 +60,7 @@ What asks and gets an answer stays a contract, and is no event:
 | The control server tells review how many follow: `FollowersChanged`, `ChangeFollowersChanged`. | It is a count of connections, and no fact of the domain. It is told already: nothing polls. |
 | Review orders a feed: `work`, `rest`, `look_at`, `look_for_merges`, `ask_now`. | They are outputs that the server carries out. `look_at` and `look_for_merges` hand over the whole set, so twice is harmless, and an event that is lost would not be. |
 | Review orders its clones: `Fetch`, answered by `Fetched` or `FetchFailed`. | An order and its answer. The fact that follows is an event: `HeadFetched`. |
+| Review asks a feed after one branch: `AskMergedFrom`, answered by `MergedFromAnswered`. | Someone waits for the answer. The fact that follows is an event: `PullRequestMerged`. |
 | Review orders a store: `SaveKnownPullRequests`, `SaveMarks`. | A store does not listen for `ChangeRead`. A mark that was said and not saved would be wrong after a restart, so saving is review's own duty, in the same step. |
 | HQ sends `refresh`, and says which change it looks at by following its stream. | An operation for something I did, and a stream. |
 

@@ -38,7 +38,7 @@ pub trait PullRequestFeed: Send + Sync {
 
     /// What was merged from the branch of `change`, asked at once and for it alone: I do something that needs to know.
     /// A feed that rests asks too. It fails when the forge gave no answer for that branch, and what it answers is
-    /// not in [`next`](Self::next).
+    /// not in [`next`](Self::next). How long it is waited for is up to whoever asks.
     fn merged_from(
         &self,
         change: ChangeId,
