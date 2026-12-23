@@ -26,6 +26,7 @@
 //! ```
 
 mod list;
+mod names;
 mod operation;
 
 use komrade_control_api::Feature;
@@ -35,6 +36,7 @@ pub use komrade_kernel::{KomradeName, SessionId, SessionName, WorkspaceAddress};
 pub use list::{
     Place, Session, SessionList, SessionListChange, Terminal, TerminalState, Timestamp, Window,
 };
+pub use names::{ClientName, ClientNameError, TerminalName, TerminalNameError};
 pub use operation::{
     Caller, EndSession, EndSessionError, Lobby, OpenSession, OpenSessionError, OpenTerminal,
     OpenTerminalError, Opened, PruneSessions, PruneSessionsError, Pruned, ReadTerminal,

@@ -5,12 +5,12 @@ use std::collections::BTreeSet;
 use komrade_control_api::{AnyOperation, Operation, OperationRequest};
 use komrade_kernel::{Address, SessionId, SessionName};
 use komrade_sessions_api::{
-    Caller, EndSession, EndSessionError, Lobby, OpenSession, OpenSessionError, OpenTerminal,
-    OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal,
-    ReadTerminalError, RenameSession, RenameSessionError, Screen, Session, SessionList,
-    SessionListChange, SessionsOperation, StartSession, StartSessionError, StartTerminal,
-    StartTerminalError, StartedTerminal, Terminal, TerminalOf, TerminalOutcome, TerminalState,
-    Window,
+    Caller, ClientName, EndSession, EndSessionError, Lobby, OpenSession, OpenSessionError,
+    OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned,
+    ReadTerminal, ReadTerminalError, RenameSession, RenameSessionError, Screen, Session,
+    SessionList, SessionListChange, SessionsOperation, StartSession, StartSessionError,
+    StartTerminal, StartTerminalError, StartedTerminal, Terminal, TerminalName, TerminalOf,
+    TerminalOutcome, TerminalState, Window,
 };
 use serde_json::json;
 
@@ -89,7 +89,7 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
         (
             ReadTerminal::NAME,
             serde_json::to_string(&OperationRequest::new(&ReadTerminal {
-                terminal: "notes".to_owned(),
+                terminal: terminal("notes"),
             })),
         ),
     ];
@@ -201,12 +201,11 @@ fn end_session_says_where_the_caller_is_and_how_the_lobby_starts() {
     let end = EndSession {
         id: SessionId::from(SESSION),
         caller: Some(Caller {
-            terminal: "komrade/fix-inbox/claude".to_owned(),
+            terminal: terminal("komrade/fix-inbox/claude"),
             lobby: Lobby {
                 command: "komrade session pick".to_owned(),
                 directory: "/home/tom".into(),
             },
-            now: "2026-12-23T09:15:00+01:00".parse().unwrap(),
         }),
     };
 
@@ -218,7 +217,6 @@ fn end_session_says_where_the_caller_is_and_how_the_lobby_starts() {
             "caller": {
                 "terminal": "komrade/fix-inbox/claude",
                 "lobby": { "command": "komrade session pick", "directory": "/home/tom" },
-                "now": "2026-12-23T09:15:00+01:00",
             },
         })
     );
@@ -230,11 +228,11 @@ fn open_terminal_names_a_session_or_a_tmux_session_and_the_client_when_there_is_
         of: TerminalOf::Session {
             id: SessionId::from(SESSION),
         },
-        client: Some("/dev/ttys004".to_owned()),
+        client: Some(ClientName::new("/dev/ttys004").unwrap()),
     };
     let by_hand = OpenTerminal {
         of: TerminalOf::Terminal {
-            name: "notes".to_owned(),
+            name: terminal("notes"),
         },
         client: None,
     };
@@ -251,6 +249,45 @@ fn open_terminal_names_a_session_or_a_tmux_session_and_the_client_when_there_is_
         serde_json::to_value(OperationRequest::new(&by_hand)).unwrap(),
         json!({ "operation": "open-terminal", "of": { "kind": "terminal", "name": "notes" } })
     );
+}
+
+#[test]
+fn an_operation_with_a_name_that_tmux_gives_nothing_is_not_read_and_the_reason_names_it() {
+    let caller = |terminal: &str| {
+        json!({
+            "operation": "end-session",
+            "id": SESSION,
+            "caller": {
+                "terminal": terminal,
+                "lobby": { "command": "komrade session pick", "directory": "/home/tom" },
+            },
+        })
+    };
+    let open = |name: &str, client: &str| {
+        json!({
+            "operation": "open-terminal",
+            "of": { "kind": "terminal", "name": name },
+            "client": client,
+        })
+    };
+    let refused = [
+        (caller("notes:1"), r#""notes:1""#),
+        (open("notes.0", "/dev/ttys004"), r#""notes.0""#),
+        (open("notes", "/dev/ttys004\n"), r#""/dev/ttys004\\n""#),
+        (
+            json!({ "operation": "read-terminal", "terminal": "notes:1" }),
+            r#""notes:1""#,
+        ),
+        (
+            json!({ "operation": "read-terminal", "terminal": "" }),
+            "the name of a tmux session is not empty",
+        ),
+    ];
+
+    for (request, named) in refused {
+        let error = serde_json::from_value::<SessionsOperation>(request).unwrap_err();
+        assert!(error.to_string().contains(named), "{error}");
+    }
 }
 
 #[test]
@@ -278,6 +315,10 @@ fn starting_pruning_and_reading_answer_what_they_came_to() {
         },
         json!({ "text": "$ ls\n" }),
     );
+}
+
+fn terminal(name: &str) -> TerminalName {
+    TerminalName::new(name).unwrap()
 }
 
 /// Checks that `error` is written as `written`, and read back.

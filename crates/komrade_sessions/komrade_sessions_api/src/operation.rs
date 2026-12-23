@@ -2,13 +2,13 @@
 
 use std::path::PathBuf;
 
-use chrono::{DateTime, FixedOffset};
 use komrade_control_api::{AnyOperation, Operation};
 use komrade_kernel::{SessionId, SessionName};
 use serde::{Deserialize, Serialize};
 
 use crate::Sessions;
 use crate::list::{Place, Session};
+use crate::names::{ClientName, TerminalName};
 
 /// Every operation of the sessions, as the server reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,15 +111,12 @@ pub struct EndSession {
 
 /// Whoever ends a session from inside a tmux session, which they know and the daemon does not.
 ///
-/// `{ "terminal": "komrade/fix-inbox/claude", "lobby": { "command": "komrade session pick", "directory": "/home/tom" },
-/// "now": "2026-12-23T09:15:00+01:00" }`
+/// `{ "terminal": "komrade/fix-inbox/claude", "lobby": { "command": "komrade session pick", "directory": "/home/tom" } }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Caller {
-    /// What tmux calls the session they are in.
-    pub terminal: String,
+    /// The tmux session they are in.
+    pub terminal: TerminalName,
     pub lobby: Lobby,
-    /// The time where they are, which the lobby greets them by.
-    pub now: DateTime<FixedOffset>,
 }
 
 /// How the lobby is started when it does not run: the tmux session that my client goes to when the one it shows ends.
@@ -202,9 +199,8 @@ pub enum TerminalOutcome {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenTerminal {
     pub of: TerminalOf,
-    /// What tmux calls the client: its `#{client_name}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub client: Option<String>,
+    pub client: Option<ClientName>,
 }
 
 impl Operation for OpenTerminal {
@@ -221,7 +217,7 @@ pub enum TerminalOf {
     /// That of a session: `{ "kind": "session", "id": "a1b2c3d4" }`.
     Session { id: SessionId },
     /// The one that tmux calls `name`, whoever started it: `{ "kind": "terminal", "name": "notes" }`.
-    Terminal { name: String },
+    Terminal { name: TerminalName },
 }
 
 /// `read-terminal`: what is on the screen of the tmux session `terminal` now, whoever started it.
@@ -229,7 +225,7 @@ pub enum TerminalOf {
 /// `{ "operation": "read-terminal", "terminal": "notes" }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadTerminal {
-    pub terminal: String,
+    pub terminal: TerminalName,
 }
 
 impl Operation for ReadTerminal {

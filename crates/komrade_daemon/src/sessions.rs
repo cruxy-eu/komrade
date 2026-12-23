@@ -180,12 +180,13 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
         caller: api::Caller,
     ) -> Result<api::Session, api::EndSessionError> {
         let caller = Caller::InSession {
-            terminal: TerminalName::new(caller.terminal),
+            terminal: TerminalName::new(caller.terminal.as_str()),
             lobby: Lobby {
                 command: caller.lobby.command,
                 cwd: caller.lobby.directory,
             },
-            now: caller.now,
+            // The lobby greets by the time of day, and whoever is in a tmux session of this machine is on it.
+            now: chrono::Local::now().fixed_offset(),
         };
         self.end_for(id, caller).await
     }
@@ -246,7 +247,7 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
         let show_in = open
             .client
             .map_or(ShowIn::LastUsed, |client| ShowIn::Client {
-                client: ClientName::new(client),
+                client: ClientName::new(client.as_str()),
             });
         let not_shown = |reason| api::OpenTerminalError::NotShown { reason };
         match open.of {
@@ -258,7 +259,9 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
                 .map_err(session_not_shown),
             api::TerminalOf::Terminal { name } => self
                 .change(|client| async move {
-                    client.show_terminal(TerminalName::new(name), show_in).await
+                    client
+                        .show_terminal(TerminalName::new(name.as_str()), show_in)
+                        .await
                 })
                 .await
                 .map_err(not_shown)?
@@ -272,8 +275,11 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
         }
     }
 
-    async fn read_terminal(&self, terminal: String) -> Result<api::Screen, api::ReadTerminalError> {
-        let name = TerminalName::new(terminal);
+    async fn read_terminal(
+        &self,
+        terminal: api::TerminalName,
+    ) -> Result<api::Screen, api::ReadTerminalError> {
+        let name = TerminalName::new(terminal.as_str());
         self.carry_out(|client| async move { client.read_terminal(&name).await })
             .await
             .map_err(|reason| api::ReadTerminalError::NotRead { reason })?
@@ -754,26 +760,27 @@ pub(crate) mod tests {
 
     fn in_session(terminal: &str) -> api::Caller {
         api::Caller {
-            terminal: terminal.to_owned(),
+            terminal: tmux(terminal),
             lobby: api::Lobby {
                 command: "komrade session pick".to_owned(),
                 directory: "/home/me".into(),
             },
-            now: "2026-12-23T09:15:00+01:00".parse().unwrap(),
         }
     }
 
     fn open_in(of: api::TerminalOf, client: &str) -> api::OpenTerminal {
         api::OpenTerminal {
             of,
-            client: Some(client.to_owned()),
+            client: Some(api::ClientName::new(client).unwrap()),
         }
     }
 
     fn by_name(name: &str) -> api::TerminalOf {
-        api::TerminalOf::Terminal {
-            name: name.to_owned(),
-        }
+        api::TerminalOf::Terminal { name: tmux(name) }
+    }
+
+    fn tmux(name: &str) -> api::TerminalName {
+        api::TerminalName::new(name).unwrap()
     }
 
     #[tokio::test]
@@ -907,8 +914,8 @@ pub(crate) mod tests {
         let sessions = machine(&dir, pty).await;
 
         let seen = sessions.list().await.unwrap();
-        let screen = sessions.read_terminal("notes".to_owned()).await;
-        let not_there = sessions.read_terminal("gone".to_owned()).await;
+        let screen = sessions.read_terminal(tmux("notes")).await;
+        let not_there = sessions.read_terminal(tmux("gone")).await;
 
         assert_eq!(
             seen.terminals,

@@ -11,12 +11,12 @@ use komrade_control_client::{ControlClient, ControlClientConfiguration, SendErro
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
 use komrade_kernel::WorkspaceAddress;
 use komrade_sessions_client::{
-    Caller, EndSession, EndSessionError, Lobby, OpenSession, OpenSessionError, OpenTerminal,
-    OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal,
-    ReadTerminalError, RenameSession, RenameSessionError, Screen, Session, SessionId, SessionList,
-    SessionListChange, SessionName, SessionsClient, StartSession, StartSessionError, StartTerminal,
-    StartTerminalError, StartedTerminal, StreamMessage, Terminal, TerminalOf, TerminalOutcome,
-    TerminalState, Timestamp,
+    Caller, ClientName, EndSession, EndSessionError, Lobby, OpenSession, OpenSessionError,
+    OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned,
+    ReadTerminal, ReadTerminalError, RenameSession, RenameSessionError, Screen, Session, SessionId,
+    SessionList, SessionListChange, SessionName, SessionsClient, StartSession, StartSessionError,
+    StartTerminal, StartTerminalError, StartedTerminal, StreamMessage, Terminal, TerminalName,
+    TerminalOf, TerminalOutcome, TerminalState, Timestamp,
 };
 use komrade_sessions_server::{
     EndAllError, KeepPlacesError, ListSessionsError, SessionsContext, SessionsHandle, SessionsSeen,
@@ -201,16 +201,16 @@ impl SessionsContext for Told {
 
     async fn open_terminal(&self, open: OpenTerminal) -> Result<Opened, OpenTerminalError> {
         match (open.of, open.client) {
-            (TerminalOf::Terminal { name }, Some(client)) if name == "notes" => {
-                assert_eq!(client, "/dev/ttys004");
+            (TerminalOf::Terminal { name }, Some(client)) if name.as_str() == "notes" => {
+                assert_eq!(client.as_str(), "/dev/ttys004");
                 Ok(Opened::Shown)
             }
             _ => Err(OpenTerminalError::UnknownTerminal),
         }
     }
 
-    async fn read_terminal(&self, terminal: String) -> Result<Screen, ReadTerminalError> {
-        if terminal == "notes" {
+    async fn read_terminal(&self, terminal: TerminalName) -> Result<Screen, ReadTerminalError> {
+        if terminal.as_str() == "notes" {
             Ok(Screen {
                 text: "$ ls\n".to_owned(),
             })
@@ -431,12 +431,11 @@ async fn whoever_ends_a_session_from_inside_a_terminal_is_told_to_the_context() 
     told.change(started_elsewhere());
     let served = Served::start(told.clone());
     let caller = Caller {
-        terminal: "one".to_owned(),
+        terminal: TerminalName::new("one").unwrap(),
         lobby: Lobby {
             command: "komrade session pick".to_owned(),
             directory: "/home/tom".into(),
         },
-        now: "2026-12-23T09:15:00+01:00".parse().unwrap(),
     };
 
     let ended = served
@@ -468,12 +467,12 @@ async fn sessions_are_pruned_and_a_terminal_is_started_shown_and_read() {
     let client = &served.client;
     let show = |name: &str| OpenTerminal {
         of: TerminalOf::Terminal {
-            name: name.to_owned(),
+            name: TerminalName::new(name).unwrap(),
         },
-        client: Some("/dev/ttys004".to_owned()),
+        client: Some(ClientName::new("/dev/ttys004").unwrap()),
     };
     let read = |terminal: &str| ReadTerminal {
-        terminal: terminal.to_owned(),
+        terminal: TerminalName::new(terminal).unwrap(),
     };
 
     let pruned = client.prune_sessions(PruneSessions {}).await.unwrap();
@@ -512,7 +511,7 @@ async fn reading_a_terminal_looks_at_no_session_also_while_somebody_follows() {
 
     for _ in 0..3 {
         let read = ReadTerminal {
-            terminal: "notes".to_owned(),
+            terminal: TerminalName::new("notes").unwrap(),
         };
         served.client.read_terminal(read).await.unwrap().unwrap();
     }

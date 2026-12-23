@@ -43,7 +43,7 @@ use komrade_sessions_api::{
     OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal,
     ReadTerminalError, RenameSession, RenameSessionError, Screen, Session, SessionList,
     SessionListChange, Sessions, SessionsOperation, StartSession, StartSessionError, StartTerminal,
-    StartTerminalError, StartedTerminal, Terminal, WorkspaceAddress,
+    StartTerminalError, StartedTerminal, Terminal, TerminalName, WorkspaceAddress,
 };
 use tokio::task::JoinHandle;
 
@@ -201,7 +201,7 @@ pub trait SessionsContext: Send + Sync + 'static {
     /// The case of [`ReadTerminalError`] that kept it from being read.
     fn read_terminal(
         &self,
-        terminal: String,
+        terminal: TerminalName,
     ) -> impl Future<Output = Result<Screen, ReadTerminalError>> + Send {
         let _ = terminal;
         async {

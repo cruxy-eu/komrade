@@ -9,7 +9,7 @@ use komrade_sessions_api::{
     EndSessionError, OpenSessionError, OpenTerminal, OpenTerminalError, Opened, Place,
     PruneSessionsError, Pruned, ReadTerminalError, RenameSession, RenameSessionError, Screen,
     Session, StartSession, StartSessionError, StartTerminalError, StartedTerminal, Terminal,
-    TerminalOf, TerminalOutcome, TerminalState, Timestamp, Window,
+    TerminalName, TerminalOf, TerminalOutcome, TerminalState, Timestamp, Window,
 };
 use komrade_sessions_server::{
     EndAllError, KeepPlacesError, ListSessionsError, SessionsContext, SessionsSeen, TerminalsSeen,
@@ -132,7 +132,7 @@ impl SessionsContext for DevSessions {
             TerminalOf::Session { id } if !self.holds(id) => {
                 return Err(OpenTerminalError::UnknownSession);
             }
-            TerminalOf::Terminal { name } if !self.runs(name) => {
+            TerminalOf::Terminal { name } if !self.runs(name.as_str()) => {
                 return Err(OpenTerminalError::UnknownTerminal);
             }
             of => tracing::info!(?of, client = ?open.client, "a terminal would be shown"),
@@ -140,12 +140,12 @@ impl SessionsContext for DevSessions {
         Ok(Opened::Shown)
     }
 
-    async fn read_terminal(&self, terminal: String) -> Result<Screen, ReadTerminalError> {
-        if !self.runs(&terminal) {
+    async fn read_terminal(&self, terminal: TerminalName) -> Result<Screen, ReadTerminalError> {
+        if !self.runs(terminal.as_str()) {
             return Err(ReadTerminalError::UnknownTerminal);
         }
         Ok(Screen {
-            text: format!("$ # the screen of {terminal}\n"),
+            text: format!("$ # the screen of {}\n", terminal.as_str()),
         })
     }
 
