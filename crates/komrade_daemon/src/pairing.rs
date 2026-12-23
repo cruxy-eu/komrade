@@ -292,11 +292,12 @@ mod tests {
         let joining = pairing.state().await;
         assert_eq!(joining, MeshState::Off(OffMesh::Joining));
 
-        let (heard, ()) = tokio::join!(pairing.state_after(&joining), async {
-            place.not_joined("no endpoint".to_owned());
-        });
+        let (heard, ()) = tokio::join!(
+            tokio::time::timeout(LONG_ENOUGH, pairing.state_after(&joining)),
+            async { place.not_joined("no endpoint".to_owned()) }
+        );
 
-        assert_eq!(heard, MeshState::Off(off.clone()));
+        assert_eq!(heard, Ok(MeshState::Off(off.clone())));
         assert_eq!(
             pairing.invite().await,
             Err(PairMachineError::OffMesh { error: off })

@@ -257,6 +257,7 @@ Every frame is a text frame, from the server to the client, and holds one messag
   It closes with `1001 Going Away` when the daemon stops, and with `1011 Internal Error` when the feature cannot give a snapshot or does not run any more.
 - **A feature that stopped running leaves no stream open.**
   Its streams end at once, a stream that opens later ends before its snapshot, and its operations are answered with `503`.
+  A feature may still carry out the operations that need nothing of what ended, as `fleet` does with pairing and the polling when its directory cannot be read.
   A feature whose task ends without a panic does so in every build.
   One whose task panics does so in a dev build only: a release build has `panic = "abort"`, so a panic ends the whole daemon, and every stream with it.
   A client that tries again waits longer after each try that brought no message.

@@ -66,7 +66,8 @@ impl<C> Publisher<C> {
     }
 
     /// The feature does not run any more: the stream of each follower ends, and so does that of each who comes later.
-    /// Every operation is answered with `503 Service Unavailable` from now on.
+    /// Every operation is answered with `503 Service Unavailable` from now on, but for those that the feature
+    /// [carries out all the same](crate::FeatureServer::carry_out_closed).
     pub fn close(&self) {
         let mut channel = locked(&self.channel);
         channel.is_closed = true;

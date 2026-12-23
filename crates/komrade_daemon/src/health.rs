@@ -63,6 +63,13 @@ mod tests {
         PollingHealth::new(Arc::new(Polling::restore(IDLE_AFTER, file)))
     }
 
+    /// What `wait` gives, which a test does not wait for without an end.
+    async fn soon<T>(wait: impl Future<Output = T>) -> T {
+        tokio::time::timeout(IDLE_AFTER * 10, wait)
+            .await
+            .expect("it comes in time")
+    }
+
     const ACTIVE: Health = Health {
         activity: Activity::Active,
         github_polling: true,
@@ -81,7 +88,7 @@ mod tests {
         assert_eq!(daemon.health(), ACTIVE);
         let waiting_since = tokio::time::Instant::now();
 
-        assert_eq!(daemon.health_after(ACTIVE).await, IDLE);
+        assert_eq!(soon(daemon.health_after(ACTIVE)).await, IDLE);
 
         assert!(waiting_since.elapsed() <= IDLE_AFTER / 2 + Duration::from_millis(1));
     }
@@ -92,7 +99,7 @@ mod tests {
         let daemon = daemon(&dir);
         let since = tokio::time::Instant::now();
 
-        let (health, ()) = tokio::join!(daemon.health_after(ACTIVE), async {
+        let (health, ()) = tokio::join!(soon(daemon.health_after(ACTIVE)), async {
             tokio::time::sleep(IDLE_AFTER / 2).await;
             daemon.polling.read();
         });
@@ -126,7 +133,7 @@ mod tests {
                 ACTIVE,
             ),
         ] {
-            let (heard, changed) = tokio::join!(daemon.health_after(before), async {
+            let (heard, changed) = tokio::join!(soon(daemon.health_after(before)), async {
                 daemon.change_polling(change)
             });
             assert_eq!((heard, changed), (after, after), "{change:?}");
@@ -139,7 +146,9 @@ mod tests {
         let daemon = daemon(&dir);
         tokio::time::advance(IDLE_AFTER).await;
 
-        let (heard, _) = tokio::join!(daemon.health_after(IDLE), async { daemon.polling.read() });
+        let (heard, _) = tokio::join!(soon(daemon.health_after(IDLE)), async {
+            daemon.polling.read()
+        });
 
         assert_eq!(heard, ACTIVE);
     }
@@ -232,7 +241,7 @@ mod tests {
 
         // Another one that comes while it is idle does not wake it, nor does what waits to poll.
         let mut second = client.follow_health().await.unwrap();
-        second.next().await.unwrap();
+        soon(second.next()).await.unwrap();
         let polls = tokio::time::timeout(SOON, polling.wait_until_active()).await;
         assert!(polls.is_err(), "following the health started the polling");
         assert!(polling.is_idle());

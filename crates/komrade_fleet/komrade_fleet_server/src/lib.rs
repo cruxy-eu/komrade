@@ -186,6 +186,11 @@ impl FeatureServer for FleetServer {
         answered.await.unwrap_or_else(|_| Reply::unavailable())
     }
 
+    /// Pairing and the polling need no directory. What does is answered as unavailable, because its task is gone.
+    async fn carry_out_closed(&self, operation: FleetOperation) -> Reply {
+        self.carry_out(operation).await
+    }
+
     async fn snapshot(&self) -> SnapshotResult<Directory> {
         let (answer, answered) = oneshot::channel();
         if self.messages.send(Message::Snapshot(answer)).is_err() {

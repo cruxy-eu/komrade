@@ -194,13 +194,18 @@ impl<F: FeatureServer> Mounted for MountedFeature<F> {
                     feature: feature.to_owned(),
                 })
             };
-            match serde_json::from_slice(&body) {
-                Ok(_) if self.feature.publisher().is_closed() => unavailable(),
-                Ok(operation) => match self.feature.carry_out(operation).await {
-                    Reply(Outcome::Unavailable) => unavailable(),
-                    reply => Answer::Reply(reply),
-                },
-                Err(error) => unreadable(error),
+            let operation = match serde_json::from_slice(&body) {
+                Ok(operation) => operation,
+                Err(error) => return unreadable(error),
+            };
+            let reply = if self.feature.publisher().is_closed() {
+                self.feature.carry_out_closed(operation).await
+            } else {
+                self.feature.carry_out(operation).await
+            };
+            match reply {
+                Reply(Outcome::Unavailable) => unavailable(),
+                reply => Answer::Reply(reply),
             }
         })
     }

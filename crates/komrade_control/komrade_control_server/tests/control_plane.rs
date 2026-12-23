@@ -720,6 +720,13 @@ mod followers {
         running.notes.wait_for_followers(0).await;
     }
 
+    /// What `wait` gives, which a test does not wait for without an end.
+    async fn soon<T>(wait: impl Future<Output = T>) -> T {
+        tokio::time::timeout(Duration::from_secs(60), wait)
+            .await
+            .expect("it comes in time")
+    }
+
     /// A client of the same daemon whose streams may be silent for `limit`.
     fn with_silence_limit(running: &Running, limit: Duration) -> ControlClient {
         ControlClient::new(ControlClientConfiguration {
@@ -739,9 +746,9 @@ mod followers {
         let client = with_silence_limit(&running, Duration::from_millis(100));
 
         let mut stream = client.follow::<Notes>().await.expect("a stream");
-        stream.next().await.expect("the snapshot");
+        soon(stream.next()).await.expect("the snapshot");
 
-        let error = stream.next().await.expect_err("the daemon is silent");
+        let error = soon(stream.next()).await.expect_err("the daemon is silent");
         assert_eq!(*error, StreamError::Unreachable);
     }
 
@@ -755,7 +762,7 @@ mod followers {
         let client = with_silence_limit(&running, Duration::from_secs(1));
 
         let mut stream = client.follow::<Notes>().await.expect("a stream");
-        stream.next().await.expect("the snapshot");
+        soon(stream.next()).await.expect("the snapshot");
 
         let next = tokio::time::timeout(Duration::from_secs(2), stream.next()).await;
         assert!(next.is_err(), "nothing changed, and the stream ended");

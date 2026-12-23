@@ -176,6 +176,13 @@ fn clone(path: &str, of: &str) -> FoundClone {
     }
 }
 
+/// What `wait` gives, which a test does not wait for without an end.
+async fn soon<T>(wait: impl Future<Output = T>) -> T {
+    tokio::time::timeout(std::time::Duration::from_secs(60), wait)
+        .await
+        .expect("it comes in time")
+}
+
 /// The directory once it is `expected`, which the end of a search makes it.
 async fn once(client: &FleetClient, expected: &[Factory]) -> Directory {
     let mut last = None;
@@ -584,18 +591,18 @@ async fn a_daemon_that_is_not_on_the_mesh_says_why_in_its_state_and_to_each_oper
 async fn a_follower_of_the_fleet_hears_that_the_daemon_joined_and_who_was_paired() {
     let served = Served::start(Arc::new(MemoryFleetStores::new()));
     let mut stream = served.control.follow::<Fleet>().await.expect("followed");
-    let snapshot = stream.next().await.expect("a snapshot");
+    let snapshot = soon(stream.next()).await.expect("a snapshot");
     assert!(matches!(snapshot, StreamMessage::Snapshot(_)));
 
     served.pairing.tell(joined(vec![]));
-    let joined = stream.next().await.expect("a change");
+    let joined = soon(stream.next()).await.expect("a change");
     let added = served
         .client
         .add_machine(add_devbox())
         .await
         .expect("answered")
         .expect("added");
-    let paired = stream.next().await.expect("a change");
+    let paired = soon(stream.next()).await.expect("a change");
 
     let mesh_of = |message| match message {
         StreamMessage::Change(change) => match change.change {
@@ -617,12 +624,13 @@ async fn a_follower_of_the_health_hears_each_change_of_the_polling_also_without_
     let stores = MemoryFleetStores::over(MemoryDirectoryStore::unavailable());
     let served = Served::start(Arc::new(stores));
     let mut stream = served.client.follow_health().await.expect("followed");
-    let StreamMessage::Snapshot(snapshot) = stream.next().await.expect("a snapshot") else {
+    let StreamMessage::Snapshot(snapshot) = soon(stream.next()).await.expect("a snapshot") else {
         panic!("the stream starts with a snapshot");
     };
 
     let stopped = served.client.change_polling(PollingChange::Stop).await;
-    let StreamMessage::Change(change) = stream.next().await.expect("a change") else {
+    assert!(stopped.is_ok(), "{stopped:?}");
+    let StreamMessage::Change(change) = soon(stream.next()).await.expect("a change") else {
         panic!("a change follows");
     };
 
@@ -647,9 +655,22 @@ async fn no_ticket_is_in_the_live_state_neither_one_handed_out_nor_one_that_pair
     added.expect("answered").expect("added");
 
     let mut stream = served.control.follow::<Fleet>().await.expect("followed");
-    let snapshot = stream.next().await.expect("a snapshot");
+    let snapshot = soon(stream.next()).await.expect("a snapshot");
     let state = serde_json::to_string(&snapshot).expect("written");
     for ticket in [handed_out, add.ticket] {
         assert!(!state.contains(ticket.as_str()), "{state}");
     }
+}
+
+#[tokio::test]
+async fn a_machine_is_paired_also_without_a_directory() {
+    let stores = MemoryFleetStores::over(MemoryDirectoryStore::unavailable());
+    let served = Served::start(Arc::new(stores));
+    served.pairing.tell(joined(vec![]));
+    assert!(served.client.directory().await.is_err());
+
+    let added = served.client.add_machine(add_devbox()).await;
+
+    let added = added.expect("answered").expect("added");
+    assert_eq!(added.name, devbox());
 }
