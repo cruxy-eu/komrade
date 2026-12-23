@@ -1,18 +1,22 @@
 //! The sessions on a control server of their own, spoken to through their client, as the desktop app does.
 
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use komrade_control_api::{Revision, RunId};
 use komrade_control_client::{ControlClient, ControlClientConfiguration};
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
+use komrade_kernel::WorkspaceAddress;
 use komrade_sessions_client::{
     EndSession, EndSessionError, OpenSession, OpenSessionError, Opened, Place, RenameSession,
     RenameSessionError, Session, SessionId, SessionList, SessionListChange, SessionName,
     SessionsClient, StartSession, StartSessionError, StreamMessage, Terminal, TerminalState,
 };
 use komrade_sessions_server::{
-    ListSessionsError, SessionsContext, SessionsSeen, SessionsServer, TerminalsSeen, Ticks,
+    EndAllError, ListSessionsError, SessionsContext, SessionsHandle, SessionsSeen, SessionsServer,
+    StatePlacesError, TerminalsSeen, Ticks,
 };
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -40,6 +44,10 @@ struct Told {
     looks: Arc<watch::Sender<usize>>,
     looking: Arc<AtomicBool>,
     overlapped: Arc<AtomicBool>,
+    /// What it was told of the workspaces, in order.
+    of_workspaces: Arc<Mutex<Vec<String>>>,
+    /// Why no session of a workspace ends, when none does.
+    stays: Arc<Mutex<Option<String>>>,
 }
 
 /// What of a look fails.
@@ -144,6 +152,27 @@ impl SessionsContext for Told {
         self.change(SessionListChange::SessionRemoved { id });
         Ok(held)
     }
+
+    async fn state_places(&self, places: BTreeMap<PathBuf, Place>) -> Result<(), StatePlacesError> {
+        // Whoever is told next waits for this one.
+        tokio::task::yield_now().await;
+        let told = format!("{} places", places.len());
+        self.of_workspaces.lock().unwrap().push(told);
+        Ok(())
+    }
+
+    async fn end_all_of(
+        &self,
+        workspace: WorkspaceAddress,
+        directory: Option<&Path>,
+    ) -> Result<(), EndAllError> {
+        let told = format!("end {workspace} at {directory:?}");
+        self.of_workspaces.lock().unwrap().push(told);
+        match self.stays.lock().unwrap().clone() {
+            Some(reason) => Err(EndAllError { reason }),
+            None => Ok(()),
+        }
+    }
 }
 
 /// The time, in the hand of the test: a look is due when the test says so.
@@ -178,6 +207,7 @@ struct Served {
     server: ControlServer,
     client: SessionsClient,
     ticks: ByHand,
+    handle: SessionsHandle,
     _dir: TempDir,
 }
 
@@ -189,6 +219,7 @@ impl Served {
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
         let sessions =
             SessionsServer::with_ticks(context, RunId::from_random_bits(7), ticks.clone());
+        let handle = sessions.handle();
         plane.mount(sessions).unwrap();
         let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
         let control = ControlClient::new(ControlClientConfiguration::new(socket)).unwrap();
@@ -196,6 +227,7 @@ impl Served {
             server,
             client: SessionsClient::new(control),
             ticks,
+            handle,
             _dir: dir,
         }
     }
@@ -399,5 +431,55 @@ async fn nothing_looks_at_the_sessions_while_nobody_follows() {
 
     end().await.unwrap().unwrap_err();
     assert_eq!(*told.looks.borrow(), 1);
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn what_the_sessions_are_told_of_workspaces_is_done_in_order_and_who_follows_hears_of_it() {
+    let told = Told::default();
+    let served = Served::start(told.clone());
+    let mut stream = served.client.follow().await.unwrap();
+    stream.next().await.unwrap();
+    let workspace: WorkspaceAddress = "kp/login".parse().unwrap();
+    let directory = Path::new("/git/kp/login");
+
+    let place = Place::Workspace {
+        workspace: workspace.clone(),
+    };
+    let places = BTreeMap::from([(directory.to_path_buf(), place.clone())]);
+    served.handle.state_places(places);
+    served.handle.start_first(StartSession {
+        directory: directory.to_path_buf(),
+        place: Some(place),
+        name: Some(SessionName::new("terminal").unwrap()),
+    });
+    let vacated = served.handle.vacate(&workspace, Some(directory)).await;
+    *told.stays.lock().unwrap() = Some("tmux did not answer".to_owned());
+    let left = served.handle.vacate(&workspace, None).await;
+    let Ok(StreamMessage::Change(change)) = stream.next().await else {
+        panic!("a session that was started is on the list");
+    };
+
+    assert_eq!(vacated, Ok(()));
+    assert_eq!(
+        left,
+        Err(EndAllError {
+            reason: "tmux did not answer".to_owned()
+        })
+    );
+    assert_eq!(
+        change.change,
+        SessionListChange::SessionChanged {
+            session: session(OTHER, "terminal")
+        }
+    );
+    assert_eq!(
+        *told.of_workspaces.lock().unwrap(),
+        [
+            "1 places",
+            "end kp/login at Some(\"/git/kp/login\")",
+            "end kp/login at None",
+        ]
+    );
     served.server.stop().await;
 }

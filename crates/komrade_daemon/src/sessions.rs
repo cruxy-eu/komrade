@@ -1,8 +1,10 @@
 //! The sessions of this machine, as the sessions feature of the control plane reaches them.
 
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use komrade_kernel::SessionId;
+use komrade_kernel::{SessionId, WorkspaceAddress};
 use komrade_machine::{
     Client, Context, DefaultContext, EndSessionError, OpenMode, OpenSessionError, OpenSessionOpts,
     OpenSessionOutput, RenameSessionError, StartInDirectoryError, StartInDirectoryOpts,
@@ -12,7 +14,9 @@ use komrade_session::{
     RenameSessionError as RenameRefusal, Session, Sessions, TerminalState,
 };
 use komrade_sessions_api::{self as api, Opened};
-use komrade_sessions_server::{ListSessionsError, SessionsContext, SessionsSeen, TerminalsSeen};
+use komrade_sessions_server::{
+    EndAllError, ListSessionsError, SessionsContext, SessionsSeen, StatePlacesError, TerminalsSeen,
+};
 use tokio::sync::Mutex;
 
 /// The sessions of this machine, over `komrade_machine`.
@@ -22,7 +26,8 @@ use tokio::sync::Mutex;
 /// Every call reads the records and tmux again, so what the CLI or the picker did a moment ago counts.
 pub struct MachineSessions<C: Context = DefaultContext> {
     client: Arc<Client<C>>,
-    /// Held while a session is started, opened, renamed or ended, so that two requests never hand out one name.
+    /// Held while a session is started, opened, renamed, ended or given its place, so that two requests never hand out
+    /// one name.
     changing: Mutex<()>,
 }
 
@@ -140,6 +145,45 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
         Ok(was)
     }
 
+    async fn state_places(
+        &self,
+        places: BTreeMap<PathBuf, api::Place>,
+    ) -> Result<(), StatePlacesError> {
+        let _changing = self.changing.lock().await;
+        let places = places
+            .into_iter()
+            .map(|(directory, place)| (directory, place_from(place)))
+            .collect();
+        self.carry_out(|client| async move { client.state_places(places).await })
+            .await
+            .map_err(|reason| StatePlacesError { reason })?
+            .map_err(|error| StatePlacesError {
+                reason: error.to_string(),
+            })
+    }
+
+    async fn end_all_of(
+        &self,
+        workspace: WorkspaceAddress,
+        directory: Option<&Path>,
+    ) -> Result<(), EndAllError> {
+        let _changing = self.changing.lock().await;
+        let directory = directory.map(Path::to_path_buf);
+        let ended = self
+            .carry_out(
+                |client| async move { client.end_all_of(workspace, directory.as_deref()).await },
+            )
+            .await
+            .map_err(|reason| EndAllError { reason })?
+            .map_err(|error| EndAllError {
+                reason: error.to_string(),
+            })?;
+        for session in ended {
+            tracing::info!(id = %session.id, terminal = %session.terminal(), "a session ended with its workspace");
+        }
+        Ok(())
+    }
+
     async fn open(&self, id: SessionId) -> Result<Opened, api::OpenSessionError> {
         let _changing = self.changing.lock().await;
         let opts = OpenSessionOpts {
@@ -246,7 +290,7 @@ fn refused_as(error: &OpenSessionError) -> api::OpenSessionError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use komrade_git::GitoxideBackend;
     use komrade_machine::{
         Config, GitUnavailable, Session, SessionStore, WorktreeManager, WorktreesUnavailable,
@@ -262,10 +306,10 @@ mod tests {
 
     /// The sessions of a registry in a directory of the test's own, run as tmux sessions in memory, with no git
     /// and no `[terminal] focus`.
-    struct Sessions {
-        config: Config,
-        registry: SessionFiles,
-        pty: MockPtyBackend,
+    pub(crate) struct Sessions {
+        pub(crate) config: Config,
+        pub(crate) registry: SessionFiles,
+        pub(crate) pty: MockPtyBackend,
     }
 
     impl Context for Sessions {

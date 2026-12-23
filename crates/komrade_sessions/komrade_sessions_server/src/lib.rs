@@ -5,6 +5,13 @@
 //! `komrade_machine`, as the CLI does, and `komrade-dev`'s has seeded sessions that run nowhere.
 //! It holds no logic of sessions: it says what the list of its context is, and what of it is another one.
 //!
+//! # What it is told of the workspaces
+//!
+//! The sessions live in workspaces, which another feature owns. The daemon tells them through a [`SessionsHandle`]:
+//! whose each directory is, that a workspace was made whose first session starts, and that one ended. One task takes
+//! these in the order in which they were told, so nobody waits for tmux but who asks a workspace to be
+//! [vacated](SessionsHandle::vacate).
+//!
 //! # How it notices what it did not do
 //!
 //! The CLI and the session picker start and end sessions without the daemon, and so does anyone who types `tmux`.
@@ -20,6 +27,10 @@
 //!
 //! What a context does is its own: this crate awaits it, and runs the task that looks, on Tokio.
 
+mod handle;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -27,11 +38,13 @@ use komrade_control_api::{Revision, RunId, Snapshot};
 use komrade_control_server::{FeatureServer, Publisher, Reply, SnapshotError};
 use komrade_kernel::SessionId;
 use komrade_sessions_api::{
-    EndSession, EndSessionError, OpenSession, OpenSessionError, Opened, RenameSession,
+    EndSession, EndSessionError, OpenSession, OpenSessionError, Opened, Place, RenameSession,
     RenameSessionError, Session, SessionList, SessionListChange, Sessions, SessionsOperation,
-    StartSession, StartSessionError, Terminal,
+    StartSession, StartSessionError, Terminal, WorkspaceAddress,
 };
 use tokio::task::JoinHandle;
+
+pub use handle::SessionsHandle;
 
 /// How long the sessions are not looked at while someone follows them.
 pub const LOOK_EVERY: Duration = Duration::from_secs(5);
@@ -108,6 +121,43 @@ pub trait SessionsContext: Send + Sync + 'static {
     ///
     /// The case of [`EndSessionError`] that kept it from being ended.
     fn end(&self, id: SessionId) -> impl Future<Output = Result<Session, EndSessionError>> + Send;
+
+    /// Takes whose each directory is, whole, in place of what was stated before: that of a workspace, or free, for a
+    /// worktree in one that is not its own. A session that is in a workspace by its directory alone keeps that place.
+    ///
+    /// # Errors
+    ///
+    /// [`StatePlacesError`] when a session did not keep its place. It is still in it while this daemon runs.
+    fn state_places(
+        &self,
+        places: BTreeMap<PathBuf, Place>,
+    ) -> impl Future<Output = Result<(), StatePlacesError>> + Send;
+
+    /// Ends every session of `workspace`, busy or not, and what runs in them. A terminal that I started by hand in
+    /// `directory`, where the workspace is when it has one, goes on.
+    ///
+    /// # Errors
+    ///
+    /// [`EndAllError`] when one of them may still run.
+    fn end_all_of(
+        &self,
+        workspace: WorkspaceAddress,
+        directory: Option<&Path>,
+    ) -> impl Future<Output = Result<(), EndAllError>> + Send;
+}
+
+/// Why not every session kept its place.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the places of the sessions were not kept: {reason}")]
+pub struct StatePlacesError {
+    pub reason: String,
+}
+
+/// Why a session of a workspace may still run.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{reason}")]
+pub struct EndAllError {
+    pub reason: String,
 }
 
 /// Why the sessions could not be listed.
@@ -174,6 +224,14 @@ impl<C: SessionsContext, T: Ticks> SessionsServer<C, T> {
     }
 }
 
+impl<C: SessionsContext, T> SessionsServer<C, T> {
+    /// What the daemon tells the sessions through. It starts the task that takes it, on the runtime that the caller
+    /// runs on, which ends once every clone of the handle is gone.
+    pub fn handle(&self) -> SessionsHandle {
+        SessionsHandle::over(Arc::clone(&self.shared))
+    }
+}
+
 impl<C: SessionsContext> Shared<C> {
     /// Reads the sessions, publishes what is another one, and returns the live state.
     async fn look(&self) -> Result<Snapshot<SessionList>, ListSessionsError> {
@@ -206,6 +264,14 @@ impl<C: SessionsContext> Shared<C> {
         }
     }
 
+    /// Looks when somebody follows, after this daemon changed something.
+    async fn changed(&self) {
+        let is_followed = self.looking().is_some();
+        if is_followed {
+            self.look_for_followers().await;
+        }
+    }
+
     fn looking(&self) -> MutexGuard<'_, Option<JoinHandle<()>>> {
         self.looking.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -230,10 +296,7 @@ impl<C: SessionsContext, T: Ticks> FeatureServer for SessionsServer<C, T> {
                 Reply::of::<EndSession>(context.end(id).await)
             }
         };
-        let is_followed = self.shared.looking().is_some();
-        if is_followed {
-            self.shared.look_for_followers().await;
-        }
+        self.shared.changed().await;
         reply
     }
 

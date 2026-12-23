@@ -493,6 +493,21 @@ impl SessionsContext for Opening {
         Err(komrade_sessions_client::EndSessionError::UnknownSession)
     }
 
+    async fn state_places(
+        &self,
+        _: BTreeMap<std::path::PathBuf, komrade_sessions_client::Place>,
+    ) -> Result<(), komrade_sessions_server::StatePlacesError> {
+        Ok(())
+    }
+
+    async fn end_all_of(
+        &self,
+        _: komrade_kernel::WorkspaceAddress,
+        _: Option<&std::path::Path>,
+    ) -> Result<(), komrade_sessions_server::EndAllError> {
+        Ok(())
+    }
+
     async fn open(&self, id: SessionId) -> Result<Opened, OpenSessionError> {
         let _ = self.opened.send(id);
         Ok(Opened::Shown)

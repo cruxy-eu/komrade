@@ -1,11 +1,16 @@
 //! The sessions of `komrade-dev`, which run nowhere: they are listed, and opening one shows nothing.
 
-use komrade_kernel::SessionId;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use komrade_kernel::{SessionId, WorkspaceAddress};
 use komrade_sessions_api::{
     EndSessionError, OpenSessionError, Opened, Place, RenameSession, RenameSessionError, Session,
     StartSession, StartSessionError, TerminalState,
 };
-use komrade_sessions_server::{ListSessionsError, SessionsContext, SessionsSeen, TerminalsSeen};
+use komrade_sessions_server::{
+    EndAllError, ListSessionsError, SessionsContext, SessionsSeen, StatePlacesError, TerminalsSeen,
+};
 
 /// Why nothing but opening is done with a seeded session.
 const RUNS_NOTHING: &str = "komrade-dev runs no sessions";
@@ -78,5 +83,14 @@ impl SessionsContext for DevSessions {
         } else {
             Err(EndSessionError::UnknownSession)
         }
+    }
+
+    async fn state_places(&self, _: BTreeMap<PathBuf, Place>) -> Result<(), StatePlacesError> {
+        Ok(())
+    }
+
+    /// None of the seeded sessions is in a workspace, so each is vacant.
+    async fn end_all_of(&self, _: WorkspaceAddress, _: Option<&Path>) -> Result<(), EndAllError> {
+        Ok(())
     }
 }

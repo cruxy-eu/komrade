@@ -1,7 +1,18 @@
-//! What the workspaces are told of the fleet: the factories that this daemon is the hub of.
+//! What the workspaces are told of the fleet, the factories that this daemon is the hub of, and what they and the
+//! sessions tell each other.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use komrade_fleet::FleetDirectory;
-use komrade_workspaces::HubFactory;
+use komrade_kernel::WorkspaceAddress;
+use komrade_sessions_api::{Place, StartSession};
+use komrade_workspaces::{
+    Contents, FirstSession, HubFactory, Occupants, Tree, VacateError, Workspace,
+};
+
+use crate::control::Mounted;
 
 /// Every factory of `directory` whose hub is this machine, with its directory here.
 pub(crate) fn hub_factories(directory: &FleetDirectory) -> Vec<HubFactory> {
@@ -18,6 +29,67 @@ pub(crate) fn hub_factories(directory: &FleetDirectory) -> Vec<HubFactory> {
             default_repositories: factory.default_repositories().iter().cloned().collect(),
         })
         .collect()
+}
+
+/// The sessions, as what runs in the workspaces.
+pub(crate) struct SessionsInWorkspaces(pub(crate) Arc<Mounted>);
+
+impl Occupants for SessionsInWorkspaces {
+    async fn vacate(
+        &self,
+        workspace: &WorkspaceAddress,
+        directory: Option<&Path>,
+    ) -> Result<(), VacateError> {
+        let Some(sessions) = self.0.sessions.get() else {
+            let reason =
+                "whether a session runs in it is not known, because the sessions do not run"
+                    .to_owned();
+            return Err(VacateError { reason });
+        };
+        let vacated = sessions.vacate(workspace, directory).await;
+        vacated.map_err(|error| VacateError {
+            reason: error.reason,
+        })
+    }
+}
+
+/// Whose each directory in `tree` is on this machine: a workspace's, or nobody's where a worktree is no workspace yet,
+/// which may be in the directory of one.
+///
+/// An archived workspace has no directory: what is there since is somebody else's.
+pub(crate) fn places(tree: &Tree) -> BTreeMap<PathBuf, Place> {
+    let mut places = BTreeMap::new();
+    let mut rest: Vec<&Contents> = tree.factories.iter().map(|it| &it.contents).collect();
+    while let Some(contents) = rest.pop() {
+        for listed in &contents.workspaces {
+            let Some(directory) = &listed.directory else {
+                continue;
+            };
+            if listed.workspace.may_have_worktrees() {
+                let workspace = listed.workspace.address.clone();
+                places.insert(directory.clone(), Place::Workspace { workspace });
+            }
+        }
+        for discovered in &contents.discovered {
+            let path = discovered.worktree.path.clone();
+            places.entry(path).or_insert(Place::Free);
+        }
+        rest.extend(contents.folders.iter().map(|folder| &folder.contents));
+    }
+    places
+}
+
+/// The first session of `workspace`, which was made at `directory`, when it was asked for with one.
+pub(crate) fn first_session(workspace: &Workspace, directory: PathBuf) -> Option<StartSession> {
+    match workspace.first_session.as_ref()? {
+        FirstSession::Shell => Some(StartSession {
+            directory,
+            place: Some(Place::Workspace {
+                workspace: workspace.address.clone(),
+            }),
+            name: None,
+        }),
+    }
 }
 
 #[cfg(test)]
@@ -70,5 +142,108 @@ mod tests {
                 default_repositories: BTreeSet::from([docs]),
             }]
         );
+    }
+
+    #[test]
+    fn the_place_of_a_directory_is_the_workspace_that_is_there_and_an_archived_one_is_nowhere() {
+        use komrade_workspaces::{
+            Discovered, FactoryStatus, FactoryTree, Folder, FoundWorktree, ListedWorkspace,
+            Placement, WorkspaceDir, WorktreeKind,
+        };
+        let kept = |address: &str| Workspace {
+            metadata: Workspace::with_worktrees(),
+            address: address.parse().unwrap(),
+            machine: MachineName::new("laptop").unwrap(),
+            directory: WorkspaceDir::new(Path::new("any")).unwrap(),
+            title: String::new(),
+            prompt: None,
+            placement: Placement::Anywhere,
+            parent: None,
+            first_session: Some(FirstSession::Shell),
+            repositories: vec![],
+            archived_at: None,
+            unfinished: None,
+        };
+        let listed = |workspace: Workspace, directory: Option<&str>| ListedWorkspace {
+            workspace,
+            directory: directory.map(Into::into),
+            worktrees: vec![],
+            not_finished: None,
+        };
+        let archived = Workspace {
+            archived_at: Some(chrono::DateTime::UNIX_EPOCH),
+            ..kept("kp/old")
+        };
+        let nested = Discovered {
+            worktree: FoundWorktree {
+                path: "/git/kp/0.19/main/nested".into(),
+                origin: None,
+                branch: None,
+                kind: WorktreeKind::Linked,
+            },
+            factory: FactoryName::new("kp").unwrap(),
+            proposed: None,
+        };
+        let in_folder = Contents {
+            workspaces: vec![listed(kept("kp/0.19/main"), Some("/git/kp/0.19/main"))],
+            discovered: vec![nested],
+            folders: vec![],
+        };
+        let tree = Tree {
+            factories: vec![FactoryTree {
+                name: FactoryName::new("kp").unwrap(),
+                status: FactoryStatus::Ready,
+                contents: Contents {
+                    workspaces: vec![
+                        listed(archived, Some("/git/kp/old")),
+                        listed(kept("kp/elsewhere"), None),
+                    ],
+                    discovered: vec![],
+                    folders: vec![Folder {
+                        name: "0.19".parse().unwrap(),
+                        contents: in_folder,
+                    }],
+                },
+            }],
+            outside: vec![],
+        };
+
+        let workspace = "kp/0.19/main".parse().unwrap();
+        assert_eq!(
+            places(&tree),
+            BTreeMap::from([
+                ("/git/kp/0.19/main".into(), Place::Workspace { workspace }),
+                ("/git/kp/0.19/main/nested".into(), Place::Free),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_workspace_that_was_asked_for_with_no_session_starts_none() {
+        use komrade_workspaces::{Placement, WorkspaceDir};
+        let workspace = |first_session| Workspace {
+            metadata: Workspace::with_worktrees(),
+            address: "kp/login".parse().unwrap(),
+            machine: MachineName::new("laptop").unwrap(),
+            directory: WorkspaceDir::new(Path::new("login")).unwrap(),
+            title: String::new(),
+            prompt: None,
+            placement: Placement::Anywhere,
+            parent: None,
+            first_session,
+            repositories: vec![],
+            archived_at: None,
+            unfinished: None,
+        };
+
+        assert_eq!(
+            first_session(&workspace(None), "/git/kp/login".into()),
+            None
+        );
+        let start = first_session(
+            &workspace(Some(FirstSession::Shell)),
+            "/git/kp/login".into(),
+        );
+        assert_eq!(start.unwrap().directory, Path::new("/git/kp/login"));
     }
 }
