@@ -136,7 +136,7 @@ pub enum AddMachineError {
     NotATicket,
     #[error("this ticket is this machine's own")]
     OwnTicket,
-    #[error("another machine is called `{name}`")]
+    #[error("a machine named `{name}` already exists")]
     NameTaken { name: MachineName },
     #[error("the machine did not answer in time; asking again with the same ticket is safe")]
     Unreachable,
@@ -162,7 +162,7 @@ pub enum ListMachinesError {
 pub enum RemoveMachineError {
     #[error("{error}")]
     OffMesh { error: OffMesh },
-    #[error("no machine is called `{name}`")]
+    #[error("no machine named `{name}`")]
     UnknownMachine { name: MachineName },
     #[error("nothing changed, because the daemon could not keep it: {reason}")]
     NotKept { reason: String },

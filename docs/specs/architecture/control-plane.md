@@ -203,7 +203,7 @@ Every body and every frame is JSON, and it is the `serde` form of a type of an `
 To clients, the control plane is served on the daemon's Unix socket alone, `daemon.sock` in komrade's runtime directory, and never on the TCP listener.
 Only the user who owns the daemon can connect to it.
 The daemon's TCP listener has no authentication, and review holds my reviews and can merge as me, so no feature is mounted there.
-In the target, the TCP listener serves the health of the daemon alone.
+In the target, the TCP listener serves the health of the daemon alone, `GET /api/health`, for whoever watches the daemon from outside.
 Another daemon reaches the control plane [over the mesh](#over-the-mesh), which is proposed.
 
 | What | Where |
@@ -828,9 +828,10 @@ Each has the same parts: a sans-IO core, its `api`, its `server` and its `client
   Review's rows come from `workspaces` that way: a row of the inbox is a workspace.
   The sessions under a row come from `sessions` the same way.
 - **Today's API leaves.**
-  `komrade-api-spec`, `komrade-api-server` and `komrade-api-client`, with `GET /api/overview`, `POST /api/polling`, `/api/machines` and the rest, leave once the picker and the CLI read through features.
+  `komrade-api-spec`, `komrade-api-server` and `komrade-api-client`, with `GET /api/overview` and the rest, leave once the picker and the CLI read through features.
   That is step A6 of [the plan](../plan.md).
-  The menu bar item reads through `fleet` already.
+  The menu bar item and `komrade machine` go through `fleet` already, so the polling, the machines and the pairing are gone from it.
+  `GET /api/health` stays, for [whoever watches the daemon from outside](fleet.md#the-daemon).
 - **The names of operations are not final.**
   The documents of each domain hold its operations: [workspaces](../domains/workspaces.md), [sessions](../domains/sessions.md#what-the-feature-serves), [the fleet](../domains/fleet.md), [the Walkie Talkie](../domains/walkie-talkie.md), [orchestration](../domains/orchestration.md), [Komrades](../domains/komrades.md) and [the journal](../domains/journal.md).
 

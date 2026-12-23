@@ -18,18 +18,6 @@ impl HealthResponse {
     }
 }
 
-/// What to change about the daemon's polling; what is left out stays.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct PollingRequest {
-    /// `true` starts polling now, as a read of the overview would; `false`
-    /// stops it until the overview is read again.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub running: Option<bool>,
-    /// Whether to ask GitHub for pull requests on its own.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub github: Option<bool>,
-}
-
 /// Whether the daemon keeps what it knows about the machine fresh.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -65,22 +53,5 @@ mod tests {
         let health: HealthResponse =
             serde_json::from_str(r#"{"status":"ok","activity":"active"}"#).unwrap();
         assert!(health.github_polling);
-    }
-
-    #[test]
-    fn a_polling_request_names_only_what_changes() {
-        let request = PollingRequest {
-            github: Some(false),
-            ..PollingRequest::default()
-        };
-        let json = serde_json::to_string(&request).unwrap();
-        assert_eq!(json, r#"{"github":false}"#);
-        assert_eq!(
-            serde_json::from_str::<PollingRequest>(r#"{"running":true}"#).unwrap(),
-            PollingRequest {
-                running: Some(true),
-                github: None,
-            }
-        );
     }
 }

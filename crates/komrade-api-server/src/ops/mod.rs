@@ -8,16 +8,14 @@
 //! generic over these ports and never depends on `komrade_machine`.
 
 pub mod issues;
-pub mod machines;
 pub mod overview;
 pub mod sessions;
 pub mod workflow;
 
-use komrade_api_spec::{DaemonActivity, Event, PollingRequest};
+use komrade_api_spec::{DaemonActivity, Event};
 use tokio::sync::broadcast;
 
 pub use issues::IssuesOps;
-pub use machines::MachinesOps;
 pub use overview::OverviewOps;
 pub use sessions::SessionsOps;
 pub use workflow::WorkflowOps;
@@ -28,7 +26,6 @@ pub trait ServerOps: Send + Sync + 'static {
     type Issues: IssuesOps;
     type Workflow: WorkflowOps;
     type Overview: OverviewOps;
-    type Machines: MachinesOps;
 
     /// Session-related operations.
     fn sessions(&self) -> &Self::Sessions;
@@ -42,17 +39,11 @@ pub trait ServerOps: Send + Sync + 'static {
     /// Workflow-related operations.
     fn workflow(&self) -> &Self::Workflow;
 
-    /// The machines the daemon trusts.
-    fn machines(&self) -> &Self::Machines;
-
     /// Whether the daemon keeps the overview fresh right now.
     fn activity(&self) -> DaemonActivity;
 
     /// Whether the daemon asks GitHub for pull requests on its own.
     fn github_polling(&self) -> bool;
-
-    /// Start or stop polling, or change whether GitHub is polled.
-    fn set_polling(&self, request: PollingRequest);
 
     /// Subscribe to the real-time event stream (for SSE).
     fn subscribe(&self) -> broadcast::Receiver<Event>;

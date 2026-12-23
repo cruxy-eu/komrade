@@ -7,6 +7,7 @@ use clap::Args;
 use komrade_api_client::{ApiClient, RequestError};
 use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError, StreamError};
 use komrade_dirs::KomradeDirs;
+use komrade_fleet_client::FleetClient;
 use komrade_machine::prelude::*;
 use komrade_sessions_client::{SessionList, SessionsClient};
 use komrade_workspaces_client::{Tree, WorkspacesClient};
@@ -103,6 +104,10 @@ impl ControlPlane {
         SessionsClient::new(self.patient.clone())
     }
 
+    pub fn fleet(&self) -> FleetClient {
+        FleetClient::new(self.control.clone())
+    }
+
     pub fn workspaces(&self) -> WorkspacesClient {
         WorkspacesClient::new(self.patient.clone())
     }
@@ -127,6 +132,14 @@ impl ControlPlane {
             SendError::NotServed { .. } => older_daemon(),
             SendError::Unavailable { feature } => not_running(feature),
             error => CmdError::failed(error.to_string()),
+        }
+    }
+
+    /// Why the daemon gave no answer of its own to an operation that changes nothing, in words.
+    pub fn unread_answer(&self, error: &SendError) -> CmdError {
+        match error {
+            SendError::Unanswered { .. } => silent(&self.socket),
+            error => self.unsent(error),
         }
     }
 
@@ -311,6 +324,10 @@ pub(crate) mod tests {
         );
         assert!(none.starts_with("No komrade daemon running"), "{none}");
         assert!(unanswered.contains("may have been done"), "{unanswered}");
+        let read = daemon.unread_answer(&SendError::Unanswered { feature, operation });
+        assert!(read.to_string().contains("Nothing was done"), "{read}");
+        let none_to_read = daemon.unread_answer(&SendError::Unreachable);
+        assert_eq!(none_to_read.to_string(), none);
         assert_eq!(daemon.unread(&StreamError::Unreachable).to_string(), none);
         let silent = daemon.unread(&StreamError::Unanswered).to_string();
         assert!(silent.contains("does not answer"), "{silent}");

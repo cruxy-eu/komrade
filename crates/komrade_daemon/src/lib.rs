@@ -39,7 +39,7 @@ pub use factory_dirs::MachineFactoryDirs;
 pub use health::PollingHealth;
 pub use kibernetika_controller_runtime::Nudge;
 pub use made_worktrees::ClientIn;
-pub use mesh::{CoreMachines, MeshPlace};
+pub use mesh::MeshPlace;
 pub use ops::{CoreIssues, CoreServer, CoreWorkflow, Reconciler};
 pub use overview::{CoreOverview, OverviewRefresher};
 pub use pairing::MeshPairing;

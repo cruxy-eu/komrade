@@ -34,11 +34,6 @@ impl ServerError {
     pub fn internal(message: impl Into<String>) -> Self {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, message)
     }
-
-    /// Whether this is a 5xx error (server's fault, worth logging).
-    pub fn is_internal(&self) -> bool {
-        self.status.is_server_error()
-    }
 }
 
 impl IntoResponse for ServerError {

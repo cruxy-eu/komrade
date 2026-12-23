@@ -9,7 +9,6 @@ description = "HTTP client for the komrade API"
 
 [dependencies]
 komrade-api-spec.workspace = true
-percent-encoding.workspace = true
 reqwest = { workspace = true, features = ["json"] }
 serde.workspace = true
 thiserror.workspace = true

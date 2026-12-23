@@ -6013,7 +6013,6 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "komrade-api-spec",
- "percent-encoding",
  "reqwest 0.12.28",
  "serde",
  "tempfile",
@@ -6272,6 +6271,7 @@ dependencies = [
  "komrade_control_api",
  "komrade_control_client",
  "komrade_control_server",
+ "komrade_dirs",
  "komrade_events",
  "komrade_fleet",
  "komrade_fleet_api",
