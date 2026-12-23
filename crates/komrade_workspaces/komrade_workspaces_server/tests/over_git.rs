@@ -10,10 +10,10 @@ use std::time::Duration;
 use komrade_control_api::RunId;
 use komrade_control_client::{ControlClient, ControlClientConfiguration};
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
-use komrade_kernel::MachineName;
+use komrade_kernel::{MachineName, WorkspaceAddress};
 use komrade_workspaces::{
-    self as core, BranchNaming, HubFactory, MemoryWorkspaceStores, WorkspaceDir, WorkspaceStore,
-    WorkspaceStores,
+    self as core, BranchNaming, EnrollError, HubFactory, MemoryWorkspaceStores, Occupants,
+    Premises, VacateError, WorkspaceDir, WorkspaceStore, WorkspaceStores,
 };
 use komrade_workspaces_client::{
     Consent, EndWorkspaceError, Ended, FactoryStatus, RemoveWorkspace, WorkspacesClient,
@@ -46,6 +46,19 @@ impl WorkspacesContext for Parts {
 
     fn search_every(&self) -> Duration {
         Duration::from_hours(1)
+    }
+}
+
+/// Nothing runs in any workspace.
+struct Nobody;
+
+impl Occupants for Nobody {
+    async fn enroll(&self, _: &WorkspaceAddress, _: &Path) -> Result<(), EnrollError> {
+        Ok(())
+    }
+
+    async fn vacate(&self, _: &WorkspaceAddress, _: &Premises) -> Result<(), VacateError> {
+        Ok(())
     }
 }
 
@@ -170,7 +183,8 @@ async fn work_that_comes_back_survives_the_consent_to_lose_that_of_another_workt
         default_repositories: BTreeSet::new(),
     };
     let run = RunId::from_random_bits(7);
-    let (workspaces, _events) = WorkspacesServer::start(Parts(stores), laptop(), vec![hub], run);
+    let (workspaces, _events) =
+        WorkspacesServer::start(Parts(stores), Nobody, laptop(), vec![hub], run);
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());
     plane.mount(workspaces).expect("mounted");
     let socket = root.join("daemon.sock");

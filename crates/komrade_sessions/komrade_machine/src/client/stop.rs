@@ -2,6 +2,7 @@ use komrade_git::GitBackend;
 use komrade_session::{Caller, Session, TerminalName, TerminalState};
 
 use crate::client::Context;
+use crate::client::handed::Places;
 use crate::client::remove::{
     IfWorkIsLost, RemoveSessionError, read_again, refuse_with_guests, remove,
 };
@@ -63,9 +64,10 @@ pub struct StopSessionOutput {
 #[tracing::instrument(skip_all)]
 pub(in crate::client) async fn stop_session<C: Context>(
     ctx: &C,
+    places: Places,
     opts: StopSessionOpts,
 ) -> Result<StopSessionOutput, StopSessionError> {
-    let mut run = load(ctx).await?;
+    let mut run = load(ctx, places.clone()).await?;
     let mut session = in_session(&run, &opts.caller)?;
     let mut caller = opts.caller;
     refuse_with_guests(&run, &session).map_err(|error| StopSessionError::RemoveFailed { error })?;
@@ -76,7 +78,7 @@ pub(in crate::client) async fn stop_session<C: Context>(
         if !ask(&session, &at_risk) {
             return Err(StopSessionError::Cancelled);
         }
-        (run, session, caller) = read_again(ctx, &session, caller)
+        (run, session, caller) = read_again(ctx, places, &session, caller)
             .await
             .map_err(|error| StopSessionError::RemoveFailed { error })?;
     }
@@ -100,14 +102,15 @@ pub(in crate::client) async fn stop_session<C: Context>(
 /// The komrade session the caller is in.
 pub(in crate::client) async fn session_of<C: Context>(
     ctx: &C,
+    places: Places,
     caller: &Caller,
 ) -> Result<Session, StopSessionError> {
-    let run = load(ctx).await?;
+    let run = load(ctx, places).await?;
     in_session(&run, caller)
 }
 
-async fn load<C: Context>(ctx: &C) -> Result<Run<'_, C>, StopSessionError> {
-    Run::load(ctx)
+async fn load<C: Context>(ctx: &C, places: Places) -> Result<Run<'_, C>, StopSessionError> {
+    Run::load_in(ctx, places)
         .await
         .map_err(|error| StopSessionError::NotLoaded {
             reason: error.reason,
@@ -131,7 +134,9 @@ fn at_risk<C: Context>(
     run: &Run<'_, C>,
     session: &Session,
 ) -> Result<AtRisk, StopSessionError> {
-    if !session.made_worktree() || run.sessions.state_of(session) == TerminalState::Gone {
+    if !run.sessions.takes_worktree_along(session)
+        || run.sessions.state_of(session) == TerminalState::Gone
+    {
         return Ok(AtRisk {
             uncommitted_changes: false,
             unpushed_commits: false,

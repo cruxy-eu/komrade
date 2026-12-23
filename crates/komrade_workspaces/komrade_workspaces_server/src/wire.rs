@@ -270,6 +270,10 @@ pub(crate) fn adopt_error(error: core::AdoptError) -> api::AdoptWorktreeError {
         Core::NotKept { error } => Wire::NotKept {
             reason: error.reason,
         },
+        Core::NotEnrolled { workspace, error } => Wire::SessionsNotKept {
+            workspace,
+            reason: error.reason,
+        },
     }
 }
 
@@ -305,6 +309,10 @@ pub(crate) fn end_error(error: core::EndWorkspaceError) -> api::EndWorkspaceErro
             path: readable(&path),
         },
         Core::NotKept { workspace, error } => Wire::NotEnded {
+            workspace,
+            reason: error.to_string(),
+        },
+        Core::Occupied { workspace, error } => Wire::NotEnded {
             workspace,
             reason: error.to_string(),
         },

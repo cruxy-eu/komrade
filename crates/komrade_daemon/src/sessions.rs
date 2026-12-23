@@ -1,8 +1,10 @@
 //! The sessions of this machine, as the sessions feature of the control plane reaches them.
 
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use komrade_kernel::SessionId;
+use komrade_kernel::{SessionId, WorkspaceAddress};
 use komrade_machine::{
     Client, Context, DefaultContext, EndSessionError, OpenMode, OpenSessionError, OpenSessionOpts,
     OpenSessionOutput, RenameSessionError, StartInDirectoryError, StartInDirectoryOpts,
@@ -12,7 +14,9 @@ use komrade_session::{
     RenameSessionError as RenameRefusal, Session, Sessions, TerminalState,
 };
 use komrade_sessions_api::{self as api, Opened};
-use komrade_sessions_server::{ListSessionsError, SessionsContext, SessionsSeen, TerminalsSeen};
+use komrade_sessions_server::{
+    EndAllError, KeepPlacesError, ListSessionsError, SessionsContext, SessionsSeen, TerminalsSeen,
+};
 use tokio::sync::Mutex;
 
 /// The sessions of this machine, over `komrade_machine`.
@@ -22,15 +26,16 @@ use tokio::sync::Mutex;
 /// Every call reads the records and tmux again, so what the CLI or the picker did a moment ago counts.
 pub struct MachineSessions<C: Context = DefaultContext> {
     client: Arc<Client<C>>,
-    /// Held while a session is started, opened, renamed or ended, so that two requests never hand out one name.
-    changing: Mutex<()>,
+    /// Held while a session is started, opened, renamed, ended or given its place, so that two requests never hand out
+    /// one name.
+    changing: Arc<Mutex<()>>,
 }
 
 impl<C: Context> MachineSessions<C> {
     pub(crate) fn new(client: Arc<Client<C>>) -> Self {
         Self {
             client,
-            changing: Mutex::new(()),
+            changing: Arc::default(),
         }
     }
 }
@@ -53,6 +58,24 @@ impl<C: Context + Send + Sync + 'static> MachineSessions<C> {
                 tracing::error!(%error, "work on the sessions broke off");
                 error.to_string()
             })
+    }
+
+    /// Runs `work` while nothing else changes a session. It goes on when whoever asked stops waiting, and nothing else
+    /// changes one until it is done.
+    async fn change<T, F>(
+        &self,
+        work: impl FnOnce(Arc<Client<C>>) -> F + Send + 'static,
+    ) -> Result<T, String>
+    where
+        T: Send + 'static,
+        F: Future<Output = T>,
+    {
+        let changing = Arc::clone(&self.changing).lock_owned().await;
+        self.carry_out(|client| async move {
+            let _changing = changing;
+            work(client).await
+        })
+        .await
     }
 
     /// The session `id` as the live state has it now, or why it could not be read.
@@ -140,6 +163,58 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
         Ok(was)
     }
 
+    async fn state_places(
+        &self,
+        places: BTreeMap<PathBuf, api::Place>,
+    ) -> Result<(), KeepPlacesError> {
+        let places = places_from(places);
+        let kept = self.change(|client| async move { client.state_places(places).await });
+        kept_as(kept.await)
+    }
+
+    async fn enroll(
+        &self,
+        workspace: WorkspaceAddress,
+        directory: &Path,
+    ) -> Result<(), KeepPlacesError> {
+        let directory = directory.to_path_buf();
+        let kept = self.change(|client| async move { client.enroll(workspace, &directory).await });
+        kept_as(kept.await)
+    }
+
+    async fn keep_places(&self) -> Result<(), KeepPlacesError> {
+        let kept = self.change(|client| async move { client.keep_places().await });
+        kept_as(kept.await)
+    }
+
+    async fn end_all_of(
+        &self,
+        workspace: WorkspaceAddress,
+        places: BTreeMap<PathBuf, api::Place>,
+        going: Vec<PathBuf>,
+    ) -> Result<(), EndAllError> {
+        let places = places_from(places);
+        // It goes with this future, when whoever asked stops waiting for it.
+        let waiting = Arc::new(());
+        let asked = Arc::downgrade(&waiting);
+        let is_awaited = move || asked.strong_count() > 0;
+        let ended = self
+            .change(|client| async move {
+                client
+                    .end_all_of(workspace, places, going, is_awaited)
+                    .await
+            })
+            .await
+            .map_err(|reason| EndAllError { reason })?
+            .map_err(|error| EndAllError {
+                reason: error.to_string(),
+            })?;
+        for session in ended {
+            tracing::info!(id = %session.id, terminal = %session.terminal(), "a session ended with its workspace");
+        }
+        Ok(())
+    }
+
     async fn open(&self, id: SessionId) -> Result<Opened, api::OpenSessionError> {
         let _changing = self.changing.lock().await;
         let opts = OpenSessionOpts {
@@ -211,6 +286,23 @@ fn place_to(place: Place) -> api::Place {
     }
 }
 
+/// How keeping the places went, as the server hears it.
+fn kept_as(
+    kept: Result<Result<(), komrade_machine::KeepPlacesError>, String>,
+) -> Result<(), KeepPlacesError> {
+    let kept = kept.map_err(|reason| KeepPlacesError { reason })?;
+    kept.map_err(|error| KeepPlacesError {
+        reason: error.to_string(),
+    })
+}
+
+fn places_from(places: BTreeMap<PathBuf, api::Place>) -> BTreeMap<PathBuf, Place> {
+    places
+        .into_iter()
+        .map(|(directory, place)| (directory, place_from(place)))
+        .collect()
+}
+
 fn place_from(place: api::Place) -> Place {
     match place {
         api::Place::Workspace { workspace } => Place::Workspace { workspace },
@@ -246,7 +338,7 @@ fn refused_as(error: &OpenSessionError) -> api::OpenSessionError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use komrade_git::GitoxideBackend;
     use komrade_machine::{
         Config, GitUnavailable, Session, SessionStore, WorktreeManager, WorktreesUnavailable,
@@ -262,10 +354,10 @@ mod tests {
 
     /// The sessions of a registry in a directory of the test's own, run as tmux sessions in memory, with no git
     /// and no `[terminal] focus`.
-    struct Sessions {
-        config: Config,
-        registry: SessionFiles,
-        pty: MockPtyBackend,
+    pub(crate) struct Sessions {
+        pub(crate) config: Config,
+        pub(crate) registry: SessionFiles,
+        pub(crate) pty: MockPtyBackend,
     }
 
     impl Context for Sessions {
@@ -322,6 +414,39 @@ mod tests {
     /// The tmux sessions that a terminal was switched to.
     fn switched(sessions: &MachineSessions<Sessions>) -> Vec<PtyName> {
         sessions.client.pty().unwrap().switches()
+    }
+
+    #[test]
+    fn no_session_ends_for_a_workspace_that_nobody_waits_for_any_more() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let worktree = dir.path().join("one");
+            let pty = MockPtyBackend::new().with_alive_at(&worktree, TMUX);
+            let sessions = machine(&dir, pty).await;
+            let workspace: WorkspaceAddress = "widgets/one".parse().unwrap();
+            let place = api::Place::Workspace {
+                workspace: workspace.clone(),
+            };
+            // As a tmux that hangs: the one thread that may wait is taken.
+            let (recovers, hangs) = std::sync::mpsc::channel::<()>();
+            let hanging = tokio::task::spawn_blocking(move || hangs.recv());
+
+            let ending = sessions.end_all_of(workspace, [(worktree, place)].into(), vec![]);
+            let ended = tokio::time::timeout(std::time::Duration::from_millis(50), ending).await;
+            recovers.send(()).unwrap();
+            hanging.await.unwrap().unwrap();
+            // It waits for that thread too, so what was asked before is done.
+            let seen = sessions.list().await.unwrap();
+
+            assert!(ended.is_err());
+            assert_eq!(seen.sessions.len(), 1);
+            assert_eq!(seen.sessions[0].state, api::TerminalState::Live);
+        });
     }
 
     #[tokio::test]

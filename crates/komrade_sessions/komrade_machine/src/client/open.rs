@@ -3,6 +3,7 @@
 use komrade_session::{Answer, Request, Show};
 
 use crate::client::Context;
+use crate::client::handed::Places;
 use crate::client::run::{NotAnswered, Run};
 
 /// How to show the session.
@@ -50,10 +51,11 @@ pub type OpenSessionOutput = komrade_session::Opened;
 
 pub(in crate::client) async fn open_session<C: Context>(
     ctx: &C,
+    places: Places,
     query: &str,
     opts: OpenSessionOpts,
 ) -> Result<OpenSessionOutput, OpenSessionError> {
-    let mut run = Run::load(ctx)
+    let mut run = Run::load_in(ctx, places)
         .await
         .map_err(|error| OpenSessionError::NotLoaded {
             reason: error.reason,

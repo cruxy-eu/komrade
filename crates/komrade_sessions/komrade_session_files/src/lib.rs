@@ -12,13 +12,14 @@ mod kept;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use komrade_kernel::SessionId;
-use komrade_session::{Session, SessionStore, SessionStoreError};
+use komrade_session::{Place, Session, SessionStore, SessionStoreError};
 
 /// The records of the sessions, one file for each in one directory. A clone shares what was read.
 #[derive(Debug, Clone)]
@@ -139,6 +140,24 @@ impl SessionFiles {
     }
 }
 
+/// Writes `text` to a new file next to `path`, to be renamed over it: when it cannot be written whole, as on a full
+/// disk, what is at `path` stays. A file that is left behind is no `.toml`, so it is never read as a record.
+fn write_beside(path: &Path, text: &str) -> std::io::Result<PathBuf> {
+    static WRITTEN: AtomicU64 = AtomicU64::new(0);
+    let nth = WRITTEN.fetch_add(1, Ordering::Relaxed);
+    let beside = path.with_extension(format!("toml.{}-{nth}.tmp", std::process::id()));
+    let written = fs::File::create(&beside).and_then(|mut file| {
+        file.write_all(text.as_bytes())?;
+        file.sync_all()
+    });
+    if let Err(error) = written {
+        // It may not even have been made.
+        let _ = fs::remove_file(&beside);
+        return Err(error);
+    }
+    Ok(beside)
+}
+
 impl SessionStore for SessionFiles {
     async fn load(&self) -> Result<Vec<Session>, SessionStoreError> {
         let entries = fs::read_dir(&self.dir).map_err(|error| SessionStoreError {
@@ -176,9 +195,35 @@ impl SessionStore for SessionFiles {
         let text = kept::write(session).map_err(|error| SessionStoreError {
             reason: error.to_string(),
         })?;
-        fs::write(&path, text).map_err(|error| SessionStoreError {
-            reason: format!("`{}`: {error}", path.display()),
-        })
+        write_beside(&path, &text)
+            .and_then(|beside| fs::rename(beside, &path))
+            .map_err(|error| SessionStoreError {
+                reason: format!("`{}`: {error}", path.display()),
+            })
+    }
+
+    async fn save_place(&self, id: &SessionId, place: &Place) -> Result<(), SessionStoreError> {
+        let path = self.file_of(id);
+        let failed = |reason: String| SessionStoreError {
+            reason: format!("`{}`: {reason}", path.display()),
+        };
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(failed(error.to_string())),
+        };
+        let session = kept::read(&text).map_err(|error| failed(error.to_string()))?;
+        let place = place.clone();
+        let text = kept::write(&Session { place, ..session })
+            .map_err(|error| failed(error.to_string()))?;
+        let beside = write_beside(&path, &text).map_err(|error| failed(error.to_string()))?;
+        // Another process may have removed the record since, and it stays gone.
+        let kept = if path.exists() {
+            fs::rename(&beside, &path)
+        } else {
+            fs::remove_file(&beside)
+        };
+        kept.map_err(|error| failed(error.to_string()))
     }
 
     async fn remove(&self, id: &SessionId) -> Result<(), SessionStoreError> {
@@ -344,6 +389,44 @@ mod tests {
 
         let again = SessionFiles::open(dir.path().to_path_buf()).unwrap();
 
+        assert_eq!(again.load().await.unwrap(), [session]);
+    }
+
+    #[tokio::test]
+    async fn a_record_is_replaced_whole_and_a_half_written_one_is_not_read() {
+        use std::io::Read;
+
+        let dir = tempfile::tempdir().unwrap();
+        let files = SessionFiles::open(dir.path().to_path_buf()).unwrap();
+        let path = written(dir.path(), "one");
+        let before = fs::read_to_string(&path).unwrap();
+        let session = files.load().await.unwrap().remove(0);
+        let place = Place::Workspace {
+            workspace: "komrade/fix-inbox".parse().unwrap(),
+        };
+        // Whoever has the record open sees it as it was, so nothing was written into it.
+        let read_on = |mut file: fs::File| {
+            let mut text = String::new();
+            file.read_to_string(&mut text).unwrap();
+            text
+        };
+
+        let open = fs::File::open(&path).unwrap();
+        files.save_place(&session.id, &place).await.unwrap();
+        let after_place = read_on(open);
+        let with_place = fs::read_to_string(&path).unwrap();
+        let open = fs::File::open(&path).unwrap();
+        files.save(&session).await.unwrap();
+        let after_save = read_on(open);
+
+        assert_eq!(after_place, before);
+        assert_ne!(with_place, before);
+        assert_eq!(after_save, with_place);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+
+        // komrade was killed between the two steps.
+        write_beside(&path, &with_place).unwrap();
+        let again = SessionFiles::open(dir.path().to_path_buf()).unwrap();
         assert_eq!(again.load().await.unwrap(), [session]);
     }
 

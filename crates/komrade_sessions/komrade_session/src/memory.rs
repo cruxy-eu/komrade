@@ -11,6 +11,7 @@ use crate::contracts::{
     SessionStore, SessionStoreError, Show, ShowTerminalError, StartTerminal, StartTerminalError,
     Terminals,
 };
+use crate::place::Place;
 use crate::session::Session;
 use crate::terminal::TerminalName;
 
@@ -50,6 +51,14 @@ impl SessionStore for MemorySessionStore {
         let mut sessions = self.sessions();
         sessions.retain(|kept| kept.id != session.id);
         sessions.push(session.clone());
+        Ok(())
+    }
+
+    async fn save_place(&self, id: &SessionId, place: &Place) -> Result<(), SessionStoreError> {
+        let mut sessions = self.sessions();
+        if let Some(kept) = sessions.iter_mut().find(|kept| &kept.id == id) {
+            kept.place = place.clone();
+        }
         Ok(())
     }
 
@@ -201,12 +210,7 @@ impl Terminals for MemoryTerminals {
     async fn end(&self, name: &TerminalName) -> Result<(), EndTerminalError> {
         let mut state = self.state();
         state.calls.push(TerminalCall::End(name.clone()));
-        if state.live.remove(name).is_none() {
-            return Err(EndTerminalError {
-                name: name.clone(),
-                reason: "no terminal has that name".to_owned(),
-            });
-        }
+        state.live.remove(name);
         Ok(())
     }
 }

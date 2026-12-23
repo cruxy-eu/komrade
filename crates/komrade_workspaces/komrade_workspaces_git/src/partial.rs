@@ -140,6 +140,8 @@ mod tests {
         fs::create_dir_all(left.clone_path().join("half")).expect("a directory");
         fs::create_dir_all(&of_the_user).expect("a directory");
         let leftover = left.directory().to_owned();
+        // A process that another test starts at this moment holds a copy of the lock until it runs its program.
+        left.lock.unlock().expect("nothing works on it");
         drop(left);
 
         remove_leftovers(factory.path());

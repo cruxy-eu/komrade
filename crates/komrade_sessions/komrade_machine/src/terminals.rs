@@ -130,7 +130,16 @@ impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
             name: name.clone(),
             reason,
         };
-        let pty = self.pty(name).map_err(failed)?;
-        pty.kill().map_err(|error| failed(error.to_string()))
+        let ended = self
+            .pty(name)
+            .and_then(|pty| pty.kill().map_err(|error| error.to_string()));
+        let Err(reason) = ended else {
+            return Ok(());
+        };
+        // It may have ended by itself since it was listed.
+        match self.live().await {
+            Ok(live) if !live.contains_key(name) => Ok(()),
+            _ => Err(failed(reason)),
+        }
     }
 }

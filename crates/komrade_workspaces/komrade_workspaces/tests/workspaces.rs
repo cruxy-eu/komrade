@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, FactoryName, MachineName, WorkspaceAddress, WorkspaceName};
 use komrade_workspaces::{
-    AdoptError, Answer, BranchNaming, Consent, End, EndWorkspaceError, FactoryUnavailable,
-    FoundCheckouts, FoundWorktree, HubFactory, IfWorkIsLost, Input, KeptWorkspaces, Output,
-    Placement, RemoveWorktreeError, Request, RequestId, ToGiveUp, Unfinished, WorkAt, WorkToLose,
-    Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent,
-    WorktreeKind, WorktreeToRemove,
+    AdoptError, Answer, BranchNaming, Consent, End, EndWorkspaceError, EnrollError,
+    FactoryUnavailable, FoundCheckouts, FoundWorktree, HubFactory, IfWorkIsLost, Input,
+    KeptWorkspaces, Output, Placement, Premises, RemoveWorktreeError, Request, RequestId, ToGiveUp,
+    Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
+    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToRemove,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -178,6 +178,10 @@ fn a_discovered_worktree_is_a_workspace_once_it_was_adopted_and_kept() {
     let saving = hub.hears(adopt(1, "/git/kp/0.19/feat_authz", None));
     let while_saving = hub.of_factory(&name("kp")).count();
     let kept = hub.hears(Input::Saved { id, saved: Ok(()) });
+    let enrolled = hub.hears(Input::Enrolled {
+        id,
+        enrolled: Ok(()),
+    });
 
     assert_eq!(
         before,
@@ -200,14 +204,70 @@ fn a_discovered_worktree_is_a_workspace_once_it_was_adopted_and_kept() {
             Output::Emit(WorkspacesEvent::WorkspacePlaced {
                 workspace: authz.clone()
             }),
-            Output::Answer {
+            Output::Enroll {
                 id,
-                answer: Answer::Adopted(Ok(authz.clone()))
+                workspace: authz.address.clone(),
+                directory: "/git/kp/0.19/feat_authz".into(),
             },
         ]
     );
+    assert_eq!(
+        enrolled,
+        [Output::Answer {
+            id,
+            answer: Answer::Adopted(Ok(authz.clone()))
+        }]
+    );
     assert_eq!(hub.of_factory(&name("kp")).collect::<Vec<_>>(), [&authz]);
     assert_eq!(discovered(&hub), []);
+}
+
+#[test]
+fn an_adoption_whose_sessions_were_not_kept_says_so_and_nothing_ends_before_its_answer() {
+    let mut hub = hub(
+        KeptWorkspaces::default(),
+        vec![worktree("/git/kp/feat", "feat")],
+    );
+    let id = RequestId::new(1);
+    let error = EnrollError {
+        reason: "the disk is full".into(),
+    };
+
+    hub.hears(adopt(1, "/git/kp/feat", None));
+    hub.hears(Input::Saved { id, saved: Ok(()) });
+    let request = Request::End {
+        workspace: at("kp/feat"),
+        how: End::Remove,
+        consent: Consent::default(),
+    };
+    let ending = RequestId::new(2);
+    let waits = hub.hears(Input::Asked {
+        id: ending,
+        request,
+    });
+    let then = hub.hears(Input::Enrolled {
+        id,
+        enrolled: Err(error.clone()),
+    });
+
+    assert_eq!(waits, []);
+    assert_eq!(
+        then,
+        [
+            Output::Answer {
+                id,
+                answer: Answer::Adopted(Err(AdoptError::NotEnrolled {
+                    workspace: at("kp/feat"),
+                    error,
+                })),
+            },
+            Output::ReadWork {
+                id: ending,
+                worktrees: vec!["/git/kp/feat".into()],
+                within: "/git/kp".into(),
+            },
+        ]
+    );
 }
 
 #[test]
@@ -568,6 +628,10 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
             id: END,
             saved: Ok(()),
         },
+        Input::Vacated {
+            id: END,
+            vacated: Ok(()),
+        },
         Input::WorktreesRemoved {
             id: END,
             failed: vec![],
@@ -590,6 +654,15 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
             vec![Output::Save {
                 id: END,
                 workspace: going,
+            }],
+            vec![Output::Vacate {
+                id: END,
+                workspace: at("kp/0.19/authz"),
+                premises: Premises {
+                    directory: Some(AUTHZ.into()),
+                    worktrees: vec![AUTHZ.into()],
+                    of_others: vec![],
+                },
             }],
             vec![Output::RemoveWorktrees {
                 id: END,
@@ -636,6 +709,10 @@ fn an_archived_workspace_loses_its_worktrees_and_stays_at_its_hub() {
     hub.hears(Input::Saved {
         id: END,
         saved: Ok(()),
+    });
+    hub.hears(Input::Vacated {
+        id: END,
+        vacated: Ok(()),
     });
     hub.hears(Input::WorktreesRemoved {
         id: END,
@@ -698,6 +775,10 @@ fn a_workspace_whose_worktree_stays_stays_too_and_asking_again_goes_on() {
     hub.hears(Input::Saved {
         id: END,
         saved: Ok(()),
+    });
+    hub.hears(Input::Vacated {
+        id: END,
+        vacated: Ok(()),
     });
     hub.hears(Input::WorktreesRemoved {
         id: END,
@@ -807,9 +888,13 @@ fn a_worktree_that_no_search_found_is_looked_for_before_it_is_adopted_or_refused
     let waits = hub.hears(adopt(2, "/git/kp/nowhere", None));
     let again = hub.hears(found(vec![]));
     let adopts = hub.hears(found(by_hand));
-    let refuses = hub.hears(Input::Saved {
+    hub.hears(Input::Saved {
         id: RequestId::new(1),
         saved: Ok(()),
+    });
+    let refuses = hub.hears(Input::Enrolled {
+        id: RequestId::new(1),
+        enrolled: Ok(()),
     });
 
     assert_eq!(looks, [search("/git/kp")]);

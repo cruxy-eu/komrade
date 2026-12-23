@@ -5,7 +5,11 @@ mod common;
 use common::{TempRepo, TestContext};
 use komrade_machine::prelude::*;
 use komrade_pty::PtyName;
-use komrade_session::{Place, SessionName, TerminalState};
+use komrade_session::{
+    Place, SessionName, TerminalName, TerminalState, Terminals, WorkspaceAddress,
+};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn name(name: &str) -> SessionName {
     SessionName::new(name).unwrap()
@@ -194,4 +198,223 @@ async fn a_worktree_is_not_removed_under_a_session_that_was_handed_a_directory_i
         .await
         .unwrap();
     assert!(!host.path.exists());
+}
+
+fn login() -> WorkspaceAddress {
+    WorkspaceAddress {
+        factory: "kp".parse().unwrap(),
+        folders: Vec::new(),
+        name: "login".parse().unwrap(),
+    }
+}
+
+/// The session of a worktree that was made for it, which is adopted as the workspace [`login`] while it runs.
+async fn adopted(client: &Client<TestContext>) -> Session {
+    let started = client
+        .start_session("fix login", StartSessionOpts::default())
+        .await
+        .unwrap()
+        .session;
+    let places = BTreeMap::from([(started.path.clone(), at_login())]);
+    client.state_places(places).await.unwrap();
+    started
+}
+
+#[tokio::test]
+async fn removing_the_session_of_an_adopted_worktree_leaves_the_worktree_also_for_another_process()
+{
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+    let started = adopted(&client).await;
+    let kept = client.sessions_now().await.unwrap().records()[0].clone();
+    // The CLI, with no daemon: it reads the record, and knows no workspace.
+    let cli = repo.client().build();
+    cli.context().sessions().save(&kept).await.unwrap();
+    std::fs::write(started.path.join("work.txt"), "not committed").unwrap();
+
+    cli.remove_session(started.id.as_str(), RemoveSessionOpts::default())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        kept.terminal(),
+        started.terminal(),
+        "a running one keeps its name"
+    );
+    assert!(started.path.join("work.txt").is_file());
+    assert!(repo.list_worktrees().len() > 1);
+    assert!(cli.sessions_now().await.unwrap().records().is_empty());
+}
+
+#[tokio::test]
+async fn an_adopted_worktree_is_not_removed_under_its_session() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+    let started = adopted(&client).await;
+
+    let refused = client
+        .remove_worktree(&started.path, RemoveWorktreeOpts::default().force(true))
+        .await
+        .unwrap_err();
+
+    assert!(matches!(
+        &*refused,
+        RemoveWorktreeError::SessionsInside { .. }
+    ));
+    assert!(started.path.is_dir());
+}
+
+#[tokio::test]
+async fn every_session_of_a_workspace_ends_and_the_others_and_mine_go_on() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+    let started = adopted(&client).await;
+    let second = started_in(&client, &started).await;
+    let other = started_free(&client, &repo).await;
+    let pty = client.pty().unwrap();
+    pty.spawn_shell(&PtyName::new("Mine"), &started.path)
+        .unwrap();
+
+    let ended = client
+        .end_all_of(login(), BTreeMap::new(), vec![started.path.clone()], || {
+            true
+        })
+        .await
+        .unwrap();
+
+    let ended: Vec<_> = ended.into_iter().map(|session| session.id).collect();
+    assert_eq!(ended.len(), 2);
+    assert!(ended.contains(&started.id) && ended.contains(&second.id));
+    let mut alive: Vec<_> = pty.alive().unwrap().into_iter().map(|it| it.name).collect();
+    alive.sort_by_key(|name| name.to_string());
+    assert_eq!(alive, [PtyName::new("Mine"), PtyName::new("notes")]);
+    assert_eq!(client.sessions_now().await.unwrap().records(), [other]);
+    assert!(started.path.is_dir());
+}
+
+#[tokio::test]
+async fn a_session_ends_with_the_workspace_whose_directory_it_is_in_now_and_with_no_other() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+    let started = client
+        .start_session("fix login", StartSessionOpts::default())
+        .await
+        .unwrap()
+        .session;
+
+    let going = vec![started.path.clone()];
+    let in_login = BTreeMap::from([(started.path.clone(), at_login())]);
+    // Somebody else's checkout is there now, whatever was stated of it before.
+    let of_others = BTreeMap::from([(started.path.clone(), Place::Free)]);
+
+    let nowhere = client
+        .end_all_of(login(), BTreeMap::new(), vec![], || true)
+        .await;
+    let not_its_own = client.end_all_of(login(), of_others, vec![], || true).await;
+    let ended = client
+        .end_all_of(login(), in_login, going, || true)
+        .await
+        .unwrap();
+
+    assert!(nowhere.unwrap().is_empty());
+    assert!(not_its_own.unwrap().is_empty());
+    assert_eq!(ended.len(), 1);
+}
+
+#[tokio::test]
+async fn no_further_session_ends_once_nobody_waits_for_it() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+    for called in ["one", "two"] {
+        let opts = StartInDirectoryOpts {
+            place: at_login(),
+            name: Some(name(called)),
+            ..notes(&repo)
+        };
+        started(&client, opts).await;
+    }
+    let asked = AtomicUsize::new(0);
+    let for_the_first = || asked.fetch_add(1, Ordering::Relaxed) == 0;
+
+    let ended = client
+        .end_all_of(login(), BTreeMap::new(), vec![], for_the_first)
+        .await;
+
+    assert!(ended.is_err());
+    let left = client.sessions_now().await.unwrap();
+    let [left_alone] = left.records() else {
+        panic!("one ended, and not both: {:?}", left.records());
+    };
+    assert_eq!(left.state_of(left_alone), TerminalState::Live);
+}
+
+#[tokio::test]
+async fn a_session_whose_worktree_is_adopted_keeps_its_place_at_once() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+    let started = client
+        .start_session("fix login", StartSessionOpts::default())
+        .await
+        .unwrap()
+        .session;
+
+    client.enroll(login(), &started.path).await.unwrap();
+    // The CLI, with no daemon: it reads the record alone.
+    let records = client.context().sessions().load().await.unwrap();
+
+    assert_eq!(records[0].place, at_login());
+    assert!(!records[0].takes_worktree_along());
+}
+
+#[tokio::test]
+async fn what_was_stated_keeps_a_worktree_whose_session_says_nothing_of_it() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+    let started = adopted(&client).await;
+    // The place was lost from the record, as when it could not be kept.
+    let free = Session {
+        place: Place::Free,
+        ..started.clone()
+    };
+    client.context().sessions().save(&free).await.unwrap();
+
+    client
+        .remove_session(
+            started.id.as_str(),
+            RemoveSessionOpts::default().force(true),
+        )
+        .await
+        .unwrap();
+
+    assert!(started.path.is_dir());
+    assert!(client.sessions_now().await.unwrap().records().is_empty());
+}
+
+#[tokio::test]
+async fn a_terminal_that_is_not_alive_has_ended() {
+    let backend = komrade_pty::MockPtyBackend::new();
+    let terminals = komrade_machine::terminals::PtyTerminals::new(Some(&backend));
+
+    let ended = Terminals::end(&terminals, &TerminalName::new("gone")).await;
+
+    assert_eq!(ended, Ok(()));
+}
+
+fn at_login() -> Place {
+    Place::Workspace { workspace: login() }
+}
+
+async fn started_in(client: &Client<TestContext>, host: &Session) -> Session {
+    let opts = StartInDirectoryOpts {
+        directory: host.path.clone(),
+        place: Place::Free,
+        name: Some(name("claude")),
+    };
+    let session = started(client, opts).await;
+    assert_eq!(session.terminal().as_str(), "kp/login/claude");
+    session
+}
+
+async fn started_free(client: &Client<TestContext>, repo: &TempRepo) -> Session {
+    started(client, notes(repo)).await
 }

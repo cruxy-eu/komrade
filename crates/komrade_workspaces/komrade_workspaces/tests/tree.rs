@@ -8,9 +8,9 @@ use komrade_kernel::{Repository, WorkspaceAddress};
 use komrade_workspaces::{
     AdoptError, Answer, BranchNaming, Consent, Contents, End, EndWorkspaceError, FactoryStatus,
     FactoryUnavailable, FoundCheckouts, FoundWorktree, HubFactory, Input, KeptWorkspaces, Output,
-    Placement, RemoveWorktreeError, Request, RequestId, Tree, Unfinished, WorkAt, WorkToLose,
-    Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent,
-    WorktreeKind,
+    Placement, Premises, RemoveWorktreeError, Request, RequestId, Tree, Unfinished, WorkAt,
+    WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces,
+    WorkspacesEvent, WorktreeKind,
 };
 
 const AUTHZ: &str = "/git/kp/0.19/authz";
@@ -155,6 +155,13 @@ fn saved() -> Input {
     Input::Saved {
         id: ID,
         saved: Ok(()),
+    }
+}
+
+fn vacated() -> Input {
+    Input::Vacated {
+        id: ID,
+        vacated: Ok(()),
     }
 }
 
@@ -395,6 +402,7 @@ fn a_workspace_says_why_it_is_not_finished_until_it_is_tried_again() {
     hub.handle(work_read(1), now());
     hub.handle(saved(), now());
     let while_removing = reason(&hub);
+    hub.handle(vacated(), now());
     let failed = vec![left];
     hub.handle(Input::WorktreesRemoved { id: ID, failed }, now());
     // That the work may be lost is withdrawn, and then it is answered.
@@ -468,6 +476,7 @@ fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
             work: vec![],
         },
         saved(),
+        vacated(),
     ]
     .map(|input| hub.handle(input, now()));
 
@@ -484,7 +493,7 @@ fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
             })),
         }]
     );
-    let [reading, saving, removing] = removing;
+    let [reading, saving, vacating, removing] = removing;
     assert!(
         matches!(reading.as_slice(), [Output::ReadWork { worktrees, .. }] if worktrees.is_empty()),
         "{reading:?}"
@@ -493,6 +502,12 @@ fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
         panic!("not kept: {saving:?}");
     };
     assert_eq!(workspace.unfinished, None);
+    let vacates = Output::Vacate {
+        id: ID,
+        workspace: archived.address,
+        premises: Premises::default(),
+    };
+    assert!(vacating.contains(&vacates), "{vacating:?}");
     let removes_nothing = removing.iter().any(|output| {
         matches!(output, Output::RemoveWorktrees { worktrees, .. } if worktrees.is_empty())
     });

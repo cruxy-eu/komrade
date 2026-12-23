@@ -238,11 +238,11 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     .await?
     .with_fleet(fleet, bus.clone())
     .or_raise(|| CmdError::failed("Failed to mount the fleet"))?
+    .with_sessions(ops.sessions())
+    .or_raise(|| CmdError::failed("Failed to mount the sessions"))?
     .with_workspaces(workspaces, bus)
     .await
-    .or_raise(|| CmdError::failed("Failed to mount the workspaces"))?
-    .with_sessions(ops.sessions())
-    .or_raise(|| CmdError::failed("Failed to mount the sessions"))?;
+    .or_raise(|| CmdError::failed("Failed to mount the workspaces"))?;
     // Joined once this daemon is the one listening, so a second daemon
     // never takes the first one's place on the relay, and while it already
     // serves, so nothing waits for it.

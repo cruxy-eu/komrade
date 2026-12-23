@@ -8,6 +8,7 @@
 //! It starts with the factories that this daemon is the hub of, and is told all of them again when one is another one
 //! ([`WorkspacesServer::state_factories`]).
 //! It searches their directories when the state machine says so, and tells it every few minutes that a search is due.
+//! The worktrees of a workspace go once its [`Occupants`] say that nothing komrade runs there does any more.
 //! What was cut off before the daemon started is finished after the first, once for each workspace, and how that went
 //! is logged.
 //!
@@ -39,9 +40,9 @@ use komrade_control_api::{Revision, RunId, Snapshot};
 use komrade_control_server::{FeatureServer, Publisher, Reply, SnapshotError, SnapshotResult};
 use komrade_kernel::{MachineName, WorkspaceAddress};
 use komrade_workspaces::{
-    Answer, BranchNaming, Checkouts, HubFactory, Input, Output, ReadWorktreeError,
-    RemoveWorktreeError, Request, RequestId, WorkAt, WorkspaceStore, WorkspaceStores, Workspaces,
-    WorkspacesEvent, WorktreeToRemove,
+    Answer, BranchNaming, Checkouts, EnrollError, HubFactory, Input, Occupants, Output,
+    ReadWorktreeError, RemoveWorktreeError, Request, RequestId, VacateError, WorkAt,
+    WorkspaceStore, WorkspaceStores, Workspaces, WorkspacesEvent, WorktreeToRemove,
 };
 use komrade_workspaces_api::{
     AdoptWorktree, Ended, RemoveWorkspace, StartWorkspace, Tree, TreeChange, WorkspacesOperation,
@@ -70,10 +71,18 @@ pub trait WorkspacesContext: Send + Sync + 'static {
     fn search_every(&self) -> Duration {
         SEARCH_EVERY
     }
+
+    /// How long what runs in a workspace may take to join it or to end, before that is given up.
+    fn occupants_within(&self) -> Duration {
+        OCCUPANTS_WITHIN
+    }
 }
 
 /// A search of twenty checkouts takes milliseconds, and one of a hundred and fifty a second.
 const SEARCH_EVERY: Duration = Duration::from_mins(5);
+
+/// A terminal ends in milliseconds. One request is carried out at a time, so a tmux that hangs would hold up them all.
+const OCCUPANTS_WITHIN: Duration = Duration::from_secs(30);
 
 /// The workspaces inside a daemon: the handle of the task that owns them. A clone reaches the same task.
 #[derive(Clone)]
@@ -121,10 +130,13 @@ impl WorkspacesServer {
     /// Starts the task that owns the workspaces over `context`, on the runtime that the caller runs on, for
     /// `this_machine`, the hub of `factories`: every one, because the first tree that is stated has these alone.
     ///
+    /// The `occupants` are not in the context, because another feature runs them.
+    ///
     /// The snapshots of its live state name `run_id`, the run of the daemon.
     /// Its events come out of the [`WorkspacesEvents`] it returns.
     pub fn start<C: WorkspacesContext>(
         context: C,
+        occupants: impl Occupants + 'static,
         this_machine: MachineName,
         factories: Vec<HubFactory>,
         run_id: RunId,
@@ -140,6 +152,7 @@ impl WorkspacesServer {
         let task = Task {
             workspaces: Workspaces::new(this_machine, context.branch_naming()),
             context: Arc::new(context),
+            occupants: Arc::new(occupants),
             work: JoinSet::new(),
             _background: background,
             unread: Unread::default(),
@@ -212,8 +225,9 @@ impl FeatureServer for WorkspacesServer {
 }
 
 /// What the task holds.
-struct Task<C> {
+struct Task<C, O> {
     context: Arc<C>,
+    occupants: Arc<O>,
     workspaces: Workspaces,
     /// What outputs asked for: each ends as the input that answers it.
     work: JoinSet<Box<Input>>,
@@ -233,7 +247,7 @@ struct Task<C> {
     next_request: u64,
 }
 
-impl<C: WorkspacesContext> Task<C> {
+impl<C: WorkspacesContext, O: Occupants + 'static> Task<C, O> {
     /// Starts with `factories`, then takes one message or the end of one piece of work at a time until every handle is
     /// gone.
     async fn run(
@@ -378,6 +392,48 @@ impl<C: WorkspacesContext> Task<C> {
                 let work = read_work(context.checkouts(), &worktrees, &within).await;
                 Input::WorkRead { id, work }
             }),
+            Output::Enroll {
+                id,
+                workspace,
+                directory,
+            } => {
+                let occupants = Arc::clone(&self.occupants);
+                self.spawn(async move {
+                    let limit = context.occupants_within();
+                    let enrolling = occupants.enroll(&workspace, &directory);
+                    let enrolled = tokio::time::timeout(limit, enrolling)
+                        .await
+                        .unwrap_or_else(|_| {
+                            let reason = format!("it was not kept within {limit:?}");
+                            Err(EnrollError { reason })
+                        });
+                    if let Err(error) = &enrolled {
+                        tracing::error!(%workspace, %error, "what runs in the adopted workspace is not part of it yet");
+                    }
+                    Input::Enrolled { id, enrolled }
+                });
+            }
+            Output::Vacate {
+                id,
+                workspace,
+                premises,
+            } => {
+                let occupants = Arc::clone(&self.occupants);
+                self.spawn(async move {
+                    let limit = context.occupants_within();
+                    let vacating = occupants.vacate(&workspace, &premises);
+                    let vacated = tokio::time::timeout(limit, vacating)
+                        .await
+                        .unwrap_or_else(|_| {
+                            let reason = format!("what runs there did not end within {limit:?}");
+                            Err(VacateError { reason })
+                        });
+                    if let Err(error) = &vacated {
+                        tracing::error!(%workspace, %error, "something still runs in the workspace, so its worktrees stay");
+                    }
+                    Input::Vacated { id, vacated }
+                });
+            }
             Output::RemoveWorktrees {
                 id,
                 worktrees,

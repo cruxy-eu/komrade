@@ -116,8 +116,9 @@ An agent is started inside my shell, never as the session's own process.
 
 ### Sessions I started by hand
 
-- **A tmux session that I started in a workspace's directory is a session of that workspace.**
-  The machine finds it by the directory of its first pane, and reports it with the workspace's other sessions.
+- **A tmux session that I started in a workspace's directory is listed with that workspace, and is not part of it.**
+  The machine finds it by the directory of its first pane, and reports it next to the workspace's sessions.
+  It goes on when the workspace is archived or removed.
   It has no agent that komrade started, so it has no status from hooks.
 - **A tmux session in no workspace's directory is not komrade's**, unless komrade started it as a [free session](../domains/sessions.md#the-free-session).
   The picker lists it apart, with a preview of its pane, as it does today, next to the free sessions.
@@ -144,6 +145,7 @@ Built today, on today's sessions, where a session is a worktree with its tmux se
 - **Removing the session I am in drops me in the lobby.**
   Before the session ends, every client that shows it is switched to the lobby, `komrade-lobby`, a tmux session komrade owns, so the terminal stays open.
   Removing a session from anywhere else, or through the daemon, sends nobody to the lobby.
+  Archiving or removing the workspace I am in is to drop me there too, and is not built: my client goes with its session.
 - **The lobby runs the session picker.**
   komrade starts the lobby when it is not there, and it ends when the picker does.
   After I pick a session the client is already there, and after I quit the picker the client detaches and the window closes, as quitting does.
@@ -240,9 +242,9 @@ The model is Kubernetes', through the kibernetika crates, and none of its runtim
 | A workspace | Its directory and worktrees | Nothing. Reports each worktree's branch and stack. |
 | A workspace, just made | Its directory and worktrees | Says so, with the first session it asks for: `sessions` starts it, with my shell, and the agent and its hooks when the spec names one. |
 | Nothing | A worktree below the directory of a factory | Reports it as discovered, and does nothing more. It is a workspace once I adopt it. |
-| A workspace being removed | Its worktrees | Says so, and `sessions` ends its sessions. Removes the worktrees, then its finalizer. It refuses when work would be lost, except in the worktrees that the consent of the removal names. |
+| A workspace being removed | Its worktrees | Refuses when work would be lost, except in the worktrees that the consent of the removal names. Then has `sessions` end its sessions, and only once they ended removes the worktrees, then its finalizer. |
 
-`sessions` finds the tmux sessions of the machine by itself: one in a workspace's directory that komrade did not start is a session of that workspace, and it reports each as live or down, with the status of its agent.
+`sessions` finds the tmux sessions of the machine by itself: one in a workspace's directory that komrade did not start is listed with that workspace, and it reports each as live or down, with the status of its agent.
 
 - **The machine alone writes the status.**
   It says what is there: the directory, and each worktree with its branch and its stack.

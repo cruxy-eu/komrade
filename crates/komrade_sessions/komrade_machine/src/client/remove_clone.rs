@@ -1,4 +1,5 @@
 use crate::client::Context;
+use crate::client::handed::Places;
 use crate::client::remove::{guests_in, names_of};
 use crate::prelude::*;
 use crate::worktree_kind::WorktreeKind;
@@ -22,11 +23,15 @@ pub enum RemoveCloneError {
 /// and commit pushed nowhere goes with it. It is refused only while a session
 /// that was handed a directory in it lives there.
 #[tracing::instrument(skip_all, fields(path = %path.display()))]
-pub async fn remove_clone<C: Context>(ctx: &C, path: &Path) -> Result<(), RemoveCloneError> {
+pub async fn remove_clone<C: Context>(
+    ctx: &C,
+    places: Places,
+    path: &Path,
+) -> Result<(), RemoveCloneError> {
     if WorktreeKind::at(path) != WorktreeKind::Clone {
         bail!(RemoveCloneError::NotAClone);
     }
-    let sessions = guests_in(ctx, path).await.map_err(|error| {
+    let sessions = guests_in(ctx, places, path).await.map_err(|error| {
         RemoveCloneError::SessionsNotLoaded {
             reason: error.reason,
         }

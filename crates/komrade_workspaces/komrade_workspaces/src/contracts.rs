@@ -1,4 +1,4 @@
-//! What workspaces need from outside: a store, and the worktrees of this machine.
+//! What workspaces need from outside: a store, the worktrees of this machine, and the end of what runs in one.
 //!
 //! The core calls none of it: it says what to do in its outputs, and the edge does it.
 
@@ -125,6 +125,62 @@ pub trait Checkouts: Send + Sync {
     /// Removes `directory`, which held the worktrees of a workspace of several repositories, when nothing is left in
     /// it. One that holds something else stays.
     fn remove_if_empty(&self, directory: &Path) -> impl Future<Output = ()> + Send;
+}
+
+/// Where a workspace is on this machine, and what is its own there.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Premises {
+    /// None once it was archived, and when somebody else's checkout is there.
+    pub directory: Option<PathBuf>,
+    /// Its worktrees, as far as they are not known to be gone.
+    pub worktrees: Vec<PathBuf>,
+    /// The checkouts at its places that are somebody else's.
+    pub of_others: Vec<PathBuf>,
+}
+
+/// What runs in the workspaces of this machine.
+pub trait Occupants: Send + Sync {
+    /// What komrade runs in `directory` is part of `workspace` from now on, and that is kept: a worktree that was
+    /// adopted does not go any more with what ran in it.
+    ///
+    /// # Errors
+    ///
+    /// [`EnrollError`] when it was not kept yet. Whoever fills this tries it again by themselves.
+    fn enroll(
+        &self,
+        workspace: &WorkspaceAddress,
+        directory: &Path,
+    ) -> impl Future<Output = Result<(), EnrollError>> + Send;
+
+    /// Ends everything that komrade runs in `workspace`, busy or not. When nothing runs there, that is done.
+    ///
+    /// The worktrees of `premises` go next. What runs in a checkout of somebody else is no part of the workspace, and
+    /// neither is a terminal that I started there by hand: they go on.
+    ///
+    /// Whoever asks may stop waiting. What was being ended by then may still end, and nothing more is begun.
+    ///
+    /// # Errors
+    ///
+    /// [`VacateError`] when something may still run there. What ended before that has ended.
+    fn vacate(
+        &self,
+        workspace: &WorkspaceAddress,
+        premises: &Premises,
+    ) -> impl Future<Output = Result<(), VacateError>> + Send;
+}
+
+/// Why it was not kept that what runs in a directory is part of its workspace.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{reason}")]
+pub struct EnrollError {
+    pub reason: String,
+}
+
+/// Why something may still run in a workspace.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{reason}")]
+pub struct VacateError {
+    pub reason: String,
 }
 
 /// The names that a new workspace cannot have.

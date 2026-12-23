@@ -238,6 +238,8 @@ A workspace says where it may run, and its hub [binds](fleet.md#placement) it to
   It has no name, no address and no mail, and the hub keeps nothing of it.
   A session in it is a [free session](sessions.md#the-free-session), and becomes a session of the workspace when I adopt it.
 - **Nothing is made again that exists.**
+  The adoption is answered once that is kept, so that no `komrade session rm` removes the worktree with a session in it any more.
+  When it cannot be kept, the answer says so: the worktree is the workspace then, and komrade tries again.
   Adopting takes the worktree as it is, where it is.
 - **A directory in a worktree stands for that worktree.**
   `komrade workspace adopt` takes the nearest worktree around the path I name, so one inside another is never mistaken for the outer one, and says which it adopted.
@@ -366,6 +368,20 @@ stateDiagram-v2
 - **Every other ignored file goes without asking**: `.env`, `target`, `node_modules`.
 - **Archiving or removing a workspace ends all its sessions**, whether an agent in one is busy or not.
   That is so until [step B1](../plan.md#b1-hooks-and-status), which is the first to know whether one is.
+  - They end once nothing speaks against the end any more, and before the first worktree goes.
+    An end that is refused because I have to agree to something, or because the directory of the factory is missing, ended no session.
+  - A session that is not part of the workspace, but whose directory is somewhere in the workspace's, stops the end, also when I agreed to lose the work there.
+    It is one with a worktree of its own, such as one below `.claude/worktrees`, or one of another workspace.
+    komrade names it and its directory, and ends nothing: I end that session first.
+  - When one does not end, or tmux cannot say what runs, no worktree goes, and komrade says why.
+    The sessions that ended before it stay ended.
+  - They have 30 seconds to end, so a tmux that hangs holds up nothing for good.
+    After that the workspace stays with its worktrees, and trying again goes on from there.
+    A session that komrade was ending by then may still end, and it ends no other.
+  - What changes in a worktree after komrade looked can still stop the end, and its sessions have ended by then.
+  - Trying again ends the sessions that were started since, too.
+  - What runs in a checkout of somebody else, which is where a worktree of the workspace was to be, is not part of it, and goes on.
+  - A tmux session that I started in its directory by hand is [not part of it](sessions.md#what-the-picker-and-hq-list), and goes on.
 - **Ending a session ends that session alone**: its workspace and its worktrees stay, also those of a worktree that I adopted.
 - **A machine that does not answer cannot remove what it holds.**
   The workspace stays as it was, greyed, until its machine is back.
@@ -530,7 +546,8 @@ A session can also live in the home of a Komrade, or in no place at all.
   It keeps what the first session of a workspace is started with, and the machine that runs a session keeps the session.
 - **Neither feature names the other.**
   When a workspace was made and asks for a first session, the host routes that to `sessions`, which starts it in the directory.
-  When a workspace is archived or removed, the host routes that to `sessions`, which ends its sessions.
+  When a worktree is adopted, `workspaces` asks for what runs there to become part of the workspace, and before the worktrees of one go, for what runs there to end, both through a contract that the host fills with `sessions`.
+  Once it was archived or removed, the host routes that to `sessions` too, which ends what was started meanwhile.
 - **The inbox joins the two.**
   It lists the sessions that `sessions` states under the row of their workspace, and works out the [roll-up](sessions.md#status) of the workspace, which is the dot on its row.
 

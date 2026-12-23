@@ -6,7 +6,8 @@ use komrade_git::{GitBackend, GitoxideBackend};
 use komrade_pty::PtyBackend;
 use komrade_session::SessionStore;
 use komrade_session_files::SessionFiles;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, PoisonError, RwLock};
 
 mod run;
 
@@ -33,9 +34,10 @@ mod start;
 pub use start::{StartSessionError, StartSessionOpts, StartSessionOutput};
 
 mod handed;
+use handed::Places;
 pub use handed::{
-    ChangedSession, EndSessionError, RenameSessionError, StartInDirectoryError,
-    StartInDirectoryOpts,
+    ChangedSession, EndAllError, EndSessionError, KeepPlacesError, RenameSessionError,
+    StartInDirectoryError, StartInDirectoryOpts,
 };
 
 mod open;
@@ -174,11 +176,16 @@ impl Context for DefaultContext {
 /// The komrade client.
 pub struct Client<C: Context> {
     context: C,
+    /// Whose each directory is, as was stated last. Nobody states it to the CLI.
+    places: RwLock<Places>,
 }
 
 impl<C: Context> Client<C> {
     pub fn with_context(context: C) -> Self {
-        Client { context }
+        Client {
+            context,
+            places: RwLock::default(),
+        }
     }
 }
 
@@ -186,7 +193,7 @@ impl Client<DefaultContext> {
     /// Create a client from config, keeping sessions in `dirs`.
     pub fn from_config(config: Config, dirs: &KomradeDirs) -> Result<Self, ClientError> {
         let context = DefaultContext::new(config, dirs)?;
-        Ok(Client { context })
+        Ok(Client::with_context(context))
     }
 
     /// Create a client for the repository containing `worktree`.
@@ -196,7 +203,7 @@ impl Client<DefaultContext> {
         worktree: &std::path::Path,
     ) -> Result<Self, ClientError> {
         let context = DefaultContext::in_worktree(config, dirs, worktree)?;
-        Ok(Client { context })
+        Ok(Client::with_context(context))
     }
 }
 
@@ -209,7 +216,7 @@ impl<C: Context> Client<C> {
     /// For production use, prefer [`Client::from_config`] on `Client<DefaultContext>`,
     /// which auto-discovers the git repo and runs sessions on the default tmux server.
     pub fn new(context: C) -> Self {
-        Client { context }
+        Client::with_context(context)
     }
 
     /// Access the underlying context.
@@ -250,12 +257,77 @@ impl<C: Context> Client<C> {
         start::start_session(&self.context, prompt, opts).await
     }
 
+    /// Takes whose each directory is, whole: the workspaces of this machine, and the worktrees in them that are none
+    /// of theirs. Each session that is in a workspace by its directory alone keeps that as its place, also for a
+    /// process that nobody states anything to.
+    pub async fn state_places(
+        &self,
+        places: std::collections::BTreeMap<PathBuf, komrade_session::Place>,
+    ) -> std::result::Result<(), KeepPlacesError> {
+        let places = handed::resolved(places);
+        *self.places.write().unwrap_or_else(PoisonError::into_inner) = places.clone();
+        handed::keep_places(&self.context, places).await
+    }
+
+    /// Tries again to keep the place of each session that is in one by its directory alone, as it was stated last.
+    pub async fn keep_places(&self) -> std::result::Result<(), KeepPlacesError> {
+        handed::keep_places(&self.context, self.places()).await
+    }
+
+    /// Takes that `directory` is `workspace` from now on, next to what was stated before, and keeps that as the place
+    /// of the sessions there. It fails when one of those did not keep it, and not for another one.
+    pub async fn enroll(
+        &self,
+        workspace: komrade_session::WorkspaceAddress,
+        directory: &Path,
+    ) -> std::result::Result<(), KeepPlacesError> {
+        let place = komrade_session::Place::Workspace { workspace };
+        let stated = handed::resolved(Places::from([(directory.into(), place.clone())]));
+        let places = {
+            let mut places = self.places.write().unwrap_or_else(PoisonError::into_inner);
+            places.extend(stated);
+            places.clone()
+        };
+        match handed::keep_places(&self.context, places).await {
+            Err(KeepPlacesError::Refused {
+                error: komrade_session::KeepPlacesError::NotSaved { sessions },
+            }) if sessions.iter().all(|it| it.session.place != place) => Ok(()),
+            kept => kept,
+        }
+    }
+
+    fn places(&self) -> Places {
+        self.places
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// End every session of `workspace`, and what runs in them. The first that does not end stops it, and none ends
+    /// while another session is in one of the directories `going`, which go next. This removes none of them, and a
+    /// terminal that I started there by hand goes on.
+    ///
+    /// `places` says whose each directory of the workspace is now, and counts over what was stated before. Once
+    /// `is_awaited` says that nobody waits any more, no further session is ended.
+    pub async fn end_all_of(
+        &self,
+        workspace: komrade_session::WorkspaceAddress,
+        places: std::collections::BTreeMap<PathBuf, komrade_session::Place>,
+        going: Vec<PathBuf>,
+        is_awaited: impl Fn() -> bool + Send + Sync,
+    ) -> std::result::Result<Vec<Session>, EndAllError> {
+        let mut known = self.places();
+        known.extend(handed::resolved(places));
+        let going = handed::resolved_too(going);
+        handed::end_all_of(&self.context, known, workspace, going, is_awaited).await
+    }
+
     /// The sessions of this machine as they are now, with what tmux and the disk say of them: what is kept is read
     /// again, so what another process did is in it.
     pub async fn sessions_now(
         &self,
     ) -> std::result::Result<komrade_session::Sessions, komrade_session::SessionStoreError> {
-        handed::sessions_now(&self.context).await
+        handed::sessions_now(&self.context, self.places()).await
     }
 
     /// Start a session in a directory that is there, with my shell in it. No worktree is made, and nothing shows it.
@@ -263,7 +335,7 @@ impl<C: Context> Client<C> {
         &self,
         opts: StartInDirectoryOpts,
     ) -> std::result::Result<ChangedSession, StartInDirectoryError> {
-        handed::start(&self.context, opts).await
+        handed::start(&self.context, self.places(), opts).await
     }
 
     /// Give a session another name in its place, and its terminal the name that follows, also while it runs.
@@ -272,7 +344,7 @@ impl<C: Context> Client<C> {
         id: komrade_session::SessionId,
         name: komrade_session::SessionName,
     ) -> std::result::Result<ChangedSession, RenameSessionError> {
-        handed::rename(&self.context, id, name).await
+        handed::rename(&self.context, self.places(), id, name).await
     }
 
     /// End a session and what runs in it. Its directory stays, also when it is a worktree that was made for it:
@@ -302,7 +374,7 @@ impl<C: Context> Client<C> {
         query: &str,
         opts: OpenSessionOpts,
     ) -> std::result::Result<OpenSessionOutput, OpenSessionError> {
-        open::open_session(&self.context, query, opts).await
+        open::open_session(&self.context, self.places(), query, opts).await
     }
 
     /// The session started with `owner` (see [`StartSessionOpts::owner`])
@@ -379,7 +451,7 @@ impl<C: Context> Client<C> {
         &self,
         query: &str,
     ) -> std::result::Result<Session, RemoveSessionError> {
-        remove::find_session(&self.context, query).await
+        remove::find_session(&self.context, self.places(), query).await
     }
 
     /// Remove the one session that `query` matches (as
@@ -389,7 +461,7 @@ impl<C: Context> Client<C> {
     /// 2. **Safety checks** — Unless `opts.force`, refuses when its worktree has
     ///    uncommitted changes or unpushed commits.
     /// 3. **Worktree** — Removes it. Skipped when its directory is gone, and for a session that was handed its
-    ///    directory, which stays and is not checked.
+    ///    directory, or whose worktree was adopted as a workspace: that stays and is not checked.
     /// 4. **Session** — The sessions forget it, and end its terminal last,
     ///    sending the caller to the lobby first when they are in it.
     pub async fn remove_session(
@@ -397,7 +469,7 @@ impl<C: Context> Client<C> {
         query: &str,
         opts: RemoveSessionOpts,
     ) -> std::result::Result<RemoveSessionOutput, RemoveSessionError> {
-        remove::remove_session(&self.context, query, opts).await
+        remove::remove_session(&self.context, self.places(), query, opts).await
     }
 
     /// The komrade session the caller is in; what [`Self::stop_session`]
@@ -406,7 +478,7 @@ impl<C: Context> Client<C> {
         &self,
         caller: &Caller,
     ) -> std::result::Result<Session, StopSessionError> {
-        stop::session_of(&self.context, caller).await
+        stop::session_of(&self.context, self.places(), caller).await
     }
 
     /// Remove the session the caller is in, and send them to the lobby.
@@ -414,7 +486,7 @@ impl<C: Context> Client<C> {
         &self,
         opts: StopSessionOpts,
     ) -> std::result::Result<StopSessionOutput, StopSessionError> {
-        stop::stop_session(&self.context, opts).await
+        stop::stop_session(&self.context, self.places(), opts).await
     }
 
     /// Bring the local `branch` of this repository up to its remote: pulled
@@ -448,7 +520,7 @@ impl<C: Context> Client<C> {
         path: &std::path::Path,
         opts: RemoveWorktreeOpts,
     ) -> Result<(), RemoveWorktreeError> {
-        remove_worktree::remove_worktree(&self.context, path, opts).await
+        remove_worktree::remove_worktree(&self.context, self.places(), path, opts).await
     }
 
     /// Remove the clone at `path`, the whole directory with its `.git`,
@@ -461,7 +533,7 @@ impl<C: Context> Client<C> {
     /// - [`RemoveCloneError::SessionsInside`] — Sessions that were handed a directory in it live there.
     /// - [`RemoveCloneError::SessionsNotLoaded`] — Whether any does could not be read.
     pub async fn remove_clone(&self, path: &std::path::Path) -> Result<(), RemoveCloneError> {
-        remove_clone::remove_clone(&self.context, path).await
+        remove_clone::remove_clone(&self.context, self.places(), path).await
     }
 }
 

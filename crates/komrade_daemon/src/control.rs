@@ -13,12 +13,12 @@ use komrade_fleet_server::{FleetContext, FleetEvents, FleetServer};
 use komrade_review::ReviewEvent;
 use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer};
 use komrade_sessions_api::Sessions;
-use komrade_sessions_server::{SessionsContext, SessionsServer};
+use komrade_sessions_server::{SessionsContext, SessionsHandle, SessionsServer};
 use komrade_workspaces::WorkspacesEvent;
 use komrade_workspaces_api::Workspaces;
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 
-use crate::workspaces::hub_factories;
+use crate::workspaces::{SessionsInWorkspaces, first_session, hub_factories, places};
 
 /// Every event that the daemon's bus carries: what each feature states, under the feature's name.
 ///
@@ -52,8 +52,14 @@ pub struct Control {
     run: RunId,
     /// The fleet, once it is mounted: the workspaces start with the factories that it knows.
     fleet: Option<FleetServer>,
-    /// The workspaces, once they run: the events of the fleet are routed to them.
-    workspaces: Arc<OnceLock<WorkspacesServer>>,
+    mounted: Arc<Mounted>,
+}
+
+/// The features that events are routed to, each from when it runs.
+#[derive(Default)]
+pub(crate) struct Mounted {
+    workspaces: OnceLock<WorkspacesServer>,
+    pub(crate) sessions: OnceLock<SessionsHandle>,
 }
 
 /// A control plane that mounts no feature, with the default configuration.
@@ -70,7 +76,7 @@ impl Control {
             plane: ControlPlane::new(configuration),
             run: RunId::from_random_bits(rand::random()),
             fleet: None,
-            workspaces: Arc::default(),
+            mounted: Arc::default(),
         }
     }
 
@@ -107,7 +113,7 @@ impl Control {
             .or_raise(not_mounted)?;
         plane.mount_subject(review).or_raise(not_mounted)?;
         tokio::spawn(put_on_bus(events, Arc::clone(&bus)));
-        tokio::spawn(follow_bus(subscription, Arc::clone(&control.workspaces)));
+        tokio::spawn(follow_bus(subscription, Arc::clone(&control.mounted)));
         Ok(control)
     }
 
@@ -142,6 +148,9 @@ impl Control {
     /// is not there, or cannot read its directory, the workspaces are mounted and say that they do not run: the
     /// daemon goes on without them.
     ///
+    /// A workspace ends once its sessions did, so none does while the sessions are not mounted. They are mounted
+    /// first: they are told of each workspace from then on.
+    ///
     /// # Errors
     ///
     /// [`ControlError::NotMounted`] when the workspaces are mounted already.
@@ -161,12 +170,13 @@ impl Control {
         let workspaces = if let Some(directory) = directory {
             let (workspaces, events) = WorkspacesServer::start(
                 context,
+                SessionsInWorkspaces(Arc::clone(&self.mounted)),
                 directory.this_machine().clone(),
                 hub_factories(&directory),
                 self.run,
             );
             tokio::spawn(put_workspaces_on_bus(events, bus));
-            self.workspaces.get_or_init(|| workspaces).clone()
+            self.mounted.workspaces.get_or_init(|| workspaces).clone()
         } else {
             tracing::error!(
                 "the workspaces do not run: which factories there are is not known, because the fleet does not run"
@@ -181,7 +191,7 @@ impl Control {
         Ok(self)
     }
 
-    /// The same control plane, which also mounts the sessions over `sessions`.
+    /// The same control plane, which also mounts the sessions over `sessions`, and tells them of the workspaces.
     ///
     /// The sessions state no event yet, so nothing of them goes on the bus.
     ///
@@ -195,9 +205,10 @@ impl Control {
         let not_mounted = || ControlError::NotMounted {
             feature: <Sessions as komrade_control_api::Feature>::NAME,
         };
-        self.plane
-            .mount(SessionsServer::new(sessions, self.run))
-            .or_raise(not_mounted)?;
+        let sessions = SessionsServer::new(sessions, self.run);
+        let handle = sessions.handle();
+        self.plane.mount(sessions).or_raise(not_mounted)?;
+        self.mounted.sessions.get_or_init(|| handle);
         Ok(self)
     }
 
@@ -210,7 +221,7 @@ impl Control {
 /// Which input of which feature each event becomes.
 ///
 /// It names every event: a new one does not compile until it is routed here, even when it goes nowhere.
-fn route(event: FeatureEvent, workspaces: Option<&WorkspacesServer>) {
+fn route(event: FeatureEvent, mounted: &Mounted) {
     match event {
         // For whoever comes: the factory of a change, a notification.
         FeatureEvent::Review(
@@ -226,7 +237,7 @@ fn route(event: FeatureEvent, workspaces: Option<&WorkspacesServer>) {
             | ReviewEvent::ChangeMarkedUnread { .. },
         ) => {}
         FeatureEvent::Fleet(FleetEvent::DirectoryStated { directory }) => {
-            if let Some(workspaces) = workspaces {
+            if let Some(workspaces) = mounted.workspaces.get() {
                 workspaces.state_factories(hub_factories(&directory));
             }
         }
@@ -236,14 +247,29 @@ fn route(event: FeatureEvent, workspaces: Option<&WorkspacesServer>) {
             | FleetEvent::FactoryChanged { .. }
             | FleetEvent::FactoryRemoved { .. },
         ) => {}
-        // For the sessions, which start in a workspace that was made and end with it, and for the rows of the inbox.
-        FeatureEvent::Workspaces(event) => match *event {
-            WorkspacesEvent::WorkspacePlaced { .. }
-            | WorkspacesEvent::WorkspaceMade { .. }
-            | WorkspacesEvent::WorkspaceArchived { .. }
-            | WorkspacesEvent::WorkspaceRemoved { .. }
-            | WorkspacesEvent::TreeStated { .. } => {}
-        },
+        FeatureEvent::Workspaces(event) => {
+            let Some(sessions) = mounted.sessions.get() else {
+                return;
+            };
+            match *event {
+                WorkspacesEvent::TreeStated { tree, .. } => sessions.state_places(places(&tree)),
+                WorkspacesEvent::WorkspaceMade {
+                    workspace,
+                    directory,
+                } => {
+                    if let Some(start) = first_session(&workspace, directory) {
+                        sessions.start_first(start);
+                    }
+                }
+                // Its sessions ended before its worktrees went: these are the ones that were started meanwhile.
+                WorkspacesEvent::WorkspaceArchived { workspace }
+                | WorkspacesEvent::WorkspaceRemoved { workspace } => {
+                    sessions.workspace_ended(workspace.address);
+                }
+                // For whoever tells me of it: its directory is in the tree, and nothing runs there yet.
+                WorkspacesEvent::WorkspacePlaced { .. } => {}
+            }
+        }
     }
 }
 
@@ -274,14 +300,14 @@ async fn put_workspaces_on_bus<B: Bus<Event = FeatureEvent>>(mut events: Workspa
     }
 }
 
-/// Routes every event of the bus, until the bus is gone: to the `workspaces` from when they run.
+/// Routes every event of the bus to the features that are `mounted`, until the bus is gone.
 async fn follow_bus<S: Subscription<Event = FeatureEvent>>(
     mut subscription: S,
-    workspaces: Arc<OnceLock<WorkspacesServer>>,
+    mounted: Arc<Mounted>,
 ) {
     loop {
         match subscription.next().await {
-            Ok(event) => route(event, workspaces.get()),
+            Ok(event) => route(event, &mounted),
             Err(error) => match &*error {
                 ReceiveError::Missed { .. } => {
                     tracing::warn!(error = ?error, "the routing of events fell behind the bus");
@@ -552,7 +578,7 @@ mod tests {
         assert_eq!(the_forge(&opened), the_forge(&told));
     }
 
-    /// Sessions that open every one they are asked to.
+    /// Sessions that open every one they are asked to, and have none in a workspace.
     struct Opening;
 
     impl SessionsContext for Opening {
@@ -586,6 +612,34 @@ mod tests {
             _: komrade_kernel::SessionId,
         ) -> Result<komrade_sessions_api::Session, komrade_sessions_api::EndSessionError> {
             Err(komrade_sessions_api::EndSessionError::UnknownSession)
+        }
+
+        async fn state_places(
+            &self,
+            _: BTreeMap<PathBuf, komrade_sessions_api::Place>,
+        ) -> Result<(), komrade_sessions_server::KeepPlacesError> {
+            Ok(())
+        }
+
+        async fn enroll(
+            &self,
+            _: komrade_kernel::WorkspaceAddress,
+            _: &Path,
+        ) -> Result<(), komrade_sessions_server::KeepPlacesError> {
+            Ok(())
+        }
+
+        async fn keep_places(&self) -> Result<(), komrade_sessions_server::KeepPlacesError> {
+            Ok(())
+        }
+
+        async fn end_all_of(
+            &self,
+            _: komrade_kernel::WorkspaceAddress,
+            _: BTreeMap<PathBuf, komrade_sessions_api::Place>,
+            _: Vec<PathBuf>,
+        ) -> Result<(), komrade_sessions_server::EndAllError> {
+            Ok(())
         }
 
         async fn open(
@@ -682,18 +736,63 @@ mod tests {
         }
     }
 
+    /// The stores of the workspaces in memory. Whoever holds `removal` holds up the removal of a workspace, and
+    /// `removes` says that one waits for it.
+    #[derive(Clone, Default)]
+    struct Stores {
+        kept: Arc<komrade_workspaces::MemoryWorkspaceStores>,
+        removal: Arc<tokio::sync::Mutex<()>>,
+        removes: Arc<tokio::sync::Notify>,
+    }
+
+    use komrade_workspaces::{WorkspaceStore, WorkspaceStores};
+
+    impl WorkspaceStores for Stores {
+        type WorkspaceStore = Self;
+
+        fn workspaces(&self) -> &Self {
+            self
+        }
+    }
+
+    impl WorkspaceStore for Stores {
+        async fn load(
+            &self,
+            factory: &komrade_kernel::FactoryName,
+        ) -> Result<komrade_workspaces::KeptWorkspaces, komrade_workspaces::WorkspaceStoreError>
+        {
+            self.kept.workspaces().load(factory).await
+        }
+
+        async fn save(
+            &self,
+            workspace: &komrade_workspaces::Workspace,
+        ) -> Result<(), komrade_workspaces::WorkspaceStoreError> {
+            self.kept.workspaces().save(workspace).await
+        }
+
+        async fn remove(
+            &self,
+            address: &komrade_kernel::WorkspaceAddress,
+        ) -> Result<(), komrade_workspaces::WorkspaceStoreError> {
+            self.removes.notify_one();
+            let _not_held = self.removal.lock().await;
+            self.kept.workspaces().remove(address).await
+        }
+    }
+
     /// The workspaces of a machine, in memory.
     #[derive(Default)]
     struct InMemory {
-        stores: komrade_workspaces::MemoryWorkspaceStores,
+        stores: Stores,
         checkouts: komrade_workspaces::MemoryCheckouts,
     }
 
     impl WorkspacesContext for InMemory {
-        type Stores = komrade_workspaces::MemoryWorkspaceStores;
+        type Stores = Stores;
         type Checkouts = komrade_workspaces::MemoryCheckouts;
 
-        fn stores(&self) -> &komrade_workspaces::MemoryWorkspaceStores {
+        fn stores(&self) -> &Stores {
             &self.stores
         }
 
@@ -766,6 +865,348 @@ mod tests {
             };
             tree.apply(change.change);
         }
+    }
+
+    /// The factory `widgets` in `dir`, with a clone and a worktree that a session was started for before, which is
+    /// alive in the terminal `by-hand`. I started the terminal `Mine` in that worktree myself.
+    struct WithSessions {
+        root: PathBuf,
+        machine: Arc<komrade_machine::Client<crate::sessions::tests::Sessions>>,
+        workspaces: komrade_workspaces_client::WorkspacesClient,
+        stores: Stores,
+        _streams: ControlStreams,
+    }
+
+    const LONG_ENOUGH: std::time::Duration = std::time::Duration::from_secs(10);
+
+    impl WithSessions {
+        async fn served(dir: &tempfile::TempDir) -> Self {
+            use komrade_machine::{Session, SessionStore};
+            use komrade_workspaces::{FoundWorktree, WorktreeKind};
+
+            let root = dir.path().canonicalize().unwrap().join("widgets");
+            let by_hand = root.join("by-hand");
+            // The worktrees are in memory, and a session starts in a directory that is there.
+            for name in ["main", "by-hand", "fix-inbox"] {
+                std::fs::create_dir_all(root.join(name)).unwrap();
+            }
+            let registry =
+                komrade_session_files::SessionFiles::open(dir.path().join("sessions")).unwrap();
+            let before = Session::builder()
+                .id("a1b2c3d4")
+                .path(&by_hand)
+                .branch("by-hand")
+                .created_at(nine())
+                .terminal("by-hand")
+                .build();
+            registry.save(&before).await.unwrap();
+            let pty = komrade_pty::MockPtyBackend::new()
+                .with_alive_at(&by_hand, "by-hand")
+                .with_alive_at(by_hand.join("docs"), "Mine");
+            let machine = Arc::new(komrade_machine::Client::new(
+                crate::sessions::tests::Sessions {
+                    config: komrade_machine::Config::default(),
+                    registry,
+                    pty,
+                },
+            ));
+            let worktree = |name: &str, kind| FoundWorktree {
+                path: root.join(name),
+                origin: Some(komrade_kernel::RemoteUrl::ssh(&WIDGETS.parse().unwrap())),
+                branch: Some(name.parse().unwrap()),
+                kind,
+            };
+            let stores = Stores::default();
+            let in_memory = InMemory {
+                stores: stores.clone(),
+                checkouts: komrade_workspaces::MemoryCheckouts::holding([
+                    worktree("main", WorktreeKind::Clone),
+                    worktree("by-hand", WorktreeKind::Linked),
+                ]),
+            };
+            let bus = MemoryBus::default();
+            let review = Memory::with_the_worktree([], MemoryStores::new());
+            let control =
+                Control::with_review(ControlServerConfiguration::default(), review, bus.clone())
+                    .await
+                    .unwrap()
+                    .with_fleet(Fleet::default(), bus.clone())
+                    .unwrap()
+                    .with_sessions(crate::sessions::MachineSessions::new(Arc::clone(&machine)))
+                    .unwrap()
+                    .with_workspaces(in_memory, bus)
+                    .await
+                    .unwrap();
+            let (router, streams) = control.into_router();
+            let socket = dir.path().join("daemon.sock");
+            let listener = UnixListener::bind(&socket).unwrap();
+            tokio::spawn(async move { axum::serve(listener, router).await });
+            let client = ControlClient::new(ControlClientConfiguration::new(socket)).unwrap();
+            komrade_fleet_client::FleetClient::new(client.clone())
+                .declare_factory(komrade_fleet_client::DeclareFactory {
+                    name: "widgets".parse().unwrap(),
+                    aliases: vec![],
+                    repositories: vec![],
+                    default_repositories: vec![],
+                    hub: None,
+                    directory: Some(root.clone()),
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            let served = Self {
+                root,
+                machine,
+                workspaces: komrade_workspaces_client::WorkspacesClient::new(client),
+                stores,
+                _streams: streams,
+            };
+            served.until_ready().await;
+            served
+        }
+
+        async fn until_ready(&self) {
+            let is_ready = async {
+                loop {
+                    let tree = self.workspaces.tree().await.unwrap();
+                    let mut factories = tree.factories.iter();
+                    if factories
+                        .any(|it| it.status == komrade_workspaces_client::FactoryStatus::Ready)
+                    {
+                        return;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            };
+            let in_time = tokio::time::timeout(LONG_ENOUGH, is_ready).await;
+            in_time.expect("the factory is searched");
+        }
+
+        /// The sessions as they are kept, by their terminals, once they are what `is_it` looks for.
+        async fn kept_once(
+            &self,
+            is_it: impl Fn(&[komrade_machine::Session]) -> bool,
+        ) -> Vec<komrade_machine::Session> {
+            use komrade_machine::{Context, SessionStore};
+            let becomes_it = async {
+                loop {
+                    let mut kept = self.machine.context().sessions().load().await.unwrap();
+                    kept.sort_by_key(|session| session.terminal().to_string());
+                    if is_it(&kept) {
+                        return kept;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            };
+            let in_time = tokio::time::timeout(LONG_ENOUGH, becomes_it).await;
+            in_time.expect("the sessions become it")
+        }
+
+        async fn adopt_by_hand(&self) -> komrade_kernel::WorkspaceAddress {
+            self.workspaces
+                .adopt_worktree(komrade_workspaces_client::AdoptWorktree {
+                    path: self.root.join("by-hand"),
+                    name: None,
+                })
+                .await
+                .unwrap()
+                .unwrap()
+                .address
+        }
+
+        async fn remove(&self, workspace: komrade_kernel::WorkspaceAddress) {
+            self.workspaces
+                .remove_workspace(komrade_workspaces_client::RemoveWorkspace {
+                    workspace,
+                    consent: komrade_workspaces_client::Consent::default(),
+                })
+                .await
+                .unwrap()
+                .unwrap();
+        }
+
+        fn alive(&self) -> Vec<String> {
+            use komrade_pty::PtyBackend;
+            let alive = self.machine.pty().unwrap().alive().unwrap();
+            let mut names: Vec<_> = alive.into_iter().map(|pty| pty.name.to_string()).collect();
+            names.sort();
+            names
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_is_in_the_workspace_that_its_worktree_becomes_and_ends_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+
+        let adopted = served.adopt_by_hand().await;
+        let place = komrade_session::Place::Workspace {
+            workspace: adopted.clone(),
+        };
+        let kept = served
+            .kept_once(|kept| kept.iter().any(|session| session.place == place))
+            .await;
+        served.remove(adopted).await;
+
+        assert_eq!(
+            kept[0].terminal().as_str(),
+            "by-hand",
+            "it runs, so it keeps its name"
+        );
+        assert_eq!(served.alive(), ["Mine"]);
+        assert!(served.kept_once(|_| true).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_worktree_that_was_adopted_a_moment_ago_takes_its_session_along() {
+        use komrade_machine::{Context, SessionStore};
+
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+
+        let adopted = served.adopt_by_hand().await;
+        // The adoption was answered, so the record says it already, to a `komrade session rm` too.
+        let kept = served.machine.context().sessions().load().await.unwrap();
+        let place = komrade_session::Place::Workspace {
+            workspace: adopted.clone(),
+        };
+        served.remove(adopted).await;
+
+        assert_eq!(kept[0].place, place);
+        assert_eq!(served.alive(), ["Mine"]);
+    }
+
+    #[tokio::test]
+    async fn a_session_that_starts_while_its_workspace_goes_ends_once_that_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+        let adopted = served.adopt_by_hand().await;
+        let held = served.stores.removal.lock().await;
+
+        // What ran in the workspace has ended, and its record is not removed yet.
+        let starts_meanwhile = async {
+            served.stores.removes.notified().await;
+            let ended = served.alive();
+            let opts = komrade_machine::StartInDirectoryOpts {
+                directory: served.root.join("by-hand"),
+                place: komrade_session::Place::Workspace {
+                    workspace: adopted.clone(),
+                },
+                name: None,
+            };
+            let started = served.machine.start_in_directory(opts).await;
+            started.unwrap();
+            let alive = served.alive();
+            drop(held);
+            (ended, alive)
+        };
+        let ((ended, alive), ()) = tokio::join!(starts_meanwhile, served.remove(adopted.clone()));
+
+        assert_eq!(ended, ["Mine"]);
+        assert_eq!(alive, ["Mine", "widgets/by-hand/terminal"]);
+        served.kept_once(<[_]>::is_empty).await;
+        assert_eq!(served.alive(), ["Mine"]);
+    }
+
+    #[tokio::test]
+    async fn the_first_session_of_a_workspace_starts_in_it_once_it_is_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+
+        let started = served
+            .workspaces
+            .start_workspace(komrade_workspaces_client::StartWorkspace {
+                factory: "widgets".parse().unwrap(),
+                folders: vec![],
+                prompt: "fix the inbox".into(),
+                name: Some("fix-inbox".parse().unwrap()),
+                repositories: vec![WIDGETS.parse().unwrap()],
+                base: None,
+                parent: None,
+                placement: komrade_workspaces_client::Placement::Anywhere,
+                first_session: Some(komrade_workspaces_client::FirstSession::Shell),
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        let kept = served.kept_once(|kept| kept.len() == 2).await;
+        let first = kept.last().unwrap();
+        // The record is kept before the terminal is started, and the end waits for both.
+        served.remove(started.address.clone()).await;
+
+        assert_eq!(first.terminal().as_str(), "widgets/fix-inbox/terminal");
+        assert_eq!(first.path, served.root.join("fix-inbox"));
+        assert_eq!(
+            first.place,
+            komrade_session::Place::Workspace {
+                workspace: started.address
+            }
+        );
+        assert_eq!(served.alive(), ["Mine", "by-hand"]);
+    }
+
+    #[tokio::test]
+    async fn a_workspace_stays_with_a_live_session_nested_in_it_also_when_its_work_may_be_lost() {
+        use komrade_machine::{Context, Session, SessionStore};
+        use komrade_pty::PtyBackend;
+
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+        // `spike` runs in a worktree that was made for it, inside the one that is adopted.
+        let worktree = served.root.join("by-hand");
+        let nested = worktree.join(".claude/worktrees/spike");
+        std::fs::create_dir_all(&nested).unwrap();
+        let spike = Session::builder()
+            .id("e5f6a7b8")
+            .path(&nested)
+            .branch("spike")
+            .created_at(nine())
+            .terminal("spike")
+            .build();
+        let context = served.machine.context();
+        context.sessions().save(&spike).await.unwrap();
+        let spike = komrade_pty::PtyName::new("spike");
+        let pty = served.machine.pty().unwrap();
+        pty.spawn_shell(&spike, &nested).unwrap();
+        let adopted = served.adopt_by_hand().await;
+
+        let refused = served
+            .workspaces
+            .remove_workspace(komrade_workspaces_client::RemoveWorkspace {
+                workspace: adopted,
+                consent: komrade_workspaces_client::Consent {
+                    lose_work: [worktree.clone()].into_iter().collect(),
+                    ..Default::default()
+                },
+            })
+            .await
+            .unwrap()
+            .unwrap_err();
+
+        let nested = nested.display().to_string();
+        assert!(refused.to_string().contains(&nested), "{refused}");
+        // Nothing ended, neither the session of the workspace nor the one that is nested in it.
+        assert_eq!(served.alive(), ["Mine", "by-hand", "spike"]);
+        // The workspace is listed with its worktree, as before.
+        let tree = served.workspaces.tree().await.unwrap();
+        let widgets = &tree.factories[0].contents;
+        assert_eq!(widgets.workspaces[0].worktrees.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn no_workspace_ends_while_the_sessions_do_not_run() {
+        use komrade_workspaces::{Occupants, Premises};
+
+        let in_nobody = SessionsInWorkspaces(Arc::default());
+
+        let vacated = in_nobody
+            .vacate(&"widgets/by-hand".parse().unwrap(), &Premises::default())
+            .await;
+
+        assert_eq!(
+            vacated.unwrap_err().to_string(),
+            "the sessions do not run in this daemon, so nothing can say whether one runs in the workspace, or end it"
+        );
     }
 
     #[tokio::test]

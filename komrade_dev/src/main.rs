@@ -57,9 +57,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )
     .await?
     .with_fleet(DevFleet::seeded(archive.clone()), bus.clone())?
+    .with_sessions(DevSessions::seeded(dev::seeded_sessions()))?
     .with_workspaces(DevWorkspaces::seeded(archive), bus)
-    .await?
-    .with_sessions(DevSessions::seeded(dev::seeded_sessions()))?;
+    .await?;
 
     // A separate socket from the real daemon's, so both can run side by side.
     let socket = match args.socket {

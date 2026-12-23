@@ -1,12 +1,13 @@
 //! The edge of the sessions in one call of the client: it reads the records and the terminals, hands them to the
 //! core, asks it one request, and carries out what it returns until it answers. It decides nothing.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
+use std::path::PathBuf;
 
 use chrono::Utc;
 use komrade_session::{
-    Answer, EnterLobby, Input, LiveTerminals, Output, Request, SessionStore, SessionStoreError,
-    Sessions, Sight, Terminals, Ticket,
+    Answer, EndTerminalError, EnterLobby, Input, LiveTerminals, Output, Place, Request,
+    SessionStore, SessionStoreError, Sessions, Sight, Terminals, Ticket,
 };
 
 use crate::client::Context;
@@ -21,8 +22,19 @@ pub(crate) struct Run<'a, C: Context> {
 
 impl<'a, C: Context> Run<'a, C> {
     /// The sessions as they are kept, with the terminals that are alive and the directories that are gone.
+    ///
+    /// Nobody says here whose the directories are, so each session is where its record says.
     pub(crate) async fn load(context: &'a C) -> Result<Self, SessionStoreError> {
+        Self::load_in(context, BTreeMap::new()).await
+    }
+
+    /// The same, with whose each directory is, as was stated.
+    pub(crate) async fn load_in(
+        context: &'a C,
+        places: BTreeMap<PathBuf, Place>,
+    ) -> Result<Self, SessionStoreError> {
         let mut sessions = Sessions::new();
+        sessions.handle(Input::PlacesStated { places }, Utc::now());
         let records = context.sessions().load().await?;
         sessions.handle(Input::Loaded { sessions: records }, Utc::now());
         let live = match PtyTerminals::new(context.pty()).live().await {
@@ -67,6 +79,16 @@ impl<'a, C: Context> Run<'a, C> {
 
     /// Asks the sessions `request`, and carries out what they return until they answer it.
     pub(crate) async fn ask(&mut self, request: Request) -> Result<Answer, NotAnswered> {
+        self.ask_while(request, || true).await
+    }
+
+    /// The same, but ends no terminal any more once `is_awaited` says that nobody waits for the answer: that terminal
+    /// did not end, then.
+    pub(crate) async fn ask_while(
+        &mut self,
+        request: Request,
+        is_awaited: impl Fn() -> bool + Send + Sync,
+    ) -> Result<Answer, NotAnswered> {
         self.tickets += 1;
         let ticket = Ticket(self.tickets);
         let store = self.context.sessions();
@@ -100,6 +122,10 @@ impl<'a, C: Context> Run<'a, C> {
                     ticket,
                     result: store.save(&session).await,
                 },
+                Output::SavePlace { ticket, id, place } => Input::Saved {
+                    ticket,
+                    result: store.save_place(&id, &place).await,
+                },
                 Output::Remove { ticket, id } => Input::Removed {
                     ticket,
                     result: store.remove(&id).await,
@@ -117,7 +143,14 @@ impl<'a, C: Context> Run<'a, C> {
                     result: terminals.rename(&from, &to).await,
                 },
                 Output::End { ticket, name } => {
-                    let result = terminals.end(&name).await;
+                    let result = if is_awaited() {
+                        terminals.end(&name).await
+                    } else {
+                        Err(EndTerminalError {
+                            name,
+                            reason: "nobody waits for its end any more".to_owned(),
+                        })
+                    };
                     if let Err(error) = &result {
                         tracing::debug!(%error, "a terminal did not end");
                     }
@@ -127,7 +160,7 @@ impl<'a, C: Context> Run<'a, C> {
                     enter_lobby(&terminals, &enter).await;
                     continue;
                 }
-                // Nothing hears the events of the sessions yet: the host routes them from step A5.
+                // Nothing hears the events of the sessions yet.
                 Output::Event(event) => {
                     tracing::debug!(?event, "the sessions said what happened");
                     continue;
