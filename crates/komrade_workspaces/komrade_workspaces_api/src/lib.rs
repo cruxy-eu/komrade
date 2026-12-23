@@ -43,11 +43,11 @@ pub use komrade_kernel::{
 };
 pub use operation::{
     AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, CleanBuildDirectories,
-    CleanBuildDirectoriesError, Cleaned, Consent, EndWorkspaceError, Ended, FirstSession,
-    ForgetWorkspace, ForgetWorkspaceError, Forgotten, MergedAt, MergedWorktree, NestedRepository,
-    NestedWork, Placement, RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError,
-    Removed, SessionThere, StartWorkspace, StartWorkspaceError, ToGiveUp, Unknown, WorkToLose,
-    WorkspacesOperation,
+    CleanBuildDirectoriesError, Cleaned, Consent, EndWorkspaceError, Ended, FilesLeft,
+    FirstSession, ForgetWorkspace, ForgetWorkspaceError, Forgotten, LeftBehind, MergedAt,
+    MergedWorktree, NestedRepository, NestedWork, Placement, RemoveClone, RemoveWorkspace,
+    RemoveWorktree, RemoveWorktreeError, Removed, SessionThere, StartWorkspace,
+    StartWorkspaceError, ToGiveUp, Unknown, WorkToLose, WorkspacesOperation,
 };
 pub use tree::{
     Contents, Discovered, FactoryStatus, FactoryTree, Folder, Timestamp, Tree, TreeChange,

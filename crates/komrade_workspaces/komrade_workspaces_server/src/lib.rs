@@ -48,20 +48,20 @@ use komrade_control_server::{
 };
 use komrade_kernel::{FactoryName, MachineName, WorkspaceAddress};
 use komrade_workspaces::{
-    Answer, BranchAt, BranchNaming, BuildDirectoriesError, Checkouts, EnrollError, HubFactory,
-    Input, LeftInError, MergedAt, Merges, Occupants, Output, ReadOccupantsError, ReadWorktreeError,
-    RemoveWorktreeError, Request, RequestId, VacateError, WorkAt, WorkspaceStore, WorkspaceStores,
-    Workspaces, WorkspacesEvent, WorktreeToRemove,
+    Answer, BranchAt, BranchNaming, BuildDirectoriesError, Checkouts, Cleaned, EnrollError,
+    HubFactory, Input, LeftInError, MergedAt, Merges, Occupants, Output, ReadOccupantsError,
+    ReadWorktreeError, RemoveWorktreeError, Request, RequestId, VacateError, WorkAt,
+    WorkspaceStore, WorkspaceStores, Workspaces, WorkspacesEvent, WorktreeToRemove,
 };
 use komrade_workspaces_api::{
     AdoptWorktree, BuildDirectories, BuildSizes, CleanBuildDirectories, CleanBuildDirectoriesError,
-    Cleaned, Ended, ForgetWorkspace, Forgotten, InFactory, RemoveWorkspace, RemoveWorktree,
-    StartWorkspace, Tree, TreeChange, WorkspacesOperation,
+    Ended, ForgetWorkspace, Forgotten, InFactory, RemoveWorkspace, RemoveWorktree, StartWorkspace,
+    Tree, TreeChange, WorkspacesOperation,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
-use crate::sizes::{Published, Sizes, worktrees_in};
+use crate::sizes::{Followed, Published, Sizes, worktrees_in};
 use crate::unread::Unread;
 use crate::wire::Asked;
 
@@ -136,7 +136,7 @@ enum Message {
     FactoryRemoved(FactoryName),
     SearchDue,
     /// Whether anybody follows the build directories of a factory.
-    SizesFollowed(FactoryName, bool),
+    SizesFollowed(FactoryName, Followed),
     Sizes(FactoryName, oneshot::Sender<Option<Snapshot<BuildSizes>>>),
     LeftIn(
         FactoryName,
@@ -151,7 +151,7 @@ enum Done {
     Measured(PathBuf, Option<u64>),
     Cleaned(
         PathBuf,
-        Result<u64, BuildDirectoriesError>,
+        Result<Cleaned, BuildDirectoriesError>,
         oneshot::Sender<Reply>,
     ),
 }
@@ -288,7 +288,7 @@ impl SubjectServer for WorkspacesServer {
     }
 
     fn followers_changed(&self, name: &InFactory, followers: usize) {
-        let followed = Message::SizesFollowed(name.factory.clone(), followers > 0);
+        let followed = Message::SizesFollowed(name.factory.clone(), Followed::by(followers));
         let _ = self.messages.send(followed);
     }
 }
@@ -394,8 +394,8 @@ impl<C: WorkspacesContext, O: Occupants + 'static, M: Merges + 'static> Task<C, 
                 Asked::Clean { path } => self.clean(path, reply),
             },
             Message::FactoryRemoved(factory) => self.take(Input::FactoryRemoved { factory }),
-            Message::SizesFollowed(factory, is_followed) => {
-                self.sizes.followed(&factory, is_followed);
+            Message::SizesFollowed(factory, followed) => {
+                self.sizes.followed(&factory, followed);
                 self.measure_next();
             }
             Message::Sizes(factory, answer) => {
@@ -435,7 +435,7 @@ impl<C: WorkspacesContext, O: Occupants + 'static, M: Merges + 'static> Task<C, 
                 self.measure_next();
                 let path = wire::readable(&path);
                 let answer = match cleaned {
-                    Ok(bytes) => Ok(Cleaned { path, bytes }),
+                    Ok(cleaned) => Ok(wire::cleaned(path, &cleaned)),
                     Err(error) => Err(CleanBuildDirectoriesError::NotCleaned {
                         path,
                         reason: error.reason,
@@ -574,6 +574,10 @@ impl<C: WorkspacesContext, O: Occupants + 'static, M: Merges + 'static> Task<C, 
             Output::RemoveClone { id, clone, within } => self.spawn(async move {
                 let removed = context.checkouts().remove_clone(&clone, &within).await;
                 Input::CloneRemoved { id, removed }
+            }),
+            Output::Resolve { id, paths } => self.spawn(async move {
+                let resolved = context.checkouts().resolve(&paths).await;
+                Input::PathsResolved { id, resolved }
             }),
             Output::ReadOccupants { id, directory } => {
                 let occupants = Arc::clone(&self.occupants);

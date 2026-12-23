@@ -27,10 +27,28 @@ enum Measuring {
     Outdated,
 }
 
+/// Whether anybody looks at the build directories of a factory.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Followed {
+    BySomebody,
+    #[default]
+    ByNobody,
+}
+
+impl Followed {
+    pub(crate) fn by(followers: usize) -> Self {
+        if followers == 0 {
+            Self::ByNobody
+        } else {
+            Self::BySomebody
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct OfFactory {
     is_in_tree: bool,
-    is_followed: bool,
+    followed: Followed,
     worktrees: BTreeSet<PathBuf>,
     sizes: BuildSizes,
     revision: Revision,
@@ -72,7 +90,7 @@ impl Sizes {
             for path in known.worktrees.difference(&worktrees) {
                 self.due.remove(path);
             }
-            if known.is_followed {
+            if known.followed == Followed::BySomebody {
                 self.due
                     .extend(worktrees.difference(&known.worktrees).cloned());
             }
@@ -86,23 +104,25 @@ impl Sizes {
         published
     }
 
-    /// Whether anybody follows the build directories of `factory`. The first who does has all of them measured.
-    pub(crate) fn followed(&mut self, factory: &FactoryName, is_followed: bool) {
+    /// Takes who follows the build directories of `factory` now. The first who does has all of them measured.
+    pub(crate) fn followed(&mut self, factory: &FactoryName, followed: Followed) {
         let Some(known) = self.factories.get_mut(factory) else {
             return;
         };
-        if is_followed && !known.is_followed {
-            self.due.extend(known.worktrees.iter().cloned());
+        match followed {
+            Followed::BySomebody if known.followed == Followed::ByNobody => {
+                self.due.extend(known.worktrees.iter().cloned());
+            }
+            Followed::BySomebody => {}
+            Followed::ByNobody => self.due.retain(|path| !known.worktrees.contains(path)),
         }
-        if !is_followed {
-            self.due.retain(|path| !known.worktrees.contains(path));
-        }
-        known.is_followed = is_followed;
+        known.followed = followed;
     }
 
     /// Some time went by: all that somebody follows is measured again.
     pub(crate) fn measure_again(&mut self) {
-        for known in self.factories.values().filter(|it| it.is_followed) {
+        let factories = self.factories.values();
+        for known in factories.filter(|it| it.followed == Followed::BySomebody) {
             self.due.extend(known.worktrees.iter().cloned());
         }
     }
@@ -138,7 +158,7 @@ impl Sizes {
         let is_followed = self
             .factories
             .values()
-            .any(|it| it.is_followed && it.worktrees.contains(path));
+            .any(|it| it.followed == Followed::BySomebody && it.worktrees.contains(path));
         if is_followed {
             self.due.insert(path.into());
             return Vec::new();
@@ -241,11 +261,11 @@ mod tests {
         known.measure_again();
         assert_eq!(known.next(), None);
 
-        known.followed(&kp(), true);
+        known.followed(&kp(), Followed::BySomebody);
         let first = known.next().expect("one is measured");
         assert_eq!(known.next(), None, "one after another");
         assert_eq!(known.measured(&first, Some(5)).len(), 1);
-        known.followed(&kp(), false);
+        known.followed(&kp(), Followed::ByNobody);
 
         assert_eq!(known.next(), None);
         assert_eq!(sizes(&known), [(AUTHZ.to_owned(), 5)]);
@@ -255,7 +275,7 @@ mod tests {
     fn a_worktree_that_was_cleaned_is_measured_again_and_one_that_went_is_gone() {
         let mut known = Sizes::default();
         known.listed(&tree(&[MAIN]));
-        known.followed(&kp(), true);
+        known.followed(&kp(), Followed::BySomebody);
         let main = known.next().expect("one is measured");
         known.cleaned(&main);
         let before_it_was_cleaned = known.measured(&main, Some(5));

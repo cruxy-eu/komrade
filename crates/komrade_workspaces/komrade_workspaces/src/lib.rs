@@ -39,11 +39,11 @@ mod workspaces;
 pub use kibernetika_apimachinery::{Finalizer, ObjectMeta};
 
 pub use contracts::{
-    AtPath, BranchAt, BranchStart, BuildDirectoriesError, Checkouts, CloneAt, EnrollError, HeadAt,
-    IfWorkIsLost, KeptWorkspaces, MakeCloneError, MakeWorktreeError, MergedAt, Merges, Nested,
-    Occupant, Occupants, Premises, ReadOccupantsError, ReadTakenError, ReadWorktreeError,
-    RemoveWorktreeError, Taken, UnreadableWorkspace, VacateError, WorkAt, WorkToLose,
-    WorkspaceStore, WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
+    AtPath, BranchAt, BranchStart, BuildDirectoriesError, Checkouts, Cleaned, CloneAt, EnrollError,
+    HeadAt, IfWorkIsLost, KeptWorkspaces, LeftBehind, MakeCloneError, MakeWorktreeError, MergedAt,
+    Merges, Nested, Occupant, Occupants, Premises, ReadOccupantsError, ReadTakenError,
+    ReadWorktreeError, RemoveWorktreeError, Taken, UnreadableWorkspace, VacateError, WorkAt,
+    WorkToLose, WorkspaceStore, WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
 };
 pub use discovered::{Discovered, FoundBareClone, FoundCheckouts, FoundWorktree, WorktreeKind};
 #[cfg(feature = "memory")]
@@ -58,7 +58,7 @@ pub use workspace::{
 };
 pub use workspaces::{
     AdoptError, Answer, CloneToRemove, Consent, End, EndWorkspaceError, FactoryUnavailable,
-    ForgetWorkspaceError, HubFactory, Input, LeftInError, Output, RemoveCheckoutError, Removed,
-    Request, RequestId, StartWorkspace, StartWorkspaceError, ToGiveUp, Unknown, WhatToRemove,
-    Workspaces, WorkspacesEvent, WorktreeToRemove,
+    FilesLeft, ForgetWorkspaceError, HubFactory, Input, LeftInError, Output, RemoveCheckoutError,
+    Removed, Request, RequestId, StartWorkspace, StartWorkspaceError, ToGiveUp, Unknown,
+    WhatToRemove, Workspaces, WorkspacesEvent, WorktreeToRemove,
 };

@@ -14,10 +14,10 @@ use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfigura
 use komrade_kernel::{BranchName, MachineName, RemoteUrl, SessionId, WorkspaceAddress};
 use komrade_workspaces::{
     self as core, BranchNaming, BuildDirectoriesError, Checkouts, CloneAt, CloneToRemove,
-    EnrollError, FoundCheckouts, FoundWorktree, HubFactory, MakeCloneError, MakeWorktreeError,
-    MemoryCheckouts, MemoryWorkspaceStores, Merges, Occupants, Premises, ReadOccupantsError,
-    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt,
-    WorkspaceDir, WorkspaceStore, WorkspaceStores, WorkspacesEvent, WorktreeToMake,
+    EnrollError, FoundCheckouts, FoundWorktree, HubFactory, LeftBehind, MakeCloneError,
+    MakeWorktreeError, MemoryCheckouts, MemoryWorkspaceStores, Merges, Occupants, Premises,
+    ReadOccupantsError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError,
+    WorkAt, WorkspaceDir, WorkspaceStore, WorkspaceStores, WorkspacesEvent, WorktreeToMake,
 };
 use komrade_workspaces_client::{
     AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BuildDirectoriesStream, BuildSizes,
@@ -57,6 +57,10 @@ struct Disk {
     clone_asked: Notify,
     /// Says that a search looked in a directory.
     looked: Notify,
+    /// The build directories that hold a repository.
+    with_a_repository: Mutex<BTreeSet<PathBuf>>,
+    /// What cannot be deleted of a clone.
+    left_behind: Mutex<Option<LeftBehind>>,
     /// Whoever holds it holds up each clone.
     cloning: tokio::sync::Mutex<()>,
     /// Whoever holds it holds up each search, once that looked.
@@ -144,8 +148,13 @@ impl Checkouts for Disk {
         &self,
         clone: &CloneToRemove,
         within: &Path,
-    ) -> Result<(), RemoveWorktreeError> {
-        self.checkouts.remove_clone(clone, within).await
+    ) -> Result<Option<LeftBehind>, RemoveWorktreeError> {
+        let removed = self.checkouts.remove_clone(clone, within).await;
+        removed.map(|_| held(&self.left_behind).clone())
+    }
+
+    async fn resolve(&self, paths: &BTreeSet<PathBuf>) -> BTreeMap<PathBuf, PathBuf> {
+        self.checkouts.resolve(paths).await
     }
 
     async fn measure_build_directories(&self, path: &Path) -> Result<u64, BuildDirectoriesError> {
@@ -153,8 +162,13 @@ impl Checkouts for Disk {
         self.checkouts.measure_build_directories(path).await
     }
 
-    async fn clean_build_directories(&self, path: &Path) -> Result<u64, BuildDirectoriesError> {
-        self.checkouts.clean_build_directories(path).await
+    async fn clean_build_directories(
+        &self,
+        path: &Path,
+    ) -> Result<core::Cleaned, BuildDirectoriesError> {
+        let mut cleaned = self.checkouts.clean_build_directories(path).await?;
+        cleaned.kept = held(&self.with_a_repository).clone();
+        Ok(cleaned)
     }
 
     async fn remove_if_empty(&self, directory: &Path) {
@@ -1096,6 +1110,10 @@ async fn a_discovered_worktree_and_a_whole_clone_are_removed_with_the_sessions_t
     machine.disk.checkouts.put(by_hand());
     let by_hand = by_hand().path;
     held(&machine.others).insert(by_hand.join("docs"), "docs".into());
+    *held(&machine.disk.left_behind) = Some(LeftBehind {
+        path: "/git/kp/.main.cloning-x1Yz".into(),
+        reason: "Permission denied".into(),
+    });
     let daemon = Daemon::of_kp(machine).await;
     let remove = |end_sessions| {
         daemon.client.remove_worktree(RemoveWorktree {
@@ -1136,6 +1154,8 @@ async fn a_discovered_worktree_and_a_whole_clone_are_removed_with_the_sessions_t
     );
     assert_eq!(removed.path, by_hand);
     assert_eq!(clone.path, Path::new("/git/kp/main"));
+    let left = clone.left.expect("not all of it could be deleted");
+    assert_eq!(left.path, Path::new("/git/kp/.main.cloning-x1Yz"));
     daemon
         .once(|tree| tree.factories[0].contents.discovered.is_empty())
         .await;
@@ -1239,6 +1259,7 @@ async fn build_directories_are_measured_while_somebody_looks_and_again_once_they
     let main = Path::new("/git/kp/main");
     let machine = Machine::default();
     machine.disk.checkouts.build_in(main, 5);
+    held(&machine.disk.with_a_repository).insert(main.join("target"));
     let daemon = Daemon::of_kp(machine).await;
     let of = |factory: &str| InFactory {
         factory: factory.parse().expect("a factory name"),
@@ -1272,6 +1293,7 @@ async fn build_directories_are_measured_while_somebody_looks_and_again_once_they
 
     assert_eq!(while_nobody_looked, 0);
     assert_eq!(cleaned.bytes, 5);
+    assert_eq!(cleaned.kept, [main.join("target")]);
     assert_eq!(
         elsewhere,
         Err(CleanBuildDirectoriesError::UnknownWorktree {

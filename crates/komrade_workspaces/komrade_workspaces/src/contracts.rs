@@ -147,11 +147,14 @@ pub trait Checkouts: Send + Sync {
     ) -> impl Future<Output = Result<(), RemoveWorktreeError>> + Send;
 
     /// What would be lost with the whole clone at `path`: the work in its checkout, and the commits of every branch,
-    /// stash and tag that are on no remote. Its [`head`](WorkAt::head) is none, because no merge covers a whole clone.
+    /// stash and tag that are on no remote, also of a submodule that is not checked out. Its [`head`](WorkAt::head) is
+    /// none, because no merge covers a whole clone.
     ///
     /// # Errors
     ///
-    /// As [`work_in`](Self::work_in) says, and [`ReadWorktreeError::Stays`] when no clone is there.
+    /// As [`work_in`](Self::work_in) says, but that its work cannot be read is in [`CloneAt::at`].
+    /// [`ReadWorktreeError::Stays`] when no clone is there, and when its worktrees cannot be listed: nobody can agree
+    /// to leave what is not named without its clone.
     fn work_in_clone(
         &self,
         path: &Path,
@@ -162,25 +165,33 @@ pub trait Checkouts: Send + Sync {
     ///
     /// A linked worktree and a symbolic link are refused, and so is a clone with another repository in it, or a
     /// worktree elsewhere, than those it names. All of that and its work are looked at right before it goes, and it
-    /// goes whole: when this is cut off, no half of it is left at its path.
+    /// goes whole: when this is cut off, no half of it is left at its path. What could not be deleted after that is
+    /// returned.
     fn remove_clone(
         &self,
         clone: &CloneToRemove,
         within: &Path,
-    ) -> impl Future<Output = Result<(), RemoveWorktreeError>> + Send;
+    ) -> impl Future<Output = Result<Option<LeftBehind>, RemoveWorktreeError>> + Send;
+
+    /// Where each of `paths` really is, with every symbolic link followed in the part of it that is there. One that is
+    /// missing in what is returned is not known.
+    fn resolve(
+        &self,
+        paths: &BTreeSet<PathBuf>,
+    ) -> impl Future<Output = BTreeMap<PathBuf, PathBuf>> + Send;
 
     /// How many bytes the build directories of the worktree at `path` take: every `target` and `node_modules` in it
-    /// that git ignores, at any depth, but for those in another repository. It walks each of them.
+    /// that git ignores, at any depth, but for those in another repository, or with one in them. It walks each of them.
     fn measure_build_directories(
         &self,
         path: &Path,
     ) -> impl Future<Output = Result<u64, BuildDirectoriesError>> + Send;
 
-    /// Removes those build directories, and returns how many bytes they took. No symbolic link is followed.
+    /// Removes those build directories. No symbolic link is followed.
     fn clean_build_directories(
         &self,
         path: &Path,
-    ) -> impl Future<Output = Result<u64, BuildDirectoriesError>> + Send;
+    ) -> impl Future<Output = Result<Cleaned, BuildDirectoriesError>> + Send;
 
     /// Removes `directory`, which held the worktrees of a workspace of several repositories, when nothing is left in
     /// it. One that holds something else stays.
@@ -489,8 +500,9 @@ pub struct WorkAt {
 /// What would be lost with a whole clone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CloneAt {
-    pub at: WorkAt,
-    /// Its linked worktrees that are there and not in it. Without the clone, git cannot read them any more.
+    /// The work in it, or why that could not be read.
+    pub at: Result<WorkAt, ReadWorktreeError>,
+    /// Its linked worktrees that are there and not in it, whether its work could be read or not. Without the clone, git cannot read them any more.
     pub worktrees: BTreeSet<PathBuf>,
 }
 
@@ -521,6 +533,23 @@ pub enum ReadWorktreeError {
     /// Nothing is there, and it may be somewhere that cannot be read now: `reason` says why.
     #[error("nothing is at `{}`, and {reason}", path.display())]
     NothingFound { path: PathBuf, reason: String },
+}
+
+/// What is left of a clone that was removed, because it could not be deleted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftBehind {
+    /// The hidden directory it is in.
+    pub path: PathBuf,
+    pub reason: String,
+}
+
+/// What cleaning the build directories of a worktree did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Cleaned {
+    /// How much those took that went.
+    pub bytes: u64,
+    /// Those that stay, because another repository or worktree is in them, or may be: they could not be searched whole.
+    pub kept: BTreeSet<PathBuf>,
 }
 
 /// Why the build directories of a worktree were not measured or cleaned.
@@ -558,8 +587,12 @@ pub enum RemoveWorktreeError {
     /// Every branch of the clone would go with it.
     #[error("`{}` is a clone, and no worktree of one", path.display())]
     IsClone { path: PathBuf },
+    /// Every file of it is there.
     #[error("`{}` was not removed: {reason}", path.display())]
     NotRemoved { path: PathBuf, reason: String },
+    /// Its removal began, and can go on.
+    #[error("`{}` was not removed whole, and some of its files may be gone: {reason}", path.display())]
+    HalfRemoved { path: PathBuf, reason: String },
     /// Nothing is there, and it may be somewhere that cannot be read now: `reason` says why.
     #[error("nothing is at `{}`, and {reason}", path.display())]
     NothingFound { path: PathBuf, reason: String },

@@ -42,6 +42,42 @@ impl SqliteWorkspaceStore {
     pub(crate) fn new(database: Database) -> Self {
         Self { database }
     }
+
+    /// Empties the row of `address`, whose name stays taken.
+    async fn retire(&self, address: &WorkspaceAddress) -> Result<(), WorkspaceStoreError> {
+        let connection = self.database.connect().map_err(failed)?;
+        connection
+            .execute(
+                "INSERT INTO workspaces (address, factory, root) VALUES (?1, ?2, NULL) \
+                 ON CONFLICT(address) DO UPDATE SET root = NULL",
+                [address.to_string(), address.factory.to_string()],
+            )
+            .await
+            .map_err(failed)?;
+        Ok(())
+    }
+
+    /// Keeps that `address` may be used again for `directory`, once its own row is empty.
+    async fn keep_directory(
+        &self,
+        address: &WorkspaceAddress,
+        directory: &str,
+    ) -> Result<(), WorkspaceStoreError> {
+        let connection = self.database.connect().map_err(failed)?;
+        connection
+            .execute(
+                "INSERT INTO workspaces_forgotten (address, factory, directory) VALUES (?1, ?2, ?3) \
+                 ON CONFLICT(address) DO UPDATE SET directory = excluded.directory",
+                [
+                    address.to_string(),
+                    address.factory.to_string(),
+                    directory.to_owned(),
+                ],
+            )
+            .await
+            .map_err(failed)?;
+        Ok(())
+    }
 }
 
 fn failed(reason: impl ToString) -> WorkspaceStoreError {
@@ -141,15 +177,7 @@ impl WorkspaceStore for SqliteWorkspaceStore {
             )
             .await
             .map_err(failed)?;
-        connection
-            .execute(
-                "INSERT INTO workspaces (address, factory, root) VALUES (?1, ?2, NULL) \
-                 ON CONFLICT(address) DO UPDATE SET root = NULL",
-                [address.to_string(), address.factory.to_string()],
-            )
-            .await
-            .map_err(failed)?;
-        Ok(())
+        self.retire(address).await
     }
 
     async fn forget(
@@ -157,23 +185,12 @@ impl WorkspaceStore for SqliteWorkspaceStore {
         address: &WorkspaceAddress,
         directory: &Path,
     ) -> Result<(), WorkspaceStoreError> {
-        self.remove(address).await?;
         let Some(directory) = directory.to_str() else {
-            return Ok(());
+            return self.remove(address).await;
         };
-        let connection = self.database.connect().map_err(failed)?;
-        connection
-            .execute(
-                "INSERT INTO workspaces_forgotten (address, factory, directory) VALUES (?1, ?2, ?3)",
-                [
-                    address.to_string(),
-                    address.factory.to_string(),
-                    directory.to_owned(),
-                ],
-            )
-            .await
-            .map_err(failed)?;
-        Ok(())
+        // First, so that one that is cut off leaves the workspace as it was: this row counts for nothing until then.
+        self.keep_directory(address, directory).await?;
+        self.retire(address).await
     }
 }
 
@@ -235,5 +252,51 @@ mod tests {
         assert_eq!(loaded.retired.len(), 1);
         assert_eq!(after.unreadable, std::slice::from_ref(authz));
         assert!(after.retired.contains(&main.address));
+    }
+
+    #[tokio::test]
+    async fn forgetting_that_is_cut_off_leaves_the_workspace_or_its_name_with_its_directory() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let archive = SqliteArchive::open(directory.path().join("archive.db"))
+            .await
+            .expect("the archive opens");
+        let store = archive.workspaces();
+        let kp = FactoryName::new("kp").expect("a factory name");
+        let main: WorkspaceAddress = kept_workspace::address("kp/main").expect("an address");
+        let connection = store.database.connect().expect("a connection");
+        connection
+            .execute(
+                "INSERT INTO workspaces (address, factory, root) VALUES ('kp/main', 'kp', '{}')",
+                (),
+            )
+            .await
+            .expect("the row is written");
+
+        store
+            .keep_directory(&main, "/git/kp/main")
+            .await
+            .expect("kept");
+        let cut_off = store.load(&kp).await.expect("loaded");
+        connection
+            .execute("DROP TABLE workspaces_forgotten", ())
+            .await
+            .expect("dropped");
+        let not_kept = store.forget(&main, Path::new("/git/kp/main")).await;
+        connection
+            .execute(FORGOTTEN_SCHEMA, ())
+            .await
+            .expect("made again");
+        let after_the_failure = store.load(&kp).await.expect("loaded");
+        let forgotten = store.forget(&main, Path::new("/git/kp/main")).await;
+        let after = store.load(&kp).await.expect("loaded");
+
+        for kept in [cut_off, after_the_failure] {
+            assert_eq!(kept.unreadable.len(), 1, "its record is still there");
+            assert!(kept.retired.is_empty());
+            assert!(kept.forgotten.is_empty());
+        }
+        assert!(not_kept.is_err());
+        assert_eq!(forgotten, Ok(()));
+        assert_eq!(after.forgotten, [(main, "/git/kp/main".into())].into());
     }
 }

@@ -243,10 +243,23 @@ pub struct Removed {
     /// clone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pull_request: Option<u64>,
+    /// What is still on the disk of a clone, though nothing is at its path any more. Missing when nothing is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<LeftBehind>,
+}
+
+/// What is left of a clone that was removed, because it could not be deleted.
+///
+/// With `serde`: `{ "path": "/git/kp/.main.cloning-x1Yz", "reason": "Permission denied" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftBehind {
+    /// The hidden directory it is in. The next clone next to it tries to remove that too.
+    pub path: PathBuf,
+    pub reason: String,
 }
 
 /// `clean-build-directories`: remove every `target` and `node_modules` that git ignores in the worktree at `path`, of a
-/// workspace or discovered. Those of a repository nested in it stay.
+/// workspace or discovered. Those of a repository nested in it stay, and so does one with a repository in it.
 ///
 /// `{ "operation": "clean-build-directories", "path": "/git/kp/main" }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -267,8 +280,12 @@ impl Operation for CleanBuildDirectories {
 pub struct Cleaned {
     /// The worktree.
     pub path: PathBuf,
-    /// How much disk its build directories took.
+    /// How much disk the build directories took that went.
     pub bytes: u64,
+    /// The build directories that stay, because another repository or worktree is in them, or because they could not be
+    /// searched for one. Missing when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<PathBuf>,
 }
 
 /// The workspace that ended, as it is then, or as it was last.
@@ -688,8 +705,48 @@ pub enum RemoveWorktreeError {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         worktrees: Vec<PathBuf>,
     },
-    #[error("`{}` was not removed: {reason}", path.display())]
-    NotRemoved { path: PathBuf, reason: String },
+    #[error("`{}` was not removed: {reason}{}", path.display(), by_then(ended, *files))]
+    NotRemoved {
+        path: PathBuf,
+        reason: String,
+        /// The sessions there that ended before that. Missing when none did.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        ended: Vec<SessionThere>,
+        /// Missing when every file is there.
+        #[serde(default, skip_serializing_if = "FilesLeft::is_all")]
+        files: FilesLeft,
+    },
+}
+
+/// What became of the files of a worktree or a clone that was not removed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FilesLeft {
+    #[default]
+    All,
+    /// Some may be gone. Asking again goes on.
+    MaybeNotAll,
+}
+
+impl FilesLeft {
+    fn is_all(&self) -> bool {
+        *self == Self::All
+    }
+}
+
+/// What had happened by the time that a removal failed.
+fn by_then(ended: &[SessionThere], files: FilesLeft) -> String {
+    let mut text = String::new();
+    if !ended.is_empty() {
+        text.push_str(&format!(
+            ". These sessions had ended by then: {}",
+            terminals_of(ended)
+        ));
+    }
+    if files == FilesLeft::MaybeNotAll {
+        text.push_str(". Some of its files may be gone: ask again to go on");
+    }
+    text
 }
 
 /// What has to be agreed to for a worktree or a clone to go.

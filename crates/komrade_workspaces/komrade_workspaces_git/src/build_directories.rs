@@ -1,32 +1,43 @@
 //! The build directories of a worktree: found, measured and removed.
+//!
+//! One with another repository or worktree in it stays, and is not measured: its work is not looked at.
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use komrade_git::command::{ignored, output_in};
-use komrade_workspaces::BuildDirectoriesError;
+use komrade_workspaces::{BuildDirectoriesError, Cleaned};
+
+use crate::nested::may_hold_one;
 
 const NAMES: [&str; 2] = ["target", "node_modules"];
 
 /// How many bytes the files in the build directories of `worktree` take.
 pub(crate) fn measure(worktree: &Path) -> Result<u64, BuildDirectoriesError> {
     let found = build_directories(worktree)?;
-    Ok(found
-        .iter()
-        .map(|path| bytes_in(&worktree.join(path)))
+    let paths = found.iter().map(|path| worktree.join(path));
+    Ok(paths
+        .filter(|path| !may_hold_one(path))
+        .map(|path| bytes_in(&path))
         .sum())
 }
 
 /// Removes them, and returns how many bytes they took. One that is gone meanwhile counts too.
-pub(crate) fn clean(worktree: &Path) -> Result<u64, BuildDirectoriesError> {
+pub(crate) fn clean(worktree: &Path) -> Result<Cleaned, BuildDirectoriesError> {
     let mut freed = 0;
+    let mut kept = BTreeSet::new();
     for path in build_directories(worktree)? {
         let directory = worktree.join(&path);
         let bytes = bytes_in(&directory);
         // Measuring takes seconds, in which a file of it may have been committed.
         if !is_built(worktree, &path)? {
+            continue;
+        }
+        if may_hold_one(&directory) {
+            kept.insert(directory);
             continue;
         }
         match fs::remove_dir_all(&directory) {
@@ -37,7 +48,7 @@ pub(crate) fn clean(worktree: &Path) -> Result<u64, BuildDirectoriesError> {
             _ => freed += bytes,
         }
     }
-    Ok(freed)
+    Ok(Cleaned { bytes: freed, kept })
 }
 
 fn failed(worktree: &Path, reason: impl ToString) -> BuildDirectoriesError {

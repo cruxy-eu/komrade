@@ -12,7 +12,7 @@ use komrade_kernel::{
 };
 
 use crate::contracts::{
-    BranchAt, CloneAt, EnrollError, IfWorkIsLost, KeptWorkspaces, MakeCloneError,
+    BranchAt, CloneAt, EnrollError, IfWorkIsLost, KeptWorkspaces, LeftBehind, MakeCloneError,
     MakeWorktreeError, MergedAt, Nested, Occupant, Premises, ReadOccupantsError, ReadTakenError,
     ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt, WorkToLose,
     WorkspaceStoreError, WorktreeToMake,
@@ -34,7 +34,7 @@ mod stating;
 use finishing::Resuming;
 pub use leaving::LeftInError;
 use removing::Removing;
-pub use removing::{CloneToRemove, RemoveCheckoutError, Removed, WhatToRemove};
+pub use removing::{CloneToRemove, FilesLeft, RemoveCheckoutError, Removed, WhatToRemove};
 use searching::{LookedFor, Search, Searched};
 use starting::{Held, Making, Starting};
 pub use starting::{StartWorkspace, StartWorkspaceError};
@@ -153,12 +153,16 @@ enum Step {
     Dropping(WorkspaceAddress),
     /// A worktree or a clone that is no workspace is looked at, and nothing changed yet.
     ReadingCheckout(Removing),
+    /// Where everything that would go with it really is, and where the workspaces are, is read.
+    ResolvingCheckout(Removing, Looked),
     /// Whether its branch was merged is asked.
     AskingCheckout(Removing, Looked),
     /// What runs in it is read.
     CheckingCheckout(Removing),
     /// What runs in it is being ended.
     ClearingCheckout(Removing),
+    /// What still runs in it is read, because something did not end: `reason` says why.
+    RecountingCheckout { removing: Removing, reason: String },
     /// It is being removed.
     RemovingCheckout(Removing),
 }
@@ -654,6 +658,11 @@ pub enum Input {
         id: RequestId,
         read: Result<CloneAt, ReadWorktreeError>,
     },
+    /// Where the paths that the request `id` asked about really are.
+    PathsResolved {
+        id: RequestId,
+        resolved: BTreeMap<PathBuf, PathBuf>,
+    },
     /// What runs in the directory that the request `id` asked about.
     OccupantsRead {
         id: RequestId,
@@ -667,7 +676,7 @@ pub enum Input {
     /// The clone of the request `id` was removed, or stayed.
     CloneRemoved {
         id: RequestId,
-        removed: Result<(), RemoveWorktreeError>,
+        removed: Result<Option<LeftBehind>, RemoveWorktreeError>,
     },
     /// Whether each branch that the request `id` asked about was merged, by the worktree that has it checked out.
     MergedTold {
@@ -737,6 +746,11 @@ pub enum Output {
         path: PathBuf,
         /// The directory of its factory.
         within: PathBuf,
+    },
+    /// Follow every symbolic link in each of `paths`, and answer with [`Input::PathsResolved`].
+    Resolve {
+        id: RequestId,
+        paths: BTreeSet<PathBuf>,
     },
     /// Read what komrade runs in `directory`, and answer with [`Input::OccupantsRead`].
     ReadOccupants { id: RequestId, directory: PathBuf },
@@ -918,6 +932,7 @@ impl Workspaces {
             Input::WorktreesMade { id, made } => self.worktrees_made(id, made),
             Input::WorkRead { id, work } => self.work_read(id, work, now),
             Input::CloneRead { id, read } => self.clone_read(id, read),
+            Input::PathsResolved { id, resolved } => self.paths_resolved(id, &resolved),
             Input::OccupantsRead { id, occupants } => self.occupants_read(id, occupants),
             Input::OccupantsEnded { id, ended } => self.occupants_ended(id, ended),
             Input::CloneRemoved { id, removed } => self.clone_removed(id, removed),
@@ -1425,7 +1440,7 @@ impl Workspaces {
         let mut ending = match self.take_step(id) {
             Some(Step::Clearing(ending)) => ending,
             Some(Step::RemovingCheckout(removing)) if removing.what == WhatToRemove::Worktree => {
-                let removed = failed.into_iter().next().map_or(Ok(()), Err);
+                let removed = failed.into_iter().next().map_or(Ok(None), Err);
                 return self.checkout_removed(id, removing, removed);
             }
             step => return self.not_now(id, step),
@@ -1781,33 +1796,76 @@ impl Workspaces {
     /// The name of the workspace that has the worktree at `path`, also when its record cannot be read: what is in the
     /// directory of such a one, or directly in that, is its own.
     fn owner_at(&self, path: &Path) -> Option<&WorkspaceAddress> {
-        if let Some(workspace) = self.workspace_at(path) {
-            return Some(&workspace.address);
-        }
-        self.factories.values().find_map(|factory| {
-            let of_factory = factory.stated.directory.as_deref()?;
-            let (address, _) = factory.unreadable()?.iter().find(|(_, it)| {
-                let directory = it.directory.below(of_factory);
-                path == directory || (directory != of_factory && path.parent() == Some(&directory))
-            })?;
-            Some(address)
-        })
+        let mut places = self.places();
+        places
+            .find(|place| place.has(&place.path, path))
+            .map(|place| place.workspace)
     }
 
-    /// The workspace of this machine that has the worktree at `path`. An archived one has none.
-    fn workspace_at(&self, path: &Path) -> Option<&Workspace> {
-        self.factories.values().find_map(|factory| {
-            let directory = factory.stated.directory.as_deref()?;
-            let workspaces = factory.loaded()?;
-            workspaces.values().find(|workspace| {
-                workspace.machine == self.this_machine
-                    && workspace.may_have_worktrees()
-                    && workspace
-                        .worktrees(directory)
-                        .iter()
-                        .any(|worktree| worktree == path)
+    /// Where the workspaces are on this machine: every worktree of each that is not archived, and the directory of each
+    /// whose record cannot be read. Of a factory that was not loaded, none is known.
+    fn places(&self) -> impl Iterator<Item = Place<'_>> {
+        let of_factories = || {
+            self.factories
+                .values()
+                .filter_map(|factory| Some((factory, factory.stated.directory.as_deref()?)))
+        };
+        let worktrees = of_factories()
+            .flat_map(|(factory, directory)| {
+                let workspaces = factory.loaded().into_iter().flat_map(BTreeMap::values);
+                workspaces.map(move |workspace| (workspace, directory))
             })
-        })
+            .filter(|(workspace, _)| {
+                workspace.machine == self.this_machine && workspace.may_have_worktrees()
+            })
+            .flat_map(|(workspace, directory)| {
+                let worktrees = workspace.worktrees(directory).into_iter();
+                worktrees.map(|path| Place {
+                    workspace: &workspace.address,
+                    path,
+                    holds: Holds::Itself,
+                })
+            });
+        let unreadable = of_factories().flat_map(|(factory, of_factory)| {
+            let unreadable = factory.unreadable().into_iter().flatten();
+            unreadable.map(move |(workspace, it)| {
+                let path = it.directory.below(of_factory);
+                let holds = if path == of_factory {
+                    Holds::Itself
+                } else {
+                    Holds::WhatIsInIt
+                };
+                Place {
+                    workspace,
+                    path,
+                    holds,
+                }
+            })
+        });
+        worktrees.chain(unreadable)
+    }
+}
+
+/// A directory of this machine that is a workspace's.
+struct Place<'a> {
+    workspace: &'a WorkspaceAddress,
+    path: PathBuf,
+    holds: Holds,
+}
+
+/// What is the workspace's at its place.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Holds {
+    /// The worktree there.
+    Itself,
+    /// That, or each worktree directly in it.
+    WhatIsInIt,
+}
+
+impl Place<'_> {
+    /// Whether the worktree at `path` is the workspace's, when this place is at `at`.
+    fn has(&self, at: &Path, path: &Path) -> bool {
+        path == at || (self.holds == Holds::WhatIsInIt && path.parent() == Some(at))
     }
 }
 

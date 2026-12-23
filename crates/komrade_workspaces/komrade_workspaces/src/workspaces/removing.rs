@@ -12,7 +12,7 @@ use super::{
     take_out_merged, to_ask,
 };
 use crate::contracts::{
-    CloneAt, IfWorkIsLost, MergedAt, Occupant, ReadOccupantsError, ReadWorktreeError,
+    CloneAt, IfWorkIsLost, LeftBehind, MergedAt, Occupant, ReadOccupantsError, ReadWorktreeError,
     RemoveWorktreeError, VacateError, WorkAt, WorkspaceStoreError,
 };
 use crate::discovered::WorktreeKind;
@@ -41,6 +41,16 @@ pub struct Removed {
     pub path: PathBuf,
     /// The pull request that its commits were merged with, when they were on no remote.
     pub merged: Option<u64>,
+    /// What is still on the disk of a clone.
+    pub left: Option<LeftBehind>,
+}
+
+/// What became of the files of a worktree or a clone that was not removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilesLeft {
+    All,
+    /// Some may be gone. Asking again goes on.
+    MaybeNotAll,
 }
 
 /// Why a worktree or a clone was not removed.
@@ -90,8 +100,26 @@ pub enum RemoveCheckoutError {
         /// The worktrees of the clone that are somewhere else.
         worktrees: BTreeSet<PathBuf>,
     },
-    #[error("`{}` was not removed: {reason}", path.display())]
-    NotRemoved { path: PathBuf, reason: String },
+    #[error("`{}` was not removed: {reason}{}", path.display(), by_then(ended, *files))]
+    NotRemoved {
+        path: PathBuf,
+        reason: String,
+        /// What ran there and ended before that.
+        ended: BTreeSet<Occupant>,
+        files: FilesLeft,
+    },
+}
+
+/// What had happened by the time that a removal failed.
+fn by_then(ended: &BTreeSet<Occupant>, files: FilesLeft) -> String {
+    let mut text = String::new();
+    if !ended.is_empty() {
+        text.push_str(&format!("; these had ended by then: {}", names_of(ended)));
+    }
+    if files == FilesLeft::MaybeNotAll {
+        text.push_str("; some of its files may be gone");
+    }
+    text
 }
 
 fn names_of(occupants: &BTreeSet<Occupant>) -> String {
@@ -110,6 +138,8 @@ pub(super) struct Removing {
     lose_work: BTreeSet<PathBuf>,
     /// What may end.
     end: BTreeSet<SessionId>,
+    /// What ran there and ended.
+    ended: BTreeSet<Occupant>,
     /// The worktrees elsewhere that it is the clone of, once it was read.
     worktrees: BTreeSet<PathBuf>,
     /// The commit that is checked out, and the pull request that it was merged with.
@@ -143,6 +173,8 @@ impl Removing {
         RemoveCheckoutError::NotRemoved {
             path: self.path.clone(),
             reason: reason.to_string(),
+            ended: self.ended.clone(),
+            files: FilesLeft::All,
         }
     }
 }
@@ -168,6 +200,7 @@ impl Workspaces {
                 error,
             },
         })?;
+        self.every_factory_is_loaded()?;
         if let Some(workspace) = self.owner_at(&path) {
             let workspace = workspace.clone();
             return Err(RemoveCheckoutError::IsWorkspace { path, workspace });
@@ -197,26 +230,38 @@ impl Workspaces {
                 });
             }
         }
-        let removing = Removing {
+        Ok(Removing {
             path,
             what,
             factory: name.clone(),
             within: factory.stated.directory.clone().unwrap_or_default(),
             lose_work,
             end,
+            ended: BTreeSet::new(),
             worktrees: BTreeSet::new(),
             merged: None,
-        };
-        let of_factory = self
+        })
+    }
+
+    /// Without what each factory keeps, nobody knows which worktrees are its workspaces. One with no directory on this
+    /// machine has none here.
+    fn every_factory_is_loaded(&self) -> Result<(), RemoveCheckoutError> {
+        let mut here = self
             .factories
             .iter()
-            .find(|(_, factory)| factory.is_in(&removing.path));
-        match of_factory {
-            Some((name, _)) => Err(removing.not_removed(format!(
-                "the directory of the factory `{name}` would go with it"
-            ))),
-            None => Ok(removing),
-        }
+            .filter(|(_, factory)| factory.stated.directory.is_some());
+        here.try_for_each(|(name, factory)| match &factory.kept {
+            Kept::Loaded { .. } => Ok(()),
+            Kept::Loading => Err(RemoveCheckoutError::NotLoaded {
+                factory: name.clone(),
+            }),
+            Kept::Unavailable { error } => Err(RemoveCheckoutError::Unavailable {
+                factory: name.clone(),
+                error: FactoryUnavailable::NotKept {
+                    error: error.clone(),
+                },
+            }),
+        })
     }
 
     pub(super) fn read_checkout(&mut self, id: RequestId, removing: Removing) -> Output {
@@ -239,7 +284,7 @@ impl Workspaces {
     ) -> Vec<Output> {
         match self.take_step(id) {
             Some(Step::ReadingCheckout(mut removing)) if removing.what == WhatToRemove::Clone => {
-                let read = read.map(|CloneAt { at, worktrees }| {
+                let read = read.and_then(|CloneAt { at, worktrees }| {
                     removing.worktrees = worktrees;
                     at
                 });
@@ -283,24 +328,83 @@ impl Workspaces {
             }
             None => return not_removed(id, removing.not_removed("nothing was read of it")),
         }
-        let mut others = looked
-            .nested
-            .iter()
-            .map(|it| &it.path)
-            .chain(&removing.worktrees);
-        if let Some(workspace) = others.find_map(|path| self.owner_at(path)) {
-            let error = RemoveCheckoutError::HoldsWorkspace {
-                path: removing.path,
-                workspace: workspace.clone(),
-            };
-            return not_removed(id, error);
+        let mut paths: BTreeSet<_> = self.places().map(|place| place.path).collect();
+        let factories = self.factories.values();
+        paths.extend(factories.filter_map(|it| it.stated.directory.clone()));
+        paths.extend(looked.nested.iter().map(|it| it.path.clone()));
+        paths.extend(removing.worktrees.iter().cloned());
+        paths.insert(removing.path.clone());
+        let output = Output::Resolve { id, paths };
+        self.wait(id, Step::ResolvingCheckout(removing, looked), output)
+    }
+
+    /// Goes on when no workspace and no factory is where something would go, or lose its clone.
+    pub(super) fn paths_resolved(
+        &mut self,
+        id: RequestId,
+        resolved: &BTreeMap<PathBuf, PathBuf>,
+    ) -> Vec<Output> {
+        let (removing, looked) = match self.take_step(id) {
+            Some(Step::ResolvingCheckout(removing, looked)) => (removing, looked),
+            step => return self.not_now(id, step),
+        };
+        if let Err(error) = self.may_go(&removing, &looked, resolved) {
+            return vec![not_removed(id, error)];
         }
         let (branches, merged) = to_ask(&looked.known, &removing.consent());
         if branches.is_empty() {
-            return self.decide_removal(id, removing, looked, merged);
+            return vec![self.decide_removal(id, removing, looked, merged)];
         }
         let output = Output::AskMerged { id, branches };
-        self.wait(id, Step::AskingCheckout(removing, looked), output)
+        vec![self.wait(id, Step::AskingCheckout(removing, looked), output)]
+    }
+
+    /// Whether nothing of a workspace, and no factory, is in the way of `removing`, by where each path really is.
+    fn may_go(
+        &self,
+        removing: &Removing,
+        looked: &Looked,
+        resolved: &BTreeMap<PathBuf, PathBuf>,
+    ) -> Result<(), RemoveCheckoutError> {
+        // One may have come since the request did.
+        self.every_factory_is_loaded()?;
+        let real = |path: &Path| {
+            resolved.get(path).cloned().ok_or_else(|| {
+                removing.not_removed(format!(
+                    "where `{}` really is, is not known",
+                    path.display()
+                ))
+            })
+        };
+        let path = real(&removing.path)?;
+        let nested = looked.nested.iter().map(|it| &it.path);
+        let others = nested.chain(&removing.worktrees).map(|path| real(path));
+        let others: Vec<_> = others.collect::<Result<_, _>>()?;
+        for place in self.places() {
+            let at = real(&place.path)?;
+            if place.has(&at, &path) {
+                return Err(RemoveCheckoutError::IsWorkspace {
+                    path: removing.path.clone(),
+                    workspace: place.workspace.clone(),
+                });
+            }
+            if at.starts_with(&path) || others.iter().any(|other| place.has(&at, other)) {
+                return Err(RemoveCheckoutError::HoldsWorkspace {
+                    path: removing.path.clone(),
+                    workspace: place.workspace.clone(),
+                });
+            }
+        }
+        for (name, factory) in &self.factories {
+            if let Some(directory) = &factory.stated.directory
+                && real(directory)?.starts_with(&path)
+            {
+                return Err(removing.not_removed(format!(
+                    "the directory of the factory `{name}` would go with it"
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// Goes on with the removal when everything that would be lost may be, and refuses it otherwise.
@@ -355,8 +459,11 @@ impl Workspaces {
         id: RequestId,
         occupants: Result<BTreeSet<Occupant>, ReadOccupantsError>,
     ) -> Vec<Output> {
-        let removing = match self.take_step(id) {
+        let mut removing = match self.take_step(id) {
             Some(Step::CheckingCheckout(removing)) => removing,
+            Some(Step::RecountingCheckout { removing, reason }) => {
+                return vec![not_removed(id, recounted(removing, reason, occupants))];
+            }
             step => return self.not_now(id, step),
         };
         let occupants = match occupants {
@@ -376,8 +483,9 @@ impl Workspaces {
         let output = Output::EndOccupants {
             id,
             directory: removing.path.clone(),
-            named: occupants.into_iter().map(|it| it.id).collect(),
+            named: occupants.iter().map(|it| it.id.clone()).collect(),
         };
+        removing.ended = occupants;
         vec![self.wait(id, Step::ClearingCheckout(removing), output)]
     }
 
@@ -390,8 +498,12 @@ impl Workspaces {
             (Some(Step::ClearingCheckout(removing)), Ok(())) => {
                 vec![self.remove_checkout(id, removing)]
             }
-            (Some(Step::ClearingCheckout(removing)), Err(error)) => {
-                vec![not_removed(id, removing.not_removed(error))]
+            (Some(Step::ClearingCheckout(removing)), Err(VacateError { reason })) => {
+                let output = Output::ReadOccupants {
+                    id,
+                    directory: removing.path.clone(),
+                };
+                vec![self.wait(id, Step::RecountingCheckout { removing, reason }, output)]
             }
             (step, _) => self.not_now(id, step),
         }
@@ -427,7 +539,7 @@ impl Workspaces {
     pub(super) fn clone_removed(
         &mut self,
         id: RequestId,
-        removed: Result<(), RemoveWorktreeError>,
+        removed: Result<Option<LeftBehind>, RemoveWorktreeError>,
     ) -> Vec<Output> {
         match self.take_step(id) {
             Some(Step::RemovingCheckout(removing)) if removing.what == WhatToRemove::Clone => {
@@ -441,12 +553,14 @@ impl Workspaces {
         &mut self,
         id: RequestId,
         removing: Removing,
-        removed: Result<(), RemoveWorktreeError>,
+        removed: Result<Option<LeftBehind>, RemoveWorktreeError>,
     ) -> Vec<Output> {
         self.outdate(&removing.path);
-        match removed {
-            Ok(()) => {}
-            Err(RemoveWorktreeError::NothingFound { path, reason }) => {
+        let left = match removed {
+            Ok(left) => left,
+            Err(RemoveWorktreeError::NothingFound { path, reason })
+                if removing.ended.is_empty() =>
+            {
                 return vec![not_removed(
                     id,
                     RemoveCheckoutError::NotRead { path, reason },
@@ -455,8 +569,17 @@ impl Workspaces {
             Err(RemoveWorktreeError::NotRemoved { reason, .. }) => {
                 return vec![not_removed(id, removing.not_removed(reason))];
             }
+            Err(RemoveWorktreeError::HalfRemoved { path, reason }) => {
+                let error = RemoveCheckoutError::NotRemoved {
+                    path,
+                    reason,
+                    ended: removing.ended,
+                    files: FilesLeft::MaybeNotAll,
+                };
+                return vec![not_removed(id, error)];
+            }
             Err(error) => return vec![not_removed(id, removing.not_removed(error))],
-        }
+        };
         let is_gone = |path: &Path| path.starts_with(&removing.path);
         self.found.retain(|path| !is_gone(path));
         if let Some(factory) = self.factories.get_mut(&removing.factory) {
@@ -467,6 +590,7 @@ impl Workspaces {
             answer: Answer::Removed(Ok(Removed {
                 path: removing.path,
                 merged: removing.merged.map(|(_, pull_request)| pull_request),
+                left,
             })),
         }];
         if removing.what == WhatToRemove::Clone {
@@ -529,4 +653,22 @@ impl Workspaces {
             answer: Answer::Forgotten(forgotten),
         }
     }
+}
+
+/// Why `removing` stays, when something did not end for `reason`, and `still_there` runs there after that.
+fn recounted(
+    mut removing: Removing,
+    mut reason: String,
+    still_there: Result<BTreeSet<Occupant>, ReadOccupantsError>,
+) -> RemoveCheckoutError {
+    match still_there {
+        Ok(still_there) => removing
+            .ended
+            .retain(|ended| !still_there.iter().any(|it| it.id == ended.id)),
+        Err(error) => {
+            removing.ended.clear();
+            reason.push_str(&format!("; what ended by then is not known: {error}"));
+        }
+    }
+    removing.not_removed(reason)
 }

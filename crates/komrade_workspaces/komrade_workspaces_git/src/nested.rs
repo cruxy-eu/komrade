@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 
 use komrade_git::GitError;
 use komrade_git::command::{
-    output_in, unpushed_commits, unpushed_in_clone, unpushed_in_submodules,
+    output_in, submodules_kept_in, unpushed_commits, unpushed_in_clone, unpushed_in_git_directory,
+    unpushed_in_submodules,
 };
 use komrade_workspaces::{Nested, WorkToLose};
 
@@ -40,8 +41,10 @@ pub(crate) enum FoundKind {
 
 /// Every other repository and worktree in the one at `worktree`, at any depth, by their paths.
 ///
-/// A submodule is none: its work is looked at with that of the checkout it is in. A link in the index that
-/// `.gitmodules` does not name is no submodule. No symbolic link is followed.
+/// A submodule is none: its work is looked at with that of the checkout it is in, also when git only keeps its clone. A
+/// link in the index that `.gitmodules` does not name is no submodule. No symbolic link is followed.
+///
+/// The git directory of each clone in it is looked into too: a worktree may be in there.
 ///
 /// # Errors
 ///
@@ -49,8 +52,13 @@ pub(crate) enum FoundKind {
 pub(crate) fn nested_in(worktree: &Path) -> Result<Vec<Found>> {
     let mut found = Vec::new();
     let mut submodules = submodules_of(worktree);
+    // The git directories whose commits are counted with those of the repository they are in.
+    let mut counted = BTreeSet::new();
     let mut to_search = list(worktree)?.directories;
     while let Some(path) = to_search.pop() {
+        if path.file_name() == Some(OsStr::new(".git")) {
+            counted.insert(path.clone());
+        }
         let listed = match list(&path) {
             Ok(listed) => listed,
             // A build may be at work there.
@@ -63,6 +71,10 @@ pub(crate) fn nested_in(worktree: &Path) -> Result<Vec<Found>> {
             }
         };
         to_search.extend(listed.directories);
+        if matches!(listed.holds, Holds::Bare) {
+            // One that is not known to be a submodule's counts as another repository.
+            counted.extend(submodules_kept_in(&path).unwrap_or_default());
+        }
         match listed.holds {
             Holds::Checkout => {
                 submodules.extend(submodules_of(&path));
@@ -71,15 +83,27 @@ pub(crate) fn nested_in(worktree: &Path) -> Result<Vec<Found>> {
                     found.push(Found { path, kind });
                 }
             }
-            Holds::Bare => {
+            Holds::Bare if !counted.contains(&path) => {
                 let kind = FoundKind::Bare;
                 found.push(Found { path, kind });
             }
-            Holds::NoRepository => {}
+            Holds::Bare | Holds::NoRepository => {}
         }
     }
     found.sort();
     Ok(found)
+}
+
+/// Whether a repository or a worktree is at `directory` or in it, or may be: it cannot be searched whole.
+pub(crate) fn may_hold_one(directory: &Path) -> bool {
+    let holds_one = || -> Result<bool> {
+        let is_one = !matches!(list(directory)?.holds, Holds::NoRepository);
+        Ok(is_one || !nested_in(directory)?.is_empty())
+    };
+    match holds_one() {
+        Ok(holds_one) => holds_one,
+        Err(error) => error.kind() != ErrorKind::NotFound,
+    }
 }
 
 /// The same, each with the work in it.
@@ -87,7 +111,7 @@ pub(crate) fn read_nested_in(worktree: &Path) -> Result<Vec<Nested>> {
     let nested = nested_in(worktree)?.into_iter().map(|found| {
         let work = match found.kind {
             FoundKind::Checkout => work_in_checkout(&found.path).map_err(|error| error.to_string()),
-            FoundKind::Bare => unpushed_in_clone(&found.path)
+            FoundKind::Bare => unpushed_in_git_directory(&found.path)
                 .map(|commits| work_of(0, commits))
                 .map_err(|error| error.to_string()),
             FoundKind::NotSearched { reason } => Err(reason),
@@ -121,7 +145,6 @@ fn list(directory: &Path) -> Result<Listed> {
         let name = entry.file_name();
         if name == ".git" {
             is_checkout = true;
-            continue;
         }
         of_a_bare_one += usize::from(name == "HEAD" || name == "objects" || name == "refs");
         match entry.file_type() {

@@ -7,11 +7,12 @@ use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, FactoryName, MachineName, SessionId, WorkspaceAddress};
 use komrade_workspaces::{
     AdoptError, Answer, BranchNaming, CloneAt, CloneToRemove, Consent, End, EndWorkspaceError,
-    ForgetWorkspaceError, FoundCheckouts, FoundWorktree, HeadAt, HubFactory, IfWorkIsLost, Input,
-    KeptWorkspaces, LeftInError, MergedAt, Nested, Occupant, Output, Placement,
-    RemoveCheckoutError, RemoveWorktreeError, Removed, Request, RequestId, UnreadableWorkspace,
-    VacateError, WhatToRemove, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
-    Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToRemove,
+    FilesLeft, ForgetWorkspaceError, FoundCheckouts, FoundWorktree, HeadAt, HubFactory,
+    IfWorkIsLost, Input, KeptWorkspaces, LeftInError, MergedAt, Nested, Occupant, Output,
+    Placement, ReadOccupantsError, ReadWorktreeError, RemoveCheckoutError, RemoveWorktreeError,
+    Removed, Request, RequestId, UnreadableWorkspace, VacateError, WhatToRemove, WorkAt,
+    WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces,
+    WorkspacesEvent, WorktreeKind, WorktreeToRemove,
 };
 
 const ID: RequestId = RequestId::new(1);
@@ -160,6 +161,30 @@ fn nobody() -> Input {
     }
 }
 
+/// Hands `read` in, and says of each path that is asked about then that no symbolic link is in it.
+fn looks(hub: &mut Workspaces, read: Input) -> Vec<Output> {
+    looks_through(hub, read, &[])
+}
+
+/// The same, where each of `links` leads from its first path to its second.
+fn looks_through(hub: &mut Workspaces, read: Input, links: &[(&str, &str)]) -> Vec<Output> {
+    let outputs = hears(hub, read);
+    let [Output::Resolve { id, paths }] = outputs.as_slice() else {
+        return outputs;
+    };
+    let real = |path: &PathBuf| {
+        let mut links = links.iter();
+        let through = links.find_map(|(link, to)| {
+            let below = path.strip_prefix(link).ok()?;
+            Some(Path::new(to).join(below).components().collect())
+        });
+        through.unwrap_or_else(|| path.clone())
+    };
+    let resolved = paths.iter().map(|path| (path.clone(), real(path)));
+    let resolved = resolved.collect();
+    hears(hub, Input::PathsResolved { id: *id, resolved })
+}
+
 fn answered(outputs: &[Output]) -> &Answer {
     match outputs {
         [Output::Answer { answer, .. }, ..] => answer,
@@ -182,7 +207,7 @@ fn a_discovered_worktree_goes_once_nothing_would_be_lost_and_nothing_runs_there(
         &mut hub,
         remove("/git/kp/authz", WhatToRemove::Worktree, &[]),
     );
-    let checks = hears(
+    let checks = looks(
         &mut hub,
         Input::WorkRead {
             id: ID,
@@ -234,6 +259,7 @@ fn a_discovered_worktree_goes_once_nothing_would_be_lost_and_nothing_runs_there(
             answer: Answer::Removed(Ok(Removed {
                 path: "/git/kp/authz".into(),
                 merged: None,
+                left: None,
             })),
         }]
     );
@@ -255,7 +281,7 @@ fn commits_that_were_merged_hold_a_discovered_worktree_back_no_more() {
         &mut hub,
         remove("/git/kp/authz", WhatToRemove::Worktree, &[]),
     );
-    let asks = hears(
+    let asks = looks(
         &mut hub,
         Input::WorkRead {
             id: ID,
@@ -301,10 +327,10 @@ fn a_whole_clone_goes_only_with_everything_named_that_goes_with_it() {
     let read = || Input::CloneRead {
         id: ID,
         read: Ok(CloneAt {
-            at: WorkAt {
+            at: Ok(WorkAt {
                 nested: vec![nested()],
                 ..work_at("/git/kp/main", 1)
-            },
+            }),
             worktrees: ["/git/kp/authz".into()].into(),
         }),
     };
@@ -315,7 +341,7 @@ fn a_whole_clone_goes_only_with_everything_named_that_goes_with_it() {
         let mut some = named.to_vec();
         some.remove(left_out);
         hears(&mut hub, remove("/git/kp/main", WhatToRemove::Clone, &some));
-        let outputs = hears(&mut hub, read());
+        let outputs = looks(&mut hub, read());
         let RemoveCheckoutError::ConsentNeeded {
             to_give_up,
             worktrees,
@@ -334,13 +360,13 @@ fn a_whole_clone_goes_only_with_everything_named_that_goes_with_it() {
         &mut hub,
         remove("/git/kp/main", WhatToRemove::Clone, &named),
     );
-    hears(&mut hub, read());
+    looks(&mut hub, read());
     let removes = hears(&mut hub, nobody());
     let done = hears(
         &mut hub,
         Input::CloneRemoved {
             id: ID,
-            removed: Ok(()),
+            removed: Ok(None),
         },
     );
 
@@ -423,12 +449,12 @@ fn a_clone_whose_worktree_is_a_workspace_stays_whatever_is_agreed_to() {
         &mut hub,
         remove("/git/kp/main", WhatToRemove::Clone, &everything),
     );
-    let outputs = hears(
+    let outputs = looks(
         &mut hub,
         Input::CloneRead {
             id: ID,
             read: Ok(CloneAt {
-                at: work_at("/git/kp/main", 0),
+                at: Ok(work_at("/git/kp/main", 0)),
                 worktrees: ["/git/kp/authz".into()].into(),
             }),
         },
@@ -451,7 +477,7 @@ fn a_worktree_stays_while_something_runs_there_or_it_cannot_be_removed() {
             &mut hub,
             remove("/git/kp/authz", WhatToRemove::Worktree, &["/git/kp/authz"]),
         );
-        hears(
+        looks(
             &mut hub,
             Input::WorkRead {
                 id: ID,
@@ -487,6 +513,8 @@ fn a_worktree_stays_while_something_runs_there_or_it_cannot_be_removed() {
         RemoveCheckoutError::NotRemoved {
             path: "/git/kp/authz".into(),
             reason: "somebody locked it".into(),
+            ended: BTreeSet::new(),
+            files: FilesLeft::All,
         }
     );
     assert_eq!(hub.discovered().count(), 2);
@@ -520,19 +548,20 @@ fn what_runs_there_ends_after_every_check_and_only_when_each_is_named() {
     let mut hub = hub(KeptWorkspaces::default());
 
     hears(&mut hub, ask(&[]));
-    let work_would_be_lost = hears(&mut hub, read());
+    let work_would_be_lost = looks(&mut hub, read());
     hears(&mut hub, ask(&["/git/kp/authz"]));
-    hears(&mut hub, read());
+    looks(&mut hub, read());
     let not_named = hears(&mut hub, occupants(&["claude", "docs"]));
     hears(&mut hub, ask(&["/git/kp/authz"]));
-    hears(&mut hub, read());
+    looks(&mut hub, read());
     let ends = hears(&mut hub, occupants(&["claude"]));
     let ended = Err(VacateError {
         reason: "tmux does not answer".into(),
     });
-    let goes_on = hears(&mut hub, Input::OccupantsEnded { id: ID, ended });
+    let recounts = hears(&mut hub, Input::OccupantsEnded { id: ID, ended });
+    let goes_on = hears(&mut hub, occupants(&["claude"]));
     hears(&mut hub, ask(&["/git/kp/authz"]));
-    hears(&mut hub, read());
+    looks(&mut hub, read());
     hears(&mut hub, occupants(&["claude"]));
     let removes = hears(
         &mut hub,
@@ -566,12 +595,248 @@ fn what_runs_there_ends_after_every_check_and_only_when_each_is_named() {
         RemoveCheckoutError::NotRemoved {
             path: "/git/kp/authz".into(),
             reason: "tmux does not answer".into(),
+            ended: BTreeSet::new(),
+            files: FilesLeft::All,
         }
     );
+    assert!(matches!(
+        recounts.as_slice(),
+        [Output::ReadOccupants { .. }]
+    ));
     assert!(matches!(
         removes.as_slice(),
         [Output::RemoveWorktrees { .. }]
     ));
+}
+
+#[test]
+fn a_removal_that_fails_says_which_sessions_ended_and_whether_files_went() {
+    let occupants = |of: &[&str]| Ok(of.iter().map(|id| occupant(id)).collect::<BTreeSet<_>>());
+    let ends = || {
+        let mut hub = hub(KeptWorkspaces::default());
+        let authz = "/git/kp/authz";
+        let ask = remove_ending(authz, WhatToRemove::Worktree, &[], &["claude", "docs"]);
+        hears(&mut hub, ask);
+        looks(
+            &mut hub,
+            Input::WorkRead {
+                id: ID,
+                work: vec![Ok(work_at(authz, 0))],
+            },
+        );
+        let occupants = occupants(&["claude", "docs"]);
+        hears(&mut hub, Input::OccupantsRead { id: ID, occupants });
+        hub
+    };
+    let one_stays = |occupants: Result<BTreeSet<Occupant>, ReadOccupantsError>| {
+        let mut hub = ends();
+        let ended = Err(VacateError {
+            reason: "`docs` did not end".into(),
+        });
+        hears(&mut hub, Input::OccupantsEnded { id: ID, ended });
+        hears(&mut hub, Input::OccupantsRead { id: ID, occupants })
+    };
+    let all_ended = |error: RemoveWorktreeError| {
+        let mut hub = ends();
+        let ended = Ok(());
+        hears(&mut hub, Input::OccupantsEnded { id: ID, ended });
+        let failed = vec![error];
+        hears(&mut hub, Input::WorktreesRemoved { id: ID, failed })
+    };
+    let authz = || PathBuf::from("/git/kp/authz");
+    let not_removed = |reason: &str, ended: &[&str], files| RemoveCheckoutError::NotRemoved {
+        path: authz(),
+        reason: reason.into(),
+        ended: ended.iter().map(|id| occupant(id)).collect(),
+        files,
+    };
+
+    assert_eq!(
+        *refused(&one_stays(occupants(&["docs"]))),
+        not_removed("`docs` did not end", &["claude"], FilesLeft::All)
+    );
+    let not_known = one_stays(Err(ReadOccupantsError {
+        reason: "tmux does not answer".into(),
+    }));
+    assert!(
+        refused(&not_known)
+            .to_string()
+            .contains("what ended by then is not known"),
+        "{not_known:?}"
+    );
+    let reason = || "Permission denied".to_owned();
+    assert_eq!(
+        *refused(&all_ended(RemoveWorktreeError::HalfRemoved {
+            path: authz(),
+            reason: reason(),
+        })),
+        not_removed(&reason(), &["claude", "docs"], FilesLeft::MaybeNotAll)
+    );
+    let nothing_there = all_ended(RemoveWorktreeError::NothingFound {
+        path: authz(),
+        reason: "its disk may be missing".into(),
+    });
+    assert!(
+        matches!(
+            refused(&nothing_there),
+            RemoveCheckoutError::NotRemoved { ended, .. } if ended.len() == 2
+        ),
+        "{nothing_there:?}"
+    );
+}
+
+#[test]
+fn a_clone_that_cannot_be_read_holds_its_worktrees_all_the_same() {
+    let read = || Input::CloneRead {
+        id: ID,
+        read: Ok(CloneAt {
+            at: Err(ReadWorktreeError::NotRead {
+                path: "/git/kp/main".into(),
+                reason: "bad object HEAD".into(),
+                nested: vec![],
+            }),
+            worktrees: ["/git/kp/authz".into()].into(),
+        }),
+    };
+    let ask = |lose_work: &[&str]| remove("/git/kp/main", WhatToRemove::Clone, lose_work);
+
+    let mut adopted = hub(keeps(vec![workspace("kp/authz")]));
+    hears(&mut adopted, ask(&["/git/kp/main", "/git/kp/authz"]));
+    let holds_one = looks(&mut adopted, read());
+    let mut discovered = hub(KeptWorkspaces::default());
+    hears(&mut discovered, ask(&["/git/kp/main"]));
+    let not_named = looks(&mut discovered, read());
+
+    assert_eq!(
+        *refused(&holds_one),
+        RemoveCheckoutError::HoldsWorkspace {
+            path: "/git/kp/main".into(),
+            workspace: at("kp/authz"),
+        }
+    );
+    let RemoveCheckoutError::ConsentNeeded {
+        to_give_up,
+        worktrees,
+        ..
+    } = refused(&not_named)
+    else {
+        panic!("refused for something else: {not_named:?}");
+    };
+    assert_eq!(to_give_up.not_read[0].reason, "bad object HEAD");
+    assert_eq!(*worktrees, ["/git/kp/authz".into()].into());
+}
+
+/// The factories `kp`, at `/git/kp`, and `docs`, at `/work`.
+fn two_factories() -> Input {
+    let Input::FactoriesStated { mut factories } = stated() else {
+        unreachable!("it states them");
+    };
+    factories.push(HubFactory {
+        name: docs(),
+        directory: Some("/work".into()),
+        ..factories[0].clone()
+    });
+    Input::FactoriesStated { factories }
+}
+
+fn docs() -> FactoryName {
+    FactoryName::new("docs").expect("a factory name")
+}
+
+#[test]
+fn nothing_is_removed_while_the_workspaces_of_another_factory_are_not_known() {
+    let mut hub = hub(KeptWorkspaces::default());
+    let ask = || remove("/git/kp/authz", WhatToRemove::Worktree, &[]);
+    let read = || Input::WorkRead {
+        id: ID,
+        work: vec![Ok(work_at("/git/kp/authz", 0))],
+    };
+
+    hears(&mut hub, ask());
+    hears(&mut hub, two_factories());
+    let came_meanwhile = looks(&mut hub, read());
+    let loading = hears(&mut hub, ask());
+    let error = WorkspaceStoreError {
+        reason: "the disk failed".into(),
+    };
+    let loaded = Input::Loaded {
+        factory: docs(),
+        loaded: Err(error),
+    };
+    hears(&mut hub, loaded);
+    let unavailable = hears(&mut hub, ask());
+
+    let not_loaded = RemoveCheckoutError::NotLoaded { factory: docs() };
+    assert_eq!(*refused(&came_meanwhile), not_loaded);
+    assert_eq!(*refused(&loading), not_loaded);
+    assert!(
+        matches!(
+            refused(&unavailable),
+            RemoveCheckoutError::Unavailable { factory, .. } if *factory == docs()
+        ),
+        "{unavailable:?}"
+    );
+}
+
+#[test]
+fn a_workspace_is_known_by_where_it_really_is() {
+    let of_docs = || {
+        let mut hub = hub(KeptWorkspaces::default());
+        hears(&mut hub, two_factories());
+        let loaded = Ok(keeps(vec![workspace("docs/authz")]));
+        let factory = docs();
+        hears(&mut hub, Input::Loaded { factory, loaded });
+        hub
+    };
+    let read = |worktree: &str| Input::CloneRead {
+        id: ID,
+        read: Ok(CloneAt {
+            at: Ok(work_at("/git/kp/main", 0)),
+            worktrees: [worktree.into()].into(),
+        }),
+    };
+    let removes = |worktree: &str, to: &str| {
+        let mut hub = of_docs();
+        let lose_work = [worktree];
+        hears(
+            &mut hub,
+            remove("/git/kp/main", WhatToRemove::Clone, &lose_work),
+        );
+        looks_through(&mut hub, read(worktree), &[("/work", to)])
+    };
+
+    let elsewhere = removes("/disk/work/authz", "/disk/work");
+    let in_it = removes("/disk/other", "/git/kp/main/work");
+    let another = removes("/disk/other", "/disk/work");
+    let mut itself = of_docs();
+    hears(
+        &mut itself,
+        remove("/git/kp/authz", WhatToRemove::Worktree, &[]),
+    );
+    let work = vec![Ok(work_at("/git/kp/authz", 0))];
+    let itself = looks_through(
+        &mut itself,
+        Input::WorkRead { id: ID, work },
+        &[("/work", "/git/kp")],
+    );
+
+    for refusal in [elsewhere, in_it] {
+        assert_eq!(
+            *refused(&refusal),
+            RemoveCheckoutError::HoldsWorkspace {
+                path: "/git/kp/main".into(),
+                workspace: at("docs/authz"),
+            }
+        );
+    }
+    assert!(matches!(another.as_slice(), [Output::ReadOccupants { .. }]));
+    assert_eq!(
+        *refused(&itself),
+        RemoveCheckoutError::IsWorkspace {
+            path: "/git/kp/authz".into(),
+            workspace: at("docs/authz"),
+        }
+    );
 }
 
 fn broken(address: &str, directory: Option<&str>) -> KeptWorkspaces {

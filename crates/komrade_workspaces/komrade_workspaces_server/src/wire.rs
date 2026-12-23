@@ -1,6 +1,6 @@
 //! The workspaces as they travel: each type of `komrade_workspaces` that the feature shows, as the wire's.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use komrade_workspaces::{self as core, End, Request, WhatToRemove};
@@ -392,7 +392,27 @@ pub(crate) fn removed(removed: core::Removed) -> api::Removed {
     api::Removed {
         path: readable(&removed.path),
         pull_request: removed.merged,
+        left: removed.left.map(|left| api::LeftBehind {
+            path: readable(&left.path),
+            reason: left.reason,
+        }),
     }
+}
+
+pub(crate) fn cleaned(path: PathBuf, cleaned: &core::Cleaned) -> api::Cleaned {
+    api::Cleaned {
+        path,
+        bytes: cleaned.bytes,
+        kept: cleaned.kept.iter().map(|path| readable(path)).collect(),
+    }
+}
+
+fn sessions_there(occupants: BTreeSet<core::Occupant>) -> Vec<api::SessionThere> {
+    let each = occupants.into_iter().map(|it| api::SessionThere {
+        id: it.id,
+        terminal: it.name,
+    });
+    each.collect()
 }
 
 pub(crate) fn remove_error(error: core::RemoveCheckoutError) -> api::RemoveWorktreeError {
@@ -430,13 +450,7 @@ pub(crate) fn remove_error(error: core::RemoveCheckoutError) -> api::RemoveWorkt
         },
         Core::Occupied { path, occupants } => Wire::HoldsSessions {
             path: readable(&path),
-            sessions: occupants
-                .into_iter()
-                .map(|it| api::SessionThere {
-                    id: it.id,
-                    terminal: it.name,
-                })
-                .collect(),
+            sessions: sessions_there(occupants),
         },
         Core::ConsentNeeded {
             path,
@@ -447,9 +461,19 @@ pub(crate) fn remove_error(error: core::RemoveCheckoutError) -> api::RemoveWorkt
             to_give_up: self::to_give_up(*to_give_up),
             worktrees: worktrees.iter().map(|path| readable(path)).collect(),
         },
-        Core::NotRemoved { path, reason } => Wire::NotRemoved {
+        Core::NotRemoved {
+            path,
+            reason,
+            ended,
+            files,
+        } => Wire::NotRemoved {
             path: readable(&path),
             reason,
+            ended: sessions_there(ended),
+            files: match files {
+                core::FilesLeft::All => api::FilesLeft::All,
+                core::FilesLeft::MaybeNotAll => api::FilesLeft::MaybeNotAll,
+            },
         },
     }
 }

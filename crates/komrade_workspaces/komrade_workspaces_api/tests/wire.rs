@@ -4,12 +4,12 @@ use komrade_control_api::{AnyOperation, OperationRequest};
 use komrade_workspaces_api::{
     AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BuildSize, BuildSizeChange, BuildSizes,
     CleanBuildDirectories, Cleaned, Consent, Contents, Discovered, EndWorkspaceError, Ended,
-    FactoryStatus, FactoryTree, FirstSession, Folder, ForgetWorkspace, ForgetWorkspaceError,
-    InFactory, MergedAt, MergedWorktree, NestedRepository, NestedWork, Placement, RemoveClone,
-    RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed, SessionThere, StartWorkspace,
-    StartWorkspaceError, ToGiveUp, Tree, TreeChange, Unfinished, UnfinishedWork, Unknown,
-    UnreadableWorkspace, WorkToLose, Workspace, WorkspaceRepository, WorkspacesOperation, Worktree,
-    WorktreeKind,
+    FactoryStatus, FactoryTree, FilesLeft, FirstSession, Folder, ForgetWorkspace,
+    ForgetWorkspaceError, InFactory, LeftBehind, MergedAt, MergedWorktree, NestedRepository,
+    NestedWork, Placement, RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError,
+    Removed, SessionThere, StartWorkspace, StartWorkspaceError, ToGiveUp, Tree, TreeChange,
+    Unfinished, UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose, Workspace,
+    WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
 };
 use serde_json::json;
 
@@ -669,22 +669,71 @@ fn what_removing_a_worktree_or_a_clone_is_answered_with() {
     ] {
         assert_eq!(serde_json::to_value(error).expect("written"), expected);
     }
+    let half_removed = RemoveWorktreeError::NotRemoved {
+        path: path(),
+        reason: "Permission denied".into(),
+        ended: vec![SessionThere {
+            id: "a1b2c3d4".into(),
+            terminal: "claude".into(),
+        }],
+        files: FilesLeft::MaybeNotAll,
+    };
+    assert_eq!(
+        serde_json::to_value(&half_removed).expect("written"),
+        json!({
+            "error": "not-removed",
+            "path": "/git/kp/main",
+            "reason": "Permission denied",
+            "ended": [{ "id": "a1b2c3d4", "terminal": "claude" }],
+            "files": "maybe-not-all",
+        })
+    );
+    assert_eq!(
+        half_removed.to_string(),
+        "`/git/kp/main` was not removed: Permission denied. These sessions had ended by then: claude. Some of its \
+         files may be gone: ask again to go on"
+    );
+    let untouched = json!({ "error": "not-removed", "path": "/git/kp/main", "reason": "locked" });
+    let read: RemoveWorktreeError = serde_json::from_value(untouched.clone()).expect("read");
+    assert_eq!(serde_json::to_value(read).expect("written"), untouched);
     let merged = Removed {
         path: path(),
         pull_request: Some(12),
+        left: None,
     };
     assert_eq!(
         serde_json::to_value(merged).expect("written"),
         json!({ "path": "/git/kp/main", "pull_request": 12 })
     );
-    let cleaned = Cleaned {
+    let with_a_rest = Removed {
         path: path(),
-        bytes: 4096,
+        pull_request: None,
+        left: Some(LeftBehind {
+            path: "/git/kp/.main.cloning-x1Yz".into(),
+            reason: "Permission denied".into(),
+        }),
     };
     assert_eq!(
-        serde_json::to_value(cleaned).expect("written"),
-        json!({ "path": "/git/kp/main", "bytes": 4096 })
+        serde_json::to_value(with_a_rest).expect("written"),
+        json!({
+            "path": "/git/kp/main",
+            "left": { "path": "/git/kp/.main.cloning-x1Yz", "reason": "Permission denied" },
+        })
     );
+    for (kept, expected) in [
+        (vec![], json!({ "path": "/git/kp/main", "bytes": 4096 })),
+        (
+            vec!["/git/kp/main/target".into()],
+            json!({ "path": "/git/kp/main", "bytes": 4096, "kept": ["/git/kp/main/target"] }),
+        ),
+    ] {
+        let cleaned = Cleaned {
+            path: path(),
+            bytes: 4096,
+            kept,
+        };
+        assert_eq!(serde_json::to_value(cleaned).expect("written"), expected);
+    }
     let readable = ForgetWorkspaceError::Readable {
         workspace: "kp/main".parse().expect("an address"),
     };

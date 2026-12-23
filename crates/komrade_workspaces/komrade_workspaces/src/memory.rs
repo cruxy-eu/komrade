@@ -1,16 +1,16 @@
 //! The contracts of workspaces in memory: for tests, and for `komrade-dev`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use komrade_kernel::{BranchName, FactoryName, RemoteUrl, WorkspaceAddress};
 
 use crate::contracts::{
-    BuildDirectoriesError, Checkouts, CloneAt, HeadAt, KeptWorkspaces, MakeCloneError,
-    MakeWorktreeError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken,
-    UnreadableWorkspace, WorkAt, WorkToLose, WorkspaceStore, WorkspaceStoreError, WorkspaceStores,
-    WorktreeToMake,
+    BuildDirectoriesError, Checkouts, Cleaned, CloneAt, HeadAt, KeptWorkspaces, LeftBehind,
+    MakeCloneError, MakeWorktreeError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError,
+    Taken, UnreadableWorkspace, WorkAt, WorkToLose, WorkspaceStore, WorkspaceStoreError,
+    WorkspaceStores, WorktreeToMake,
 };
 use crate::discovered::{FoundCheckouts, FoundWorktree, WorktreeKind};
 use crate::workspace::Workspace;
@@ -320,7 +320,7 @@ impl Checkouts for MemoryCheckouts {
         });
         Ok(CloneAt {
             worktrees: of_clone.map(|it| it.path.clone()).collect(),
-            at,
+            at: Ok(at),
         })
     }
 
@@ -328,18 +328,26 @@ impl Checkouts for MemoryCheckouts {
         &self,
         clone: &CloneToRemove,
         _: &Path,
-    ) -> Result<(), RemoveWorktreeError> {
+    ) -> Result<Option<LeftBehind>, RemoveWorktreeError> {
         self.worktrees()
             .retain(|it| !it.path.starts_with(&clone.path));
-        Ok(())
+        Ok(None)
+    }
+
+    async fn resolve(&self, paths: &BTreeSet<PathBuf>) -> BTreeMap<PathBuf, PathBuf> {
+        let each = paths.iter().map(|path| (path.clone(), path.clone()));
+        each.collect()
     }
 
     async fn measure_build_directories(&self, path: &Path) -> Result<u64, BuildDirectoriesError> {
         Ok(self.built().get(path).copied().unwrap_or_default())
     }
 
-    async fn clean_build_directories(&self, path: &Path) -> Result<u64, BuildDirectoriesError> {
-        Ok(self.built().remove(path).unwrap_or_default())
+    async fn clean_build_directories(&self, path: &Path) -> Result<Cleaned, BuildDirectoriesError> {
+        Ok(Cleaned {
+            bytes: self.built().remove(path).unwrap_or_default(),
+            kept: BTreeSet::new(),
+        })
     }
 
     async fn remove_if_empty(&self, _: &Path) {}

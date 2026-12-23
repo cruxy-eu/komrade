@@ -30,13 +30,13 @@ use komrade_git::{
 };
 use komrade_kernel::{BranchName, RemoteUrl};
 use komrade_workspaces::{
-    AtPath, BranchStart, BuildDirectoriesError, Checkouts, CloneAt, CloneToRemove, FoundBareClone,
-    FoundCheckouts, FoundWorktree, HeadAt, IfWorkIsLost, MakeCloneError, MakeWorktreeError,
-    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, WorkAt, WorkToLose,
-    WorktreeKind, WorktreeToMake, WorktreeToRemove,
+    AtPath, BranchStart, BuildDirectoriesError, Checkouts, Cleaned, CloneAt, CloneToRemove,
+    FoundBareClone, FoundCheckouts, FoundWorktree, HeadAt, IfWorkIsLost, LeftBehind,
+    MakeCloneError, MakeWorktreeError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError,
+    Taken, WorkAt, WorkToLose, WorktreeKind, WorktreeToMake, WorktreeToRemove,
 };
 
-use crate::cut_off::{AtWork, Begun, CutOff, Gone, remove_all_but_its_link};
+use crate::cut_off::{AtWork, Begun, CutOff, Gone, real, remove_all_but_its_link};
 use crate::nested::{first_not_named, read_nested_in};
 
 /// [`Checkouts`] on this machine's disk.
@@ -144,18 +144,30 @@ impl Checkouts for GitCheckouts {
         &self,
         clone: &CloneToRemove,
         within: &Path,
-    ) -> Result<(), RemoveWorktreeError> {
+    ) -> Result<Option<LeftBehind>, RemoveWorktreeError> {
         let (to_remove, within) = (clone.clone(), within.to_path_buf());
         tokio::task::spawn_blocking(move || whole_clone::remove(&to_remove, &within))
             .await
             .unwrap_or_else(|error| Err(not_removed(&clone.path, error)))
     }
 
+    async fn resolve(&self, paths: &BTreeSet<PathBuf>) -> BTreeMap<PathBuf, PathBuf> {
+        let paths = paths.clone();
+        let resolved = tokio::task::spawn_blocking(move || {
+            let each = paths.into_iter().map(|path| (path.clone(), real(&path)));
+            each.collect()
+        });
+        resolved.await.unwrap_or_else(|error| {
+            tracing::error!(%error, "paths were not resolved");
+            BTreeMap::new()
+        })
+    }
+
     async fn measure_build_directories(&self, path: &Path) -> Result<u64, BuildDirectoriesError> {
         of_build_directories(path, build_directories::measure).await
     }
 
-    async fn clean_build_directories(&self, path: &Path) -> Result<u64, BuildDirectoriesError> {
+    async fn clean_build_directories(&self, path: &Path) -> Result<Cleaned, BuildDirectoriesError> {
         of_build_directories(path, build_directories::clean).await
     }
 
@@ -168,10 +180,10 @@ impl Checkouts for GitCheckouts {
 }
 
 /// Runs `work` on the build directories of the worktree at `path`, where it may wait for the disk.
-async fn of_build_directories(
+async fn of_build_directories<T: Send + 'static>(
     path: &Path,
-    work: fn(&Path) -> Result<u64, BuildDirectoriesError>,
-) -> Result<u64, BuildDirectoriesError> {
+    work: fn(&Path) -> Result<T, BuildDirectoriesError>,
+) -> Result<T, BuildDirectoriesError> {
     let worktree = path.to_path_buf();
     tokio::task::spawn_blocking(move || work(&worktree))
         .await
@@ -728,7 +740,7 @@ fn remove(worktree: &WorktreeToRemove, within: &Path) -> Result<(), RemoveWorktr
             holds_no_other(path, nested)?;
             return remove_all_but_its_link(path)
                 .and_then(|()| std::fs::remove_dir_all(path))
-                .map_err(|error| not_removed(path, error));
+                .map_err(|error| half_removed(path, error));
         }
     };
     if clone.starts_with(path) {
@@ -763,7 +775,7 @@ fn remove(worktree: &WorktreeToRemove, within: &Path) -> Result<(), RemoveWorktr
     }
     begun
         .clear(&clone)
-        .map_err(|error| not_removed(path, error))
+        .map_err(|error| half_removed(path, error))
 }
 
 /// Whether the worktree at `path` holds no other repository than those of `nested`.
@@ -810,6 +822,13 @@ fn not_read(path: &Path, reason: impl ToString) -> ReadTakenError {
 fn not_made(worktree: &WorktreeToMake, reason: impl ToString) -> MakeWorktreeError {
     MakeWorktreeError::NotMade {
         path: worktree.path.clone(),
+        reason: reason.to_string(),
+    }
+}
+
+fn half_removed(path: &Path, reason: impl ToString) -> RemoveWorktreeError {
+    RemoveWorktreeError::HalfRemoved {
+        path: path.into(),
         reason: reason.to_string(),
     }
 }
