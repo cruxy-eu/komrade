@@ -264,7 +264,11 @@ Built so far:
 
 - `komrade_daemon` has its name.
 - The feature `sessions` has its live state, and starts, renames and ends a session, each with its place and its name, in a directory that `komrade_machine` is handed.
-  Which directory is which place is handed in by the host, which nothing does until the sessions are connected to the workspaces: until then a session has the place it was started with, or none.
+- The host tells the feature `sessions` which directory is which workspace, and a session whose worktree is adopted keeps that place.
+- A workspace that was made gets its first session, my shell.
+- Archiving and removing a workspace [ends its sessions](domains/workspaces.md#the-life-of-a-workspace) before its worktrees go.
+  All of them, whether an agent is busy or not, until [step B1](#b1-hooks-and-status).
+- `komrade session rm`, `komrade stop`, and `d` on a session in the picker, end only the session when its worktree is adopted: the workspace and its worktree stay.
 - The feature `workspaces`, its three crates, and the daemon that mounts it over the archive and `komrade_workspaces_git`.
   The fleet tells it of every factory, and it [searches](domains/workspaces.md#how-a-worktree-is-found) their directories.
 - `komrade workspace adopt`.
@@ -272,12 +276,6 @@ Built so far:
 
 Still to build, next to the rest of what it delivers:
 
-- The host tells the feature `sessions` which directory is which workspace.
-- Archiving and removing a workspace [ends its sessions](architecture/control-plane.md#the-operations-of-workspaces).
-  All of them, whether an agent is busy or not, until [step B1](#b1-hooks-and-status).
-  Until then nothing may call either.
-- `komrade session rm`, and `d` on a session in the picker, end only the session when its worktree is adopted: the workspace and its worktree stay.
-  Today they remove the worktree with it.
 - `komrade factory rm` refuses while the factory has a workspace left, before [step A6](#a6-the-clients).
   Until then the workspaces of a factory that was removed stay kept, and are there again when it is declared again.
 
@@ -323,6 +321,7 @@ Which emulator is [open](open-questions.md#the-terminal-emulator).
 Delivers:
 
 - `komrade_agents`: Claude Code and Codex as data, used by `komrade_sessions_server`.
+- A first session with an agent, a model and a brief, which is started also when the event that a workspace was made [is lost](architecture/events.md#the-routes).
 - `komrade agent <cli>` and `komrade hook`: an agent started by komrade has its hooks, komrade's skill and the address of its session when it has one, for that session alone.
 - The [status](domains/sessions.md#status) of a session in the live state of `sessions`, and the roll-up of its workspace, which the inbox works out: the glyphs in HQ's sidebar and in the picker, and the default order by what needs me.
 

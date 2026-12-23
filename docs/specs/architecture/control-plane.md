@@ -606,10 +606,11 @@ The stream carries review's state to its clients, and the bus carries what happe
   A worktree to `forget` that is there after all stays: the answer is `consent-needed` when it holds work, or `found-again` when it holds none.
   One in `lose_work` that is not found is not forgotten.
 - **An operation goes on when its client stops waiting**, and the live state says what comes of it.
-- **`archive-workspace` and `remove-workspace` know nothing of sessions yet.**
-  They will end every session of the workspace, whether its agent is busy or not.
-  They remove the directory of a workspace also when a session runs in it, until `WorkspaceArchived` and `WorkspaceRemoved` are routed to `sessions` and end its sessions, later in [step A5](../plan.md#a5-the-feature-and-the-host).
-  Until then no client calls them, and `komrade` has no command for them.
+- **`archive-workspace` and `remove-workspace` end every session of the workspace first**, whether its agent is busy or not.
+  After `consent-needed` and `found-again`, as those are answered before anything goes, every session still runs.
+  When a session does not end, the answer is `not-ended`, with the reason, and every worktree is still there.
+  A tmux session that I started there by hand goes on, and the answer does not name it.
+  No client calls them yet, and `komrade` has no command for them.
 - **A daemon whose fleet does not run answers `503`** to each of them: which factories there are is not known.
   It logs why, and serves everything else.
 

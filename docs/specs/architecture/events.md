@@ -57,6 +57,7 @@ What asks and gets an answer stays a contract, and is no event:
 
 | It stays | Because |
 |---|---|
+| The workspaces ask for the sessions of a workspace to end before its worktrees go: `Occupants`, which the host fills with the sessions. | The worktrees wait for the answer, and stay when a session does not end. An event may be lost, and nobody answers one. |
 | The control server tells review how many follow: `FollowersChanged`, `ChangeFollowersChanged`. | It is a count of connections, and no fact of the domain. It is told already: nothing polls. |
 | Review orders a feed: `work`, `rest`, `look_at`, `look_for_merges`, `ask_now`. | They are outputs that the server carries out. `look_at` and `look_for_merges` hand over the whole set, so twice is harmless, and an event that is lost would not be. |
 | Review orders its clones: `Fetch`, answered by `Fetched` or `FetchFailed`. | An order and its answer. The fact that follows is an event: `HeadFetched`. |
@@ -159,7 +160,7 @@ flowchart LR
 - **The host routes.**
   `komrade_daemon` holds one function that takes every event and says which input of which feature it becomes.
   It is an exhaustive `match`: a new event does not compile until the host says what happens to it, even when that is nothing.
-  Today every event of review ends in an empty arm: nothing listens until a second feature exists.
+  Today every event of review ends in an empty arm: nothing listens to one yet.
 - **A reaction is an input.**
   What a feature does about another feature's event goes through its own `handle`, like everything else it does.
 - **The app has a root too.**
@@ -221,10 +222,11 @@ Every other event goes to the journal, or to nobody.
 | Event | Of | Becomes an input of | So that |
 |---|---|---|---|
 | `DirectoryStated`: the fleet directory changed | `fleet` | `workspaces` | The workspaces know every factory that this machine is the hub of, with its directory. It is whole, so a later one makes up for one that was missed. As the daemon starts, the host reads the directory from the fleet, and hands it over before anything is served. Built. |
+| `TreeStated`: the tree of the factories changed | `workspaces` | `sessions` | The sessions know which directory is which workspace, and keep the place of a session whose worktree was adopted. Built. |
 | `TreeStated`: the tree of the factories changed | `workspaces` | `review` | Review hears the branches of each workspace and their heads, as `BranchesStated`, and its inbox states a row for each workspace, with the branches of its stack. This replaces the daemon's own `CheckoutReporter`. |
 | `SessionsStated`: the sessions of this machine changed | `sessions` | `review` | Its inbox lists each session under the row of its workspace, with its agent and its status, and works out the [roll-up](../domains/sessions.md#status) of the workspace. A free session is listed apart. Review hears nothing of it: a session names no branch. |
-| `WorkspaceMade`, with a first session | `workspaces` | `sessions` | The machine of the workspace starts that session in its directory, with the agent, the model and the brief it names. |
-| `WorkspaceArchived`, `WorkspaceRemoved` | `workspaces` | `sessions` | The sessions of the workspace end. |
+| `WorkspaceMade`, with a first session | `workspaces` | `sessions` | The machine of the workspace starts that session in its directory, with the agent, the model and the brief it names. Built for my shell. When the event is lost the workspace has no session, and opening it starts one. Before a first session has a brief, in [step B1](../plan.md#b1-hooks-and-status), it must not get lost. |
+| `WorkspaceArchived`, `WorkspaceRemoved` | `workspaces` | `sessions` | The sessions that were started in it meanwhile end. The others ended before its worktrees went, through [a contract](#six-ways-one-part-tells-another). Built. |
 | `ChangeReviewed` | `review` | `orchestration` | A [verdict](#verdicts) completes the task of the change, or dispatches it again. |
 | `SessionStatusChanged`, `SessionEnded` | `sessions` | `orchestration` | A worker whose turn ended while its dispatch is open is [supervised](../domains/orchestration.md#supervision). |
 | `TaskReady` | `orchestration` | `komrades` | The Komrade that works the board of the factory wakes with the task, when it has that trigger. |
