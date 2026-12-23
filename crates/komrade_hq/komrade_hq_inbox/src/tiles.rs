@@ -2,7 +2,7 @@
 //!
 //! A tile is what I select. What it opens is one of its repositories, by the name of that row.
 
-use komrade_review_api::{Group, Inbox, Row};
+use komrade_review_api::{Group, Row};
 
 use crate::arrange::{self, Attached, Line, Listing, is_unread};
 
@@ -80,11 +80,14 @@ fn is_repository_of(child: &Row, row: &Row) -> bool {
     row.branch().is_none() && below == Some(child.title.as_str())
 }
 
-/// The tiles that are drawn, in the order of the list. What is in a collapsed folder is not.
-pub(crate) fn drawn<'a>(inbox: &'a Inbox, listing: Listing<'_>) -> Vec<Tile<'a>> {
-    arrange::listed(inbox, listing)
-        .into_iter()
-        .flat_map(|(group, items)| arrange::lines(group, &items, listing))
+/// The tiles that are drawn of the `listed` groups, in the order of the list. What is in a collapsed folder is not.
+pub(crate) fn drawn<'a>(
+    listed: &[arrange::ListedGroup<'a>],
+    listing: Listing<'_>,
+) -> Vec<Tile<'a>> {
+    listed
+        .iter()
+        .flat_map(|(group, items)| arrange::lines(group, items, listing))
         .filter_map(|line| match line {
             Line::Item { item, .. } => Some(item),
             Line::Folder { .. } => None,

@@ -49,7 +49,10 @@ pub(super) fn menu(
     });
     let drawn_in = theme.clone();
     let lines = Lines {
-        count: worktrees.len(),
+        names: worktrees
+            .iter()
+            .map(|worktree| worktree.row.as_str().to_owned().into())
+            .collect(),
         all: open.all,
         at: open.at,
         line: Rc::new(move |at| line(&worktrees[at], &drawn_in)),

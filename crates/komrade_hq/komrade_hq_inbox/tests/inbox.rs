@@ -2517,3 +2517,45 @@ fn a_worktree_that_nobody_was_asked_to_adopt_is_selected_as_it_is() {
     let tile = tiles(inbox.view()).find(|tile| tile.selected);
     assert_eq!(tile.map(|tile| tile.kind), Some(TileKind::NotAdopted));
 }
+
+#[test]
+fn a_menu_goes_with_its_line_when_the_only_worktree_that_the_search_finds_becomes_a_tile() {
+    let mut inbox = with_not_adopted();
+    let query = "retry".to_owned();
+    command(&mut inbox, InboxCommand::Search { query });
+    command(&mut inbox, InboxCommand::KeepSearch);
+    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
+    assert!(inbox.view().not_adopted.is_some());
+
+    let busy = with(
+        not_adopted("0.19/fix_retry", "fix/retry", UNREAD),
+        a_session(),
+    );
+    let rows = vec![
+        aged("main", 1, READ),
+        busy,
+        not_adopted("notes", "notes", READ),
+    ];
+    let platform = group("factory:platform", "platform", rows);
+    let events = inbox.handle(
+        InboxInput::Review(group_changed(SECOND_REVISION, platform)),
+        morning(),
+    );
+    assert!(events.contains(&InboxEvent::MenuLeft), "{events:?}");
+    assert_eq!(line(&inbox), None);
+    assert_eq!(inbox.view().not_adopted, None);
+}
+
+#[test]
+fn enter_chooses_nothing_when_the_worktree_i_was_at_is_gone() {
+    let mut inbox = with_not_adopted();
+    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
+    assert_eq!(in_the_menu(&inbox).1, Some("0.19/fix_retry"));
+
+    stated_as_adopted(&mut inbox);
+    assert_eq!(in_the_menu(&inbox), (vec!["notes"], None));
+    assert_eq!(command(&mut inbox, InboxCommand::ChooseNotAdopted), []);
+
+    command(&mut inbox, InboxCommand::NextNotAdopted);
+    assert_eq!(in_the_menu(&inbox).1, Some("notes"));
+}

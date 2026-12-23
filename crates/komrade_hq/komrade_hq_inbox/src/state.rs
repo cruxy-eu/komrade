@@ -14,7 +14,7 @@ use crate::apart::{Apart, Worktree};
 use crate::arrange::{self, ChangedIn, DisplayOptions, Filter, FolderId, Listing, Show};
 use crate::keymap::{self, Repositories, Searching, Session};
 use crate::tiles;
-use crate::view::{self, InboxView};
+use crate::view::{self, GroupView, InboxView};
 
 /// A message of the live stream of review.
 pub type InboxMessage = StreamMessage<Inbox, InboxChange>;
@@ -168,6 +168,8 @@ pub struct InboxState {
     /// Whether the menu of Display options is open.
     menu: Menu,
     not_adopted: Option<NotAdopted>,
+    /// The inbox as it is listed, worked out again when the inbox changes and not for each input.
+    apart: Apart,
     adoptions: Adoptions,
     /// The folders that I collapsed, for as long as the window is open.
     collapsed: BTreeSet<FolderId>,
@@ -204,6 +206,7 @@ impl InboxState {
             display,
             menu: Menu::default(),
             not_adopted: None,
+            apart: Apart::default(),
             adoptions: Adoptions::default(),
             collapsed: BTreeSet::new(),
             now: Timestamp::default(),
@@ -219,11 +222,14 @@ impl InboxState {
     /// The age of each item is judged at `now`: an item drops out of the window of time with the input after.
     pub fn handle(&mut self, input: InboxInput, now: Timestamp) -> Vec<InboxEvent> {
         let mut events = Vec::new();
-        self.keeping_the_selection(|inbox| inbox.now = now);
+        if !matches!(input, InboxInput::Review(_)) {
+            self.keeping_the_selection(|inbox| inbox.now = now);
+        }
         match input {
             InboxInput::Review(message) => {
                 let sources = self.inbox.sources.clone();
                 self.keeping_the_selection(|inbox| {
+                    inbox.now = now;
                     inbox.take(message);
                     inbox.expand_around_the_selection();
                 });
@@ -241,8 +247,16 @@ impl InboxState {
         if let Some(adopted) = self.adoptions.settle(&self.inbox) {
             self.select_the_chosen(adopted, &mut events);
         }
-        self.close_the_menu_of_none(&mut events);
-        let (view, mut selected) = view::of(self);
+        let (mut view, mut selected) = view::of(self);
+        // The menu is at its line, so it goes with it.
+        let groups = &view.groups;
+        let closed = view
+            .not_adopted
+            .take_if(|menu| !has_a_line(groups, &menu.group));
+        if closed.is_some() {
+            self.not_adopted = None;
+            events.push(InboxEvent::MenuLeft);
+        }
         self.view = view;
         if let (Some(now), Some(before)) = (&mut selected, &self.said)
             && now.row == before.row
@@ -319,8 +333,19 @@ impl InboxState {
     }
 
     /// The inbox, and apart from it the worktrees that are behind the line of their factory.
-    pub(crate) fn apart(&self) -> Apart {
-        Apart::of(&self.inbox, self.selected.as_deref())
+    pub(crate) fn apart(&self) -> &Apart {
+        &self.apart
+    }
+
+    fn put_the_selection_at(&mut self, row: Option<String>) {
+        self.selected = row;
+        if self.apart.changes_with(self.selected.as_deref()) {
+            self.take_apart();
+        }
+    }
+
+    fn take_apart(&mut self) {
+        self.apart = Apart::of(&self.inbox, self.selected.as_deref());
     }
 
     pub(crate) fn search(&self) -> Option<&str> {
@@ -339,8 +364,8 @@ impl InboxState {
     fn selectable(&self) -> Vec<Selectable> {
         let words = self.words();
         let listing = self.listing(&words);
-        let apart = self.apart();
-        let tiles = tiles::drawn(&apart.inbox, listing);
+        let arranged = arrange::arranged(&self.apart.inbox, listing);
+        let tiles = tiles::drawn(&arranged.listed, listing);
         let mut selectable: Vec<Selectable> = tiles
             .iter()
             .map(|tile| Selectable {
@@ -349,7 +374,7 @@ impl InboxState {
                 opens_first: tile.opens_first().id.clone(),
             })
             .collect();
-        if arrange::left_out(&apart.inbox, listing).0 > 0 {
+        if arranged.left_out.0 > 0 {
             selectable.push(Selectable {
                 id: LEFT_OUT.to_owned(),
                 opens: vec![LEFT_OUT.to_owned()],
@@ -402,6 +427,7 @@ impl InboxState {
                 }
             }
         }
+        self.take_apart();
     }
 
     fn run(&mut self, command: InboxCommand, events: &mut Vec<InboxEvent>) {
@@ -510,7 +536,8 @@ impl InboxState {
             }
             InboxCommand::SearchNotAdopted { query } => {
                 if let Some(open) = &mut self.not_adopted {
-                    open.menu.search(query);
+                    let left = self.apart.behind(&open.group, &arrange::words(&query));
+                    open.menu.search(query, &names(&left));
                 }
             }
             InboxCommand::NextNotAdopted => self.step_in_the_menu(1),
@@ -547,7 +574,7 @@ impl InboxState {
     }
 
     fn open_not_adopted(&mut self, group: String, events: &mut Vec<InboxEvent>) {
-        if self.not_adopted.is_some() || self.apart().behind(&group, &[]).is_empty() {
+        if self.not_adopted.is_some() || !has_a_line(&self.view.groups, &group) {
             return;
         }
         let query = match self.words().is_empty() {
@@ -555,21 +582,10 @@ impl InboxState {
             false => self.search.clone().unwrap_or_default(),
         };
         self.menu = Menu::Closed;
-        self.not_adopted = Some(NotAdopted {
-            group,
-            menu: SearchMenu::searching(query),
-        });
+        let left = self.apart.behind(&group, &arrange::words(&query));
+        let menu = SearchMenu::searching(query, &names(&left));
+        self.not_adopted = Some(NotAdopted { group, menu });
         events.push(InboxEvent::MenuEntered);
-    }
-
-    /// Closes the menu when the last worktree behind its line left.
-    fn close_the_menu_of_none(&mut self, events: &mut Vec<InboxEvent>) {
-        if let Some(open) = &self.not_adopted
-            && self.apart().behind(&open.group, &[]).is_empty()
-        {
-            self.not_adopted = None;
-            events.push(InboxEvent::MenuLeft);
-        }
     }
 
     /// The worktrees that the menu lists, or none while it is closed.
@@ -578,7 +594,7 @@ impl InboxState {
             .as_ref()
             .map(|open| {
                 let words = arrange::words(open.menu.query());
-                self.apart().behind(&open.group, &words)
+                self.apart.behind(&open.group, &words)
             })
             .unwrap_or_default()
     }
@@ -606,18 +622,19 @@ impl InboxState {
     /// Selects the worktree that I chose, `row`, when the list has a tile for it. It reads nothing: choosing one to
     /// adopt is not looking at what changed in it.
     fn select_the_chosen(&mut self, row: String, events: &mut Vec<InboxEvent>) {
-        let before = self.selected.replace(row.clone());
+        let before = self.selected.clone();
+        self.put_the_selection_at(Some(row.clone()));
         self.expand_around_the_selection();
         let selectable = self.selectable();
         let tile = selectable
             .iter()
             .find(|it| it.id == row || it.opens.contains(&row));
         let Some(tile) = tile else {
-            self.selected = before;
+            self.put_the_selection_at(before);
             return;
         };
         if !tile.opens.contains(&row) {
-            self.selected = Some(tile.opens_first.clone());
+            self.put_the_selection_at(Some(tile.opens_first.clone()));
         }
         self.selected_by = SelectedBy::Itself;
         events.push(InboxEvent::ChosenSelected);
@@ -650,7 +667,7 @@ impl InboxState {
     /// Selects the listed row that I chose.
     fn select(&mut self, row: String) {
         self.adoptions.leave_the_selection();
-        self.selected = Some(row);
+        self.put_the_selection_at(Some(row));
         self.selected_by = SelectedBy::Me;
     }
 
@@ -699,15 +716,22 @@ impl InboxState {
         }
         self.selected_by = SelectedBy::Itself;
         let Some(last) = selectable.len().checked_sub(1) else {
-            self.selected = None;
+            self.put_the_selection_at(None);
             return;
         };
         let stays = was
             .as_ref()
             .and_then(|(_, id)| selectable.iter().find(|it| it.id == *id));
         let at = was.as_ref().map_or(0, |(at, _)| *at).min(last);
-        self.selected = Some(stays.unwrap_or(&selectable[at]).opens_first.clone());
+        self.put_the_selection_at(Some(stays.unwrap_or(&selectable[at]).opens_first.clone()));
     }
+}
+
+/// Whether the line of `group` is in the list.
+fn has_a_line(groups: &[GroupView], group: &str) -> bool {
+    groups
+        .iter()
+        .any(|it| it.id == group && it.not_adopted.is_some())
 }
 
 /// What names each of `worktrees` in the menu.

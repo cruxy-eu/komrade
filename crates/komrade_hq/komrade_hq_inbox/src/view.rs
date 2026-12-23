@@ -1,5 +1,7 @@
 //! What the window shows of the inbox now, worked out from its state: plain values that the view draws.
 
+use std::collections::BTreeMap;
+
 use komrade_hq_shell::RowId;
 use komrade_kernel::SessionId;
 use komrade_review_api::{Adoption, Checks, Concern, Group, ReadState, Row, Source};
@@ -352,31 +354,29 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
     let display = inbox.display();
     let listing = inbox.listing(&words);
     let apart = inbox.apart();
-    let listed = arrange::listed(&apart.inbox, listing);
-    let (items_left_out, unread_left_out) = arrange::left_out(&apart.inbox, listing);
-    let items_under = |filter: Filter| {
-        let listing = Listing {
-            filter,
-            ..inbox.listing(&words)
-        };
-        arrange::listed(&apart.inbox, listing)
-            .iter()
-            .map(|(_, items)| items.len())
-            .sum()
-    };
-    let line_of = |group: &Group| not_adopted(&apart, group, listing, inbox.adoptions());
+    let arranged = arrange::arranged(&apart.inbox, listing);
+    let listed = &arranged.listed;
+    let (items_left_out, unread_left_out) = arranged.left_out;
+    let mut lines: BTreeMap<&str, NotAdoptedView> = apart
+        .inbox
+        .groups
+        .iter()
+        .filter_map(|group| {
+            let line = not_adopted(apart, group, listing, inbox.adoptions())?;
+            Some((group.id.as_str(), line))
+        })
+        .collect();
     let mut groups: Vec<GroupView> = listed
         .iter()
         .map(|(group, items)| GroupView {
-            not_adopted: line_of(group),
+            not_adopted: lines.remove(group.id.as_str()),
             ..group_view(group, items, listing)
         })
         .collect();
     // A factory with no tile to list is there for its line, unless only what is unread is listed and nothing behind it is.
     for group in &apart.inbox.groups {
-        let is_listed = groups.iter().any(|listed| listed.id == group.id);
-        let line = line_of(group).filter(|line| {
-            !is_listed && (inbox.filter() == Filter::All || !words.is_empty() || line.dot.is_some())
+        let line = lines.remove(group.id.as_str()).filter(|line| {
+            inbox.filter() == Filter::All || !words.is_empty() || line.dot.is_some()
         });
         groups.extend(line.map(|line| GroupView {
             not_adopted: Some(line),
@@ -422,8 +422,8 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
         crumbs: crumbs(selected.as_ref()),
         strip: selected.as_ref().map(strip),
         filter: inbox.filter(),
-        unread: items_under(Filter::Unread),
-        all: items_under(Filter::All),
+        unread: arranged.unread,
+        all: arranged.all,
         display: DisplayView {
             options: display,
             open: inbox.menu() == Menu::Open,
@@ -452,7 +452,7 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
             let names: Vec<&str> = worktrees.iter().map(|it| it.row.as_str()).collect();
             NotAdoptedMenu {
                 group: open.group.clone(),
-                all: apart.behind(&open.group, &[]).len(),
+                all: apart.count(&open.group),
                 query: open.menu.query().to_owned(),
                 at: open.menu.at(&names),
                 worktrees,

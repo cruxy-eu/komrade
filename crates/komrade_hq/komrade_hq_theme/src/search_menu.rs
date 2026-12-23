@@ -54,8 +54,9 @@ pub struct Place {
 
 /// What a menu shows.
 pub struct Lines {
-    /// How many the search leaves.
-    pub count: usize,
+    /// What names each line that the search leaves. A click is on a line by its name, so one that moves away under the
+    /// mouse while I press it is not another one chosen.
+    pub names: Rc<[SharedString]>,
     /// How many there are without a search.
     pub all: usize,
     /// The one I am at.
@@ -139,7 +140,7 @@ impl SearchMenu {
                     .min_w_0()
                     .child(Input::new(&self.field).appearance(false).bordered(false)),
             );
-        let (top, in_sight) = placed(place, lines.count, lines.all);
+        let (top, in_sight) = placed(place, lines.names.len(), lines.all);
         let panel = div()
             .id("search-menu")
             .occlude()
@@ -193,13 +194,13 @@ impl SearchMenu {
 
     fn lines(&self, lines: Lines, theme: &Theme, on: &OnMenuInput) -> AnyElement {
         let Lines {
-            count,
+            names,
             at,
             line,
             none,
             ..
         } = lines;
-        if count == 0 {
+        if names.is_empty() {
             return div()
                 .h(px(LINE_HEIGHT))
                 .flex()
@@ -211,12 +212,12 @@ impl SearchMenu {
         }
         let on = Rc::clone(on);
         let (select, hover) = (theme.select, theme.hover);
-        uniform_list("lines", count, move |range, _, _| {
+        uniform_list("lines", names.len(), move |range, _, _| {
             range
                 .map(|place| {
                     let on = Rc::clone(&on);
                     div()
-                        .id(place)
+                        .id(names[place].clone())
                         .h(px(LINE_HEIGHT))
                         .w_full()
                         .flex()

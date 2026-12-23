@@ -733,3 +733,53 @@ fn a_worktree_that_i_choose_is_adopted_and_selecting_it_then_reads_nothing() {
     let reads = |effect: &Effect| matches!(effect, Effect::MarkRead { .. });
     assert!(!effects.iter().any(reads), "{effects:?}");
 }
+
+#[test]
+fn a_workspace_of_two_repositories_marks_the_one_read_that_it_is_at_and_the_other_when_i_go_there()
+{
+    const HEAD: &str = "1111111111111111111111111111111111111111";
+    let mut hq = Hq::new();
+    let now = komrade_hq_inbox::fixtures::as_of();
+    hq.handle(Input::Review(fixtures::snapshot()), now);
+    let view = hq.view().inbox.clone();
+    let mut tiles = view.groups.iter().flat_map(|group| group.tiles());
+    let workspace = tiles
+        .find(|tile| tile.lines.len() == 2)
+        .expect("a workspace of two repositories");
+    let named = komrade_hq_inbox::fixtures::changes();
+    let change_of = |row: &RowId| {
+        let mut named = named.iter();
+        let named = named.find(|named| named.row == *row);
+        named.expect("a repository names a change").change.clone()
+    };
+    let changes: Vec<ChangeRef> = workspace
+        .lines
+        .iter()
+        .map(|line| change_of(&line.id))
+        .collect();
+    let row = workspace.id.clone();
+    for change in &changes {
+        let message = unread_at(HEAD, HEAD);
+        let change = change.clone();
+        let said = hq.handle(Input::Change { change, message }, now);
+        assert_eq!(said, [], "nobody opened it");
+    }
+
+    let mut read_by = |command: InboxCommand| -> Vec<ChangeRef> {
+        let effects = hq.handle(Input::Command(Command::Inbox(command)), now);
+        let read = effects.into_iter().filter_map(|effect| match effect {
+            Effect::MarkRead { change, .. } => Some(change),
+            _ => None,
+        });
+        read.collect()
+    };
+    let first = read_by(InboxCommand::SelectRow { row: row.clone() });
+    let again = read_by(InboxCommand::SelectRow { row });
+    let second = read_by(InboxCommand::NextRepository);
+
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert_eq!(again, []);
+    assert_eq!(second.len(), 1, "{second:?}");
+    assert_ne!(first, second);
+    assert!(changes.contains(&first[0]) && changes.contains(&second[0]));
+}

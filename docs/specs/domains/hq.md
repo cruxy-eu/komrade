@@ -167,6 +167,8 @@ They are behind one line at the end of the factory, whatever folders they are in
 - **A click on the line, or `U`, opens a menu at it that I search by typing.**
   Its field has the keys at once.
   `U` opens the one of the factory I am in, and otherwise the first.
+- **When the worktree I am at goes, I am at none until I move or type**, so `⏎` never adopts another one than I saw.
+- **The menu goes with its line**, and the keys go back.
 - **Typing keeps the worktrees that have every word, in any order**, as the search of the inbox does, and the menu says so when there is none.
   `↑` and `↓` move, `⏎` chooses, and `esc` or a click beside it closes it and gives the keys back to where they were.
 - **It has a largest height and scrolls**, and draws only what is in sight.
@@ -176,7 +178,7 @@ They are behind one line at the end of the factory, whatever folders they are in
 - **Once it is adopted, the tile of the workspace is there and selected**, unless I selected another one meanwhile.
   The inbox's own stream brings it, under the same row, so the app follows no workspaces for it.
   Adopting is not reading: nothing is marked read until I open the tile myself.
-- **A refusal is said above the list, in the words of the daemon**, until I dismiss it or choose again, and the worktree stays in the menu.
+- **A refusal is said under the list, in the words of the daemon**, until I dismiss it or choose again, and the worktree stays in the menu.
   When no daemon answers, or an older one that cannot adopt, it says that.
   An adoption whose sessions were not kept yet did happen, and says its warning there.
 - **The line counts all of them, whatever their age and whether they are read**, because it is one line.

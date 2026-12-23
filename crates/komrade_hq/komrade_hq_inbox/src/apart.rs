@@ -11,10 +11,12 @@ use crate::tiles;
 use crate::view::WorktreeLine;
 
 /// The inbox without the worktrees that are behind a line, and those by their group.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Apart {
     pub(crate) inbox: Inbox,
     behind: BTreeMap<String, Vec<Row>>,
+    /// The row that stays only because it is selected.
+    kept: Option<String>,
 }
 
 /// A worktree behind the line of its factory.
@@ -38,7 +40,31 @@ impl Apart {
                 behind.insert(group.id.clone(), quiet);
             }
         }
-        Self { inbox, behind }
+        let kept = selected.filter(|selected| {
+            arrange::every_row(&inbox).any(|row| row.id == *selected && is_quiet(row, None))
+        });
+        let kept = kept.map(str::to_owned);
+        Self {
+            inbox,
+            behind,
+            kept,
+        }
+    }
+
+    /// Whether it is another one once `selected` is the selected row.
+    pub(crate) fn changes_with(&self, selected: Option<&str>) -> bool {
+        self.kept.as_deref() != selected
+            && (self.kept.is_some()
+                || self
+                    .behind
+                    .values()
+                    .flatten()
+                    .any(|row| Some(row.id.as_str()) == selected))
+    }
+
+    /// How many worktrees are behind the line of `group`.
+    pub(crate) fn count(&self, group: &str) -> usize {
+        self.behind.get(group).map_or(0, Vec::len)
     }
 
     /// The worktrees behind the line of `group` that have every one of `words`, as a search of the inbox reads a row,

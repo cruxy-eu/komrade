@@ -9,6 +9,7 @@ use gpui::{
     AnyElement, Div, FontWeight, IntoElement, MouseButton, Pixels, ScrollHandle, SharedString,
     Stateful, Svg, div, point, prelude::*, px,
 };
+use komrade_hq_shell::RowId;
 use komrade_hq_theme::bits::kbd;
 use komrade_hq_theme::{Icon, Theme};
 
@@ -209,6 +210,55 @@ fn bring_in_sight(scroll: &ScrollHandle, slot: &Slot<'_>) {
     let bottom = slot.top + slot.above + slot.height + ROOM;
     let scrolled = (-f32::from(offset.y)).max(bottom - room).min(top);
     scroll.set_offset(point(offset.x, px(-scrolled)));
+}
+
+/// The tiles that are in sight, each with how far its top is below the top of the list as it is seen, the first one
+/// first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InSight(Vec<(RowId, f32)>);
+
+/// What is in sight of `inbox`, or nothing before the list was drawn.
+pub(super) fn what_is_in_sight(scroll: &ScrollHandle, inbox: &InboxView) -> InSight {
+    let room = f32::from(scroll.bounds().size.height);
+    InSight(tiles_in_sight(inbox, -f32::from(scroll.offset().y), room))
+}
+
+/// Scrolls `scroll` so that the first tile that was in sight is where it was, now that the list is `inbox`. When that
+/// one is gone, the next one is.
+pub(super) fn keep_in_sight(scroll: &ScrollHandle, before: &InSight, inbox: &InboxView) {
+    let room = f32::from(scroll.bounds().size.height);
+    if let Some(scrolled) = scrolled_to_keep(before, inbox, room) {
+        scroll.set_offset(point(scroll.offset().x, px(-scrolled)));
+    }
+}
+
+fn tiles_in_sight(inbox: &InboxView, scrolled: f32, room: f32) -> Vec<(RowId, f32)> {
+    if room <= 0. {
+        return Vec::new();
+    }
+    let slots = slots(inbox);
+    let in_sight = in_sight(&slots, scrolled, scrolled + room).iter();
+    in_sight
+        .filter_map(|slot| match slot.what {
+            What::Tile(tile) => Some((tile.id.clone(), slot.top + slot.above - scrolled)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// How far the list is scrolled when it is `inbox` and what was in sight stays where it was, as far as the ends of the
+/// list allow. None when nothing of that is left.
+fn scrolled_to_keep(InSight(before): &InSight, inbox: &InboxView, room: f32) -> Option<f32> {
+    let slots = slots(inbox);
+    let top_of = |id: &RowId| {
+        let mut slots = slots.iter();
+        let slot = slots.find(|slot| matches!(slot.what, What::Tile(tile) if tile.id == *id))?;
+        Some(slot.top + slot.above)
+    };
+    let scrolled = before
+        .iter()
+        .find_map(|(id, below)| Some(top_of(id)? - below))?;
+    Some(scrolled.min(height(&slots) - room).max(0.))
 }
 
 /// The list, of which only what is in sight is drawn.
@@ -707,5 +757,62 @@ mod tests {
         let last = &drawn[drawn.len() - 1];
         assert!(last.top + last.above + last.height >= to);
         assert!(in_sight(&slots, height(&slots) + 1., height(&slots) + 2.).is_empty());
+    }
+
+    const SCROLLED: f32 = 300.;
+    const ROOM_OF_THE_LIST: f32 = 400.;
+
+    fn seen(inbox: &InboxView, scrolled: f32) -> Vec<(RowId, f32)> {
+        tiles_in_sight(inbox, scrolled, ROOM_OF_THE_LIST)
+    }
+
+    /// Asserts that `tile` is where it was once the list, scrolled by [`SCROLLED`] before, is `after`.
+    fn assert_stays(before: &InboxView, after: &InboxView, tile: &(RowId, f32)) {
+        let in_sight = InSight(seen(before, SCROLLED));
+        let scrolled = scrolled_to_keep(&in_sight, after, ROOM_OF_THE_LIST).unwrap();
+        let now = seen(after, scrolled);
+        let (_, below) = now.iter().find(|(id, _)| *id == tile.0).expect("in sight");
+        assert!((below - tile.1).abs() < 0.01, "{below} and {}", tile.1);
+    }
+
+    #[test]
+    fn the_first_tile_in_sight_stays_where_it_is_when_tiles_above_it_come_and_go() {
+        let inbox = listing_all();
+        let before = inbox.view();
+        let first = seen(before, SCROLLED).remove(0);
+        let above = before.groups[0].lines[0].clone();
+        assert!(!matches!(&above, LineView::Tile(tile) if tile.id == first.0));
+
+        let mut with_one_less = before.clone();
+        with_one_less.groups[0].lines.remove(0);
+        assert_stays(before, &with_one_less, &first);
+
+        let mut with_one_more = before.clone();
+        let LineView::Tile(mut new) = above else {
+            panic!("the list starts with a tile");
+        };
+        new.id = RowId::new("new");
+        with_one_more.groups[0].lines.insert(0, LineView::Tile(new));
+        assert_stays(before, &with_one_more, &first);
+    }
+
+    #[test]
+    fn the_next_tile_stays_when_the_first_in_sight_goes_and_an_empty_list_keeps_nothing() {
+        let inbox = listing_all();
+        let before = inbox.view();
+        let in_sight = seen(before, SCROLLED);
+        let mut after = before.clone();
+        for group in &mut after.groups {
+            group
+                .lines
+                .retain(|line| !matches!(line, LineView::Tile(tile) if tile.id == in_sight[0].0));
+        }
+        assert_stays(before, &after, &in_sight[1]);
+
+        let empty = InboxView::default();
+        assert_eq!(
+            scrolled_to_keep(&InSight(in_sight), &empty, ROOM_OF_THE_LIST),
+            None
+        );
     }
 }

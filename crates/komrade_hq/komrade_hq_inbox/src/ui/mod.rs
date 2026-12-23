@@ -27,6 +27,7 @@ use crate::view::InboxView;
 
 pub use list::WIDTH;
 pub use strip::strip;
+pub use tiles::InSight;
 
 /// What a click or a key of the view does: it runs a command of the inbox.
 pub type Run = Rc<dyn Fn(InboxCommand, &mut Window, &mut App)>;
@@ -146,6 +147,17 @@ impl InboxPane {
             }
         }
         self.menu_was_open.set(view.not_adopted.is_some());
+    }
+
+    /// What is in sight of the list, which shows `view`.
+    pub fn in_sight(&self, view: &InboxView) -> InSight {
+        tiles::what_is_in_sight(&self.rows, view)
+    }
+
+    /// Keeps what was in sight where it was, now that the list shows `view`: a tile does not move under my mouse
+    /// because the ones above it changed.
+    pub fn keep_in_sight(&self, before: &InSight, view: &InboxView) {
+        tiles::keep_in_sight(&self.rows, before, view);
     }
 
     /// Scrolls the list to the selected tile. The one under a menu that is open stays where it is.

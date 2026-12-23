@@ -65,12 +65,6 @@ pub(super) fn list(
                 .then(|| search(pane, around.focus, theme, run)),
         )
         .children(notice.map(|notice| self::notice(notice, around.connection, theme)))
-        .children(
-            inbox
-                .adoption
-                .as_ref()
-                .map(|notice| adoption(notice, theme, run)),
-        )
         .child(match inbox.empty {
             None => rows.into_any_element(),
             Some(Empty::NoRows) => {
@@ -92,6 +86,13 @@ pub(super) fn list(
                 )
                 .into_any_element(),
         })
+        // Under the list, so that no tile moves when it comes or goes.
+        .children(
+            inbox
+                .adoption
+                .as_ref()
+                .map(|notice| adoption(notice, theme, run)),
+        )
         .child(sources(inbox, theme, around.now, around.zone))
         .children(
             inbox
@@ -404,7 +405,7 @@ fn adoption(notice: &AdoptionNotice, theme: &Theme, run: &Run) -> impl IntoEleme
         .gap(px(10.))
         .px(px(12.))
         .py(px(8.))
-        .border_b_1()
+        .border_t_1()
         .border_color(theme.line)
         .bg(soft)
         .text_size(theme.small_size)

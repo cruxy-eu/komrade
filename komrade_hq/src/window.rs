@@ -136,7 +136,7 @@ impl HqWindow {
             cx.subscribe_in(menu, window, Self::field_changed),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
-                    this.take(Input::WindowActivated, Utc::now(), cx);
+                    this.arrive(Input::WindowActivated, Utc::now(), window, cx);
                 }
             }),
             cx.observe_window_bounds(window, Self::measure),
@@ -168,13 +168,13 @@ impl HqWindow {
                     Feed::FixturesWithoutFactory => fixtures::snapshot_without_factory_at(now),
                     _ => fixtures::snapshot_at(now),
                 };
-                this.take(Input::Review(inbox), now, cx);
+                this.arrive(Input::Review(inbox), now, window, cx);
                 let changes = match feed {
                     Feed::LargeFixtures => fixtures::large_changes(),
                     _ => fixtures::changes(),
                 };
                 for said in changes {
-                    this.take(said, Utc::now(), cx);
+                    this.arrive(said, Utc::now(), window, cx);
                 }
             }
             Feed::Review {
@@ -187,19 +187,14 @@ impl HqWindow {
                 this._inputs = Some(cx.spawn_in(window, async move |this, cx| {
                     while let Some((input, at)) = inputs.next().await {
                         let taken = this.update_in(cx, |this, window, cx| {
-                            let focus = this.hq.focus();
-                            this.take(input, at, cx);
-                            // A menu closes by itself when nothing is left in it.
-                            if this.hq.focus() != focus {
-                                this.place_the_keys(window, cx);
-                            }
+                            this.arrive(input, at, window, cx);
                         });
                         if taken.is_err() {
                             return;
                         }
                     }
                 }));
-                this.take(Input::WindowOpened, Utc::now(), cx);
+                this.arrive(Input::WindowOpened, Utc::now(), window, cx);
             }
         }
         this.measure(window, cx);
@@ -228,20 +223,36 @@ impl HqWindow {
         let columns = (room / column).floor() as u32;
         if self.columns != Some(columns) {
             self.columns = Some(columns);
-            self.take(Input::CodeResized { columns }, Utc::now(), cx);
+            self.arrive(Input::CodeResized { columns }, Utc::now(), window, cx);
         }
     }
 
-    /// Hands one input to the state, and does what it asks.
-    fn take(&mut self, input: Input, at: Timestamp, cx: &mut Context<Self>) {
-        for effect in self.hq.handle(input, at) {
+    /// Takes in an input that is no command of mine: what the daemon said, or what happened to the window. The tiles
+    /// in sight stay where they are, and the keys go where the state has them when it moved them.
+    fn arrive(&mut self, input: Input, at: Timestamp, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = self.hq.focus();
+        let in_sight = self.inbox.in_sight(self.hq.view().inbox);
+        let effects = self.hq.handle(input, at);
+        self.inbox.keep_in_sight(&in_sight, self.hq.view().inbox);
+        self.run_effects(effects, at, cx);
+        // A click may have put the keys in a field that the state hears of next, so they are left alone otherwise.
+        if self.hq.focus() != focus {
+            self.inbox.show(self.hq.view().inbox, window, cx);
+            self.place_the_keys(window, cx);
+        }
+    }
+
+    /// Does what the state asks.
+    fn run_effects(&mut self, effects: Vec<Effect>, at: Timestamp, cx: &mut Context<Self>) {
+        for effect in effects {
             match effect {
                 Effect::Keep(settings) => self.kept.keep(settings),
                 Effect::Copy { text } => cx.write_to_clipboard(ClipboardItem::new_string(text)),
                 Effect::ShowSelected => self.inbox.show_the_selected(self.hq.view().inbox),
                 Effect::AdoptWorktree { row, .. } if self.effects.is_none() => {
                     if let Some(outcome) = self.adopting.outcome() {
-                        self.take(Input::Adoption { row, outcome }, at, cx);
+                        let effects = self.hq.handle(Input::Adoption { row, outcome }, at);
+                        self.run_effects(effects, at, cx);
                     }
                 }
                 effect => {
@@ -261,7 +272,9 @@ impl HqWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.take(Input::Command(command), Utc::now(), cx);
+        let now = Utc::now();
+        let effects = self.hq.handle(Input::Command(command), now);
+        self.run_effects(effects, now, cx);
         // The code is as wide as the window is, less the file tree when that is shown, in its font at its zoom.
         self.measure(window, cx);
         let view = self.hq.view();
@@ -420,5 +433,66 @@ impl Render for HqWindow {
                             .child(parts::hints(&view.hints, &theme)),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
+    use gpui_component::Root;
+    use komrade_hq_theme::theme;
+
+    use super::*;
+
+    /// A window over the fixtures, in memory.
+    fn window(cx: &mut TestAppContext) -> (Entity<HqWindow>, VisualTestContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            theme::init(cx);
+        });
+        let mut opened = None;
+        let root = cx.add_window(|window, cx| {
+            let view = cx.new(|cx| HqWindow::new(Feed::Fixtures, KeptIn::Nowhere, window, cx));
+            opened = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let cx = VisualTestContext::from_window(root.into(), cx);
+        cx.run_until_parked();
+        (opened.expect("the window opened"), cx)
+    }
+
+    fn selected(hq: &HqWindow) -> Option<String> {
+        let groups = &hq.hq.view().inbox.groups;
+        let mut tiles = groups.iter().flat_map(|group| group.tiles());
+        tiles
+            .find(|tile| tile.selected)
+            .map(|tile| tile.id.to_string())
+    }
+
+    #[gpui::test]
+    fn a_menu_that_a_message_closes_gives_the_keys_back_to_the_window(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        cx.simulate_keystrokes("u");
+        cx.update(|window, cx| {
+            let hq = hq.read(cx);
+            assert_eq!(hq.hq.focus(), Focus::Menu);
+            assert_eq!(hq.inbox.has_the_keys(window, cx), Some(Focus::Menu));
+        });
+
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                let now = Utc::now();
+                let without_the_line = Input::Review(fixtures::snapshot_without_factory_at(now));
+                hq.arrive(without_the_line, now, window, cx);
+                assert_eq!(hq.hq.focus(), Focus::Commands);
+                assert!(hq.focus.is_focused(window));
+            });
+        });
+        cx.run_until_parked();
+
+        let before = cx.update(|_, cx| selected(hq.read(cx)));
+        cx.simulate_keystrokes("j");
+        let after = cx.update(|_, cx| selected(hq.read(cx)));
+        assert_ne!(before, after, "a key is a command again");
     }
 }

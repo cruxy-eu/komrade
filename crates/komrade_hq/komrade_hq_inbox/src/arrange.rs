@@ -227,27 +227,20 @@ pub(crate) struct Listing<'a> {
     pub(crate) now: Timestamp,
 }
 
-/// What a filter does to an item: keep it, or leave it out, and why.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Verdict {
-    Listed,
-    /// The filter, Display options or a search leaves it out.
-    Out,
-    /// It is kept but for its age: the time filter leaves it out.
-    TooOld,
+/// An item that Display options and the words of a search keep.
+#[derive(Debug, Clone, Copy)]
+struct Kept {
+    /// Whether `Unread` keeps it too.
+    under_unread: bool,
+    /// Whether the time filter keeps it too.
+    in_time: bool,
 }
 
 impl Listing<'_> {
-    /// What the listing does to `item` of `group`. A search looks past the time filter.
-    fn keeps(&self, group: &Group, item: &Row) -> Verdict {
+    /// What `Unread` and the time filter do to `item` of `group`, or none when anything else leaves it out. A search
+    /// looks past the time filter.
+    fn keeps(&self, group: &Group, item: &Row) -> Option<Kept> {
         let rows = with_rows_under(item);
-        let holds_the_selection = rows
-            .iter()
-            .any(|row| Some(row.id.as_str()) == self.selected);
-        let filtered = match self.filter {
-            Filter::All => true,
-            Filter::Unread => holds_the_selection || rows.iter().any(|row| is_unread(row)),
-        };
         let shown = match self.show {
             Show::Everything => true,
             Show::WithPullRequest => rows.iter().any(|row| row.pull_request().is_some()),
@@ -255,16 +248,18 @@ impl Listing<'_> {
         let found = rows
             .iter()
             .any(|row| has_words(group, item, row, self.words));
-        if !(filtered && shown && found) {
-            return Verdict::Out;
+        if !(shown && found) {
+            return None;
         }
+        let holds_the_selection = rows
+            .iter()
+            .any(|row| Some(row.id.as_str()) == self.selected);
         let searching = !self.words.is_empty();
         let recent = self.changed_in.keeps(item.changed_at, self.now);
-        if searching || recent || holds_the_selection {
-            Verdict::Listed
-        } else {
-            Verdict::TooOld
-        }
+        Some(Kept {
+            under_unread: holds_the_selection || rows.iter().any(|row| is_unread(row)),
+            in_time: searching || recent || holds_the_selection,
+        })
     }
 
     /// Whether `item` is listed only because a search looks past the time filter.
@@ -273,33 +268,64 @@ impl Listing<'_> {
     }
 }
 
-/// The groups that are listed, each with the items that the filter, Display options and the words of a search
-/// keep, the newest first: in a group, the item that changed last is on top, and the group with the newest item
-/// comes first. Two items or groups that changed at the same moment are listed by their title, and one with no
-/// moment comes last. Under an item nothing is ordered by time. A group with no item left is not listed.
-pub(crate) fn listed<'a>(inbox: &'a Inbox, listing: Listing<'_>) -> Vec<(&'a Group, Vec<&'a Row>)> {
-    let mut groups: Vec<(&Group, Vec<&Row>)> = inbox
-        .groups
-        .iter()
-        .map(|group| {
-            let mut items: Vec<&Row> = group
-                .rows
-                .iter()
-                .filter(|item| listing.keeps(group, item) == Verdict::Listed)
-                .collect();
-            items.sort_by(|one, other| {
-                newest_first(one.changed_at, other.changed_at)
-                    .then_with(|| one.title.cmp(&other.title))
-            });
-            (group, items)
-        })
-        .filter(|(_, items)| !items.is_empty())
-        .collect();
+/// A group with its items that are listed.
+pub(crate) type ListedGroup<'a> = (&'a Group, Vec<&'a Row>);
+
+/// What a listing makes of the inbox.
+#[derive(Debug)]
+pub(crate) struct Arranged<'a> {
+    /// The groups that are listed, each with the items that the filter, Display options and the words of a search
+    /// keep, the newest first: in a group, the item that changed last is on top, and the group with the newest item
+    /// comes first. Two items or groups that changed at the same moment are listed by their title, and one with no
+    /// moment comes last. Under an item nothing is ordered by time. A group with no item left is not listed.
+    pub(crate) listed: Vec<ListedGroup<'a>>,
+    /// How many items the time filter leaves out, that every other part of the listing keeps, and how many of them
+    /// are unread.
+    pub(crate) left_out: (usize, usize),
+    /// How many items `Unread` lists, and how many `All` does, whichever is in effect.
+    pub(crate) unread: usize,
+    pub(crate) all: usize,
+}
+
+/// Goes through the inbox once, and says what `listing` makes of it.
+pub(crate) fn arranged<'a>(inbox: &'a Inbox, listing: Listing<'_>) -> Arranged<'a> {
+    let mut arranged = Arranged {
+        listed: Vec::new(),
+        left_out: (0, 0),
+        unread: 0,
+        all: 0,
+    };
+    for group in &inbox.groups {
+        let mut items: Vec<&Row> = Vec::new();
+        for item in &group.rows {
+            let Some(kept) = listing.keeps(group, item) else {
+                continue;
+            };
+            let filtered = listing.filter == Filter::All || kept.under_unread;
+            let unread = usize::from(kept.under_unread);
+            if kept.in_time {
+                arranged.all += 1;
+                arranged.unread += unread;
+                if filtered {
+                    items.push(item);
+                }
+            } else if filtered {
+                arranged.left_out.0 += 1;
+                arranged.left_out.1 += unread;
+            }
+        }
+        items.sort_by(|one, other| {
+            newest_first(one.changed_at, other.changed_at).then_with(|| one.title.cmp(&other.title))
+        });
+        if !items.is_empty() {
+            arranged.listed.push((group, items));
+        }
+    }
     let newest = |items: &[&Row]| items.iter().filter_map(|item| item.changed_at).max();
-    groups.sort_by(|(one, its), (other, theirs)| {
+    arranged.listed.sort_by(|(one, its), (other, theirs)| {
         newest_first(newest(its), newest(theirs)).then_with(|| one.title.cmp(&other.title))
     });
-    groups
+    arranged
 }
 
 /// What names a folder of the list: the group it is in, and its path in that group, the outermost folder first.
@@ -388,26 +414,6 @@ fn add_lines<'a>(
 /// The newest moment first, and no moment last.
 fn newest_first(one: Option<Timestamp>, other: Option<Timestamp>) -> std::cmp::Ordering {
     other.cmp(&one)
-}
-
-/// How many items the time filter leaves out, that every other part of the listing keeps, and how many of them
-/// are unread.
-pub(crate) fn left_out(inbox: &Inbox, listing: Listing<'_>) -> (usize, usize) {
-    let too_old: Vec<&Row> = inbox
-        .groups
-        .iter()
-        .flat_map(|group| {
-            group
-                .rows
-                .iter()
-                .filter(move |item| listing.keeps(group, item) == Verdict::TooOld)
-        })
-        .collect();
-    let unread = too_old
-        .iter()
-        .filter(|item| with_rows_under(item).iter().any(|row| is_unread(row)))
-        .count();
-    (too_old.len(), unread)
 }
 
 /// The folders around the row `row`, the outermost first: the ones of the item it is, or is under.
