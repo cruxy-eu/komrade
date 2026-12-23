@@ -10,7 +10,9 @@ use komrade_hq_change::{
     FilesView, Fold, FolderPath, HIGHLIGHTED_UP_TO_LINES, KEYMAP, Layout, LineKind, LineRange,
     SPLIT_FROM_COLUMNS, Subject, Syntax, TreeRow, UnseenLines, fixtures,
 };
-use komrade_hq_shell::{ChangeRef, FilePath, Focus, Hint, HintKind, RowId, command_for};
+use komrade_hq_shell::{
+    ChangeRef, FilePath, Focus, Hint, HintKind, RowId, SelectedBy, command_for,
+};
 use komrade_review_api::{ChangeContent, ChangeFiles, ChangedFile, ContentChange, FilesAtHead};
 
 const GREETING_ROW: &str = "worktree:/work/acme/widgets/greeting";
@@ -159,7 +161,10 @@ fn showing(subject: Subject) -> ChangeState {
 }
 
 fn show(change: &mut ChangeState, subject: Subject) -> Vec<ChangeEvent> {
-    change.handle(ChangeInput::Show(subject))
+    change.handle(ChangeInput::Show {
+        subject,
+        by: SelectedBy::Me,
+    })
 }
 
 fn changed(patch: &str) -> ChangedFiles {

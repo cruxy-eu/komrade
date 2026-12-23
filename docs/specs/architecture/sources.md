@@ -180,6 +180,7 @@ Review joins on one thing: the branch that is attached to a row.
   As decided then it made no row of a group; since 2026-12-07 one that is in no such stack has [an item of its own](../domains/changes.md#a-change-with-no-checkout).
 - **A row that is stated under an item, at any depth, and names a branch of its stack, is the row of that branch.**
   So a child workspace is under the branch it is stacked on, in the stack of its parent.
+  The inbox works out its title where it ends up: under a row from another folder it starts with its own.
 - **Nothing is stacked on a branch whose base nobody knows.**
   `main` is one, and every branch of a repository would hang under it otherwise.
 - **A row with no branch passes through as it was stated.**

@@ -341,6 +341,7 @@ gmq
 - **The row keeps its name when a worktree is adopted**: it is named after the directory, so my selection stays, and the read mark is the change's.
   Where somebody else's checkout is in the directory of a workspace, that one keeps the name and a row of its own.
 - **An archived workspace has no row**, and its children are listed where they would be without it.
+  Its worktree does not come back as a loose one, also while the overview still has it: with a factory, a worktree whose directory is gone has no row.
 - **A worktree of a factory that is not adopted is listed in the factory too**, in its folder.
   One that is inside the directory of a workspace has a row beside it, `main/nested`.
 - **A workspace that is not finished says so in a badge**: `being made`, `being removed` or `not finished`.
@@ -364,6 +365,7 @@ gmq
 Today the daemon's `CheckoutReporter` states the rows: it is told the tree of the workspaces, and reads the sessions and the heads itself.
 A worktree that is in no factory is a row as before the factories: in the group of its project of `[projects.*]`, or of its directory.
 Without a factory every row is one of those.
+When the daemon starts, its first statement may come before it knows the factories: a row then moves once from the group of its project to its factory.
 It states them when the tree or the data of the overview changed, and reads what happens in a session from tmux itself.
 Until [step A6](../plan.md#a6-the-clients) a session is an attachment of its workspace and no row, one in a plain directory is not listed, a worktree that is not adopted is listed once the overview knows it, and the row of a workspace attaches the branch that is checked out alone.
 

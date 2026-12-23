@@ -7,7 +7,7 @@ use komrade_hq_inbox::{
     KEYMAP, LEFT_OUT, LeftOut, LineView, RowIcon, RowView, SearchView, SelectedRow, SessionView,
     Show, StackView, fixtures,
 };
-use komrade_hq_shell::{ChangeRef, Focus, RowId, UnreadCounts, command_for};
+use komrade_hq_shell::{ChangeRef, Focus, RowId, SelectedBy, UnreadCounts, command_for};
 use komrade_kernel::SessionId;
 use komrade_review_api::{
     Attachment, Checks, Concern, Group, Inbox, InboxChange, PullRequest, ReadState, Row, Source,
@@ -139,11 +139,12 @@ fn command(inbox: &mut InboxState, command: InboxCommand) -> Vec<InboxEvent> {
     inbox.handle(InboxInput::Command(command), morning())
 }
 
-/// What the rest of the app knows of a selected row that names no branch.
-fn selected_row(row: &str) -> InboxEvent {
+/// What the rest of the app hears of a selected row that names no branch.
+fn selected_row(row: &str, by: SelectedBy) -> InboxEvent {
     InboxEvent::Selected(Some(SelectedRow {
         row: RowId::new(row),
         change: None,
+        by,
     }))
 }
 
@@ -198,7 +199,7 @@ fn a_snapshot_selects_its_first_row_and_says_so() {
         morning(),
     );
 
-    assert_eq!(events, [selected_row("one")]);
+    assert_eq!(events, [selected_row("one", SelectedBy::Itself)]);
     let view = inbox.view();
     assert_eq!(listed(view), ["one", "two"]);
     assert_eq!(selected(view), Some("one"));
@@ -240,14 +241,17 @@ fn the_rows_under_a_row_are_drawn_as_a_tree() {
     );
 }
 
-/// The lines of the list as they are drawn, each after the columns before it: a folder by its name with `/`, and `+` with
-/// how many items it holds while it is collapsed, and a row by its title.
+/// The lines of the list as they are drawn, each after the columns before it: a folder by its name with `/`, `+` with
+/// how many items it holds while it is collapsed, and `*` when one of them is unread, and a row by its title.
 fn drawn(view: &InboxView) -> Vec<String> {
     let line = |line: &LineView| match line {
         LineView::Folder(folder) => {
             let hidden = match folder.folding {
                 Folding::Expanded => String::new(),
-                Folding::Collapsed => format!(" +{}", folder.items),
+                Folding::Collapsed => {
+                    let dot = folder.dot.map(|_| " *").unwrap_or_default();
+                    format!(" +{}{dot}", folder.items)
+                }
             };
             format!("{}{}/{hidden}", "  ".repeat(folder.depth), folder.name)
         }
@@ -344,8 +348,13 @@ fn a_folder_is_never_selected_and_what_it_collapses_is_passed_over() {
     command(&mut inbox, folder(&["0.19"]));
     assert_eq!(
         drawn(inbox.view()),
-        ["0.19/ +2", "docs", "releases/ +2"],
-        "it says how many items it holds, at any depth"
+        ["0.19/ +2 *", "docs", "releases/ +2 *"],
+        "it says how many items it holds, at any depth, and that one of them is unread"
+    );
+    assert_eq!(
+        inbox.view().groups[0].count,
+        6,
+        "the group counts every row, drawn or not"
     );
     assert_eq!(
         selected(inbox.view()),
@@ -388,6 +397,111 @@ fn a_search_finds_a_row_by_its_folder_and_looks_into_a_collapsed_one() {
         searched("releases fix"),
         ["releases/", "  0.18/", "    fix"]
     );
+}
+
+#[test]
+fn a_collapsed_folder_with_nothing_unread_in_it_has_no_dot() {
+    let mut inbox = holding(vec![group(
+        WIDGETS_GROUP,
+        "widgets",
+        vec![
+            aged("docs", 1, UNREAD),
+            in_folders(&["0.19"], aged("main", 2, READ)),
+        ],
+    )]);
+
+    command(&mut inbox, folder(&["0.19"]));
+
+    assert_eq!(drawn(inbox.view()), ["docs", "0.19/ +1"]);
+}
+
+#[test]
+fn a_search_that_ends_expands_the_folders_around_the_row_it_is_on() {
+    let cleared = InboxCommand::Search {
+        query: String::new(),
+    };
+    for ending in [InboxCommand::CloseSearch, cleared] {
+        let mut inbox = with_folders();
+        command(&mut inbox, folder(&["0.19"]));
+        command(&mut inbox, folder(&["releases", "0.18"]));
+        command(&mut inbox, folder(&["releases"]));
+        let query = "fix".to_owned();
+        command(&mut inbox, InboxCommand::Search { query });
+        assert_eq!(selected(inbox.view()), Some("fix"));
+
+        let ended = command(&mut inbox, ending);
+
+        assert!(
+            !ended
+                .iter()
+                .any(|event| matches!(event, InboxEvent::Selected(_))),
+            "the selection stays: {ended:?}"
+        );
+        assert_eq!(selected(inbox.view()), Some("fix"));
+        assert_eq!(
+            drawn(inbox.view()),
+            [
+                "0.19/ +2 *",
+                "docs",
+                "releases/",
+                "  0.18/",
+                "    fix",
+                "  notes",
+            ],
+            "and what I collapsed elsewhere stays collapsed"
+        );
+    }
+}
+
+#[test]
+fn a_selected_row_that_comes_into_a_collapsed_folder_expands_it() {
+    let scratch = || aged("scratch", 1, READ);
+    let main = || in_folders(&["0.19"], aged("main", 2, READ));
+    let mut inbox = holding(vec![group(
+        WIDGETS_GROUP,
+        "widgets",
+        vec![scratch(), main()],
+    )]);
+    command(&mut inbox, folder(&["0.19"]));
+    assert_eq!(selected(inbox.view()), Some("scratch"));
+
+    let adopted = vec![in_folders(&["0.19"], scratch()), main()];
+    let events = inbox.handle(
+        InboxInput::Review(group_changed(
+            SECOND_REVISION,
+            group(WIDGETS_GROUP, "widgets", adopted),
+        )),
+        morning(),
+    );
+
+    assert_eq!(events, []);
+    assert_eq!(selected(inbox.view()), Some("scratch"));
+    assert_eq!(drawn(inbox.view()), ["0.19/", "  scratch", "  main"]);
+}
+
+#[test]
+fn a_selection_that_a_collapsed_folder_moves_is_not_mine_until_i_select_it() {
+    let mut inbox = with_folders();
+    let main = InboxCommand::SelectRow {
+        row: RowId::new("main"),
+    };
+    assert_eq!(
+        command(&mut inbox, main),
+        [selected_row("main", SelectedBy::Me)]
+    );
+
+    assert_eq!(
+        command(&mut inbox, folder(&["0.19"])),
+        [selected_row("notes", SelectedBy::Itself)]
+    );
+    let notes = || InboxCommand::SelectRow {
+        row: RowId::new("notes"),
+    };
+    assert_eq!(
+        command(&mut inbox, notes()),
+        [selected_row("notes", SelectedBy::Me)]
+    );
+    assert_eq!(command(&mut inbox, notes()), [], "it is said once");
 }
 
 #[test]
@@ -888,17 +1002,25 @@ fn closing_a_search_puts_the_keys_back_in_the_list() {
 #[test]
 fn the_selection_that_moves_is_said_once_with_the_change_that_its_row_names() {
     let mut inbox = holding(login_and_scratch());
-    let login = InboxEvent::Selected(Some(SelectedRow {
-        row: RowId::new(LOGIN),
-        change: Some(change_ref("feat/login")),
-    }));
+    let login = || {
+        InboxEvent::Selected(Some(SelectedRow {
+            row: RowId::new(LOGIN),
+            change: Some(change_ref("feat/login")),
+            by: SelectedBy::Me,
+        }))
+    };
 
+    assert_eq!(
+        command(&mut inbox, InboxCommand::PreviousRow),
+        [login()],
+        "it was selected by itself, and now by me"
+    );
     assert_eq!(command(&mut inbox, InboxCommand::PreviousRow), []);
     assert_eq!(
         command(&mut inbox, InboxCommand::NextRow),
-        [selected_row(STACKED_ON_LOGIN)]
+        [selected_row(STACKED_ON_LOGIN, SelectedBy::Me)]
     );
-    assert_eq!(command(&mut inbox, InboxCommand::PreviousRow), [login]);
+    assert_eq!(command(&mut inbox, InboxCommand::PreviousRow), [login()]);
 }
 
 #[test]
@@ -933,6 +1055,7 @@ fn a_selected_row_that_comes_to_name_a_change_is_said_again_and_so_is_a_selectio
         [InboxEvent::Selected(Some(SelectedRow {
             row: RowId::new(SCRATCH),
             change: Some(change_ref("feat/scratch")),
+            by: SelectedBy::Itself,
         }))]
     );
 
@@ -975,7 +1098,7 @@ fn a_pull_request_on_a_row_that_names_no_branch_is_in_no_repository_that_the_row
         morning(),
     );
 
-    assert_eq!(events, [selected_row(SCRATCH)]);
+    assert_eq!(events, [selected_row(SCRATCH, SelectedBy::Itself)]);
     assert_eq!(
         inbox.view().strip.as_ref().and_then(|strip| strip.number),
         Some(7),
@@ -1104,6 +1227,7 @@ fn display_options_show_only_the_items_with_a_pull_request_and_say_what_changed(
             InboxEvent::Selected(Some(SelectedRow {
                 row: RowId::new("has one under it"),
                 change: None,
+                by: SelectedBy::Itself,
             })),
         ]
     );

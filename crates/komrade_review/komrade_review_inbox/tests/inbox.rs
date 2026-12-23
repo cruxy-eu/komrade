@@ -335,7 +335,6 @@ fn an_item_is_in_its_folders_and_a_row_under_it_is_where_the_item_is() {
     let login = in_folders("login", &["0.19"]);
     let from_another_folder = StatedRow {
         parent: Some(login.id.clone()),
-        title: "0.20/spike".to_owned(),
         ..in_folders("spike", &["0.20"])
     };
     let deeper = in_folders("fix", &["releases", "0.18"]);
@@ -421,6 +420,65 @@ fn a_branch_of_a_stack_is_listed_once_under_an_item_however_deep_the_row_is_that
             "        again",
             "          feature/four",
             "    spike",
+        ]
+    );
+}
+
+#[test]
+fn a_row_that_is_moved_into_a_stack_says_what_the_lines_above_it_there_do_not() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut desk = Scene::desk();
+    let in_folder = |branch: &str, folder: &str| StatedRow {
+        folders: vec![folder.to_owned()],
+        full_title: Some(format!("widgets/{folder}/{branch}")),
+        ..scene.worktree(&widgets, branch)
+    };
+    let under = |parent: &StatedRow, row: StatedRow| StatedRow {
+        parent: Some(parent.id.clone()),
+        ..row
+    };
+    let login = in_folder("login", "0.20");
+    let spike = under(&login, in_folder("spike", "0.19"));
+    let form = under(&spike, in_folder("form", "0.19"));
+    let form_again = StatedRow {
+        id: RowId::new("worktree:/work/again"),
+        title: "again".to_owned(),
+        full_title: Some("widgets/0.20/again".to_owned()),
+        ..under(&spike, in_folder("form", "0.20"))
+    };
+    let inside_form = StatedRow {
+        folders: vec!["0.19".to_owned(), "form".to_owned()],
+        ..under(&form, in_folder("notes", "0.19"))
+    };
+
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(0, vec![login, spike, form, form_again, inside_form]),
+        scene.at(0),
+    );
+    desk.handle(
+        Input::Delivered(scene.delivery(vec![
+            scene.pull_request(&widgets, 1, "login", DEFAULT_BRANCH),
+            scene.pull_request(&widgets, 2, "form", "login"),
+        ])),
+        scene.at(0),
+    );
+
+    let listed: Vec<String> = Outline(desk.inbox())
+        .to_string()
+        .lines()
+        .skip(3)
+        .map(|line| line.split(" = ").next().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            "  0.20/ login",
+            "    0.19/form",
+            "      notes",
+            "      0.20/again",
+            "    0.19/spike",
         ]
     );
 }

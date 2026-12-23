@@ -18,8 +18,8 @@ use crate::state::InboxCommand;
 use crate::state::LEFT_OUT;
 use crate::view::LeftOut;
 use crate::view::{
-    ChecksMark, DisplayView, Empty, FolderView, GroupView, Guide, InboxView, LineView, RowIcon,
-    RowView,
+    ChecksMark, DisplayView, Dot, Empty, FolderView, GroupView, Guide, InboxView, LineView,
+    RowIcon, RowView,
 };
 use crate::words;
 use crate::{ChangedIn, Filter, Folding, Show};
@@ -432,7 +432,7 @@ fn group_header(group: &GroupView, title: &str, theme: &Theme) -> impl IntoEleme
             div()
                 .text_color(theme.muted)
                 .font_weight(FontWeight::NORMAL)
-                .child(format!("· {}", group.rows().count())),
+                .child(format!("· {}", group.count)),
         )
 }
 
@@ -469,7 +469,7 @@ fn folder(folder: &FolderView, theme: &Theme, run: &Run) -> Stateful<Div> {
                 run(InboxCommand::ToggleFolder { folder }, window, cx);
             }
         })
-        .child(div().w(px(6.)).flex_none())
+        .child(unread_dot(folder.dot, theme))
         .children((0..folder.depth).map(|_| div().w(px(GUIDE_WIDTH)).flex_none()))
         .child(
             div()
@@ -488,6 +488,12 @@ fn folder(folder: &FolderView, theme: &Theme, run: &Run) -> Stateful<Div> {
             (folder.folding == Folding::Collapsed)
                 .then(|| div().flex_none().child(format!("· {}", folder.items))),
         )
+}
+
+/// The first column of a line, with the dot of what is unread.
+fn unread_dot(dot: Option<Dot>, theme: &Theme) -> Div {
+    let drawn = dot.map(|_| div().size(px(6.)).rounded_full().bg(theme.accent));
+    div().w(px(6.)).flex_none().children(drawn)
 }
 
 fn row(row: &RowView, theme: &Theme, run: &Run) -> Stateful<Div> {
@@ -528,12 +534,7 @@ fn row(row: &RowView, theme: &Theme, run: &Run) -> Stateful<Div> {
             let run = Rc::clone(run);
             move |_, window, cx| run(InboxCommand::SelectRow { row: name.clone() }, window, cx)
         })
-        .child(
-            div().w(px(6.)).flex_none().children(
-                row.dot
-                    .map(|_| div().size(px(6.)).rounded_full().bg(theme.accent)),
-            ),
-        )
+        .child(unread_dot(row.dot, theme))
         .children(row.guides.iter().map(|guide| self::guide(*guide, theme)))
         .child(
             div()

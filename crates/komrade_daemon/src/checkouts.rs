@@ -68,8 +68,6 @@ struct Watch {
     /// Whether a set was stated: the first one waits for nothing.
     stated: bool,
     origins: Origins,
-    /// The git directory of the clone of each checkout of a workspace that the overview does not know, by its path.
-    clones: HashMap<PathBuf, PathBuf>,
 }
 
 /// What the `origin` of each clone says, by the clone's git directory.
@@ -129,7 +127,6 @@ impl CheckoutReporter {
                 workspaces: stated,
                 stated: false,
                 origins: Origins::default(),
-                clones: HashMap::new(),
             }),
         }
     }
@@ -157,7 +154,6 @@ impl CheckoutReporter {
         let cache = Arc::clone(&self.cache);
         let client = Arc::clone(&self.client);
         let known = std::mem::take(&mut watch.origins);
-        let clones = std::mem::take(&mut watch.clones);
         let tree = Arc::clone(&watch.workspaces.borrow_and_update());
         let read = tokio::task::spawn_blocking(move || {
             let workspace = cache.workspace(Vec::new());
@@ -167,17 +163,15 @@ impl CheckoutReporter {
                 tracing::warn!(clone = %clone.display(), %error, "a clone counts as having no repository");
             }
             let tree = with_real_paths(Tree::clone(&tree));
-            let mut worktrees: HashMap<&Path, &WorkspaceWorktree> = worktrees(&workspace)
-                .map(|(_, worktree)| (worktree.path.as_path(), worktree))
-                .collect();
+            let mut worktrees = still_there(&workspace);
             let not_in_the_overview: Vec<&FoundWorktree> = of_workspaces(&tree)
                 .filter(|found| !worktrees.contains_key(found.path.as_path()))
+                .filter(|found| found.path.exists())
                 .collect();
-            let clones = clones_of(&not_in_the_overview, &clones);
             let mut repositories = origins.repositories.clone();
             let found: Vec<WorkspaceWorktree> = not_in_the_overview
                 .into_iter()
-                .map(|found| as_the_overview_has_it(found, &clones, &mut repositories))
+                .map(|found| as_the_overview_has_it(found, &mut repositories))
                 .collect();
             worktrees.extend(found.iter().map(|it| (it.path.as_path(), it)));
             let heads = heads(&repositories);
@@ -195,13 +189,12 @@ impl CheckoutReporter {
                 tmux: &tmux,
             };
             let rows = with_workspaces(rows, &known, &tree);
-            (origins, clones, rows)
+            (origins, rows)
         })
         .await;
         match read {
-            Ok((origins, clones, rows)) => {
+            Ok((origins, rows)) => {
                 watch.origins = origins;
-                watch.clones = clones;
                 Some(RowsStated { as_of, rows })
             }
             Err(error) => {
@@ -276,32 +269,24 @@ fn with_real_paths(mut tree: Tree) -> Tree {
     tree
 }
 
-/// The git directory of the clone of each of `worktrees`, by its path: what `known` says, and for any other what git
-/// says now. One that git cannot read has none.
-fn clones_of(
-    worktrees: &[&FoundWorktree],
-    known: &HashMap<PathBuf, PathBuf>,
-) -> HashMap<PathBuf, PathBuf> {
-    let clone_of = |path: &Path| {
-        let read = || {
-            let git = GitoxideBackend::open(Some(&path.to_path_buf()), HashMap::new()).ok()?;
-            git.common_dir().ok()
-        };
-        known.get(path).cloned().or_else(read)
-    };
-    worktrees
-        .iter()
-        .filter_map(|found| Some((found.path.clone(), clone_of(&found.path)?)))
+/// The checkouts that `workspace` knows and whose directory is there, by that directory. The overview reads them again
+/// only while someone reads it, so it may know one that is gone.
+fn still_there(workspace: &Workspace) -> HashMap<&Path, &WorkspaceWorktree> {
+    worktrees(workspace)
+        .map(|(_, worktree)| (worktree.path.as_path(), worktree))
+        .filter(|(path, _)| path.exists())
         .collect()
 }
 
-/// `found` in the form of the overview, with the repository of its clone put into `repositories`.
+/// `found` in the form of the overview, with the repository of its clone put into `repositories`. Its clone is what git
+/// says now, each time: another checkout may have come at its path, of another clone. One that git cannot read has none.
 fn as_the_overview_has_it(
     found: &FoundWorktree,
-    clones: &HashMap<PathBuf, PathBuf>,
     repositories: &mut HashMap<PathBuf, Repository>,
 ) -> WorkspaceWorktree {
-    let clone = clones.get(&found.path).cloned();
+    let clone = GitoxideBackend::open(Some(&found.path), HashMap::new())
+        .ok()
+        .and_then(|git| git.common_dir().ok());
     if let (Some(clone), Some(repository)) = (&clone, found.repository()) {
         repositories.insert(clone.clone(), repository.clone());
     }
@@ -938,6 +923,52 @@ mod tests {
 
         assert_eq!(after.repositories, known());
         assert_eq!(after.refused, HashMap::new());
+    }
+
+    #[test]
+    fn a_checkout_whose_directory_is_gone_is_not_there() {
+        let here = tempfile::tempdir().unwrap();
+        let path = here.path().to_str().unwrap();
+        let gone = here.path().join("gone");
+        let workspace = in_widgets(vec![
+            worktree(path, Some("main")),
+            worktree(gone.to_str().unwrap(), Some("feature/one")),
+        ]);
+
+        let there: Vec<&Path> = still_there(&workspace).into_keys().collect();
+
+        assert_eq!(there, [here.path()]);
+    }
+
+    #[test]
+    fn a_checkout_that_takes_the_place_of_another_is_of_its_own_clone() {
+        let here = tempfile::tempdir().unwrap();
+        let path = here.path().canonicalize().unwrap().join("login");
+        let made = |origin: &str| {
+            std::fs::create_dir(&path).unwrap();
+            komrade_git::command::run_git_at(&path, &["init", "--quiet"]).expect("git runs");
+            FoundWorktree {
+                path: path.clone(),
+                origin: Some(komrade_kernel::RemoteUrl::ssh(&origin.parse().unwrap())),
+                branch: None,
+                kind: komrade_workspaces::WorktreeKind::Linked,
+            }
+        };
+        let clones = here.path().canonicalize().unwrap().join("clone");
+
+        as_the_overview_has_it(&made(WIDGETS), &mut HashMap::new());
+        std::fs::remove_dir_all(&path).unwrap();
+        let linked = made("example.com/acme/gadgets");
+        std::fs::rename(path.join(".git"), &clones).unwrap();
+        std::fs::write(path.join(".git"), format!("gitdir: {}\n", clones.display())).unwrap();
+        let mut repositories = HashMap::new();
+        let read = as_the_overview_has_it(&linked, &mut repositories);
+
+        assert_eq!(read.repository.as_deref(), Some(clones.as_path()));
+        assert_eq!(
+            repositories,
+            HashMap::from([(clones, "example.com/acme/gadgets".parse().unwrap())])
+        );
     }
 
     #[test]

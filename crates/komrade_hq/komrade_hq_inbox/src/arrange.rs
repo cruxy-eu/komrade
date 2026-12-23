@@ -309,8 +309,8 @@ pub(crate) enum Line<'a> {
         id: FolderId,
         depth: usize,
         folding: Folding,
-        /// How many of the listed items are in it, at any depth.
-        items: usize,
+        /// The listed items that are in it, at any depth.
+        items: Vec<&'a Row>,
     },
     Item {
         item: &'a Row,
@@ -363,7 +363,7 @@ fn add_lines<'a>(
             id,
             depth,
             folding,
-            items: in_it.len(),
+            items: in_it.clone(),
         });
         if folding == Folding::Expanded {
             add_lines(group, &in_it, &path, listing, lines);
@@ -408,6 +408,27 @@ pub(crate) fn listed_rows(inbox: &Inbox, listing: Listing<'_>) -> Vec<String> {
         .flat_map(with_rows_under)
         .map(|row| row.id.clone())
         .collect()
+}
+
+/// The folders around the row `row`, the outermost first: the ones of the item it is, or is under.
+pub(crate) fn folders_around(inbox: &Inbox, row: &str) -> Vec<FolderId> {
+    let items = inbox
+        .groups
+        .iter()
+        .flat_map(|group| group.rows.iter().map(move |item| (group, item)));
+    items
+        .into_iter()
+        .find(|(_, item)| with_rows_under(item).iter().any(|it| it.id == row))
+        .map(|(group, item)| {
+            let paths = (1..=item.folders.len()).map(|depth| item.folders[..depth].to_vec());
+            paths
+                .map(|path| FolderId {
+                    group: group.id.clone(),
+                    path,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Every row of the inbox, listed or not.

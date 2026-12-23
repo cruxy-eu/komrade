@@ -67,6 +67,15 @@ pub enum UnreadCounts {
     Here,
 }
 
+/// Who moved the selection to a row. Only what I select myself is opened, and opening a change reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectedBy {
+    /// A key or a click of mine on the list.
+    Me,
+    /// Nothing I selected: the row that was selected is not drawn any more, or a row came to name another change.
+    Itself,
+}
+
 /// Something I did that no feature runs, by a key or a click.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShellCommand {

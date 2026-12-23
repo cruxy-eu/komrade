@@ -45,11 +45,12 @@ pub struct StatedRow {
     pub id: RowId,
     /// The group it is listed in, when it is under no other row. Without one it is listed in the group with no name.
     pub group: Option<StatedGroup>,
-    /// The folders of its group that it is listed in, the outermost first, when it is under no other row.
+    /// The folders of its group that it is in, the outermost first, also when it is under another row.
     pub folders: Vec<String>,
     /// The row it is listed under. A row that names none, or one that nobody states, is listed in its group.
     pub parent: Option<RowId>,
-    /// What it is called below the lines it is listed under: none of them is repeated in it.
+    /// What it is called in the last of its folders. Under a row from elsewhere, the inbox puts before it what the
+    /// lines above it do not say.
     pub title: String,
     /// What it is called where it stands alone, `widgets/0.19/login`, when its title does not say it all.
     pub full_title: Option<String>,

@@ -8,8 +8,8 @@ use komrade_hq_change::{
 };
 use komrade_hq_inbox::{DisplayOptions, Filter, InboxCommand, InboxEvent, SelectedRow};
 use komrade_hq_shell::{
-    ChangeRef, Connection, FilePath, Focus, Refreshing, Refusal, RowId, ShellCommand, ShellInput,
-    Timestamp, UnreadCounts,
+    ChangeRef, Connection, FilePath, Focus, Refreshing, Refusal, RowId, SelectedBy, ShellCommand,
+    ShellInput, Timestamp, UnreadCounts,
 };
 
 fn morning() -> Timestamp {
@@ -101,11 +101,12 @@ fn the_selection_of_the_inbox_is_the_row_that_the_change_shows_and_the_change_th
         Event::Inbox(InboxEvent::Selected(Some(SelectedRow {
             row: login(),
             change,
+            by: SelectedBy::Me,
         })))
     };
-    let shown = |subject, looked| {
+    let shown = |subject, by, looked| {
         vec![
-            Routed::Change(ChangeInput::Show(subject)),
+            Routed::Change(ChangeInput::Show { subject, by }),
             Routed::Shell(ShellInput::Looked(looked)),
         ]
     };
@@ -117,16 +118,17 @@ fn the_selection_of_the_inbox_is_the_row_that_the_change_shows_and_the_change_th
                 row: login(),
                 change: its_change(),
             },
+            SelectedBy::Me,
             Some(its_change())
         )
     );
     assert_eq!(
         route(selected(None)),
-        shown(Subject::Row { row: login() }, None)
+        shown(Subject::Row { row: login() }, SelectedBy::Me, None)
     );
     assert_eq!(
         route(Event::Inbox(InboxEvent::Selected(None))),
-        shown(Subject::Nothing, None)
+        shown(Subject::Nothing, SelectedBy::Itself, None)
     );
 }
 
@@ -556,12 +558,12 @@ fn unread_at(pushed: &str, local: &str) -> Box<komrade_hq_change::ChangeMessage>
 }
 
 #[test]
-fn opening_an_unread_change_marks_it_read_at_the_head_that_counts_once() {
+fn an_unread_change_is_marked_read_once_at_the_head_that_counts_when_i_select_its_row() {
     const PUSHED: &str = "1111111111111111111111111111111111111111";
     const LOCAL: &str = "2222222222222222222222222222222222222222";
     let mut hq = Hq::new();
     hq.handle(Input::Review(fixtures::snapshot()), morning());
-    let change = hq
+    let named = hq
         .view()
         .inbox
         .groups
@@ -574,17 +576,24 @@ fn opening_an_unread_change_marks_it_read_at_the_head_that_counts_once() {
                 .into_iter()
                 .find(|named| named.row == row)
         })
-        .expect("the first unread row names a change")
-        .change;
+        .expect("the first unread row names a change");
+    let change = named.change;
+    let select = || {
+        Input::Command(Command::Inbox(InboxCommand::SelectRow {
+            row: named.row.clone(),
+        }))
+    };
 
-    let opened = hq.handle(
+    let shown = hq.handle(
         Input::Change {
             change: change.clone(),
             message: unread_at(PUSHED, LOCAL),
         },
         morning(),
     );
-    let again = hq.handle(
+    let opened = hq.handle(select(), morning());
+    let again = hq.handle(select(), morning());
+    let said_again = hq.handle(
         Input::Change {
             change: change.clone(),
             message: unread_at(PUSHED, LOCAL),
@@ -592,6 +601,7 @@ fn opening_an_unread_change_marks_it_read_at_the_head_that_counts_once() {
         noon(),
     );
 
+    assert_eq!(shown, [], "the selection came to it by itself");
     assert_eq!(
         opened,
         [Effect::MarkRead {
@@ -600,6 +610,7 @@ fn opening_an_unread_change_marks_it_read_at_the_head_that_counts_once() {
         }]
     );
     assert_eq!(again, [], "an opening reads a change once");
+    assert_eq!(said_again, []);
 }
 
 #[test]

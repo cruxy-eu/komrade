@@ -29,16 +29,19 @@
 //!
 //! ```
 //! use komrade_hq_change::{ChangeInput, ChangeState, ChangeView, Subject, fixtures};
-//! use komrade_hq_shell::RowId;
+//! use komrade_hq_shell::{RowId, SelectedBy};
 //!
 //! // What review says on the stream of one change: its files at its head, each with its patch.
 //! let said = fixtures::changes().remove(0);
 //! let row = RowId::new("worktree:/work/acme/gadgets/operations");
 //! let mut change = ChangeState::new();
-//! change.handle(ChangeInput::Show(Subject::Change {
-//!     row,
-//!     change: said.change.clone(),
-//! }));
+//! change.handle(ChangeInput::Show {
+//!     subject: Subject::Change {
+//!         row,
+//!         change: said.change.clone(),
+//!     },
+//!     by: SelectedBy::Me,
+//! });
 //! assert_eq!(*change.view(), ChangeView::Waiting);
 //!
 //! change.handle(ChangeInput::Content {

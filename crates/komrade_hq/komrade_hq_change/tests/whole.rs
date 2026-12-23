@@ -9,7 +9,7 @@ use komrade_hq_change::{
     Code, CodeZoom, CodeZoomError, DiffScope, DiffStyle, FileTree, FilesView, Fold, Gutter, Layout,
     Part, Subject, WholeDiff, WholeRow, fixtures,
 };
-use komrade_hq_shell::{ChangeRef, FilePath, RowId};
+use komrade_hq_shell::{ChangeRef, FilePath, RowId, SelectedBy};
 
 const ROW: &str = "worktree:/work/acme/widgets/greeting";
 
@@ -79,10 +79,13 @@ fn showing_every_file(message: ChangeMessage) -> ChangeState {
 
 fn showing(options: ChangeOptions, message: ChangeMessage) -> ChangeState {
     let mut change = ChangeState::with_options(options);
-    change.handle(ChangeInput::Show(Subject::Change {
-        row: RowId::new(ROW),
-        change: change_of(),
-    }));
+    change.handle(ChangeInput::Show {
+        subject: Subject::Change {
+            row: RowId::new(ROW),
+            change: change_of(),
+        },
+        by: SelectedBy::Me,
+    });
     change.handle(ChangeInput::Content {
         change: change_of(),
         message: Box::new(message),

@@ -16,7 +16,7 @@ use crate::checkouts::{BranchHead, LivingSession, active_at, branch, local_head,
 
 /// What the machine knows of its checkouts and its sessions, for the rows.
 pub(crate) struct Known<'a> {
-    /// The checkouts, by their directory.
+    /// The checkouts that are there, by their directory.
     pub(crate) worktrees: HashMap<&'a Path, &'a WorkspaceWorktree>,
     pub(crate) sessions: &'a [LivingSession],
     /// The repository that each clone is of, by its git directory.
@@ -44,27 +44,14 @@ impl Spot {
         }
     }
 
-    fn below_the_factory(&self) -> String {
-        let folders = self.folders.iter().map(String::as_str);
-        folders
-            .chain([self.name.as_str()])
-            .collect::<Vec<_>>()
-            .join("/")
-    }
-
     fn whole(&self) -> String {
-        format!("{}/{}", self.factory, self.below_the_factory())
-    }
-
-    /// What it is called under a row at `parent`: no more than what that row does not say.
-    fn under(&self, parent: Option<&Spot>) -> String {
-        match parent {
-            Some(it) if it.factory == self.factory && it.folders == self.folders => {
-                self.name.clone()
-            }
-            Some(it) if it.factory == self.factory => self.below_the_factory(),
-            _ => self.whole(),
-        }
+        [
+            &[self.factory.to_string()],
+            self.folders.as_slice(),
+            std::slice::from_ref(&self.name),
+        ]
+        .concat()
+        .join("/")
     }
 
     fn group(&self) -> StatedGroup {
@@ -103,6 +90,8 @@ struct Drawn<'a> {
 /// - It is listed under the workspace that it was started from, else under the row of the session that started one of
 ///   its sessions. What is not listed has nothing under it: an archived workspace has no row.
 /// - A checkout below the directory of a factory is listed in that factory, in its folders, also before it is adopted.
+/// - One that is not there any more has no row, and one that an archived workspace left where it was has none either,
+///   unless the tree says that it was discovered there since: that one is somebody's.
 ///
 /// With no factory the rows are `checkouts`, as they are.
 pub(crate) fn with_workspaces(
@@ -110,12 +99,14 @@ pub(crate) fn with_workspaces(
     known: &Known<'_>,
     tree: &Tree,
 ) -> Vec<StatedRow> {
+    if tree.factories.is_empty() {
+        return checkouts;
+    }
     let contents = in_folders(tree);
-    let workspaces: Vec<&ListedWorkspace> = contents
+    let (workspaces, archived): (Vec<&ListedWorkspace>, Vec<&ListedWorkspace>) = contents
         .iter()
         .flat_map(|within| &within.contents.workspaces)
-        .filter(|listed| listed.workspace.may_have_worktrees())
-        .collect();
+        .partition(|listed| listed.workspace.may_have_worktrees());
     let discovered: HashMap<&Path, Spot> = contents
         .iter()
         .flat_map(|within| {
@@ -130,21 +121,24 @@ pub(crate) fn with_workspaces(
             (path, spot_of(path, within, &workspaces))
         })
         .collect();
-    if workspaces.is_empty() && discovered.is_empty() {
-        return checkouts;
-    }
 
     let mut drawn: Vec<Drawn<'_>> = workspaces
         .iter()
         .map(|listed| known.workspace(listed, &workspaces))
         .collect();
     let taken: BTreeSet<PathBuf> = workspaces.iter().flat_map(|it| own_paths(it)).collect();
+    let left: BTreeSet<PathBuf> = archived.iter().flat_map(|it| own_paths(it)).collect();
     for row in checkouts {
         let path = path_of(&row);
-        if path.as_ref().is_some_and(|path| taken.contains(path)) {
+        let spot = path.as_deref().and_then(|path| discovered.get(path));
+        let has_no_row = |path: &PathBuf| {
+            taken.contains(path)
+                || !known.worktrees.contains_key(path.as_path())
+                || (left.contains(path) && spot.is_none())
+        };
+        if path.as_ref().is_some_and(has_no_row) {
             continue;
         }
-        let spot = path.as_deref().and_then(|path| discovered.get(path));
         drawn.push(known.checkout(row, path.clone(), spot.cloned(), &workspaces));
     }
     listed_under_each_other(drawn)
@@ -312,6 +306,7 @@ impl<'a> Known<'a> {
             };
             repositories.push(StatedRow {
                 group: Some(spot.group()),
+                folders: [spot.folders.as_slice(), std::slice::from_ref(&spot.name)].concat(),
                 full_title: Some(format!("{address}/{name}")),
                 attachments: worktree.into_iter().chain(branch).collect(),
                 head: local,
@@ -428,7 +423,7 @@ fn unfinished(listed: &ListedWorkspace) -> Option<&'static str> {
     })
 }
 
-/// Says of each of `drawn` what it is listed under, and with that what it is called.
+/// Says of each of `drawn` what it is listed under.
 fn listed_under_each_other(drawn: Vec<Drawn<'_>>) -> Vec<StatedRow> {
     let at = |id: &RowId| drawn.iter().position(|it| it.row.id == *id);
     let mut parents: Vec<Option<usize>> = drawn
@@ -454,29 +449,18 @@ fn listed_under_each_other(drawn: Vec<Drawn<'_>>) -> Vec<StatedRow> {
             .or_else(started)
             .filter(|parent| !leads_to(*parent, own, &parents));
     }
-    let titles: Vec<Option<String>> = drawn
-        .iter()
-        .zip(&parents)
-        .map(|(it, parent)| {
-            let spot = it.spot.as_ref()?;
-            Some(match parent {
-                Some(parent) => spot.under(drawn[*parent].spot.as_ref()),
-                None => spot.name.clone(),
-            })
-        })
-        .collect();
     let ids: Vec<RowId> = drawn.iter().map(|it| it.row.id.clone()).collect();
     let mut rows = Vec::new();
-    for ((it, parent), title) in drawn.into_iter().zip(parents).zip(titles) {
+    for (it, parent) in drawn.into_iter().zip(parents) {
         let mut row = StatedRow {
             parent: parent.map(|parent| ids[parent].clone()),
             ..it.row
         };
-        if let (Some(spot), Some(title)) = (it.spot, title) {
+        if let Some(spot) = it.spot {
             row.group = Some(spot.group());
             row.full_title = Some(spot.whole());
             row.folders = spot.folders;
-            row.title = title;
+            row.title = spot.name;
         }
         let of_repositories = it.repositories.into_iter().map(|under| StatedRow {
             parent: Some(row.id.clone()),
@@ -783,7 +767,7 @@ mod tests {
     }
 
     #[test]
-    fn a_child_from_another_folder_says_its_folder_and_one_from_the_same_does_not() {
+    fn a_child_from_another_folder_is_stated_with_its_own_folder() {
         let tree = platform(
             vec![
                 listed(workspace("0.19/login")),
@@ -800,7 +784,7 @@ mod tests {
             [
                 "platform/0.19: login",
                 "platform/0.19: form < login",
-                "platform/0.20: 0.20/spike < login",
+                "platform/0.20: spike < login",
             ]
         );
         assert_eq!(rows[2].full_title.as_deref(), Some("platform/0.20/spike"));
@@ -856,8 +840,53 @@ mod tests {
         ];
         assert_eq!(
             outline(&with(vec![], &sessions, &tree)),
-            ["platform: main", "platform/0.19: 0.19/form < main"]
+            ["platform: main", "platform/0.19: form < main"]
         );
+    }
+
+    #[test]
+    fn the_checkout_of_a_workspace_that_was_archived_or_removed_does_not_come_back() {
+        let archived = || Workspace {
+            archived_at: Some(nine()),
+            ..workspace("0.19/login")
+        };
+        let left = || vec![of_widgets("0.19/login"), of_widgets("elsewhere")];
+        let titles = |rows: Vec<StatedRow>| -> Vec<String> {
+            rows.into_iter().map(|row| row.title).collect()
+        };
+
+        let last_one_archived = platform(vec![listed(archived())], vec![]);
+        assert_eq!(titles(with(left(), &[], &last_one_archived)), ["elsewhere"]);
+
+        let made_there_since = platform(vec![listed(archived())], vec![discovered("0.19/login")]);
+        assert_eq!(
+            outline(&with(left(), &[], &made_there_since))[0],
+            "platform/0.19: login",
+            "it is somebody's"
+        );
+    }
+
+    #[test]
+    fn a_checkout_that_is_not_there_has_a_row_only_without_a_factory() {
+        let overview = Overview {
+            ungrouped: vec![of_widgets("gone")],
+            ..Overview::default()
+        };
+        let nothing = (HashMap::new(), HashMap::new());
+        let rows = crate::checkouts::rows(&overview, &[], &nothing.0, &nothing.1, &[]);
+        let known = Known {
+            worktrees: HashMap::new(),
+            sessions: &[],
+            repositories: &nothing.0,
+            heads: &nothing.1,
+            tmux: &[],
+        };
+
+        let without = with_workspaces(rows.clone(), &known, &Tree::default());
+        let with_a_factory = with_workspaces(rows.clone(), &known, &platform(vec![], vec![]));
+
+        assert_eq!(without, rows);
+        assert_eq!(with_a_factory, []);
     }
 
     #[test]
@@ -881,8 +910,8 @@ mod tests {
             outline(&rows),
             [
                 "platform/0.19: links",
-                "platform: gizmos < links",
-                "platform: widgets < links",
+                "platform/0.19/links: gizmos < links",
+                "platform/0.19/links: widgets < links",
             ]
         );
         assert_eq!(branch_of(&rows[0]), None);

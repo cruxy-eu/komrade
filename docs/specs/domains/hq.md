@@ -78,10 +78,11 @@ komrade  kp                                     5     a factory, its alias, and 
 - **The discovered worktrees of a factory follow its workspaces**, each with Adopt, which asks for a name and proposes one: see [adopting](workspaces.md#made-by-komrade-or-adopted).
 - **A [folder](workspaces.md#folders) of a factory is a line of its own**, with its workspaces and its discovered worktrees under it, and collapses with a click.
   It is named once: a row below it says only the rest of its name, `authz` under `0.19`.
-  It is never selected and has no dot, and what is in it is filtered, ordered and selected as if it were not there.
+  It is never selected and has no read state of its own, and what is in it is filtered, ordered and selected as if it were not there.
   The keys that move the selection pass over it.
-  A folder in which a filter or a search leaves nothing is not drawn, and a collapsed one says how many items it holds.
-  What I collapsed is not kept when the app quits, and a search looks into it.
+  A folder in which a filter or a search leaves nothing is not drawn, and a collapsed one says how many items it holds, with a dot when one of them is unread.
+  The number of a factory counts what is in a collapsed folder too.
+  What I collapsed is not kept when the app quits, and a search looks into it: when the search ends, the folders around the selected row are expanded.
   A child workspace from another folder than its parent is under its parent, as `0.20/spike`.
 - **Where a row stands alone its whole address is there**: the strip of the selected row says `platform/0.19/authz`.
 
@@ -160,7 +161,7 @@ gmq
   The numbers on `Unread` and `All` count what is listed.
 - **A dot marks an unread item**, with the number of `new` beside it when the item has one.
   The app knows nothing of heads: it shows what the item says.
-- **Opening an item marks its change read**, when the [setting](#settings) says so.
+- **Opening an item marks its change read**, when the [setting](#settings) says so and [I selected it](#selection).
   The app sends `mark-read` with the commit of the head it follows the change with, or of the one head the change has.
 - **`/` searches by words in any order**, over the address of the workspace, its folders among it, its branches, the number, the title and the author of its pull requests, the titles of its sessions, and the name of the factory and its aliases.
   Factories stay visible while one of their rows matches.
@@ -331,7 +332,11 @@ Under Changes it is a change, and the file and the line I am at inside it.
   `J` and `K` go to the next and the previous row while the window has the keys, `⌘[` and `⌘]` to the previous and the next workspace from anywhere, and the rest of the window follows at once.
 - **A selection survives a change.**
   When the inbox changes under it, the selection stays on the same row.
-  When that row leaves the inbox, the selection goes to the row that took its place.
+  When that row leaves the inbox, or I collapse the folder it is in, the selection goes to the row that took its place.
+  A selected row that comes into a collapsed folder expands it.
+- **A selection that moves by itself marks nothing read.**
+  The row it comes to is shown, and only a key or a click of mine on the list opens it, also one that selects the row it is on already.
+  So the row that is selected when the app starts stays unread until I select it.
 - **A selected change opens on its files**, on the first file that is [new since my last look](reviewing.md#new-since-my-last-look).
   A [setting](#settings) can open it on all files, or on the overview.
 - **`N` and `P` go to the next and the previous file.**

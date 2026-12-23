@@ -84,6 +84,8 @@ pub enum Empty {
 pub struct GroupView {
     pub id: String,
     pub title: Option<String>,
+    /// How many rows it lists, also the ones in a collapsed folder.
+    pub count: usize,
     pub lines: Vec<LineView>,
 }
 
@@ -104,7 +106,7 @@ pub enum LineView {
     Row(RowView),
 }
 
-/// A folder, above what is in it. It is no row: it is never selected, and has nothing to read or to open.
+/// A folder, above what is in it. It is no row: it is never selected, and has nothing to read or to open of its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FolderView {
     pub id: FolderId,
@@ -115,6 +117,8 @@ pub struct FolderView {
     pub folding: Folding,
     /// How many of the listed items are in it, at any depth.
     pub items: usize,
+    /// The dot of a collapsed folder with an unread row in it. An expanded one has none: the rows show their own.
+    pub dot: Option<Dot>,
 }
 
 /// One row of the list. It shows what the row has attached, and nothing it lacks.
@@ -300,6 +304,7 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
     let selected = selected.map(|Selected { row, .. }| SelectedRow {
         row: RowId::new(&row.id),
         change: row.change_ref(),
+        by: inbox.selected_by(),
     });
     (view, selected)
 }
@@ -340,7 +345,9 @@ fn group_view(group: &Group, items: &[&Row], listing: Listing<'_>) -> GroupView 
                 id,
                 depth,
                 folding,
-                items,
+                items: items.len(),
+                dot: (folding == Folding::Collapsed && rows_of(&items).any(arrange::is_unread))
+                    .then_some(Dot { new: None }),
             })),
             Line::Item { item, depth } => {
                 let mut rows = Vec::new();
@@ -358,8 +365,14 @@ fn group_view(group: &Group, items: &[&Row], listing: Listing<'_>) -> GroupView 
     GroupView {
         id: group.id.clone(),
         title: group.title.clone(),
+        count: rows_of(items).count(),
         lines,
     }
+}
+
+/// Each of `items` with every row under it.
+fn rows_of<'a>(items: &[&'a Row]) -> impl Iterator<Item = &'a Row> {
+    items.iter().flat_map(|item| arrange::with_rows_under(item))
 }
 
 /// Adds `row` and the rows under it to `rows`. `guides` are the columns of the tree before `row`.

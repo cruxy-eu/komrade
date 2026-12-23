@@ -9,7 +9,7 @@ use komrade_hq_change::{
     Code, CodePoint, CodeZoom, DiffScope, DiffStyle, FilesView, Gesture, Part, Press, Side,
     Subject, fixtures,
 };
-use komrade_hq_shell::{ChangeRef, Focus, RowId};
+use komrade_hq_shell::{ChangeRef, Focus, RowId, SelectedBy};
 
 const ROW: &str = "worktree:/work/acme/widgets/greeting";
 
@@ -85,10 +85,13 @@ fn showing(scope: DiffScope, style: DiffStyle, message: ChangeMessage) -> Change
         scope,
         ..ChangeOptions::default()
     });
-    change.handle(ChangeInput::Show(Subject::Change {
-        row: RowId::new(ROW),
-        change: change_of(),
-    }));
+    change.handle(ChangeInput::Show {
+        subject: Subject::Change {
+            row: RowId::new(ROW),
+            change: change_of(),
+        },
+        by: SelectedBy::Me,
+    });
     change.handle(ChangeInput::Content {
         change: change_of(),
         message: Box::new(message),
