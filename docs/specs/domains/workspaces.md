@@ -408,6 +408,7 @@ What it began is kept before it touches the first one, and the daemon that start
   One that is there after all is not removed: komrade says what work would be lost, or that it is there again.
   Agreeing to lose work, which I do once I heard which work that is, removes what is there, and forgets what is not found too.
   Both count for one try, and an end that was cut off has neither consent to forget.
+- **While the directory of the factory itself cannot be read, or is missing, nothing ends**, whatever I agree to: the factory is [unavailable](#how-a-worktree-is-found).
 - **Nothing is made in a factory that is empty and had something**: its disk may be missing, and what komrade clones there would hide that.
   It had something when it has, or had, a workspace on this machine, or when a search found a clone or a worktree in it since the daemon started.
   That komrade removed the last worktree itself does not count, until the daemon starts again.
@@ -417,6 +418,9 @@ What it began is kept before it touches the first one, and the daemon that start
   So a start that was refused is right at once when I ask again, and needs no wait for the next search.
 - **A disk below the directory of a factory is not told apart.**
   When one that is mounted there is missing, the worktree on it counts as gone: the record is forgotten, and the files on that disk stay.
+- **A worktree whose clone is on a missing disk is still there.**
+  komrade cannot read its work, so it refuses to end the workspace.
+  When I agree to lose work, its files are deleted, also what was not committed; its commits are in the clone.
 - **A disk that comes back later** has what was tried without it tried again at the next start of the daemon, or when I ask.
 - **The work is looked at twice**: before komrade locks the worktree, and once more before the first file goes.
 - **komrade knows only the git that it started.**
