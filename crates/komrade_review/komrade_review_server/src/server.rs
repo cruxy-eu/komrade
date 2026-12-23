@@ -8,7 +8,7 @@ use std::time::Duration;
 use exn::OptionExt;
 use komrade_control_api::{Revision, RunId, Snapshot};
 use komrade_control_server::{
-    FeatureServer, Publisher, Reply, SnapshotError, SubjectPublisher, SubjectServer,
+    Closing, FeatureServer, Publisher, Reply, SnapshotError, SubjectPublisher, SubjectServer,
     SubjectSnapshotError,
 };
 use komrade_kernel::{Repository, RepositoryCode};
@@ -90,6 +90,27 @@ struct Live {
     inboxes: SubjectPublisher<api::CountedInbox>,
 }
 
+impl Live {
+    /// What closes every stream of review once it is dropped.
+    fn close_on_drop(&self) -> [Closing; 3] {
+        [
+            self.publisher.close_on_drop(),
+            self.changes.close_on_drop(),
+            self.inboxes.close_on_drop(),
+        ]
+    }
+
+    /// What closes every stream of review when a panic drops it: of a task that tells review what is outside, without
+    /// which the inbox would grow stale.
+    fn close_on_panic(&self) -> [Closing; 3] {
+        [
+            self.publisher.close_on_panic(),
+            self.changes.close_on_panic(),
+            self.inboxes.close_on_panic(),
+        ]
+    }
+}
+
 impl ReviewServer {
     /// Starts the task that owns review over `context`, on the runtime that the caller runs on,
     /// with the sources of the context and nobody following, so every feed rests.
@@ -134,6 +155,7 @@ impl ReviewServer {
                 Arc::clone(&context),
                 source.clone(),
                 messages.clone(),
+                live.close_on_panic(),
             ));
         }
         for host in context.forges().keys() {
@@ -141,6 +163,7 @@ impl ReviewServer {
                 Arc::clone(&context),
                 host.clone(),
                 messages.clone(),
+                live.close_on_panic(),
             ));
         }
         let task = Task {
@@ -365,6 +388,7 @@ struct Task<C> {
 
 impl<C: ReviewContext> Task<C> {
     async fn run(mut self, mut messages: mpsc::UnboundedReceiver<Message>) {
+        let _closing = self.live.close_on_drop();
         self.start_from_what_was_kept().await;
         while let Some(message) = messages.recv().await {
             let input = match message {
@@ -814,6 +838,7 @@ async fn follow_rows<C: ReviewContext>(
     context: Arc<C>,
     source: SourceId,
     messages: mpsc::UnboundedSender<Message>,
+    _closing: [Closing; 3],
 ) {
     let Some(rows) = context.row_sources().get(&source) else {
         return;
@@ -834,6 +859,7 @@ async fn follow_forge<C: ReviewContext>(
     context: Arc<C>,
     host: ForgeHost,
     messages: mpsc::UnboundedSender<Message>,
+    _closing: [Closing; 3],
 ) {
     let Some(forge) = context.forges().get(&host) else {
         return;

@@ -17,9 +17,26 @@ use crate::backlog::{Backlog, Next};
 /// [snapshot](crate::FeatureServer::snapshot) gives, and in the order of the revisions.
 /// Publishing never waits: a follower that falls behind its backlog gets a resync instead of what it missed.
 ///
+/// A feature that does not run any more [closes](Self::close) it: what its followers have would grow stale unseen.
+///
 /// A clone publishes to the same followers.
 pub struct Publisher<C> {
-    followers: Arc<Mutex<Vec<Weak<Follower<C>>>>>,
+    channel: Arc<Mutex<Channel<Followers<C>>>>,
+}
+
+/// Who follows a publisher, and whether it is closed, which it is for good.
+struct Channel<F> {
+    followers: F,
+    is_closed: bool,
+}
+
+impl<F: Default> Default for Channel<F> {
+    fn default() -> Self {
+        Self {
+            followers: F::default(),
+            is_closed: false,
+        }
+    }
 }
 
 /// The changes that one follower has yet to get, and the signal that one came.
@@ -28,24 +45,101 @@ struct Follower<C> {
     arrived: Notify,
 }
 
+impl<C> Follower<C> {
+    fn close(&self) {
+        locked(&self.backlog).close();
+        self.arrived.notify_one();
+    }
+}
+
 impl<C> Publisher<C> {
     /// A publisher that nobody follows yet.
     pub fn new() -> Self {
         Self {
-            followers: Arc::new(Mutex::new(Vec::new())),
+            channel: Arc::default(),
         }
     }
 
     /// Hands `change`, which left `revision`, to every follower.
     pub fn publish(&self, revision: Revision, change: C) {
-        hand_over(&mut locked(&self.followers), revision, change);
+        hand_over(&mut locked(&self.channel).followers, revision, change);
+    }
+
+    /// The feature does not run any more: the stream of each follower ends, and so does that of each who comes later.
+    /// Every operation is answered with `503 Service Unavailable` from now on.
+    pub fn close(&self) {
+        let mut channel = locked(&self.channel);
+        channel.is_closed = true;
+        close_all(std::mem::take(&mut channel.followers));
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        locked(&self.channel).is_closed
     }
 
     /// A new follower, which gets every change from now on, as many as `backlog` holds.
     pub(crate) fn follow(&self, backlog: StreamBacklog) -> Following<C> {
         let following = Following::new(backlog);
-        locked(&self.followers).push(Arc::downgrade(&following.follower));
+        let mut channel = locked(&self.channel);
+        if channel.is_closed {
+            following.follower.close();
+        } else {
+            channel.followers.push(Arc::downgrade(&following.follower));
+        }
         following
+    }
+}
+
+impl<C: Send + Sync + 'static> Publisher<C> {
+    /// What closes the publisher once it is dropped. The task that owns the feature holds it while it runs, so that
+    /// the publisher closes however the task ends.
+    #[must_use = "it closes the publisher when it is dropped"]
+    pub fn close_on_drop(&self) -> Closing {
+        let publisher = self.clone();
+        Closing::new(ClosesOn::Drop, move || publisher.close())
+    }
+
+    /// What closes the publisher when it is dropped by a panic, for a task that may end while the feature goes on.
+    #[must_use = "it closes the publisher when a panic drops it"]
+    pub fn close_on_panic(&self) -> Closing {
+        let publisher = self.clone();
+        Closing::new(ClosesOn::Panic, move || publisher.close())
+    }
+}
+
+/// Closes a publisher when it is dropped, or when a panic drops it.
+pub struct Closing {
+    on: ClosesOn,
+    close: Box<dyn Fn() + Send + Sync>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClosesOn {
+    Drop,
+    Panic,
+}
+
+impl Closing {
+    fn new(on: ClosesOn, close: impl Fn() + Send + Sync + 'static) -> Self {
+        Self {
+            on,
+            close: Box::new(close),
+        }
+    }
+}
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        if self.on == ClosesOn::Drop || std::thread::panicking() {
+            (self.close)();
+        }
+    }
+}
+
+/// Says to each of `followers` that nothing comes any more.
+fn close_all<C>(followers: Followers<C>) {
+    for follower in followers.iter().filter_map(Weak::upgrade) {
+        follower.close();
     }
 }
 
@@ -71,7 +165,7 @@ impl<C> Default for Publisher<C> {
 impl<C> Clone for Publisher<C> {
     fn clone(&self) -> Self {
         Self {
-            followers: Arc::clone(&self.followers),
+            channel: Arc::clone(&self.channel),
         }
     }
 }
@@ -85,10 +179,11 @@ impl<C> Clone for Publisher<C> {
 /// The feature publishes every change of a subject under the next revision of that subject, after the change is in
 /// the state that its [snapshot](crate::SubjectServer::snapshot) gives, and in the order of the revisions.
 /// Publishing never waits.
+/// A feature that does not run any more [closes](Self::close) it, next to its [`Publisher`].
 ///
 /// A clone publishes to the same followers.
 pub struct SubjectPublisher<S: Subject> {
-    subjects: Arc<Mutex<Subjects<S>>>,
+    channel: Arc<Mutex<Channel<Subjects<S>>>>,
 }
 
 /// The followers of each subject that has any.
@@ -101,13 +196,13 @@ impl<S: Subject> SubjectPublisher<S> {
     /// A publisher that nobody follows yet.
     pub fn new() -> Self {
         Self {
-            subjects: Arc::new(Mutex::new(BTreeMap::new())),
+            channel: Arc::default(),
         }
     }
 
     /// Hands `change`, which left `revision` of `subject`, to every follower of that subject.
     pub fn publish(&self, subject: &S::Name, revision: Revision, change: S::Change) {
-        let mut subjects = locked(&self.subjects);
+        let subjects = &mut locked(&self.channel).followers;
         let Some(followers) = subjects.get_mut(subject) else {
             return;
         };
@@ -117,10 +212,39 @@ impl<S: Subject> SubjectPublisher<S> {
         }
     }
 
+    /// The feature does not run any more: the stream of each follower of each subject ends, and so does that of each
+    /// who comes later.
+    pub fn close(&self) {
+        let mut channel = locked(&self.channel);
+        channel.is_closed = true;
+        for followers in std::mem::take(&mut channel.followers).into_values() {
+            close_all(followers);
+        }
+    }
+
+    /// What closes the publisher once it is dropped: see [`Publisher::close_on_drop`].
+    #[must_use = "it closes the publisher when it is dropped"]
+    pub fn close_on_drop(&self) -> Closing {
+        let publisher = self.clone();
+        Closing::new(ClosesOn::Drop, move || publisher.close())
+    }
+
+    /// What closes the publisher when it is dropped by a panic: see [`Publisher::close_on_panic`].
+    #[must_use = "it closes the publisher when a panic drops it"]
+    pub fn close_on_panic(&self) -> Closing {
+        let publisher = self.clone();
+        Closing::new(ClosesOn::Panic, move || publisher.close())
+    }
+
     /// A new follower of `subject`, which gets every change of it from now on, as many as `backlog` holds.
     pub(crate) fn follow(&self, subject: &S::Name, backlog: StreamBacklog) -> Following<S::Change> {
         let following = Following::new(backlog);
-        let mut subjects = locked(&self.subjects);
+        let mut channel = locked(&self.channel);
+        if channel.is_closed {
+            following.follower.close();
+            return following;
+        }
+        let subjects = &mut channel.followers;
         // A subject that nobody follows any more is never published to again, so this is where it goes.
         subjects.retain(|_, followers| {
             followers.retain(|follower| follower.strong_count() > 0);
@@ -143,7 +267,7 @@ impl<S: Subject> Default for SubjectPublisher<S> {
 impl<S: Subject> Clone for SubjectPublisher<S> {
     fn clone(&self) -> Self {
         Self {
-            subjects: Arc::clone(&self.subjects),
+            channel: Arc::clone(&self.channel),
         }
     }
 }
@@ -171,6 +295,11 @@ impl<C> Following<C> {
             }
             self.follower.arrived.notified().await;
         }
+    }
+
+    /// Whether nothing comes any more, because the feature does not run.
+    pub(crate) fn is_closed(&self) -> bool {
+        locked(&self.follower.backlog).is_closed()
     }
 
     /// The follower got the whole state at `revision`.
@@ -213,7 +342,49 @@ mod tests {
 
         publisher.publish(Revision::new(1), "first");
 
-        assert!(locked(&publisher.followers).is_empty());
+        assert!(locked(&publisher.channel).followers.is_empty());
+    }
+
+    #[tokio::test]
+    async fn whoever_follows_a_closed_publisher_gets_nothing_any_more_whenever_it_came() {
+        let publisher = Publisher::new();
+        let before = publisher.follow(BACKLOG);
+        publisher.publish(Revision::new(1), "first");
+
+        publisher.close();
+        let after = publisher.follow(BACKLOG);
+
+        assert_eq!(before.next().await, Next::Closed);
+        assert_eq!(after.next().await, Next::Closed);
+    }
+
+    #[tokio::test]
+    async fn a_publisher_closes_as_the_task_that_holds_it_ends() {
+        #[derive(Clone, Copy)]
+        enum Ends {
+            Panicking,
+            Returning,
+        }
+        let is_closed_after = |on: fn(&Publisher<()>) -> Closing, ends| async move {
+            let publisher = Publisher::new();
+            let closing = on(&publisher);
+            let task = tokio::spawn(async move {
+                let _closing = closing;
+                tokio::task::yield_now().await;
+                match ends {
+                    Ends::Panicking => panic!("a task of the test panics"),
+                    Ends::Returning => {}
+                }
+            });
+            // The error is the panic of the test's own.
+            let _ = task.await;
+            publisher.is_closed()
+        };
+
+        assert!(is_closed_after(Publisher::close_on_drop, Ends::Returning).await);
+        assert!(is_closed_after(Publisher::close_on_drop, Ends::Panicking).await);
+        assert!(!is_closed_after(Publisher::close_on_panic, Ends::Returning).await);
+        assert!(is_closed_after(Publisher::close_on_panic, Ends::Panicking).await);
     }
 
     /// A subject of the tests: a counter by its name.
@@ -273,13 +444,19 @@ mod tests {
 
         publisher.publish(&first, Revision::new(1), 3);
         assert_eq!(
-            locked(&publisher.subjects).keys().collect::<Vec<_>>(),
+            locked(&publisher.channel)
+                .followers
+                .keys()
+                .collect::<Vec<_>>(),
             [&second]
         );
 
         let _third = publisher.follow(&"third".to_owned(), BACKLOG);
         assert_eq!(
-            locked(&publisher.subjects).keys().collect::<Vec<_>>(),
+            locked(&publisher.channel)
+                .followers
+                .keys()
+                .collect::<Vec<_>>(),
             [&"third".to_owned()]
         );
     }

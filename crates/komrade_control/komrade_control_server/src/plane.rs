@@ -189,11 +189,15 @@ impl<F: FeatureServer> Mounted for MountedFeature<F> {
                     subject: None,
                 });
             }
+            let unavailable = || {
+                Answer::Refused(RequestError::Unavailable {
+                    feature: feature.to_owned(),
+                })
+            };
             match serde_json::from_slice(&body) {
+                Ok(_) if self.feature.publisher().is_closed() => unavailable(),
                 Ok(operation) => match self.feature.carry_out(operation).await {
-                    Reply(Outcome::Unavailable) => Answer::Refused(RequestError::Unavailable {
-                        feature: feature.to_owned(),
-                    }),
+                    Reply(Outcome::Unavailable) => unavailable(),
                     reply => Answer::Reply(reply),
                 },
                 Err(error) => unreadable(error),

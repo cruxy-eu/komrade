@@ -21,6 +21,7 @@ pub(crate) struct Backlog<T> {
     overflowed: bool,
     /// The revision of the last snapshot or resync that the follower got. `None` before its snapshot.
     has: Option<Revision>,
+    is_closed: bool,
 }
 
 /// What a follower gets next.
@@ -30,6 +31,8 @@ pub(crate) enum Next<T> {
     Change(Revision, T),
     /// The whole state again: the follower fell behind.
     Resync,
+    /// Nothing any more: the feature does not run.
+    Closed,
 }
 
 impl<T> Backlog<T> {
@@ -39,6 +42,7 @@ impl<T> Backlog<T> {
             changes: VecDeque::new(),
             overflowed: false,
             has: None,
+            is_closed: false,
         }
     }
 
@@ -54,8 +58,21 @@ impl<T> Backlog<T> {
         self.changes.push_back((revision, change));
     }
 
+    /// The feature does not run any more, so the follower gets nothing of what it has yet to get.
+    pub(crate) fn close(&mut self) {
+        self.is_closed = true;
+        self.changes.clear();
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.is_closed
+    }
+
     /// What the follower gets next, or `None` when it has everything.
     pub(crate) fn next(&mut self) -> Option<Next<T>> {
+        if self.is_closed {
+            return Some(Next::Closed);
+        }
         if self.overflowed {
             self.overflowed = false;
             return Some(Next::Resync);
@@ -139,6 +156,19 @@ mod tests {
         // The resync holds every change until it is taken, so what came in the meantime goes once it is.
         backlog.synced(Revision::new(4));
         assert_eq!(backlog.next(), None);
+    }
+
+    #[test]
+    fn a_follower_of_a_feature_that_does_not_run_gets_neither_a_change_nor_a_resync() {
+        let mut backlog = backlog();
+        for revision in 1..=3 {
+            backlog.push(Revision::new(revision), "a change");
+        }
+
+        backlog.close();
+
+        assert_eq!(backlog.next(), Some(Next::Closed));
+        assert_eq!(backlog.next(), Some(Next::Closed));
     }
 
     #[test]

@@ -195,9 +195,11 @@ impl WorkspacesServer {
     /// snapshot is told so.
     pub fn unavailable() -> Self {
         let (messages, _) = mpsc::unbounded_channel();
+        let publisher = Arc::new(Publisher::new());
+        publisher.close();
         Self {
             messages,
-            publisher: Arc::new(Publisher::new()),
+            publisher,
         }
     }
 
@@ -279,12 +281,13 @@ struct Task<C, O, M> {
 
 impl<C: WorkspacesContext, O: Occupants + 'static, M: Merges + 'static> Task<C, O, M> {
     /// Starts with `factories`, then takes one message or the end of one piece of work at a time until every handle is
-    /// gone.
+    /// gone. The live state closes with it, also when it breaks off.
     async fn run(
         mut self,
         factories: Vec<HubFactory>,
         mut inbox: mpsc::UnboundedReceiver<Message>,
     ) {
+        let _closing = self.publisher.close_on_drop();
         self.take(Input::FactoriesStated { factories });
         loop {
             tokio::select! {

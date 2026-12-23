@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -39,6 +40,8 @@ struct Disk {
     left_empty: Mutex<Vec<PathBuf>>,
     /// Why no worktree can be made, when none can.
     is_full: Mutex<Option<String>>,
+    /// Whether a search panics.
+    is_broken: AtomicBool,
     /// Where nothing is found, and it is not known whether something is.
     unseen: Mutex<BTreeSet<PathBuf>>,
     /// How often a worktree was asked for.
@@ -69,6 +72,10 @@ fn of_the_platform(path: &str, branch: &str, kind: core::WorktreeKind) -> FoundW
 
 impl Checkouts for Disk {
     async fn find(&self, directory: &Path, factories: &[PathBuf]) -> FoundCheckouts {
+        assert!(
+            !self.is_broken.load(Ordering::SeqCst),
+            "a search panics in this test"
+        );
         let found = self.checkouts.find(directory, factories).await;
         self.looked.notify_one();
         let _until_let_go = self.searching.lock().await;
@@ -852,6 +859,37 @@ async fn a_worktree_that_was_made_by_hand_is_found_by_the_next_search() {
             .map(|it| it.worktree.path.as_path())
             .any(|path| path == Path::new("/git/kp/by-hand"))
     );
+}
+
+#[tokio::test]
+async fn workspaces_whose_work_broke_off_end_their_stream_and_answer_that_they_do_not_run() {
+    let daemon = Daemon::of_kp(Machine::default()).await;
+    let mut stream = daemon.client.follow().await.expect("followed");
+    stream.next().await.expect("the snapshot");
+    let adopt = || {
+        daemon.client.adopt_worktree(AdoptWorktree {
+            path: "/git/kp/nowhere".into(),
+            name: None,
+        })
+    };
+
+    daemon.machine.disk.is_broken.store(true, Ordering::SeqCst);
+    let while_it_breaks = adopt().await;
+    let ended = async { while stream.next().await.is_ok() {} };
+    tokio::time::timeout(LONG_ENOUGH, ended)
+        .await
+        .expect("the stream ends");
+    let afterwards = adopt().await;
+
+    for answer in [while_it_breaks, afterwards] {
+        assert!(
+            matches!(answer, Err(SendError::Unavailable { .. })),
+            "{answer:?}"
+        );
+    }
+    assert!(daemon.client.tree().await.is_err());
+    let kp = "kp".parse().expect("a factory name");
+    assert_eq!(daemon.workspaces.left_in(&kp).await, None);
 }
 
 #[tokio::test]

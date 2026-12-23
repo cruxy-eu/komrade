@@ -55,6 +55,8 @@ pub(crate) enum End {
     Silent,
     /// The server stops.
     Stopping,
+    /// The feature does not run any more.
+    Closed,
     /// The feature gave no snapshot.
     NoSnapshot,
     /// The feature does not know the subject of the stream.
@@ -192,6 +194,10 @@ impl<L: Followed> Stream<'_, L> {
     ) -> Result<Infallible, End> {
         // The server follows the changes before it takes the snapshot, so no change falls between the two.
         let following = self.followed.follow(self.context.backlog);
+        // A snapshot of a feature that does not run would be stale, and a client would open its stream again at once.
+        if following.is_closed() {
+            return Err(End::Closed);
+        }
         let snapshot = self.snapshot(&following).await?;
         self.tell(sender, &StreamMessage::<_, ()>::Snapshot(snapshot))
             .await?;
@@ -224,6 +230,7 @@ impl<L: Followed> Stream<'_, L> {
                         let snapshot = self.snapshot(&following).await?;
                         self.tell(sender, &StreamMessage::<_, ()>::Resync(snapshot)).await?;
                     }
+                    Next::Closed => return Err(End::Closed),
                 },
             }
         }
@@ -273,6 +280,7 @@ async fn close(mut sender: Sender, end: End) {
         // A follower that reads nothing gets no word: the connection closes when the server lets go of it.
         End::Silent => return,
         End::Stopping => frame(close_code::AWAY, "the daemon stops"),
+        End::Closed => frame(close_code::ERROR, "the feature does not run any more"),
         End::NoSnapshot => frame(
             close_code::ERROR,
             "the feature cannot give a snapshot of its live state",

@@ -14,6 +14,7 @@
 //! gets another directory, so nothing waits for a search. What one finds is published as it comes in.
 //! A store that cannot load leaves the feature unavailable: nothing is answered and no snapshot is given, so a
 //! directory that a store cannot read is never replaced by a new one.
+//! However the task ends, the publisher of the live state closes with it.
 //!
 //! | Type | Is |
 //! |---|---|
@@ -188,6 +189,7 @@ async fn run_fleet<C: FleetContext, W: FactoryWorkspaces>(
     publisher: Arc<Publisher<DirectoryChange>>,
     run: RunId,
 ) {
+    let _closing = publisher.close_on_drop();
     let (fleet, outputs) = match context.stores().directory().load().await {
         Ok(Some(directory)) => Fleet::kept(directory, context.workspaces_root()),
         Ok(None) => {

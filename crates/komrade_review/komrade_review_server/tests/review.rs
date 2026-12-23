@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use chrono::{TimeDelta, TimeZone};
 use komrade_control_api::{Revision, RunId, StreamMessage};
-use komrade_control_client::{ControlClient, ControlClientConfiguration};
+use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError};
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
 use komrade_kernel::{Repository, SessionId};
 use komrade_review::{
@@ -103,7 +103,7 @@ struct Served {
 }
 
 impl Served {
-    async fn start(memory: Memory) -> Self {
+    async fn start(memory: impl ReviewContext) -> Self {
         let dir = TempDir::new().unwrap();
         let socket = dir.path().join("daemon.sock");
         let (review, events) = ReviewServer::start(memory, RUN.parse::<RunId>().unwrap());
@@ -1471,6 +1471,102 @@ mod read {
                     }))
             })
             .await;
+        served.server.stop().await;
+    }
+}
+
+/// What of review panics.
+#[derive(Clone, Copy)]
+enum Panics {
+    /// The task that owns review, as it reads what was kept.
+    Review,
+    /// The task that follows the source of rows.
+    Rows,
+}
+
+struct Broken {
+    memory: Memory,
+    rows: BTreeMap<SourceId, Titled<BrokenRows>>,
+    panics: Panics,
+}
+
+struct BrokenRows(Panics);
+
+impl komrade_review_inbox::RowSource for BrokenRows {
+    async fn next(&self) -> RowsStated {
+        match self.0 {
+            Panics::Rows => panic!("the source of rows panics in this test"),
+            Panics::Review => std::future::pending().await,
+        }
+    }
+}
+
+impl ReviewContext for Broken {
+    type Rows = BrokenRows;
+    type Forge = MemoryFeed;
+    type Clones = MemoryClones;
+    type Stores = MemoryStores;
+
+    fn clones(&self) -> &MemoryClones {
+        &self.memory.clones
+    }
+
+    fn stores(&self) -> &MemoryStores {
+        match self.panics {
+            Panics::Review => panic!("the task of review panics in this test"),
+            Panics::Rows => &self.memory.stores,
+        }
+    }
+
+    fn row_sources(&self) -> &BTreeMap<SourceId, Titled<BrokenRows>> {
+        &self.rows
+    }
+
+    fn forges(&self) -> &BTreeMap<ForgeHost, Titled<MemoryFeed>> {
+        &self.memory.forges
+    }
+}
+
+#[tokio::test]
+async fn review_that_panicked_ends_every_stream_and_answers_that_it_does_not_run() {
+    for panics in [Panics::Review, Panics::Rows] {
+        let served = Served::start(Broken {
+            memory: Memory::of(&MemoryRows::silent(), &MemoryFeed::silent(forge())),
+            rows: BTreeMap::from([(
+                SourceId::new(SESSIONS),
+                Titled::new("Sessions", BrokenRows(panics)),
+            )]),
+            panics,
+        })
+        .await;
+        let change = wire::ChangeName {
+            repository: widgets(),
+            branch: BRANCH.to_owned(),
+            unread: wire::Unread::Pushed,
+        };
+
+        // A stream that opens before the panic brings its snapshot first.
+        let every_stream_ends = async {
+            let mut live = served.client.follow().await.unwrap();
+            while live.next().await.is_ok() {}
+            let mut inbox = served
+                .client
+                .follow_inbox(wire::Unread::Pushed)
+                .await
+                .unwrap();
+            while inbox.next().await.is_ok() {}
+            let mut of_the_change = served.client.follow_change(&change).await.unwrap();
+            while of_the_change.next().await.is_ok() {}
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(10), every_stream_ends)
+            .await
+            .expect("every stream ends");
+        let refreshed = served.client.refresh(wire::Refresh::default()).await;
+
+        assert!(matches!(
+            *refreshed.unwrap_err(),
+            SendError::Unavailable { .. }
+        ));
         served.server.stop().await;
     }
 }

@@ -630,6 +630,63 @@ mod live_stream {
     }
 }
 
+/// The feature stops running, as when its task ended.
+mod closing {
+    use super::*;
+
+    fn is_closed(error: &StreamError) -> bool {
+        matches!(error, StreamError::Closed { .. })
+    }
+
+    #[tokio::test]
+    async fn every_stream_of_a_feature_that_does_not_run_any_more_ends_and_a_new_one_gets_no_snapshot()
+     {
+        let running = start(ControlServerConfiguration::default());
+        running.notes.add(note("first")).expect("added");
+        let mut feature = running.client.follow::<Notes>().await.expect("a stream");
+        let mut subject = running
+            .client
+            .follow_subject::<Note>(&named("first"))
+            .await
+            .expect("a stream");
+        feature.next().await.expect("the snapshot");
+        subject.next().await.expect("the snapshot");
+
+        running.notes.publisher.close();
+        running.notes.note_publisher.close();
+
+        let ended = feature.next().await.expect_err("the stream ended");
+        assert!(is_closed(&ended), "{ended:?}");
+        let ended = subject.next().await.expect_err("the stream ended");
+        assert!(
+            matches!(*ended, SubjectStreamError::Closed { .. }),
+            "{ended:?}"
+        );
+        let mut again = running.client.follow::<Notes>().await.expect("a stream");
+        let refused = again.next().await.expect_err("no snapshot");
+        assert!(is_closed(&refused), "{refused:?}");
+        running.notes.wait_for_followers(0).await;
+    }
+
+    #[tokio::test]
+    async fn an_operation_of_a_feature_that_does_not_run_any_more_is_not_carried_out() {
+        let running = start(ControlServerConfiguration::default());
+
+        running.notes.publisher.close();
+        let answer = running.client.send(note("first")).await;
+
+        let error = answer.expect_err("no answer of the feature");
+        assert_eq!(
+            *error,
+            SendError::Unavailable {
+                feature: Notes::NAME
+            }
+        );
+        let state = running.notes.state.lock().expect("the state of the notes");
+        assert!(state.1.is_empty());
+    }
+}
+
 mod followers {
     use super::*;
 

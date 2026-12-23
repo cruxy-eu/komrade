@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use komrade_control_api::{Revision, RunId};
-use komrade_control_client::{ControlClient, ControlClientConfiguration};
+use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError, StreamError};
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
 use komrade_kernel::WorkspaceAddress;
 use komrade_sessions_client::{
@@ -62,6 +62,8 @@ enum Fails {
     Nothing,
     Records,
     Tmux,
+    /// The look panics.
+    Everything,
 }
 
 impl Told {
@@ -106,6 +108,7 @@ impl SessionsContext for Told {
                 sessions,
                 terminals: TerminalsSeen::Listed(terminals),
             }),
+            Fails::Everything => panic!("a look panics in this test"),
             Fails::Records => Err(ListSessionsError {
                 reason: "the records are locked".to_owned(),
             }),
@@ -441,6 +444,36 @@ async fn one_look_waits_for_the_one_before_it() {
 
     assert!(first.is_ok() && second.is_ok() && third.is_ok());
     assert!(!told.overlapped.load(Ordering::SeqCst));
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_look_that_panics_ends_the_stream_and_no_session_is_opened_any_more() {
+    let told = Told::default();
+    let served = Served::start(told.clone());
+    let mut stream = served.client.follow().await.unwrap();
+    stream.next().await.unwrap();
+
+    told.fail(Fails::Everything);
+    served.ticks.due.notify_one();
+    let ended = stream.next().await.unwrap_err();
+    told.fail(Fails::Nothing);
+    let mut again = served.client.follow().await.unwrap();
+    let refused = again.next().await.unwrap_err();
+    let opened = served
+        .client
+        .open_session(OpenSession {
+            id: SessionId::from(SESSION),
+        })
+        .await;
+
+    for error in [ended, refused] {
+        assert!(matches!(*error, StreamError::Closed { .. }), "{error:?}");
+    }
+    assert!(matches!(
+        *opened.unwrap_err(),
+        SendError::Unavailable { .. }
+    ));
     served.server.stop().await;
 }
 

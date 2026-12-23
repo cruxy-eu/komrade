@@ -22,6 +22,7 @@
 //! What could not be read says nothing: when tmux cannot list its sessions, each state is unknown, and no session
 //! and no terminal leaves the list.
 //! Nothing is decided on what a look saw: an operation reads the sessions itself.
+//! When a look panics, or the task that is told of the workspaces does, the live state closes: nobody would look again.
 //!
 //! # IO
 //!
@@ -347,7 +348,9 @@ impl<C: SessionsContext, T: Ticks> FeatureServer for SessionsServer<C, T> {
             // The first look is that of the snapshot.
             let shared = Arc::downgrade(&self.shared);
             let ticks = Arc::clone(&self.ticks);
+            let closing = self.shared.publisher.close_on_panic();
             *looking = Some(tokio::spawn(async move {
+                let _closing = closing;
                 loop {
                     ticks.next().await;
                     let Some(shared) = shared.upgrade() else {

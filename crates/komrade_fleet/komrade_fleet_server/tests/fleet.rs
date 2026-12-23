@@ -8,8 +8,9 @@ use komrade_control_api::RunId;
 use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError};
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
 use komrade_fleet::{
-    FactoryDir, FleetDirectory, FleetEvent, FleetStores, FoundClone, MemoryDirectoryStore,
-    MemoryFactoryDirs, MemoryFactoryWorkspaces, MemoryFleetStores, NamedRepositories,
+    FactoryDir, FactoryWorkspaces, FactoryWorkspacesError, FleetDirectory, FleetEvent, FleetStores,
+    FoundClone, MemoryDirectoryStore, MemoryFactoryDirs, MemoryFactoryWorkspaces,
+    MemoryFleetStores, NamedRepositories,
 };
 use komrade_fleet_client::{
     ChangeFactory, ChangeFactoryError, DeclareFactory, DeclareFactoryError, Directory, Factory,
@@ -107,6 +108,7 @@ impl FleetContext for Parts {
 /// The fleet over `stores`, on a control server of its own, on a Unix socket in a directory of the test's own.
 struct Served {
     server: ControlServer,
+    control: ControlClient,
     client: FleetClient,
     events: FleetEvents,
     _dir: TempDir,
@@ -117,7 +119,7 @@ impl Served {
         Self::with(stores, MemoryFactoryWorkspaces::default())
     }
 
-    fn with(stores: Arc<MemoryFleetStores>, workspaces: MemoryFactoryWorkspaces) -> Self {
+    fn with(stores: Arc<MemoryFleetStores>, workspaces: impl FactoryWorkspaces + 'static) -> Self {
         let held = TempDir::new().expect("a temporary directory");
         let socket = held.path().join("daemon.sock");
         let parts = Parts {
@@ -136,7 +138,8 @@ impl Served {
             ControlClient::new(ControlClientConfiguration::new(socket)).expect("a client");
         Self {
             server,
-            client: FleetClient::new(control),
+            client: FleetClient::new(control.clone()),
+            control,
             events,
             _dir: held,
         }
@@ -425,5 +428,47 @@ async fn a_factory_with_a_workspace_is_not_removed_and_says_which() {
     );
     let kept = stores.directory().kept().expect("the directory is kept");
     assert_eq!(kept.factories().count(), 1);
+    served.server.stop().await;
+}
+
+/// Workspaces whose feature panics when it is asked.
+struct Broken;
+
+impl FactoryWorkspaces for Broken {
+    async fn left_in(
+        &self,
+        _: &FactoryName,
+    ) -> Result<std::collections::BTreeSet<komrade_kernel::WorkspaceAddress>, FactoryWorkspacesError>
+    {
+        panic!("the task of the fleet panics in this test")
+    }
+}
+
+#[tokio::test]
+async fn a_fleet_whose_task_panicked_ends_its_stream_and_answers_that_it_does_not_run() {
+    let served = Served::with(stores_with_komrade(), Broken);
+    let mut stream = served
+        .control
+        .follow::<komrade_fleet_client::Fleet>()
+        .await
+        .expect("followed");
+    stream.next().await.expect("the snapshot");
+    let remove = || {
+        served.client.remove_factory(RemoveFactory {
+            factory: name("komrade"),
+        })
+    };
+
+    let while_it_panics = remove().await;
+    let ended = async { while stream.next().await.is_ok() {} };
+    tokio::time::timeout(std::time::Duration::from_secs(10), ended)
+        .await
+        .expect("the stream ends");
+    let afterwards = remove().await;
+
+    let unavailable = Err(SendError::Unavailable { feature: "fleet" });
+    assert_eq!(while_it_panics, unavailable);
+    assert_eq!(afterwards, unavailable);
+    assert!(served.client.directory().await.is_err());
     served.server.stop().await;
 }

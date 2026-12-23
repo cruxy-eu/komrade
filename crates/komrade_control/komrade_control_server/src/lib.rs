@@ -18,7 +18,7 @@
 //!
 //! | Request | Answer |
 //! |---|---|
-//! | `POST /api/<feature>/operations` | `200` with the answer of the operation, `422` with its error, `400` with a `RequestError::Unreadable` for a body that is too large or no operation the feature knows the shape of, `501` with a `RequestError::NotServed` for an operation that the feature does not serve, and `503` with a `RequestError::Unavailable` when the feature replies [`Reply::unavailable`]. |
+//! | `POST /api/<feature>/operations` | `200` with the answer of the operation, `422` with its error, `400` with a `RequestError::Unreadable` for a body that is too large or no operation the feature knows the shape of, `501` with a `RequestError::NotServed` for an operation that the feature does not serve, and `503` with a `RequestError::Unavailable` when the feature replies [`Reply::unavailable`] or closed its [`Publisher`]. |
 //! | `GET /api/<feature>/stream`, a WebSocket | The snapshot, then every change, and a resync when the follower fell behind its [backlog](ControlServerConfiguration::backlog). |
 //! | `GET /api/<feature>/subjects/<kind>/stream?<name>`, a WebSocket | The same, for the one subject that the query names: its snapshot, then every change of it, and a resync. `400` with a `RequestError::Unreadable` and no upgrade for a query that is no name of the kind, and a close frame with the code `SUBJECT_NOT_KNOWN` for a subject that the feature does not know. |
 //! | Any of them, for a feature or a kind of subject that is not mounted | `501` with a `RequestError::NotServed`, and no upgrade. |
@@ -35,7 +35,9 @@
 //!   revisions, and each of its followers a backlog: a follower of one subject that falls behind gets a resync of
 //!   that subject, and no other stream hears of it.
 //! - **The server ends a stream with a close frame**: `1001 Going Away` when it stops, and `1011 Internal Error`
-//!   when the feature cannot give a snapshot.
+//!   when the feature cannot give a snapshot or does not run any more.
+//! - **A feature that does not run any more closes its publishers**, with the [`Closing`] that its task holds:
+//!   no follower is left with a state that nobody keeps current.
 //!
 //! # Errors
 //!
@@ -71,6 +73,6 @@ pub use error::{
 };
 pub use feature::{FeatureServer, Reply, SnapshotResult};
 pub use plane::ControlPlane;
-pub use publisher::{Publisher, SubjectPublisher};
+pub use publisher::{Closing, Publisher, SubjectPublisher};
 pub use server::{ControlServer, ControlStreams};
 pub use subject::SubjectServer;
