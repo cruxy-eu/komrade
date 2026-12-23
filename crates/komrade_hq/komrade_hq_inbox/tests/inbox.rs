@@ -2,12 +2,14 @@
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_inbox::{
-    AdoptionNotice, AdoptionOutcome, AdoptionSays, BranchView, ChangedIn, ChecksMark, ChecksView,
-    DisplayOptions, Dot, Empty, Filter, FolderId, Folding, Hangs, InboxCommand, InboxEvent,
-    InboxInput, InboxMessage, InboxState, InboxView, KEYMAP, LEFT_OUT, LeftOut, LineView, RowIcon,
-    SearchView, SelectedRow, SessionView, Show, StackView, TileKind, TileView, fixtures,
+    AdoptionOutcome, BranchView, ChangedIn, ChecksMark, ChecksView, DisplayOptions, Dot, Empty,
+    Filter, FolderId, Folding, Hangs, InboxCommand, InboxEvent, InboxInput, InboxMessage,
+    InboxState, InboxView, KEYMAP, LEFT_OUT, LeftOut, LineView, RowIcon, SearchView, SelectedRow,
+    SessionView, Show, StackView, TileKind, TileView, fixtures,
 };
-use komrade_hq_shell::{ChangeRef, Focus, RowId, SelectedBy, UnreadCounts, command_for};
+use komrade_hq_shell::{
+    ChangeRef, Focus, RowId, SelectedBy, Toast, ToastTone, UnreadCounts, command_for,
+};
 use komrade_kernel::SessionId;
 use komrade_review_api::{
     Adoption, Attachment, Checks, Concern, Group, Inbox, InboxChange, PullRequest, ReadState, Row,
@@ -2444,7 +2446,6 @@ fn an_adopted_worktree_is_a_selected_tile_once_both_the_answer_and_the_inbox_say
     for inbox in [answer_first, inbox_first] {
         assert_eq!(selected(inbox.view()), Some("fix_retry"));
         assert_eq!(adopting_on_the_line(&inbox), Vec::<String>::new());
-        assert_eq!(inbox.view().adoption, None);
     }
 }
 
@@ -2459,37 +2460,96 @@ fn an_adoption_does_not_take_the_selection_from_a_tile_i_selected_since() {
     assert_eq!(selected(inbox.view()), Some("main"));
 }
 
+/// The toast that `events` say, and nothing else.
+fn said(events: Vec<InboxEvent>) -> Toast {
+    match <[InboxEvent; 1]>::try_from(events) {
+        Ok([InboxEvent::Say(toast)]) => toast,
+        other => panic!("one toast: {other:?}"),
+    }
+}
+
+fn refused(inbox: &mut InboxState, reason: &str) -> Toast {
+    let reason = reason.to_owned();
+    said(answered(inbox, AdoptionOutcome::Refused { reason }))
+}
+
 #[test]
-fn a_refusal_says_why_until_i_dismiss_it_and_the_worktree_stays_in_the_menu() {
+fn a_refusal_is_said_in_the_words_of_the_daemon_and_the_worktree_stays_in_the_menu() {
     let mut inbox = adopting();
-    let reason = "the name is taken".to_owned();
-    let refused = AdoptionOutcome::Refused {
-        reason: reason.clone(),
-    };
-    assert_eq!(answered(&mut inbox, refused), []);
-    assert_eq!(
-        inbox.view().adoption,
-        Some(AdoptionNotice {
-            worktree: "0.19/fix_retry".to_owned(),
-            says: AdoptionSays::Refused { reason },
-        })
-    );
+    let toast = refused(&mut inbox, "its directory is gone");
+    assert_eq!(toast.tone, ToastTone::Failed);
+    assert_eq!(toast.title, "0.19/fix_retry was not adopted");
+    assert_eq!(toast.reason, "its directory is gone");
+    assert_eq!(toast.button, None);
     assert_eq!(adopting_on_the_line(&inbox), Vec::<String>::new());
     assert_eq!(selected(inbox.view()), Some("main"));
 
     command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
     assert_eq!(in_the_menu(&inbox).0[0], "0.19/fix_retry");
-    command(&mut inbox, InboxCommand::DismissAdoption);
-    assert_eq!(inbox.view().adoption, None);
 }
 
 #[test]
-fn a_refusal_goes_when_the_inbox_says_that_the_worktree_was_adopted_after_all() {
+fn a_taken_name_offers_the_command_to_adopt_it_under_another_one() {
     let mut inbox = adopting();
-    let reason = "no daemon answers".to_owned();
-    answered(&mut inbox, AdoptionOutcome::Refused { reason });
-    stated_as_adopted(&mut inbox);
-    assert_eq!(inbox.view().adoption, None);
+    let reason = "the name is taken".to_owned();
+    let toast = said(answered(
+        &mut inbox,
+        AdoptionOutcome::NameTaken {
+            reason: reason.clone(),
+        },
+    ));
+    assert_eq!(toast.reason, reason);
+    let copies = toast.button.map(|button| button.copies);
+    assert_eq!(
+        copies.as_deref(),
+        Some("komrade workspace adopt /work/0.19/fix_retry --name ")
+    );
+}
+
+#[test]
+fn the_copied_command_quotes_a_path_with_a_space() {
+    let mut inbox = listing_all();
+    let spaced = not_adopted("my notes", "notes", READ);
+    let row = RowId::new(&spaced.id);
+    let rows = vec![aged("main", 1, READ), spaced];
+    let platform = group("factory:platform", "platform", rows);
+    inbox.handle(InboxInput::Review(snapshot(vec![platform])), morning());
+    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
+    command(
+        &mut inbox,
+        InboxCommand::ChooseWorktree { row: row.clone() },
+    );
+
+    let reason = "the name is taken".to_owned();
+    let outcome = AdoptionOutcome::NameTaken { reason };
+    let toast = said(inbox.handle(InboxInput::Adoption { row, outcome }, morning()));
+    let copies = toast.button.map(|button| button.copies);
+    assert_eq!(
+        copies.as_deref(),
+        Some("komrade workspace adopt '/work/my notes' --name ")
+    );
+}
+
+#[test]
+fn a_refusal_is_over_when_i_choose_the_worktree_again() {
+    let mut inbox = adopting();
+    let toast = refused(&mut inbox, "no daemon answers");
+    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
+    let row = RowId::new(FIX_RETRY);
+    let again = command(&mut inbox, InboxCommand::ChooseWorktree { row });
+    assert!(again.contains(&InboxEvent::Unsay(toast.about.clone())));
+
+    assert_eq!(refused(&mut inbox, "no daemon answers"), toast);
+}
+
+#[test]
+fn a_refusal_is_over_when_the_inbox_says_that_the_worktree_was_adopted_after_all() {
+    let mut inbox = adopting();
+    let toast = refused(&mut inbox, "no daemon answers");
+    assert_eq!(
+        stated_as_adopted(&mut inbox),
+        [InboxEvent::Unsay(toast.about)]
+    );
     assert_eq!(selected(inbox.view()), Some("main"));
 }
 
@@ -2500,11 +2560,22 @@ fn an_adoption_with_a_warning_selects_the_workspace_and_says_the_warning() {
     let outcome = AdoptionOutcome::AdoptedWithWarning {
         warning: warning.clone(),
     };
-    answered(&mut inbox, outcome);
-    stated_as_adopted(&mut inbox);
+    let toast = said(answered(&mut inbox, outcome));
+    assert_eq!((toast.tone, toast.reason), (ToastTone::Warning, warning));
+    assert_eq!(stated_as_adopted(&mut inbox), selected_as_adopted());
     assert_eq!(selected(inbox.view()), Some("fix_retry"));
-    let said = inbox.view().adoption.as_ref().map(|it| &it.says);
-    assert_eq!(said, Some(&AdoptionSays::Warned { warning }));
+}
+
+#[test]
+fn escape_is_left_to_others_unless_there_is_a_search_to_close() {
+    let mut inbox = with_not_adopted();
+    assert_eq!(inbox.command_for("escape", Focus::Commands), None);
+    let query = "retry".to_owned();
+    command(&mut inbox, InboxCommand::Search { query });
+    assert_eq!(
+        inbox.command_for("escape", Focus::Commands),
+        Some(InboxCommand::CloseSearch)
+    );
 }
 
 #[test]

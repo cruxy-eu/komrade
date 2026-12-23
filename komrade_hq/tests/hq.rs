@@ -9,7 +9,7 @@ use komrade_hq_change::{
 use komrade_hq_inbox::{DisplayOptions, Filter, InboxCommand, InboxEvent, SelectedRow};
 use komrade_hq_shell::{
     ChangeRef, Connection, FilePath, Focus, Refreshing, Refusal, RowId, SelectedBy, ShellCommand,
-    ShellInput, Timestamp, UnreadCounts,
+    ShellInput, Timestamp, ToastCommand, UnreadCounts,
 };
 
 fn morning() -> Timestamp {
@@ -782,4 +782,70 @@ fn a_workspace_of_two_repositories_marks_the_one_read_that_it_is_at_and_the_othe
     assert_eq!(second.len(), 1, "{second:?}");
     assert_ne!(first, second);
     assert!(changes.contains(&first[0]) && changes.contains(&second[0]));
+}
+
+/// A window over the fixtures with the toast of a refused adoption, and the row that was refused.
+fn with_a_refusal() -> (Hq, RowId) {
+    let mut hq = over_the_fixtures();
+    press(&mut hq, "u");
+    let asked = press(&mut hq, "enter");
+    let [Effect::AdoptWorktree { row, .. }] = asked.as_slice() else {
+        panic!("the worktree is adopted, and nothing else: {asked:?}");
+    };
+    let row = row.clone();
+    refuse(&mut hq, &row);
+    (hq, row)
+}
+
+fn refuse(hq: &mut Hq, row: &RowId) {
+    let outcome = fixtures::Adopting::Refused.outcome().expect("a refusal");
+    let row = row.clone();
+    assert_eq!(hq.handle(Input::Adoption { row, outcome }, morning()), []);
+}
+
+fn press(hq: &mut Hq, key: &str) -> Vec<Effect> {
+    let command = hq.command_for(key).expect("the key runs a command");
+    hq.handle(Input::Command(command), morning())
+}
+
+#[test]
+fn escape_closes_the_menu_and_the_search_before_it_dismisses_a_toast() {
+    let (mut hq, _) = with_a_refusal();
+    assert_eq!(hq.focus(), Focus::Commands, "a toast takes no keys");
+
+    press(&mut hq, "u");
+    press(&mut hq, "escape");
+    assert_eq!(hq.view().inbox.not_adopted, None);
+    assert_eq!(hq.view().toasts.len(), 1);
+
+    press(&mut hq, "/");
+    press(&mut hq, "escape");
+    assert_eq!(hq.view().inbox.search, None);
+    assert_eq!(hq.view().toasts.len(), 1);
+
+    press(&mut hq, "escape");
+    assert_eq!(hq.view().toasts, []);
+    assert_eq!(hq.command_for("escape"), None);
+}
+
+#[test]
+fn the_button_of_a_refusal_copies_its_command_and_a_second_refusal_takes_its_place() {
+    let (mut hq, row) = with_a_refusal();
+    let shown = hq.view().toasts[0].clone();
+    let copy = Command::Shell(ShellCommand::Toast {
+        id: shown.id,
+        command: ToastCommand::Copy,
+    });
+    let text = shown.toast.button.expect("a button").copies;
+    assert_eq!(
+        hq.handle(Input::Command(copy), morning()),
+        [Effect::Copy { text }]
+    );
+
+    let again = InboxCommand::ChooseWorktree { row: row.clone() };
+    press(&mut hq, "u");
+    hq.handle(Input::Command(Command::Inbox(again)), morning());
+    assert_eq!(hq.view().toasts, [], "it is tried again");
+    refuse(&mut hq, &row);
+    assert_eq!(hq.view().toasts.len(), 1);
 }

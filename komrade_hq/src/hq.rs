@@ -14,7 +14,8 @@ use komrade_hq_inbox::{
 };
 use komrade_hq_shell::{
     ChangeRef, Connection, Focus, Hint, Refreshing, Refusal, RowId, SelectedBy, Shell,
-    ShellCommand, ShellEffect, ShellInput, Stream, Timestamp, UnreadCounts, command_for, in_order,
+    ShellCommand, ShellEffect, ShellInput, ShownToast, Stream, Timestamp, UnreadCounts,
+    command_for, in_order,
 };
 
 use komrade_kernel::SessionId;
@@ -57,6 +58,8 @@ pub enum Input {
         row: RowId,
         outcome: AdoptionOutcome,
     },
+    /// The moment came that [`Hq::wakes_at`] named.
+    TimePassed,
     /// The code has room for `columns` columns of its font.
     CodeResized { columns: u32 },
 }
@@ -155,6 +158,8 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Inbox(InboxEvent::WorktreeChosen { row, directory }) => {
             vec![Routed::Task(Effect::AdoptWorktree { row, directory })]
         }
+        Event::Inbox(InboxEvent::Say(toast)) => vec![Routed::Shell(ShellInput::Say(toast))],
+        Event::Inbox(InboxEvent::Unsay(about)) => vec![Routed::Shell(ShellInput::Unsay(about))],
         Event::Inbox(InboxEvent::ChosenSelected) => vec![Routed::Task(Effect::ShowSelected)],
         Event::Inbox(InboxEvent::SourcesChanged) => {
             vec![Routed::Shell(ShellInput::SourcesChanged)]
@@ -193,6 +198,8 @@ pub struct View<'a> {
     pub change: &'a ChangeView,
     /// How the stream of the change that the selected row names stands.
     pub change_connection: Connection,
+    /// The toasts in sight, the newest last.
+    pub toasts: &'a [ShownToast],
     /// The keys that work now.
     pub hints: Vec<Hint>,
 }
@@ -278,6 +285,7 @@ impl Hq {
             Input::Adoption { row, outcome } => {
                 vec![Routed::Inbox(InboxInput::Adoption { row, outcome })]
             }
+            Input::TimePassed => vec![Routed::Shell(ShellInput::TimePassed)],
             Input::CodeResized { columns } => {
                 vec![Routed::Change(ChangeInput::CodeResized { columns })]
             }
@@ -308,6 +316,7 @@ impl Hq {
                     // Review asks its forges for the inbox and for every followed change with one operation.
                     ShellEffect::Refresh(Stream::Inbox | Stream::Change) => Effect::Refresh,
                     ShellEffect::LookAt(change) => Effect::LookAt { change, unread },
+                    ShellEffect::Copy { text } => Effect::Copy { text },
                 }));
                 Vec::new()
             }
@@ -344,19 +353,26 @@ impl Hq {
             inbox: self.inbox.view(),
             change: self.change.view(),
             change_connection: self.shell.connection(Stream::Change),
+            toasts: self.shell.toasts(),
             hints: self.hints(),
         }
     }
 
     /// The command that `key` runs now. A key is written as gpui writes a keystroke: `j`, `/`, `escape`.
     /// The shell and then the features are asked in turn, so a key that two of them bind runs the command of the
-    /// first.
+    /// first. A toast is dismissed by a key that nobody else wants.
     pub fn command_for(&self, key: &str) -> Option<Command> {
         let focus = self.shell.focus();
         command_for(&komrade_hq_shell::KEYMAP, key, focus)
             .map(Command::Shell)
-            .or_else(|| command_for(&komrade_hq_inbox::KEYMAP, key, focus).map(Command::Inbox))
+            .or_else(|| self.inbox.command_for(key, focus).map(Command::Inbox))
             .or_else(|| command_for(&komrade_hq_change::KEYMAP, key, focus).map(Command::Change))
+            .or_else(|| self.shell.dismissed_by(key).map(Command::Shell))
+    }
+
+    /// When the app has to be told that [time passed](Input::TimePassed), if it has to.
+    pub fn wakes_at(&self) -> Option<Timestamp> {
+        self.shell.wakes_at()
     }
 
     /// Whether a refresh that the window asked for waits for the sources at `now`.
@@ -412,7 +428,7 @@ pub mod fixtures {
             match self {
                 Self::OnlyShown => Some(AdoptionOutcome::OnlyShown),
                 Self::Unanswered => None,
-                Self::Refused => Some(AdoptionOutcome::Refused {
+                Self::Refused => Some(AdoptionOutcome::NameTaken {
                     reason:
                         "the name `platform/0.19/fix_retry` is taken, or was once: choose another"
                             .to_owned(),

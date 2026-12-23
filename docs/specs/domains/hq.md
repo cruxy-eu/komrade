@@ -178,9 +178,11 @@ They are behind one line at the end of the factory, whatever folders they are in
 - **Once it is adopted, the tile of the workspace is there and selected**, unless I selected another one meanwhile.
   The inbox's own stream brings it, under the same row, so the app follows no workspaces for it.
   Adopting is not reading: nothing is marked read until I open the tile myself.
-- **A refusal is said under the list, in the words of the daemon**, until I dismiss it or choose again, and the worktree stays in the menu.
+- **A refusal is said in a [toast](#toasts), in the words of the daemon**, and the worktree stays in the menu.
+  It goes when I choose that worktree again, or when it was adopted after all.
+  When its name is taken, the toast has a button that copies `komrade workspace adopt <path> --name `, for the name I write after it.
   When no daemon answers, or an older one that cannot adopt, it says that.
-  An adoption whose sessions were not kept yet did happen, and says its warning there.
+  An adoption whose sessions were not kept yet did happen, and its toast is a warning.
 - **The line counts all of them, whatever their age and whether they are read**, because it is one line.
   Under `Unread`, a factory with nothing else to list is there only when one of them is unread.
   "Only with a pull request" leaves the line out.
@@ -190,6 +192,22 @@ They are behind one line at the end of the factory, whatever folders they are in
 - **Without a factory nothing is behind a line.**
 
 The menu is a part of its own, for whatever else is chosen from many lines later.
+
+### Toasts
+
+What goes wrong with something I did is said in a toast: a small card at the bottom right of the window, over everything and above the hints.
+It takes no room, so nothing moves when it comes or goes, and it takes no keys.
+
+- **It says what happened in its title, and why below it**, wrapped at the width of the card, and may have one button that copies a text.
+- **A failure stays until I dismiss it**, with its cross or with `esc` when no menu and no search is there to close.
+- **A warning goes by itself after ten seconds**, but not while the mouse is on it, and the ten seconds start again when the mouse leaves.
+- **Three are in sight at most, the newest at the bottom.**
+  An older failure waits, and comes back when there is room.
+- **A toast about the same thing takes the place of the old one.**
+- **What went well needs none**: I see it happen.
+
+The shell holds the toasts, and any feature can say one, as an event.
+Today the adoption of a worktree alone does.
 
 ### The inbox list
 

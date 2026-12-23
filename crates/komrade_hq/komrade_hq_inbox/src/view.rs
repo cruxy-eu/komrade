@@ -6,7 +6,7 @@ use komrade_hq_shell::RowId;
 use komrade_kernel::SessionId;
 use komrade_review_api::{Adoption, Checks, Concern, Group, ReadState, Row, Source};
 
-use crate::adopting::{AdoptionNotice, Adoptions};
+use crate::adopting::Adoptions;
 use crate::apart::Apart;
 use crate::arrange::{
     self, Attached, ChangedIn, DisplayOptions, Filter, FolderId, Folding, Line, Listing, Show,
@@ -37,8 +37,6 @@ pub struct InboxView {
     pub groups: Vec<GroupView>,
     /// The menu of the worktrees that are not adopted, while it is open.
     pub not_adopted: Option<NotAdoptedMenu>,
-    /// What is said of an adoption that was refused, or that has a warning.
-    pub adoption: Option<AdoptionNotice>,
     /// Why no group is listed, when none is.
     pub empty: Option<Empty>,
     /// Where the inbox was learned from, each with how current it is.
@@ -458,7 +456,6 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
                 worktrees,
             }
         }),
-        adoption: inbox.adoptions().notice().cloned(),
         empty,
         sources: inbox.inbox().sources.clone(),
     };

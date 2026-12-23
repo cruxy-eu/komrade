@@ -5,9 +5,12 @@ use komrade_hq_shell::Hint;
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::kbd;
 
+/// The height of the bar.
+pub(crate) const HINTS_HEIGHT: f32 = 30.;
+
 pub(crate) fn hints(hints: &[Hint], theme: &Theme) -> impl IntoElement + use<> {
     div()
-        .h(px(30.))
+        .h(px(HINTS_HEIGHT))
         .flex_none()
         .flex()
         .items_center()

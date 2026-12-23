@@ -11,7 +11,7 @@
 //! | [`InboxState`] | The inbox of one window. |
 //! | [`InboxInput`], [`InboxCommand`] | What reaches it: a message of review, and what I did. |
 //! | [`InboxEvent`], [`SelectedRow`] | What happened in it: the selection came to another row, the keys went into the search field or left it, a line of Display options changed, I chose to open the session of the selected row, or a worktree to adopt. |
-//! | [`AdoptionOutcome`], [`AdoptionNotice`] | What came of adopting a worktree, and what the window says of one that was refused or has a warning. |
+//! | [`AdoptionOutcome`] | What came of adopting a worktree. |
 //! | [`Filter`], [`DisplayOptions`], [`Show`], [`ChangedIn`] | `Unread` or `All`, and the lines of Display options, which the app keeps. |
 //! | [`InboxView`] | What the window shows: the inbox as groups of tiles, the strip of the selected row, where the selection is. |
 //! | [`KEYMAP`] | Which key runs which command of the inbox, and where. |
@@ -54,7 +54,7 @@ pub mod words;
 #[cfg(all(feature = "ui", target_os = "macos"))]
 pub mod ui;
 
-pub use adopting::{AdoptionNotice, AdoptionOutcome, AdoptionSays};
+pub use adopting::AdoptionOutcome;
 pub use arrange::{ChangedIn, DisplayOptions, Filter, FolderId, Folding, Show};
 pub use keymap::KEYMAP;
 pub use state::{

@@ -13,7 +13,6 @@ use komrade_hq_theme::bits::{Choice, chip, menu_choice, menu_title, nothing};
 use komrade_hq_theme::{Icon, Theme};
 
 use super::{Around, InboxPane, Run, not_adopted, tiles};
-use crate::adopting::{AdoptionNotice, AdoptionSays};
 use crate::keymap::KEYMAP;
 use crate::state::InboxCommand;
 use crate::state::LEFT_OUT;
@@ -86,13 +85,6 @@ pub(super) fn list(
                 )
                 .into_any_element(),
         })
-        // Under the list, so that no tile moves when it comes or goes.
-        .children(
-            inbox
-                .adoption
-                .as_ref()
-                .map(|notice| adoption(notice, theme, run)),
-        )
         .child(sources(inbox, theme, around.now, around.zone))
         .children(
             inbox
@@ -389,38 +381,6 @@ fn notice(notice: String, connection: Connection, theme: &Theme) -> impl IntoEle
         .text_size(theme.small_size)
         .text_color(colour)
         .child(notice)
-}
-
-/// What is said of an adoption that was refused, or that has a warning, whole, until I dismiss it or choose again.
-fn adoption(notice: &AdoptionNotice, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
-    let (colour, soft) = match notice.says {
-        AdoptionSays::Refused { .. } => (theme.red, theme.red_soft),
-        AdoptionSays::Warned { .. } => (theme.orange, theme.orange_soft),
-    };
-    let bright = theme.text;
-    let run = Rc::clone(run);
-    div()
-        .flex_none()
-        .flex()
-        .gap(px(10.))
-        .px(px(12.))
-        .py(px(8.))
-        .border_t_1()
-        .border_color(theme.line)
-        .bg(soft)
-        .text_size(theme.small_size)
-        .text_color(colour)
-        .child(div().flex_1().min_w_0().child(words::adoption(notice)))
-        .child(
-            div()
-                .id("dismiss-the-adoption")
-                .flex_none()
-                .text_color(theme.muted)
-                .cursor_pointer()
-                .hover(move |style| style.text_color(bright))
-                .on_click(move |_, window, cx| run(InboxCommand::DismissAdoption, window, cx))
-                .child("Dismiss"),
-        )
 }
 
 /// The icon that says what a row is, or none for a row with nothing to say it by.

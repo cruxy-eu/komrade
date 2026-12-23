@@ -267,6 +267,9 @@ fn adoption_outcome(refused: &AdoptWorktreeError) -> AdoptionOutcome {
         AdoptWorktreeError::SessionsNotKept { .. } => AdoptionOutcome::AdoptedWithWarning {
             warning: refused.to_string(),
         },
+        AdoptWorktreeError::NameTaken { .. } => AdoptionOutcome::NameTaken {
+            reason: refused.to_string(),
+        },
         refused => AdoptionOutcome::Refused {
             reason: refused.to_string(),
         },

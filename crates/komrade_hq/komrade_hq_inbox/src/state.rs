@@ -4,12 +4,13 @@ use std::collections::BTreeSet;
 
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_hq_shell::{
-    ChangeRef, Focus, Hint, RowId, SearchMenu, SelectedBy, Timestamp, UnreadCounts,
+    ChangeRef, Focus, Hint, RowId, SearchMenu, SelectedBy, Timestamp, Toast, ToastSubject,
+    UnreadCounts, command_for,
 };
 use komrade_kernel::SessionId;
 use komrade_review_api::{Inbox, InboxChange};
 
-use crate::adopting::{AdoptionOutcome, Adoptions};
+use crate::adopting::{AdoptionOutcome, Adoptions, Answered};
 use crate::apart::{Apart, Worktree};
 use crate::arrange::{self, ChangedIn, DisplayOptions, Filter, FolderId, Listing, Show};
 use crate::keymap::{self, Repositories, Searching, Session};
@@ -84,8 +85,6 @@ pub enum InboxCommand {
     ChooseWorktree { row: RowId },
     /// Close the menu, and choose none.
     CloseNotAdopted,
-    /// I read what the window says of an adoption.
-    DismissAdoption,
     /// Open the session of the selected row in my terminal. A row without a session has none to open.
     OpenSession,
 }
@@ -118,6 +117,10 @@ pub enum InboxEvent {
     /// I chose a worktree to adopt: the row that names it, and its directory on the daemon's machine. What comes of
     /// it is taken in as [`InboxInput::Adoption`].
     WorktreeChosen { row: RowId, directory: String },
+    /// Say this in a toast.
+    Say(Toast),
+    /// What was said about this is over: take its toast away.
+    Unsay(ToastSubject),
     /// The selection came to the worktree that I chose, which may be out of sight.
     ChosenSelected,
 }
@@ -239,12 +242,16 @@ impl InboxState {
             }
             InboxInput::Command(command) => self.run(command, &mut events),
             InboxInput::Adoption { row, outcome } => {
-                if let Some(shown) = self.adoptions.answer(row.as_str(), outcome) {
-                    self.select_the_chosen(shown, &mut events);
+                match self.adoptions.answer(row.as_str(), outcome) {
+                    Answered::Select(row) => self.select_the_chosen(row, &mut events),
+                    Answered::Say(toast) => events.push(InboxEvent::Say(toast)),
+                    Answered::Nothing => {}
                 }
             }
         }
-        if let Some(adopted) = self.adoptions.settle(&self.inbox) {
+        let settled = self.adoptions.settle(&self.inbox);
+        events.extend(settled.unsay.into_iter().map(InboxEvent::Unsay));
+        if let Some(adopted) = settled.select {
             self.select_the_chosen(adopted, &mut events);
         }
         let (mut view, mut selected) = view::of(self);
@@ -275,6 +282,15 @@ impl InboxState {
     /// What the window shows of the inbox now.
     pub fn view(&self) -> &InboxView {
         &self.view
+    }
+
+    /// The command that `key` runs while the keys are at `focus`. Escape runs none in the window when there is no search
+    /// to close, so that something else may want it.
+    pub fn command_for(&self, key: &str, focus: Focus) -> Option<InboxCommand> {
+        command_for(&keymap::KEYMAP, key, focus).filter(|command| {
+            let closes_nothing = *command == InboxCommand::CloseSearch && self.search.is_none();
+            !closes_nothing
+        })
     }
 
     /// The keys of the inbox that work while the keys are at `focus`.
@@ -563,7 +579,6 @@ impl InboxState {
                     events.push(InboxEvent::MenuLeft);
                 }
             }
-            InboxCommand::DismissAdoption => self.adoptions.dismiss(),
             InboxCommand::ShowItems { show } => {
                 if show != self.display.show {
                     self.keeping_the_selection(|inbox| inbox.display.show = show);
@@ -611,11 +626,13 @@ impl InboxState {
         self.not_adopted = None;
         events.push(InboxEvent::MenuLeft);
         let row = chosen.line.row;
-        if self.adoptions.ask(row.as_str(), chosen.line.name) {
-            events.push(InboxEvent::WorktreeChosen {
-                row,
-                directory: chosen.directory,
-            });
+        if self.adoptions.may_ask(row.as_str()) {
+            let directory = chosen.directory;
+            let over = self
+                .adoptions
+                .ask(row.as_str(), chosen.line.name, directory.clone());
+            events.extend(over.map(InboxEvent::Unsay));
+            events.push(InboxEvent::WorktreeChosen { row, directory });
         }
     }
 

@@ -16,8 +16,8 @@ use komrade_control_server::{
 use komrade_hq::follow::{self, Arrived, Effects, FollowConfiguration};
 use komrade_hq::hq::{Command, Hq, Input, View};
 use komrade_hq_change::{ChangeView, FetchFailure};
-use komrade_hq_inbox::{AdoptionSays, ChangedIn, Filter, InboxCommand};
-use komrade_hq_shell::Connection;
+use komrade_hq_inbox::{ChangedIn, Filter, InboxCommand};
+use komrade_hq_shell::{Connection, Toast, ToastTone};
 use komrade_kernel::Repository;
 use komrade_review::{
     BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FetchSource,
@@ -620,7 +620,7 @@ impl FeatureServer for Refusing {
 
 /// Chooses the one worktree that is not adopted of the inbox that `plane` serves next to its features, and returns
 /// what the window says of its adoption.
-async fn said_of_an_adoption(mut plane: ControlPlane) -> AdoptionSays {
+async fn said_of_an_adoption(mut plane: ControlPlane) -> Toast {
     let dir = TempDir::new().unwrap();
     let socket = dir.path().join("daemon.sock");
     let not_adopted = StatedRow {
@@ -650,10 +650,10 @@ async fn said_of_an_adoption(mut plane: ControlPlane) -> AdoptionSays {
         let command = app.hq.command_for(key).expect("the key runs a command");
         app.take(Input::Command(command), nine());
     }
-    let view = app.until(|view| view.inbox.adoption.is_some()).await;
-    let notice = view.inbox.adoption.clone().expect("a notice");
+    let view = app.until(|view| !view.toasts.is_empty()).await;
+    let toast = view.toasts[0].toast.clone();
     server.stop().await;
-    notice.says
+    toast
 }
 
 const DIRECTORY: &str = "/work/platform/0.19/fix_retry";
@@ -668,13 +668,15 @@ async fn a_refused_adoption_says_why_in_the_words_of_the_daemon_and_an_unkept_se
         workspace: "platform/0.19/fix_retry".parse().unwrap(),
         reason: "the disk is full".to_owned(),
     };
-    let refused = AdoptionSays::Refused {
-        reason: taken.to_string(),
-    };
-    let warned = AdoptionSays::Warned {
-        warning: not_kept.to_string(),
-    };
-    for (refusal, says) in [(taken, refused), (not_kept, warned)] {
+    for (refusal, tone, copies) in [
+        (
+            taken,
+            ToastTone::Failed,
+            Some(format!("komrade workspace adopt {DIRECTORY} --name ")),
+        ),
+        (not_kept, ToastTone::Warning, None),
+    ] {
+        let says = refusal.to_string();
         let (asked, mut adoptions) = tokio::sync::mpsc::unbounded_channel();
         let changes = Publisher::new();
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
@@ -686,7 +688,9 @@ async fn a_refused_adoption_says_why_in_the_words_of_the_daemon_and_an_unkept_se
             })
             .unwrap();
 
-        assert_eq!(said_of_an_adoption(plane).await, says);
+        let toast = said_of_an_adoption(plane).await;
+        assert_eq!((toast.tone, toast.reason), (tone, says));
+        assert_eq!(toast.button.map(|button| button.copies), copies);
         let path = DIRECTORY.into();
         assert_eq!(
             adoptions.recv().await,
@@ -699,8 +703,7 @@ async fn a_refused_adoption_says_why_in_the_words_of_the_daemon_and_an_unkept_se
 #[tokio::test]
 async fn an_older_daemon_that_serves_no_workspaces_is_said_to_be_older() {
     let plane = ControlPlane::new(ControlServerConfiguration::default());
-    let AdoptionSays::Refused { reason } = said_of_an_adoption(plane).await else {
-        panic!("nothing was adopted");
-    };
+    let Toast { tone, reason, .. } = said_of_an_adoption(plane).await;
+    assert_eq!(tone, ToastTone::Failed);
     assert!(reason.starts_with("the daemon is older"), "{reason}");
 }

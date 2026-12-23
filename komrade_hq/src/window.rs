@@ -16,8 +16,9 @@ use gpui_component::input::{InputEvent, InputState};
 use komrade_hq_change::FileTree;
 use komrade_hq_change::ui::ChangePane;
 use komrade_hq_inbox::ui::{Around, InboxPane};
-use komrade_hq_shell::{Focus, ShellCommand};
+use komrade_hq_shell::{Focus, ShellCommand, ShownToast, ToastCommand, ToastTone};
 use komrade_hq_theme::Theme;
+use komrade_hq_theme::toast::{self, Card, CardInput, OnCardInput, Tone};
 use komrade_review_client::Timestamp;
 
 use crate::follow::{Arrived, Effects};
@@ -120,6 +121,8 @@ pub struct HqWindow {
     column: Pixels,
     _subscriptions: Vec<Subscription>,
     _inputs: Option<Task<()>>,
+    /// What tells the state that time passed, and the moment it waits for.
+    wakes: Option<(Timestamp, Task<()>)>,
 }
 
 impl HqWindow {
@@ -157,6 +160,7 @@ impl HqWindow {
             column: px(0.),
             _subscriptions: subscriptions,
             _inputs: None,
+            wakes: None,
         };
         match feed {
             Feed::Fixtures
@@ -227,7 +231,8 @@ impl HqWindow {
         }
     }
 
-    /// Takes in an input that is no command of mine: what the daemon said, or what happened to the window. The tiles
+    /// Takes in an input that comes from outside the features: what the daemon said, what happened to the window, or
+    /// what I did with a toast. The tiles
     /// in sight stay where they are, and the keys go where the state has them when it moved them.
     fn arrive(&mut self, input: Input, at: Timestamp, window: &mut Window, cx: &mut Context<Self>) {
         let focus = self.hq.focus();
@@ -240,6 +245,26 @@ impl HqWindow {
             self.inbox.show(self.hq.view().inbox, window, cx);
             self.place_the_keys(window, cx);
         }
+        self.wake_in_time(window, cx);
+    }
+
+    /// Waits for the moment at which the state has to be told that time passed.
+    fn wake_in_time(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self.hq.wakes_at();
+        if self.wakes.as_ref().map(|(waits_for, _)| *waits_for) == at {
+            return;
+        }
+        self.wakes = at.map(|at| {
+            let wait = (at - Utc::now()).to_std().unwrap_or_default();
+            let task = cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                // A window that is gone needs no input. The clock may be a little behind the timer.
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.arrive(Input::TimePassed, Utc::now().max(at), window, cx);
+                });
+            });
+            (at, task)
+        });
     }
 
     /// Does what the state asks.
@@ -281,6 +306,7 @@ impl HqWindow {
         self.inbox.show(view.inbox, window, cx);
         self.change.show(view.change);
         self.place_the_keys(window, cx);
+        self.wake_in_time(window, cx);
     }
 
     /// Puts the keys where the state has them.
@@ -296,6 +322,22 @@ impl HqWindow {
             }
             Focus::Text | Focus::Menu | Focus::Commands => {}
         }
+    }
+
+    /// Does what the mouse did with a toast. The keys stay where they are.
+    fn on_toast(&mut self, id: u64, input: CardInput, window: &mut Window, cx: &mut Context<Self>) {
+        let toasts = self.hq.view().toasts.iter();
+        let Some(id) = toasts.map(|shown| shown.id).find(|it| it.as_u64() == id) else {
+            return;
+        };
+        let command = match input {
+            CardInput::MouseOn => ToastCommand::Hold,
+            CardInput::MouseOff => ToastCommand::Release,
+            CardInput::Dismiss => ToastCommand::Dismiss,
+            CardInput::Press => ToastCommand::Copy,
+        };
+        let command = Command::Shell(ShellCommand::Toast { id, command });
+        self.arrive(Input::Command(command), Utc::now(), window, cx);
     }
 
     /// Runs the command of `key`, when it has one now. Returns whether it had one.
@@ -353,6 +395,21 @@ fn zone() -> FixedOffset {
     Local::now().offset().fix()
 }
 
+/// A toast as it is drawn.
+fn card(shown: &ShownToast) -> Card {
+    let toast = &shown.toast;
+    Card {
+        id: shown.id.as_u64(),
+        tone: match toast.tone {
+            ToastTone::Failed => Tone::Failed,
+            ToastTone::Warning => Tone::Warning,
+        },
+        title: toast.title.clone().into(),
+        reason: toast.reason.clone().into(),
+        button: toast.button.as_ref().map(|button| button.label.into()),
+    }
+}
+
 impl Render for HqWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(cx).clone();
@@ -364,6 +421,11 @@ impl Render for HqWindow {
             let _ = this.update(cx, |this, cx| {
                 this.command(Command::Shell(ShellCommand::Refresh), window, cx);
             });
+        });
+        let this = cx.weak_entity();
+        let on_toast: OnCardInput = Rc::new(move |id, input, window, cx| {
+            // A window that is gone has no toasts.
+            let _ = this.update(cx, |this, cx| this.on_toast(id, input, window, cx));
         });
         let refreshing = self.hq.refreshing(Utc::now());
         let view = self.hq.view();
@@ -378,6 +440,7 @@ impl Render for HqWindow {
         };
         div()
             .id("hq")
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -433,6 +496,12 @@ impl Render for HqWindow {
                             .child(parts::hints(&view.hints, &theme)),
                     ),
             )
+            .child(toast::toasts(
+                view.toasts.iter().map(card).collect(),
+                parts::HINTS_HEIGHT,
+                &theme,
+                &on_toast,
+            ))
     }
 }
 
@@ -440,6 +509,8 @@ impl Render for HqWindow {
 mod tests {
     use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
     use gpui_component::Root;
+    use komrade_hq_inbox::{AdoptionOutcome, InboxCommand};
+    use komrade_hq_shell::WARNING_SHOWN_FOR;
     use komrade_hq_theme::theme;
 
     use super::*;
@@ -494,5 +565,34 @@ mod tests {
         cx.simulate_keystrokes("j");
         let after = cx.update(|_, cx| selected(hq.read(cx)));
         assert_ne!(before, after, "a key is a command again");
+    }
+    #[gpui::test]
+    fn a_warning_goes_by_itself_and_the_keys_stay_in_the_search(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                let now = Utc::now();
+                let chosen = ["u", "enter"].map(|key| {
+                    let command = hq.hq.command_for(key).expect("the key runs a command");
+                    hq.hq.handle(Input::Command(command), now)
+                });
+                let [_, asked] = chosen;
+                let [Effect::AdoptWorktree { row, .. }] = asked.as_slice() else {
+                    panic!("the worktree is adopted, and nothing else: {asked:?}");
+                };
+                let row = row.clone();
+                hq.command(Command::Inbox(InboxCommand::OpenSearch), window, cx);
+                let warning = "its sessions do not say so yet".to_owned();
+                let outcome = AdoptionOutcome::AdoptedWithWarning { warning };
+                hq.arrive(Input::Adoption { row, outcome }, now, window, cx);
+                assert_eq!(hq.hq.view().toasts.len(), 1);
+                assert_eq!(hq.inbox.has_the_keys(window, cx), Some(Focus::Text));
+            });
+        });
+
+        let wait = WARNING_SHOWN_FOR.to_std().expect("a duration");
+        cx.executor().advance_clock(wait);
+        cx.run_until_parked();
+        cx.update(|_, cx| assert_eq!(hq.read(cx).hq.view().toasts, []));
     }
 }
