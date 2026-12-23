@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use komrade_kernel::{RepositoryCode, SessionId};
 use komrade_review::{
-    BranchName, BranchesStated, ChangeId, LocalHead, PullRequestSummary, StackPlace, StatedBranch,
-    Timestamp,
+    BranchName, BranchesStated, ChangeId, LocalHead, PullRequestNumber, PullRequestSummary,
+    StackPlace, StatedBranch, Timestamp,
 };
 
 use crate::names::{GroupId, RowId};
@@ -30,6 +30,12 @@ pub enum Attachment {
     /// It is by far the largest of the kinds, so it is kept apart.
     PullRequest {
         summary: Box<PullRequestSummary>,
+        code: Option<RepositoryCode>,
+    },
+    /// The pull request that merged the row's branch at exactly the commit that its checkout is at, with the code of
+    /// its repository when a factory gives it one. A row with an open pull request has none.
+    MergedPullRequest {
+        number: PullRequestNumber,
         code: Option<RepositoryCode>,
     },
     /// The place of the row's branch in its stack. A branch that is in no stack has none.

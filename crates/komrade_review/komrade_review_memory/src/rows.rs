@@ -1,6 +1,7 @@
 //! A source of rows in memory.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use komrade_review_inbox::{RowSource, RowsStated};
 
@@ -13,6 +14,7 @@ use crate::queue::Queue;
 #[derive(Clone)]
 pub struct MemoryRows {
     stated: Arc<Queue<RowsStated>>,
+    working: Arc<AtomicBool>,
 }
 
 impl MemoryRows {
@@ -27,6 +29,7 @@ impl MemoryRows {
     pub fn silent() -> Self {
         Self {
             stated: Arc::new(Queue::new()),
+            working: Arc::default(),
         }
     }
 
@@ -34,9 +37,22 @@ impl MemoryRows {
     pub fn state(&self, rows: RowsStated) {
         self.stated.push(rows);
     }
+
+    /// Whether it was told that someone looks, and not since that nobody does.
+    pub fn is_working(&self) -> bool {
+        self.working.load(Ordering::SeqCst)
+    }
 }
 
 impl RowSource for MemoryRows {
+    async fn work(&self) {
+        self.working.store(true, Ordering::SeqCst);
+    }
+
+    async fn rest(&self) {
+        self.working.store(false, Ordering::SeqCst);
+    }
+
     async fn next(&self) -> RowsStated {
         self.stated.next().await
     }

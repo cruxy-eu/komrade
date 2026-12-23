@@ -1,93 +1,119 @@
-//! The sessions and worktrees of this machine as a source of rows for review.
+//! The checkouts and sessions of this machine as a source of rows for review.
 //!
-//! [`CheckoutReporter`] states a row for every worktree that the overview knows, as the session picker lists them:
-//! under its project, with its sessions and the branch it has checked out attached.
-//! The checkouts of a workspace are the row of that workspace instead, in its factory: see [`rows`](crate::rows).
-//! It searches nothing itself: it reads the workspace cache and the session registry, as the overview does,
-//! when it is first followed and again each time the overview says that what it knows changed.
-//! With each branch it states the commit that the branch is at and the date of that commit, read with gitoxide in
-//! the git directory of its clone, once for each clone: it reads no worktree.
+//! [`CheckoutReporter`] states a row for every workspace of the factories, and for every checkout in one that is none:
+//! see [`rows`](crate::rows). It is told the tree of the workspaces, and reads the sessions as the sessions feature does.
+//! The checkouts that the tree does not have, and only the overview knows, are listed after them, as the session picker
+//! lists them: see [`outside`](crate::outside), which leaves with the overview.
+//!
+//! It searches nothing itself. What a checkout has checked out, and the commit and the date of each branch, it reads with
+//! gitoxide in the git directory of its clone, each time: it reads no working tree.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use komrade_api_spec::Event;
-use komrade_git::{GitBackend, GitoxideBackend};
+use komrade_git::{GitBackend, GitoxideBackend, HeadWatch, HeadsChange};
 use komrade_kernel::{RemoteUrlError, Repository, SessionId, WorkspaceAddress};
-use komrade_machine::workspace::{ProjectDir, Workspace, WorkspaceCache, WorkspaceWorktree};
-use komrade_machine::{Client, DefaultContext, ListSessionsOpts, SessionEntry};
+use komrade_machine::workspace::WorkspaceCache;
+use komrade_machine::{Client, DefaultContext};
 use komrade_review::{BranchName, ChangeId, CommitId, FetchSource, LocalHead, Timestamp};
-use komrade_review_inbox::{
-    Attachment, GroupId, RowId, RowSource, RowsStated, StatedGroup, StatedRow,
-};
-use komrade_session::Place;
+use komrade_review_inbox::{Attachment, RowId, RowSource, RowsStated, StatedRow};
+use komrade_session::{Place, Session};
 use komrade_tmux::TmuxSession;
 use komrade_workspaces::{Contents, FoundWorktree, Tree};
-use tokio::sync::Mutex;
-use tokio::sync::broadcast::error::RecvError;
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{Mutex, watch};
 
 use crate::events::EventBus;
+use crate::outside::{Outside, OutsideNews};
 use crate::rows::{Known, with_workspaces};
 
-/// The worktrees and sessions of this machine, as rows that review follows.
+/// The checkouts and sessions of this machine, as rows that review follows.
 ///
-/// It works when the overview's data changed, or the workspaces are others, and at no other moment: it has no timer.
-/// While nobody reads the overview nothing refreshes that data, so what it stated last stays as it was.
-/// Whatever else comes to tell that a session started or went has only to wake [`next`](RowSource::next):
-/// review and the inbox take the next set as they take this one.
+/// It states them when the workspaces are others, and when the overview says that what it knows changed.
+/// While someone looks, it also states them when a branch moves or another one is checked out, which the system tells
+/// by the files that git writes, and when a session changed through this daemon. While nobody does it watches
+/// nothing, and the first who looks gets what changed meanwhile. It has no timer.
 pub struct CheckoutReporter {
-    client: Arc<Client<DefaultContext>>,
-    cache: Arc<WorkspaceCache>,
-    workspaces: WorkspaceRows,
+    sessions: ReadSessions,
+    rows: WorkspaceRows,
+    attention: watch::Sender<Attention>,
+    /// Told each time a worktree came or went in a clone that is watched.
+    worktrees: watch::Sender<()>,
     watch: Mutex<Watch>,
 }
 
-/// Where the rows learn which workspaces there are: whoever hears the tree states it here.
+/// Reads the sessions of this machine and what tmux says of its own, or says why it cannot. It blocks.
+pub(crate) type ReadSessions =
+    Arc<dyn Fn() -> Result<(Vec<Session>, Vec<TmuxSession>), String> + Send + Sync>;
+
+/// The sessions that `client` reads. Without a tmux server no session did anything.
+///
+/// What it returns runs on a thread that may block, of the runtime that this is called on.
+pub(crate) fn sessions_of(client: Arc<Client<DefaultContext>>) -> ReadSessions {
+    Arc::new(move || {
+        let read = tokio::runtime::Handle::current().block_on(client.sessions_now());
+        let sessions = read.map_err(|error| error.to_string())?;
+        let tmux = client.pty().and_then(|backend| backend.sessions().ok());
+        Ok((sessions.records().to_vec(), tmux.unwrap_or_default()))
+    })
+}
+
+/// Whether anybody looks at the rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Attention {
+    Nobody,
+    Someone,
+}
+
+/// Where the rows are told what other features know: which workspaces there are, and that a session is another one.
 #[derive(Clone)]
-pub struct WorkspaceRows(watch::Sender<Arc<Tree>>);
+pub struct WorkspaceRows {
+    tree: watch::Sender<Arc<Tree>>,
+    sessions: watch::Sender<()>,
+    worktrees: watch::Receiver<()>,
+}
 
 impl WorkspaceRows {
     pub(crate) fn state(&self, tree: Tree) {
-        self.0.send_replace(Arc::new(tree));
+        self.tree.send_replace(Arc::new(tree));
     }
 
-    /// One that no source of rows reads, with what it was last told.
+    /// A session started, ended or has another name.
+    pub(crate) fn sessions_changed(&self) {
+        self.sessions.send_replace(());
+    }
+
+    /// Hears of each worktree that came or went, while someone looks at the rows.
+    pub(crate) fn worktrees(&self) -> watch::Receiver<()> {
+        self.worktrees.clone()
+    }
+
+    /// One that no source of rows reads, with what it was last told of the workspaces and of the sessions.
     #[cfg(test)]
-    pub(crate) fn told() -> (Self, watch::Receiver<Arc<Tree>>) {
-        let (rows, told) = watch::channel(Arc::default());
-        (Self(rows), told)
+    pub(crate) fn told() -> (Self, watch::Receiver<Arc<Tree>>, watch::Receiver<()>) {
+        let (tree, told) = watch::channel(Arc::default());
+        let (sessions, changed) = watch::channel(());
+        let (_, worktrees) = watch::channel(());
+        let rows = Self {
+            tree,
+            sessions,
+            worktrees,
+        };
+        (rows, told, changed)
     }
 }
 
 /// What the reporter keeps between two sets.
 struct Watch {
-    changed: broadcast::Receiver<Event>,
-    workspaces: watch::Receiver<Arc<Tree>>,
-    /// Whether a set was stated: the first one waits for nothing.
-    stated: bool,
-    origins: Origins,
-}
-
-/// What the `origin` of each clone says, by the clone's git directory.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Origins {
-    /// The repository that it names.
-    /// It is read once: the overview knows a clone by its directory, and not what it is a clone of.
-    repositories: HashMap<PathBuf, Repository>,
-    /// Why it names none. It is read each time, since the user may set another.
-    refused: HashMap<PathBuf, RemoteUrlError>,
-}
-
-impl Origins {
-    /// The clones that are refused, and were not for the same reason `before`.
-    fn refused_since(&self, before: &Self) -> Vec<(&PathBuf, &RemoteUrlError)> {
-        self.refused
-            .iter()
-            .filter(|(clone, error)| before.refused.get(*clone) != Some(*error))
-            .collect()
-    }
+    tree: watch::Receiver<Arc<Tree>>,
+    sessions: watch::Receiver<()>,
+    attention: watch::Receiver<Attention>,
+    outside: Outside,
+    outside_news: OutsideNews,
+    /// The branches of the clones, while someone looks.
+    heads: Option<HeadWatch>,
+    /// Whether a set is to be read: the first one, and one whose read was broken off.
+    due: bool,
 }
 
 /// A session, as far as a row says something of it.
@@ -98,7 +124,7 @@ pub(crate) struct LivingSession {
     pub(crate) name: String,
     /// The workspace that is its place, when its record says one.
     pub(crate) workspace: Option<WorkspaceAddress>,
-    /// The worktree it lives in, as the workspace cache names it.
+    /// The worktree it lives in, with no link in its path.
     pub(crate) worktree: PathBuf,
     /// The branch it was started on.
     pub(crate) branch: String,
@@ -106,96 +132,105 @@ pub(crate) struct LivingSession {
     pub(crate) started_from: Option<String>,
     /// The directory it was started in.
     pub(crate) started_in: Option<PathBuf>,
-    /// When it was started, as the registry says.
+    /// When it was started, as its record says.
     pub(crate) started_at: Timestamp,
+}
+
+/// A clone or a worktree on this machine, as far as a row says something of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Checkout {
+    pub(crate) path: PathBuf,
+    /// What it has checked out. None when HEAD is detached.
+    pub(crate) branch: Option<String>,
+    /// The git directory of its clone, when git can read it.
+    pub(crate) clone: Option<PathBuf>,
+}
+
+impl Checkout {
+    /// The checkout at `path` as git reads it now, on the branch it was on `last` when git cannot.
+    pub(crate) fn at(path: &Path, last: Option<String>) -> Self {
+        let git = GitoxideBackend::open(Some(&path.to_path_buf()), HashMap::new()).ok();
+        Self {
+            path: path.to_path_buf(),
+            branch: match git.as_ref().map(GitoxideBackend::checked_out) {
+                Some(Ok(branch)) => branch,
+                _ => last,
+            },
+            clone: git.and_then(|git| git.common_dir().ok()),
+        }
+    }
 }
 
 impl CheckoutReporter {
     /// A reporter that hears every change of the overview that `events` carries from now on.
     pub(crate) fn new(
-        client: Arc<Client<DefaultContext>>,
+        read_sessions: ReadSessions,
         cache: Arc<WorkspaceCache>,
         events: &EventBus,
     ) -> Self {
-        let (workspaces, stated) = watch::channel(Arc::default());
+        let (tree, tree_stated) = watch::channel(Arc::default());
+        let (sessions, sessions_changed) = watch::channel(());
+        let (worktrees, worktrees_changed) = watch::channel(());
+        let (attention, looks) = watch::channel(Attention::Nobody);
         Self {
-            client,
-            cache,
-            workspaces: WorkspaceRows(workspaces),
+            sessions: read_sessions,
+            rows: WorkspaceRows {
+                tree,
+                sessions,
+                worktrees: worktrees_changed,
+            },
+            attention,
+            worktrees,
             watch: Mutex::new(Watch {
-                changed: events.subscribe(),
-                workspaces: stated,
-                stated: false,
-                origins: Origins::default(),
+                tree: tree_stated,
+                sessions: sessions_changed,
+                attention: looks,
+                outside: Outside::new(cache),
+                outside_news: OutsideNews::of(events),
+                heads: None,
+                due: true,
             }),
         }
     }
 
-    /// Where it is told of the workspaces. Until it is, every checkout has a row of its own.
+    /// Where it is told what other features know. Until it is told of the workspaces, no checkout is one.
     pub fn workspaces(&self) -> WorkspaceRows {
-        self.workspaces.clone()
+        self.rows.clone()
     }
 
-    /// Reads what the overview knows, and the rows it makes as of the moment before the read.
-    /// `None` when the registry cannot be read: what was stated last stays.
+    /// Reads the rows, as of the moment before the read. `None` when the sessions cannot be read: what was stated last
+    /// stays.
     async fn read(&self, watch: &mut Watch) -> Option<RowsStated> {
         let as_of = chrono::Utc::now();
-        let opts = ListSessionsOpts {
-            skip_checks: true,
-            ..ListSessionsOpts::default()
+        let tree = Arc::clone(&watch.tree.borrow_and_update());
+        watch.sessions.borrow_and_update();
+        let attention = *watch.attention.borrow_and_update();
+        let mut heads = match attention {
+            Attention::Nobody => None,
+            Attention::Someone => watch.heads.take().or_else(watch_over_heads),
         };
-        let entries = match self.client.list_sessions(opts).await {
-            Ok(entries) => entries,
-            Err(error) => {
-                tracing::warn!("listing the sessions for review failed: {error}");
-                return None;
-            }
-        };
-        let cache = Arc::clone(&self.cache);
-        let client = Arc::clone(&self.client);
-        let known = std::mem::take(&mut watch.origins);
-        let tree = Arc::clone(&watch.workspaces.borrow_and_update());
+        let mut outside = watch.outside.clone();
+        let sessions = Arc::clone(&self.sessions);
         let read = tokio::task::spawn_blocking(move || {
-            let workspace = cache.workspace(Vec::new());
-            let sessions: Vec<LivingSession> = entries.iter().filter_map(living).collect();
-            let origins = origins(&workspace, &known);
-            for (clone, error) in origins.refused_since(&known) {
-                tracing::warn!(clone = %clone.display(), %error, "a clone counts as having no repository");
-            }
-            let tree = with_real_paths(Tree::clone(&tree));
-            let mut worktrees = still_there(&workspace);
-            let not_in_the_overview: Vec<&FoundWorktree> = of_workspaces(&tree)
-                .filter(|found| !worktrees.contains_key(found.path.as_path()))
-                .filter(|found| found.path.exists())
-                .collect();
-            let mut repositories = origins.repositories.clone();
-            let found: Vec<WorkspaceWorktree> = not_in_the_overview
-                .into_iter()
-                .map(|found| as_the_overview_has_it(found, &mut repositories))
-                .collect();
-            worktrees.extend(found.iter().map(|it| (it.path.as_path(), it)));
-            let heads = heads(&repositories);
-            // Without a tmux server no session did anything.
-            let tmux = client
-                .pty()
-                .and_then(|backend| backend.sessions().ok())
-                .unwrap_or_default();
-            let rows = rows(&workspace, &sessions, &repositories, &heads, &tmux);
-            let known = Known {
-                worktrees,
-                sessions: &sessions,
-                repositories: &repositories,
-                heads: &heads,
-                tmux: &tmux,
+            let rows = match sessions() {
+                Ok((sessions, tmux)) => {
+                    let sessions = sessions.iter().filter_map(living).collect();
+                    let tree = with_real_paths(Tree::clone(&tree));
+                    Some(look(&tree, &mut outside, heads.as_mut(), sessions, tmux))
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "listing the sessions for review failed");
+                    None
+                }
             };
-            let rows = with_workspaces(rows, &known, &tree);
-            (origins, rows)
+            (outside, heads, rows)
         })
         .await;
         match read {
-            Ok((origins, rows)) => {
-                watch.origins = origins;
-                Some(RowsStated { as_of, rows })
+            Ok((outside, heads, rows)) => {
+                watch.outside = outside;
+                watch.heads = heads;
+                rows.map(|rows| RowsStated { as_of, rows })
             }
             Err(error) => {
                 tracing::warn!("reading the worktrees for review failed: {error}");
@@ -206,41 +241,127 @@ impl CheckoutReporter {
 }
 
 impl RowSource for CheckoutReporter {
+    async fn work(&self) {
+        self.attention.send_replace(Attention::Someone);
+    }
+
+    async fn rest(&self) {
+        self.attention.send_replace(Attention::Nobody);
+    }
+
     async fn next(&self) -> RowsStated {
         let mut watch = self.watch.lock().await;
         loop {
-            if watch.stated {
-                let Watch {
-                    changed,
-                    workspaces,
-                    ..
-                } = &mut *watch;
-                tokio::select! {
-                    () = self::changed(changed) => {}
-                    // The reporter holds a sender, so they are never the last ones stated.
-                    _ = workspaces.changed() => {}
-                }
+            if !watch.due {
+                watch.woken(&self.worktrees).await;
+                watch.due = true;
             }
-            watch.stated = true;
-            if let Some(stated) = self.read(&mut watch).await {
+            let read = self.read(&mut watch).await;
+            watch.due = false;
+            if let Some(stated) = read {
                 return stated;
             }
         }
     }
 }
 
-/// Every checkout that the last search found of a workspace of `tree`.
-fn of_workspaces(tree: &Tree) -> impl Iterator<Item = &FoundWorktree> {
+impl Watch {
+    /// Waits until the rows may be others, and tells `worktrees` when a worktree came or went.
+    async fn woken(&mut self, worktrees: &watch::Sender<()>) {
+        loop {
+            let attention = *self.attention.borrow();
+            tokio::select! {
+                () = self.outside_news.changed() => return,
+                // The reporter holds the senders, so none of them is ever gone.
+                _ = self.tree.changed() => return,
+                _ = self.sessions.changed(), if attention == Attention::Someone => return,
+                change = moved(self.heads.as_mut()) => {
+                    if change == HeadsChange::Worktrees {
+                        worktrees.send_replace(());
+                    }
+                    return;
+                }
+                _ = self.attention.changed() => match *self.attention.borrow_and_update() {
+                    Attention::Someone => return,
+                    Attention::Nobody => self.heads = None,
+                },
+            }
+        }
+    }
+}
+
+/// What moved in the clones that are watched, when any are.
+async fn moved(heads: Option<&mut HeadWatch>) -> HeadsChange {
+    match heads {
+        Some(heads) => heads.changed().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// A watch over the branches of the clones. Without one the rows are as current as what else wakes them.
+fn watch_over_heads() -> Option<HeadWatch> {
+    HeadWatch::new()
+        .inspect_err(|error| tracing::warn!(%error, "a commit shows once something else changes"))
+        .ok()
+}
+
+/// The rows of the workspaces and checkouts of `tree`, and of what only the overview knows. The clones are watched by
+/// `heads` before their branches are read, so whatever moves after that is told.
+fn look(
+    tree: &Tree,
+    outside: &mut Outside,
+    heads: Option<&mut HeadWatch>,
+    sessions: Vec<LivingSession>,
+    tmux: Vec<TmuxSession>,
+) -> Vec<StatedRow> {
+    outside.look();
+    let mut repositories = outside.repositories().clone();
+    let in_factories: Vec<&FoundWorktree> = in_factories(tree)
+        .filter(|found| found.path.exists())
+        .collect();
+    for found in &in_factories {
+        repositories.extend(clone_of(found));
+    }
+    if let Some(heads) = heads {
+        let clones: BTreeSet<PathBuf> = repositories.keys().cloned().collect();
+        heads.follow(&clones);
+    }
+    let of_the_tree = in_factories.iter().map(|found| {
+        let last = found.branch.as_ref().map(ToString::to_string);
+        Checkout::at(&found.path, last)
+    });
+    // What the tree has counts over what the overview has at the same path.
+    let checkouts = outside.checkouts().into_iter().chain(of_the_tree);
+    let known = Known {
+        checkouts: checkouts.map(|it| (it.path.clone(), it)).collect(),
+        sessions: &sessions,
+        heads: &self::heads(&repositories),
+        repositories: &repositories,
+        tmux: &tmux,
+    };
+    with_workspaces(outside.rows(&known), &known, tree)
+}
+
+/// Every checkout that the last search found in a factory: those of its workspaces, and those that are none.
+fn in_factories(tree: &Tree) -> impl Iterator<Item = &FoundWorktree> {
     let mut pending: Vec<&Contents> = tree.factories.iter().map(|it| &it.contents).collect();
     let mut found = Vec::new();
     while let Some(contents) = pending.pop() {
         found.extend(contents.workspaces.iter().flat_map(|it| &it.worktrees));
+        found.extend(contents.discovered.iter().map(|it| &it.worktree));
         pending.extend(contents.folders.iter().map(|folder| &folder.contents));
     }
     found.into_iter()
 }
 
-/// `tree` with no link in any path, as the overview names its checkouts and the sessions their directories. A path that
+/// The git directory of the clone of `found` with the repository that it is of. It is what git says now, each time:
+/// another checkout may have come at its path, of another clone. One that git cannot read has none.
+fn clone_of(found: &FoundWorktree) -> Option<(PathBuf, Repository)> {
+    let clone = Checkout::at(&found.path, None).clone?;
+    Some((clone, found.repository()?.clone()))
+}
+
+/// `tree` with no link in any path, as the sessions name their directories. A path that
 /// is not there stays as it is.
 fn with_real_paths(mut tree: Tree) -> Tree {
     let real = |path: &mut PathBuf| {
@@ -269,66 +390,8 @@ fn with_real_paths(mut tree: Tree) -> Tree {
     tree
 }
 
-/// The checkouts that `workspace` knows and whose directory is there, by that directory. The overview reads them again
-/// only while someone reads it, so it may know one that is gone.
-fn still_there(workspace: &Workspace) -> HashMap<&Path, &WorkspaceWorktree> {
-    worktrees(workspace)
-        .map(|(_, worktree)| (worktree.path.as_path(), worktree))
-        .filter(|(path, _)| path.exists())
-        .collect()
-}
-
-/// `found` in the form of the overview, with the repository of its clone put into `repositories`. Its clone is what git
-/// says now, each time: another checkout may have come at its path, of another clone. One that git cannot read has none.
-fn as_the_overview_has_it(
-    found: &FoundWorktree,
-    repositories: &mut HashMap<PathBuf, Repository>,
-) -> WorkspaceWorktree {
-    let clone = GitoxideBackend::open(Some(&found.path), HashMap::new())
-        .ok()
-        .and_then(|git| git.common_dir().ok());
-    if let (Some(clone), Some(repository)) = (&clone, found.repository()) {
-        repositories.insert(clone.clone(), repository.clone());
-    }
-    WorkspaceWorktree {
-        path: found.path.clone(),
-        branch: found.branch.as_ref().map(ToString::to_string),
-        shell_live: false,
-        build_dirs: None,
-        repository: clone,
-    }
-}
-
-/// Waits until the overview says something that a row is made of.
-async fn changed(events: &mut broadcast::Receiver<Event>) {
-    loop {
-        match events.recv().await {
-            Ok(event) if may_change_rows(&event) => return,
-            Ok(_) => {}
-            // What was missed may have been a change, and stating the same set again changes nothing.
-            Err(RecvError::Lagged(_)) => return,
-            // The daemon ends, and nothing more is said.
-            Err(RecvError::Closed) => std::future::pending().await,
-        }
-    }
-}
-
-/// Whether `event` tells of something that a row is made of.
-///
-/// It names every event: a new one does not compile until it is said here whether it counts.
-fn may_change_rows(event: &Event) -> bool {
-    match event {
-        Event::OverviewChanged | Event::SessionRemoved { .. } => true,
-        Event::IssueCreated { .. }
-        | Event::IssueMoved { .. }
-        | Event::IssueEnabledChanged { .. }
-        | Event::IssueDeleted { .. } => false,
-    }
-}
-
-/// The session of `entry`, unless its worktree is gone.
-fn living(entry: &SessionEntry) -> Option<LivingSession> {
-    let session = &entry.session;
+/// `session`, unless its worktree is gone.
+fn living(session: &Session) -> Option<LivingSession> {
     let worktree = session.path.canonicalize().ok()?;
     Some(LivingSession {
         id: session.id.clone(),
@@ -346,31 +409,6 @@ fn living(entry: &SessionEntry) -> Option<LivingSession> {
             .and_then(|path| path.canonicalize().ok()),
         started_at: session.created_at,
     })
-}
-
-/// What the `origin` of each clone of `workspace` says: the repositories in `known`, and for any other clone what is
-/// read now. A clone that is gone is forgotten, and one with no `origin`, or with a path as its `origin`, is left out.
-fn origins(workspace: &Workspace, known: &Origins) -> Origins {
-    let clones: BTreeSet<&PathBuf> = worktrees(workspace)
-        .filter_map(|(_, worktree)| worktree.repository.as_ref())
-        .collect();
-    let mut origins = Origins::default();
-    for clone in clones {
-        let named = match known.repositories.get(clone) {
-            Some(repository) => Some(Ok(repository.clone())),
-            None => origin_of(clone),
-        };
-        match named {
-            Some(Ok(repository)) => {
-                origins.repositories.insert(clone.clone(), repository);
-            }
-            None | Some(Err(RemoteUrlError::Local)) => {}
-            Some(Err(error)) => {
-                origins.refused.insert(clone.clone(), error);
-            }
-        }
-    }
-    origins
 }
 
 /// The commit that a branch of a clone is at, and when that commit was made.
@@ -418,112 +456,15 @@ pub(crate) fn repository_of(clone: &Path) -> Option<Repository> {
 }
 
 /// What the `origin` of the clone with the git directory `clone` names, when it has one.
-fn origin_of(clone: &Path) -> Option<Result<Repository, RemoteUrlError>> {
+pub(crate) fn origin_of(clone: &Path) -> Option<Result<Repository, RemoteUrlError>> {
     let url =
         komrade_git::command::run_git_at(clone, &["config", "--get", "remote.origin.url"]).ok()?;
     Some(Repository::from_remote_url(&url))
 }
 
-/// Every worktree of `workspace`, with the project it is in, when it is in one.
-fn worktrees(
-    workspace: &Workspace,
-) -> impl Iterator<Item = (Option<&ProjectDir>, &WorkspaceWorktree)> {
-    let in_projects = workspace.groups.iter().flat_map(|group| {
-        group
-            .worktrees
-            .iter()
-            .map(|worktree| (Some(&group.dir), worktree))
-    });
-    let ungrouped = workspace.ungrouped.iter().map(|worktree| (None, worktree));
-    in_projects.chain(ungrouped)
-}
-
 /// The name of the row of the worktree at `path`.
 pub(crate) fn row_id(path: &Path) -> RowId {
     RowId::new(&format!("worktree:{}", path.display()))
-}
-
-/// A row for every worktree of `workspace`, in the overview's order.
-///
-/// - Its group is its project, and the directory it is in when it is in no project.
-/// - Its title is what it is called below its project.
-/// - The worktree and the sessions that live in it are attached, and the branch it has checked out,
-///   when it has one and its clone is in `repositories`.
-///   A session says which branch that one was started from only while its worktree is still on the session's branch.
-/// - It is listed under the worktree of the session that started one of its sessions:
-///   the registry keeps the directory a session was started in, and a session lives in that directory.
-pub(crate) fn rows(
-    workspace: &Workspace,
-    sessions: &[LivingSession],
-    repositories: &HashMap<PathBuf, Repository>,
-    heads: &HashMap<PathBuf, HashMap<String, BranchHead>>,
-    tmux: &[TmuxSession],
-) -> Vec<StatedRow> {
-    let lives_in = |path: &Path| sessions.iter().any(|session| session.worktree == path);
-    let started_by = |started_in: &Path, own: &Path| {
-        worktrees(workspace)
-            .map(|(_, other)| other.path.as_path())
-            .filter(|other| *other != own && started_in.starts_with(other) && lives_in(other))
-            .max_by_key(|other| other.components().count())
-            .map(row_id)
-    };
-    worktrees(workspace)
-        .map(|(project, worktree)| {
-            let path = &worktree.path;
-            let living: Vec<&LivingSession> = sessions
-                .iter()
-                .filter(|session| session.worktree == *path)
-                .collect();
-            let mut attachments = vec![Attachment::Worktree { path: path.clone() }];
-            attachments.extend(living.iter().map(|session| Attachment::Session {
-                id: session.id.clone(),
-                name: session.name.clone(),
-            }));
-            attachments.extend(branch(worktree, &living, repositories));
-            let (group, title) = match project {
-                Some(dir) => {
-                    let name = dir.name();
-                    (
-                        StatedGroup {
-                            id: GroupId::new(&format!("project:{name}")),
-                            title: Some(name.clone()),
-                        },
-                        match path.strip_prefix(&dir.path) {
-                            Ok(below) if !below.as_os_str().is_empty() => {
-                                below.display().to_string()
-                            }
-                            _ => name,
-                        },
-                    )
-                }
-                None => {
-                    let directory = path.parent().unwrap_or(path).display().to_string();
-                    (
-                        StatedGroup {
-                            id: GroupId::new(&format!("directory:{directory}")),
-                            title: Some(directory),
-                        },
-                        path.file_name().map_or_else(
-                            || path.display().to_string(),
-                            |name| name.to_string_lossy().into_owned(),
-                        ),
-                    )
-                }
-            };
-            StatedRow {
-                group: Some(group),
-                parent: living
-                    .iter()
-                    .filter_map(|session| session.started_in.as_deref())
-                    .find_map(|started_in| started_by(started_in, path)),
-                attachments,
-                head: local_head(worktree, heads),
-                started_at: living.iter().map(|session| session.started_at).max(),
-                active_at: TmuxSession::of(tmux, path).and_then(active_at),
-                ..StatedRow::new(row_id(path), &title)
-            }
-        })
-        .collect()
 }
 
 /// When something last happened in the tmux session `session`, when tmux says.
@@ -534,14 +475,14 @@ pub(crate) fn active_at(session: &TmuxSession) -> Option<Timestamp> {
     chrono::DateTime::from_timestamp(seconds, 0)
 }
 
-/// The commit that the branch `worktree` has checked out is at, with where git finds it: the git directory of its
+/// The commit that the branch `checkout` has checked out is at, with where git finds it: the git directory of its
 /// clone, and the ref of the branch.
 pub(crate) fn local_head(
-    worktree: &WorkspaceWorktree,
+    checkout: &Checkout,
     heads: &HashMap<PathBuf, HashMap<String, BranchHead>>,
 ) -> Option<LocalHead> {
-    let name = worktree.branch.as_deref()?;
-    let clone = worktree.repository.as_ref()?;
+    let name = checkout.branch.as_deref()?;
+    let clone = checkout.clone.as_ref()?;
     let BranchHead { commit, at } = heads.get(clone)?.get(name)?.clone();
     Some(LocalHead {
         commit,
@@ -553,14 +494,14 @@ pub(crate) fn local_head(
     })
 }
 
-/// The branch that `worktree` has checked out, as something attached to its row.
+/// The branch that `checkout` has checked out, as something attached to its row.
 pub(crate) fn branch(
-    worktree: &WorkspaceWorktree,
+    checkout: &Checkout,
     living: &[&LivingSession],
     repositories: &HashMap<PathBuf, Repository>,
 ) -> Option<Attachment> {
-    let name = worktree.branch.as_deref()?;
-    let repository = repositories.get(worktree.repository.as_ref()?)?.clone();
+    let name = checkout.branch.as_deref()?;
+    let repository = repositories.get(checkout.clone.as_ref()?)?.clone();
     let started_from = living
         .iter()
         .filter(|session| session.branch == name)
@@ -576,160 +517,21 @@ pub(crate) fn branch(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use chrono::TimeZone;
-    use komrade_machine::workspace::{Project, ProjectName, WorktreeGroup};
+    use komrade_workspaces::{Discovered, FactoryStatus, FactoryTree, WorktreeKind};
 
     use super::*;
 
-    const CLONE: &str = "/work/widgets/.bare";
     const WIDGETS: &str = "example.com/acme/widgets";
     const SESSION: &str = "a1b2c3d4";
-    const AGENT: &str = "e5f6a7b8";
-
-    /// A worktree of the clone at [`CLONE`], at `path`, with `branch` checked out.
-    fn worktree(path: &str, branch: Option<&str>) -> WorkspaceWorktree {
-        WorkspaceWorktree {
-            path: PathBuf::from(path),
-            branch: branch.map(str::to_owned),
-            shell_live: false,
-            build_dirs: None,
-            repository: Some(PathBuf::from(CLONE)),
-        }
-    }
-
-    /// A workspace whose project `acme` holds `worktrees` in its directory `acme/widgets`, at `/work/widgets`.
-    fn in_widgets(worktrees: Vec<WorkspaceWorktree>) -> Workspace {
-        Workspace {
-            projects: Project::by_name([Project {
-                name: ProjectName::new("acme"),
-                aliases: Vec::new(),
-            }]),
-            groups: vec![WorktreeGroup {
-                dir: ProjectDir {
-                    project: ProjectName::new("acme"),
-                    path: PathBuf::from("/work/widgets"),
-                    below: PathBuf::from("widgets"),
-                },
-                worktrees,
-            }],
-            ungrouped: Vec::new(),
-        }
-    }
-
-    /// What the remote of the clone at [`CLONE`] names.
-    fn known() -> HashMap<PathBuf, Repository> {
-        HashMap::from([(PathBuf::from(CLONE), WIDGETS.parse().unwrap())])
-    }
-
-    /// The session `id`, which lives in the worktree at `worktree`,
-    /// and was started on `feature/one`, from `main`, in `/work/widgets/main`.
-    fn session(id: &str, worktree: &str) -> LivingSession {
-        LivingSession {
-            id: SessionId::from(id),
-            name: format!("widgets/{id}"),
-            workspace: None,
-            worktree: PathBuf::from(worktree),
-            branch: "feature/one".to_owned(),
-            started_from: Some("main".to_owned()),
-            started_in: Some(PathBuf::from("/work/widgets/main")),
-            started_at: started(),
-        }
-    }
-
-    /// When the sessions of these tests were started.
-    fn started() -> Timestamp {
-        chrono::Utc.with_ymd_and_hms(2026, 11, 30, 8, 0, 0).unwrap()
-    }
-
-    /// The group of the project `acme/widgets`.
-    fn the_project() -> Option<StatedGroup> {
-        Some(StatedGroup {
-            id: GroupId::new("project:acme/widgets"),
-            title: Some("acme/widgets".to_owned()),
-        })
-    }
-
-    /// The branch `name` of `widgets`, as something attached, with `base`.
-    fn attached_branch(name: &str, base: Option<&str>) -> Attachment {
-        Attachment::Branch {
-            change: ChangeId {
-                repository: WIDGETS.parse().unwrap(),
-                branch: BranchName::new(name).unwrap(),
-            },
-            base: base.map(|base| BranchName::new(base).unwrap()),
-        }
-    }
-
-    #[test]
-    fn a_worktree_is_a_row_of_its_project_with_its_sessions_and_its_branch_attached() {
-        let workspace = Workspace {
-            ungrouped: vec![worktree("/elsewhere/widgets", Some("feature/two"))],
-            ..in_widgets(vec![
-                worktree("/work/widgets/main", Some("main")),
-                worktree("/work/widgets/one", Some("feature/one")),
-            ])
-        };
-
-        let rows = rows(
-            &workspace,
-            &[session(SESSION, "/work/widgets/one")],
-            &known(),
-            &HashMap::new(),
-            &[],
-        );
-
-        assert_eq!(
-            rows,
-            [
-                StatedRow {
-                    group: the_project(),
-                    attachments: vec![
-                        Attachment::Worktree {
-                            path: PathBuf::from("/work/widgets/main"),
-                        },
-                        attached_branch("main", None),
-                    ],
-                    ..StatedRow::new(RowId::new("worktree:/work/widgets/main"), "main")
-                },
-                StatedRow {
-                    group: the_project(),
-                    attachments: vec![
-                        Attachment::Worktree {
-                            path: PathBuf::from("/work/widgets/one"),
-                        },
-                        Attachment::Session {
-                            id: SessionId::from(SESSION),
-                            name: format!("widgets/{SESSION}"),
-                        },
-                        attached_branch("feature/one", Some("main")),
-                    ],
-                    started_at: Some(started()),
-                    ..StatedRow::new(RowId::new("worktree:/work/widgets/one"), "one")
-                },
-                StatedRow {
-                    group: Some(StatedGroup {
-                        id: GroupId::new("directory:/elsewhere"),
-                        title: Some("/elsewhere".to_owned()),
-                    }),
-                    attachments: vec![
-                        Attachment::Worktree {
-                            path: PathBuf::from("/elsewhere/widgets"),
-                        },
-                        attached_branch("feature/two", None),
-                    ],
-                    ..StatedRow::new(RowId::new("worktree:/elsewhere/widgets"), "widgets")
-                },
-            ]
-        );
-    }
-
-    /// The commit that `feature/one` of the clone at [`CLONE`] is at.
     const COMMIT: &str = "1111111111111111111111111111111111111111";
 
     #[test]
     fn the_heads_of_the_branches_of_a_clone_are_what_git_reads_with_their_commit_dates() {
         let committed_at = chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 2, 0).unwrap();
-        let git = komrade_git::MockGitBackend::new(PathBuf::from(CLONE))
+        let git = komrade_git::MockGitBackend::new("/work/widgets/.bare".into())
             .with_branch_head("feature/one", COMMIT, committed_at.timestamp())
             .with_branch_head("main", "not-a-commit", committed_at.timestamp());
 
@@ -748,213 +550,6 @@ mod tests {
     }
 
     #[test]
-    fn a_worktree_states_the_commit_its_branch_is_at_with_where_git_finds_it() {
-        let workspace = in_widgets(vec![
-            worktree("/work/widgets/one", Some("feature/one")),
-            worktree("/work/widgets/main", Some("main")),
-        ]);
-        let at = chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 2, 0).unwrap();
-        let commit = CommitId::new(COMMIT).unwrap();
-        let heads = HashMap::from([(
-            PathBuf::from(CLONE),
-            HashMap::from([(
-                "feature/one".to_owned(),
-                BranchHead {
-                    commit: commit.clone(),
-                    at,
-                },
-            )]),
-        )]);
-
-        let rows = rows(&workspace, &[], &known(), &heads, &[]);
-
-        let stated: Vec<Option<&LocalHead>> = rows.iter().map(|row| row.head.as_ref()).collect();
-        assert_eq!(
-            stated,
-            [
-                Some(&LocalHead {
-                    commit,
-                    at,
-                    source: FetchSource {
-                        address: CLONE.to_owned(),
-                        head_ref: "refs/heads/feature/one".to_owned(),
-                    },
-                }),
-                None,
-            ],
-            "a branch that git did not list has no head"
-        );
-    }
-
-    #[test]
-    fn a_worktree_states_when_something_last_happened_in_its_tmux_session() {
-        let workspace = in_widgets(vec![
-            worktree("/work/widgets/one", Some("feature/one")),
-            worktree("/work/widgets/main", Some("main")),
-        ]);
-        let active = chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 2, 0).unwrap();
-        let tmux = [TmuxSession {
-            name: "one".to_owned(),
-            path: PathBuf::from("/work/widgets/one"),
-            belongs_to: Some(PathBuf::from("/work/widgets/one")),
-            activity: u64::try_from(active.timestamp()).unwrap(),
-            ..TmuxSession::default()
-        }];
-
-        let rows = rows(&workspace, &[], &known(), &HashMap::new(), &tmux);
-
-        let activity: Vec<Option<Timestamp>> = rows.iter().map(|row| row.active_at).collect();
-        assert_eq!(activity, [Some(active), None]);
-    }
-
-    #[test]
-    fn a_tmux_session_that_i_started_somewhere_else_has_no_row() {
-        let workspace = in_widgets(vec![worktree("/work/widgets/one", Some("feature/one"))]);
-        let notes = TmuxSession {
-            name: "notes".to_owned(),
-            path: PathBuf::from("/home/me/notes"),
-            ..TmuxSession::default()
-        };
-        let rows_with =
-            |tmux: &[TmuxSession]| rows(&workspace, &[], &known(), &HashMap::new(), tmux);
-
-        assert_eq!(rows_with(&[notes]), rows_with(&[]));
-    }
-
-    #[test]
-    fn a_worktree_without_a_branch_or_of_a_clone_that_names_no_repository_is_a_row_with_no_branch()
-    {
-        let of_another_clone = WorkspaceWorktree {
-            repository: Some(PathBuf::from("/work/local/.git")),
-            ..worktree("/work/local", Some("main"))
-        };
-        let workspace = Workspace {
-            ungrouped: vec![worktree("/work/detached", None), of_another_clone],
-            ..Workspace::default()
-        };
-
-        let rows = rows(&workspace, &[], &known(), &HashMap::new(), &[]);
-
-        let attached: Vec<&[Attachment]> =
-            rows.iter().map(|row| row.attachments.as_slice()).collect();
-        assert_eq!(
-            attached,
-            [
-                [Attachment::Worktree {
-                    path: PathBuf::from("/work/detached"),
-                }],
-                [Attachment::Worktree {
-                    path: PathBuf::from("/work/local"),
-                }],
-            ]
-        );
-    }
-
-    #[test]
-    fn a_worktree_is_listed_under_the_one_of_the_session_that_started_its_session() {
-        let workspace = in_widgets(vec![
-            worktree("/work/widgets/agent", Some("feature/two")),
-            worktree("/work/widgets/main", Some("main")),
-            worktree("/work/widgets/one", Some("feature/one")),
-        ]);
-        let started_in_a_session = LivingSession {
-            branch: "feature/two".to_owned(),
-            started_from: Some("feature/one".to_owned()),
-            started_in: Some(PathBuf::from("/work/widgets/one/src")),
-            ..session(AGENT, "/work/widgets/agent")
-        };
-
-        let rows = rows(
-            &workspace,
-            &[session(SESSION, "/work/widgets/one"), started_in_a_session],
-            &known(),
-            &HashMap::new(),
-            &[],
-        );
-
-        let parents: Vec<(&str, Option<&str>)> = rows
-            .iter()
-            .map(|row| (row.title.as_str(), row.parent.as_ref().map(RowId::as_str)))
-            .collect();
-        assert_eq!(
-            parents,
-            [
-                ("agent", Some("worktree:/work/widgets/one")),
-                ("main", None),
-                ("one", None),
-            ],
-            "nobody lives in the worktree of `main`, so what was started there is under nothing"
-        );
-    }
-
-    #[test]
-    fn a_session_says_where_a_branch_started_only_while_its_worktree_is_on_its_branch() {
-        let workspace = Workspace {
-            ungrouped: vec![worktree("/work/widgets/one", Some("feature/other"))],
-            ..Workspace::default()
-        };
-
-        let rows = rows(
-            &workspace,
-            &[session(SESSION, "/work/widgets/one")],
-            &known(),
-            &HashMap::new(),
-            &[],
-        );
-
-        assert_eq!(
-            rows[0].attachments,
-            [
-                Attachment::Worktree {
-                    path: PathBuf::from("/work/widgets/one"),
-                },
-                Attachment::Session {
-                    id: SessionId::from(SESSION),
-                    name: format!("widgets/{SESSION}"),
-                },
-                attached_branch("feature/other", None),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_clone_that_is_known_keeps_its_repository_and_one_that_is_gone_is_forgotten() {
-        let workspace = in_widgets(vec![
-            worktree("/work/widgets/main", Some("main")),
-            worktree("/work/widgets/one", Some("feature/one")),
-        ]);
-        let mut with_one_that_is_gone = known();
-        with_one_that_is_gone.insert(
-            PathBuf::from("/work/gadgets/.git"),
-            "example.com/acme/gadgets".parse().unwrap(),
-        );
-        let before = Origins {
-            repositories: with_one_that_is_gone,
-            refused: HashMap::new(),
-        };
-
-        let after = origins(&workspace, &before);
-
-        assert_eq!(after.repositories, known());
-        assert_eq!(after.refused, HashMap::new());
-    }
-
-    #[test]
-    fn a_checkout_whose_directory_is_gone_is_not_there() {
-        let here = tempfile::tempdir().unwrap();
-        let path = here.path().to_str().unwrap();
-        let gone = here.path().join("gone");
-        let workspace = in_widgets(vec![
-            worktree(path, Some("main")),
-            worktree(gone.to_str().unwrap(), Some("feature/one")),
-        ]);
-
-        let there: Vec<&Path> = still_there(&workspace).into_keys().collect();
-
-        assert_eq!(there, [here.path()]);
-    }
-
-    #[test]
     fn a_checkout_that_takes_the_place_of_another_is_of_its_own_clone() {
         let here = tempfile::tempdir().unwrap();
         let path = here.path().canonicalize().unwrap().join("login");
@@ -970,58 +565,15 @@ mod tests {
         };
         let clones = here.path().canonicalize().unwrap().join("clone");
 
-        as_the_overview_has_it(&made(WIDGETS), &mut HashMap::new());
+        clone_of(&made(WIDGETS));
         std::fs::remove_dir_all(&path).unwrap();
         let linked = made("example.com/acme/gadgets");
         std::fs::rename(path.join(".git"), &clones).unwrap();
         std::fs::write(path.join(".git"), format!("gitdir: {}\n", clones.display())).unwrap();
-        let mut repositories = HashMap::new();
-        let read = as_the_overview_has_it(&linked, &mut repositories);
 
-        assert_eq!(read.repository.as_deref(), Some(clones.as_path()));
         assert_eq!(
-            repositories,
-            HashMap::from([(clones, "example.com/acme/gadgets".parse().unwrap())])
-        );
-    }
-
-    #[test]
-    fn an_origin_that_is_refused_is_news_once_and_is_read_again() {
-        let clone = tempfile::tempdir().unwrap();
-        let git =
-            |args: &[&str]| komrade_git::command::run_git_at(clone.path(), args).expect("git runs");
-        let workspace = in_widgets(vec![WorkspaceWorktree {
-            repository: Some(clone.path().to_owned()),
-            ..worktree("/work/widgets/main", Some("main"))
-        }]);
-        git(&["init", "--quiet"]);
-
-        git(&["config", "remote.origin.url", "/srv/git/widgets"]);
-        let a_path = origins(&workspace, &Origins::default());
-        git(&[
-            "config",
-            "remote.origin.url",
-            "https://example.com/acme/wid@gets",
-        ]);
-        let refused = origins(&workspace, &a_path);
-        let again = origins(&workspace, &refused);
-        git(&[
-            "config",
-            "remote.origin.url",
-            "https://example.com/acme/widgets",
-        ]);
-        let named = origins(&workspace, &again);
-
-        assert_eq!(a_path, Origins::default(), "a path is no mistake");
-        assert_eq!(refused.repositories, HashMap::new());
-        assert_eq!(refused.refused_since(&a_path).len(), 1);
-        assert_eq!(again.refused_since(&refused), []);
-        assert_eq!(
-            named,
-            Origins {
-                repositories: HashMap::from([(clone.path().to_owned(), WIDGETS.parse().unwrap())]),
-                refused: HashMap::new(),
-            }
+            clone_of(&linked),
+            Some((clones, "example.com/acme/gadgets".parse().unwrap()))
         );
     }
 
@@ -1038,13 +590,9 @@ mod tests {
                 .prompt("one")
                 .created_at(chrono::DateTime::UNIX_EPOCH)
         };
-        let entry = |session| SessionEntry {
-            session,
-            checks: Vec::new(),
-        };
 
-        let named = living(&entry(started().terminal("gmq/one").build())).unwrap();
-        let unnamed = living(&entry(started().build())).unwrap();
+        let named = living(&started().terminal("gmq/one").build()).unwrap();
+        let unnamed = living(&started().build()).unwrap();
 
         assert_eq!(named.name, "gmq/one");
         assert_eq!(
@@ -1053,15 +601,153 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_overview_and_a_removed_session_may_change_rows_and_an_issue_does_not() {
-        assert!(may_change_rows(&Event::OverviewChanged));
-        assert!(may_change_rows(&Event::SessionRemoved {
-            id: SessionId::from(SESSION)
-        }));
-        assert!(!may_change_rows(&Event::IssueEnabledChanged {
-            number: komrade_api_spec::IssueNumber::new(1),
-            enabled: true,
-        }));
+    /// A reporter on a machine with no session, whose overview knows nothing.
+    fn reporter() -> CheckoutReporter {
+        let no_sessions: ReadSessions = Arc::new(|| Ok((Vec::new(), Vec::new())));
+        let cache = Arc::new(WorkspaceCache::new(&komrade_machine::Config::default()));
+        CheckoutReporter::new(no_sessions, cache, &EventBus::new())
+    }
+
+    /// The next set, which comes long before the limit.
+    async fn soon(reporter: &CheckoutReporter) -> RowsStated {
+        let next = tokio::time::timeout(Duration::from_secs(20), reporter.next());
+        next.await.expect("the rows are stated in time")
+    }
+
+    fn git(directory: &Path, args: &[&str]) {
+        komrade_git::command::run_git_at(directory, args).expect("git runs");
+    }
+
+    /// A clone of `widgets` at `path` on the branch `main`, with one commit. It says who I am itself, as a machine need
+    /// not know it.
+    fn clone_at(path: &Path) {
+        std::fs::create_dir_all(path).unwrap();
+        git(path, &["init", "--quiet", "--initial-branch", "main"]);
+        git(path, &["config", "user.name", "Me"]);
+        git(path, &["config", "user.email", "me@example.com"]);
+        let origin = "https://example.com/acme/widgets";
+        git(path, &["config", "remote.origin.url", origin]);
+        commit(path);
+    }
+
+    fn commit(directory: &Path) {
+        git(
+            directory,
+            &["commit", "--quiet", "--allow-empty", "-m", "one"],
+        );
+    }
+
+    fn head_of(directory: &Path) -> String {
+        let args = ["rev-parse", "HEAD"];
+        let head = komrade_git::command::run_git_at(directory, &args).expect("git runs");
+        head.trim().to_owned()
+    }
+
+    /// The factory `acme`, which has found a worktree on `main` at each of `paths`.
+    fn found_at(paths: &[&Path]) -> Tree {
+        let factory: komrade_kernel::FactoryName = "acme".parse().unwrap();
+        let discovered = paths.iter().map(|path| Discovered {
+            worktree: FoundWorktree {
+                path: path.to_path_buf(),
+                origin: Some(komrade_kernel::RemoteUrl::ssh(&WIDGETS.parse().unwrap())),
+                branch: Some("main".parse().unwrap()),
+                kind: WorktreeKind::Clone,
+            },
+            factory: factory.clone(),
+            proposed: None,
+        });
+        Tree {
+            factories: vec![FactoryTree {
+                name: factory.clone(),
+                status: FactoryStatus::Ready,
+                contents: Contents {
+                    discovered: discovered.collect(),
+                    ..Contents::default()
+                },
+            }],
+            outside: vec![],
+        }
+    }
+
+    fn heads_in(stated: &RowsStated) -> Vec<(String, String)> {
+        let heads = stated.rows.iter().filter_map(|row| row.head.as_ref());
+        heads
+            .map(|head| (head.source.head_ref.clone(), head.commit.to_string()))
+            .collect()
+    }
+
+    fn on(branch: &str, directory: &Path) -> Vec<(String, String)> {
+        vec![(format!("refs/heads/{branch}"), head_of(directory))]
+    }
+
+    #[tokio::test]
+    async fn a_commit_and_another_branch_wake_the_rows_while_someone_looks_and_not_while_nobody_does()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let clone = dir.path().canonicalize().unwrap().join("main");
+        clone_at(&clone);
+        let reporter = reporter();
+        reporter.workspaces().state(found_at(&[&clone]));
+
+        assert_eq!(heads_in(&soon(&reporter).await), on("main", &clone));
+        commit(&clone);
+        let at_rest = tokio::time::timeout(Duration::from_secs(1), reporter.next()).await;
+        assert!(at_rest.is_err(), "nobody looks");
+
+        reporter.work().await;
+        assert_eq!(
+            heads_in(&soon(&reporter).await),
+            on("main", &clone),
+            "what moved meanwhile"
+        );
+        commit(&clone);
+        until(&reporter, &on("main", &clone)).await;
+        git(&clone, &["switch", "--quiet", "--create", "login"]);
+        commit(&clone);
+        until(&reporter, &on("login", &clone)).await;
+    }
+
+    /// Takes sets until one has these heads. The system may tell of what was written just before the watch began.
+    async fn until(reporter: &CheckoutReporter, heads: &[(String, String)]) {
+        while heads_in(&soon(reporter).await) != heads {}
+    }
+
+    #[tokio::test]
+    async fn a_worktree_that_comes_in_a_watched_clone_is_told_to_whoever_searches() {
+        let dir = tempfile::tempdir().unwrap();
+        let clone = dir.path().canonicalize().unwrap().join("main");
+        clone_at(&clone);
+        let reporter = reporter();
+        let rows = reporter.workspaces();
+        let mut worktrees = rows.worktrees();
+        rows.state(found_at(&[&clone]));
+        reporter.work().await;
+        soon(&reporter).await;
+
+        git(
+            &clone,
+            &["worktree", "add", "--quiet", "-b", "login", "../login"],
+        );
+
+        let told = async {
+            tokio::select! {
+                told = worktrees.changed() => told.unwrap(),
+                () = async { loop { reporter.next().await; } } => {}
+            }
+        };
+        let told = tokio::time::timeout(Duration::from_secs(20), told);
+        told.await.expect("it is told in time");
+    }
+
+    #[tokio::test]
+    async fn a_session_that_changed_wakes_the_rows_while_someone_looks() {
+        let reporter = reporter();
+        soon(&reporter).await;
+        reporter.work().await;
+        soon(&reporter).await;
+
+        reporter.workspaces().sessions_changed();
+
+        soon(&reporter).await;
     }
 }

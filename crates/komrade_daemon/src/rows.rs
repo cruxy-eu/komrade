@@ -1,23 +1,24 @@
-//! The rows of the workspaces of the factories, in the place of the rows of the checkouts they are made of.
+//! The rows of the workspaces and the checkouts in the factories, next to the rows of what is in none.
 //!
 //! It reads nothing: it is handed the tree of the workspaces and what the machine knows of its checkouts and sessions.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use komrade_kernel::{BranchName, FactoryName, Repository, WorkspaceAddress};
-use komrade_machine::workspace::WorkspaceWorktree;
 use komrade_review::{ChangeId, LocalHead};
 use komrade_review_inbox::{Adoption, Attachment, GroupId, RowId, StatedGroup, StatedRow};
 use komrade_tmux::TmuxSession;
 use komrade_workspaces::{Contents, ListedWorkspace, Tree, Unfinished, WorkspaceRepository};
 
-use crate::checkouts::{BranchHead, LivingSession, active_at, branch, local_head, row_id};
+use crate::checkouts::{
+    BranchHead, Checkout, LivingSession, active_at, branch, local_head, row_id,
+};
 
 /// What the machine knows of its checkouts and its sessions, for the rows.
 pub(crate) struct Known<'a> {
     /// The checkouts that are there, by their directory.
-    pub(crate) worktrees: HashMap<&'a Path, &'a WorkspaceWorktree>,
+    pub(crate) checkouts: HashMap<PathBuf, Checkout>,
     pub(crate) sessions: &'a [LivingSession],
     /// The repository that each clone is of, by its git directory.
     pub(crate) repositories: &'a HashMap<PathBuf, Repository>,
@@ -78,7 +79,8 @@ struct Drawn<'a> {
     repositories: Vec<StatedRow>,
 }
 
-/// The rows of the workspaces in `tree`, and then the ones of `checkouts` that are no workspace's.
+/// The rows of the workspaces in `tree`, then the ones of the checkouts in its factories that are none, and then the
+/// ones of `outside` whose checkout the tree does not have.
 ///
 /// - A workspace has one row, whether its machine knows its checkout or not. It has the name that the row of its
 ///   checkout had, so what is selected and folded stays when a worktree is adopted. Where somebody else's checkout is
@@ -91,24 +93,26 @@ struct Drawn<'a> {
 ///   its sessions. What is not listed has nothing under it: an archived workspace has no row.
 /// - A checkout below the directory of a factory is listed in that factory, in its folders, also before it is adopted, and
 ///   its row says so while it is not.
+/// - One that `outside` states too is listed once, as the tree has it. One that the tree does not have yet is listed as
+///   `outside` states it, until a search of its factory finds it.
 /// - One that is not there any more has no row, and one that an archived workspace left where it was has none either,
 ///   unless the tree says that it was discovered there since: that one is somebody's.
 ///
-/// With no factory the rows are `checkouts`, as they are.
+/// With no factory the rows are `outside`, as they are.
 pub(crate) fn with_workspaces(
-    checkouts: Vec<StatedRow>,
+    outside: Vec<StatedRow>,
     known: &Known<'_>,
     tree: &Tree,
 ) -> Vec<StatedRow> {
     if tree.factories.is_empty() {
-        return checkouts;
+        return outside;
     }
     let contents = in_folders(tree);
     let (workspaces, archived): (Vec<&ListedWorkspace>, Vec<&ListedWorkspace>) = contents
         .iter()
         .flat_map(|within| &within.contents.workspaces)
         .partition(|listed| listed.workspace.may_have_worktrees());
-    let discovered: HashMap<&Path, Spot> = contents
+    let discovered: BTreeMap<&Path, Spot> = contents
         .iter()
         .flat_map(|within| {
             within
@@ -123,24 +127,35 @@ pub(crate) fn with_workspaces(
         })
         .collect();
 
+    let taken: BTreeSet<PathBuf> = workspaces.iter().flat_map(|it| own_paths(it)).collect();
+    let left: BTreeSet<PathBuf> = archived.iter().flat_map(|it| own_paths(it)).collect();
+    let is_there = |path: &Path| known.checkouts.contains_key(path);
+    let is_of_the_tree =
+        |path: &Path| taken.contains(path) || left.contains(path) || discovered.contains_key(path);
+
     let mut drawn: Vec<Drawn<'_>> = workspaces
         .iter()
         .map(|listed| known.workspace(listed, &workspaces))
         .collect();
-    let taken: BTreeSet<PathBuf> = workspaces.iter().flat_map(|it| own_paths(it)).collect();
-    let left: BTreeSet<PathBuf> = archived.iter().flat_map(|it| own_paths(it)).collect();
-    for row in checkouts {
-        let path = path_of(&row);
-        let spot = path.as_deref().and_then(|path| discovered.get(path));
-        let has_no_row = |path: &PathBuf| {
-            taken.contains(path)
-                || !known.worktrees.contains_key(path.as_path())
-                || (left.contains(path) && spot.is_none())
-        };
-        if path.as_ref().is_some_and(has_no_row) {
-            continue;
+    for (path, spot) in &discovered {
+        if let Some(checkout) = known
+            .checkouts
+            .get(*path)
+            .filter(|_| !taken.contains(*path))
+        {
+            let row = known.row_of(checkout, &spot.name);
+            let path = Some(checkout.path.clone());
+            drawn.push(known.checkout(row, path, Some(spot.clone()), &workspaces));
         }
-        drawn.push(known.checkout(row, path.clone(), spot.cloned(), &workspaces));
+    }
+    for row in outside {
+        let path = path_of(&row);
+        if path
+            .as_deref()
+            .is_none_or(|path| is_there(path) && !is_of_the_tree(path))
+        {
+            drawn.push(known.checkout(row, path, None, &workspaces));
+        }
     }
     listed_under_each_other(drawn)
 }
@@ -253,6 +268,31 @@ fn attached(session: &LivingSession) -> Attachment {
 }
 
 impl<'a> Known<'a> {
+    /// The sessions that live in the directory `path`.
+    pub(crate) fn living_at(&self, path: &Path) -> impl Iterator<Item = &'a LivingSession> {
+        self.sessions.iter().filter(move |it| it.worktree == path)
+    }
+
+    /// The row of `checkout`, called `title`, with nothing of where it is listed.
+    ///
+    /// The checkout and the sessions that live in it are attached, and the branch it has checked out, when it has one
+    /// and its clone is of a known repository. A session says which branch that one was started from only while its
+    /// checkout is still on the session's branch.
+    pub(crate) fn row_of(&self, checkout: &Checkout, title: &str) -> StatedRow {
+        let path = &checkout.path;
+        let living: Vec<&LivingSession> = self.living_at(path).collect();
+        let mut attachments = vec![Attachment::Worktree { path: path.clone() }];
+        attachments.extend(living.iter().map(|session| attached(session)));
+        attachments.extend(branch(checkout, &living, self.repositories));
+        StatedRow {
+            attachments,
+            head: local_head(checkout, self.heads),
+            started_at: living.iter().map(|session| session.started_at).max(),
+            active_at: TmuxSession::of(self.tmux, path).and_then(active_at),
+            ..StatedRow::new(row_id(path), title)
+        }
+    }
+
     /// Whether `session` lives in `listed`, one of `workspaces`: by its place, and by its directory when its place is
     /// none of them.
     fn lives_in(
@@ -346,7 +386,7 @@ impl<'a> Known<'a> {
         path: Option<&Path>,
         sessions: &[&LivingSession],
     ) -> (Option<Attachment>, Option<LocalHead>) {
-        let Some(worktree) = path.and_then(|path| self.worktrees.get(path)) else {
+        let Some(checkout) = path.and_then(|path| self.checkouts.get(path)) else {
             let of_the_record = touched.and_then(|touched| {
                 let branch = touched.branches.last()?.clone();
                 Some(Attachment::Branch {
@@ -359,7 +399,7 @@ impl<'a> Known<'a> {
             });
             return (of_the_record, None);
         };
-        let attached = branch(worktree, sessions, self.repositories).map(|it| match it {
+        let attached = branch(checkout, sessions, self.repositories).map(|it| match it {
             Attachment::Branch { change, base } => Attachment::Branch {
                 base: touched
                     .and_then(|touched| base_of(touched, &change.branch))
@@ -368,7 +408,7 @@ impl<'a> Known<'a> {
             },
             other => other,
         });
-        (attached, local_head(worktree, self.heads))
+        (attached, local_head(checkout, self.heads))
     }
 
     /// The row of a checkout at `path` that is no workspace, without the sessions whose place is a workspace.
@@ -505,7 +545,6 @@ fn leads_to(from: usize, to: usize, parents: &[Option<usize>]) -> bool {
 mod tests {
     use chrono::TimeZone;
     use komrade_kernel::{MachineName, RemoteUrl, SessionId};
-    use komrade_machine::workspace::Workspace as Overview;
     use komrade_review::{CommitId, Timestamp};
     use komrade_workspaces::{
         Discovered, FactoryStatus, FactoryTree, Folder, FoundWorktree, Placement, Workspace,
@@ -632,18 +671,16 @@ mod tests {
     }
 
     /// The checkout of `repository` at `path`, on `branch`.
-    fn checkout(path: PathBuf, repository: &str, branch: &str) -> WorkspaceWorktree {
-        WorkspaceWorktree {
+    fn checkout(path: PathBuf, repository: &str, branch: &str) -> Checkout {
+        Checkout {
             path,
             branch: Some(branch.to_owned()),
-            shell_live: false,
-            build_dirs: None,
-            repository: Some(clone_of(repository)),
+            clone: Some(clone_of(repository)),
         }
     }
 
     /// The checkout of `widgets` at `below` [`ROOT`], on the branch that is called as its directory.
-    fn of_widgets(below: &str) -> WorkspaceWorktree {
+    fn of_widgets(below: &str) -> Checkout {
         checkout(at(below), WIDGETS, below.rsplit('/').next().unwrap())
     }
 
@@ -664,7 +701,7 @@ mod tests {
     /// The rows without factories, and with the ones of `tree`, on a machine with these checkouts and sessions.
     /// Every branch is at [`COMMIT`].
     fn before_and_with(
-        checkouts: Vec<WorkspaceWorktree>,
+        checkouts: Vec<Checkout>,
         sessions: &[LivingSession],
         tree: &Tree,
     ) -> (Vec<StatedRow>, Vec<StatedRow>) {
@@ -678,35 +715,39 @@ mod tests {
                 at: nine(),
             };
             heads
-                .entry(checkout.repository.clone().unwrap())
+                .entry(checkout.clone.clone().unwrap())
                 .or_default()
                 .insert(checkout.branch.clone().unwrap(), head);
         }
-        let overview = Overview {
-            ungrouped: checkouts,
-            ..Overview::default()
-        };
-        let before = crate::checkouts::rows(&overview, sessions, &repositories, &heads, &[]);
         let known = Known {
-            worktrees: overview
-                .ungrouped
+            checkouts: checkouts
                 .iter()
-                .map(|it| (it.path.as_path(), it))
+                .map(|it| (it.path.clone(), it.clone()))
                 .collect(),
             sessions,
             repositories: &repositories,
             heads: &heads,
             tmux: &[],
         };
+        let before: Vec<StatedRow> = checkouts.iter().map(|it| outside(it, &known)).collect();
         let with = with_workspaces(before.clone(), &known, tree);
         (before, with)
     }
 
-    fn with(
-        checkouts: Vec<WorkspaceWorktree>,
-        sessions: &[LivingSession],
-        tree: &Tree,
-    ) -> Vec<StatedRow> {
+    /// The row of `checkout` where no factory has it: in the group of its directory.
+    fn outside(checkout: &Checkout, known: &Known<'_>) -> StatedRow {
+        let title = checkout.path.file_name().unwrap().to_string_lossy();
+        let directory = checkout.path.parent().unwrap().display().to_string();
+        StatedRow {
+            group: Some(StatedGroup {
+                id: GroupId::new(&format!("directory:{directory}")),
+                title: Some(directory),
+            }),
+            ..known.row_of(checkout, &title)
+        }
+    }
+
+    fn with(checkouts: Vec<Checkout>, sessions: &[LivingSession], tree: &Tree) -> Vec<StatedRow> {
         before_and_with(checkouts, sessions, tree).1
     }
 
@@ -881,19 +922,15 @@ mod tests {
 
     #[test]
     fn a_checkout_that_is_not_there_has_a_row_only_without_a_factory() {
-        let overview = Overview {
-            ungrouped: vec![of_widgets("gone")],
-            ..Overview::default()
-        };
         let nothing = (HashMap::new(), HashMap::new());
-        let rows = crate::checkouts::rows(&overview, &[], &nothing.0, &nothing.1, &[]);
         let known = Known {
-            worktrees: HashMap::new(),
+            checkouts: HashMap::new(),
             sessions: &[],
             repositories: &nothing.0,
             heads: &nothing.1,
             tmux: &[],
         };
+        let rows = vec![outside(&of_widgets("gone"), &known)];
 
         let without = with_workspaces(rows.clone(), &known, &Tree::default());
         let with_a_factory = with_workspaces(rows.clone(), &known, &platform(vec![], vec![]));
@@ -1023,10 +1060,57 @@ mod tests {
             .filter(|row| row.adoption == Some(Adoption::NotAdopted))
             .filter_map(path_of)
             .collect();
-        assert_eq!(not_adopted, [at("main/nested"), at("0.19/login")]);
+        assert_eq!(not_adopted, [at("0.19/login"), at("main/nested")]);
         assert!(
             rows.iter()
                 .any(|row| path_of(row).as_ref() == Some(&outside))
+        );
+    }
+
+    #[test]
+    fn where_the_tree_and_the_overview_meet_no_row_is_there_twice_and_none_is_lost() {
+        let checkouts = vec![
+            of_widgets("main"),
+            of_widgets("0.19/login"),
+            of_widgets("0.19/new"),
+            checkout("/elsewhere/widgets".into(), WIDGETS, "outside"),
+        ];
+        let sessions = [
+            session("one", "0.19/login", Some("main")),
+            session("two", "main", None),
+        ];
+        let tree = platform(
+            vec![listed(workspace("main"))],
+            vec![discovered("0.19/login")],
+        );
+
+        let (of_the_overview, with_both) = before_and_with(checkouts, &sessions, &tree);
+        let known_to_the_tree_alone = |rows: Vec<StatedRow>| {
+            let of_the_factory = rows.into_iter().filter(|row| {
+                let title = row.group.as_ref().and_then(|group| group.title.as_deref());
+                title == Some("platform")
+            });
+            outline(&of_the_factory.collect::<Vec<_>>())
+        };
+
+        assert_eq!(
+            outline(&with_both),
+            [
+                "platform: main",
+                "platform/0.19: login < main",
+                "/work/platform/0.19: new",
+                "/elsewhere: widgets",
+            ],
+            "the search has not found `new` yet"
+        );
+        let mut names: Vec<&RowId> = with_both.iter().map(|row| &row.id).collect();
+        let mut before: Vec<&RowId> = of_the_overview.iter().map(|row| &row.id).collect();
+        names.sort_unstable();
+        before.sort_unstable();
+        assert_eq!(names, before);
+        assert_eq!(
+            known_to_the_tree_alone(with_both),
+            ["platform: main", "platform/0.19: login < main"]
         );
     }
 

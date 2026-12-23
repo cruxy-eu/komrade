@@ -568,6 +568,31 @@ fn an_attachment_of_a_kind_that_is_not_known_reads_as_unknown_and_its_row_stays(
 }
 
 #[test]
+fn a_merged_pull_request_is_its_number_and_the_code_of_its_repository_when_it_has_one() {
+    let merged = |code: Option<&str>| Attachment::MergedPullRequest {
+        number: 12,
+        code: code.map(|code| code.parse().unwrap()),
+    };
+
+    for (attachment, json) in [
+        (
+            merged(None),
+            json!({ "kind": "merged-pull-request", "number": 12 }),
+        ),
+        (
+            merged(Some("wd")),
+            json!({ "kind": "merged-pull-request", "number": 12, "code": "wd" }),
+        ),
+    ] {
+        assert_eq!(serde_json::to_value(&attachment).unwrap(), json);
+        assert_eq!(
+            serde_json::from_value::<Attachment>(json).unwrap(),
+            attachment
+        );
+    }
+}
+
+#[test]
 fn a_session_from_a_daemon_that_names_none_reads_without_a_name() {
     let from_an_older_daemon = json!({ "kind": "session", "id": SESSION });
     let named_by_none = json!({ "kind": "session", "id": SESSION, "name": null });

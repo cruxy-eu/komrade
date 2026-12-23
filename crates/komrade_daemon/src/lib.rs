@@ -21,6 +21,7 @@ mod machines;
 mod made_worktrees;
 mod mesh;
 mod ops;
+mod outside;
 mod overview;
 mod pairing;
 mod polling;

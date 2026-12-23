@@ -213,6 +213,14 @@ pub enum Attachment {
     },
     /// What a forge says of a pull request.
     PullRequest(PullRequest),
+    /// The pull request that merged the row's branch at exactly the commit that its worktree is at, so nothing is lost
+    /// with the commits of that worktree. It is on a row with a worktree and no open pull request alone.
+    MergedPullRequest {
+        number: u64,
+        /// The code of its repository, when a factory gives it one. No key when there is none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<RepositoryCode>,
+    },
     /// The place of the row's branch in its stack: `1` of `4` is the branch nearest to the trunk.
     /// A branch that is in no stack has none.
     Stack {

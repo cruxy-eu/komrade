@@ -256,7 +256,7 @@ Delivers:
 - `komrade-daemon` is renamed `komrade_daemon`, as the other crates that stay were, and grows: it mounts fleet, workspaces, sessions and review, runs the reconcile loop of this machine on `kibernetika_controller_runtime`, and routes their events: a workspace that was made asks `sessions` for its first session.
   It carries the old factory until [step D6](#d6-the-old-factory-leaves).
 - Review's rows are the workspaces, and the sessions are listed under them, each stated by its feature through the routing. The inbox groups by factory.
-  They take the place of the rows that `CheckoutReporter` reads from the cache of worktrees of `komrade_machine`, which stay for what is in no factory, until [A6](#a6-the-clients).
+  They take the place of the rows that `CheckoutReporter` reads from the cache of worktrees of `komrade_machine`, which stay for what is in no factory, until `[projects]` leaves in [A6](#a6-the-clients).
 - `komrade_machine` starts a session in a directory it is handed, next to making a worktree for one as today: the worktrees of a workspace come from `komrade_workspaces_git`.
 - `komrade-dev` seeds factories, workspaces and sessions.
 
@@ -331,6 +331,13 @@ Built so far, in the feature `fleet`:
 - [The health of the daemon](architecture/control-plane.md#the-health-of-the-daemon) as a subject, with `change-polling`, which the menu bar item reads.
   `/api/polling` is gone, and `GET /api/health` stays for whoever watches the daemon from outside.
 - The file `repo-codes` has the [codes that the factories give their repositories](domains/workspaces.md#a-code-for-a-repository), next to those of `[projects]`.
+
+Built so far, of the inbox:
+
+- Every row of a worktree in a factory comes from the tree of the workspaces, and none from the overview.
+  The rows of what is in no factory still do, in one module of `komrade_daemon`, `outside`, which goes with the overview and `[projects]`.
+- [What wakes the rows](domains/changes.md#what-wakes-the-rows): while someone follows the inbox, the machine watches the branches of its clones.
+- A row whose worktree is at the commit that was merged [names the merged pull request](domains/changes.md#what-the-workspaces-state), which the picker needs to mark it.
 
 Depends on: A5.
 

@@ -294,6 +294,38 @@ async fn a_follower_starts_with_an_empty_inbox_that_names_its_sources() {
 }
 
 #[tokio::test]
+async fn the_sources_of_rows_work_while_someone_follows_the_inbox_and_rest_after() {
+    async fn until(rows: &MemoryRows, working: bool) {
+        let stands = async {
+            while rows.is_working() != working {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(20), stands)
+            .await
+            .expect("the source is told in time");
+    }
+    let rows = MemoryRows::silent();
+    let served = Served::start(Memory::of(&rows, &MemoryFeed::silent(forge()))).await;
+    assert!(!rows.is_working());
+
+    let first = Follower::follow(&served.client).await;
+    until(&rows, true).await;
+    let second = served
+        .client
+        .follow_inbox(wire::Unread::Local)
+        .await
+        .unwrap();
+    drop(first);
+    // The one that is left still looks.
+    until(&rows, true).await;
+    drop(second);
+    until(&rows, false).await;
+
+    served.server.stop().await;
+}
+
+#[tokio::test]
 async fn a_source_states_a_row_and_following_makes_the_forge_attach_its_pull_request() {
     let rows = MemoryRows::silent();
     let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
@@ -1493,6 +1525,10 @@ struct Broken {
 struct BrokenRows(Panics);
 
 impl komrade_review_inbox::RowSource for BrokenRows {
+    async fn work(&self) {}
+
+    async fn rest(&self) {}
+
     async fn next(&self) -> RowsStated {
         match self.0 {
             Panics::Rows => panic!("the source of rows panics in this test"),

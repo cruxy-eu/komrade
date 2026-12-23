@@ -415,8 +415,22 @@ impl Arranged<'_, '_> {
             .collect();
         if let Some((change, _)) = stated.branch() {
             attachments.extend(self.hung_on(change));
+            attachments.extend(self.merged(stated, change));
         }
         attachments
+    }
+
+    /// The pull request that merged `change` at the commit that the checkout of `stated` is at. An open one says more.
+    fn merged(&self, stated: &StatedRow, change: &ChangeId) -> Option<Attachment> {
+        if self.pull_request(change).is_some() {
+            return None;
+        }
+        let head = stated.head.as_ref()?;
+        let merged = self.changes.merged_at(change, &head.commit)?;
+        Some(Attachment::MergedPullRequest {
+            number: merged.number,
+            code: self.codes.get(&change.repository).cloned(),
+        })
     }
 
     /// What is attached to a row of `change` that no source stated:

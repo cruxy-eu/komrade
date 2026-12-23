@@ -63,7 +63,7 @@ A change has a local head, a pushed head, or both.
 
 | Head | Is | Who says it | Review hears it | A change has none when |
 |---|---|---|---|---|
-| **Local** | The commit that a worktree on this machine has its branch at. | The workspaces, with the date of that commit. | When the workspaces state it: today, when the daemon's overview says that its data changed. | No worktree has its branch: a pull request I only review. |
+| **Local** | The commit that a worktree on this machine has its branch at. | The workspaces, with the date of that commit. | When the branch moves, while someone follows the inbox or HQ opens, and when a workspace changed. | No worktree has its branch: a pull request I only review. |
 | **Pushed** | The head commit of its pull request. | Its forge, in a delivery. | When the forge delivers: HQ opens, its window comes to the front, I refresh, or I open the change. | No forge has a pull request of its branch: an agent's new worktree. |
 
 - **A head that moves is an event.**
@@ -71,8 +71,7 @@ A change has a local head, a pushed head, or both.
 - **Each head is unread or not, by itself.**
   Review works that out from the [read mark](reviewing.md#read-mark) of the change and each of its heads, and keeps none of it.
 - **A local head is only as current as the workspaces state it.**
-  Today that is the daemon's overview, and an agent's commit does not wake it: it shows with the overview's next refresh, and the overview rests while nothing reads it.
-  Whether following the inbox should wake it is [asked again](../open-questions.md#waking-the-overview-for-local-heads).
+  While someone follows the inbox, an agent's commit shows soon after it is made: see [what wakes the rows](#what-wakes-the-rows).
 - **HQ says which head it follows.**
   The option "Unread counts" of the app is what is pushed, or what is here.
   It travels with [the follow of the inbox](../architecture/control-plane.md#the-live-state-of-the-inbox) and with the follow of a change, so the dots and the diff are about the same head.
@@ -303,7 +302,7 @@ Review cannot depend on it, so the compiler keeps a row out of review.
 The source of rows is the feature [`workspaces`](workspaces.md#workspace).
 A row of the inbox is a [workspace](workspaces.md#workspace): its stack is listed under it, and its sessions too, which the feature `sessions` states.
 The host routes what the feature states to review, which follows it as it follows any source of rows.
-It replaces `CheckoutReporter`, the daemon's own reporter, which stated the worktrees and sessions of its overview.
+Today the daemon's own reporter, `CheckoutReporter`, states them, from the tree of that feature.
 
 ```text
 komrade                                                       a factory: a group
@@ -341,17 +340,20 @@ gmq
 - **The row keeps its name when a worktree is adopted**: it is named after the directory, so my selection stays, and the read mark is the change's.
   Where somebody else's checkout is in the directory of a workspace, that one keeps the name and a row of its own.
 - **An archived workspace has no row**, and its children are listed where they would be without it.
-  Its worktree does not come back as a loose one, also while the overview still has it: with a factory, a worktree whose directory is gone has no row.
+  Its worktree does not come back as a loose one: with a factory, a worktree whose directory is gone has no row.
 - **A worktree of a factory that is not adopted is listed in the factory too**, in its folder, and its row says that it is not adopted.
   One that is inside the directory of a workspace has a row beside it, `main/nested`.
+- **A row whose worktree is at the commit that was merged names the merged pull request.**
+  It is what tells me which worktrees I can remove, and it says no more than its number.
+  A row with an open pull request names that one alone, and one with a commit after the merge names none.
 - **A workspace that is not finished says so in a badge**: `being made`, `being removed` or `not finished`.
 - **A workspace has one change for each branch of its stack, in each repository it touches.**
   A change is joined to a workspace by its repository and its branch, as a change is joined to any row.
   A workspace of three repositories names a branch in each, and each is a change of its own, with a stack of its own.
 - **A worktree with no branch, or of a clone whose remote names no repository, attaches no branch.**
   It has no change, and nothing to read.
-- **It is stated when a workspace changed**, and once when it is first followed.
-  Nothing is searched for it, and nothing runs by the clock for it.
+- **It is stated when a workspace changed**, and [while someone looks](#what-wakes-the-rows) also when a branch moved or a session changed.
+  Nothing runs by the clock for it.
 - **A workspace whose machine does not answer is stated as it last was**, with since when.
 - **It says where git finds each branch of a row**: the git directory of its clone, and the ref.
   The machine of the workspace knows both already.
@@ -363,11 +365,34 @@ gmq
   No working tree is read.
 
 Today the daemon's `CheckoutReporter` states the rows: it is told the tree of the workspaces, and reads the sessions and the heads itself.
+Every worktree that the tree has is stated from the tree alone, whether it is adopted or not.
 A worktree that is in no factory is a row as before the factories: in the group of its project of `[projects.*]`, or of its directory.
-Without a factory every row is one of those.
+Those rows still come from the daemon's overview, and are as current as it is, until `[projects]` and the overview [leave](../plan.md#a6-the-clients).
+The two meet by the directory of a worktree: one that the tree has is listed once, as the tree has it, and one in a factory that no search found yet stays where the overview has it.
+Without a factory every row is one of the overview's.
 When the daemon starts, its first statement may come before it knows the factories: a row then moves once from the group of its project to its factory.
-It states them when the tree or the data of the overview changed, and reads what happens in a session from tmux itself.
-Until [step A6](../plan.md#a6-the-clients) a session is an attachment of its workspace and no row, one in a plain directory is not listed, a worktree that is not adopted is listed once the overview knows it, and the row of a workspace attaches the branch that is checked out alone.
+It reads what happens in a session from tmux itself, and what happens there wakes nothing.
+A session is an attachment of its workspace and no row for now, one in a plain directory is not listed, and the row of a workspace attaches the branch that is checked out alone.
+
+#### What wakes the rows
+
+A commit, a branch that is checked out and a new worktree are made with git, and git tells nobody.
+So the machine watches the files that git writes for them, **while someone follows the inbox, and none while nobody does**.
+
+| What I or an agent do | What the machine hears | What follows |
+|---|---|---|
+| Commit, rebase, or move a branch. | A file of `refs/heads` or `packed-refs` changed in the git directory of the clone. | The rows are read and stated again. |
+| Check another branch out. | The `HEAD` of the clone or of the worktree changed. | The same. |
+| Make or remove a worktree by hand. | An entry of `worktrees` came or went in the git directory of the clone. | The same, and the workspaces [search](workspaces.md#how-a-worktree-is-found) their factories at once. |
+| Start, rename or end a session. | The daemon did it itself. | The rows are stated again. |
+| Open HQ after a while. | Review tells the source of rows that someone looks. | The rows are read again, and the watch begins. |
+
+- **The system says that a file changed**: nothing is asked again and again, and no working tree is watched.
+- **The watch is there before the branches are read**, so no commit falls between the two.
+- **What changes together is one change**: a rebase is stated once it has been still for half a second.
+- **A fetch wakes nothing**, and neither does `git status`: they write no local branch and no `HEAD`.
+- **What cannot be watched is logged**, and its rows are read again with whatever else wakes them.
+- **A clone that I make by hand is not heard of**: nobody watches the directories of a factory for one, so it shows with the next search.
 
 ### What the sessions state
 
@@ -508,7 +533,7 @@ Each source has a **status**:
 - **A source of rows is current as of the moment its rows were stated for.**
   For the workspaces that is as current as what the hub of each factory last said.
   A factory whose hub does not answer keeps its rows as they last were, and says since when.
-  Today the source of rows is as current as the overview of the daemon, which rests while nothing reads it: a worktree made while it rests shows with its next read.
+  Today a worktree outside every factory is as current as the overview of the daemon, which rests while nothing reads it: one made while it rests shows with its next read.
 - **A forge that never answered still says why**: `GitHub · not signed in` stands over an inbox whose items have no pull request.
 
 ## Forges
@@ -812,4 +837,3 @@ Open:
 
 - [Pull requests from forks.](../open-questions.md#pull-requests-from-forks)
 - [Where `fetch_ahead` is set.](../open-questions.md#where-fetch_ahead-is-set)
-- [Whether following the inbox wakes the overview, now that local heads hang on it.](../open-questions.md#waking-the-overview-for-local-heads)

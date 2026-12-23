@@ -21,7 +21,7 @@ use komrade_workspaces::Checkouts;
 use tokio::sync::broadcast;
 
 use crate::agents::AgentDirs;
-use crate::checkouts::CheckoutReporter;
+use crate::checkouts::{CheckoutReporter, sessions_of};
 use crate::convert::{self, issue_summary};
 use crate::error::IntoServerError;
 use crate::events::{EventBus, EventBusSink};
@@ -49,7 +49,7 @@ impl CoreServer {
     /// The server, plus the [`Reconciler`] that runs the board's issues on
     /// this machine, the [`OverviewRefresher`] that keeps the overview
     /// fresh and the [`CheckoutReporter`], which review follows for the
-    /// worktrees the overview knows; the caller decides which of them to run. What it polls is
+    /// checkouts and sessions of this machine; the caller decides which of them to run. What it polls is
     /// kept in the file at `polling`.
     pub fn new(
         client: Client<DefaultContext>,
@@ -63,7 +63,11 @@ impl CoreServer {
         let workspace = Arc::new(WorkspaceCache::new(client.config()));
         let pull_requests = Arc::new(komrade_github::PullRequests::default());
         let polling = Arc::new(Polling::restore(client.config().daemon.idle_after, polling));
-        let checkouts = CheckoutReporter::new(Arc::clone(&client), Arc::clone(&workspace), &events);
+        let checkouts = CheckoutReporter::new(
+            sessions_of(Arc::clone(&client)),
+            Arc::clone(&workspace),
+            &events,
+        );
         let refresher = OverviewRefresher::new(
             Arc::clone(&client),
             Arc::clone(&workspace),

@@ -7,10 +7,11 @@
 )]
 mod common;
 
-use common::{DEFAULT_BRANCH, Desk, Outline, Scene};
+use common::{DEFAULT_BRANCH, Desk, HEAD, Outline, Scene};
 use komrade_kernel::{Repository, RepositoryCode, SessionId};
 use komrade_review::{
-    BranchName, Concern, Delivery, FeedError, ForgeHost, ForgeStack, Input, PullRequestSummary,
+    BranchName, CommitId, Concern, Delivery, FeedError, FetchSource, ForgeHost, ForgeStack, Input,
+    LocalHead, MergedBranch, MergedPullRequest, MergesFound, PullRequestNumber, PullRequestSummary,
     Review, ReviewConfig, ReviewEvent, SourceId, SourceStatus,
 };
 use komrade_review_inbox::{
@@ -984,6 +985,77 @@ acme/widgets (project:widgets)
   feature/one | worktree /work/widgets/feature/one | branch feature/one
 "
     );
+}
+
+#[test]
+fn a_row_at_the_commit_that_was_merged_names_the_pull_request_until_another_one_is_open() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let at_commit = |branch: &str, commit: &str| StatedRow {
+        head: Some(LocalHead {
+            commit: CommitId::new(commit).unwrap(),
+            at: scene.at(0),
+            source: FetchSource {
+                address: "/work/widgets/.git".into(),
+                head_ref: format!("refs/heads/{branch}"),
+            },
+        }),
+        ..scene.worktree(&widgets, branch)
+    };
+    let worked_on = "2222222222222222222222222222222222222222";
+    let mut desk = Scene::desk();
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(
+            0,
+            vec![
+                at_commit("merged", HEAD),
+                at_commit("worked-on", worked_on),
+                at_commit("reopened", HEAD),
+            ],
+        ),
+        scene.at(0),
+    );
+    desk.handle(
+        Input::Delivered(scene.delivery(vec![scene.pull_request(
+            &widgets,
+            4,
+            "reopened",
+            DEFAULT_BRANCH,
+        )])),
+        scene.at(1),
+    );
+
+    let merged = |number: u64, branch: &str| MergedBranch {
+        change: scene.change(&widgets, branch),
+        pull_requests: vec![MergedPullRequest {
+            number: PullRequestNumber::new(number).unwrap(),
+            head: CommitId::new(HEAD).unwrap(),
+            at: scene.at(1),
+        }],
+    };
+    let found = MergesFound {
+        host: Scene::host(),
+        branches: vec![
+            merged(1, "merged"),
+            merged(2, "worked-on"),
+            merged(3, "reopened"),
+        ],
+    };
+    desk.handle(Input::MergesFound(found), scene.at(2));
+
+    let merges: Vec<(&str, u64)> = desk
+        .inbox()
+        .rows()
+        .flat_map(|row| {
+            let numbers = row.attachments.iter().filter_map(|it| match it {
+                Attachment::MergedPullRequest { number, .. } => Some(number.get()),
+                _ => None,
+            });
+            numbers.map(|number| (row.title.as_str(), number))
+        })
+        .collect();
+    assert_eq!(merges, [("merged", 1)]);
 }
 
 #[test]

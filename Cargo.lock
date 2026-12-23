@@ -6416,6 +6416,7 @@ version = "0.1.0"
 dependencies = [
  "exn",
  "gix",
+ "notify",
  "serde",
  "tempfile",
  "thiserror 2.0.17",

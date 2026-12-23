@@ -273,6 +273,10 @@ fn attachment(attachment: &Attachment) -> api::Attachment {
                 ..pull_request(summary)
             })
         }
+        Attachment::MergedPullRequest { number, code } => api::Attachment::MergedPullRequest {
+            number: number.get(),
+            code: code.clone(),
+        },
         Attachment::Stack(place) => api::Attachment::Stack {
             position: place.position,
             size: place.size,
