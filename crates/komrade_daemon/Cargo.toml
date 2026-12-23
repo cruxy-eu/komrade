@@ -66,6 +66,8 @@ komrade_control_client.workspace = true
 komrade_pty = { workspace = true, features = ["test-support"] }
 komrade_review_client.workspace = true
 komrade_review_memory.workspace = true
+# The client of the sessions, for what is listed next to the workspaces.
+komrade_sessions_client.workspace = true
 # The records of sessions in files, for opening one.
 komrade_session_files.workspace = true
 # The archive in a database, for the daemon that starts again over what it kept.

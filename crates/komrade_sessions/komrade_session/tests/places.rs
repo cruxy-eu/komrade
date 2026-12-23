@@ -618,6 +618,7 @@ fn two_of_the_workspace() -> Sessions {
             ("komrade/fix-inbox/claude", WORKTREE),
             ("other", "/git/komrade/other"),
             ("Scratch", WORKTREE),
+            ("elsewhere", "/home/me"),
         ],
     );
     adopt(&mut sessions);
@@ -678,8 +679,11 @@ fn every_session_of_a_workspace_ends_its_terminal_first_and_what_i_started_by_ha
     );
     assert!(matches!(answer, Answer::EndedAll(Ok(ended)) if ended.len() == 2));
     assert_eq!(ids(&sessions), ["other"]);
-    let by_hand = sessions.found().expect("listed");
-    assert_eq!(by_hand[0].terminal, terminal("Scratch"));
+    let by_hand = sessions.found().expect("listed").into_iter();
+    assert_eq!(
+        by_hand.map(|found| found.terminal).collect::<Vec<_>>(),
+        ["Scratch", "elsewhere"].map(terminal)
+    );
 }
 
 #[test]

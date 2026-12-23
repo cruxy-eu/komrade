@@ -1037,6 +1037,7 @@ mod tests {
         root: PathBuf,
         machine: Arc<komrade_machine::Client<crate::sessions::tests::Sessions>>,
         fleet: komrade_fleet_client::FleetClient,
+        sessions: komrade_sessions_client::SessionsClient,
         workspaces: komrade_workspaces_client::WorkspacesClient,
         stores: Stores,
         _streams: ControlStreams,
@@ -1138,6 +1139,7 @@ mod tests {
                 root,
                 machine,
                 fleet,
+                sessions: komrade_sessions_client::SessionsClient::new(client.clone()),
                 workspaces: komrade_workspaces_client::WorkspacesClient::new(client),
                 stores,
                 _streams: streams,
@@ -1236,6 +1238,42 @@ mod tests {
         );
         assert_eq!(served.alive(), ["Mine"]);
         assert!(served.kept_once(|_| true).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_tmux_session_of_my_own_is_no_workspace_and_holds_up_the_end_of_none() {
+        use komrade_pty::PtyBackend;
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+        let adopted = served.adopt_by_hand().await;
+        let before = served.workspaces.tree().await.unwrap();
+
+        let pty = served.machine.pty().unwrap();
+        for (name, directory) in [
+            ("notes", dir.path().to_path_buf()),
+            ("in-the-clone", served.root.join("main")),
+        ] {
+            pty.spawn_shell(&komrade_pty::PtyName::new(name), &directory)
+                .unwrap();
+        }
+        let listed = served
+            .sessions
+            .follow()
+            .await
+            .unwrap()
+            .next()
+            .await
+            .unwrap();
+        let tree = served.workspaces.tree().await.unwrap();
+        served.remove(adopted).await;
+
+        let komrade_control_api::StreamMessage::Snapshot(listed) = listed else {
+            panic!("a stream starts with the whole state");
+        };
+        let names: Vec<_> = listed.state.terminals.iter().map(|it| &it.name).collect();
+        assert_eq!(names, ["Mine", "in-the-clone", "notes"]);
+        assert_eq!(tree, before);
+        assert_eq!(served.alive(), ["Mine", "in-the-clone", "notes"]);
     }
 
     #[tokio::test]

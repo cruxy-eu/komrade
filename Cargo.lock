@@ -6284,6 +6284,7 @@ dependencies = [
  "komrade_session",
  "komrade_session_files",
  "komrade_sessions_api",
+ "komrade_sessions_client",
  "komrade_sessions_server",
  "komrade_tmux",
  "komrade_workspaces",
