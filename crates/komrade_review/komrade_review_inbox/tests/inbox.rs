@@ -8,7 +8,7 @@
 mod common;
 
 use common::{DEFAULT_BRANCH, Desk, Outline, Scene};
-use komrade_kernel::{Repository, SessionId};
+use komrade_kernel::{Repository, RepositoryCode, SessionId};
 use komrade_review::{
     BranchName, Concern, Delivery, FeedError, ForgeHost, ForgeStack, Input, PullRequestSummary,
     Review, ReviewConfig, ReviewEvent, SourceId, SourceStatus,
@@ -112,6 +112,42 @@ acme/gadgets (repository:example.com/acme/gadgets)
 ",
         "one is in the group that holds a checkout of its repository, and one in a group named after its repository"
     );
+}
+
+#[test]
+fn a_pull_request_has_the_code_of_its_repository_wherever_it_is_listed_while_there_is_one() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut desk = Scene::desk();
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(0, vec![scene.worktree(&widgets, "feature/one")]),
+        scene.at(0),
+    );
+    desk.handle(
+        Input::Delivered(scene.delivery(vec![
+            scene.pull_request(&widgets, 1, "feature/one", DEFAULT_BRANCH),
+            scene.pull_request(&widgets, 2, "feature/two", "feature/one"),
+            scene.pull_request(&widgets, 3, "feature/elsewhere", DEFAULT_BRANCH),
+            scene.pull_request(&scene.gadgets(), 7, "feature/theirs", DEFAULT_BRANCH),
+        ])),
+        scene.at(1),
+    );
+    let with_none = Outline(desk.inbox()).to_string();
+
+    desk.code([(widgets, RepositoryCode::new("w").unwrap())]);
+    let coded = Outline(desk.inbox()).to_string();
+    desk.code([]);
+
+    let expected = ["#1", "#2", "#3"]
+        .into_iter()
+        .fold(with_none.clone(), |outline, number| {
+            outline.replace(&format!("pr {number}"), &format!("pr w{number}"))
+        });
+    assert_eq!(coded, expected);
+    assert_eq!(coded.matches("pr w#").count(), 3, "{coded}");
+    assert!(coded.contains("pr #7"), "{coded}");
+    assert_eq!(Outline(desk.inbox()).to_string(), with_none);
 }
 
 #[test]

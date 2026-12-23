@@ -264,7 +264,12 @@ fn attachment(attachment: &Attachment) -> api::Attachment {
             branch: change.branch.to_string(),
             base: base.as_ref().map(ToString::to_string),
         },
-        Attachment::PullRequest(summary) => api::Attachment::PullRequest(pull_request(summary)),
+        Attachment::PullRequest { summary, code } => {
+            api::Attachment::PullRequest(api::PullRequest {
+                code: code.clone(),
+                ..pull_request(summary)
+            })
+        }
         Attachment::Stack(place) => api::Attachment::Stack {
             position: place.position,
             size: place.size,
@@ -276,6 +281,7 @@ fn attachment(attachment: &Attachment) -> api::Attachment {
 fn pull_request(pull_request: &PullRequestSummary) -> api::PullRequest {
     api::PullRequest {
         number: pull_request.number.get(),
+        code: None,
         title: pull_request.title.clone(),
         author: pull_request.author.clone(),
         draft: pull_request.draft,

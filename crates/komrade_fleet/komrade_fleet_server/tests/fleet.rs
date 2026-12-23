@@ -1,5 +1,6 @@
 //! The fleet on a control server of its own, spoken to through its client, as the CLI does.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -13,6 +14,7 @@ use komrade_fleet::{
 use komrade_fleet_client::{
     ChangeFactory, ChangeFactoryError, DeclareFactory, DeclareFactoryError, Directory, Factory,
     FactoryName, FleetClient, MachineName, RemoveFactory, RemoveFactoryError, Repository,
+    RepositoryCode,
 };
 use komrade_fleet_server::{FleetContext, FleetEvents, FleetServer};
 use tempfile::TempDir;
@@ -35,12 +37,17 @@ fn dir(text: &str) -> FactoryDir {
 }
 
 /// The factory `called` as the wire has it, in the directory of its name below `/git`.
+fn code(text: &str) -> RepositoryCode {
+    RepositoryCode::new(text).expect("a code")
+}
+
 fn factory(called: &str, aliases: &[&str], repositories: &[&str]) -> Factory {
     Factory {
         name: name(called),
         aliases: aliases.iter().copied().map(name).collect(),
         repositories: repositories.iter().copied().map(repository).collect(),
         default_repositories: vec![],
+        codes: BTreeMap::new(),
         hub: laptop(),
         directory: Some(format!("/git/{called}").into()),
     }
@@ -53,6 +60,7 @@ fn declare(called: &str) -> DeclareFactory {
         aliases: vec![],
         repositories: vec![],
         default_repositories: vec![],
+        codes: BTreeMap::new(),
         hub: None,
         directory: Some(format!("/git/{called}").into()),
     }
@@ -224,6 +232,7 @@ async fn each_operation_is_answered_kept_and_said() {
             aliases: Some(vec![name("n")]),
             repositories: Some(vec![repository("github.com/acme/notes").into()]),
             default_repositories: Some(vec![repository("github.com/acme/notes").into()]),
+            codes: BTreeMap::from([(repository("github.com/acme/notes"), Some(code("no")))]),
             directory: None,
         })
         .await;
@@ -248,6 +257,7 @@ async fn each_operation_is_answered_kept_and_said() {
     );
     let renamed = Factory {
         default_repositories: vec![repository("github.com/acme/notes")],
+        codes: BTreeMap::from([(repository("github.com/acme/notes"), code("no"))]),
         ..factory("notes", &["n"], &["github.com/acme/notes"])
     };
     assert_eq!(changed, Ok(Ok(renamed.clone())));
@@ -303,6 +313,7 @@ async fn a_factory_gets_its_directory_and_the_repositories_of_the_clones_in_it()
             aliases: None,
             repositories: None,
             default_repositories: None,
+            codes: BTreeMap::new(),
             directory: Some("git/gmq".into()),
         })
         .await;

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use komrade_kernel::SessionId;
+use komrade_kernel::{RepositoryCode, SessionId};
 use komrade_review::{
     BranchName, BranchesStated, ChangeId, LocalHead, PullRequestSummary, StackPlace, StatedBranch,
     Timestamp,
@@ -26,8 +26,12 @@ pub enum Attachment {
         change: ChangeId,
         base: Option<BranchName>,
     },
-    /// What a forge says of a pull request. It is by far the largest of the kinds, so it is kept apart.
-    PullRequest(Box<PullRequestSummary>),
+    /// What a forge says of a pull request, and the code of its repository when a factory gives it one.
+    /// It is by far the largest of the kinds, so it is kept apart.
+    PullRequest {
+        summary: Box<PullRequestSummary>,
+        code: Option<RepositoryCode>,
+    },
     /// The place of the row's branch in its stack. A branch that is in no stack has none.
     Stack(StackPlace),
 }

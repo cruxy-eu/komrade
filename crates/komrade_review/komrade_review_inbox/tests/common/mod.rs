@@ -4,7 +4,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use chrono::{SecondsFormat, TimeDelta, TimeZone};
-use komrade_kernel::Repository;
+use komrade_kernel::{Repository, RepositoryCode};
 use komrade_review::{
     BranchName, ChangeHead, ChangeId, Checks, CommitId, Concern, Delivery, FetchSource, ForgeHost,
     Input, Output, PullRequestNumber, PullRequestSummary, ReadState, Review, ReviewConfig,
@@ -173,6 +173,12 @@ impl Desk {
         events
     }
 
+    /// The repositories have these codes from now on.
+    pub fn code(&mut self, codes: impl IntoIterator<Item = (Repository, RepositoryCode)>) {
+        self.inbox.coded(codes.into_iter().collect());
+        self.inbox.settle(self.review.changes());
+    }
+
     /// Review takes `input` at `now`. Returns what review said happened.
     pub fn handle(&mut self, input: Input, now: Timestamp) -> Vec<ReviewEvent> {
         let events = self.hear(input, now);
@@ -283,9 +289,13 @@ fn write_row(f: &mut fmt::Formatter<'_>, row: &Row, depth: usize) -> fmt::Result
                     write!(f, " onto {base}")?;
                 }
             }
-            Attachment::PullRequest(pull_request) => {
-                write!(f, " | pr {}", pull_request.number)?;
-                if pull_request.draft {
+            Attachment::PullRequest { summary, code } => {
+                f.write_str(" | pr ")?;
+                if let Some(code) = code {
+                    write!(f, "{code}")?;
+                }
+                write!(f, "{}", summary.number)?;
+                if summary.draft {
                     f.write_str(" draft")?;
                 }
             }

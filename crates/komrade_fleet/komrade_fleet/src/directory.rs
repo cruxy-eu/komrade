@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use komrade_kernel::{FactoryName, MachineName};
+use komrade_kernel::{FactoryName, MachineName, Repository, RepositoryCode};
 
 use crate::contracts::DirectoryStoreError;
 use crate::factory_dir::FactoryDir;
@@ -60,7 +60,8 @@ impl Machine {
     }
 }
 
-/// A factory, as the fleet directory declares it: a name, its aliases, the repositories I named, and its hub.
+/// A factory, as the fleet directory declares it: a name, its aliases, the repositories I named, the codes of
+/// its repositories, and its hub.
 ///
 /// It is an entity of the [`FleetDirectory`], by its name.
 /// Its directory is in the entry of each [`Machine`], because it is another one on each.
@@ -73,6 +74,7 @@ pub struct Factory {
     aliases: BTreeSet<FactoryName>,
     repositories: NamedRepositories,
     default_repositories: NamedRepositories,
+    codes: BTreeMap<Repository, RepositoryCode>,
     hub: MachineName,
 }
 
@@ -105,6 +107,7 @@ impl Factory {
             aliases,
             repositories,
             default_repositories: NamedRepositories::default(),
+            codes: BTreeMap::new(),
             hub,
         })
     }
@@ -115,6 +118,11 @@ impl Factory {
             default_repositories: repositories,
             ..self
         }
+    }
+
+    /// The factory, with `codes` as the code of each repository that has one.
+    pub fn with_codes(self, codes: BTreeMap<Repository, RepositoryCode>) -> Self {
+        Self { codes, ..self }
     }
 
     pub fn name(&self) -> &FactoryName {
@@ -135,6 +143,13 @@ impl Factory {
     /// Each is a repository of the factory, also when it is not among [`repositories`](Self::repositories).
     pub fn default_repositories(&self) -> &NamedRepositories {
         &self.default_repositories
+    }
+
+    /// The code of each repository that it gives one, which a pull request is shown with: `kp#13`.
+    ///
+    /// It makes no repository the factory's: a clone may come later, or be gone for a while, and its code stays.
+    pub fn codes(&self) -> &BTreeMap<Repository, RepositoryCode> {
+        &self.codes
     }
 
     /// The machine its state lives on, and the one writer of that state.
@@ -160,6 +175,8 @@ pub struct FactoryChange {
     pub repositories: Option<NamedRepositories>,
     /// Its default set, which none in it takes away.
     pub default_repositories: Option<NamedRepositories>,
+    /// The code that each of these repositories has from now on, or none. The others keep theirs.
+    pub codes: BTreeMap<Repository, Option<RepositoryCode>>,
     /// Its directory on this machine.
     pub directory: Option<FactoryDir>,
 }
@@ -175,6 +192,7 @@ pub struct FactoryChange {
 /// - this machine is one of its machines;
 /// - every factory names a hub that is one of its machines;
 /// - a name or an alias belongs to one factory at most, so a name finds one factory;
+/// - a code names one repository, and a repository has its code from one factory, so `kp#13` is one pull request;
 /// - a machine has directories of declared factories alone, and no two of them are one directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FleetDirectory {
@@ -221,6 +239,20 @@ pub enum DeclareFactoryError {
         name: FactoryName,
         factory: FactoryName,
     },
+    /// Another repository has the code, in this factory or in another.
+    #[error("the code `{code}` is the repository `{repository}`'s, in the factory `{factory}`")]
+    CodeTaken {
+        code: RepositoryCode,
+        repository: Box<Repository>,
+        factory: FactoryName,
+    },
+    /// Another factory gives the repository its code.
+    #[error("the repository `{repository}` has the code `{code}` from the factory `{factory}`")]
+    CodedElsewhere {
+        repository: Box<Repository>,
+        code: RepositoryCode,
+        factory: FactoryName,
+    },
     /// The hub is no machine of the directory.
     #[error("no machine of the fleet is called `{hub}`")]
     UnknownHub { hub: MachineName },
@@ -256,6 +288,20 @@ pub enum ChangeFactoryError {
         name: FactoryName,
         factory: FactoryName,
     },
+    /// Another repository has the code, in this factory or in another.
+    #[error("the code `{code}` is the repository `{repository}`'s, in the factory `{factory}`")]
+    CodeTaken {
+        code: RepositoryCode,
+        repository: Box<Repository>,
+        factory: FactoryName,
+    },
+    /// Another factory gives the repository its code.
+    #[error("the repository `{repository}` has the code `{code}` from the factory `{factory}`")]
+    CodedElsewhere {
+        repository: Box<Repository>,
+        code: RepositoryCode,
+        factory: FactoryName,
+    },
     /// The directory is another factory's on this machine.
     #[error("the directory `{directory}` is the factory `{factory}`'s")]
     DirectoryTaken {
@@ -285,6 +331,22 @@ pub enum RemoveFactoryError {
     /// The fleet directory could not be kept, so nothing changed.
     #[error("nothing changed: {error}")]
     NotKept { error: DirectoryStoreError },
+}
+
+/// Why a factory cannot give a repository the code that it does.
+enum CodeClash {
+    /// `repository` has the code.
+    Code {
+        code: RepositoryCode,
+        repository: Box<Repository>,
+        factory: FactoryName,
+    },
+    /// The repository has another code, from another factory.
+    Repository {
+        repository: Box<Repository>,
+        code: RepositoryCode,
+        factory: FactoryName,
+    },
 }
 
 impl FleetDirectory {
@@ -375,6 +437,14 @@ impl FleetDirectory {
         })
     }
 
+    /// The code of every repository that a factory gives one.
+    pub fn codes(&self) -> BTreeMap<Repository, RepositoryCode> {
+        self.factories
+            .values()
+            .flat_map(|factory| factory.codes.clone())
+            .collect()
+    }
+
     /// The directory on this machine of the factory whose own name is `factory`, when it has one here.
     pub fn directory_of(&self, factory: &FactoryName) -> Option<&FactoryDir> {
         self.here()?.directories.get(factory)
@@ -389,7 +459,7 @@ impl FleetDirectory {
     ///
     /// # Errors
     ///
-    /// [`DeclareFactoryError`] when one of its names is taken, its hub is no machine of the directory, or
+    /// [`DeclareFactoryError`] when one of its names or codes is taken, its hub is no machine of the directory, or
     /// `directory` is another factory's. Nothing changes then.
     pub fn declare(
         &mut self,
@@ -401,6 +471,31 @@ impl FleetDirectory {
                 name,
                 factory: owner,
             });
+        }
+        match self.code_clash(&factory) {
+            None => {}
+            Some(CodeClash::Code {
+                code,
+                repository,
+                factory,
+            }) => {
+                return Err(DeclareFactoryError::CodeTaken {
+                    code,
+                    repository,
+                    factory,
+                });
+            }
+            Some(CodeClash::Repository {
+                repository,
+                code,
+                factory,
+            }) => {
+                return Err(DeclareFactoryError::CodedElsewhere {
+                    repository,
+                    code,
+                    factory,
+                });
+            }
         }
         if !self.machines.contains_key(&factory.hub) {
             return Err(DeclareFactoryError::UnknownHub {
@@ -424,8 +519,8 @@ impl FleetDirectory {
     ///
     /// # Errors
     ///
-    /// [`ChangeFactoryError`] when no factory is called `name`, an alias or the directory is another factory's, or the factory
-    /// would break its own rules. Nothing changes then.
+    /// [`ChangeFactoryError`] when no factory is called `name`, an alias, a code or the directory is taken, or the
+    /// factory would break its own rules. Nothing changes then.
     pub fn change(
         &mut self,
         name: &FactoryName,
@@ -433,6 +528,13 @@ impl FleetDirectory {
     ) -> Result<&Factory, ChangeFactoryError> {
         let unknown = || ChangeFactoryError::UnknownFactory { name: name.clone() };
         let current = self.factory(name).ok_or_else(unknown)?;
+        let mut codes = current.codes.clone();
+        for (repository, code) in change.codes {
+            match code {
+                Some(code) => codes.insert(repository, code),
+                None => codes.remove(&repository),
+            };
+        }
         let changed = Factory::new(
             current.name.clone(),
             change.aliases.unwrap_or_else(|| current.aliases.clone()),
@@ -446,12 +548,38 @@ impl FleetDirectory {
             change
                 .default_repositories
                 .unwrap_or_else(|| current.default_repositories.clone()),
-        );
+        )
+        .with_codes(codes);
         if let Some((name, owner)) = self.taken(&changed, Some(&changed.name)) {
             return Err(ChangeFactoryError::NameTaken {
                 name,
                 factory: owner,
             });
+        }
+        match self.code_clash(&changed) {
+            None => {}
+            Some(CodeClash::Code {
+                code,
+                repository,
+                factory,
+            }) => {
+                return Err(ChangeFactoryError::CodeTaken {
+                    code,
+                    repository,
+                    factory,
+                });
+            }
+            Some(CodeClash::Repository {
+                repository,
+                code,
+                factory,
+            }) => {
+                return Err(ChangeFactoryError::CodedElsewhere {
+                    repository,
+                    code,
+                    factory,
+                });
+            }
         }
         if let Some(directory) = change.directory {
             if let Some(owner) = self.directory_owner(&directory, &changed.name) {
@@ -498,6 +626,34 @@ impl FleetDirectory {
         }
     }
 
+    /// The first code of `factory` that another repository has, in it or in another factory, or that is for a
+    /// repository with a code from another factory. What the directory holds of `factory` itself does not count.
+    fn code_clash(&self, factory: &Factory) -> Option<CodeClash> {
+        let others = || {
+            self.factories
+                .values()
+                .filter(|other| other.name != factory.name)
+                .chain([factory])
+                .flat_map(|of| of.codes.iter().map(move |(held, code)| (of, held, code)))
+        };
+        factory.codes.iter().find_map(|(repository, code)| {
+            others().find_map(|(of, held, taken)| {
+                if held != repository && taken == code {
+                    return Some(CodeClash::Code {
+                        code: code.clone(),
+                        repository: Box::new(held.clone()),
+                        factory: of.name.clone(),
+                    });
+                }
+                (held == repository && of.name != factory.name).then(|| CodeClash::Repository {
+                    repository: Box::new(repository.clone()),
+                    code: taken.clone(),
+                    factory: of.name.clone(),
+                })
+            })
+        })
+    }
+
     /// The first name of `factory` that a factory other than `except` has, with that factory's name.
     fn taken(
         &self,
@@ -516,8 +672,6 @@ impl FleetDirectory {
 
 #[cfg(test)]
 mod tests {
-    use komrade_kernel::Repository;
-
     use super::*;
 
     fn name(text: &str) -> FactoryName {
@@ -715,6 +869,97 @@ mod tests {
             })
         );
         assert_eq!(directory, before);
+    }
+
+    fn code(text: &str) -> RepositoryCode {
+        RepositoryCode::new(text).expect("a code")
+    }
+
+    fn codes(of: &[(&str, &str)]) -> BTreeMap<Repository, RepositoryCode> {
+        of.iter()
+            .map(|(held, text)| (repository(held), code(text)))
+            .collect()
+    }
+
+    const APP: &str = "github.com/acme/widgets";
+    const PLATFORM: &str = "github.com/acme/widgets-platform";
+
+    #[test]
+    fn a_code_names_one_repository_in_the_fleet_and_a_repository_has_one_code() {
+        let mut directory = FleetDirectory::new(machine("laptop"));
+        let widgets = factory("widgets", &[], &[APP]).with_codes(codes(&[(PLATFORM, "wp")]));
+        directory.declare(widgets, None).expect("declared");
+        let before = directory.clone();
+        let mut declared = |of: &[(&str, &str)]| {
+            directory.declare(factory("docs", &[], &[]).with_codes(codes(of)), None)
+        };
+
+        assert_eq!(
+            declared(&[(APP, "wp")]),
+            Err(DeclareFactoryError::CodeTaken {
+                code: code("wp"),
+                repository: Box::new(repository(PLATFORM)),
+                factory: name("widgets"),
+            })
+        );
+        assert_eq!(
+            declared(&[(PLATFORM, "p")]),
+            Err(DeclareFactoryError::CodedElsewhere {
+                repository: Box::new(repository(PLATFORM)),
+                code: code("wp"),
+                factory: name("widgets"),
+            })
+        );
+        assert_eq!(
+            declared(&[(APP, "w"), ("github.com/acme/docs", "w")]),
+            Err(DeclareFactoryError::CodeTaken {
+                code: code("w"),
+                repository: Box::new(repository(APP)),
+                factory: name("docs"),
+            })
+        );
+        assert_eq!(directory, before);
+        assert_eq!(directory.codes(), codes(&[(PLATFORM, "wp")]));
+    }
+
+    #[test]
+    fn a_change_gives_takes_and_swaps_the_codes_it_names_and_leaves_the_others() {
+        let mut directory = FleetDirectory::new(machine("laptop"));
+        directory
+            .declare(factory("widgets", &[], &[APP]), None)
+            .expect("declared");
+        let mut changed = |of: &[(&str, Option<&str>)]| {
+            let change = FactoryChange {
+                codes: of
+                    .iter()
+                    .map(|(held, text)| (repository(held), text.map(code)))
+                    .collect(),
+                ..FactoryChange::default()
+            };
+            directory
+                .change(&name("widgets"), change)
+                .map(|factory| factory.codes().clone())
+        };
+
+        assert_eq!(changed(&[]), Ok(codes(&[])));
+        assert_eq!(changed(&[(APP, Some("w"))]), Ok(codes(&[(APP, "w")])));
+        assert_eq!(
+            changed(&[(PLATFORM, Some("wp"))]),
+            Ok(codes(&[(APP, "w"), (PLATFORM, "wp")]))
+        );
+        assert_eq!(
+            changed(&[(APP, Some("wp"))]),
+            Err(ChangeFactoryError::CodeTaken {
+                code: code("wp"),
+                repository: Box::new(repository(PLATFORM)),
+                factory: name("widgets"),
+            })
+        );
+        assert_eq!(
+            changed(&[(APP, Some("wp")), (PLATFORM, Some("w"))]),
+            Ok(codes(&[(APP, "wp"), (PLATFORM, "w")]))
+        );
+        assert_eq!(changed(&[(APP, None)]), Ok(codes(&[(PLATFORM, "w")])));
     }
 
     #[test]

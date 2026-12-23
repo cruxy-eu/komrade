@@ -7,7 +7,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use komrade_fleet::{Factory, FactoryDir, FactoryDirError, FactoryError, FleetDirectory, Machine};
-use komrade_kernel::{FactoryName, MachineName, NamedRepository, NamedRepositoryError};
+use komrade_kernel::{
+    FactoryName, MachineName, NamedRepository, NamedRepositoryError, RepositoryCode,
+};
 use serde::{Deserialize, Serialize};
 
 /// What is kept is no directory that this build reads, or the directory could not be written.
@@ -46,6 +48,11 @@ pub(crate) fn write(directory: &FleetDirectory) -> Result<String, KeptDirectoryE
                     .default_repositories()
                     .iter()
                     .map(ToString::to_string)
+                    .collect(),
+                codes: factory
+                    .codes()
+                    .iter()
+                    .map(|(repository, code)| (repository.to_string(), code.clone()))
                     .collect(),
                 hub: factory.hub().clone(),
             })
@@ -89,8 +96,22 @@ pub(crate) fn read(document: &str) -> Result<(FleetDirectory, Vec<LeftOut>), Kep
             };
             let repositories = readable(kept.repositories);
             let default_repositories = readable(kept.default_repositories);
+            let mut codes = BTreeMap::new();
+            for (text, code) in kept.codes {
+                match text.parse::<NamedRepository>() {
+                    Ok(named) => {
+                        codes.insert(named.repository().clone(), code);
+                    }
+                    Err(error) => left_out.push(LeftOut {
+                        factory: kept.name.clone(),
+                        error,
+                    }),
+                }
+            }
             let factory = Factory::new(kept.name, kept.aliases, repositories, kept.hub)?;
-            Ok(factory.with_default_repositories(default_repositories))
+            Ok(factory
+                .with_default_repositories(default_repositories)
+                .with_codes(codes))
         })
         .collect::<Result<Vec<_>, FactoryError>>()
         .map_err(|error| unreadable(error.to_string()))?;
@@ -135,6 +156,9 @@ struct KeptFactory {
     /// Its default set, each written as those are. An earlier build kept none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     default_repositories: Vec<String>,
+    /// The code of each repository that has one, by `host/owner/name`. An earlier build kept none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    codes: BTreeMap<String, RepositoryCode>,
     hub: MachineName,
 }
 
@@ -193,6 +217,32 @@ mod tests {
         );
         assert_eq!(left_out, []);
         assert_eq!(write(&directory).expect("written"), document);
+    }
+
+    #[test]
+    fn the_codes_of_the_repositories_are_kept() {
+        let document = DOCUMENT.replace(
+            r#""hub":"laptop""#,
+            r#""codes":{"github.com/cruxy-eu/komrade":"kr"},"hub":"laptop""#,
+        );
+        let with_one_unreadable =
+            document.replace(r#""codes":{"#, r#""codes":{"../acme/widgets":"w","#);
+
+        let (directory, left_out) = read(&document).expect("read");
+
+        let codes = directory.codes();
+        assert_eq!(
+            codes
+                .iter()
+                .map(|(repository, code)| (repository.to_string(), code.as_str()))
+                .collect::<Vec<_>>(),
+            [("github.com/cruxy-eu/komrade".to_owned(), "kr")]
+        );
+        assert_eq!(left_out, []);
+        assert_eq!(write(&directory).expect("written"), document);
+        let (read, left_out) = read(&with_one_unreadable).expect("read");
+        assert_eq!(read, directory);
+        assert_eq!(left_out.len(), 1);
     }
 
     #[test]

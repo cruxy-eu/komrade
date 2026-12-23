@@ -17,7 +17,8 @@ pub use machine::{MachineName, MachineNameError};
 pub use named_repository::{NamedRepository, NamedRepositoryError};
 pub use names::{
     FactoryName, FactoryNameError, FolderName, FolderNameError, KomradeName, KomradeNameError,
-    SessionName, SessionNameError, WorkspaceName, WorkspaceNameError,
+    RepositoryCode, RepositoryCodeError, SessionName, SessionNameError, WorkspaceName,
+    WorkspaceNameError,
 };
 pub use remote_url::{RemoteUrl, RemoteUrlError};
 pub use repository::{Repository, RepositoryError};

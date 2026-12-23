@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use komrade_kernel::{Repository, RepositoryCode};
 use komrade_review::{ChangeHead, Changes, ReviewEvent, Source, SourceId, SourceStatus};
 
 use crate::inbox::Inbox;
@@ -9,8 +10,8 @@ use crate::row::{RowsStated, StatedRows};
 
 /// The inbox, kept current: it maps the changes of review and the rows of its sources to items.
 ///
-/// It takes two things: what a source of rows [stated](Self::stated), and an event of review that it
-/// [heard](Self::heard). Either may make the inbox another one, and [`settle`](Self::settle) works that out,
+/// It takes three things: what a source of rows [stated](Self::stated), an event of review that it
+/// [heard](Self::heard), and the [codes](Self::coded) of the repositories. Each may make the inbox another one, and [`settle`](Self::settle) works that out,
 /// reading what review knows of its changes through a view that only reads.
 /// It holds no change, no pull request, no stack and no mark: it reads them from review each time, so the two never
 /// differ.
@@ -20,7 +21,7 @@ use crate::row::{RowsStated, StatedRows};
 /// It works out nothing for a head that counts for nobody.
 ///
 /// Nothing goes back: review never hears what the inbox shows.
-/// The inbox is worked out again only after a statement or an event, so whatever an item shows of a change
+/// The inbox is worked out again only after one of those, so whatever an item shows of a change
 /// has an event of review behind it.
 #[derive(Debug, Clone)]
 pub struct InboxProjection {
@@ -28,6 +29,8 @@ pub struct InboxProjection {
     titles: BTreeMap<SourceId, String>,
     /// What each source of rows last stated.
     stated: BTreeMap<SourceId, StatedRows>,
+    /// The code of each repository that has one, as they were last said.
+    codes: BTreeMap<Repository, RepositoryCode>,
     /// Whether something was stated or heard since the inbox was last worked out.
     stale: bool,
     /// The inbox with no read state.
@@ -59,6 +62,7 @@ impl InboxProjection {
                 .map(|source| (source.clone(), StatedRows::default()))
                 .collect(),
             titles,
+            codes: BTreeMap::new(),
             stale: false,
             inbox: Inbox::default(),
             counted: BTreeMap::new(),
@@ -76,6 +80,14 @@ impl InboxProjection {
     pub fn stated(&mut self, source: &SourceId, stated: RowsStated) {
         if let Some(held) = self.stated.get_mut(source) {
             held.stated(stated);
+            self.stale = true;
+        }
+    }
+
+    /// The repositories have these codes now, and no other has one: each pull request of theirs is shown with its own.
+    pub fn coded(&mut self, codes: BTreeMap<Repository, RepositoryCode>) {
+        if self.codes != codes {
+            self.codes = codes;
             self.stale = true;
         }
     }
@@ -165,6 +177,6 @@ impl InboxProjection {
         });
         let sources = of_rows.chain(changes.forges()).collect();
         let stated = self.stated.values().flat_map(StatedRows::iter);
-        Inbox::build(sources, stated, changes, unread)
+        Inbox::build(sources, stated, changes, unread, &self.codes)
     }
 }

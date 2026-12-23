@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use komrade_kernel::{FactoryName, MachineName, Repository};
+use komrade_kernel::{FactoryName, MachineName, Repository, RepositoryCode};
 
 use crate::contracts::{DirectoryStoreError, FactoryDirsError, FoundClone};
 use crate::directory::{
@@ -89,12 +89,13 @@ pub enum Request {
     /// Declare the factory `name`, on `repositories` and those of the clones in its directory, with its state at
     /// `hub`, or at this machine when none is named. A new workspace takes its `default_repositories`, which are its
     /// repositories too, or all of its repositories when there are none. With no `directory`, it gets one of its name below the root of
-    /// the workspaces.
+    /// the workspaces. Each repository in `codes` has its code from this factory.
     DeclareFactory {
         name: FactoryName,
         aliases: BTreeSet<FactoryName>,
         repositories: NamedRepositories,
         default_repositories: NamedRepositories,
+        codes: BTreeMap<Repository, RepositoryCode>,
         hub: Option<MachineName>,
         directory: Option<FactoryDir>,
     },
@@ -269,7 +270,7 @@ impl Fleet {
         if let Err(refused) = self.changed_by(request.clone()) {
             return vec![Output::Answer {
                 id,
-                answer: refused,
+                answer: *refused,
             }];
         }
         self.pending = Some(Pending::MakingDirectory {
@@ -318,7 +319,10 @@ impl Fleet {
                     directory,
                 }]
             }
-            Err(answer) => vec![Output::Answer { id, answer }],
+            Err(refused) => vec![Output::Answer {
+                id,
+                answer: *refused,
+            }],
         }
     }
 
@@ -359,7 +363,7 @@ impl Fleet {
     }
 
     /// What the directory is after `request`, or the answer that refuses it.
-    fn changed_by(&self, request: Request) -> Result<Change, Answer> {
+    fn changed_by(&self, request: Request) -> Result<Change, Box<Answer>> {
         let mut directory = self.directory.clone();
         let (event, answer) = match request {
             Request::DeclareFactory {
@@ -367,6 +371,7 @@ impl Fleet {
                 aliases,
                 repositories,
                 default_repositories,
+                codes,
                 hub,
                 directory: held,
             } => {
@@ -374,11 +379,13 @@ impl Fleet {
                 let factory = Factory::new(name, aliases, repositories, hub)
                     .map_err(|error| DeclareFactoryError::Invalid { error })
                     .and_then(|factory| {
-                        let factory = factory.with_default_repositories(default_repositories);
+                        let factory = factory
+                            .with_default_repositories(default_repositories)
+                            .with_codes(codes);
                         directory.declare(factory.clone(), held)?;
                         Ok(factory)
                     })
-                    .map_err(|error| Answer::FactoryDeclared(Err(error)))?;
+                    .map_err(|error| Box::new(Answer::FactoryDeclared(Err(error))))?;
                 (
                     FleetEvent::FactoryDeclared {
                         factory: factory.clone(),
@@ -390,7 +397,7 @@ impl Fleet {
                 let factory = directory
                     .change(&factory, change)
                     .cloned()
-                    .map_err(|error| Answer::FactoryChanged(Err(error)))?;
+                    .map_err(|error| Box::new(Answer::FactoryChanged(Err(error))))?;
                 (
                     FleetEvent::FactoryChanged {
                         factory: factory.clone(),
@@ -401,7 +408,7 @@ impl Fleet {
             Request::RemoveFactory { factory } => {
                 let factory = directory
                     .remove(&factory)
-                    .map_err(|error| Answer::FactoryRemoved(Err(error)))?;
+                    .map_err(|error| Box::new(Answer::FactoryRemoved(Err(error))))?;
                 (
                     FleetEvent::FactoryRemoved {
                         name: factory.name().clone(),
@@ -425,6 +432,7 @@ impl Fleet {
                 aliases,
                 repositories,
                 default_repositories,
+                codes,
                 hub,
                 directory: None,
             } => Request::DeclareFactory {
@@ -433,6 +441,7 @@ impl Fleet {
                 aliases,
                 repositories,
                 default_repositories,
+                codes,
                 hub,
             },
             request => request,

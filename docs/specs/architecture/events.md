@@ -46,7 +46,7 @@ Only two of them are events.
 
 | The way | Between | Carried by | Can one get lost? | For example |
 |---|---|---|---|---|
-| An event on the bus | Two features. | `FeatureEvent`, on the `Bus` of `komrade_events`. `route` in the host turns it into an input of another feature: `komrade_daemon`. | Yes. The bus in memory drops the oldest for a listener that falls behind. | `DirectoryStated`, which the workspaces take. Every `ReviewEvent`, to which nothing listens today. |
+| An event on the bus | Two features. | `FeatureEvent`, on the `Bus` of `komrade_events`. `route` in the host turns it into an input of another feature: `komrade_daemon`. | Yes. The bus in memory drops the oldest for a listener that falls behind. | `DirectoryStated`, which review and the workspaces take. Every `ReviewEvent`, to which nothing listens today. |
 | An event inside a feature | Review's changes and the inbox. | Review's server hands each event to the inbox, in order, before it puts it on the bus. It is the same value. | No. It is one task, one event after the other. | How the inbox hears that a change moved. |
 | An input | The edge, into a state machine. | `Review::handle(input, now)`. | No. | `Delivered`, `BranchesStated`, `Fetched`, an operation. |
 | An output | A state machine, out to the edge. | What `handle` returns. The server carries it out, mostly by calling a contract. | No. | `Fetch`, `AskNow`, `LookAt`, `SaveMarks`, `Emit`. |
@@ -224,6 +224,7 @@ Every other event goes to the journal, or to nobody.
 | Event | Of | Becomes an input of | So that |
 |---|---|---|---|
 | `DirectoryStated`: the fleet directory changed | `fleet` | `workspaces` | The workspaces know every factory that this machine is the hub of, with its directory. It is whole, so a later one makes up for one that was missed. As the daemon starts, the host reads the directory from the fleet, and hands it over before anything is served. Built. |
+| `DirectoryStated`: the fleet directory changed | `fleet` | `review` | The inbox knows the [code](../domains/workspaces.md#a-code-for-a-repository) of each repository that has one, and shows its pull requests with it. As the daemon starts, the host hands over the codes of the directory that was kept. Built. |
 | `TreeStated`: the tree of the factories changed | `workspaces` | `sessions` | The sessions know which directory is which workspace, and keep the place of a session whose worktree was adopted. Built. |
 | `TreeStated`: the tree of the factories changed | `workspaces` | `review` | Review hears the branches of each workspace and their heads, as `BranchesStated`, and its inbox states a row for each workspace. Built through the daemon's own `CheckoutReporter`, which is told the tree, reads the heads, and states the rows and the branches in one statement. |
 | `SessionsStated`: the sessions of this machine changed | `sessions` | `review` | Its inbox lists each session under the row of its workspace, with its agent and its status, and works out the [roll-up](../domains/sessions.md#status) of the workspace. A free session is listed apart. Review hears nothing of it: a session names no branch. |

@@ -4,7 +4,7 @@
 //! a row has a name, a title, badges, whatever is attached to it, and the rows under it.
 
 use komrade_control_api::Subject;
-use komrade_kernel::{Repository, SessionId};
+use komrade_kernel::{Repository, RepositoryCode, SessionId};
 use serde::{Deserialize, Serialize};
 
 use crate::Review;
@@ -205,6 +205,10 @@ pub enum Attachment {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequest {
     pub number: u64,
+    /// The code of its repository, when a factory gives it one: `kp`, which makes it `kp#13`.
+    /// Said on a row of the inbox alone. No key when there is none, or from an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<RepositoryCode>,
     pub title: String,
     /// The login that opened it.
     pub author: String,

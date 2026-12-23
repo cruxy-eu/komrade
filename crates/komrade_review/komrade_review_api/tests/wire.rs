@@ -39,6 +39,7 @@ fn repository(name: &str) -> Repository {
 fn pull_request(number: u64, branch: &str, draft: bool) -> PullRequest {
     PullRequest {
         number,
+        code: None,
         title: format!("the change of {branch}"),
         author: "someone".into(),
         draft,
@@ -209,6 +210,26 @@ fn pull_request_attachment_json(number: u64, branch: &str, draft: bool) -> Value
     let mut attachment = pull_request_json(number, branch, draft);
     attachment["kind"] = json!("pull-request");
     attachment
+}
+
+#[test]
+fn a_pull_request_carries_the_code_of_its_repository_only_when_it_has_one() {
+    let with_none = Attachment::PullRequest(pull_request(13, "feature/one", false));
+    let with_a_code = Attachment::PullRequest(PullRequest {
+        code: Some("wp".parse().unwrap()),
+        ..pull_request(13, "feature/one", false)
+    });
+    let json = pull_request_attachment_json(13, "feature/one", false);
+    let mut json_with_a_code = json.clone();
+    json_with_a_code["code"] = json!("wp");
+
+    for (attachment, json) in [(with_none, json), (with_a_code, json_with_a_code)] {
+        assert_eq!(serde_json::to_value(&attachment).unwrap(), json);
+        assert_eq!(
+            serde_json::from_value::<Attachment>(json).unwrap(),
+            attachment
+        );
+    }
 }
 
 /// A group with no title, of one row that has a name and a title and nothing else.

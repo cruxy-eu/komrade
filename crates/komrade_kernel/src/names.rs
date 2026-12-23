@@ -6,6 +6,7 @@
 //! So no name holds the `/` and the `@` that join them, nor the `.` and the `:` that tmux takes from the name of a
 //! tmux session, and each is one segment of a path and of a URL.
 //! A folder is named after its directory, so its name may also start with a digit and hold a `.`: `0.19`.
+//! The code of a repository is in no address, and has the same grammar, so that `kp#13` reads one way.
 //! Each type says what is wrong in its own words, with an error of its own.
 
 use std::fmt;
@@ -113,8 +114,29 @@ pub enum KomradeNameError {
     Invalid { name: String },
 }
 
+/// The short name of a repository, as `kp` in `kp#13`: unique in the fleet, and declared with a factory.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct RepositoryCode(String);
+
+/// What can be wrong with a [`RepositoryCode`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RepositoryCodeError {
+    #[error("the code of a repository is not empty")]
+    Empty,
+    #[error("the code of a repository is at most {longest} characters: `{name}`", longest = LONGEST_CODE)]
+    TooLong { name: String },
+    #[error(
+        "the code of a repository starts with a lowercase letter, and goes on with lowercase letters, digits and `-`: `{name}`"
+    )]
+    Invalid { name: String },
+}
+
 /// As long as one label of a host name may be, and so as long as any name.
 const LONGEST: usize = 63;
+
+/// A code stands before the number of a pull request, in a line that has room for little.
+const LONGEST_CODE: usize = 16;
 
 /// What is wrong with a name, before a type says it in its own words.
 enum Fault {
@@ -132,11 +154,11 @@ enum Grammar {
     Folder,
 }
 
-fn check(name: &str, grammar: Grammar) -> Result<(), Fault> {
+fn check(name: &str, grammar: Grammar, longest: usize) -> Result<(), Fault> {
     let Some(first) = name.chars().next() else {
         return Err(Fault::Empty);
     };
-    if name.len() > LONGEST {
+    if name.len() > longest {
         return Err(Fault::TooLong);
     }
     let common = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
@@ -152,13 +174,13 @@ fn check(name: &str, grammar: Grammar) -> Result<(), Fault> {
 
 /// What every name has besides its check: how it is made, read and written.
 macro_rules! name {
-    ($name:ident, $error:ident, $grammar:expr) => {
+    ($name:ident, $error:ident, $grammar:expr, $longest:expr) => {
         impl $name {
             /// As long as a name may be.
-            pub const LONGEST: usize = LONGEST;
+            pub const LONGEST: usize = $longest;
 
             pub fn new(name: &str) -> Result<Self, $error> {
-                match check(name, $grammar) {
+                match check(name, $grammar, $longest) {
                     Ok(()) => Ok(Self(name.into())),
                     Err(Fault::Empty) => Err($error::Empty),
                     Err(Fault::TooLong) => Err($error::TooLong { name: name.into() }),
@@ -213,11 +235,17 @@ macro_rules! name {
     };
 }
 
-name!(FactoryName, FactoryNameError, Grammar::Name);
-name!(FolderName, FolderNameError, Grammar::Folder);
-name!(WorkspaceName, WorkspaceNameError, Grammar::Name);
-name!(SessionName, SessionNameError, Grammar::Name);
-name!(KomradeName, KomradeNameError, Grammar::Name);
+name!(FactoryName, FactoryNameError, Grammar::Name, LONGEST);
+name!(FolderName, FolderNameError, Grammar::Folder, LONGEST);
+name!(WorkspaceName, WorkspaceNameError, Grammar::Name, LONGEST);
+name!(SessionName, SessionNameError, Grammar::Name, LONGEST);
+name!(KomradeName, KomradeNameError, Grammar::Name, LONGEST);
+name!(
+    RepositoryCode,
+    RepositoryCodeError,
+    Grammar::Name,
+    LONGEST_CODE
+);
 
 #[cfg(test)]
 mod tests {
@@ -294,6 +322,27 @@ mod tests {
         assert_eq!(
             KomradeName::new("yuri@home").unwrap_err().to_string(),
             "a Komrade name starts with a lowercase letter, and goes on with lowercase letters, digits and `-`: `yuri@home`"
+        );
+    }
+
+    #[test]
+    fn a_code_is_short_and_holds_nothing_that_ends_it_before_a_number() {
+        for code in ["k", "kp", "widgets-platform"] {
+            assert_eq!(RepositoryCode::new(code).unwrap(), code);
+        }
+        for code in ["KP", "kp#", "2k", "k p", "k/p"] {
+            assert_eq!(
+                RepositoryCode::new(code),
+                Err(RepositoryCodeError::Invalid { name: code.into() }),
+                "{code:?}"
+            );
+        }
+        assert_eq!(RepositoryCode::new(""), Err(RepositoryCodeError::Empty));
+        assert_eq!(
+            RepositoryCode::new("widgets-platforms")
+                .unwrap_err()
+                .to_string(),
+            "the code of a repository is at most 16 characters: `widgets-platforms`"
         );
     }
 

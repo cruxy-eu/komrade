@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use komrade_kernel::Repository;
+use komrade_kernel::{Repository, RepositoryCode};
 use komrade_review::{
     ChangeHead, ChangeId, Changes, PullRequestSummary, ReadState, Source, Timestamp,
 };
@@ -68,7 +68,8 @@ impl Inbox {
     ///   it is where the other is.
     ///   Its title then says what the lines above it do not: its own folders when it is from other ones, wherever the
     ///   row ends up.
-    /// - A row that names a branch gets the pull request of that change, and the place of that change in its stack.
+    /// - A row that names a branch gets the pull request of that change, with the code of its repository when `codes`
+    ///   has one, and the place of that change in its stack.
     /// - A row of a group that names a branch gets its stack as rows under it:
     ///   the changes below it, the nearest first, and the ones stacked on it, each under the one it is stacked on.
     ///   A row under it, at any depth, that names a branch of that stack is the row of that branch, so no branch is
@@ -92,6 +93,7 @@ impl Inbox {
         stated: impl IntoIterator<Item = &'a StatedRow>,
         changes: Changes<'_>,
         unread: Option<ChangeHead>,
+        codes: &BTreeMap<Repository, RepositoryCode>,
     ) -> Self {
         let mut by_id: BTreeMap<&RowId, &StatedRow> = BTreeMap::new();
         let mut rows: Vec<&StatedRow> = Vec::new();
@@ -114,6 +116,7 @@ impl Inbox {
             under,
             changes,
             unread,
+            codes,
         };
         for item in items {
             let (id, title) = match &item.group {
@@ -250,6 +253,7 @@ struct Arranged<'a, 'r> {
     under: BTreeMap<&'a RowId, Vec<&'a StatedRow>>,
     changes: Changes<'r>,
     unread: Option<ChangeHead>,
+    codes: &'r BTreeMap<Repository, RepositoryCode>,
 }
 
 impl Arranged<'_, '_> {
@@ -430,9 +434,10 @@ impl Arranged<'_, '_> {
     fn hung_on(&self, change: &ChangeId) -> Vec<Attachment> {
         let pull_request = self
             .pull_request(change)
-            .cloned()
-            .map(Box::new)
-            .map(Attachment::PullRequest);
+            .map(|summary| Attachment::PullRequest {
+                summary: Box::new(summary.clone()),
+                code: self.codes.get(&change.repository).cloned(),
+            });
         let place = self
             .changes
             .summary(change)

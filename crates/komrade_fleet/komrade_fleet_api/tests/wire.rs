@@ -1,11 +1,13 @@
 //! The JSON of the fleet on the control plane, fixed.
 
+use std::collections::BTreeMap;
+
 use komrade_control_api::OperationRequest;
 use komrade_fleet_api::{
     ChangeFactory, ChangeFactoryError, DeclareFactory, DeclareFactoryError, Directory,
     DirectoryChange, Factory, FleetOperation, Machine, RemoveFactoryError,
 };
-use komrade_kernel::{FactoryName, MachineName};
+use komrade_kernel::{FactoryName, MachineName, Repository, RepositoryCode};
 use serde_json::json;
 
 fn name(text: &str) -> FactoryName {
@@ -16,12 +18,21 @@ fn laptop() -> MachineName {
     MachineName::new("laptop").expect("a machine name")
 }
 
+fn komrade() -> Repository {
+    "github.com/cruxy-eu/komrade".parse().expect("a repository")
+}
+
+fn code(text: &str) -> RepositoryCode {
+    RepositoryCode::new(text).expect("a code")
+}
+
 fn factory(called: &str, aliases: &[&str], repository: &str) -> Factory {
     Factory {
         name: name(called),
         aliases: aliases.iter().copied().map(name).collect(),
         repositories: vec![repository.parse().expect("a repository")],
         default_repositories: vec![],
+        codes: BTreeMap::new(),
         hub: laptop(),
         directory: None,
     }
@@ -34,6 +45,7 @@ fn the_directory_is_its_machines_and_its_factories() {
         machines: vec![Machine { name: laptop() }],
         factories: vec![Factory {
             default_repositories: vec!["github.com/cruxy-eu/komrade".parse().expect("one")],
+            codes: BTreeMap::from([(komrade(), code("kr"))]),
             directory: Some("/git/cruxy/komrade".into()),
             ..factory("komrade", &["kp"], "github.com/cruxy-eu/komrade")
         }],
@@ -51,6 +63,7 @@ fn the_directory_is_its_machines_and_its_factories() {
                 "aliases": ["kp"],
                 "repositories": ["github.com/cruxy-eu/komrade"],
                 "default_repositories": ["github.com/cruxy-eu/komrade"],
+                "codes": { "github.com/cruxy-eu/komrade": "kr" },
                 "hub": "laptop",
                 "directory": "/git/cruxy/komrade",
             }],
@@ -150,6 +163,7 @@ fn the_operations_are_read_by_their_name() {
         "operation": "declare-factory",
         "name": "komrade",
         "repositories": ["github.com/cruxy-eu/komrade", "git@github.com:cruxy-eu/docs.git"],
+        "codes": { "github.com/cruxy-eu/komrade": "kr" },
         "directory": "/git/cruxy/komrade",
     }))
     .expect("read");
@@ -158,7 +172,16 @@ fn the_operations_are_read_by_their_name() {
         aliases: Some(vec![]),
         repositories: None,
         default_repositories: None,
+        codes: BTreeMap::new(),
         directory: None,
+    };
+    let coded = ChangeFactory {
+        aliases: None,
+        codes: BTreeMap::from([
+            (komrade(), Some(code("kr"))),
+            ("github.com/cruxy-eu/docs".parse().expect("one"), None),
+        ]),
+        ..change.clone()
     };
     let to_all = ChangeFactory {
         aliases: None,
@@ -178,6 +201,7 @@ fn the_operations_are_read_by_their_name() {
             .map(|text| text.parse().expect("a repository"))
             .into(),
             default_repositories: vec![],
+            codes: BTreeMap::from([(komrade(), code("kr"))]),
             hub: None,
             directory: Some("/git/cruxy/komrade".into()),
         })
@@ -190,10 +214,37 @@ fn the_operations_are_read_by_their_name() {
         serde_json::to_value(OperationRequest::new(&to_all)).expect("written"),
         json!({ "operation": "change-factory", "factory": "kp", "default_repositories": [] })
     );
+    let coded_json = json!({
+        "operation": "change-factory",
+        "factory": "kp",
+        "codes": { "github.com/cruxy-eu/docs": null, "github.com/cruxy-eu/komrade": "kr" },
+    });
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&coded)).expect("written"),
+        coded_json
+    );
+    assert_eq!(
+        serde_json::from_value::<FleetOperation>(coded_json).expect("read"),
+        FleetOperation::ChangeFactory(coded)
+    );
 }
 
 #[test]
 fn the_errors_say_their_case() {
+    assert_eq!(
+        serde_json::to_value(ChangeFactoryError::CodeTaken {
+            code: code("kr"),
+            repository: komrade(),
+            factory: name("komrade"),
+        })
+        .expect("written"),
+        json!({
+            "error": "code-taken",
+            "code": "kr",
+            "repository": "github.com/cruxy-eu/komrade",
+            "factory": "komrade",
+        })
+    );
     assert_eq!(
         serde_json::to_value(DeclareFactoryError::NameTaken {
             name: name("kp"),

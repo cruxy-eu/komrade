@@ -11,6 +11,7 @@ use komrade_control_server::{
     FeatureServer, Publisher, Reply, SnapshotError, SubjectPublisher, SubjectServer,
     SubjectSnapshotError,
 };
+use komrade_kernel::{Repository, RepositoryCode};
 use komrade_review::{
     Answer, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, FeedError, FeedNews,
     FetchError, ForgeHost, HeadToFetch, Input, KnownPullRequestsStore, MarkError, MergedAt,
@@ -57,6 +58,8 @@ enum Message {
     Input(Input),
     /// What a source of rows states: review is handed its branches, and then the inbox its rows.
     Stated(SourceId, RowsStated),
+    /// The code of each repository that has one now, for the inbox.
+    Codes(BTreeMap<Repository, RepositoryCode>),
     Request(Request, oneshot::Sender<Reply>),
     /// How many follow the live state of review now.
     Followers(u32),
@@ -191,6 +194,12 @@ impl ReviewServer {
         let (answer, answered) = oneshot::channel();
         self.send(Message::MergedAt(change, commit, answer));
         answered.await.ok()
+    }
+
+    /// The repositories have these `codes` now, and no other has one: the inbox shows each pull request with the code
+    /// of its repository. It holds none until it is told.
+    pub fn state_codes(&self, codes: BTreeMap<Repository, RepositoryCode>) {
+        self.send(Message::Codes(codes));
     }
 
     fn send(&self, message: Message) {
@@ -370,6 +379,11 @@ impl<C: ReviewContext> Task<C> {
                     })
                     .await;
                     self.shown.stated(&source, stated);
+                    self.publish_the_inbox();
+                    continue;
+                }
+                Message::Codes(codes) => {
+                    self.shown.coded(codes);
                     self.publish_the_inbox();
                     continue;
                 }
