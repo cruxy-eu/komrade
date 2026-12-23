@@ -76,6 +76,9 @@ A session lives in one of three places, and its place never changes, but for one
 - **Its place follows from its directory when it is not kept.**
   The host tells `sessions` which directory is which place, and a session in one of them, or below it, has that place.
   That place is then kept with the session, so whoever reads the record knows it, also without a daemon.
+  Until it is kept, the daemon goes by what the host told it, and tries again, ever longer apart up to a minute.
+  Keeping a place changes nothing else of the record, and never brings back one that was removed meanwhile.
+  While the records are files, the CLI and the daemon can still write one at the same moment, so a session that is opened just then can lose its kept place until the host tells `sessions` the places again.
   A session that a worktree was made for is in a workspace only when that worktree is the workspace, and not when it lies somewhere below one: its worktree is then still its own.
 - **A session that comes along when a worktree is adopted keeps the name of its running tmux session until its terminal is started again.**
   Tom decided it on 2026-12-22.
@@ -237,6 +240,7 @@ Those that are built are described in [the control plane](../architecture/contro
 - **It names no other feature.**
   What it tells, it tells as [events](../architecture/events.md): a session started, a session ended, the status of a session changed, and the sessions of this machine changed.
 - **What it hears, it hears as inputs that the host routes**: which directory is which place, a workspace was made and asks for a first session, and a workspace was archived or removed, so what was started in it meanwhile ends.
+- **It is asked to make what runs in a worktree part of the workspace that it becomes, and answers** once that is kept: see [made by komrade, or adopted](workspaces.md#made-by-komrade-or-adopted).
 - **It is asked to end every session of a workspace, and answers**, before the worktrees of that workspace go: see [the life of a workspace](workspaces.md#the-life-of-a-workspace).
   The terminal of each ends first, and then its record goes, so a session whose terminal did not end is still listed.
 - **A hub follows it on the machines of its workspaces**, so that orchestration hears a worker that stopped: see [between machines](../architecture/events.md#between-machines).
