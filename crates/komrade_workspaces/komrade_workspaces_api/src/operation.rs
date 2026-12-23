@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 use komrade_control_api::{AnyOperation, Operation};
 use komrade_kernel::{
-    BranchName, FactoryName, FolderName, MachineName, Repository, WorkspaceAddress, WorkspaceName,
+    BranchName, FactoryName, FolderName, MachineName, Repository, SessionId, WorkspaceAddress,
+    WorkspaceName,
 };
 use serde::{Deserialize, Serialize};
 
@@ -183,6 +184,10 @@ pub struct RemoveWorktree {
     /// Whose work may be lost, as in a [`Consent`]: this worktree, and each repository nested in it.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub lose_work: BTreeSet<PathBuf>,
+    /// The sessions there that may end, busy or not. They end once nothing else is in the way, and a session there that
+    /// is not among them holds it back.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub end_sessions: BTreeSet<SessionId>,
 }
 
 impl Operation for RemoveWorktree {
@@ -204,6 +209,10 @@ pub struct RemoveClone {
     /// that is somewhere else.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub lose_work: BTreeSet<PathBuf>,
+    /// The sessions there that may end, busy or not. They end once nothing else is in the way, and a session there that
+    /// is not among them holds it back.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub end_sessions: BTreeSet<SessionId>,
 }
 
 impl Operation for RemoveClone {
@@ -211,6 +220,19 @@ impl Operation for RemoveClone {
     const NAME: &'static str = "remove-clone";
     type Answer = Removed;
     type Error = RemoveWorktreeError;
+}
+
+/// A session in a worktree or a clone that is to be removed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionThere {
+    pub id: SessionId,
+    /// Its tmux session.
+    pub terminal: String,
+}
+
+fn terminals_of(sessions: &[SessionThere]) -> String {
+    let names: Vec<_> = sessions.iter().map(|it| it.terminal.as_str()).collect();
+    names.join(", ")
 }
 
 /// The worktree or the clone that was removed.
@@ -647,12 +669,12 @@ pub enum RemoveWorktreeError {
         path: PathBuf,
         workspace: WorkspaceAddress,
     },
-    /// No consent covers a session: it is ended first.
-    #[error("these sessions are in `{}`: {}", path.display(), sessions.join(", "))]
+    /// Not each of these may end, and none did. Asking again removes it, with the `id` of each in `end_sessions`.
+    #[error("these sessions are in `{}`: {}", path.display(), terminals_of(sessions))]
     HoldsSessions {
         path: PathBuf,
-        /// What each is called.
-        sessions: Vec<String>,
+        /// Every session there, also those that were in `end_sessions`.
+        sessions: Vec<SessionThere>,
     },
     /// Nothing went. Asking again removes it, with each path of `work`, `nested`, `not_read` and `worktrees` in
     /// `lose_work`: all of them, also those that were there already.

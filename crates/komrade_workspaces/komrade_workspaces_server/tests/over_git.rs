@@ -11,7 +11,7 @@ use std::time::Duration;
 use komrade_control_api::RunId;
 use komrade_control_client::{ControlClient, ControlClientConfiguration};
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
-use komrade_kernel::{MachineName, WorkspaceAddress};
+use komrade_kernel::{MachineName, SessionId, WorkspaceAddress};
 use komrade_workspaces::{
     self as core, BranchNaming, EnrollError, HubFactory, MemoryWorkspaceStores, Occupants,
     Premises, VacateError, WorkspaceDir, WorkspaceStore, WorkspaceStores,
@@ -62,8 +62,12 @@ impl Occupants for Nobody {
         Ok(())
     }
 
-    async fn within(&self, _: &Path) -> Result<BTreeSet<String>, core::ReadOccupantsError> {
+    async fn within(&self, _: &Path) -> Result<BTreeSet<core::Occupant>, core::ReadOccupantsError> {
         Ok(BTreeSet::new())
+    }
+
+    async fn end(&self, _: &Path, _: &BTreeSet<SessionId>) -> Result<(), VacateError> {
+        Ok(())
     }
 }
 

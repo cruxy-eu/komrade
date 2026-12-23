@@ -11,7 +11,7 @@ use komrade_control_client::{
     ControlClient, ControlClientConfiguration, SendError, SubjectStreamError,
 };
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
-use komrade_kernel::{BranchName, MachineName, RemoteUrl, WorkspaceAddress};
+use komrade_kernel::{BranchName, MachineName, RemoteUrl, SessionId, WorkspaceAddress};
 use komrade_workspaces::{
     self as core, BranchNaming, BuildDirectoriesError, Checkouts, CloneAt, CloneToRemove,
     EnrollError, FoundCheckouts, FoundWorktree, HubFactory, MakeCloneError, MakeWorktreeError,
@@ -23,8 +23,8 @@ use komrade_workspaces_client::{
     AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BuildDirectoriesStream, BuildSizes,
     CleanBuildDirectories, CleanBuildDirectoriesError, Consent, EndWorkspaceError, FactoryStatus,
     ForgetWorkspace, InFactory, MergedAt, MergedWorktree, Placement, RemoveClone, RemoveWorkspace,
-    RemoveWorktree, StartWorkspace, StartWorkspaceError, ToGiveUp, Tree, UnfinishedWork,
-    WorkToLose, Workspace, WorkspacesClient, WorktreeKind,
+    RemoveWorktree, SessionThere, StartWorkspace, StartWorkspaceError, ToGiveUp, Tree,
+    UnfinishedWork, WorkToLose, Workspace, WorkspacesClient, WorktreeKind,
 };
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 use tempfile::TempDir;
@@ -224,12 +224,25 @@ impl Occupants for Running {
         }
     }
 
-    async fn within(&self, directory: &Path) -> Result<BTreeSet<String>, ReadOccupantsError> {
+    async fn within(
+        &self,
+        directory: &Path,
+    ) -> Result<BTreeSet<core::Occupant>, ReadOccupantsError> {
         let others = held(&self.0.others);
         let inside = others
             .iter()
             .filter(|(path, _)| path.starts_with(directory));
-        Ok(inside.map(|(_, name)| name.clone()).collect())
+        Ok(inside
+            .map(|(_, name)| core::Occupant {
+                id: name.as_str().into(),
+                name: name.clone(),
+            })
+            .collect())
+    }
+
+    async fn end(&self, _: &Path, named: &BTreeSet<SessionId>) -> Result<(), VacateError> {
+        held(&self.0.others).retain(|_, name| !named.contains(&name.as_str().into()));
+        Ok(())
     }
 }
 
@@ -1078,38 +1091,46 @@ async fn a_merge_is_asked_for_once_and_a_forge_that_does_not_answer_holds_up_an_
 }
 
 #[tokio::test]
-async fn a_discovered_worktree_and_a_whole_clone_are_removed_once_nothing_runs_there() {
+async fn a_discovered_worktree_and_a_whole_clone_are_removed_with_the_sessions_that_are_named() {
     let machine = Machine::default();
     machine.disk.checkouts.put(by_hand());
     let by_hand = by_hand().path;
     held(&machine.others).insert(by_hand.join("docs"), "docs".into());
     let daemon = Daemon::of_kp(machine).await;
-    let remove = || {
-        let (path, lose_work) = (by_hand.clone(), BTreeSet::new());
-        daemon
-            .client
-            .remove_worktree(RemoveWorktree { path, lose_work })
+    let remove = |end_sessions| {
+        daemon.client.remove_worktree(RemoveWorktree {
+            path: by_hand.clone(),
+            lose_work: BTreeSet::new(),
+            end_sessions,
+        })
     };
 
-    let occupied = remove().await.expect("answered");
-    held(&daemon.machine.others).clear();
-    let removed = remove().await.expect("answered").expect("removed");
+    let occupied = remove(BTreeSet::new()).await.expect("answered");
+    let still_there = held(&daemon.machine.others).len();
+    let removed = remove(["docs".into()].into()).await;
+    let removed = removed.expect("answered").expect("removed");
     let clone = daemon
         .client
         .remove_clone(RemoveClone {
             path: "/git/kp/main".into(),
             lose_work: BTreeSet::new(),
+            end_sessions: BTreeSet::new(),
         })
         .await
         .expect("answered")
         .expect("removed");
 
+    assert_eq!(still_there, 1, "a refusal ends nothing");
+    assert!(held(&daemon.machine.others).is_empty());
     assert_eq!(
         occupied,
         Err(
             komrade_workspaces_client::RemoveWorktreeError::HoldsSessions {
                 path: by_hand.clone(),
-                sessions: vec!["docs".into()],
+                sessions: vec![SessionThere {
+                    id: "docs".into(),
+                    terminal: "docs".into(),
+                }],
             }
         )
     );

@@ -26,17 +26,25 @@ pub(crate) fn asked(operation: WorkspacesOperation) -> Asked {
         WorkspacesOperation::ForgetWorkspace(ForgetWorkspace { workspace }) => {
             Request::Forget { workspace }
         }
-        WorkspacesOperation::RemoveWorktree(RemoveWorktree { path, lose_work }) => {
-            Request::Remove {
-                path,
-                what: WhatToRemove::Worktree,
-                lose_work,
-            }
-        }
-        WorkspacesOperation::RemoveClone(RemoveClone { path, lose_work }) => Request::Remove {
+        WorkspacesOperation::RemoveWorktree(RemoveWorktree {
+            path,
+            lose_work,
+            end_sessions,
+        }) => Request::Remove {
+            path,
+            what: WhatToRemove::Worktree,
+            lose_work,
+            end: end_sessions,
+        },
+        WorkspacesOperation::RemoveClone(RemoveClone {
+            path,
+            lose_work,
+            end_sessions,
+        }) => Request::Remove {
             path,
             what: WhatToRemove::Clone,
             lose_work,
+            end: end_sessions,
         },
         WorkspacesOperation::StartWorkspace(StartWorkspace {
             factory,
@@ -422,7 +430,13 @@ pub(crate) fn remove_error(error: core::RemoveCheckoutError) -> api::RemoveWorkt
         },
         Core::Occupied { path, occupants } => Wire::HoldsSessions {
             path: readable(&path),
-            sessions: occupants.into_iter().collect(),
+            sessions: occupants
+                .into_iter()
+                .map(|it| api::SessionThere {
+                    id: it.id,
+                    terminal: it.name,
+                })
+                .collect(),
         },
         Core::ConsentNeeded {
             path,

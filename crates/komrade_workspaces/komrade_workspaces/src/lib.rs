@@ -41,7 +41,7 @@ pub use kibernetika_apimachinery::{Finalizer, ObjectMeta};
 pub use contracts::{
     AtPath, BranchAt, BranchStart, BuildDirectoriesError, Checkouts, CloneAt, EnrollError, HeadAt,
     IfWorkIsLost, KeptWorkspaces, MakeCloneError, MakeWorktreeError, MergedAt, Merges, Nested,
-    Occupants, Premises, ReadOccupantsError, ReadTakenError, ReadWorktreeError,
+    Occupant, Occupants, Premises, ReadOccupantsError, ReadTakenError, ReadWorktreeError,
     RemoveWorktreeError, Taken, UnreadableWorkspace, VacateError, WorkAt, WorkToLose,
     WorkspaceStore, WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
 };

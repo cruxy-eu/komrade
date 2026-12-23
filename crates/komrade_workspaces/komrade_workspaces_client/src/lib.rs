@@ -35,9 +35,10 @@ pub use komrade_workspaces_api::{
     Consent, Contents, Discovered, EndWorkspaceError, Ended, FactoryStatus, FactoryTree,
     FirstSession, Folder, ForgetWorkspace, ForgetWorkspaceError, Forgotten, InFactory, MergedAt,
     MergedWorktree, NestedRepository, NestedWork, Placement, RemoveClone, RemoveWorkspace,
-    RemoveWorktree, RemoveWorktreeError, Removed, StartWorkspace, StartWorkspaceError, Timestamp,
-    ToGiveUp, Tree, TreeChange, Unfinished, UnfinishedWork, Unknown, UnreadableWorkspace,
-    WorkToLose, Workspace, WorkspaceRepository, Workspaces, Worktree, WorktreeKind,
+    RemoveWorktree, RemoveWorktreeError, Removed, SessionThere, StartWorkspace,
+    StartWorkspaceError, Timestamp, ToGiveUp, Tree, TreeChange, Unfinished, UnfinishedWork,
+    Unknown, UnreadableWorkspace, WorkToLose, Workspace, WorkspaceRepository, Workspaces, Worktree,
+    WorktreeKind,
 };
 pub use komrade_workspaces_api::{
     BranchName, FactoryName, FolderName, MachineName, Repository, WorkspaceAddress, WorkspaceName,

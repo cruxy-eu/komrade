@@ -3,16 +3,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Arc;
 
+use komrade_control_server::FeatureServer;
 use komrade_fleet::{FactoryWorkspaces, FactoryWorkspacesError, FleetDirectory};
-use komrade_kernel::{FactoryName, WorkspaceAddress};
+use komrade_kernel::{FactoryName, SessionId, WorkspaceAddress};
 use komrade_review::{ChangeId, CommitId, MergedAt as ReviewSays};
 use komrade_review_server::ReviewServer;
-use komrade_sessions_api::{Place, SessionList, StartSession, TerminalState};
+use komrade_sessions_api::{
+    EndSession, Place, SessionList, SessionsOperation, StartSession, TerminalState,
+};
+use komrade_sessions_server::{SessionsContext, SessionsServer};
 use komrade_workspaces::{
-    BranchAt, Contents, EnrollError, FirstSession, HubFactory, MergedAt, Merges, Occupants,
-    Premises, ReadOccupantsError, Tree, VacateError, Workspace,
+    BranchAt, Contents, EnrollError, FirstSession, HubFactory, MergedAt, Merges, Occupant,
+    Occupants, Premises, ReadOccupantsError, Tree, VacateError, Workspace,
 };
 
 use crate::control::Mounted;
@@ -95,34 +100,89 @@ impl Occupants for SessionsInWorkspaces {
         })
     }
 
-    async fn within(&self, directory: &Path) -> Result<BTreeSet<String>, ReadOccupantsError> {
-        let not_known = |reason: &str| ReadOccupantsError {
-            reason: reason.to_owned(),
+    async fn within(&self, directory: &Path) -> Result<BTreeSet<Occupant>, ReadOccupantsError> {
+        let there = self.sessions_in(directory).await;
+        there.map_err(|reason| ReadOccupantsError { reason })
+    }
+
+    async fn end(&self, directory: &Path, named: &BTreeSet<SessionId>) -> Result<(), VacateError> {
+        let not_ended = |reason| VacateError { reason };
+        let there = self.sessions_in(directory).await.map_err(not_ended)?;
+        if let Some(other) = there.iter().find(|it| !named.contains(&it.id)) {
+            let reason = format!("the session `{}` is there too", other.name);
+            return Err(not_ended(reason));
+        }
+        let Some(sessions) = self.0.served_sessions.get() else {
+            return Err(not_ended(NO_SESSIONS.to_owned()));
         };
-        let Some(list_sessions) = self.0.list_sessions.get() else {
-            return Err(not_known(NO_SESSIONS));
-        };
-        let Some(list) = list_sessions().await else {
-            return Err(not_known("the sessions could not be listed"));
-        };
-        let directory = directory.to_path_buf();
-        tokio::task::spawn_blocking(move || sessions_within(&list, &directory))
-            .await
-            .map_err(|error| not_known(&error.to_string()))
+        for session in there {
+            sessions.end(session.id).await;
+        }
+        let left = self.sessions_in(directory).await.map_err(not_ended)?;
+        match left.first() {
+            None => Ok(()),
+            Some(left) => Err(not_ended(format!(
+                "the session `{}` did not end",
+                left.name
+            ))),
+        }
     }
 }
 
-/// The sessions of `list` in `directory`, or in one in it, by their tmux sessions: also one whose tmux session is down,
-/// which starts there again.
-fn sessions_within(list: &SessionList, directory: &Path) -> BTreeSet<String> {
+impl SessionsInWorkspaces {
+    /// The sessions in `directory`, or in one in it, or why they are not known.
+    async fn sessions_in(&self, directory: &Path) -> Result<BTreeSet<Occupant>, String> {
+        let sessions = self.0.served_sessions.get().ok_or(NO_SESSIONS)?;
+        let list = sessions
+            .list()
+            .await
+            .ok_or("the sessions could not be listed")?;
+        let directory = directory.to_path_buf();
+        tokio::task::spawn_blocking(move || sessions_within(&list, &directory))
+            .await
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// The sessions of `list` in `directory`, or in one in it: also one whose tmux session is down, which starts there
+/// again.
+fn sessions_within(list: &SessionList, directory: &Path) -> BTreeSet<Occupant> {
     let resolved = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.into());
     let within = resolved(directory);
     list.sessions
         .iter()
         .filter(|session| session.state != TerminalState::Gone)
         .filter(|session| resolved(&session.directory).starts_with(&within))
-        .map(|session| session.terminal.clone())
+        .map(|session| Occupant {
+            id: session.id.clone(),
+            name: session.terminal.clone(),
+        })
         .collect()
+}
+
+type Answered<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// The feature `sessions` as this daemon serves it, over whichever context.
+pub(crate) trait ServedSessions: Send + Sync {
+    /// The sessions as they are now, or none when they cannot be listed.
+    fn list(&self) -> Answered<'_, Option<SessionList>>;
+
+    /// Ends the session `id`, as a client would have it ended. Its directory stays.
+    fn end(&self, id: SessionId) -> Answered<'_, ()>;
+}
+
+impl<C: SessionsContext> ServedSessions for SessionsServer<C> {
+    fn list(&self) -> Answered<'_, Option<SessionList>> {
+        Box::pin(async { Some(self.snapshot().await.ok()?.state) })
+    }
+
+    fn end(&self, id: SessionId) -> Answered<'_, ()> {
+        Box::pin(async {
+            let end = SessionsOperation::EndSession(EndSession { id, caller: None });
+            let reply = self.carry_out(end).await;
+            tracing::debug!(?reply, "a session was to end with its worktree");
+        })
+    }
 }
 
 /// Review, as what the forges say of the branches of the workspaces. Without it, no forge is known.

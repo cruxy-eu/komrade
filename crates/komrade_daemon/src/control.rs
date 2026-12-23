@@ -1,21 +1,18 @@
 //! The control plane a daemon serves on its Unix socket, the features it mounts there,
 //! and the composition root of their events: the bus it is handed, and the one function that routes them.
 
-use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 
 use axum::Router;
 use exn::ResultExt;
 use komrade_control_api::RunId;
-use komrade_control_server::{
-    ControlPlane, ControlServerConfiguration, ControlStreams, FeatureServer,
-};
+use komrade_control_server::{ControlPlane, ControlServerConfiguration, ControlStreams};
 use komrade_events::{Bus, ReceiveError, Subscription};
 use komrade_fleet::FleetEvent;
 use komrade_fleet_server::{FleetContext, FleetEvents, FleetServer};
 use komrade_review::ReviewEvent;
 use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer};
-use komrade_sessions_api::{SessionList, Sessions};
+use komrade_sessions_api::Sessions;
 use komrade_sessions_server::{SessionsContext, SessionsHandle, SessionsServer};
 use komrade_workspaces::WorkspacesEvent;
 use komrade_workspaces_api::Workspaces;
@@ -23,8 +20,8 @@ use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesS
 
 use crate::checkouts::WorkspaceRows;
 use crate::workspaces::{
-    MergesInReview, SessionsInWorkspaces, WorkspacesInFactories, first_session, hub_factories,
-    places,
+    MergesInReview, ServedSessions, SessionsInWorkspaces, WorkspacesInFactories, first_session,
+    hub_factories, places,
 };
 
 /// Every event that the daemon's bus carries: what each feature states, under the feature's name.
@@ -72,12 +69,8 @@ pub(crate) struct Mounted {
     /// The rows of the inbox, which are the workspaces' where there are any.
     rows: OnceLock<WorkspaceRows>,
     pub(crate) sessions: OnceLock<SessionsHandle>,
-    pub(crate) list_sessions: OnceLock<ListSessions>,
+    pub(crate) served_sessions: OnceLock<Box<dyn ServedSessions>>,
 }
-
-/// Lists the sessions as they are now, or returns nothing when they cannot be listed.
-pub(crate) type ListSessions =
-    Box<dyn Fn() -> Pin<Box<dyn Future<Output = Option<SessionList>> + Send>> + Send + Sync>;
 
 /// A control plane that mounts no feature, with the default configuration.
 impl Default for Control {
@@ -241,14 +234,10 @@ impl Control {
         };
         let sessions = SessionsServer::new(sessions, self.run);
         let handle = sessions.handle();
-        let listed = sessions.clone();
-        let list_sessions: ListSessions = Box::new(move || {
-            let sessions = listed.clone();
-            Box::pin(async move { Some(sessions.snapshot().await.ok()?.state) })
-        });
+        let served = Box::new(sessions.clone());
         self.plane.mount(sessions).or_raise(not_mounted)?;
         self.mounted.sessions.get_or_init(|| handle);
-        self.mounted.list_sessions.get_or_init(|| list_sessions);
+        self.mounted.served_sessions.get_or_init(|| served);
         Ok(self)
     }
 
@@ -1404,27 +1393,39 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_worktree_that_nobody_adopted_stays_while_a_session_runs_in_it() {
-        use komrade_workspaces_client::{RemoveWorktree, RemoveWorktreeError};
+    async fn a_worktree_that_nobody_adopted_goes_with_its_session_when_that_is_named() {
+        use komrade_workspaces_client::{RemoveWorktree, RemoveWorktreeError, SessionThere};
 
         let dir = tempfile::tempdir().unwrap();
         let served = WithSessions::served(&dir).await;
         let path = served.root.join("by-hand");
 
-        let refused = served
-            .workspaces
-            .remove_worktree(RemoveWorktree {
+        let remove = |end_sessions| {
+            served.workspaces.remove_worktree(RemoveWorktree {
                 path: path.clone(),
-                lose_work: std::collections::BTreeSet::from([path.clone()]),
+                lose_work: [path.clone()].into(),
+                end_sessions,
             })
-            .await
-            .unwrap();
+        };
 
-        let sessions = vec!["by-hand".to_owned()];
+        let refused = remove([].into()).await.unwrap();
+        let alive = served.alive();
+        let removed = remove(["a1b2c3d4".into()].into()).await.unwrap();
+
         assert_eq!(
             refused,
-            Err(RemoveWorktreeError::HoldsSessions { path, sessions })
+            Err(RemoveWorktreeError::HoldsSessions {
+                path: path.clone(),
+                sessions: vec![SessionThere {
+                    id: "a1b2c3d4".into(),
+                    terminal: "by-hand".into(),
+                }],
+            })
         );
+        assert_eq!(alive, ["Mine", "by-hand"]);
+        assert_eq!(removed.unwrap().path, path);
+        assert_eq!(served.alive(), ["Mine"], "I started it by hand");
+        assert!(served.kept_once(|_| true).await.is_empty());
     }
 
     #[tokio::test]

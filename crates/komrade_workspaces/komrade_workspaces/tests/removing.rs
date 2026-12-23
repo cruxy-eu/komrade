@@ -4,14 +4,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
-use komrade_kernel::{Address, FactoryName, MachineName, WorkspaceAddress};
+use komrade_kernel::{Address, FactoryName, MachineName, SessionId, WorkspaceAddress};
 use komrade_workspaces::{
     AdoptError, Answer, BranchNaming, CloneAt, CloneToRemove, Consent, End, EndWorkspaceError,
     ForgetWorkspaceError, FoundCheckouts, FoundWorktree, HeadAt, HubFactory, IfWorkIsLost, Input,
-    KeptWorkspaces, LeftInError, MergedAt, Nested, Output, Placement, RemoveCheckoutError,
-    RemoveWorktreeError, Removed, Request, RequestId, UnreadableWorkspace, WhatToRemove, WorkAt,
-    WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, Workspaces, WorkspacesEvent,
-    WorktreeKind, WorktreeToRemove,
+    KeptWorkspaces, LeftInError, MergedAt, Nested, Occupant, Output, Placement,
+    RemoveCheckoutError, RemoveWorktreeError, Removed, Request, RequestId, UnreadableWorkspace,
+    VacateError, WhatToRemove, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
+    Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToRemove,
 };
 
 const ID: RequestId = RequestId::new(1);
@@ -123,12 +123,17 @@ fn search_found() -> Input {
 }
 
 fn remove(path: &str, what: WhatToRemove, lose_work: &[&str]) -> Input {
+    remove_ending(path, what, lose_work, &[])
+}
+
+fn remove_ending(path: &str, what: WhatToRemove, lose_work: &[&str], end: &[&str]) -> Input {
     Input::Asked {
         id: ID,
         request: Request::Remove {
             path: path.into(),
             what,
             lose_work: lose_work.iter().map(PathBuf::from).collect(),
+            end: end.iter().copied().map(SessionId::from).collect(),
         },
     }
 }
@@ -453,7 +458,7 @@ fn a_worktree_stays_while_something_runs_there_or_it_cannot_be_removed() {
                 work: vec![Ok(work_at("/git/kp/authz", 1))],
             },
         );
-        let occupants = Ok(occupants.iter().map(ToString::to_string).collect());
+        let occupants = Ok(occupants.iter().map(|id| occupant(id)).collect());
         hears(&mut hub, Input::OccupantsRead { id: ID, occupants })
     };
 
@@ -474,7 +479,7 @@ fn a_worktree_stays_while_something_runs_there_or_it_cannot_be_removed() {
         *refused(&occupied),
         RemoveCheckoutError::Occupied {
             path: "/git/kp/authz".into(),
-            occupants: ["claude".into()].into(),
+            occupants: [occupant("claude")].into(),
         }
     );
     assert_eq!(
@@ -485,6 +490,88 @@ fn a_worktree_stays_while_something_runs_there_or_it_cannot_be_removed() {
         }
     );
     assert_eq!(hub.discovered().count(), 2);
+}
+
+fn occupant(id: &str) -> Occupant {
+    Occupant {
+        id: id.into(),
+        name: id.into(),
+    }
+}
+
+#[test]
+fn what_runs_there_ends_after_every_check_and_only_when_each_is_named() {
+    let read = || Input::WorkRead {
+        id: ID,
+        work: vec![Ok(work_at("/git/kp/authz", 1))],
+    };
+    let occupants = |of: &[&str]| Input::OccupantsRead {
+        id: ID,
+        occupants: Ok(of.iter().map(|id| occupant(id)).collect()),
+    };
+    let ask = |lose_work: &[&str]| {
+        remove_ending(
+            "/git/kp/authz",
+            WhatToRemove::Worktree,
+            lose_work,
+            &["claude"],
+        )
+    };
+    let mut hub = hub(KeptWorkspaces::default());
+
+    hears(&mut hub, ask(&[]));
+    let work_would_be_lost = hears(&mut hub, read());
+    hears(&mut hub, ask(&["/git/kp/authz"]));
+    hears(&mut hub, read());
+    let not_named = hears(&mut hub, occupants(&["claude", "docs"]));
+    hears(&mut hub, ask(&["/git/kp/authz"]));
+    hears(&mut hub, read());
+    let ends = hears(&mut hub, occupants(&["claude"]));
+    let ended = Err(VacateError {
+        reason: "tmux does not answer".into(),
+    });
+    let goes_on = hears(&mut hub, Input::OccupantsEnded { id: ID, ended });
+    hears(&mut hub, ask(&["/git/kp/authz"]));
+    hears(&mut hub, read());
+    hears(&mut hub, occupants(&["claude"]));
+    let removes = hears(
+        &mut hub,
+        Input::OccupantsEnded {
+            id: ID,
+            ended: Ok(()),
+        },
+    );
+
+    assert!(matches!(
+        refused(&work_would_be_lost),
+        RemoveCheckoutError::ConsentNeeded { .. }
+    ));
+    assert_eq!(
+        *refused(&not_named),
+        RemoveCheckoutError::Occupied {
+            path: "/git/kp/authz".into(),
+            occupants: [occupant("claude"), occupant("docs")].into(),
+        }
+    );
+    assert_eq!(
+        ends,
+        [Output::EndOccupants {
+            id: ID,
+            directory: "/git/kp/authz".into(),
+            named: ["claude".into()].into(),
+        }]
+    );
+    assert_eq!(
+        *refused(&goes_on),
+        RemoveCheckoutError::NotRemoved {
+            path: "/git/kp/authz".into(),
+            reason: "tmux does not answer".into(),
+        }
+    );
+    assert!(matches!(
+        removes.as_slice(),
+        [Output::RemoveWorktrees { .. }]
+    ));
 }
 
 fn broken(address: &str, directory: Option<&str>) -> KeptWorkspaces {

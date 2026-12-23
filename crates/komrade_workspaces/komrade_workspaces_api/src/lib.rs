@@ -46,7 +46,7 @@ pub use operation::{
     CleanBuildDirectoriesError, Cleaned, Consent, EndWorkspaceError, Ended, FirstSession,
     ForgetWorkspace, ForgetWorkspaceError, Forgotten, MergedAt, MergedWorktree, NestedRepository,
     NestedWork, Placement, RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError,
-    Removed, StartWorkspace, StartWorkspaceError, ToGiveUp, Unknown, WorkToLose,
+    Removed, SessionThere, StartWorkspace, StartWorkspaceError, ToGiveUp, Unknown, WorkToLose,
     WorkspacesOperation,
 };
 pub use tree::{

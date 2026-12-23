@@ -587,6 +587,23 @@ impl<C: WorkspacesContext, O: Occupants + 'static, M: Merges + 'static> Task<C, 
                     Input::OccupantsRead { id, occupants }
                 });
             }
+            Output::EndOccupants {
+                id,
+                directory,
+                named,
+            } => {
+                let occupants = Arc::clone(&self.occupants);
+                self.spawn(async move {
+                    let limit = context.occupants_within();
+                    let ended = tokio::time::timeout(limit, occupants.end(&directory, &named))
+                        .await
+                        .unwrap_or_else(|_| {
+                            let reason = format!("what runs there did not end within {limit:?}");
+                            Err(VacateError { reason })
+                        });
+                    Input::OccupantsEnded { id, ended }
+                });
+            }
             Output::Clone { url, path } => self.spawn(async move {
                 let cloned = context.checkouts().make_clone(&url, &path).await;
                 Input::Cloned { path, cloned }

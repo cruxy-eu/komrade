@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use komrade_kernel::{BranchName, FactoryName, RemoteUrl, Repository, WorkspaceAddress};
+use komrade_kernel::{BranchName, FactoryName, RemoteUrl, Repository, SessionId, WorkspaceAddress};
 
 use crate::discovered::FoundCheckouts;
 use crate::workspace::{Workspace, WorkspaceDir};
@@ -218,8 +218,7 @@ pub trait Occupants: Send + Sync {
         premises: &Premises,
     ) -> impl Future<Output = Result<(), VacateError>> + Send;
 
-    /// What komrade runs in `directory`, or in one in it, by what each is called, whether it is part of a workspace or
-    /// not. Nothing ends.
+    /// What komrade runs in `directory`, or in one in it, whether it is part of a workspace or not. Nothing ends.
     ///
     /// # Errors
     ///
@@ -227,7 +226,28 @@ pub trait Occupants: Send + Sync {
     fn within(
         &self,
         directory: &Path,
-    ) -> impl Future<Output = Result<BTreeSet<String>, ReadOccupantsError>> + Send;
+    ) -> impl Future<Output = Result<BTreeSet<Occupant>, ReadOccupantsError>> + Send;
+
+    /// Ends each of `named` that komrade runs in `directory`, or in one in it, busy or not: the directory goes next.
+    /// A terminal that I started there by hand goes on.
+    ///
+    /// # Errors
+    ///
+    /// [`VacateError`] when something komrade runs there is not among `named`, and then nothing ended, or when
+    /// something may still run there. What ended before that has ended.
+    fn end(
+        &self,
+        directory: &Path,
+        named: &BTreeSet<SessionId>,
+    ) -> impl Future<Output = Result<(), VacateError>> + Send;
+}
+
+/// Something that komrade runs in a directory.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Occupant {
+    pub id: SessionId,
+    /// What it is called.
+    pub name: String,
 }
 
 /// What the forges say of the branches of workspaces.

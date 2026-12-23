@@ -7,13 +7,13 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use kibernetika_apimachinery::Finalizer;
 use komrade_kernel::{
-    BranchName, FactoryName, MachineName, NamedRepository, RemoteUrl, Repository, WorkspaceAddress,
-    WorkspaceName,
+    BranchName, FactoryName, MachineName, NamedRepository, RemoteUrl, Repository, SessionId,
+    WorkspaceAddress, WorkspaceName,
 };
 
 use crate::contracts::{
     BranchAt, CloneAt, EnrollError, IfWorkIsLost, KeptWorkspaces, MakeCloneError,
-    MakeWorktreeError, MergedAt, Nested, Premises, ReadOccupantsError, ReadTakenError,
+    MakeWorktreeError, MergedAt, Nested, Occupant, Premises, ReadOccupantsError, ReadTakenError,
     ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt, WorkToLose,
     WorkspaceStoreError, WorktreeToMake,
 };
@@ -68,7 +68,8 @@ pub use starting::{StartWorkspace, StartWorkspaceError};
 /// missing there was removed by hand.
 ///
 /// A worktree or a clone that is no workspace is removed in the same way ([`Request::Remove`]), but for what runs there:
-/// that is asked for ([`Output::ReadOccupants`]), and holds the removal back.
+/// that is asked for last ([`Output::ReadOccupants`]). It ends only when each is one that the request names
+/// ([`Output::EndOccupants`]), and holds the removal back otherwise. So a refusal has ended nothing.
 ///
 /// It says everything it knows as one [`Tree`] each time that is another one ([`WorkspacesEvent::TreeStated`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,6 +157,8 @@ enum Step {
     AskingCheckout(Removing, Looked),
     /// What runs in it is read.
     CheckingCheckout(Removing),
+    /// What runs in it is being ended.
+    ClearingCheckout(Removing),
     /// It is being removed.
     RemovingCheckout(Removing),
 }
@@ -363,6 +366,8 @@ pub enum Request {
         /// What may be lost, as [`Consent::lose_work`] says it: this one, each repository nested in it, and each
         /// worktree elsewhere of a clone.
         lose_work: BTreeSet<PathBuf>,
+        /// What may end that runs there.
+        end: BTreeSet<SessionId>,
     },
 }
 
@@ -647,10 +652,15 @@ pub enum Input {
         id: RequestId,
         read: Result<CloneAt, ReadWorktreeError>,
     },
-    /// What runs in the directory that the request `id` asked about, by what each is called.
+    /// What runs in the directory that the request `id` asked about.
     OccupantsRead {
         id: RequestId,
-        occupants: Result<BTreeSet<String>, ReadOccupantsError>,
+        occupants: Result<BTreeSet<Occupant>, ReadOccupantsError>,
+    },
+    /// What the request `id` named ended, or something may still run there.
+    OccupantsEnded {
+        id: RequestId,
+        ended: Result<(), VacateError>,
     },
     /// The clone of the request `id` was removed, or stayed.
     CloneRemoved {
@@ -728,6 +738,12 @@ pub enum Output {
     },
     /// Read what komrade runs in `directory`, and answer with [`Input::OccupantsRead`].
     ReadOccupants { id: RequestId, directory: PathBuf },
+    /// End each of `named` that runs in `directory`, and answer with [`Input::OccupantsEnded`].
+    EndOccupants {
+        id: RequestId,
+        directory: PathBuf,
+        named: BTreeSet<SessionId>,
+    },
     /// Remove `clone` whole, and answer with [`Input::CloneRemoved`].
     RemoveClone {
         id: RequestId,
@@ -898,6 +914,7 @@ impl Workspaces {
             Input::WorkRead { id, work } => self.work_read(id, work, now),
             Input::CloneRead { id, read } => self.clone_read(id, read),
             Input::OccupantsRead { id, occupants } => self.occupants_read(id, occupants),
+            Input::OccupantsEnded { id, ended } => self.occupants_ended(id, ended),
             Input::CloneRemoved { id, removed } => self.clone_removed(id, removed),
             Input::MergedTold { id, merged } => self.merged_told(id, merged, now),
             Input::Enrolled { id, enrolled } => self.enrolled(id, enrolled),
@@ -955,7 +972,8 @@ impl Workspaces {
                     path,
                     what,
                     lose_work,
-                } => match self.removing(path, what, lose_work) {
+                    end,
+                } => match self.removing(path, what, lose_work, end) {
                     Ok(removing) => self.read_checkout(id, removing),
                     Err(error) => not_removed(id, error),
                 },

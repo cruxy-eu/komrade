@@ -6,7 +6,7 @@ use komrade_workspaces_api::{
     CleanBuildDirectories, Cleaned, Consent, Contents, Discovered, EndWorkspaceError, Ended,
     FactoryStatus, FactoryTree, FirstSession, Folder, ForgetWorkspace, ForgetWorkspaceError,
     InFactory, MergedAt, MergedWorktree, NestedRepository, NestedWork, Placement, RemoveClone,
-    RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed, StartWorkspace,
+    RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed, SessionThere, StartWorkspace,
     StartWorkspaceError, ToGiveUp, Tree, TreeChange, Unfinished, UnfinishedWork, Unknown,
     UnreadableWorkspace, WorkToLose, Workspace, WorkspaceRepository, WorkspacesOperation, Worktree,
     WorktreeKind,
@@ -579,17 +579,20 @@ fn removing_what_is_no_workspace_says_whether_a_whole_clone_goes_and_what_is_agr
             WorkspacesOperation::RemoveWorktree(RemoveWorktree {
                 path: "/git/kp/0.19/authz".into(),
                 lose_work: ["/git/kp/0.19/authz".into()].into(),
+                end_sessions: ["a1b2c3d4".into()].into(),
             }),
             json!({
                 "operation": "remove-worktree",
                 "path": "/git/kp/0.19/authz",
                 "lose_work": ["/git/kp/0.19/authz"],
+                "end_sessions": ["a1b2c3d4"],
             }),
         ),
         (
             WorkspacesOperation::RemoveClone(RemoveClone {
                 path: "/git/kp/main".into(),
                 lose_work: [].into(),
+                end_sessions: [].into(),
             }),
             json!({ "operation": "remove-clone", "path": "/git/kp/main" }),
         ),
@@ -652,9 +655,16 @@ fn what_removing_a_worktree_or_a_clone_is_answered_with() {
         (
             RemoveWorktreeError::HoldsSessions {
                 path: path(),
-                sessions: vec!["claude".into()],
+                sessions: vec![SessionThere {
+                    id: "a1b2c3d4".into(),
+                    terminal: "claude".into(),
+                }],
             },
-            json!({ "error": "holds-sessions", "path": "/git/kp/main", "sessions": ["claude"] }),
+            json!({
+                "error": "holds-sessions",
+                "path": "/git/kp/main",
+                "sessions": [{ "id": "a1b2c3d4", "terminal": "claude" }],
+            }),
         ),
     ] {
         assert_eq!(serde_json::to_value(error).expect("written"), expected);
