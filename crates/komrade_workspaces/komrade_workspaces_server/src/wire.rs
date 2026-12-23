@@ -1,5 +1,6 @@
 //! The workspaces as they travel: each type of `komrade_workspaces` that the feature shows, as the wire's.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use komrade_workspaces::{self as core, End, Request};
@@ -299,7 +300,11 @@ pub(crate) fn end_error(error: core::EndWorkspaceError) -> api::EndWorkspaceErro
         } => Wire::ConsentNeeded {
             workspace,
             to_give_up: Box::new(api::ToGiveUp {
-                work: to_give_up.work.iter().map(work_to_lose).collect(),
+                work: to_give_up
+                    .work
+                    .iter()
+                    .map(|at| work_to_lose(at, to_give_up.merged.get(&at.path)))
+                    .collect(),
                 nested: to_give_up.nested.into_iter().map(nested).collect(),
                 not_read: unknown(to_give_up.not_read),
                 not_found: unknown(to_give_up.not_found),
@@ -336,12 +341,36 @@ fn unknown(places: Vec<core::Unknown>) -> Vec<api::Unknown> {
     places.into_iter().map(unknown).collect()
 }
 
-fn work_to_lose(at: &core::WorkAt) -> api::WorkToLose {
+pub(crate) fn merged_worktrees(merged: &BTreeMap<PathBuf, u64>) -> Vec<api::MergedWorktree> {
+    let each = merged
+        .iter()
+        .map(|(path, pull_request)| api::MergedWorktree {
+            path: readable(path),
+            pull_request: *pull_request,
+        });
+    each.collect()
+}
+
+fn merged_at(merged: &core::MergedAt) -> api::MergedAt {
+    match merged {
+        core::MergedAt::Merged { pull_request } => api::MergedAt::Merged {
+            pull_request: *pull_request,
+        },
+        core::MergedAt::NotMerged => api::MergedAt::NotMerged,
+        core::MergedAt::NotAnswered { reason } => api::MergedAt::NotAnswered {
+            reason: reason.clone(),
+        },
+        core::MergedAt::NoForge => api::MergedAt::NoForge,
+    }
+}
+
+fn work_to_lose(at: &core::WorkAt, merged: Option<&core::MergedAt>) -> api::WorkToLose {
     api::WorkToLose {
         path: readable(&at.path),
         uncommitted: at.work.uncommitted,
         unpushed: at.work.unpushed,
         only_tagged: at.work.only_tagged,
+        merged: merged.map(merged_at),
     }
 }
 

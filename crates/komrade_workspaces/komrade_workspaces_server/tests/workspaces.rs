@@ -1,6 +1,6 @@
 //! The workspaces on a control server of their own, spoken to through their client, as the CLI does.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -11,14 +11,14 @@ use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfigura
 use komrade_kernel::{BranchName, MachineName, RemoteUrl, WorkspaceAddress};
 use komrade_workspaces::{
     self as core, BranchNaming, Checkouts, EnrollError, FoundCheckouts, FoundWorktree, HubFactory,
-    MakeCloneError, MakeWorktreeError, MemoryCheckouts, MemoryWorkspaceStores, Occupants, Premises,
-    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt,
+    MakeCloneError, MakeWorktreeError, MemoryCheckouts, MemoryWorkspaceStores, Merges, Occupants,
+    Premises, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt,
     WorkspaceDir, WorkspaceStore, WorkspaceStores, WorkspacesEvent, WorktreeToMake,
 };
 use komrade_workspaces_client::{
     AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, Consent, EndWorkspaceError, FactoryStatus,
-    Placement, RemoveWorkspace, StartWorkspace, StartWorkspaceError, ToGiveUp, Tree,
-    UnfinishedWork, WorkToLose, Workspace, WorkspacesClient, WorktreeKind,
+    MergedAt, MergedWorktree, Placement, RemoveWorkspace, StartWorkspace, StartWorkspaceError,
+    ToGiveUp, Tree, UnfinishedWork, WorkToLose, Workspace, WorkspacesClient, WorktreeKind,
 };
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 use tempfile::TempDir;
@@ -108,18 +108,14 @@ impl Checkouts for Disk {
 
     async fn remove(
         &self,
-        path: &Path,
+        worktree: &core::WorktreeToRemove,
         root: &Path,
-        if_work_is_lost: core::IfWorkIsLost,
-        nested: &BTreeSet<PathBuf>,
     ) -> Result<(), RemoveWorktreeError> {
-        if held(&self.unseen).contains(path) {
-            let (path, reason) = (path.into(), "its disk may be missing".into());
+        if held(&self.unseen).contains(&worktree.path) {
+            let (path, reason) = (worktree.path.clone(), "its disk may be missing".into());
             return Err(RemoveWorktreeError::NothingFound { path, reason });
         }
-        self.checkouts
-            .remove(path, root, if_work_is_lost, nested)
-            .await
+        self.checkouts.remove(worktree, root).await
     }
 
     async fn remove_if_empty(&self, directory: &Path) {
@@ -141,6 +137,10 @@ struct Machine {
     stays: Mutex<Option<String>>,
     /// Whoever holds it holds up the end of what runs in a workspace.
     ending: tokio::sync::Mutex<()>,
+    /// What its forge says of each branch.
+    forge: Mutex<BTreeMap<String, core::MergedAt>>,
+    /// Each branch that its forge was asked about.
+    asked: Mutex<Vec<core::BranchAt>>,
     /// How long that may take, when not as long as it may in any daemon.
     occupants_within: Option<Duration>,
     /// How often its daemon searches, when not as often as any does.
@@ -184,6 +184,20 @@ impl Occupants for Running {
     }
 }
 
+/// The forge of a machine, which says nothing of a branch that it was told nothing of.
+struct Forge(Arc<Machine>);
+
+impl Merges for Forge {
+    async fn merged_at(&self, branch: &core::BranchAt) -> core::MergedAt {
+        held(&self.0.asked).push(branch.clone());
+        let told = held(&self.0.forge).get(branch.branch.as_str()).cloned();
+        match told {
+            Some(merged) => merged,
+            None => std::future::pending().await,
+        }
+    }
+}
+
 impl WorkspacesContext for Parts {
     type Stores = MemoryWorkspaceStores;
     type Checkouts = Disk;
@@ -208,6 +222,10 @@ impl WorkspacesContext for Parts {
     fn occupants_within(&self) -> Duration {
         self.0.occupants_within.unwrap_or(LONG_ENOUGH)
     }
+
+    fn merges_within(&self) -> Duration {
+        Duration::from_millis(20)
+    }
 }
 
 /// The workspaces of a daemon on `machine`, on a control server of its own, on a Unix socket in a directory of the
@@ -227,9 +245,10 @@ impl Daemon {
         let socket = dir.path().join("daemon.sock");
         let parts = Parts(Arc::clone(&machine));
         let running = Running(Arc::clone(&machine));
+        let forge = Forge(Arc::clone(&machine));
         let run = RunId::from_random_bits(7);
         let (workspaces, events) =
-            WorkspacesServer::start(parts, running, laptop(), factories, run);
+            WorkspacesServer::start(parts, running, forge, laptop(), factories, run);
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
         plane.mount(workspaces.clone()).expect("mounted");
         let server = ControlServer::start(plane, UnixListener::bind(&socket).expect("bound"));
@@ -459,6 +478,7 @@ async fn a_workspace_is_started_archived_and_removed_and_its_events_are_said() {
                     uncommitted: 2,
                     unpushed: 0,
                     only_tagged: 0,
+                    merged: None,
                 }],
                 ..ToGiveUp::default()
             }),
@@ -925,4 +945,53 @@ async fn a_factory_that_is_gone_leaves_the_tree_and_keeps_its_workspaces() {
         .await;
 
     assert_eq!(in_0_19(&again), [started]);
+}
+
+#[tokio::test]
+async fn a_merge_is_asked_for_once_and_a_forge_that_does_not_answer_holds_up_an_end_for_a_moment() {
+    let daemon = Daemon::of_kp(Machine::default()).await;
+    let started = daemon.start(PLATFORM).await.expect("started");
+    let path = started.directory.clone().expect("a directory");
+    let branch = started.worktrees[0].branch.clone().expect("a branch");
+    let head = core::HeadAt {
+        commit: "1f".repeat(20),
+        unpushed: 2,
+    };
+    daemon.machine.disk.checkouts.commit_on(&path, head.clone());
+    let remove = async || {
+        let answer = daemon.client.remove_workspace(RemoveWorkspace {
+            workspace: started.address.clone(),
+            consent: Consent::default(),
+        });
+        answer.await.expect("answered")
+    };
+
+    let not_answered = remove().await;
+    let merged = core::MergedAt::Merged { pull_request: 12 };
+    held(&daemon.machine.forge).insert(branch.to_string(), merged);
+    let ended = remove().await.expect("removed");
+
+    let Err(EndWorkspaceError::ConsentNeeded { to_give_up, .. }) = not_answered else {
+        panic!("not refused: {not_answered:?}");
+    };
+    assert_eq!(to_give_up.work[0].unpushed, 2);
+    assert_eq!(
+        to_give_up.work[0].merged,
+        Some(MergedAt::NotAnswered {
+            reason: "there was no answer within 20ms".into()
+        })
+    );
+    let asked = core::BranchAt {
+        repository: PLATFORM.parse().expect("a repository"),
+        branch,
+        commit: head.commit,
+    };
+    assert_eq!(*held(&daemon.machine.asked), [asked.clone(), asked]);
+    assert_eq!(
+        ended.merged,
+        [MergedWorktree {
+            path,
+            pull_request: 12
+        }]
+    );
 }

@@ -9,6 +9,7 @@
 //! ([`WorkspacesServer::state_factories`]).
 //! It searches their directories when the state machine says so, and tells it every few minutes that a search is due.
 //! The worktrees of a workspace go once its [`Occupants`] say that nothing komrade runs there does any more.
+//! Before it refuses to lose commits that are on no remote, it asks its [`Merges`] whether their branch was merged.
 //! What was cut off before the daemon started is finished after the first, once for each workspace, and how that went
 //! is logged.
 //!
@@ -40,9 +41,9 @@ use komrade_control_api::{Revision, RunId, Snapshot};
 use komrade_control_server::{FeatureServer, Publisher, Reply, SnapshotError, SnapshotResult};
 use komrade_kernel::{MachineName, WorkspaceAddress};
 use komrade_workspaces::{
-    Answer, BranchNaming, Checkouts, EnrollError, HubFactory, Input, Occupants, Output,
-    ReadWorktreeError, RemoveWorktreeError, Request, RequestId, VacateError, WorkAt,
-    WorkspaceStore, WorkspaceStores, Workspaces, WorkspacesEvent, WorktreeToRemove,
+    Answer, BranchAt, BranchNaming, Checkouts, EnrollError, HubFactory, Input, MergedAt, Merges,
+    Occupants, Output, ReadWorktreeError, RemoveWorktreeError, Request, RequestId, VacateError,
+    WorkAt, WorkspaceStore, WorkspaceStores, Workspaces, WorkspacesEvent, WorktreeToRemove,
 };
 use komrade_workspaces_api::{
     AdoptWorktree, Ended, RemoveWorkspace, StartWorkspace, Tree, TreeChange, WorkspacesOperation,
@@ -76,6 +77,12 @@ pub trait WorkspacesContext: Send + Sync + 'static {
     fn occupants_within(&self) -> Duration {
         OCCUPANTS_WITHIN
     }
+
+    /// How long it may take to say whether a branch was merged, before that is not known. All of a workspace are asked
+    /// side by side.
+    fn merges_within(&self) -> Duration {
+        MERGES_WITHIN
+    }
 }
 
 /// A search of twenty checkouts takes milliseconds, and one of a hundred and fifty a second.
@@ -83,6 +90,9 @@ const SEARCH_EVERY: Duration = Duration::from_mins(5);
 
 /// A terminal ends in milliseconds. One request is carried out at a time, so a tmux that hangs would hold up them all.
 const OCCUPANTS_WITHIN: Duration = Duration::from_secs(30);
+
+/// A forge answers within a second, and I wait for it.
+const MERGES_WITHIN: Duration = Duration::from_secs(5);
 
 /// The workspaces inside a daemon: the handle of the task that owns them. A clone reaches the same task.
 #[derive(Clone)]
@@ -130,13 +140,14 @@ impl WorkspacesServer {
     /// Starts the task that owns the workspaces over `context`, on the runtime that the caller runs on, for
     /// `this_machine`, the hub of `factories`: every one, because the first tree that is stated has these alone.
     ///
-    /// The `occupants` are not in the context, because another feature runs them.
+    /// The `occupants` and the `merges` are not in the context, because other features fill them.
     ///
     /// The snapshots of its live state name `run_id`, the run of the daemon.
     /// Its events come out of the [`WorkspacesEvents`] it returns.
     pub fn start<C: WorkspacesContext>(
         context: C,
         occupants: impl Occupants + 'static,
+        merges: impl Merges + 'static,
         this_machine: MachineName,
         factories: Vec<HubFactory>,
         run_id: RunId,
@@ -153,6 +164,7 @@ impl WorkspacesServer {
             workspaces: Workspaces::new(this_machine, context.branch_naming()),
             context: Arc::new(context),
             occupants: Arc::new(occupants),
+            merges: Arc::new(merges),
             work: JoinSet::new(),
             _background: background,
             unread: Unread::default(),
@@ -225,9 +237,10 @@ impl FeatureServer for WorkspacesServer {
 }
 
 /// What the task holds.
-struct Task<C, O> {
+struct Task<C, O, M> {
     context: Arc<C>,
     occupants: Arc<O>,
+    merges: Arc<M>,
     workspaces: Workspaces,
     /// What outputs asked for: each ends as the input that answers it.
     work: JoinSet<Box<Input>>,
@@ -247,7 +260,7 @@ struct Task<C, O> {
     next_request: u64,
 }
 
-impl<C: WorkspacesContext, O: Occupants + 'static> Task<C, O> {
+impl<C: WorkspacesContext, O: Occupants + 'static, M: Merges + 'static> Task<C, O, M> {
     /// Starts with `factories`, then takes one message or the end of one piece of work at a time until every handle is
     /// gone.
     async fn run(
@@ -392,6 +405,13 @@ impl<C: WorkspacesContext, O: Occupants + 'static> Task<C, O> {
                 let work = read_work(context.checkouts(), &worktrees, &within).await;
                 Input::WorkRead { id, work }
             }),
+            Output::AskMerged { id, branches } => {
+                let merges = Arc::clone(&self.merges);
+                self.spawn(async move {
+                    let merged = ask_merged(merges, branches, context.merges_within()).await;
+                    Input::MergedTold { id, merged }
+                });
+            }
             Output::Enroll {
                 id,
                 workspace,
@@ -488,7 +508,7 @@ impl<C: WorkspacesContext, O: Occupants + 'static> Task<C, O> {
                     tracing::info!(workspace = %workspace.address, "the workspace is finished");
                 }
                 Answer::Adopted(_)
-                | Answer::EndedUnseen { .. }
+                | Answer::EndedNoting { .. }
                 | Answer::NothingToFinish { .. } => {}
             }
             return;
@@ -506,14 +526,22 @@ impl<C: WorkspacesContext, O: Occupants + 'static> Task<C, O> {
                 let ended = ended.map(|workspace| Ended {
                     workspace: listed(workspace),
                     nothing_at: Vec::new(),
+                    merged: Vec::new(),
                 });
                 Reply::of::<RemoveWorkspace>(ended.map_err(wire::end_error))
             }
-            Answer::EndedUnseen { workspace, places } => {
-                tracing::warn!(workspace = %workspace.address, ?places, "the workspace ended, and nothing was found there");
+            Answer::EndedNoting {
+                workspace,
+                nothing_at,
+                merged,
+            } => {
+                if !nothing_at.is_empty() {
+                    tracing::warn!(workspace = %workspace.address, ?nothing_at, "the workspace ended, and nothing was found there");
+                }
                 Reply::of::<RemoveWorkspace>(Ok(Ended {
                     workspace: listed(workspace),
-                    nothing_at: places.iter().map(|path| wire::readable(path)).collect(),
+                    nothing_at: nothing_at.iter().map(|path| wire::readable(path)).collect(),
+                    merged: wire::merged_worktrees(&merged),
                 }))
             }
             // No operation asks to finish.
@@ -537,6 +565,27 @@ async fn read_work(
     work
 }
 
+/// Whether each of `branches` was merged, asked side by side, for `limit` at most.
+async fn ask_merged<M: Merges + 'static>(
+    merges: Arc<M>,
+    branches: BTreeMap<PathBuf, BranchAt>,
+    limit: Duration,
+) -> BTreeMap<PathBuf, MergedAt> {
+    let mut asked = JoinSet::new();
+    for (path, branch) in branches {
+        let merges = Arc::clone(&merges);
+        asked.spawn(async move {
+            let merged = tokio::time::timeout(limit, merges.merged_at(&branch))
+                .await
+                .unwrap_or_else(|_| MergedAt::NotAnswered {
+                    reason: format!("there was no answer within {limit:?}"),
+                });
+            (path, merged)
+        });
+    }
+    asked.join_all().await.into_iter().collect()
+}
+
 /// Removes `worktrees` one after another, up to the first that stays, and says why each did not go. When nothing is
 /// found at the place of one, the others go all the same.
 async fn remove(
@@ -545,16 +594,8 @@ async fn remove(
     within: &Path,
 ) -> Vec<RemoveWorktreeError> {
     let mut failed = Vec::new();
-    for WorktreeToRemove {
-        path,
-        if_work_is_lost,
-        nested,
-    } in worktrees
-    {
-        if let Err(error) = checkouts
-            .remove(path, within, *if_work_is_lost, nested)
-            .await
-        {
+    for worktree in worktrees {
+        if let Err(error) = checkouts.remove(worktree, within).await {
             let stays = !matches!(error, RemoveWorktreeError::NothingFound { .. });
             failed.push(error);
             if stays {

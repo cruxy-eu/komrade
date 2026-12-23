@@ -580,6 +580,7 @@ fn a_workspace_of_several_repositories_has_one_branch_and_ends_with_the_director
             is_there: true,
             repository: None,
             branch: Some(branch("fix/links-2")),
+            head: None,
             work: WorkToLose {
                 uncommitted: 1,
                 unpushed: 0,
@@ -628,6 +629,7 @@ fn a_workspace_of_several_repositories_has_one_branch_and_ends_with_the_director
                     path: path.into(),
                     if_work_is_lost: IfWorkIsLost::LoseIt,
                     nested: BTreeSet::new(),
+                    merged_at: None,
                 })
                 .into(),
             within: "/git/kp".into(),

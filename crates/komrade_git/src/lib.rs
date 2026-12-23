@@ -56,11 +56,37 @@ pub struct GitStatus {
 }
 
 /// The work in a worktree that is nowhere else, its submodules among it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnsavedWork {
     /// The files that are changed or new, and not committed.
     pub uncommitted: usize,
-    pub commits: UnpushedCommits,
+    pub commits: CommitsAt,
+}
+
+/// The commits that would go with a worktree, and that no branch of a remote has, as last fetched.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommitsAt {
+    /// None in a repository that has no commit.
+    pub head: Option<HeadCommit>,
+    pub in_submodules: UnpushedCommits,
+}
+
+impl CommitsAt {
+    /// Those of the worktree itself and of its submodules.
+    pub fn all(&self) -> UnpushedCommits {
+        let mut all = self.in_submodules;
+        all.unpushed += self.head.as_ref().map_or(0, |head| head.unpushed);
+        all
+    }
+}
+
+/// The commit that a worktree has checked out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadCommit {
+    /// The hash git gives it.
+    pub commit: String,
+    /// How many commits up to this one no remote is known to have.
+    pub unpushed: usize,
 }
 
 /// The commits that no branch of a remote has, as last fetched.

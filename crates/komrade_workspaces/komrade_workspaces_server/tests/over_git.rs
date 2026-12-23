@@ -63,6 +63,12 @@ impl Occupants for Nobody {
     }
 }
 
+impl core::Merges for Nobody {
+    async fn merged_at(&self, _: &core::BranchAt) -> core::MergedAt {
+        core::MergedAt::NoForge
+    }
+}
+
 fn git(directory: &Path, args: &[&str]) {
     let output = Command::new("git")
         .arg("-C")
@@ -180,7 +186,7 @@ impl Served {
         };
         let run = RunId::from_random_bits(7);
         let (workspaces, events) =
-            WorkspacesServer::start(Parts(stores), Nobody, laptop(), vec![hub], run);
+            WorkspacesServer::start(Parts(stores), Nobody, Nobody, laptop(), vec![hub], run);
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
         plane.mount(workspaces).expect("mounted");
         let socket = root.join("daemon.sock");

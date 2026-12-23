@@ -21,12 +21,14 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use komrade_git::command::{self, run_git_at};
-use komrade_git::{CheckoutKind, GitBackend, GitError, GitoxideBackend, UnpushedCommits};
+use komrade_git::{
+    CheckoutKind, CommitsAt, GitBackend, GitError, GitoxideBackend, UnpushedCommits,
+};
 use komrade_kernel::{BranchName, RemoteUrl};
 use komrade_workspaces::{
-    AtPath, BranchStart, Checkouts, FoundBareClone, FoundCheckouts, FoundWorktree, IfWorkIsLost,
-    MakeCloneError, MakeWorktreeError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError,
-    Taken, WorkAt, WorkToLose, WorktreeKind, WorktreeToMake,
+    AtPath, BranchStart, Checkouts, FoundBareClone, FoundCheckouts, FoundWorktree, HeadAt,
+    IfWorkIsLost, MakeCloneError, MakeWorktreeError, ReadTakenError, ReadWorktreeError,
+    RemoveWorktreeError, Taken, WorkAt, WorkToLose, WorktreeKind, WorktreeToMake, WorktreeToRemove,
 };
 
 use crate::cut_off::{AtWork, Begun, CutOff, Gone, remove_all_but_its_link};
@@ -106,17 +108,14 @@ impl Checkouts for GitCheckouts {
 
     async fn remove(
         &self,
-        path: &Path,
+        worktree: &WorktreeToRemove,
         within: &Path,
-        if_work_is_lost: IfWorkIsLost,
-        nested: &BTreeSet<PathBuf>,
     ) -> Result<(), RemoveWorktreeError> {
         let within = within.to_path_buf();
-        let worktree = path.to_path_buf();
-        let nested = nested.clone();
-        tokio::task::spawn_blocking(move || remove(&worktree, &within, if_work_is_lost, &nested))
+        let to_remove = worktree.clone();
+        tokio::task::spawn_blocking(move || remove(&to_remove, &within))
             .await
-            .unwrap_or_else(|error| Err(not_removed(path, error)))
+            .unwrap_or_else(|error| Err(not_removed(&worktree.path, error)))
     }
 
     async fn remove_if_empty(&self, directory: &Path) {
@@ -451,6 +450,7 @@ fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
                 is_there: false,
                 repository: None,
                 branch: None,
+                head: None,
                 work: WorkToLose::default(),
                 nested: Vec::new(),
             });
@@ -473,12 +473,13 @@ fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
         Ok((found, work_to_lose(path)?))
     };
     match (read(), nested) {
-        (Ok((found, work)), Ok(nested)) => Ok(WorkAt {
+        (Ok((found, there)), Ok(nested)) => Ok(WorkAt {
             path: path.into(),
             is_there: true,
             repository: found.repository().cloned(),
             branch: found.branch,
-            work,
+            head: there.head,
+            work: there.work,
             nested,
         }),
         (Err(reason), nested) => Err(ReadWorktreeError::NotRead {
@@ -494,23 +495,51 @@ fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
     }
 }
 
+/// The work in a worktree, with the commit it was read at.
+struct WorkThere {
+    work: WorkToLose,
+    head: Option<HeadAt>,
+}
+
+impl WorkThere {
+    fn new(uncommitted: usize, commits: CommitsAt) -> Self {
+        Self {
+            work: work_of(uncommitted, commits.all()),
+            head: commits.head.map(|head| HeadAt {
+                commit: head.commit,
+                unpushed: head.unpushed,
+            }),
+        }
+    }
+
+    /// What would be lost when the branch was merged at the commit `merged_at`.
+    fn left_when_merged_at(self, merged_at: Option<&str>) -> WorkToLose {
+        match self.head {
+            Some(head) if merged_at == Some(head.commit.as_str()) => {
+                self.work.without_commits_of(&head)
+            }
+            _ => self.work,
+        }
+    }
+}
+
 /// The work in the worktree at `path`, or why it could not be read.
-fn work_to_lose(path: &Path) -> Result<WorkToLose, String> {
+fn work_to_lose(path: &Path) -> Result<WorkThere, String> {
     if let Some(cut_off) = CutOff::at(path) {
         // Git would call every file that is not there a change.
         let uncommitted = cut_off
             .files_of_others()
             .map_err(|error| error.to_string())?;
         let commits = command::unpushed_commits(path).map_err(|error| error.to_string())?;
-        return Ok(work_of(uncommitted, commits));
+        return Ok(WorkThere::new(uncommitted, commits));
     }
     work_in_whole(path)
 }
 
 /// The work in the worktree at `path`, which has all its files.
-fn work_in_whole(path: &Path) -> Result<WorkToLose, String> {
+fn work_in_whole(path: &Path) -> Result<WorkThere, String> {
     let work = command::unsaved_work(path).map_err(|error| error.to_string())?;
-    Ok(work_of(work.uncommitted, work.commits))
+    Ok(WorkThere::new(work.uncommitted, work.commits))
 }
 
 pub(crate) fn work_of(uncommitted: usize, commits: UnpushedCommits) -> WorkToLose {
@@ -607,12 +636,14 @@ fn forget_gone(path: &Path, within: &Path) -> Result<(), RemoveWorktreeError> {
     gone.clear(&clone).map_err(|error| not_removed(path, error))
 }
 
-fn remove(
-    path: &Path,
-    within: &Path,
-    if_work_is_lost: IfWorkIsLost,
-    nested: &BTreeSet<PathBuf>,
-) -> Result<(), RemoveWorktreeError> {
+fn remove(worktree: &WorktreeToRemove, within: &Path) -> Result<(), RemoveWorktreeError> {
+    let WorktreeToRemove {
+        path,
+        if_work_is_lost,
+        nested,
+        merged_at,
+    } = worktree;
+    let (if_work_is_lost, merged_at) = (*if_work_is_lost, merged_at.as_deref());
     if let Some(link) = link_to(path, within) {
         return Err(not_removed(path, is_a_link(&link)));
     }
@@ -655,7 +686,7 @@ fn remove(
         .transpose()
         .map_err(|error| not_removed(path, error))?;
     if if_work_is_lost == IfWorkIsLost::Refuse {
-        is_none_lost(path, work_to_lose(path))?;
+        is_none_lost(path, work_to_lose(path), merged_at)?;
     }
     let was_whole = cut_off.is_none();
     let begun = cut_off
@@ -663,7 +694,7 @@ fn remove(
         .map_err(|error| not_removed(path, error))?;
     let looked_again = || {
         if was_whole && if_work_is_lost == IfWorkIsLost::Refuse {
-            is_none_lost(path, work_in_whole(path))?;
+            is_none_lost(path, work_in_whole(path), merged_at)?;
         }
         holds_no_other(path, nested)
     };
@@ -689,9 +720,15 @@ fn holds_no_other(path: &Path, nested: &BTreeSet<PathBuf>) -> Result<(), RemoveW
     }
 }
 
-/// Whether the worktree at `path`, with `work` in it, can go without losing any.
-fn is_none_lost(path: &Path, work: Result<WorkToLose, String>) -> Result<(), RemoveWorktreeError> {
+/// Whether the worktree at `path`, with `work` in it, can go without losing any, when its branch was merged at the
+/// commit `merged_at`.
+fn is_none_lost(
+    path: &Path,
+    work: Result<WorkThere, String>,
+    merged_at: Option<&str>,
+) -> Result<(), RemoveWorktreeError> {
     let work = work.map_err(|reason| not_removed(path, reason))?;
+    let work = work.left_when_merged_at(merged_at);
     if work.is_none() {
         return Ok(());
     }

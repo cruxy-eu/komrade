@@ -150,6 +150,50 @@ pub struct Ended {
     /// Where nothing was found of it, though it may be somewhere that cannot be read. Missing when there is none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nothing_at: Vec<PathBuf>,
+    /// Its worktrees with commits that are on no remote, and that were merged. Missing when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merged: Vec<MergedWorktree>,
+}
+
+/// A worktree that went though its commits are on no remote: a pull request of its branch was merged at exactly the
+/// commit that was checked out.
+///
+/// With `serde`: `{ "path": "/git/komrade/fix-inbox", "pull_request": 12 }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergedWorktree {
+    pub path: PathBuf,
+    pub pull_request: u64,
+}
+
+/// Whether a pull request of the branch of a worktree was merged at exactly the commit that is checked out.
+///
+/// With `serde`: `{ "is": "merged", "pull_request": 12 }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "kebab-case")]
+pub enum MergedAt {
+    /// Its commits are not lost, and `unpushed` does not count them.
+    Merged { pull_request: u64 },
+    /// Its forge says so of none.
+    NotMerged,
+    /// It could not be asked, for this reason, so the commits count as work to lose.
+    NotAnswered { reason: String },
+    /// Its repository is on no forge that komrade asks.
+    NoForge,
+}
+
+impl fmt::Display for MergedAt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Merged { pull_request } => write!(f, "its own commits were merged as #{pull_request}"),
+            Self::NotMerged => f.write_str("no pull request was merged at the commit that is checked out"),
+            Self::NotAnswered { reason } => {
+                write!(f, "whether it was merged could not be asked: {reason}")
+            }
+            Self::NoForge => {
+                f.write_str("whether it was merged is not known: its repository is on no forge that komrade asks")
+            }
+        }
+    }
 }
 
 /// What I agree to give up for a workspace to end, by the paths of its worktrees. It counts for one try, and for no
@@ -186,6 +230,9 @@ pub struct WorkToLose {
     pub unpushed: usize,
     /// How many commits only a tag of a submodule holds: its remote may have the tag, and git does not know.
     pub only_tagged: usize,
+    /// Whether its branch was merged. Missing when that was not asked, as none of its own commits is in the way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged: Option<MergedAt>,
 }
 
 impl fmt::Display for WorkToLose {
@@ -195,7 +242,11 @@ impl fmt::Display for WorkToLose {
             "`{}` has {}",
             self.path.display(),
             of_work(self.uncommitted, self.unpushed, self.only_tagged)
-        )
+        )?;
+        match &self.merged {
+            Some(merged) => write!(f, " ({merged})"),
+            None => Ok(()),
+        }
     }
 }
 

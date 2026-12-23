@@ -10,6 +10,7 @@ use komrade_kernel::{BranchName, FactoryName, RemoteUrl, Repository, WorkspaceAd
 
 use crate::discovered::FoundCheckouts;
 use crate::workspace::Workspace;
+use crate::workspaces::WorktreeToRemove;
 
 /// Where the hub of a factory keeps its workspaces, each whole.
 pub trait WorkspaceStore: Send + Sync {
@@ -112,17 +113,16 @@ pub trait Checkouts: Send + Sync {
         within: &Path,
     ) -> impl Future<Output = Result<WorkAt, ReadWorktreeError>> + Send;
 
-    /// Removes the linked worktree at `path`, and leaves its branch in the clone. One that is not there is removed.
+    /// Removes the linked `worktree`, and leaves its branch in the clone. One that is not there is removed.
     ///
     /// A directory that is no checkout is somebody else's, and stays. A symbolic link is refused, as it is by
-    /// [`work_in`](Self::work_in). So is a worktree that holds another repository or worktree than those of `nested`,
-    /// whatever `if_work_is_lost` says: that is looked at right before the first file goes.
+    /// [`work_in`](Self::work_in). So is a worktree that holds another repository or worktree than those it names,
+    /// whatever `if_work_is_lost` says. Its commits are no work when the one that is checked out is
+    /// [`merged_at`](WorktreeToRemove::merged_at). Both are looked at right before the first file goes.
     fn remove(
         &self,
-        path: &Path,
+        worktree: &WorktreeToRemove,
         within: &Path,
-        if_work_is_lost: IfWorkIsLost,
-        nested: &BTreeSet<PathBuf>,
     ) -> impl Future<Output = Result<(), RemoveWorktreeError>> + Send;
 
     /// Removes `directory`, which held the worktrees of a workspace of several repositories, when nothing is left in
@@ -170,6 +170,54 @@ pub trait Occupants: Send + Sync {
         workspace: &WorkspaceAddress,
         premises: &Premises,
     ) -> impl Future<Output = Result<(), VacateError>> + Send;
+}
+
+/// What the forges say of the branches of workspaces.
+pub trait Merges: Send + Sync {
+    /// Whether a pull request of `branch` was merged with its head at exactly the commit that is checked out.
+    ///
+    /// Somebody waits for the end of a workspace, so this answers within seconds, or with why it does not know.
+    fn merged_at(&self, branch: &BranchAt) -> impl Future<Output = MergedAt> + Send;
+}
+
+/// A branch that a worktree has checked out, at one commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchAt {
+    pub repository: Repository,
+    pub branch: BranchName,
+    /// The hash git gives it.
+    pub commit: String,
+}
+
+/// Whether what a worktree has checked out was merged, so that its commits are not lost with it, though no remote has
+/// them: I squash-merge, and the branch is gone from the remote after that.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MergedAt {
+    /// It was, with the pull request of this number.
+    Merged { pull_request: u64 },
+    /// Its forge says of no pull request that it was merged at that commit.
+    NotMerged,
+    /// It is not known: `reason` says why it could not be asked.
+    NotAnswered { reason: String },
+    /// Komrade knows no forge of its repository.
+    NoForge,
+}
+
+impl fmt::Display for MergedAt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Merged { pull_request } => write!(f, "its own commits were merged as #{pull_request}"),
+            Self::NotMerged => {
+                f.write_str("no pull request was merged at the commit that is checked out")
+            }
+            Self::NotAnswered { reason } => {
+                write!(f, "whether it was merged could not be asked: {reason}")
+            }
+            Self::NoForge => {
+                f.write_str("whether it was merged is not known: its repository is on no forge that komrade asks")
+            }
+        }
+    }
 }
 
 /// Why it was not kept that what runs in a directory is part of its workspace.
@@ -304,6 +352,24 @@ impl WorkToLose {
     pub fn is_none(&self) -> bool {
         *self == Self::default()
     }
+
+    /// What is left of it when the commits up to `head`, which are among it, are somewhere else after all.
+    #[must_use]
+    pub fn without_commits_of(self, head: &HeadAt) -> Self {
+        Self {
+            unpushed: self.unpushed.saturating_sub(head.unpushed),
+            ..self
+        }
+    }
+}
+
+/// The commit that a worktree has checked out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadAt {
+    /// The hash git gives it.
+    pub commit: String,
+    /// How many commits up to this one are on no remote. [`WorkToLose::unpushed`] counts them too.
+    pub unpushed: usize,
 }
 
 /// The work in the worktree at `path`.
@@ -316,6 +382,8 @@ pub struct WorkAt {
     pub repository: Option<Repository>,
     /// What it has checked out now. None when HEAD is detached, or nothing is there.
     pub branch: Option<BranchName>,
+    /// None when nothing is there, or no commit yet.
+    pub head: Option<HeadAt>,
     pub work: WorkToLose,
     /// Every other git repository or worktree in it, by its path.
     pub nested: Vec<Nested>,
