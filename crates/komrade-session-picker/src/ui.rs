@@ -1,6 +1,7 @@
 use crate::app::{Action, App, Mode};
 use crate::rows::{
-    Directory, PickerPullRequest, PickerPullRequestState, PickerWorktree, PickerWorktreeKind, Row,
+    Directory, PickerPullRequest, PickerPullRequestState, PickerSession, PickerWorktree,
+    PickerWorktreeKind, Row,
 };
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
@@ -90,7 +91,12 @@ impl App {
             .max()
             .unwrap_or(8)
             .clamp(8, 36);
-        let status = 8;
+        let is_unreachable = |entry: &PickerSession| entry.directory == Directory::Unreachable;
+        let status = if self.sessions.iter().any(is_unreachable) {
+            Self::UNREACHABLE.len()
+        } else {
+            8
+        };
         let pull_request = self
             .worktrees
             .iter()
@@ -121,6 +127,8 @@ impl App {
         }
     }
 
+    /// The status of a session whose directory cannot be reached: wider than every other.
+    const UNREACHABLE: &'static str = "unreachable";
     /// Between the size of a row's build directories and its status.
     const BUILD_GAP: &'static str = "  ";
 
@@ -173,7 +181,7 @@ impl App {
                 } else if entry.live {
                     Span::styled("● live", Style::default().fg(Color::Green))
                 } else if entry.directory == Directory::Unreachable {
-                    Span::styled("unreachable", Style::default().fg(Color::Red))
+                    Span::styled(Self::UNREACHABLE, Style::default().fg(Color::Red))
                 } else {
                     Span::styled("○ down", Style::default().fg(Color::Yellow))
                 };

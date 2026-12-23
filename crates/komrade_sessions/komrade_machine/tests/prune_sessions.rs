@@ -21,9 +21,7 @@ async fn removes_stale_sessions() {
     let worktree_path = result.session.path.clone();
     let session_id = result.session.id.clone();
 
-    // Something is left next to it, as next to a worktree that somebody deleted.
-    std::fs::create_dir(repo.worktrees_dir.join("other")).expect("Failed to create a directory");
-    // Simulate external deletion
+    // Somebody deletes it, and the repository is still next to it.
     std::fs::remove_dir_all(&worktree_path).expect("Failed to remove worktree dir");
 
     let sessions = client
@@ -53,11 +51,16 @@ async fn a_session_whose_disk_may_be_missing_is_not_pruned() {
     let repo = TempRepo::new();
     let client = repo.client().build();
     let started = client
-        .start_session("work on another disk", StartSessionOpts::default())
+        .start_session(
+            "work on another disk",
+            // Its worktree is made next to this one, where nothing else is.
+            StartSessionOpts::default().cwd(repo.worktrees_dir.join("main")),
+        )
         .await
         .expect("Failed to start session")
         .session;
 
+    assert_eq!(started.path.parent(), Some(repo.worktrees_dir.as_path()));
     // What a disk leaves behind that is not mounted: an empty directory.
     std::fs::remove_dir_all(&started.path).expect("Failed to remove worktree dir");
     let pruned = client
