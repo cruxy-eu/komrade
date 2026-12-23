@@ -885,6 +885,32 @@ mod tests {
         until(&reporter, &on("login", &clone)).await;
     }
 
+    #[tokio::test]
+    async fn once_nobody_looks_any_more_a_commit_wakes_nothing_until_someone_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let clone = dir.path().canonicalize().unwrap().join("main");
+        clone_at(&clone);
+        let reporter = reporter();
+        reporter.workspaces().state(found_at(&[&clone]));
+        reporter.work().await;
+        soon(&reporter).await;
+        commit(&clone);
+        until(&reporter, &on("main", &clone)).await;
+
+        reporter.rest().await;
+        commit(&clone);
+        // Longer than a change takes to settle and to be told.
+        let at_rest = tokio::time::timeout(Duration::from_secs(3), reporter.next()).await;
+        assert!(at_rest.is_err(), "nobody looks");
+        assert!(
+            reporter.watch.lock().await.heads.is_none(),
+            "nothing is watched"
+        );
+
+        reporter.work().await;
+        until(&reporter, &on("main", &clone)).await;
+    }
+
     /// Takes sets until one has these heads. The system may tell of what was written just before the watch began.
     async fn until(reporter: &CheckoutReporter, heads: &[(String, String)]) {
         while heads_in(&soon(reporter).await) != heads {}
