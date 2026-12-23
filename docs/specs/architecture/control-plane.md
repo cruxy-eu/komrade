@@ -744,7 +744,7 @@ The live state is the sessions of the machine, sorted by ID, and next to them ev
 ```
 
 A `place` is a `workspace`, a `home` or `free`.
-The `state` is `live`, `down`, `gone` (its directory is gone) or `unknown` (tmux could not be asked).
+The `state` is `live`, `down`, `gone` (its directory is gone), `unreachable` (it does not run, and its directory cannot be looked at, so its disk may be missing) or `unknown` (tmux could not be asked).
 The `name` of a session with no name of its own is what its tmux session is called.
 The `branch` is that of the worktree that was made for the session, and is left out when the session was handed its directory.
 The `prompt` is left out when the session was started without one.
@@ -763,10 +763,10 @@ A change that the CLI, the picker or tmux made without the daemon comes five sec
 
 | Operation | Takes | Refuses with |
 |---|---|---|
-| `start-session` | A `directory` that is there, as an absolute path. Its `place`: when it is left out or `free`, whose the directory is, so a session is free only in a directory of no place. Its `name`, `terminal` when it is left out, with a number when that is taken. | `directory-unusable`, `not-started` |
+| `start-session` | A `directory` that is there, as an absolute path. Its `place`: when it is left out or `free`, whose the directory is, so a session is free only in a directory of no place. Its `name`, `terminal` when it is left out, with a number when that is taken. The `prompt` it is started for, when there is one. | `directory-unusable`, `not-started` |
 | `rename-session` | The `id` and the new `name`. Its tmux session is renamed with it, also while it runs. | `unknown-session`, `name-taken`, `not-renamed` |
-| `end-session` | The `id`, and the `caller` when they are in a tmux session. The directory stays. | `unknown-session`, `not-ended` |
-| `prune-sessions` | Nothing. It forgets every session whose directory is gone, and ends the tmux session of each that still runs. The live state says beforehand which those are: their `state` is `gone`. | `not-pruned`, with the IDs of those that were `pruned` before it failed |
+| `end-session` | The `id`, and the `caller` when they are in a tmux session. The directory stays. | `unknown-session`. `not-ended` when it could not be forgotten: it runs on. `terminal-left` when its tmux session did not end: the session stays, and can be ended again. `terminal-left-forgotten` when it could not be kept then either |
+| `prune-sessions` | The `ids` of the sessions that I saw as `gone` in the live state. It forgets those whose directory is gone still, and ends the tmux session of each that still runs. It leaves out the others, and prunes none that became gone since. | `not-pruned`, with the IDs of those that were `pruned` before one could not be forgotten or its tmux session did not end. That one stays |
 
 ```json
 { "operation": "start-session", "directory": "/home/me/git/komrade/fix-inbox", "place": { "kind": "workspace", "workspace": "komrade/fix-inbox" }, "name": "claude" }
@@ -808,6 +808,7 @@ In the target, HQ shows a session in a [terminal pane](../domains/hq.md#terminal
 | `unknown-session` | No session of the daemon's machine has that ID. |
 | `unknown-terminal` | tmux has no session of that name. |
 | `directory-gone` | The directory of the session is gone, so there is nowhere to start it again. |
+| `directory-unreachable` | The directory of the session cannot be looked at, and may be there still. |
 | `not-started` | Its tmux session was gone and could not be started, or tmux could not say what runs. |
 | `started-not-kept` | Its tmux session was started again and runs, but the record of the session could not be kept, and nothing shows it. |
 | `not-shown` | The tmux session runs, but the client is not there, or no terminal shows tmux. |
@@ -815,13 +816,14 @@ In the target, HQ shows a session in a [terminal pane](../domains/hq.md#terminal
 `start-terminal` takes the `id` of a session, starts its tmux session again when that is gone, and shows it to nobody.
 It is for a caller in a terminal without tmux, who attaches to it themselves.
 It answers the `session`, whose `terminal` says what to attach to, and the `outcome`: `"ran"` or `"started"`.
-It refuses with `unknown-session`, `directory-gone`, `not-started` and `started-not-kept`.
+It refuses with `unknown-session`, `directory-gone`, `directory-unreachable`, `not-started` and `started-not-kept`.
 
 `read-terminal` takes the tmux name of a session as `terminal`, whoever started it, and answers what its screen shows now as plain `text`.
 It refuses with `unknown-terminal` and `not-read`.
 
 A name that tmux could not have given is refused with a `400` whose `reason` quotes it, before tmux is asked anything.
-The name of a tmux session is not empty, and has no `:`, no `.` and no control character.
+The name of a tmux session is not empty, and has no control character.
+Any that tmux lists is one, `v0.13` and `n:1` among them, and it means the session of exactly that name: never a window, an ID, a client or a pattern.
 The name of a tmux client is not empty, and has no `:`, no space and no control character.
 
 Which session works on a row, and what its tmux session is called, the app reads from review: a row has the session [attached](#the-live-state-of-review), `{ "kind": "session", "id": "a1b2c3d4", "name": "widgets/one" }`.

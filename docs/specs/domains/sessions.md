@@ -58,6 +58,7 @@ Each session is a tmux session of its own, named by its factory, the [folders](w
 |---|---|
 | Live | Its tmux session runs. |
 | Down | Its tmux session is gone, and its directory is there. Opening it starts it again, in the same directory. |
+| Unreachable | Its tmux session is gone, and its directory cannot be looked at: its disk may be missing. It is neither opened nor pruned. |
 | Gone | I ended it, or its workspace was archived or removed, which ends it [also when its agent is busy](workspaces.md#the-life-of-a-workspace). |
 
 ### Its place
@@ -210,7 +211,7 @@ Its crates are `komrade_sessions_api`, `komrade_sessions_server` and `komrade_se
 | Starting the tmux session of a session again, shown to nobody | `start-terminal` | Yes. |
 | Starting a session in a place and a directory, with an agent or with none | `start-session` | Yes, with no agent. |
 | Ending one, renaming one | `end-session`, `rename-session` | Yes. |
-| Forgetting every session whose directory is gone | `prune-sessions` | Yes. |
+| Forgetting the sessions whose directory is gone, of those I saw | `prune-sessions` | Yes. |
 | Starting an agent in a session | `start-agent` | Not yet. |
 | Naming the main session of a workspace | `set-main-session` | Not yet. |
 | What a hook reports | `report`, from `komrade hook`, with the session's token | Not yet. |
@@ -223,12 +224,18 @@ The names of the operations are not final.
 Those that are built are described in [the control plane](../architecture/control-plane.md#sessions).
 
 - **`start-session` starts a session in a directory that is there**, and makes no worktree.
+  It takes the prompt that the session is started for, and no branch: a branch says that a worktree was made for the session, and that worktree goes when the session is removed.
   `komrade session start` still makes a worktree for a prompt, as before.
 - **The live state lists every tmux session that komrade did not start**, also one in no workspace's directory, whose place is `free`.
   It never lists the lobby.
 - **`end-session` sends me to the lobby when I end the session I am in.**
   Whoever asks says which tmux session they are in and how the lobby starts, because the daemon does not know it.
   From anywhere else, nobody is sent there.
+- **A session whose tmux session does not end stays**, and `end-session` says so: nothing else would say whose what runs on there is, and I can end it again.
+  So does one that is pruned, and those after it are not tried.
+- **A directory is gone only when that is certain**: it is not there, and the directory above it is, with something else in it.
+  A disk that is not mounted leaves nothing behind, or an empty directory, so a session on it is not pruned, also not by `komrade session prune`.
+  One whose directory went together with everything next to it is not pruned for that reason, and I end it by hand.
 - **The CLI and the picker do not use these operations yet.**
   They work on the records and on tmux themselves, until [step A6](../plan.md#a6-the-clients).
 - **`end-session` leaves the directory.**
