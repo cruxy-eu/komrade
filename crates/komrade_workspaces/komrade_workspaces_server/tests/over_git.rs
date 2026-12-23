@@ -1,0 +1,210 @@
+//! Workspaces that end over worktrees that git made, in repositories in a temporary directory, asked for through their
+//! client.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use komrade_control_api::RunId;
+use komrade_control_client::{ControlClient, ControlClientConfiguration};
+use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
+use komrade_kernel::MachineName;
+use komrade_workspaces::{
+    self as core, BranchNaming, HubFactory, MemoryWorkspaceStores, WorkspaceDir, WorkspaceStore,
+    WorkspaceStores,
+};
+use komrade_workspaces_client::{
+    Consent, EndWorkspaceError, Ended, FactoryStatus, RemoveWorkspace, WorkspacesClient,
+};
+use komrade_workspaces_git::GitCheckouts;
+use komrade_workspaces_server::{WorkspacesContext, WorkspacesServer};
+use tempfile::TempDir;
+use tokio::net::UnixListener;
+
+/// After this a test fails, instead of waiting for good.
+const LONG_ENOUGH: Duration = Duration::from_secs(30);
+
+struct Parts(MemoryWorkspaceStores);
+
+impl WorkspacesContext for Parts {
+    type Stores = MemoryWorkspaceStores;
+    type Checkouts = GitCheckouts;
+
+    fn stores(&self) -> &MemoryWorkspaceStores {
+        &self.0
+    }
+
+    fn checkouts(&self) -> &GitCheckouts {
+        &GitCheckouts
+    }
+
+    fn branch_naming(&self) -> BranchNaming {
+        BranchNaming::default()
+    }
+
+    fn search_every(&self) -> Duration {
+        Duration::from_hours(1)
+    }
+}
+
+fn git(directory: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(directory)
+        .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
+        .output()
+        .expect("git runs");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// The clone of `github.com/acme/<name>` in `factory`, with nothing that is on no remote, and its worktree on
+/// `feat/authz` in the directory of the workspace `authz`.
+fn clone_with_a_worktree(factory: &Path, name: &str) -> PathBuf {
+    let (clone, worktree) = (factory.join(name), factory.join("authz").join(name));
+    fs::create_dir_all(&clone).expect("a directory");
+    git(&clone, &["init", "--quiet", "--initial-branch", "main"]);
+    git(
+        &clone,
+        &["commit", "--quiet", "--allow-empty", "-m", "first"],
+    );
+    let origin = format!("git@github.com:acme/{name}.git");
+    git(&clone, &["remote", "add", "origin", &origin]);
+    git(&clone, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let path = worktree.to_str().expect("text");
+    git(
+        &clone,
+        &["worktree", "add", "--quiet", "-b", "feat/authz", path],
+    );
+    worktree
+}
+
+fn laptop() -> MachineName {
+    "laptop".parse().expect("a machine name")
+}
+
+/// `kp/authz` on the platform and the docs.
+fn authz() -> core::Workspace {
+    let repositories = ["platform", "docs"].map(|name| core::WorkspaceRepository {
+        repository: format!("github.com/acme/{name}")
+            .parse()
+            .expect("a repository"),
+        branches: vec!["feat/authz".parse().expect("a branch")],
+        base: None,
+    });
+    core::Workspace {
+        metadata: core::Workspace::with_worktrees(),
+        address: "kp/authz".parse().expect("an address"),
+        machine: laptop(),
+        directory: WorkspaceDir::new(Path::new("authz")).expect("a directory"),
+        title: "authz".into(),
+        prompt: None,
+        placement: core::Placement::Anywhere,
+        parent: None,
+        first_session: None,
+        repositories: repositories.into(),
+        archived_at: None,
+        unfinished: None,
+    }
+}
+
+async fn remove(
+    client: &WorkspacesClient,
+    forget: &[&Path],
+    lose_work: &[&Path],
+) -> Result<Ended, EndWorkspaceError> {
+    let places = |paths: &[&Path]| paths.iter().map(|path| path.to_path_buf()).collect();
+    let consent = Consent {
+        forget: places(forget),
+        lose_work: places(lose_work),
+    };
+    let workspace = authz().address;
+    let answer = client.remove_workspace(RemoveWorkspace { workspace, consent });
+    answer.await.expect("answered")
+}
+
+/// The worktrees with work, and those that were not found, that an end was refused for.
+fn needed(refused: Result<Ended, EndWorkspaceError>) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    match refused {
+        Err(EndWorkspaceError::ConsentNeeded { to_give_up, .. })
+            if to_give_up.not_read.is_empty() =>
+        {
+            (
+                to_give_up.work.into_iter().map(|it| it.path).collect(),
+                to_give_up.not_found.into_iter().map(|it| it.path).collect(),
+            )
+        }
+        other => panic!("not refused for work or a missing worktree: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn work_that_comes_back_survives_the_consent_to_lose_that_of_another_worktree() {
+    let directory = TempDir::new().expect("a temporary directory");
+    let root = directory.path().canonicalize().expect("a path");
+    let factory = root.join("kp");
+    let platform = clone_with_a_worktree(&factory, "platform");
+    let docs = clone_with_a_worktree(&factory, "docs");
+    let away = root.join("away");
+    let mine = |worktree: &Path| worktree.join("mine");
+    fs::write(mine(&platform), "of the platform").expect("written");
+    fs::write(mine(&docs), "of the docs").expect("written");
+    fs::rename(&platform, &away).expect("moved");
+    // That one is gone has no proof while a clone in the factory cannot be read.
+    fs::create_dir_all(factory.join("unreadable/.git")).expect("a directory");
+
+    let stores = MemoryWorkspaceStores::default();
+    let kept = stores.workspaces().save(&authz()).await;
+    let hub = HubFactory {
+        name: "kp".parse().expect("a factory name"),
+        aliases: BTreeSet::new(),
+        directory: Some(factory.clone()),
+        repositories: BTreeSet::new(),
+        default_repositories: BTreeSet::new(),
+    };
+    let run = RunId::from_random_bits(7);
+    let (workspaces, _events) = WorkspacesServer::start(Parts(stores), laptop(), vec![hub], run);
+    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    plane.mount(workspaces).expect("mounted");
+    let socket = root.join("daemon.sock");
+    let _server = ControlServer::start(plane, UnixListener::bind(&socket).expect("bound"));
+    let control = ControlClient::new(ControlClientConfiguration::new(socket)).expect("a client");
+    let client = WorkspacesClient::new(control);
+    let is_ready = async {
+        while client.tree().await.expect("the tree").factories[0].status != FactoryStatus::Ready {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let in_time = tokio::time::timeout(LONG_ENOUGH, is_ready).await;
+
+    let told = remove(&client, &[], &[]).await;
+    fs::rename(&away, &platform).expect("moved back");
+    let to_lose = remove(&client, &[], &[&docs]).await;
+    let to_forget_too = remove(&client, &[&platform], &[&docs]).await;
+    let survived = [&platform, &docs].map(|path| fs::read_to_string(mine(path)).ok());
+    fs::rename(&platform, &away).expect("moved");
+    let ended = remove(&client, &[&platform], &[&docs]).await;
+
+    assert_eq!(kept, Ok(()));
+    assert!(in_time.is_ok(), "the factory was not searched");
+    assert_eq!(needed(told), (vec![docs.clone()], vec![platform.clone()]));
+    let both = (vec![platform.clone(), docs.clone()], vec![]);
+    assert_eq!(needed(to_lose), both);
+    assert_eq!(needed(to_forget_too), both);
+    assert_eq!(
+        survived,
+        [Some("of the platform".into()), Some("of the docs".into())]
+    );
+    assert_eq!(ended.expect("removed").nothing_at, [platform]);
+    assert!(!docs.exists());
+    assert!(mine(&away).exists());
+    let after = client.tree().await.expect("the tree");
+    assert_eq!(after.factories[0].contents.workspaces, []);
+}

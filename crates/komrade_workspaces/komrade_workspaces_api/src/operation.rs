@@ -113,7 +113,7 @@ impl Operation for AdoptWorktree {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArchiveWorkspace {
     pub workspace: WorkspaceAddress,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Consent::is_none")]
     pub consent: Consent,
 }
 
@@ -127,11 +127,11 @@ impl Operation for ArchiveWorkspace {
 /// `remove-workspace`: remove the worktrees and the record of `workspace`. Its branches stay in the clone, and its name
 /// stays taken. Answered with the workspace as it was last.
 ///
-/// `{ "operation": "remove-workspace", "workspace": "komrade/fix-inbox", "consent": "to-lose-work" }`
+/// `{ "operation": "remove-workspace", "workspace": "komrade/fix-inbox", "consent": { "lose_work": ["/git/komrade/fix-inbox"] } }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoveWorkspace {
     pub workspace: WorkspaceAddress,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Consent::is_none")]
     pub consent: Consent,
 }
 
@@ -152,20 +152,26 @@ pub struct Ended {
     pub nothing_at: Vec<PathBuf>,
 }
 
-/// What I agree to give up for a workspace to end. It counts for one try.
+/// What I agree to give up for a workspace to end, by the paths of its worktrees. It counts for one try, and for no
+/// other worktree: what [is not agreed to](EndWorkspaceError::ConsentNeeded) stops the end before anything goes.
 ///
-/// With `serde`: `"nothing"`, `{ "to-forget": ["/git/kp/authz"] }` or `"to-lose-work"`.
+/// With `serde`: `{ "forget": ["/git/gmq/fix-links/gmq"], "lose_work": ["/git/gmq/fix-links/gmq-docs"] }`, where
+/// either may be missing.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Consent {
-    /// Leave the workspace as it is when work would be lost, or when a worktree is not found, and say so.
-    #[default]
-    Nothing,
-    /// Forget the worktrees at these places, which [were not found](EndWorkspaceError::NothingFound). One that is
-    /// there after all is not removed, and no work is lost.
-    ToForget(BTreeSet<PathBuf>),
-    /// Lose the work that [would be lost](EndWorkspaceError::WorkWouldBeLost). What is not found is forgotten too.
-    ToLoseWork,
+pub struct Consent {
+    /// Forget these, which were [not found](EndWorkspaceError::ConsentNeeded). One that is there after all stays.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub forget: BTreeSet<PathBuf>,
+    /// Remove these with the work in them, also when it could not be read what that is.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub lose_work: BTreeSet<PathBuf>,
+}
+
+impl Consent {
+    /// Whether nothing is agreed to.
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// What would be lost with one worktree.
@@ -313,7 +319,7 @@ pub enum AdoptWorktreeError {
 
 /// Why a workspace was not archived or removed.
 ///
-/// With `serde`: `{ "error": "work-would-be-lost", "workspace": "kp/main", "worktrees": [ … ] }`.
+/// With `serde`: `{ "error": "consent-needed", "workspace": "kp/main", "work": [ … ] }`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "error", rename_all = "kebab-case")]
 pub enum EndWorkspaceError {
@@ -340,25 +346,16 @@ pub enum EndWorkspaceError {
         workspace: WorkspaceAddress,
         path: PathBuf,
     },
-    /// Nothing changed. Each worktree with such work, or that holds another repository, is in `worktrees`. Asking again
-    /// to [lose it](Consent::ToLoseWork) goes ahead.
-    #[error("work in the workspace `{workspace}` would be lost: {lost}", lost = listed(worktrees))]
-    WorkWouldBeLost {
+    /// Asking again ends it, with the [`Consent`] to lose the work in each worktree of `work` and `not_read`, and to
+    /// forget each of `not_found`: all of them, also those that were agreed to. Nothing went, unless a worktree was
+    /// there when all were looked at, and was not found any more when it was to go.
+    #[error("the workspace `{workspace}` did not end. {to_give_up}")]
+    ConsentNeeded {
         workspace: WorkspaceAddress,
-        worktrees: Vec<WorkToLose>,
+        #[serde(flatten)]
+        to_give_up: Box<ToGiveUp>,
     },
-    /// Whether these worktrees are gone is not known, so the workspace stays. Asking again to
-    /// [forget](Consent::ToForget) them ends it.
-    #[error(
-        "nothing was found of the workspace `{workspace}` at {places}. Agree to forget what is not found, and it ends \
-         all the same",
-        places = not_found(worktrees)
-    )]
-    NothingFound {
-        workspace: WorkspaceAddress,
-        worktrees: Vec<NotFound>,
-    },
-    /// Nothing changed. The worktree was to be [forgotten](Consent::ToForget), and is there after all.
+    /// Nothing changed. The worktree was to be [forgotten](Consent::forget), and is there after all.
     #[error(
         "the worktree `{}` of the workspace `{workspace}` is there again, so it was not forgotten: end the workspace \
          as any other",
@@ -377,24 +374,47 @@ pub enum EndWorkspaceError {
     },
 }
 
-/// The place of a worktree where nothing is, though it may be somewhere that cannot be read: `reason` says why.
+/// The place of a worktree of which something is not known: `reason` says why.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NotFound {
+pub struct Unknown {
     pub path: PathBuf,
     pub reason: String,
 }
 
-/// `worktrees` as one line, each with why it is not known whether it is gone.
-fn not_found(worktrees: &[NotFound]) -> String {
-    let each: Vec<_> = worktrees
-        .iter()
-        .map(|it| format!("`{}` ({})", it.path.display(), it.reason))
-        .collect();
-    each.join(" and ")
+/// What a workspace has to give up to end. A list that is empty is missing.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToGiveUp {
+    /// Each worktree with work that would be lost, or that holds another repository.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub work: Vec<WorkToLose>,
+    /// Each that is there, and whose work could not be read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_read: Vec<Unknown>,
+    /// Each that was not found, and may be somewhere that cannot be read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_found: Vec<Unknown>,
 }
 
-/// `worktrees` as one line, each with what it holds.
-fn listed(worktrees: &[WorkToLose]) -> String {
-    let each: Vec<_> = worktrees.iter().map(WorkToLose::to_string).collect();
-    each.join("; ")
+impl fmt::Display for ToGiveUp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let each = |unknown: &[Unknown]| {
+            let each = unknown.iter();
+            let each = each.map(|it| format!("`{}` ({})", it.path.display(), it.reason));
+            each.collect::<Vec<_>>().join(" and ")
+        };
+        let mut needed = Vec::new();
+        if !self.work.is_empty() {
+            let work: Vec<_> = self.work.iter().map(WorkToLose::to_string).collect();
+            needed.push(format!("Agree to lose this work: {}", work.join("; ")));
+        }
+        if !self.not_read.is_empty() {
+            let places = each(&self.not_read);
+            needed.push(format!("Agree to lose what could not be read at {places}"));
+        }
+        if !self.not_found.is_empty() {
+            let places = each(&self.not_found);
+            needed.push(format!("Agree to forget what was not found at {places}"));
+        }
+        f.write_str(&needed.join(". "))
+    }
 }

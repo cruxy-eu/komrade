@@ -103,6 +103,16 @@ impl CutOff {
     }
 }
 
+/// Whether somebody locked the worktree at `path`: git lets nobody remove it then.
+pub(crate) fn is_locked_by_somebody(path: &Path) -> bool {
+    let is_locked = || {
+        let link = fs::read_to_string(path.join(".git")).ok()?;
+        let of_git = path.join(link.trim_end().strip_prefix("gitdir: ")?);
+        Some(of_git.join("locked").exists())
+    };
+    is_locked().unwrap_or_default() && CutOff::at(path).is_none()
+}
+
 /// The files of one checkout, a worktree or a submodule in one, next to those of its commit.
 struct Files<'a> {
     path: &'a Path,

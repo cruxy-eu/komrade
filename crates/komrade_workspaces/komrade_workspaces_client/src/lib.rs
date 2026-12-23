@@ -29,10 +29,10 @@ use komrade_control_client::{ControlClient, LiveStream, SendError, StreamError};
 
 pub use komrade_workspaces_api::{
     AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, Consent, Contents, Discovered,
-    EndWorkspaceError, Ended, FactoryStatus, FactoryTree, FirstSession, Folder, NotFound,
-    Placement, RemoveWorkspace, StartWorkspace, StartWorkspaceError, Timestamp, Tree, TreeChange,
-    Unfinished, UnfinishedWork, WorkToLose, Workspace, WorkspaceRepository, Workspaces, Worktree,
-    WorktreeKind,
+    EndWorkspaceError, Ended, FactoryStatus, FactoryTree, FirstSession, Folder, Placement,
+    RemoveWorkspace, StartWorkspace, StartWorkspaceError, Timestamp, ToGiveUp, Tree, TreeChange,
+    Unfinished, UnfinishedWork, Unknown, WorkToLose, Workspace, WorkspaceRepository, Workspaces,
+    Worktree, WorktreeKind,
 };
 pub use komrade_workspaces_api::{
     BranchName, FactoryName, FolderName, MachineName, Repository, WorkspaceAddress, WorkspaceName,

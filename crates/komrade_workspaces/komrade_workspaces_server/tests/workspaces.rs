@@ -17,8 +17,8 @@ use komrade_workspaces::{
 };
 use komrade_workspaces_client::{
     AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, Consent, EndWorkspaceError, FactoryStatus,
-    Placement, RemoveWorkspace, StartWorkspace, StartWorkspaceError, Tree, UnfinishedWork,
-    WorkToLose, Workspace, WorkspacesClient, WorktreeKind,
+    Placement, RemoveWorkspace, StartWorkspace, StartWorkspaceError, ToGiveUp, Tree,
+    UnfinishedWork, WorkToLose, Workspace, WorkspacesClient, WorktreeKind,
 };
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 use tempfile::TempDir;
@@ -364,7 +364,7 @@ async fn a_workspace_is_started_archived_and_removed_and_its_events_are_said() {
         .client
         .archive_workspace(ArchiveWorkspace {
             workspace: workspace.clone(),
-            consent: Consent::Nothing,
+            consent: Consent::default(),
         })
         .await
         .expect("answered");
@@ -372,7 +372,10 @@ async fn a_workspace_is_started_archived_and_removed_and_its_events_are_said() {
         .client
         .archive_workspace(ArchiveWorkspace {
             workspace: workspace.clone(),
-            consent: Consent::ToLoseWork,
+            consent: Consent {
+                lose_work: BTreeSet::from([path.clone()]),
+                ..Consent::default()
+            },
         })
         .await
         .expect("answered")
@@ -383,7 +386,7 @@ async fn a_workspace_is_started_archived_and_removed_and_its_events_are_said() {
         .client
         .remove_workspace(RemoveWorkspace {
             workspace: workspace.clone(),
-            consent: Consent::Nothing,
+            consent: Consent::default(),
         })
         .await
         .expect("answered");
@@ -393,14 +396,17 @@ async fn a_workspace_is_started_archived_and_removed_and_its_events_are_said() {
     assert_eq!(started.unfinished, None);
     assert_eq!(
         refused,
-        Err(EndWorkspaceError::WorkWouldBeLost {
+        Err(EndWorkspaceError::ConsentNeeded {
             workspace: workspace.clone(),
-            worktrees: vec![WorkToLose {
-                path,
-                uncommitted: 2,
-                unpushed: 0,
-                holds: None,
-            }],
+            to_give_up: Box::new(ToGiveUp {
+                work: vec![WorkToLose {
+                    path,
+                    uncommitted: 2,
+                    unpushed: 0,
+                    holds: None,
+                }],
+                ..ToGiveUp::default()
+            }),
         })
     );
     assert!(archived.archived_at.is_some());
@@ -442,6 +448,13 @@ fn on_two_repositories() -> core::Workspace {
     workspace
 }
 
+fn to_forget(places: &[PathBuf]) -> Consent {
+    Consent {
+        forget: places.iter().cloned().collect(),
+        ..Consent::default()
+    }
+}
+
 async fn remove(
     daemon: &Daemon,
     consent: Consent,
@@ -471,10 +484,10 @@ async fn a_workspace_that_is_not_found_goes_when_i_agree_to_forget_with_the_work
     });
     let daemon = Daemon::of_kp(machine).await;
 
-    let refused = remove(&daemon, Consent::Nothing).await;
+    let refused = remove(&daemon, Consent::default()).await;
     let stays = in_0_19(&daemon.client.tree().await.expect("the tree")).len();
-    let to_forget = Consent::ToForget([unseen.clone()].into());
-    let forgotten = remove(&daemon, to_forget).await.expect("removed");
+    let forgotten = remove(&daemon, to_forget(std::slice::from_ref(&unseen)));
+    let forgotten = forgotten.await.expect("removed");
     let after = daemon.client.tree().await.expect("the tree");
     let on_disk = daemon.machine.disk.checkouts.find(&there, &[]).await;
 
@@ -482,7 +495,7 @@ async fn a_workspace_that_is_not_found_goes_when_i_agree_to_forget_with_the_work
     let error = refused.expect_err("refused");
     assert!(error.to_string().contains("Agree to forget"), "{error}");
     assert!(
-        matches!(&error, EndWorkspaceError::NothingFound { worktrees, .. } if worktrees.len() == 1),
+        matches!(&error, EndWorkspaceError::ConsentNeeded { to_give_up, .. } if to_give_up.not_found.len() == 1),
         "{error:?}"
     );
     assert_eq!(stays, 1);
@@ -504,14 +517,14 @@ async fn every_worktree_that_is_not_found_is_said() {
     held(&machine.disk.unseen).extend(places.clone());
     let daemon = Daemon::of_kp(machine).await;
 
-    let refused = remove(&daemon, Consent::Nothing).await;
-    let ended = remove(&daemon, Consent::ToLoseWork).await.expect("removed");
+    let refused = remove(&daemon, Consent::default()).await;
+    let ended = remove(&daemon, to_forget(&places)).await.expect("removed");
 
     assert_eq!(kept, Ok(()));
-    let Err(EndWorkspaceError::NothingFound { worktrees, .. }) = refused else {
+    let Err(EndWorkspaceError::ConsentNeeded { to_give_up, .. }) = refused else {
         panic!("not refused: {refused:?}");
     };
-    assert_eq!(worktrees.len(), 2);
+    assert_eq!(to_give_up.not_found.len(), 2);
     assert_eq!(ended.nothing_at, places);
 }
 
@@ -537,18 +550,18 @@ async fn work_that_is_there_again_survives_the_consent_to_forget_it() {
     held(&machine.disk.unseen).insert(path.clone());
     let daemon = Daemon::of_kp(machine).await;
 
-    let not_found = remove(&daemon, Consent::Nothing).await;
+    let not_found = remove(&daemon, Consent::default()).await;
     held(&daemon.machine.disk.unseen).clear();
-    let refused = remove(&daemon, Consent::ToForget([path.clone()].into())).await;
+    let refused = remove(&daemon, to_forget(std::slice::from_ref(&path))).await;
     let on_disk = daemon.machine.disk.checkouts.find(&path, &[]).await;
 
     assert_eq!(kept, Ok(()));
     assert!(
-        matches!(not_found, Err(EndWorkspaceError::NothingFound { .. })),
+        matches!(&not_found, Err(EndWorkspaceError::ConsentNeeded { to_give_up, .. }) if to_give_up.not_found.len() == 1),
         "{not_found:?}"
     );
     assert!(
-        matches!(refused, Err(EndWorkspaceError::WorkWouldBeLost { .. })),
+        matches!(&refused, Err(EndWorkspaceError::ConsentNeeded { to_give_up, .. }) if to_give_up.work.len() == 1),
         "{refused:?}"
     );
     assert_eq!(on_disk.worktrees.len(), 1);

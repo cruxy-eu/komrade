@@ -1,6 +1,7 @@
 //! The workspaces of a hub as a state machine: what a request does to them, and what follows from it.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
@@ -136,40 +137,43 @@ struct Ending {
     /// The directory of its factory.
     within: PathBuf,
     directory_above: Option<PathBuf>,
-    if_work_is_lost: IfWorkIsLost,
     consent: Consent,
+    tried: Tried,
     /// Where nothing was found of it, though it may be somewhere that cannot be read.
     nothing_at: BTreeSet<PathBuf>,
 }
 
-/// What may be given up for a workspace to end. It counts for one try.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Consent {
-    /// It ends only when nothing is lost, and everything of it is found or proven gone.
-    Nothing,
-    /// Nothing was found at `places`, and what is there is forgotten. No worktree that turns out to be there after
-    /// all is removed, and no work is lost.
-    ToForget { places: BTreeSet<PathBuf> },
-    /// The work in its worktrees goes with them. What is not found is forgotten too.
-    ToLoseWork,
+/// Whether somebody waits for the end of a workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tried {
+    /// It was asked for just now.
+    AsAsked,
+    /// It was cut off, and is tried again by itself.
+    Again,
 }
 
-impl Consent {
-    /// Whether a worktree at `path` that is not found may be forgotten.
-    fn is_to_forget(&self, path: &Path) -> bool {
-        match self {
-            Self::Nothing => false,
-            Self::ToForget { places } => places.contains(path),
-            Self::ToLoseWork => true,
-        }
-    }
+/// What may be given up for a workspace to end, by the places of its worktrees. It counts for one try, and for no
+/// other worktree: what [is not agreed to](EndWorkspaceError::ConsentNeeded) stops the end before anything goes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Consent {
+    /// Nothing was found there, and the worktree is forgotten. One that turns out to be there after all stays.
+    pub forget: BTreeSet<PathBuf>,
+    /// The work there goes with its worktree, also when it could not be read what that is.
+    pub lose_work: BTreeSet<PathBuf>,
 }
 
-/// The place of a worktree where nothing is, though it may be somewhere that cannot be read: `reason` says why.
+/// The place of a worktree of which something is not known: `reason` says why.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NotFound {
+pub struct Unknown {
     pub path: PathBuf,
     pub reason: String,
+}
+
+/// A worktree that goes with its workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorktreeToRemove {
+    pub path: PathBuf,
+    pub if_work_is_lost: IfWorkIsLost,
 }
 
 /// How a workspace ends.
@@ -328,37 +332,13 @@ pub enum EndWorkspaceError {
         workspace: WorkspaceAddress,
         path: PathBuf,
     },
-    /// Nothing changed. Each worktree with such work is in `worktrees`.
-    #[error("work in the workspace `{workspace}` is nowhere else, and would be lost")]
-    WorkWouldBeLost {
+    /// It ends with the [`Consent`] to lose the work in each worktree of `work` and `not_read`, and to forget each of
+    /// `not_found`: all of them, also those that were agreed to. Nothing went, unless a worktree was there when all
+    /// were looked at, and was not found any more when it was to go.
+    #[error("the workspace `{workspace}` did not end: {to_give_up}")]
+    ConsentNeeded {
         workspace: WorkspaceAddress,
-        worktrees: Vec<WorkAt>,
-    },
-    /// Nothing changed. It is in a directory that git ignores, so git says nothing of the work in it. Each worktree
-    /// that holds one, or has work that is nowhere else, is in `worktrees`.
-    #[error(
-        "the workspace `{workspace}` holds another git repository, which would go with it: `{}`",
-        repository.display()
-    )]
-    HoldsRepository {
-        workspace: WorkspaceAddress,
-        repository: PathBuf,
-        worktrees: Vec<WorkAt>,
-    },
-    #[error("it is not known what would be lost with the workspace `{workspace}`: {reason}")]
-    NotRead {
-        workspace: WorkspaceAddress,
-        reason: String,
-    },
-    /// Whether its `worktrees` are gone is not known. It ends with the [consent to forget](Consent::ToForget) them.
-    #[error(
-        "nothing was found of the workspace `{workspace}` at {places}. Agree to forget what is not found, and it ends \
-         all the same",
-        places = listed(worktrees)
-    )]
-    NothingFound {
-        workspace: WorkspaceAddress,
-        worktrees: Vec<NotFound>,
+        to_give_up: Box<ToGiveUp>,
     },
     /// Nothing changed. It was to be forgotten, because nothing was found there before.
     #[error(
@@ -383,13 +363,47 @@ pub enum EndWorkspaceError {
     },
 }
 
-/// `worktrees` as one line, each with why it is not known whether it is gone.
-fn listed(worktrees: &[NotFound]) -> String {
-    let each: Vec<_> = worktrees
-        .iter()
-        .map(|it| format!("`{}` ({})", it.path.display(), it.reason))
-        .collect();
-    each.join(" and ")
+/// What a workspace has to give up to end.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ToGiveUp {
+    /// Each worktree with work that is nowhere else, or that holds another repository.
+    pub work: Vec<WorkAt>,
+    /// Each that is there, and whose work could not be read.
+    pub not_read: Vec<Unknown>,
+    /// Each that was not found, and may be somewhere that cannot be read.
+    pub not_found: Vec<Unknown>,
+}
+
+impl fmt::Display for ToGiveUp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let work = self.work.iter().map(|at| {
+            let holds = at.holds.as_ref().map_or_else(String::new, |repository| {
+                format!(", and the git repository `{}`", repository.display())
+            });
+            format!(
+                "`{}` holds {} files not committed and {} commits on no remote{holds}",
+                at.path.display(),
+                at.work.uncommitted,
+                at.work.unpushed
+            )
+        });
+        let not_read = self.not_read.iter().map(|it| {
+            format!(
+                "what is in `{}` is not known: {}",
+                it.path.display(),
+                it.reason
+            )
+        });
+        let not_found = self.not_found.iter().map(|it| {
+            format!(
+                "nothing was found at `{}`: {}",
+                it.path.display(),
+                it.reason
+            )
+        });
+        let each: Vec<_> = work.chain(not_read).chain(not_found).collect();
+        f.write_str(&each.join("; "))
+    }
 }
 
 /// Why a worktree was not adopted.
@@ -527,12 +541,11 @@ pub enum Output {
     /// [nothing is found]: RemoveWorktreeError::NothingFound
     RemoveWorktrees {
         id: RequestId,
-        worktrees: Vec<PathBuf>,
+        worktrees: Vec<WorktreeToRemove>,
         /// The directory of their factory.
         within: PathBuf,
         /// The directory that held them, when the workspace has several.
         directory_above: Option<PathBuf>,
-        if_work_is_lost: IfWorkIsLost,
     },
     /// Remove the record of `workspace` but for its name, and answer with [`Input::Forgotten`].
     Forget {
@@ -695,10 +708,7 @@ impl Workspaces {
                     match self.ending(&workspace, how, consent) {
                         Ok(ending) => {
                             self.asked_about.insert(id, workspace);
-                            match ending.if_work_is_lost {
-                                IfWorkIsLost::Refuse => self.read_work(id, ending),
-                                IfWorkIsLost::LoseIt => self.mark(id, ending, now),
-                            }
+                            self.read_work(id, ending)
                         }
                         // Nothing was tried, so an end that was cut off stays as it was asked for.
                         Err(error) => not_ended(id, error),
@@ -862,10 +872,9 @@ impl Workspaces {
                 self.not_finished.remove(&ending.workspace.address);
                 let output = Output::RemoveWorktrees {
                     id,
-                    worktrees: ending.worktrees.clone(),
+                    worktrees: ending.to_remove(),
                     within: ending.within.clone(),
                     directory_above: ending.directory_above.clone(),
-                    if_work_is_lost: ending.if_work_is_lost,
                 };
                 vec![self.wait(id, Step::Clearing(ending), output)]
             }
@@ -896,64 +905,66 @@ impl Workspaces {
             step => return self.not_now(id, step),
         };
         let workspace = ending.workspace.address.clone();
-        let mut worktrees = Vec::new();
-        let mut not_found = Vec::new();
+        let mut known = Vec::new();
+        let (mut not_read, mut not_found) = (Vec::new(), Vec::new());
         for read in work {
             match read {
-                Ok(at) => worktrees.push(at),
+                Ok(at) => known.push(at),
                 Err(ReadWorktreeError::NothingFound { path, reason }) => {
-                    not_found.push(NotFound { path, reason });
+                    not_found.push(Unknown { path, reason });
                 }
-                Err(error @ ReadWorktreeError::NotRead { .. }) => {
-                    let error = EndWorkspaceError::NotRead {
+                Err(ReadWorktreeError::NotRead { path, reason }) => {
+                    not_read.push(Unknown { path, reason });
+                }
+                Err(ReadWorktreeError::Stays { path, reason }) => {
+                    let error = EndWorkspaceError::WorktreeLeft {
                         workspace: workspace.clone(),
-                        reason: error.to_string(),
+                        error: Box::new(RemoveWorktreeError::NotRemoved { path, reason }),
                     };
                     return vec![self.give_up(id, &workspace, error)];
                 }
             }
         }
-        if let Err(error) = ending.forget(not_found) {
-            return vec![self.give_up(id, &workspace, error)];
+        // Much may have happened there since an end was cut off, and what cannot be read now may be somebody's.
+        let is_known =
+            not_read.is_empty() && known.iter().all(|at| is_still_of(&ending.workspace, at));
+        if ending.tried == Tried::Again && !is_known {
+            ending.consent.lose_work.clear();
         }
-        let found_again = worktrees
+        let found_again = known
             .iter()
-            .find(|at| !is_nothing(at) && ending.is_to_be_forgotten(&at.path))
+            .find(|at| {
+                !is_nothing(at)
+                    && ending.consent.forget.contains(&at.path)
+                    && !ending.consent.lose_work.contains(&at.path)
+            })
             .map(|at| at.path.clone());
-        // Only the end that was cut off is read when its work may be lost, and much may have happened there since.
-        if !worktrees
+        known.retain(|at| !at.work.is_none() || at.holds.is_some());
+        let mut to_lose = known
             .iter()
-            .all(|at| is_still_of(&ending.workspace, at))
-        {
-            ending.if_work_is_lost = IfWorkIsLost::Refuse;
-        }
-        worktrees.retain(|at| !at.work.is_none() || at.holds.is_some());
-        let goes_on = worktrees.is_empty() || ending.if_work_is_lost == IfWorkIsLost::LoseIt;
-        vec![if goes_on {
-            match found_again {
-                Some(path) => {
-                    let error = EndWorkspaceError::FoundAgain {
-                        workspace: workspace.clone(),
-                        path,
-                    };
-                    self.give_up(id, &workspace, error)
-                }
-                None => self.mark(id, ending, now),
+            .map(|at| &at.path)
+            .chain(not_read.iter().map(|it| &it.path));
+        let is_agreed_to = to_lose.all(|path| ending.consent.lose_work.contains(path))
+            && ending.is_to_forget(&not_found);
+        let error = if !is_agreed_to {
+            EndWorkspaceError::ConsentNeeded {
+                workspace: workspace.clone(),
+                to_give_up: Box::new(ToGiveUp {
+                    work: known,
+                    not_read,
+                    not_found,
+                }),
+            }
+        } else if let Some(path) = found_again {
+            EndWorkspaceError::FoundAgain {
+                workspace: workspace.clone(),
+                path,
             }
         } else {
-            let error = match worktrees.iter().find_map(|at| at.holds.clone()) {
-                Some(repository) => EndWorkspaceError::HoldsRepository {
-                    workspace: workspace.clone(),
-                    repository,
-                    worktrees,
-                },
-                None => EndWorkspaceError::WorkWouldBeLost {
-                    workspace: workspace.clone(),
-                    worktrees,
-                },
-            };
-            self.give_up(id, &workspace, error)
-        }]
+            ending.forget(not_found);
+            return vec![self.mark(id, ending, now)];
+        };
+        vec![self.give_up(id, &workspace, error)]
     }
 
     /// The answer that `workspace` did not end. That its work may be lost was said for this once: when it is kept, it is
@@ -990,7 +1001,7 @@ impl Workspaces {
     fn mark(&mut self, id: RequestId, mut ending: Ending, now: DateTime<Utc>) -> Output {
         if ending.workspace.may_have_worktrees() {
             ending.workspace.unfinished = Some(Unfinished::Ending {
-                if_work_is_lost: ending.if_work_is_lost,
+                if_work_is_lost: ending.if_work_is_lost(),
             });
         }
         match ending.how {
@@ -1020,7 +1031,7 @@ impl Workspaces {
         let mut not_found = Vec::new();
         for error in failed {
             if let RemoveWorktreeError::NothingFound { path, reason } = error {
-                not_found.push(NotFound { path, reason });
+                not_found.push(Unknown { path, reason });
                 continue;
             }
             let error = EndWorkspaceError::WorktreeLeft {
@@ -1029,9 +1040,17 @@ impl Workspaces {
             };
             return vec![self.give_up(id, &workspace, error)];
         }
-        if let Err(error) = ending.forget(not_found) {
+        if !ending.is_to_forget(&not_found) {
+            let error = EndWorkspaceError::ConsentNeeded {
+                workspace: workspace.clone(),
+                to_give_up: Box::new(ToGiveUp {
+                    not_found,
+                    ..ToGiveUp::default()
+                }),
+            };
             return vec![self.give_up(id, &workspace, error)];
         }
+        ending.forget(not_found);
         self.found.worktrees.retain(|worktree| {
             !ending.worktrees.contains(&worktree.path)
                 && !ending.nothing_at.contains(&worktree.path)
@@ -1185,11 +1204,8 @@ impl Workspaces {
                 .has_directory_above()
                 .then(|| workspace.directory.below(directory))
                 .filter(|_| workspace.may_have_worktrees()),
-            if_work_is_lost: match consent {
-                Consent::Nothing | Consent::ToForget { .. } => IfWorkIsLost::Refuse,
-                Consent::ToLoseWork => IfWorkIsLost::LoseIt,
-            },
             consent,
+            tried: Tried::AsAsked,
             nothing_at: BTreeSet::new(),
         })
     }
@@ -1321,27 +1337,49 @@ impl Workspaces {
 }
 
 impl Ending {
-    /// Goes on without the worktrees that were `not_found`, when that was agreed to for each.
-    fn forget(&mut self, not_found: Vec<NotFound>) -> Result<(), EndWorkspaceError> {
-        if !not_found
+    /// Whether each worktree that was `not_found` may be forgotten.
+    fn is_to_forget(&self, not_found: &[Unknown]) -> bool {
+        not_found
             .iter()
-            .all(|it| self.consent.is_to_forget(&it.path))
-        {
-            return Err(EndWorkspaceError::NothingFound {
-                workspace: self.workspace.address.clone(),
-                worktrees: not_found,
-            });
-        }
+            .all(|it| self.consent.forget.contains(&it.path))
+    }
+
+    /// Goes on without the worktrees that were `not_found`.
+    fn forget(&mut self, not_found: Vec<Unknown>) {
         self.nothing_at
             .extend(not_found.into_iter().map(|it| it.path));
         self.worktrees
             .retain(|path| !self.nothing_at.contains(path));
-        Ok(())
     }
 
-    /// Whether nothing was found at `path` before, and what is there was to be forgotten.
-    fn is_to_be_forgotten(&self, path: &Path) -> bool {
-        matches!(&self.consent, Consent::ToForget { places } if places.contains(path))
+    /// Its worktrees, each with what was agreed to for it.
+    fn to_remove(&self) -> Vec<WorktreeToRemove> {
+        let mut worktrees = Vec::new();
+        for path in &self.worktrees {
+            worktrees.push(WorktreeToRemove {
+                path: path.clone(),
+                if_work_is_lost: if self.consent.lose_work.contains(path) {
+                    IfWorkIsLost::LoseIt
+                } else {
+                    IfWorkIsLost::Refuse
+                },
+            });
+        }
+        worktrees
+    }
+
+    /// What is kept of the consent, for when this is cut off: the work may be lost only when that goes for every
+    /// worktree, because what is kept names none. One that is forgotten now may be there again then.
+    fn if_work_is_lost(&self) -> IfWorkIsLost {
+        let is_for_each = self
+            .worktrees
+            .iter()
+            .all(|path| self.consent.lose_work.contains(path));
+        if is_for_each && self.nothing_at.is_empty() && !self.worktrees.is_empty() {
+            IfWorkIsLost::LoseIt
+        } else {
+            IfWorkIsLost::Refuse
+        }
     }
 }
 

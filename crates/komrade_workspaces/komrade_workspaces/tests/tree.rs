@@ -8,8 +8,9 @@ use komrade_kernel::{Repository, WorkspaceAddress};
 use komrade_workspaces::{
     AdoptError, Answer, BranchNaming, Consent, Contents, End, EndWorkspaceError, FactoryStatus,
     FactoryUnavailable, FoundCheckouts, FoundWorktree, HubFactory, Input, KeptWorkspaces, Output,
-    Placement, RemoveWorktreeError, Request, RequestId, Tree, Unfinished, Workspace, WorkspaceDir,
-    WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
+    Placement, RemoveWorktreeError, Request, RequestId, Tree, Unfinished, WorkAt, WorkToLose,
+    Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent,
+    WorktreeKind,
 };
 
 const AUTHZ: &str = "/git/kp/0.19/authz";
@@ -123,6 +124,32 @@ fn end(workspace: &str, how: End, consent: Consent) -> Input {
     }
 }
 
+/// The consent to lose the work in the worktree at `path`.
+fn to_lose(path: &str) -> Consent {
+    Consent {
+        lose_work: BTreeSet::from([path.into()]),
+        ..Consent::default()
+    }
+}
+
+/// `kp/0.19/authz` holds `uncommitted` files that are nowhere else.
+fn work_read(uncommitted: usize) -> Input {
+    let at_authz = WorkAt {
+        path: AUTHZ.into(),
+        repository: Some("github.com/acme/platform".parse().expect("a repository")),
+        branch: Some("authz".parse().expect("a branch")),
+        work: WorkToLose {
+            uncommitted,
+            unpushed: 0,
+        },
+        holds: None,
+    };
+    Input::WorkRead {
+        id: ID,
+        work: vec![Ok(at_authz)],
+    }
+}
+
 fn saved() -> Input {
     Input::Saved {
         id: ID,
@@ -189,7 +216,7 @@ fn a_factory_says_when_what_is_listed_is_everything() {
     let mut lost = hub.clone();
     hub.handle(loaded(vec![authz()]), now());
     let unsearched = status(&hub);
-    let early = hub.handle(end("kp/0.19/authz", End::Remove, Consent::Nothing), now());
+    let early = hub.handle(end("kp/0.19/authz", End::Remove, Consent::default()), now());
     hub.handle(found(vec![]), now());
     lost.handle(
         Input::Loaded {
@@ -238,10 +265,7 @@ fn a_factory_whose_directory_cannot_be_read_is_unavailable_and_keeps_what_was_kn
 
     hub.handle(searched(vec![], "/git/kp"), now());
     let missing = hub.tree();
-    let refused = hub.handle(
-        end("kp/0.19/authz", End::Remove, Consent::ToLoseWork),
-        now(),
-    );
+    let refused = hub.handle(end("kp/0.19/authz", End::Remove, to_lose(AUTHZ)), now());
     hub.handle(found(vec![]), now());
     let back = hub.tree();
 
@@ -364,9 +388,10 @@ fn a_workspace_says_why_it_is_not_finished_until_it_is_tried_again() {
         reason: "it is locked".into(),
     };
     let reason = |hub: &Workspaces| in_0_19(&hub.tree()).workspaces[0].not_finished.clone();
-    let ask = || end("kp/0.19/authz", End::Remove, Consent::ToLoseWork);
+    let ask = || end("kp/0.19/authz", End::Remove, to_lose(AUTHZ));
 
     hub.handle(ask(), now());
+    hub.handle(work_read(1), now());
     hub.handle(saved(), now());
     let while_removing = reason(&hub);
     let failed = vec![left];
@@ -375,6 +400,7 @@ fn a_workspace_says_why_it_is_not_finished_until_it_is_tried_again() {
     let answered = hub.handle(saved(), now());
     let failed = reason(&hub);
     hub.handle(ask(), now());
+    hub.handle(work_read(1), now());
     hub.handle(saved(), now());
     let tried_again = reason(&hub);
 
@@ -399,7 +425,7 @@ fn a_refusal_that_began_nothing_leaves_no_reason() {
         }],
     );
 
-    let refused = hub.handle(end("kp/0.19/authz", End::Remove, Consent::Nothing), now());
+    let refused = hub.handle(end("kp/0.19/authz", End::Remove, Consent::default()), now());
 
     assert!(
         matches!(
@@ -435,7 +461,11 @@ fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
         now(),
     );
     let removing = [
-        end("kp/0.19/authz", End::Remove, Consent::ToLoseWork),
+        end("kp/0.19/authz", End::Remove, to_lose(AUTHZ)),
+        Input::WorkRead {
+            id: ID,
+            work: vec![],
+        },
         saved(),
     ]
     .map(|input| hub.handle(input, now()));
@@ -453,7 +483,11 @@ fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
             })),
         }]
     );
-    let [saving, removing] = removing;
+    let [reading, saving, removing] = removing;
+    assert!(
+        matches!(reading.as_slice(), [Output::ReadWork { worktrees, .. }] if worktrees.is_empty()),
+        "{reading:?}"
+    );
     let [Output::Save { workspace, .. }] = saving.as_slice() else {
         panic!("not kept: {saving:?}");
     };

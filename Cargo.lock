@@ -6842,6 +6842,7 @@ dependencies = [
  "komrade_workspaces",
  "komrade_workspaces_api",
  "komrade_workspaces_client",
+ "komrade_workspaces_git",
  "tempfile",
  "tokio",
  "tracing",

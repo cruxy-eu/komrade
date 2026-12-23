@@ -246,6 +246,9 @@ pub struct WorkAt {
 pub enum ReadWorktreeError {
     #[error("the worktree `{}` could not be read: {reason}", path.display())]
     NotRead { path: PathBuf, reason: String },
+    /// Whatever it holds, [`remove`](Checkouts::remove) refuses it, also when its work may be lost.
+    #[error("the worktree `{}` cannot be removed: {reason}", path.display())]
+    Stays { path: PathBuf, reason: String },
     /// Nothing is there, and it may be somewhere that cannot be read now: `reason` says why.
     #[error("nothing is at `{}`, and {reason}", path.display())]
     NothingFound { path: PathBuf, reason: String },

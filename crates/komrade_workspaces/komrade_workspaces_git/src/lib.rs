@@ -421,13 +421,24 @@ fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
         path: path.into(),
         reason,
     };
+    let stays = |reason: String| ReadWorktreeError::Stays {
+        path: path.into(),
+        reason,
+    };
     if let Some(link) = link_to(path, within) {
-        return Err(not_read(is_a_link(&link)));
+        return Err(stays(is_a_link(&link)));
     }
     // Without a `.git`, git would read whatever repository is above the directory.
     match place_of(path, within).map_err(|error| not_read(error.to_string()))? {
         Place::Checkout => {}
         Place::Gone => {
+            cut_off_there(path, within).map_err(|error| match error {
+                RemoveWorktreeError::NothingFound { path, reason } => {
+                    ReadWorktreeError::NothingFound { path, reason }
+                }
+                RemoveWorktreeError::NotRemoved { reason, .. } => stays(reason),
+                other => stays(other.to_string()),
+            })?;
             return Ok(WorkAt {
                 path: path.into(),
                 repository: None,
@@ -440,6 +451,12 @@ fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
             let path = path.into();
             return Err(ReadWorktreeError::NothingFound { path, reason });
         }
+    }
+    if !path.join(".git").is_file() {
+        return Err(stays("it is no linked worktree".into()));
+    }
+    if cut_off::is_locked_by_somebody(path) {
+        return Err(stays("somebody locked it".into()));
     }
     let found = read(path).map_err(|error| not_read(error.to_string()))?;
     Ok(WorkAt {
@@ -477,12 +494,15 @@ fn work_in_whole(path: &Path) -> Result<WorkToLose, String> {
     })
 }
 
-/// Has git forget the worktree at `path`, where no `.git` is, when its making or its removal was cut off: git would
-/// keep its branch checked out there for ever.
+/// What git still knows of the worktree at `path`, where no `.git` is, when its making or its removal was cut off, with
+/// the clone that knows it.
 ///
 /// The clone is not known any more, so it is looked for `within` the directory of the factory. When none there knows
-/// the worktree, nothing is left to do, unless one could not be read: that may be the one.
-fn forget_gone(path: &Path, within: &Path) -> Result<(), RemoveWorktreeError> {
+/// the worktree, there is nothing, unless one could not be read: that may be the one.
+fn cut_off_there(
+    path: &Path,
+    within: &Path,
+) -> Result<Option<(PathBuf, Gone)>, RemoveWorktreeError> {
     let searched = komrade_git::checkouts_in(within);
     let mut unread = searched.unreadable;
     let mut clones = BTreeSet::new();
@@ -512,24 +532,38 @@ fn forget_gone(path: &Path, within: &Path) -> Result<(), RemoveWorktreeError> {
             }
         }
     }
-    let Some((clone, gone)) = cut_off else {
-        let Some((place, reason)) = unread.pop_first() else {
-            return Ok(());
-        };
-        let reason = format!(
-            "its clone may be in `{}`, which cannot be read: {reason}",
-            place.display()
-        );
-        let is_empty = match std::fs::read_dir(path) {
-            Ok(mut entries) => entries.next().is_none(),
-            Err(error) => error.kind() == ErrorKind::NotFound,
-        };
-        return Err(if is_empty {
-            let path = path.into();
-            RemoveWorktreeError::NothingFound { path, reason }
+    let holds_files = match std::fs::read_dir(path) {
+        Ok(mut entries) => entries.next().is_some(),
+        Err(error) => error.kind() != ErrorKind::NotFound,
+    };
+    if cut_off.is_some() {
+        return if holds_files {
+            let reason = "files are left there, and its `.git` is gone";
+            Err(not_removed(path, reason))
         } else {
-            not_removed(path, format!("files are left there, and {reason}"))
-        });
+            Ok(cut_off)
+        };
+    }
+    let Some((place, reason)) = unread.pop_first() else {
+        return Ok(None);
+    };
+    let reason = format!(
+        "its clone may be in `{}`, which cannot be read: {reason}",
+        place.display()
+    );
+    Err(if holds_files {
+        not_removed(path, format!("files are left there, and {reason}"))
+    } else {
+        let path = path.into();
+        RemoveWorktreeError::NothingFound { path, reason }
+    })
+}
+
+/// Has git forget the worktree at `path`, where no `.git` is, when its making or its removal was cut off: git would
+/// keep its branch checked out there for ever.
+fn forget_gone(path: &Path, within: &Path) -> Result<(), RemoveWorktreeError> {
+    let Some((clone, gone)) = cut_off_there(path, within)? else {
+        return Ok(());
     };
     let _alone = gone
         .was_being_made()

@@ -39,9 +39,9 @@ use komrade_control_api::{Revision, RunId, Snapshot};
 use komrade_control_server::{FeatureServer, Publisher, Reply, SnapshotError, SnapshotResult};
 use komrade_kernel::{MachineName, WorkspaceAddress};
 use komrade_workspaces::{
-    Answer, BranchNaming, Checkouts, HubFactory, IfWorkIsLost, Input, Output, ReadWorktreeError,
+    Answer, BranchNaming, Checkouts, HubFactory, Input, Output, ReadWorktreeError,
     RemoveWorktreeError, Request, RequestId, WorkAt, WorkspaceStore, WorkspaceStores, Workspaces,
-    WorkspacesEvent,
+    WorkspacesEvent, WorktreeToRemove,
 };
 use komrade_workspaces_api::{
     AdoptWorktree, Ended, RemoveWorkspace, StartWorkspace, Tree, TreeChange, WorkspacesOperation,
@@ -383,10 +383,9 @@ impl<C: WorkspacesContext> Task<C> {
                 worktrees,
                 within,
                 directory_above,
-                if_work_is_lost,
             } => self.spawn(async move {
                 let checkouts = context.checkouts();
-                let failed = remove(checkouts, &worktrees, &within, if_work_is_lost).await;
+                let failed = remove(checkouts, &worktrees, &within).await;
                 let none_stayed = failed
                     .iter()
                     .all(|error| matches!(error, RemoveWorktreeError::NothingFound { .. }));
@@ -486,13 +485,16 @@ async fn read_work(
 /// found at the place of one, the others go all the same.
 async fn remove(
     checkouts: &impl Checkouts,
-    worktrees: &[PathBuf],
+    worktrees: &[WorktreeToRemove],
     within: &Path,
-    if_work_is_lost: IfWorkIsLost,
 ) -> Vec<RemoveWorktreeError> {
     let mut failed = Vec::new();
-    for path in worktrees {
-        if let Err(error) = checkouts.remove(path, within, if_work_is_lost).await {
+    for WorktreeToRemove {
+        path,
+        if_work_is_lost,
+    } in worktrees
+    {
+        if let Err(error) = checkouts.remove(path, within, *if_work_is_lost).await {
             let stays = !matches!(error, RemoveWorktreeError::NothingFound { .. });
             failed.push(error);
             if stays {

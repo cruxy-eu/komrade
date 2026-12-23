@@ -382,8 +382,9 @@ What it began is kept before it touches the first one, and the daemon that start
 | A clone that a new workspace waited for | Nothing: the workspace was not kept yet, and I start it again. |
 
 - **Work that would be lost is looked at again.**
-  It is lost only when the removal was forced and really was cut off, and only while every worktree that is left still has a branch of the workspace checked out, which is read again right before.
+  It is lost only when I agreed to lose the work of every worktree of the workspace, none was forgotten, and the removal really was cut off, and only while every worktree that is left still has a branch of the workspace checked out, which is read again right before.
 - **Forcing counts for one try.**
+  To force is to agree to lose the work of the worktrees that I name.
   Once komrade said that a forced removal failed, the next try, also the one of the next start, refuses when work would be lost, until I force it again.
 - **Nothing is removed through a symbolic link**, at the path of a worktree or between it and the directory of its factory: it may lead to a worktree that I moved.
 - **What is in the way stays as it is.**
@@ -406,8 +407,12 @@ What it began is kept before it touches the first one, and the daemon that start
 - **Agreeing to forget is not agreeing to lose work.**
   When a worktree was not found, I can agree to forget it, by its place, and the workspace ends and says where nothing was found.
   One that is there after all is not removed: komrade says what work would be lost, or that it is there again.
-  Agreeing to lose work, which I do once I heard which work that is, removes what is there, and forgets what is not found too.
-  Both count for one try, and an end that was cut off has neither consent to forget.
+- **Agreeing to lose work names its worktrees too**, once I heard what is in them.
+  Work in any other worktree of the workspace stops the end, also in one that was missing when I was told and is back, and one that is not found is not forgotten.
+- **komrade says at once everything that I have to agree to**, and one end can have both consents.
+  It looks at every worktree before it removes the first, so an end that is refused for one removes none.
+  What changes in a worktree after that look can still stop the end halfway.
+  Both consents count for one try, and an end that was cut off has no consent to forget.
 - **While the directory of the factory itself cannot be read, or is missing, nothing ends**, whatever I agree to: the factory is [unavailable](#how-a-worktree-is-found).
 - **Nothing is made in a factory that is empty and had something**: its disk may be missing, and what komrade clones there would hide that.
   It had something when it has, or had, a workspace on this machine, or when a search found a clone or a worktree in it since the daemon started.
@@ -419,8 +424,8 @@ What it began is kept before it touches the first one, and the daemon that start
 - **A disk below the directory of a factory is not told apart.**
   When one that is mounted there is missing, the worktree on it counts as gone: the record is forgotten, and the files on that disk stay.
 - **A worktree whose clone is on a missing disk is still there.**
-  komrade cannot read its work, so it refuses to end the workspace.
-  When I agree to lose work, its files are deleted, also what was not committed; its commits are in the clone.
+  komrade cannot read its work, says so, and refuses to end the workspace.
+  When I agree to lose the work of that worktree, its files are deleted, also what was not committed; its commits are in the clone.
 - **A disk that comes back later** has what was tried without it tried again at the next start of the daemon, or when I ask.
 - **The work is looked at twice**: before komrade locks the worktree, and once more before the first file goes.
 - **komrade knows only the git that it started.**

@@ -12,8 +12,8 @@ use komrade_workspaces::{
     Answer, AtPath, BranchNaming, BranchStart, Consent, End, FirstSession, FoundBareClone,
     FoundCheckouts, FoundWorktree, HubFactory, IfWorkIsLost, Input, KeptWorkspaces, MakeCloneError,
     MakeWorktreeError, Output, Placement, Request, RequestId, StartWorkspace, StartWorkspaceError,
-    Taken, Unfinished, Workspace, WorkspaceDir, WorkspaceRepository, Workspaces, WorkspacesEvent,
-    WorktreeKind, WorktreeToMake,
+    Taken, Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
+    Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToMake, WorktreeToRemove,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -563,10 +563,31 @@ fn a_workspace_of_several_repositories_has_one_branch_and_ends_with_the_director
             request: Request::End {
                 workspace: at("kp/fix-links-2"),
                 how: End::Remove,
-                consent: Consent::ToLoseWork,
+                consent: Consent {
+                    lose_work: BTreeSet::from([
+                        "/git/kp/fix-links-2/docs".into(),
+                        "/git/kp/fix-links-2/platform".into(),
+                    ]),
+                    ..Consent::default()
+                },
             },
         },
     );
+    let worktrees = ["/git/kp/fix-links-2/docs", "/git/kp/fix-links-2/platform"];
+    let work = worktrees.map(|path| {
+        Ok(WorkAt {
+            path: path.into(),
+            repository: None,
+            branch: Some(branch("fix/links-2")),
+            work: WorkToLose {
+                uncommitted: 1,
+                unpushed: 0,
+            },
+            holds: None,
+        })
+    });
+    let work = work.into();
+    hears(&mut hub, Input::WorkRead { id: ID, work });
     let removing = hears(
         &mut hub,
         Input::Saved {
@@ -598,13 +619,14 @@ fn a_workspace_of_several_repositories_has_one_branch_and_ends_with_the_director
         removing,
         [Output::RemoveWorktrees {
             id: ID,
-            worktrees: vec![
-                "/git/kp/fix-links-2/docs".into(),
-                "/git/kp/fix-links-2/platform".into(),
-            ],
+            worktrees: worktrees
+                .map(|path| WorktreeToRemove {
+                    path: path.into(),
+                    if_work_is_lost: IfWorkIsLost::LoseIt,
+                })
+                .into(),
             within: "/git/kp".into(),
             directory_above: Some("/git/kp/fix-links-2".into()),
-            if_work_is_lost: IfWorkIsLost::LoseIt,
         }]
     );
 }
@@ -713,11 +735,15 @@ fn removing_a_parent_leaves_its_children_with_none() {
             request: Request::End {
                 workspace: at("kp/authz"),
                 how: End::Remove,
-                consent: Consent::ToLoseWork,
+                consent: Consent::default(),
             },
         },
     );
     for input in [
+        Input::WorkRead {
+            id: ID,
+            work: vec![],
+        },
         Input::Saved {
             id: ID,
             saved: Ok(()),

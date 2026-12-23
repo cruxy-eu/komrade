@@ -3,9 +3,10 @@
 use komrade_control_api::{AnyOperation, OperationRequest};
 use komrade_workspaces_api::{
     AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, Consent, Contents, Discovered,
-    EndWorkspaceError, Ended, FactoryStatus, FactoryTree, FirstSession, Folder, NotFound,
-    Placement, StartWorkspace, StartWorkspaceError, Tree, TreeChange, Unfinished, UnfinishedWork,
-    WorkToLose, Workspace, WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
+    EndWorkspaceError, Ended, FactoryStatus, FactoryTree, FirstSession, Folder, Placement,
+    RemoveWorkspace, StartWorkspace, StartWorkspaceError, ToGiveUp, Tree, TreeChange, Unfinished,
+    UnfinishedWork, Unknown, WorkToLose, Workspace, WorkspaceRepository, WorkspacesOperation,
+    Worktree, WorktreeKind,
 };
 use serde_json::json;
 
@@ -269,7 +270,7 @@ fn the_operations_are_read_by_their_name() {
     let remove: WorkspacesOperation = serde_json::from_value(json!({
         "operation": "remove-workspace",
         "workspace": "kp/0.19/authz",
-        "consent": "to-lose-work",
+        "consent": { "forget": ["/git/kp/0.19/authz/docs"], "lose_work": ["/git/kp/0.19/authz/platform"] },
     }))
     .expect("read");
     let archive: WorkspacesOperation = serde_json::from_value(json!({
@@ -296,22 +297,41 @@ fn the_operations_are_read_by_their_name() {
             first_session: None,
         })
     );
-    assert!(matches!(
+    let both = Consent {
+        forget: ["/git/kp/0.19/authz/docs".into()].into(),
+        lose_work: ["/git/kp/0.19/authz/platform".into()].into(),
+    };
+    assert_eq!(
         remove,
-        WorkspacesOperation::RemoveWorkspace(remove) if remove.consent == Consent::ToLoseWork
-    ));
-    let to_forget = Consent::ToForget(["/git/kp/0.19/authz".into()].into());
-    assert_eq!(
-        serde_json::to_value(&to_forget).expect("written"),
-        json!({ "to-forget": ["/git/kp/0.19/authz"] })
-    );
-    assert_eq!(
-        archive,
-        WorkspacesOperation::ArchiveWorkspace(ArchiveWorkspace {
+        WorkspacesOperation::RemoveWorkspace(RemoveWorkspace {
             workspace: "kp/0.19/authz".parse().expect("an address"),
-            consent: Consent::Nothing,
+            consent: both.clone(),
         })
     );
+    assert_eq!(
+        serde_json::to_value(&both).expect("written"),
+        json!({
+            "forget": ["/git/kp/0.19/authz/docs"],
+            "lose_work": ["/git/kp/0.19/authz/platform"],
+        })
+    );
+    let lose_work = Consent {
+        forget: [].into(),
+        ..both
+    };
+    assert_eq!(
+        serde_json::to_value(&lose_work).expect("written"),
+        json!({ "lose_work": ["/git/kp/0.19/authz/platform"] })
+    );
+    let unforced = ArchiveWorkspace {
+        workspace: "kp/0.19/authz".parse().expect("an address"),
+        consent: Consent::default(),
+    };
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&unforced)).expect("written"),
+        json!({ "operation": "archive-workspace", "workspace": "kp/0.19/authz" })
+    );
+    assert_eq!(archive, WorkspacesOperation::ArchiveWorkspace(unforced));
     assert_eq!(
         serde_json::to_value(OperationRequest::new(&adopt)).expect("written"),
         json!({ "operation": "adopt-worktree", "path": "/git/kp/0.19/api_v2", "name": "api" })
@@ -351,49 +371,55 @@ fn a_workspace_that_ended_says_where_nothing_was_found() {
 
 #[test]
 fn the_errors_say_their_case_and_what_would_be_lost() {
-    let lost = EndWorkspaceError::WorkWouldBeLost {
+    let needed = EndWorkspaceError::ConsentNeeded {
         workspace: "kp/0.19/authz".parse().expect("an address"),
-        worktrees: vec![WorkToLose {
-            path: "/git/kp/0.19/authz".into(),
-            uncommitted: 2,
-            unpushed: 0,
-            holds: Some("/git/kp/0.19/authz/target/other".into()),
-        }],
+        to_give_up: Box::new(ToGiveUp {
+            work: vec![WorkToLose {
+                path: "/git/kp/0.19/authz/platform".into(),
+                uncommitted: 2,
+                unpushed: 0,
+                holds: Some("/git/kp/0.19/authz/platform/target/other".into()),
+            }],
+            not_read: vec![Unknown {
+                path: "/git/kp/0.19/authz/web".into(),
+                reason: "its clone is gone".into(),
+            }],
+            not_found: vec![Unknown {
+                path: "/git/kp/0.19/authz/docs".into(),
+                reason: "its disk may be missing".into(),
+            }],
+        }),
     };
 
     assert_eq!(
-        lost.to_string(),
-        "work in the workspace `kp/0.19/authz` would be lost: `/git/kp/0.19/authz` has 2 files not committed and 0 \
-         commits on no remote, and holds the git repository `/git/kp/0.19/authz/target/other`"
+        needed.to_string(),
+        "the workspace `kp/0.19/authz` did not end. Agree to lose this work: `/git/kp/0.19/authz/platform` has 2 files \
+         not committed and 0 commits on no remote, and holds the git repository \
+         `/git/kp/0.19/authz/platform/target/other`. Agree to lose what could not be read at `/git/kp/0.19/authz/web` \
+         (its clone is gone). Agree to forget what was not found at `/git/kp/0.19/authz/docs` (its disk may be missing)"
     );
     assert_eq!(
-        serde_json::to_value(&lost).expect("written"),
+        serde_json::to_value(&needed).expect("written"),
         json!({
-            "error": "work-would-be-lost",
+            "error": "consent-needed",
             "workspace": "kp/0.19/authz",
-            "worktrees": [{
-                "path": "/git/kp/0.19/authz",
+            "work": [{
+                "path": "/git/kp/0.19/authz/platform",
                 "uncommitted": 2,
                 "unpushed": 0,
-                "holds": "/git/kp/0.19/authz/target/other",
+                "holds": "/git/kp/0.19/authz/platform/target/other",
             }],
+            "not_read": [{ "path": "/git/kp/0.19/authz/web", "reason": "its clone is gone" }],
+            "not_found": [{ "path": "/git/kp/0.19/authz/docs", "reason": "its disk may be missing" }],
         })
     );
-    assert_eq!(
-        serde_json::to_value(EndWorkspaceError::NothingFound {
-            workspace: "kp/0.19/authz".parse().expect("an address"),
-            worktrees: vec![NotFound {
-                path: "/git/kp/0.19/authz".into(),
-                reason: "`/git/kp` is empty".into(),
-            }],
-        })
-        .expect("written"),
-        json!({
-            "error": "nothing-found",
-            "workspace": "kp/0.19/authz",
-            "worktrees": [{ "path": "/git/kp/0.19/authz", "reason": "`/git/kp` is empty" }],
-        })
-    );
+    let of_one = json!({
+        "error": "consent-needed",
+        "workspace": "kp/0.19/authz",
+        "not_found": [{ "path": "/git/kp/0.19/authz/docs", "reason": "its disk may be missing" }],
+    });
+    let read: EndWorkspaceError = serde_json::from_value(of_one.clone()).expect("read");
+    assert_eq!(serde_json::to_value(&read).expect("written"), of_one);
     assert_eq!(
         serde_json::to_value(EndWorkspaceError::FoundAgain {
             workspace: "kp/0.19/authz".parse().expect("an address"),

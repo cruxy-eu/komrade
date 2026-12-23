@@ -57,11 +57,8 @@ pub(crate) fn request(operation: WorkspacesOperation) -> Request {
 }
 
 fn consent_of(asked: api::Consent) -> core::Consent {
-    match asked {
-        api::Consent::Nothing => core::Consent::Nothing,
-        api::Consent::ToForget(places) => core::Consent::ToForget { places },
-        api::Consent::ToLoseWork => core::Consent::ToLoseWork,
-    }
+    let api::Consent { forget, lose_work } = asked;
+    core::Consent { forget, lose_work }
 }
 
 /// The live state.
@@ -292,36 +289,21 @@ pub(crate) fn end_error(error: core::EndWorkspaceError) -> api::EndWorkspaceErro
             workspace,
             path: readable(&path),
         },
-        Core::WorkWouldBeLost {
+        Core::ConsentNeeded {
             workspace,
-            worktrees,
-        }
-        | Core::HoldsRepository {
+            to_give_up,
+        } => Wire::ConsentNeeded {
             workspace,
-            worktrees,
-            repository: _,
-        } => Wire::WorkWouldBeLost {
-            workspace,
-            worktrees: worktrees.iter().map(work_to_lose).collect(),
-        },
-        Core::NothingFound {
-            workspace,
-            worktrees,
-        } => Wire::NothingFound {
-            workspace,
-            worktrees: worktrees
-                .into_iter()
-                .map(|it| api::NotFound {
-                    path: readable(&it.path),
-                    reason: it.reason,
-                })
-                .collect(),
+            to_give_up: Box::new(api::ToGiveUp {
+                work: to_give_up.work.iter().map(work_to_lose).collect(),
+                not_read: unknown(to_give_up.not_read),
+                not_found: unknown(to_give_up.not_found),
+            }),
         },
         Core::FoundAgain { workspace, path } => Wire::FoundAgain {
             workspace,
             path: readable(&path),
         },
-        Core::NotRead { workspace, reason } => Wire::NotEnded { workspace, reason },
         Core::NotKept { workspace, error } => Wire::NotEnded {
             workspace,
             reason: error.to_string(),
@@ -331,6 +313,14 @@ pub(crate) fn end_error(error: core::EndWorkspaceError) -> api::EndWorkspaceErro
             reason: error.to_string(),
         },
     }
+}
+
+fn unknown(places: Vec<core::Unknown>) -> Vec<api::Unknown> {
+    let unknown = |it: core::Unknown| api::Unknown {
+        path: readable(&it.path),
+        reason: it.reason,
+    };
+    places.into_iter().map(unknown).collect()
 }
 
 fn work_to_lose(at: &core::WorkAt) -> api::WorkToLose {

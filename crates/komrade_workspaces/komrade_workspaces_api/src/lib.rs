@@ -16,14 +16,13 @@
 //!
 //! let archive = ArchiveWorkspace {
 //!     workspace: "kp/0.19/main".parse().expect("an address"),
-//!     consent: Consent::Nothing,
+//!     consent: Consent::default(),
 //! };
 //! assert_eq!(
 //!     serde_json::to_value(OperationRequest::new(&archive)).expect("written"),
 //!     serde_json::json!({
 //!         "operation": "archive-workspace",
 //!         "workspace": "kp/0.19/main",
-//!         "consent": "nothing",
 //!     }),
 //! );
 //! ```
@@ -39,8 +38,8 @@ pub use komrade_kernel::{
 };
 pub use operation::{
     AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, Consent, EndWorkspaceError, Ended,
-    FirstSession, NotFound, Placement, RemoveWorkspace, StartWorkspace, StartWorkspaceError,
-    WorkToLose, WorkspacesOperation,
+    FirstSession, Placement, RemoveWorkspace, StartWorkspace, StartWorkspaceError, ToGiveUp,
+    Unknown, WorkToLose, WorkspacesOperation,
 };
 pub use tree::{
     Contents, Discovered, FactoryStatus, FactoryTree, Folder, Timestamp, Tree, TreeChange,

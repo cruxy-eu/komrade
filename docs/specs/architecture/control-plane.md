@@ -580,26 +580,31 @@ The stream carries review's state to its clients, and the bus carries what happe
 |---|---|---|
 | `start-workspace` | Starts a workspace in a factory, or in a folder of it, from a prompt. It answers once the worktrees are made, which takes minutes when a repository is cloned first. | What cannot be started, and why. `not-started` left nothing, and after `not-finished` the workspace is there and unfinished. |
 | `adopt-worktree` | Makes a discovered worktree, by its path, a workspace, under the name I set or the proposed one. One that is not known is [looked for](../domains/workspaces.md#how-a-worktree-is-found) first, which takes as long as the search. | What cannot be adopted, and why: a name that is taken, a path that gives no name. `unknown-worktree` when there is none, and `not-read` when a directory there cannot be read. |
-| `archive-workspace` | Removes the worktrees of a workspace, and keeps its branches and its record. | `work-would-be-lost`, with each worktree that holds such work, `nothing-found`, when it is [not certain](../domains/workspaces.md#what-was-cut-off) that its worktrees are gone, `found-again`, or `not-ended`. |
+| `archive-workspace` | Removes the worktrees of a workspace, and keeps its branches and its record. | `consent-needed`, with each worktree that holds work that would be lost, or whose work cannot be read, or that is not found while it is [not certain](../domains/workspaces.md#what-was-cut-off) that it is gone. `found-again`, or `not-ended`. |
 | `remove-workspace` | Removes the worktrees and the record. | The same. |
 
 ```json
 { "operation": "start-workspace", "factory": "kp", "folders": ["0.19"], "prompt": "Fix the inbox", "placement": "anywhere" }
-{ "operation": "remove-workspace", "workspace": "kp/0.19/fix-inbox", "consent": "to-lose-work" }
-{ "operation": "remove-workspace", "workspace": "kp/0.19/fix-inbox", "consent": { "to-forget": ["/git/kp/0.19/fix-inbox"] } }
-{ "error": "nothing-found", "workspace": "kp/0.19/fix-inbox", "worktrees": [
-    { "path": "/git/kp/0.19/fix-inbox", "reason": "`/git/kp` is empty, so its disk may be missing" }] }
-{ "error": "work-would-be-lost", "workspace": "kp/0.19/fix-inbox", "worktrees": [
-    { "path": "/git/kp/0.19/fix-inbox", "uncommitted": 2, "unpushed": 0, "holds": "/git/kp/0.19/fix-inbox/target/other" }] }
+{ "operation": "remove-workspace", "workspace": "kp/0.19/fix-inbox", "consent": {
+    "lose_work": ["/git/kp/0.19/fix-inbox/platform"], "forget": ["/git/kp/0.19/fix-inbox/docs"] } }
+{ "error": "consent-needed", "workspace": "kp/0.19/fix-inbox",
+  "work": [{ "path": "/git/kp/0.19/fix-inbox/platform", "uncommitted": 2, "unpushed": 0, "holds": "/git/kp/0.19/fix-inbox/platform/target/other" }],
+  "not_read": [{ "path": "/git/kp/0.19/fix-inbox/web", "reason": "its clone is gone" }],
+  "not_found": [{ "path": "/git/kp/0.19/fix-inbox/docs", "reason": "its clone may be in `/git/kp/docs`, which cannot be read" }] }
 ```
 
 - **Each is answered with the workspace**, as the live state says it, and a removed one as it was last.
   One that ended though a worktree was not found lists where, as `nothing_at`.
 - **An alias of a factory finds it** wherever an operation names a factory or a workspace.
-- **Archiving and removing refuse when work would be lost**, unless `consent` is `to-lose-work`.
+- **Archiving and removing give up only what `consent` names**, by the path of each worktree.
+  `lose_work` covers what `work` and `not_read` list, and `forget` what `not_found` lists; either may be missing, and so may `consent`.
   `holds` is another git repository in a directory that git ignores.
-- **They refuse with `nothing-found` when a worktree is not found and is not proven gone**, unless `consent` is `to-forget` with its path.
-  That consent removes no worktree that is there after all: the answer is `work-would-be-lost`, or `found-again` when it holds no work.
+- **`consent-needed` says everything at once**, also what was agreed to already, so one more try with its paths is enough when nothing changed.
+  A list that is empty is missing.
+- **Every worktree is looked at before anything is removed**, and one that is refused keeps the others.
+- **Neither consent stands for the other.**
+  A worktree to `forget` that is there after all stays: the answer is `consent-needed` when it holds work, or `found-again` when it holds none.
+  One in `lose_work` that is not found is not forgotten.
 - **An operation goes on when its client stops waiting**, and the live state says what comes of it.
 - **`archive-workspace` and `remove-workspace` know nothing of sessions yet.**
   They will end every session of the workspace, whether its agent is busy or not.

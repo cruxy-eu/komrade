@@ -27,5 +27,7 @@ tracing.workspace = true
 komrade_control_client.workspace = true
 komrade_workspaces = { workspace = true, features = ["memory"] }
 komrade_workspaces_client.workspace = true
+# One test removes worktrees that git made.
+komrade_workspaces_git.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "net", "time"] }

@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use komrade_workspaces::{
     AtPath, BranchStart, Checkouts, FoundBareClone, FoundWorktree, IfWorkIsLost, MakeCloneError,
-    MakeWorktreeError, RemoveWorktreeError, Taken, WorkToLose, WorktreeKind, WorktreeToMake,
+    MakeWorktreeError, ReadWorktreeError, RemoveWorktreeError, Taken, WorkToLose, WorktreeKind,
+    WorktreeToMake,
 };
 use komrade_workspaces_git::GitCheckouts;
 use rustix::process::{Pid, Signal, kill_process_group};
@@ -923,11 +924,16 @@ async fn a_worktree_that_the_user_locked_is_whole_and_stays() {
     git(&machine.at("main"), &["worktree", "lock", "../locked"]);
 
     let found = GitCheckouts.find(&machine.factory, &[]).await.worktrees;
+    let work = GitCheckouts.work_in(&locked, &machine.factory).await;
     let forced = GitCheckouts
         .remove(&locked, &machine.factory, IfWorkIsLost::LoseIt)
         .await;
 
     assert_eq!(found[0].kind, WorktreeKind::Linked);
+    assert!(
+        matches!(work, Err(ReadWorktreeError::Stays { .. })),
+        "{work:?}"
+    );
     assert!(forced.is_err() && locked.exists(), "{forced:?}");
 }
 
