@@ -334,6 +334,7 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             | ReviewEvent::ChangeMoved { .. }
             | ReviewEvent::PullRequestChanged { .. }
             | ReviewEvent::PullRequestMerged { .. }
+            | ReviewEvent::MergeDescribed { .. }
             | ReviewEvent::BaseChanged { .. }
             | ReviewEvent::ChangeLeft { .. }
             | ReviewEvent::ForgeStatusChanged { .. }
@@ -1882,6 +1883,7 @@ pub(crate) mod tests {
             number: PullRequestNumber::new(NUMBER).unwrap(),
             head: CommitId::new(HEAD).unwrap(),
             at: nine(),
+            details: None,
         };
         let by_hand = ChangeId {
             repository: WIDGETS.parse().unwrap(),

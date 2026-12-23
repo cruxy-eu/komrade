@@ -15,7 +15,7 @@ use komrade_review::{
     Review, ReviewConfig, ReviewEvent, SourceId, SourceStatus,
 };
 use komrade_review_inbox::{
-    Adoption, Attachment, GroupId, InboxProjection, RowId, StatedGroup, StatedRow,
+    Adoption, Attachment, CheckoutAt, GroupId, InboxProjection, RowId, StatedGroup, StatedRow,
 };
 
 #[test]
@@ -988,7 +988,7 @@ acme/widgets (project:widgets)
 }
 
 #[test]
-fn a_row_at_the_commit_that_was_merged_names_the_pull_request_until_another_one_is_open() {
+fn a_row_names_the_pull_request_that_merged_its_branch_and_whether_it_is_at_that_commit() {
     let scene = Scene::new();
     let widgets = scene.widgets();
     let at_commit = |branch: &str, commit: &str| StatedRow {
@@ -1032,6 +1032,7 @@ fn a_row_at_the_commit_that_was_merged_names_the_pull_request_until_another_one_
             number: PullRequestNumber::new(number).unwrap(),
             head: CommitId::new(HEAD).unwrap(),
             at: scene.at(1),
+            details: None,
         }],
     };
     let found = MergesFound {
@@ -1044,18 +1045,27 @@ fn a_row_at_the_commit_that_was_merged_names_the_pull_request_until_another_one_
     };
     desk.handle(Input::MergesFound(found), scene.at(2));
 
-    let merges: Vec<(&str, u64)> = desk
+    let merges: Vec<(&str, u64, CheckoutAt)> = desk
         .inbox()
         .rows()
         .flat_map(|row| {
             let numbers = row.attachments.iter().filter_map(|it| match it {
-                Attachment::MergedPullRequest { number, .. } => Some(number.get()),
+                Attachment::MergedPullRequest {
+                    number, checkout, ..
+                } => Some((number.get(), *checkout)),
                 _ => None,
             });
-            numbers.map(|number| (row.title.as_str(), number))
+            numbers.map(|(number, checkout)| (row.title.as_str(), number, checkout))
         })
         .collect();
-    assert_eq!(merges, [("merged", 1)]);
+    assert_eq!(
+        merges,
+        [
+            ("merged", 1, CheckoutAt::MergedCommit),
+            ("worked-on", 2, CheckoutAt::AnotherCommit),
+        ],
+        "the third has an open one"
+    );
 }
 
 #[test]

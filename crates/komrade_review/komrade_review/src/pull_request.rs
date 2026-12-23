@@ -111,6 +111,18 @@ pub struct MergedPullRequest {
     pub head: CommitId,
     /// When it was merged.
     pub at: Timestamp,
+    /// What it is called and where it went. None of one that was kept before review kept this: its forge says it when
+    /// it is next asked.
+    pub details: Option<MergedDetails>,
+}
+
+/// What someone who reads of a merged pull request is told of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergedDetails {
+    pub title: String,
+    /// The branch it was merged into.
+    pub base: BranchName,
+    pub url: String,
 }
 
 /// The pull requests that were merged from the branch of one change, in the repository that the change is in.
@@ -131,6 +143,13 @@ impl MergedBranch {
         self.pull_requests
             .iter()
             .find(|pull_request| pull_request.head == *commit)
+    }
+
+    /// The one that was merged last.
+    pub fn newest(&self) -> Option<&MergedPullRequest> {
+        self.pull_requests
+            .iter()
+            .max_by_key(|pull_request| (pull_request.at, pull_request.number))
     }
 }
 

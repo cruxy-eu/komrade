@@ -571,6 +571,7 @@ mod tests {
                 number: PullRequestNumber::new(number).unwrap(),
                 head: CommitId::new(head).unwrap(),
                 at: nine(),
+                details: None,
             };
             feed.merge(change, merged);
         };

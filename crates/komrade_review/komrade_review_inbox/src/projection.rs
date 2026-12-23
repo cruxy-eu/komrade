@@ -109,8 +109,10 @@ impl InboxProjection {
             ReviewEvent::HeadFetched { .. }
             | ReviewEvent::ChangeRead { .. }
             | ReviewEvent::ChangeMarkedUnread { .. } => self.stale = true,
-            // A row whose checkout is at the commit that was merged says so.
-            ReviewEvent::PullRequestMerged { .. } => self.stale = true,
+            // A row whose branch was merged names the pull request.
+            ReviewEvent::PullRequestMerged { .. } | ReviewEvent::MergeDescribed { .. } => {
+                self.stale = true;
+            }
         }
     }
 

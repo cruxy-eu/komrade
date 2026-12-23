@@ -53,6 +53,9 @@ const MERGED: &str = "fragment merged on PullRequestConnection {
     headRefOid
     isCrossRepository
     mergedAt
+    title
+    baseRefName
+    url
   }
 }";
 
@@ -85,6 +88,9 @@ struct Node {
     head_ref_oid: String,
     is_cross_repository: bool,
     merged_at: Option<DateTime<Utc>>,
+    title: String,
+    base_ref_name: String,
+    url: String,
 }
 
 /// What `data` says of each of `branches` that it answers.
@@ -109,6 +115,9 @@ pub(super) fn merged(branches: &[HeadBranch], mut data: Data) -> Vec<MergedBranc
                         number: node.number,
                         head_commit: node.head_ref_oid,
                         merged_at: node.merged_at?,
+                        title: node.title,
+                        base: node.base_ref_name,
+                        url: node.url,
                     })
                 })
                 .collect();
@@ -166,6 +175,9 @@ mod tests {
                 "headRefOid": "1".repeat(40),
                 "isCrossRepository": from_fork,
                 "mergedAt": "2026-11-30T09:00:00Z",
+                "title": "add login",
+                "baseRefName": "main",
+                "url": "https://example.com/acme/widgets/pull/7",
             })
         };
         let body = json!({
@@ -203,6 +215,9 @@ mod tests {
                         number: 7,
                         head_commit: "1".repeat(40),
                         merged_at: Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap(),
+                        title: "add login".into(),
+                        base: "main".into(),
+                        url: "https://example.com/acme/widgets/pull/7".into(),
                     }],
                 },
                 MergedBranch {

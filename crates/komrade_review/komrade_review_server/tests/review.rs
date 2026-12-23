@@ -633,6 +633,11 @@ async fn a_merge_that_the_forge_tells_is_an_event_and_is_known_to_the_next_run()
         number: PullRequestNumber::new(NUMBER).unwrap(),
         head: CommitId::new(HEAD).unwrap(),
         at: at(1),
+        details: Some(komrade_review::MergedDetails {
+            title: "add login".into(),
+            base: BranchName::new("main").unwrap(),
+            url: "https://github.com/acme/widgets/pull/5".into(),
+        }),
     };
     let feed = MemoryFeed::new(forge(), []);
     feed.merge(change.clone(), merged.clone());
@@ -695,6 +700,11 @@ fn the_merge() -> MergedPullRequest {
         number: PullRequestNumber::new(NUMBER).unwrap(),
         head: CommitId::new(HEAD).unwrap(),
         at: at(1),
+        details: Some(komrade_review::MergedDetails {
+            title: "add login".into(),
+            base: BranchName::new("main").unwrap(),
+            url: "https://github.com/acme/widgets/pull/5".into(),
+        }),
     }
 }
 

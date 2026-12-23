@@ -9,8 +9,8 @@ use exn::{Result, ResultExt};
 use komrade_kernel::Repository;
 use komrade_review::{
     BranchName, ChangeId, Checks, CommitId, Concern, FeedError, FetchSource, ForgeHost, ForgeStack,
-    KnownMerges, KnownPullRequests, MergedBranch, MergedPullRequest, PullRequestNumber,
-    PullRequestSummary, SourceStatus,
+    KnownMerges, KnownPullRequests, MergedBranch, MergedDetails, MergedPullRequest,
+    PullRequestNumber, PullRequestSummary, SourceStatus,
 };
 use serde::{Deserialize, Serialize};
 
@@ -85,6 +85,36 @@ struct KeptMerge {
     number: u64,
     head: String,
     at: DateTime<Utc>,
+    /// No key in what a build before it kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    details: Option<KeptMergeDetails>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct KeptMergeDetails {
+    title: String,
+    base: String,
+    url: String,
+}
+
+impl KeptMergeDetails {
+    fn of(details: &MergedDetails) -> Self {
+        Self {
+            title: details.title.clone(),
+            base: details.base.as_str().to_owned(),
+            url: details.url.clone(),
+        }
+    }
+
+    fn into_details(self) -> Result<MergedDetails, KeptPartError> {
+        Ok(MergedDetails {
+            title: self.title,
+            base: BranchName::new(&self.base).or_raise(|| KeptPartError {
+                part: "base of the merge",
+            })?,
+            url: self.url,
+        })
+    }
 }
 
 impl KeptMerges {
@@ -100,6 +130,7 @@ impl KeptMerges {
                     number: merged.number.get(),
                     head: merged.head.as_str().to_owned(),
                     at: merged.at,
+                    details: merged.details.as_ref().map(KeptMergeDetails::of),
                 })
                 .collect(),
             gone_since: known.gone_since,
@@ -116,6 +147,10 @@ impl KeptMerges {
                     number: PullRequestNumber::new(kept.number).or_raise(not_valid("number"))?,
                     head: CommitId::new(&kept.head).or_raise(not_valid("merged head"))?,
                     at: kept.at,
+                    details: kept
+                        .details
+                        .map(KeptMergeDetails::into_details)
+                        .transpose()?,
                 })
             })
             .collect::<Result<Vec<_>, KeptPartError>>()?;
@@ -434,11 +469,24 @@ mod tests {
                     repository: WIDGETS.parse().expect("a repository"),
                     branch: BranchName::new("feature/login").expect("a branch name"),
                 },
-                pull_requests: vec![MergedPullRequest {
-                    number: PullRequestNumber::new(104).expect("a pull request number"),
-                    head: CommitId::new(HEAD).expect("a commit"),
-                    at: at(8, 45),
-                }],
+                pull_requests: vec![
+                    MergedPullRequest {
+                        number: PullRequestNumber::new(104).expect("a pull request number"),
+                        head: CommitId::new(HEAD).expect("a commit"),
+                        at: at(8, 45),
+                        details: Some(MergedDetails {
+                            title: "add login".into(),
+                            base: BranchName::new("main").expect("a branch name"),
+                            url: "https://example.com/acme/widgets/pull/104".into(),
+                        }),
+                    },
+                    MergedPullRequest {
+                        number: PullRequestNumber::new(103).expect("a pull request number"),
+                        head: CommitId::new(HEAD).expect("a commit"),
+                        at: at(8, 40),
+                        details: None,
+                    },
+                ],
             },
             gone_since: Some(at(9, 0)),
         }]);
@@ -454,7 +502,17 @@ mod tests {
                     "repository": WIDGETS,
                     "branch": "feature/login",
                     "pull_requests": [
-                        { "number": 104, "head": HEAD, "at": "2026-11-30T08:45:00Z" },
+                        {
+                            "number": 104,
+                            "head": HEAD,
+                            "at": "2026-11-30T08:45:00Z",
+                            "details": {
+                                "title": "add login",
+                                "base": "main",
+                                "url": "https://example.com/acme/widgets/pull/104",
+                            },
+                        },
+                        { "number": 103, "head": HEAD, "at": "2026-11-30T08:40:00Z" },
                     ],
                     "gone_since": "2026-11-30T09:00:00Z",
                 }],

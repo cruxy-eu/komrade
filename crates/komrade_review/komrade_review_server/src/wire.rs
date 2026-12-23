@@ -7,7 +7,7 @@ use komrade_review::{
     SourceStatus, StackPlace,
 };
 use komrade_review_api as api;
-use komrade_review_inbox::{Adoption, Attachment, Group, Inbox, Row};
+use komrade_review_inbox::{Adoption, Attachment, CheckoutAt, Group, Inbox, Row};
 
 pub(crate) fn inbox(inbox: &Inbox) -> api::Inbox {
     api::Inbox {
@@ -273,9 +273,23 @@ fn attachment(attachment: &Attachment) -> api::Attachment {
                 ..pull_request(summary)
             })
         }
-        Attachment::MergedPullRequest { number, code } => api::Attachment::MergedPullRequest {
+        Attachment::MergedPullRequest {
+            number,
+            code,
+            checkout,
+            details,
+        } => api::Attachment::MergedPullRequest {
             number: number.get(),
             code: code.clone(),
+            checkout: match checkout {
+                CheckoutAt::MergedCommit => api::CheckoutAt::MergedCommit,
+                CheckoutAt::AnotherCommit => api::CheckoutAt::AnotherCommit,
+            },
+            details: details.as_ref().map(|details| api::MergedDetails {
+                title: details.title.clone(),
+                base: details.base.to_string(),
+                url: details.url.clone(),
+            }),
         },
         Attachment::Stack(place) => api::Attachment::Stack {
             position: place.position,

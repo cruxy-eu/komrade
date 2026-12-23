@@ -144,6 +144,10 @@ pub struct MergedPullRequest {
     /// to after the merge was seen, on public repositories, and is not documented.
     pub head_commit: String,
     pub merged_at: DateTime<Utc>,
+    pub title: String,
+    /// The branch it was merged into.
+    pub base: String,
+    pub url: String,
 }
 
 /// One open pull request, as GitHub has it now.

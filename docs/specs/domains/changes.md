@@ -109,8 +109,8 @@ Review holds a **summary** of every open pull request that concerns me:
 - **Review holds open pull requests only.**
   A pull request that is merged or closed leaves with the next delivery of its forge.
   Its change stays for as long as a worktree has its branch.
-- **Review learns which pull requests were merged from the branches that my checkouts have, and from a branch that something I do asks about**, whoever opened them: the number, the moment, and the commit the head was at, which is not the commit that merged it.
-  It says `PullRequestMerged` once for each, and the inbox does not show them.
+- **Review learns which pull requests were merged from the branches that my checkouts have, and from a branch that something I do asks about**, whoever opened them: the number, the title, the branch it went into, its address, the moment, and the commit the head was at, which is not the commit that merged it.
+  It says `PullRequestMerged` once for each, and the inbox attaches it to [the row of the branch](#what-the-workspaces-state).
   [Archiving a workspace](workspaces.md#the-life-of-a-workspace) needs it.
 - **Review answers whether a change was merged at exactly one commit.**
   When what its forge said before says so, it asks nobody.
@@ -343,9 +343,11 @@ gmq
   Its worktree does not come back as a loose one: with a factory, a worktree whose directory is gone has no row.
 - **A worktree of a factory that is not adopted is listed in the factory too**, in its folder, and its row says that it is not adopted.
   One that is inside the directory of a workspace has a row beside it, `main/nested`.
-- **A row whose worktree is at the commit that was merged names the merged pull request.**
-  It is what tells me which worktrees I can remove, and it says no more than its number.
-  A row with an open pull request names that one alone, and one with a commit after the merge names none.
+- **A row whose branch was merged names the merged pull request**: its number, its title, the branch it went into and its address.
+  It says whether the worktree is at the commit that was merged or at another one, which can hold work that nobody merged.
+  Of several, it is the one that was merged at the commit of the worktree, and else the last one.
+  A row with an open pull request names that one alone.
+  Removing the worktree [asks about work](workspaces.md#removing-a-worktree) all the same.
 - **A workspace that is not finished says so in a badge**: `being made`, `being removed` or `not finished`.
 - **A workspace has one change for each branch of its stack, in each repository it touches.**
   A change is joined to a workspace by its repository and its branch, as a change is joined to any row.
@@ -397,6 +399,10 @@ So the machine watches the files that git writes for them, **while someone follo
 - **A watch can fail or miss something**: the system has a limit, loses count, or a disk goes and comes back.
   The log says so where the system does, and when it lost count everything is read again.
   Refresh is always a way to the truth: it relies on nothing that was heard.
+- **Everything is read again once in ten seconds at most.**
+  HQ asks for a refresh each time its window comes to the front, and with a hundred worktrees that can be a second of work.
+  A refresh within those ten seconds is carried out when they are over, and several of them are one.
+  The watch goes on meanwhile, so a commit shows as soon as ever, and the forges are asked at once.
 - **A clone that I make by hand is not heard of**: nobody watches the directories of a factory for one, so it shows with a refresh or the next search.
 - **Following the inbox does not wake the overview**, on which no local head hangs any more.
   Until it leaves, a worktree outside every factory that I make by hand shows with its next refresh.
@@ -638,6 +644,7 @@ A round starts with one query, which asks for two lists, and for each pull reque
 - **A round reads everything again.**
   The feed holds nothing between two rounds: a pull request that left both lists, or that is not open any more, is not in the next delivery.
 - **After its delivery, a round asks what was merged**, unless it runs only because I select a row: from each branch that a checkout has, that has no open pull request, and that review knows of no merge of at the commit it is at.
+  One whose merge was kept without its title is asked after with them, until its forge has said it: review then says `MergeDescribed`.
   They are asked by their names, 50 in one query, and the newest ten merged pull requests of each are read.
   So a merge is found that happened while the daemon was off, or before komrade knew the branch.
   A merge that is older than those is not known, and nothing is ever taken for merged that was not found.

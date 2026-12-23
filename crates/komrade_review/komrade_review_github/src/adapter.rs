@@ -442,6 +442,9 @@ mod tests {
                 number: NUMBER,
                 head_commit: "1".repeat(40),
                 merged_at,
+                title: "add login".into(),
+                base: "main".into(),
+                url: "https://github.com/acme/widgets/pull/5".into(),
             }],
         }]));
 

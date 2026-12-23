@@ -46,6 +46,12 @@ pub enum ReviewEvent {
         head: CommitId,
         at: Timestamp,
     },
+    /// What a merged pull request of the change is called and where it went is known now. It was merged before, and was
+    /// kept by a build that did not keep this.
+    MergeDescribed {
+        change: ChangeId,
+        pull_request: PullRequestNumber,
+    },
     /// The change is compared with another branch now, or with none that anyone knows, so a stack may have moved.
     BaseChanged {
         change: ChangeId,

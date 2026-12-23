@@ -11,7 +11,7 @@ use komrade_review::{
 };
 
 use crate::names::{GroupId, RowId};
-use crate::row::{Adoption, Attachment, StatedRow};
+use crate::row::{Adoption, Attachment, CheckoutAt, StatedRow};
 
 /// One row of the inbox. Its name and its title are all it needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -420,16 +420,23 @@ impl Arranged<'_, '_> {
         attachments
     }
 
-    /// The pull request that merged `change` at the commit that the checkout of `stated` is at. An open one says more.
+    /// The pull request that merged `change`, and whether it did so at the commit that the checkout of `stated` is at. An
+    /// open one says more.
     fn merged(&self, stated: &StatedRow, change: &ChangeId) -> Option<Attachment> {
         if self.pull_request(change).is_some() {
             return None;
         }
         let head = stated.head.as_ref()?;
-        let merged = self.changes.merged_at(change, &head.commit)?;
+        let of_branch = self.changes.merged(change)?;
+        let (merged, checkout) = match of_branch.at(&head.commit) {
+            Some(merged) => (merged, CheckoutAt::MergedCommit),
+            None => (of_branch.newest()?, CheckoutAt::AnotherCommit),
+        };
         Some(Attachment::MergedPullRequest {
             number: merged.number,
             code: self.codes.get(&change.repository).cloned(),
+            checkout,
+            details: merged.details.clone(),
         })
     }
 

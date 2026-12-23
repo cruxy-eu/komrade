@@ -11,6 +11,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use komrade_git::{GitBackend, GitoxideBackend, HeadWatch, HeadsChange};
 use komrade_kernel::{RemoteUrlError, Repository, SessionId, WorkspaceAddress};
@@ -22,6 +23,7 @@ use komrade_session::{Place, Session};
 use komrade_tmux::TmuxSession;
 use komrade_workspaces::{Contents, FoundWorktree, Tree};
 use tokio::sync::{Mutex, watch};
+use tokio::time::Instant;
 
 use crate::events::EventBus;
 use crate::outside::{Outside, OutsideNews};
@@ -61,6 +63,10 @@ pub(crate) fn sessions_of(client: Arc<Client<DefaultContext>>) -> ReadSessions {
         Ok((sessions.records().to_vec(), tmux.unwrap_or_default()))
     })
 }
+
+/// How long after everything was read again it is not, whoever asks. HQ asks each time its window comes to the front, and
+/// with many worktrees that is a second of work for the disk. What is asked meanwhile is done when this is over.
+const READ_AGAIN_AFTER: Duration = Duration::from_secs(10);
 
 /// Whether anybody looks at the rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,6 +119,8 @@ struct Watch {
     sessions: watch::Receiver<()>,
     attention: watch::Receiver<Attention>,
     asked: watch::Receiver<()>,
+    /// Before then nobody who asks is heard.
+    asked_from: Instant,
     outside: Outside,
     outside_news: OutsideNews,
     /// The branches of the clones, while someone looks.
@@ -206,6 +214,7 @@ impl CheckoutReporter {
                 sessions: sessions_changed,
                 attention: looks,
                 asked: asks,
+                asked_from: Instant::now(),
                 outside: Outside::new(cache),
                 outside_news: OutsideNews::of(events),
                 heads: None,
@@ -226,6 +235,7 @@ impl CheckoutReporter {
         if woken == Woken::Asked {
             // One that failed, or whose disk went and came back, is not to be told from one where nothing happens.
             watch.heads = None;
+            watch.asked_from = Instant::now() + READ_AGAIN_AFTER;
         }
         let as_of = chrono::Utc::now();
         let tree = Arc::clone(&watch.tree.borrow_and_update());
@@ -319,7 +329,7 @@ impl Watch {
                 () = self.outside_news.changed() => return Woken::Told,
                 // The reporter holds the senders, so none of them is ever gone.
                 _ = self.tree.changed() => return Woken::Told,
-                _ = self.asked.changed() => return Woken::Asked,
+                () = asked(&mut self.asked, self.asked_from) => return Woken::Asked,
                 _ = self.sessions.changed(), if attention == Attention::Someone => {
                     return Woken::Told;
                 }
@@ -331,6 +341,13 @@ impl Watch {
             }
         }
     }
+}
+
+/// Waits until someone asks, or asked before `from` and that is past.
+async fn asked(asked: &mut watch::Receiver<()>, from: Instant) {
+    tokio::time::sleep_until(from).await;
+    // The reporter holds the sender.
+    let _ = asked.changed().await;
 }
 
 /// What moved in the clones that are watched, when any are.
@@ -579,8 +596,6 @@ pub(crate) fn branch(
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use chrono::TimeZone;
     use komrade_workspaces::{Discovered, FactoryStatus, FactoryTree, WorktreeKind};
 
@@ -818,7 +833,7 @@ mod tests {
         assert!(misses_a_worktree(&found_at(&[&clone, &login])));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn whoever_asks_has_all_heads_read_again_also_at_rest_and_the_same_rows_are_not_stated() {
         let dir = tempfile::tempdir().unwrap();
         let clone = dir.path().canonicalize().unwrap().join("main");
@@ -836,6 +851,8 @@ mod tests {
 
         commit(&clone);
         reporter.read_again().await;
+        let at_once = tokio::time::timeout(Duration::from_secs(5), reporter.next()).await;
+        assert!(at_once.is_err(), "it was read a moment before");
         assert_eq!(heads_in(&soon(&reporter).await), on("main", &clone));
     }
 

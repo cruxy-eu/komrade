@@ -948,22 +948,25 @@ impl Review {
         self.told_by(host, outputs, |known| {
             for (branch, commits) in found {
                 let change = branch.change.clone();
-                learned.extend(
-                    known
-                        .found(branch, &commits)
-                        .into_iter()
-                        .map(|merged| (change.clone(), merged)),
-                );
+                learned.push((change, known.found(branch, &commits)));
             }
         });
-        outputs.extend(learned.into_iter().map(|(change, merged)| {
-            Output::Emit(ReviewEvent::PullRequestMerged {
-                change,
-                pull_request: merged.number,
-                head: merged.head,
-                at: merged.at,
-            })
-        }));
+        for (change, learned) in learned {
+            outputs.extend(learned.merged.into_iter().map(|merged| {
+                Output::Emit(ReviewEvent::PullRequestMerged {
+                    change: change.clone(),
+                    pull_request: merged.number,
+                    head: merged.head,
+                    at: merged.at,
+                })
+            }));
+            outputs.extend(learned.described.into_iter().map(|pull_request| {
+                Output::Emit(ReviewEvent::MergeDescribed {
+                    change: change.clone(),
+                    pull_request,
+                })
+            }));
+        }
     }
 
     /// Answers from what is known when that says that `commit` was merged, and asks the forge otherwise.
@@ -1054,7 +1057,8 @@ impl Review {
     /// branches to look for merges of, when they are not the ones it was handed last.
     ///
     /// A branch is looked for until a pull request is known that was merged at the commit it is at. One that
-    /// several checkouts have is looked for until that holds for each of them.
+    /// several checkouts have is looked for until that holds for each of them. One whose merge was kept without its
+    /// details is looked for once more with the others.
     fn follow_up_merges(&mut self, now: Timestamp, outputs: &mut Vec<Output>) {
         if self.stated.is_empty() {
             // No source of checkouts said anything yet, so nothing is known to be gone.
@@ -1080,7 +1084,7 @@ impl Review {
                         .merged_from(&branch.change)
                         .zip(branch.head.as_ref())
                         .and_then(|(merged, local)| merged.at(&local.commit));
-                    merged.is_none()
+                    merged.is_none_or(|merged| merged.details.is_none())
                 })
                 .map(|branch| branch.change.clone())
                 .collect();

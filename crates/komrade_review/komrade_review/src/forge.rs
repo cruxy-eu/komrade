@@ -34,6 +34,14 @@ pub struct KnownMerges {
     pub gone_since: Option<Timestamp>,
 }
 
+/// What was not known of the merges of a branch, among those that are kept.
+#[derive(Debug, Default)]
+pub(crate) struct Learned {
+    pub(crate) merged: Vec<MergedPullRequest>,
+    /// The ones that were held, and have their details now.
+    pub(crate) described: Vec<PullRequestNumber>,
+}
+
 impl KnownPullRequests {
     /// What the forge of `host` last delivered, and how the last question to it ended: a root as it was kept.
     ///
@@ -84,20 +92,30 @@ impl KnownPullRequests {
     ///
     /// The last [`KEPT_MERGES`](Self::KEPT_MERGES) to merge are kept, and every one that was merged at one of
     /// `checked_out`, the commits that checkouts of the branch are at and the ones that someone asks about now.
-    /// Returns what is kept and was not held before.
+    ///
+    /// One that was held without its [details](MergedPullRequest::details) gets them.
     pub(crate) fn found(
         &mut self,
         branch: MergedBranch,
         checked_out: &BTreeSet<CommitId>,
-    ) -> Vec<MergedPullRequest> {
+    ) -> Learned {
         if ForgeHost::of(&branch.change.repository) != self.host {
-            return Vec::new();
+            return Learned::default();
         }
-        let held = self
+        let mut held = self
             .merges
             .remove(&branch.change)
             .map(|known| known.branch.pull_requests)
             .unwrap_or_default();
+        let mut described = Vec::new();
+        for merged in held.iter_mut().filter(|it| it.details.is_none()) {
+            let same = branch
+                .pull_requests
+                .iter()
+                .find(|it| it.number == merged.number);
+            merged.details = same.and_then(|it| it.details.clone());
+            described.extend(merged.details.is_some().then_some(merged.number));
+        }
         let is_held = |found: &MergedPullRequest| held.iter().any(|it| it.number == found.number);
         let mut kept = held.clone();
         kept.extend(
@@ -112,7 +130,8 @@ impl KnownPullRequests {
             newer += 1;
             newer <= Self::KEPT_MERGES || checked_out.contains(&merged.head)
         });
-        let learned = kept.iter().filter(|it| !is_held(it)).cloned().collect();
+        described.retain(|number| kept.iter().any(|it| it.number == *number));
+        let merged = kept.iter().filter(|it| !is_held(it)).cloned().collect();
         if !kept.is_empty() {
             self.merges.insert(
                 branch.change.clone(),
@@ -125,7 +144,7 @@ impl KnownPullRequests {
                 },
             );
         }
-        learned
+        Learned { merged, described }
     }
 
     /// Checkouts have `branches`, and no other: notes since when each other one is gone, and lets go of what was

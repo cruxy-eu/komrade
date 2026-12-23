@@ -9,9 +9,9 @@ mod common;
 
 use common::{DEFAULT_BRANCH, HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
-    ChangeId, CommitId, FeedError, Input, KnownPullRequests, MergedAt, MergedBranch,
-    MergedPullRequest, MergesFound, Output, PullRequestNumber, RequestId, Review, ReviewConfig,
-    ReviewEvent, StatedBranch,
+    BranchName, ChangeId, CommitId, FeedError, Input, KnownPullRequests, MergedAt, MergedBranch,
+    MergedDetails, MergedPullRequest, MergesFound, Output, PullRequestNumber, RequestId, Review,
+    ReviewConfig, ReviewEvent, StatedBranch,
 };
 
 const BRANCH: &str = "feature/one";
@@ -37,6 +37,11 @@ fn merged(scene: &Scene, number: u64, head: &str) -> MergedPullRequest {
         number: PullRequestNumber::new(number).unwrap(),
         head: CommitId::new(head).unwrap(),
         at: scene.at(MERGED),
+        details: Some(MergedDetails {
+            title: "add login".into(),
+            base: BranchName::new("main").unwrap(),
+            url: "https://github.com/acme/widgets/pull/5".into(),
+        }),
     }
 }
 
@@ -131,6 +136,41 @@ fn a_merge_is_said_once_with_the_head_it_was_merged_at_and_the_next_run_knows_it
         Some(&merged(&scene, NUMBER, HEAD))
     );
     assert!(next_run.changes().merges().eq(of_the_branch.as_ref()));
+}
+
+#[test]
+fn a_merge_that_was_kept_without_its_details_is_asked_after_with_the_others_until_it_has_them() {
+    let scene = Scene::new();
+    let mut review = run(&scene);
+    let complete = merged(&scene, NUMBER, HEAD);
+    let of_before = MergedPullRequest {
+        details: None,
+        ..complete.clone()
+    };
+
+    let kept_so = review.handle(found(&scene, vec![of_before]), scene.at(4));
+    assert_eq!(
+        looked_for(&kept_so),
+        [] as [Vec<ChangeId>; 0],
+        "it still is"
+    );
+    let answer = found(&scene, vec![complete.clone()]);
+    let described = review.handle(answer.clone(), scene.at(5));
+
+    assert_eq!(said(&described), [0; 0], "it was merged once");
+    let event = Output::Emit(ReviewEvent::MergeDescribed {
+        change: one(&scene),
+        pull_request: complete.number,
+    });
+    assert!(described.contains(&event), "{described:?}");
+    assert_eq!(looked_for(&described), [Vec::new()]);
+    assert!(kept(&described).is_some());
+    let head = CommitId::new(HEAD).unwrap();
+    assert_eq!(
+        review.changes().merged_at(&one(&scene), &head),
+        Some(&complete)
+    );
+    assert_eq!(review.handle(answer, scene.at(6)), []);
 }
 
 #[test]

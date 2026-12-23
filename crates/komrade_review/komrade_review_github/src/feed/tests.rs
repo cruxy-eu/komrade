@@ -669,6 +669,9 @@ fn a_round_ends_with_one_question_about_the_branches_that_have_no_open_pull_requ
                     number: 5,
                     head_commit: HEAD.into(),
                     merged_at: github.at(-1),
+                    title: "add login".into(),
+                    base: "main".into(),
+                    url: "https://github.com/acme/widgets/pull/5".into(),
                 }],
             }]),
         },
@@ -685,6 +688,11 @@ fn a_round_ends_with_one_question_about_the_branches_that_have_no_open_pull_requ
                     number: PullRequestNumber::new(5).unwrap(),
                     head: CommitId::new(HEAD).unwrap(),
                     at: github.at(-1),
+                    details: Some(komrade_review::MergedDetails {
+                        title: "add login".into(),
+                        base: BranchName::new("main").unwrap(),
+                        url: "https://github.com/acme/widgets/pull/5".into(),
+                    }),
                 }],
             }],
         })]

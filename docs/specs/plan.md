@@ -337,7 +337,7 @@ Built so far, of the inbox:
 - Every row of a worktree in a factory comes from the tree of the workspaces, and none from the overview.
   The rows of what is in no factory still do, in one module of `komrade_daemon`, `outside`, which goes with the overview and `[projects]`.
 - [What wakes the rows](domains/changes.md#what-wakes-the-rows): while someone follows the inbox, the machine watches the branches of its clones.
-- A row whose worktree is at the commit that was merged [names the merged pull request](domains/changes.md#what-the-workspaces-state), which the picker needs to mark it.
+- A row whose branch was merged [names the merged pull request](domains/changes.md#what-the-workspaces-state), which the picker needs to show, find and mark it.
 
 Depends on: A5.
 

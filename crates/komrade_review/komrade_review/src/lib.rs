@@ -47,7 +47,7 @@ pub use komrade_review_diff::FileStatus;
 pub use marks::{ChangeMarks, CommitsSince, ReadState, SinceMark};
 pub use pull_request::{
     Checks, Concern, Delivery, FeedNews, FetchSource, ForgeStack, MergedAt, MergedBranch,
-    MergedPullRequest, MergesFound, PullRequestId, PullRequestSummary,
+    MergedDetails, MergedPullRequest, MergesFound, PullRequestId, PullRequestSummary,
 };
 pub use request::{Answer, MarkError, RefreshError, Request, RequestId};
 pub use review::{Changes, Input, Output, Review, ReviewConfig};

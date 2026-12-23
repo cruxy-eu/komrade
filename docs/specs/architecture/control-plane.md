@@ -421,7 +421,9 @@ flowchart LR
 The inbox is generic: a row has a name, a title, badges, rows under it and whatever is attached to it, and it needs nothing attached.
 An attachment says its `kind`, and a client reads one of a kind it does not know as unknown, so a newer daemon can attach more.
 An attachment is a thing: a worktree, a session, a branch, a pull request, the place of a branch in its stack.
-The pull request that merged the branch at exactly the commit of the worktree is one too, `{ "kind": "merged-pull-request", "number": 12, "code": "wd" }`, with no `code` when its repository has none, and only on a row with no open pull request.
+The pull request that merged the branch is one too, only on a row with no open pull request: `{ "kind": "merged-pull-request", "number": 12, "code": "wd", "checkout": "merged-commit", "details": { "title": "add login", "base": "main", "url": "https://…" } }`.
+Its `checkout` is `merged-commit` when the worktree is at exactly the commit that was merged, and `another-commit` otherwise.
+It has no `code` when its repository has none, and no `details` until its forge said them.
 A session says its ID, and its `name`: what its tmux session is called, as tmux and the session picker show it, `gmq/main`.
 A daemon that names none sends no `name`, or `null`, and the app shows the ID.
 A message holds a whole group, because a stack is only right as a whole: a row that moves under another changes two trees at once.

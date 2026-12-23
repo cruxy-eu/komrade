@@ -4,11 +4,20 @@ use std::path::PathBuf;
 
 use komrade_kernel::{RepositoryCode, SessionId};
 use komrade_review::{
-    BranchName, BranchesStated, ChangeId, LocalHead, PullRequestNumber, PullRequestSummary,
-    StackPlace, StatedBranch, Timestamp,
+    BranchName, BranchesStated, ChangeId, LocalHead, MergedDetails, PullRequestNumber,
+    PullRequestSummary, StackPlace, StatedBranch, Timestamp,
 };
 
 use crate::names::{GroupId, RowId};
+
+/// Where a checkout is next to a pull request that merged its branch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckoutAt {
+    /// At the commit that was merged: nothing of it is lost with the checkout.
+    MergedCommit,
+    /// At another one. It can hold commits that nobody merged.
+    AnotherCommit,
+}
 
 /// Something a row is about. A row needs none, and may have several, of any kind.
 ///
@@ -32,11 +41,14 @@ pub enum Attachment {
         summary: Box<PullRequestSummary>,
         code: Option<RepositoryCode>,
     },
-    /// The pull request that merged the row's branch at exactly the commit that its checkout is at, with the code of
-    /// its repository when a factory gives it one. A row with an open pull request has none.
+    /// The pull request that merged the row's branch, with the code of its repository when a factory gives it one: the
+    /// one that was merged at the commit of the row's checkout, else the last one. A row with an open pull request has
+    /// none.
     MergedPullRequest {
         number: PullRequestNumber,
         code: Option<RepositoryCode>,
+        checkout: CheckoutAt,
+        details: Option<MergedDetails>,
     },
     /// The place of the row's branch in its stack. A branch that is in no stack has none.
     Stack(StackPlace),
