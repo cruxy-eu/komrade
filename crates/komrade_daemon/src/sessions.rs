@@ -194,8 +194,16 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
         going: Vec<PathBuf>,
     ) -> Result<(), EndAllError> {
         let places = places_from(places);
+        // It goes with this future, when whoever asked stops waiting for it.
+        let waiting = Arc::new(());
+        let asked = Arc::downgrade(&waiting);
+        let is_awaited = move || asked.strong_count() > 0;
         let ended = self
-            .change(|client| async move { client.end_all_of(workspace, places, going).await })
+            .change(|client| async move {
+                client
+                    .end_all_of(workspace, places, going, is_awaited)
+                    .await
+            })
             .await
             .map_err(|reason| EndAllError { reason })?
             .map_err(|error| EndAllError {
@@ -406,6 +414,39 @@ pub(crate) mod tests {
     /// The tmux sessions that a terminal was switched to.
     fn switched(sessions: &MachineSessions<Sessions>) -> Vec<PtyName> {
         sessions.client.pty().unwrap().switches()
+    }
+
+    #[test]
+    fn no_session_ends_for_a_workspace_that_nobody_waits_for_any_more() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let worktree = dir.path().join("one");
+            let pty = MockPtyBackend::new().with_alive_at(&worktree, TMUX);
+            let sessions = machine(&dir, pty).await;
+            let workspace: WorkspaceAddress = "widgets/one".parse().unwrap();
+            let place = api::Place::Workspace {
+                workspace: workspace.clone(),
+            };
+            // As a tmux that hangs: the one thread that may wait is taken.
+            let (recovers, hangs) = std::sync::mpsc::channel::<()>();
+            let hanging = tokio::task::spawn_blocking(move || hangs.recv());
+
+            let ending = sessions.end_all_of(workspace, [(worktree, place)].into(), vec![]);
+            let ended = tokio::time::timeout(std::time::Duration::from_millis(50), ending).await;
+            recovers.send(()).unwrap();
+            hanging.await.unwrap().unwrap();
+            // It waits for that thread too, so what was asked before is done.
+            let seen = sessions.list().await.unwrap();
+
+            assert!(ended.is_err());
+            assert_eq!(seen.sessions.len(), 1);
+            assert_eq!(seen.sessions[0].state, api::TerminalState::Live);
+        });
     }
 
     #[tokio::test]

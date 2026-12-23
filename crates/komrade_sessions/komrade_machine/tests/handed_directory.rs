@@ -9,6 +9,7 @@ use komrade_session::{
     Place, SessionName, TerminalName, TerminalState, Terminals, WorkspaceAddress,
 };
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn name(name: &str) -> SessionName {
     SessionName::new(name).unwrap()
@@ -275,7 +276,9 @@ async fn every_session_of_a_workspace_ends_and_the_others_and_mine_go_on() {
         .unwrap();
 
     let ended = client
-        .end_all_of(login(), BTreeMap::new(), vec![started.path.clone()])
+        .end_all_of(login(), BTreeMap::new(), vec![started.path.clone()], || {
+            true
+        })
         .await
         .unwrap();
 
@@ -304,13 +307,45 @@ async fn a_session_ends_with_the_workspace_whose_directory_it_is_in_now_and_with
     // Somebody else's checkout is there now, whatever was stated of it before.
     let of_others = BTreeMap::from([(started.path.clone(), Place::Free)]);
 
-    let nowhere = client.end_all_of(login(), BTreeMap::new(), vec![]).await;
-    let not_its_own = client.end_all_of(login(), of_others, vec![]).await;
-    let ended = client.end_all_of(login(), in_login, going).await.unwrap();
+    let nowhere = client
+        .end_all_of(login(), BTreeMap::new(), vec![], || true)
+        .await;
+    let not_its_own = client.end_all_of(login(), of_others, vec![], || true).await;
+    let ended = client
+        .end_all_of(login(), in_login, going, || true)
+        .await
+        .unwrap();
 
     assert!(nowhere.unwrap().is_empty());
     assert!(not_its_own.unwrap().is_empty());
     assert_eq!(ended.len(), 1);
+}
+
+#[tokio::test]
+async fn no_further_session_ends_once_nobody_waits_for_it() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+    for called in ["one", "two"] {
+        let opts = StartInDirectoryOpts {
+            place: at_login(),
+            name: Some(name(called)),
+            ..notes(&repo)
+        };
+        started(&client, opts).await;
+    }
+    let asked = AtomicUsize::new(0);
+    let for_the_first = || asked.fetch_add(1, Ordering::Relaxed) == 0;
+
+    let ended = client
+        .end_all_of(login(), BTreeMap::new(), vec![], for_the_first)
+        .await;
+
+    assert!(ended.is_err());
+    let left = client.sessions_now().await.unwrap();
+    let [left_alone] = left.records() else {
+        panic!("one ended, and not both: {:?}", left.records());
+    };
+    assert_eq!(left.state_of(left_alone), TerminalState::Live);
 }
 
 #[tokio::test]

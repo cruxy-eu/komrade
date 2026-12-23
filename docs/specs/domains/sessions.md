@@ -78,7 +78,7 @@ A session lives in one of three places, and its place never changes, but for one
   That place is then kept with the session, so whoever reads the record knows it, also without a daemon.
   Until it is kept, the daemon goes by what the host told it, and tries again, ever longer apart up to a minute.
   Keeping a place changes nothing else of the record, and never brings back one that was removed meanwhile.
-  While the records are files, the CLI and the daemon can still write one at the same moment, so a session that is opened just then can lose its kept place until the host tells `sessions` the places again.
+  While the records are files, the CLI and the daemon can still write one at the same moment, so a session that is opened just then can lose its kept place until the host tells `sessions` the places again, and one that is removed just then can come back.
   A session that a worktree was made for is in a workspace only when that worktree is the workspace, and not when it lies somewhere below one: its worktree is then still its own.
 - **A session that comes along when a worktree is adopted keeps the name of its running tmux session until its terminal is started again.**
   Tom decided it on 2026-12-22.

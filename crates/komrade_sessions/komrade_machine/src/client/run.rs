@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use chrono::Utc;
 use komrade_session::{
-    Answer, EnterLobby, Input, LiveTerminals, Output, Place, Request, SessionStore,
-    SessionStoreError, Sessions, Sight, Terminals, Ticket,
+    Answer, EndTerminalError, EnterLobby, Input, LiveTerminals, Output, Place, Request,
+    SessionStore, SessionStoreError, Sessions, Sight, Terminals, Ticket,
 };
 
 use crate::client::Context;
@@ -79,6 +79,16 @@ impl<'a, C: Context> Run<'a, C> {
 
     /// Asks the sessions `request`, and carries out what they return until they answer it.
     pub(crate) async fn ask(&mut self, request: Request) -> Result<Answer, NotAnswered> {
+        self.ask_while(request, || true).await
+    }
+
+    /// The same, but ends no terminal any more once `is_awaited` says that nobody waits for the answer: that terminal
+    /// did not end, then.
+    pub(crate) async fn ask_while(
+        &mut self,
+        request: Request,
+        is_awaited: impl Fn() -> bool + Send + Sync,
+    ) -> Result<Answer, NotAnswered> {
         self.tickets += 1;
         let ticket = Ticket(self.tickets);
         let store = self.context.sessions();
@@ -133,7 +143,14 @@ impl<'a, C: Context> Run<'a, C> {
                     result: terminals.rename(&from, &to).await,
                 },
                 Output::End { ticket, name } => {
-                    let result = terminals.end(&name).await;
+                    let result = if is_awaited() {
+                        terminals.end(&name).await
+                    } else {
+                        Err(EndTerminalError {
+                            name,
+                            reason: "nobody waits for its end any more".to_owned(),
+                        })
+                    };
                     if let Err(error) = &result {
                         tracing::debug!(%error, "a terminal did not end");
                     }

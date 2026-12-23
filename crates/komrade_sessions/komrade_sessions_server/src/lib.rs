@@ -156,7 +156,8 @@ pub trait SessionsContext: Send + Sync + 'static {
     /// goes on.
     ///
     /// `places` says whose each directory of the workspace is now, and counts over what was stated before. `going` are
-    /// the directories that go next.
+    /// the directories that go next. When this is dropped, a session that is being ended may still end, and no other
+    /// is begun.
     ///
     /// # Errors
     ///

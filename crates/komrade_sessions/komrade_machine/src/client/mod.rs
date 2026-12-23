@@ -307,17 +307,19 @@ impl<C: Context> Client<C> {
     /// while another session is in one of the directories `going`, which go next. This removes none of them, and a
     /// terminal that I started there by hand goes on.
     ///
-    /// `places` says whose each directory of the workspace is now, and counts over what was stated before.
+    /// `places` says whose each directory of the workspace is now, and counts over what was stated before. Once
+    /// `is_awaited` says that nobody waits any more, no further session is ended.
     pub async fn end_all_of(
         &self,
         workspace: komrade_session::WorkspaceAddress,
         places: std::collections::BTreeMap<PathBuf, komrade_session::Place>,
         going: Vec<PathBuf>,
+        is_awaited: impl Fn() -> bool + Send + Sync,
     ) -> std::result::Result<Vec<Session>, EndAllError> {
         let mut known = self.places();
         known.extend(handed::resolved(places));
         let going = handed::resolved_too(going);
-        handed::end_all_of(&self.context, known, workspace, going).await
+        handed::end_all_of(&self.context, known, workspace, going, is_awaited).await
     }
 
     /// The sessions of this machine as they are now, with what tmux and the disk say of them: what is kept is read

@@ -377,7 +377,7 @@ stateDiagram-v2
     The sessions that ended before it stay ended.
   - They have 30 seconds to end, so a tmux that hangs holds up nothing for good.
     After that the workspace stays with its worktrees, and trying again goes on from there.
-    A session that komrade was ending by then may still end.
+    A session that komrade was ending by then may still end, and it ends no other.
   - What changes in a worktree after komrade looked can still stop the end, and its sessions have ended by then.
   - Trying again ends the sessions that were started since, too.
   - What runs in a checkout of somebody else, which is where a worktree of the workspace was to be, is not part of it, and goes on.
