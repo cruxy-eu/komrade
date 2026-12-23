@@ -5,10 +5,10 @@ use std::path::PathBuf;
 
 use komrade_fleet::{
     Answer, ChangeFactoryError, DeclareFactoryError, DirectoryStoreError, Factory, FactoryChange,
-    FactoryDir, FactoryDirsError, Fleet, FleetDirectory, FleetEvent, FoundClone, Input,
-    NamedRepositories, Output, RemoveFactoryError, Request, RequestId,
+    FactoryDir, FactoryDirsError, FactoryWorkspacesError, Fleet, FleetDirectory, FleetEvent,
+    FoundClone, Input, NamedRepositories, Output, RemoveFactoryError, Request, RequestId,
 };
-use komrade_kernel::{FactoryName, MachineName, Repository};
+use komrade_kernel::{FactoryName, MachineName, Repository, WorkspaceAddress};
 
 fn name(text: &str) -> FactoryName {
     FactoryName::new(text).expect("a factory name")
@@ -203,6 +203,10 @@ fn a_change_that_is_not_kept_is_refused_and_changes_nothing() {
             factory: name("kp"),
         },
     ));
+    fleet.handle(Input::WorkspacesTold {
+        id,
+        left: Ok(BTreeSet::new()),
+    });
     let answered = fleet.handle(Input::Saved {
         id,
         saved: Err(lost.clone()),
@@ -315,7 +319,7 @@ fn a_request_waits_until_the_one_before_it_is_answered() {
                 Output::Emit(FleetEvent::DirectoryStated { .. }),
                 Output::Answer { .. },
                 Output::Search { .. },
-                Output::Save { id: Some(id), .. },
+                Output::AskWorkspaces { id, .. },
             ] if *id == RequestId::new(2)
         ),
         "{then:?}"
@@ -416,5 +420,111 @@ fn a_default_set_is_kept_until_it_is_changed_and_is_of_the_factory() {
             NamedRepositories::default(),
             vec!["github.com/cruxy-eu/website".to_owned()]
         )
+    );
+}
+
+#[test]
+fn a_factory_goes_once_no_workspace_is_left_in_it() {
+    let id = RequestId::new(1);
+    let remove = || {
+        asked(
+            1,
+            Request::RemoveFactory {
+                factory: name("kp"),
+            },
+        )
+    };
+    let inbox: WorkspaceAddress = "komrade/fix-inbox".parse().expect("an address");
+    let authz: WorkspaceAddress = "komrade/0.19/authz".parse().expect("an address");
+    let unread = FactoryWorkspacesError {
+        reason: "the disk is broken".into(),
+    };
+    let refused_with = |left| {
+        let mut fleet = fleet();
+        let before = fleet.clone();
+        let asking = fleet.handle(remove());
+        let answered = fleet.handle(Input::WorkspacesTold { id, left });
+        assert_eq!(
+            asking,
+            [Output::AskWorkspaces {
+                id,
+                factory: name("komrade")
+            }]
+        );
+        assert_eq!(fleet, before);
+        match answered.as_slice() {
+            [
+                Output::Answer {
+                    answer: Answer::FactoryRemoved(Err(error)),
+                    ..
+                },
+            ] => error.clone(),
+            other => panic!("not refused: {other:?}"),
+        }
+    };
+
+    let with_two = refused_with(Ok([inbox.clone(), authz.clone()].into()));
+    let not_known = refused_with(Err(unread.clone()));
+    let mut empty = fleet();
+    empty.handle(remove());
+    let saving = empty.handle(Input::WorkspacesTold {
+        id,
+        left: Ok(BTreeSet::new()),
+    });
+
+    assert_eq!(
+        with_two,
+        RemoveFactoryError::HasWorkspaces {
+            factory: name("komrade"),
+            workspaces: [inbox, authz].into(),
+        }
+    );
+    let said = with_two.to_string();
+    for named in ["`komrade/fix-inbox`", "`komrade/0.19/authz`", "no command"] {
+        assert!(said.contains(named), "{said}");
+    }
+    assert_eq!(
+        not_known,
+        RemoveFactoryError::WorkspacesNotKnown {
+            factory: name("komrade"),
+            error: unread,
+        }
+    );
+    assert!(
+        matches!(saving.as_slice(), [Output::Save { id: Some(_), directory }]
+            if directory.factory(&name("komrade")).is_none()),
+        "{saving:?}"
+    );
+}
+
+#[test]
+fn a_repository_that_is_not_named_any_more_stays_the_factory_s_while_a_worktree_of_it_is_there() {
+    let mut fleet = fleet();
+    fleet.handle(Input::Searched {
+        directory: dir("/git/cruxy/komrade"),
+        clones: BTreeSet::from([clone(
+            "/git/cruxy/komrade/fix-inbox",
+            "github.com/cruxy-eu/komrade",
+        )]),
+    });
+
+    fleet.handle(asked(
+        1,
+        Request::ChangeFactory {
+            factory: name("kp"),
+            change: FactoryChange {
+                repositories: Some(NamedRepositories::default()),
+                ..FactoryChange::default()
+            },
+        },
+    ));
+    let id = RequestId::new(1);
+    fleet.handle(Input::Saved { id, saved: Ok(()) });
+
+    let factory = fleet.directory().factory(&name("kp")).expect("a factory");
+    assert_eq!(factory.repositories(), &NamedRepositories::default());
+    assert_eq!(
+        repositories_of(&fleet, "komrade"),
+        ["github.com/cruxy-eu/komrade"]
     );
 }

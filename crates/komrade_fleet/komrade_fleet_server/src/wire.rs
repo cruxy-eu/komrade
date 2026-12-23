@@ -214,6 +214,19 @@ pub(crate) fn remove_error(error: fleet::RemoveFactoryError) -> api::RemoveFacto
         fleet::RemoveFactoryError::UnknownFactory { name } => {
             api::RemoveFactoryError::UnknownFactory { name }
         }
+        fleet::RemoveFactoryError::HasWorkspaces {
+            factory,
+            workspaces,
+        } => api::RemoveFactoryError::HasWorkspaces {
+            factory,
+            workspaces: workspaces.into_iter().collect(),
+        },
+        fleet::RemoveFactoryError::WorkspacesNotKnown { factory, error } => {
+            api::RemoveFactoryError::WorkspacesNotKnown {
+                factory,
+                reason: error.reason,
+            }
+        }
         fleet::RemoveFactoryError::NotKept { error } => api::RemoveFactoryError::NotKept {
             reason: error.reason,
         },

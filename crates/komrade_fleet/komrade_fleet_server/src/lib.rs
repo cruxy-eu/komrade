@@ -9,10 +9,12 @@
 //! is another one in it, each under the next revision. It makes the directory of a factory and saves the fleet
 //! directory when the fleet says so, and hands back how that went: an operation is answered once its change is kept,
 //! and refused when it could not be.
+//! Before it removes a factory, it asks the [`FactoryWorkspaces`] it is handed what is left in it.
 //! It searches the directories of the factories for clones on tasks of their own, as it starts and when a factory
 //! gets another directory, so nothing waits for a search. What one finds is published as it comes in.
 //! A store that cannot load leaves the feature unavailable: nothing is answered and no snapshot is given, so a
 //! directory that a store cannot read is never replaced by a new one.
+//! However the task ends, the publisher of the live state closes with it.
 //!
 //! | Type | Is |
 //! |---|---|
@@ -33,8 +35,8 @@ use std::sync::Arc;
 use komrade_control_api::{Revision, RunId, Snapshot};
 use komrade_control_server::{FeatureServer, Publisher, Reply, SnapshotError, SnapshotResult};
 use komrade_fleet::{
-    Answer, DirectoryStore, FactoryDir, FactoryDirs, Fleet, FleetDirectory, FleetEvent,
-    FleetStores, FoundClone, Input, Output, RequestId,
+    Answer, DirectoryStore, FactoryDir, FactoryDirs, FactoryWorkspaces, Fleet, FleetDirectory,
+    FleetEvent, FleetStores, FoundClone, Input, Output, RequestId,
 };
 use komrade_fleet_api::{
     ChangeFactory, DeclareFactory, Directory, DirectoryChange, FleetOperation, RemoveFactory,
@@ -93,14 +95,21 @@ enum Message {
 impl FleetServer {
     /// Starts the task that owns the fleet over `context`, on the runtime that the caller runs on.
     ///
+    /// The `workspaces` are not in the context, because another feature fills them.
+    ///
     /// The snapshots of its live state name `run`, the run of the daemon.
     /// Its events come out of the [`FleetEvents`] it returns.
-    pub fn start<C: FleetContext>(context: C, run: RunId) -> (Self, FleetEvents) {
+    pub fn start<C: FleetContext>(
+        context: C,
+        workspaces: impl FactoryWorkspaces + 'static,
+        run: RunId,
+    ) -> (Self, FleetEvents) {
         let (messages, inbox) = mpsc::unbounded_channel();
         let (emitted, events) = mpsc::unbounded_channel();
         let publisher = Arc::new(Publisher::new());
         tokio::spawn(run_fleet(
             Arc::new(context),
+            workspaces,
             inbox,
             emitted,
             Arc::clone(&publisher),
@@ -156,8 +165,9 @@ impl FeatureServer for FleetServer {
 }
 
 /// What the task holds.
-struct Task<C> {
+struct Task<C, W> {
     context: Arc<C>,
+    workspaces: W,
     fleet: Fleet,
     searches: JoinSet<(FactoryDir, BTreeSet<FoundClone>)>,
     emitted: mpsc::UnboundedSender<FleetEvent>,
@@ -171,13 +181,15 @@ struct Task<C> {
 }
 
 /// Loads the fleet, then takes one message or the end of one search at a time until every handle is gone.
-async fn run_fleet<C: FleetContext>(
+async fn run_fleet<C: FleetContext, W: FactoryWorkspaces>(
     context: Arc<C>,
+    workspaces: W,
     mut inbox: mpsc::UnboundedReceiver<Message>,
     emitted: mpsc::UnboundedSender<FleetEvent>,
     publisher: Arc<Publisher<DirectoryChange>>,
     run: RunId,
 ) {
+    let _closing = publisher.close_on_drop();
     let (fleet, outputs) = match context.stores().directory().load().await {
         Ok(Some(directory)) => Fleet::kept(directory, context.workspaces_root()),
         Ok(None) => {
@@ -197,6 +209,7 @@ async fn run_fleet<C: FleetContext>(
     };
     let mut task = Task {
         context,
+        workspaces,
         published: wire::directory(&fleet),
         fleet,
         searches: JoinSet::new(),
@@ -242,7 +255,7 @@ async fn run_fleet<C: FleetContext>(
     }
 }
 
-impl<C: FleetContext> Task<C> {
+impl<C: FleetContext, W: FactoryWorkspaces> Task<C, W> {
     /// Carries out `operation` to its end, and returns the reply to it.
     async fn operate(&mut self, operation: FleetOperation) -> Reply {
         let request = match wire::request(operation) {
@@ -273,6 +286,10 @@ impl<C: FleetContext> Task<C> {
                 Output::MakeDirectory { id, directory } => {
                     let made = self.context.dirs().make(&directory).await;
                     outputs.extend(self.fleet.handle(Input::DirectoryMade { id, made }));
+                }
+                Output::AskWorkspaces { id, factory } => {
+                    let left = self.workspaces.left_in(&factory).await;
+                    outputs.extend(self.fleet.handle(Input::WorkspacesTold { id, left }));
                 }
                 Output::Save { id, directory } => {
                     let saved = self.context.stores().directory().save(&directory).await;

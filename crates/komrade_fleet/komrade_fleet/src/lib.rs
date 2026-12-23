@@ -64,7 +64,8 @@ mod memory;
 mod named_repositories;
 
 pub use contracts::{
-    DirectoryStore, DirectoryStoreError, FactoryDirs, FactoryDirsError, FleetStores, FoundClone,
+    DirectoryStore, DirectoryStoreError, FactoryDirs, FactoryDirsError, FactoryWorkspaces,
+    FactoryWorkspacesError, FleetStores, FoundClone,
 };
 pub use directory::{
     ChangeFactoryError, DeclareFactoryError, Factory, FactoryChange, FactoryError, FleetDirectory,
@@ -73,5 +74,7 @@ pub use directory::{
 pub use factory_dir::{FactoryDir, FactoryDirError};
 pub use fleet::{Answer, Fleet, FleetEvent, Input, Output, Request, RequestId};
 #[cfg(feature = "memory")]
-pub use memory::{MemoryDirectoryStore, MemoryFactoryDirs, MemoryFleetStores};
+pub use memory::{
+    MemoryDirectoryStore, MemoryFactoryDirs, MemoryFactoryWorkspaces, MemoryFleetStores,
+};
 pub use named_repositories::NamedRepositories;

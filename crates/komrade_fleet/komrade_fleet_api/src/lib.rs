@@ -28,7 +28,9 @@ use std::path::PathBuf;
 
 use komrade_control_api::{AnyOperation, Feature, Operation};
 /// The names that the fleet speaks of, which its types carry.
-pub use komrade_kernel::{FactoryName, MachineName, NamedRepository, Repository, RepositoryCode};
+pub use komrade_kernel::{
+    FactoryName, MachineName, NamedRepository, Repository, RepositoryCode, WorkspaceAddress,
+};
 use serde::{Deserialize, Serialize};
 
 /// The fleet, as a feature of the control plane: `/api/fleet/operations` and `/api/fleet/stream`.
@@ -350,7 +352,27 @@ pub enum RemoveFactoryError {
     /// No factory has that name or alias.
     #[error("no factory is called `{name}`")]
     UnknownFactory { name: FactoryName },
+    /// Workspaces are left in it that are not archived, by their addresses. It goes once each was archived or removed.
+    #[error(
+        "the factory `{factory}` still has workspaces, and no command archives or removes one yet: {}",
+        listed(workspaces)
+    )]
+    HasWorkspaces {
+        factory: FactoryName,
+        workspaces: Vec<WorkspaceAddress>,
+    },
+    /// It is not known which workspaces are left in it, so it stays.
+    #[error("the factory `{factory}` may still have workspaces: {reason}")]
+    WorkspacesNotKnown {
+        factory: FactoryName,
+        reason: String,
+    },
     /// The daemon could not keep the change, so nothing changed.
     #[error("nothing changed, because the daemon could not keep it: {reason}")]
     NotKept { reason: String },
+}
+
+fn listed(workspaces: &[WorkspaceAddress]) -> String {
+    let named: Vec<_> = workspaces.iter().map(|it| format!("`{it}`")).collect();
+    named.join(", ")
 }

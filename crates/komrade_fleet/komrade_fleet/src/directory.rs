@@ -3,9 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use komrade_kernel::{FactoryName, MachineName, Repository, RepositoryCode};
+use komrade_kernel::{FactoryName, MachineName, Repository, RepositoryCode, WorkspaceAddress};
 
-use crate::contracts::DirectoryStoreError;
+use crate::contracts::{DirectoryStoreError, FactoryWorkspacesError};
 use crate::factory_dir::FactoryDir;
 use crate::named_repositories::NamedRepositories;
 
@@ -331,6 +331,21 @@ pub enum RemoveFactoryError {
     /// No factory has that name or alias.
     #[error("no factory is called `{name}`")]
     UnknownFactory { name: FactoryName },
+    /// Workspaces are left in it that are not archived.
+    #[error(
+        "the factory `{factory}` still has workspaces, and no command archives or removes one yet: {}",
+        listed(workspaces)
+    )]
+    HasWorkspaces {
+        factory: FactoryName,
+        workspaces: BTreeSet<WorkspaceAddress>,
+    },
+    /// It is not known which workspaces are left in it.
+    #[error("the factory `{factory}` may still have workspaces: {error}")]
+    WorkspacesNotKnown {
+        factory: FactoryName,
+        error: FactoryWorkspacesError,
+    },
     /// The fleet directory could not be kept, so nothing changed.
     #[error("nothing changed: {error}")]
     NotKept { error: DirectoryStoreError },
@@ -350,6 +365,11 @@ enum CodeClash {
         code: RepositoryCode,
         factory: FactoryName,
     },
+}
+
+fn listed(workspaces: &BTreeSet<WorkspaceAddress>) -> String {
+    let named: Vec<_> = workspaces.iter().map(|it| format!("`{it}`")).collect();
+    named.join(", ")
 }
 
 impl FleetDirectory {

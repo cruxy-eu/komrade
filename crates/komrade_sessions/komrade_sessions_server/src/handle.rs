@@ -126,6 +126,7 @@ async fn take<C: SessionsContext>(
     shared: Arc<Shared<C>>,
     mut inbox: mpsc::UnboundedReceiver<Told>,
 ) {
+    let _closing = shared.publisher.close_on_panic();
     let context = &shared.context;
     let mut keeping_again = JoinSet::new();
     while let Some(told) = inbox.recv().await {

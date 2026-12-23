@@ -41,7 +41,7 @@ pub trait FeatureServer: Send + Sync + 'static {
         &self,
     ) -> impl Future<Output = SnapshotResult<<Self::Feature as Feature>::State>> + Send;
 
-    /// Where the feature publishes every change of its live state.
+    /// Where the feature publishes every change of its live state. A feature that does not run any more closes it.
     fn publisher(&self) -> &Publisher<<Self::Feature as Feature>::Change>;
 
     /// The number of followers changed to `followers`: the clients that have the live stream of the feature open.

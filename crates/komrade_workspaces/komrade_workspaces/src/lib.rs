@@ -53,6 +53,6 @@ pub use workspace::{
 };
 pub use workspaces::{
     AdoptError, Answer, Consent, End, EndWorkspaceError, FactoryUnavailable, HubFactory, Input,
-    Output, Request, RequestId, StartWorkspace, StartWorkspaceError, ToGiveUp, Unknown, Workspaces,
-    WorkspacesEvent, WorktreeToRemove,
+    LeftInError, Output, Request, RequestId, StartWorkspace, StartWorkspaceError, ToGiveUp,
+    Unknown, Workspaces, WorkspacesEvent, WorktreeToRemove,
 };

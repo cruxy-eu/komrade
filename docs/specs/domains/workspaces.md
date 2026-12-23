@@ -106,6 +106,20 @@ I create a factory by selecting a directory that is there, or by having komrade 
   It looks into no hidden directory and no checkout.
 - **A factory may have no repository yet**, when its directory is empty or its clones have no remote.
 
+### Removing a factory
+
+I remove one with `komrade factory rm`.
+What is in its directory stays.
+
+- **A factory with a workspace left stays**, and the refusal names each of them: I archive or remove them first.
+  So does one whose workspaces are not known, and one in which a workspace is being made.
+- **A workspace that is started just as its factory goes is kept**, but not listed.
+  It comes back when I declare the factory again with the same directory.
+- **An archived workspace does not hold it back**, because it has nothing on a disk.
+  Its record stays, and it is there again when I declare the factory again.
+- **A repository that I no longer name takes no workspace with it.**
+  It stays the factory's for as long as a clone or a worktree of it is below the directory.
+
 ### Folders
 
 The directories between a factory's directory and a worktree are its **folders**.

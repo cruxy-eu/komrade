@@ -126,7 +126,7 @@ pub enum StartWorkspaceError {
 /// A workspace that has no name yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Starting {
-    asked: StartWorkspace,
+    pub(super) asked: StartWorkspace,
     /// The directory of its factory.
     factory: PathBuf,
     /// The directory it goes in, below that.
@@ -139,7 +139,7 @@ pub(super) struct Starting {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Held {
     id: RequestId,
-    request: Request,
+    pub(super) request: Request,
     /// The paths of the clones that are not there yet.
     clones: BTreeSet<PathBuf>,
 }

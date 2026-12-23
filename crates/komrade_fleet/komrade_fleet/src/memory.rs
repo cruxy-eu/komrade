@@ -3,8 +3,11 @@
 use std::collections::BTreeSet;
 use std::sync::{Mutex, MutexGuard};
 
+use komrade_kernel::{FactoryName, WorkspaceAddress};
+
 use crate::contracts::{
-    DirectoryStore, DirectoryStoreError, FactoryDirs, FactoryDirsError, FleetStores, FoundClone,
+    DirectoryStore, DirectoryStoreError, FactoryDirs, FactoryDirsError, FactoryWorkspaces,
+    FactoryWorkspacesError, FleetStores, FoundClone,
 };
 use crate::directory::FleetDirectory;
 use crate::factory_dir::FactoryDir;
@@ -157,5 +160,43 @@ impl FactoryDirs for MemoryFactoryDirs {
             .filter(|clone| directory.holds(&clone.path))
             .cloned()
             .collect()
+    }
+}
+
+/// The workspaces of the factories in memory: none, until it is told of some.
+#[derive(Debug)]
+pub struct MemoryFactoryWorkspaces {
+    left: Mutex<Result<BTreeSet<WorkspaceAddress>, FactoryWorkspacesError>>,
+}
+
+impl Default for MemoryFactoryWorkspaces {
+    fn default() -> Self {
+        Self {
+            left: Mutex::new(Ok(BTreeSet::new())),
+        }
+    }
+}
+
+impl MemoryFactoryWorkspaces {
+    /// From now on `left` are the workspaces of every factory, or they are not known.
+    pub fn state(&self, left: Result<BTreeSet<WorkspaceAddress>, FactoryWorkspacesError>) {
+        *self.locked() = left;
+    }
+
+    fn locked(&self) -> MutexGuard<'_, Result<BTreeSet<WorkspaceAddress>, FactoryWorkspacesError>> {
+        self.left
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+impl FactoryWorkspaces for MemoryFactoryWorkspaces {
+    async fn left_in(
+        &self,
+        factory: &FactoryName,
+    ) -> Result<BTreeSet<WorkspaceAddress>, FactoryWorkspacesError> {
+        let mut left = self.locked().clone()?;
+        left.retain(|workspace| workspace.factory == *factory);
+        Ok(left)
     }
 }

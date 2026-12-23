@@ -20,7 +20,8 @@ use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesS
 
 use crate::checkouts::WorkspaceRows;
 use crate::workspaces::{
-    MergesInReview, SessionsInWorkspaces, first_session, hub_factories, places,
+    MergesInReview, SessionsInWorkspaces, WorkspacesInFactories, first_session, hub_factories,
+    places,
 };
 
 /// Every event that the daemon's bus carries: what each feature states, under the feature's name.
@@ -64,7 +65,7 @@ pub(crate) struct Mounted {
     /// Review, which shows a pull request with the code that a factory gives its repository, and which the workspaces
     /// ask what was merged.
     review: OnceLock<ReviewServer>,
-    workspaces: OnceLock<WorkspacesServer>,
+    pub(crate) workspaces: OnceLock<WorkspacesServer>,
     /// The rows of the inbox, which are the workspaces' where there are any.
     rows: OnceLock<WorkspaceRows>,
     pub(crate) sessions: OnceLock<SessionsHandle>,
@@ -131,6 +132,8 @@ impl Control {
     ///
     /// The fleet loads its directory as it starts, or makes it, with no factory, on the daemon's first start.
     /// Review is told the codes of the repositories in it, so it is mounted first.
+    /// It asks the workspaces what is left in a factory before it removes one, so none is removed while they are not
+    /// mounted.
     ///
     /// # Errors
     ///
@@ -140,7 +143,11 @@ impl Control {
         C: FleetContext,
         B: Bus<Event = FeatureEvent>,
     {
-        let (fleet, events) = FleetServer::start(context, self.run);
+        let (fleet, events) = FleetServer::start(
+            context,
+            WorkspacesInFactories(Arc::clone(&self.mounted)),
+            self.run,
+        );
         self.plane
             .mount(fleet.clone())
             .or_raise(|| ControlError::NotMounted {
@@ -910,14 +917,19 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        while !tree.factories.iter().any(|it| it.name == widgets) {
+        let is_ready = |it: &komrade_workspaces_client::FactoryTree| {
+            it.name == widgets && it.status == komrade_workspaces_client::FactoryStatus::Ready
+        };
+        while !tree.factories.iter().any(is_ready) {
             let StreamMessage::Change(change) = followed.next().await.unwrap() else {
                 panic!("only changes follow the snapshot");
             };
             tree.apply(change.change);
         }
         fleet
-            .remove_factory(komrade_fleet_client::RemoveFactory { factory: widgets })
+            .remove_factory(komrade_fleet_client::RemoveFactory {
+                factory: widgets.clone(),
+            })
             .await
             .unwrap()
             .unwrap();
@@ -1024,6 +1036,7 @@ mod tests {
     struct WithSessions {
         root: PathBuf,
         machine: Arc<komrade_machine::Client<crate::sessions::tests::Sessions>>,
+        fleet: komrade_fleet_client::FleetClient,
         workspaces: komrade_workspaces_client::WorkspacesClient,
         stores: Stores,
         _streams: ControlStreams,
@@ -1107,7 +1120,8 @@ mod tests {
             let listener = UnixListener::bind(&socket).unwrap();
             tokio::spawn(async move { axum::serve(listener, router).await });
             let client = ControlClient::new(ControlClientConfiguration::new(socket)).unwrap();
-            komrade_fleet_client::FleetClient::new(client.clone())
+            let fleet = komrade_fleet_client::FleetClient::new(client.clone());
+            fleet
                 .declare_factory(komrade_fleet_client::DeclareFactory {
                     name: "widgets".parse().unwrap(),
                     aliases: vec![],
@@ -1123,6 +1137,7 @@ mod tests {
             let served = Self {
                 root,
                 machine,
+                fleet,
                 workspaces: komrade_workspaces_client::WorkspacesClient::new(client),
                 stores,
                 _streams: streams,
@@ -1221,6 +1236,55 @@ mod tests {
         );
         assert_eq!(served.alive(), ["Mine"]);
         assert!(served.kept_once(|_| true).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_factory_goes_once_its_workspaces_are_archived_or_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+        let remove = || {
+            served
+                .fleet
+                .remove_factory(komrade_fleet_client::RemoveFactory {
+                    factory: "widgets".parse().unwrap(),
+                })
+        };
+        let adopted = served.adopt_by_hand().await;
+
+        let refused = remove().await.unwrap();
+        served
+            .workspaces
+            .archive_workspace(komrade_workspaces_client::ArchiveWorkspace {
+                workspace: adopted.clone(),
+                consent: komrade_workspaces_client::Consent::default(),
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        let removed = remove().await.unwrap();
+
+        assert_eq!(
+            refused,
+            Err(komrade_fleet_client::RemoveFactoryError::HasWorkspaces {
+                factory: "widgets".parse().unwrap(),
+                workspaces: vec![adopted],
+            })
+        );
+        assert_eq!(removed.unwrap().name, "widgets");
+    }
+
+    #[tokio::test]
+    async fn no_factory_is_removed_while_the_workspaces_do_not_run() {
+        use komrade_fleet::FactoryWorkspaces;
+
+        let left = WorkspacesInFactories(Arc::default())
+            .left_in(&"widgets".parse().unwrap())
+            .await;
+
+        assert_eq!(
+            left.unwrap_err().reason,
+            "the workspaces do not run in this daemon"
+        );
     }
 
     #[tokio::test]

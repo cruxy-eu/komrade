@@ -30,7 +30,7 @@
 mod unread;
 mod wire;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -39,11 +39,12 @@ use chrono::Utc;
 use kibernetika_controller_runtime::{Controller, Nudge, run};
 use komrade_control_api::{Revision, RunId, Snapshot};
 use komrade_control_server::{FeatureServer, Publisher, Reply, SnapshotError, SnapshotResult};
-use komrade_kernel::{MachineName, WorkspaceAddress};
+use komrade_kernel::{FactoryName, MachineName, WorkspaceAddress};
 use komrade_workspaces::{
-    Answer, BranchAt, BranchNaming, Checkouts, EnrollError, HubFactory, Input, MergedAt, Merges,
-    Occupants, Output, ReadWorktreeError, RemoveWorktreeError, Request, RequestId, VacateError,
-    WorkAt, WorkspaceStore, WorkspaceStores, Workspaces, WorkspacesEvent, WorktreeToRemove,
+    Answer, BranchAt, BranchNaming, Checkouts, EnrollError, HubFactory, Input, LeftInError,
+    MergedAt, Merges, Occupants, Output, ReadWorktreeError, RemoveWorktreeError, Request,
+    RequestId, VacateError, WorkAt, WorkspaceStore, WorkspaceStores, Workspaces, WorkspacesEvent,
+    WorktreeToRemove,
 };
 use komrade_workspaces_api::{
     AdoptWorktree, Ended, RemoveWorkspace, StartWorkspace, Tree, TreeChange, WorkspacesOperation,
@@ -121,6 +122,10 @@ enum Message {
     Snapshot(oneshot::Sender<Snapshot<Tree>>),
     FactoriesStated(Vec<HubFactory>),
     SearchDue,
+    LeftIn(
+        FactoryName,
+        oneshot::Sender<Result<BTreeSet<WorkspaceAddress>, LeftInError>>,
+    ),
 }
 
 /// Tells the task that a search is due, for as long as somebody holds the workspaces.
@@ -190,10 +195,24 @@ impl WorkspacesServer {
     /// snapshot is told so.
     pub fn unavailable() -> Self {
         let (messages, _) = mpsc::unbounded_channel();
+        let publisher = Arc::new(Publisher::new());
+        publisher.close();
         Self {
             messages,
-            publisher: Arc::new(Publisher::new()),
+            publisher,
         }
+    }
+
+    /// The workspaces that are left in `factory`, by its own name: see [`Workspaces::left_in`]. `None` when the
+    /// workspaces do not run.
+    pub async fn left_in(
+        &self,
+        factory: &FactoryName,
+    ) -> Option<Result<BTreeSet<WorkspaceAddress>, LeftInError>> {
+        let (answer, answered) = oneshot::channel();
+        let asked = Message::LeftIn(factory.clone(), answer);
+        self.messages.send(asked).ok()?;
+        answered.await.ok()
     }
 
     /// This daemon is the hub of `factories` now, and of no other. The worktrees of one that is not among them, and
@@ -262,12 +281,13 @@ struct Task<C, O, M> {
 
 impl<C: WorkspacesContext, O: Occupants + 'static, M: Merges + 'static> Task<C, O, M> {
     /// Starts with `factories`, then takes one message or the end of one piece of work at a time until every handle is
-    /// gone.
+    /// gone. The live state closes with it, also when it breaks off.
     async fn run(
         mut self,
         factories: Vec<HubFactory>,
         mut inbox: mpsc::UnboundedReceiver<Message>,
     ) {
+        let _closing = self.publisher.close_on_drop();
         self.take(Input::FactoriesStated { factories });
         loop {
             tokio::select! {
@@ -304,6 +324,10 @@ impl<C: WorkspacesContext, O: Occupants + 'static, M: Merges + 'static> Task<C, 
             }
             Message::FactoriesStated(factories) => self.take(Input::FactoriesStated { factories }),
             Message::SearchDue => self.take(Input::SearchDue),
+            Message::LeftIn(factory, answer) => {
+                // Whoever asked and went away takes no answer.
+                let _ = answer.send(self.workspaces.left_in(&factory));
+            }
         }
     }
 
