@@ -12,9 +12,9 @@ use komrade_kernel::{
 };
 
 use crate::contracts::{
-    IfWorkIsLost, KeptWorkspaces, MakeCloneError, MakeWorktreeError, ReadTakenError,
-    ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt, WorkspaceStoreError,
-    WorktreeToMake,
+    EnrollError, IfWorkIsLost, KeptWorkspaces, MakeCloneError, MakeWorktreeError, Premises,
+    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt,
+    WorkspaceStoreError, WorktreeToMake,
 };
 use crate::discovered::{self, Discovered, FoundCheckouts, FoundWorktree, WorktreeKind};
 use crate::naming::BranchNaming;
@@ -101,6 +101,8 @@ struct Pending {
 enum Step {
     /// The adopted workspace is being kept.
     Adopting(Workspace),
+    /// What runs in the adopted workspace is becoming part of it.
+    Enrolling(Workspace),
     /// Which names are taken is being read, and nothing changed yet.
     Naming(Starting),
     /// The new workspace is being kept.
@@ -139,8 +141,9 @@ struct Ending {
     workspace: Workspace,
     how: End,
     worktrees: Vec<PathBuf>,
-    /// Where it is. None once it was archived: what is there since is somebody else's.
+    /// Where it is, but for its worktrees.
     directory: Option<PathBuf>,
+    of_others: Vec<PathBuf>,
     /// The directory of its factory.
     within: PathBuf,
     directory_above: Option<PathBuf>,
@@ -454,6 +457,14 @@ pub enum AdoptError {
     },
     #[error("the workspace was not kept: {error}")]
     NotKept { error: WorkspaceStoreError },
+    /// The workspace is there. That what runs in it is part of it is tried again.
+    #[error(
+        "the workspace `{workspace}` is there, and what runs in it is not part of it yet: {error}"
+    )]
+    NotEnrolled {
+        workspace: WorkspaceAddress,
+        error: EnrollError,
+    },
 }
 
 /// What the workspaces are handed.
@@ -506,6 +517,11 @@ pub enum Input {
         id: RequestId,
         vacated: Result<(), VacateError>,
     },
+    /// What komrade runs in the workspace of the adoption `id` is part of it now, or that was not kept yet.
+    Enrolled {
+        id: RequestId,
+        enrolled: Result<(), EnrollError>,
+    },
     /// The worktrees of the request `id` were removed, but for those in `failed`: each where nothing was found, and
     /// the first that stayed.
     WorktreesRemoved {
@@ -553,12 +569,17 @@ pub enum Output {
         /// The directory of their factory.
         within: PathBuf,
     },
-    /// End everything that komrade runs in `workspace`, which is at `directory` when it has one, and answer with
-    /// [`Input::Vacated`].
+    /// Have what komrade runs in `directory` be part of `workspace`, and answer with [`Input::Enrolled`].
+    Enroll {
+        id: RequestId,
+        workspace: WorkspaceAddress,
+        directory: PathBuf,
+    },
+    /// End everything that komrade runs in `workspace`, which has `premises`, and answer with [`Input::Vacated`].
     Vacate {
         id: RequestId,
         workspace: WorkspaceAddress,
-        directory: Option<PathBuf>,
+        premises: Premises,
     },
     /// Remove `worktrees`, one after another up to the first that stays, then `directory_above` when nothing is left
     /// in it, and answer with [`Input::WorktreesRemoved`]. One where [nothing is found] holds up no other.
@@ -696,6 +717,7 @@ impl Workspaces {
             Input::TakenRead { id, taken } => self.taken_read(id, taken),
             Input::WorktreesMade { id, made } => self.worktrees_made(id, made),
             Input::WorkRead { id, work } => self.work_read(id, work, now),
+            Input::Enrolled { id, enrolled } => self.enrolled(id, enrolled),
             Input::Vacated { id, vacated } => self.vacated(id, vacated),
             Input::WorktreesRemoved { id, failed } => self.worktrees_removed(id, failed),
             Input::Forgotten { id, forgotten } => self.forgotten(id, forgotten),
@@ -832,15 +854,19 @@ impl Workspaces {
         match (self.take_step(id), saved) {
             (Some(Step::Adopting(workspace)), Ok(())) => {
                 self.keep(&workspace);
-                vec![
-                    Output::Emit(WorkspacesEvent::WorkspacePlaced {
-                        workspace: workspace.clone(),
-                    }),
-                    Output::Answer {
-                        id,
-                        answer: Answer::Adopted(Ok(workspace)),
-                    },
-                ]
+                let placed = Output::Emit(WorkspacesEvent::WorkspacePlaced {
+                    workspace: workspace.clone(),
+                });
+                let Some(directory) = self.listed(&workspace).directory else {
+                    // Its factory lost its directory since it was asked.
+                    return vec![placed, adopted(id, workspace)];
+                };
+                let output = Output::Enroll {
+                    id,
+                    workspace: workspace.address.clone(),
+                    directory,
+                };
+                vec![placed, self.wait(id, Step::Enrolling(workspace), output)]
             }
             (Some(Step::Adopting(_)), Err(error)) => vec![Output::Answer {
                 id,
@@ -899,7 +925,11 @@ impl Workspaces {
                 let output = Output::Vacate {
                     id,
                     workspace: ending.workspace.address.clone(),
-                    directory: ending.directory.clone(),
+                    premises: Premises {
+                        directory: ending.directory.clone(),
+                        worktrees: ending.worktrees.clone(),
+                        of_others: ending.of_others.clone(),
+                    },
                 };
                 vec![self.wait(id, Step::Vacating(ending), output)]
             }
@@ -1038,6 +1068,21 @@ impl Workspaces {
         let workspace = ending.workspace.clone();
         self.begun.insert(workspace.address.clone());
         self.wait(id, Step::Marking(ending), Output::Save { id, workspace })
+    }
+
+    /// Answers an adoption, once what runs in the workspace is part of it.
+    fn enrolled(&mut self, id: RequestId, enrolled: Result<(), EnrollError>) -> Vec<Output> {
+        match (self.take_step(id), enrolled) {
+            (Some(Step::Enrolling(workspace)), Ok(())) => vec![adopted(id, workspace)],
+            (Some(Step::Enrolling(workspace)), Err(error)) => vec![Output::Answer {
+                id,
+                answer: Answer::Adopted(Err(AdoptError::NotEnrolled {
+                    workspace: workspace.address,
+                    error,
+                })),
+            }],
+            (step, _) => self.not_now(id, step),
+        }
     }
 
     /// Removes the worktrees, once nothing that komrade ran in them does any more.
@@ -1231,9 +1276,11 @@ impl Workspaces {
                 .ok_or_else(|| EndWorkspaceError::NoDirectory {
                     factory: address.factory.clone(),
                 })?;
-        let mut worktrees = workspace.worktrees(directory);
-        worktrees
-            .retain(|path| workspace.may_have_worktrees() && !self.is_in_the_way(workspace, path));
+        let Premises {
+            directory: own,
+            worktrees,
+            of_others,
+        } = self.premises(workspace, directory);
         let clone = self.found.worktrees.iter().find(|worktree| {
             worktree.kind == WorktreeKind::Clone && worktrees.contains(&worktree.path)
         });
@@ -1243,20 +1290,41 @@ impl Workspaces {
                 path: clone.path.clone(),
             });
         }
-        let own = workspace
-            .may_have_worktrees()
-            .then(|| workspace.directory.below(directory));
+        let above = workspace.directory.below(directory);
+        let has_above = workspace.may_have_worktrees() && workspace.has_directory_above();
         Ok(Ending {
             workspace: workspace.clone(),
             how,
             worktrees,
             within: directory.into(),
-            directory_above: own.clone().filter(|_| workspace.has_directory_above()),
+            directory_above: has_above.then_some(above),
             directory: own,
+            of_others,
             consent,
             tried: Tried::AsAsked,
             nothing_at: BTreeSet::new(),
         })
+    }
+
+    /// Where `workspace` is below the directory `of_factory`, and what is its own there.
+    fn premises(&self, workspace: &Workspace, of_factory: &Path) -> Premises {
+        if !workspace.may_have_worktrees() {
+            return Premises::default();
+        }
+        let directory = workspace.directory.below(of_factory);
+        let (mut of_others, worktrees): (Vec<_>, Vec<_>) = workspace
+            .worktrees(of_factory)
+            .into_iter()
+            .partition(|path| self.is_in_the_way(workspace, path));
+        let is_checkout = self.found.worktrees.iter().any(|it| it.path == directory);
+        if workspace.has_directory_above() && is_checkout {
+            of_others.push(directory.clone());
+        }
+        Premises {
+            directory: (!of_others.contains(&directory)).then_some(directory),
+            worktrees,
+            of_others,
+        }
     }
 
     /// Whether the checkout at `path`, where `workspace` has a worktree, is somebody else's: one of a repository that
@@ -1540,6 +1608,14 @@ fn is_still_of(workspace: &Workspace, at: &WorkAt) -> bool {
                     .as_ref()
                     .is_some_and(|branch| touched.branches.contains(branch))
         })
+}
+
+/// The answer that `workspace` was adopted.
+fn adopted(id: RequestId, workspace: Workspace) -> Output {
+    Output::Answer {
+        id,
+        answer: Answer::Adopted(Ok(workspace)),
+    }
 }
 
 /// The answer that the workspace of `ending` ended.

@@ -127,31 +127,54 @@ pub trait SessionsContext: Send + Sync + 'static {
     ///
     /// # Errors
     ///
-    /// [`StatePlacesError`] when a session did not keep its place. It is still in it while this daemon runs.
+    /// [`KeepPlacesError`] when a session did not keep its place. It is still in it while this daemon runs.
     fn state_places(
         &self,
         places: BTreeMap<PathBuf, Place>,
-    ) -> impl Future<Output = Result<(), StatePlacesError>> + Send;
+    ) -> impl Future<Output = Result<(), KeepPlacesError>> + Send;
 
-    /// Ends every session of `workspace`, busy or not, and what runs in them. A terminal that I started by hand in
-    /// `directory`, where the workspace is when it has one, goes on.
+    /// Takes that `directory` is `workspace` from now on, next to what was stated before. A session in it keeps that
+    /// place, so nobody who removes one removes the worktree of the workspace with it.
     ///
     /// # Errors
     ///
-    /// [`EndAllError`] when one of them may still run.
+    /// [`KeepPlacesError`] when one of those did not keep it.
+    fn enroll(
+        &self,
+        workspace: WorkspaceAddress,
+        directory: &Path,
+    ) -> impl Future<Output = Result<(), KeepPlacesError>> + Send;
+
+    /// Tries again to keep the place of each session that did not, as was stated last.
+    ///
+    /// # Errors
+    ///
+    /// [`KeepPlacesError`] when one still did not. What one did not does not keep the others from it.
+    fn keep_places(&self) -> impl Future<Output = Result<(), KeepPlacesError>> + Send;
+
+    /// Ends every session of `workspace`, busy or not, and what runs in them. A terminal that I started there by hand
+    /// goes on.
+    ///
+    /// `places` says whose each directory of the workspace is now, and counts over what was stated before. `going` are
+    /// the directories that go next.
+    ///
+    /// # Errors
+    ///
+    /// [`EndAllError`] when one of them may still run, or another session is in one of `going`.
     ///
     /// It may be dropped before it is done. Whatever it began by then goes on, and still overlaps no other change.
     fn end_all_of(
         &self,
         workspace: WorkspaceAddress,
-        directory: Option<&Path>,
+        places: BTreeMap<PathBuf, Place>,
+        going: Vec<PathBuf>,
     ) -> impl Future<Output = Result<(), EndAllError>> + Send;
 }
 
 /// Why not every session kept its place.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("the places of the sessions were not kept: {reason}")]
-pub struct StatePlacesError {
+pub struct KeepPlacesError {
     pub reason: String,
 }
 

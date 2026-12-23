@@ -10,8 +10,8 @@ use komrade_control_client::{ControlClient, ControlClientConfiguration, SendErro
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
 use komrade_kernel::{BranchName, MachineName, RemoteUrl, WorkspaceAddress};
 use komrade_workspaces::{
-    self as core, BranchNaming, Checkouts, FoundCheckouts, FoundWorktree, HubFactory,
-    MakeCloneError, MakeWorktreeError, MemoryCheckouts, MemoryWorkspaceStores, Occupants,
+    self as core, BranchNaming, Checkouts, EnrollError, FoundCheckouts, FoundWorktree, HubFactory,
+    MakeCloneError, MakeWorktreeError, MemoryCheckouts, MemoryWorkspaceStores, Occupants, Premises,
     ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt,
     WorkspaceDir, WorkspaceStore, WorkspaceStores, WorkspacesEvent, WorktreeToMake,
 };
@@ -132,12 +132,14 @@ struct Machine {
     disk: Disk,
     /// Each workspace that was to be vacated, with the worktrees that were there then.
     vacated: Mutex<Vec<(WorkspaceAddress, Vec<PathBuf>)>>,
-    /// Why what runs in a workspace does not end, when it does not.
+    /// Each workspace that was adopted, with its directory.
+    enrolled: Mutex<Vec<(WorkspaceAddress, PathBuf)>>,
+    /// Why what runs in a workspace does not join it or end, when it does not.
     stays: Mutex<Option<String>>,
     /// Whoever holds it holds up the end of what runs in a workspace.
     ending: tokio::sync::Mutex<()>,
     /// How long that may take, when not as long as it may in any daemon.
-    vacate_within: Option<Duration>,
+    occupants_within: Option<Duration>,
     /// How often its daemon searches, when not as often as any does.
     search_every: Option<Duration>,
 }
@@ -148,14 +150,26 @@ struct Parts(Arc<Machine>);
 struct Running(Arc<Machine>);
 
 impl Occupants for Running {
+    async fn enroll(
+        &self,
+        workspace: &WorkspaceAddress,
+        directory: &Path,
+    ) -> Result<(), EnrollError> {
+        held(&self.0.enrolled).push((workspace.clone(), directory.into()));
+        match held(&self.0.stays).clone() {
+            Some(reason) => Err(EnrollError { reason }),
+            None => Ok(()),
+        }
+    }
+
     async fn vacate(
         &self,
         workspace: &WorkspaceAddress,
-        directory: Option<&Path>,
+        premises: &Premises,
     ) -> Result<(), VacateError> {
         let _ending = self.0.ending.lock().await;
         let mut worktrees = Vec::new();
-        if let Some(directory) = directory {
+        if let Some(directory) = &premises.directory {
             let found = self.0.disk.checkouts.find(directory, &[]).await;
             worktrees.extend(found.worktrees.into_iter().map(|found| found.path));
         }
@@ -188,8 +202,8 @@ impl WorkspacesContext for Parts {
         self.0.search_every.unwrap_or(Duration::from_hours(1))
     }
 
-    fn vacate_within(&self) -> Duration {
-        self.0.vacate_within.unwrap_or(LONG_ENOUGH)
+    fn occupants_within(&self) -> Duration {
+        self.0.occupants_within.unwrap_or(LONG_ENOUGH)
     }
 }
 
@@ -552,9 +566,47 @@ async fn the_worktrees_go_once_what_runs_there_ended_and_a_refused_end_ends_noth
 }
 
 #[tokio::test]
+async fn an_adoption_is_answered_once_what_runs_there_is_part_of_the_workspace_or_says_that_it_is_not()
+ {
+    let daemon = Daemon::of_kp(Machine::default()).await;
+    let checkouts = &daemon.machine.disk.checkouts;
+    for name in ["one", "two"] {
+        checkouts.put(FoundWorktree {
+            path: format!("/git/kp/{name}").into(),
+            origin: Some(RemoteUrl::ssh(&DOCS.parse().expect("a repository"))),
+            branch: Some(name.parse().expect("a branch")),
+            kind: core::WorktreeKind::Linked,
+        });
+    }
+
+    let adopted = daemon.adopt("/git/kp/one").await.expect("adopted");
+    *held(&daemon.machine.stays) = Some("the disk is full".into());
+    let refused = daemon.adopt("/git/kp/two").await;
+    let listed = daemon.client.tree().await.expect("a tree");
+
+    let two: WorkspaceAddress = "kp/two".parse().expect("an address");
+    assert_eq!(
+        refused,
+        Err(AdoptWorktreeError::SessionsNotKept {
+            workspace: two.clone(),
+            reason: "the disk is full".into(),
+        })
+    );
+    assert_eq!(
+        *held(&daemon.machine.enrolled),
+        [
+            (adopted.address, PathBuf::from("/git/kp/one")),
+            (two.clone(), PathBuf::from("/git/kp/two")),
+        ]
+    );
+    let workspaces = &listed.factories[0].contents.workspaces;
+    assert!(workspaces.iter().any(|listed| listed.address == two));
+}
+
+#[tokio::test]
 async fn a_workspace_whose_sessions_do_not_end_in_time_stays_and_ends_when_i_ask_again() {
     let daemon = Daemon::of_kp(Machine {
-        vacate_within: Some(Duration::from_millis(200)),
+        occupants_within: Some(Duration::from_millis(200)),
         ..Machine::default()
     })
     .await;

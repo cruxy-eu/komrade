@@ -12,8 +12,8 @@ use komrade_control_client::{ControlClient, ControlClientConfiguration};
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
 use komrade_kernel::{MachineName, WorkspaceAddress};
 use komrade_workspaces::{
-    self as core, BranchNaming, HubFactory, MemoryWorkspaceStores, Occupants, VacateError,
-    WorkspaceDir, WorkspaceStore, WorkspaceStores,
+    self as core, BranchNaming, EnrollError, HubFactory, MemoryWorkspaceStores, Occupants,
+    Premises, VacateError, WorkspaceDir, WorkspaceStore, WorkspaceStores,
 };
 use komrade_workspaces_client::{
     Consent, EndWorkspaceError, Ended, FactoryStatus, RemoveWorkspace, WorkspacesClient,
@@ -53,7 +53,11 @@ impl WorkspacesContext for Parts {
 struct Nobody;
 
 impl Occupants for Nobody {
-    async fn vacate(&self, _: &WorkspaceAddress, _: Option<&Path>) -> Result<(), VacateError> {
+    async fn enroll(&self, _: &WorkspaceAddress, _: &Path) -> Result<(), EnrollError> {
+        Ok(())
+    }
+
+    async fn vacate(&self, _: &WorkspaceAddress, _: &Premises) -> Result<(), VacateError> {
         Ok(())
     }
 }

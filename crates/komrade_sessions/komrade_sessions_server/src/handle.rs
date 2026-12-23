@@ -3,11 +3,20 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
+use backon::{ExponentialBuilder, Retryable};
 use komrade_sessions_api::{Place, StartSession, WorkspaceAddress};
 use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinSet;
 
-use crate::{EndAllError, SessionsContext, Shared};
+use crate::{EndAllError, KeepPlacesError, SessionsContext, Shared};
+
+/// How long after a place could not be kept that is tried again: until it is, ever longer apart, up to a minute.
+const KEEP_AGAIN: ExponentialBuilder = ExponentialBuilder::new()
+    .with_min_delay(Duration::from_millis(250))
+    .with_max_delay(Duration::from_mins(1))
+    .without_max_times();
 
 /// Tells the sessions what happened to the workspaces, in order. A clone tells the same sessions.
 #[derive(Clone)]
@@ -20,9 +29,15 @@ enum Told {
     Places(BTreeMap<PathBuf, Place>),
     Start(StartSession),
     Ended(WorkspaceAddress),
+    Enroll {
+        workspace: WorkspaceAddress,
+        directory: PathBuf,
+        answer: oneshot::Sender<Result<(), KeepPlacesError>>,
+    },
     Vacate {
         workspace: WorkspaceAddress,
-        directory: Option<PathBuf>,
+        places: BTreeMap<PathBuf, Place>,
+        going: Vec<PathBuf>,
         answer: oneshot::Sender<Result<(), EndAllError>>,
     },
 }
@@ -49,7 +64,31 @@ impl SessionsHandle {
         self.tell(Told::Ended(workspace));
     }
 
-    /// Ends every session of `workspace`, which is at `directory` when it has one, and says when none runs any more:
+    /// `directory` is `workspace` from now on, and so are the sessions there: says when that is kept, see
+    /// [`SessionsContext::enroll`]. It is done also when this is dropped, and tried again when it fails.
+    ///
+    /// # Errors
+    ///
+    /// [`KeepPlacesError`] when it was not kept yet.
+    pub async fn enroll(
+        &self,
+        workspace: &WorkspaceAddress,
+        directory: &Path,
+    ) -> Result<(), KeepPlacesError> {
+        let (answer, answered) = oneshot::channel();
+        self.tell(Told::Enroll {
+            workspace: workspace.clone(),
+            directory: directory.to_path_buf(),
+            answer,
+        });
+        answered.await.unwrap_or_else(|_| {
+            Err(KeepPlacesError {
+                reason: "the sessions do not run".to_owned(),
+            })
+        })
+    }
+
+    /// Ends every session of `workspace`, and says when none runs any more:
     /// see [`SessionsContext::end_all_of`]. When this is dropped while others are done first, none is ended.
     ///
     /// # Errors
@@ -58,12 +97,14 @@ impl SessionsHandle {
     pub async fn vacate(
         &self,
         workspace: &WorkspaceAddress,
-        directory: Option<&Path>,
+        places: BTreeMap<PathBuf, Place>,
+        going: Vec<PathBuf>,
     ) -> Result<(), EndAllError> {
         let (answer, answered) = oneshot::channel();
         self.tell(Told::Vacate {
             workspace: workspace.clone(),
-            directory: directory.map(Path::to_path_buf),
+            places,
+            going,
             answer,
         });
         answered.await.unwrap_or_else(|_| {
@@ -86,12 +127,26 @@ async fn take<C: SessionsContext>(
     mut inbox: mpsc::UnboundedReceiver<Told>,
 ) {
     let context = &shared.context;
+    let mut keeping_again = JoinSet::new();
     while let Some(told) = inbox.recv().await {
         match told {
             Told::Places(places) => {
                 if let Err(error) = context.state_places(places).await {
                     tracing::warn!(%error, "a session is in its place by its directory alone");
+                    keep_again(&mut keeping_again, &shared);
                 }
+            }
+            Told::Enroll {
+                workspace,
+                directory,
+                answer,
+            } => {
+                let enrolled = context.enroll(workspace, &directory).await;
+                if enrolled.is_err() {
+                    keep_again(&mut keeping_again, &shared);
+                }
+                // Whoever stopped waiting was told that it may not be kept.
+                let _ = answer.send(enrolled);
             }
             Told::Start(start) => {
                 let place = start.place.clone();
@@ -100,24 +155,43 @@ async fn take<C: SessionsContext>(
                 }
             }
             Told::Ended(workspace) => {
-                if let Err(error) = context.end_all_of(workspace.clone(), None).await {
+                if let Err(error) = context
+                    .end_all_of(workspace.clone(), BTreeMap::new(), Vec::new())
+                    .await
+                {
                     tracing::warn!(%workspace, %error, "a session of an ended workspace may still run");
                 }
             }
             Told::Vacate {
                 workspace,
-                directory,
+                places,
+                going,
                 mut answer,
             } => {
                 // Whoever stopped waiting was told that the workspace stays, and asks again.
                 let ended = tokio::select! {
                     biased;
                     () = answer.closed() => continue,
-                    ended = context.end_all_of(workspace, directory.as_deref()) => ended,
+                    ended = context.end_all_of(workspace, places, going) => ended,
                 };
                 let _ = answer.send(ended);
             }
         }
         shared.changed().await;
     }
+}
+
+/// Tries to keep the places of the sessions until each is kept, in place of what `keeping` tries.
+fn keep_again<C: SessionsContext>(keeping: &mut JoinSet<()>, shared: &Arc<Shared<C>>) {
+    let shared = Arc::clone(shared);
+    *keeping = JoinSet::new();
+    keeping.spawn(async move {
+        let kept = (|| shared.context.keep_places())
+            .retry(KEEP_AGAIN)
+            .notify(|error, wait| tracing::debug!(%error, ?wait, "the places are kept later"))
+            .await;
+        if kept.is_ok() {
+            shared.changed().await;
+        }
+    });
 }

@@ -36,7 +36,7 @@ pub use session::{Session, SessionBuilder};
 pub use sessions::{
     Answer, Called, Caller, EndAllError, EndSessionError, EnterLobby, FindSessionError,
     ForgetSessionsError, FoundTerminal, Input, KeepPlacesError, LiveTerminals, OpenSessionError,
-    Opened, OrphanSessionError, Output, RefusedRequest, RenameSessionError, Request, Sessions,
-    SessionsEvent, Sight, StartSession, StartSessionError, TerminalState, Ticket,
+    Opened, OrphanSessionError, Output, PlaceNotKept, RefusedRequest, RenameSessionError, Request,
+    Sessions, SessionsEvent, Sight, StartSession, StartSessionError, TerminalState, Ticket,
 };
 pub use terminal::TerminalName;

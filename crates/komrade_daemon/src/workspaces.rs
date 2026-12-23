@@ -9,7 +9,8 @@ use komrade_fleet::FleetDirectory;
 use komrade_kernel::WorkspaceAddress;
 use komrade_sessions_api::{Place, StartSession};
 use komrade_workspaces::{
-    Contents, FirstSession, HubFactory, Occupants, Tree, VacateError, Workspace,
+    Contents, EnrollError, FirstSession, HubFactory, Occupants, Premises, Tree, VacateError,
+    Workspace,
 };
 
 use crate::control::Mounted;
@@ -31,30 +32,60 @@ pub(crate) fn hub_factories(directory: &FleetDirectory) -> Vec<HubFactory> {
         .collect()
 }
 
+/// Why nothing is known of the sessions in a workspace while none are served.
+const NO_SESSIONS: &str = "the sessions do not run in this daemon, so nothing can say whether one runs in the workspace, or end it";
+
 /// The sessions, as what runs in the workspaces.
 pub(crate) struct SessionsInWorkspaces(pub(crate) Arc<Mounted>);
 
 impl Occupants for SessionsInWorkspaces {
+    async fn enroll(
+        &self,
+        workspace: &WorkspaceAddress,
+        directory: &Path,
+    ) -> Result<(), EnrollError> {
+        let Some(sessions) = self.0.sessions.get() else {
+            let reason = NO_SESSIONS.to_owned();
+            return Err(EnrollError { reason });
+        };
+        let enrolled = sessions.enroll(workspace, directory).await;
+        enrolled.map_err(|error| EnrollError {
+            reason: error.reason,
+        })
+    }
+
     async fn vacate(
         &self,
         workspace: &WorkspaceAddress,
-        directory: Option<&Path>,
+        premises: &Premises,
     ) -> Result<(), VacateError> {
         let Some(sessions) = self.0.sessions.get() else {
-            let reason =
-                "the sessions do not run in this daemon, so nothing can say whether one runs in the workspace, or end it"
-                    .to_owned();
+            let reason = NO_SESSIONS.to_owned();
             return Err(VacateError { reason });
         };
-        let vacated = sessions.vacate(workspace, directory).await;
+        let places = places_of(workspace, premises.directory.as_ref(), &premises.of_others);
+        let going = premises.worktrees.clone();
+        let vacated = sessions.vacate(workspace, places, going).await;
         vacated.map_err(|error| VacateError {
             reason: error.reason,
         })
     }
 }
 
+/// Whose the directories of `workspace` are: its own `directory`, and nobody's where the checkouts `of_others` are.
+fn places_of(
+    workspace: &WorkspaceAddress,
+    directory: Option<&PathBuf>,
+    of_others: &[PathBuf],
+) -> BTreeMap<PathBuf, Place> {
+    let workspace = workspace.clone();
+    let own = directory.map(|it| (it.clone(), Place::Workspace { workspace }));
+    let of_others = of_others.iter().map(|path| (path.clone(), Place::Free));
+    own.into_iter().chain(of_others).collect()
+}
+
 /// Whose each directory in `tree` is on this machine: a workspace's, or nobody's where a worktree is no workspace yet,
-/// which may be in the directory of one.
+/// or is somebody else's in the way of one. Either may be in the directory of a workspace.
 ///
 /// An archived workspace has no directory: what is there since is somebody else's.
 pub(crate) fn places(tree: &Tree) -> BTreeMap<PathBuf, Place> {
@@ -66,8 +97,11 @@ pub(crate) fn places(tree: &Tree) -> BTreeMap<PathBuf, Place> {
                 continue;
             };
             if listed.workspace.may_have_worktrees() {
-                let workspace = listed.workspace.address.clone();
-                places.insert(directory.clone(), Place::Workspace { workspace });
+                places.extend(places_of(
+                    &listed.workspace.address,
+                    Some(directory),
+                    &listed.of_others,
+                ));
             }
         }
         for discovered in &contents.discovered {
@@ -168,6 +202,7 @@ mod tests {
             workspace,
             directory: directory.map(Into::into),
             worktrees: vec![],
+            of_others: vec![],
             not_finished: None,
         };
         let archived = Workspace {
@@ -189,6 +224,11 @@ mod tests {
             discovered: vec![nested],
             folders: vec![],
         };
+        // It was cut off while it was made, and somebody else's checkout is where it was to be.
+        let in_the_way = ListedWorkspace {
+            of_others: vec!["/git/kp/fix-links".into()],
+            ..listed(kept("kp/fix-links"), Some("/git/kp/fix-links"))
+        };
         let tree = Tree {
             factories: vec![FactoryTree {
                 name: FactoryName::new("kp").unwrap(),
@@ -197,6 +237,7 @@ mod tests {
                     workspaces: vec![
                         listed(archived, Some("/git/kp/old")),
                         listed(kept("kp/elsewhere"), None),
+                        in_the_way,
                     ],
                     discovered: vec![],
                     folders: vec![Folder {
@@ -214,6 +255,7 @@ mod tests {
             BTreeMap::from([
                 ("/git/kp/0.19/main".into(), Place::Workspace { workspace }),
                 ("/git/kp/0.19/main/nested".into(), Place::Free),
+                ("/git/kp/fix-links".into(), Place::Free),
             ])
         );
     }

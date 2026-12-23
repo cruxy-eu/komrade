@@ -8,9 +8,9 @@ use komrade_kernel::{Repository, WorkspaceAddress};
 use komrade_workspaces::{
     AdoptError, Answer, BranchNaming, Consent, Contents, End, EndWorkspaceError, FactoryStatus,
     FactoryUnavailable, FoundCheckouts, FoundWorktree, HubFactory, Input, KeptWorkspaces, Output,
-    Placement, RemoveWorktreeError, Request, RequestId, Tree, Unfinished, WorkAt, WorkToLose,
-    Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent,
-    WorktreeKind,
+    Placement, Premises, RemoveWorktreeError, Request, RequestId, Tree, Unfinished, WorkAt,
+    WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces,
+    WorkspacesEvent, WorktreeKind,
 };
 
 const AUTHZ: &str = "/git/kp/0.19/authz";
@@ -505,7 +505,7 @@ fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
     let vacates = Output::Vacate {
         id: ID,
         workspace: archived.address,
-        directory: None,
+        premises: Premises::default(),
     };
     assert!(vacating.contains(&vacates), "{vacating:?}");
     let removes_nothing = removing.iter().any(|output| {

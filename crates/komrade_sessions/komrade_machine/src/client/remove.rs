@@ -5,6 +5,7 @@ use komrade_session::{
     Answer, Caller, FindSessionError, Request, Session, SessionStoreError, TerminalState,
 };
 
+use crate::client::handed::Places;
 use crate::client::run::{NotAnswered, Run};
 use crate::client::{Context, SessionConfirmFn};
 
@@ -123,10 +124,11 @@ pub struct RemoveSessionOutput {
 #[tracing::instrument(skip_all, fields(query))]
 pub(in crate::client) async fn remove_session<C: Context>(
     ctx: &C,
+    places: Places,
     query: &str,
     opts: RemoveSessionOpts,
 ) -> Result<RemoveSessionOutput, RemoveSessionError> {
-    let mut run = load(ctx).await?;
+    let mut run = load(ctx, places.clone()).await?;
     let mut session = found(&run, query)?;
     let mut caller = opts.caller;
     refuse_with_guests(&run, &session)?;
@@ -138,7 +140,7 @@ pub(in crate::client) async fn remove_session<C: Context>(
         if !confirm(&info) {
             return Err(RemoveSessionError::Cancelled);
         }
-        (run, session, caller) = read_again(ctx, &session, caller).await?;
+        (run, session, caller) = read_again(ctx, places, &session, caller).await?;
     }
 
     remove(
@@ -154,17 +156,19 @@ pub(in crate::client) async fn remove_session<C: Context>(
 /// The one session that `query` matches.
 pub(in crate::client) async fn find_session<C: Context>(
     ctx: &C,
+    places: Places,
     query: &str,
 ) -> Result<Session, RemoveSessionError> {
-    found(&load(ctx).await?, query)
+    found(&load(ctx, places).await?, query)
 }
 
 /// The sessions that lose their directory when `directory` is removed.
 pub(in crate::client) async fn guests_in<C: Context>(
     ctx: &C,
+    places: Places,
     directory: &Path,
 ) -> Result<Vec<Session>, SessionStoreError> {
-    let run = Run::load(ctx).await?;
+    let run = Run::load_in(ctx, places).await?;
     let resolved = directory
         .canonicalize()
         .unwrap_or_else(|_| directory.to_owned());
@@ -176,8 +180,8 @@ pub(in crate::client) async fn guests_in<C: Context>(
         .collect())
 }
 
-async fn load<C: Context>(ctx: &C) -> Result<Run<'_, C>, RemoveSessionError> {
-    Run::load(ctx)
+async fn load<C: Context>(ctx: &C, places: Places) -> Result<Run<'_, C>, RemoveSessionError> {
+    Run::load_in(ctx, places)
         .await
         .map_err(|error| RemoveSessionError::NotLoaded {
             reason: error.reason,
@@ -198,10 +202,11 @@ fn found<C: Context>(run: &Run<'_, C>, query: &str) -> Result<Session, RemoveSes
 /// open, and its terminal with it.
 pub(in crate::client) async fn read_again<'a, C: Context>(
     ctx: &'a C,
+    places: Places,
     asked: &Session,
     caller: Caller,
 ) -> Result<(Run<'a, C>, Session, Caller), RemoveSessionError> {
-    let run = load(ctx).await?;
+    let run = load(ctx, places).await?;
     let session = run
         .sessions
         .records()
@@ -255,7 +260,9 @@ pub(in crate::client) async fn remove<C: Context>(
     if_work_is_lost: IfWorkIsLost,
     caller: Caller,
 ) -> Result<RemoveSessionOutput, RemoveSessionError> {
-    if session.takes_worktree_along() && run.sessions.state_of(&session) != TerminalState::Gone {
+    if run.sessions.takes_worktree_along(&session)
+        && run.sessions.state_of(&session) != TerminalState::Gone
+    {
         refuse_with_guests(run, &session)?;
         remove_worktree(ctx, &session, if_work_is_lost)?;
     }

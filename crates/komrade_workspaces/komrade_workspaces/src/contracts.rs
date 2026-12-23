@@ -127,12 +127,35 @@ pub trait Checkouts: Send + Sync {
     fn remove_if_empty(&self, directory: &Path) -> impl Future<Output = ()> + Send;
 }
 
+/// Where a workspace is on this machine, and what is its own there.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Premises {
+    /// None once it was archived, and when somebody else's checkout is there.
+    pub directory: Option<PathBuf>,
+    /// Its worktrees, as far as they are not known to be gone.
+    pub worktrees: Vec<PathBuf>,
+    /// The checkouts at its places that are somebody else's.
+    pub of_others: Vec<PathBuf>,
+}
+
 /// What runs in the workspaces of this machine.
 pub trait Occupants: Send + Sync {
+    /// What komrade runs in `directory` is part of `workspace` from now on, and that is kept: a worktree that was
+    /// adopted does not go any more with what ran in it.
+    ///
+    /// # Errors
+    ///
+    /// [`EnrollError`] when it was not kept yet. Whoever fills this tries it again by themselves.
+    fn enroll(
+        &self,
+        workspace: &WorkspaceAddress,
+        directory: &Path,
+    ) -> impl Future<Output = Result<(), EnrollError>> + Send;
+
     /// Ends everything that komrade runs in `workspace`, busy or not. When nothing runs there, that is done.
     ///
-    /// `directory` is where the workspace is, when it has one: its worktrees go next. A terminal that I started there
-    /// by hand is no part of the workspace, and goes on.
+    /// The worktrees of `premises` go next. What runs in a checkout of somebody else is no part of the workspace, and
+    /// neither is a terminal that I started there by hand: they go on.
     ///
     /// Whoever asks may stop waiting. What was being ended by then may still end, and nothing more is begun.
     ///
@@ -142,8 +165,15 @@ pub trait Occupants: Send + Sync {
     fn vacate(
         &self,
         workspace: &WorkspaceAddress,
-        directory: Option<&Path>,
+        premises: &Premises,
     ) -> impl Future<Output = Result<(), VacateError>> + Send;
+}
+
+/// Why it was not kept that what runs in a directory is part of its workspace.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{reason}")]
+pub struct EnrollError {
+    pub reason: String,
 }
 
 /// Why something may still run in a workspace.

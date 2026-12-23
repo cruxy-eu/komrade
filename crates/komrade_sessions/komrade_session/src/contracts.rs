@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use komrade_kernel::SessionId;
 
+use crate::place::Place;
 use crate::session::Session;
 use crate::terminal::TerminalName;
 
@@ -19,6 +20,14 @@ pub trait SessionStore: Send + Sync {
     /// Keeps `session`, in place of the record of the same ID.
     fn save(&self, session: &Session)
     -> impl Future<Output = Result<(), SessionStoreError>> + Send;
+
+    /// Keeps `place` in the record of `id` as that is now, and nothing else of it. When it is not kept any more, it
+    /// stays gone.
+    fn save_place(
+        &self,
+        id: &SessionId,
+        place: &Place,
+    ) -> impl Future<Output = Result<(), SessionStoreError>> + Send;
 
     /// Removes the record of `id`. Removing one that is not kept changes nothing.
     fn remove(&self, id: &SessionId) -> impl Future<Output = Result<(), SessionStoreError>> + Send;
@@ -75,7 +84,7 @@ pub trait Terminals: Send + Sync {
         lines: &[String],
     ) -> impl Future<Output = Result<(), AnnounceError>> + Send;
 
-    /// Ends a terminal, and what runs in it.
+    /// Ends a terminal, and what runs in it. One that is not alive has ended.
     fn end(&self, name: &TerminalName)
     -> impl Future<Output = Result<(), EndTerminalError>> + Send;
 }

@@ -269,6 +269,33 @@ impl<C: Context> Client<C> {
         handed::keep_places(&self.context, places).await
     }
 
+    /// Tries again to keep the place of each session that is in one by its directory alone, as it was stated last.
+    pub async fn keep_places(&self) -> std::result::Result<(), KeepPlacesError> {
+        handed::keep_places(&self.context, self.places()).await
+    }
+
+    /// Takes that `directory` is `workspace` from now on, next to what was stated before, and keeps that as the place
+    /// of the sessions there. It fails when one of those did not keep it, and not for another one.
+    pub async fn enroll(
+        &self,
+        workspace: komrade_session::WorkspaceAddress,
+        directory: &Path,
+    ) -> std::result::Result<(), KeepPlacesError> {
+        let place = komrade_session::Place::Workspace { workspace };
+        let stated = handed::resolved(Places::from([(directory.into(), place.clone())]));
+        let places = {
+            let mut places = self.places.write().unwrap_or_else(PoisonError::into_inner);
+            places.extend(stated);
+            places.clone()
+        };
+        match handed::keep_places(&self.context, places).await {
+            Err(KeepPlacesError::Refused {
+                error: komrade_session::KeepPlacesError::NotSaved { sessions },
+            }) if sessions.iter().all(|it| it.session.place != place) => Ok(()),
+            kept => kept,
+        }
+    }
+
     fn places(&self) -> Places {
         self.places
             .read()
@@ -276,22 +303,21 @@ impl<C: Context> Client<C> {
             .clone()
     }
 
-    /// End every session of `workspace`, which is at `directory` when it has one, and what runs in them. The first
-    /// that does not end stops it. The directory stays, and so does a terminal that I started there by hand.
+    /// End every session of `workspace`, and what runs in them. The first that does not end stops it, and none ends
+    /// while another session is in one of the directories `going`, which go next. This removes none of them, and a
+    /// terminal that I started there by hand goes on.
+    ///
+    /// `places` says whose each directory of the workspace is now, and counts over what was stated before.
     pub async fn end_all_of(
         &self,
         workspace: komrade_session::WorkspaceAddress,
-        directory: Option<&Path>,
+        places: std::collections::BTreeMap<PathBuf, komrade_session::Place>,
+        going: Vec<PathBuf>,
     ) -> std::result::Result<Vec<Session>, EndAllError> {
-        let mut places = self.places();
-        // It may have been adopted a moment ago, and nothing stated since.
-        if let Some(directory) = directory {
-            let place = komrade_session::Place::Workspace {
-                workspace: workspace.clone(),
-            };
-            places.extend(handed::resolved(Places::from([(directory.into(), place)])));
-        }
-        handed::end_all_of(&self.context, places, workspace).await
+        let mut known = self.places();
+        known.extend(handed::resolved(places));
+        let going = handed::resolved_too(going);
+        handed::end_all_of(&self.context, known, workspace, going).await
     }
 
     /// The sessions of this machine as they are now, with what tmux and the disk say of them: what is kept is read
@@ -423,7 +449,7 @@ impl<C: Context> Client<C> {
         &self,
         query: &str,
     ) -> std::result::Result<Session, RemoveSessionError> {
-        remove::find_session(&self.context, query).await
+        remove::find_session(&self.context, self.places(), query).await
     }
 
     /// Remove the one session that `query` matches (as
@@ -441,7 +467,7 @@ impl<C: Context> Client<C> {
         query: &str,
         opts: RemoveSessionOpts,
     ) -> std::result::Result<RemoveSessionOutput, RemoveSessionError> {
-        remove::remove_session(&self.context, query, opts).await
+        remove::remove_session(&self.context, self.places(), query, opts).await
     }
 
     /// The komrade session the caller is in; what [`Self::stop_session`]
@@ -450,7 +476,7 @@ impl<C: Context> Client<C> {
         &self,
         caller: &Caller,
     ) -> std::result::Result<Session, StopSessionError> {
-        stop::session_of(&self.context, caller).await
+        stop::session_of(&self.context, self.places(), caller).await
     }
 
     /// Remove the session the caller is in, and send them to the lobby.
@@ -458,7 +484,7 @@ impl<C: Context> Client<C> {
         &self,
         opts: StopSessionOpts,
     ) -> std::result::Result<StopSessionOutput, StopSessionError> {
-        stop::stop_session(&self.context, opts).await
+        stop::stop_session(&self.context, self.places(), opts).await
     }
 
     /// Bring the local `branch` of this repository up to its remote: pulled
@@ -492,7 +518,7 @@ impl<C: Context> Client<C> {
         path: &std::path::Path,
         opts: RemoveWorktreeOpts,
     ) -> Result<(), RemoveWorktreeError> {
-        remove_worktree::remove_worktree(&self.context, path, opts).await
+        remove_worktree::remove_worktree(&self.context, self.places(), path, opts).await
     }
 
     /// Remove the clone at `path`, the whole directory with its `.git`,
@@ -505,7 +531,7 @@ impl<C: Context> Client<C> {
     /// - [`RemoveCloneError::SessionsInside`] — Sessions that were handed a directory in it live there.
     /// - [`RemoveCloneError::SessionsNotLoaded`] — Whether any does could not be read.
     pub async fn remove_clone(&self, path: &std::path::Path) -> Result<(), RemoveCloneError> {
-        remove_clone::remove_clone(&self.context, path).await
+        remove_clone::remove_clone(&self.context, self.places(), path).await
     }
 }
 

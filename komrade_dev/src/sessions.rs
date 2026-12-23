@@ -9,7 +9,7 @@ use komrade_sessions_api::{
     StartSession, StartSessionError, TerminalState,
 };
 use komrade_sessions_server::{
-    EndAllError, ListSessionsError, SessionsContext, SessionsSeen, StatePlacesError, TerminalsSeen,
+    EndAllError, KeepPlacesError, ListSessionsError, SessionsContext, SessionsSeen, TerminalsSeen,
 };
 
 /// Why nothing but opening is done with a seeded session.
@@ -85,12 +85,25 @@ impl SessionsContext for DevSessions {
         }
     }
 
-    async fn state_places(&self, _: BTreeMap<PathBuf, Place>) -> Result<(), StatePlacesError> {
+    async fn state_places(&self, _: BTreeMap<PathBuf, Place>) -> Result<(), KeepPlacesError> {
+        Ok(())
+    }
+
+    async fn enroll(&self, _: WorkspaceAddress, _: &Path) -> Result<(), KeepPlacesError> {
+        Ok(())
+    }
+
+    async fn keep_places(&self) -> Result<(), KeepPlacesError> {
         Ok(())
     }
 
     /// None of the seeded sessions is in a workspace, so each is vacant.
-    async fn end_all_of(&self, _: WorkspaceAddress, _: Option<&Path>) -> Result<(), EndAllError> {
+    async fn end_all_of(
+        &self,
+        _: WorkspaceAddress,
+        _: BTreeMap<PathBuf, Place>,
+        _: Vec<PathBuf>,
+    ) -> Result<(), EndAllError> {
         Ok(())
     }
 }

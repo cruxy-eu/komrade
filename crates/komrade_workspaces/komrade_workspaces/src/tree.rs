@@ -65,6 +65,8 @@ pub struct ListedWorkspace {
     pub directory: Option<PathBuf>,
     /// What the last search found where its worktrees are.
     pub worktrees: Vec<FoundWorktree>,
+    /// The checkouts where it is that are [somebody else's](crate::Premises::of_others).
+    pub of_others: Vec<PathBuf>,
     /// Why the last try did not finish what is [unfinished](Workspace::unfinished) of it. A daemon that starts knows of
     /// none.
     pub not_finished: Option<String>,

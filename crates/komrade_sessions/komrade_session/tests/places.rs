@@ -6,10 +6,10 @@ use std::path::PathBuf;
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, WorkspaceAddress};
 use komrade_session::{
-    Answer, Called, EndAllError, EndTerminalError, FoundTerminal, Input, LiveTerminals, Output,
-    Place, RenameSessionError, RenameTerminalError, Request, Runs, Session, SessionName,
-    SessionStoreError, Sessions, Show, Sight, StartSession, StartTerminal, TerminalName,
-    TerminalState, Ticket,
+    Answer, Called, EndAllError, EndTerminalError, FoundTerminal, Input, KeepPlacesError,
+    LiveTerminals, Output, Place, PlaceNotKept, RenameSessionError, RenameTerminalError, Request,
+    Runs, Session, SessionName, SessionStoreError, Sessions, Show, Sight, StartSession,
+    StartTerminal, TerminalName, TerminalState, Ticket,
 };
 
 const TICKET: Ticket = Ticket(1);
@@ -582,7 +582,10 @@ fn end_all() -> Request {
     let Place::Workspace { workspace } = workspace("komrade/fix-inbox") else {
         unreachable!("it is a workspace");
     };
-    Request::EndAllOf { workspace }
+    Request::EndAllOf {
+        workspace,
+        going: vec![WORKTREE.into()],
+    }
 }
 
 fn ids(sessions: &Sessions) -> Vec<&str> {
@@ -705,9 +708,10 @@ fn the_place_of_an_adopted_session_is_kept_and_its_worktree_stays_with_the_works
     };
     assert_eq!(
         outputs,
-        [Output::Save {
+        [Output::SavePlace {
             ticket: TICKET,
-            session: kept.clone(),
+            id: kept.id.clone(),
+            place: kept.place.clone(),
         }]
     );
     assert_eq!(answer, Answer::PlacesKept(Ok(())));
@@ -754,4 +758,84 @@ fn no_session_of_a_workspace_ends_while_one_with_a_worktree_of_its_own_is_nested
         }]
     );
     assert_eq!(ids(&sessions), [ID, "nested"]);
+}
+
+#[test]
+fn a_place_that_is_not_kept_keeps_no_other_from_it_and_is_tried_again() {
+    let one = session("one", "fix-inbox");
+    let two = session("two", "fix-inbox-2");
+    let mut sessions = sessions(&[one.clone(), two.clone()], &[]);
+    adopt(&mut sessions);
+    let kept = |session: Session| Session {
+        place: workspace("komrade/fix-inbox"),
+        ..session
+    };
+    let saves = |session: &Session| Output::SavePlace {
+        ticket: TICKET,
+        id: session.id.clone(),
+        place: workspace("komrade/fix-inbox"),
+    };
+
+    let first = ask(&mut sessions, Request::KeepPlaces);
+    let second = sessions.handle(
+        Input::Saved {
+            ticket: TICKET,
+            result: Err(SessionStoreError {
+                reason: "the disk is full".to_owned(),
+            }),
+        },
+        now(),
+    );
+    let removed_by_the_daemon = sessions.takes_worktree_along(&one);
+    let answer = sessions.handle(
+        Input::Saved {
+            ticket: TICKET,
+            result: Ok(()),
+        },
+        now(),
+    );
+    let again = ask(&mut sessions, Request::KeepPlaces);
+
+    assert_eq!(first, [saves(&one)]);
+    assert_eq!(second, [saves(&two)]);
+    assert!(one.takes_worktree_along(), "its record says nothing of it");
+    assert!(!removed_by_the_daemon, "what was stated does");
+    assert_eq!(
+        answer,
+        [Output::Answer {
+            ticket: TICKET,
+            answer: Answer::PlacesKept(Err(KeepPlacesError::NotSaved {
+                sessions: vec![PlaceNotKept {
+                    session: kept(one.clone()),
+                    reason: "the disk is full".to_owned(),
+                }],
+            })),
+        }]
+    );
+    assert_eq!(again, [saves(&one)]);
+}
+
+#[test]
+fn a_session_with_a_worktree_of_its_own_that_stays_holds_up_no_workspace() {
+    // Below the directory of the workspace, and in none of the worktrees that go.
+    let beside = Session {
+        path: PathBuf::from(WORKTREE).join("spike"),
+        ..session("beside", "spike")
+    };
+    let mut sessions = sessions(std::slice::from_ref(&beside), &[]);
+    adopt(&mut sessions);
+    let Request::EndAllOf { workspace, .. } = end_all() else {
+        unreachable!("it ends all of a workspace");
+    };
+    let going = vec![PathBuf::from(WORKTREE).join("platform")];
+
+    let outputs = ask(&mut sessions, Request::EndAllOf { workspace, going });
+
+    assert_eq!(
+        outputs,
+        [Output::Answer {
+            ticket: TICKET,
+            answer: Answer::EndedAll(Ok(Vec::new())),
+        }]
+    );
 }

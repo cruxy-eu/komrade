@@ -617,14 +617,27 @@ mod tests {
         async fn state_places(
             &self,
             _: BTreeMap<PathBuf, komrade_sessions_api::Place>,
-        ) -> Result<(), komrade_sessions_server::StatePlacesError> {
+        ) -> Result<(), komrade_sessions_server::KeepPlacesError> {
+            Ok(())
+        }
+
+        async fn enroll(
+            &self,
+            _: komrade_kernel::WorkspaceAddress,
+            _: &Path,
+        ) -> Result<(), komrade_sessions_server::KeepPlacesError> {
+            Ok(())
+        }
+
+        async fn keep_places(&self) -> Result<(), komrade_sessions_server::KeepPlacesError> {
             Ok(())
         }
 
         async fn end_all_of(
             &self,
             _: komrade_kernel::WorkspaceAddress,
-            _: Option<&Path>,
+            _: BTreeMap<PathBuf, komrade_sessions_api::Place>,
+            _: Vec<PathBuf>,
         ) -> Result<(), komrade_sessions_server::EndAllError> {
             Ok(())
         }
@@ -723,18 +736,63 @@ mod tests {
         }
     }
 
+    /// The stores of the workspaces in memory. Whoever holds `removal` holds up the removal of a workspace, and
+    /// `removes` says that one waits for it.
+    #[derive(Clone, Default)]
+    struct Stores {
+        kept: Arc<komrade_workspaces::MemoryWorkspaceStores>,
+        removal: Arc<tokio::sync::Mutex<()>>,
+        removes: Arc<tokio::sync::Notify>,
+    }
+
+    use komrade_workspaces::{WorkspaceStore, WorkspaceStores};
+
+    impl WorkspaceStores for Stores {
+        type WorkspaceStore = Self;
+
+        fn workspaces(&self) -> &Self {
+            self
+        }
+    }
+
+    impl WorkspaceStore for Stores {
+        async fn load(
+            &self,
+            factory: &komrade_kernel::FactoryName,
+        ) -> Result<komrade_workspaces::KeptWorkspaces, komrade_workspaces::WorkspaceStoreError>
+        {
+            self.kept.workspaces().load(factory).await
+        }
+
+        async fn save(
+            &self,
+            workspace: &komrade_workspaces::Workspace,
+        ) -> Result<(), komrade_workspaces::WorkspaceStoreError> {
+            self.kept.workspaces().save(workspace).await
+        }
+
+        async fn remove(
+            &self,
+            address: &komrade_kernel::WorkspaceAddress,
+        ) -> Result<(), komrade_workspaces::WorkspaceStoreError> {
+            self.removes.notify_one();
+            let _not_held = self.removal.lock().await;
+            self.kept.workspaces().remove(address).await
+        }
+    }
+
     /// The workspaces of a machine, in memory.
     #[derive(Default)]
     struct InMemory {
-        stores: komrade_workspaces::MemoryWorkspaceStores,
+        stores: Stores,
         checkouts: komrade_workspaces::MemoryCheckouts,
     }
 
     impl WorkspacesContext for InMemory {
-        type Stores = komrade_workspaces::MemoryWorkspaceStores;
+        type Stores = Stores;
         type Checkouts = komrade_workspaces::MemoryCheckouts;
 
-        fn stores(&self) -> &komrade_workspaces::MemoryWorkspaceStores {
+        fn stores(&self) -> &Stores {
             &self.stores
         }
 
@@ -815,6 +873,7 @@ mod tests {
         root: PathBuf,
         machine: Arc<komrade_machine::Client<crate::sessions::tests::Sessions>>,
         workspaces: komrade_workspaces_client::WorkspacesClient,
+        stores: Stores,
         _streams: ControlStreams,
     }
 
@@ -857,12 +916,13 @@ mod tests {
                 branch: Some(name.parse().unwrap()),
                 kind,
             };
+            let stores = Stores::default();
             let in_memory = InMemory {
+                stores: stores.clone(),
                 checkouts: komrade_workspaces::MemoryCheckouts::holding([
                     worktree("main", WorktreeKind::Clone),
                     worktree("by-hand", WorktreeKind::Linked),
                 ]),
-                ..InMemory::default()
             };
             let bus = MemoryBus::default();
             let review = Memory::with_the_worktree([], MemoryStores::new());
@@ -898,6 +958,7 @@ mod tests {
                 root,
                 machine,
                 workspaces: komrade_workspaces_client::WorkspacesClient::new(client),
+                stores,
                 _streams: streams,
             };
             served.until_ready().await;
@@ -998,12 +1059,52 @@ mod tests {
 
     #[tokio::test]
     async fn a_worktree_that_was_adopted_a_moment_ago_takes_its_session_along() {
+        use komrade_machine::{Context, SessionStore};
+
         let dir = tempfile::tempdir().unwrap();
         let served = WithSessions::served(&dir).await;
 
         let adopted = served.adopt_by_hand().await;
+        // The adoption was answered, so the record says it already, to a `komrade session rm` too.
+        let kept = served.machine.context().sessions().load().await.unwrap();
+        let place = komrade_session::Place::Workspace {
+            workspace: adopted.clone(),
+        };
         served.remove(adopted).await;
 
+        assert_eq!(kept[0].place, place);
+        assert_eq!(served.alive(), ["Mine"]);
+    }
+
+    #[tokio::test]
+    async fn a_session_that_starts_while_its_workspace_goes_ends_once_that_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+        let adopted = served.adopt_by_hand().await;
+        let held = served.stores.removal.lock().await;
+
+        // What ran in the workspace has ended, and its record is not removed yet.
+        let starts_meanwhile = async {
+            served.stores.removes.notified().await;
+            let ended = served.alive();
+            let opts = komrade_machine::StartInDirectoryOpts {
+                directory: served.root.join("by-hand"),
+                place: komrade_session::Place::Workspace {
+                    workspace: adopted.clone(),
+                },
+                name: None,
+            };
+            let started = served.machine.start_in_directory(opts).await;
+            started.unwrap();
+            let alive = served.alive();
+            drop(held);
+            (ended, alive)
+        };
+        let ((ended, alive), ()) = tokio::join!(starts_meanwhile, served.remove(adopted.clone()));
+
+        assert_eq!(ended, ["Mine"]);
+        assert_eq!(alive, ["Mine", "widgets/by-hand/terminal"]);
+        served.kept_once(<[_]>::is_empty).await;
         assert_eq!(served.alive(), ["Mine"]);
     }
 
@@ -1094,12 +1195,12 @@ mod tests {
 
     #[tokio::test]
     async fn no_workspace_ends_while_the_sessions_do_not_run() {
-        use komrade_workspaces::Occupants;
+        use komrade_workspaces::{Occupants, Premises};
 
         let in_nobody = SessionsInWorkspaces(Arc::default());
 
         let vacated = in_nobody
-            .vacate(&"widgets/by-hand".parse().unwrap(), None)
+            .vacate(&"widgets/by-hand".parse().unwrap(), &Premises::default())
             .await;
 
         assert_eq!(

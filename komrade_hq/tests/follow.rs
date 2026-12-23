@@ -496,14 +496,27 @@ impl SessionsContext for Opening {
     async fn state_places(
         &self,
         _: BTreeMap<std::path::PathBuf, komrade_sessions_client::Place>,
-    ) -> Result<(), komrade_sessions_server::StatePlacesError> {
+    ) -> Result<(), komrade_sessions_server::KeepPlacesError> {
+        Ok(())
+    }
+
+    async fn enroll(
+        &self,
+        _: komrade_kernel::WorkspaceAddress,
+        _: &std::path::Path,
+    ) -> Result<(), komrade_sessions_server::KeepPlacesError> {
+        Ok(())
+    }
+
+    async fn keep_places(&self) -> Result<(), komrade_sessions_server::KeepPlacesError> {
         Ok(())
     }
 
     async fn end_all_of(
         &self,
         _: komrade_kernel::WorkspaceAddress,
-        _: Option<&std::path::Path>,
+        _: BTreeMap<std::path::PathBuf, komrade_sessions_client::Place>,
+        _: Vec<std::path::PathBuf>,
     ) -> Result<(), komrade_sessions_server::EndAllError> {
         Ok(())
     }

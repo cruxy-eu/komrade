@@ -10,8 +10,8 @@ use komrade_kernel::{
 use komrade_workspaces::{
     Answer, AtPath, BranchNaming, BranchStart, Consent, End, EndWorkspaceError, FactoryUnavailable,
     FirstSession, FoundCheckouts, FoundWorktree, HubFactory, IfWorkIsLost, Input, KeptWorkspaces,
-    MakeWorktreeError, Output, Placement, ReadWorktreeError, RemoveWorktreeError, Request,
-    RequestId, StartWorkspace, StartWorkspaceError, Taken, ToGiveUp, Unfinished, Unknown,
+    MakeWorktreeError, Output, Placement, Premises, ReadWorktreeError, RemoveWorktreeError,
+    Request, RequestId, StartWorkspace, StartWorkspaceError, Taken, ToGiveUp, Unfinished, Unknown,
     VacateError, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, Workspaces,
     WorkspacesEvent, WorktreeKind, WorktreeToMake, WorktreeToRemove,
 };
@@ -227,15 +227,31 @@ fn vacated(hub: &mut Workspaces, vacated: Result<(), VacateError>) -> Vec<Output
 /// That `kp/fix-links` goes was kept, and what komrade ran there ended.
 fn marked_and_vacated(hub: &mut Workspaces) -> Vec<Output> {
     let vacating = saved(hub);
-    assert_eq!(vacating, [vacates_links()]);
+    assert!(
+        matches!(
+            vacating.as_slice(),
+            [Output::Vacate { workspace, premises, .. }]
+                if *workspace == at("kp/fix-links") && premises.directory.as_deref() == Some(Path::new(LINKS))
+        ),
+        "{vacating:?}"
+    );
     vacated(hub, Ok(()))
 }
 
 fn vacates_links() -> Output {
+    vacates(Premises {
+        directory: Some(LINKS.into()),
+        worktrees: vec![LINKS.into()],
+        of_others: vec![],
+    })
+}
+
+/// Everything ends that komrade runs in `kp/fix-links`, which is at `premises`.
+fn vacates(premises: Premises) -> Output {
     Output::Vacate {
         id: ID,
         workspace: at("kp/fix-links"),
-        directory: Some(LINKS.into()),
+        premises,
     }
 }
 
@@ -1328,8 +1344,15 @@ fn what_could_not_be_finished_stays_unfinished_and_can_be_removed_around_what_is
         };
         hears(&mut hub, Input::Asked { id: ID, request });
         work_read(&mut hub, vec![]);
-        let removing = marked_and_vacated(&mut hub);
+        let vacating = saved(&mut hub);
+        let removing = vacated(&mut hub, Ok(()));
 
+        // What is in the way is somebody else's, and so is what runs in it.
+        let nothing_of_it = Premises {
+            of_others: vec![LINKS.into()],
+            ..Premises::default()
+        };
+        assert_eq!(vacating, [vacates(nothing_of_it)]);
         assert_eq!(
             failed,
             not_started(StartWorkspaceError::PathTaken { path: LINKS.into() })
@@ -1651,4 +1674,37 @@ fn an_end_that_was_cut_off_once_it_was_kept_ends_what_runs_there_before_the_work
             "{removing:?}"
         );
     }
+}
+
+#[test]
+fn the_checkout_of_somebody_else_in_a_workspace_of_several_repositories_is_none_of_its_premises() {
+    let making = links(&[PLATFORM, DOCS], Some(Unfinished::Making));
+    let [platform, docs] = ["platform", "docs"].map(|name| Path::new(LINKS).join(name));
+    // A worktree of a repository that it does not touch is where that of the docs was to be made.
+    let in_the_way = found(
+        docs.to_str().expect("text"),
+        "github.com/acme/other",
+        "main",
+        WorktreeKind::Linked,
+    );
+    let mut hub = hub(&[making], vec![in_the_way]);
+
+    let request = Request::End {
+        workspace: at("kp/fix-links"),
+        how: End::Remove,
+        consent: Consent::default(),
+    };
+    hears(&mut hub, Input::Asked { id: ID, request });
+    let of_the_platform = work_at(platform.to_str().expect("text"), 0);
+    work_read(&mut hub, vec![of_the_platform]);
+    let vacating = saved(&mut hub);
+
+    assert_eq!(
+        vacating,
+        [vacates(Premises {
+            directory: Some(LINKS.into()),
+            worktrees: vec![platform],
+            of_others: vec![docs],
+        })]
+    );
 }

@@ -270,6 +270,10 @@ pub(crate) fn adopt_error(error: core::AdoptError) -> api::AdoptWorktreeError {
         Core::NotKept { error } => Wire::NotKept {
             reason: error.reason,
         },
+        Core::NotEnrolled { workspace, error } => Wire::SessionsNotKept {
+            workspace,
+            reason: error.reason,
+        },
     }
 }
 

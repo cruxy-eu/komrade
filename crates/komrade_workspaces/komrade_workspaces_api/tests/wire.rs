@@ -459,4 +459,16 @@ fn the_errors_say_their_case_and_what_would_be_lost() {
         .expect("written"),
         json!({ "error": "not-read", "path": "/git/kp/0.19", "reason": "Permission denied" })
     );
+    assert_eq!(
+        serde_json::to_value(AdoptWorktreeError::SessionsNotKept {
+            workspace: "kp/0.19/authz".parse().expect("an address"),
+            reason: "the disk is full".into(),
+        })
+        .expect("written"),
+        json!({
+            "error": "sessions-not-kept",
+            "workspace": "kp/0.19/authz",
+            "reason": "the disk is full",
+        })
+    );
 }

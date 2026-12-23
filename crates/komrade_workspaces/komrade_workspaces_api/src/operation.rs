@@ -315,6 +315,15 @@ pub enum AdoptWorktreeError {
     },
     #[error("nothing changed, because the daemon could not keep it: {reason}")]
     NotKept { reason: String },
+    /// The worktree is the workspace, and the daemon tries again to keep that its sessions are part of it.
+    #[error(
+        "the worktree is the workspace `{workspace}` now, but its sessions do not say so yet, which komrade tries \
+         again. Until then, `komrade session rm` on one of them may remove the worktree with it: {reason}"
+    )]
+    SessionsNotKept {
+        workspace: WorkspaceAddress,
+        reason: String,
+    },
 }
 
 /// Why a workspace was not archived or removed.

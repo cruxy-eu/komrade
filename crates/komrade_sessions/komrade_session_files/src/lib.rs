@@ -11,14 +11,14 @@
 mod kept;
 
 use std::collections::BTreeMap;
-use std::fs;
-use std::io::ErrorKind;
+use std::fs::{self, OpenOptions};
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use komrade_kernel::SessionId;
-use komrade_session::{Session, SessionStore, SessionStoreError};
+use komrade_session::{Place, Session, SessionStore, SessionStoreError};
 
 /// The records of the sessions, one file for each in one directory. A clone shares what was read.
 #[derive(Debug, Clone)]
@@ -179,6 +179,32 @@ impl SessionStore for SessionFiles {
         fs::write(&path, text).map_err(|error| SessionStoreError {
             reason: format!("`{}`: {error}", path.display()),
         })
+    }
+
+    async fn save_place(&self, id: &SessionId, place: &Place) -> Result<(), SessionStoreError> {
+        let path = self.file_of(id);
+        let failed = |reason: String| SessionStoreError {
+            reason: format!("`{}`: {reason}", path.display()),
+        };
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(failed(error.to_string())),
+        };
+        let session = kept::read(&text).map_err(|error| failed(error.to_string()))?;
+        let place = place.clone();
+        let text = kept::write(&Session { place, ..session })
+            .map_err(|error| failed(error.to_string()))?;
+        // Another process may have removed the record since, and this makes no file.
+        let written = OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&path)
+            .and_then(|mut file| file.write_all(text.as_bytes()));
+        match written {
+            Err(error) if error.kind() != ErrorKind::NotFound => Err(failed(error.to_string())),
+            _ => Ok(()),
+        }
     }
 
     async fn remove(&self, id: &SessionId) -> Result<(), SessionStoreError> {

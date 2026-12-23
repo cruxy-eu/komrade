@@ -78,6 +78,11 @@ impl Session {
 
     /// Whether removing it removes its directory too: a worktree that was made for it, and that no workspace has.
     /// One that was adopted is its workspace's, and goes with that.
+    ///
+    /// It is what the record alone says. Whoever has the sessions asks [`Sessions::takes_worktree_along`], which also
+    /// knows the places that were stated.
+    ///
+    /// [`Sessions::takes_worktree_along`]: crate::Sessions::takes_worktree_along
     pub fn takes_worktree_along(&self) -> bool {
         self.made_worktree() && self.place == Place::Free
     }

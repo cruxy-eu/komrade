@@ -106,6 +106,16 @@ pub(in crate::client) fn resolved(mut places: Places) -> Places {
     places
 }
 
+/// `directories`, and each with every symbolic link in it followed.
+pub(in crate::client) fn resolved_too(mut directories: Vec<PathBuf>) -> Vec<PathBuf> {
+    let followed: Vec<_> = directories
+        .iter()
+        .filter_map(|directory| directory.canonicalize().ok())
+        .collect();
+    directories.extend(followed);
+    directories
+}
+
 pub(in crate::client) async fn sessions_now<C: Context>(
     ctx: &C,
     places: Places,
@@ -140,13 +150,14 @@ pub(in crate::client) async fn end_all_of<C: Context>(
     ctx: &C,
     places: Places,
     workspace: WorkspaceAddress,
+    going: Vec<PathBuf>,
 ) -> Result<Vec<Session>, EndAllError> {
     let mut run = Run::load_in(ctx, places)
         .await
         .map_err(|error| EndAllError::NotLoaded {
             reason: error.reason,
         })?;
-    match run.ask(Request::EndAllOf { workspace }).await {
+    match run.ask(Request::EndAllOf { workspace, going }).await {
         Ok(Answer::EndedAll(Ok(ended))) => Ok(ended),
         Ok(Answer::EndedAll(Err(error))) => Err(EndAllError::Refused { error }),
         Ok(answer) => Err(EndAllError::NotAnswered {

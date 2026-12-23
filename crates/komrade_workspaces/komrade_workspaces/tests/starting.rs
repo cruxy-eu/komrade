@@ -1226,6 +1226,13 @@ fn a_name_that_was_taken_while_a_clone_was_made_is_refused() {
             saved: Ok(()),
         },
     );
+    hears(
+        &mut hub,
+        Input::Enrolled {
+            id: adopting,
+            enrolled: Ok(()),
+        },
+    );
 
     hears(&mut hub, docs_cloned(Ok(Some(branch("main")))));
     let refused = hears(

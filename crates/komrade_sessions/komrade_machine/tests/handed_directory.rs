@@ -5,7 +5,9 @@ mod common;
 use common::{TempRepo, TestContext};
 use komrade_machine::prelude::*;
 use komrade_pty::PtyName;
-use komrade_session::{Place, SessionName, TerminalState, WorkspaceAddress};
+use komrade_session::{
+    Place, SessionName, TerminalName, TerminalState, Terminals, WorkspaceAddress,
+};
 use std::collections::BTreeMap;
 
 fn name(name: &str) -> SessionName {
@@ -212,8 +214,7 @@ async fn adopted(client: &Client<TestContext>) -> Session {
         .await
         .unwrap()
         .session;
-    let workspace = login();
-    let places = BTreeMap::from([(started.path.clone(), Place::Workspace { workspace })]);
+    let places = BTreeMap::from([(started.path.clone(), at_login())]);
     client.state_places(places).await.unwrap();
     started
 }
@@ -274,7 +275,7 @@ async fn every_session_of_a_workspace_ends_and_the_others_and_mine_go_on() {
         .unwrap();
 
     let ended = client
-        .end_all_of(login(), Some(&started.path))
+        .end_all_of(login(), BTreeMap::new(), vec![started.path.clone()])
         .await
         .unwrap();
 
@@ -289,7 +290,7 @@ async fn every_session_of_a_workspace_ends_and_the_others_and_mine_go_on() {
 }
 
 #[tokio::test]
-async fn a_session_ends_with_a_workspace_that_was_adopted_before_anybody_stated_it() {
+async fn a_session_ends_with_the_workspace_whose_directory_it_is_in_now_and_with_no_other() {
     let repo = TempRepo::new();
     let client = repo.client().build();
     let started = client
@@ -298,14 +299,74 @@ async fn a_session_ends_with_a_workspace_that_was_adopted_before_anybody_stated_
         .unwrap()
         .session;
 
-    let nowhere = client.end_all_of(login(), None).await.unwrap();
-    let ended = client
-        .end_all_of(login(), Some(&started.path))
+    let going = vec![started.path.clone()];
+    let in_login = BTreeMap::from([(started.path.clone(), at_login())]);
+    // Somebody else's checkout is there now, whatever was stated of it before.
+    let of_others = BTreeMap::from([(started.path.clone(), Place::Free)]);
+
+    let nowhere = client.end_all_of(login(), BTreeMap::new(), vec![]).await;
+    let not_its_own = client.end_all_of(login(), of_others, vec![]).await;
+    let ended = client.end_all_of(login(), in_login, going).await.unwrap();
+
+    assert!(nowhere.unwrap().is_empty());
+    assert!(not_its_own.unwrap().is_empty());
+    assert_eq!(ended.len(), 1);
+}
+
+#[tokio::test]
+async fn a_session_whose_worktree_is_adopted_keeps_its_place_at_once() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+    let started = client
+        .start_session("fix login", StartSessionOpts::default())
+        .await
+        .unwrap()
+        .session;
+
+    client.enroll(login(), &started.path).await.unwrap();
+    // The CLI, with no daemon: it reads the record alone.
+    let records = client.context().sessions().load().await.unwrap();
+
+    assert_eq!(records[0].place, at_login());
+    assert!(!records[0].takes_worktree_along());
+}
+
+#[tokio::test]
+async fn what_was_stated_keeps_a_worktree_whose_session_says_nothing_of_it() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+    let started = adopted(&client).await;
+    // The place was lost from the record, as when it could not be kept.
+    let free = Session {
+        place: Place::Free,
+        ..started.clone()
+    };
+    client.context().sessions().save(&free).await.unwrap();
+
+    client
+        .remove_session(
+            started.id.as_str(),
+            RemoveSessionOpts::default().force(true),
+        )
         .await
         .unwrap();
 
-    assert!(nowhere.is_empty());
-    assert_eq!(ended.len(), 1);
+    assert!(started.path.is_dir());
+    assert!(client.sessions_now().await.unwrap().records().is_empty());
+}
+
+#[tokio::test]
+async fn a_terminal_that_is_not_alive_has_ended() {
+    let backend = komrade_pty::MockPtyBackend::new();
+    let terminals = komrade_machine::terminals::PtyTerminals::new(Some(&backend));
+
+    let ended = Terminals::end(&terminals, &TerminalName::new("gone")).await;
+
+    assert_eq!(ended, Ok(()));
+}
+
+fn at_login() -> Place {
+    Place::Workspace { workspace: login() }
 }
 
 async fn started_in(client: &Client<TestContext>, host: &Session) -> Session {

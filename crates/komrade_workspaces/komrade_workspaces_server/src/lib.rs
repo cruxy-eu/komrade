@@ -40,9 +40,9 @@ use komrade_control_api::{Revision, RunId, Snapshot};
 use komrade_control_server::{FeatureServer, Publisher, Reply, SnapshotError, SnapshotResult};
 use komrade_kernel::{MachineName, WorkspaceAddress};
 use komrade_workspaces::{
-    Answer, BranchNaming, Checkouts, HubFactory, Input, Occupants, Output, ReadWorktreeError,
-    RemoveWorktreeError, Request, RequestId, VacateError, WorkAt, WorkspaceStore, WorkspaceStores,
-    Workspaces, WorkspacesEvent, WorktreeToRemove,
+    Answer, BranchNaming, Checkouts, EnrollError, HubFactory, Input, Occupants, Output,
+    ReadWorktreeError, RemoveWorktreeError, Request, RequestId, VacateError, WorkAt,
+    WorkspaceStore, WorkspaceStores, Workspaces, WorkspacesEvent, WorktreeToRemove,
 };
 use komrade_workspaces_api::{
     AdoptWorktree, Ended, RemoveWorkspace, StartWorkspace, Tree, TreeChange, WorkspacesOperation,
@@ -72,9 +72,9 @@ pub trait WorkspacesContext: Send + Sync + 'static {
         SEARCH_EVERY
     }
 
-    /// How long what runs in a workspace may take to end, before the end of the workspace is given up.
-    fn vacate_within(&self) -> Duration {
-        VACATE_WITHIN
+    /// How long what runs in a workspace may take to join it or to end, before that is given up.
+    fn occupants_within(&self) -> Duration {
+        OCCUPANTS_WITHIN
     }
 }
 
@@ -82,7 +82,7 @@ pub trait WorkspacesContext: Send + Sync + 'static {
 const SEARCH_EVERY: Duration = Duration::from_mins(5);
 
 /// A terminal ends in milliseconds. One request is carried out at a time, so a tmux that hangs would hold up them all.
-const VACATE_WITHIN: Duration = Duration::from_secs(30);
+const OCCUPANTS_WITHIN: Duration = Duration::from_secs(30);
 
 /// The workspaces inside a daemon: the handle of the task that owns them. A clone reaches the same task.
 #[derive(Clone)]
@@ -392,15 +392,36 @@ impl<C: WorkspacesContext, O: Occupants + 'static> Task<C, O> {
                 let work = read_work(context.checkouts(), &worktrees, &within).await;
                 Input::WorkRead { id, work }
             }),
-            Output::Vacate {
+            Output::Enroll {
                 id,
                 workspace,
                 directory,
             } => {
                 let occupants = Arc::clone(&self.occupants);
                 self.spawn(async move {
-                    let limit = context.vacate_within();
-                    let vacating = occupants.vacate(&workspace, directory.as_deref());
+                    let limit = context.occupants_within();
+                    let enrolling = occupants.enroll(&workspace, &directory);
+                    let enrolled = tokio::time::timeout(limit, enrolling)
+                        .await
+                        .unwrap_or_else(|_| {
+                            let reason = format!("it was not kept within {limit:?}");
+                            Err(EnrollError { reason })
+                        });
+                    if let Err(error) = &enrolled {
+                        tracing::error!(%workspace, %error, "what runs in the adopted workspace is not part of it yet");
+                    }
+                    Input::Enrolled { id, enrolled }
+                });
+            }
+            Output::Vacate {
+                id,
+                workspace,
+                premises,
+            } => {
+                let occupants = Arc::clone(&self.occupants);
+                self.spawn(async move {
+                    let limit = context.occupants_within();
+                    let vacating = occupants.vacate(&workspace, &premises);
                     let vacated = tokio::time::timeout(limit, vacating)
                         .await
                         .unwrap_or_else(|_| {

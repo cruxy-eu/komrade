@@ -26,6 +26,7 @@ pub async fn check<T: StoreUnderTest>() {
     sessions_are_loaded_the_newest_first::<T>().await;
     a_removed_session_is_not_loaded::<T>().await;
     removing_a_session_that_is_not_kept_changes_nothing::<T>().await;
+    a_place_is_kept_in_the_record_as_it_is_now_and_brings_none_back::<T>().await;
 }
 
 fn session(id: &str, day: u32) -> Session {
@@ -132,6 +133,29 @@ async fn a_removed_session_is_not_loaded<T: StoreUnderTest>() {
         store.load().await.expect("the store loads"),
         [kept],
         "a removed session is not loaded"
+    );
+}
+
+async fn a_place_is_kept_in_the_record_as_it_is_now_and_brings_none_back<T: StoreUnderTest>() {
+    let under_test = T::new();
+    let store = under_test.store();
+    let place = Place::Workspace {
+        workspace: "komrade/fix-inbox".parse().expect("a workspace"),
+    };
+    let renamed = Session {
+        name: Some(SessionName::new("claude").expect("a name")),
+        ..session("a", 1)
+    };
+    store.save(&renamed).await.expect("saves");
+
+    let kept = store.save_place(&renamed.id, &place).await;
+    let gone = store.save_place(&session("b", 2).id, &place).await;
+
+    assert_eq!((kept, gone), (Ok(()), Ok(())));
+    assert_eq!(
+        store.load().await.expect("loads"),
+        [Session { place, ..renamed }],
+        "the rest of the record stays, and one that is gone is not made"
     );
 }
 

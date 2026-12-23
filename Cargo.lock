@@ -6750,6 +6750,7 @@ dependencies = [
 name = "komrade_sessions_server"
 version = "0.1.0"
 dependencies = [
+ "backon",
  "exn",
  "komrade_control_api",
  "komrade_control_client",

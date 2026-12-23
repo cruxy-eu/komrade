@@ -16,8 +16,8 @@ use komrade_sessions_client::{
     SessionsClient, StartSession, StartSessionError, StreamMessage, Terminal, TerminalState,
 };
 use komrade_sessions_server::{
-    EndAllError, ListSessionsError, SessionsContext, SessionsHandle, SessionsSeen, SessionsServer,
-    StatePlacesError, TerminalsSeen, Ticks,
+    EndAllError, KeepPlacesError, ListSessionsError, SessionsContext, SessionsHandle, SessionsSeen,
+    SessionsServer, TerminalsSeen, Ticks,
 };
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -49,6 +49,8 @@ struct Told {
     of_workspaces: Arc<Mutex<Vec<String>>>,
     /// Why no session of a workspace ends, when none does.
     stays: Arc<Mutex<Option<String>>>,
+    /// How many more times the places cannot be kept.
+    fails_to_keep: Arc<Mutex<u32>>,
     /// Whoever holds it holds up whatever it is told of the workspaces.
     hanging: Arc<tokio::sync::Mutex<()>>,
 }
@@ -156,7 +158,7 @@ impl SessionsContext for Told {
         Ok(held)
     }
 
-    async fn state_places(&self, places: BTreeMap<PathBuf, Place>) -> Result<(), StatePlacesError> {
+    async fn state_places(&self, places: BTreeMap<PathBuf, Place>) -> Result<(), KeepPlacesError> {
         // Whoever is told next waits for this one.
         tokio::task::yield_now().await;
         let _hanging = self.hanging.lock().await;
@@ -165,13 +167,38 @@ impl SessionsContext for Told {
         Ok(())
     }
 
+    async fn enroll(
+        &self,
+        workspace: WorkspaceAddress,
+        directory: &Path,
+    ) -> Result<(), KeepPlacesError> {
+        let told = format!("enroll {workspace} at {}", directory.display());
+        self.of_workspaces.lock().unwrap().push(told);
+        Err(KeepPlacesError {
+            reason: "the disk is full".to_owned(),
+        })
+    }
+
+    async fn keep_places(&self) -> Result<(), KeepPlacesError> {
+        self.of_workspaces.lock().unwrap().push("keep".to_owned());
+        let mut fails = self.fails_to_keep.lock().unwrap();
+        if *fails == 0 {
+            return Ok(());
+        }
+        *fails -= 1;
+        Err(KeepPlacesError {
+            reason: "the disk is full".to_owned(),
+        })
+    }
+
     async fn end_all_of(
         &self,
         workspace: WorkspaceAddress,
-        directory: Option<&Path>,
+        places: BTreeMap<PathBuf, Place>,
+        going: Vec<PathBuf>,
     ) -> Result<(), EndAllError> {
         let _hanging = self.hanging.lock().await;
-        let told = format!("end {workspace} at {directory:?}");
+        let told = format!("end {workspace}, {} places, {going:?}", places.len());
         self.of_workspaces.lock().unwrap().push(told);
         match self.stays.lock().unwrap().clone() {
             Some(reason) => Err(EndAllError { reason }),
@@ -458,9 +485,14 @@ async fn what_the_sessions_are_told_of_workspaces_is_done_in_order_and_who_follo
         place: Some(place),
         name: Some(SessionName::new("terminal").unwrap()),
     });
-    let vacated = served.handle.vacate(&workspace, Some(directory)).await;
+    let places = BTreeMap::from([(directory.to_path_buf(), Place::Free)]);
+    let going = vec![directory.to_path_buf()];
+    let vacated = served.handle.vacate(&workspace, places, going).await;
     *told.stays.lock().unwrap() = Some("tmux did not answer".to_owned());
-    let left = served.handle.vacate(&workspace, None).await;
+    let left = served
+        .handle
+        .vacate(&workspace, BTreeMap::new(), vec![])
+        .await;
     let Ok(StreamMessage::Change(change)) = stream.next().await else {
         panic!("a session that was started is on the list");
     };
@@ -482,8 +514,8 @@ async fn what_the_sessions_are_told_of_workspaces_is_done_in_order_and_who_follo
         *told.of_workspaces.lock().unwrap(),
         [
             "1 places",
-            "end kp/login at Some(\"/git/kp/login\")",
-            "end kp/login at None",
+            "end kp/login, 1 places, [\"/git/kp/login\"]",
+            "end kp/login, 0 places, []",
         ]
     );
     served.server.stop().await;
@@ -496,21 +528,50 @@ async fn no_session_ends_for_somebody_who_stopped_waiting_and_the_next_one_is_an
     let [late, queued, again]: [WorkspaceAddress; 3] =
         ["kp/late", "kp/queued", "kp/again"].map(|address| address.parse().unwrap());
     let soon = Duration::from_millis(50);
+    let vacate = |workspace| served.handle.vacate(workspace, BTreeMap::new(), vec![]);
 
     let hanging = told.hanging.lock().await;
     // The first is being done when its time runs out.
-    let first = tokio::time::timeout(soon, served.handle.vacate(&late, None)).await;
+    let first = tokio::time::timeout(soon, vacate(&late)).await;
     // The second waits for the places, which hang, and is not begun.
     served.handle.state_places(BTreeMap::new());
-    let second = tokio::time::timeout(soon, served.handle.vacate(&queued, None)).await;
+    let second = tokio::time::timeout(soon, vacate(&queued)).await;
     drop(hanging);
-    let third = served.handle.vacate(&again, None).await;
+    let third = vacate(&again).await;
 
     assert!(first.is_err() && second.is_err());
     assert_eq!(third, Ok(()));
     assert_eq!(
         *told.of_workspaces.lock().unwrap(),
-        ["0 places", "end kp/again at None"]
+        ["0 places", "end kp/again, 0 places, []"]
+    );
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_place_that_was_not_kept_is_said_and_tried_again_until_it_is() {
+    let told = Told::default();
+    *told.fails_to_keep.lock().unwrap() = 1;
+    let served = Served::start(told.clone());
+    let workspace: WorkspaceAddress = "kp/login".parse().unwrap();
+
+    let enrolled = served
+        .handle
+        .enroll(&workspace, Path::new("/git/kp/login"))
+        .await;
+    // Nothing more is told: it is tried again by itself, and once more when that failed.
+    let kept = async {
+        while told.of_workspaces.lock().unwrap().len() < 3 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let in_time = tokio::time::timeout(Duration::from_secs(10), kept).await;
+
+    assert!(enrolled.is_err());
+    assert!(in_time.is_ok());
+    assert_eq!(
+        *told.of_workspaces.lock().unwrap(),
+        ["enroll kp/login at /git/kp/login", "keep", "keep"]
     );
     served.server.stop().await;
 }

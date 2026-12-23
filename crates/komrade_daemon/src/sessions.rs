@@ -15,7 +15,7 @@ use komrade_session::{
 };
 use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::{
-    EndAllError, ListSessionsError, SessionsContext, SessionsSeen, StatePlacesError, TerminalsSeen,
+    EndAllError, KeepPlacesError, ListSessionsError, SessionsContext, SessionsSeen, TerminalsSeen,
 };
 use tokio::sync::Mutex;
 
@@ -58,6 +58,24 @@ impl<C: Context + Send + Sync + 'static> MachineSessions<C> {
                 tracing::error!(%error, "work on the sessions broke off");
                 error.to_string()
             })
+    }
+
+    /// Runs `work` while nothing else changes a session. It goes on when whoever asked stops waiting, and nothing else
+    /// changes one until it is done.
+    async fn change<T, F>(
+        &self,
+        work: impl FnOnce(Arc<Client<C>>) -> F + Send + 'static,
+    ) -> Result<T, String>
+    where
+        T: Send + 'static,
+        F: Future<Output = T>,
+    {
+        let changing = Arc::clone(&self.changing).lock_owned().await;
+        self.carry_out(|client| async move {
+            let _changing = changing;
+            work(client).await
+        })
+        .await
     }
 
     /// The session `id` as the live state has it now, or why it could not be read.
@@ -148,33 +166,36 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
     async fn state_places(
         &self,
         places: BTreeMap<PathBuf, api::Place>,
-    ) -> Result<(), StatePlacesError> {
-        let _changing = self.changing.lock().await;
-        let places = places
-            .into_iter()
-            .map(|(directory, place)| (directory, place_from(place)))
-            .collect();
-        self.carry_out(|client| async move { client.state_places(places).await })
-            .await
-            .map_err(|reason| StatePlacesError { reason })?
-            .map_err(|error| StatePlacesError {
-                reason: error.to_string(),
-            })
+    ) -> Result<(), KeepPlacesError> {
+        let places = places_from(places);
+        let kept = self.change(|client| async move { client.state_places(places).await });
+        kept_as(kept.await)
+    }
+
+    async fn enroll(
+        &self,
+        workspace: WorkspaceAddress,
+        directory: &Path,
+    ) -> Result<(), KeepPlacesError> {
+        let directory = directory.to_path_buf();
+        let kept = self.change(|client| async move { client.enroll(workspace, &directory).await });
+        kept_as(kept.await)
+    }
+
+    async fn keep_places(&self) -> Result<(), KeepPlacesError> {
+        let kept = self.change(|client| async move { client.keep_places().await });
+        kept_as(kept.await)
     }
 
     async fn end_all_of(
         &self,
         workspace: WorkspaceAddress,
-        directory: Option<&Path>,
+        places: BTreeMap<PathBuf, api::Place>,
+        going: Vec<PathBuf>,
     ) -> Result<(), EndAllError> {
-        let changing = Arc::clone(&self.changing).lock_owned().await;
-        let directory = directory.map(Path::to_path_buf);
+        let places = places_from(places);
         let ended = self
-            .carry_out(|client| async move {
-                // Whoever asked may stop waiting, and this goes on: nothing else changes a session until it is done.
-                let _changing = changing;
-                client.end_all_of(workspace, directory.as_deref()).await
-            })
+            .change(|client| async move { client.end_all_of(workspace, places, going).await })
             .await
             .map_err(|reason| EndAllError { reason })?
             .map_err(|error| EndAllError {
@@ -255,6 +276,23 @@ fn place_to(place: Place) -> api::Place {
         Place::Home { komrade } => api::Place::Home { komrade },
         Place::Free => api::Place::Free,
     }
+}
+
+/// How keeping the places went, as the server hears it.
+fn kept_as(
+    kept: Result<Result<(), komrade_machine::KeepPlacesError>, String>,
+) -> Result<(), KeepPlacesError> {
+    let kept = kept.map_err(|reason| KeepPlacesError { reason })?;
+    kept.map_err(|error| KeepPlacesError {
+        reason: error.to_string(),
+    })
+}
+
+fn places_from(places: BTreeMap<PathBuf, api::Place>) -> BTreeMap<PathBuf, Place> {
+    places
+        .into_iter()
+        .map(|(directory, place)| (directory, place_from(place)))
+        .collect()
 }
 
 fn place_from(place: api::Place) -> Place {

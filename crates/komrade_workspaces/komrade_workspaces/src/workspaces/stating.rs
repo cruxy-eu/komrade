@@ -55,6 +55,9 @@ impl Workspaces {
             .and_then(|factory| factory.stated.directory.as_deref())
             .filter(|_| workspace.machine == self.this_machine);
         let mut worktrees = Vec::new();
+        let of_others = of_factory
+            .map(|of_factory| self.premises(workspace, of_factory).of_others)
+            .unwrap_or_default();
         if let Some(of_factory) = of_factory
             && workspace.may_have_worktrees()
         {
@@ -71,6 +74,7 @@ impl Workspaces {
         ListedWorkspace {
             directory: of_factory.map(|directory| workspace.directory.below(directory)),
             worktrees,
+            of_others,
             not_finished: self.not_finished.get(&workspace.address).cloned(),
             workspace: workspace.clone(),
         }

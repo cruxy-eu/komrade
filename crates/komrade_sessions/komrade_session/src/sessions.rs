@@ -139,11 +139,15 @@ pub enum Request {
     Forget { ids: Vec<SessionId> },
     /// End every session of `workspace`, busy or not: each terminal first, and then its record.
     ///
-    /// The directory of the workspace goes next. So none ends while a session that is not one of its own is in there,
+    /// The directories `going` go next. So none ends while a session that is not one of its own is in one of them,
     /// as in a worktree that was made for that session, and it stops at the first terminal that does not end.
     /// A terminal that I started there by hand is no session of the workspace's, and goes on.
-    EndAllOf { workspace: WorkspaceAddress },
+    EndAllOf {
+        workspace: WorkspaceAddress,
+        going: Vec<PathBuf>,
+    },
     /// Keep the place of each session that is in one by its directory alone. Its terminal keeps its name.
+    /// One that cannot be kept keeps none of the others from it.
     KeepPlaces,
     /// Let go of who started a session, so it lives on as a plain one.
     Orphan { id: SessionId },
@@ -199,6 +203,12 @@ pub enum Caller {
 pub enum Output {
     /// Keep this record. [`Input::Saved`] says how it went.
     Save { ticket: Ticket, session: Session },
+    /// Keep `place` in the record of `id`, when it still has one. [`Input::Saved`] says how it went.
+    SavePlace {
+        ticket: Ticket,
+        id: SessionId,
+        place: Place,
+    },
     /// Remove the record of `id`. [`Input::Removed`] says how it went.
     Remove { ticket: Ticket, id: SessionId },
     /// Start a terminal. [`Input::Started`] says how it went.
@@ -433,9 +443,28 @@ fn listed(sessions: &[Session]) -> String {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum KeepPlacesError {
-    /// The places of the sessions after it were not tried.
-    #[error("the place of the session `{id}` could not be kept: {reason}")]
-    NotSaved { id: SessionId, reason: String },
+    /// Every other session keeps its place.
+    #[error("{}", not_kept(sessions))]
+    NotSaved { sessions: Vec<PlaceNotKept> },
+}
+
+/// A session that is in its place by its directory alone, because that could not be kept: `reason` says why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaceNotKept {
+    /// With the place it was to keep.
+    pub session: Session,
+    pub reason: String,
+}
+
+fn not_kept(sessions: &[PlaceNotKept]) -> String {
+    let each: Vec<_> = sessions
+        .iter()
+        .map(|it| {
+            let (id, reason) = (&it.session.id, &it.reason);
+            format!("the place of the session `{id}` could not be kept: {reason}")
+        })
+        .collect();
+    each.join("; ")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -500,7 +529,10 @@ enum About {
     EndAll {
         ended: Vec<Session>,
     },
-    KeepPlaces,
+    /// The sessions whose places could not be kept so far.
+    KeepPlaces {
+        not_kept: Vec<PlaceNotKept>,
+    },
     Orphan {
         session: Session,
     },
@@ -509,6 +541,8 @@ enum About {
 #[derive(Debug, Clone)]
 enum Step {
     Save(Session),
+    /// Keep the place of the session, and change nothing else of its record.
+    SavePlace(Session),
     Remove(Session),
     Start(StartTerminal),
     Show(TerminalName, Show),
@@ -516,7 +550,7 @@ enum Step {
         from: TerminalName,
         to: TerminalName,
     },
-    /// Its failure is let go, but when all of a workspace end: the terminal may have ended by itself.
+    /// Its failure is let go, but when all of a workspace end: something may still run in the directory then.
     End(TerminalName),
     EnterLobby(EnterLobby),
 }
@@ -623,9 +657,15 @@ impl Sessions {
         self.resolved.get(&session.path).unwrap_or(&session.path)
     }
 
+    /// Whether removing `session` removes its directory too: a worktree that was made for it, and that no workspace
+    /// has, by its record or by what was stated.
+    pub fn takes_worktree_along(&self, session: &Session) -> bool {
+        session.made_worktree() && self.place_of(session) == Place::Free
+    }
+
     /// The other sessions in the worktree that goes with `session`. They lose their directory when it is removed.
     pub fn guests_of(&self, session: &Session) -> Vec<&Session> {
-        if !session.takes_worktree_along() {
+        if !self.takes_worktree_along(session) {
             return Vec::new();
         }
         self.guests_in(self.directory_of(session))
@@ -636,7 +676,8 @@ impl Sessions {
     pub fn guests_in(&self, directory: &Path) -> Vec<&Session> {
         self.records
             .iter()
-            .filter(|session| !session.takes_worktree_along() && !self.gone.contains(&session.path))
+            .filter(|session| !self.takes_worktree_along(session))
+            .filter(|session| !self.gone.contains(&session.path))
             .filter(|session| self.directory_of(session).starts_with(directory))
             .collect()
     }
@@ -758,7 +799,7 @@ impl Sessions {
             Request::Rename { id, name } => self.rename(&id, name),
             Request::End { id, caller } => self.end(&id, &caller),
             Request::Forget { ids } => self.forget(&ids),
-            Request::EndAllOf { workspace } => self.end_all_of(workspace),
+            Request::EndAllOf { workspace, going } => self.end_all_of(workspace, &going),
             Request::KeepPlaces => self.keep_places(),
             Request::Orphan { id } => self.orphan(&id),
         };
@@ -1029,25 +1070,25 @@ impl Sessions {
         ))
     }
 
-    /// The sessions in a directory of `place`, or below it, that is there and that are not in `place` themselves.
-    fn others_inside(&self, place: &Place) -> Vec<Session> {
-        let is_inside = |directory: &Path| {
-            directory
-                .ancestors()
-                .any(|above| self.places.get(above) == Some(place))
-        };
+    /// The sessions in one of `directories`, or below it, whose own is there, and that are not in `place`.
+    fn others_inside(&self, directories: &[PathBuf], place: &Place) -> Vec<Session> {
         self.records
             .iter()
             .filter(|session| !self.gone.contains(&session.path))
-            .filter(|session| is_inside(self.directory_of(session)))
+            .filter(|session| {
+                let own = self.directory_of(session);
+                directories
+                    .iter()
+                    .any(|directory| own.starts_with(directory))
+            })
             .filter(|session| self.place_of(session) != *place)
             .cloned()
             .collect()
     }
 
-    fn end_all_of(&self, workspace: WorkspaceAddress) -> Plan {
+    fn end_all_of(&self, workspace: WorkspaceAddress, going: &[PathBuf]) -> Plan {
         let place = Place::Workspace { workspace };
-        let sessions = self.others_inside(&place);
+        let sessions = self.others_inside(going, &place);
         if !sessions.is_empty() {
             return Plan::answer(Answer::EndedAll(Err(EndAllError::OthersInside {
                 sessions,
@@ -1077,13 +1118,16 @@ impl Sessions {
         let moved = self.records.iter().filter_map(|session| {
             let place = self.place_of(session);
             (place != session.place).then(|| {
-                Step::Save(Session {
+                Step::SavePlace(Session {
                     place,
                     ..session.clone()
                 })
             })
         });
-        Plan::steps(Pending::of(About::KeepPlaces, moved))
+        let about = About::KeepPlaces {
+            not_kept: Vec::new(),
+        };
+        Plan::steps(Pending::of(about, moved))
     }
 
     fn orphan(&self, id: &SessionId) -> Plan {
@@ -1157,6 +1201,13 @@ impl Sessions {
                 self.advance(ticket)
             }
             Err(_) if step.may_fail(&pending.about) => self.advance(ticket),
+            Err(reason) if let Step::SavePlace(session) = &step => {
+                if let About::KeepPlaces { not_kept } = &mut pending.about {
+                    let session = session.clone();
+                    not_kept.push(PlaceNotKept { session, reason });
+                }
+                self.advance(ticket)
+            }
             Err(reason) => match pending.undo(&step, reason) {
                 Undo::Steps => self.advance(ticket),
                 Undo::Nothing { reason } => {
@@ -1173,7 +1224,7 @@ impl Sessions {
     /// What a step that went well changes in what the sessions hold.
     fn apply(&mut self, step: &Step) {
         match step {
-            Step::Save(session) => {
+            Step::Save(session) | Step::SavePlace(session) => {
                 self.records.retain(|kept| kept.id != session.id);
                 self.records.push(session.clone());
                 self.records
@@ -1274,6 +1325,11 @@ impl Step {
                 ticket,
                 session: session.clone(),
             },
+            Step::SavePlace(session) => Output::SavePlace {
+                ticket,
+                id: session.id.clone(),
+                place: session.place.clone(),
+            },
             Step::Remove(session) => Output::Remove {
                 ticket,
                 id: session.id.clone(),
@@ -1308,7 +1364,7 @@ impl Step {
     fn is(&self, done: Done) -> bool {
         matches!(
             (self, done),
-            (Step::Save(_), Done::Saved)
+            (Step::Save(_) | Step::SavePlace(_), Done::Saved)
                 | (Step::Remove(_), Done::Removed)
                 | (Step::Start(_), Done::Started)
                 | (Step::Show(..), Done::Shown)
@@ -1352,7 +1408,14 @@ impl About {
                 outputs.push(answer(Answer::EndedAll(Ok(gone))));
                 outputs
             }
-            About::KeepPlaces => vec![answer(Answer::PlacesKept(Ok(())))],
+            About::KeepPlaces { not_kept } if not_kept.is_empty() => {
+                vec![answer(Answer::PlacesKept(Ok(())))]
+            }
+            About::KeepPlaces { not_kept: sessions } => {
+                vec![answer(Answer::PlacesKept(Err(KeepPlacesError::NotSaved {
+                    sessions,
+                })))]
+            }
             About::Orphan { session } => vec![answer(Answer::Orphaned(Ok(session)))],
         }
     }
@@ -1460,14 +1523,7 @@ impl About {
                 outputs.push(answer(Answer::EndedAll(Err(error))));
                 outputs
             }
-            (About::KeepPlaces, step) => {
-                vec![answer(Answer::PlacesKept(Err(KeepPlacesError::NotSaved {
-                    id: step
-                        .session_id()
-                        .expect("only saving a record keeps a place"),
-                    reason,
-                })))]
-            }
+            (about @ About::KeepPlaces { .. }, _) => about.succeeded(ticket),
             (About::Orphan { session }, _) => {
                 vec![answer(Answer::Orphaned(Err(
                     OrphanSessionError::NotSaved {
@@ -1495,7 +1551,9 @@ fn ended(sessions: &[Session]) -> Vec<Output> {
 impl Step {
     fn session_id(&self) -> Option<SessionId> {
         match self {
-            Step::Save(session) | Step::Remove(session) => Some(session.id.clone()),
+            Step::Save(session) | Step::SavePlace(session) | Step::Remove(session) => {
+                Some(session.id.clone())
+            }
             _ => None,
         }
     }

@@ -1,4 +1,5 @@
 use crate::client::Context;
+use crate::client::handed::Places;
 use crate::client::remove::{guests_in, names_of};
 use crate::prelude::*;
 use crate::worktree_kind::WorktreeKind;
@@ -47,13 +48,14 @@ impl RemoveWorktreeOpts {
 #[tracing::instrument(skip_all, fields(path = %path.display(), force = opts.force))]
 pub async fn remove_worktree<C: Context>(
     ctx: &C,
+    places: Places,
     path: &Path,
     opts: RemoveWorktreeOpts,
 ) -> Result<(), RemoveWorktreeError> {
     if WorktreeKind::at(path) == WorktreeKind::Clone {
         bail!(RemoveWorktreeError::Clone);
     }
-    let sessions = guests_in(ctx, path).await.map_err(|error| {
+    let sessions = guests_in(ctx, places, path).await.map_err(|error| {
         RemoveWorktreeError::SessionsNotLoaded {
             reason: error.reason,
         }
