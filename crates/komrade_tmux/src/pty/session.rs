@@ -4,27 +4,47 @@ use std::sync::Arc;
 
 use komrade_pty::{
     AliveError, AnnounceError, AttachError, KillError, Pty, PtyName, PtyWindow, RenameError,
-    WindowError, WindowState,
+    ScreenError, WindowError, WindowState,
 };
 
 use crate::client::{Client, Execute, Operations};
-use crate::{Context, WindowId};
+use crate::{Context, TmuxError, WindowId};
 
-use super::exact;
+use super::{TmuxSession, exact};
 
 /// Handle to a komrade session running as a tmux session.
 pub struct TmuxPty<C: Context> {
     name: PtyName,
+    target: String,
     ctx: Arc<C>,
 }
 
 impl<C: Context> TmuxPty<C> {
-    pub(crate) fn new(name: PtyName, ctx: Arc<C>) -> Self {
-        Self { name, ctx }
+    /// The session called `name`, whether it is there or not.
+    pub(super) fn called(name: PtyName, ctx: Arc<C>) -> Self {
+        Self {
+            target: exact(&name),
+            name,
+            ctx,
+        }
+    }
+
+    /// The session `listed`, and no other: also once it is renamed.
+    pub(super) fn of(listed: &TmuxSession, ctx: Arc<C>) -> Self {
+        Self {
+            name: PtyName::new(&listed.name),
+            target: listed.target(),
+            ctx,
+        }
     }
 
     fn client(&self) -> Client<&C::Backend> {
         Client::with_backend(self.ctx.backend())
+    }
+
+    /// What the active pane of its current window shows.
+    pub(super) fn capture(&self) -> Result<String, TmuxError> {
+        self.client().capture_pane(&self.target).execute()
     }
 
     /// The tmux ids and states of this session's windows, keyed by name.
@@ -32,7 +52,7 @@ impl<C: Context> TmuxPty<C> {
         let output = self
             .client()
             .list_windows()
-            .target_session(&exact(&self.name))
+            .target_session(&self.target)
             .format("#{window_id}\t#{window_name}\t#{pane_dead}\t#{pane_dead_status}")
             .execute()
             .map_err(|_| WindowError::Failed)?;
@@ -81,7 +101,7 @@ impl<C: Context> fmt::Debug for TmuxPty<C> {
 impl<C: Context + 'static> Pty for TmuxPty<C> {
     fn attach(&self) -> exn::Result<(), AttachError> {
         self.client()
-            .attach_session(&exact(&self.name))
+            .attach_session(&self.target)
             .execute()
             .map_err(|_| AttachError::Failed)?;
         Ok(())
@@ -89,10 +109,26 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
 
     fn switch_to(&self) -> exn::Result<(), AttachError> {
         self.client()
-            .switch_client(&exact(&self.name))
+            .switch_client(&self.target)
             .execute()
             .map_err(|_| AttachError::Failed)?;
         Ok(())
+    }
+
+    fn switch_client(&self, client: &str) -> exn::Result<(), AttachError> {
+        self.client()
+            .switch_client(&self.target)
+            .client(client)
+            .execute()
+            .map_err(|_| AttachError::Failed)?;
+        Ok(())
+    }
+
+    fn screen(&self) -> exn::Result<String, ScreenError> {
+        let screen = self.capture().map_err(|error| ScreenError::NotRead {
+            reason: error.to_string(),
+        })?;
+        Ok(screen)
     }
 
     fn send_clients_to(&self, to: &PtyName) -> exn::Result<(), AttachError> {
@@ -100,7 +136,7 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
             .client()
             .list_clients()
             .format("#{client_name}")
-            .target_session(&format!("{}:", exact(&self.name)))
+            .target_session(&self.target)
             .execute()
             .map_err(|_| AttachError::Failed)?;
         for client in clients {
@@ -116,7 +152,6 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
     /// The session's own `status` and `status-format`, so no other
     /// session's status line changes. tmux shows five lines at most.
     fn announce(&self, lines: &[String]) -> exn::Result<(), AnnounceError> {
-        let target = format!("{}:", exact(&self.name));
         let lines = &lines[..lines.len().min(5)];
         let mut options = vec![(
             "status".to_string(),
@@ -137,7 +172,7 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
         for (option, value) in options {
             self.client()
                 .set_option(&option)
-                .target(&target)
+                .target(&self.target)
                 .value(&value)
                 .execute()
                 .map_err(|_| AnnounceError::Failed)?;
@@ -148,7 +183,7 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
     fn rename(&self, to: &PtyName) -> exn::Result<(), RenameError> {
         self.client()
             .rename_session(to.as_str())
-            .target(&exact(&self.name))
+            .target(&self.target)
             .execute()
             .map_err(|_| RenameError::Failed(to.clone()))?;
         Ok(())
@@ -157,7 +192,7 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
     fn is_alive(&self) -> exn::Result<bool, AliveError> {
         let alive = self
             .client()
-            .has_session(&exact(&self.name))
+            .has_session(&self.target)
             .execute()
             .map_err(|_| AliveError::Failed)?;
         Ok(alive)
@@ -165,7 +200,7 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
 
     fn kill(&self) -> exn::Result<(), KillError> {
         self.client()
-            .kill_session(&exact(&self.name))
+            .kill_session(&self.target)
             .execute()
             .map_err(|_| KillError::Failed)?;
         Ok(())
@@ -185,7 +220,7 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
             .detached()
             .print()
             .format("#{window_id}")
-            .target_session(&exact(&self.name))
+            .target_session(&self.target)
             .name(window)
             .start_directory(&cwd)
             .shell_command("cat")
@@ -250,7 +285,7 @@ mod tests {
 
     fn mock_pty() -> TmuxPty<MockContext> {
         let ctx = Arc::new(MockContext::new(MockBackend::new().with_stdout("")));
-        TmuxPty::new(PtyName::new("fix-login"), ctx)
+        TmuxPty::called(PtyName::new("fix-login"), ctx)
     }
 
     fn last_args(pty: &TmuxPty<MockContext>) -> Vec<String> {
@@ -263,7 +298,29 @@ mod tests {
         pty.switch_to().unwrap();
         let args = last_args(&pty);
         assert!(args.contains(&"switch-client".to_string()));
-        assert!(args.windows(2).any(|w| w == ["-t", "=fix-login"]));
+        assert!(args.windows(2).any(|w| w == ["-t", "=fix-login:"]));
+    }
+
+    #[test]
+    fn switch_client_switches_the_client_it_is_told_to_the_exact_session() {
+        let pty = mock_pty();
+        pty.switch_client("/dev/ttys004").unwrap();
+        assert_eq!(
+            last_args(&pty),
+            vec!["switch-client", "-c", "/dev/ttys004", "-t", "=fix-login:"]
+        );
+    }
+
+    #[test]
+    fn its_screen_is_what_its_active_pane_shows() {
+        let ctx = Arc::new(MockContext::new(MockBackend::new().with_stdout("$ ls\n")));
+        let pty = TmuxPty::called(PtyName::new("fix-login"), ctx);
+
+        assert_eq!(pty.screen().unwrap(), "$ ls\n");
+        assert_eq!(
+            last_args(&pty),
+            vec!["capture-pane", "-p", "-t", "=fix-login:"]
+        );
     }
 
     #[test]
@@ -273,7 +330,7 @@ mod tests {
             "",
             "",
         ])));
-        let pty = TmuxPty::new(PtyName::new("fix-login"), ctx);
+        let pty = TmuxPty::called(PtyName::new("fix-login"), ctx);
 
         pty.send_clients_to(&PtyName::new("komrade-lobby")).unwrap();
 
@@ -286,14 +343,14 @@ mod tests {
                     "-c",
                     "/dev/ttys001",
                     "-t",
-                    "=komrade-lobby"
+                    "=komrade-lobby:"
                 ],
                 vec![
                     "switch-client",
                     "-c",
                     "/dev/ttys004",
                     "-t",
-                    "=komrade-lobby"
+                    "=komrade-lobby:"
                 ],
             ]
         );
@@ -337,7 +394,7 @@ mod tests {
         pty.rename(&PtyName::new("komrade/fix/claude")).unwrap();
         assert_eq!(
             last_args(&pty),
-            vec!["rename-session", "-t", "=fix-login", "komrade/fix/claude"]
+            vec!["rename-session", "-t", "=fix-login:", "komrade/fix/claude"]
         );
     }
 
@@ -347,7 +404,7 @@ mod tests {
         pty.attach().unwrap();
         let args = last_args(&pty);
         assert!(args.contains(&"attach-session".to_string()));
-        assert!(args.windows(2).any(|w| w == ["-t", "=fix-login"]));
+        assert!(args.windows(2).any(|w| w == ["-t", "=fix-login:"]));
     }
 
     #[test]
@@ -355,7 +412,7 @@ mod tests {
         let ctx = Arc::new(MockContext::new(
             MockBackend::new().with_responses(vec!["@7", "", ""]),
         ));
-        let pty = TmuxPty::new(PtyName::new("fix-login"), ctx);
+        let pty = TmuxPty::called(PtyName::new("fix-login"), ctx);
         pty.run_window("testing", "cargo test", Path::new("/work/fix-login"))
             .unwrap();
 
@@ -387,7 +444,7 @@ mod tests {
         let ctx = Arc::new(MockContext::new(
             MockBackend::new().with_stdout("@1\tshell\t0\t\n@7\ttesting\t1\t101\n"),
         ));
-        let pty = TmuxPty::new(PtyName::new("fix-login"), ctx);
+        let pty = TmuxPty::called(PtyName::new("fix-login"), ctx);
         assert_eq!(
             pty.windows().unwrap(),
             vec![
@@ -410,6 +467,6 @@ mod tests {
         let args = last_args(&pty);
         assert!(args.contains(&"kill-session".to_string()));
         assert!(!args.contains(&"-S".to_string()));
-        assert!(args.windows(2).any(|w| w == ["-t", "=fix-login"]));
+        assert!(args.windows(2).any(|w| w == ["-t", "=fix-login:"]));
     }
 }

@@ -22,6 +22,7 @@ fn notes(repo: &TempRepo) -> StartInDirectoryOpts {
         directory,
         place: Place::Free,
         name: Some(name("notes")),
+        prompt: None,
     }
 }
 
@@ -94,7 +95,10 @@ async fn ending_or_removing_it_leaves_its_directory() {
     let repo = TempRepo::new();
     let client = repo.client().build();
     let ended = started(&client, notes(&repo)).await;
-    client.end_session(ended.id).await.unwrap();
+    client
+        .end_session(ended.id, Caller::Elsewhere)
+        .await
+        .unwrap();
     let removed = started(&client, notes(&repo)).await;
 
     client
@@ -126,7 +130,10 @@ async fn ending_a_session_leaves_the_worktree_that_was_made_for_it() {
         .unwrap()
         .session;
 
-    client.end_session(started.id).await.unwrap();
+    client
+        .end_session(started.id, Caller::Elsewhere)
+        .await
+        .unwrap();
 
     assert!(started.path.is_dir());
 }
@@ -409,6 +416,7 @@ async fn started_in(client: &Client<TestContext>, host: &Session) -> Session {
         directory: host.path.clone(),
         place: Place::Free,
         name: Some(name("claude")),
+        prompt: None,
     };
     let session = started(client, opts).await;
     assert_eq!(session.terminal().as_str(), "kp/login/claude");

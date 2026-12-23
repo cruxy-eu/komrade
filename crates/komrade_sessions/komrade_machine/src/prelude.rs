@@ -9,6 +9,7 @@ pub use exn::{ErrorExt, Exn, OptionExt, Result, ResultExt, bail};
 pub use crate::client::*;
 pub use crate::config::{Config, InitOpts, init_config};
 pub use crate::config_resolver::ConfigResolver;
+pub use crate::directory::Directory;
 pub use crate::on_machine::SessionOnMachine;
 pub use crate::worktree::{CreateOpts, WorktreeError, WorktreeManager, WorktreeResult};
 pub use komrade_session::{

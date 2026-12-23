@@ -184,6 +184,7 @@ pub(crate) fn first_session(workspace: &Workspace, directory: PathBuf) -> Option
                 workspace: workspace.address.clone(),
             }),
             name: None,
+            prompt: None,
         }),
     }
 }

@@ -59,7 +59,7 @@ pub async fn rm(args: RmArgs) -> Result<(), CmdError> {
     // a session of another repository is removed from its own. When the
     // query finds no one session, the cwd's client reports why.
     let client = match client.find_session(&query).await {
-        Ok(session) if !session.is_stale() => args
+        Ok(session) if session.reaches_directory() => args
             .global
             .client_in(&session.path)
             .or_raise(|| CmdError::failed("Failed to create client"))?,

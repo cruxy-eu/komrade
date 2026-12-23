@@ -50,7 +50,7 @@ pub async fn stop(args: StopArgs) -> Result<(), CmdError> {
     // repository. When the session is not found, the cwd's client reports
     // why.
     let client = match client.session_of(&caller).await {
-        Ok(session) if !session.is_stale() => args
+        Ok(session) if session.reaches_directory() => args
             .global
             .client_in(&session.path)
             .or_raise(|| CmdError::failed("Failed to create client"))?,

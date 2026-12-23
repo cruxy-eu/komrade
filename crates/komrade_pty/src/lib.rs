@@ -24,9 +24,6 @@ pub enum SpawnError {
 pub enum ConnectError {
     #[error("session not found")]
     NotFound,
-
-    #[error("session unavailable")]
-    Unavailable,
     #[error("the PTY sessions could not be listed: {reason}")]
     NotListed { reason: String },
 }
@@ -40,6 +37,12 @@ pub enum AttachError {
     Failed,
     #[error("the backend cannot switch clients")]
     Unsupported,
+}
+
+#[derive(Error, Debug)]
+pub enum ScreenError {
+    #[error("the screen could not be read: {reason}")]
+    NotRead { reason: String },
 }
 
 #[derive(Error, Debug)]
@@ -100,6 +103,23 @@ pub struct AlivePty {
     pub name: PtyName,
     /// The directory it belongs to: the one it was started for, or else the one it was started in.
     pub directory: PathBuf,
+    /// Whether it says itself that it belongs to that directory, as one does that komrade started.
+    pub is_marked: bool,
+    /// Whether a terminal client shows it.
+    pub attached: bool,
+    /// When something last happened in it, in seconds.
+    pub last_active: u64,
+    /// Its windows, in order.
+    pub windows: Vec<AliveWindow>,
+}
+
+/// A window of a PTY session that is alive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AliveWindow {
+    pub index: u32,
+    pub name: String,
+    /// Whether it is the session's current window.
+    pub active: bool,
 }
 
 /// Factory for creating and reconnecting to PTY sessions.
@@ -135,6 +155,13 @@ pub trait Pty: Debug {
     /// (for tmux: `switch-client`). Backends without clients return
     /// [`AttachError::Unsupported`].
     fn switch_to(&self) -> Result<(), AttachError>;
+
+    /// Show this session in the terminal client called `client` without blocking (for tmux: `switch-client -c`).
+    /// Backends without clients return [`AttachError::Unsupported`].
+    fn switch_client(&self, client: &str) -> Result<(), AttachError>;
+
+    /// What is on the screen of its current window now, as text.
+    fn screen(&self) -> Result<String, ScreenError>;
 
     /// Show the session called `to` in every terminal client that shows
     /// this session (for tmux: `switch-client -c` for each of its clients).

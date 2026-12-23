@@ -8,6 +8,7 @@
 pub mod client;
 pub mod config;
 pub mod config_resolver;
+pub mod directory;
 pub mod on_machine;
 pub mod prelude;
 pub mod status;

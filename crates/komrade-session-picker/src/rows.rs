@@ -18,11 +18,14 @@ pub enum Directory {
     Present,
     /// Its worktree is gone: the session is stale.
     Gone,
+    /// It cannot be looked at now, and may be there still: its disk may be missing.
+    Unreachable,
 }
 
+#[cfg(test)]
 impl Directory {
     /// Whether `path` is there now.
-    pub fn at(path: &Path) -> Self {
+    pub(crate) fn at(path: &Path) -> Self {
         if path.exists() {
             Self::Present
         } else {

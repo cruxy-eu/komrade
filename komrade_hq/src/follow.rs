@@ -21,7 +21,7 @@ use komrade_review_client::{
     ChangeName, ChangeStream, CountedInboxStream, MarkRead, Refresh, ReviewClient, Timestamp,
     Unread,
 };
-use komrade_sessions_client::{OpenSession, SessionsClient};
+use komrade_sessions_client::{OpenTerminal, SessionsClient, TerminalOf};
 use komrade_workspaces_client::{AdoptWorktree, AdoptWorktreeError, WorkspacesClient};
 use tokio::sync::mpsc as from_the_window;
 use tokio::task::JoinHandle;
@@ -228,8 +228,11 @@ async fn serve(
                 let sessions = sessions.clone();
                 tokio::spawn(async move {
                     match sessions
-                        .open_session(OpenSession {
-                            id: session.clone(),
+                        .open_terminal(OpenTerminal {
+                            of: TerminalOf::Session {
+                                id: session.clone(),
+                            },
+                            client: None,
                         })
                         .await
                     {

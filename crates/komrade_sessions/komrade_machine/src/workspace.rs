@@ -295,7 +295,7 @@ impl WorkspaceWorktree {
     /// first: `main`, `komrade/main`, up to its `name` in its project or,
     /// outside every project, its path below `home`. `.` and `:` are
     /// special in a tmux target, so they become `_`.
-    fn pty_names(home: Option<&Path>, path: &Path, name: Option<&str>) -> Vec<PtyName> {
+    pub(crate) fn pty_names(home: Option<&Path>, path: &Path, name: Option<&str>) -> Vec<PtyName> {
         let sanitized = |part: &str| part.replace(['.', ':'], "_");
         let parts: Vec<String> = match name {
             Some(name) => name

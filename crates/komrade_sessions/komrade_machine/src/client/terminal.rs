@@ -1,0 +1,206 @@
+//! The terminal of one session, started again and shown, and the terminals that komrade did not start.
+
+use std::path::PathBuf;
+
+use komrade_session::{
+    Answer, ClientName, OpenShellError as ShellRefusal, OpenTerminalError as Refusal, Opened,
+    OpenedShell, ReadTerminalError, Request, SessionId, Sessions, Show, TerminalName, Terminals,
+};
+
+use crate::client::Context;
+use crate::client::handed::{Places, UnusableDirectory, usable};
+use crate::client::open::OpenSessionError;
+use crate::client::run::{NotAnswered, Run};
+use crate::terminals::{PtyTerminals, terminal_name};
+use crate::workspace::WorkspaceWorktree;
+
+/// Which terminal client shows a terminal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShowIn {
+    /// The one that I used last, which comes to the front (see the `[terminal]` config).
+    LastUsed,
+    /// This one, where whoever asks is.
+    Client { client: ClientName },
+}
+
+impl ShowIn {
+    fn show(&self) -> Show {
+        match self {
+            Self::LastUsed => Show::Switch,
+            Self::Client { client } => Show::SwitchClient {
+                client: client.clone(),
+            },
+        }
+    }
+
+    fn come_to_front<C: Context>(&self, ctx: &C) {
+        match self {
+            Self::LastUsed => ctx.config().terminal.bring_to_front(),
+            Self::Client { .. } => {}
+        }
+    }
+}
+
+/// A session whose terminal runs, and the sessions of the machine as that left them.
+#[derive(Debug)]
+pub struct RunningSession {
+    pub opened: Opened,
+    pub sessions: Sessions,
+}
+
+#[derive(thiserror::Error, Debug)]
+pub enum OpenTerminalError {
+    #[error("the sessions could not be read: {reason}")]
+    NotLoaded { reason: String },
+    #[error("the terminal was not opened: {error}")]
+    Refused { error: Refusal },
+    #[error("the terminal was not opened: {reason}")]
+    NotAnswered { reason: String },
+}
+
+#[derive(thiserror::Error, Debug)]
+pub enum OpenShellError {
+    #[error("no shell starts in `{directory}`: {reason}", directory = directory.display())]
+    DirectoryUnusable { directory: PathBuf, reason: String },
+    #[error("the sessions could not be read: {reason}")]
+    NotLoaded { reason: String },
+    #[error("the shell was not opened: {error}")]
+    Refused { error: ShellRefusal },
+    #[error("the shell was not opened: {reason}")]
+    NotAnswered { reason: String },
+}
+
+#[tracing::instrument(skip_all)]
+pub(in crate::client) async fn start_shell<C: Context>(
+    ctx: &C,
+    directory: PathBuf,
+) -> Result<OpenedShell, OpenShellError> {
+    open_shell(ctx, directory, None).await
+}
+
+#[tracing::instrument(skip_all)]
+pub(in crate::client) async fn show_shell<C: Context>(
+    ctx: &C,
+    directory: PathBuf,
+    show_in: ShowIn,
+) -> Result<OpenedShell, OpenShellError> {
+    let opened = open_shell(ctx, directory, Some(show_in.show())).await?;
+    show_in.come_to_front(ctx);
+    Ok(opened)
+}
+
+async fn open_shell<C: Context>(
+    ctx: &C,
+    directory: PathBuf,
+    show: Option<Show>,
+) -> Result<OpenedShell, OpenShellError> {
+    let directory = usable(directory).map_err(|unusable| {
+        let UnusableDirectory { directory, reason } = unusable;
+        OpenShellError::DirectoryUnusable { directory, reason }
+    })?;
+    let mut run = Run::load(ctx)
+        .await
+        .map_err(|error| OpenShellError::NotLoaded {
+            reason: error.reason,
+        })?;
+    let in_project = ctx.config().projects.name_of(&directory);
+    let home = dirs::home_dir();
+    let names = WorkspaceWorktree::pty_names(home.as_deref(), &directory, in_project.as_deref());
+    let request = Request::OpenShell {
+        names: names.iter().map(terminal_name).collect(),
+        directory,
+        show,
+    };
+    match run.ask(request).await {
+        Ok(Answer::ShellOpened(Ok(opened))) => Ok(opened),
+        Ok(Answer::ShellOpened(Err(error))) => Err(OpenShellError::Refused { error }),
+        Ok(answer) => Err(OpenShellError::NotAnswered {
+            reason: NotAnswered::other(&answer).reason,
+        }),
+        Err(error) => Err(OpenShellError::NotAnswered {
+            reason: error.reason,
+        }),
+    }
+}
+
+#[tracing::instrument(skip_all, fields(%id))]
+pub(in crate::client) async fn start_terminal<C: Context>(
+    ctx: &C,
+    places: Places,
+    id: SessionId,
+) -> Result<RunningSession, OpenSessionError> {
+    open(ctx, places, id, None).await
+}
+
+#[tracing::instrument(skip_all, fields(%id))]
+pub(in crate::client) async fn show_session<C: Context>(
+    ctx: &C,
+    places: Places,
+    id: SessionId,
+    show_in: ShowIn,
+) -> Result<RunningSession, OpenSessionError> {
+    let running = open(ctx, places, id, Some(show_in.show())).await?;
+    show_in.come_to_front(ctx);
+    Ok(running)
+}
+
+async fn open<C: Context>(
+    ctx: &C,
+    places: Places,
+    id: SessionId,
+    show: Option<Show>,
+) -> Result<RunningSession, OpenSessionError> {
+    let mut run = Run::load_in(ctx, places)
+        .await
+        .map_err(|error| OpenSessionError::NotLoaded {
+            reason: error.reason,
+        })?;
+    match run.ask(Request::OpenSession { id, show }).await {
+        Ok(Answer::Opened(Ok(opened))) => Ok(RunningSession {
+            opened,
+            sessions: run.sessions,
+        }),
+        Ok(Answer::Opened(Err(error))) => Err(OpenSessionError::Refused { error }),
+        Ok(answer) => Err(OpenSessionError::NotAnswered {
+            reason: NotAnswered::other(&answer).reason,
+        }),
+        Err(error) => Err(OpenSessionError::NotAnswered {
+            reason: error.reason,
+        }),
+    }
+}
+
+#[tracing::instrument(skip_all, fields(%name))]
+pub(in crate::client) async fn show_terminal<C: Context>(
+    ctx: &C,
+    name: TerminalName,
+    show_in: ShowIn,
+) -> Result<(), OpenTerminalError> {
+    let mut run = Run::load(ctx)
+        .await
+        .map_err(|error| OpenTerminalError::NotLoaded {
+            reason: error.reason,
+        })?;
+    let how = show_in.show();
+    match run.ask(Request::OpenTerminal { name, how }).await {
+        Ok(Answer::TerminalOpened(Ok(()))) => {
+            show_in.come_to_front(ctx);
+            Ok(())
+        }
+        Ok(Answer::TerminalOpened(Err(error))) => Err(OpenTerminalError::Refused { error }),
+        Ok(answer) => Err(OpenTerminalError::NotAnswered {
+            reason: NotAnswered::other(&answer).reason,
+        }),
+        Err(error) => Err(OpenTerminalError::NotAnswered {
+            reason: error.reason,
+        }),
+    }
+}
+
+/// Nothing is decided to read a screen, so no record is read for it.
+pub(in crate::client) async fn read_terminal<C: Context>(
+    ctx: &C,
+    name: &TerminalName,
+) -> Result<String, ReadTerminalError> {
+    PtyTerminals::new(ctx.pty()).read(name).await
+}

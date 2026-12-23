@@ -1,6 +1,7 @@
 use crate::app::{Action, App, Mode};
 use crate::rows::{
-    Directory, PickerPullRequest, PickerPullRequestState, PickerWorktree, PickerWorktreeKind, Row,
+    Directory, PickerPullRequest, PickerPullRequestState, PickerSession, PickerWorktree,
+    PickerWorktreeKind, Row,
 };
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
@@ -90,7 +91,12 @@ impl App {
             .max()
             .unwrap_or(8)
             .clamp(8, 36);
-        let status = 8;
+        let is_unreachable = |entry: &PickerSession| entry.directory == Directory::Unreachable;
+        let status = if self.sessions.iter().any(is_unreachable) {
+            Self::UNREACHABLE.len()
+        } else {
+            8
+        };
         let pull_request = self
             .worktrees
             .iter()
@@ -121,6 +127,8 @@ impl App {
         }
     }
 
+    /// The status of a session whose directory cannot be reached: wider than every other.
+    const UNREACHABLE: &'static str = "unreachable";
     /// Between the size of a row's build directories and its status.
     const BUILD_GAP: &'static str = "  ";
 
@@ -172,6 +180,8 @@ impl App {
                     Span::styled("stale", Style::default().fg(Color::Red))
                 } else if entry.live {
                     Span::styled("● live", Style::default().fg(Color::Green))
+                } else if entry.directory == Directory::Unreachable {
+                    Span::styled(Self::UNREACHABLE, Style::default().fg(Color::Red))
                 } else {
                     Span::styled("○ down", Style::default().fg(Color::Yellow))
                 };
@@ -292,6 +302,8 @@ impl App {
                     "stale (worktree gone)"
                 } else if entry.live {
                     "live"
+                } else if entry.directory == Directory::Unreachable {
+                    "unreachable (its disk may be missing)"
                 } else {
                     "down (restarts on open)"
                 };
@@ -574,10 +586,14 @@ impl App {
                 directory,
                 force,
             } => {
-                let goes = if *directory == Directory::Gone {
-                    " the session entry goes; the worktree is already gone"
-                } else {
-                    " the worktree, its tmux session and the session entry go"
+                let goes = match directory {
+                    Directory::Present => {
+                        " the worktree, its tmux session and the session entry go"
+                    }
+                    Directory::Gone => " the session entry goes; the worktree is already gone",
+                    Directory::Unreachable => {
+                        " the session entry goes; the worktree cannot be reached and stays"
+                    }
                 };
                 let mut lines = vec![
                     Line::from(format!(" {}", session.path.display())),
@@ -832,7 +848,11 @@ mod tests {
     use ratatui::buffer::Buffer;
     use ratatui::style::Color;
 
-    use crate::rows::{PickerBuildDir, PickerData, PickerWorktree, PickerWorktreeKind};
+    use komrade_session::Session;
+
+    use crate::rows::{
+        Directory, PickerBuildDir, PickerData, PickerSession, PickerWorktree, PickerWorktreeKind,
+    };
 
     fn worktree(number: usize, build_dirs: Option<Vec<PickerBuildDir>>) -> PickerWorktree {
         PickerWorktree {
@@ -937,6 +957,33 @@ mod tests {
         assert_ne!(colour, Some(Color::DarkGray), "{large:?}");
         let (small, colour) = row_of(buffer, "wt-02", "5.0 MB");
         assert_eq!(colour, Some(Color::DarkGray), "{small:?}");
+    }
+
+    #[test]
+    fn a_session_whose_directory_cannot_be_reached_says_so_and_not_that_it_is_stale() {
+        let mut terminal = Terminal::new(TestBackend::new(100, 12)).unwrap();
+        let mut app = App::new(None, 0);
+        app.set_data(PickerData {
+            sessions: vec![PickerSession {
+                session: Session::builder()
+                    .id("a1b2c3d4")
+                    .path("/repos/alpha/wt-00")
+                    .branch("main")
+                    .created_at(Default::default())
+                    .build(),
+                live: false,
+                directory: Directory::Unreachable,
+            }],
+            worktrees: Vec::new(),
+            projects: Vec::new(),
+            tmux_sessions: Vec::new(),
+            recent: Vec::new(),
+        });
+        terminal.draw(|frame| app.render(frame)).unwrap();
+
+        let (row, _) = row_of(terminal.backend().buffer(), "wt-00", "wt-00");
+
+        assert!(row.contains("unreachable"), "{row:?}");
     }
 
     fn press(app: &mut App, code: KeyCode) {

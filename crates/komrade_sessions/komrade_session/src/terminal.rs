@@ -64,6 +64,22 @@ impl fmt::Display for TerminalName {
     }
 }
 
+/// The name of a terminal client: a window of my terminal emulator that shows a terminal, as `/dev/ttys004`.
+///
+/// Whoever runs in one knows it, and the terminal runtime finds the client by it. It checks nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientName(String);
+
+impl ClientName {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self(name.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

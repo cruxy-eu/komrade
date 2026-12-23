@@ -653,8 +653,44 @@ mod tests {
         async fn end(
             &self,
             _: komrade_kernel::SessionId,
+            _: Option<komrade_sessions_api::Caller>,
         ) -> Result<komrade_sessions_api::Session, komrade_sessions_api::EndSessionError> {
             Err(komrade_sessions_api::EndSessionError::UnknownSession)
+        }
+
+        async fn prune(
+            &self,
+            _: Vec<komrade_kernel::SessionId>,
+        ) -> Result<komrade_sessions_api::Pruned, komrade_sessions_api::PruneSessionsError>
+        {
+            Ok(komrade_sessions_api::Pruned {
+                sessions: Vec::new(),
+            })
+        }
+
+        async fn start_terminal(
+            &self,
+            _: komrade_kernel::SessionId,
+        ) -> Result<komrade_sessions_api::StartedTerminal, komrade_sessions_api::StartTerminalError>
+        {
+            Err(komrade_sessions_api::StartTerminalError::UnknownSession)
+        }
+
+        async fn start_shell(
+            &self,
+            _: std::path::PathBuf,
+        ) -> Result<komrade_sessions_api::StartedShell, komrade_sessions_api::StartShellError>
+        {
+            Err(komrade_sessions_api::StartShellError::NotStarted {
+                reason: "no tmux".to_owned(),
+            })
+        }
+
+        async fn read_terminal(
+            &self,
+            _: komrade_sessions_api::TerminalName,
+        ) -> Result<komrade_sessions_api::Screen, komrade_sessions_api::ReadTerminalError> {
+            Err(komrade_sessions_api::ReadTerminalError::UnknownTerminal)
         }
 
         async fn state_places(
@@ -687,8 +723,8 @@ mod tests {
 
         async fn open(
             &self,
-            _: komrade_kernel::SessionId,
-        ) -> Result<komrade_sessions_api::Opened, komrade_sessions_api::OpenSessionError> {
+            _: komrade_sessions_api::OpenTerminal,
+        ) -> Result<komrade_sessions_api::Opened, komrade_sessions_api::OpenTerminalError> {
             Ok(komrade_sessions_api::Opened::Shown)
         }
     }
@@ -722,7 +758,7 @@ mod tests {
             Request::post("/api/sessions/operations")
                 .header("content-type", "application/json")
                 .body(Body::from(
-                    r#"{ "operation": "open-session", "id": "a1b2c3d4" }"#,
+                    r#"{ "operation": "open-terminal", "of": { "kind": "session", "id": "a1b2c3d4" } }"#,
                 ))
                 .unwrap(),
         )
@@ -1037,6 +1073,7 @@ mod tests {
         root: PathBuf,
         machine: Arc<komrade_machine::Client<crate::sessions::tests::Sessions>>,
         fleet: komrade_fleet_client::FleetClient,
+        sessions: komrade_sessions_client::SessionsClient,
         workspaces: komrade_workspaces_client::WorkspacesClient,
         stores: Stores,
         _streams: ControlStreams,
@@ -1138,6 +1175,7 @@ mod tests {
                 root,
                 machine,
                 fleet,
+                sessions: komrade_sessions_client::SessionsClient::new(client.clone()),
                 workspaces: komrade_workspaces_client::WorkspacesClient::new(client),
                 stores,
                 _streams: streams,
@@ -1239,6 +1277,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_tmux_session_of_my_own_is_no_workspace_and_holds_up_the_end_of_none() {
+        use komrade_pty::PtyBackend;
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+        let adopted = served.adopt_by_hand().await;
+        let before = served.workspaces.tree().await.unwrap();
+
+        let pty = served.machine.pty().unwrap();
+        for (name, directory) in [
+            ("notes", dir.path().to_path_buf()),
+            ("in-the-clone", served.root.join("main")),
+        ] {
+            pty.spawn_shell(&komrade_pty::PtyName::new(name), &directory)
+                .unwrap();
+        }
+        let listed = served
+            .sessions
+            .follow()
+            .await
+            .unwrap()
+            .next()
+            .await
+            .unwrap();
+        let tree = served.workspaces.tree().await.unwrap();
+        served.remove(adopted).await;
+
+        let komrade_control_api::StreamMessage::Snapshot(listed) = listed else {
+            panic!("a stream starts with the whole state");
+        };
+        let names: Vec<_> = listed.state.terminals.iter().map(|it| &it.name).collect();
+        assert_eq!(names, ["Mine", "in-the-clone", "notes"]);
+        assert_eq!(tree, before);
+        assert_eq!(served.alive(), ["Mine", "in-the-clone", "notes"]);
+    }
+
+    #[tokio::test]
     async fn a_factory_goes_once_its_workspaces_are_archived_or_removed() {
         let dir = tempfile::tempdir().unwrap();
         let served = WithSessions::served(&dir).await;
@@ -1323,6 +1397,7 @@ mod tests {
                     workspace: adopted.clone(),
                 },
                 name: None,
+                prompt: None,
             };
             let started = served.machine.start_in_directory(opts).await;
             started.unwrap();

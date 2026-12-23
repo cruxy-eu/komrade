@@ -11,9 +11,12 @@ use komrade_control_client::{ControlClient, ControlClientConfiguration, SendErro
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
 use komrade_kernel::WorkspaceAddress;
 use komrade_sessions_client::{
-    EndSession, EndSessionError, OpenSession, OpenSessionError, Opened, Place, RenameSession,
-    RenameSessionError, Session, SessionId, SessionList, SessionListChange, SessionName,
-    SessionsClient, StartSession, StartSessionError, StreamMessage, Terminal, TerminalState,
+    Caller, ClientName, EndSession, EndSessionError, Lobby, OpenTerminal, OpenTerminalError,
+    Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError,
+    RenameSession, RenameSessionError, Screen, Session, SessionId, SessionList, SessionListChange,
+    SessionName, SessionsClient, StartSession, StartSessionError, StartShell, StartShellError,
+    StartTerminal, StartTerminalError, StartedShell, StartedTerminal, StreamMessage, Terminal,
+    TerminalName, TerminalOf, TerminalOutcome, TerminalState, Timestamp, Window,
 };
 use komrade_sessions_server::{
     EndAllError, KeepPlacesError, ListSessionsError, SessionsContext, SessionsHandle, SessionsSeen,
@@ -34,6 +37,17 @@ fn session(id: &str, name: &str) -> Session {
         terminal: name.to_owned(),
         state: TerminalState::Live,
         directory: "/work".into(),
+        branch: None,
+        prompt: None,
+        started_at: Timestamp::UNIX_EPOCH,
+    }
+}
+
+/// Opening the session `id` in the client that I used last.
+fn session_of(id: SessionId) -> OpenTerminal {
+    OpenTerminal {
+        of: TerminalOf::Session { id },
+        client: None,
     }
 }
 
@@ -51,6 +65,8 @@ struct Told {
     stays: Arc<Mutex<Option<String>>>,
     /// How many more times the places cannot be kept.
     fails_to_keep: Arc<Mutex<u32>>,
+    /// Whoever ended a session from inside a terminal, last.
+    caller: Arc<Mutex<Option<Caller>>>,
     /// Whoever holds it holds up whatever it is told of the workspaces.
     hanging: Arc<tokio::sync::Mutex<()>>,
 }
@@ -130,15 +146,9 @@ impl SessionsContext for Told {
         })?;
         let session = session(OTHER, name.as_str());
         self.change(SessionListChange::SessionChanged {
-            session: session.clone(),
+            session: Box::new(session.clone()),
         });
         Ok(session)
-    }
-
-    async fn open(&self, id: SessionId) -> Result<Opened, OpenSessionError> {
-        self.find(&id)
-            .map(|_| Opened::Shown)
-            .ok_or(OpenSessionError::UnknownSession)
     }
 
     async fn rename(&self, rename: RenameSession) -> Result<Session, RenameSessionError> {
@@ -150,15 +160,72 @@ impl SessionsContext for Told {
             ..held
         };
         self.change(SessionListChange::SessionChanged {
-            session: session.clone(),
+            session: Box::new(session.clone()),
         });
         Ok(session)
     }
 
-    async fn end(&self, id: SessionId) -> Result<Session, EndSessionError> {
+    async fn end(&self, id: SessionId, caller: Option<Caller>) -> Result<Session, EndSessionError> {
+        *self.caller.lock().unwrap() = caller;
         let held = self.find(&id).ok_or(EndSessionError::UnknownSession)?;
         self.change(SessionListChange::SessionRemoved { id });
         Ok(held)
+    }
+
+    async fn prune(&self, ids: Vec<SessionId>) -> Result<Pruned, PruneSessionsError> {
+        let mut list = self.list.lock().unwrap();
+        let (sessions, left) = list
+            .sessions
+            .drain(..)
+            .partition(|session| session.state == TerminalState::Gone && ids.contains(&session.id));
+        list.sessions = left;
+        Ok(Pruned { sessions })
+    }
+
+    async fn start_terminal(&self, id: SessionId) -> Result<StartedTerminal, StartTerminalError> {
+        let held = self.find(&id).ok_or(StartTerminalError::UnknownSession)?;
+        let session = Session {
+            state: TerminalState::Live,
+            ..held
+        };
+        self.change(SessionListChange::SessionChanged {
+            session: Box::new(session.clone()),
+        });
+        Ok(StartedTerminal {
+            outcome: TerminalOutcome::Started,
+            session,
+        })
+    }
+
+    async fn start_shell(&self, directory: PathBuf) -> Result<StartedShell, StartShellError> {
+        Ok(StartedShell {
+            outcome: TerminalOutcome::Started,
+            terminal: directory.display().to_string(),
+        })
+    }
+
+    async fn open(&self, open: OpenTerminal) -> Result<Opened, OpenTerminalError> {
+        match (open.of, open.client) {
+            (TerminalOf::Session { id }, None) => self
+                .find(&id)
+                .map(|_| Opened::Shown)
+                .ok_or(OpenTerminalError::UnknownSession),
+            (TerminalOf::Terminal { name }, Some(client)) if name.as_str() == "notes" => {
+                assert_eq!(client.as_str(), "/dev/ttys004");
+                Ok(Opened::Shown)
+            }
+            _ => Err(OpenTerminalError::UnknownTerminal),
+        }
+    }
+
+    async fn read_terminal(&self, terminal: TerminalName) -> Result<Screen, ReadTerminalError> {
+        if terminal.as_str() == "notes" {
+            Ok(Screen {
+                text: "$ ls\n".to_owned(),
+            })
+        } else {
+            Err(ReadTerminalError::UnknownTerminal)
+        }
     }
 
     async fn state_places(&self, places: BTreeMap<PathBuf, Place>) -> Result<(), KeepPlacesError> {
@@ -272,7 +339,7 @@ impl Served {
 async fn each_operation_asks_the_context_and_answers_what_it_did_or_why_not() {
     let told = Told::default();
     told.change(SessionListChange::SessionChanged {
-        session: session(SESSION, "one"),
+        session: Box::new(session(SESSION, "one")),
     });
     let served = Served::start(told);
     let client = &served.client;
@@ -280,16 +347,14 @@ async fn each_operation_asks_the_context_and_answers_what_it_did_or_why_not() {
     let unknown = || SessionId::from("0099aabb");
     let two = SessionName::new("two").unwrap();
 
-    let shown = client.open_session(OpenSession { id: id() }).await.unwrap();
-    let not_shown = client
-        .open_session(OpenSession { id: unknown() })
-        .await
-        .unwrap();
+    let shown = client.open_terminal(session_of(id())).await.unwrap();
+    let not_shown = client.open_terminal(session_of(unknown())).await.unwrap();
     let started = client
         .start_session(StartSession {
             directory: "/work".into(),
             place: None,
             name: Some(SessionName::new("notes").unwrap()),
+            prompt: None,
         })
         .await
         .unwrap();
@@ -307,11 +372,23 @@ async fn each_operation_asks_the_context_and_answers_what_it_did_or_why_not() {
         })
         .await
         .unwrap();
-    let ended = client.end_session(EndSession { id: id() }).await.unwrap();
-    let not_ended = client.end_session(EndSession { id: id() }).await.unwrap();
+    let ended = client
+        .end_session(EndSession {
+            id: id(),
+            caller: None,
+        })
+        .await
+        .unwrap();
+    let not_ended = client
+        .end_session(EndSession {
+            id: id(),
+            caller: None,
+        })
+        .await
+        .unwrap();
 
     assert_eq!(shown, Ok(Opened::Shown));
-    assert_eq!(not_shown, Err(OpenSessionError::UnknownSession));
+    assert_eq!(not_shown, Err(OpenTerminalError::UnknownSession));
     assert_eq!(started, Ok(session(OTHER, "notes")));
     assert_eq!(renamed.unwrap().name, "two");
     assert_eq!(not_renamed, Err(RenameSessionError::UnknownSession));
@@ -324,7 +401,7 @@ async fn each_operation_asks_the_context_and_answers_what_it_did_or_why_not() {
 async fn a_follower_gets_the_list_and_then_what_an_operation_changes() {
     let told = Told::default();
     told.change(SessionListChange::SessionChanged {
-        session: session(SESSION, "one"),
+        session: Box::new(session(SESSION, "one")),
     });
     let served = Served::start(told);
     let mut stream = served.client.follow().await.unwrap();
@@ -336,6 +413,7 @@ async fn a_follower_gets_the_list_and_then_what_an_operation_changes() {
         .client
         .end_session(EndSession {
             id: SessionId::from(SESSION),
+            caller: None,
         })
         .await
         .unwrap()
@@ -354,10 +432,117 @@ async fn a_follower_gets_the_list_and_then_what_an_operation_changes() {
     served.server.stop().await;
 }
 
+#[tokio::test]
+async fn whoever_ends_a_session_from_inside_a_terminal_is_told_to_the_context() {
+    let told = Told::default();
+    told.change(started_elsewhere());
+    let served = Served::start(told.clone());
+    let caller = Caller {
+        terminal: TerminalName::new("one").unwrap(),
+        lobby: Lobby {
+            command: "komrade session pick".to_owned(),
+            directory: "/home/tom".into(),
+        },
+    };
+
+    let ended = served
+        .client
+        .end_session(EndSession {
+            id: SessionId::from(SESSION),
+            caller: Some(caller.clone()),
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(ended, Ok(session(SESSION, "one")));
+    assert_eq!(*told.caller.lock().unwrap(), Some(caller));
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn sessions_are_pruned_and_a_terminal_is_started_shown_and_read() {
+    let told = Told::default();
+    let state = |state, id: &str| SessionListChange::SessionChanged {
+        session: Box::new(Session {
+            state,
+            ..session(id, id)
+        }),
+    };
+    told.change(state(TerminalState::Down, SESSION));
+    told.change(state(TerminalState::Gone, OTHER));
+    let served = Served::start(told);
+    let client = &served.client;
+    let show = |name: &str| OpenTerminal {
+        of: TerminalOf::Terminal {
+            name: TerminalName::new(name).unwrap(),
+        },
+        client: Some(ClientName::new("/dev/ttys004").unwrap()),
+    };
+    let read = |terminal: &str| ReadTerminal {
+        terminal: TerminalName::new(terminal).unwrap(),
+    };
+
+    let pruned = client
+        .prune_sessions(PruneSessions {
+            ids: vec![SessionId::from(OTHER)],
+        })
+        .await
+        .unwrap();
+    let started = client
+        .start_terminal(StartTerminal {
+            id: SessionId::from(SESSION),
+        })
+        .await
+        .unwrap();
+    let shell = client
+        .start_shell(StartShell {
+            directory: "/work".into(),
+        })
+        .await
+        .unwrap();
+    let shown = client.open_terminal(show("notes")).await.unwrap();
+    let not_shown = client.open_terminal(show("gone")).await.unwrap();
+    let screen = client.read_terminal(read("notes")).await.unwrap();
+    let not_read = client.read_terminal(read("gone")).await.unwrap();
+
+    assert_eq!(pruned.unwrap().sessions[0].id, SessionId::from(OTHER));
+    assert_eq!(
+        started,
+        Ok(StartedTerminal {
+            outcome: TerminalOutcome::Started,
+            session: session(SESSION, SESSION),
+        })
+    );
+    assert_eq!(shell.unwrap().terminal, "/work");
+    assert_eq!(shown, Ok(Opened::Shown));
+    assert_eq!(not_shown, Err(OpenTerminalError::UnknownTerminal));
+    assert_eq!(screen.unwrap().text, "$ ls\n");
+    assert_eq!(not_read, Err(ReadTerminalError::UnknownTerminal));
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn reading_a_terminal_looks_at_no_session_also_while_somebody_follows() {
+    let told = Told::default();
+    let served = Served::start(told.clone());
+    let mut stream = served.client.follow().await.unwrap();
+    stream.next().await.unwrap();
+
+    for _ in 0..3 {
+        let read = ReadTerminal {
+            terminal: TerminalName::new("notes").unwrap(),
+        };
+        served.client.read_terminal(read).await.unwrap().unwrap();
+    }
+
+    assert_eq!(*told.looks.borrow(), 1);
+    served.server.stop().await;
+}
+
 /// A session that another process started.
 fn started_elsewhere() -> SessionListChange {
     SessionListChange::SessionChanged {
-        session: session(SESSION, "one"),
+        session: Box::new(session(SESSION, "one")),
     }
 }
 
@@ -390,6 +575,8 @@ async fn what_cannot_be_read_takes_nothing_off_the_list() {
         name: "scratch".to_owned(),
         place: Place::Free,
         directory: "/work".into(),
+        attached: false,
+        windows: Vec::new(),
     };
     told.change(SessionListChange::TerminalsChanged {
         terminals: vec![scratch.clone()],
@@ -418,11 +605,44 @@ async fn what_cannot_be_read_takes_nothing_off_the_list() {
     assert_eq!(
         change.change,
         SessionListChange::SessionChanged {
-            session: unknown.clone()
+            session: Box::new(unknown.clone())
         }
     );
     assert_eq!(snapshot.state.sessions, [unknown]);
     assert_eq!(snapshot.state.terminals, [scratch]);
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_terminal_that_a_client_shows_now_or_that_has_another_window_is_published() {
+    let told = Told::default();
+    let scratch = |attached, windows| SessionListChange::TerminalsChanged {
+        terminals: vec![Terminal {
+            name: "v0.13".to_owned(),
+            place: Place::Free,
+            directory: "/work".into(),
+            attached,
+            windows,
+        }],
+    };
+    told.change(scratch(false, Vec::new()));
+    let served = Served::start(told.clone());
+    let mut stream = served.client.follow().await.unwrap();
+    stream.next().await.unwrap();
+    let vim = Window {
+        index: 0,
+        name: "vim".to_owned(),
+        active: true,
+    };
+
+    for changed in [scratch(true, Vec::new()), scratch(true, vec![vim])] {
+        told.change(changed.clone());
+        served.ticks.due.notify_one();
+        let Ok(StreamMessage::Change(change)) = stream.next().await else {
+            panic!("the terminal is another one");
+        };
+        assert_eq!(change.change, changed);
+    }
     served.server.stop().await;
 }
 
@@ -435,6 +655,7 @@ async fn one_look_waits_for_the_one_before_it() {
     let end = || {
         served.client.end_session(EndSession {
             id: SessionId::from(SESSION),
+            caller: None,
         })
     };
 
@@ -462,9 +683,7 @@ async fn a_look_that_panics_ends_the_stream_and_no_session_is_opened_any_more() 
     let refused = again.next().await.unwrap_err();
     let opened = served
         .client
-        .open_session(OpenSession {
-            id: SessionId::from(SESSION),
-        })
+        .open_terminal(session_of(SessionId::from(SESSION)))
         .await;
 
     for error in [ended, refused] {
@@ -484,6 +703,7 @@ async fn nothing_looks_at_the_sessions_while_nobody_follows() {
     let end = || {
         served.client.end_session(EndSession {
             id: SessionId::from(SESSION),
+            caller: None,
         })
     };
     end().await.unwrap().unwrap_err();
@@ -517,6 +737,7 @@ async fn what_the_sessions_are_told_of_workspaces_is_done_in_order_and_who_follo
         directory: directory.to_path_buf(),
         place: Some(place),
         name: Some(SessionName::new("terminal").unwrap()),
+        prompt: None,
     });
     let places = BTreeMap::from([(directory.to_path_buf(), Place::Free)]);
     let going = vec![directory.to_path_buf()];
@@ -540,7 +761,7 @@ async fn what_the_sessions_are_told_of_workspaces_is_done_in_order_and_who_follo
     assert_eq!(
         change.change,
         SessionListChange::SessionChanged {
-            session: session(OTHER, "terminal")
+            session: Box::new(session(OTHER, "terminal"))
         }
     );
     assert_eq!(

@@ -1,40 +1,49 @@
 //! What the sessions say over the control plane, as types of their own.
 //!
 //! The feature `sessions` serves the sessions of one machine as its live state, and starts, opens, renames and ends
-//! them. `docs/specs/domains/sessions.md` says what a session is.
+//! them. Next to them it lists, shows and reads the tmux sessions that I started by hand. `docs/specs/domains/sessions.md` says what a session is.
 //!
 //! | Type | Is |
 //! |---|---|
 //! | [`Sessions`] | The feature, as the types that travel for it. |
 //! | [`SessionsOperation`] | Every operation of the sessions, as one value. |
-//! | [`StartSession`], [`OpenSession`], [`RenameSession`], [`EndSession`] | The operations. |
+//! | [`StartSession`], [`RenameSession`], [`EndSession`], [`PruneSessions`] | The operations on sessions. |
+//! | [`StartTerminal`], [`OpenTerminal`], [`ReadTerminal`] | The operations on the terminal of a session, or on one that I started by hand. |
 //! | [`SessionList`], [`SessionListChange`] | The live state, and what one part of it is now. |
 //! | [`Session`], [`Terminal`], [`Place`] | A session, a terminal that I started by hand, and where either lives. |
 //!
 //! ```
 //! use komrade_control_api::OperationRequest;
 //! use komrade_kernel::SessionId;
-//! use komrade_sessions_api::OpenSession;
+//! use komrade_sessions_api::{OpenTerminal, TerminalOf};
 //!
-//! let open = OpenSession { id: SessionId::from("a1b2c3d4") };
+//! let of = TerminalOf::Session { id: SessionId::from("a1b2c3d4") };
+//! let open = OpenTerminal { of, client: None };
 //! assert_eq!(
 //!     serde_json::to_value(OperationRequest::new(&open))?,
-//!     serde_json::json!({ "operation": "open-session", "id": "a1b2c3d4" }),
+//!     serde_json::json!({ "operation": "open-terminal", "of": { "kind": "session", "id": "a1b2c3d4" } }),
 //! );
 //! # Ok::<(), serde_json::Error>(())
 //! ```
 
 mod list;
+mod names;
 mod operation;
 
 use komrade_control_api::Feature;
 /// The names that the sessions speak of, which their types carry.
 pub use komrade_kernel::{KomradeName, SessionId, SessionName, WorkspaceAddress};
 
-pub use list::{Place, Session, SessionList, SessionListChange, Terminal, TerminalState};
+pub use list::{
+    Place, Session, SessionList, SessionListChange, Terminal, TerminalState, Timestamp, Window,
+};
+pub use names::{ClientName, ClientNameError, TerminalName, TerminalNameError};
 pub use operation::{
-    EndSession, EndSessionError, OpenSession, OpenSessionError, Opened, RenameSession,
-    RenameSessionError, SessionsOperation, StartSession, StartSessionError,
+    Caller, EndSession, EndSessionError, Lobby, OpenTerminal, OpenTerminalError, Opened,
+    PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RenameSession,
+    RenameSessionError, Screen, SessionsOperation, StartSession, StartSessionError, StartShell,
+    StartShellError, StartTerminal, StartTerminalError, StartedShell, StartedTerminal, TerminalOf,
+    TerminalOutcome,
 };
 
 /// The sessions, as a feature of the control plane: `/api/sessions/operations` and `/api/sessions/stream`.

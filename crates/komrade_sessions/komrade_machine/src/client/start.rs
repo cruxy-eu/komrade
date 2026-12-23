@@ -113,7 +113,7 @@ pub(in crate::client) async fn start_session<C: Context>(
         reason: error.to_string(),
     })?;
 
-    let request = Request::Start(StartSession {
+    let request = Request::Start(Box::new(StartSession {
         id: new_session_id(),
         called: Called::AfterDirectory,
         directory: worktree.path,
@@ -123,7 +123,7 @@ pub(in crate::client) async fn start_session<C: Context>(
         source_branch: current_branch,
         owner: opts.owner,
         show: opts.switch.then_some(Show::Switch),
-    });
+    }));
     match run.ask(request).await {
         Ok(Answer::Started(Ok(session))) => Ok(StartSessionOutput {
             session,

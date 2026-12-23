@@ -3,7 +3,7 @@
 mod common;
 
 use common::TempRepo;
-use komrade_machine::{RemoveWorktreeError, RemoveWorktreeOpts, StartInDirectoryOpts};
+use komrade_machine::{Caller, RemoveWorktreeError, RemoveWorktreeOpts, StartInDirectoryOpts};
 use komrade_session::Place;
 use std::path::PathBuf;
 use std::process::Command;
@@ -187,6 +187,7 @@ async fn refuses_while_a_session_that_was_handed_a_directory_in_it_lives_there()
             directory: directory.clone(),
             place: Place::Free,
             name: Some("notes".parse().unwrap()),
+            prompt: None,
         })
         .await
         .unwrap()
@@ -203,7 +204,10 @@ async fn refuses_while_a_session_that_was_handed_a_directory_in_it_lives_there()
     );
     assert!(directory.is_dir());
 
-    client.end_session(guest.id).await.unwrap();
+    client
+        .end_session(guest.id, Caller::Elsewhere)
+        .await
+        .unwrap();
     client
         .remove_worktree(&path, RemoveWorktreeOpts::default().force(true))
         .await

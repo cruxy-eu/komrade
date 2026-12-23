@@ -73,6 +73,12 @@ pub async fn open(args: OpenArgs) -> Result<(), CmdError> {
                     path.display()
                 )));
             }
+            Refusal::Unreachable { id, reason, .. } => {
+                bail!(CmdError::failed(format!(
+                    "The directory of session '{}' cannot be reached: {reason}",
+                    &id.as_str()[..8.min(id.as_str().len())]
+                )));
+            }
             Refusal::NotRestarted { .. } => {
                 bail!(CmdError::failed("Failed to restart the session"));
             }
@@ -87,7 +93,8 @@ pub async fn open(args: OpenArgs) -> Result<(), CmdError> {
                 )));
             }
             Refusal::NotShown {
-                how: Show::Switch, ..
+                how: Show::Switch | Show::SwitchClient { .. },
+                ..
             } => {
                 bail!(CmdError::failed("Failed to switch to the session"));
             }

@@ -4,12 +4,13 @@
 //!
 //! ```no_run
 //! use komrade_control_client::{ControlClient, ControlClientConfiguration};
-//! use komrade_sessions_client::{OpenSession, SessionId, SessionsClient};
+//! use komrade_sessions_client::{OpenTerminal, SessionId, SessionsClient, TerminalOf};
 //!
 //! # async fn open() -> Result<(), Box<dyn std::error::Error>> {
 //! let control = ControlClient::new(ControlClientConfiguration::new("/run/user/1000/komrade/daemon.sock"))?;
 //! let sessions = SessionsClient::new(control);
-//! sessions.open_session(OpenSession { id: SessionId::from("a1b2c3d4") }).await??;
+//! let of = TerminalOf::Session { id: SessionId::from("a1b2c3d4") };
+//! sessions.open_terminal(OpenTerminal { of, client: None }).await??;
 //! # Ok(())
 //! # }
 //! ```
@@ -22,10 +23,13 @@ use komrade_control_client::{ControlClient, LiveStream, SendError, StreamError};
 
 pub use komrade_control_api::StreamMessage;
 pub use komrade_sessions_api::{
-    EndSession, EndSessionError, KomradeName, OpenSession, OpenSessionError, Opened, Place,
-    RenameSession, RenameSessionError, Session, SessionId, SessionList, SessionListChange,
-    SessionName, Sessions, StartSession, StartSessionError, Terminal, TerminalState,
-    WorkspaceAddress,
+    Caller, ClientName, ClientNameError, EndSession, EndSessionError, KomradeName, Lobby,
+    OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned,
+    ReadTerminal, ReadTerminalError, RenameSession, RenameSessionError, Screen, Session, SessionId,
+    SessionList, SessionListChange, SessionName, Sessions, StartSession, StartSessionError,
+    StartShell, StartShellError, StartTerminal, StartTerminalError, StartedShell, StartedTerminal,
+    Terminal, TerminalName, TerminalNameError, TerminalOf, TerminalOutcome, TerminalState,
+    Timestamp, Window, WorkspaceAddress,
 };
 
 /// A client of the sessions, over a client of the control plane. A clone shares its connections.
@@ -72,7 +76,7 @@ impl SessionsClient {
         self.control.send(rename).await
     }
 
-    /// Ends a session. Its directory stays.
+    /// Ends a session. Its directory stays, and a caller who is in it goes to the lobby.
     ///
     /// # Errors
     ///
@@ -84,15 +88,64 @@ impl SessionsClient {
         self.control.send(end).await
     }
 
-    /// Shows a session in the terminal that shows tmux, and brings that terminal to the front.
+    /// Forgets those of the sessions that are named whose directory is gone.
     ///
     /// # Errors
     ///
     /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
-    pub async fn open_session(
+    pub async fn prune_sessions(
         &self,
-        open: OpenSession,
-    ) -> exn::Result<Result<Opened, OpenSessionError>, SendError> {
+        prune: PruneSessions,
+    ) -> exn::Result<Result<Pruned, PruneSessionsError>, SendError> {
+        self.control.send(prune).await
+    }
+
+    /// Starts the tmux session of a session again when it is gone, for a caller that attaches to it itself.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn start_terminal(
+        &self,
+        start: StartTerminal,
+    ) -> exn::Result<Result<StartedTerminal, StartTerminalError>, SendError> {
+        self.control.send(start).await
+    }
+
+    /// Starts a tmux session with my shell in a directory, which is no session, unless one is there, for a caller that
+    /// attaches to it itself.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn start_shell(
+        &self,
+        start: StartShell,
+    ) -> exn::Result<Result<StartedShell, StartShellError>, SendError> {
+        self.control.send(start).await
+    }
+
+    /// Shows a tmux session in the tmux client that is named, or in the one I used last.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn open_terminal(
+        &self,
+        open: OpenTerminal,
+    ) -> exn::Result<Result<Opened, OpenTerminalError>, SendError> {
         self.control.send(open).await
+    }
+
+    /// Reads what is on the screen of a tmux session.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn read_terminal(
+        &self,
+        read: ReadTerminal,
+    ) -> exn::Result<Result<Screen, ReadTerminalError>, SendError> {
+        self.control.send(read).await
     }
 }

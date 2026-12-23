@@ -28,6 +28,8 @@ pub struct StartInDirectoryOpts {
     pub place: Place,
     /// `terminal` when it is `None`, with a number when it is taken.
     pub name: Option<SessionName>,
+    /// What it is started for.
+    pub prompt: Option<String>,
 }
 
 #[derive(thiserror::Error, Debug)]
@@ -177,14 +179,17 @@ pub(in crate::client) async fn start<C: Context>(
     places: Places,
     opts: StartInDirectoryOpts,
 ) -> Result<ChangedSession, StartInDirectoryError> {
-    let directory = usable(opts.directory)?;
+    let directory = usable(opts.directory).map_err(|unusable| {
+        let UnusableDirectory { directory, reason } = unusable;
+        StartInDirectoryError::DirectoryUnusable { directory, reason }
+    })?;
     let mut run =
         Run::load_in(ctx, places)
             .await
             .map_err(|error| StartInDirectoryError::NotLoaded {
                 reason: error.reason,
             })?;
-    let request = Request::Start(StartSession {
+    let request = Request::Start(Box::new(StartSession {
         id: new_session_id(),
         called: Called::In {
             place: opts.place,
@@ -192,12 +197,12 @@ pub(in crate::client) async fn start<C: Context>(
         },
         directory,
         branch: String::new(),
-        prompt: String::new(),
+        prompt: opts.prompt.unwrap_or_default(),
         source_path: None,
         source_branch: None,
         owner: None,
         show: None,
-    });
+    }));
     match run.ask(request).await {
         Ok(Answer::Started(Ok(session))) => Ok(ChangedSession {
             session,
@@ -213,9 +218,17 @@ pub(in crate::client) async fn start<C: Context>(
     }
 }
 
-/// `directory` with every symbolic link in it followed, when a session can start there.
-fn usable(directory: PathBuf) -> Result<PathBuf, StartInDirectoryError> {
-    let unusable = |reason: String| StartInDirectoryError::DirectoryUnusable {
+/// Why no terminal starts in a directory.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("nothing starts in `{directory}`: {reason}", directory = directory.display())]
+pub(in crate::client) struct UnusableDirectory {
+    pub(in crate::client) directory: PathBuf,
+    pub(in crate::client) reason: String,
+}
+
+/// `directory` with every symbolic link in it followed, when a terminal can start there.
+pub(in crate::client) fn usable(directory: PathBuf) -> Result<PathBuf, UnusableDirectory> {
+    let unusable = |reason: String| UnusableDirectory {
         directory: directory.clone(),
         reason,
     };
@@ -263,17 +276,14 @@ pub(in crate::client) async fn rename<C: Context>(
 pub(in crate::client) async fn end<C: Context>(
     ctx: &C,
     id: SessionId,
+    caller: Caller,
 ) -> Result<Session, EndSessionError> {
     let mut run = Run::load(ctx)
         .await
         .map_err(|error| EndSessionError::NotLoaded {
             reason: error.reason,
         })?;
-    let request = Request::End {
-        id,
-        caller: Caller::Elsewhere,
-    };
-    match run.ask(request).await {
+    match run.ask(Request::End { id, caller }).await {
         Ok(Answer::Ended(Ok(session))) => Ok(session),
         Ok(Answer::Ended(Err(error))) => Err(EndSessionError::Refused { error }),
         Ok(answer) => Err(EndSessionError::NotAnswered {

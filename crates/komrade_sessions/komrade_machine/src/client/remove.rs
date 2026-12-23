@@ -1,9 +1,7 @@
 use std::path::Path;
 
 use komrade_git::GitBackend;
-use komrade_session::{
-    Answer, Caller, FindSessionError, Request, Session, SessionStoreError, TerminalState,
-};
+use komrade_session::{Answer, Caller, FindSessionError, Request, Session, SessionStoreError};
 
 use crate::client::handed::Places;
 use crate::client::run::{NotAnswered, Run};
@@ -236,7 +234,7 @@ pub(in crate::client) fn refuse_with_guests<C: Context>(
     run: &Run<'_, C>,
     session: &Session,
 ) -> Result<(), RemoveSessionError> {
-    if run.sessions.state_of(session) == TerminalState::Gone {
+    if !run.sessions.reaches_directory_of(session) {
         return Ok(());
     }
     let sessions: Vec<Session> = run
@@ -251,7 +249,7 @@ pub(in crate::client) fn refuse_with_guests<C: Context>(
     Err(RemoveSessionError::WorktreeShared { sessions })
 }
 
-/// Removes the worktree of `session`, unless its directory is gone, and then
+/// Removes the worktree of `session`, unless its directory is gone or out of reach, and then
 /// the session.
 pub(in crate::client) async fn remove<C: Context>(
     ctx: &C,
@@ -260,9 +258,7 @@ pub(in crate::client) async fn remove<C: Context>(
     if_work_is_lost: IfWorkIsLost,
     caller: Caller,
 ) -> Result<RemoveSessionOutput, RemoveSessionError> {
-    if run.sessions.takes_worktree_along(&session)
-        && run.sessions.state_of(&session) != TerminalState::Gone
-    {
+    if run.sessions.takes_worktree_along(&session) && run.sessions.reaches_directory_of(&session) {
         refuse_with_guests(run, &session)?;
         remove_worktree(ctx, &session, if_work_is_lost)?;
     }

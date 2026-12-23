@@ -401,7 +401,7 @@ impl PickerSource for MachineSource {
                     .into_iter()
                     .map(|entry| PickerSession {
                         live: machine.live_sessions.contains(&entry.session.id),
-                        directory: Directory::at(&entry.session.path),
+                        directory: directory_of(&entry.session),
                         session: entry.session,
                     })
                     .collect(),
@@ -469,7 +469,7 @@ impl PickerActions for MachineSource {
     }
 
     fn delete_session(&self, session: &Session, force: bool) -> std::result::Result<(), String> {
-        if session.is_stale() {
+        if !session.reaches_directory() {
             self.remove_session(&self.client, session, force)?;
         } else {
             let client = self
@@ -522,12 +522,21 @@ impl PickerActions for MachineSource {
     }
 }
 
-/// Says what removing `session` would lose, unless its directory stays or is gone: `git` is not opened then.
+/// What the picker says of the directory of `session`.
+fn directory_of(session: &Session) -> Directory {
+    match session.directory() {
+        komrade_machine::Directory::There => Directory::Present,
+        komrade_machine::Directory::Gone => Directory::Gone,
+        komrade_machine::Directory::Unreachable { .. } => Directory::Unreachable,
+    }
+}
+
+/// Says what removing `session` would lose, unless its directory stays, is gone or cannot be reached: `git` is not opened then.
 fn refuse_lost_work<'a, G: GitBackend + 'a>(
     session: &Session,
     git: impl FnOnce() -> std::result::Result<&'a G, String>,
 ) -> std::result::Result<(), String> {
-    if !session.takes_worktree_along() || session.is_stale() {
+    if !session.takes_worktree_along() || !session.reaches_directory() {
         return Ok(());
     }
     let git = git()?;
@@ -633,6 +642,12 @@ mod tests {
         );
         assert_eq!(refuse_lost_work(&handed, no_git), Ok(()));
         assert_eq!(refuse_lost_work(&adopted, no_git), Ok(()));
+        let out_of_reach = Session {
+            path: "/no-disk/feat-login".into(),
+            ..made
+        };
+        assert_eq!(directory_of(&out_of_reach), Directory::Unreachable);
+        assert_eq!(refuse_lost_work(&out_of_reach, no_git), Ok(()));
     }
 
     fn worktree(path: &str, shell_live: bool, sessions: Vec<OverviewSession>) -> OverviewWorktree {

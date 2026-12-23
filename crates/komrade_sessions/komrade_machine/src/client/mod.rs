@@ -43,6 +43,9 @@ pub use handed::{
 mod open;
 pub use open::{OpenMode, OpenSessionError, OpenSessionOpts, OpenSessionOutput};
 
+mod terminal;
+pub use terminal::{OpenShellError, OpenTerminalError, RunningSession, ShowIn};
+
 mod list;
 pub use list::{ListSessionsError, ListSessionsOpts, ListSessionsOutput, SessionEntry};
 
@@ -348,12 +351,65 @@ impl<C: Context> Client<C> {
     }
 
     /// End a session and what runs in it. Its directory stays, also when it is a worktree that was made for it:
-    /// [`remove_session`](Self::remove_session) removes that one too.
+    /// [`remove_session`](Self::remove_session) removes that one too. When `caller` is in it, its clients go to the
+    /// lobby first.
     pub async fn end_session(
         &self,
         id: komrade_session::SessionId,
+        caller: Caller,
     ) -> std::result::Result<Session, EndSessionError> {
-        handed::end(&self.context, id).await
+        handed::end(&self.context, id, caller).await
+    }
+
+    /// Start the terminal of the session `id` again when it is down. Nothing shows it.
+    pub async fn start_terminal(
+        &self,
+        id: komrade_session::SessionId,
+    ) -> std::result::Result<RunningSession, OpenSessionError> {
+        terminal::start_terminal(&self.context, self.places(), id).await
+    }
+
+    /// Show the session `id`, starting its terminal again first when it is down.
+    pub async fn show_session(
+        &self,
+        id: komrade_session::SessionId,
+        show_in: ShowIn,
+    ) -> std::result::Result<RunningSession, OpenSessionError> {
+        terminal::show_session(&self.context, self.places(), id, show_in).await
+    }
+
+    /// Show the terminal that is called `name`, whoever started it.
+    pub async fn show_terminal(
+        &self,
+        name: komrade_session::TerminalName,
+        show_in: ShowIn,
+    ) -> std::result::Result<(), OpenTerminalError> {
+        terminal::show_terminal(&self.context, name, show_in).await
+    }
+
+    /// My shell in `directory` that is no session, started when there is none. Nothing shows it.
+    pub async fn start_shell(
+        &self,
+        directory: PathBuf,
+    ) -> std::result::Result<komrade_session::OpenedShell, OpenShellError> {
+        terminal::start_shell(&self.context, directory).await
+    }
+
+    /// Show my shell in `directory` that is no session, starting one first when there is none.
+    pub async fn show_shell(
+        &self,
+        directory: PathBuf,
+        show_in: ShowIn,
+    ) -> std::result::Result<komrade_session::OpenedShell, OpenShellError> {
+        terminal::show_shell(&self.context, directory, show_in).await
+    }
+
+    /// What is on the screen of the terminal that is called `name`, whoever started it.
+    pub async fn read_terminal(
+        &self,
+        name: &komrade_session::TerminalName,
+    ) -> std::result::Result<String, komrade_session::ReadTerminalError> {
+        terminal::read_terminal(&self.context, name).await
     }
 
     /// List the sessions, the newest first, with their status checks.
@@ -443,6 +499,14 @@ impl<C: Context> Client<C> {
         opts: PruneSessionsOpts,
     ) -> std::result::Result<PruneSessionsOutput, PruneSessionsError> {
         prune::prune_sessions(&self.context, opts).await
+    }
+
+    /// Forget those of `seen` whose directory is gone still, and end their terminals.
+    pub async fn forget_gone(
+        &self,
+        seen: &[SessionId],
+    ) -> std::result::Result<Vec<Session>, PruneSessionsError> {
+        prune::forget_gone(&self.context, seen).await
     }
 
     /// The one session that `query` matches, as

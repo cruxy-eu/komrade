@@ -808,6 +808,20 @@ mod tests {
     }
 
     #[test]
+    fn a_tmux_session_that_i_started_somewhere_else_has_no_row() {
+        let workspace = in_widgets(vec![worktree("/work/widgets/one", Some("feature/one"))]);
+        let notes = TmuxSession {
+            name: "notes".to_owned(),
+            path: PathBuf::from("/home/me/notes"),
+            ..TmuxSession::default()
+        };
+        let rows_with =
+            |tmux: &[TmuxSession]| rows(&workspace, &[], &known(), &HashMap::new(), tmux);
+
+        assert_eq!(rows_with(&[notes]), rows_with(&[]));
+    }
+
+    #[test]
     fn a_worktree_without_a_branch_or_of_a_clone_that_names_no_repository_is_a_row_with_no_branch()
     {
         let of_another_clone = WorkspaceWorktree {

@@ -58,6 +58,7 @@ Each session is a tmux session of its own, named by its factory, the [folders](w
 |---|---|
 | Live | Its tmux session runs. |
 | Down | Its tmux session is gone, and its directory is there. Opening it starts it again, in the same directory. |
+| Unreachable | Its tmux session is gone, and its directory cannot be looked at: its disk may be missing. It is neither opened nor pruned. |
 | Gone | I ended it, or its workspace was archived or removed, which ends it [also when its agent is busy](workspaces.md#the-life-of-a-workspace). |
 
 ### Its place
@@ -134,7 +135,8 @@ Removing the session I am in drops me there, so my terminal stays open: see [rem
   komrade started no agent in it, so it is a terminal until I start one there with `komrade agent <cli>`.
   The live state lists it with its place and with no ID, because komrade keeps nothing of it.
   Its tmux name, its place and its directory are enough to show it.
-  Opening one over the control plane comes later: `open-session` takes an ID. The picker opens it as before.
+  Over the control plane `open-terminal` opens one and `read-terminal` reads its screen, both by its tmux name.
+  The picker does not use them yet: it opens one and previews it as before.
 - **A home session is listed with its Komrade**, in the place Komrades of HQ.
 
 ## Agent
@@ -205,31 +207,60 @@ Its crates are `komrade_sessions_api`, `komrade_sessions_server` and `komrade_se
 
 | It serves | As | Built |
 |---|---|---|
-| Opening a session in my terminal | The operation `open-session`. | Yes. |
+| Showing a session, or a tmux session that komrade did not start, in my terminal | The operation `open-terminal`. | Yes. |
+| Starting the tmux session of a session again, shown to nobody | `start-terminal` | Yes. |
+| Showing my shell in a directory, with no session, or starting it shown to nobody | `open-terminal`, `start-shell` | Yes. |
 | Starting a session in a place and a directory, with an agent or with none | `start-session` | Yes, with no agent. |
 | Ending one, renaming one | `end-session`, `rename-session` | Yes. |
+| Forgetting the sessions whose directory is gone, of those I saw | `prune-sessions` | Yes. |
 | Starting an agent in a session | `start-agent` | Not yet. |
 | Naming the main session of a workspace | `set-main-session` | Not yet. |
 | What a hook reports | `report`, from `komrade hook`, with the session's token | Not yet. |
-| What is on the screen of a session | `read-session` | Not yet. |
-| The sessions of the machine, each with its place, its name, whether it is live, its agent and its status | Its live state, followed. | Yes, without the agent and the status. |
+| What is on the screen of a session, or of a tmux session that komrade did not start | `read-terminal` | Yes. |
+| The sessions of the machine, each with its place, its name, whether it is live, its branch, its prompt, when it started, its agent and its status | Its live state, followed. | Yes, without the agent and the status. |
+| The tmux sessions of the machine that komrade did not start, each with its place, its directory, its windows and whether a client shows it | The same live state. | Yes. |
 | The terminal of one session | The subject `terminal`. | Not yet. |
 
 The names of the operations are not final.
 Those that are built are described in [the control plane](../architecture/control-plane.md#sessions).
 
 - **`start-session` starts a session in a directory that is there**, and makes no worktree.
+  It takes the prompt that the session is started for, and no branch: a branch says that a worktree was made for the session, and that worktree goes when the session is removed.
   `komrade session start` still makes a worktree for a prompt, as before.
+- **The live state lists every tmux session that komrade did not start**, also one in no workspace's directory, whose place is `free`.
+  It never lists the lobby.
+- **A shell in a directory is no session**: it is a tmux session with nothing kept of it, as one that I start by hand.
+  `open-terminal` and `start-shell` take the one that is there, and start one when none is.
+  Of several the daemon takes one that komrade started for that directory, which says so itself, before one that I started there by hand, and of those the one that was active last. So no client needs to know when one was, and the live state does not say it.
+  A session that lives in the directory is none of them.
+- **`end-session` sends me to the lobby when I end the session I am in.**
+  Whoever asks says which tmux session they are in and how the lobby starts, because the daemon does not know it.
+  From anywhere else, nobody is sent there.
+- **A session whose tmux session does not end stays**, and `end-session` says so: nothing else would say whose what runs on there is, and I can end it again.
+  So does one that is pruned, and those after it are not tried.
+- **A directory is gone only when that is certain**: it is not there, and the directory above it is, with something else in it.
+  Where disks are mounted, as `/Volumes` or `/mnt`, nothing that is missing is certain to be gone, because a disk takes its own directory with it.
+  A disk that is not mounted leaves nothing behind, or an empty directory, so a session on it is not pruned, also not by `komrade session prune`.
+  One whose directory went together with everything next to it is not pruned for that reason, and I end it by hand.
+- **A session whose directory cannot be reached is not stale.**
+  `komrade session list` and the picker say `unreachable`, and removing it takes no worktree along.
+  While nothing runs in it, it holds up no removal of the directory around it, and whoever started it, as an issue does, gets a new one.
+- **The CLI and the picker do not use these operations yet.**
+  They work on the records and on tmux themselves, until [step A6](../plan.md#a6-the-clients).
 - **`end-session` leaves the directory.**
   `komrade session rm` still removes the worktree that was made for the session, and leaves a directory that the session was handed.
-  It leaves the worktree of a session that is in a workspace too, as one is whose worktree I adopted, and so do `komrade stop` and the picker's `d` on a session: only the session ends.
+  It leaves the worktree of a session that is in a workspace too, as one is whose worktree I adopted, and so does the picker's `d` on a session: only the session ends.
+- **`komrade stop` in a workspace whose worktree I adopted removes the workspace too.**
+  The session ends and the worktree goes, after a question when work would be lost, and the other sessions of the workspace end as well.
+  Tom decided it on 2026-12-23, and the CLI does it from [step A6](../plan.md#a6-the-clients) on: until then only the session ends.
+  In a worktree that nobody adopted it removes the session and its worktree, as before.
 - **A worktree is not removed with its session while another session lives in it.**
   `komrade session rm` and `komrade stop` refuse, with `--force` too, and say which sessions are there.
   So does the picker, when it deletes a worktree or a clone in which a session lives that was handed its directory.
 - **An older komrade does not see a session that was handed its directory.**
   It would take the directory for a worktree that was made for the session, and remove it, so the record has no `branch`, which an older komrade needs to read one.
 - **What the CLI, the picker or a hand on tmux did without the daemon is noticed by looking.**
-  Nothing tells the daemon of it, so it reads the records and lists the tmux sessions while someone follows: when they start, after each operation, and every five seconds.
+  Nothing tells the daemon of it, so it reads the records and lists the tmux sessions while someone follows: when they start, after each operation but `read-terminal`, which changes nothing, and every five seconds.
   A look costs one short `tmux` process, and a record is read again only when its file changed, by its modification time and its length. Such a change is seen about five seconds late at most.
   A look that finds nothing new publishes nothing, and none starts before the one before it ended.
 - **What cannot be read takes nothing off the list.**
@@ -279,7 +310,7 @@ Decided:
 
 - A session is a terminal, and an agent is what may run in it.
 - `sessions` is a feature of its own, next to `workspaces`, and not a part of it.
-  Its three crates, which serve `open-session` today, grow, over a sans-IO core, `komrade_session`, a store on files, `komrade_session_files`, and the terminal runtime, `komrade_machine`.
+  Its three crates, which serve the sessions of a machine without agents today, grow, over a sans-IO core, `komrade_session`, a store on files, `komrade_session_files`, and the terminal runtime, `komrade_machine`.
 - A session can live without a workspace: in a workspace, in the home of a Komrade, or free, in a plain directory.
 - A free session has no address and gets no mail, and an agent can run in it, with a status.
 - Each session is a tmux session of its own, named after its address with the factory first: `komrade/fix-inbox/claude`.

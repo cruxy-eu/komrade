@@ -1,4 +1,4 @@
-use komrade_session::{Answer, Request, Session};
+use komrade_session::{Answer, Request, Session, SessionId};
 
 use crate::client::run::{NotAnswered, Run};
 use crate::client::{Context, SessionsConfirmFn};
@@ -54,7 +54,7 @@ pub(in crate::client) async fn prune_sessions<C: Context>(
     context: &C,
     opts: PruneSessionsOpts,
 ) -> Result<PruneSessionsOutput, PruneSessionsError> {
-    let mut run = load(context).await?;
+    let run = load(context).await?;
     let stale: Vec<Session> = run.sessions.gone().into_iter().cloned().collect();
     if stale.is_empty() {
         return Ok(PruneSessionsOutput {
@@ -76,21 +76,31 @@ pub(in crate::client) async fn prune_sessions<C: Context>(
         });
     }
 
-    // A session may have been renamed or be back since the question was asked.
-    run = load(context).await?;
-    let still_gone = run.sessions.gone();
-    let request = Request::Forget {
-        ids: stale
-            .iter()
-            .map(|session| session.id.clone())
-            .filter(|id| still_gone.iter().any(|session| session.id == *id))
-            .collect(),
-    };
-    match run.ask(request).await {
-        Ok(Answer::Forgotten(Ok(sessions))) => Ok(PruneSessionsOutput {
-            sessions,
-            dry_run: false,
-        }),
+    let seen: Vec<SessionId> = stale.into_iter().map(|session| session.id).collect();
+    Ok(PruneSessionsOutput {
+        sessions: forget_gone(context, &seen).await?,
+        dry_run: false,
+    })
+}
+
+/// Forgets those of `seen` whose directory is gone still, and ends their terminals.
+///
+/// A session may have been renamed, have ended or be back since whoever asks saw it.
+#[tracing::instrument(skip_all)]
+pub(in crate::client) async fn forget_gone<C: Context>(
+    context: &C,
+    seen: &[SessionId],
+) -> Result<Vec<Session>, PruneSessionsError> {
+    let mut run = load(context).await?;
+    let ids = run
+        .sessions
+        .gone()
+        .into_iter()
+        .map(|session| session.id.clone())
+        .filter(|id| seen.contains(id))
+        .collect();
+    match run.ask(Request::Forget { ids }).await {
+        Ok(Answer::Forgotten(Ok(sessions))) => Ok(sessions),
         Ok(Answer::Forgotten(Err(error))) => Err(PruneSessionsError::Refused { error }),
         Ok(answer) => Err(PruneSessionsError::NotAnswered {
             reason: NotAnswered::other(&answer).reason,

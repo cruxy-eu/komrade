@@ -16,7 +16,7 @@
 //!
 //! The CLI and the session picker start and end sessions without the daemon, and so does anyone who types `tmux`.
 //! Nothing tells the daemon, so it looks while someone follows the live state: when they start,
-//! after each operation, and every [`LOOK_EVERY`]. What changed outside the daemon is seen that much later at
+//! after each operation but reading a terminal, and every [`LOOK_EVERY`]. What changed outside the daemon is seen that much later at
 //! most. When nobody follows it never looks, and no look counts as activity of the daemon.
 //! A look that finds nothing new publishes nothing, and one never starts before the one before it ended.
 //! What could not be read says nothing: when tmux cannot list its sessions, each state is unknown, and no session
@@ -39,9 +39,11 @@ use komrade_control_api::{Revision, RunId, Snapshot};
 use komrade_control_server::{FeatureServer, Publisher, Reply, SnapshotError};
 use komrade_kernel::SessionId;
 use komrade_sessions_api::{
-    EndSession, EndSessionError, OpenSession, OpenSessionError, Opened, Place, RenameSession,
-    RenameSessionError, Session, SessionList, SessionListChange, Sessions, SessionsOperation,
-    StartSession, StartSessionError, Terminal, WorkspaceAddress,
+    Caller, EndSession, EndSessionError, OpenTerminal, OpenTerminalError, Opened, Place,
+    PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RenameSession,
+    RenameSessionError, Screen, Session, SessionList, SessionListChange, Sessions,
+    SessionsOperation, StartSession, StartSessionError, StartShell, StartShellError, StartTerminal,
+    StartTerminalError, StartedShell, StartedTerminal, Terminal, TerminalName, WorkspaceAddress,
 };
 use tokio::task::JoinHandle;
 
@@ -74,7 +76,7 @@ pub struct SessionsSeen {
     pub terminals: TerminalsSeen,
 }
 
-/// The terminals that are no session of komrade's, in the directory of a place.
+/// The terminals that are no session of komrade's.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum TerminalsSeen {
     Listed(Vec<Terminal>),
@@ -98,14 +100,6 @@ pub trait SessionsContext: Send + Sync + 'static {
         start: StartSession,
     ) -> impl Future<Output = Result<Session, StartSessionError>> + Send;
 
-    /// Shows the session `id` in the terminal that shows tmux, and brings that terminal to the front.
-    /// A session whose tmux session is gone is started again in its directory first.
-    ///
-    /// # Errors
-    ///
-    /// The case of [`OpenSessionError`] that kept it from being shown.
-    fn open(&self, id: SessionId) -> impl Future<Output = Result<Opened, OpenSessionError>> + Send;
-
     /// Gives a session another name in its place.
     ///
     /// # Errors
@@ -116,12 +110,68 @@ pub trait SessionsContext: Send + Sync + 'static {
         rename: RenameSession,
     ) -> impl Future<Output = Result<Session, RenameSessionError>> + Send;
 
-    /// Ends the session `id`, and returns it as it was. Its directory stays.
+    /// Ends the session `id`, and returns it as it was. Its directory stays. When `caller` is in the terminal that
+    /// ends, its clients go to the lobby first.
     ///
     /// # Errors
     ///
     /// The case of [`EndSessionError`] that kept it from being ended.
-    fn end(&self, id: SessionId) -> impl Future<Output = Result<Session, EndSessionError>> + Send;
+    fn end(
+        &self,
+        id: SessionId,
+        caller: Option<Caller>,
+    ) -> impl Future<Output = Result<Session, EndSessionError>> + Send;
+
+    /// Forgets those of the sessions `ids` whose directory is gone still, and returns them as they were.
+    ///
+    /// # Errors
+    ///
+    /// [`PruneSessionsError`] when one was not forgotten or its terminal did not end, with those that were.
+    fn prune(
+        &self,
+        ids: Vec<SessionId>,
+    ) -> impl Future<Output = Result<Pruned, PruneSessionsError>> + Send;
+
+    /// Starts the terminal of the session `id` again when it is gone. Nothing shows it.
+    ///
+    /// # Errors
+    ///
+    /// The case of [`StartTerminalError`] that kept it from running.
+    fn start_terminal(
+        &self,
+        id: SessionId,
+    ) -> impl Future<Output = Result<StartedTerminal, StartTerminalError>> + Send;
+
+    /// Starts a terminal with my shell in `directory`, which is no session, unless one is there. Nothing shows it.
+    ///
+    /// # Errors
+    ///
+    /// The case of [`StartShellError`] that kept it from running.
+    fn start_shell(
+        &self,
+        directory: PathBuf,
+    ) -> impl Future<Output = Result<StartedShell, StartShellError>> + Send;
+
+    /// Shows a terminal in the client that is named, or else in the one that I used last, which comes to the front.
+    /// That of a session is started again in its directory first when it is gone.
+    ///
+    /// # Errors
+    ///
+    /// The case of [`OpenTerminalError`] that kept it from being shown.
+    fn open(
+        &self,
+        open: OpenTerminal,
+    ) -> impl Future<Output = Result<Opened, OpenTerminalError>> + Send;
+
+    /// Reads what is on the screen of the terminal that is called `terminal`.
+    ///
+    /// # Errors
+    ///
+    /// The case of [`ReadTerminalError`] that kept it from being read.
+    fn read_terminal(
+        &self,
+        terminal: TerminalName,
+    ) -> impl Future<Output = Result<Screen, ReadTerminalError>> + Send;
 
     /// Takes whose each directory is, whole, in place of what was stated before: that of a workspace, or free, for a
     /// worktree in one that is not its own. A session that is in a workspace by its directory alone keeps that place.
@@ -313,14 +363,27 @@ impl<C: SessionsContext, T: Ticks> FeatureServer for SessionsServer<C, T> {
             SessionsOperation::StartSession(start) => {
                 Reply::of::<StartSession>(context.start(start).await)
             }
-            SessionsOperation::OpenSession(OpenSession { id }) => {
-                Reply::of::<OpenSession>(context.open(id).await)
-            }
             SessionsOperation::RenameSession(rename) => {
                 Reply::of::<RenameSession>(context.rename(rename).await)
             }
-            SessionsOperation::EndSession(EndSession { id }) => {
-                Reply::of::<EndSession>(context.end(id).await)
+            SessionsOperation::EndSession(EndSession { id, caller }) => {
+                Reply::of::<EndSession>(context.end(id, caller).await)
+            }
+            SessionsOperation::PruneSessions(PruneSessions { ids }) => {
+                Reply::of::<PruneSessions>(context.prune(ids).await)
+            }
+            SessionsOperation::StartTerminal(StartTerminal { id }) => {
+                Reply::of::<StartTerminal>(context.start_terminal(id).await)
+            }
+            SessionsOperation::StartShell(StartShell { directory }) => {
+                Reply::of::<StartShell>(context.start_shell(directory).await)
+            }
+            SessionsOperation::OpenTerminal(open) => {
+                Reply::of::<OpenTerminal>(context.open(open).await)
+            }
+            // It changes nothing, and whoever previews a terminal asks it again and again.
+            SessionsOperation::ReadTerminal(ReadTerminal { terminal }) => {
+                return Reply::of::<ReadTerminal>(context.read_terminal(terminal).await);
             }
         };
         self.shared.changed().await;

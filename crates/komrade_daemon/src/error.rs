@@ -73,7 +73,8 @@ impl HttpError for OpenSessionError {
                     Refusal::Unmatched {
                         error: FindSessionError::Ambiguous { .. },
                     }
-                    | Refusal::Gone { .. },
+                    | Refusal::Gone { .. }
+                    | Refusal::Unreachable { .. },
             } => StatusCode::CONFLICT,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         }

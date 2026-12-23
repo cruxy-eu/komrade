@@ -8,7 +8,7 @@ use komrade_machine::client::{Caller, Lobby, RemoveSessionOpts};
 use komrade_machine::prelude::*;
 use komrade_machine::{Client, RemoveSessionError, StartSessionOpts};
 use komrade_pty::{MockPtyCall, PtyBackend, PtyName};
-use komrade_session::{Bulletin, TerminalName};
+use komrade_session::{Bulletin, EndSessionError, TerminalName};
 use std::path::PathBuf;
 
 fn lobby() -> Lobby {
@@ -64,6 +64,32 @@ async fn rm_connects_to_pty_for_kill() {
         .unwrap();
 
     client.pty().unwrap().assert_connected(&expected);
+}
+
+#[tokio::test]
+async fn a_session_whose_terminal_does_not_end_is_not_said_to_be_removed_and_is_removed_later() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+    let started = client
+        .start_session("lives on", StartSessionOpts::default())
+        .await
+        .unwrap()
+        .session;
+    let pty = client.pty().unwrap();
+    pty.fail_to_kill(&started.pty());
+    let force = || RemoveSessionOpts::default().force(true);
+
+    let refused = client.remove_session(started.short_id(), force()).await;
+    pty.mark_dead(&started.pty());
+    let removed = client.remove_session(started.short_id(), force()).await;
+
+    assert!(matches!(
+        refused,
+        Err(RemoveSessionError::Refused {
+            error: EndSessionError::TerminalLeft { .. }
+        })
+    ));
+    assert_eq!(removed.unwrap().session.id, started.id);
 }
 
 #[tokio::test]

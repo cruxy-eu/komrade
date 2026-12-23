@@ -19,7 +19,7 @@ async fn prune_connects_to_pty_for_kill() {
 
     let expected = result.session.pty();
 
-    // Simulate external deletion to make session stale
+    // Somebody deletes it, and the repository is still next to it.
     std::fs::remove_dir_all(&result.session.path).expect("Failed to remove worktree dir");
 
     client

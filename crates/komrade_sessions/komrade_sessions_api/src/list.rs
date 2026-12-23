@@ -13,8 +13,7 @@ pub struct SessionList {
     /// The sessions that komrade started, by ID.
     #[serde(default)]
     pub sessions: Vec<Session>,
-    /// The terminals that I started by hand in the directory of a workspace, by name. Each is a session there, of
-    /// which komrade keeps nothing.
+    /// The terminals that I started by hand, wherever they run, by name. komrade keeps nothing of them.
     #[serde(default)]
     pub terminals: Vec<Terminal>,
 }
@@ -22,7 +21,8 @@ pub struct SessionList {
 /// A session that komrade started.
 ///
 /// `{ "id": "a1b2c3d4", "place": { "kind": "workspace", "workspace": "komrade/fix-inbox" }, "name": "claude",
-/// "terminal": "komrade/fix-inbox/claude", "state": "live", "directory": "/home/tom/git/komrade/fix-inbox" }`
+/// "terminal": "komrade/fix-inbox/claude", "state": "live", "directory": "/home/tom/git/komrade/fix-inbox",
+/// "started_at": "2026-12-23T09:15:00Z" }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
     pub id: SessionId,
@@ -35,14 +35,41 @@ pub struct Session {
     pub state: TerminalState,
     /// The directory it runs in.
     pub directory: PathBuf,
+    /// The branch of the worktree that was made for it. One that was handed its directory has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// What it was started for, in words, when somebody said so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    pub started_at: Timestamp,
 }
 
-/// A tmux session that I started by hand in the directory of a workspace. It is live, and called what tmux calls it.
+/// A moment, in UTC: `2026-12-23T09:15:00Z`.
+pub type Timestamp = chrono::DateTime<chrono::Utc>;
+
+/// A tmux session that I started by hand. It is live, and called what tmux calls it.
+///
+/// `{ "name": "notes", "place": { "kind": "free" }, "directory": "/home/tom/notes", "attached": true,
+/// "windows": [{ "index": 0, "name": "vim", "active": true }] }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Terminal {
     pub name: String,
+    /// Whose its directory is. One in the directory of no workspace and in no home is `free`.
     pub place: Place,
     pub directory: PathBuf,
+    /// Whether a terminal client shows it.
+    pub attached: bool,
+    /// Its windows, in order.
+    pub windows: Vec<Window>,
+}
+
+/// A window of a tmux session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Window {
+    pub index: u32,
+    pub name: String,
+    /// Whether it is the one that the tmux session shows.
+    pub active: bool,
 }
 
 /// Where a session lives.
@@ -70,7 +97,10 @@ pub enum TerminalState {
     Down,
     /// The directory of the session is gone.
     Gone,
-    /// The directory is there, and tmux could not say whether it runs.
+    /// It does not run, and the directory cannot be reached, so whether that is gone is not known: its disk may be
+    /// missing.
+    Unreachable,
+    /// The directory is there, or may be, and tmux could not say whether it runs.
     Unknown,
 }
 
@@ -79,7 +109,7 @@ pub enum TerminalState {
 #[serde(tag = "change", rename_all = "kebab-case")]
 pub enum SessionListChange {
     /// The session was started, or is another one than it was, and is now `session`.
-    SessionChanged { session: Session },
+    SessionChanged { session: Box<Session> },
     /// The session `id` ended.
     SessionRemoved { id: SessionId },
     /// The terminals that I started by hand are now `terminals`, whole.
@@ -94,7 +124,7 @@ impl SessionList {
             .iter()
             .filter(|session| !self.sessions.contains(session))
             .map(|session| SessionListChange::SessionChanged {
-                session: session.clone(),
+                session: Box::new(session.clone()),
             });
         let removed = self
             .sessions
@@ -118,8 +148,8 @@ impl SessionList {
                     .sessions
                     .binary_search_by(|held| held.id.as_str().cmp(session.id.as_str()))
                 {
-                    Ok(at) => self.sessions[at] = session,
-                    Err(at) => self.sessions.insert(at, session),
+                    Ok(at) => self.sessions[at] = *session,
+                    Err(at) => self.sessions.insert(at, *session),
                 }
             }
             SessionListChange::SessionRemoved { id } => {
