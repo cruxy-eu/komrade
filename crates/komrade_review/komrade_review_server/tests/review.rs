@@ -10,8 +10,8 @@ use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfigura
 use komrade_kernel::{Repository, SessionId};
 use komrade_review::{
     BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FeedError,
-    FetchSource, ForgeHost, MergedBranch, MergedPullRequest, PullRequestNumber, PullRequestSummary,
-    ReviewEvent, SourceId, Timestamp,
+    FetchSource, ForgeHost, MergedAt, MergedBranch, MergedPullRequest, PullRequestNumber,
+    PullRequestSummary, ReviewEvent, SourceId, Timestamp,
 };
 use komrade_review_client::{self as wire, InboxStream, ReviewClient};
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
@@ -613,9 +613,94 @@ async fn a_merge_that_the_forge_tells_is_an_event_and_is_known_to_the_next_run()
             .merged_at(known[0].change.clone(), commit)
             .await
     };
-    assert_eq!(at_commit(HEAD).await, Some(merged));
-    assert_eq!(at_commit(NEXT_HEAD).await, None);
+    assert_eq!(at_commit(HEAD).await, Some(MergedAt::Merged(merged)));
+    let not_known = at_commit(NEXT_HEAD).await;
+    assert!(
+        matches!(not_known, Some(MergedAt::NotAnswered { .. })),
+        "{not_known:?}"
+    );
     next_run.server.stop().await;
+}
+
+/// The change of [`BRANCH`].
+fn the_change() -> ChangeId {
+    ChangeId {
+        repository: widgets(),
+        branch: BranchName::new(BRANCH).unwrap(),
+    }
+}
+
+/// Pull request [`NUMBER`], merged with its head at [`HEAD`].
+fn the_merge() -> MergedPullRequest {
+    MergedPullRequest {
+        number: PullRequestNumber::new(NUMBER).unwrap(),
+        head: CommitId::new(HEAD).unwrap(),
+        at: at(1),
+    }
+}
+
+/// Review alone, which nobody follows, over a forge and stores that the test holds.
+fn unfollowed(feed: &MemoryFeed, stores: &MemoryStores) -> ReviewServer {
+    let memory = Memory::of(&MemoryRows::silent(), feed).with_stores(stores);
+    ReviewServer::start(memory, RUN.parse().unwrap()).0
+}
+
+/// What `review` says of the change at [`HEAD`].
+async fn merged_at_head(review: &ReviewServer) -> MergedAt {
+    let head = CommitId::new(HEAD).unwrap();
+    let answer = review.merged_at(the_change(), head).await;
+    answer.expect("review runs")
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_forge_that_rests_is_asked_once_whether_a_commit_was_merged_and_the_next_run_needs_no_forge()
+ {
+    let stores = MemoryStores::new();
+    let feed = MemoryFeed::new(forge(), []);
+    let review = unfollowed(&feed, &stores);
+
+    assert_eq!(merged_at_head(&review).await, MergedAt::NotMerged);
+    feed.merge(the_change(), the_merge());
+    let merged = MergedAt::Merged(the_merge());
+    assert_eq!(merged_at_head(&review).await, merged);
+    assert_eq!(merged_at_head(&review).await, merged);
+    assert_eq!(feed.asked_after(), [the_change(), the_change()]);
+
+    let down = MemoryFeed::silent(forge());
+    let next_run = unfollowed(&down, &stores);
+    assert_eq!(merged_at_head(&next_run).await, merged);
+    assert_eq!(down.asked_after(), []);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_forge_is_waited_for_no_longer_than_the_limit_and_its_late_answer_is_kept() {
+    let feed = MemoryFeed::new(forge(), []);
+    feed.merge(the_change(), the_merge());
+    feed.hold_answers();
+    let review = unfollowed(&feed, &MemoryStores::new());
+
+    let asked = tokio::time::Instant::now();
+    let in_time = merged_at_head(&review).await;
+    let waited = asked.elapsed();
+
+    assert!(
+        matches!(
+            in_time,
+            MergedAt::NotAnswered {
+                error: FeedError::Unreachable { .. }
+            }
+        ),
+        "{in_time:?}"
+    );
+    let limit = ReviewServer::MERGED_AT_LIMIT;
+    assert!(waited >= limit && waited < limit * 2, "{waited:?}");
+
+    feed.answer();
+    while review.merges().await.expect("review runs").is_empty() {
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    assert_eq!(merged_at_head(&review).await, MergedAt::Merged(the_merge()));
+    assert_eq!(feed.asked_after().len(), 1);
 }
 
 #[tokio::test]

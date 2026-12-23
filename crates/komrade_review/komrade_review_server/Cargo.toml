@@ -19,7 +19,7 @@ komrade_control_server.workspace = true
 komrade_review.workspace = true
 komrade_review_api.workspace = true
 komrade_review_inbox.workspace = true
-tokio = { workspace = true, features = ["rt", "sync"] }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tracing.workspace = true
 
 [dev-dependencies]
@@ -29,4 +29,4 @@ komrade_review_client.workspace = true
 komrade_kernel.workspace = true
 komrade_review_memory.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "rt", "net", "sync", "time"] }
+tokio = { workspace = true, features = ["macros", "rt", "net", "sync", "test-util", "time"] }

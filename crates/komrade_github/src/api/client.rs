@@ -23,6 +23,8 @@ pub struct GitHubClientConfig {
     pub host: String,
     /// How long one request may take.
     pub timeout: Duration,
+    /// How long `gh` may take to hand out its token.
+    pub token_timeout: Duration,
     /// How long to wait when GitHub refuses for a rate limit and names no time.
     /// GitHub asks for a minute at least.
     pub wait_when_unsaid: Duration,
@@ -34,6 +36,7 @@ impl Default for GitHubClientConfig {
             api_url: "https://api.github.com".into(),
             host: "github.com".into(),
             timeout: Duration::from_secs(30),
+            token_timeout: Duration::from_secs(10),
             wait_when_unsaid: Duration::from_secs(60),
         }
     }
@@ -90,13 +93,27 @@ impl GitHubClient {
     }
 
     /// The token of `gh`, which is asked for it when none is held.
+    ///
+    /// The limit covers the wait for another question that asks `gh` already, so no question waits longer than it.
     async fn token(&self) -> exn::Result<String, AskError> {
+        tokio::time::timeout(self.config.token_timeout, self.token_of_gh())
+            .await
+            .unwrap_or_else(|_| {
+                Err(Exn::new(AskError::Unreachable {
+                    reason: "gh did not hand out its token in time".into(),
+                }))
+            })
+    }
+
+    async fn token_of_gh(&self) -> exn::Result<String, AskError> {
         let mut held = self.token.lock().await;
         if let Some(token) = held.as_ref() {
             return Ok(token.clone());
         }
         let output = Command::new("gh")
             .args(["auth", "token", "--hostname", &self.config.host])
+            // A `gh` that hangs ends with the question that gave up on it.
+            .kill_on_drop(true)
             .output()
             .await
             .or_raise(|| AskError::NotSignedIn)?;

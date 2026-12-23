@@ -3,6 +3,7 @@
 use komrade_kernel::Repository;
 
 use crate::change::ChangeId;
+use crate::contracts::FeedError;
 use crate::vocabulary::{BranchName, CommitId, ForgeHost, PullRequestNumber, Timestamp};
 
 /// A pull request, by its repository and its number there.
@@ -131,6 +132,20 @@ impl MergedBranch {
             .iter()
             .find(|pull_request| pull_request.head == *commit)
     }
+}
+
+/// Whether a change was merged with its head at exactly one commit: what review answers whoever is about to remove
+/// that commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MergedAt {
+    /// It was, as this pull request. Its forge said so now or before, and a merge is never taken back.
+    Merged(MergedPullRequest),
+    /// The forge answered now, and none of the merged pull requests that it named was merged there.
+    NotMerged,
+    /// Nothing that the forge said before says so, and it gave no answer now.
+    NotAnswered { error: FeedError },
+    /// The repository is on a host that review has no forge for.
+    NoForge,
 }
 
 /// What the forge of `host` says was merged from some branches.

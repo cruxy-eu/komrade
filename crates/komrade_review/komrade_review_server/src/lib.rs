@@ -12,6 +12,8 @@
 //! gives a follower what the change is now, and publishes what became of it under the next revision of that change.
 //! When review asks for a head, it asks the clones of the context on a task of its own, which fetches and reads
 //! for as long as it takes, and hands review the answer as one more input.
+//! When review asks what was merged from one branch, because someone is about to remove it, it asks the forge on a task
+//! of its own too, and waits a short time for the answer.
 //! It loads what the stores of the context kept of each forge before it takes anything else,
 //! and saves each root that review says to keep, in the order in which review said so.
 //!

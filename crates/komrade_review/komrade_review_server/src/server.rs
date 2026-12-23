@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use exn::OptionExt;
 use komrade_control_api::{Revision, RunId, Snapshot};
@@ -11,10 +12,10 @@ use komrade_control_server::{
     SubjectSnapshotError,
 };
 use komrade_review::{
-    Answer, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, FeedNews, FetchError,
-    ForgeHost, HeadToFetch, Input, KnownPullRequestsStore, MarkError, MergedBranch,
-    MergedPullRequest, Output, PullRequestFeed, Request, RequestId, Review, ReviewConfig,
-    ReviewEvent, ReviewStores, SinceMark, SourceId,
+    Answer, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, FeedError, FeedNews,
+    FetchError, ForgeHost, HeadToFetch, Input, KnownPullRequestsStore, MarkError, MergedAt,
+    MergedBranch, Output, PullRequestFeed, Request, RequestId, Review, ReviewConfig, ReviewEvent,
+    ReviewStores, SinceMark, SourceId,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, Inbox, InboxChange, InboxName, MarkRead, MarkUnread,
@@ -72,12 +73,8 @@ enum Message {
     InboxSnapshot(ChangeHead, oneshot::Sender<Snapshot<Inbox>>),
     /// Every branch that review knows a merged pull request of.
     Merges(oneshot::Sender<Vec<MergedBranch>>),
-    /// The pull request of a change that was merged at a commit.
-    MergedAt(
-        ChangeId,
-        CommitId,
-        oneshot::Sender<Option<MergedPullRequest>>,
-    ),
+    /// Whether a change was merged at a commit.
+    MergedAt(ChangeId, CommitId, oneshot::Sender<MergedAt>),
 }
 
 /// The live state of review as it travels, under its revision, and where its changes are published.
@@ -150,6 +147,7 @@ impl ReviewServer {
             live: Arc::clone(&live),
             emitted,
             pending: BTreeMap::new(),
+            merged_at_pending: BTreeMap::new(),
             next_request: 0,
             run,
             change_revisions: BTreeMap::new(),
@@ -179,12 +177,20 @@ impl ReviewServer {
         answered.await.ok()
     }
 
-    /// The pull request of `change` that was merged with its head at exactly `commit`, the commit that is checked out.
-    /// `None` when review knows of no such merge, and when review is gone.
-    pub async fn merged_at(&self, change: ChangeId, commit: CommitId) -> Option<MergedPullRequest> {
+    /// For how long a forge is waited for when someone asks whether a commit was merged.
+    pub const MERGED_AT_LIMIT: Duration = Duration::from_secs(5);
+
+    /// Whether `change` was merged with its head at exactly `commit`, the commit that is checked out.
+    /// `None` when review is gone.
+    ///
+    /// When what the forge said before does not say so, it is asked once, for this branch alone, also while nobody
+    /// follows review and its feed rests. After [`MERGED_AT_LIMIT`](Self::MERGED_AT_LIMIT) it counts as a forge that
+    /// gave no answer. What it answers is kept, also when it answers later than that, so the next one who asks
+    /// needs no forge for a merge.
+    pub async fn merged_at(&self, change: ChangeId, commit: CommitId) -> Option<MergedAt> {
         let (answer, answered) = oneshot::channel();
         self.send(Message::MergedAt(change, commit, answer));
-        answered.await.ok().flatten()
+        answered.await.ok()
     }
 
     fn send(&self, message: Message) {
@@ -328,6 +334,8 @@ struct Task<C> {
     live: Arc<Live>,
     emitted: mpsc::UnboundedSender<ReviewEvent>,
     pending: BTreeMap<RequestId, oneshot::Sender<Reply>>,
+    /// Who waits to hear whether a commit was merged.
+    merged_at_pending: BTreeMap<RequestId, oneshot::Sender<MergedAt>>,
     next_request: u64,
     run: RunId,
     /// The revision of each change that was ever published, for each head that counts: how often its followers were
@@ -366,8 +374,7 @@ impl<C: ReviewContext> Task<C> {
                     continue;
                 }
                 Message::Request(request, answer) => {
-                    let id = RequestId::new(self.next_request);
-                    self.next_request += 1;
+                    let id = self.next_request_id();
                     self.pending.insert(id, answer);
                     Input::Requested { id, request }
                 }
@@ -392,9 +399,9 @@ impl<C: ReviewContext> Task<C> {
                     continue;
                 }
                 Message::MergedAt(change, commit, answer) => {
-                    let merged = self.review.changes().merged_at(&change, &commit).cloned();
-                    let _ = answer.send(merged);
-                    continue;
+                    let id = self.next_request_id();
+                    self.merged_at_pending.insert(id, answer);
+                    Input::MergedAtAsked { id, change, commit }
                 }
                 Message::InboxSnapshot(unread, answer) => {
                     let snapshot = self.inbox_snapshot(unread);
@@ -405,6 +412,12 @@ impl<C: ReviewContext> Task<C> {
             };
             self.handle(input).await;
         }
+    }
+
+    fn next_request_id(&mut self) -> RequestId {
+        let id = RequestId::new(self.next_request);
+        self.next_request += 1;
+        id
     }
 
     /// Hands review `input`, carries out what it returns, and publishes the inbox when what review said
@@ -546,6 +559,20 @@ impl<C: ReviewContext> Task<C> {
             Output::LookForMerges { host, branches } => {
                 if let Some(forge) = context.forges().get(&host) {
                     forge.source.look_for_merges(branches).await;
+                }
+            }
+            Output::AskMergedFrom { id, change } => {
+                tokio::spawn(ask_merged_from(
+                    Arc::clone(&self.context),
+                    id,
+                    change,
+                    self.messages.clone(),
+                ));
+            }
+            Output::AnswerMergedAt { id, answer } => {
+                if let Some(pending) = self.merged_at_pending.remove(&id) {
+                    // Whoever asked and went away takes no answer.
+                    let _ = pending.send(answer);
                 }
             }
             Output::Fetch {
@@ -725,6 +752,49 @@ async fn fetch<C: ReviewContext>(
     let _ = messages.send(Message::Input(input));
 }
 
+/// Asks the forge of `change` what was merged from its branch, and hands review the answer.
+///
+/// Someone waits for it: after [`ReviewServer::MERGED_AT_LIMIT`] review hears that there is no answer. The question
+/// stays with the forge, and review hears its answer too when it comes after all.
+/// It holds no handle of review while it waits: a forge that never answers does not keep review running.
+async fn ask_merged_from<C: ReviewContext>(
+    context: Arc<C>,
+    id: RequestId,
+    change: ChangeId,
+    messages: mpsc::WeakUnboundedSender<Message>,
+) {
+    let hand_over = |answer: Result<MergedBranch, FeedError>| {
+        if let Some(messages) = messages.upgrade() {
+            // Review may be gone by now, and then nobody waits for the answer.
+            let _ = messages.send(Message::Input(Input::MergedFromAnswered {
+                id,
+                change: change.clone(),
+                answer,
+            }));
+        }
+    };
+    let Some(forge) = context.forges().get(&ForgeHost::of(&change.repository)) else {
+        return hand_over(Err(FeedError::Unreachable {
+            reason: "it is no forge of this machine".into(),
+        }));
+    };
+    let mut asked = std::pin::pin!(forge.source.merged_from(change.clone()));
+    let limit = ReviewServer::MERGED_AT_LIMIT;
+    let answered = match tokio::time::timeout(limit, &mut asked).await {
+        Ok(answered) => answered,
+        Err(_) => {
+            hand_over(Err(FeedError::Unreachable {
+                reason: format!("it did not answer within {} seconds", limit.as_secs()),
+            }));
+            asked.await
+        }
+    };
+    hand_over(answered.map_err(|error| {
+        tracing::warn!(%change, error = ?error, "a forge did not say what was merged from a branch");
+        (*error).clone()
+    }));
+}
+
 /// Hands the task what the source of rows `source` states, each time it does, until review is gone.
 async fn follow_rows<C: ReviewContext>(
     context: Arc<C>,
@@ -781,23 +851,43 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 mod tests {
     use super::*;
 
+    /// A handle of review, and what its task would take.
+    fn handle() -> (ReviewServer, mpsc::UnboundedReceiver<Message>) {
+        let (messages, task) = mpsc::unbounded_channel();
+        let live = Arc::new(Live {
+            snapshot: Mutex::new(Snapshot {
+                run: RunId::from_random_bits(1),
+                revision: Revision::INITIAL,
+                state: Inbox::default(),
+            }),
+            publisher: Publisher::new(),
+            changes: SubjectPublisher::new(),
+            inboxes: SubjectPublisher::new(),
+        });
+        (ReviewServer { messages, live }, task)
+    }
+
+    #[tokio::test]
+    async fn whoever_waits_to_hear_of_a_merge_when_review_ends_hears_that_it_is_gone() {
+        let (review, mut task) = handle();
+        let change = ChangeId {
+            repository: "example.com/acme/widgets".parse().expect("a repository"),
+            branch: komrade_review::BranchName::new("feature/one").expect("a branch"),
+        };
+        let commit = CommitId::new(&"1".repeat(40)).expect("a commit");
+        let asked = tokio::spawn(async move { review.merged_at(change, commit).await });
+
+        let taken = task.recv().await;
+        assert!(matches!(taken, Some(Message::MergedAt(..))));
+        drop((taken, task));
+
+        assert_eq!(asked.await.expect("the question ends"), None);
+    }
+
     #[tokio::test]
     async fn review_whose_task_is_gone_answers_an_operation_and_a_follower_as_unavailable() {
-        let (messages, task) = mpsc::unbounded_channel();
+        let (review, task) = handle();
         drop(task);
-        let review = ReviewServer {
-            messages,
-            live: Arc::new(Live {
-                snapshot: Mutex::new(Snapshot {
-                    run: RunId::from_random_bits(1),
-                    revision: Revision::INITIAL,
-                    state: Inbox::default(),
-                }),
-                publisher: Publisher::new(),
-                changes: SubjectPublisher::new(),
-                inboxes: SubjectPublisher::new(),
-            }),
-        };
 
         let reply = review
             .carry_out(ReviewOperation::Refresh(Refresh::default()))

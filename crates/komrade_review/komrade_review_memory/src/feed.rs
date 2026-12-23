@@ -9,6 +9,8 @@ use komrade_review::{
     MergesFound, PullRequestFeed, PullRequestId, PullRequestSummary,
 };
 
+use tokio::sync::watch;
+
 use crate::queue::Queue;
 
 /// The feed of a forge from a list: the open pull requests that concern me there.
@@ -29,6 +31,15 @@ struct Shared {
     host: ForgeHost,
     forge: Mutex<Forge>,
     delivered: Queue<Result<FeedNews, FeedError>>,
+    answers: watch::Sender<Answers>,
+}
+
+/// When the forge answers a question about one branch.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Answers {
+    AtOnce,
+    /// Not until it is told to.
+    Later,
 }
 
 struct Forge {
@@ -40,6 +51,8 @@ struct Forge {
     merged: BTreeMap<ChangeId, Vec<MergedPullRequest>>,
     /// The branches that review last said to look for merges of.
     looked_for: BTreeSet<ChangeId>,
+    /// The branches that it was asked after one by one, in that order.
+    asked_after: Vec<ChangeId>,
 }
 
 impl MemoryFeed {
@@ -67,8 +80,10 @@ impl MemoryFeed {
                     looked_at: BTreeSet::new(),
                     merged: BTreeMap::new(),
                     looked_for: BTreeSet::new(),
+                    asked_after: Vec::new(),
                 }),
                 delivered: Queue::new(),
+                answers: watch::Sender::new(Answers::AtOnce),
             }),
         }
     }
@@ -90,6 +105,21 @@ impl MemoryFeed {
     /// The branches that review last said to look for merges of.
     pub fn looked_for(&self) -> Vec<ChangeId> {
         self.forge().looked_for.iter().cloned().collect()
+    }
+
+    /// The branches that review asked after one by one, because someone waits for the answer, in that order.
+    pub fn asked_after(&self) -> Vec<ChangeId> {
+        self.forge().asked_after.clone()
+    }
+
+    /// Whoever asks after one branch waits from now on, until the forge [answers](Self::answer).
+    pub fn hold_answers(&self) {
+        self.shared.answers.send_replace(Answers::Later);
+    }
+
+    /// The forge answers everyone who waits, and at once from now on.
+    pub fn answer(&self) {
+        self.shared.answers.send_replace(Answers::AtOnce);
     }
 
     /// The pull requests that review last said someone looks at.
@@ -173,6 +203,14 @@ impl PullRequestFeed for MemoryFeed {
     }
 
     async fn merged_from(&self, change: ChangeId) -> exn::Result<MergedBranch, FeedError> {
+        self.forge().asked_after.push(change.clone());
+        // The feed holds its own sender, so the channel is open.
+        let _ = self
+            .shared
+            .answers
+            .subscribe()
+            .wait_for(|answers| *answers == Answers::AtOnce)
+            .await;
         let forge = self.forge();
         if forge.silent {
             return Err(Exn::new(FeedError::Unreachable {

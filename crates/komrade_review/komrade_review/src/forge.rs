@@ -17,7 +17,8 @@ use crate::vocabulary::{CommitId, ForgeHost, PullRequestNumber, Timestamp};
 /// still shows what it last said, as of the moment it said it.
 ///
 /// It holds one delivery, whole, each pull request once, and none of a repository on another host.
-/// Next to it, it holds what was merged from the branches that checkouts have, which no delivery names any more.
+/// Next to it, it holds what was merged from the branches that checkouts have or that someone asked
+/// about, which no delivery names any more.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnownPullRequests {
     host: ForgeHost,
@@ -74,14 +75,15 @@ impl KnownPullRequests {
         self.merges.get(change).map(|known| &known.branch)
     }
 
-    /// The most merged pull requests kept of one branch, next to those that a checkout is at.
+    /// The most merged pull requests kept of one branch, next to those that a checkout is at or that someone
+    /// waits to hear of.
     pub const KEPT_MERGES: usize = 20;
 
     /// The forge named pull requests that were merged from `branch`. What was held of it stays: a forge names the
     /// newest ones alone, and a merge is never taken back.
     ///
     /// The last [`KEPT_MERGES`](Self::KEPT_MERGES) to merge are kept, and every one that was merged at one of
-    /// `checked_out`, the commits that checkouts of the branch are at.
+    /// `checked_out`, the commits that checkouts of the branch are at and the ones that someone asks about now.
     /// Returns what is kept and was not held before.
     pub(crate) fn found(
         &mut self,
