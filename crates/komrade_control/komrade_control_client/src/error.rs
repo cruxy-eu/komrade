@@ -45,7 +45,8 @@ pub enum SendError {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum StreamError {
     /// The stream did not open within the [request timeout](crate::ControlClientConfiguration::request_timeout),
-    /// or it broke without a close frame.
+    /// it broke without a close frame, or it brought nothing for the
+    /// [silence limit](crate::ControlClientConfiguration::silence_limit).
     #[error("the live stream is unreachable")]
     Unreachable,
     /// The daemon does not mount the feature. The daemon is older than the client.
@@ -69,7 +70,8 @@ pub enum StreamError {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SubjectStreamError {
     /// The stream did not open within the [request timeout](crate::ControlClientConfiguration::request_timeout),
-    /// or it broke without a close frame.
+    /// it broke without a close frame, or it brought nothing for the
+    /// [silence limit](crate::ControlClientConfiguration::silence_limit).
     #[error("the stream of the subject is unreachable")]
     Unreachable,
     /// The daemon serves no stream for that kind of subject: it does not mount the feature, or the feature does not

@@ -31,6 +31,17 @@ pub trait FeatureServer: Send + Sync + 'static {
         operation: <Self::Feature as Feature>::Operation,
     ) -> impl Future<Output = Reply> + Send;
 
+    /// Carries out one operation of a feature that closed its [`publisher`](Self::publisher): it does not run any more.
+    ///
+    /// By default none is, and the server answers `503 Service Unavailable`. A feature that has operations which need
+    /// nothing of what ended carries those out here.
+    fn carry_out_closed(
+        &self,
+        _operation: <Self::Feature as Feature>::Operation,
+    ) -> impl Future<Output = Reply> + Send {
+        std::future::ready(Reply::unavailable())
+    }
+
     /// The whole live state now, with the revision of the last change that it holds, and the run of the daemon.
     ///
     /// # Errors

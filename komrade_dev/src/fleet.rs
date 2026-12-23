@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 
 use komrade_fleet::{
-    Factory, FactoryDir, FleetDirectory, FoundClone, MemoryFactoryDirs, NamedRepositories,
+    Factory, FactoryDir, FleetDirectory, FoundClone, MemoryDaemonHealth, MemoryFactoryDirs,
+    MemoryPairing, NamedRepositories,
 };
 use komrade_fleet_server::FleetContext;
 use komrade_kernel::{FactoryName, MachineName, Repository};
@@ -23,9 +24,12 @@ const FACTORIES: [(&str, &[&str], &str); 2] = [
 ];
 
 /// The fleet's parts in `komrade-dev`: its archive in memory, and the clones in the directories of its factories.
+/// Its daemon is local, so it pairs with no machine, and its health is what it is told to poll, which it does not.
 pub struct DevFleet {
     archive: DevArchive,
     dirs: MemoryFactoryDirs,
+    pairing: MemoryPairing,
+    health: MemoryDaemonHealth,
 }
 
 pub fn machine() -> MachineName {
@@ -61,6 +65,8 @@ impl DevFleet {
         Self {
             archive,
             dirs: MemoryFactoryDirs::holding(clones),
+            pairing: MemoryPairing::default(),
+            health: MemoryDaemonHealth::default(),
         }
     }
 }
@@ -75,6 +81,18 @@ impl FleetContext for DevFleet {
 
     fn dirs(&self) -> &MemoryFactoryDirs {
         &self.dirs
+    }
+
+    type Pairing = MemoryPairing;
+
+    fn pairing(&self) -> &MemoryPairing {
+        &self.pairing
+    }
+
+    type Health = MemoryDaemonHealth;
+
+    fn health(&self) -> &MemoryDaemonHealth {
+        &self.health
     }
 
     fn workspaces_root(&self) -> FactoryDir {

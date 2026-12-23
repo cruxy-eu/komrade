@@ -3,6 +3,7 @@
 //!
 //! This is the only crate that knows iroh; nothing of iroh shows in its API.
 
+mod attempts;
 mod error;
 mod id;
 mod identity;

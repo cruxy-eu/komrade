@@ -1,6 +1,6 @@
 use std::future::Future;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -24,8 +24,9 @@ use crate::checkouts::CheckoutReporter;
 use crate::convert::{self, issue_summary};
 use crate::error::IntoServerError;
 use crate::events::{EventBus, EventBusSink};
+use crate::health::PollingHealth;
 use crate::machines::LocalMachine;
-use crate::mesh::CoreMachines;
+use crate::mesh::{CoreMachines, MeshPlace};
 use crate::overview::{CoreOverview, OverviewRefresher};
 use crate::polling::Polling;
 use crate::sessions::MachineSessions;
@@ -50,13 +51,13 @@ impl CoreServer {
     /// fresh and the [`CheckoutReporter`], which review follows for the
     /// worktrees the overview knows; the caller decides which of them to run. What it polls is
     /// kept in the file at `polling`. `mesh` is its place among the other
-    /// machines, once it has one; until then it serves everything but them.
+    /// machines; while it has none it serves everything but them.
     pub fn new(
         client: Client<DefaultContext>,
         store: SqliteStore,
         agents: AgentDirs,
         polling: PathBuf,
-        mesh: Option<Arc<OnceLock<komrade_net::Mesh>>>,
+        mesh: MeshPlace,
     ) -> (Self, Reconciler, OverviewRefresher, CheckoutReporter) {
         let events = EventBus::new();
         let nudge = Nudge::new();
@@ -111,6 +112,11 @@ impl CoreServer {
     /// The sessions of this machine, as the sessions feature of the control plane opens them.
     pub fn sessions(&self) -> MachineSessions {
         MachineSessions::new(Arc::clone(&self.sessions.client))
+    }
+
+    /// How this daemon is doing and what it polls, as the fleet says it on the control plane.
+    pub fn health(&self) -> PollingHealth {
+        PollingHealth::new(Arc::clone(&self.polling))
     }
 }
 

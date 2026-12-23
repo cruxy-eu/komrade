@@ -5,13 +5,23 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 /// What a machine asks of the one whose ticket it holds.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairRequest {
     pub secret: [u8; 32],
     /// What the asking machine calls itself.
     pub name: String,
     /// The relay the asking machine listens on.
     pub relay_url: Option<String>,
+}
+
+/// Without the secret, so that no log holds it.
+impl std::fmt::Debug for PairRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PairRequest")
+            .field("name", &self.name)
+            .field("relay_url", &self.relay_url)
+            .finish_non_exhaustive()
+    }
 }
 
 impl PairRequest {
@@ -71,6 +81,20 @@ mod tests {
         };
 
         assert_eq!(PairRequest::decode(&request.encode()).unwrap(), request);
+    }
+
+    #[test]
+    fn a_request_that_is_logged_leaves_its_secret_out() {
+        let request = PairRequest {
+            secret: [9; 32],
+            name: "laptop".to_string(),
+            relay_url: None,
+        };
+
+        assert_eq!(
+            format!("{request:?}"),
+            r#"PairRequest { name: "laptop", relay_url: None, .. }"#
+        );
     }
 
     #[test]

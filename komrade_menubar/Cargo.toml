@@ -12,12 +12,14 @@ name = "komrade-menubar"
 path = "src/main.rs"
 
 [dependencies]
-komrade-api-client.workspace = true
+backon = { workspace = true, features = ["tokio-sleep"] }
+komrade_control_client.workspace = true
+komrade_control_api.workspace = true
 komrade_dirs.workspace = true
-tokio = { workspace = true, features = ["rt", "time"] }
+komrade_fleet_client.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
 clap.workspace = true
 thiserror.workspace = true
-reqwest.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2.workspace = true
@@ -47,6 +49,10 @@ objc2-app-kit = { workspace = true, features = [
 ] }
 
 [target.'cfg(unix)'.dev-dependencies]
-axum.workspace = true
+komrade_control_server.workspace = true
+# The fleet in memory, whose daemon says how it is doing.
+komrade_fleet = { workspace = true, features = ["memory"] }
+komrade_fleet_server.workspace = true
+komrade_kernel.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }

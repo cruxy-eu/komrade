@@ -72,6 +72,12 @@ impl Activity {
             .is_none_or(|read| read.elapsed() >= self.idle_after)
     }
 
+    /// When the daemon goes idle, unless something is read before that.
+    /// `None` while it is told to stop.
+    pub(crate) fn idle_at(&self) -> Option<Instant> {
+        (*self.last_read.lock().unwrap()).map(|read| read + self.idle_after)
+    }
+
     /// Return at once while active; while idle, wait for the next read.
     pub(crate) async fn wait_until_active(&self) {
         loop {

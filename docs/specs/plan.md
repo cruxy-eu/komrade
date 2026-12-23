@@ -191,8 +191,7 @@ Declaring a factory makes its directory, keeps the change, and only then answers
 A directory is kept as the path that every symbolic link in it leads to, so two factories never share one under two names.
 The daemon searches the directory of each factory for clones as it starts, and when a factory gets another directory, and the repositories it finds are live state, which nothing keeps.
 A clone that is made later is seen at the next start, until [A4](#a4-workspaces-the-core) has a machine state its worktrees.
-The picker, `komrade session` and `repo-codes` still read `[projects]` as before, until steps A4 to A6 replace them, and so do the rows of review for what is in no factory.
-The codes that a factory gives its repositories are not in the file `repo-codes`, which still has the names and the aliases of the projects.
+The picker and `komrade session` still read `[projects]` as before, until steps A4 to A6 replace them, and so do the rows of review for what is in no factory.
 A machine's key, labels and capacity wait for [F1](#f1-one-trust-list) and [F3](#f3-machines-report-and-reconcile), and who works a board for [E3](#e3-who-works-the-board).
 The search finds each clone with its path and the repository of its `origin` (`FoundClone`), which A4 takes to learn the clones a machine has.
 
@@ -320,6 +319,13 @@ Built so far, in the feature `sessions`, which the CLI and the picker do not use
 - `start-terminal`, `read-terminal` and `prune-sessions`.
 - `end-session` takes who asks, when they are in a tmux session: when that is the one that ends, its clients go to the lobby.
 - The live state says the branch, the prompt and the start of a session, and lists every tmux session that komrade did not start.
+
+Built so far, in the feature `fleet`:
+
+- [`pair-machine`, `add-machine`, `list-machines` and `remove-machine`](architecture/control-plane.md#the-machines-of-the-fleet), and how the machine stands on the mesh as live state.
+  `komrade machine` does not use them yet.
+- [The health of the daemon](architecture/control-plane.md#the-health-of-the-daemon) as a subject, with `change-polling`, which the menu bar item reads.
+- The file `repo-codes` has the [codes that the factories give their repositories](domains/workspaces.md#a-code-for-a-repository), next to those of `[projects]`.
 
 Depends on: A5.
 

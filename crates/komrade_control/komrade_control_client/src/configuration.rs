@@ -25,8 +25,15 @@ pub struct ControlClientConfiguration {
     ///
     /// How long the client waits for the daemon: for the answer to an operation,
     /// and for the daemon to take a new live stream.
-    /// A stream that is open waits for its next message as long as it takes.
+    /// A stream that is open waits for its next message as long as it takes, unless
+    /// [`silence_limit`](Self::silence_limit) says otherwise.
     pub request_timeout: Duration,
+    /// Default: `None`, which waits as long as it takes.
+    ///
+    /// How long an open live stream may bring nothing at all, no message and no ping, while its caller waits for the
+    /// next one. The stream then ends as unreachable: the daemon hangs with its socket open.
+    /// The daemon pings every 15 seconds by default, so a limit is longer than that.
+    pub silence_limit: Option<Duration>,
 }
 
 impl ControlClientConfiguration {
@@ -35,6 +42,7 @@ impl ControlClientConfiguration {
         Self {
             socket: socket.into(),
             request_timeout: Duration::from_secs(30),
+            silence_limit: None,
         }
     }
 }

@@ -91,6 +91,11 @@ With `--no-code` and the repository it has none again.
   Only `--no-code`, and removing the factory, take it away.
   `--no-code` is refused for a repository that has no code, or that has it from another factory, which it then names.
 - **The projects of `[projects.*]` have codes of their own until [step A6](../plan.md#a6-the-clients)**, so a code of a factory and one of a project may name different repositories until then.
+- **The daemon writes the codes to `repo-codes` in the state directory, for scripts**: one `code<TAB>url` for each line, the longest code first.
+  It writes the file as it starts and each time a code changes, with the codes of the projects for as long as the config has them.
+  Where a factory and a project both have a code, the file has the factory's repository for it.
+  A line that starts with `#` is no code; one of them names the codes that are the factories'.
+  When the fleet directory cannot be read, the file keeps those, next to the codes that the projects have now.
 
 ### Its directory
 

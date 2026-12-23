@@ -46,7 +46,7 @@ There is one per machine and per user, so two users on one machine run two daemo
 
 - **Only the socket and the mesh prove who asks.**
   No feature is mounted on the TCP port.
-  Today's API is still served there, next to health, until the picker, the CLI and the menu bar item read through features; then only health is left.
+  Today's API is still served there, next to health, until the picker and the CLI read through features; then only health is left.
 - **The CLI never goes over the network to its own daemon.**
 - **The daemon builds none of its parts.**
   `komrade_daemon` assembles what a binary hands it: `komrade daemon` hands it tmux, git and the stores on disk, and `komrade_dev` hands it seeded ones in memory.
@@ -79,8 +79,10 @@ What it does depends on what the [fleet directory](../domains/fleet.md#the-fleet
 The daemon is active while someone reads it, and idle once nobody has for `[daemon] idle_after`, 15 minutes by default.
 An idle daemon asks no forge anything.
 It still reconciles, delivers mail and wakes Komrades: those are not reads, and a factory runs by itself while I am away.
-`GET /api/health` says whether it is active or idle, and whether it polls GitHub.
-The menu bar item shows that, with what needs me, and its menu starts and stops the polling.
+The feature `fleet` says whether it is active or idle, and whether it polls GitHub, as [the health of the daemon](control-plane.md#the-health-of-the-daemon), and following that is no read.
+`GET /api/health` says the same, on both listeners.
+The menu bar item follows the health, and its menu starts and stops the polling.
+In the target it also shows what needs me.
 
 ## tmux
 
@@ -317,6 +319,8 @@ Trust goes one way today, as with ssh: adding a devbox on a laptop lets the lapt
 - It exits with an error when `relay_url` is set and is not a URL, or when its list of machines cannot be read.
 - When it cannot join the mesh for another reason, it runs without it and refuses what concerns machines.
 
+The feature `fleet` pairs, adds, lists and removes a machine, and says how this machine stands on the mesh: see [the machines of the fleet](control-plane.md#the-machines-of-the-fleet).
+
 ### One trust list
 
 *Target, and proposed.*
@@ -380,7 +384,6 @@ A diff that a daemon sends to another one is for reading: it is shown, and never
 |---|---|---|
 | HQ, the picker, the CLI, the menu bar item → my daemon | Unix socket, the [control plane](control-plane.md) | Every feature: operations, live state, subjects such as a change or the terminal of a session |
 | `komrade hook` → its machine's daemon | Unix socket, the control plane, with the session's token | What the agent does, and the mail it is handed. See [agents](agents.md). |
-| The menu bar item → my daemon | TCP on loopback | Health |
 | My daemon → every hub | The mesh, the control plane | My operations on a factory, passed on; the live state of each factory, followed |
 | Hub ↔ machine | The mesh, the control plane | What is bound to the machine, one way; its status and the live state of its sessions, the other |
 | Hub ↔ hub | The mesh, the control plane | Mail between addresses of two factories, handed over until it has arrived |

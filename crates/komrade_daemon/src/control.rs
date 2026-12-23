@@ -8,7 +8,7 @@ use exn::ResultExt;
 use komrade_control_api::RunId;
 use komrade_control_server::{ControlPlane, ControlServerConfiguration, ControlStreams};
 use komrade_events::{Bus, ReceiveError, Subscription};
-use komrade_fleet::FleetEvent;
+use komrade_fleet::{FleetDirectory, FleetEvent};
 use komrade_fleet_server::{FleetContext, FleetEvents, FleetServer};
 use komrade_review::ReviewEvent;
 use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer};
@@ -19,6 +19,7 @@ use komrade_workspaces_api::Workspaces;
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 
 use crate::checkouts::WorkspaceRows;
+use crate::repo_codes::RepoCodesFile;
 use crate::workspaces::{
     MergesInReview, ServedSessions, SessionsInWorkspaces, WorkspacesInFactories, first_session,
     hub_factories, places,
@@ -68,6 +69,8 @@ pub(crate) struct Mounted {
     pub(crate) workspaces: OnceLock<WorkspacesServer>,
     /// The rows of the inbox, which are the workspaces' where there are any.
     rows: OnceLock<WorkspaceRows>,
+    /// The file of the codes of the repositories, for scripts.
+    repo_codes: OnceLock<RepoCodesFile>,
     pub(crate) sessions: OnceLock<SessionsHandle>,
     pub(crate) served_sessions: OnceLock<Box<dyn ServedSessions>>,
 }
@@ -132,7 +135,10 @@ impl Control {
     /// that review's events go on, whose events are routed from when review was mounted.
     ///
     /// The fleet loads its directory as it starts, or makes it, with no factory, on the daemon's first start.
-    /// Review is told the codes of the repositories in it, so it is mounted first.
+    /// Review is told the codes of the repositories in it, so it is mounted first, and so is the
+    /// [file of the codes](Self::with_repo_codes). When the directory cannot be read, that file keeps the codes of the
+    /// factories that it had.
+    /// The health of the daemon is mounted with it, as a subject.
     /// It asks the workspaces what is left in a factory before it removes one, so none is removed while they are not
     /// mounted.
     ///
@@ -149,17 +155,18 @@ impl Control {
             WorkspacesInFactories(Arc::clone(&self.mounted)),
             self.run,
         );
+        let not_mounted = || ControlError::NotMounted {
+            feature: <komrade_fleet_api::Fleet as komrade_control_api::Feature>::NAME,
+        };
+        self.plane.mount(fleet.clone()).or_raise(not_mounted)?;
         self.plane
-            .mount(fleet.clone())
-            .or_raise(|| ControlError::NotMounted {
-                feature: <komrade_fleet_api::Fleet as komrade_control_api::Feature>::NAME,
-            })?;
-        tokio::spawn(put_fleet_on_bus(events, bus));
-        if let (Some(review), Some(directory)) =
-            (self.mounted.review.get(), fleet.directory().await)
-        {
-            review.state_codes(directory.codes());
+            .mount_subject(fleet.health())
+            .or_raise(not_mounted)?;
+        // Stated before the events of the fleet are routed, so a later directory is not followed by this one.
+        if let Some(directory) = fleet.directory().await {
+            self.mounted.state_codes(&directory);
         }
+        tokio::spawn(put_fleet_on_bus(events, bus));
         self.fleet = Some(fleet);
         Ok(self)
     }
@@ -249,9 +256,29 @@ impl Control {
         self
     }
 
+    /// The same control plane, which also writes the codes that the factories give their repositories to `file`, each
+    /// time they are others. It is said before the fleet is mounted: the codes it starts with are the first.
+    #[must_use]
+    pub fn with_repo_codes(self, file: RepoCodesFile) -> Self {
+        self.mounted.repo_codes.get_or_init(|| file);
+        self
+    }
+
     /// The routes of the mounted features, for the router of the Unix socket, and what ends their live streams.
     pub(crate) fn into_router(self) -> (Router, ControlStreams) {
         self.plane.into_router()
+    }
+}
+
+impl Mounted {
+    /// Tells whoever shows a repository by its code which codes the factories of `directory` give.
+    fn state_codes(&self, directory: &FleetDirectory) {
+        if let Some(review) = self.review.get() {
+            review.state_codes(directory.codes());
+        }
+        if let Some(file) = self.repo_codes.get() {
+            file.state(directory.codes());
+        }
     }
 }
 
@@ -274,9 +301,7 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             | ReviewEvent::ChangeMarkedUnread { .. },
         ) => {}
         FeatureEvent::Fleet(FleetEvent::DirectoryStated { directory }) => {
-            if let Some(review) = mounted.review.get() {
-                review.state_codes(directory.codes());
-            }
+            mounted.state_codes(&directory);
             if let Some(workspaces) = mounted.workspaces.get() {
                 workspaces.state_factories(hub_factories(&directory));
             }
@@ -801,6 +826,8 @@ mod tests {
     struct Fleet {
         stores: komrade_fleet::MemoryFleetStores,
         dirs: komrade_fleet::MemoryFactoryDirs,
+        pairing: komrade_fleet::MemoryPairing,
+        health: komrade_fleet::MemoryDaemonHealth,
     }
 
     impl FleetContext for Fleet {
@@ -813,6 +840,18 @@ mod tests {
 
         fn dirs(&self) -> &komrade_fleet::MemoryFactoryDirs {
             &self.dirs
+        }
+
+        type Pairing = komrade_fleet::MemoryPairing;
+
+        fn pairing(&self) -> &komrade_fleet::MemoryPairing {
+            &self.pairing
+        }
+
+        type Health = komrade_fleet::MemoryDaemonHealth;
+
+        fn health(&self) -> &komrade_fleet::MemoryDaemonHealth {
+            &self.health
         }
 
         fn workspaces_root(&self) -> komrade_fleet::FactoryDir {
@@ -1060,6 +1099,100 @@ mod tests {
         inbox_once(&review, |inbox| codes(inbox) == coded(Some("w"))).await;
     }
 
+    #[tokio::test]
+    async fn the_file_of_the_codes_has_those_of_the_factories_as_the_daemon_starts_and_once_they_change()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = SqliteArchive::open(dir.path().join("archive.db"))
+            .await
+            .unwrap();
+        let serve = async |run: &str| {
+            let socket = dir.path().join(format!("{run}.sock"));
+            let bus = MemoryBus::default();
+            let memory = Memory::with_the_worktree([], MemoryStores::new());
+            let file = RepoCodesFile::start(dir.path().join(run), vec![]);
+            let control =
+                Control::with_review(ControlServerConfiguration::default(), memory, bus.clone())
+                    .await
+                    .unwrap()
+                    .with_repo_codes(file)
+                    .with_fleet(KeptFleet(archive.clone(), Fleet::default()), bus)
+                    .await
+                    .unwrap();
+            let (router, streams) = control.into_router();
+            let listener = UnixListener::bind(&socket).unwrap();
+            tokio::spawn(async move { axum::serve(listener, router).await });
+            let client = ControlClient::new(ControlClientConfiguration::new(socket)).unwrap();
+            (komrade_fleet_client::FleetClient::new(client), streams)
+        };
+        let is_written = async |run: &str| {
+            let coded = format!("w\thttps://{WIDGETS}\n");
+            tokio::time::timeout(LONG_ENOUGH, async {
+                while !std::fs::read_to_string(dir.path().join(run))
+                    .is_ok_and(|contents| contents.ends_with(&coded))
+                {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+        };
+
+        let (fleet, _first_streams) = serve("first").await;
+        fleet
+            .declare_factory(komrade_fleet_client::DeclareFactory {
+                name: komrade_kernel::FactoryName::new("acme").unwrap(),
+                aliases: vec![],
+                repositories: vec![],
+                default_repositories: vec![],
+                codes: BTreeMap::from([(WIDGETS.parse().unwrap(), "w".parse().unwrap())]),
+                hub: None,
+                directory: None,
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        is_written("first").await;
+
+        let (_fleet, _next_streams) = serve("next").await;
+        is_written("next").await;
+    }
+
+    #[tokio::test]
+    async fn with_a_fleet_that_cannot_be_read_the_file_of_the_codes_has_those_of_the_projects() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("repo-codes");
+        let project = komrade_machine::workspace::RepoCode {
+            code: "g".to_owned(),
+            repo: komrade_git::GitRepoUrl::try_from("https://example.com/acme/gadgets".to_owned())
+                .unwrap(),
+        };
+        let stores = komrade_fleet::MemoryFleetStores::over(
+            komrade_fleet::MemoryDirectoryStore::unavailable(),
+        );
+        let fleet = Fleet {
+            stores,
+            ..Fleet::default()
+        };
+
+        let control = Control::default()
+            .with_repo_codes(RepoCodesFile::start(path.clone(), vec![project]))
+            .with_fleet(fleet, MemoryBus::default())
+            .await
+            .unwrap();
+
+        assert!(control.fleet.as_ref().unwrap().directory().await.is_none());
+        tokio::time::timeout(LONG_ENOUGH, async {
+            while !std::fs::read_to_string(&path)
+                .is_ok_and(|contents| contents.ends_with("g\thttps://example.com/acme/gadgets\n"))
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
     /// The fleet over the stores of an archive on disk, with its directories in memory.
     struct KeptFleet(SqliteArchive, Fleet);
 
@@ -1073,6 +1206,18 @@ mod tests {
 
         fn dirs(&self) -> &komrade_fleet::MemoryFactoryDirs {
             self.1.dirs()
+        }
+
+        type Pairing = komrade_fleet::MemoryPairing;
+
+        fn pairing(&self) -> &komrade_fleet::MemoryPairing {
+            self.1.pairing()
+        }
+
+        type Health = komrade_fleet::MemoryDaemonHealth;
+
+        fn health(&self) -> &komrade_fleet::MemoryDaemonHealth {
+            self.1.health()
         }
 
         fn workspaces_root(&self) -> komrade_fleet::FactoryDir {

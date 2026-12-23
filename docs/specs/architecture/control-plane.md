@@ -20,7 +20,7 @@ It brings its own operations, its own errors and its own live state.
 | Feature | Serves | When |
 |---|---|---|
 | `review` | Changes, stacks, the inbox, marks and content, and later my reviews. See [review on the control plane](#review-on-the-control-plane). | First. |
-| `fleet` | The fleet directory, and the factories declared in it. See [the features](#the-features). | The factories of one machine are built, in [step A3](../plan.md#a3-the-fleet-of-one). |
+| `fleet` | The fleet directory, and the factories declared in it. See [the features](#the-features). | The factories of one machine are built, in [step A3](../plan.md#a3-the-fleet-of-one), and pairing with other machines and the health of the daemon, in [step A6](../plan.md#a6-the-clients). |
 | `workspaces` | The tree of every factory, and starting, adopting, archiving and removing a workspace. See [workspaces on the control plane](#workspaces-on-the-control-plane). | Built, for a hub that is the machine of its workspaces too. Its sessions come with the rest of [step A5](../plan.md#a5-the-feature-and-the-host). |
 | `walkie-talkie`, `orchestration`, `komrades`, `journal` | The rest of komrade. See [the features](#the-features). | With the phases of [the plan](../plan.md). |
 | `sessions` | The sessions of a machine, the agents in them and their status, and the terminal of each. Today: the sessions, starting, opening, renaming and ending one. See [sessions](#sessions). | The sessions and those operations are built, and the rest comes with phases A and B. |
@@ -190,6 +190,10 @@ The `sessions` feature uses the counts the same way: the terminal of a session t
   A ping and its answer are the ping and the pong of the WebSocket.
   The server ends the stream of a client that went silent, and that client no longer counts.
 - **A client that stops reading is gone**, because it answers no ping.
+- **A client can take a silent daemon for gone.**
+  A daemon that hangs keeps its socket open, and sends no ping.
+  A client that sets a silence limit has its stream end as unreachable when nothing came for that long; without one it waits.
+  The menu bar item sets two ping intervals, and then shows the daemon as not running until it answers again.
 
 ## Over the network
 
@@ -213,7 +217,7 @@ The control server gives the daemon its routes as one router, which the daemon m
 Each mounted feature is routed by its name, so its paths win over a path of `komrade-api-server` with a parameter in the same place, such as `/api/sessions/{id}`.
 A feature that is not mounted is answered with `501` by a route with a parameter, unless such a path of `komrade-api-server` takes the request first.
 Today `sessions` is mounted next to `/api/sessions`, `/api/sessions/{id}` and `/api/sessions/{id}/open` of `komrade-api-server`: a session ID is never `operations` or `stream`, so the two never take each other's requests.
-The session picker, the CLI and the menu bar item go on using them until they read through features, and then they [leave](#the-features).
+The session picker and the CLI go on using them until they read through features, and then they [leave](#the-features).
 
 ### Operations over HTTP
 
@@ -253,6 +257,7 @@ Every frame is a text frame, from the server to the client, and holds one messag
   It closes with `1001 Going Away` when the daemon stops, and with `1011 Internal Error` when the feature cannot give a snapshot or does not run any more.
 - **A feature that stopped running leaves no stream open.**
   Its streams end at once, a stream that opens later ends before its snapshot, and its operations are answered with `503`.
+  A feature may still carry out the operations that need nothing of what ended, as `fleet` does with pairing and the polling when its directory cannot be read.
   A feature whose task ends without a panic does so in every build.
   One whose task panics does so in a dev build only: a release build has `panic = "abort"`, so a panic ends the whole daemon, and every stream with it.
   A client that tries again waits longer after each try that brought no message.
@@ -724,6 +729,82 @@ Its state is what the build directories of each worktree in the factory take, as
 - **They are measured only while somebody follows**, so a client follows while I can see the sizes, and stops after.
 - **They are no part of the tree**, because measuring takes long and reads every build directory from the disk.
 
+## The fleet on the control plane
+
+Every daemon mounts `fleet`.
+Next to its [directory](../domains/fleet.md#the-fleet-directory) it serves two things that need no directory: pairing with other machines, and the health of the daemon.
+Both are served also when the directory cannot be read.
+
+### The machines of the fleet
+
+The live state of `fleet` says under `mesh` how the machine of the daemon stands on [the mesh](fleet.md#the-mesh-iroh).
+
+```json
+{ "state": "joined", "id": "3f…", "machines": [
+  { "name": "devbox", "id": "9a…", "outbound": true, "inbound": false }
+] }
+```
+
+| `state` | Means |
+|---|---|
+| `joined` | The daemon is on the mesh, with the public key `id`, and knows these `machines`. |
+| `local` | It has no `[daemon] relay_url`, so it connects to no machine and none connects to it. |
+| `joining` | It is joining, and serves everything else already. |
+| `not-joined` | It could not join, for the `reason` it says, and runs without the mesh until it is started again. |
+
+- **Trust goes one way**, as [trust and pairing](fleet.md#trust-and-pairing) says, until [step F1](../plan.md#f1-one-trust-list).
+  `outbound` says that this machine added the other one and may reach it, and `inbound` that the other one added this machine and may connect.
+- **A paired machine is not in `machines` of the directory.**
+  A machine there can be the hub of a factory, and a paired one cannot, until F1 brings the two together.
+- **The change is `mesh-changed`**, with the whole `mesh`: the daemon joined, or a machine was paired, also when the other side did it, or removed.
+  An edit of `machines.toml` by hand, also one that makes or deletes it, is seen once somebody asks for the machines.
+- **A machine that is being added is there from when it is asked**, and is gone again when it does not pair.
+  That takes back only what adding it changed: a machine that I removed meanwhile stays removed, one that another attempt added stays, and one that added this machine may still connect.
+- **The live state never says whether a machine answers.**
+  Nothing asks at an interval, so `list-machines` asks when it is asked.
+
+| Operation | Does | Answers |
+|---|---|---|
+| `pair-machine` | Hands out a ticket that one other machine can pair with, once. The one before it no longer pairs. | `{ "ticket": "komrade…", "expires_in_secs": 600 }` |
+| `add-machine` | Pairs with the machine that handed out the `ticket`, and knows it as `name`. This machine reaches it, and does not let it in. | The machine. |
+| `list-machines` | Asks each machine that this one added whether it is there. | The machines, each with its `reach`: `answers`, `silent`, or `not-asked` for one that this machine did not add. |
+| `remove-machine` | Forgets the machine called `name`, which may not connect any longer. | The machine as it was. |
+
+| Error | Of | Means |
+|---|---|---|
+| `off-mesh` | All four | The daemon is not on the mesh. `mesh` says why, as the live state does: `{ "error": "off-mesh", "mesh": { "state": "local" } }`. |
+| `relay-silent` | `pair-machine` | The relay does not answer, so no machine would find this one. |
+| `not-a-ticket`, `own-ticket` | `add-machine` | The text is no ticket, or this machine handed it out itself. |
+| `name-taken` | `add-machine` | Another machine has the `name`. |
+| `unreachable` | `add-machine` | The machine did not answer in time. The same ticket can be tried again. |
+| `refused` | `add-machine` | The machine refused, for the `reason` it gave. |
+| `unreadable` | `list-machines` | `machines.toml` cannot be read, and nobody is let in while that is so. |
+| `unknown-machine` | `remove-machine` | No machine has the `name`. |
+| `not-kept` | `add-machine`, `remove-machine` | `machines.toml` could not be written, so nothing changed. |
+
+A ticket is a secret: whoever has it can pair.
+It is in the answer that hands it out and in the request that uses it, and never in the live state or in a log.
+
+### The health of the daemon
+
+How the daemon is doing is a subject of `fleet`, of the kind `daemon`, named by nothing: `GET /api/fleet/subjects/daemon/stream`.
+It is part of `fleet` because the fleet says what each machine last said, and every daemon mounts it.
+It is a subject and no part of the directory, so that a daemon whose directory cannot be read still says how it is doing, and whoever follows the factories is not told of each change of it.
+A feature of its own would hold two fields.
+
+```json
+{ "activity": "active", "github_polling": true }
+```
+
+- **`activity` is `active` or `idle`**, as [active and idle](fleet.md#active-and-idle) says.
+  A daemon that is not running answers nothing, which is how a client knows.
+- **Following it does not count as activity.**
+  It keeps no daemon active and starts no polling, however long the stream is open: the menu bar item holds it open all day.
+- **Its change is the whole health again**, also when the daemon goes idle because nobody reads the overview.
+- **`change-polling` changes one thing of what is polled**, and answers the health after that.
+  Its `change` is `start`, `stop`, `enable-github` or `disable-github`: `{ "operation": "change-polling", "change": "stop" }`.
+  It leaves with the polling itself, once the overview does.
+
 ## The features
 
 Every feature of the target, with the group of its crates under `crates/`.
@@ -731,7 +812,7 @@ Each has the same parts: a sans-IO core, its `api`, its `server` and its `client
 
 | Feature | Crates | Mounted on | Live state | Subjects | Operations, for example |
 |---|---|---|---|---|---|
-| `fleet` | `komrade_fleet` | Every daemon | The [fleet directory](../domains/fleet.md#the-fleet-directory), with what each machine last said and since when. Built: this machine and the factories. | None. | Built: `declare-factory`, `change-factory`, `remove-factory`. Later `pair`, `add`, `remove`, `declare-komrade` |
+| `fleet` | `komrade_fleet` | Every daemon | The [fleet directory](../domains/fleet.md#the-fleet-directory), with what each machine last said and since when. Built: this machine, the factories, and [how this machine stands on the mesh](#the-machines-of-the-fleet). | `daemon`: [how the daemon is doing](#the-health-of-the-daemon). | `declare-factory`, `change-factory`, `remove-factory`, `pair-machine`, `add-machine`, `list-machines`, `remove-machine`, `change-polling`. Later `declare-komrade` |
 | `workspaces` | `komrade_workspaces` | The hub of a factory, and the machine of a workspace for its directory and its worktrees | The tree of every factory: its workspaces, their stacks and their worktrees. | `build-directories`: [what the build directories take](#the-live-state-of-build-directories) in one factory. | `start-workspace`, `adopt-worktree`, `archive-workspace`, `remove-workspace`, `remove-worktree` |
 | `sessions` | `komrade_sessions` | Every machine, for the sessions it runs. A hub follows it on the machines of its workspaces. | The sessions of the machine: each with its place, its name, whether it is live, its agent and its status. | `terminal`: the terminal of one session, its bytes out and my keys and its size in. | `start-session`, `end-session`, `rename-session`, `prune-sessions`, `start-terminal`, `start-shell`, `open-terminal`, `read-terminal`. Later `start-agent`, `report` |
 | `walkie-talkie` | `komrade_walkie_talkie` | The hub of a factory, and the home of a Komrade | The mailbox of the actor who follows: for me, what waits for me. | `safehouse`: one safehouse, with its messages. | `send`, `reply`, `check`, `ask` |
@@ -747,8 +828,9 @@ Each has the same parts: a sans-IO core, its `api`, its `server` and its `client
   Review's rows come from `workspaces` that way: a row of the inbox is a workspace.
   The sessions under a row come from `sessions` the same way.
 - **Today's API leaves.**
-  `komrade-api-spec`, `komrade-api-server` and `komrade-api-client`, with `GET /api/overview`, `POST /api/polling`, `/api/machines` and the rest, leave once the picker, the CLI and the menu bar item read through features.
+  `komrade-api-spec`, `komrade-api-server` and `komrade-api-client`, with `GET /api/overview`, `POST /api/polling`, `/api/machines` and the rest, leave once the picker and the CLI read through features.
   That is step A6 of [the plan](../plan.md).
+  The menu bar item reads through `fleet` already.
 - **The names of operations are not final.**
   The documents of each domain hold its operations: [workspaces](../domains/workspaces.md), [sessions](../domains/sessions.md#what-the-feature-serves), [the fleet](../domains/fleet.md), [the Walkie Talkie](../domains/walkie-talkie.md), [orchestration](../domains/orchestration.md), [Komrades](../domains/komrades.md) and [the journal](../domains/journal.md).
 
@@ -889,7 +971,7 @@ The name of a tmux client is not empty, and has no `:`, no space and no control 
 Which session works on a row, and what its tmux session is called, the app reads from review: a row has the session [attached](#the-live-state-of-review), `{ "kind": "session", "id": "a1b2c3d4", "name": "widgets/one" }`.
 
 - **It stands next to today's API, and replaces nothing.**
-  The session picker, its sources and the menu bar item go on using today's API.
+  The session picker and its sources go on using today's API.
 - **It carries no pull requests.**
   The app gets those from review.
 - **Today `komrade_daemon` is the inbox's source of rows itself**: it states the worktrees and sessions that its overview knows.

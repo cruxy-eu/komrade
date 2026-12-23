@@ -86,8 +86,8 @@ pub struct StatusItem {
 }
 
 impl StatusItem {
-    /// How often the daemon is asked for its state.
-    const POLL_INTERVAL: Duration = Duration::from_secs(2);
+    /// How often it looks at what the daemon said since.
+    const LOOK_INTERVAL: Duration = Duration::from_secs(2);
 
     /// Put the item in the menu bar, with no Dock icon.
     pub fn new(mtm: MainThreadMarker) -> Self {
@@ -181,10 +181,10 @@ impl StatusItem {
         }
     }
 
-    /// Show the daemon's state until the item is quit, asking `probe` again
-    /// every [`Self::POLL_INTERVAL`], and at once after sending it a
+    /// Show the daemon's state until the item is quit, looking at `probe`
+    /// again every [`Self::LOOK_INTERVAL`], and at once after sending it a
     /// command picked from the menu.
-    pub fn run(self, probe: DaemonProbe) -> ! {
+    pub fn run(self, mut probe: DaemonProbe) -> ! {
         let mut shown = None;
         loop {
             autoreleasepool(|_| {
@@ -197,7 +197,7 @@ impl StatusItem {
                     self.show(status);
                     shown = Some(status);
                 }
-                self.handle_events(Self::POLL_INTERVAL);
+                self.handle_events(Self::LOOK_INTERVAL);
             });
         }
     }

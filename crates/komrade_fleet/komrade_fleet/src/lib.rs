@@ -12,6 +12,8 @@
 //! | [`NamedRepositories`] | The repositories that were named for a factory, each with the URL it was named by. |
 //! | [`FactoryDir`] | The directory of a factory on a machine. |
 //! | [`FactoryDirs`] | Those of this machine, on its disk: the contract that makes one and finds the clones in it. |
+//! | [`Pairing`], [`MeshState`] | The machines that this one is paired with, over the mesh: the contract that pairs, and how this one stands. |
+//! | [`DaemonHealth`], [`Health`] | How the daemon of this machine is doing: the contract that says so, and changes what it polls. |
 //! | [`DirectoryStore`], [`FleetStores`] | Where the directory is kept: the contract, and every store of the fleet as one trait. |
 //!
 //! ```
@@ -59,9 +61,11 @@ mod contracts;
 mod directory;
 mod factory_dir;
 mod fleet;
+mod health;
 #[cfg(feature = "memory")]
 mod memory;
 mod named_repositories;
+mod pairing;
 
 pub use contracts::{
     DirectoryStore, DirectoryStoreError, FactoryDirs, FactoryDirsError, FactoryWorkspaces,
@@ -73,8 +77,14 @@ pub use directory::{
 };
 pub use factory_dir::{FactoryDir, FactoryDirError};
 pub use fleet::{Answer, Fleet, FleetEvent, Input, Output, Request, RequestId};
+pub use health::{Activity, DaemonHealth, Health, PollingChange};
 #[cfg(feature = "memory")]
 pub use memory::{
-    MemoryDirectoryStore, MemoryFactoryDirs, MemoryFactoryWorkspaces, MemoryFleetStores,
+    MemoryDaemonHealth, MemoryDirectoryStore, MemoryFactoryDirs, MemoryFactoryWorkspaces,
+    MemoryFleetStores, MemoryPairing,
 };
 pub use named_repositories::NamedRepositories;
+pub use pairing::{
+    AddMachineError, Invitation, ListMachinesError, MeshState, OffMesh, PairMachineError,
+    PairedMachine, Pairing, PairingTicket, Reach, RemoveMachineError,
+};

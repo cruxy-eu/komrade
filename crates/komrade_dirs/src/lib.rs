@@ -100,8 +100,8 @@ impl KomradeDirs {
         self.data.join("polling.toml")
     }
 
-    /// The codes of the projects that are one repository, written by the
-    /// daemon for scripts: one `code<TAB>url` per line.
+    /// The codes of the repositories, of the factories and of the projects
+    /// that are one repository, written by the daemon for scripts: one `code<TAB>url` per line.
     pub fn repo_codes(&self) -> PathBuf {
         self.state.join("repo-codes")
     }

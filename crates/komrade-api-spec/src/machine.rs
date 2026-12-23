@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 /// A machine the daemon knows, as shown in listings.
@@ -18,18 +20,36 @@ pub struct MachineSummary {
 }
 
 /// A ticket another machine can pair with, once and for a while.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairResponse {
     pub ticket: String,
     /// How many seconds from now the ticket still pairs.
     pub expires_in_secs: u64,
 }
 
+/// Without the ticket, which is a secret, so that no log holds it.
+impl fmt::Debug for PairResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PairResponse")
+            .field("expires_in_secs", &self.expires_in_secs)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Pair with the machine that handed out `ticket` and call it `name`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AddMachineRequest {
     pub name: String,
     pub ticket: String,
+}
+
+/// Without the ticket, which is a secret, so that no log holds it.
+impl fmt::Debug for AddMachineRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AddMachineRequest")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
 }
 
 #[cfg(test)]
@@ -82,5 +102,22 @@ mod tests {
             serde_json::from_str::<PairResponse>(&json).unwrap(),
             response
         );
+    }
+
+    #[test]
+    fn neither_a_request_nor_an_answer_that_is_logged_has_the_text_of_a_ticket() {
+        let ticket = "komradeabc".to_string();
+        let request = AddMachineRequest {
+            name: "devbox".to_string(),
+            ticket: ticket.clone(),
+        };
+        let response = PairResponse {
+            ticket,
+            expires_in_secs: 600,
+        };
+
+        for logged in [format!("{request:?}"), format!("{response:?}")] {
+            assert!(!logged.contains("komradeabc"), "{logged}");
+        }
     }
 }
