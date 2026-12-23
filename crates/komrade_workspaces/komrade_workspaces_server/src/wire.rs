@@ -39,29 +39,28 @@ pub(crate) fn request(operation: WorkspacesOperation) -> Request {
         WorkspacesOperation::AdoptWorktree(AdoptWorktree { path, name }) => {
             Request::Adopt { path, name }
         }
-        WorkspacesOperation::ArchiveWorkspace(ArchiveWorkspace {
-            workspace,
-            if_work_is_lost,
-        }) => Request::End {
-            workspace,
-            how: End::Archive,
-            if_work_is_lost: if_work_is_lost_of(if_work_is_lost),
-        },
-        WorkspacesOperation::RemoveWorkspace(RemoveWorkspace {
-            workspace,
-            if_work_is_lost,
-        }) => Request::End {
-            workspace,
-            how: End::Remove,
-            if_work_is_lost: if_work_is_lost_of(if_work_is_lost),
-        },
+        WorkspacesOperation::ArchiveWorkspace(ArchiveWorkspace { workspace, consent }) => {
+            Request::End {
+                workspace,
+                how: End::Archive,
+                consent: consent_of(consent),
+            }
+        }
+        WorkspacesOperation::RemoveWorkspace(RemoveWorkspace { workspace, consent }) => {
+            Request::End {
+                workspace,
+                how: End::Remove,
+                consent: consent_of(consent),
+            }
+        }
     }
 }
 
-fn if_work_is_lost_of(asked: api::IfWorkIsLost) -> core::IfWorkIsLost {
+fn consent_of(asked: api::Consent) -> core::Consent {
     match asked {
-        api::IfWorkIsLost::Refuse => core::IfWorkIsLost::Refuse,
-        api::IfWorkIsLost::LoseIt => core::IfWorkIsLost::LoseIt,
+        api::Consent::Nothing => core::Consent::Nothing,
+        api::Consent::ToForget(places) => core::Consent::ToForget { places },
+        api::Consent::ToLoseWork => core::Consent::ToLoseWork,
     }
 }
 
@@ -307,12 +306,20 @@ pub(crate) fn end_error(error: core::EndWorkspaceError) -> api::EndWorkspaceErro
         },
         Core::NothingFound {
             workspace,
-            path,
-            reason,
+            worktrees,
         } => Wire::NothingFound {
             workspace,
+            worktrees: worktrees
+                .into_iter()
+                .map(|it| api::NotFound {
+                    path: readable(&it.path),
+                    reason: it.reason,
+                })
+                .collect(),
+        },
+        Core::FoundAgain { workspace, path } => Wire::FoundAgain {
+            workspace,
             path: readable(&path),
-            reason,
         },
         Core::NotRead { workspace, reason } => Wire::NotEnded { workspace, reason },
         Core::NotKept { workspace, error } => Wire::NotEnded {

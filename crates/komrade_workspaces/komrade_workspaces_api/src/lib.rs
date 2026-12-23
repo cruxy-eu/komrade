@@ -12,18 +12,18 @@
 //!
 //! ```
 //! use komrade_control_api::OperationRequest;
-//! use komrade_workspaces_api::{ArchiveWorkspace, IfWorkIsLost};
+//! use komrade_workspaces_api::{ArchiveWorkspace, Consent};
 //!
 //! let archive = ArchiveWorkspace {
 //!     workspace: "kp/0.19/main".parse().expect("an address"),
-//!     if_work_is_lost: IfWorkIsLost::Refuse,
+//!     consent: Consent::Nothing,
 //! };
 //! assert_eq!(
 //!     serde_json::to_value(OperationRequest::new(&archive)).expect("written"),
 //!     serde_json::json!({
 //!         "operation": "archive-workspace",
 //!         "workspace": "kp/0.19/main",
-//!         "if_work_is_lost": "refuse",
+//!         "consent": "nothing",
 //!     }),
 //! );
 //! ```
@@ -38,9 +38,9 @@ pub use komrade_kernel::{
     BranchName, FactoryName, FolderName, MachineName, Repository, WorkspaceAddress, WorkspaceName,
 };
 pub use operation::{
-    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, EndWorkspaceError, Ended, FirstSession,
-    IfWorkIsLost, Placement, RemoveWorkspace, StartWorkspace, StartWorkspaceError, WorkToLose,
-    WorkspacesOperation,
+    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, Consent, EndWorkspaceError, Ended,
+    FirstSession, NotFound, Placement, RemoveWorkspace, StartWorkspace, StartWorkspaceError,
+    WorkToLose, WorkspacesOperation,
 };
 pub use tree::{
     Contents, Discovered, FactoryStatus, FactoryTree, Folder, Timestamp, Tree, TreeChange,

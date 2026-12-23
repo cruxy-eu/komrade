@@ -1,5 +1,6 @@
 //! The operations of workspaces, each with its answer and its error.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::PathBuf;
 
@@ -113,7 +114,7 @@ impl Operation for AdoptWorktree {
 pub struct ArchiveWorkspace {
     pub workspace: WorkspaceAddress,
     #[serde(default)]
-    pub if_work_is_lost: IfWorkIsLost,
+    pub consent: Consent,
 }
 
 impl Operation for ArchiveWorkspace {
@@ -126,12 +127,12 @@ impl Operation for ArchiveWorkspace {
 /// `remove-workspace`: remove the worktrees and the record of `workspace`. Its branches stay in the clone, and its name
 /// stays taken. Answered with the workspace as it was last.
 ///
-/// `{ "operation": "remove-workspace", "workspace": "komrade/fix-inbox", "if_work_is_lost": "lose-it" }`
+/// `{ "operation": "remove-workspace", "workspace": "komrade/fix-inbox", "consent": "to-lose-work" }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoveWorkspace {
     pub workspace: WorkspaceAddress,
     #[serde(default)]
-    pub if_work_is_lost: IfWorkIsLost,
+    pub consent: Consent,
 }
 
 impl Operation for RemoveWorkspace {
@@ -146,21 +147,25 @@ impl Operation for RemoveWorkspace {
 pub struct Ended {
     #[serde(flatten)]
     pub workspace: Workspace,
-    /// Where nothing was found of it, though it may be somewhere that cannot be read. It ended because its work might
-    /// be [lost](IfWorkIsLost::LoseIt). Missing otherwise.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub nothing_at: Option<PathBuf>,
+    /// Where nothing was found of it, though it may be somewhere that cannot be read. Missing when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nothing_at: Vec<PathBuf>,
 }
 
-/// What to do when a workspace that ends holds work that is nowhere else. With `serde`: `"refuse"` or `"lose-it"`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// What I agree to give up for a workspace to end. It counts for one try.
+///
+/// With `serde`: `"nothing"`, `{ "to-forget": ["/git/kp/authz"] }` or `"to-lose-work"`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum IfWorkIsLost {
-    /// Leave the workspace as it is, and say what would be lost.
+pub enum Consent {
+    /// Leave the workspace as it is when work would be lost, or when a worktree is not found, and say so.
     #[default]
-    Refuse,
-    /// End it, and lose the work. It counts for this one try.
-    LoseIt,
+    Nothing,
+    /// Forget the worktrees at these places, which [were not found](EndWorkspaceError::NothingFound). One that is
+    /// there after all is not removed, and no work is lost.
+    ToForget(BTreeSet<PathBuf>),
+    /// Lose the work that [would be lost](EndWorkspaceError::WorkWouldBeLost). What is not found is forgotten too.
+    ToLoseWork,
 }
 
 /// What would be lost with one worktree.
@@ -336,21 +341,32 @@ pub enum EndWorkspaceError {
         path: PathBuf,
     },
     /// Nothing changed. Each worktree with such work, or that holds another repository, is in `worktrees`. Asking again
-    /// to [lose it](IfWorkIsLost::LoseIt) goes ahead.
+    /// to [lose it](Consent::ToLoseWork) goes ahead.
     #[error("work in the workspace `{workspace}` would be lost: {lost}", lost = listed(worktrees))]
     WorkWouldBeLost {
         workspace: WorkspaceAddress,
         worktrees: Vec<WorkToLose>,
     },
-    /// Whether its worktrees are gone is not known, so it stays. Asking again to [lose it](IfWorkIsLost::LoseIt) ends it.
+    /// Whether these worktrees are gone is not known, so the workspace stays. Asking again to
+    /// [forget](Consent::ToForget) them ends it.
     #[error(
-        "nothing of the workspace `{workspace}` is at `{}`, and {reason}. Force it to end the workspace all the same",
-        path.display()
+        "nothing was found of the workspace `{workspace}` at {places}. Agree to forget what is not found, and it ends \
+         all the same",
+        places = not_found(worktrees)
     )]
     NothingFound {
         workspace: WorkspaceAddress,
+        worktrees: Vec<NotFound>,
+    },
+    /// Nothing changed. The worktree was to be [forgotten](Consent::ToForget), and is there after all.
+    #[error(
+        "the worktree `{}` of the workspace `{workspace}` is there again, so it was not forgotten: end the workspace \
+         as any other",
+        path.display()
+    )]
+    FoundAgain {
+        workspace: WorkspaceAddress,
         path: PathBuf,
-        reason: String,
     },
     /// The live state says whether its end was begun, and is unfinished. Then asking again goes on, and so does the next
     /// start of the daemon.
@@ -359,6 +375,22 @@ pub enum EndWorkspaceError {
         workspace: WorkspaceAddress,
         reason: String,
     },
+}
+
+/// The place of a worktree where nothing is, though it may be somewhere that cannot be read: `reason` says why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotFound {
+    pub path: PathBuf,
+    pub reason: String,
+}
+
+/// `worktrees` as one line, each with why it is not known whether it is gone.
+fn not_found(worktrees: &[NotFound]) -> String {
+    let each: Vec<_> = worktrees
+        .iter()
+        .map(|it| format!("`{}` ({})", it.path.display(), it.reason))
+        .collect();
+    each.join(" and ")
 }
 
 /// `worktrees` as one line, each with what it holds.

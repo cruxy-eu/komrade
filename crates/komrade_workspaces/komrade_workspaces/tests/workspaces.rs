@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, FactoryName, MachineName, WorkspaceAddress, WorkspaceName};
 use komrade_workspaces::{
-    AdoptError, Answer, BranchNaming, End, EndWorkspaceError, FactoryUnavailable, FoundCheckouts,
-    FoundWorktree, HubFactory, IfWorkIsLost, Input, KeptWorkspaces, Output, Placement,
-    RemoveWorktreeError, Request, RequestId, Unfinished, WorkAt, WorkToLose, Workspace,
+    AdoptError, Answer, BranchNaming, Consent, End, EndWorkspaceError, FactoryUnavailable,
+    FoundCheckouts, FoundWorktree, HubFactory, IfWorkIsLost, Input, KeptWorkspaces, Output,
+    Placement, RemoveWorktreeError, Request, RequestId, Unfinished, WorkAt, WorkToLose, Workspace,
     WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent,
     WorktreeKind,
 };
@@ -504,13 +504,13 @@ fn hub_of_authz(kind: WorktreeKind) -> (Workspaces, Workspace) {
 
 const END: RequestId = RequestId::new(5);
 
-fn end(how: End, if_work_is_lost: IfWorkIsLost) -> Input {
+fn end(how: End, consent: Consent) -> Input {
     Input::Asked {
         id: END,
         request: Request::End {
             workspace: at("kp/0.19/authz"),
             how,
-            if_work_is_lost,
+            consent,
         },
     }
 }
@@ -518,7 +518,7 @@ fn end(how: End, if_work_is_lost: IfWorkIsLost) -> Input {
 fn work_read(uncommitted: usize) -> Input {
     Input::WorkRead {
         id: END,
-        work: Ok(vec![work_at_authz(uncommitted)]),
+        work: vec![Ok(work_at_authz(uncommitted))],
     }
 }
 
@@ -554,7 +554,7 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
     gone.metadata.finalizers.clear();
 
     let steps = [
-        end(End::Remove, IfWorkIsLost::Refuse),
+        end(End::Remove, Consent::Nothing),
         work_read(0),
         Input::Saved {
             id: END,
@@ -562,7 +562,7 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
         },
         Input::WorktreesRemoved {
             id: END,
-            removed: Ok(()),
+            failed: vec![],
         },
         Input::Forgotten {
             id: END,
@@ -621,7 +621,7 @@ fn an_archived_workspace_loses_its_worktrees_and_stays_at_its_hub() {
         ..authz
     };
 
-    hub.hears(end(End::Archive, IfWorkIsLost::Refuse));
+    hub.hears(end(End::Archive, Consent::Nothing));
     hub.hears(work_read(0));
     hub.hears(Input::Saved {
         id: END,
@@ -629,7 +629,7 @@ fn an_archived_workspace_loses_its_worktrees_and_stays_at_its_hub() {
     });
     hub.hears(Input::WorktreesRemoved {
         id: END,
-        removed: Ok(()),
+        failed: vec![],
     });
     let done = hub.hears(Input::Saved {
         id: END,
@@ -652,10 +652,10 @@ fn an_archived_workspace_loses_its_worktrees_and_stays_at_its_hub() {
 fn a_workspace_with_work_that_is_nowhere_else_stays_as_it_was_unless_told_to_lose_it() {
     let (mut hub, authz) = hub_of_authz(WorktreeKind::Linked);
 
-    hub.hears(end(End::Remove, IfWorkIsLost::Refuse));
+    hub.hears(end(End::Remove, Consent::Nothing));
     let refused = hub.hears(work_read(2));
     let unchanged = hub.of_factory(&name("kp")).cloned().collect::<Vec<_>>();
-    let forced = hub.hears(end(End::Remove, IfWorkIsLost::LoseIt));
+    let forced = hub.hears(end(End::Remove, Consent::ToLoseWork));
 
     assert_eq!(
         refused,
@@ -679,21 +679,21 @@ fn a_workspace_whose_worktree_stays_stays_too_and_asking_again_goes_on() {
         reason: "it is locked".into(),
     };
 
-    hub.hears(end(End::Remove, IfWorkIsLost::LoseIt));
+    hub.hears(end(End::Remove, Consent::ToLoseWork));
     hub.hears(Input::Saved {
         id: END,
         saved: Ok(()),
     });
     hub.hears(Input::WorktreesRemoved {
         id: END,
-        removed: Err(error.clone()),
+        failed: vec![error.clone()],
     });
     let left = hub.hears(Input::Saved {
         id: END,
         saved: Ok(()),
     });
     let kept = hub.of_factory(&name("kp")).cloned().collect::<Vec<_>>();
-    let again = hub.hears(end(End::Remove, IfWorkIsLost::LoseIt));
+    let again = hub.hears(end(End::Remove, Consent::ToLoseWork));
 
     assert_eq!(
         left,
@@ -722,14 +722,14 @@ fn a_workspace_whose_worktree_stays_stays_too_and_asking_again_goes_on() {
 fn a_clone_and_a_workspace_that_is_not_there_are_not_removed() {
     let (mut hub, _) = hub_of_authz(WorktreeKind::Clone);
 
-    let clone = hub.hears(end(End::Remove, IfWorkIsLost::LoseIt));
+    let clone = hub.hears(end(End::Remove, Consent::ToLoseWork));
     hub.hears(loaded("docs", KeptWorkspaces::default()));
     let nowhere = hub.hears(Input::Asked {
         id: END,
         request: Request::End {
             workspace: at("docs/main"),
             how: End::Archive,
-            if_work_is_lost: IfWorkIsLost::LoseIt,
+            consent: Consent::ToLoseWork,
         },
     });
 
@@ -751,7 +751,7 @@ fn a_clone_and_a_workspace_that_is_not_there_are_not_removed() {
 #[test]
 fn an_answer_that_nothing_waits_for_changes_nothing() {
     let (mut hub, _) = hub_of_authz(WorktreeKind::Linked);
-    hub.hears(end(End::Remove, IfWorkIsLost::Refuse));
+    hub.hears(end(End::Remove, Consent::Nothing));
     let before = hub.clone();
 
     let early = hub.hears(Input::Forgotten {

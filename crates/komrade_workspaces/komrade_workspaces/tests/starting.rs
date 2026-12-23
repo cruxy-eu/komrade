@@ -9,8 +9,8 @@ use komrade_kernel::{
     Repository, WorkspaceAddress, WorkspaceName,
 };
 use komrade_workspaces::{
-    Answer, AtPath, BranchNaming, BranchStart, End, FirstSession, FoundBareClone, FoundCheckouts,
-    FoundWorktree, HubFactory, IfWorkIsLost, Input, KeptWorkspaces, MakeCloneError,
+    Answer, AtPath, BranchNaming, BranchStart, Consent, End, FirstSession, FoundBareClone,
+    FoundCheckouts, FoundWorktree, HubFactory, IfWorkIsLost, Input, KeptWorkspaces, MakeCloneError,
     MakeWorktreeError, Output, Placement, Request, RequestId, StartWorkspace, StartWorkspaceError,
     Taken, Unfinished, Workspace, WorkspaceDir, WorkspaceRepository, Workspaces, WorkspacesEvent,
     WorktreeKind, WorktreeToMake,
@@ -20,12 +20,33 @@ const PLATFORM: &str = "github.com/acme/platform";
 const DOCS: &str = "github.com/acme/docs";
 const ID: RequestId = RequestId::new(1);
 
-/// What follows from `input`, but for the tree, which `tests/tree.rs` looks at.
+/// What follows from `input`, but for the tree, which `tests/tree.rs` looks at. A search that a start waits for finds
+/// what is known already.
 fn hears(hub: &mut Workspaces, input: Input) -> Vec<Output> {
     let now = DateTime::from_timestamp(1_900_000_000, 0).expect("a moment");
+    let is_start = matches!(&input, Input::Asked { .. });
     let mut outputs = hub.handle(input, now);
     outputs.retain(|output| !matches!(output, Output::Emit(WorkspacesEvent::TreeStated { .. })));
-    outputs
+    match outputs.as_slice() {
+        [Output::Search { directory, .. }] if is_start => {
+            let worktrees = hub.discovered().map(|found| found.worktree);
+            let checkouts = FoundCheckouts {
+                worktrees: worktrees
+                    .filter(|it| it.path.starts_with(directory))
+                    .collect(),
+                ..FoundCheckouts::default()
+            };
+            let directory = directory.clone();
+            hears(
+                hub,
+                Input::Found {
+                    directory,
+                    checkouts,
+                },
+            )
+        }
+        _ => outputs,
+    }
 }
 
 fn kp() -> FactoryName {
@@ -542,7 +563,7 @@ fn a_workspace_of_several_repositories_has_one_branch_and_ends_with_the_director
             request: Request::End {
                 workspace: at("kp/fix-links-2"),
                 how: End::Remove,
-                if_work_is_lost: IfWorkIsLost::LoseIt,
+                consent: Consent::ToLoseWork,
             },
         },
     );
@@ -692,7 +713,7 @@ fn removing_a_parent_leaves_its_children_with_none() {
             request: Request::End {
                 workspace: at("kp/authz"),
                 how: End::Remove,
-                if_work_is_lost: IfWorkIsLost::LoseIt,
+                consent: Consent::ToLoseWork,
             },
         },
     );
@@ -703,7 +724,7 @@ fn removing_a_parent_leaves_its_children_with_none() {
         },
         Input::WorktreesRemoved {
             id: ID,
-            removed: Ok(()),
+            failed: vec![],
         },
         Input::Forgotten {
             id: ID,

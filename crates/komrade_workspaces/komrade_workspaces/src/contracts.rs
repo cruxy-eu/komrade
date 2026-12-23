@@ -282,8 +282,7 @@ pub enum RemoveWorktreeError {
     IsClone { path: PathBuf },
     #[error("the worktree `{}` was not removed: {reason}", path.display())]
     NotRemoved { path: PathBuf, reason: String },
-    /// Nothing is there, and it may be somewhere that cannot be read now: `reason` says why. Whoever was told that it
-    /// may be lost can take it for gone.
+    /// Nothing is there, and it may be somewhere that cannot be read now: `reason` says why.
     #[error("nothing is at `{}`, and {reason}", path.display())]
     NothingFound { path: PathBuf, reason: String },
 }

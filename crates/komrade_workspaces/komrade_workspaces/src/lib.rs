@@ -50,6 +50,7 @@ pub use workspace::{
     WorkspaceRepository,
 };
 pub use workspaces::{
-    AdoptError, Answer, End, EndWorkspaceError, FactoryUnavailable, HubFactory, Input, Output,
-    Request, RequestId, StartWorkspace, StartWorkspaceError, Workspaces, WorkspacesEvent,
+    AdoptError, Answer, Consent, End, EndWorkspaceError, FactoryUnavailable, HubFactory, Input,
+    NotFound, Output, Request, RequestId, StartWorkspace, StartWorkspaceError, Workspaces,
+    WorkspacesEvent,
 };

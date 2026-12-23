@@ -402,16 +402,21 @@ What it began is kept before it touches the first one, and the daemon that start
   When I delete the directory by hand meanwhile, the next try only has git forget the worktree, so that its branch is free again.
   For that komrade looks for the clone in the directory of the factory, and finds none elsewhere.
 - **That a worktree is gone needs proof**: the directory of the factory can be read and is not empty, as the place of a missing disk is, and so can every clone in it, unless the one that knew the worktree is found.
-  Otherwise the workspace stays, with that reason, and komrade says that forcing ends it.
-- **Forcing is my word that it may be lost.**
-  When nothing is found at the place of a worktree, archiving or removing that I force now ends the workspace, and says where nothing was found.
-  A forced one that was cut off is not my word any more, and stays.
-- **Nothing is made in a factory that is empty and was not**: its disk may be missing, and what komrade clones there would hide that.
-  It was not empty when it has, or had, a workspace on this machine, or when a search found a worktree in it since the daemon started.
-  It is unavailable with that reason, until something is in it: when I emptied it myself, I put a clone there.
+  Otherwise the workspace stays, and komrade names each worktree that it did not find, with that reason.
+- **Agreeing to forget is not agreeing to lose work.**
+  When a worktree was not found, I can agree to forget it, by its place, and the workspace ends and says where nothing was found.
+  One that is there after all is not removed: komrade says what work would be lost, or that it is there again.
+  Agreeing to lose work, which I do once I heard which work that is, removes what is there, and forgets what is not found too.
+  Both count for one try, and an end that was cut off has neither consent to forget.
+- **Nothing is made in a factory that is empty and had something**: its disk may be missing, and what komrade clones there would hide that.
+  It had something when it has, or had, a workspace on this machine, or when a search found a clone or a worktree in it since the daemon started.
+  That komrade removed the last worktree itself does not count, until the daemon starts again.
+  The factory is unavailable with that reason, until something is in it: when nothing is missing, as after I gave it another directory, I put a clone there.
   A factory that never had anything starts empty.
+- **komrade looks again before it makes something in a directory that may be gone**: when I start a workspace in a factory that was found empty, and before it clones into one that had something.
+  So a start that was refused is right at once when I ask again, and needs no wait for the next search.
 - **A disk below the directory of a factory is not told apart.**
-  When one that is mounted there is missing, or the disk of a clone that is elsewhere, the worktree on it counts as gone: the record is forgotten, and no file is lost.
+  When one that is mounted there is missing, the worktree on it counts as gone: the record is forgotten, and the files on that disk stay.
 - **A disk that comes back later** has what was tried without it tried again at the next start of the daemon, or when I ask.
 - **The work is looked at twice**: before komrade locks the worktree, and once more before the first file goes.
 - **komrade knows only the git that it started.**

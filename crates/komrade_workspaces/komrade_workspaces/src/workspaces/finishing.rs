@@ -7,8 +7,8 @@ use komrade_kernel::{BranchName, RemoteUrl, WorkspaceAddress};
 
 use super::starting::{Making, StartWorkspaceError, name_in, not_within};
 use super::{
-    Answer, End, EndWorkspaceError, Ending, Factory, NotReady, Output, Request, RequestId, Step,
-    Tried, Workspaces, not_ended, not_started,
+    Answer, Consent, End, EndWorkspaceError, Ending, Factory, NotReady, Output, Request, RequestId,
+    Step, Workspaces, not_ended, not_started,
 };
 use crate::contracts::{AtPath, BranchStart, IfWorkIsLost, Taken, WorktreeToMake};
 use crate::discovered::WorktreeKind;
@@ -129,9 +129,9 @@ impl Workspaces {
                 error,
             });
         }
-        let ending = self.ending(&workspace.address, how, if_work_is_lost)?;
+        let ending = self.ending(&workspace.address, how, Consent::Nothing)?;
         Ok(Ending {
-            tried: Tried::Again,
+            if_work_is_lost,
             ..ending
         })
     }

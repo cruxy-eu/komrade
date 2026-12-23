@@ -580,21 +580,26 @@ The stream carries review's state to its clients, and the bus carries what happe
 |---|---|---|
 | `start-workspace` | Starts a workspace in a factory, or in a folder of it, from a prompt. It answers once the worktrees are made, which takes minutes when a repository is cloned first. | What cannot be started, and why. `not-started` left nothing, and after `not-finished` the workspace is there and unfinished. |
 | `adopt-worktree` | Makes a discovered worktree, by its path, a workspace, under the name I set or the proposed one. One that is not known is [looked for](../domains/workspaces.md#how-a-worktree-is-found) first, which takes as long as the search. | What cannot be adopted, and why: a name that is taken, a path that gives no name. `unknown-worktree` when there is none, and `not-read` when a directory there cannot be read. |
-| `archive-workspace` | Removes the worktrees of a workspace, and keeps its branches and its record. | `work-would-be-lost`, with each worktree that holds such work, `nothing-found`, when it is [not certain](../domains/workspaces.md#what-was-cut-off) that its worktrees are gone, or `not-ended`. |
+| `archive-workspace` | Removes the worktrees of a workspace, and keeps its branches and its record. | `work-would-be-lost`, with each worktree that holds such work, `nothing-found`, when it is [not certain](../domains/workspaces.md#what-was-cut-off) that its worktrees are gone, `found-again`, or `not-ended`. |
 | `remove-workspace` | Removes the worktrees and the record. | The same. |
 
 ```json
 { "operation": "start-workspace", "factory": "kp", "folders": ["0.19"], "prompt": "Fix the inbox", "placement": "anywhere" }
-{ "operation": "remove-workspace", "workspace": "kp/0.19/fix-inbox", "if_work_is_lost": "lose-it" }
+{ "operation": "remove-workspace", "workspace": "kp/0.19/fix-inbox", "consent": "to-lose-work" }
+{ "operation": "remove-workspace", "workspace": "kp/0.19/fix-inbox", "consent": { "to-forget": ["/git/kp/0.19/fix-inbox"] } }
+{ "error": "nothing-found", "workspace": "kp/0.19/fix-inbox", "worktrees": [
+    { "path": "/git/kp/0.19/fix-inbox", "reason": "`/git/kp` is empty, so its disk may be missing" }] }
 { "error": "work-would-be-lost", "workspace": "kp/0.19/fix-inbox", "worktrees": [
     { "path": "/git/kp/0.19/fix-inbox", "uncommitted": 2, "unpushed": 0, "holds": "/git/kp/0.19/fix-inbox/target/other" }] }
 ```
 
 - **Each is answered with the workspace**, as the live state says it, and a removed one as it was last.
-  One that was forced to end where nothing was found says where, as `nothing_at`.
+  One that ended though a worktree was not found lists where, as `nothing_at`.
 - **An alias of a factory finds it** wherever an operation names a factory or a workspace.
-- **Archiving and removing refuse when work would be lost**, unless `if_work_is_lost` says `lose-it`.
+- **Archiving and removing refuse when work would be lost**, unless `consent` is `to-lose-work`.
   `holds` is another git repository in a directory that git ignores.
+- **They refuse with `nothing-found` when a worktree is not found and is not proven gone**, unless `consent` is `to-forget` with its path.
+  That consent removes no worktree that is there after all: the answer is `work-would-be-lost`, or `found-again` when it holds no work.
 - **An operation goes on when its client stops waiting**, and the live state says what comes of it.
 - **`archive-workspace` and `remove-workspace` know nothing of sessions yet.**
   They will end every session of the workspace, whether its agent is busy or not.
@@ -625,7 +630,7 @@ The live state is the tree of every factory that the daemon is the hub of.
 | `factory-removed` | The factory is not in the tree any more. |
 | `outside-changed` | The worktrees below the directory of no factory, every one. |
 
-- **The `status` of a factory is `reading`, `ready` or `unavailable`**, the last with why: what was kept of it could not be read, or its directory cannot be, or is empty and was not.
+- **The `status` of a factory is `reading`, `ready` or `unavailable`**, the last with why: what was kept of it could not be read, or its directory cannot be, or is empty and had something.
 - **`repositories` is what was kept, and `worktrees` what was found.**
   A worktree that I deleted by hand is not in it.
 - **`archived_at` is on an archived workspace**, which a client leaves out of its list.

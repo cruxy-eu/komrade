@@ -386,11 +386,14 @@ impl<C: WorkspacesContext> Task<C> {
                 if_work_is_lost,
             } => self.spawn(async move {
                 let checkouts = context.checkouts();
-                let removed = remove(checkouts, &worktrees, &within, if_work_is_lost).await;
-                if let (Ok(()), Some(directory)) = (&removed, directory_above) {
+                let failed = remove(checkouts, &worktrees, &within, if_work_is_lost).await;
+                let none_stayed = failed
+                    .iter()
+                    .all(|error| matches!(error, RemoveWorktreeError::NothingFound { .. }));
+                if let Some(directory) = directory_above.filter(|_| none_stayed) {
                     checkouts.remove_if_empty(&directory).await;
                 }
-                Input::WorktreesRemoved { id, removed }
+                Input::WorktreesRemoved { id, failed }
             }),
             Output::Emit(event) => {
                 if let WorkspacesEvent::TreeStated { tree, .. } = &event {
@@ -447,15 +450,15 @@ impl<C: WorkspacesContext> Task<C> {
             Answer::Ended(ended) => {
                 let ended = ended.map(|workspace| Ended {
                     workspace: listed(workspace),
-                    nothing_at: None,
+                    nothing_at: Vec::new(),
                 });
                 Reply::of::<RemoveWorkspace>(ended.map_err(wire::end_error))
             }
-            Answer::EndedUnseen { workspace, path } => {
-                tracing::warn!(workspace = %workspace.address, path = %path.display(), "the workspace ended, and nothing was found there");
+            Answer::EndedUnseen { workspace, places } => {
+                tracing::warn!(workspace = %workspace.address, ?places, "the workspace ended, and nothing was found there");
                 Reply::of::<RemoveWorkspace>(Ok(Ended {
                     workspace: listed(workspace),
-                    nothing_at: Some(wire::readable(&path)),
+                    nothing_at: places.iter().map(|path| wire::readable(path)).collect(),
                 }))
             }
             // No operation asks to finish.
@@ -466,34 +469,36 @@ impl<C: WorkspacesContext> Task<C> {
     }
 }
 
-/// The work in each of `worktrees`, or why the first that could not be read could not.
+/// The work in each of `worktrees`, or why that is not known.
 async fn read_work(
     checkouts: &impl Checkouts,
     worktrees: &[PathBuf],
     within: &Path,
-) -> Result<Vec<WorkAt>, ReadWorktreeError> {
+) -> Vec<Result<WorkAt, ReadWorktreeError>> {
     let mut work = Vec::new();
     for path in worktrees {
-        work.push(checkouts.work_in(path, within).await?);
+        work.push(checkouts.work_in(path, within).await);
     }
-    Ok(work)
+    work
 }
 
-/// Removes `worktrees` one after another, up to the first that stays. When nothing is at the place of one, the others
-/// go all the same.
+/// Removes `worktrees` one after another, up to the first that stays, and says why each did not go. When nothing is
+/// found at the place of one, the others go all the same.
 async fn remove(
     checkouts: &impl Checkouts,
     worktrees: &[PathBuf],
     within: &Path,
     if_work_is_lost: IfWorkIsLost,
-) -> Result<(), RemoveWorktreeError> {
-    let mut removed = Ok(());
+) -> Vec<RemoveWorktreeError> {
+    let mut failed = Vec::new();
     for path in worktrees {
-        match checkouts.remove(path, within, if_work_is_lost).await {
-            Ok(()) => {}
-            nothing @ Err(RemoveWorktreeError::NothingFound { .. }) => removed = nothing,
-            Err(error) => return Err(error),
+        if let Err(error) = checkouts.remove(path, within, if_work_is_lost).await {
+            let stays = !matches!(error, RemoveWorktreeError::NothingFound { .. });
+            failed.push(error);
+            if stays {
+                break;
+            }
         }
     }
-    removed
+    failed
 }

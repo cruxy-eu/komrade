@@ -6,11 +6,10 @@ use std::path::Path;
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{Repository, WorkspaceAddress};
 use komrade_workspaces::{
-    AdoptError, Answer, BranchNaming, Contents, End, EndWorkspaceError, FactoryStatus,
-    FactoryUnavailable, FoundCheckouts, FoundWorktree, HubFactory, IfWorkIsLost, Input,
-    KeptWorkspaces, Output, Placement, RemoveWorktreeError, Request, RequestId, Tree, Unfinished,
-    Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent,
-    WorktreeKind,
+    AdoptError, Answer, BranchNaming, Consent, Contents, End, EndWorkspaceError, FactoryStatus,
+    FactoryUnavailable, FoundCheckouts, FoundWorktree, HubFactory, Input, KeptWorkspaces, Output,
+    Placement, RemoveWorktreeError, Request, RequestId, Tree, Unfinished, Workspace, WorkspaceDir,
+    WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
 };
 
 const AUTHZ: &str = "/git/kp/0.19/authz";
@@ -113,13 +112,13 @@ fn stated(outputs: &[Output]) -> Option<(&Tree, DateTime<Utc>)> {
     }
 }
 
-fn end(workspace: &str, how: End, if_work_is_lost: IfWorkIsLost) -> Input {
+fn end(workspace: &str, how: End, consent: Consent) -> Input {
     Input::Asked {
         id: ID,
         request: Request::End {
             workspace: workspace.parse().expect("an address"),
             how,
-            if_work_is_lost,
+            consent,
         },
     }
 }
@@ -190,10 +189,7 @@ fn a_factory_says_when_what_is_listed_is_everything() {
     let mut lost = hub.clone();
     hub.handle(loaded(vec![authz()]), now());
     let unsearched = status(&hub);
-    let early = hub.handle(
-        end("kp/0.19/authz", End::Remove, IfWorkIsLost::Refuse),
-        now(),
-    );
+    let early = hub.handle(end("kp/0.19/authz", End::Remove, Consent::Nothing), now());
     hub.handle(found(vec![]), now());
     lost.handle(
         Input::Loaded {
@@ -243,7 +239,7 @@ fn a_factory_whose_directory_cannot_be_read_is_unavailable_and_keeps_what_was_kn
     hub.handle(searched(vec![], "/git/kp"), now());
     let missing = hub.tree();
     let refused = hub.handle(
-        end("kp/0.19/authz", End::Remove, IfWorkIsLost::LoseIt),
+        end("kp/0.19/authz", End::Remove, Consent::ToLoseWork),
         now(),
     );
     hub.handle(found(vec![]), now());
@@ -368,13 +364,13 @@ fn a_workspace_says_why_it_is_not_finished_until_it_is_tried_again() {
         reason: "it is locked".into(),
     };
     let reason = |hub: &Workspaces| in_0_19(&hub.tree()).workspaces[0].not_finished.clone();
-    let ask = || end("kp/0.19/authz", End::Remove, IfWorkIsLost::LoseIt);
+    let ask = || end("kp/0.19/authz", End::Remove, Consent::ToLoseWork);
 
     hub.handle(ask(), now());
     hub.handle(saved(), now());
     let while_removing = reason(&hub);
-    let removed = Err(left);
-    hub.handle(Input::WorktreesRemoved { id: ID, removed }, now());
+    let failed = vec![left];
+    hub.handle(Input::WorktreesRemoved { id: ID, failed }, now());
     // That the work may be lost is withdrawn, and then it is answered.
     let answered = hub.handle(saved(), now());
     let failed = reason(&hub);
@@ -403,10 +399,7 @@ fn a_refusal_that_began_nothing_leaves_no_reason() {
         }],
     );
 
-    let refused = hub.handle(
-        end("kp/0.19/authz", End::Remove, IfWorkIsLost::Refuse),
-        now(),
-    );
+    let refused = hub.handle(end("kp/0.19/authz", End::Remove, Consent::Nothing), now());
 
     assert!(
         matches!(
@@ -442,7 +435,7 @@ fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
         now(),
     );
     let removing = [
-        end("kp/0.19/authz", End::Remove, IfWorkIsLost::LoseIt),
+        end("kp/0.19/authz", End::Remove, Consent::ToLoseWork),
         saved(),
     ]
     .map(|input| hub.handle(input, now()));

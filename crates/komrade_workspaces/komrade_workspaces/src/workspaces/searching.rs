@@ -7,10 +7,11 @@ use std::collections::BTreeSet;
 use std::mem;
 use std::path::{Path, PathBuf};
 
-use komrade_kernel::WorkspaceName;
+use komrade_kernel::{MachineName, WorkspaceName};
 
-use super::{HubFactory, Kept, Output, Request, RequestId, Workspaces};
+use super::{Factory, HubFactory, Kept, Output, Request, RequestId, Workspaces};
 use crate::discovered::{FoundCheckouts, WorktreeKind};
+use crate::workspace::Workspace;
 
 /// The search of one directory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,18 +44,45 @@ impl Searched {
     }
 }
 
-/// A worktree that is adopted once it was looked for.
+/// A request that is carried out once what is at `path` was looked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct LookedFor {
     id: RequestId,
     path: PathBuf,
-    name: Option<WorkspaceName>,
+    request: Request,
 }
 
 impl LookedFor {
     fn asked(self) -> (RequestId, Request) {
-        let Self { id, path, name } = self;
-        (id, Request::Adopt { path, name })
+        (self.id, self.request)
+    }
+}
+
+impl Factory {
+    /// Whether something is, or was, in its directory on `this_machine`, as far as is known: `found` is what the last
+    /// search that saw something there found. What komrade removed itself does not count.
+    pub(super) fn had_something(&self, this_machine: &MachineName, found: &FoundCheckouts) -> bool {
+        let Kept::Loaded {
+            workspaces,
+            retired,
+        } = &self.kept
+        else {
+            return false;
+        };
+        let is_own = |path: &Path| {
+            let own = self.stated.directory.as_deref();
+            own.is_some_and(|own| path.starts_with(own))
+        };
+        let mut here = workspaces
+            .values()
+            .filter(|workspace| &workspace.machine == this_machine);
+        found.worktrees.iter().any(|it| is_own(&it.path))
+            || found.bare_clones.iter().any(|it| is_own(&it.path))
+            || if self.is_cleared {
+                here.any(Workspace::may_have_worktrees)
+            } else {
+                !retired.is_empty() || here.next().is_some()
+            }
     }
 }
 
@@ -106,26 +134,10 @@ impl Workspaces {
     /// Only then, and not again before the next search: what komrade makes there meanwhile is no sign of a missing disk.
     pub(super) fn settle_empty(&mut self) {
         for factory in self.factories.values_mut() {
-            let (
-                Searched::Empty,
-                Some(own),
-                Kept::Loaded {
-                    workspaces,
-                    retired,
-                },
-            ) = (&factory.searched, &factory.stated.directory, &factory.kept)
-            else {
+            if factory.searched != Searched::Empty || factory.loaded().is_none() {
                 continue;
-            };
-            let had_something = !retired.is_empty()
-                || workspaces
-                    .values()
-                    .any(|workspace| workspace.machine == self.this_machine)
-                || self
-                    .found
-                    .worktrees
-                    .iter()
-                    .any(|worktree| worktree.path.starts_with(own));
+            }
+            let had_something = factory.had_something(&self.this_machine, &self.found);
             factory.searched = if had_something {
                 Searched::Emptied
             } else {
@@ -157,7 +169,10 @@ impl Workspaces {
                     reason: reason.into(),
                 },
                 None if self.found.empty.contains(own) => Searched::Empty,
-                None => Searched::Whole,
+                None => {
+                    factory.is_cleared = false;
+                    Searched::Whole
+                }
             };
         }
         self.settle_empty();
@@ -200,6 +215,21 @@ impl Workspaces {
         if self.was_looked_for.remove(&id) || is_known {
             return None;
         }
+        let request = Request::Adopt {
+            path: path.into(),
+            name: name.cloned(),
+        };
+        self.look_at(id, path, request)
+    }
+
+    /// Has `request` wait until a search that begins after this looked at `path`. None when that is in no directory
+    /// that is searched.
+    pub(super) fn look_at(
+        &mut self,
+        id: RequestId,
+        path: &Path,
+        request: Request,
+    ) -> Option<Vec<Output>> {
         let directory = self
             .searched()
             .into_iter()
@@ -207,7 +237,7 @@ impl Workspaces {
         self.looked_for.push(LookedFor {
             id,
             path: path.into(),
-            name: name.cloned(),
+            request,
         });
         // One that runs may have passed it already.
         self.outdate(path);
