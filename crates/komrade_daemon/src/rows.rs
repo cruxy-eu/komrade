@@ -253,6 +253,33 @@ fn own_paths(listed: &ListedWorkspace) -> impl Iterator<Item = PathBuf> {
     directory.into_iter().chain(of_repositories)
 }
 
+/// Every directory in which `tree` knows of a worktree, or of a workspace that may be about to have one there.
+pub(crate) fn known_directories(tree: &Tree) -> BTreeSet<PathBuf> {
+    let mut known: BTreeSet<PathBuf> = tree.outside.iter().map(|it| it.path.clone()).collect();
+    for within in in_folders(tree) {
+        let workspaces = within.contents.workspaces.iter();
+        for listed in workspaces.filter(|it| it.workspace.may_have_worktrees()) {
+            known.extend(own_paths(listed));
+            known.extend(listed.of_others.iter().cloned());
+            known.extend(listed.worktrees.iter().map(|it| it.path.clone()));
+        }
+        let discovered = within.contents.discovered.iter();
+        known.extend(discovered.map(|it| it.worktree.path.clone()));
+    }
+    known
+}
+
+/// Whether a worktree that the last search found is not there, and no workspace is about to make or remove it.
+pub(crate) fn has_one_that_is_gone(tree: &Tree) -> bool {
+    in_folders(tree).iter().any(|within| {
+        let settled = within.contents.workspaces.iter();
+        let settled = settled.filter(|it| it.workspace.unfinished.is_none());
+        let of_workspaces = settled.flat_map(|it| &it.worktrees);
+        let discovered = within.contents.discovered.iter().map(|it| &it.worktree);
+        of_workspaces.chain(discovered).any(|it| !it.path.exists())
+    })
+}
+
 fn path_of(row: &StatedRow) -> Option<PathBuf> {
     row.attachments.iter().find_map(|it| match it {
         Attachment::Worktree { path } => Some(path.clone()),

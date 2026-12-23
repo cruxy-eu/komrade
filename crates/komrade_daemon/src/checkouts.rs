@@ -25,7 +25,7 @@ use tokio::sync::{Mutex, watch};
 
 use crate::events::EventBus;
 use crate::outside::{Outside, OutsideNews};
-use crate::rows::{Known, with_workspaces};
+use crate::rows::{Known, has_one_that_is_gone, known_directories, with_workspaces};
 
 /// The checkouts and sessions of this machine, as rows that review follows.
 ///
@@ -33,12 +33,16 @@ use crate::rows::{Known, with_workspaces};
 /// While someone looks, it also states them when a branch moves or another one is checked out, which the system tells
 /// by the files that git writes, and when a session changed through this daemon. While nobody does it watches
 /// nothing, and the first who looks gets what changed meanwhile. It has no timer.
+///
+/// A watch can miss something, so whoever asks has everything [read again](RowSource::read_again), and watched anew.
+/// What was read again and is the same is not stated: also what this daemon wrote in a clone and had stated already.
 pub struct CheckoutReporter {
     sessions: ReadSessions,
     rows: WorkspaceRows,
     attention: watch::Sender<Attention>,
-    /// Told each time a worktree came or went in a clone that is watched.
-    worktrees: watch::Sender<()>,
+    asked: watch::Sender<()>,
+    /// Told each time the tree may miss a worktree.
+    searches: watch::Sender<()>,
     watch: Mutex<Watch>,
 }
 
@@ -70,7 +74,7 @@ enum Attention {
 pub struct WorkspaceRows {
     tree: watch::Sender<Arc<Tree>>,
     sessions: watch::Sender<()>,
-    worktrees: watch::Receiver<()>,
+    searches: watch::Receiver<()>,
 }
 
 impl WorkspaceRows {
@@ -83,9 +87,9 @@ impl WorkspaceRows {
         self.sessions.send_replace(());
     }
 
-    /// Hears of each worktree that came or went, while someone looks at the rows.
-    pub(crate) fn worktrees(&self) -> watch::Receiver<()> {
-        self.worktrees.clone()
+    /// Hears each time the factories are to be searched, because the tree may miss a worktree.
+    pub(crate) fn searches(&self) -> watch::Receiver<()> {
+        self.searches.clone()
     }
 
     /// One that no source of rows reads, with what it was last told of the workspaces and of the sessions.
@@ -93,11 +97,11 @@ impl WorkspaceRows {
     pub(crate) fn told() -> (Self, watch::Receiver<Arc<Tree>>, watch::Receiver<()>) {
         let (tree, told) = watch::channel(Arc::default());
         let (sessions, changed) = watch::channel(());
-        let (_, worktrees) = watch::channel(());
+        let (_, searches) = watch::channel(());
         let rows = Self {
             tree,
             sessions,
-            worktrees,
+            searches,
         };
         (rows, told, changed)
     }
@@ -108,12 +112,26 @@ struct Watch {
     tree: watch::Receiver<Arc<Tree>>,
     sessions: watch::Receiver<()>,
     attention: watch::Receiver<Attention>,
+    asked: watch::Receiver<()>,
     outside: Outside,
     outside_news: OutsideNews,
     /// The branches of the clones, while someone looks.
     heads: Option<HeadWatch>,
-    /// Whether a set is to be read: the first one, and one whose read was broken off.
-    due: bool,
+    /// Why a set is to be read, while one is: the first one, and one whose read was broken off.
+    due: Option<Woken>,
+    /// The rows that were stated last.
+    stated: Vec<StatedRow>,
+}
+
+/// Why the rows are read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Woken {
+    /// What another feature or the overview said, or someone who looks now: the set is stated whatever it is.
+    Told,
+    /// What git wrote in a clone.
+    Git(HeadsChange),
+    /// Someone asked for all of it.
+    Asked,
 }
 
 /// A session, as far as a row says something of it.
@@ -170,25 +188,29 @@ impl CheckoutReporter {
     ) -> Self {
         let (tree, tree_stated) = watch::channel(Arc::default());
         let (sessions, sessions_changed) = watch::channel(());
-        let (worktrees, worktrees_changed) = watch::channel(());
+        let (searches, searches_due) = watch::channel(());
+        let (asked, asks) = watch::channel(());
         let (attention, looks) = watch::channel(Attention::Nobody);
         Self {
             sessions: read_sessions,
             rows: WorkspaceRows {
                 tree,
                 sessions,
-                worktrees: worktrees_changed,
+                searches: searches_due,
             },
             attention,
-            worktrees,
+            asked,
+            searches,
             watch: Mutex::new(Watch {
                 tree: tree_stated,
                 sessions: sessions_changed,
                 attention: looks,
+                asked: asks,
                 outside: Outside::new(cache),
                 outside_news: OutsideNews::of(events),
                 heads: None,
-                due: true,
+                due: Some(Woken::Told),
+                stated: Vec::new(),
             }),
         }
     }
@@ -200,7 +222,11 @@ impl CheckoutReporter {
 
     /// Reads the rows, as of the moment before the read. `None` when the sessions cannot be read: what was stated last
     /// stays.
-    async fn read(&self, watch: &mut Watch) -> Option<RowsStated> {
+    async fn read(&self, watch: &mut Watch, woken: Woken) -> Option<RowsStated> {
+        if woken == Woken::Asked {
+            // One that failed, or whose disk went and came back, is not to be told from one where nothing happens.
+            watch.heads = None;
+        }
         let as_of = chrono::Utc::now();
         let tree = Arc::clone(&watch.tree.borrow_and_update());
         watch.sessions.borrow_and_update();
@@ -216,7 +242,13 @@ impl CheckoutReporter {
                 Ok((sessions, tmux)) => {
                     let sessions = sessions.iter().filter_map(living).collect();
                     let tree = with_real_paths(Tree::clone(&tree));
-                    Some(look(&tree, &mut outside, heads.as_mut(), sessions, tmux))
+                    let may_miss = match woken {
+                        Woken::Told | Woken::Git(HeadsChange::Heads) => false,
+                        Woken::Git(HeadsChange::Worktrees) => misses_a_worktree(&tree),
+                        Woken::Asked => true,
+                    };
+                    let rows = look(&tree, &mut outside, heads.as_mut(), sessions, tmux);
+                    Some((rows, may_miss))
                 }
                 Err(error) => {
                     tracing::warn!(%error, "listing the sessions for review failed");
@@ -230,7 +262,11 @@ impl CheckoutReporter {
             Ok((outside, heads, rows)) => {
                 watch.outside = outside;
                 watch.heads = heads;
-                rows.map(|rows| RowsStated { as_of, rows })
+                let (rows, may_miss) = rows?;
+                if may_miss {
+                    self.searches.send_replace(());
+                }
+                Some(RowsStated { as_of, rows })
             }
             Err(error) => {
                 tracing::warn!("reading the worktrees for review failed: {error}");
@@ -249,16 +285,25 @@ impl RowSource for CheckoutReporter {
         self.attention.send_replace(Attention::Nobody);
     }
 
+    async fn read_again(&self) {
+        self.asked.send_replace(());
+    }
+
     async fn next(&self) -> RowsStated {
         let mut watch = self.watch.lock().await;
         loop {
-            if !watch.due {
-                watch.woken(&self.worktrees).await;
-                watch.due = true;
-            }
-            let read = self.read(&mut watch).await;
-            watch.due = false;
-            if let Some(stated) = read {
+            let woken = match watch.due {
+                Some(woken) => woken,
+                None => watch.woken().await,
+            };
+            watch.due = Some(woken);
+            let read = self.read(&mut watch, woken).await;
+            watch.due = None;
+            let Some(stated) = read else {
+                continue;
+            };
+            if woken == Woken::Told || stated.rows != watch.stated {
+                watch.stated.clone_from(&stated.rows);
                 return stated;
             }
         }
@@ -266,23 +311,21 @@ impl RowSource for CheckoutReporter {
 }
 
 impl Watch {
-    /// Waits until the rows may be others, and tells `worktrees` when a worktree came or went.
-    async fn woken(&mut self, worktrees: &watch::Sender<()>) {
+    /// Waits until the rows may be others, and says why.
+    async fn woken(&mut self) -> Woken {
         loop {
             let attention = *self.attention.borrow();
             tokio::select! {
-                () = self.outside_news.changed() => return,
+                () = self.outside_news.changed() => return Woken::Told,
                 // The reporter holds the senders, so none of them is ever gone.
-                _ = self.tree.changed() => return,
-                _ = self.sessions.changed(), if attention == Attention::Someone => return,
-                change = moved(self.heads.as_mut()) => {
-                    if change == HeadsChange::Worktrees {
-                        worktrees.send_replace(());
-                    }
-                    return;
+                _ = self.tree.changed() => return Woken::Told,
+                _ = self.asked.changed() => return Woken::Asked,
+                _ = self.sessions.changed(), if attention == Attention::Someone => {
+                    return Woken::Told;
                 }
+                change = moved(self.heads.as_mut()) => return Woken::Git(change),
                 _ = self.attention.changed() => match *self.attention.borrow_and_update() {
-                    Attention::Someone => return,
+                    Attention::Someone => return Woken::Told,
                     Attention::Nobody => self.heads = None,
                 },
             }
@@ -342,6 +385,22 @@ fn look(
     with_workspaces(outside.rows(&known), &known, tree)
 }
 
+/// Whether git has a worktree in a clone of the factories of `tree` that `tree` does not know, or `tree` has one that is
+/// gone. One that komrade makes or removes itself is known from the workspace that it is for.
+fn misses_a_worktree(tree: &Tree) -> bool {
+    let known = known_directories(tree);
+    let clones: BTreeSet<PathBuf> = in_factories(tree)
+        .filter_map(|found| Some(clone_of(found)?.0))
+        .collect();
+    let linked = clones.iter().flat_map(|clone| {
+        let git = GitoxideBackend::open(Some(clone), HashMap::new()).ok();
+        let worktrees = git.and_then(|git| git.list_worktrees().ok());
+        worktrees.unwrap_or_default()
+    });
+    let mut linked = linked.map(|worktree| worktree.path);
+    linked.any(|path| path.exists() && !known.contains(&path)) || has_one_that_is_gone(tree)
+}
+
 /// Every checkout that the last search found in a factory: those of its workspaces, and those that are none.
 fn in_factories(tree: &Tree) -> impl Iterator<Item = &FoundWorktree> {
     let mut pending: Vec<&Contents> = tree.factories.iter().map(|it| &it.contents).collect();
@@ -386,6 +445,9 @@ fn with_real_paths(mut tree: Tree) -> Tree {
             real(&mut discovered.worktree.path);
         }
         pending.extend(contents.folders.iter_mut().map(|it| &mut it.contents));
+    }
+    for outside in &mut tree.outside {
+        real(&mut outside.path);
     }
     tree
 }
@@ -713,13 +775,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_worktree_that_comes_in_a_watched_clone_is_told_to_whoever_searches() {
+    async fn a_worktree_that_the_tree_misses_is_to_be_searched_for() {
         let dir = tempfile::tempdir().unwrap();
         let clone = dir.path().canonicalize().unwrap().join("main");
         clone_at(&clone);
         let reporter = reporter();
         let rows = reporter.workspaces();
-        let mut worktrees = rows.worktrees();
+        let mut searches = rows.searches();
         rows.state(found_at(&[&clone]));
         reporter.work().await;
         soon(&reporter).await;
@@ -731,12 +793,50 @@ mod tests {
 
         let told = async {
             tokio::select! {
-                told = worktrees.changed() => told.unwrap(),
+                told = searches.changed() => told.unwrap(),
                 () = async { loop { reporter.next().await; } } => {}
             }
         };
         let told = tokio::time::timeout(Duration::from_secs(20), told);
         told.await.expect("it is told in time");
+    }
+
+    #[test]
+    fn a_tree_misses_what_git_has_and_it_has_not_and_what_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let (clone, login) = (root.join("main"), root.join("login"));
+        clone_at(&clone);
+        assert!(!misses_a_worktree(&found_at(&[&clone])));
+
+        let args = ["worktree", "add", "--quiet", "-b", "login", "../login"];
+        git(&clone, &args);
+
+        assert!(misses_a_worktree(&found_at(&[&clone])));
+        assert!(!misses_a_worktree(&found_at(&[&clone, &login])));
+        std::fs::remove_dir_all(&login).unwrap();
+        assert!(misses_a_worktree(&found_at(&[&clone, &login])));
+    }
+
+    #[tokio::test]
+    async fn whoever_asks_has_all_heads_read_again_also_at_rest_and_the_same_rows_are_not_stated() {
+        let dir = tempfile::tempdir().unwrap();
+        let clone = dir.path().canonicalize().unwrap().join("main");
+        clone_at(&clone);
+        let reporter = reporter();
+        let rows = reporter.workspaces();
+        let searches = rows.searches();
+        rows.state(found_at(&[&clone]));
+        soon(&reporter).await;
+
+        reporter.read_again().await;
+        let same = tokio::time::timeout(Duration::from_secs(1), reporter.next()).await;
+        assert!(same.is_err(), "nothing is another one");
+        assert!(searches.has_changed().unwrap(), "the factories too");
+
+        commit(&clone);
+        reporter.read_again().await;
+        assert_eq!(heads_in(&soon(&reporter).await), on("main", &clone));
     }
 
     #[tokio::test]

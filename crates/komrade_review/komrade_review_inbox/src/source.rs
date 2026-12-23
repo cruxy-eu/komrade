@@ -19,6 +19,10 @@ pub trait RowSource: Send + Sync {
     /// Nobody looks: look for nothing until told to work.
     fn rest(&self) -> impl Future<Output = ()> + Send;
 
+    /// Someone asked for what is there now: read all of it again, and rely on nothing that was heard. A set that is
+    /// the same need not be stated again.
+    fn read_again(&self) -> impl Future<Output = ()> + Send;
+
     /// The rows as they are now, the first time, and after that the next time the source has something to say.
     fn next(&self) -> impl Future<Output = RowsStated> + Send;
 }

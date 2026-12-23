@@ -135,8 +135,8 @@ enum Message {
     FactoriesStated(Vec<HubFactory>),
     FactoryRemoved(FactoryName),
     SearchDue,
-    /// A worktree came or went, so a search is due, and nothing is measured for it.
-    WorktreesChanged,
+    /// Somebody else says that a search is due. Nothing is measured for it.
+    SearchNow,
     /// Whether anybody follows the build directories of a factory.
     SizesFollowed(FactoryName, Followed),
     Sizes(FactoryName, oneshot::Sender<Option<Snapshot<BuildSizes>>>),
@@ -268,9 +268,9 @@ impl WorkspacesServer {
         let _ = self.messages.send(Message::FactoriesStated(factories));
     }
 
-    /// A worktree came or went on this machine: the factories are searched now, and not when the next search is due.
-    pub fn worktrees_changed(&self) {
-        let _ = self.messages.send(Message::WorktreesChanged);
+    /// Searches the factories now, and not when the next search is due: a worktree may have come or gone.
+    pub fn search_now(&self) {
+        let _ = self.messages.send(Message::SearchNow);
     }
 }
 
@@ -430,7 +430,7 @@ impl<C: WorkspacesContext, O: Occupants + 'static, M: Merges + 'static> Task<C, 
                 self.sizes.measure_again();
                 self.measure_next();
             }
-            Message::WorktreesChanged => self.take(Input::SearchDue),
+            Message::SearchNow => self.take(Input::SearchDue),
             Message::LeftIn(factory, answer) => {
                 // Whoever asked and went away takes no answer.
                 let _ = answer.send(self.workspaces.left_in(&factory));

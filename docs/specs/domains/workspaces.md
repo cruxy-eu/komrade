@@ -299,7 +299,8 @@ A machine searches the directories of its factories for worktrees, and tells the
 |---|---|
 | The daemon starts, a factory is declared, or its directory is another one. | Nothing is known of it yet. |
 | Every five minutes. | I make and remove worktrees by hand. |
-| A worktree came or went, while someone follows the inbox. | The machine [hears it from git's own files](changes.md#what-wakes-the-rows) then. |
+| Git has a worktree that is not known, or one that is known is gone, while someone follows the inbox. | The machine [hears it from git's own files](changes.md#what-wakes-the-rows) then. |
+| I refresh the inbox. | What was heard may not be all. |
 | I adopt a worktree that is not known. | I made it since the last search, so the request waits for one that began after I asked. |
 
 - **It searches also while nobody looks**, because it costs little: some twenty checkouts take about ten milliseconds, and a hundred and fifty about a second.

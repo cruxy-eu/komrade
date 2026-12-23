@@ -415,6 +415,11 @@ impl<C: ReviewContext> Task<C> {
                     continue;
                 }
                 Message::Request(request, answer) => {
+                    if matches!(request, Request::Refresh { .. }) {
+                        for rows in self.context.row_sources().values() {
+                            rows.source.read_again().await;
+                        }
+                    }
                     let id = self.next_request_id();
                     self.pending.insert(id, answer);
                     Input::Requested { id, request }

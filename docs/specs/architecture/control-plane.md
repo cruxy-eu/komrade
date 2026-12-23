@@ -360,7 +360,7 @@ For looking at changes, in the first milestone:
 
 | Operation | Does | Answer | Error |
 |---|---|---|---|
-| `refresh` | Asks the forge of one repository, or every forge, now. A followed change has its local head fetched again. | Nothing. | The repository is not known. |
+| `refresh` | Asks the forge of one repository, or every forge, now. A followed change has its local head fetched again, and every source of rows [reads its rows again](../domains/changes.md#what-wakes-the-rows). | Nothing. | The repository is not known. |
 | `mark-read` | Sets the [read mark](../domains/reviewing.md#read-mark) of a change to a commit: the head I had on the screen. | The read mark it replaced. | The change is not known. |
 | `mark-unread` | Removes the read mark. | The read mark it removed. | The change is not known. |
 | `mark-seen` | Sets the [seen mark](../domains/reviewing.md#seen-mark) to the head that was on the screen, and the commit it was compared with. | The seen mark it replaced. | The change is not known. Review's clone does not have that head. |

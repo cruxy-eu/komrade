@@ -15,15 +15,19 @@ use notify::{
 use thiserror::Error;
 use tokio::sync::watch;
 
-/// How long what changes together is waited for, as a rebase moves a branch: it counts as one change.
+/// How long nothing changes before what changed is told: a rebase, or a fetch that moves many branches, is one change.
 const SETTLED_AFTER: Duration = Duration::from_millis(500);
+
+/// How long a change is held back at most while others go on, so a long rebase shows as it goes.
+const TOLD_WITHIN: Duration = Duration::from_secs(5);
 
 /// What changed in the clones that are watched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeadsChange {
     /// A branch is at another commit, or a worktree has another branch checked out.
     Heads,
-    /// A worktree came or went, and a head may have moved too.
+    /// A worktree came or went, and a head may have moved too. It is also what is told when the system lost count of
+    /// what changed: anything may have.
     Worktrees,
 }
 
@@ -63,9 +67,14 @@ impl HeadWatch {
         let (sees, seen) = watch::channel(Seen::default());
         let watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
             let change = match event {
-                Ok(event) => change_in(&event),
+                Ok(event) => {
+                    if event.need_rescan() {
+                        tracing::warn!("the system lost changes of the clones, which are read again");
+                    }
+                    change_in(&event)
+                }
                 Err(error) => {
-                    tracing::warn!(%error, "a change of a branch may have been missed");
+                    tracing::warn!(%error, "a change of a branch may have been missed, and the clones are read again");
                     Some(HeadsChange::Worktrees)
                 }
             };
@@ -131,7 +140,18 @@ impl HeadWatch {
         if gone {
             return std::future::pending().await;
         }
-        tokio::time::sleep(SETTLED_AFTER).await;
+        let seen = &self.seen;
+        let settled = async {
+            loop {
+                let before = *seen.borrow();
+                tokio::time::sleep(SETTLED_AFTER).await;
+                if *seen.borrow() == before {
+                    return;
+                }
+            }
+        };
+        // What still goes on after that is told the next time.
+        let _ = tokio::time::timeout(TOLD_WITHIN, settled).await;
         self.told = *self.seen.borrow();
         if self.told.worktrees == told.worktrees {
             HeadsChange::Heads
@@ -141,21 +161,14 @@ impl HeadWatch {
     }
 }
 
-/// The directories in which git writes when a head of the clone with the git directory `clone` moves.
+/// The directories in which git writes when a head of the clone with the git directory `clone` moves: the same three
+/// however many worktrees it has. The rest of it, where a fetch writes most, is not among them.
 fn directories_of(clone: &Path) -> Vec<(PathBuf, RecursiveMode)> {
-    let worktrees = clone.join("worktrees");
-    let of_each = std::fs::read_dir(&worktrees)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path());
-    let mut directories = vec![(clone.join("refs/heads"), RecursiveMode::Recursive)];
-    directories.extend(
-        [clone.to_path_buf(), worktrees.clone()]
-            .into_iter()
-            .chain(of_each)
-            .map(|directory| (directory, RecursiveMode::NonRecursive)),
-    );
+    let mut directories = vec![
+        (clone.to_path_buf(), RecursiveMode::NonRecursive),
+        (clone.join("refs/heads"), RecursiveMode::Recursive),
+        (clone.join("worktrees"), RecursiveMode::Recursive),
+    ];
     directories.retain(|(directory, _)| directory.is_dir());
     directories
 }
@@ -179,10 +192,11 @@ fn change_at(kind: EventKind, path: &Path) -> Option<HeadsChange> {
     if matches!(kind, EventKind::Access(_)) || name.ends_with(".lock") {
         return None;
     }
-    if is_branch(path) || matches!(name, "HEAD" | "packed-refs") {
+    let above = path.parent().and_then(Path::file_name);
+    let is_log = above.is_some_and(|above| above == "logs");
+    if is_branch(path) || (matches!(name, "HEAD" | "packed-refs") && !is_log) {
         return Some(HeadsChange::Heads);
     }
-    let above = path.parent().and_then(Path::file_name);
     let is_of_worktrees = name == "worktrees" || above.is_some_and(|above| above == "worktrees");
     let came_or_went = !matches!(
         kind,
@@ -255,6 +269,8 @@ mod tests {
             "refs/heads/main.lock",
             "HEAD.lock",
             "worktrees/one/index",
+            "worktrees/one/logs/HEAD",
+            "worktrees/one/locked",
         ] {
             assert_eq!(change(CREATED, path), None, "{path}");
         }
@@ -263,6 +279,58 @@ mod tests {
             None,
             "somebody read it"
         );
+    }
+
+    #[test]
+    fn when_the_system_lost_count_anything_may_have_changed() {
+        let lost = Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
+
+        assert_eq!(change_in(&lost), Some(HeadsChange::Worktrees));
+    }
+
+    #[test]
+    fn a_clone_is_watched_at_three_places_however_many_worktrees_it_has() {
+        let clone = tempfile::tempdir().unwrap();
+        for directory in ["refs/heads", "worktrees/one", "worktrees/two", "objects"] {
+            std::fs::create_dir_all(clone.path().join(directory)).unwrap();
+        }
+
+        assert_eq!(directories_of(clone.path()).len(), 3);
+    }
+
+    /// A watch over nothing, with what the system would tell it.
+    fn told_by_hand() -> (HeadWatch, watch::Sender<Seen>) {
+        let (sees, seen) = watch::channel(Seen::default());
+        let watch = HeadWatch {
+            seen,
+            ..HeadWatch::new().unwrap()
+        };
+        (watch, sees)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_burst_is_one_change_and_one_that_does_not_end_is_told_all_the_same() {
+        let (mut watch, sees) = told_by_hand();
+        let moves = |times: u32| {
+            let sees = sees.clone();
+            async move {
+                for _ in 0..times {
+                    sees.send_modify(|seen| seen.heads += 1);
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            }
+        };
+
+        let (change, ()) = tokio::join!(watch.changed(), moves(20));
+        assert_eq!(change, HeadsChange::Heads);
+        let again = tokio::time::timeout(Duration::from_secs(60), watch.changed()).await;
+        assert!(again.is_err(), "all of it was one change");
+
+        let began = tokio::time::Instant::now();
+        let endless = tokio::spawn(moves(1000));
+        watch.changed().await;
+        assert!(began.elapsed() < Duration::from_secs(6));
+        endless.abort();
     }
 
     /// The next change, which comes long before the limit.

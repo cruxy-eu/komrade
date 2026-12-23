@@ -326,6 +326,22 @@ async fn the_sources_of_rows_work_while_someone_follows_the_inbox_and_rest_after
 }
 
 #[tokio::test]
+async fn a_refresh_has_the_sources_of_rows_read_again() {
+    let rows = MemoryRows::silent();
+    let served = Served::start(Memory::of(&rows, &MemoryFeed::silent(forge()))).await;
+
+    served
+        .client
+        .refresh(wire::Refresh::default())
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(rows.times_read_again(), 1);
+    served.server.stop().await;
+}
+
+#[tokio::test]
 async fn a_source_states_a_row_and_following_makes_the_forge_attach_its_pull_request() {
     let rows = MemoryRows::silent();
     let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
@@ -1528,6 +1544,8 @@ impl komrade_review_inbox::RowSource for BrokenRows {
     async fn work(&self) {}
 
     async fn rest(&self) {}
+
+    async fn read_again(&self) {}
 
     async fn next(&self) -> RowsStated {
         match self.0 {

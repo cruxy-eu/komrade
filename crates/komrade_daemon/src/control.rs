@@ -215,7 +215,7 @@ impl Control {
             tokio::spawn(put_workspaces_on_bus(events, bus));
             if let Some(rows) = self.mounted.rows.get() {
                 let mounted = Arc::downgrade(&self.mounted);
-                tokio::spawn(search_for_worktrees(rows.worktrees(), mounted));
+                tokio::spawn(search_when_asked(rows.searches(), mounted));
             }
             self.mounted.workspaces.get_or_init(|| workspaces).clone()
         } else {
@@ -417,14 +417,14 @@ async fn put_workspaces_on_bus<B: Bus<Event = FeatureEvent>>(mut events: Workspa
     }
 }
 
-/// Has the workspaces search each time the rows hear that a worktree came or went, until either is gone.
-async fn search_for_worktrees(mut worktrees: watch::Receiver<()>, mounted: Weak<Mounted>) {
-    while worktrees.changed().await.is_ok() {
+/// Has the workspaces search each time the rows say that the tree may miss something, until either is gone.
+async fn search_when_asked(mut searches: watch::Receiver<()>, mounted: Weak<Mounted>) {
+    while searches.changed().await.is_ok() {
         let Some(mounted) = mounted.upgrade() else {
             return;
         };
         if let Some(workspaces) = mounted.workspaces.get() {
-            workspaces.worktrees_changed();
+            workspaces.search_now();
         }
     }
 }

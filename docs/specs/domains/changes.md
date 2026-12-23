@@ -383,16 +383,23 @@ So the machine watches the files that git writes for them, **while someone follo
 |---|---|---|
 | Commit, rebase, or move a branch. | A file of `refs/heads` or `packed-refs` changed in the git directory of the clone. | The rows are read and stated again. |
 | Check another branch out. | The `HEAD` of the clone or of the worktree changed. | The same. |
-| Make or remove a worktree by hand. | An entry of `worktrees` came or went in the git directory of the clone. | The same, and the workspaces [search](workspaces.md#how-a-worktree-is-found) their factories at once. |
+| Make or remove a worktree by hand. | An entry of `worktrees` came or went in the git directory of the clone. | The same, and the workspaces [search](workspaces.md#how-a-worktree-is-found) their factories at once, when git has a worktree that they do not know, or they know one that is gone. |
 | Start, rename or end a session. | The daemon did it itself. | The rows are stated again. |
 | Open HQ after a while. | Review tells the source of rows that someone looks. | The rows are read again, and the watch begins. |
+| Press refresh, or come back to the window of HQ. | Review tells the source of rows to read everything again. | Every head is read, the factories are searched, and the watch is made anew. |
 
 - **The system says that a file changed**: nothing is asked again and again, and no working tree is watched.
 - **The watch is there before the branches are read**, so no commit falls between the two.
-- **What changes together is one change**: a rebase is stated once it has been still for half a second.
-- **A fetch wakes nothing**, and neither does `git status`: they write no local branch and no `HEAD`.
-- **What cannot be watched is logged**, and its rows are read again with whatever else wakes them.
-- **A clone that I make by hand is not heard of**: nobody watches the directories of a factory for one, so it shows with the next search.
+- **A clone is watched at three places, however many worktrees it has**: its git directory, `refs/heads` in it and `worktrees` in it.
+- **What changes together is one change**: a rebase is stated once it has been still for half a second, and a long one every five seconds as it goes.
+- **A fetch of remote branches wakes nothing**, and neither does `git status`: they write no local branch and no `HEAD`.
+- **What komrade writes there itself states nothing twice**: reading writes nothing, and a worktree that it makes or removes is known from its workspace, so it leads to no search, and rows that are the same are not stated again.
+- **A watch can fail or miss something**: the system has a limit, loses count, or a disk goes and comes back.
+  The log says so where the system does, and when it lost count everything is read again.
+  Refresh is always a way to the truth: it relies on nothing that was heard.
+- **A clone that I make by hand is not heard of**: nobody watches the directories of a factory for one, so it shows with a refresh or the next search.
+- **Following the inbox does not wake the overview**, on which no local head hangs any more.
+  Until it leaves, a worktree outside every factory that I make by hand shows with its next refresh.
 
 ### What the sessions state
 
@@ -595,6 +602,7 @@ A feed is a stream: review follows it, and never asks it for a value.
   Each one leaves what was known in place, and makes the status of the forge *old*, in [the sources of the inbox](#the-sources-of-the-inbox).
 - **Review can ask a forge now.**
   It does so when I ask for a refresh, and when the window of the app comes to the front.
+  The sources of rows are [read again](#what-wakes-the-rows) then too.
 - **How a feed knows is its adapter's own matter.**
   One is told by its forge, and one has to ask.
   Either way it hands over the whole of its forge, and review cannot tell the two apart.
