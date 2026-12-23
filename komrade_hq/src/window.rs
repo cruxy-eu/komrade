@@ -600,12 +600,16 @@ mod tests {
         cx.update(|_, cx| assert_eq!(hq.read(cx).hq.view().toasts, []));
     }
 
-    /// The inbox of the fixtures with a tile on top that it did not have.
+    /// The inbox of the fixtures with a tile on top, in the group that is listed first, that it did not have.
     fn with_a_new_tile(now: Timestamp) -> Input {
         let InboxMessage::Snapshot(mut snapshot) = fixtures::snapshot_at(now) else {
             panic!("the fixtures are a snapshot");
         };
-        let rows = &mut snapshot.state.groups[0].rows;
+        let groups = &mut snapshot.state.groups;
+        let first = groups
+            .iter_mut()
+            .max_by_key(|group| group.rows.iter().filter_map(|row| row.changed_at).max());
+        let rows = &mut first.expect("the fixtures have a group").rows;
         let mut new = rows[0].clone();
         new.id = "worktree:/work/new".to_owned();
         new.children.clear();

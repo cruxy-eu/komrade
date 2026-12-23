@@ -662,10 +662,10 @@ const DIRECTORY: &str = "/work/platform/0.19/fix_retry";
 async fn a_refused_adoption_says_why_in_the_words_of_the_daemon_and_an_unkept_session_is_a_warning()
 {
     let taken = AdoptWorktreeError::NameTaken {
-        workspace: "platform/0.19/fix_retry".parse().unwrap(),
+        workspace: "platform/0.19/fix-retry".parse().unwrap(),
     };
     let not_kept = AdoptWorktreeError::SessionsNotKept {
-        workspace: "platform/0.19/fix_retry".parse().unwrap(),
+        workspace: "platform/0.19/fix-retry".parse().unwrap(),
         reason: "the disk is full".to_owned(),
     };
     for (refusal, tone, copies) in [

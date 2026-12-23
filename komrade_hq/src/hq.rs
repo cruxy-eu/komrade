@@ -430,7 +430,7 @@ pub mod fixtures {
                 Self::Unanswered => None,
                 Self::Refused => Some(AdoptionOutcome::NameTaken {
                     reason:
-                        "the name `platform/0.19/fix_retry` is taken, or was once: choose another"
+                        "the name `platform/0.19/fix-retry` is taken, or was once: choose another"
                             .to_owned(),
                 }),
             }

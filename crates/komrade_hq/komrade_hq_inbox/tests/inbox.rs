@@ -2217,7 +2217,7 @@ fn a_tile_whose_session_ends_goes_behind_the_line_when_i_leave_it() {
         )
     };
     let mut inbox = holding(vec![rows(busy)]);
-    assert_eq!(selected(inbox.view()), Some("busy"));
+    assert_eq!(selected(inbox.view()), Some("worktree:/work/busy"));
 
     let ended = rows(not_adopted("busy", "busy", READ));
     inbox.handle(
@@ -2444,7 +2444,7 @@ fn an_adopted_worktree_is_a_selected_tile_once_both_the_answer_and_the_inbox_say
     );
 
     for inbox in [answer_first, inbox_first] {
-        assert_eq!(selected(inbox.view()), Some("fix_retry"));
+        assert_eq!(selected(inbox.view()), Some(FIX_RETRY));
         assert_eq!(adopting_on_the_line(&inbox), Vec::<String>::new());
     }
 }
@@ -2563,7 +2563,7 @@ fn an_adoption_with_a_warning_selects_the_workspace_and_says_the_warning() {
     let toast = said(answered(&mut inbox, outcome));
     assert_eq!((toast.tone, toast.reason), (ToastTone::Warning, warning));
     assert_eq!(stated_as_adopted(&mut inbox), selected_as_adopted());
-    assert_eq!(selected(inbox.view()), Some("fix_retry"));
+    assert_eq!(selected(inbox.view()), Some(FIX_RETRY));
 }
 
 #[test]

@@ -3,7 +3,7 @@
 //! Tiles have different heights, and each follows from what the tile holds. So where everything is, is worked out
 //! before anything is drawn, and only what is in sight is.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
@@ -235,8 +235,8 @@ pub(super) fn what_is_in_sight(scroll: &ScrollHandle, inbox: &InboxView) -> InSi
     seen(inbox, -f32::from(scroll.offset().y), room)
 }
 
-/// Scrolls `scroll` so that a tile that was in sight is where it was, now that the list is `inbox`: the first one that
-/// kept its order. At the top of the list it stays at the top, so what comes there is seen.
+/// Scrolls `scroll` so that a tile that was in sight is where it was, now that the list is `inbox`: the first of those
+/// that moved up past the fewest others. At the top of the list it stays at the top, so what comes there is seen.
 pub(super) fn keep_in_sight(scroll: &ScrollHandle, before: &InSight, inbox: &InboxView) {
     let scrolled = -f32::from(scroll.offset().y);
     let room = f32::from(scroll.bounds().size.height);
@@ -267,8 +267,8 @@ fn tiles_of<'a>(slots: &'a [Slot<'a>]) -> impl Iterator<Item = (&'a RowId, f32)>
     })
 }
 
-/// How far the list is scrolled when it is `inbox` and the first tile in sight that kept its order stays where it was,
-/// as far as the ends of the list allow. None at the top of the list, and when no tile in sight kept its order.
+/// How far the list is scrolled when it is `inbox` and the first tile in sight that did not move up stays where it
+/// was, as far as the ends of the list allow. None at the top of the list, and when no tile in sight is there any more.
 fn scrolled_to_keep(before: &InSight, scrolled: f32, inbox: &InboxView, room: f32) -> Option<f32> {
     if scrolled <= 0. || before.tiles.is_empty() {
         return None;
@@ -276,41 +276,24 @@ fn scrolled_to_keep(before: &InSight, scrolled: f32, inbox: &InboxView, room: f3
     let slots = slots(inbox);
     let after: Vec<(&RowId, f32)> = tiles_of(&slots).collect();
     let place_of: HashMap<&RowId, usize> = after.iter().map(|(id, _)| *id).zip(0..).collect();
-    let places: Vec<usize> = before
-        .order
-        .iter()
-        .filter_map(|id| place_of.get(id).copied())
-        .collect();
-    let kept = kept_their_order(&places);
-    let scrolled = before.tiles.iter().find_map(|(id, below)| {
-        let place = place_of.get(id)?;
-        kept.contains(place).then(|| after[*place].1 - below)
-    })?;
+    let still_there = before.tiles.iter().filter_map(|(id, below)| {
+        let passed = passed(id, &before.order, &place_of)?;
+        Some((passed, after[place_of[id]].1 - below))
+    });
+    // The first of those that passed as few.
+    let (_, scrolled) = still_there.min_by_key(|(passed, _)| *passed)?;
     Some(scrolled.min(height(&slots) - room).max(0.))
 }
 
-/// The places of the tiles that kept their order, given where each tile is now, in the order they had: the most tiles
-/// that are still in that order. The others moved past them. Of two that changed places, the one that was above kept its
-/// order: a tile moves up when something happens in it, and seldom down.
-fn kept_their_order(places: &[usize]) -> HashSet<usize> {
-    // How many tiles keep their order from each one on, itself among them.
-    let mut from_here = vec![1_usize; places.len()];
-    for at in (0..places.len()).rev() {
-        let below = (at + 1..places.len()).filter(|&other| places[other] > places[at]);
-        let most = below.map(|other| from_here[other]).max();
-        from_here[at] += most.unwrap_or(0);
-    }
-    let mut left = from_here.iter().copied().max().unwrap_or(0);
-    let mut kept = HashSet::new();
-    let mut last = None;
-    for (&place, &from_here) in places.iter().zip(&from_here) {
-        if left > 0 && from_here == left && last.is_none_or(|last| place > last) {
-            kept.insert(place);
-            last = Some(place);
-            left -= 1;
-        }
-    }
-    kept
+/// How many tiles were above `id` in the order of `before` and are below it now, or none when it is gone itself.
+///
+/// A tile, or its whole group, moves up when something happens in it, and passes the ones that were above it. The ones
+/// that it passes did not move by themselves.
+fn passed(id: &RowId, before: &[RowId], place_of: &HashMap<&RowId, usize>) -> Option<usize> {
+    let place = place_of.get(id)?;
+    let above = before.iter().take_while(|other| *other != id);
+    let places = above.filter_map(|other| place_of.get(other));
+    Some(places.filter(|other| *other > place).count())
 }
 
 /// The list, of which only what is in sight is drawn.
@@ -897,15 +880,30 @@ mod tests {
         );
     }
 
+    /// How many tiles each one of `before` passed when the list became `after`.
+    fn passed_by_each(before: &[&str], after: &[&str]) -> Vec<Option<usize>> {
+        let ids = |names: &[&str]| names.iter().map(|it| RowId::new(*it)).collect::<Vec<_>>();
+        let (before, after) = (ids(before), ids(after));
+        let place_of = after.iter().zip(0..).collect();
+        let passed = before.iter().map(|id| passed(id, &before, &place_of));
+        passed.collect()
+    }
+
     #[test]
-    fn the_tiles_that_kept_their_order_are_the_most_that_are_still_in_it() {
-        assert_eq!(kept_their_order(&[]), HashSet::new());
-        assert_eq!(kept_their_order(&[0, 1, 2]), HashSet::from([0, 1, 2]));
-        // The third moved to the top.
-        assert_eq!(kept_their_order(&[1, 2, 0, 3]), HashSet::from([1, 2, 3]));
-        // The first moved to the end.
-        assert_eq!(kept_their_order(&[3, 0, 1, 2]), HashSet::from([0, 1, 2]));
-        // The second moved to the top, past the first.
-        assert_eq!(kept_their_order(&[1, 0, 2]), HashSet::from([1, 2]));
+    fn a_tile_that_moved_up_passed_others_and_the_ones_it_passed_did_not() {
+        assert_eq!(
+            passed_by_each(&["a", "b", "c", "d"], &["c", "a", "b", "d"]),
+            [Some(0), Some(0), Some(2), Some(0)]
+        );
+        assert_eq!(
+            passed_by_each(&["a", "b"], &["new", "b"]),
+            [None, Some(0)],
+            "one that is gone was not passed"
+        );
+        // A group of three moved above one of two: the larger group is still the one that moved.
+        assert_eq!(
+            passed_by_each(&["a", "b", "x", "y", "z"], &["x", "y", "z", "a", "b"]),
+            [Some(0), Some(0), Some(2), Some(2), Some(2)]
+        );
     }
 }

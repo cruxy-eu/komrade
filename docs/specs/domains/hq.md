@@ -246,7 +246,7 @@ gmq
 - **The list moves when a message arrives, and never under a key.**
   The selection stays on its item.
 - **What I look at stays where it is when tiles above it come, go or move.**
-  The first tile in sight that kept its order among the others keeps its place in the window, so a tile that moves to the top does not take the list with it.
+  The first tile in sight that did not move up itself keeps its place in the window, so a tile or a factory that moves to the top does not take the list with it.
   At the top of the list nothing is held, so new work shows there at once.
 - **My reading moves nothing.**
   Opening an item is no activity, so the list does not move while I go through it.
