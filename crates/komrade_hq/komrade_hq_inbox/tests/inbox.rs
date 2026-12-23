@@ -359,6 +359,15 @@ fn a_folder_is_never_selected_and_what_it_collapses_is_passed_over() {
     command(&mut inbox, folder(&["0.19"]));
     command(&mut inbox, InboxCommand::PreviousRow);
     assert_eq!(selected(inbox.view()), Some("main"));
+
+    command(&mut inbox, folder(&["releases"]));
+    command(&mut inbox, InboxCommand::NextRow);
+    command(&mut inbox, InboxCommand::NextRow);
+    assert_eq!(
+        selected(inbox.view()),
+        Some("fix"),
+        "the keys go from `docs` past the lines of two folders"
+    );
 }
 
 #[test]

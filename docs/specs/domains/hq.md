@@ -79,7 +79,8 @@ komrade  kp                                     5     a factory, its alias, and 
 - **A [folder](workspaces.md#folders) of a factory is a line of its own**, with its workspaces and its discovered worktrees under it, and collapses with a click.
   It is named once: a row below it says only the rest of its name, `authz` under `0.19`.
   It is never selected and has no dot, and what is in it is filtered, ordered and selected as if it were not there.
-  A folder of which nothing is listed is not drawn, and a collapsed one says how many items it holds.
+  The keys that move the selection pass over it.
+  A folder in which a filter or a search leaves nothing is not drawn, and a collapsed one says how many items it holds.
   What I collapsed is not kept when the app quits, and a search looks into it.
   A child workspace from another folder than its parent is under its parent, as `0.20/spike`.
 - **Where a row stands alone its whole address is there**: the strip of the selected row says `platform/0.19/authz`.
@@ -142,7 +143,8 @@ gmq
 - **Factories come by their newest item.**
   The factory with the newest item is first.
   This takes the place of "factories come in the order I worked".
-- **A folder stands where its newest item does**, among the items and the folders beside it.
+- **A folder stands where its newest item would**, sorted among the folders and the items beside it.
+  All its items stand together under its one line, the newest first, so a folder is never drawn twice in a factory.
 - **Under an item nothing is ordered by time.**
   A stack is in the order of its branches, as the inbox hands it over.
 - **The list moves when a message arrives, and never under a key.**

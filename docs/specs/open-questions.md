@@ -123,6 +123,11 @@ Until then nothing is named.
 
 A hub that is lost for good is another matter: its factory is declared again on another machine, and what its machines still run is adopted there.
 
+#### A code for each repository
+
+A factory of several repositories has no short name for each, so HQ shows a pull request as `#13` where `kp#13` would say which repository it is of.
+It takes a code for each repository, declared with the factory and unique in the fleet, which the inbox then puts on the pull request.
+
 #### To whom mail to a workspace goes
 
 `komrade/fix-inbox` is an address.
