@@ -143,7 +143,7 @@ fn work_read(uncommitted: usize) -> Input {
             uncommitted,
             unpushed: 0,
         },
-        holds: None,
+        nested: Vec::new(),
     };
     Input::WorkRead {
         id: ID,

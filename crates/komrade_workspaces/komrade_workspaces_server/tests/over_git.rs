@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::slice;
 use std::time::Duration;
 
 use komrade_control_api::RunId;
@@ -19,7 +20,7 @@ use komrade_workspaces_client::{
     Consent, EndWorkspaceError, Ended, FactoryStatus, RemoveWorkspace, WorkspacesClient,
 };
 use komrade_workspaces_git::GitCheckouts;
-use komrade_workspaces_server::{WorkspacesContext, WorkspacesServer};
+use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
 
@@ -158,6 +159,52 @@ fn needed(refused: Result<Ended, EndWorkspaceError>) -> (Vec<PathBuf>, Vec<PathB
     }
 }
 
+/// The workspaces of a daemon with the factory `kp`, which has the workspace `kp/authz`.
+struct Served {
+    client: WorkspacesClient,
+    _server: ControlServer,
+    _events: WorkspacesEvents,
+}
+
+impl Served {
+    /// With the directory of the factory at `factory`, once that was searched.
+    async fn over(root: &Path, factory: &Path) -> Self {
+        let stores = MemoryWorkspaceStores::default();
+        stores.workspaces().save(&authz()).await.expect("kept");
+        let hub = HubFactory {
+            name: "kp".parse().expect("a factory name"),
+            aliases: BTreeSet::new(),
+            directory: Some(factory.to_path_buf()),
+            repositories: BTreeSet::new(),
+            default_repositories: BTreeSet::new(),
+        };
+        let run = RunId::from_random_bits(7);
+        let (workspaces, events) =
+            WorkspacesServer::start(Parts(stores), Nobody, laptop(), vec![hub], run);
+        let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+        plane.mount(workspaces).expect("mounted");
+        let socket = root.join("daemon.sock");
+        let server = ControlServer::start(plane, UnixListener::bind(&socket).expect("bound"));
+        let control =
+            ControlClient::new(ControlClientConfiguration::new(socket)).expect("a client");
+        let client = WorkspacesClient::new(control);
+        let is_ready = async {
+            while client.tree().await.expect("the tree").factories[0].status != FactoryStatus::Ready
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(LONG_ENOUGH, is_ready)
+            .await
+            .expect("the factory was not searched");
+        Self {
+            client,
+            _server: server,
+            _events: events,
+        }
+    }
+}
+
 #[tokio::test]
 async fn work_that_comes_back_survives_the_consent_to_lose_that_of_another_worktree() {
     let directory = TempDir::new().expect("a temporary directory");
@@ -173,45 +220,21 @@ async fn work_that_comes_back_survives_the_consent_to_lose_that_of_another_workt
     // That one is gone has no proof while a clone in the factory cannot be read.
     fs::create_dir_all(factory.join("unreadable/.git")).expect("a directory");
 
-    let stores = MemoryWorkspaceStores::default();
-    let kept = stores.workspaces().save(&authz()).await;
-    let hub = HubFactory {
-        name: "kp".parse().expect("a factory name"),
-        aliases: BTreeSet::new(),
-        directory: Some(factory.clone()),
-        repositories: BTreeSet::new(),
-        default_repositories: BTreeSet::new(),
-    };
-    let run = RunId::from_random_bits(7);
-    let (workspaces, _events) =
-        WorkspacesServer::start(Parts(stores), Nobody, laptop(), vec![hub], run);
-    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
-    plane.mount(workspaces).expect("mounted");
-    let socket = root.join("daemon.sock");
-    let _server = ControlServer::start(plane, UnixListener::bind(&socket).expect("bound"));
-    let control = ControlClient::new(ControlClientConfiguration::new(socket)).expect("a client");
-    let client = WorkspacesClient::new(control);
-    let is_ready = async {
-        while client.tree().await.expect("the tree").factories[0].status != FactoryStatus::Ready {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    };
-    let in_time = tokio::time::timeout(LONG_ENOUGH, is_ready).await;
+    let served = Served::over(&root, &factory).await;
+    let client = &served.client;
 
-    let told = remove(&client, &[], &[]).await;
+    let told = remove(client, &[], &[]).await;
     fs::rename(&away, &platform).expect("moved back");
-    let to_lose = remove(&client, &[], &[&docs]).await;
-    let to_forget_too = remove(&client, &[&platform], &[&docs]).await;
+    let to_lose = remove(client, &[], &[&docs]).await;
+    let to_forget_too = remove(client, &[&platform], &[&docs]).await;
     let survived = [&platform, &docs].map(|path| fs::read_to_string(mine(path)).ok());
     fs::rename(&platform, &away).expect("moved");
     let factory_away = root.join("kp-away");
     fs::rename(&factory, &factory_away).expect("moved");
-    let without_directory = remove(&client, &[&platform, &docs], &[&platform, &docs]).await;
+    let without_directory = remove(client, &[&platform, &docs], &[&platform, &docs]).await;
     fs::rename(&factory_away, &factory).expect("moved back");
-    let ended = remove(&client, &[&platform], &[&docs]).await;
+    let ended = remove(client, &[&platform], &[&docs]).await;
 
-    assert_eq!(kept, Ok(()));
-    assert!(in_time.is_ok(), "the factory was not searched");
     assert_eq!(needed(told), (vec![docs.clone()], vec![platform.clone()]));
     let both = (vec![platform.clone(), docs.clone()], vec![]);
     assert_eq!(needed(to_lose), both);
@@ -229,4 +252,46 @@ async fn work_that_comes_back_survives_the_consent_to_lose_that_of_another_workt
     assert!(mine(&away).exists());
     let after = client.tree().await.expect("the tree");
     assert_eq!(after.factories[0].contents.workspaces, []);
+}
+
+#[tokio::test]
+async fn a_nested_repository_that_came_after_i_was_told_is_told_too_and_nothing_goes() {
+    let directory = TempDir::new().expect("a temporary directory");
+    let root = directory.path().canonicalize().expect("a path");
+    let factory = root.join("kp");
+    let platform = clone_with_a_worktree(&factory, "platform");
+    let docs = clone_with_a_worktree(&factory, "docs");
+    let nested_at = |name: &str| {
+        let path = docs.join(name);
+        fs::create_dir_all(&path).expect("a directory");
+        git(&path, &["init", "--quiet"]);
+        path
+    };
+    let first = nested_at("first");
+    let served = Served::over(&root, &factory).await;
+    let client = &served.client;
+
+    let told = remove(client, &[], &[]).await;
+    let second = nested_at("second");
+    let agreed = [docs.as_path(), &first];
+    let refused = remove(client, &[], &agreed).await;
+    let are_kept = [&platform, &first, &second].map(|path| path.join(".git").exists());
+    fs::write(first.join("mine"), "since I was told").expect("written");
+    let ended = remove(client, &[], &[docs.as_path(), &first, &second]).await;
+
+    assert_eq!(nested(told), slice::from_ref(&first));
+    assert_eq!(nested(refused), [first, second]);
+    assert_eq!(are_kept, [true; 3]);
+    assert!(ended.is_ok(), "{ended:?}");
+    assert!(!platform.exists() && !docs.exists());
+}
+
+/// The nested repositories that an end was refused for.
+fn nested(refused: Result<Ended, EndWorkspaceError>) -> Vec<PathBuf> {
+    match refused {
+        Err(EndWorkspaceError::ConsentNeeded { to_give_up, .. }) => {
+            to_give_up.nested.into_iter().map(|it| it.path).collect()
+        }
+        other => panic!("not refused: {other:?}"),
+    }
 }

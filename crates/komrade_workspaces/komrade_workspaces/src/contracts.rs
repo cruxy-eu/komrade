@@ -114,12 +114,14 @@ pub trait Checkouts: Send + Sync {
     /// Removes the linked worktree at `path`, and leaves its branch in the clone. One that is not there is removed.
     ///
     /// A directory that is no checkout is somebody else's, and stays. A symbolic link is refused, as it is by
-    /// [`work_in`](Self::work_in).
+    /// [`work_in`](Self::work_in). So is a worktree that holds another repository or worktree than those of `nested`,
+    /// whatever `if_work_is_lost` says: that is looked at right before the first file goes.
     fn remove(
         &self,
         path: &Path,
         within: &Path,
         if_work_is_lost: IfWorkIsLost,
+        nested: &BTreeSet<PathBuf>,
     ) -> impl Future<Output = Result<(), RemoveWorktreeError>> + Send;
 
     /// Removes `directory`, which held the worktrees of a workspace of several repositories, when nothing is left in
@@ -294,16 +296,31 @@ pub struct WorkAt {
     /// What it has checked out now. None when HEAD is detached, or nothing is there.
     pub branch: Option<BranchName>,
     pub work: WorkToLose,
-    /// Another git repository or worktree in a directory that git ignores, which `work` says nothing of: the first one
-    /// found. A submodule is none.
-    pub holds: Option<PathBuf>,
+    /// Every other git repository or worktree in it, by its path.
+    pub nested: Vec<Nested>,
+}
+
+/// Another git repository or worktree in a worktree, at any depth, whether git ignores it or not. It would go with the
+/// worktree. A submodule is none: its work is the worktree's.
+///
+/// A directory that cannot be searched counts as one, because there may be one in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Nested {
+    pub path: PathBuf,
+    /// The work in it that is nowhere else, of all its branches when it is a clone itself, or why that is not known.
+    pub work: Result<WorkToLose, String>,
 }
 
 /// Why it is not known what a worktree holds.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ReadWorktreeError {
     #[error("the worktree `{}` could not be read: {reason}", path.display())]
-    NotRead { path: PathBuf, reason: String },
+    NotRead {
+        path: PathBuf,
+        reason: String,
+        /// What was found in it all the same.
+        nested: Vec<Nested>,
+    },
     /// Whatever it holds, [`remove`](Checkouts::remove) refuses it, also when its work may be lost.
     #[error("the worktree `{}` cannot be removed: {reason}", path.display())]
     Stays { path: PathBuf, reason: String },
@@ -331,9 +348,9 @@ pub enum RemoveWorktreeError {
         work.unpushed
     )]
     WorkWouldBeLost { path: PathBuf, work: WorkToLose },
-    /// It is in a directory that git ignores, so git says nothing of the work in it.
+    /// Nobody agreed to lose it: I was not told of it, or did not name it.
     #[error(
-        "the worktree `{}` holds another git repository, which would go with it: `{}`",
+        "the worktree `{}` holds another git repository, which would go with it, and nobody agreed to that: `{}`",
         path.display(),
         repository.display()
     )]

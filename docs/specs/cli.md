@@ -75,7 +75,7 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 - **Then they show what would be lost and what was not found, and ask me.**
   When I agree, they ask again with a [consent](architecture/control-plane.md#the-operations-of-workspaces) that names exactly those paths.
 - **`rm --force` skips the question, and nothing else.**
-  It too names only what komrade just reported.
+  It too names only the paths that komrade just reported.
   When something else turned up meanwhile, it is refused, says what, and does not try again by itself.
 - **No consent ends a workspace while the directory of its factory is missing or cannot be read**, and `--force` does not either.
 

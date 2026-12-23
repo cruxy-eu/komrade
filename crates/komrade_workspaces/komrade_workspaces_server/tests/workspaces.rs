@@ -111,12 +111,15 @@ impl Checkouts for Disk {
         path: &Path,
         root: &Path,
         if_work_is_lost: core::IfWorkIsLost,
+        nested: &BTreeSet<PathBuf>,
     ) -> Result<(), RemoveWorktreeError> {
         if held(&self.unseen).contains(path) {
             let (path, reason) = (path.into(), "its disk may be missing".into());
             return Err(RemoveWorktreeError::NothingFound { path, reason });
         }
-        self.checkouts.remove(path, root, if_work_is_lost).await
+        self.checkouts
+            .remove(path, root, if_work_is_lost, nested)
+            .await
     }
 
     async fn remove_if_empty(&self, directory: &Path) {
@@ -454,7 +457,6 @@ async fn a_workspace_is_started_archived_and_removed_and_its_events_are_said() {
                     path,
                     uncommitted: 2,
                     unpushed: 0,
-                    holds: None,
                 }],
                 ..ToGiveUp::default()
             }),

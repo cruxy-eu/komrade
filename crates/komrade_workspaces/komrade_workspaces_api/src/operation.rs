@@ -162,7 +162,8 @@ pub struct Consent {
     /// Forget these, which were [not found](EndWorkspaceError::ConsentNeeded). One that is there after all stays.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub forget: BTreeSet<PathBuf>,
-    /// Remove these with the work in them, also when it could not be read what that is.
+    /// Remove these with the work in them, also when it could not be read what that is, and with what came there since I
+    /// was told. A [nested repository](NestedRepository) goes only when its own path is here too.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub lose_work: BTreeSet<PathBuf>,
 }
@@ -183,9 +184,6 @@ pub struct WorkToLose {
     pub uncommitted: usize,
     /// How many commits of what is checked out are on no remote.
     pub unpushed: usize,
-    /// Another git repository or worktree, in a directory that git ignores.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub holds: Option<PathBuf>,
 }
 
 impl fmt::Display for WorkToLose {
@@ -196,16 +194,33 @@ impl fmt::Display for WorkToLose {
             self.path.display(),
             self.uncommitted,
             self.unpushed
-        )?;
-        match &self.holds {
-            Some(repository) => write!(
-                f,
-                ", and holds the git repository `{}`",
-                repository.display()
-            ),
-            None => Ok(()),
-        }
+        )
     }
+}
+
+/// Another git repository or worktree in a worktree of a workspace, whether git ignores it or not. It would go with the
+/// worktree, so it is said also when it holds no work. A submodule is none: its work is the worktree's.
+///
+/// With `serde`: `{ "path": "/git/komrade/fix-inbox/target/other", "uncommitted": 0, "unpushed": 1 }`, or with
+/// `"not_read": "<why>"` for the work.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NestedRepository {
+    pub path: PathBuf,
+    #[serde(flatten)]
+    pub work: NestedWork,
+}
+
+/// What would be lost with a nested repository.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum NestedWork {
+    Read {
+        uncommitted: usize,
+        /// The commits on no remote: of what is checked out, or of every branch when it is a clone itself.
+        unpushed: usize,
+    },
+    /// It could not be read, for this reason. It may also be a directory that could not be searched.
+    NotRead { not_read: String },
 }
 
 /// Why a workspace was not started.
@@ -355,7 +370,7 @@ pub enum EndWorkspaceError {
         workspace: WorkspaceAddress,
         path: PathBuf,
     },
-    /// Asking again ends it, with the [`Consent`] to lose the work in each worktree of `work` and `not_read`, and to
+    /// Asking again ends it, with the [`Consent`] to lose what is at each path of `work`, `nested` and `not_read`, and to
     /// forget each of `not_found`: all of them, also those that were agreed to. Nothing went, and no session ended,
     /// unless a worktree was there when all were looked at, and was not found any more when it was to go.
     #[error("the workspace `{workspace}` did not end. {to_give_up}")]
@@ -393,9 +408,12 @@ pub struct Unknown {
 /// What a workspace has to give up to end. A list that is empty is missing.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToGiveUp {
-    /// Each worktree with work that would be lost, or that holds another repository.
+    /// Each worktree with work that would be lost.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub work: Vec<WorkToLose>,
+    /// Every other repository in the worktrees, by its path.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nested: Vec<NestedRepository>,
     /// Each that is there, and whose work could not be read.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_read: Vec<Unknown>,
@@ -416,6 +434,9 @@ impl fmt::Display for ToGiveUp {
             let work: Vec<_> = self.work.iter().map(WorkToLose::to_string).collect();
             needed.push(format!("Agree to lose this work: {}", work.join("; ")));
         }
+        if !self.nested.is_empty() {
+            needed.push(of_nested(&self.nested));
+        }
         if !self.not_read.is_empty() {
             let places = each(&self.not_read);
             needed.push(format!("Agree to lose what could not be read at {places}"));
@@ -426,4 +447,44 @@ impl fmt::Display for ToGiveUp {
         }
         f.write_str(&needed.join(". "))
     }
+}
+
+/// How many nested repositories with nothing to lose are written with their paths. A build can hold hundreds.
+const CLEAN_ONES_NAMED: usize = 3;
+
+/// What the nested repositories hold: each with work, or that could not be read, and the others as a number.
+fn of_nested(nested: &[NestedRepository]) -> String {
+    let mut held = Vec::new();
+    let mut clean = Vec::new();
+    for NestedRepository { path, work } in nested {
+        let path = path.display();
+        match work {
+            NestedWork::Read {
+                uncommitted: 0,
+                unpushed: 0,
+            } => clean.push(format!("`{path}`")),
+            NestedWork::Read {
+                uncommitted,
+                unpushed,
+            } => held.push(format!(
+                "`{path}` has {uncommitted} files not committed and {unpushed} commits on no remote"
+            )),
+            NestedWork::NotRead { not_read } => {
+                held.push(format!("`{path}` could not be read ({not_read})"));
+            }
+        }
+    }
+    if !clean.is_empty() {
+        let more = clean.len().saturating_sub(CLEAN_ONES_NAMED);
+        clean.truncate(CLEAN_ONES_NAMED);
+        let named = clean.join(", ");
+        held.push(match more {
+            0 => format!("nothing would be lost with {named}"),
+            more => format!("nothing would be lost with {named} and {more} more"),
+        });
+    }
+    format!(
+        "Agree to lose these nested git repositories: {}",
+        held.join("; ")
+    )
 }

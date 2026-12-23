@@ -10,7 +10,7 @@ use komrade_kernel::{
 use komrade_workspaces::{
     Answer, AtPath, BranchNaming, BranchStart, Consent, End, EndWorkspaceError, FactoryUnavailable,
     FirstSession, FoundCheckouts, FoundWorktree, HubFactory, IfWorkIsLost, Input, KeptWorkspaces,
-    MakeWorktreeError, Output, Placement, Premises, ReadWorktreeError, RemoveWorktreeError,
+    MakeWorktreeError, Nested, Output, Placement, Premises, ReadWorktreeError, RemoveWorktreeError,
     Request, RequestId, StartWorkspace, StartWorkspaceError, Taken, ToGiveUp, Unfinished, Unknown,
     VacateError, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, Workspaces,
     WorkspacesEvent, WorktreeKind, WorktreeToMake, WorktreeToRemove,
@@ -183,7 +183,7 @@ fn work_at_links(on: &str, uncommitted: usize) -> WorkAt {
             uncommitted,
             unpushed: 0,
         },
-        holds: None,
+        nested: Vec::new(),
     }
 }
 
@@ -207,6 +207,7 @@ fn removes(path: &str, if_work_is_lost: IfWorkIsLost) -> WorktreeToRemove {
     WorktreeToRemove {
         path: path.into(),
         if_work_is_lost,
+        nested: BTreeSet::new(),
     }
 }
 
@@ -570,33 +571,130 @@ fn a_removal_that_was_cut_off_loses_work_only_when_it_was_forced_and_the_branch_
     );
 }
 
-#[test]
-fn a_removal_that_was_cut_off_refuses_when_a_worktree_holds_another_repository_unless_it_was_forced()
- {
-    let nested = PathBuf::from("/git/kp/fix-links/.claude/worktrees/one");
-    let at_links = WorkAt {
-        holds: Some(nested),
+const NESTED: &str = "/git/kp/fix-links/.claude/worktrees/one";
+
+/// The worktree of `kp/fix-links` without work, and with a clean repository at [`NESTED`].
+fn links_with_nested() -> WorkAt {
+    WorkAt {
+        nested: vec![nested()],
         ..work_at_links("fix/links", 0)
-    };
+    }
+}
+
+fn nested() -> Nested {
+    Nested {
+        path: NESTED.into(),
+        work: Ok(WorkToLose::default()),
+    }
+}
+
+/// That the end of `kp/fix-links` is refused because of the repository at [`NESTED`].
+fn refused_for_nested() -> [Output; 1] {
+    [answer(Answer::Ended(Err(needs(ToGiveUp {
+        nested: vec![nested()],
+        ..ToGiveUp::default()
+    }))))]
+}
+
+#[test]
+fn a_removal_that_was_cut_off_refuses_when_a_worktree_holds_another_repository_also_when_it_was_forced()
+ {
     let read = |if_work_is_lost| {
         let mut hub = hub(
             &[going(if_work_is_lost)],
             vec![links_worktree(PLATFORM, "fix/links")],
         );
         finish(&mut hub, "kp/fix-links");
-        work_read(&mut hub, vec![at_links.clone()])
+        let outputs = work_read(&mut hub, vec![links_with_nested()]);
+        (hub, outputs)
     };
 
-    assert_eq!(
-        read(IfWorkIsLost::Refuse),
-        refused_for(vec![at_links.clone()])
+    let (_, careful) = read(IfWorkIsLost::Refuse);
+    let (mut hub, forced) = read(IfWorkIsLost::LoseIt);
+
+    assert_eq!(careful, refused_for_nested());
+    assert_eq!(withdrawn(&mut hub, &forced), refused_for_nested());
+}
+
+#[test]
+fn a_nested_repository_goes_only_when_it_is_named_itself() {
+    let mut hub = hub(
+        &[links(&[PLATFORM], None)],
+        vec![links_worktree(PLATFORM, "fix/links")],
     );
+
+    remove_links(&mut hub, to_lose(&[LINKS]));
+    let not_named = work_read(&mut hub, vec![links_with_nested()]);
+    remove_links(&mut hub, to_lose(&[NESTED, "/git/kp/elsewhere"]));
+    work_read(&mut hub, vec![links_with_nested()]);
+    let removing = marked_and_vacated(&mut hub);
+
+    assert_eq!(not_named, refused_for_nested());
+    let [Output::RemoveWorktrees { worktrees, .. }] = removing.as_slice() else {
+        panic!("not removed: {removing:?}");
+    };
     assert_eq!(
-        read(IfWorkIsLost::LoseIt),
-        [Output::Save {
-            id: ID,
-            workspace: going(IfWorkIsLost::LoseIt),
+        *worktrees,
+        [WorktreeToRemove {
+            nested: BTreeSet::from([NESTED.into()]),
+            ..removes(LINKS, IfWorkIsLost::Refuse)
         }]
+    );
+}
+
+#[test]
+fn a_nested_repository_is_told_also_when_its_worktree_cannot_be_read() {
+    let mut hub = hub(
+        &[links(&[PLATFORM], None)],
+        vec![links_worktree(PLATFORM, "fix/links")],
+    );
+    let reason = || "its clone is gone".to_owned();
+
+    remove_links(&mut hub, to_lose(&[LINKS]));
+    let error = ReadWorktreeError::NotRead {
+        path: LINKS.into(),
+        reason: reason(),
+        nested: vec![nested()],
+    };
+    let work = vec![Err(error)];
+    let refused = hears(&mut hub, Input::WorkRead { id: ID, work });
+
+    let to_give_up = ToGiveUp {
+        nested: vec![nested()],
+        not_read: vec![Unknown {
+            path: LINKS.into(),
+            reason: reason(),
+        }],
+        ..ToGiveUp::default()
+    };
+    assert_eq!(refused, [answer(Answer::Ended(Err(needs(to_give_up))))]);
+}
+
+#[test]
+fn no_consent_ends_a_workspace_with_another_one_in_it() {
+    let inner = Workspace {
+        address: at("kp/inner"),
+        directory: WorkspaceDir::new(Path::new("fix-links/.claude/worktrees/one"))
+            .expect("a directory"),
+        ..links(&[PLATFORM], None)
+    };
+    let mut hub = hub(
+        &[links(&[PLATFORM], None), inner],
+        vec![links_worktree(PLATFORM, "fix/links")],
+    );
+
+    remove_links(&mut hub, to_lose(&[LINKS, NESTED]));
+    let refused = work_read(&mut hub, vec![links_with_nested()]);
+
+    assert_eq!(
+        refused,
+        [answer(Answer::Ended(Err(
+            EndWorkspaceError::HoldsWorkspace {
+                workspace: at("kp/fix-links"),
+                nested: Box::new(at("kp/inner")),
+                path: NESTED.into(),
+            }
+        )))]
     );
 }
 
@@ -643,6 +741,7 @@ fn a_forced_removal_that_was_cut_off_leaves_what_cannot_be_read() {
     let error = ReadWorktreeError::NotRead {
         path: LINKS.into(),
         reason: "its clone does not know it".into(),
+        nested: Vec::new(),
     };
 
     let reading = finish(&mut hub, "kp/fix-links");
@@ -1047,6 +1146,7 @@ fn what_cannot_be_read_goes_only_when_i_agree_to_lose_it() {
         work: vec![Err(ReadWorktreeError::NotRead {
             path: LINKS.into(),
             reason: "its clone is gone".into(),
+            nested: Vec::new(),
         })],
     };
 
