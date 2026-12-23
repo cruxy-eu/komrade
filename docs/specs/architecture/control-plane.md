@@ -419,13 +419,18 @@ Its state holds them all before the first goes out, so a snapshot never shows ha
 Content is no part of the inbox.
 It is the live state of the change that a client has open.
 
-A row has three fields beside its attachments, and each is there only when it says something:
+A row has five fields beside its title, its badges and its attachments, and each is there only when it says something:
 
 | On the row | Holds | There when |
 |---|---|---|
 | `state` | `read` or `unread`: how I stand with what is behind the row. | The row has something to read, and the stream names a head: on [the inbox as a subject](#the-live-state-of-the-inbox). |
 | `new` | How many things are new since I read it. For a change: commits. | The row is unread, and the number is known. |
+| `folders` | The folders of its group that it is listed in, the outermost first: `["0.19"]`. | The row is an item, and is in one. |
+| `full_title` | What it is called where it stands alone: `platform/0.19/authz`. | Its title does not say it all. |
 | `changed_at` | The moment of the last activity of the row and everything under it. | The row is a row of a group, an item, and something is known of it. From [step 30](../plan.md#what-is-built). |
+
+A folder is no part of the state by itself: a client draws a line for it, once, above the items that are in it.
+A client that does not know `folders` lists those items in the group, by their titles.
 
 ### The live state of the inbox
 

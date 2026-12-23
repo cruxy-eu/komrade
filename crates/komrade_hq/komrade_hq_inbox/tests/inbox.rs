@@ -2,11 +2,12 @@
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_inbox::{
-    BranchView, ChangedIn, ChecksMark, ChecksView, DisplayOptions, Dot, Empty, Filter, Guide,
-    InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView, KEYMAP, LEFT_OUT,
-    LeftOut, RowIcon, RowView, SearchView, SelectedRow, SessionView, Show, StackView, fixtures,
+    BranchView, ChangedIn, ChecksMark, ChecksView, DisplayOptions, Dot, Empty, Filter, FolderId,
+    Folding, Guide, InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView,
+    KEYMAP, LEFT_OUT, LeftOut, LineView, RowIcon, RowView, SearchView, SelectedRow, SessionView,
+    Show, StackView, fixtures,
 };
-use komrade_hq_shell::{ChangeRef, Focus, RowId, UnreadCounts, command_for};
+use komrade_hq_shell::{ChangeRef, Focus, RowId, SelectedBy, UnreadCounts, command_for};
 use komrade_kernel::SessionId;
 use komrade_review_api::{
     Attachment, Checks, Concern, Group, Inbox, InboxChange, PullRequest, ReadState, Row, Source,
@@ -49,6 +50,8 @@ fn row(id: &str) -> Row {
     Row {
         id: id.to_owned(),
         title: id.to_owned(),
+        full_title: None,
+        folders: Vec::new(),
         state: None,
         badges: Vec::new(),
         attachments: Vec::new(),
@@ -136,11 +139,12 @@ fn command(inbox: &mut InboxState, command: InboxCommand) -> Vec<InboxEvent> {
     inbox.handle(InboxInput::Command(command), morning())
 }
 
-/// What the rest of the app knows of a selected row that names no branch.
-fn selected_row(row: &str) -> InboxEvent {
+/// What the rest of the app hears of a selected row that names no branch.
+fn selected_row(row: &str, by: SelectedBy) -> InboxEvent {
     InboxEvent::Selected(Some(SelectedRow {
         row: RowId::new(row),
         change: None,
+        by,
     }))
 }
 
@@ -156,19 +160,19 @@ fn change_ref(branch: &str) -> ChangeRef {
 fn listed(view: &InboxView) -> Vec<&str> {
     view.groups
         .iter()
-        .flat_map(|group| &group.rows)
+        .flat_map(|group| group.rows())
         .map(|row| row.title.as_str())
         .collect()
 }
 
 fn rows(view: &InboxView) -> impl Iterator<Item = &RowView> {
-    view.groups.iter().flat_map(|group| &group.rows)
+    view.groups.iter().flat_map(|group| group.rows())
 }
 
 fn selected(view: &InboxView) -> Option<&str> {
     view.groups
         .iter()
-        .flat_map(|group| &group.rows)
+        .flat_map(|group| group.rows())
         .find(|row| row.selected)
         .map(|row| row.id.as_str())
 }
@@ -195,7 +199,7 @@ fn a_snapshot_selects_its_first_row_and_says_so() {
         morning(),
     );
 
-    assert_eq!(events, [selected_row("one")]);
+    assert_eq!(events, [selected_row("one", SelectedBy::Itself)]);
     let view = inbox.view();
     assert_eq!(listed(view), ["one", "two"]);
     assert_eq!(selected(view), Some("one"));
@@ -222,8 +226,7 @@ fn the_rows_under_a_row_are_drawn_as_a_tree() {
 
     let view = inbox.view();
     let guides: Vec<(&str, &[Guide])> = view.groups[0]
-        .rows
-        .iter()
+        .rows()
         .map(|row| (row.title.as_str(), row.guides.as_slice()))
         .collect();
     assert_eq!(
@@ -236,6 +239,297 @@ fn the_rows_under_a_row_are_drawn_as_a_tree() {
             ("under the last", &[Guide::Blank, Guide::LastBranch]),
         ]
     );
+}
+
+/// The lines of the list as they are drawn, each after the columns before it: a folder by its name with `/`, `+` with
+/// how many items it holds while it is collapsed, and `*` when one of them is unread, and a row by its title.
+fn drawn(view: &InboxView) -> Vec<String> {
+    let line = |line: &LineView| match line {
+        LineView::Folder(folder) => {
+            let hidden = match folder.folding {
+                Folding::Expanded => String::new(),
+                Folding::Collapsed => {
+                    let dot = folder.dot.map(|_| " *").unwrap_or_default();
+                    format!(" +{}{dot}", folder.items)
+                }
+            };
+            format!("{}{}/{hidden}", "  ".repeat(folder.depth), folder.name)
+        }
+        LineView::Row(row) => format!("{}{}", "  ".repeat(row.guides.len()), row.title),
+    };
+    let lines = view.groups.iter().flat_map(|group| &group.lines);
+    lines.map(line).collect()
+}
+
+fn in_folders(folders: &[&str], row: Row) -> Row {
+    Row {
+        folders: folders.iter().map(ToString::to_string).collect(),
+        full_title: Some(format!("widgets/{}/{}", folders.join("/"), row.title)),
+        ..row
+    }
+}
+
+/// A factory whose newest item is in the folder `0.19`, with a child from `0.20`, and with a folder in a folder.
+fn with_folders() -> InboxState {
+    let login = Row {
+        children: vec![Row {
+            full_title: Some("widgets/0.20/spike".to_owned()),
+            ..row("0.20/spike")
+        }],
+        ..aged("login", 1, UNREAD)
+    };
+    holding(vec![group(
+        WIDGETS_GROUP,
+        "widgets",
+        vec![
+            aged("docs", 2, READ),
+            in_folders(&["0.19"], aged("main", 5, READ)),
+            in_folders(&["releases", "0.18"], aged("fix", 3, UNREAD)),
+            in_folders(&["0.19"], login),
+            in_folders(&["releases"], aged("notes", 4, READ)),
+        ],
+    )])
+}
+
+fn folder(path: &[&str]) -> InboxCommand {
+    InboxCommand::ToggleFolder {
+        folder: FolderId {
+            group: WIDGETS_GROUP.to_owned(),
+            path: path.iter().map(ToString::to_string).collect(),
+        },
+    }
+}
+
+#[test]
+fn a_folder_is_one_line_above_the_items_in_it_and_stands_where_its_newest_item_does() {
+    let mut inbox = with_folders();
+
+    assert_eq!(
+        drawn(inbox.view()),
+        [
+            "0.19/",
+            "  login",
+            "    0.20/spike",
+            "  main",
+            "docs",
+            "releases/",
+            "  0.18/",
+            "    fix",
+            "  notes",
+        ]
+    );
+    assert_eq!(inbox.view().all, 5, "a folder is no item");
+    assert_eq!(inbox.view().unread, 2);
+
+    let unread = InboxCommand::Show {
+        filter: Filter::Unread,
+    };
+    command(&mut inbox, unread);
+    assert_eq!(
+        drawn(inbox.view()),
+        [
+            "0.19/",
+            "  login",
+            "    0.20/spike",
+            "releases/",
+            "  0.18/",
+            "    fix"
+        ],
+        "each item is judged by itself, and a folder is there for what is listed in it"
+    );
+}
+
+#[test]
+fn a_folder_is_never_selected_and_what_it_collapses_is_passed_over() {
+    let mut inbox = with_folders();
+    assert_eq!(selected(inbox.view()), Some("login"));
+
+    command(&mut inbox, folder(&["releases"]));
+    command(&mut inbox, folder(&["0.19"]));
+    assert_eq!(
+        drawn(inbox.view()),
+        ["0.19/ +2 *", "docs", "releases/ +2 *"],
+        "it says how many items it holds, at any depth, and that one of them is unread"
+    );
+    assert_eq!(
+        inbox.view().groups[0].count,
+        6,
+        "the group counts every row, drawn or not"
+    );
+    assert_eq!(
+        selected(inbox.view()),
+        Some("docs"),
+        "the row that took the place of the one that was collapsed"
+    );
+    assert_eq!(inbox.view().all, 5, "what is collapsed is still listed");
+    command(&mut inbox, InboxCommand::NextRow);
+    assert_eq!(selected(inbox.view()), Some("docs"));
+
+    command(&mut inbox, folder(&["0.19"]));
+    command(&mut inbox, InboxCommand::PreviousRow);
+    assert_eq!(selected(inbox.view()), Some("main"));
+
+    command(&mut inbox, folder(&["releases"]));
+    command(&mut inbox, InboxCommand::NextRow);
+    command(&mut inbox, InboxCommand::NextRow);
+    assert_eq!(
+        selected(inbox.view()),
+        Some("fix"),
+        "the keys go from `docs` past the lines of two folders"
+    );
+}
+
+#[test]
+fn a_search_finds_a_row_by_its_folder_and_looks_into_a_collapsed_one() {
+    let mut inbox = with_folders();
+    command(&mut inbox, folder(&["0.19"]));
+    let mut searched = |query: &str| {
+        let query = query.to_owned();
+        command(&mut inbox, InboxCommand::Search { query });
+        drawn(inbox.view())
+    };
+
+    let in_0_19 = ["0.19/", "  login", "    0.20/spike", "  main"];
+    assert_eq!(searched("0.19"), in_0_19);
+    assert_eq!(searched("widgets/0.19/login"), in_0_19[..3]);
+    assert_eq!(searched("widgets/0.20/spike"), in_0_19[..3]);
+    assert_eq!(
+        searched("releases fix"),
+        ["releases/", "  0.18/", "    fix"]
+    );
+}
+
+#[test]
+fn a_collapsed_folder_with_nothing_unread_in_it_has_no_dot() {
+    let mut inbox = holding(vec![group(
+        WIDGETS_GROUP,
+        "widgets",
+        vec![
+            aged("docs", 1, UNREAD),
+            in_folders(&["0.19"], aged("main", 2, READ)),
+        ],
+    )]);
+
+    command(&mut inbox, folder(&["0.19"]));
+
+    assert_eq!(drawn(inbox.view()), ["docs", "0.19/ +1"]);
+}
+
+#[test]
+fn a_search_that_ends_expands_the_folders_around_the_row_it_is_on() {
+    let cleared = InboxCommand::Search {
+        query: String::new(),
+    };
+    for ending in [InboxCommand::CloseSearch, cleared] {
+        let mut inbox = with_folders();
+        command(&mut inbox, folder(&["0.19"]));
+        command(&mut inbox, folder(&["releases", "0.18"]));
+        command(&mut inbox, folder(&["releases"]));
+        let query = "fix".to_owned();
+        command(&mut inbox, InboxCommand::Search { query });
+        assert_eq!(selected(inbox.view()), Some("fix"));
+
+        let ended = command(&mut inbox, ending);
+
+        assert!(
+            !ended
+                .iter()
+                .any(|event| matches!(event, InboxEvent::Selected(_))),
+            "the selection stays: {ended:?}"
+        );
+        assert_eq!(selected(inbox.view()), Some("fix"));
+        assert_eq!(
+            drawn(inbox.view()),
+            [
+                "0.19/ +2 *",
+                "docs",
+                "releases/",
+                "  0.18/",
+                "    fix",
+                "  notes",
+            ],
+            "and what I collapsed elsewhere stays collapsed"
+        );
+    }
+}
+
+#[test]
+fn a_selected_row_that_comes_into_a_collapsed_folder_expands_it() {
+    let scratch = || aged("scratch", 1, READ);
+    let main = || in_folders(&["0.19"], aged("main", 2, READ));
+    let mut inbox = holding(vec![group(
+        WIDGETS_GROUP,
+        "widgets",
+        vec![scratch(), main()],
+    )]);
+    command(&mut inbox, folder(&["0.19"]));
+    assert_eq!(selected(inbox.view()), Some("scratch"));
+
+    let adopted = vec![in_folders(&["0.19"], scratch()), main()];
+    let events = inbox.handle(
+        InboxInput::Review(group_changed(
+            SECOND_REVISION,
+            group(WIDGETS_GROUP, "widgets", adopted),
+        )),
+        morning(),
+    );
+
+    assert_eq!(events, []);
+    assert_eq!(selected(inbox.view()), Some("scratch"));
+    assert_eq!(drawn(inbox.view()), ["0.19/", "  scratch", "  main"]);
+}
+
+#[test]
+fn a_selection_that_a_collapsed_folder_moves_is_not_mine_until_i_select_it() {
+    let mut inbox = with_folders();
+    let main = InboxCommand::SelectRow {
+        row: RowId::new("main"),
+    };
+    assert_eq!(
+        command(&mut inbox, main),
+        [selected_row("main", SelectedBy::Me)]
+    );
+
+    assert_eq!(
+        command(&mut inbox, folder(&["0.19"])),
+        [selected_row("notes", SelectedBy::Itself)]
+    );
+    let notes = || InboxCommand::SelectRow {
+        row: RowId::new("notes"),
+    };
+    assert_eq!(
+        command(&mut inbox, notes()),
+        [selected_row("notes", SelectedBy::Me)]
+    );
+    assert_eq!(command(&mut inbox, notes()), [], "it is said once");
+}
+
+#[test]
+fn the_strip_and_the_crumbs_say_the_whole_place_of_a_row_in_a_folder() {
+    let mut inbox = with_folders();
+    let strip = inbox.view().strip.clone().expect("a row is selected");
+    assert_eq!(strip.title, "widgets/0.19/login");
+    assert_eq!(strip.full_title, None, "it is said once");
+    assert_eq!(inbox.view().crumbs, ["Inbox", "widgets", "0.19", "login"]);
+
+    let with_pull_request = Row {
+        attachments: vec![Attachment::PullRequest(pull_request(
+            LOGIN_PULL_REQUEST,
+            "Add the form",
+            "robin",
+        ))],
+        ..in_folders(&["0.19"], row("login"))
+    };
+    inbox.handle(
+        InboxInput::Review(group_changed(
+            SECOND_REVISION,
+            group(WIDGETS_GROUP, "widgets", vec![with_pull_request]),
+        )),
+        morning(),
+    );
+    let strip = inbox.view().strip.clone().expect("a row is selected");
+    assert_eq!(strip.title, "Add the form");
+    assert_eq!(strip.full_title.as_deref(), Some("widgets/0.19/login"));
 }
 
 #[test]
@@ -527,7 +821,7 @@ fn a_search_keeps_the_items_that_have_every_word_in_any_order() {
             .view()
             .groups
             .iter()
-            .flat_map(|group| &group.rows)
+            .flat_map(|group| group.rows())
             .map(|row| row.title.clone())
             .collect::<Vec<_>>()
     };
@@ -708,17 +1002,25 @@ fn closing_a_search_puts_the_keys_back_in_the_list() {
 #[test]
 fn the_selection_that_moves_is_said_once_with_the_change_that_its_row_names() {
     let mut inbox = holding(login_and_scratch());
-    let login = InboxEvent::Selected(Some(SelectedRow {
-        row: RowId::new(LOGIN),
-        change: Some(change_ref("feat/login")),
-    }));
+    let login = || {
+        InboxEvent::Selected(Some(SelectedRow {
+            row: RowId::new(LOGIN),
+            change: Some(change_ref("feat/login")),
+            by: SelectedBy::Me,
+        }))
+    };
 
+    assert_eq!(
+        command(&mut inbox, InboxCommand::PreviousRow),
+        [login()],
+        "it was selected by itself, and now by me"
+    );
     assert_eq!(command(&mut inbox, InboxCommand::PreviousRow), []);
     assert_eq!(
         command(&mut inbox, InboxCommand::NextRow),
-        [selected_row(STACKED_ON_LOGIN)]
+        [selected_row(STACKED_ON_LOGIN, SelectedBy::Me)]
     );
-    assert_eq!(command(&mut inbox, InboxCommand::PreviousRow), [login]);
+    assert_eq!(command(&mut inbox, InboxCommand::PreviousRow), [login()]);
 }
 
 #[test]
@@ -753,6 +1055,7 @@ fn a_selected_row_that_comes_to_name_a_change_is_said_again_and_so_is_a_selectio
         [InboxEvent::Selected(Some(SelectedRow {
             row: RowId::new(SCRATCH),
             change: Some(change_ref("feat/scratch")),
+            by: SelectedBy::Itself,
         }))]
     );
 
@@ -795,7 +1098,7 @@ fn a_pull_request_on_a_row_that_names_no_branch_is_in_no_repository_that_the_row
         morning(),
     );
 
-    assert_eq!(events, [selected_row(SCRATCH)]);
+    assert_eq!(events, [selected_row(SCRATCH, SelectedBy::Itself)]);
     assert_eq!(
         inbox.view().strip.as_ref().and_then(|strip| strip.number),
         Some(7),
@@ -924,6 +1227,7 @@ fn display_options_show_only_the_items_with_a_pull_request_and_say_what_changed(
             InboxEvent::Selected(Some(SelectedRow {
                 row: RowId::new("has one under it"),
                 change: None,
+                by: SelectedBy::Itself,
             })),
         ]
     );
@@ -1004,8 +1308,7 @@ fn a_row_shows_what_it_has_attached_and_nothing_it_lacks() {
 
     let view = inbox.view();
     let shown: Vec<_> = view.groups[0]
-        .rows
-        .iter()
+        .rows()
         .map(|row| {
             (
                 row.title.as_str(),
@@ -1362,7 +1665,7 @@ fn the_fixtures_are_an_inbox_as_review_states_one() {
     let mut names: Vec<&str> = view
         .groups
         .iter()
-        .flat_map(|group| &group.rows)
+        .flat_map(|group| group.rows())
         .map(|row| row.id.as_str())
         .collect();
     let rows = names.len();

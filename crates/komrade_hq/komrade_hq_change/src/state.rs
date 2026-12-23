@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use komrade_control_api::{Revision, RunId, StreamMessage};
-use komrade_hq_shell::{ChangeRef, FilePath, Focus, Hint, RowId, UnreadCounts};
+use komrade_hq_shell::{ChangeRef, FilePath, Focus, Hint, RowId, SelectedBy, UnreadCounts};
 use komrade_review_api::{
     ChangeContent, ChangeFiles, ContentChange, FetchFailure, Heads, HeadsNow, ReadState,
 };
@@ -54,8 +54,9 @@ impl Subject {
 /// What reaches the state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChangeInput {
-    /// Show what `Subject` changes.
-    Show(Subject),
+    /// Show what `subject` changes. Showing a change that I selected opens it, which reads it. One that the
+    /// selection came to by itself is only shown.
+    Show { subject: Subject, by: SelectedBy },
     /// The stream of `change` brought a message. A message is far larger than any other input, so it is kept
     /// apart.
     Content {
@@ -248,6 +249,8 @@ impl Held {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangeState {
     subject: Subject,
+    /// Who selected the change that is shown.
+    selected_by: SelectedBy,
     /// What each change holds, by what names it, as far as its stream said it.
     /// It stays when the window looks elsewhere, so a change that is shown again is there at once.
     held: BTreeMap<ChangeRef, Held>,
@@ -309,6 +312,7 @@ impl ChangeState {
     pub fn with_options(options: ChangeOptions) -> Self {
         Self {
             subject: Subject::Nothing,
+            selected_by: SelectedBy::Itself,
             held: BTreeMap::new(),
             file: None,
             diff_style: DiffStyle::default(),
@@ -335,9 +339,18 @@ impl ChangeState {
     pub fn handle(&mut self, input: ChangeInput) -> Vec<ChangeEvent> {
         let mut events = Vec::new();
         match input {
-            ChangeInput::Show(subject) => {
-                if subject.change() != self.subject.change() {
-                    self.opening = subject.change().cloned();
+            ChangeInput::Show { subject, by } => {
+                let is_another = subject.change() != self.subject.change();
+                match by {
+                    SelectedBy::Me if is_another || self.selected_by == SelectedBy::Itself => {
+                        self.opening = subject.change().cloned();
+                        self.selected_by = by;
+                    }
+                    SelectedBy::Itself if is_another => {
+                        self.opening = None;
+                        self.selected_by = by;
+                    }
+                    SelectedBy::Me | SelectedBy::Itself => {}
                 }
                 if subject != self.subject {
                     // A row opens on its first file, at the start of its lines.

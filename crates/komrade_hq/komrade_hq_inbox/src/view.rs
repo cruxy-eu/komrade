@@ -4,13 +4,16 @@ use komrade_hq_shell::RowId;
 use komrade_kernel::SessionId;
 use komrade_review_api::{Checks, Concern, Group, ReadState, Row, Source};
 
-use crate::arrange::{self, Attached, ChangedIn, DisplayOptions, Filter, Listing, Show};
+use crate::arrange::{
+    self, Attached, ChangedIn, DisplayOptions, Filter, FolderId, Folding, Line, Listing, Show,
+};
 use crate::state::{InboxState, LEFT_OUT, Menu, SelectedRow};
 
 /// The inbox as the window shows it: the list, and the selected row above the code.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InboxView {
-    /// Where the selection is, from the inbox down: `Inbox`, the title of its group, and its number or its title.
+    /// Where the selection is, from the inbox down: `Inbox`, the title of its group, the folders of its item, and its
+    /// number or its title.
     pub crumbs: Vec<String>,
     /// The selected row on one line, or nothing while no row is selected.
     pub strip: Option<Strip>,
@@ -76,12 +79,46 @@ pub enum Empty {
     NoneKept,
 }
 
-/// One group of the list, with its rows in the order they are drawn.
+/// One group of the list, with its lines in the order they are drawn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroupView {
     pub id: String,
     pub title: Option<String>,
-    pub rows: Vec<RowView>,
+    /// How many rows it lists, also the ones in a collapsed folder.
+    pub count: usize,
+    pub lines: Vec<LineView>,
+}
+
+impl GroupView {
+    /// Its rows, without the lines of its folders.
+    pub fn rows(&self) -> impl Iterator<Item = &RowView> {
+        self.lines.iter().filter_map(|line| match line {
+            LineView::Row(row) => Some(row),
+            LineView::Folder(_) => None,
+        })
+    }
+}
+
+/// One line under the title of a group.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LineView {
+    Folder(FolderView),
+    Row(RowView),
+}
+
+/// A folder, above what is in it. It is no row: it is never selected, and has nothing to read or to open of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderView {
+    pub id: FolderId,
+    /// Its own name, without the folders it is in.
+    pub name: String,
+    /// How many folders it is in.
+    pub depth: usize,
+    pub folding: Folding,
+    /// How many of the listed items are in it, at any depth.
+    pub items: usize,
+    /// The dot of a collapsed folder with an unread row in it. An expanded one has none: the rows show their own.
+    pub dot: Option<Dot>,
 }
 
 /// One row of the list. It shows what the row has attached, and nothing it lacks.
@@ -89,7 +126,8 @@ pub struct GroupView {
 pub struct RowView {
     pub id: RowId,
     pub selected: bool,
-    /// The lines of the tree before the row, one for each row it is under. A row of a group has none.
+    /// The columns before the row: a blank one for each folder it is in, and a line of the tree for each row it is
+    /// under.
     pub guides: Vec<Guide>,
     pub icon: RowIcon,
     /// The number of its pull request.
@@ -184,8 +222,10 @@ pub struct Strip {
     pub icon: RowIcon,
     /// The number of its pull request.
     pub number: Option<u64>,
-    /// The title of its pull request, or of the row when it has none.
+    /// The title of its pull request, or what the row is called alone when it has none.
     pub title: String,
+    /// What the row is called alone, `widgets/0.19/login`, when `title` is the one of its pull request.
+    pub full_title: Option<String>,
     pub checks: Option<ChecksView>,
     pub draft: bool,
     /// Why its pull request concerns me.
@@ -230,16 +270,16 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
     };
     let selected = inbox.selected().and_then(|selected| {
         listed.iter().find_map(|(group, items)| {
-            items
-                .iter()
-                .flat_map(|item| arrange::with_rows_under(item))
-                .find(|row| row.id == selected)
-                .map(|row| (*group, row))
+            items.iter().find_map(|item| {
+                let mut rows = arrange::with_rows_under(item).into_iter();
+                let row = rows.find(|row| row.id == selected)?;
+                Some(Selected { group, item, row })
+            })
         })
     });
     let view = InboxView {
         crumbs: crumbs(selected),
-        strip: selected.map(|(_, row)| strip(row)),
+        strip: selected.map(|selected| strip(selected.row)),
         filter: inbox.filter(),
         unread: items_under(Filter::Unread),
         all: items_under(Filter::All),
@@ -261,17 +301,28 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
         empty,
         sources: inbox.inbox().sources.clone(),
     };
-    let selected = selected.map(|(_, row)| SelectedRow {
+    let selected = selected.map(|Selected { row, .. }| SelectedRow {
         row: RowId::new(&row.id),
         change: row.change_ref(),
+        by: inbox.selected_by(),
     });
     (view, selected)
 }
 
-fn crumbs(selected: Option<(&Group, &Row)>) -> Vec<String> {
+/// The selected row, and where it is.
+#[derive(Clone, Copy)]
+struct Selected<'a> {
+    group: &'a Group,
+    /// The item it is, or is under.
+    item: &'a Row,
+    row: &'a Row,
+}
+
+fn crumbs(selected: Option<Selected<'_>>) -> Vec<String> {
     let mut crumbs = vec!["Inbox".to_owned()];
-    if let Some((group, row)) = selected {
+    if let Some(Selected { group, item, row }) = selected {
         crumbs.extend(group.title.clone());
+        crumbs.extend(item.folders.iter().cloned());
         crumbs.push(match row.pull_request() {
             Some(pull_request) => format!("#{}", pull_request.number),
             None => row.title.clone(),
@@ -281,17 +332,47 @@ fn crumbs(selected: Option<(&Group, &Row)>) -> Vec<String> {
 }
 
 fn group_view(group: &Group, items: &[&Row], listing: Listing<'_>) -> GroupView {
-    let mut rows = Vec::new();
-    for item in items {
-        let first = rows.len();
-        draw(item, &[], listing.selected, &mut rows);
-        rows[first].outside = listing.found_outside(item);
+    let mut lines = Vec::new();
+    for line in arrange::lines(group, items, listing) {
+        match line {
+            Line::Folder {
+                id,
+                depth,
+                folding,
+                items,
+            } => lines.push(LineView::Folder(FolderView {
+                name: id.path.last().cloned().unwrap_or_default(),
+                id,
+                depth,
+                folding,
+                items: items.len(),
+                dot: (folding == Folding::Collapsed && rows_of(&items).any(arrange::is_unread))
+                    .then_some(Dot { new: None }),
+            })),
+            Line::Item { item, depth } => {
+                let mut rows = Vec::new();
+                draw(
+                    item,
+                    &vec![Guide::Blank; depth],
+                    listing.selected,
+                    &mut rows,
+                );
+                rows[0].outside = listing.found_outside(item);
+                lines.extend(rows.into_iter().map(LineView::Row));
+            }
+        }
     }
     GroupView {
         id: group.id.clone(),
         title: group.title.clone(),
-        rows,
+        count: rows_of(items).count(),
+        lines,
     }
+}
+
+/// Each of `items` with every row under it.
+fn rows_of<'a>(items: &[&'a Row]) -> impl Iterator<Item = &'a Row> {
+    items.iter().flat_map(|item| arrange::with_rows_under(item))
 }
 
 /// Adds `row` and the rows under it to `rows`. `guides` are the columns of the tree before `row`.
@@ -365,13 +446,15 @@ fn checks(checks: Checks) -> Option<ChecksView> {
 
 fn strip(row: &Row) -> Strip {
     let pull_request = row.pull_request();
+    let full_title = row.full_title.clone();
     Strip {
         icon: icon(row),
         number: pull_request.map(|pull_request| pull_request.number),
-        title: pull_request.map_or_else(
-            || row.title.clone(),
-            |pull_request| pull_request.title.clone(),
-        ),
+        title: match pull_request {
+            Some(pull_request) => pull_request.title.clone(),
+            None => full_title.clone().unwrap_or_else(|| row.title.clone()),
+        },
+        full_title: full_title.filter(|_| pull_request.is_some()),
         checks: pull_request.and_then(|pull_request| checks(pull_request.checks)),
         draft: pull_request.is_some_and(|pull_request| pull_request.draft),
         concern: pull_request.and_then(|pull_request| pull_request.concern),

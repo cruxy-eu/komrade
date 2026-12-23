@@ -324,12 +324,27 @@ gmq
 | A row of a group | Is |
 |---|---|
 | Its group | The [factory](workspaces.md#factory) of the workspace. |
-| Its title | The name of the workspace in its factory: `fix-inbox`. |
-| Attached | The workspace, and for each repository it touches its worktree and every branch of its stack, each with its base, and which branch is checked out. |
-| Under another row | When the workspace has a parent workspace: it was stacked on it, or dispatched from it. |
+| Its folders | The [folders](workspaces.md#folders) of its address, the outermost first: `0.19`. |
+| Its title | The name of the workspace in its folder, `authz`: a row says what the lines above it do not say. Under a parent from another folder it starts with its own, `0.20/spike`. |
+| Its full title | Its address, `platform/0.19/authz`, for wherever the row stands alone. |
+| Attached | Its worktree, its sessions, and the branch it has checked out, with its base. |
+| Under another row | When the workspace has a parent workspace, which it was stacked on or dispatched from, and else when a session of another one started a session of it. |
 | With each branch, for review | The head commit of the branch, the date of that commit, and where git finds it: the git directory of its clone, and the ref. |
 
 - **One row for a workspace**, however many sessions it has, and also with none.
+- **A folder is no row and no item.**
+  It is there because an item is in it, so there is none without one.
+  It has no read state, no session and no pull request, and each workspace in it is an item by itself.
+- **A workspace of several repositories has a row under it for each**, called as the repository, with its worktree, its branch, its pull request and its read state.
+  Its own row has its directory and its sessions, and names no branch: a row has one branch and one read state.
+  The rows under it list no stack.
+- **The row keeps its name when a worktree is adopted**: it is named after the directory, so my selection stays, and the read mark is the change's.
+  Where somebody else's checkout is in the directory of a workspace, that one keeps the name and a row of its own.
+- **An archived workspace has no row**, and its children are listed where they would be without it.
+  Its worktree does not come back as a loose one, also while the overview still has it: with a factory, a worktree whose directory is gone has no row.
+- **A worktree of a factory that is not adopted is listed in the factory too**, in its folder.
+  One that is inside the directory of a workspace has a row beside it, `main/nested`.
+- **A workspace that is not finished says so in a badge**: `being made`, `being removed` or `not finished`.
 - **A workspace has one change for each branch of its stack, in each repository it touches.**
   A change is joined to a workspace by its repository and its branch, as a change is joined to any row.
   A workspace of three repositories names a branch in each, and each is a change of its own, with a stack of its own.
@@ -347,8 +362,12 @@ gmq
 - **The head of a branch is read in the git directory of its clone**: a ref and a commit for each worktree.
   No working tree is read.
 
-Until the feature exists, `CheckoutReporter` states the rows: one for each worktree that the daemon's overview knows, in the group of its project of `[projects.*]`, with the branch a session was started from as its base.
-It states them when the data of the overview changed, and reads what happens in a session from tmux itself.
+Today the daemon's `CheckoutReporter` states the rows: it is told the tree of the workspaces, and reads the sessions and the heads itself.
+A worktree that is in no factory is a row as before the factories: in the group of its project of `[projects.*]`, or of its directory.
+Without a factory every row is one of those.
+When the daemon starts, its first statement may come before it knows the factories: a row then moves once from the group of its project to its factory.
+It states them when the tree or the data of the overview changed, and reads what happens in a session from tmux itself.
+Until [step A6](../plan.md#a6-the-clients) a session is an attachment of its workspace and no row, one in a plain directory is not listed, a worktree that is not adopted is listed once the overview knows it, and the row of a workspace attaches the branch that is checked out alone.
 
 ### What the sessions state
 
@@ -379,7 +398,9 @@ It states the sessions of each machine, each with its place, its name, its agent
   Each is a row with its branch and its pull request attached, called by the title of its pull request, or by its branch.
 - **A row that names a branch of a stack gets the [position](#stack) of that branch.**
   It says which rows under an item are below it and which are stacked on it: no badge does.
-- **A row that is stated under another and names a branch of that stack is listed under that branch.**
+- **A row that is stated under an item, at any depth, and names a branch of its stack is the row of that branch.**
+  So a branch is listed once under an item, and by the name of the workspace that has it.
+  Of several rows that name one branch the first is that row, and the others are listed under it.
 - **A row that names a branch gets its [read state](#read-state).**
 - **An item gets its [last activity](#the-last-activity-of-an-item).**
 - **Showing only the items that have a pull request is a filter of the app**, and no part of the data.

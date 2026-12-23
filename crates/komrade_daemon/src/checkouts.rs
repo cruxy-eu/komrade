@@ -2,6 +2,7 @@
 //!
 //! [`CheckoutReporter`] states a row for every worktree that the overview knows, as the session picker lists them:
 //! under its project, with its sessions and the branch it has checked out attached.
+//! The checkouts of a workspace are the row of that workspace instead, in its factory: see [`rows`](crate::rows).
 //! It searches nothing itself: it reads the workspace cache and the session registry, as the overview does,
 //! when it is first followed and again each time the overview says that what it knows changed.
 //! With each branch it states the commit that the branch is at and the date of that commit, read with gitoxide in
@@ -13,35 +14,57 @@ use std::sync::Arc;
 
 use komrade_api_spec::Event;
 use komrade_git::{GitBackend, GitoxideBackend};
-use komrade_kernel::{RemoteUrlError, Repository, SessionId};
+use komrade_kernel::{RemoteUrlError, Repository, SessionId, WorkspaceAddress};
 use komrade_machine::workspace::{ProjectDir, Workspace, WorkspaceCache, WorkspaceWorktree};
 use komrade_machine::{Client, DefaultContext, ListSessionsOpts, SessionEntry};
 use komrade_review::{BranchName, ChangeId, CommitId, FetchSource, LocalHead, Timestamp};
 use komrade_review_inbox::{
     Attachment, GroupId, RowId, RowSource, RowsStated, StatedGroup, StatedRow,
 };
+use komrade_session::Place;
 use komrade_tmux::TmuxSession;
+use komrade_workspaces::{Contents, FoundWorktree, Tree};
 use tokio::sync::Mutex;
-use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::{broadcast, watch};
 
 use crate::events::EventBus;
+use crate::rows::{Known, with_workspaces};
 
 /// The worktrees and sessions of this machine, as rows that review follows.
 ///
-/// It works when the overview's data changed, and at no other moment: it has no timer.
+/// It works when the overview's data changed, or the workspaces are others, and at no other moment: it has no timer.
 /// While nobody reads the overview nothing refreshes that data, so what it stated last stays as it was.
 /// Whatever else comes to tell that a session started or went has only to wake [`next`](RowSource::next):
 /// review and the inbox take the next set as they take this one.
 pub struct CheckoutReporter {
     client: Arc<Client<DefaultContext>>,
     cache: Arc<WorkspaceCache>,
+    workspaces: WorkspaceRows,
     watch: Mutex<Watch>,
+}
+
+/// Where the rows learn which workspaces there are: whoever hears the tree states it here.
+#[derive(Clone)]
+pub struct WorkspaceRows(watch::Sender<Arc<Tree>>);
+
+impl WorkspaceRows {
+    pub(crate) fn state(&self, tree: Tree) {
+        self.0.send_replace(Arc::new(tree));
+    }
+
+    /// One that no source of rows reads, with what it was last told.
+    #[cfg(test)]
+    pub(crate) fn told() -> (Self, watch::Receiver<Arc<Tree>>) {
+        let (rows, told) = watch::channel(Arc::default());
+        (Self(rows), told)
+    }
 }
 
 /// What the reporter keeps between two sets.
 struct Watch {
     changed: broadcast::Receiver<Event>,
+    workspaces: watch::Receiver<Arc<Tree>>,
     /// Whether a set was stated: the first one waits for nothing.
     stated: bool,
     origins: Origins,
@@ -69,20 +92,22 @@ impl Origins {
 
 /// A session, as far as a row says something of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct LivingSession {
-    id: SessionId,
+pub(crate) struct LivingSession {
+    pub(crate) id: SessionId,
     /// The name of its tmux session, as tmux and the session picker show it.
-    name: String,
+    pub(crate) name: String,
+    /// The workspace that is its place, when its record says one.
+    pub(crate) workspace: Option<WorkspaceAddress>,
     /// The worktree it lives in, as the workspace cache names it.
-    worktree: PathBuf,
+    pub(crate) worktree: PathBuf,
     /// The branch it was started on.
-    branch: String,
+    pub(crate) branch: String,
     /// The branch its worktree was made from.
-    started_from: Option<String>,
+    pub(crate) started_from: Option<String>,
     /// The directory it was started in.
-    started_in: Option<PathBuf>,
+    pub(crate) started_in: Option<PathBuf>,
     /// When it was started, as the registry says.
-    started_at: Timestamp,
+    pub(crate) started_at: Timestamp,
 }
 
 impl CheckoutReporter {
@@ -92,15 +117,23 @@ impl CheckoutReporter {
         cache: Arc<WorkspaceCache>,
         events: &EventBus,
     ) -> Self {
+        let (workspaces, stated) = watch::channel(Arc::default());
         Self {
             client,
             cache,
+            workspaces: WorkspaceRows(workspaces),
             watch: Mutex::new(Watch {
                 changed: events.subscribe(),
+                workspaces: stated,
                 stated: false,
                 origins: Origins::default(),
             }),
         }
+    }
+
+    /// Where it is told of the workspaces. Until it is, every checkout has a row of its own.
+    pub fn workspaces(&self) -> WorkspaceRows {
+        self.workspaces.clone()
     }
 
     /// Reads what the overview knows, and the rows it makes as of the moment before the read.
@@ -121,6 +154,7 @@ impl CheckoutReporter {
         let cache = Arc::clone(&self.cache);
         let client = Arc::clone(&self.client);
         let known = std::mem::take(&mut watch.origins);
+        let tree = Arc::clone(&watch.workspaces.borrow_and_update());
         let read = tokio::task::spawn_blocking(move || {
             let workspace = cache.workspace(Vec::new());
             let sessions: Vec<LivingSession> = entries.iter().filter_map(living).collect();
@@ -128,13 +162,33 @@ impl CheckoutReporter {
             for (clone, error) in origins.refused_since(&known) {
                 tracing::warn!(clone = %clone.display(), %error, "a clone counts as having no repository");
             }
-            let heads = heads(&origins.repositories);
+            let tree = with_real_paths(Tree::clone(&tree));
+            let mut worktrees = still_there(&workspace);
+            let not_in_the_overview: Vec<&FoundWorktree> = of_workspaces(&tree)
+                .filter(|found| !worktrees.contains_key(found.path.as_path()))
+                .filter(|found| found.path.exists())
+                .collect();
+            let mut repositories = origins.repositories.clone();
+            let found: Vec<WorkspaceWorktree> = not_in_the_overview
+                .into_iter()
+                .map(|found| as_the_overview_has_it(found, &mut repositories))
+                .collect();
+            worktrees.extend(found.iter().map(|it| (it.path.as_path(), it)));
+            let heads = heads(&repositories);
             // Without a tmux server no session did anything.
             let tmux = client
                 .pty()
                 .and_then(|backend| backend.sessions().ok())
                 .unwrap_or_default();
-            let rows = rows(&workspace, &sessions, &origins.repositories, &heads, &tmux);
+            let rows = rows(&workspace, &sessions, &repositories, &heads, &tmux);
+            let known = Known {
+                worktrees,
+                sessions: &sessions,
+                repositories: &repositories,
+                heads: &heads,
+                tmux: &tmux,
+            };
+            let rows = with_workspaces(rows, &known, &tree);
             (origins, rows)
         })
         .await;
@@ -156,13 +210,92 @@ impl RowSource for CheckoutReporter {
         let mut watch = self.watch.lock().await;
         loop {
             if watch.stated {
-                changed(&mut watch.changed).await;
+                let Watch {
+                    changed,
+                    workspaces,
+                    ..
+                } = &mut *watch;
+                tokio::select! {
+                    () = self::changed(changed) => {}
+                    // The reporter holds a sender, so they are never the last ones stated.
+                    _ = workspaces.changed() => {}
+                }
             }
             watch.stated = true;
             if let Some(stated) = self.read(&mut watch).await {
                 return stated;
             }
         }
+    }
+}
+
+/// Every checkout that the last search found of a workspace of `tree`.
+fn of_workspaces(tree: &Tree) -> impl Iterator<Item = &FoundWorktree> {
+    let mut pending: Vec<&Contents> = tree.factories.iter().map(|it| &it.contents).collect();
+    let mut found = Vec::new();
+    while let Some(contents) = pending.pop() {
+        found.extend(contents.workspaces.iter().flat_map(|it| &it.worktrees));
+        pending.extend(contents.folders.iter().map(|folder| &folder.contents));
+    }
+    found.into_iter()
+}
+
+/// `tree` with no link in any path, as the overview names its checkouts and the sessions their directories. A path that
+/// is not there stays as it is.
+fn with_real_paths(mut tree: Tree) -> Tree {
+    let real = |path: &mut PathBuf| {
+        if let Ok(resolved) = path.canonicalize() {
+            *path = resolved;
+        }
+    };
+    let mut pending: Vec<&mut Contents> = tree
+        .factories
+        .iter_mut()
+        .map(|it| &mut it.contents)
+        .collect();
+    while let Some(contents) = pending.pop() {
+        for listed in &mut contents.workspaces {
+            listed.directory.iter_mut().for_each(real);
+            listed.of_others.iter_mut().for_each(real);
+            for worktree in &mut listed.worktrees {
+                real(&mut worktree.path);
+            }
+        }
+        for discovered in &mut contents.discovered {
+            real(&mut discovered.worktree.path);
+        }
+        pending.extend(contents.folders.iter_mut().map(|it| &mut it.contents));
+    }
+    tree
+}
+
+/// The checkouts that `workspace` knows and whose directory is there, by that directory. The overview reads them again
+/// only while someone reads it, so it may know one that is gone.
+fn still_there(workspace: &Workspace) -> HashMap<&Path, &WorkspaceWorktree> {
+    worktrees(workspace)
+        .map(|(_, worktree)| (worktree.path.as_path(), worktree))
+        .filter(|(path, _)| path.exists())
+        .collect()
+}
+
+/// `found` in the form of the overview, with the repository of its clone put into `repositories`. Its clone is what git
+/// says now, each time: another checkout may have come at its path, of another clone. One that git cannot read has none.
+fn as_the_overview_has_it(
+    found: &FoundWorktree,
+    repositories: &mut HashMap<PathBuf, Repository>,
+) -> WorkspaceWorktree {
+    let clone = GitoxideBackend::open(Some(&found.path), HashMap::new())
+        .ok()
+        .and_then(|git| git.common_dir().ok());
+    if let (Some(clone), Some(repository)) = (&clone, found.repository()) {
+        repositories.insert(clone.clone(), repository.clone());
+    }
+    WorkspaceWorktree {
+        path: found.path.clone(),
+        branch: found.branch.as_ref().map(ToString::to_string),
+        shell_live: false,
+        build_dirs: None,
+        repository: clone,
     }
 }
 
@@ -200,6 +333,10 @@ fn living(entry: &SessionEntry) -> Option<LivingSession> {
     Some(LivingSession {
         id: session.id.clone(),
         name: session.terminal().to_string(),
+        workspace: match &session.place {
+            Place::Workspace { workspace } => Some(workspace.clone()),
+            Place::Home { .. } | Place::Free => None,
+        },
         worktree,
         branch: session.branch.clone(),
         started_from: session.source_branch.clone(),
@@ -238,9 +375,9 @@ fn origins(workspace: &Workspace, known: &Origins) -> Origins {
 
 /// The commit that a branch of a clone is at, and when that commit was made.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct BranchHead {
-    commit: CommitId,
-    at: Timestamp,
+pub(crate) struct BranchHead {
+    pub(crate) commit: CommitId,
+    pub(crate) at: Timestamp,
 }
 
 /// The head of each branch of each clone in `repositories`, by the clone's git directory and the branch's name,
@@ -302,7 +439,7 @@ fn worktrees(
 }
 
 /// The name of the row of the worktree at `path`.
-fn row_id(path: &Path) -> RowId {
+pub(crate) fn row_id(path: &Path) -> RowId {
     RowId::new(&format!("worktree:{}", path.display()))
 }
 
@@ -315,7 +452,7 @@ fn row_id(path: &Path) -> RowId {
 ///   A session says which branch that one was started from only while its worktree is still on the session's branch.
 /// - It is listed under the worktree of the session that started one of its sessions:
 ///   the registry keeps the directory a session was started in, and a session lives in that directory.
-fn rows(
+pub(crate) fn rows(
     workspace: &Workspace,
     sessions: &[LivingSession],
     repositories: &HashMap<PathBuf, Repository>,
@@ -390,7 +527,7 @@ fn rows(
 }
 
 /// When something last happened in the tmux session `session`, when tmux says.
-fn active_at(session: &TmuxSession) -> Option<Timestamp> {
+pub(crate) fn active_at(session: &TmuxSession) -> Option<Timestamp> {
     let seconds = i64::try_from(session.activity)
         .ok()
         .filter(|seconds| *seconds > 0)?;
@@ -399,7 +536,7 @@ fn active_at(session: &TmuxSession) -> Option<Timestamp> {
 
 /// The commit that the branch `worktree` has checked out is at, with where git finds it: the git directory of its
 /// clone, and the ref of the branch.
-fn local_head(
+pub(crate) fn local_head(
     worktree: &WorkspaceWorktree,
     heads: &HashMap<PathBuf, HashMap<String, BranchHead>>,
 ) -> Option<LocalHead> {
@@ -417,7 +554,7 @@ fn local_head(
 }
 
 /// The branch that `worktree` has checked out, as something attached to its row.
-fn branch(
+pub(crate) fn branch(
     worktree: &WorkspaceWorktree,
     living: &[&LivingSession],
     repositories: &HashMap<PathBuf, Repository>,
@@ -490,6 +627,7 @@ mod tests {
         LivingSession {
             id: SessionId::from(id),
             name: format!("widgets/{id}"),
+            workspace: None,
             worktree: PathBuf::from(worktree),
             branch: "feature/one".to_owned(),
             started_from: Some("main".to_owned()),
@@ -785,6 +923,52 @@ mod tests {
 
         assert_eq!(after.repositories, known());
         assert_eq!(after.refused, HashMap::new());
+    }
+
+    #[test]
+    fn a_checkout_whose_directory_is_gone_is_not_there() {
+        let here = tempfile::tempdir().unwrap();
+        let path = here.path().to_str().unwrap();
+        let gone = here.path().join("gone");
+        let workspace = in_widgets(vec![
+            worktree(path, Some("main")),
+            worktree(gone.to_str().unwrap(), Some("feature/one")),
+        ]);
+
+        let there: Vec<&Path> = still_there(&workspace).into_keys().collect();
+
+        assert_eq!(there, [here.path()]);
+    }
+
+    #[test]
+    fn a_checkout_that_takes_the_place_of_another_is_of_its_own_clone() {
+        let here = tempfile::tempdir().unwrap();
+        let path = here.path().canonicalize().unwrap().join("login");
+        let made = |origin: &str| {
+            std::fs::create_dir(&path).unwrap();
+            komrade_git::command::run_git_at(&path, &["init", "--quiet"]).expect("git runs");
+            FoundWorktree {
+                path: path.clone(),
+                origin: Some(komrade_kernel::RemoteUrl::ssh(&origin.parse().unwrap())),
+                branch: None,
+                kind: komrade_workspaces::WorktreeKind::Linked,
+            }
+        };
+        let clones = here.path().canonicalize().unwrap().join("clone");
+
+        as_the_overview_has_it(&made(WIDGETS), &mut HashMap::new());
+        std::fs::remove_dir_all(&path).unwrap();
+        let linked = made("example.com/acme/gadgets");
+        std::fs::rename(path.join(".git"), &clones).unwrap();
+        std::fs::write(path.join(".git"), format!("gitdir: {}\n", clones.display())).unwrap();
+        let mut repositories = HashMap::new();
+        let read = as_the_overview_has_it(&linked, &mut repositories);
+
+        assert_eq!(read.repository.as_deref(), Some(clones.as_path()));
+        assert_eq!(
+            repositories,
+            HashMap::from([(clones, "example.com/acme/gadgets".parse().unwrap())])
+        );
     }
 
     #[test]

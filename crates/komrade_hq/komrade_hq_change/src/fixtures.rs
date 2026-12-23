@@ -19,7 +19,7 @@ const GIZMOS: &str = "example.com/acme/gizmos";
 const WIDGETS: &str = "example.com/acme/widgets";
 
 /// The diff of each change, by its repository and its branch.
-const PATCHES: [(&str, &str, &str); 11] = [
+const PATCHES: [(&str, &str, &str); 13] = [
     (
         GADGETS,
         "feature/api/operations",
@@ -74,6 +74,16 @@ const PATCHES: [(&str, &str, &str); 11] = [
         WIDGETS,
         "docs/release-notes",
         include_str!("../fixtures/notes.patch"),
+    ),
+    (
+        GIZMOS,
+        "fix/links",
+        include_str!("../fixtures/links-gizmos.patch"),
+    ),
+    (
+        WIDGETS,
+        "fix/links",
+        include_str!("../fixtures/links-widgets.patch"),
     ),
 ];
 

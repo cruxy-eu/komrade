@@ -11,8 +11,8 @@ use komrade_hq_change::{
 };
 use komrade_hq_inbox::{InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView};
 use komrade_hq_shell::{
-    ChangeRef, Connection, Focus, Hint, Refreshing, Refusal, Shell, ShellCommand, ShellEffect,
-    ShellInput, Stream, Timestamp, UnreadCounts, command_for, in_order,
+    ChangeRef, Connection, Focus, Hint, Refreshing, Refusal, SelectedBy, Shell, ShellCommand,
+    ShellEffect, ShellInput, Stream, Timestamp, UnreadCounts, command_for, in_order,
 };
 
 use komrade_kernel::SessionId;
@@ -113,6 +113,7 @@ pub fn route(event: Event) -> Vec<Routed> {
     match event {
         Event::Inbox(InboxEvent::Selected(selected)) => {
             let looked = selected.as_ref().and_then(|row| row.change.clone());
+            let by = selected.as_ref().map_or(SelectedBy::Itself, |row| row.by);
             let subject = match selected {
                 None => Subject::Nothing,
                 Some(selected) => match selected.change {
@@ -125,7 +126,7 @@ pub fn route(event: Event) -> Vec<Routed> {
             };
             // The change shows what it holds of the row, and the window looks at the change that the row names.
             vec![
-                Routed::Change(ChangeInput::Show(subject)),
+                Routed::Change(ChangeInput::Show { subject, by }),
                 Routed::Shell(ShellInput::Looked(looked)),
             ]
         }

@@ -170,7 +170,7 @@ flowchart LR
   The app listens to no event of the daemon: it follows streams.
 
 Today what review shows does not come over the bus: a source of rows and the feed of a forge are contracts, streams that the edge follows.
-`komrade_daemon` fills the first with the worktrees and sessions that its overview knows, as its `CheckoutReporter`: one statement, which review's server reads twice, as the branches for review and as the rows for the inbox.
+`komrade_daemon` fills the first as its `CheckoutReporter`, with the workspaces of the tree it is told and the worktrees and sessions that its overview knows: one statement, which review's server reads twice, as the branches for review and as the rows for the inbox.
 In the target, `workspaces` states the tree of each factory as its events, and `sessions` the sessions of each machine, and the host's `match` maps them into the inputs of review and of the inbox, so no feature names another: see [the routes](#the-routes).
 
 Whatever states something states the whole of it, with its moment.
@@ -225,7 +225,7 @@ Every other event goes to the journal, or to nobody.
 |---|---|---|---|
 | `DirectoryStated`: the fleet directory changed | `fleet` | `workspaces` | The workspaces know every factory that this machine is the hub of, with its directory. It is whole, so a later one makes up for one that was missed. As the daemon starts, the host reads the directory from the fleet, and hands it over before anything is served. Built. |
 | `TreeStated`: the tree of the factories changed | `workspaces` | `sessions` | The sessions know which directory is which workspace, and keep the place of a session whose worktree was adopted. Built. |
-| `TreeStated`: the tree of the factories changed | `workspaces` | `review` | Review hears the branches of each workspace and their heads, as `BranchesStated`, and its inbox states a row for each workspace, with the branches of its stack. This replaces the daemon's own `CheckoutReporter`. |
+| `TreeStated`: the tree of the factories changed | `workspaces` | `review` | Review hears the branches of each workspace and their heads, as `BranchesStated`, and its inbox states a row for each workspace. Built through the daemon's own `CheckoutReporter`, which is told the tree, reads the heads, and states the rows and the branches in one statement. |
 | `SessionsStated`: the sessions of this machine changed | `sessions` | `review` | Its inbox lists each session under the row of its workspace, with its agent and its status, and works out the [roll-up](../domains/sessions.md#status) of the workspace. A free session is listed apart. Review hears nothing of it: a session names no branch. |
 | `WorkspaceMade`, with a first session | `workspaces` | `sessions` | The machine of the workspace starts that session in its directory, with the agent, the model and the brief it names. Built for my shell. When the event is lost the workspace has no session, and opening it starts one. Before a first session has a brief, in [step B1](../plan.md#b1-hooks-and-status), it must not get lost. |
 | `WorkspaceArchived`, `WorkspaceRemoved` | `workspaces` | `sessions` | The sessions that were started in it meanwhile end. The others ended before its worktrees went, through [a contract](#six-ways-one-part-tells-another). Built. |

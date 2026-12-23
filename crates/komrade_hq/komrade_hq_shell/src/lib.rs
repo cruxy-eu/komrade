@@ -13,6 +13,7 @@
 //! | [`Refreshing`], [`REFRESH_SHOWN_FOR`] | Whether a refresh that was asked waits for the sources, and how long it shows so at most. |
 //! | [`Screen`] | A screen of the app. There is one. |
 //! | [`UnreadCounts`] | Which head of a change counts as unread, which both streams are followed with. |
+//! | [`SelectedBy`] | Whether I selected a row or the selection came to it by itself. |
 //! | [`Stream`], [`Connection`], [`Refusal`] | A live stream that the app follows, the inbox or the change that the window looks at, how it stands, and why it did not open. |
 //! | [`RowId`], [`ChangeRef`], [`PullRequestRef`], [`FilePath`] | What names a row, a change, a pull request and a file of a change, for whatever one feature tells another. |
 //! | [`Focus`] | Where the keys go. |
@@ -39,6 +40,6 @@ pub mod words;
 pub use keymap::{Binding, Focus, Hint, HintKind, command_for, in_order};
 pub use names::{ChangeRef, FilePath, PullRequestRef, RowId};
 pub use shell::{
-    Connection, KEYMAP, REFRESH_SHOWN_FOR, Refreshing, Refusal, Screen, Shell, ShellCommand,
-    ShellEffect, ShellInput, Stream, Timestamp, UnreadCounts,
+    Connection, KEYMAP, REFRESH_SHOWN_FOR, Refreshing, Refusal, Screen, SelectedBy, Shell,
+    ShellCommand, ShellEffect, ShellInput, Stream, Timestamp, UnreadCounts,
 };

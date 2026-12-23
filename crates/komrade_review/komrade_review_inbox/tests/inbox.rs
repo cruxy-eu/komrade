@@ -265,7 +265,7 @@ acme/widgets (project:widgets)
 }
 
 #[test]
-fn a_row_under_another_is_listed_under_the_branch_of_the_stack_that_it_names() {
+fn a_row_under_another_is_the_row_of_the_branch_of_the_stack_that_it_names() {
     let scene = Scene::new();
     let widgets = scene.widgets();
     let mut desk = Scene::desk();
@@ -315,10 +315,171 @@ Sessions: current at 2026-11-30T09:00:00Z
 Example: current at 2026-11-30T09:00:00Z
 acme/widgets (project:widgets)
   feature/one | session widgets/one (a1b2c3d4) | worktree /work/widgets/feature/one | branch feature/one onto main | pr #1 | stack 1/2
-    feature/two | branch feature/two onto feature/one | stack 2/2
-      an agent | branch feature/two onto feature/one | stack 2/2
+    an agent | branch feature/two onto feature/one | stack 2/2
     a note
 "
+    );
+}
+
+#[test]
+fn an_item_is_in_its_folders_and_a_row_under_it_is_where_the_item_is() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut desk = Scene::desk();
+    let in_folders = |branch: &str, folders: &[&str]| StatedRow {
+        folders: folders.iter().map(ToString::to_string).collect(),
+        full_title: Some(format!("widgets/{}/{branch}", folders.join("/"))),
+        ..scene.worktree(&widgets, branch)
+    };
+    let main = in_folders("main", &["0.19"]);
+    let login = in_folders("login", &["0.19"]);
+    let from_another_folder = StatedRow {
+        parent: Some(login.id.clone()),
+        ..in_folders("spike", &["0.20"])
+    };
+    let deeper = in_folders("fix", &["releases", "0.18"]);
+
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(0, vec![main, login, from_another_folder, deeper]),
+        scene.at(0),
+    );
+    desk.handle(
+        Input::Delivered(scene.delivery(vec![
+            scene.pull_request(&widgets, 1, "login", "main"),
+            scene.pull_request(&widgets, 2, "elsewhere", "main"),
+        ])),
+        scene.at(0),
+    );
+
+    let listed: Vec<String> = Outline(desk.inbox())
+        .to_string()
+        .lines()
+        .skip(3)
+        .map(|line| line.split(" | ").next().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            "  0.19/ main = widgets/0.19/main",
+            "  0.19/ login = widgets/0.19/login",
+            "    0.20/spike = widgets/0.20/spike",
+            "  releases/ 0.18/ fix = widgets/releases/0.18/fix",
+            "  change 2",
+        ]
+    );
+}
+
+#[test]
+fn a_branch_of_a_stack_is_listed_once_under_an_item_however_deep_the_row_is_that_names_it() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut desk = Scene::desk();
+    let under = |parent: &StatedRow, branch: &str| StatedRow {
+        parent: Some(parent.id.clone()),
+        ..scene.worktree(&widgets, branch)
+    };
+    let one = scene.worktree(&widgets, "feature/one");
+    let two = under(&one, "feature/two");
+    let three = under(&two, "feature/three");
+    let spike = under(&one, "spike");
+    let four = under(&spike, "feature/four");
+    let four_again = StatedRow {
+        id: RowId::new("worktree:/work/again"),
+        title: "again".to_owned(),
+        ..under(&two, "feature/four")
+    };
+
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(0, vec![one, two, three, spike, four, four_again]),
+        scene.at(0),
+    );
+    desk.handle(
+        Input::Delivered(scene.delivery(vec![
+            scene.pull_request(&widgets, 1, "feature/one", DEFAULT_BRANCH),
+            scene.pull_request(&widgets, 2, "feature/two", "feature/one"),
+            scene.pull_request(&widgets, 3, "feature/three", "feature/two"),
+            scene.pull_request(&widgets, 4, "feature/four", "feature/three"),
+        ])),
+        scene.at(0),
+    );
+
+    let listed: Vec<String> = Outline(desk.inbox())
+        .to_string()
+        .lines()
+        .skip(3)
+        .map(|line| line.split(" | ").next().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            "  feature/one",
+            "    feature/two",
+            "      feature/three",
+            "        again",
+            "          feature/four",
+            "    spike",
+        ]
+    );
+}
+
+#[test]
+fn a_row_that_is_moved_into_a_stack_says_what_the_lines_above_it_there_do_not() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut desk = Scene::desk();
+    let in_folder = |branch: &str, folder: &str| StatedRow {
+        folders: vec![folder.to_owned()],
+        full_title: Some(format!("widgets/{folder}/{branch}")),
+        ..scene.worktree(&widgets, branch)
+    };
+    let under = |parent: &StatedRow, row: StatedRow| StatedRow {
+        parent: Some(parent.id.clone()),
+        ..row
+    };
+    let login = in_folder("login", "0.20");
+    let spike = under(&login, in_folder("spike", "0.19"));
+    let form = under(&spike, in_folder("form", "0.19"));
+    let form_again = StatedRow {
+        id: RowId::new("worktree:/work/again"),
+        title: "again".to_owned(),
+        full_title: Some("widgets/0.20/again".to_owned()),
+        ..under(&spike, in_folder("form", "0.20"))
+    };
+    let inside_form = StatedRow {
+        folders: vec!["0.19".to_owned(), "form".to_owned()],
+        ..under(&form, in_folder("notes", "0.19"))
+    };
+
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(0, vec![login, spike, form, form_again, inside_form]),
+        scene.at(0),
+    );
+    desk.handle(
+        Input::Delivered(scene.delivery(vec![
+            scene.pull_request(&widgets, 1, "login", DEFAULT_BRANCH),
+            scene.pull_request(&widgets, 2, "form", "login"),
+        ])),
+        scene.at(0),
+    );
+
+    let listed: Vec<String> = Outline(desk.inbox())
+        .to_string()
+        .lines()
+        .skip(3)
+        .map(|line| line.split(" = ").next().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            "  0.20/ login",
+            "    0.19/form",
+            "      notes",
+            "      0.20/again",
+            "    0.19/spike",
+        ]
     );
 }
 

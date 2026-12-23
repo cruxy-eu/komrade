@@ -1,0 +1,11 @@
+diff --git a/docs/fetch.md b/docs/fetch.md
+index 5d1f0aa..b7c2e94 100644
+--- a/docs/fetch.md
++++ b/docs/fetch.md
+@@ -1,5 +1,5 @@
+ # Fetching
+ 
+ A fetch reads the records of one partition.
+-How a backup uses it is in [the manual](https://example.com/manual/backup).
++How a backup uses it is in [the guide of backups](https://example.com/widgets/0.19/backup).
+ 

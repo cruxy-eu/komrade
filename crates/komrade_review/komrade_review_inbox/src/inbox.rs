@@ -17,7 +17,14 @@ use crate::row::{Attachment, StatedRow};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
     pub id: RowId,
+    /// What it is called below the lines it is listed under.
     pub title: String,
+    /// What it is called where it stands alone, when its title does not say it all.
+    pub full_title: Option<String>,
+    /// On a row of a group, an item: the folders of the group that it is listed in, the outermost first.
+    ///
+    /// A folder is no row and no item: it is there because an item is in it, and it says nothing of its own.
+    pub folders: Vec<String>,
     /// How I stand with the change of its branch, for the head that counts.
     /// `None` when the row names no branch, the change has no head to read, or no head counts.
     pub state: Option<ReadState>,
@@ -57,10 +64,15 @@ impl Inbox {
     ///
     /// - A row is listed under the row it names as its parent, and in its group otherwise.
     ///   A parent that nobody states, or that leads back to the row, is none.
+    /// - A row of a group keeps the folders it was stated in, and one that is under another has none:
+    ///   it is where the other is.
+    ///   Its title then says what the lines above it do not: its own folders when it is from other ones, wherever the
+    ///   row ends up.
     /// - A row that names a branch gets the pull request of that change, and the place of that change in its stack.
     /// - A row of a group that names a branch gets its stack as rows under it:
     ///   the changes below it, the nearest first, and the ones stacked on it, each under the one it is stacked on.
-    ///   A row under it that names a branch of that stack is listed under that branch.
+    ///   A row under it, at any depth, that names a branch of that stack is the row of that branch, so no branch is
+    ///   listed twice under an item. Of several that name one branch the first is, and the others are listed under it.
     ///   Which of them is below and which is stacked on it, their places say.
     /// - A change with a pull request that none of those rows names gets a row of a group of its own,
     ///   with its stack under it: in the first group, by name, that holds a row of its repository,
@@ -113,7 +125,10 @@ impl Inbox {
                 title,
                 rows: Vec::new(),
             });
-            group.rows.push(arranged.item(item));
+            group.rows.push(Row {
+                folders: item.folders.clone(),
+                ..arranged.item(item)
+            });
         }
         arranged.list_the_changes_with_no_checkout(&mut groups);
         for group in groups.values_mut() {
@@ -196,6 +211,28 @@ fn parent<'a>(row: &'a StatedRow, by_id: &BTreeMap<&'a RowId, &'a StatedRow>) ->
     }
 }
 
+/// What `stated` is called under `above`, the nearest row above it that a source stated, or as an item without one:
+/// no more than what the lines above it do not say. A row that says nothing of where it is has its title everywhere.
+fn title_under(stated: &StatedRow, above: Option<&StatedRow>) -> String {
+    let (Some(above), Some(full_title)) = (above, &stated.full_title) else {
+        return stated.title.clone();
+    };
+    let group_of = |row: &StatedRow| row.group.as_ref().map(|group| group.id.clone());
+    if group_of(stated) != group_of(above) {
+        return full_title.clone();
+    }
+    let in_above = [above.folders.as_slice(), std::slice::from_ref(&above.title)].concat();
+    if stated.folders == above.folders || stated.folders == in_above {
+        return stated.title.clone();
+    }
+    [
+        stated.folders.as_slice(),
+        std::slice::from_ref(&stated.title),
+    ]
+    .concat()
+    .join("/")
+}
+
 /// Where a change of the stack of an item is, seen from the item.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Side {
@@ -204,6 +241,9 @@ enum Side {
     /// It is stacked on the item's change.
     Stacked,
 }
+
+/// The rows stated under an item that are in its stack, by the change that each names.
+type Placed<'a> = BTreeMap<&'a ChangeId, Vec<&'a StatedRow>>;
 
 /// The stated rows by the row each is listed under, and what review knows of the changes.
 struct Arranged<'a, 'r> {
@@ -215,17 +255,67 @@ struct Arranged<'a, 'r> {
 impl Arranged<'_, '_> {
     /// A row of a group that a source stated: with the stack of its change, and the rows that are stated under it.
     fn item(&self, stated: &StatedRow) -> Row {
-        let under = self.under.get(&stated.id).map_or(&[][..], Vec::as_slice);
-        let mut placed = BTreeSet::new();
-        let mut children = match stated.branch() {
-            Some((change, _)) => self.stack_of(&stated.id, change, under, &mut placed),
-            None => Vec::new(),
+        let (mut children, placed) = match stated.branch() {
+            Some((change, _)) => {
+                let placed = self.placed_in_the_stack(stated, change);
+                (
+                    self.stack_of(&stated.id, Some(stated), change, &placed),
+                    placed,
+                )
+            }
+            None => (Vec::new(), Placed::new()),
         };
-        let others = under.iter().filter(|row| !placed.contains(&row.id));
-        children.extend(others.map(|row| self.stated_under(row)));
+        children.extend(self.under_in_no_stack(stated, &placed));
+        self.stated(stated, None, children)
+    }
+
+    /// The rows stated under `item`, at any depth, that name a change of the stack of `change`, by that change.
+    fn placed_in_the_stack(&self, item: &StatedRow, change: &ChangeId) -> Placed<'_> {
+        let mut stack: BTreeSet<&ChangeId> = self.changes.below(change).into_iter().collect();
+        let mut pending = self.changes.stacked_on(change);
+        while let Some(stacked) = pending.pop() {
+            if stack.insert(stacked) {
+                pending.extend(self.changes.stacked_on(stacked));
+            }
+        }
+        let mut placed = Placed::new();
+        let mut pending: Vec<&StatedRow> = self.stated_directly_under(item).rev().collect();
+        while let Some(row) = pending.pop() {
+            pending.extend(self.stated_directly_under(row).rev());
+            if let Some((named, _)) = row.branch()
+                && stack.contains(named)
+            {
+                placed.entry(named).or_default().push(row);
+            }
+        }
+        placed
+    }
+
+    fn stated_directly_under(
+        &self,
+        stated: &StatedRow,
+    ) -> impl DoubleEndedIterator<Item = &StatedRow> + use<'_> {
+        self.under.get(&stated.id).into_iter().flatten().copied()
+    }
+
+    /// The rows stated under `stated` that are not `placed` in the stack of the item they are under.
+    fn under_in_no_stack(&self, stated: &StatedRow, placed: &Placed<'_>) -> Vec<Row> {
+        self.stated_directly_under(stated)
+            .filter(|row| {
+                let of_its_change = row.branch().and_then(|(change, _)| placed.get(change));
+                !of_its_change.is_some_and(|rows| rows.iter().any(|it| it.id == row.id))
+            })
+            .map(|row| self.stated(row, Some(stated), self.under_in_no_stack(row, placed)))
+            .collect()
+    }
+
+    /// A row that a source stated, with `children` under it. `above` is the nearest row above it that one stated.
+    fn stated(&self, stated: &StatedRow, above: Option<&StatedRow>, children: Vec<Row>) -> Row {
         Row {
             id: stated.id.clone(),
-            title: stated.title.clone(),
+            title: title_under(stated, above),
+            full_title: stated.full_title.clone(),
+            folders: Vec::new(),
             state: self.state_of(stated.branch().map(|(change, _)| change)),
             badges: stated.badges.clone(),
             attachments: self.attachments(stated),
@@ -240,67 +330,59 @@ impl Arranged<'_, '_> {
     }
 
     /// The stack of the change of the item `item`, as rows: the changes below it, the nearest first,
-    /// and then the ones stacked on it.
+    /// and then the ones stacked on it. `above` is the item, when a source stated it.
     fn stack_of(
         &self,
         item: &RowId,
+        above: Option<&StatedRow>,
         change: &ChangeId,
-        under: &[&StatedRow],
-        placed: &mut BTreeSet<RowId>,
+        placed: &Placed<'_>,
     ) -> Vec<Row> {
         let below = self.changes.below(change).into_iter();
         let stacked = self.changes.stacked_on(change).into_iter();
         below
             .map(|below| (below, Side::Below))
             .chain(stacked.map(|stacked| (stacked, Side::Stacked)))
-            .map(|(of_the_stack, side)| self.of_the_stack(item, of_the_stack, side, under, placed))
+            .map(|(of_the_stack, side)| self.of_the_stack(item, above, of_the_stack, side, placed))
             .collect()
     }
 
-    /// The row of a change of the stack of the item `item`: named after the item and the branch,
-    /// with the rows stated under the item that name that branch, and, for a change stacked on the item's,
-    /// the changes stacked on it.
+    /// The row of a change of the stack of the item `item`: the first of the rows that are `placed` there, with the
+    /// others under it, or one named after the item and the branch when none is.
+    /// Under a change that is stacked on the item's are the changes stacked on it.
+    /// `above` is the nearest row above it that a source stated.
     fn of_the_stack(
         &self,
         item: &RowId,
+        above: Option<&StatedRow>,
         change: &ChangeId,
         side: Side,
-        under: &[&StatedRow],
-        placed: &mut BTreeSet<RowId>,
+        placed: &Placed<'_>,
     ) -> Row {
+        let of_the_change = placed.get(change).and_then(|rows| rows.split_first());
         let mut children = Vec::new();
         if side == Side::Stacked {
+            let above = of_the_change.map(|(first, _)| *first).or(above);
             for stacked in self.changes.stacked_on(change) {
-                children.push(self.of_the_stack(item, stacked, Side::Stacked, under, placed));
+                children.push(self.of_the_stack(item, above, stacked, Side::Stacked, placed));
             }
         }
-        for row in under {
-            let names_it = row.branch().is_some_and(|(named, _)| named == change);
-            if names_it && placed.insert(row.id.clone()) {
-                children.push(self.stated_under(row));
-            }
+        if let Some((first, others)) = of_the_change {
+            children.extend(self.under_in_no_stack(first, placed));
+            children.extend(others.iter().map(|other| {
+                self.stated(other, Some(first), self.under_in_no_stack(other, placed))
+            }));
+            return self.stated(first, above, children);
         }
         Row {
             id: RowId::new(&format!("{item}/{}", change.branch)),
             title: self.title_of(change),
+            full_title: None,
+            folders: Vec::new(),
             state: self.state_of(Some(change)),
             badges: Vec::new(),
             attachments: self.of_the_change(change),
             children,
-            changed_at: None,
-        }
-    }
-
-    /// A row that is stated under another: with the rows stated under it, and no stack of its own.
-    fn stated_under(&self, stated: &StatedRow) -> Row {
-        let under = self.under.get(&stated.id).map_or(&[][..], Vec::as_slice);
-        Row {
-            id: stated.id.clone(),
-            title: stated.title.clone(),
-            state: self.state_of(stated.branch().map(|(change, _)| change)),
-            badges: stated.badges.clone(),
-            attachments: self.attachments(stated),
-            children: under.iter().map(|row| self.stated_under(row)).collect(),
             changed_at: None,
         }
     }
@@ -420,10 +502,12 @@ impl Arranged<'_, '_> {
     /// called by the title of its pull request, with its stack under it.
     fn of_no_checkout(&self, change: &ChangeId) -> Row {
         let id = RowId::new(&format!("change:{}:{}", change.repository, change.branch));
-        let children = self.stack_of(&id, change, &[], &mut BTreeSet::new());
+        let children = self.stack_of(&id, None, change, &Placed::new());
         Row {
             id,
             title: self.title_of(change),
+            full_title: None,
+            folders: Vec::new(),
             state: self.state_of(Some(change)),
             badges: Vec::new(),
             attachments: self.of_the_change(change),

@@ -216,7 +216,8 @@ impl Desk {
 }
 
 /// An inbox as the scenarios read it: each source with its status, then each group with its name,
-/// and each row under the one it is listed under, with its badges and what is attached to it.
+/// and each row under the one it is listed under, after its folders, with what it is called alone, its badges and what
+/// is attached to it.
 ///
 /// ```text
 /// Sessions: current at 2026-11-30T09:00:00Z
@@ -255,7 +256,14 @@ impl fmt::Display for Outline<'_> {
 
 fn write_row(f: &mut fmt::Formatter<'_>, row: &Row, depth: usize) -> fmt::Result {
     let indent = depth * 2;
-    write!(f, "{:indent$}{}", "", row.title)?;
+    write!(f, "{:indent$}", "")?;
+    for folder in &row.folders {
+        write!(f, "{folder}/ ")?;
+    }
+    f.write_str(&row.title)?;
+    if let Some(full_title) = &row.full_title {
+        write!(f, " = {full_title}")?;
+    }
     match row.state {
         None => {}
         Some(ReadState::Read) => f.write_str(" (read)")?,

@@ -240,6 +240,8 @@ fn row(row: &Row) -> api::Row {
     api::Row {
         id: row.id.to_string(),
         title: row.title.clone(),
+        full_title: row.full_title.clone(),
+        folders: row.folders.clone(),
         state: row.state.map(read_state),
         badges: row.badges.clone(),
         attachments: row.attachments.iter().map(attachment).collect(),

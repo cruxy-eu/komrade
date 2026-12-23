@@ -29,7 +29,7 @@
 //! inbox.handle(InboxInput::Command(InboxCommand::NextRow), fixtures::as_of());
 //!
 //! let view = inbox.view();
-//! let mut rows = view.groups.iter().flat_map(|group| &group.rows);
+//! let mut rows = view.groups.iter().flat_map(|group| group.rows());
 //! let selected = rows.find(|row| row.selected).expect("a row is selected");
 //! // `Unread` lists the unread items, whole: the first is selected, and the next row is the one stacked on it.
 //! assert_eq!(selected.title, "feat(orders): orders, parcels and the feed port");
@@ -50,12 +50,12 @@ pub mod words;
 #[cfg(all(feature = "ui", target_os = "macos"))]
 pub mod ui;
 
-pub use arrange::{ChangedIn, DisplayOptions, Filter, Show};
+pub use arrange::{ChangedIn, DisplayOptions, Filter, FolderId, Folding, Show};
 pub use keymap::KEYMAP;
 pub use state::{
     InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, LEFT_OUT, SelectedRow,
 };
 pub use view::{
-    BranchView, ChecksMark, ChecksView, DisplayView, Dot, Empty, GroupView, Guide, InboxView,
-    LeftOut, RowIcon, RowView, SearchView, SessionView, StackView, Strip,
+    BranchView, ChecksMark, ChecksView, DisplayView, Dot, Empty, FolderView, GroupView, Guide,
+    InboxView, LeftOut, LineView, RowIcon, RowView, SearchView, SessionView, StackView, Strip,
 };

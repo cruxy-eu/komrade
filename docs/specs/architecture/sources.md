@@ -178,8 +178,9 @@ Review joins on one thing: the branch that is attached to a row.
   They come from the bases of the pull requests, and from the base a source states where there is no pull request.
   A pull request with no worktree of mine is listed there.
   As decided then it made no row of a group; since 2026-12-07 one that is in no such stack has [an item of its own](../domains/changes.md#a-change-with-no-checkout).
-- **A row that is stated under another, and names a branch of that stack, is listed under that branch.**
+- **A row that is stated under an item, at any depth, and names a branch of its stack, is the row of that branch.**
   So a child workspace is under the branch it is stacked on, in the stack of its parent.
+  The inbox works out its title where it ends up: under a row from another folder it starts with its own.
 - **Nothing is stacked on a branch whose base nobody knows.**
   `main` is one, and every branch of a repository would hang under it otherwise.
 - **A row with no branch passes through as it was stated.**
@@ -457,7 +458,7 @@ What goes is reading the git state of a worktree, and what changes is shape.
 | `komrade_review_api` | An entry has a reason, a local state and its checkouts. `refresh` reads the checkouts again. | The same generic inbox as review's, as wire types of its own. Its messages are `sources-changed`, `group-changed` and `group-removed`. An attachment of a kind that a client does not know reads as unknown. `refresh` asks the forges, and no source of rows. Later, the change as a subject with its live state. |
 | `komrade_review_server` | It splits the watched repositories by host. | Its context holds the sources of rows and the forges, each with its title. It follows each, and serves the stream of each followed change. |
 | `komrade_review_memory` | `MemoryFeed` delivers repositories. | It delivers the pull requests of a forge. `MemoryRows` states the rows it is told. |
-| `komrade_daemon` | It states checkouts on its bus, for `komrade-dev` alone. | `CheckoutReporter` is a `RowSource`: the worktrees and sessions that the overview knows, as rows. |
+| `komrade_daemon` | It states checkouts on its bus, for `komrade-dev` alone. | `CheckoutReporter` is a `RowSource`: the workspaces of the factories, and the worktrees and sessions that the overview knows, as rows. |
 | `komrade_control_api`, `_server`, `_client` | One live stream for each feature. | Also a live stream for each subject of a feature: see [how HQ says which review is open](#how-hq-says-which-review-is-open). |
 | The specs | `review.checkout_interval`, `review.local_change_interval`, `review.poll_interval`. | All three are gone. Review has no interval. |
 

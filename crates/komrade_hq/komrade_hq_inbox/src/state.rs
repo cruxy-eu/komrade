@@ -1,11 +1,13 @@
 //! The state of the inbox: what review said, where the selection is, and what is listed.
 
+use std::collections::BTreeSet;
+
 use komrade_control_api::{Revision, RunId, StreamMessage};
-use komrade_hq_shell::{ChangeRef, Focus, Hint, RowId, Timestamp, UnreadCounts};
+use komrade_hq_shell::{ChangeRef, Focus, Hint, RowId, SelectedBy, Timestamp, UnreadCounts};
 use komrade_kernel::SessionId;
 use komrade_review_api::{Inbox, InboxChange};
 
-use crate::arrange::{self, ChangedIn, DisplayOptions, Filter, Listing, Show};
+use crate::arrange::{self, ChangedIn, DisplayOptions, Filter, FolderId, Listing, Show};
 use crate::keymap::{self, Searching, Session};
 use crate::view::{self, InboxView};
 
@@ -51,6 +53,8 @@ pub enum InboxCommand {
     /// Do what the selected line does: the last line of the list widens the window of time one step.
     /// A row does nothing yet.
     OpenSelected,
+    /// Collapse a folder, or expand it: whether the items in it are drawn.
+    ToggleFolder { folder: FolderId },
     /// Open the session of the selected row in my terminal. A row without a session has none to open.
     OpenSession,
 }
@@ -62,7 +66,8 @@ pub const LEFT_OUT: &str = "left-out";
 /// What happened in the inbox that the rest of the app may care about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InboxEvent {
-    /// The selection came to another row, or to none, or the selected row names another change than it did.
+    /// The selection came to another row, or to none, the selected row names another change than it did, or I
+    /// selected the row that the selection had come to by itself.
     Selected(Option<SelectedRow>),
     /// The keys went into the search field.
     SearchEntered,
@@ -84,6 +89,7 @@ pub struct SelectedRow {
     /// The change it names, when a branch is attached to it: the repository and the branch, as review states them.
     /// What review knows of that change, its pull request among it, is what the stream of the change says.
     pub change: Option<ChangeRef>,
+    pub by: SelectedBy,
 }
 
 /// Which state of review the inbox holds: a revision means something in one run of the daemon.
@@ -108,10 +114,13 @@ pub struct InboxState {
     held: Option<Held>,
     /// The name of the selected row.
     selected: Option<String>,
+    selected_by: SelectedBy,
     filter: Filter,
     display: DisplayOptions,
     /// Whether the menu of Display options is open.
     menu: Menu,
+    /// The folders that I collapsed, for as long as the window is open.
+    collapsed: BTreeSet<FolderId>,
     /// The words of the search as I wrote them, while there is one.
     search: Option<String>,
     /// The moment of the last input, which the age of an item is judged at.
@@ -140,9 +149,11 @@ impl InboxState {
             inbox: Inbox::default(),
             held: None,
             selected: None,
+            selected_by: SelectedBy::Itself,
             filter: Filter::default(),
             display,
             menu: Menu::default(),
+            collapsed: BTreeSet::new(),
             now: Timestamp::default(),
             search: None,
             view: InboxView::default(),
@@ -160,15 +171,25 @@ impl InboxState {
         match input {
             InboxInput::Review(message) => {
                 let sources = self.inbox.sources.clone();
-                self.keeping_the_selection(|inbox| inbox.take(message));
+                self.keeping_the_selection(|inbox| {
+                    inbox.take(message);
+                    inbox.expand_around_the_selection();
+                });
                 if self.inbox.sources != sources {
                     events.push(InboxEvent::SourcesChanged);
                 }
             }
             InboxInput::Command(command) => self.run(command, &mut events),
         }
-        let (view, selected) = view::of(self);
+        let (view, mut selected) = view::of(self);
         self.view = view;
+        if let (Some(now), Some(before)) = (&mut selected, &self.said)
+            && now.row == before.row
+            && now.change != before.change
+        {
+            self.selected_by = SelectedBy::Itself;
+            now.by = SelectedBy::Itself;
+        }
         if selected != self.said {
             self.said.clone_from(&selected);
             events.push(InboxEvent::Selected(selected));
@@ -205,6 +226,10 @@ impl InboxState {
 
     pub(crate) fn selected(&self) -> Option<&str> {
         self.selected.as_deref()
+    }
+
+    pub(crate) fn selected_by(&self) -> SelectedBy {
+        self.selected_by
     }
 
     pub(crate) fn filter(&self) -> Filter {
@@ -250,6 +275,7 @@ impl InboxState {
             changed_in: self.display.changed_in,
             words,
             selected: self.selected.as_deref(),
+            collapsed: &self.collapsed,
             now: self.now,
         }
     }
@@ -284,7 +310,7 @@ impl InboxState {
             InboxCommand::SelectRow { row } => {
                 let listed = self.listed_rows();
                 if listed.iter().any(|listed| listed == row.as_str()) {
-                    self.selected = Some(row.as_str().to_owned());
+                    self.select(row.as_str().to_owned());
                 }
             }
             InboxCommand::OpenSearch => {
@@ -296,7 +322,7 @@ impl InboxState {
                 if self.search.is_none() {
                     events.push(InboxEvent::SearchEntered);
                 }
-                self.keeping_the_selection(|inbox| inbox.search = Some(query));
+                self.search_for(Some(query));
             }
             InboxCommand::KeepSearch => {
                 if let Some(query) = &self.search {
@@ -307,7 +333,7 @@ impl InboxState {
                 }
             }
             InboxCommand::CloseSearch => {
-                self.keeping_the_selection(|inbox| inbox.search = None);
+                self.search_for(None);
                 events.push(InboxEvent::SearchLeft);
             }
             InboxCommand::Show { filter } => {
@@ -319,6 +345,11 @@ impl InboxState {
                     Menu::Open => Menu::Closed,
                 };
             }
+            InboxCommand::ToggleFolder { folder } => self.keeping_the_selection(|inbox| {
+                if !inbox.collapsed.remove(&folder) {
+                    inbox.collapsed.insert(folder);
+                }
+            }),
             InboxCommand::CountUnread { counts } => {
                 if counts != self.display.unread_counts {
                     self.display.unread_counts = counts;
@@ -376,11 +407,41 @@ impl InboxState {
             Some(at) => at.saturating_add_signed(by).min(last),
             None => 0,
         };
-        self.selected = Some(rows[next].clone());
+        self.select(rows[next].clone());
+    }
+
+    /// Selects the listed row that I chose.
+    fn select(&mut self, row: String) {
+        self.selected = Some(row);
+        self.selected_by = SelectedBy::Me;
+    }
+
+    /// Searches for `query`, or ends the search. A search looks into the folders I collapsed, so when it ends the
+    /// ones around the row it is on are expanded.
+    fn search_for(&mut self, query: Option<String>) {
+        self.keeping_the_selection(|inbox| {
+            inbox.search = query;
+            inbox.expand_around_the_selection();
+        });
+    }
+
+    /// Expands the folders around the selected row, so that it is drawn. While a search has a word every folder is.
+    fn expand_around_the_selection(&mut self) {
+        if !self.words().is_empty() {
+            return;
+        }
+        let around = self
+            .selected
+            .as_deref()
+            .map(|row| arrange::folders_around(&self.inbox, row))
+            .unwrap_or_default();
+        for folder in around {
+            self.collapsed.remove(&folder);
+        }
     }
 
     /// Changes what is listed, and keeps the selection on its row.
-    /// When that row is not listed any more, the selection goes to the row that took its place, and to the last row
+    /// When that row is not drawn any more, the selection goes to the row that took its place, and to the last row
     /// when it was the last. With nothing selected, the first row is.
     fn keeping_the_selection(&mut self, change: impl FnOnce(&mut Self)) {
         let before = self.listed_rows();
@@ -397,6 +458,7 @@ impl InboxState {
         if still_listed {
             return;
         }
+        self.selected_by = SelectedBy::Itself;
         let Some(last) = rows.len().checked_sub(1) else {
             self.selected = None;
             return;
