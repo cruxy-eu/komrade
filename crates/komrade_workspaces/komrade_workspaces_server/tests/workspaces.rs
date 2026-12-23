@@ -516,6 +516,7 @@ async fn a_workspace_is_started_archived_and_removed_and_its_events_are_said() {
         .archive_workspace(ArchiveWorkspace {
             workspace: workspace.clone(),
             consent: Consent::default(),
+            caller: None,
         })
         .await
         .expect("answered");
@@ -527,6 +528,7 @@ async fn a_workspace_is_started_archived_and_removed_and_its_events_are_said() {
                 lose_work: BTreeSet::from([path.clone()]),
                 ..Consent::default()
             },
+            caller: None,
         })
         .await
         .expect("answered")
@@ -675,34 +677,45 @@ async fn the_worktrees_go_once_what_runs_there_ended_and_a_refused_end_ends_noth
 }
 
 #[tokio::test]
-async fn what_ends_with_a_workspace_is_told_where_whoever_removes_it_is() {
+async fn what_ends_with_a_workspace_is_told_where_whoever_archives_or_removes_it_is() {
     let daemon = Daemon::of_kp(Machine::default()).await;
-    let started = daemon.start(PLATFORM).await.expect("started");
-
-    let remove = RemoveWorkspace {
-        workspace: started.address,
-        consent: Consent::default(),
-        caller: Some(komrade_workspaces_client::Caller {
-            terminal: "kp/authz/terminal".into(),
-            lobby: komrade_workspaces_client::Lobby {
-                command: "komrade session pick".into(),
-                directory: "/home/me".into(),
-            },
-        }),
+    let workspace = daemon.start(PLATFORM).await.expect("started").address;
+    let in_terminal = |terminal: &str| komrade_workspaces_client::Caller {
+        terminal: terminal.into(),
+        lobby: komrade_workspaces_client::Lobby {
+            command: "komrade session pick".into(),
+            directory: "/home/me".into(),
+        },
     };
-    let answer = daemon.client.remove_workspace(remove).await;
-
-    assert!(matches!(answer, Ok(Ok(_))), "{answer:?}");
-    assert_eq!(
-        *held(&daemon.machine.caller),
+    let told = |terminal: &str| {
         Some(core::Caller {
-            terminal: "kp/authz/terminal".into(),
+            terminal: terminal.into(),
             lobby: core::Lobby {
                 command: "komrade session pick".into(),
                 directory: "/home/me".into(),
             },
         })
-    );
+    };
+
+    let archive = ArchiveWorkspace {
+        workspace: workspace.clone(),
+        consent: Consent::default(),
+        caller: Some(in_terminal("kp/authz/terminal")),
+    };
+    let archived = daemon.client.archive_workspace(archive).await;
+    let by_archiving = held(&daemon.machine.caller).take();
+    let remove = RemoveWorkspace {
+        workspace,
+        consent: Consent::default(),
+        caller: Some(in_terminal("kp/authz/claude")),
+    };
+    let removed = daemon.client.remove_workspace(remove).await;
+    let by_removing = held(&daemon.machine.caller).take();
+
+    assert!(matches!(archived, Ok(Ok(_))), "{archived:?}");
+    assert_eq!(by_archiving, told("kp/authz/terminal"));
+    assert!(matches!(removed, Ok(Ok(_))), "{removed:?}");
+    assert_eq!(by_removing, told("kp/authz/claude"));
 }
 
 #[tokio::test]

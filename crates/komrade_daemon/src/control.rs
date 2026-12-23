@@ -1590,6 +1590,7 @@ mod tests {
             .archive_workspace(komrade_workspaces_client::ArchiveWorkspace {
                 workspace: adopted.clone(),
                 consent: komrade_workspaces_client::Consent::default(),
+                caller: None,
             })
             .await
             .unwrap()

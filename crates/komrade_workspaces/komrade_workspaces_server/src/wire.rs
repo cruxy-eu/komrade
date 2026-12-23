@@ -75,14 +75,16 @@ pub(crate) fn asked(operation: WorkspacesOperation) -> Asked {
         WorkspacesOperation::AdoptWorktree(AdoptWorktree { path, name }) => {
             Request::Adopt { path, name }
         }
-        WorkspacesOperation::ArchiveWorkspace(ArchiveWorkspace { workspace, consent }) => {
-            Request::End {
-                workspace,
-                how: End::Archive,
-                consent: consent_of(consent),
-                caller: None,
-            }
-        }
+        WorkspacesOperation::ArchiveWorkspace(ArchiveWorkspace {
+            workspace,
+            consent,
+            caller,
+        }) => Request::End {
+            workspace,
+            how: End::Archive,
+            consent: consent_of(consent),
+            caller: caller.map(caller_of),
+        },
         WorkspacesOperation::RemoveWorkspace(RemoveWorkspace {
             workspace,
             consent,
@@ -91,16 +93,20 @@ pub(crate) fn asked(operation: WorkspacesOperation) -> Asked {
             workspace,
             how: End::Remove,
             consent: consent_of(consent),
-            caller: caller.map(|caller| core::Caller {
-                terminal: caller.terminal,
-                lobby: core::Lobby {
-                    command: caller.lobby.command,
-                    directory: caller.lobby.directory,
-                },
-            }),
+            caller: caller.map(caller_of),
         },
     };
     Asked::Of(Box::new(request))
+}
+
+fn caller_of(caller: api::Caller) -> core::Caller {
+    core::Caller {
+        terminal: caller.terminal,
+        lobby: core::Lobby {
+            command: caller.lobby.command,
+            directory: caller.lobby.directory,
+        },
+    }
 }
 
 fn consent_of(asked: api::Consent) -> core::Consent {

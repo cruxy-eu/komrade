@@ -16,9 +16,9 @@ use crate::prompt;
 /// What becomes of the workspace.
 #[derive(Debug, Clone)]
 pub enum How {
-    /// Its worktrees go, and its branches and its record stay.
-    Archive,
-    /// Its record goes too. The session that `caller` is in ends last.
+    /// Its worktrees go, and its branches and its record stay. The session that `caller` is in ends last.
+    Archive { caller: Option<Caller> },
+    /// Its record goes too.
     Remove { caller: Option<Caller> },
 }
 
@@ -26,7 +26,7 @@ impl How {
     /// As in "is not removed".
     pub fn done(&self) -> &'static str {
         match self {
-            Self::Archive => "archived",
+            Self::Archive { .. } => "archived",
             Self::Remove { .. } => "removed",
         }
     }
@@ -129,8 +129,12 @@ async fn send(
     let workspace = workspace.clone();
     let workspaces = daemon.workspaces();
     let sent = match how {
-        How::Archive => {
-            let archive = ArchiveWorkspace { workspace, consent };
+        How::Archive { caller } => {
+            let archive = ArchiveWorkspace {
+                workspace,
+                consent,
+                caller: caller.clone(),
+            };
             workspaces.archive_workspace(archive).await
         }
         How::Remove { caller } => {
@@ -147,7 +151,7 @@ async fn send(
 
 fn unasked(workspace: &WorkspaceAddress, how: &How, holds: &[String], why: &str) -> CmdError {
     let lose_it = match how {
-        How::Archive => "Ask again from a terminal.",
+        How::Archive { .. } => "Ask again from a terminal.",
         How::Remove { .. } => "Use `--force` if it may go.",
     };
     CmdError::failed(format!(

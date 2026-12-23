@@ -98,7 +98,8 @@ pub async fn workspace_adopt(args: WorkspaceAdoptArgs) -> Result<(), CmdError> {
 
 /// Archive a workspace: its worktrees go, and its branches and its record stay.
 pub async fn workspace_archive(args: WorkspaceArchiveArgs) -> Result<(), CmdError> {
-    end(args.workspace, How::Archive, None).await
+    let caller = Here::find().map(|here| here.of_workspaces());
+    end(args.workspace, How::Archive { caller }, None).await
 }
 
 /// Remove a workspace.

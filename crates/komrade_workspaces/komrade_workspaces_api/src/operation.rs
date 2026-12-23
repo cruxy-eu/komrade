@@ -124,6 +124,9 @@ pub struct ArchiveWorkspace {
     pub workspace: WorkspaceAddress,
     #[serde(default, skip_serializing_if = "Consent::is_none")]
     pub consent: Consent,
+    /// Who asks, as [`RemoveWorkspace::caller`] says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<Caller>,
 }
 
 impl Operation for ArchiveWorkspace {
@@ -149,7 +152,7 @@ pub struct RemoveWorkspace {
     pub caller: Option<Caller>,
 }
 
-/// Whoever removes a workspace from inside a tmux session, which they know and the daemon does not.
+/// Whoever archives or removes a workspace from inside a tmux session, which they know and the daemon does not.
 ///
 /// `{ "terminal": "komrade/fix-inbox/claude", "lobby": { "command": "komrade session pick", "directory": "/home/me" } }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

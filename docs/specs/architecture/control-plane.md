@@ -661,7 +661,7 @@ The stream carries review's state to its clients, and the bus carries what happe
   A session that is not part of the workspace, with its directory in the workspace's, is named in `not-ended`, and then no session ended.
   When a session does not end, or not within 30 seconds, the answer is `not-ended` too, with the reason, and every worktree is still there.
   A tmux session that I started there by hand goes on, and the answer does not name it.
-- **`remove-workspace` takes the `caller` as `end-session` does**, when they are in a tmux session.
+- **`archive-workspace` and `remove-workspace` take the `caller` as `end-session` does**, when they are in a tmux session.
   When it is one of the workspace, it ends after the others, and its clients go to the lobby right before that.
   So whoever asks from inside still hears `consent-needed`, and that another session did not end.
   They hear nothing that comes later, because they end with their tmux session: the live state has it, as the `reason` of `unfinished`.
