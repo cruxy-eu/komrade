@@ -31,6 +31,11 @@ mod mac {
         #[arg(long, requires = "fixtures")]
         large: bool,
 
+        /// With `--fixtures`, show the inbox of a machine with no factory
+        #[cfg(feature = "screenshot")]
+        #[arg(long, requires = "fixtures", conflicts_with = "large")]
+        without_factory: bool,
+
         /// Draw the window into this image file, with nothing on the screen, and quit
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "FILE")]
@@ -50,6 +55,11 @@ mod mac {
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "ITEMS", requires = "screenshot", value_parser = filter)]
         inbox: Option<komrade_hq_inbox::Filter>,
+
+        /// Collapse this folder of the inbox before the window is drawn: `platform/0.19`, the factory and its path
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "FOLDER", requires = "screenshot", value_parser = folder)]
+        collapse: Option<komrade_hq_inbox::FolderId>,
 
         /// Open the menu of Display options before the window is drawn
         #[cfg(feature = "screenshot")]
@@ -100,6 +110,20 @@ mod mac {
     }
 
     #[cfg(feature = "screenshot")]
+    fn folder(written: &str) -> Result<komrade_hq_inbox::FolderId, String> {
+        let mut names = written.split('/').map(str::to_owned);
+        let factory = names.next().unwrap_or_default();
+        let path: Vec<String> = names.collect();
+        if path.is_empty() {
+            return Err(format!("`{written}` is no folder, as `platform/0.19` is"));
+        }
+        Ok(komrade_hq_inbox::FolderId {
+            group: format!("factory:{factory}"),
+            path,
+        })
+    }
+
+    #[cfg(feature = "screenshot")]
     fn selection(
         written: &str,
     ) -> Result<(komrade_hq_change::CodePoint, komrade_hq_change::CodePoint), String> {
@@ -147,7 +171,12 @@ mod mac {
         let large = args.large;
         #[cfg(not(feature = "screenshot"))]
         let large = false;
+        #[cfg(feature = "screenshot")]
+        let without_factory = args.without_factory;
+        #[cfg(not(feature = "screenshot"))]
+        let without_factory = false;
         let source = match (args.fixtures, args.socket) {
+            (true, _) if without_factory => Source::FixturesWithoutFactory,
             (true, _) if large => Source::LargeFixtures,
             (true, _) => Source::Fixtures,
             (false, Some(socket)) => Source::Daemon(FollowConfiguration::new(socket)),
@@ -167,7 +196,15 @@ mod mac {
             let menu = args
                 .display_options
                 .then_some(Command::Inbox(InboxCommand::ToggleDisplayOptions));
-            let commands = shown.into_iter().chain(laid_out).chain(menu).collect();
+            let collapsed = args
+                .collapse
+                .map(|folder| Command::Inbox(InboxCommand::ToggleFolder { folder }));
+            let commands = shown
+                .into_iter()
+                .chain(collapsed)
+                .chain(laid_out)
+                .chain(menu)
+                .collect();
             let selected = args.select.into_iter().flat_map(|(from, to)| {
                 [
                     ChangeCommand::Press {

@@ -281,8 +281,14 @@ fn every_pull_request_of_the_fixtures_has_files_that_read_and_no_other_row_has()
         .inbox
         .groups
         .iter()
-        .flat_map(|group| group.rows())
-        .map(|row| (row.id.clone(), row.number.is_some()))
+        .flat_map(|group| group.tiles())
+        .flat_map(|tile| match tile.lines.as_slice() {
+            [] => vec![(tile.id.clone(), false)],
+            lines => lines
+                .iter()
+                .map(|line| (line.id.clone(), line.number.is_some()))
+                .collect(),
+        })
         .collect();
     for (row, has_pull_request) in &rows {
         in_the_inbox(&mut hq, InboxCommand::SelectRow { row: row.clone() });
@@ -463,9 +469,9 @@ fn t_on_a_row_with_a_session_opens_that_session() {
         .inbox
         .groups
         .iter()
-        .flat_map(|group| group.rows())
+        .flat_map(|group| group.tiles())
         .find(|row| row.session.is_some())
-        .map(|row| (row.id.clone(), row.session.clone()))
+        .map(|row| (row.id.clone(), row.session.as_ref().map(|it| it.id.clone())))
         .expect("a row of the fixtures has a session");
     let (row, session) = in_session;
     hq.handle(
@@ -568,7 +574,7 @@ fn an_unread_change_is_marked_read_once_at_the_head_that_counts_when_i_select_it
         .inbox
         .groups
         .iter()
-        .flat_map(|group| group.rows())
+        .flat_map(|group| group.tiles())
         .find(|row| row.selected)
         .map(|row| row.id.clone())
         .and_then(|row| {

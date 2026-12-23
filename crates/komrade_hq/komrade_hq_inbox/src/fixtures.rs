@@ -4,7 +4,8 @@
 //! The mockup lists pull requests. Review lists workspaces under their factory, and worktrees under their project,
 //! with the pull request of each attached and its stack under it, so the pull requests are here on the rows that hold
 //! them: a stack of four, one of two, checks that passed, run and failed, drafts, and rows with no pull request.
-//! The factory has a folder, a child workspace that a session started, and a workspace with two repositories.
+//! The tiles are the ones of the mockup `docs/specs/hq-tiles.html`: the factory has a folder, a
+//! child workspace that a session started, a workspace with two repositories, and a pull request with no workspace.
 //!
 //! [`changes`] names the change of each row that has one, so that whoever holds what a change holds can say it
 //! of the row.
@@ -70,8 +71,21 @@ pub fn snapshot_at(now: Timestamp) -> InboxMessage {
     })
 }
 
+/// The same, on a machine with no factory: the worktrees of a project alone.
+pub fn snapshot_without_factory_at(now: Timestamp) -> InboxMessage {
+    let mut inbox = inbox_at(now);
+    inbox
+        .groups
+        .retain(|group| !group.id.starts_with("factory:"));
+    StreamMessage::Snapshot(Snapshot {
+        run: RunId::from_random_bits(0),
+        revision: Revision::new(1),
+        state: inbox,
+    })
+}
+
 /// How long ago each item last changed, by its title, in minutes. An item that is not here has no moment.
-/// Three are older than a week, and one of them is unread.
+/// Two are older than a week, and both are read.
 const AGES: [(&str, i64); 10] = [
     ("main", 3 * DAY),
     ("operations", 3),
@@ -79,7 +93,7 @@ const AGES: [(&str, i64); 10] = [
     ("deps", 12 * DAY),
     ("fail-fetch", 40),
     ("links", 4 * HOUR),
-    ("revision-counter", 20 * DAY),
+    ("refactor(api): one revision counter per run", 4 * DAY),
     ("scratch", 45 * DAY),
     ("backup-resume", DAY + 2 * HOUR),
     ("release-notes", 5 * DAY),
@@ -216,7 +230,8 @@ fn gadgets() -> Group {
 }
 
 /// The factory `platform`, with two repositories: a folder `0.19` with a stack over two workspaces, a workspace that a
-/// session of the first of them started, and a workspace with both repositories, and workspaces in no folder.
+/// session of the first of them started, and a workspace with both repositories. In no folder there are workspaces, and
+/// a pull request that no workspace has.
 fn platform() -> Group {
     let armed = Change {
         number: 414,
@@ -316,10 +331,7 @@ fn platform() -> Group {
                 backup.in_session("backup-resume", "0099aabb", None),
             ),
             workspace("release-notes", notes.in_worktree("release-notes", None)),
-            workspace(
-                "revision-counter",
-                revision.in_worktree("revision-counter", None),
-            ),
+            revision.with_no_workspace(),
             workspace("scratch", worktree(GIZMOS, "scratch", "scratch")),
             in_0_19(fail_fetch),
             in_0_19(links),
@@ -458,6 +470,14 @@ impl Change {
             ),
         );
         row
+    }
+
+    /// The item of this branch, which no workspace has.
+    fn with_no_workspace(&self) -> Row {
+        Row {
+            id: format!("change:{}:{}", self.repository, self.branch),
+            ..self.stacked(None)
+        }
     }
 
     /// The row of this branch in the stack of another row, stacked on the row it is listed under.

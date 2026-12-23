@@ -1,0 +1,640 @@
+//! The tiles of the inbox under their groups and folders.
+//!
+//! Tiles have different heights, and each follows from what the tile holds. So where everything is, is worked out
+//! before anything is drawn, and only what is in sight is.
+
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, Div, FontWeight, IntoElement, ScrollHandle, SharedString, Stateful, Svg, div,
+    point, prelude::*, px,
+};
+use komrade_hq_theme::{Icon, Theme};
+
+use super::Run;
+use super::list::{ROW_HEIGHT, checks_icon, last_line, row_icon};
+use crate::state::InboxCommand;
+use crate::tiles::Under;
+use crate::view::{
+    ChangeLine, ChecksMark, Dot, FolderView, GroupView, Hangs, InboxView, LeftOut, LineView,
+    TileKind, TileSession, TileView, UnderView,
+};
+use crate::{Folding, words};
+
+/// The room at both sides of the list, and between a group and what is next to it.
+const ROOM: f32 = 10.;
+
+/// The height of the title of a group.
+const GROUP_HEIGHT: f32 = 31.;
+
+/// The height of the line of a folder.
+const FOLDER_HEIGHT: f32 = 30.;
+
+/// How far what is in a folder is to the right of it, and where in that the line of the folder runs.
+const FOLDER_INDENT: f32 = 15.;
+const FOLDER_LINE: f32 = 6.;
+
+/// How far a tile that is under another is to the right of it, and where in that the line between them runs.
+const UNDER_INDENT: f32 = 16.;
+const UNDER_LINE: f32 = 6.;
+
+/// The room between two tiles.
+const BETWEEN: f32 = 6.;
+
+/// What is around the lines of a tile: its border and its padding, on one side.
+const AROUND: f32 = 8.;
+
+/// The height of a line of a tile, and the room between two.
+const LINE: f32 = 19.;
+const BETWEEN_LINES: f32 = 3.;
+
+/// At least this much of the list is drawn, whatever is in sight: before the first frame nobody knows how high the
+/// list is, and no window is much higher.
+const DRAWN_AT_LEAST: f32 = 2000.;
+
+/// What is drawn at one place of the list, with the room above it.
+struct Slot<'a> {
+    top: f32,
+    above: f32,
+    height: f32,
+    what: What<'a>,
+}
+
+#[derive(Clone, Copy)]
+enum What<'a> {
+    Group(&'a GroupView, &'a str),
+    Folder(&'a FolderView),
+    Tile(&'a TileView),
+    LeftOut(LeftOut),
+}
+
+impl What<'_> {
+    fn height(self) -> f32 {
+        match self {
+            Self::Group(..) => GROUP_HEIGHT,
+            Self::Folder(_) => FOLDER_HEIGHT,
+            Self::Tile(tile) => height_of(tile),
+            Self::LeftOut(_) => ROW_HEIGHT,
+        }
+    }
+
+    /// The room between `before` and this.
+    fn room_after(self, before: Option<Self>) -> f32 {
+        match (before, self) {
+            (None, Self::Tile(_)) => ROOM,
+            (None, _) => 0.,
+            (Some(Self::Group(..)), Self::Tile(_)) => ROOM,
+            (Some(Self::Tile(one)), Self::Tile(other)) if other.depth < one.depth => ROOM,
+            (Some(Self::Tile(_)), Self::Tile(_)) => BETWEEN,
+            (Some(Self::Tile(_)), Self::Folder(_)) => BETWEEN,
+            (Some(_), Self::Tile(_) | Self::Folder(_)) => 0.,
+            (Some(_), Self::Group(..) | Self::LeftOut(_)) => ROOM,
+        }
+    }
+}
+
+fn height_of(tile: &TileView) -> f32 {
+    // A tile with no workspace says so on its second line, with the number of its pull request.
+    let of_changes = match tile.kind {
+        TileKind::NoWorkspace => 1,
+        TileKind::Workspace | TileKind::NotAdopted => tile.lines.len(),
+    };
+    let lines =
+        1 + of_changes + usize::from(tile.branch.is_some()) + usize::from(tile.session.is_some());
+    // A tile has a few lines, which a float holds as they are.
+    let lines = lines as f32;
+    2. * AROUND + lines * LINE + (lines - 1.) * BETWEEN_LINES
+}
+
+/// Where everything of the list is, from its top down.
+fn slots(inbox: &InboxView) -> Vec<Slot<'_>> {
+    let groups = inbox.groups.iter().flat_map(|group| {
+        let title = group
+            .title
+            .as_deref()
+            .map(|title| What::Group(group, title));
+        let lines = group.lines.iter().map(|line| match line {
+            LineView::Folder(folder) => What::Folder(folder),
+            LineView::Tile(tile) => What::Tile(tile),
+        });
+        title.into_iter().chain(lines)
+    });
+    let left_out = inbox.left_out.map(What::LeftOut);
+    let mut top = 0.;
+    let mut before = None;
+    groups
+        .chain(left_out)
+        .map(|what| {
+            let slot = Slot {
+                top,
+                above: what.room_after(before),
+                height: what.height(),
+                what,
+            };
+            top += slot.above + slot.height;
+            before = Some(what);
+            slot
+        })
+        .collect()
+}
+
+/// How high the whole list is.
+fn height(slots: &[Slot<'_>]) -> f32 {
+    slots
+        .last()
+        .map_or(0., |slot| slot.top + slot.above + slot.height + ROOM)
+}
+
+/// The slots that show something between `from` and `to`.
+fn in_sight<'a>(slots: &'a [Slot<'a>], from: f32, to: f32) -> &'a [Slot<'a>] {
+    let first = slots.partition_point(|slot| slot.top + slot.above + slot.height < from);
+    let end = slots.partition_point(|slot| slot.top < to);
+    &slots[first..end.max(first)]
+}
+
+/// Scrolls `scroll` as little as it takes to have the selected tile of `inbox` in sight.
+pub(super) fn show_the_selected(scroll: &ScrollHandle, inbox: &InboxView) {
+    let slots = slots(inbox);
+    let selected = slots.iter().find(|slot| match slot.what {
+        What::Tile(tile) => tile.selected,
+        What::LeftOut(left_out) => left_out.selected,
+        What::Group(..) | What::Folder(_) => false,
+    });
+    let room = f32::from(scroll.bounds().size.height);
+    let Some(slot) = selected.filter(|_| room > 0.) else {
+        return;
+    };
+    let offset = scroll.offset();
+    // The first tile of a group brings its title with it.
+    let top = if slot.top <= GROUP_HEIGHT {
+        0.
+    } else {
+        slot.top
+    };
+    let bottom = slot.top + slot.above + slot.height + ROOM;
+    let scrolled = (-f32::from(offset.y)).max(bottom - room).min(top);
+    scroll.set_offset(point(offset.x, px(-scrolled)));
+}
+
+/// The list, of which only what is in sight is drawn.
+pub(super) fn tiles(
+    scroll: &ScrollHandle,
+    inbox: &InboxView,
+    theme: &Theme,
+    run: &Run,
+) -> impl IntoElement + use<> {
+    let slots = slots(inbox);
+    let height = height(&slots);
+    let room = f32::from(scroll.bounds().size.height);
+    // The list may have become shorter than it was scrolled.
+    let from = (-f32::from(scroll.offset().y)).min((height - room).max(0.));
+    let to = from + room.max(DRAWN_AT_LEAST);
+    let in_sight = in_sight(&slots, from, to);
+    div()
+        .id("rows")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .track_scroll(scroll)
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .h(px(height))
+                .children(in_sight.iter().map(|slot| {
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top(px(slot.top))
+                        .h(px(slot.above + slot.height))
+                        .child(drawn(slot, theme, run))
+                })),
+        )
+}
+
+fn drawn(slot: &Slot<'_>, theme: &Theme, run: &Run) -> AnyElement {
+    let whole = div().size_full().relative().pt(px(slot.above));
+    match slot.what {
+        What::Group(group, title) => whole
+            .child(group_title(group, title, theme))
+            .into_any_element(),
+        What::LeftOut(left_out) => whole
+            .child(last_line(left_out, theme, run))
+            .into_any_element(),
+        What::Folder(folder) => whole
+            .children(folder_lines(folder.depth, theme))
+            .pl(px(ROOM + indent(folder.depth)))
+            .pr(px(ROOM))
+            .child(self::folder(folder, theme, run))
+            .into_any_element(),
+        What::Tile(tile) => {
+            let left = ROOM + indent(tile.depth);
+            let own = if tile.hangs.is_some() {
+                UNDER_INDENT
+            } else {
+                0.
+            };
+            whole
+                .children(folder_lines(tile.depth, theme))
+                .children(
+                    tile.hangs
+                        .into_iter()
+                        .flat_map(|hangs| connector(hangs, left + UNDER_LINE, slot, theme)),
+                )
+                .pl(px(left + own))
+                .pr(px(ROOM))
+                .child(self::tile(tile, theme, run))
+                .into_any_element()
+        }
+    }
+}
+
+/// How far what is in `depth` folders is to the right.
+fn indent(depth: usize) -> f32 {
+    // A path has a few folders, which a float holds as they are.
+    depth as f32 * FOLDER_INDENT
+}
+
+/// The line of each folder that something in `depth` folders is in.
+fn folder_lines(depth: usize, theme: &Theme) -> impl Iterator<Item = Div> + use<> {
+    let colour = theme.line;
+    (0..depth).map(move |folder| {
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(ROOM + indent(folder) + FOLDER_LINE))
+            .w(px(1.))
+            .bg(colour)
+    })
+}
+
+/// The line that comes down at `left` from the first tile of an item, and turns to the tile of `slot`.
+fn connector(hangs: Hangs, left: f32, slot: &Slot<'_>, theme: &Theme) -> Vec<Div> {
+    let elbow = slot.above + AROUND + LINE / 2.;
+    let turn = div()
+        .absolute()
+        .top_0()
+        .left(px(left))
+        .w(px(UNDER_INDENT - UNDER_LINE))
+        .h(px(elbow))
+        .border_l_1()
+        .border_b_1()
+        .border_color(theme.faint)
+        .rounded_bl(px(5.));
+    let on = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(px(left))
+        .w(px(1.))
+        .bg(theme.faint);
+    match hangs {
+        Hangs::Last => vec![turn],
+        Hangs::Between => vec![on, turn],
+    }
+}
+
+fn group_title(group: &GroupView, title: &str, theme: &Theme) -> Div {
+    div()
+        .h(px(GROUP_HEIGHT))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .px(px(12.))
+        .bg(theme.panel_2)
+        .border_b_1()
+        .border_color(theme.line)
+        .text_size(px(12.5))
+        .text_color(theme.text_2)
+        .font_weight(FontWeight::MEDIUM)
+        .child(
+            div()
+                .size(px(8.))
+                .flex_none()
+                .rounded(px(2.))
+                .bg(theme.group_mark(&group.id)),
+        )
+        .child(div().min_w_0().truncate().child(title.to_owned()))
+        .children((group.count > 0).then(|| {
+            div()
+                .flex_none()
+                .text_color(theme.muted)
+                .font_weight(FontWeight::NORMAL)
+                .child(format!("· {}", group.count))
+        }))
+}
+
+/// The line of a folder: its name, above what is in it, and how many items it holds while it is collapsed, with a dot
+/// when one of them is unread. A click on it collapses it or expands it.
+fn folder(folder: &FolderView, theme: &Theme, run: &Run) -> Stateful<Div> {
+    let chevron = match folder.folding {
+        Folding::Expanded => Icon::ChevronDown,
+        Folding::Collapsed => Icon::Chevron,
+    };
+    let bright = theme.text;
+    div()
+        .id(SharedString::from(format!(
+            "folder:{}:{}",
+            folder.id.group,
+            folder.id.path.join("/")
+        )))
+        .h(px(FOLDER_HEIGHT))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .text_size(px(12.5))
+        .text_color(theme.text_2)
+        .cursor_pointer()
+        .hover(move |style| style.text_color(bright))
+        .on_click({
+            let run = Rc::clone(run);
+            let folder = folder.id.clone();
+            move |_, window, cx| {
+                let folder = folder.clone();
+                run(InboxCommand::ToggleFolder { folder }, window, cx);
+            }
+        })
+        .child(slot_of(Some(chevron.in_colour(theme.muted))))
+        .child(div().min_w_0().truncate().child(folder.name.clone()))
+        .children((folder.folding == Folding::Collapsed).then(|| {
+            div()
+                .flex_none()
+                .text_color(theme.muted)
+                .child(format!("· {}", folder.items))
+        }))
+        .children(folder.dot.map(|_| unread_dot(theme)))
+}
+
+fn unread_dot(theme: &Theme) -> Div {
+    div()
+        .size(px(6.))
+        .flex_none()
+        .rounded_full()
+        .bg(theme.accent)
+}
+
+/// The first column of a line: an icon, or its room.
+fn slot_of(icon: Option<Svg>) -> Div {
+    div().w(px(14.)).flex_none().children(icon)
+}
+
+/// One line of a tile, after its first column.
+fn line(icon: Option<Svg>, theme: &Theme) -> Div {
+    div()
+        .h(px(LINE))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(7.))
+        .min_w_0()
+        .whitespace_nowrap()
+        .text_size(theme.small_size)
+        .text_color(theme.muted)
+        .child(slot_of(icon))
+}
+
+fn tile(tile: &TileView, theme: &Theme, run: &Run) -> Stateful<Div> {
+    let is_a_workspace = tile.kind == TileKind::Workspace;
+    let name = tile.id.clone();
+    let run_here = Rc::clone(run);
+    let changes: Vec<AnyElement> = match tile.kind {
+        TileKind::NoWorkspace => vec![no_workspace(tile, theme).into_any_element()],
+        TileKind::Workspace | TileKind::NotAdopted => tile
+            .lines
+            .iter()
+            .map(|line| change_line(line, tile, theme, run))
+            .collect(),
+    };
+    div()
+        .id(SharedString::from(format!("tile:{}", tile.id)))
+        .h(px(height_of(tile)))
+        .w_full()
+        .min_w_0()
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .gap(px(BETWEEN_LINES))
+        .px(px(ROOM))
+        .py(px(AROUND - 1.))
+        .rounded(px(8.))
+        .border_1()
+        .when(tile.kind == TileKind::NotAdopted, |tile| {
+            tile.border_dashed()
+        })
+        .cursor_pointer()
+        .map(|this| match (tile.selected, is_a_workspace) {
+            (true, _) => this.bg(theme.select).border_color(theme.accent),
+            (false, true) => this.bg(theme.panel_2).border_color(theme.line_2),
+            (false, false) => this.border_color(theme.line_2),
+        })
+        .when(!tile.selected, |this| {
+            let hover = theme.hover;
+            this.hover(move |style| style.bg(hover))
+        })
+        .on_click(move |_, window, cx| {
+            run_here(InboxCommand::SelectRow { row: name.clone() }, window, cx)
+        })
+        .child(first_line(tile, theme))
+        .children(changes)
+        .children(tile.branch.as_ref().map(|branch| {
+            line(None, theme).child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_family(theme.mono.clone())
+                    .text_size(theme.fine_size)
+                    .child(branch.clone()),
+            )
+        }))
+        .children(
+            tile.session
+                .as_ref()
+                .map(|session| session_line(session, theme)),
+        )
+}
+
+/// What a tile is called, how it came to be where it is, and what is new in it.
+fn first_line(tile: &TileView, theme: &Theme) -> Div {
+    let quiet = |text: String| {
+        div()
+            .flex_none()
+            .text_size(theme.fine_size)
+            .text_color(theme.faint)
+            .child(text)
+    };
+    let (colour, weight) = match tile.dot {
+        Some(_) => (theme.text, FontWeight::SEMIBOLD),
+        None => (theme.text_2, FontWeight::MEDIUM),
+    };
+    line(row_icon(tile.icon, theme), theme)
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(theme.text_size)
+                .text_color(colour)
+                .font_weight(weight)
+                .child(tile.title.clone()),
+        )
+        .children(
+            tile.under
+                .as_ref()
+                .filter(|_| tile.kind != TileKind::NoWorkspace)
+                .map(|under| self::under(under, theme)),
+        )
+        .child(div().flex_1())
+        .children(tile.badges.iter().map(|badge| quiet(badge.clone())))
+        .children(tile.outside.then(|| quiet("older".to_owned())))
+        .children(tile.dot.map(|dot| new(dot, theme)))
+}
+
+fn new(dot: Dot, theme: &Theme) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .text_color(theme.accent)
+        .child(unread_dot(theme))
+        .children(dot.new.map(words::new_commits))
+}
+
+fn under(under: &UnderView, theme: &Theme) -> Div {
+    let icon = match under.how {
+        Under::StackedOn | Under::Below => Icon::Stack,
+        Under::StartedFrom => Icon::Session,
+    };
+    div()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .child(div().flex_none().child(icon.in_colour(theme.muted)))
+        .child(div().min_w_0().truncate().child(words::under(under)))
+}
+
+/// The second line of a tile that no workspace has, with its pull request when it has one. Its title is long, so how it
+/// came to be where it is, is said here.
+fn no_workspace(tile: &TileView, theme: &Theme) -> Div {
+    let change = tile.lines.first();
+    line(None, theme)
+        .children(change.and_then(|change| change.number).map(number))
+        .child(div().flex_none().child("no workspace"))
+        .children(tile.under.as_ref().map(|under| self::under(under, theme)))
+        .child(div().flex_1())
+        .children(
+            change
+                .and_then(|change| change.checks)
+                .map(|it| checks(it, theme)),
+        )
+}
+
+fn number(number: u64) -> Div {
+    div().flex_none().child(format!("#{number}"))
+}
+
+fn checks(mark: ChecksMark, theme: &Theme) -> Svg {
+    let colour = match mark {
+        ChecksMark::Passed => theme.green,
+        ChecksMark::Running => theme.yellow,
+        ChecksMark::Failed => theme.red,
+    };
+    checks_icon(mark, colour)
+}
+
+/// The line of one repository of `tile`. With several, a click on it selects the tile at that one.
+fn change_line(change: &ChangeLine, tile: &TileView, theme: &Theme, run: &Run) -> AnyElement {
+    let is_one_of_several = tile.lines.len() > 1;
+    let is_quiet = is_one_of_several && !change.unread;
+    let drawn = line(row_icon(change.icon, theme), theme)
+        .children(change.number.map(number))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(if is_quiet { theme.muted } else { theme.text_2 })
+                .child(change.title.clone()),
+        )
+        .children((is_one_of_several && change.unread).then(|| unread_dot(theme)))
+        .children(change.checks.map(|mark| checks(mark, theme)));
+    if !is_one_of_several {
+        return drawn.into_any_element();
+    }
+    let run = Rc::clone(run);
+    let row = change.id.clone();
+    let lit = theme.line_2;
+    drawn
+        .id(SharedString::from(format!("line:{}", change.id)))
+        .mx(px(-5.))
+        .px(px(5.))
+        .rounded(px(4.))
+        .when(change.opened, |line| line.bg(lit))
+        .hover(move |style| style.bg(lit))
+        .on_click(move |_, window, cx| {
+            // The tile takes a click as one on itself.
+            cx.stop_propagation();
+            run(InboxCommand::SelectRow { row: row.clone() }, window, cx);
+        })
+        .into_any_element()
+}
+
+/// The session of a tile. What it does is not known yet, and its place is at the right of its name.
+fn session_line(session: &TileSession, theme: &Theme) -> Div {
+    line(Some(Icon::Session.in_colour(theme.muted)), theme)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(session.name.clone()),
+        )
+        .children((session.more > 0).then(|| div().flex_none().child(format!("+{}", session.more))))
+}
+
+#[cfg(test)]
+mod tests {
+    use komrade_hq_shell::Timestamp;
+
+    use super::*;
+    use crate::{Filter, InboxInput, InboxState, fixtures};
+
+    fn listing_all() -> InboxState {
+        let now: Timestamp = "2026-12-01T09:00:00Z".parse().unwrap();
+        let mut inbox = InboxState::new();
+        inbox.handle(InboxInput::Review(fixtures::snapshot_at(now)), now);
+        let all = InboxCommand::Show {
+            filter: Filter::All,
+        };
+        inbox.handle(InboxInput::Command(all), now);
+        inbox
+    }
+
+    #[test]
+    fn each_slot_starts_where_the_one_above_it_ends() {
+        let inbox = listing_all();
+        let slots = slots(inbox.view());
+
+        assert!(slots.len() > 10);
+        for pair in slots.windows(2) {
+            let end = pair[0].top + pair[0].above + pair[0].height;
+            assert!((pair[1].top - end).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn only_what_is_in_sight_is_drawn() {
+        let inbox = listing_all();
+        let slots = slots(inbox.view());
+        let (from, to) = (300., 500.);
+
+        let drawn = in_sight(&slots, from, to);
+        assert!(!drawn.is_empty() && drawn.len() < slots.len());
+        assert!(drawn[0].top <= from);
+        let last = &drawn[drawn.len() - 1];
+        assert!(last.top + last.above + last.height >= to);
+        assert!(in_sight(&slots, height(&slots) + 1., height(&slots) + 2.).is_empty());
+    }
+}

@@ -7,7 +7,7 @@ use crate::state::InboxCommand;
 /// Every key of the inbox. The bindings are fixed.
 ///
 /// The one text field of the app is the search of the inbox, so the keys that leave a field are its own.
-pub const KEYMAP: [Binding<InboxCommand>; 9] = [
+pub const KEYMAP: [Binding<InboxCommand>; 10] = [
     Binding {
         key: "j",
         focus: Focus::Commands,
@@ -17,6 +17,11 @@ pub const KEYMAP: [Binding<InboxCommand>; 9] = [
         key: "k",
         focus: Focus::Commands,
         command: InboxCommand::PreviousRow,
+    },
+    Binding {
+        key: "e",
+        focus: Focus::Commands,
+        command: InboxCommand::NextRepository,
     },
     Binding {
         key: "/",
@@ -57,7 +62,13 @@ pub const KEYMAP: [Binding<InboxCommand>; 9] = [
 
 const NEXT_AND_PREVIOUS: Hint = Hint {
     keys: &["J", "K"],
-    does: "next/prev",
+    does: "next/prev workspace",
+    kind: HintKind::Moves,
+};
+
+const NEXT_REPOSITORY: Hint = Hint {
+    keys: &["E"],
+    does: "repository",
     kind: HintKind::Moves,
 };
 
@@ -99,13 +110,28 @@ pub(crate) enum Session {
     None,
 }
 
+/// How many repositories the selected tile has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Repositories {
+    One,
+    Several,
+}
+
 /// The hints of the inbox while the keys are at `focus`.
-pub(crate) fn hints(focus: Focus, searching: Searching, session: Session) -> Vec<Hint> {
+pub(crate) fn hints(
+    focus: Focus,
+    searching: Searching,
+    session: Session,
+    repositories: Repositories,
+) -> Vec<Hint> {
     let mut hints = match (focus, searching) {
         (Focus::Text, _) => return vec![KEEP_SEARCH, CLEAR_SEARCH],
         (Focus::Commands, Searching::Held) => vec![NEXT_AND_PREVIOUS, SEARCH, CLEAR_SEARCH],
         (Focus::Commands, Searching::NotHeld) => vec![NEXT_AND_PREVIOUS, SEARCH],
     };
+    if repositories == Repositories::Several {
+        hints.push(NEXT_REPOSITORY);
+    }
     if session == Session::Selected {
         hints.push(OPEN_SESSION);
     }

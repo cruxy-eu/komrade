@@ -40,6 +40,8 @@ pub(crate) enum Feed {
     Fixtures,
     /// The same, with the change of its first row as large as a pull request gets.
     LargeFixtures,
+    /// The inbox that the state holds itself, on a machine with no factory.
+    FixturesWithoutFactory,
 }
 
 /// Where the window keeps its settings.
@@ -147,9 +149,13 @@ impl HqWindow {
             _inputs: None,
         };
         match feed {
-            Feed::Fixtures | Feed::LargeFixtures => {
+            Feed::Fixtures | Feed::LargeFixtures | Feed::FixturesWithoutFactory => {
                 let now = Utc::now();
-                this.take(Input::Review(fixtures::snapshot_at(now)), now, cx);
+                let inbox = match feed {
+                    Feed::FixturesWithoutFactory => fixtures::snapshot_without_factory_at(now),
+                    _ => fixtures::snapshot_at(now),
+                };
+                this.take(Input::Review(inbox), now, cx);
                 let changes = match feed {
                     Feed::LargeFixtures => fixtures::large_changes(),
                     _ => fixtures::changes(),

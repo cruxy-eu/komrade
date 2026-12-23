@@ -381,6 +381,11 @@ pub mod fixtures {
         komrade_hq_inbox::fixtures::snapshot_at(now)
     }
 
+    /// The same, on a machine with no factory.
+    pub fn snapshot_without_factory_at(now: komrade_hq_shell::Timestamp) -> InboxMessage {
+        komrade_hq_inbox::fixtures::snapshot_without_factory_at(now)
+    }
+
     /// What the changes of the inbox hold, as the streams of those changes would bring it: both features name a
     /// change by the same value, so what the change holds of one is shown under the row that names it.
     /// A row that names a change that the change holds nothing of has no pull request, and its stream says so.

@@ -9,7 +9,8 @@ use komrade_hq_shell::{Timestamp, UnreadCounts};
 use komrade_review_api::{Concern, ForgeError, Source, SourceStatus};
 
 use crate::arrange::{ChangedIn, Show};
-use crate::view::{ChecksView, LeftOut, StackView};
+use crate::tiles::Under;
+use crate::view::{ChecksView, LeftOut, StackView, UnderView};
 
 /// One source of the inbox with how current it is: `GitHub · as of 14:02`.
 pub fn source(source: &Source, now: Timestamp, zone: FixedOffset) -> String {
@@ -46,6 +47,16 @@ pub fn checks(checks: ChecksView) -> String {
 /// The place of a branch in its stack: `1/4`.
 pub fn stack(stack: StackView) -> String {
     format!("{}/{}", stack.position, stack.size)
+}
+
+/// How a tile came to be under another: `on login`, `from login`.
+pub fn under(under: &UnderView) -> String {
+    let how = match under.how {
+        Under::StackedOn => "on",
+        Under::Below => "under",
+        Under::StartedFrom => "from",
+    };
+    format!("{how} {}", under.of)
 }
 
 /// Why a pull request concerns me.

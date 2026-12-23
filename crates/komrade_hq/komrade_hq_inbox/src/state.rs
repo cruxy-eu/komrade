@@ -8,7 +8,8 @@ use komrade_kernel::SessionId;
 use komrade_review_api::{Inbox, InboxChange};
 
 use crate::arrange::{self, ChangedIn, DisplayOptions, Filter, FolderId, Listing, Show};
-use crate::keymap::{self, Searching, Session};
+use crate::keymap::{self, Repositories, Searching, Session};
+use crate::tiles;
 use crate::view::{self, InboxView};
 
 /// A message of the live stream of review.
@@ -26,12 +27,15 @@ pub enum InboxInput {
 /// Something I did in the inbox.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InboxCommand {
-    /// Select the row after the selected one.
+    /// Select the tile after the selected one.
     NextRow,
-    /// Select the row before the selected one.
+    /// Select the tile before the selected one.
     PreviousRow,
-    /// Select the row that `row` names.
+    /// Select the tile that `row` names, or the tile that has the repository that `row` names, at that repository.
+    /// The tile that is selected already stays at the repository it is at.
     SelectRow { row: RowId },
+    /// Show the next repository of the selected tile, and after its last one the first.
+    NextRepository,
     /// Put the keys in the search field.
     OpenSearch,
     /// List the rows that have every word of `query`.
@@ -51,7 +55,7 @@ pub enum InboxCommand {
     /// List the items that changed in this window of time.
     ChangeIn { changed_in: ChangedIn },
     /// Do what the selected line does: the last line of the list widens the window of time one step.
-    /// A row does nothing yet.
+    /// A tile does nothing yet.
     OpenSelected,
     /// Collapse a folder, or expand it: whether the items in it are drawn.
     ToggleFolder { folder: FolderId },
@@ -112,7 +116,8 @@ pub(crate) enum Menu {
 pub struct InboxState {
     inbox: Inbox,
     held: Option<Held>,
-    /// The name of the selected row.
+    /// The name of the selected row: the one that the selected tile opened, which is the tile itself or one of its
+    /// repositories.
     selected: Option<String>,
     selected_by: SelectedBy,
     filter: Filter,
@@ -217,7 +222,11 @@ impl InboxState {
             Some(_) => Session::Selected,
             None => Session::None,
         };
-        keymap::hints(focus, searching, session)
+        let repositories = match self.view.strip.as_ref().map(|strip| strip.switch.len()) {
+            Some(1..) => Repositories::Several,
+            Some(0) | None => Repositories::One,
+        };
+        keymap::hints(focus, searching, session, repositories)
     }
 
     pub(crate) fn inbox(&self) -> &Inbox {
@@ -257,14 +266,36 @@ impl InboxState {
             .unwrap_or_default()
     }
 
-    /// The names of the listed rows, in the order of the list, and the last line when it is there.
-    fn listed_rows(&self) -> Vec<String> {
+    /// What can be selected, in the order of the list: the tiles that are drawn, and the last line when it is there.
+    fn selectable(&self) -> Vec<Selectable> {
         let words = self.words();
-        let mut rows = arrange::listed_rows(&self.inbox, self.listing(&words));
-        if arrange::left_out(&self.inbox, self.listing(&words)).0 > 0 {
-            rows.push(LEFT_OUT.to_owned());
+        let listing = self.listing(&words);
+        let tiles = tiles::drawn(&self.inbox, listing);
+        let mut selectable: Vec<Selectable> = tiles
+            .iter()
+            .map(|tile| Selectable {
+                id: tile.row.id.clone(),
+                opens: tile.opens().iter().map(|row| row.id.clone()).collect(),
+                opens_first: tile.opens_first().id.clone(),
+            })
+            .collect();
+        if arrange::left_out(&self.inbox, listing).0 > 0 {
+            selectable.push(Selectable {
+                id: LEFT_OUT.to_owned(),
+                opens: vec![LEFT_OUT.to_owned()],
+                opens_first: LEFT_OUT.to_owned(),
+            });
         }
-        rows
+        selectable
+    }
+
+    /// The one of `selectable` that is selected, and where it is among them.
+    fn selected_among<'a>(&self, selectable: &'a [Selectable]) -> Option<(usize, &'a Selectable)> {
+        let selected = self.selected.as_deref()?;
+        selectable
+            .iter()
+            .enumerate()
+            .find(|(_, it)| it.id == selected || it.opens.iter().any(|row| row == selected))
     }
 
     /// What decides which items are listed now, with `words` as the words of the search.
@@ -308,9 +339,35 @@ impl InboxState {
             InboxCommand::NextRow => self.step(1),
             InboxCommand::PreviousRow => self.step(-1),
             InboxCommand::SelectRow { row } => {
-                let listed = self.listed_rows();
-                if listed.iter().any(|listed| listed == row.as_str()) {
-                    self.select(row.as_str().to_owned());
+                let selectable = self.selectable();
+                let is_at = |it: &Selectable| {
+                    let selected = self.selected.as_ref()?;
+                    it.opens.contains(selected).then(|| selected.clone())
+                };
+                let chosen = selectable.iter().find_map(|it| {
+                    if it.opens.iter().any(|opens| opens == row.as_str()) {
+                        Some(row.as_str().to_owned())
+                    } else if it.id == row.as_str() {
+                        Some(is_at(it).unwrap_or_else(|| it.opens_first.clone()))
+                    } else {
+                        None
+                    }
+                });
+                if let Some(chosen) = chosen {
+                    self.select(chosen);
+                }
+            }
+            InboxCommand::NextRepository => {
+                let selectable = self.selectable();
+                let next = self.selected_among(&selectable).and_then(|(_, tile)| {
+                    let at = tile
+                        .opens
+                        .iter()
+                        .position(|it| Some(it) == self.selected.as_ref())?;
+                    (tile.opens.len() > 1).then(|| tile.opens[(at + 1) % tile.opens.len()].clone())
+                });
+                if let Some(next) = next {
+                    self.select(next);
                 }
             }
             InboxCommand::OpenSearch => {
@@ -392,22 +449,20 @@ impl InboxState {
         }
     }
 
-    /// Moves the selection by `by` rows of the list, and stops at its ends. With nothing selected, it selects the
-    /// first row.
+    /// Moves the selection by `by` tiles of the list, and stops at its ends. With nothing selected, it selects the
+    /// first tile.
     fn step(&mut self, by: isize) {
-        let rows = self.listed_rows();
-        let Some(last) = rows.len().checked_sub(1) else {
+        let selectable = self.selectable();
+        let Some(last) = selectable.len().checked_sub(1) else {
             return;
         };
-        let at = self
-            .selected
-            .as_ref()
-            .and_then(|selected| rows.iter().position(|row| row == selected));
-        let next = match at {
-            Some(at) => at.saturating_add_signed(by).min(last),
-            None => 0,
-        };
-        self.select(rows[next].clone());
+        let at = self.selected_among(&selectable).map(|(at, _)| at);
+        let next = at.map_or(0, |at| at.saturating_add_signed(by).min(last));
+        let stays = at == Some(next);
+        match self.selected.clone().filter(|_| stays) {
+            Some(selected) => self.select(selected),
+            None => self.select(selectable[next].opens_first.clone()),
+        }
     }
 
     /// Selects the listed row that I chose.
@@ -440,29 +495,43 @@ impl InboxState {
         }
     }
 
-    /// Changes what is listed, and keeps the selection on its row.
-    /// When that row is not drawn any more, the selection goes to the row that took its place, and to the last row
-    /// when it was the last. With nothing selected, the first row is.
+    /// Changes what is listed, and keeps the selection on its tile, at its repository.
+    /// When the tile has that repository no more, it is at the one it opens first. When the tile is not drawn any more,
+    /// the selection goes to the tile that took its place, and to the last one when it was the last. With nothing
+    /// selected, the first tile is.
     fn keeping_the_selection(&mut self, change: impl FnOnce(&mut Self)) {
-        let before = self.listed_rows();
-        let was_at = self
-            .selected
-            .as_ref()
-            .and_then(|selected| before.iter().position(|row| row == selected));
+        let before = self.selectable();
+        let was = self
+            .selected_among(&before)
+            .map(|(at, tile)| (at, tile.id.clone()));
         change(self);
-        let rows = self.listed_rows();
-        let still_listed = self
-            .selected
-            .as_ref()
-            .is_some_and(|selected| rows.contains(selected));
-        if still_listed {
+        let selectable = self.selectable();
+        let is_open = |it: &Selectable| {
+            self.selected
+                .as_ref()
+                .is_some_and(|row| it.opens.contains(row))
+        };
+        if selectable.iter().any(is_open) {
             return;
         }
         self.selected_by = SelectedBy::Itself;
-        let Some(last) = rows.len().checked_sub(1) else {
+        let Some(last) = selectable.len().checked_sub(1) else {
             self.selected = None;
             return;
         };
-        self.selected = Some(rows[was_at.unwrap_or(0).min(last)].clone());
+        let stays = was
+            .as_ref()
+            .and_then(|(_, id)| selectable.iter().find(|it| it.id == *id));
+        let at = was.as_ref().map_or(0, |(at, _)| *at).min(last);
+        self.selected = Some(stays.unwrap_or(&selectable[at]).opens_first.clone());
     }
+}
+
+/// Something of the list that can be selected: a tile, or the last line.
+struct Selectable {
+    id: String,
+    /// The rows it can open.
+    opens: Vec<String>,
+    /// The row it opens when it is selected.
+    opens_first: String,
 }

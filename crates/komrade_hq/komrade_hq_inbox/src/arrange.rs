@@ -91,6 +91,8 @@ pub(crate) trait Attached {
     fn change_ref(&self) -> Option<ChangeRef>;
     /// The session it names, with the name of its tmux session when its source said one.
     fn session(&self) -> Option<(&SessionId, Option<&str>)>;
+    /// How many sessions it names.
+    fn sessions(&self) -> usize;
     fn worktree(&self) -> Option<&str>;
     /// The branch it names, and the branch that one is compared with.
     fn branch(&self) -> Option<(&str, Option<&str>)>;
@@ -129,6 +131,11 @@ impl Attached for Row {
                 Attachment::Session { id, name } => Some((id, name.as_deref())),
                 _ => None,
             })
+    }
+
+    fn sessions(&self) -> usize {
+        let is_session = |it: &&Attachment| matches!(it, Attachment::Session { .. });
+        self.attachments.iter().filter(is_session).count()
     }
 
     fn worktree(&self) -> Option<&str> {
@@ -394,20 +401,6 @@ pub(crate) fn left_out(inbox: &Inbox, listing: Listing<'_>) -> (usize, usize) {
         .filter(|item| with_rows_under(item).iter().any(|row| is_unread(row)))
         .count();
     (too_old.len(), unread)
-}
-
-/// The names of the rows that are drawn, in the order of the list. A folder is no row, and has none.
-pub(crate) fn listed_rows(inbox: &Inbox, listing: Listing<'_>) -> Vec<String> {
-    listed(inbox, listing)
-        .into_iter()
-        .flat_map(|(group, items)| lines(group, &items, listing))
-        .filter_map(|line| match line {
-            Line::Item { item, .. } => Some(item),
-            Line::Folder { .. } => None,
-        })
-        .flat_map(with_rows_under)
-        .map(|row| row.id.clone())
-        .collect()
 }
 
 /// The folders around the row `row`, the outermost first: the ones of the item it is, or is under.

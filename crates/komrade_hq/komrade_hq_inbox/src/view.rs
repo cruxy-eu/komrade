@@ -8,12 +8,13 @@ use crate::arrange::{
     self, Attached, ChangedIn, DisplayOptions, Filter, FolderId, Folding, Line, Listing, Show,
 };
 use crate::state::{InboxState, LEFT_OUT, Menu, SelectedRow};
+use crate::tiles::{self, Tile, Under};
 
 /// The inbox as the window shows it: the list, and the selected row above the code.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InboxView {
-    /// Where the selection is, from the inbox down: `Inbox`, the title of its group, the folders of its item, and its
-    /// number or its title.
+    /// Where the selection is, from the inbox down: `Inbox`, the title of its group, the folders it is in, and what
+    /// its tile is called.
     pub crumbs: Vec<String>,
     /// The selected row on one line, or nothing while no row is selected.
     pub strip: Option<Strip>,
@@ -84,26 +85,26 @@ pub enum Empty {
 pub struct GroupView {
     pub id: String,
     pub title: Option<String>,
-    /// How many rows it lists, also the ones in a collapsed folder.
+    /// How many workspaces it lists, also the ones in a collapsed folder. A pull request with no workspace is none.
     pub count: usize,
     pub lines: Vec<LineView>,
 }
 
 impl GroupView {
-    /// Its rows, without the lines of its folders.
-    pub fn rows(&self) -> impl Iterator<Item = &RowView> {
+    /// Its tiles, without the lines of its folders.
+    pub fn tiles(&self) -> impl Iterator<Item = &TileView> {
         self.lines.iter().filter_map(|line| match line {
-            LineView::Row(row) => Some(row),
+            LineView::Tile(tile) => Some(tile),
             LineView::Folder(_) => None,
         })
     }
 }
 
-/// One line under the title of a group.
+/// One thing under the title of a group: the line of a folder, or a tile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LineView {
     Folder(FolderView),
-    Row(RowView),
+    Tile(TileView),
 }
 
 /// A folder, above what is in it. It is no row: it is never selected, and has nothing to read or to open of its own.
@@ -121,42 +122,83 @@ pub struct FolderView {
     pub dot: Option<Dot>,
 }
 
-/// One row of the list. It shows what the row has attached, and nothing it lacks.
+/// One tile of the list: a workspace, a worktree, or a pull request that has neither. It shows what it has, and nothing
+/// it lacks.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RowView {
+pub struct TileView {
     pub id: RowId,
     pub selected: bool,
-    /// The columns before the row: a blank one for each folder it is in, and a line of the tree for each row it is
-    /// under.
-    pub guides: Vec<Guide>,
+    pub kind: TileKind,
+    /// How many folders it is in.
+    pub depth: usize,
+    /// Where it hangs, when it is under another tile. It is drawn one step in, however deep it is.
+    pub hangs: Option<Hangs>,
+    /// How it came to be under the other, and what that one is called.
+    pub under: Option<UnderView>,
+    pub icon: RowIcon,
+    pub title: String,
+    /// The dot of a tile that is unread, for the head that counts, with what is new in all of its repositories.
+    pub dot: Option<Dot>,
+    /// Its pull requests, one line each, and with several repositories a line for each of them.
+    pub lines: Vec<ChangeLine>,
+    /// The branch it has checked out, when no pull request and not its title says it.
+    pub branch: Option<String>,
+    pub session: Option<TileSession>,
+    pub badges: Vec<String>,
+    /// Whether a search found it outside the window of time, which lists it all the same.
+    pub outside: bool,
+}
+
+/// What a tile is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TileKind {
+    /// A workspace, or a worktree where there is no factory.
+    Workspace,
+    /// A worktree in a factory that nobody adopted.
+    NotAdopted,
+    /// A pull request or a branch that no workspace and no worktree here has.
+    NoWorkspace,
+}
+
+/// Where a tile hangs on the line that comes down from the first of its item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hangs {
+    /// More tiles of the item follow.
+    Between,
+    Last,
+}
+
+/// How a tile came to be under another, and what that one is called.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnderView {
+    pub how: Under,
+    pub of: String,
+}
+
+/// One repository of a tile: its pull request, or its name when it has none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeLine {
+    /// What a click on it selects.
+    pub id: RowId,
+    /// Whether it is the one that the selected tile is at.
+    pub opened: bool,
     pub icon: RowIcon,
     /// The number of its pull request.
     pub number: Option<u64>,
     pub title: String,
-    /// The dot of a row that is unread, for the head that counts. A row that is read, or has nothing to read,
-    /// has none.
-    pub dot: Option<Dot>,
-    /// The title of its pull request, when the row is not called by it.
-    pub detail: Option<String>,
-    pub badges: Vec<String>,
-    /// Whether a search found it outside the window of time, which lists it all the same.
-    pub outside: bool,
-    pub session: Option<SessionId>,
+    pub unread: bool,
     /// How the checks of its pull request stand, when it has checks.
     pub checks: Option<ChecksMark>,
 }
 
-/// One column of the tree that is drawn before a row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Guide {
-    /// The row hangs here, and a row of the same parent comes after it.
-    Branch,
-    /// The row hangs here, and it is the last of its parent.
-    LastBranch,
-    /// A row above continues past this one.
-    Pass,
-    /// Nothing continues here.
-    Blank,
+/// The first session of a tile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TileSession {
+    pub id: SessionId,
+    /// The name of its terminal, without the address of its workspace.
+    pub name: String,
+    /// How many more sessions the tile has.
+    pub more: usize,
 }
 
 /// What a row is, as its icon says it.
@@ -216,15 +258,27 @@ pub struct SessionView {
     pub name: String,
 }
 
+/// One repository of the selected tile, in the strip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StripChoice {
+    /// What a click on it selects.
+    pub row: RowId,
+    /// The number of its pull request, `#13`, or the name of the repository when it has none.
+    pub label: String,
+    pub opened: bool,
+}
+
 /// Everything about the selected row on one line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Strip {
     pub icon: RowIcon,
+    /// The repositories of its tile, when that has several, to choose from: what is in the place of its number then.
+    pub switch: Vec<StripChoice>,
     /// The number of its pull request.
     pub number: Option<u64>,
     /// The title of its pull request, or what the row is called alone when it has none.
     pub title: String,
-    /// What the row is called alone, `widgets/0.19/login`, when `title` is the one of its pull request.
+    /// What the row is called alone, when neither `title` nor the place of the selection says it.
     pub full_title: Option<String>,
     pub checks: Option<ChecksView>,
     pub draft: bool,
@@ -271,15 +325,21 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
     let selected = inbox.selected().and_then(|selected| {
         listed.iter().find_map(|(group, items)| {
             items.iter().find_map(|item| {
-                let mut rows = arrange::with_rows_under(item).into_iter();
-                let row = rows.find(|row| row.id == selected)?;
-                Some(Selected { group, item, row })
+                tiles::of_item(item).into_iter().find_map(|tile| {
+                    let row = tile.opened(selected)?;
+                    Some(Selected {
+                        group,
+                        item,
+                        tile,
+                        row,
+                    })
+                })
             })
         })
     });
     let view = InboxView {
-        crumbs: crumbs(selected),
-        strip: selected.map(|selected| strip(selected.row)),
+        crumbs: crumbs(selected.as_ref()),
+        strip: selected.as_ref().map(strip),
         filter: inbox.filter(),
         unread: items_under(Filter::Unread),
         all: items_under(Filter::All),
@@ -310,25 +370,21 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
 }
 
 /// The selected row, and where it is.
-#[derive(Clone, Copy)]
 struct Selected<'a> {
     group: &'a Group,
     /// The item it is, or is under.
     item: &'a Row,
+    tile: Tile<'a>,
+    /// What the tile is at: itself, or one of its repositories.
     row: &'a Row,
 }
 
-fn crumbs(selected: Option<Selected<'_>>) -> Vec<String> {
-    let mut crumbs = vec!["Inbox".to_owned()];
-    if let Some(Selected { group, item, row }) = selected {
-        crumbs.extend(group.title.clone());
-        crumbs.extend(item.folders.iter().cloned());
-        crumbs.push(match row.pull_request() {
-            Some(pull_request) => format!("#{}", pull_request.number),
-            None => row.title.clone(),
-        });
-    }
-    crumbs
+fn crumbs(selected: Option<&Selected<'_>>) -> Vec<String> {
+    let place = selected.map(|it| tiles::place_of(it.group, it.item, &it.tile));
+    let inbox = "Inbox".to_owned();
+    std::iter::once(inbox)
+        .chain(place.unwrap_or_default())
+        .collect()
 }
 
 fn group_view(group: &Group, items: &[&Row], listing: Listing<'_>) -> GroupView {
@@ -350,22 +406,22 @@ fn group_view(group: &Group, items: &[&Row], listing: Listing<'_>) -> GroupView 
                     .then_some(Dot { new: None }),
             })),
             Line::Item { item, depth } => {
-                let mut rows = Vec::new();
-                draw(
-                    item,
-                    &vec![Guide::Blank; depth],
-                    listing.selected,
-                    &mut rows,
+                lines.extend(
+                    tiles_of(item, depth, listing)
+                        .into_iter()
+                        .map(LineView::Tile),
                 );
-                rows[0].outside = listing.found_outside(item);
-                lines.extend(rows.into_iter().map(LineView::Row));
             }
         }
     }
     GroupView {
         id: group.id.clone(),
         title: group.title.clone(),
-        count: rows_of(items).count(),
+        count: items
+            .iter()
+            .flat_map(|item| tiles::of_item(item))
+            .filter(|tile| !tiles::has_no_workspace(tile.row))
+            .count(),
         lines,
     }
 }
@@ -375,46 +431,115 @@ fn rows_of<'a>(items: &[&'a Row]) -> impl Iterator<Item = &'a Row> {
     items.iter().flat_map(|item| arrange::with_rows_under(item))
 }
 
-/// Adds `row` and the rows under it to `rows`. `guides` are the columns of the tree before `row`.
-fn draw(row: &Row, guides: &[Guide], selected: Option<&str>, rows: &mut Vec<RowView>) {
-    let pull_request = row.pull_request();
-    rows.push(RowView {
+/// The tiles of `item`, which is in `depth` folders.
+fn tiles_of(item: &Row, depth: usize, listing: Listing<'_>) -> Vec<TileView> {
+    let tiles = tiles::of_item(item);
+    let last = tiles.len() - 1;
+    let outside = listing.found_outside(item);
+    let hangs = |at: usize| match at {
+        0 => None,
+        at if at == last => Some(Hangs::Last),
+        _ => Some(Hangs::Between),
+    };
+    tiles
+        .iter()
+        .enumerate()
+        .map(|(at, tile)| TileView {
+            depth,
+            hangs: hangs(at),
+            under: tile.parent.and_then(|parent| under(tile, parent, &tiles)),
+            outside: outside && at == 0,
+            ..tile_view(tile, listing.selected)
+        })
+        .collect()
+}
+
+fn under(tile: &Tile<'_>, parent: &Row, tiles: &[Tile<'_>]) -> Option<UnderView> {
+    let parent = tiles.iter().find(|it| it.row.id == parent.id)?;
+    Some(UnderView {
+        how: tiles::under(tile, parent.opens())?,
+        of: tiles::called(parent.row),
+    })
+}
+
+/// `tile` where nothing is said of its place.
+fn tile_view(tile: &Tile<'_>, selected: Option<&str>) -> TileView {
+    let row = tile.row;
+    let opened = selected.and_then(|selected| tile.opened(selected));
+    let has_no_workspace = tiles::has_no_workspace(row);
+    let has_a_line = |it: &&&Row| !tile.repositories.is_empty() || it.pull_request().is_some();
+    let lines: Vec<ChangeLine> = tile
+        .opens()
+        .iter()
+        .filter(has_a_line)
+        .map(|it| change_line(it, opened))
+        .collect();
+    let unread = || tile.opens().iter().filter(|row| arrange::is_unread(row));
+    let new = unread().filter_map(|row| match row.state {
+        Some(ReadState::Unread { new }) => new,
+        _ => None,
+    });
+    let branch = row.branch().map(|(branch, _)| branch);
+    TileView {
         id: RowId::new(&row.id),
-        selected: selected == Some(row.id.as_str()),
-        guides: guides.to_vec(),
-        icon: icon(row),
-        number: pull_request.map(|pull_request| pull_request.number),
-        title: row.title.clone(),
-        dot: match row.state {
-            Some(ReadState::Unread { new }) => Some(Dot { new }),
-            Some(ReadState::Read) | None => None,
+        selected: opened.is_some(),
+        kind: match has_no_workspace {
+            true => TileKind::NoWorkspace,
+            false => TileKind::Workspace,
         },
-        detail: pull_request
-            .filter(|pull_request| pull_request.title != row.title)
-            .map(|pull_request| pull_request.title.clone()),
+        depth: 0,
+        hangs: None,
+        under: None,
+        icon: match icon(row) {
+            // Its pull request and its session have a line of their own.
+            RowIcon::PullRequest | RowIcon::Draft | RowIcon::Session if !has_no_workspace => {
+                RowIcon::Branch
+            }
+            RowIcon::Worktree if !tile.repositories.is_empty() => RowIcon::Branch,
+            other => other,
+        },
+        title: row.title.clone(),
+        dot: unread().next().map(|_| Dot {
+            new: Some(new.sum()).filter(|new| *new > 0),
+        }),
+        branch: branch
+            .filter(|branch| lines.is_empty() && !has_no_workspace && *branch != row.title)
+            .map(str::to_owned),
+        lines,
+        session: tile_session(row),
         badges: row.badges.clone(),
         outside: false,
-        session: row.session().map(|(id, _)| id.clone()),
-        checks: pull_request
-            .and_then(|pull_request| checks(pull_request.checks).map(|checks| checks.mark)),
-    });
-    // Under a row, its own column stops being a branch: it passes on when rows of its parent follow.
-    let mut under: Vec<Guide> = guides
-        .iter()
-        .map(|guide| match guide {
-            Guide::Branch | Guide::Pass => Guide::Pass,
-            Guide::LastBranch | Guide::Blank => Guide::Blank,
-        })
-        .collect();
-    under.push(Guide::Branch);
-    let last = row.children.len().saturating_sub(1);
-    for (at, child) in row.children.iter().enumerate() {
-        if at == last {
-            under.pop();
-            under.push(Guide::LastBranch);
-        }
-        draw(child, &under, selected, rows);
     }
+}
+
+fn change_line(row: &Row, opened: Option<&Row>) -> ChangeLine {
+    let pull_request = row.pull_request();
+    ChangeLine {
+        id: RowId::new(&row.id),
+        opened: opened.is_some_and(|opened| opened.id == row.id),
+        icon: match pull_request {
+            Some(_) => icon(row),
+            None => RowIcon::Branch,
+        },
+        number: pull_request.map(|pull_request| pull_request.number),
+        title: pull_request.map_or_else(|| row.title.clone(), |it| it.title.clone()),
+        unread: arrange::is_unread(row),
+        checks: pull_request.and_then(|it| checks(it.checks).map(|checks| checks.mark)),
+    }
+}
+
+fn tile_session(row: &Row) -> Option<TileSession> {
+    let (id, name) = row.session()?;
+    let name = name.map_or_else(|| id.to_string(), str::to_owned);
+    let below_the_workspace = row
+        .full_title
+        .as_deref()
+        .and_then(|address| name.strip_prefix(address)?.strip_prefix('/'));
+    Some(TileSession {
+        id: id.clone(),
+        name: below_the_workspace.map_or_else(|| name.clone(), str::to_owned),
+        more: row.sessions() - 1,
+    })
 }
 
 fn icon(row: &Row) -> RowIcon {
@@ -444,17 +569,33 @@ fn checks(checks: Checks) -> Option<ChecksView> {
     })
 }
 
-fn strip(row: &Row) -> Strip {
+fn strip(selected: &Selected<'_>) -> Strip {
+    let Selected {
+        group, tile, row, ..
+    } = selected;
     let pull_request = row.pull_request();
     let full_title = row.full_title.clone();
+    let choice = |it: &&Row| StripChoice {
+        row: RowId::new(&it.id),
+        label: match it.pull_request() {
+            Some(pull_request) => format!("#{}", pull_request.number),
+            None => it.title.clone(),
+        },
+        opened: it.id == row.id,
+    };
+    let of_the_tile = (tile.row.id != row.id).then_some(tile.row);
+    let session = row.session().or_else(|| tile.row.session());
+    let badges = of_the_tile.into_iter().chain([*row]);
     Strip {
         icon: icon(row),
+        switch: tile.repositories.iter().map(choice).collect(),
         number: pull_request.map(|pull_request| pull_request.number),
         title: match pull_request {
             Some(pull_request) => pull_request.title.clone(),
             None => full_title.clone().unwrap_or_else(|| row.title.clone()),
         },
-        full_title: full_title.filter(|_| pull_request.is_some()),
+        full_title: full_title
+            .filter(|_| pull_request.is_some() && tiles::below_the_group(group, row).is_none()),
         checks: pull_request.and_then(|pull_request| checks(pull_request.checks)),
         draft: pull_request.is_some_and(|pull_request| pull_request.draft),
         concern: pull_request.and_then(|pull_request| pull_request.concern),
@@ -466,11 +607,11 @@ fn strip(row: &Row) -> Strip {
         stack: row
             .stack()
             .map(|(position, size)| StackView { position, size }),
-        session: row.session().map(|(id, name)| SessionView {
+        session: session.map(|(id, name)| SessionView {
             id: id.clone(),
             name: name.map_or_else(|| id.to_string(), str::to_owned),
         }),
         worktree: row.worktree().map(str::to_owned),
-        badges: row.badges.clone(),
+        badges: badges.flat_map(|row| row.badges.clone()).collect(),
     }
 }

@@ -60,6 +60,8 @@ mod app {
         /// The same, with the change of its first row as large as a pull request gets: how the window is held to
         /// one.
         LargeFixtures,
+        /// The inbox that the state holds itself, on a machine with no factory.
+        FixturesWithoutFactory,
     }
 
     /// The size the window opens at: the one of the mockup.
@@ -96,6 +98,7 @@ mod app {
         match source {
             Source::Fixtures => Ok(Feed::Fixtures),
             Source::LargeFixtures => Ok(Feed::LargeFixtures),
+            Source::FixturesWithoutFactory => Ok(Feed::FixturesWithoutFactory),
             Source::Daemon(configuration) => {
                 let socket = configuration.socket.clone();
                 let (effects, inputs) = follow::start(configuration)?;

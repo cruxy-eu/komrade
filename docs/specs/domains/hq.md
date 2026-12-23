@@ -6,6 +6,7 @@ It is where I work in my sessions, with no terminal window of their own, and how
 It is a native window, in the dark and dense look of Linear, and every part of it answers to a key.
 The chosen design is the mockup [`hq-v3.html`](../hq-v3.html).
 Version 2, [`pr-review-v2.html`](../pr-review-v2.html), stays the reference for the review screens.
+The inbox in the sidebar is drawn as [`hq-tiles.html`](../hq-tiles.html) shows it: each workspace is a tile.
 
 The app holds no state of review, or of any other feature.
 It holds what I look at, and this document describes that: the concepts of the app as state, before anything is drawn.
@@ -84,7 +85,8 @@ komrade  kp                                     5     a factory, its alias, and 
   The number of a factory counts what is in a collapsed folder too.
   What I collapsed is not kept when the app quits, and a search looks into it: when the search ends, the folders around the selected row are expanded.
   A child workspace from another folder than its parent is under its parent, as `0.20/spike`.
-- **Where a row stands alone its whole address is there**: the strip of the selected row says `platform/0.19/authz`.
+- **The breadcrumb has the whole address of what is selected**: `Inbox > platform > 0.19 > authz`.
+  So the strip leaves it out next to the title of a pull request, which needs the room, and says it where there is no pull request.
 
 ```text
 platform
@@ -113,6 +115,36 @@ platform
 | None | Nothing: no agent runs. |
 
 The glyph of a workspace is its roll-up: the status of the session that needs me most.
+
+### Tiles
+
+Each workspace is drawn as a tile, and [`hq-tiles.html`](../hq-tiles.html) is its picture.
+
+```text
+╭ ⎇ links                             ● 1 new ╮    its name, and what is new in all of its repositories
+│ ⑂ #20  docs: links name the version       ✓ │    a line for each repository, with its pull request
+│ ⑂ #21  fix(ui): links name the version  ● ✓ │    the dot is on the one that is unread
+│ ▣ claude                                    │    its session
+╰─────────────────────────────────────────────╯
+```
+
+- **The tile is what I select, and it opens the workspace**: at its first pull request with something unread, and otherwise at its first pull request.
+- **The line of a pull request is a shortcut** in a tile with several: it selects the same tile, at that repository.
+- **A workspace with several repositories has a switch in the strip**, in the place of the number, and `E` goes to the next one.
+  `J` and `K` go from tile to tile, and never from line to line.
+- **Only the repository that I open is marked read.**
+  Its neighbours in the tile stay unread, and so does the tile while one of them is.
+- **A workspace under another is a tile of its own**, one step to the right, on a line that comes down from the first.
+  It says how it came there: `on authz` when its branch is stacked on the one of the other, `under authz` when it is the other way around, and `from authz` when it was started from it.
+  A tile deeper in the tree is not further to the right: its words name the one it belongs to.
+- **A pull request with no workspace is a tile too**, called by its title, and says "no workspace" next to its number.
+  The number of a factory does not count it.
+- **A discovered worktree that nobody adopted has a dashed border.**
+  Review does not say yet which ones those are, so no tile is drawn so today, and there is no Adopt in it.
+- **The line of a session names it, and leaves room for what it does.**
+  Its status and its age come with step B1 of the [plan](../plan.md).
+- **Text is cut off, and never wrapped.**
+- **Without a factory the same tiles stand under the projects**, one for each worktree.
 
 ### The inbox list
 
@@ -329,7 +361,7 @@ The selection is the one row of the sidebar the window is about: a workspace, or
 Under Changes it is a change, and the file and the line I am at inside it.
 
 - **Moving through the sidebar selects.**
-  `J` and `K` go to the next and the previous row while the window has the keys, `⌘[` and `⌘]` to the previous and the next workspace from anywhere, and the rest of the window follows at once.
+  `J` and `K` go to the next and the previous [tile](#tiles) while the window has the keys, `⌘[` and `⌘]` to the previous and the next workspace from anywhere, and the rest of the window follows at once.
 - **A selection survives a change.**
   When the inbox changes under it, the selection stays on the same row.
   When that row leaves the inbox, or I collapse the folder it is in, the selection goes to the row that took its place.
@@ -488,7 +520,8 @@ The bindings are fixed in the first version.
 
 | Key | Command |
 |---|---|
-| `J` / `K` | Next and previous row of the sidebar |
+| `J` / `K` | Next and previous tile of the sidebar |
+| `E` | Next repository of the selected workspace, when it has several |
 | `⌘[` / `⌘]` | Previous and next workspace |
 | `N` / `P` | Next and previous file |
 | `X` | Expand or collapse the file I am at |
@@ -656,7 +689,7 @@ The app holds it as features, each a crate of its own that has its state and the
 
 | Feature | Crate | Holds |
 |---|---|---|
-| **The inbox** | `komrade_hq_inbox` | The rows of review as the tree of the sidebar, in the order of what needs me and of their last activity, the selection, the search, `Unread` and `All`, the filters of Display options with what they leave out, the strip of the selected row, and the choice to open its session. |
+| **The inbox** | `komrade_hq_inbox` | The rows of review as the [tiles](#tiles) of the sidebar, in the order of what needs me and of their last activity, the selection, the search, `Unread` and `All`, the filters of Display options with what they leave out, the strip of the selected row, and the choice to open its session. |
 | **The change** | `komrade_hq_change` | What the selected row changes: its files as a tree, the file I am at, and the diff of that file in one column or two. |
 | **The terminal** | `komrade_hq_terminal` | The panes of the selected workspace, which of them has the keys, and the grid of each from a terminal emulator. |
 | **The Walkie Talkie** | `komrade_hq_mail` | The safehouses I am in, what waits for me, and what I answer. Also the Walkie Talkie of a workspace. |

@@ -12,7 +12,7 @@
 //! | [`InboxInput`], [`InboxCommand`] | What reaches it: a message of review, and what I did. |
 //! | [`InboxEvent`], [`SelectedRow`] | What happened in it: the selection came to another row, the keys went into the search field or left it, a line of Display options changed, I chose to open the session of the selected row. |
 //! | [`Filter`], [`DisplayOptions`], [`Show`], [`ChangedIn`] | `Unread` or `All`, and the lines of Display options, which the app keeps. |
-//! | [`InboxView`] | What the window shows: the inbox as groups of rows, the strip of the selected row, where the selection is. |
+//! | [`InboxView`] | What the window shows: the inbox as groups of tiles, the strip of the selected row, where the selection is. |
 //! | [`KEYMAP`] | Which key runs which command of the inbox, and where. |
 //! | [`words`] | What the view says in words. |
 //! | [`fixtures`] | An inbox to show without a daemon, as values of review's wire types. |
@@ -29,11 +29,11 @@
 //! inbox.handle(InboxInput::Command(InboxCommand::NextRow), fixtures::as_of());
 //!
 //! let view = inbox.view();
-//! let mut rows = view.groups.iter().flat_map(|group| group.rows());
-//! let selected = rows.find(|row| row.selected).expect("a row is selected");
-//! // `Unread` lists the unread items, whole: the first is selected, and the next row is the one stacked on it.
+//! let mut tiles = view.groups.iter().flat_map(|group| group.tiles());
+//! let selected = tiles.find(|tile| tile.selected).expect("a tile is selected");
+//! // `Unread` lists the unread items, whole: the first is selected, and the next tile is the one stacked on it.
 //! assert_eq!(selected.title, "feat(orders): orders, parcels and the feed port");
-//! assert_eq!(selected.number, Some(105));
+//! assert_eq!(selected.lines[0].number, Some(105));
 //! ```
 //!
 //! # IO
@@ -44,6 +44,7 @@ mod arrange;
 pub mod fixtures;
 mod keymap;
 mod state;
+mod tiles;
 mod view;
 pub mod words;
 
@@ -55,7 +56,9 @@ pub use keymap::KEYMAP;
 pub use state::{
     InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, LEFT_OUT, SelectedRow,
 };
+pub use tiles::Under;
 pub use view::{
-    BranchView, ChecksMark, ChecksView, DisplayView, Dot, Empty, FolderView, GroupView, Guide,
-    InboxView, LeftOut, LineView, RowIcon, RowView, SearchView, SessionView, StackView, Strip,
+    BranchView, ChangeLine, ChecksMark, ChecksView, DisplayView, Dot, Empty, FolderView, GroupView,
+    Hangs, InboxView, LeftOut, LineView, RowIcon, SearchView, SessionView, StackView, Strip,
+    StripChoice, TileKind, TileSession, TileView, UnderView,
 };

@@ -6,6 +6,7 @@
 
 mod list;
 mod strip;
+mod tiles;
 
 use std::path::Path;
 use std::rc::Rc;
@@ -17,7 +18,7 @@ use komrade_hq_shell::{Connection, Focus, Timestamp};
 use komrade_hq_theme::Theme;
 
 use crate::state::InboxCommand;
-use crate::view::{InboxView, LineView};
+use crate::view::InboxView;
 
 pub use list::WIDTH;
 pub use strip::strip;
@@ -93,7 +94,7 @@ impl InboxPane {
     }
 
     /// Puts the text of the search field and the list where `view` has them: the words of the search in the
-    /// field, and the selected row in sight.
+    /// field, and the selected tile in sight.
     pub fn show(&self, view: &InboxView, window: &mut Window, cx: &mut App) {
         let query = view.search.as_ref().map(|search| search.query.as_str());
         let query = query.unwrap_or_default();
@@ -102,17 +103,7 @@ impl InboxPane {
             self.search
                 .update(cx, |search, cx| search.set_value(query, window, cx));
         }
-        let mut at = 0;
-        for group in &view.groups {
-            at += usize::from(group.title.is_some());
-            for line in &group.lines {
-                if matches!(line, LineView::Row(row) if row.selected) {
-                    self.rows.scroll_to_item(at);
-                    return;
-                }
-                at += 1;
-            }
-        }
+        tiles::show_the_selected(&self.rows, view);
     }
 
     /// The inbox as a narrow list, with its search and where it was learned from.
