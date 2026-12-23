@@ -527,7 +527,7 @@ fn refuse_lost_work<'a, G: GitBackend + 'a>(
     session: &Session,
     git: impl FnOnce() -> std::result::Result<&'a G, String>,
 ) -> std::result::Result<(), String> {
-    if !session.made_worktree() || session.is_stale() {
+    if !session.takes_worktree_along() || session.is_stale() {
         return Ok(());
     }
     let git = git()?;
@@ -616,12 +616,23 @@ mod tests {
             branch: String::new(),
             ..made.clone()
         };
+        let adopted = Session {
+            place: komrade_session::Place::Workspace {
+                workspace: komrade_kernel::WorkspaceAddress {
+                    factory: "kp".parse().unwrap(),
+                    folders: Vec::new(),
+                    name: "login".parse().unwrap(),
+                },
+            },
+            ..made.clone()
+        };
 
         assert_eq!(
             refuse_lost_work(&made, no_git),
             Err("no repository".to_string())
         );
         assert_eq!(refuse_lost_work(&handed, no_git), Ok(()));
+        assert_eq!(refuse_lost_work(&adopted, no_git), Ok(()));
     }
 
     fn worktree(path: &str, shell_live: bool, sessions: Vec<OverviewSession>) -> OverviewWorktree {

@@ -68,13 +68,18 @@ impl Session {
             .unwrap_or_else(|| TerminalName::for_directory(&self.path))
     }
 
-    /// Whether its directory is a worktree that was made for it, which removing the session removes too.
-    /// A session that was handed its directory leaves it alone.
+    /// Whether its directory is a worktree that was made for it, and not one that it was handed.
     ///
     /// Its branch says so, and not a key of its own, because an older komrade keeps the branch when it writes the
     /// record again, and would drop the key. A session with no branch is one that an older komrade does not read.
     pub fn made_worktree(&self) -> bool {
         !self.branch.is_empty()
+    }
+
+    /// Whether removing it removes its directory too: a worktree that was made for it, and that no workspace has.
+    /// One that was adopted is its workspace's, and goes with that.
+    pub fn takes_worktree_along(&self) -> bool {
+        self.made_worktree() && self.place == Place::Free
     }
 
     /// Whether it runs in `directory`.

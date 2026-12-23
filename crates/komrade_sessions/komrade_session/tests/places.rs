@@ -6,9 +6,10 @@ use std::path::PathBuf;
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, WorkspaceAddress};
 use komrade_session::{
-    Answer, Called, FoundTerminal, Input, LiveTerminals, Output, Place, RenameSessionError,
-    RenameTerminalError, Request, Runs, Session, SessionName, SessionStoreError, Sessions, Show,
-    Sight, StartSession, StartTerminal, TerminalName, TerminalState, Ticket,
+    Answer, Called, EndAllError, EndTerminalError, FoundTerminal, Input, LiveTerminals, Output,
+    Place, RenameSessionError, RenameTerminalError, Request, Runs, Session, SessionName,
+    SessionStoreError, Sessions, Show, Sight, StartSession, StartTerminal, TerminalName,
+    TerminalState, Ticket,
 };
 
 const TICKET: Ticket = Ticket(1);
@@ -246,13 +247,18 @@ fn a_session_was_made_no_worktree_when_it_was_handed_its_directory() {
 fn a_session_is_one_of_the_workspace_its_directory_is_or_is_below() {
     let below = Session {
         path: PathBuf::from(WORKTREE).join("crates"),
+        branch: String::new(),
         ..session("below", "crates")
+    };
+    let nested = Session {
+        path: PathBuf::from(WORKTREE).join("worktrees/other"),
+        ..session("nested", "other")
     };
     let beside = Session {
         path: PathBuf::from("/git/komrade/fix-inbox-2"),
         ..session("beside", "fix-inbox-2")
     };
-    let mut sessions = sessions(&[session(ID, "fix-inbox"), below, beside], &[]);
+    let mut sessions = sessions(&[session(ID, "fix-inbox"), below, nested, beside], &[]);
     let places = |sessions: &Sessions| -> Vec<(String, Place)> {
         sessions
             .records()
@@ -274,6 +280,7 @@ fn a_session_is_one_of_the_workspace_its_directory_is_or_is_below() {
         [
             (ID.to_owned(), inbox.clone()),
             ("below".to_owned(), inbox),
+            ("nested".to_owned(), Place::Free),
             ("beside".to_owned(), Place::Free),
         ]
     );
@@ -542,5 +549,177 @@ fn a_new_name_that_cannot_be_kept_gives_the_terminal_its_old_one_back() {
                 reason: "the disk is full".to_owned(),
             })),
         }]
+    );
+}
+
+/// The sessions `one` and `two` of the workspace, the second by its record, and `other` beside it. Each runs, and so
+/// does a terminal that I started in the workspace by hand.
+fn two_of_the_workspace() -> Sessions {
+    let handed = Session {
+        path: PathBuf::from("/git/komrade/fix-inbox/crates"),
+        branch: String::new(),
+        place: workspace("komrade/fix-inbox"),
+        ..session("two", "komrade/fix-inbox/claude")
+    };
+    let other = Session {
+        path: PathBuf::from("/git/komrade/other"),
+        ..session("other", "other")
+    };
+    let mut sessions = sessions(
+        &[session("one", "fix-inbox"), handed, other],
+        &[
+            ("fix-inbox", WORKTREE),
+            ("komrade/fix-inbox/claude", WORKTREE),
+            ("other", "/git/komrade/other"),
+            ("Scratch", WORKTREE),
+        ],
+    );
+    adopt(&mut sessions);
+    sessions
+}
+
+fn end_all() -> Request {
+    let Place::Workspace { workspace } = workspace("komrade/fix-inbox") else {
+        unreachable!("it is a workspace");
+    };
+    Request::EndAllOf { workspace }
+}
+
+fn ids(sessions: &Sessions) -> Vec<&str> {
+    let records = sessions.records().iter();
+    records.map(|session| session.id.as_str()).collect()
+}
+
+#[test]
+fn every_session_of_a_workspace_ends_its_terminal_first_and_what_i_started_by_hand_goes_on() {
+    let mut sessions = two_of_the_workspace();
+
+    let mut outputs = ask(&mut sessions, end_all());
+    let mut done = Vec::new();
+    let answer = loop {
+        let input = match outputs.pop().expect("it goes on until it is answered") {
+            Output::End { ticket, name } => {
+                done.push(format!("end {name}"));
+                Input::Ended {
+                    ticket,
+                    result: Ok(()),
+                }
+            }
+            Output::Remove { ticket, id } => {
+                done.push(format!("forget {id}"));
+                Input::Removed {
+                    ticket,
+                    result: Ok(()),
+                }
+            }
+            Output::Answer { answer, .. } => break answer,
+            other => panic!("nothing else is done: {other:?}"),
+        };
+        outputs = sessions.handle(input, now());
+    };
+
+    assert_eq!(
+        done,
+        [
+            "end fix-inbox",
+            "forget one",
+            "end komrade/fix-inbox/claude",
+            "forget two",
+        ]
+    );
+    assert!(matches!(answer, Answer::EndedAll(Ok(ended)) if ended.len() == 2));
+    assert_eq!(ids(&sessions), ["other"]);
+    let by_hand = sessions.found().expect("listed");
+    assert_eq!(by_hand[0].terminal, terminal("Scratch"));
+}
+
+#[test]
+fn a_terminal_that_does_not_end_keeps_its_session_and_those_after_it() {
+    let mut sessions = two_of_the_workspace();
+
+    let ending = ask(&mut sessions, end_all());
+    let outputs = sessions.handle(
+        Input::Ended {
+            ticket: TICKET,
+            result: Err(EndTerminalError {
+                name: terminal("fix-inbox"),
+                reason: "tmux did not answer".to_owned(),
+            }),
+        },
+        now(),
+    );
+
+    assert!(matches!(ending.as_slice(), [Output::End { .. }]));
+    assert_eq!(
+        outputs,
+        [Output::Answer {
+            ticket: TICKET,
+            answer: Answer::EndedAll(Err(EndAllError::TerminalLeft {
+                name: terminal("fix-inbox"),
+                reason: "tmux did not answer".to_owned(),
+            })),
+        }]
+    );
+    assert_eq!(ids(&sessions), ["one", "two", "other"]);
+}
+
+#[test]
+fn no_session_of_a_workspace_ends_when_the_terminals_cannot_be_listed() {
+    let mut sessions = two_of_the_workspace();
+    let live = LiveTerminals::NotListed {
+        reason: "tmux failed".to_owned(),
+    };
+    let sight = Sight {
+        live,
+        ..Sight::default()
+    };
+    sessions.handle(Input::Seen { sight }, now());
+
+    let outputs = ask(&mut sessions, end_all());
+
+    assert_eq!(
+        outputs,
+        [Output::Answer {
+            ticket: TICKET,
+            answer: Answer::EndedAll(Err(EndAllError::TerminalsNotListed {
+                reason: "tmux failed".to_owned(),
+            })),
+        }]
+    );
+}
+
+#[test]
+fn the_place_of_an_adopted_session_is_kept_and_its_worktree_stays_with_the_workspace() {
+    let running = session(ID, "fix-inbox");
+    let mut sessions = sessions(std::slice::from_ref(&running), &[("fix-inbox", WORKTREE)]);
+    let took_along = running.takes_worktree_along();
+    adopt(&mut sessions);
+
+    let outputs = ask(&mut sessions, Request::KeepPlaces);
+    let answer = answered(&mut sessions, outputs.clone());
+    let again = ask(&mut sessions, Request::KeepPlaces);
+
+    let kept = Session {
+        place: workspace("komrade/fix-inbox"),
+        ..running
+    };
+    assert_eq!(
+        outputs,
+        [Output::Save {
+            ticket: TICKET,
+            session: kept.clone(),
+        }]
+    );
+    assert_eq!(answer, Answer::PlacesKept(Ok(())));
+    assert!(took_along);
+    assert!(!kept.takes_worktree_along());
+    assert_eq!(
+        sessions.guests_in(std::path::Path::new(WORKTREE)),
+        [&kept],
+        "the worktree is not removed under it"
+    );
+    assert!(
+        matches!(again.as_slice(), [Output::Answer { .. }]),
+        "nothing is kept twice: {again:?}"
     );
 }

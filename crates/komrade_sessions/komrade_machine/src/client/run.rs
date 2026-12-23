@@ -1,12 +1,13 @@
 //! The edge of the sessions in one call of the client: it reads the records and the terminals, hands them to the
 //! core, asks it one request, and carries out what it returns until it answers. It decides nothing.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
+use std::path::PathBuf;
 
 use chrono::Utc;
 use komrade_session::{
-    Answer, EnterLobby, Input, LiveTerminals, Output, Request, SessionStore, SessionStoreError,
-    Sessions, Sight, Terminals, Ticket,
+    Answer, EnterLobby, Input, LiveTerminals, Output, Place, Request, SessionStore,
+    SessionStoreError, Sessions, Sight, Terminals, Ticket,
 };
 
 use crate::client::Context;
@@ -21,8 +22,19 @@ pub(crate) struct Run<'a, C: Context> {
 
 impl<'a, C: Context> Run<'a, C> {
     /// The sessions as they are kept, with the terminals that are alive and the directories that are gone.
+    ///
+    /// Nobody says here whose the directories are, so each session is where its record says.
     pub(crate) async fn load(context: &'a C) -> Result<Self, SessionStoreError> {
+        Self::load_in(context, BTreeMap::new()).await
+    }
+
+    /// The same, with whose each directory is, as was stated.
+    pub(crate) async fn load_in(
+        context: &'a C,
+        places: BTreeMap<PathBuf, Place>,
+    ) -> Result<Self, SessionStoreError> {
         let mut sessions = Sessions::new();
+        sessions.handle(Input::PlacesStated { places }, Utc::now());
         let records = context.sessions().load().await?;
         sessions.handle(Input::Loaded { sessions: records }, Utc::now());
         let live = match PtyTerminals::new(context.pty()).live().await {
@@ -127,7 +139,7 @@ impl<'a, C: Context> Run<'a, C> {
                     enter_lobby(&terminals, &enter).await;
                     continue;
                 }
-                // Nothing hears the events of the sessions yet: the host routes them from step A5.
+                // Nothing hears the events of the sessions yet.
                 Output::Event(event) => {
                     tracing::debug!(?event, "the sessions said what happened");
                     continue;

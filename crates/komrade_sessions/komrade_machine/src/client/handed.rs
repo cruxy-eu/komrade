@@ -1,11 +1,12 @@
 //! The sessions of the feature `sessions`: started in a directory they are handed, renamed, and ended with their
-//! directory left as it is.
+//! directory left as it is, one by one or all of a workspace.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use komrade_session::{
     Answer, Called, Caller, Place, Request, Session, SessionId, SessionName, SessionStoreError,
-    Sessions, StartSession,
+    Sessions, StartSession, WorkspaceAddress,
 };
 
 use crate::client::Context;
@@ -67,23 +68,109 @@ pub enum EndSessionError {
     NotAnswered { reason: String },
 }
 
+#[derive(thiserror::Error, Debug)]
+pub enum KeepPlacesError {
+    #[error("the sessions could not be read: {reason}")]
+    NotLoaded { reason: String },
+    #[error("not every session keeps its place: {error}")]
+    Refused {
+        error: komrade_session::KeepPlacesError,
+    },
+    #[error("no session keeps its place: {reason}")]
+    NotAnswered { reason: String },
+}
+
+#[derive(thiserror::Error, Debug)]
+pub enum EndAllError {
+    #[error("the sessions could not be read: {reason}")]
+    NotLoaded { reason: String },
+    #[error("not every session of the workspace ended: {error}")]
+    Refused { error: komrade_session::EndAllError },
+    #[error("not every session of the workspace ended: {reason}")]
+    NotAnswered { reason: String },
+}
+
+/// Whose each directory is, as it was stated.
+pub(in crate::client) type Places = BTreeMap<PathBuf, Place>;
+
+/// `places` as they were stated, and each by its directory with every symbolic link in it followed too: a session may
+/// be in either.
+pub(in crate::client) fn resolved(mut places: Places) -> Places {
+    let followed: Vec<_> = places
+        .iter()
+        .filter_map(|(directory, place)| Some((directory.canonicalize().ok()?, place.clone())))
+        .collect();
+    for (directory, place) in followed {
+        places.entry(directory).or_insert(place);
+    }
+    places
+}
+
 pub(in crate::client) async fn sessions_now<C: Context>(
     ctx: &C,
+    places: Places,
 ) -> Result<Sessions, SessionStoreError> {
-    Ok(Run::load(ctx).await?.sessions)
+    Ok(Run::load_in(ctx, places).await?.sessions)
+}
+
+#[tracing::instrument(skip_all)]
+pub(in crate::client) async fn keep_places<C: Context>(
+    ctx: &C,
+    places: Places,
+) -> Result<(), KeepPlacesError> {
+    let mut run = Run::load_in(ctx, places)
+        .await
+        .map_err(|error| KeepPlacesError::NotLoaded {
+            reason: error.reason,
+        })?;
+    match run.ask(Request::KeepPlaces).await {
+        Ok(Answer::PlacesKept(Ok(()))) => Ok(()),
+        Ok(Answer::PlacesKept(Err(error))) => Err(KeepPlacesError::Refused { error }),
+        Ok(answer) => Err(KeepPlacesError::NotAnswered {
+            reason: NotAnswered::other(&answer).reason,
+        }),
+        Err(error) => Err(KeepPlacesError::NotAnswered {
+            reason: error.reason,
+        }),
+    }
+}
+
+#[tracing::instrument(skip_all, fields(%workspace))]
+pub(in crate::client) async fn end_all_of<C: Context>(
+    ctx: &C,
+    places: Places,
+    workspace: WorkspaceAddress,
+) -> Result<Vec<Session>, EndAllError> {
+    let mut run = Run::load_in(ctx, places)
+        .await
+        .map_err(|error| EndAllError::NotLoaded {
+            reason: error.reason,
+        })?;
+    match run.ask(Request::EndAllOf { workspace }).await {
+        Ok(Answer::EndedAll(Ok(ended))) => Ok(ended),
+        Ok(Answer::EndedAll(Err(error))) => Err(EndAllError::Refused { error }),
+        Ok(answer) => Err(EndAllError::NotAnswered {
+            reason: NotAnswered::other(&answer).reason,
+        }),
+        Err(error) => Err(EndAllError::NotAnswered {
+            reason: error.reason,
+        }),
+    }
 }
 
 #[tracing::instrument(skip_all)]
 pub(in crate::client) async fn start<C: Context>(
     ctx: &C,
+    places: Places,
     opts: StartInDirectoryOpts,
 ) -> Result<ChangedSession, StartInDirectoryError> {
     let directory = usable(opts.directory)?;
-    let mut run = Run::load(ctx)
-        .await
-        .map_err(|error| StartInDirectoryError::NotLoaded {
-            reason: error.reason,
-        })?;
+    let mut run =
+        Run::load_in(ctx, places)
+            .await
+            .map_err(|error| StartInDirectoryError::NotLoaded {
+                reason: error.reason,
+            })?;
     let request = Request::Start(StartSession {
         id: new_session_id(),
         called: Called::In {
@@ -134,14 +221,16 @@ fn usable(directory: PathBuf) -> Result<PathBuf, StartInDirectoryError> {
 #[tracing::instrument(skip_all, fields(%id, %name))]
 pub(in crate::client) async fn rename<C: Context>(
     ctx: &C,
+    places: Places,
     id: SessionId,
     name: SessionName,
 ) -> Result<ChangedSession, RenameSessionError> {
-    let mut run = Run::load(ctx)
-        .await
-        .map_err(|error| RenameSessionError::NotLoaded {
-            reason: error.reason,
-        })?;
+    let mut run =
+        Run::load_in(ctx, places)
+            .await
+            .map_err(|error| RenameSessionError::NotLoaded {
+                reason: error.reason,
+            })?;
     match run.ask(Request::Rename { id, name }).await {
         Ok(Answer::Renamed(Ok(session))) => Ok(ChangedSession {
             session,
