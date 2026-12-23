@@ -355,6 +355,8 @@ impl Change {
         Row {
             id: format!("worktree:{path}"),
             title: name.to_owned(),
+            full_title: None,
+            folders: Vec::new(),
             state: Some(self.state),
             badges: Vec::new(),
             attachments,
@@ -387,6 +389,8 @@ impl Change {
         Row {
             id: format!("branch:{}:{}", self.repository, self.branch),
             title: self.title.to_owned(),
+            full_title: None,
+            folders: Vec::new(),
             state: Some(self.state),
             badges: Vec::new(),
             attachments: self.attachments(stack),
@@ -402,6 +406,8 @@ fn worktree(repository: &str, name: &str, branch: &str) -> Row {
     Row {
         id: format!("worktree:{path}"),
         title: name.to_owned(),
+        full_title: None,
+        folders: Vec::new(),
         state: Some(ReadState::Read),
         badges: Vec::new(),
         attachments: vec![

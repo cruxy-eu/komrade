@@ -17,7 +17,14 @@ use crate::row::{Attachment, StatedRow};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
     pub id: RowId,
+    /// What it is called below the lines it is listed under.
     pub title: String,
+    /// What it is called where it stands alone, when its title does not say it all.
+    pub full_title: Option<String>,
+    /// On a row of a group, an item: the folders of the group that it is listed in, the outermost first.
+    ///
+    /// A folder is no row and no item: it is there because an item is in it, and it says nothing of its own.
+    pub folders: Vec<String>,
     /// How I stand with the change of its branch, for the head that counts.
     /// `None` when the row names no branch, the change has no head to read, or no head counts.
     pub state: Option<ReadState>,
@@ -57,6 +64,8 @@ impl Inbox {
     ///
     /// - A row is listed under the row it names as its parent, and in its group otherwise.
     ///   A parent that nobody states, or that leads back to the row, is none.
+    /// - A row of a group keeps the folders it was stated in, and one that is under another has none:
+    ///   it is where the other is.
     /// - A row that names a branch gets the pull request of that change, and the place of that change in its stack.
     /// - A row of a group that names a branch gets its stack as rows under it:
     ///   the changes below it, the nearest first, and the ones stacked on it, each under the one it is stacked on.
@@ -114,7 +123,10 @@ impl Inbox {
                 title,
                 rows: Vec::new(),
             });
-            group.rows.push(arranged.item(item));
+            group.rows.push(Row {
+                folders: item.folders.clone(),
+                ..arranged.item(item)
+            });
         }
         arranged.list_the_changes_with_no_checkout(&mut groups);
         for group in groups.values_mut() {
@@ -275,6 +287,8 @@ impl Arranged<'_, '_> {
         Row {
             id: stated.id.clone(),
             title: stated.title.clone(),
+            full_title: stated.full_title.clone(),
+            folders: Vec::new(),
             state: self.state_of(stated.branch().map(|(change, _)| change)),
             badges: stated.badges.clone(),
             attachments: self.attachments(stated),
@@ -325,6 +339,8 @@ impl Arranged<'_, '_> {
         Row {
             id: RowId::new(&format!("{item}/{}", change.branch)),
             title: self.title_of(change),
+            full_title: None,
+            folders: Vec::new(),
             state: self.state_of(Some(change)),
             badges: Vec::new(),
             attachments: self.of_the_change(change),
@@ -452,6 +468,8 @@ impl Arranged<'_, '_> {
         Row {
             id,
             title: self.title_of(change),
+            full_title: None,
+            folders: Vec::new(),
             state: self.state_of(Some(change)),
             badges: Vec::new(),
             attachments: self.of_the_change(change),

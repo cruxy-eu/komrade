@@ -101,7 +101,18 @@ pub struct Group {
 pub struct Row {
     /// What names it, which stays the same. No two rows of the inbox have the same.
     pub id: String,
+    /// What it is called below the lines it is listed under, its group and its folders among them.
     pub title: String,
+    /// What it is called where it stands alone: `widgets/0.19/login`. Missing when its title says it all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_title: Option<String>,
+    /// On a row of a group, an item: the folders of the group that it is listed in, the outermost first.
+    /// Missing on an item in none, and on a row under another, which is where that one is.
+    ///
+    /// A folder is a line that a client draws once, above the items that are in it. It is no row, and there is none
+    /// without an item. A client that does not know folders lists the items in the group itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<String>,
     /// How I stand with what is behind the row, as `state` and `new` beside its `id`:
     /// there on [the inbox that counts a head](crate::CountedInbox) for a row that has something to read.
     #[serde(flatten, default, skip_serializing_if = "Option::is_none")]

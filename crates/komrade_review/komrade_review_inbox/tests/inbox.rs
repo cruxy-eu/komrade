@@ -322,6 +322,56 @@ acme/widgets (project:widgets)
 }
 
 #[test]
+fn an_item_is_in_its_folders_and_a_row_under_it_is_where_the_item_is() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut desk = Scene::desk();
+    let in_folders = |branch: &str, folders: &[&str]| StatedRow {
+        folders: folders.iter().map(ToString::to_string).collect(),
+        full_title: Some(format!("widgets/{}/{branch}", folders.join("/"))),
+        ..scene.worktree(&widgets, branch)
+    };
+    let main = in_folders("main", &["0.19"]);
+    let login = in_folders("login", &["0.19"]);
+    let from_another_folder = StatedRow {
+        parent: Some(login.id.clone()),
+        title: "0.20/spike".to_owned(),
+        ..in_folders("spike", &["0.20"])
+    };
+    let deeper = in_folders("fix", &["releases", "0.18"]);
+
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(0, vec![main, login, from_another_folder, deeper]),
+        scene.at(0),
+    );
+    desk.handle(
+        Input::Delivered(scene.delivery(vec![
+            scene.pull_request(&widgets, 1, "login", "main"),
+            scene.pull_request(&widgets, 2, "elsewhere", "main"),
+        ])),
+        scene.at(0),
+    );
+
+    let listed: Vec<String> = Outline(desk.inbox())
+        .to_string()
+        .lines()
+        .skip(3)
+        .map(|line| line.split(" | ").next().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            "  0.19/ main = widgets/0.19/main",
+            "  0.19/ login = widgets/0.19/login",
+            "    0.20/spike = widgets/0.20/spike",
+            "  releases/ 0.18/ fix = widgets/releases/0.18/fix",
+            "  change 2",
+        ]
+    );
+}
+
+#[test]
 fn a_branch_of_a_stack_is_listed_once_under_an_item_however_deep_the_row_is_that_names_it() {
     let scene = Scene::new();
     let widgets = scene.widgets();

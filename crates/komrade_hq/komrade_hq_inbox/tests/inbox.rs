@@ -49,6 +49,8 @@ fn row(id: &str) -> Row {
     Row {
         id: id.to_owned(),
         title: id.to_owned(),
+        full_title: None,
+        folders: Vec::new(),
         state: None,
         badges: Vec::new(),
         attachments: Vec::new(),

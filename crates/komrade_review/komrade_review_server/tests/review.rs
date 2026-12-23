@@ -314,6 +314,8 @@ async fn a_source_states_a_row_and_following_makes_the_forge_attach_its_pull_req
             rows: vec![wire::Row {
                 id: ROW.into(),
                 title: "one".into(),
+                full_title: None,
+                folders: Vec::new(),
                 state: None,
                 badges: Vec::new(),
                 attachments: vec![
@@ -369,6 +371,8 @@ async fn a_row_with_nothing_attached_reaches_the_follower_as_it_was_stated() {
             rows: vec![wire::Row {
                 id: "note:1".into(),
                 title: "read me".into(),
+                full_title: None,
+                folders: Vec::new(),
                 state: None,
                 badges: Vec::new(),
                 attachments: Vec::new(),
@@ -397,6 +401,8 @@ async fn a_pull_request_with_no_checkout_has_an_item_in_a_group_named_after_its_
             rows: vec![wire::Row {
                 id: format!("change:{WIDGETS}:{BRANCH}"),
                 title: format!("change {NUMBER}"),
+                full_title: None,
+                folders: Vec::new(),
                 state: None,
                 badges: Vec::new(),
                 attachments: vec![

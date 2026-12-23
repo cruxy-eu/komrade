@@ -109,6 +109,8 @@ fn widgets() -> Group {
         rows: vec![Row {
             id: "worktree:/work/widgets/one".into(),
             title: "one".into(),
+            full_title: None,
+            folders: Vec::new(),
             state: Some(ReadState::Unread {
                 new: Some(NEW_COMMITS),
             }),
@@ -136,6 +138,8 @@ fn widgets() -> Group {
             children: vec![Row {
                 id: "worktree:/work/widgets/one/feature/two".into(),
                 title: "feature/two".into(),
+                full_title: None,
+                folders: Vec::new(),
                 state: Some(ReadState::Read),
                 badges: vec!["new".into()],
                 attachments: vec![
@@ -215,6 +219,8 @@ fn notes() -> Group {
         rows: vec![Row {
             id: "note:1".into(),
             title: "read me".into(),
+            full_title: None,
+            folders: Vec::new(),
             state: None,
             badges: Vec::new(),
             attachments: Vec::new(),
@@ -385,6 +391,20 @@ fn a_row_with_nothing_to_read_says_no_state_and_an_unread_one_whose_count_is_not
     assert_eq!(nothing.get("new"), None);
     assert_eq!(not_counted.get("state"), Some(&json!("unread")));
     assert_eq!(not_counted.get("new"), None);
+}
+
+#[test]
+fn an_item_says_the_folders_it_is_in_and_what_it_is_called_alone_and_neither_when_it_has_none() {
+    let mut in_folders = notes().rows.remove(0);
+    let in_none = round_trip(&in_folders);
+    in_folders.folders = vec!["releases".into(), "0.19".into()];
+    in_folders.full_title = Some("widgets/releases/0.19/read-me".into());
+
+    assert_eq!(in_none.get("folders"), None);
+    assert_eq!(in_none.get("full_title"), None);
+    let written = round_trip(&in_folders);
+    assert_eq!(written["folders"], json!(["releases", "0.19"]));
+    assert_eq!(written["full_title"], "widgets/releases/0.19/read-me");
 }
 
 #[test]
