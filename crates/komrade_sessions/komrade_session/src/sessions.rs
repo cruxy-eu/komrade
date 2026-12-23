@@ -139,7 +139,8 @@ pub enum Request {
     Forget { ids: Vec<SessionId> },
     /// End every session of `workspace`, busy or not: each terminal first, and then its record.
     ///
-    /// It stops at the first terminal that does not end, so nobody takes the directory from under one that may run.
+    /// The directory of the workspace goes next. So none ends while a session that is not one of its own is in there,
+    /// as in a worktree that was made for that session, and it stops at the first terminal that does not end.
     /// A terminal that I started there by hand is no session of the workspace's, and goes on.
     EndAllOf { workspace: WorkspaceAddress },
     /// Keep the place of each session that is in one by its directory alone. Its terminal keeps its name.
@@ -407,12 +408,27 @@ pub enum ForgetSessionsError {
 /// Why not every session of a workspace ended. Those that did before are gone, and the others were not tried.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum EndAllError {
+    /// None ended.
+    #[error(
+        "sessions that are not part of the workspace would lose their directory with it, so end them first: {}",
+        listed(sessions)
+    )]
+    OthersInside { sessions: Vec<Session> },
     #[error("the terminals could not be listed to end those of the workspace: {reason}")]
     TerminalsNotListed { reason: String },
     #[error("the terminal `{name}` did not end: {reason}")]
     TerminalLeft { name: TerminalName, reason: String },
     #[error("the session `{id}` could not be forgotten: {reason}")]
     NotForgotten { id: SessionId, reason: String },
+}
+
+/// Each of `sessions` by its terminal, with its directory.
+fn listed(sessions: &[Session]) -> String {
+    let each: Vec<_> = sessions
+        .iter()
+        .map(|session| format!("`{}` in `{}`", session.terminal(), session.path.display()))
+        .collect();
+    each.join(", ")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -1013,13 +1029,35 @@ impl Sessions {
         ))
     }
 
+    /// The sessions in a directory of `place`, or below it, that is there and that are not in `place` themselves.
+    fn others_inside(&self, place: &Place) -> Vec<Session> {
+        let is_inside = |directory: &Path| {
+            directory
+                .ancestors()
+                .any(|above| self.places.get(above) == Some(place))
+        };
+        self.records
+            .iter()
+            .filter(|session| !self.gone.contains(&session.path))
+            .filter(|session| is_inside(self.directory_of(session)))
+            .filter(|session| self.place_of(session) != *place)
+            .cloned()
+            .collect()
+    }
+
     fn end_all_of(&self, workspace: WorkspaceAddress) -> Plan {
+        let place = Place::Workspace { workspace };
+        let sessions = self.others_inside(&place);
+        if !sessions.is_empty() {
+            return Plan::answer(Answer::EndedAll(Err(EndAllError::OthersInside {
+                sessions,
+            })));
+        }
         if let Some(reason) = self.not_listed() {
             return Plan::answer(Answer::EndedAll(Err(EndAllError::TerminalsNotListed {
                 reason,
             })));
         }
-        let place = Place::Workspace { workspace };
         let mut steps = Vec::new();
         for session in &self.records {
             if self.place_of(session) != place {

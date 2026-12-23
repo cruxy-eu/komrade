@@ -42,7 +42,7 @@ impl Occupants for SessionsInWorkspaces {
     ) -> Result<(), VacateError> {
         let Some(sessions) = self.0.sessions.get() else {
             let reason =
-                "whether a session runs in it is not known, because the sessions do not run"
+                "the sessions do not run in this daemon, so nothing can say whether one runs in the workspace, or end it"
                     .to_owned();
             return Err(VacateError { reason });
         };

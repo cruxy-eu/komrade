@@ -723,3 +723,35 @@ fn the_place_of_an_adopted_session_is_kept_and_its_worktree_stays_with_the_works
         "nothing is kept twice: {again:?}"
     );
 }
+
+#[test]
+fn no_session_of_a_workspace_ends_while_one_with_a_worktree_of_its_own_is_nested_in_it() {
+    let nested = Session {
+        path: PathBuf::from(WORKTREE).join(".claude/worktrees/spike"),
+        ..session("nested", "spike")
+    };
+    let of_the_workspace = session(ID, "fix-inbox");
+    let mut sessions = sessions(&[of_the_workspace, nested.clone()], &[]);
+    adopt(&mut sessions);
+
+    // Its terminal is down, and it can be opened again only while its directory is there.
+    let outputs = ask(&mut sessions, end_all());
+
+    let error = EndAllError::OthersInside {
+        sessions: vec![nested],
+    };
+    assert_eq!(
+        error.to_string(),
+        "sessions that are not part of the workspace would lose their directory with it, so end them first: \
+         `spike` in `/git/komrade/fix-inbox/.claude/worktrees/spike`"
+    );
+    // The answer is all there is: no `End` and no `Remove`.
+    assert_eq!(
+        outputs,
+        [Output::Answer {
+            ticket: TICKET,
+            answer: Answer::EndedAll(Err(error)),
+        }]
+    );
+    assert_eq!(ids(&sessions), [ID, "nested"]);
+}

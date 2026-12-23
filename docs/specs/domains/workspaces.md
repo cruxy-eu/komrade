@@ -368,6 +368,9 @@ stateDiagram-v2
   That is so until [step B1](../plan.md#b1-hooks-and-status), which is the first to know whether one is.
   - They end once nothing speaks against the end any more, and before the first worktree goes.
     An end that is refused because I have to agree to something, or because the directory of the factory is missing, ended no session.
+  - A session that is not part of the workspace, but whose directory is somewhere in the workspace's, stops the end, also when I agreed to lose the work there.
+    It is one with a worktree of its own, such as one below `.claude/worktrees`, or one of another workspace.
+    komrade names it and its directory, and ends nothing: I end that session first.
   - When one does not end, or tmux cannot say what runs, no worktree goes, and komrade says why.
     The sessions that ended before it stay ended.
   - What changes in a worktree after komrade looked can still stop the end, and its sessions have ended by then.

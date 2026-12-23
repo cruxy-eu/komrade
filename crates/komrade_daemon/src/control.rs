@@ -1045,6 +1045,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_workspace_stays_with_a_live_session_nested_in_it_also_when_its_work_may_be_lost() {
+        use komrade_machine::{Context, Session, SessionStore};
+        use komrade_pty::PtyBackend;
+
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+        // `spike` runs in a worktree that was made for it, inside the one that is adopted.
+        let worktree = served.root.join("by-hand");
+        let nested = worktree.join(".claude/worktrees/spike");
+        std::fs::create_dir_all(&nested).unwrap();
+        let spike = Session::builder()
+            .id("e5f6a7b8")
+            .path(&nested)
+            .branch("spike")
+            .created_at(nine())
+            .terminal("spike")
+            .build();
+        let context = served.machine.context();
+        context.sessions().save(&spike).await.unwrap();
+        let spike = komrade_pty::PtyName::new("spike");
+        let pty = served.machine.pty().unwrap();
+        pty.spawn_shell(&spike, &nested).unwrap();
+        let adopted = served.adopt_by_hand().await;
+
+        let refused = served
+            .workspaces
+            .remove_workspace(komrade_workspaces_client::RemoveWorkspace {
+                workspace: adopted,
+                consent: komrade_workspaces_client::Consent {
+                    lose_work: [worktree.clone()].into_iter().collect(),
+                    ..Default::default()
+                },
+            })
+            .await
+            .unwrap()
+            .unwrap_err();
+
+        let nested = nested.display().to_string();
+        assert!(refused.to_string().contains(&nested), "{refused}");
+        // Nothing ended, neither the session of the workspace nor the one that is nested in it.
+        assert_eq!(served.alive(), ["Mine", "by-hand", "spike"]);
+        // The workspace is listed with its worktree, as before.
+        let tree = served.workspaces.tree().await.unwrap();
+        let widgets = &tree.factories[0].contents;
+        assert_eq!(widgets.workspaces[0].worktrees.len(), 1);
+    }
+
+    #[tokio::test]
     async fn no_workspace_ends_while_the_sessions_do_not_run() {
         use komrade_workspaces::Occupants;
 
@@ -1054,7 +1102,10 @@ mod tests {
             .vacate(&"widgets/by-hand".parse().unwrap(), None)
             .await;
 
-        assert!(vacated.is_err());
+        assert_eq!(
+            vacated.unwrap_err().to_string(),
+            "the sessions do not run in this daemon, so nothing can say whether one runs in the workspace, or end it"
+        );
     }
 
     #[tokio::test]

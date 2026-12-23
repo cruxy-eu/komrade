@@ -608,7 +608,8 @@ The stream carries review's state to its clients, and the bus carries what happe
 - **An operation goes on when its client stops waiting**, and the live state says what comes of it.
 - **`archive-workspace` and `remove-workspace` end every session of the workspace first**, whether its agent is busy or not.
   After `consent-needed` and `found-again`, as those are answered before anything goes, every session still runs.
-  When a session does not end, the answer is `not-ended`, with the reason, and every worktree is still there.
+  A session that is not part of the workspace, with its directory in the workspace's, is named in `not-ended`, and then no session ended.
+  When a session does not end, the answer is `not-ended` too, with the reason, and every worktree is still there.
   A tmux session that I started there by hand goes on, and the answer does not name it.
   No client calls them yet, and `komrade` has no command for them.
 - **A daemon whose fleet does not run answers `503`** to each of them: which factories there are is not known.
