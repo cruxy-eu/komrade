@@ -135,6 +135,14 @@ impl ControlPlane {
         }
     }
 
+    /// Why the daemon gave no answer of its own to an operation that changes nothing, in words.
+    pub fn unread_answer(&self, error: &SendError) -> CmdError {
+        match error {
+            SendError::Unanswered { .. } => silent(&self.socket),
+            error => self.unsent(error),
+        }
+    }
+
     /// Why the live state could not be read, in words.
     pub fn unread(&self, error: &StreamError) -> CmdError {
         match error {
@@ -316,6 +324,10 @@ pub(crate) mod tests {
         );
         assert!(none.starts_with("No komrade daemon running"), "{none}");
         assert!(unanswered.contains("may have been done"), "{unanswered}");
+        let read = daemon.unread_answer(&SendError::Unanswered { feature, operation });
+        assert!(read.to_string().contains("Nothing was done"), "{read}");
+        let none_to_read = daemon.unread_answer(&SendError::Unreachable);
+        assert_eq!(none_to_read.to_string(), none);
         assert_eq!(daemon.unread(&StreamError::Unreachable).to_string(), none);
         let silent = daemon.unread(&StreamError::Unanswered).to_string();
         assert!(silent.contains("does not answer"), "{silent}");

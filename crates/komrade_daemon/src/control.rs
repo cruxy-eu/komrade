@@ -848,7 +848,7 @@ pub(crate) mod tests {
 
     /// The fleet of `laptop`, in memory: its first start makes a directory with no factory.
     #[derive(Default)]
-    struct Fleet {
+    pub(crate) struct Fleet {
         stores: komrade_fleet::MemoryFleetStores,
         dirs: komrade_fleet::MemoryFactoryDirs,
         pairing: komrade_fleet::MemoryPairing,

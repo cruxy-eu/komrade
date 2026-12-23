@@ -3,8 +3,8 @@ use std::sync::Mutex;
 
 use komrade_api_server::{IssuesOps, OverviewOps, ServerError, ServerOps, SessionsOps};
 use komrade_api_spec::{
-    CreateIssueRequest, Event, Overview, OverviewSession, OverviewWorktree, PhaseId, SessionId,
-    SessionSummary,
+    CreateIssueRequest, DaemonActivity, Event, Overview, OverviewSession, OverviewWorktree,
+    PhaseId, SessionId, SessionSummary,
 };
 use tokio::sync::broadcast;
 
@@ -58,6 +58,15 @@ impl ServerOps for DevServer {
 
     fn workflow(&self) -> &CoreWorkflow {
         &self.workflow
+    }
+
+    /// Dev serves seeded data and never goes idle.
+    fn activity(&self) -> DaemonActivity {
+        DaemonActivity::Active
+    }
+
+    fn github_polling(&self) -> bool {
+        true
     }
 
     fn subscribe(&self) -> broadcast::Receiver<Event> {

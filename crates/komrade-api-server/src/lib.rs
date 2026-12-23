@@ -20,6 +20,7 @@ pub fn router<S: ServerOps>(ops: Arc<S>) -> Router {
 
 fn routes<S: ServerOps>() -> Router<Arc<S>> {
     Router::new()
+        .route("/health", get(routes::health::health::<S>))
         .route("/events", get(routes::events::events::<S>))
         .route("/overview", get(routes::overview::get::<S>))
         .route("/overview/refresh", post(routes::overview::refresh::<S>))
@@ -201,6 +202,14 @@ mod test_support {
 
         fn workflow(&self) -> &TestWorkflow {
             &self.workflow
+        }
+
+        fn activity(&self) -> komrade_api_spec::DaemonActivity {
+            komrade_api_spec::DaemonActivity::Active
+        }
+
+        fn github_polling(&self) -> bool {
+            true
         }
 
         fn subscribe(&self) -> tokio::sync::broadcast::Receiver<komrade_api_spec::Event> {

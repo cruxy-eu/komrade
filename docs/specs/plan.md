@@ -304,7 +304,7 @@ Delivers:
   With them go the git parts of `komrade_machine` that only they and the CLI use: its module `workspace`, with the projects and the cache of worktrees, removing a worktree or a clone that has no session, bringing a branch up to its remote after a merge, and what `komrade stop` and the list of sessions ask git.
   Its `BuildDirs` leaves with them: the workspaces [measure and clean the build directories](domains/workspaces.md#build-directories).
   Once `[projects]` goes, a worktree outside every factory may disappear from the clients.
-  `komrade-api-spec`, `komrade-api-server` and `komrade-api-client` keep the issues and the workflow of the old factory alone, until [step D6](#d6-the-old-factory-leaves).
+  `komrade-api-spec`, `komrade-api-server` and `komrade-api-client` keep `GET /api/health` and the issues and the workflow of the old factory, until [step D6](#d6-the-old-factory-leaves).
   `komrade start` starts a workspace from here on, and an issue is started over `POST /api/issues/start`.
   `komrade_machine` and `komrade_session` stay.
 
@@ -329,7 +329,7 @@ Built so far, in the feature `fleet`:
 - [`pair-machine`, `add-machine`, `list-machines` and `remove-machine`](architecture/control-plane.md#the-machines-of-the-fleet), and how the machine stands on the mesh as live state.
   `komrade machine` goes through them, and `/api/machines` and `/api/pair` are gone.
 - [The health of the daemon](architecture/control-plane.md#the-health-of-the-daemon) as a subject, with `change-polling`, which the menu bar item reads.
-  `/api/health` and `/api/polling` are gone.
+  `/api/polling` is gone, and `GET /api/health` stays for whoever watches the daemon from outside.
 - The file `repo-codes` has the [codes that the factories give their repositories](domains/workspaces.md#a-code-for-a-repository), next to those of `[projects]`.
 
 Depends on: A5.
@@ -488,7 +488,8 @@ Depends on: D2 and [step 23](#23-reviews) of the review track, which depends on 
 
 Delivers:
 
-- `komrade-factory`, `komrade-orchestrator`, `komrade-issue`, `komrade-workflow`, `komrade-counter`, `komrade-agent` and `komrade-store-sqlite` are removed, with `--orchestrator`, `/api/issues`, and `komrade-api-spec`, `komrade-api-server` and `komrade-api-client`, which served nothing else since [step A6](#a6-the-clients).
+- `komrade-factory`, `komrade-orchestrator`, `komrade-issue`, `komrade-workflow`, `komrade-counter`, `komrade-agent` and `komrade-store-sqlite` are removed, with `--orchestrator`, `/api/issues`, and `komrade-api-spec`, `komrade-api-server` and `komrade-api-client`, which served nothing else but the health since [step A6](#a6-the-clients).
+  `komrade_daemon` serves `GET /api/health` itself from then on.
 - The last git parts of `komrade_machine` are deleted: making a worktree for a session, and removing it with the session, which the old factory still does until here.
 - `start-session-in-worktree` and `end-session-with-worktree` are removed, with their errors, and with what the daemon does for them.
   `komrade session start` starts a session where I am, and `komrade session rm` ends one, and neither makes nor removes a worktree.

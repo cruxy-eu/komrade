@@ -98,7 +98,12 @@ pub async fn machine_add(args: MachineAddArgs) -> Result<(), CmdError> {
 /// Print the machines the daemon trusts and whether each answers.
 pub async fn machine_list(args: MachineArgs) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(args.socket.into())?;
-    let machines = answer(&daemon, daemon.fleet().list_machines().await)?;
+    let machines = daemon
+        .fleet()
+        .list_machines()
+        .await
+        .map_err(|error| daemon.unread_answer(&error))?
+        .map_err(|refused| CmdError::failed(refused.to_string()))?;
 
     if machines.is_empty() {
         println!(

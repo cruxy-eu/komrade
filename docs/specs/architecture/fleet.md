@@ -42,11 +42,14 @@ There is one per machine and per user, so two users on one machine run two daemo
 |---|---|---|
 | A Unix socket, `daemon.sock` in the runtime directory, mode 0600 | The clients of its machine: HQ, the picker, the CLI, the menu bar item, and `komrade hook` in the sessions it runs. The whole [control plane](control-plane.md). | The user who owns the daemon. File permissions are the authentication, and a session adds [the token it was started with](agents.md#who-asks). |
 | The mesh, when `[daemon] relay_url` is set | Other daemons of the fleet. | The machines of the [trust list](#trust-and-pairing). |
-| A TCP port, `127.0.0.1:5667` unless `--listen` says otherwise | Health alone: whether the daemon is up, active or idle. | Anyone on the machine. It has no authentication, so nothing else is served there. |
+| A TCP port, `127.0.0.1:5667` unless `--listen` says otherwise | Health alone, `GET /api/health`: whether the daemon is up, active or idle. | Anyone on the machine. It has no authentication, so nothing else is served there. |
 
 - **Only the socket and the mesh prove who asks.**
   No feature is mounted on the TCP port.
   Today's API is still served there, next to health, until the picker and the CLI read through features; then only health is left.
+- **`GET /api/health` is for whoever watches the daemon from outside**, such as a script or a monitor, and the socket serves it too.
+  It only reads, and asking it is no activity.
+  Komrade's own clients take the health from [the control plane](control-plane.md#the-health-of-the-daemon).
 - **The CLI never goes over the network to its own daemon.**
 - **The daemon builds none of its parts.**
   `komrade_daemon` assembles what a binary hands it: `komrade daemon` hands it tmux, git and the stores on disk, and `komrade_dev` hands it seeded ones in memory.

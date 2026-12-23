@@ -481,7 +481,7 @@ They keep their names until the plan removes them, in the step named.
 
 | Crate | Goes to | Step |
 |---|---|---|
-| `komrade-api-spec`, `komrade-api-server`, `komrade-api-client` | The control plane, once the picker and the CLI read through features. From [A6](../plan.md#a6-the-clients) they serve the issues of the old factory alone. | [D6](../plan.md#d6-the-old-factory-leaves) |
+| `komrade-api-spec`, `komrade-api-server`, `komrade-api-client` | The control plane, once the picker and the CLI read through features. From [A6](../plan.md#a6-the-clients) they serve `GET /api/health` and the issues of the old factory alone. The health stays, in `komrade_daemon`. | [D6](../plan.md#d6-the-old-factory-leaves) |
 | `komrade-session-picker` | `komrade_picker`. | [A6](../plan.md#a6-the-clients) |
 | `komrade-net`, `komrade-protocol` | `komrade_mesh`, `komrade_mesh_protocol`. | [F1](../plan.md#f1-one-trust-list) |
 | `komrade-factory`, `komrade-orchestrator`, `komrade-issue`, `komrade-workflow`, `komrade-counter`, `komrade-agent`, `komrade-store-sqlite` | `komrade_orchestration` and `komrade_komrades`: issues and workflows are redone as tasks and dispatches, and agent definitions are gone. | [D6](../plan.md#d6-the-old-factory-leaves) |

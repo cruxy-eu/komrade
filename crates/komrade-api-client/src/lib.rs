@@ -1,4 +1,5 @@
 pub mod error;
+pub mod health;
 pub mod issues;
 pub mod overview;
 pub mod sessions;
@@ -7,6 +8,7 @@ pub mod workflow;
 use serde::de::DeserializeOwned;
 
 pub use error::{ApiError, RequestError};
+pub use health::{HealthApi, HealthError};
 pub use issues::{IssuesApi, IssuesError};
 pub use overview::{OverviewApi, OverviewError};
 pub use sessions::{SessionsApi, SessionsError};
@@ -15,11 +17,11 @@ pub use workflow::{WorkflowApi, WorkflowError};
 // Re-export the spec types that appear in this client's API surface, so
 // consumers depend on the client alone, not on komrade-api-spec directly.
 pub use komrade_api_spec::{
-    CreateIssueRequest, DeleteIssueOptions, Event, IssueNumber, IssueSummary, IssueTitle,
-    IssueTitleError, ListIssuesResponse, MoveIssueRequest, Overview, OverviewBuildDir,
-    OverviewProject, OverviewPullRequest, OverviewPullRequestState, OverviewSession,
-    OverviewTmuxSession, OverviewTmuxWindow, OverviewWorktree, Phase, PhaseAction, PhaseId,
-    RefreshOverviewRequest, SessionId, SessionSummary, StartIssueRequest, Workflow,
+    CreateIssueRequest, DaemonActivity, DeleteIssueOptions, Event, HealthResponse, IssueNumber,
+    IssueSummary, IssueTitle, IssueTitleError, ListIssuesResponse, MoveIssueRequest, Overview,
+    OverviewBuildDir, OverviewProject, OverviewPullRequest, OverviewPullRequestState,
+    OverviewSession, OverviewTmuxSession, OverviewTmuxWindow, OverviewWorktree, Phase, PhaseAction,
+    PhaseId, RefreshOverviewRequest, SessionId, SessionSummary, StartIssueRequest, Workflow,
 };
 
 #[derive(Clone)]
@@ -47,6 +49,10 @@ impl ApiClient {
             // The host is not resolved: every request goes over the socket.
             api_url: "http://komrade/api".to_string(),
         })
+    }
+
+    pub fn health(&self) -> HealthApi<'_> {
+        HealthApi(self)
     }
 
     pub fn sessions(&self) -> SessionsApi<'_> {

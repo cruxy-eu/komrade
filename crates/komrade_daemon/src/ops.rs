@@ -161,6 +161,18 @@ impl ServerOps for CoreServer {
         &self.workflow
     }
 
+    fn activity(&self) -> wire::DaemonActivity {
+        if self.polling.is_idle() {
+            wire::DaemonActivity::Idle
+        } else {
+            wire::DaemonActivity::Active
+        }
+    }
+
+    fn github_polling(&self) -> bool {
+        self.polling.github()
+    }
+
     fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.events.subscribe()
     }

@@ -53,6 +53,8 @@ tracing.workspace = true
 dirs.workspace = true
 
 [dev-dependencies]
+# The directories of a daemon that is served whole.
+komrade_dirs.workspace = true
 # The fleet's stores in memory, and its client, for the fleet next to review.
 komrade_fleet = { workspace = true, features = ["memory"] }
 komrade_fleet_client.workspace = true
@@ -77,6 +79,6 @@ komrade_session_files.workspace = true
 # The archive in a database, for the daemon that starts again over what it kept.
 komrade_archive_sqlite.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
 # Requests to the router of the socket, without a socket.
 tower = { workspace = true, features = ["util"] }

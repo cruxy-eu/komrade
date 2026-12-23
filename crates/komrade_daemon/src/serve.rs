@@ -105,7 +105,18 @@ fn bind_socket(path: &Path) -> io::Result<UnixListener> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use komrade_dirs::KomradeDirs;
+    use komrade_events::MemoryBus;
+    use komrade_machine::{Client, Config};
+    use komrade_store_sqlite::SqliteStore;
+    use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+    use tokio::net::{TcpStream, UnixStream};
+
     use super::*;
+    use crate::control::tests::Fleet;
+    use crate::{AgentDirs, CoreServer};
 
     #[tokio::test]
     async fn bind_socket_replaces_a_stale_socket_file() {
@@ -127,5 +138,83 @@ mod tests {
 
         let err = bind_socket(&path).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::AddrInUse);
+    }
+
+    /// The status that `stream` answers `request` with.
+    async fn status(
+        mut stream: impl AsyncRead + AsyncWrite + Unpin,
+        request: &str,
+        body: &str,
+    ) -> u16 {
+        let length = body.len();
+        let request = format!(
+            "{request} HTTP/1.1\r\nHost: komrade\r\nContent-Type: application/json\r\n\
+             Content-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+        );
+        let answered = async {
+            stream.write_all(request.as_bytes()).await.unwrap();
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer).await.unwrap();
+            answer.split(' ').nth(1).unwrap().parse().unwrap()
+        };
+        tokio::time::timeout(Duration::from_secs(60), answered)
+            .await
+            .expect("the daemon answers in time")
+    }
+
+    #[tokio::test]
+    async fn over_tcp_there_is_health_and_nothing_of_the_control_plane() {
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = KomradeDirs::at(dir.path());
+        let client = Client::from_config(Config::default(), &dirs).unwrap();
+        let store = SqliteStore::open(dir.path().join("komrade.db"))
+            .await
+            .unwrap();
+        let (server, ..) = CoreServer::new(client, store, AgentDirs::default(), dirs.polling());
+        let control = Control::default()
+            .with_fleet(Fleet::default(), MemoryBus::default())
+            .await
+            .unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let opts = ServeOpts {
+            listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+            socket: socket.clone(),
+        };
+        let listeners = Listeners::bind(&opts).await.unwrap();
+        let address = listeners.tcp.local_addr().unwrap();
+        tokio::spawn(serve_on(Arc::new(server), listeners, control));
+        let over_tcp = async |request: &str, body: &str| {
+            status(TcpStream::connect(address).await.unwrap(), request, body).await
+        };
+        let on_the_socket = async |request: &str, body: &str| {
+            status(UnixStream::connect(&socket).await.unwrap(), request, body).await
+        };
+
+        assert_eq!(over_tcp("GET /api/health", "").await, 200);
+        assert_eq!(on_the_socket("GET /api/health", "").await, 200);
+
+        // The socket serves the operation, which is refused because this daemon is not on the mesh.
+        let operations = "POST /api/fleet/operations";
+        let pair = r#"{"operation":"pair-machine"}"#;
+        assert_eq!(on_the_socket(operations, pair).await, 422);
+        for (request, body) in [
+            (operations, pair),
+            ("GET /api/fleet/stream", ""),
+            ("GET /api/fleet/subjects/daemon/stream", ""),
+            ("POST /api/review/operations", "{}"),
+            ("GET /api/review/stream", ""),
+            ("POST /api/workspaces/operations", "{}"),
+            ("GET /api/workspaces/stream", ""),
+            ("GET /api/machines", ""),
+            ("POST /api/machines", "{}"),
+            ("DELETE /api/machines/devbox", ""),
+            ("POST /api/pair", ""),
+            ("POST /api/polling", "{}"),
+        ] {
+            assert_eq!(over_tcp(request, body).await, 404, "{request}");
+        }
+        // Today's API has `DELETE /api/sessions/{id}`, so the paths of this feature exist without what it serves.
+        assert_eq!(over_tcp("POST /api/sessions/operations", "{}").await, 405);
+        assert_eq!(over_tcp("GET /api/sessions/stream", "").await, 405);
     }
 }

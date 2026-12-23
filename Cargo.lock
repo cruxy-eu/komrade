@@ -6271,6 +6271,7 @@ dependencies = [
  "komrade_control_api",
  "komrade_control_client",
  "komrade_control_server",
+ "komrade_dirs",
  "komrade_events",
  "komrade_fleet",
  "komrade_fleet_api",
