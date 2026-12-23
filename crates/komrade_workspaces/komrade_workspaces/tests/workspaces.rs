@@ -595,6 +595,7 @@ fn work_at_authz(uncommitted: usize) -> WorkAt {
         is_there: true,
         repository: Some(PLATFORM.parse().expect("a repository")),
         branch: Some("feat/authz".parse().expect("a branch")),
+        head: None,
         work: WorkToLose {
             uncommitted,
             unpushed: 0,
@@ -671,6 +672,7 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
                     path: AUTHZ.into(),
                     if_work_is_lost: IfWorkIsLost::Refuse,
                     nested: BTreeSet::new(),
+                    merged_at: None,
                 }],
                 within: "/git/kp".into(),
                 directory_above: None,

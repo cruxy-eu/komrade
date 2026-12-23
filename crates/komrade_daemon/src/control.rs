@@ -18,7 +18,9 @@ use komrade_workspaces::WorkspacesEvent;
 use komrade_workspaces_api::Workspaces;
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 
-use crate::workspaces::{SessionsInWorkspaces, first_session, hub_factories, places};
+use crate::workspaces::{
+    MergesInReview, SessionsInWorkspaces, first_session, hub_factories, places,
+};
 
 /// Every event that the daemon's bus carries: what each feature states, under the feature's name.
 ///
@@ -52,6 +54,8 @@ pub struct Control {
     run: RunId,
     /// The fleet, once it is mounted: the workspaces start with the factories that it knows.
     fleet: Option<FleetServer>,
+    /// Review, once it is mounted: the workspaces ask it what was merged.
+    review: Option<ReviewServer>,
     mounted: Arc<Mounted>,
 }
 
@@ -76,6 +80,7 @@ impl Control {
             plane: ControlPlane::new(configuration),
             run: RunId::from_random_bits(rand::random()),
             fleet: None,
+            review: None,
             mounted: Arc::default(),
         }
     }
@@ -111,7 +116,8 @@ impl Control {
         plane
             .mount_subject(review.inboxes())
             .or_raise(not_mounted)?;
-        plane.mount_subject(review).or_raise(not_mounted)?;
+        plane.mount_subject(review.clone()).or_raise(not_mounted)?;
+        control.review = Some(review);
         tokio::spawn(put_on_bus(events, Arc::clone(&bus)));
         tokio::spawn(follow_bus(subscription, Arc::clone(&control.mounted)));
         Ok(control)
@@ -151,6 +157,9 @@ impl Control {
     /// A workspace ends once its sessions did, so none does while the sessions are not mounted. They are mounted
     /// first: they are told of each workspace from then on.
     ///
+    /// Review says whether the branch of a worktree was merged, before the end of its workspace is refused for commits
+    /// that are on no remote.
+    ///
     /// # Errors
     ///
     /// [`ControlError::NotMounted`] when the workspaces are mounted already.
@@ -171,6 +180,7 @@ impl Control {
             let (workspaces, events) = WorkspacesServer::start(
                 context,
                 SessionsInWorkspaces(Arc::clone(&self.mounted)),
+                MergesInReview(self.review.clone()),
                 directory.this_machine().clone(),
                 hub_factories(&directory),
                 self.run,
@@ -881,6 +891,15 @@ mod tests {
 
     impl WithSessions {
         async fn served(dir: &tempfile::TempDir) -> Self {
+            Self::with_commits(dir, [], None).await
+        }
+
+        /// The same, with these forges, and with the commits up to `head` in the worktree, which were not pushed.
+        async fn with_commits(
+            dir: &tempfile::TempDir,
+            forges: impl IntoIterator<Item = MemoryFeed>,
+            head: Option<komrade_workspaces::HeadAt>,
+        ) -> Self {
             use komrade_machine::{Session, SessionStore};
             use komrade_workspaces::{FoundWorktree, WorktreeKind};
 
@@ -924,8 +943,11 @@ mod tests {
                     worktree("by-hand", WorktreeKind::Linked),
                 ]),
             };
+            if let Some(head) = head {
+                in_memory.checkouts.commit_on(&by_hand, head);
+            }
             let bus = MemoryBus::default();
-            let review = Memory::with_the_worktree([], MemoryStores::new());
+            let review = Memory::with_the_worktree(forges, MemoryStores::new());
             let control =
                 Control::with_review(ControlServerConfiguration::default(), review, bus.clone())
                     .await
@@ -1191,6 +1213,65 @@ mod tests {
         let tree = served.workspaces.tree().await.unwrap();
         let widgets = &tree.factories[0].contents;
         assert_eq!(widgets.workspaces[0].worktrees.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_workspace_ends_when_the_forge_of_review_says_that_it_was_merged_where_it_is() {
+        let merged = komrade_review::MergedPullRequest {
+            number: PullRequestNumber::new(NUMBER).unwrap(),
+            head: CommitId::new(HEAD).unwrap(),
+            at: nine(),
+        };
+        let by_hand = ChangeId {
+            repository: WIDGETS.parse().unwrap(),
+            branch: BranchName::new("by-hand").unwrap(),
+        };
+        let one_later = "e".repeat(40);
+        for (commit, is_merged) in [(HEAD, true), (one_later.as_str(), false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let feed = MemoryFeed::new(forge(), []);
+            feed.merge(by_hand.clone(), merged.clone());
+            let head = komrade_workspaces::HeadAt {
+                commit: commit.to_owned(),
+                unpushed: 1,
+            };
+            let served = WithSessions::with_commits(&dir, [feed], Some(head)).await;
+            let workspace = served.adopt_by_hand().await;
+
+            let answer = served
+                .workspaces
+                .remove_workspace(komrade_workspaces_client::RemoveWorkspace {
+                    workspace,
+                    consent: komrade_workspaces_client::Consent::default(),
+                })
+                .await
+                .unwrap();
+
+            if is_merged {
+                assert_eq!(answer.unwrap().merged[0].pull_request, NUMBER);
+                assert_eq!(served.alive(), ["Mine"]);
+            } else {
+                let refused = answer.unwrap_err().to_string();
+                let why = "no pull request of the branch `by-hand` in `example.com/acme/widgets` was merged at the commit";
+                assert!(refused.contains(why), "{refused}");
+                assert_eq!(served.alive(), ["Mine", "by-hand"]);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn no_forge_is_known_while_review_is_not_mounted() {
+        use komrade_workspaces::{BranchAt, MergedAt, Merges};
+
+        let branch = BranchAt {
+            repository: WIDGETS.parse().unwrap(),
+            branch: BranchName::new(BRANCH).unwrap(),
+            commit: HEAD.to_owned(),
+        };
+
+        let merged = MergesInReview(None).merged_at(&branch).await;
+
+        assert_eq!(merged, MergedAt::NoForge);
     }
 
     #[tokio::test]

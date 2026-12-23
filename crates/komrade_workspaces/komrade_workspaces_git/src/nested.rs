@@ -189,7 +189,7 @@ fn work_in_checkout(path: &Path) -> std::result::Result<WorkToLose, GitError> {
     ];
     let commits = if is_linked(path) {
         // Its branches, stashes and tags stay in its clone.
-        unpushed_commits(path)?
+        unpushed_commits(path)?.all()
     } else {
         let mut commits = unpushed_in_clone(path)?;
         commits += unpushed_in_submodules(path)?;

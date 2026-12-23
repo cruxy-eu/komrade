@@ -588,7 +588,8 @@ The stream carries review's state to its clients, and the bus carries what happe
 { "operation": "remove-workspace", "workspace": "kp/0.19/fix-inbox", "consent": {
     "lose_work": ["/git/kp/0.19/fix-inbox/platform"], "forget": ["/git/kp/0.19/fix-inbox/docs"] } }
 { "error": "consent-needed", "workspace": "kp/0.19/fix-inbox",
-  "work": [{ "path": "/git/kp/0.19/fix-inbox/platform", "uncommitted": 2, "unpushed": 0, "only_tagged": 0 }],
+  "work": [{ "path": "/git/kp/0.19/fix-inbox/platform", "uncommitted": 2, "unpushed": 1, "only_tagged": 0,
+             "merged": { "is": "not-answered", "reason": "the forge cannot be reached: no network" } }],
   "nested": [{ "path": "/git/kp/0.19/fix-inbox/platform/target/other", "uncommitted": 0, "unpushed": 1, "only_tagged": 0 },
              { "path": "/git/kp/0.19/fix-inbox/platform/target/broken", "not_read": "not a git repository" }],
   "not_read": [{ "path": "/git/kp/0.19/fix-inbox/web", "reason": "its clone is gone" }],
@@ -597,11 +598,14 @@ The stream carries review's state to its clients, and the bus carries what happe
 
 - **Each is answered with the workspace**, as the live state says it, and a removed one as it was last.
   One that ended though a worktree was not found lists where, as `nothing_at`.
+  One whose commits are on no remote but [were merged](../domains/workspaces.md#the-life-of-a-workspace) lists each such worktree with its pull request, as `merged`: `[{ "path": "/git/kp/0.19/fix-inbox/platform", "pull_request": 12 }]`.
 - **An alias of a factory finds it** wherever an operation names a factory or a workspace.
 - **Archiving and removing give up only what `consent` names**, by the path of each worktree and of each repository in one.
   `lose_work` covers what `work`, `nested` and `not_read` list, and `forget` what `not_found` lists; either may be missing, and so may `consent`.
   `nested` lists every other git repository or worktree in the worktrees, ignored or not, with its own work, or with `not_read`, which says why that is not known.
   `only_tagged` counts the commits that only a tag holds, and that a remote may have.
+  `merged` says whether the branch of a worktree in `work` was merged at the commit that is checked out: `merged` with its `pull_request`, and then `unpushed` does not count those commits, `not-merged` with the `repository` and the `branch` that were asked about, `not-answered` with the `reason`, or `no-forge`.
+  It is missing when none of the worktree's own commits is in the way.
   Naming a worktree does not name what is nested in it, and what changes later in a path that was named is covered.
   Another workspace in a worktree is `not-ended`, whatever the consent.
 - **`consent-needed` says everything at once**, also what was agreed to already, so one more try with its paths is enough when nothing changed.

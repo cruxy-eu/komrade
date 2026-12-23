@@ -3,10 +3,10 @@
 use komrade_control_api::{AnyOperation, OperationRequest};
 use komrade_workspaces_api::{
     AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, Consent, Contents, Discovered,
-    EndWorkspaceError, Ended, FactoryStatus, FactoryTree, FirstSession, Folder, NestedRepository,
-    NestedWork, Placement, RemoveWorkspace, StartWorkspace, StartWorkspaceError, ToGiveUp, Tree,
-    TreeChange, Unfinished, UnfinishedWork, Unknown, WorkToLose, Workspace, WorkspaceRepository,
-    WorkspacesOperation, Worktree, WorktreeKind,
+    EndWorkspaceError, Ended, FactoryStatus, FactoryTree, FirstSession, Folder, MergedAt,
+    MergedWorktree, NestedRepository, NestedWork, Placement, RemoveWorkspace, StartWorkspace,
+    StartWorkspaceError, ToGiveUp, Tree, TreeChange, Unfinished, UnfinishedWork, Unknown,
+    WorkToLose, Workspace, WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
 };
 use serde_json::json;
 
@@ -353,6 +353,7 @@ fn a_workspace_that_ended_says_where_nothing_was_found() {
     let seen = Ended {
         workspace: authz(),
         nothing_at: vec![],
+        merged: vec![],
     };
     let unseen = Ended {
         nothing_at: vec!["/git/kp/0.19/authz".into()],
@@ -370,6 +371,50 @@ fn a_workspace_that_ended_says_where_nothing_was_found() {
 }
 
 #[test]
+fn it_is_said_what_was_merged_and_why_that_is_not_known() {
+    for (merged, json, text) in [
+        (
+            MergedAt::Merged { pull_request: 12 },
+            json!({ "is": "merged", "pull_request": 12 }),
+            "its own commits were merged as #12",
+        ),
+        (
+            MergedAt::NotMerged {
+                repository: "github.com/acme/platform".parse().expect("a repository"),
+                branch: "feat/authz".parse().expect("a branch"),
+            },
+            json!({ "is": "not-merged", "repository": "github.com/acme/platform", "branch": "feat/authz" }),
+            "no pull request of the branch `feat/authz` in `github.com/acme/platform` was merged at the commit that is \
+             checked out",
+        ),
+        (
+            MergedAt::NoForge,
+            json!({ "is": "no-forge" }),
+            "whether it was merged is not known: its repository is on no forge that komrade asks",
+        ),
+    ] {
+        assert_eq!(serde_json::to_value(&merged).expect("written"), json);
+        assert_eq!(
+            serde_json::from_value::<MergedAt>(json).expect("read"),
+            merged
+        );
+        assert_eq!(merged.to_string(), text);
+    }
+    let ended = Ended {
+        workspace: authz(),
+        nothing_at: vec![],
+        merged: vec![MergedWorktree {
+            path: "/git/kp/0.19/authz".into(),
+            pull_request: 12,
+        }],
+    };
+    assert_eq!(
+        serde_json::to_value(ended).expect("written")["merged"],
+        json!([{ "path": "/git/kp/0.19/authz", "pull_request": 12 }])
+    );
+}
+
+#[test]
 fn the_errors_say_their_case_and_what_would_be_lost() {
     let needed = EndWorkspaceError::ConsentNeeded {
         workspace: "kp/0.19/authz".parse().expect("an address"),
@@ -379,6 +424,9 @@ fn the_errors_say_their_case_and_what_would_be_lost() {
                 uncommitted: 2,
                 unpushed: 0,
                 only_tagged: 0,
+                merged: Some(MergedAt::NotAnswered {
+                    reason: "the forge cannot be reached".into(),
+                }),
             }],
             nested: [
                 ("a", 0, 1),
@@ -418,7 +466,8 @@ fn the_errors_say_their_case_and_what_would_be_lost() {
     assert_eq!(
         needed.to_string(),
         "the workspace `kp/0.19/authz` did not end. Agree to lose this work: `/git/kp/0.19/authz/platform` has 2 files \
-         not committed and 0 commits on no remote. Agree to lose these nested git repositories: \
+         not committed and 0 commits on no remote (whether it was merged could not be asked: the forge cannot be reached). \
+         Agree to lose these nested git repositories: \
          `/git/kp/0.19/authz/platform/target/a` has 0 files not committed and 1 commits on no remote; \
          `/git/kp/0.19/authz/platform/target/tagged` has 0 files not committed and 0 commits on no remote, and 1 commits \
          that only a tag holds, which may be on no remote; \
@@ -437,6 +486,7 @@ fn the_errors_say_their_case_and_what_would_be_lost() {
                 "uncommitted": 2,
                 "unpushed": 0,
                 "only_tagged": 0,
+                "merged": { "is": "not-answered", "reason": "the forge cannot be reached" },
             }],
             "nested": [
                 { "path": "/git/kp/0.19/authz/platform/target/a", "uncommitted": 0, "unpushed": 1, "only_tagged": 0 },

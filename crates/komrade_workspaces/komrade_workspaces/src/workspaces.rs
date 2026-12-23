@@ -12,9 +12,9 @@ use komrade_kernel::{
 };
 
 use crate::contracts::{
-    EnrollError, IfWorkIsLost, KeptWorkspaces, MakeCloneError, MakeWorktreeError, Nested, Premises,
-    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt, WorkToLose,
-    WorkspaceStoreError, WorktreeToMake,
+    BranchAt, EnrollError, IfWorkIsLost, KeptWorkspaces, MakeCloneError, MakeWorktreeError,
+    MergedAt, Nested, Premises, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken,
+    VacateError, WorkAt, WorkToLose, WorkspaceStoreError, WorktreeToMake,
 };
 use crate::discovered::{self, Discovered, FoundCheckouts, FoundWorktree, WorktreeKind};
 use crate::naming::BranchNaming;
@@ -50,7 +50,9 @@ pub use starting::{StartWorkspace, StartWorkspaceError};
 /// Starting one first asks which names are taken, then keeps the workspace, and only then has its worktrees made.
 /// When one is not, the workspace stays as it was kept. That all were made is kept too.
 ///
-/// Archiving and removing first look at the work in every worktree, then keep that it was asked, then have everything
+/// Archiving and removing first look at the work in every worktree. Where commits are on no remote, they ask whether
+/// the branch was merged at the commit that is checked out ([`Output::AskMerged`]), which makes them no work to lose.
+/// Then they keep that it was asked, then have everything
 /// end that komrade runs there ([`Output::Vacate`]), and only then remove the worktrees. So what is refused before it
 /// was kept has ended nothing. When something still runs there, no worktree goes. When a worktree stays, the
 /// workspace stays too, and asking again goes on from there.
@@ -118,6 +120,8 @@ enum Step {
     },
     /// The worktrees are looked at, and nothing changed yet.
     Reading(Ending),
+    /// Whether the branches with commits that are on no remote were merged is asked, and nothing changed yet.
+    Asking(Ending, Looked),
     /// That it goes is being kept.
     Marking(Ending),
     /// What komrade runs in it is ending.
@@ -151,6 +155,24 @@ struct Ending {
     tried: Tried,
     /// Where nothing was found of it, though it may be somewhere that cannot be read.
     nothing_at: BTreeSet<PathBuf>,
+    /// Its worktrees whose commits are on no remote, and were merged.
+    merged: BTreeMap<PathBuf, Merge>,
+}
+
+/// A merge of what a worktree had checked out when it was looked at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Merge {
+    commit: String,
+    pull_request: u64,
+}
+
+/// What was seen in the worktrees of a workspace that is to end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Looked {
+    known: Vec<WorkAt>,
+    nested: Vec<Nested>,
+    not_read: Vec<Unknown>,
+    not_found: Vec<Unknown>,
 }
 
 /// Whether somebody waits for the end of a workspace.
@@ -187,6 +209,9 @@ pub struct WorktreeToRemove {
     pub if_work_is_lost: IfWorkIsLost,
     /// The other repositories in it that may go with it.
     pub nested: BTreeSet<PathBuf>,
+    /// The commit that its branch was merged at. While that one is checked out, its commits are not lost, and nothing
+    /// else is covered.
+    pub merged_at: Option<String>,
 }
 
 /// How a workspace ends.
@@ -308,11 +333,13 @@ pub enum Answer {
     Started(Result<Workspace, StartWorkspaceError>),
     /// The workspace as it was last.
     Ended(Result<Workspace, EndWorkspaceError>),
-    /// The workspace as it was last, which ended though nothing was found at `places`, where it has worktrees that may
-    /// be somewhere that cannot be read.
-    EndedUnseen {
+    /// The workspace as it was last, which ended, with what I may want to know of its worktrees.
+    EndedNoting {
         workspace: Workspace,
-        places: BTreeSet<PathBuf>,
+        /// Where nothing was found, though it may be somewhere that cannot be read.
+        nothing_at: BTreeSet<PathBuf>,
+        /// Those whose commits were on no remote, each with the pull request that they were merged with.
+        merged: BTreeMap<PathBuf, u64>,
     },
     /// Nothing of the workspace was cut off, or it is not there any more.
     NothingToFinish {
@@ -397,6 +424,9 @@ pub enum EndWorkspaceError {
 pub struct ToGiveUp {
     /// Each worktree with work that is nowhere else.
     pub work: Vec<WorkAt>,
+    /// Whether the branch was merged, for each worktree of `work` that has, or had, commits on no remote and may not
+    /// lose them. Those that were merged are not among its work.
+    pub merged: BTreeMap<PathBuf, MergedAt>,
     /// Every other repository in any of the worktrees, with work or without.
     pub nested: Vec<Nested>,
     /// Each that is there, and whose work could not be read.
@@ -408,7 +438,13 @@ pub struct ToGiveUp {
 impl fmt::Display for ToGiveUp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let holds = |path: &Path, work: &WorkToLose| format!("`{}` holds {work}", path.display());
-        let work = self.work.iter().map(|at| holds(&at.path, &at.work));
+        let work = self.work.iter().map(|at| {
+            let held = holds(&at.path, &at.work);
+            match self.merged.get(&at.path) {
+                Some(merged) => format!("{held} ({merged})"),
+                None => held,
+            }
+        });
         let nested = self.nested.iter().map(|it| match &it.work {
             Ok(work) => format!("the git repository {}", holds(&it.path, work)),
             Err(reason) => {
@@ -529,6 +565,11 @@ pub enum Input {
         id: RequestId,
         work: Vec<Result<WorkAt, ReadWorktreeError>>,
     },
+    /// Whether each branch that the request `id` asked about was merged, by the worktree that has it checked out.
+    MergedTold {
+        id: RequestId,
+        merged: BTreeMap<PathBuf, MergedAt>,
+    },
     /// Everything that komrade ran in the workspace of the request `id` ended, or something may still run.
     Vacated {
         id: RequestId,
@@ -585,6 +626,12 @@ pub enum Output {
         worktrees: Vec<PathBuf>,
         /// The directory of their factory.
         within: PathBuf,
+    },
+    /// Ask of each of `branches` whether it was merged, all at once, and answer with [`Input::MergedTold`]. Each is
+    /// named by the worktree that has it checked out.
+    AskMerged {
+        id: RequestId,
+        branches: BTreeMap<PathBuf, BranchAt>,
     },
     /// Have what komrade runs in `directory` be part of `workspace`, and answer with [`Input::Enrolled`].
     Enroll {
@@ -734,6 +781,7 @@ impl Workspaces {
             Input::TakenRead { id, taken } => self.taken_read(id, taken),
             Input::WorktreesMade { id, made } => self.worktrees_made(id, made),
             Input::WorkRead { id, work } => self.work_read(id, work, now),
+            Input::MergedTold { id, merged } => self.merged_told(id, merged, now),
             Input::Enrolled { id, enrolled } => self.enrolled(id, enrolled),
             Input::Vacated { id, vacated } => self.vacated(id, vacated),
             Input::WorktreesRemoved { id, failed } => self.worktrees_removed(id, failed),
@@ -1023,6 +1071,64 @@ impl Workspaces {
         if ending.tried == Tried::Again && !is_known {
             ending.consent.lose_work.clear();
         }
+        let looked = Looked {
+            known,
+            nested,
+            not_read,
+            not_found,
+        };
+        let (branches, merged) = to_ask(&looked.known, &ending.consent);
+        if branches.is_empty() {
+            return vec![self.decide_end(id, ending, looked, merged, now)];
+        }
+        let output = Output::AskMerged { id, branches };
+        vec![self.wait(id, Step::Asking(ending, looked), output)]
+    }
+
+    fn merged_told(
+        &mut self,
+        id: RequestId,
+        told: BTreeMap<PathBuf, MergedAt>,
+        now: DateTime<Utc>,
+    ) -> Vec<Output> {
+        match self.take_step(id) {
+            Some(Step::Asking(ending, looked)) => {
+                let (_, mut merged) = to_ask(&looked.known, &ending.consent);
+                merged.extend(told);
+                vec![self.decide_end(id, ending, looked, merged, now)]
+            }
+            step => self.not_now(id, step),
+        }
+    }
+
+    /// Goes on with the end when everything that it would lose was agreed to, and refuses it otherwise.
+    fn decide_end(
+        &mut self,
+        id: RequestId,
+        mut ending: Ending,
+        looked: Looked,
+        mut merged: BTreeMap<PathBuf, MergedAt>,
+        now: DateTime<Utc>,
+    ) -> Output {
+        let workspace = ending.workspace.address.clone();
+        let Looked {
+            mut known,
+            nested,
+            not_read,
+            not_found,
+        } = looked;
+        for at in &mut known {
+            if let (Some(MergedAt::Merged { pull_request }), Some(head)) =
+                (merged.get(&at.path), &at.head)
+            {
+                at.work = at.work.without_commits_of(head);
+                let merge = Merge {
+                    commit: head.commit.clone(),
+                    pull_request: *pull_request,
+                };
+                ending.merged.insert(at.path.clone(), merge);
+            }
+        }
         let found_again = known
             .iter()
             .find(|at| {
@@ -1040,10 +1146,12 @@ impl Workspaces {
         let is_agreed_to = to_lose.all(|path| ending.consent.lose_work.contains(path))
             && ending.is_to_forget(&not_found);
         let error = if !is_agreed_to {
+            merged.retain(|path, _| known.iter().any(|at| at.path == *path));
             EndWorkspaceError::ConsentNeeded {
                 workspace: workspace.clone(),
                 to_give_up: Box::new(ToGiveUp {
                     work: known,
+                    merged,
                     nested,
                     not_read,
                     not_found,
@@ -1056,9 +1164,9 @@ impl Workspaces {
             }
         } else {
             ending.forget(not_found);
-            return vec![self.mark(id, ending, now)];
+            return self.mark(id, ending, now);
         };
-        vec![self.give_up(id, &workspace, error)]
+        self.give_up(id, &workspace, error)
     }
 
     /// The answer that `workspace` did not end. That its work may be lost was said for this once: when it is kept, it is
@@ -1342,6 +1450,7 @@ impl Workspaces {
             consent,
             tried: Tried::AsAsked,
             nothing_at: BTreeSet::new(),
+            merged: BTreeMap::new(),
         })
     }
 
@@ -1506,6 +1615,8 @@ impl Ending {
             .extend(not_found.into_iter().map(|it| it.path));
         self.worktrees
             .retain(|path| !self.nothing_at.contains(path));
+        self.merged
+            .retain(|path, _| !self.nothing_at.contains(path));
     }
 
     /// Its worktrees, each with what was agreed to for it.
@@ -1526,6 +1637,7 @@ impl Ending {
                     .filter(|named| *named != path && named.starts_with(path))
                     .cloned()
                     .collect(),
+                merged_at: self.merged.get(path).map(|merge| merge.commit.clone()),
             });
         }
         worktrees
@@ -1665,17 +1777,57 @@ fn adopted(id: RequestId, workspace: Workspace) -> Output {
     }
 }
 
+/// Of which worktrees among `known` it has to be asked whether their branch was merged, each with that branch: those
+/// with commits on no remote that `consent` does not cover. Next to them, those that nobody can be asked about.
+fn to_ask(
+    known: &[WorkAt],
+    consent: &Consent,
+) -> (BTreeMap<PathBuf, BranchAt>, BTreeMap<PathBuf, MergedAt>) {
+    let (mut branches, mut not_asked) = (BTreeMap::new(), BTreeMap::new());
+    for at in known {
+        let Some(head) = at.head.as_ref().filter(|head| head.unpushed > 0) else {
+            continue;
+        };
+        if consent.lose_work.contains(&at.path) {
+            continue;
+        }
+        let why_not = match (&at.repository, &at.branch) {
+            (Some(repository), Some(branch)) => {
+                let branch = BranchAt {
+                    repository: repository.clone(),
+                    branch: branch.clone(),
+                    commit: head.commit.clone(),
+                };
+                branches.insert(at.path.clone(), branch);
+                continue;
+            }
+            (None, _) => MergedAt::NotAnswered {
+                reason: "its clone has no `origin` that names a repository".into(),
+            },
+            (Some(_), None) => MergedAt::NotAnswered {
+                reason: "no branch is checked out".into(),
+            },
+        };
+        not_asked.insert(at.path.clone(), why_not);
+    }
+    (branches, not_asked)
+}
+
 /// The answer that the workspace of `ending` ended.
 fn ended(id: RequestId, ending: Ending) -> Output {
     let workspace = ending.workspace;
     Output::Answer {
         id,
-        answer: if ending.nothing_at.is_empty() {
+        answer: if ending.nothing_at.is_empty() && ending.merged.is_empty() {
             Answer::Ended(Ok(workspace))
         } else {
-            Answer::EndedUnseen {
+            let merged = ending.merged.into_iter();
+            Answer::EndedNoting {
                 workspace,
-                places: ending.nothing_at,
+                nothing_at: ending.nothing_at,
+                merged: merged
+                    .map(|(path, merge)| (path, merge.pull_request))
+                    .collect(),
             }
         },
     }

@@ -139,6 +139,7 @@ fn work_read(uncommitted: usize) -> Input {
         is_there: true,
         repository: Some("github.com/acme/platform".parse().expect("a repository")),
         branch: Some("authz".parse().expect("a branch")),
+        head: None,
         work: WorkToLose {
             uncommitted,
             unpushed: 0,

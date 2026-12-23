@@ -8,12 +8,13 @@ use komrade_kernel::{
     Address, BranchName, FactoryName, MachineName, RemoteUrl, Repository, WorkspaceAddress,
 };
 use komrade_workspaces::{
-    Answer, AtPath, BranchNaming, BranchStart, Consent, End, EndWorkspaceError, FactoryUnavailable,
-    FirstSession, FoundCheckouts, FoundWorktree, HubFactory, IfWorkIsLost, Input, KeptWorkspaces,
-    MakeWorktreeError, Nested, Output, Placement, Premises, ReadWorktreeError, RemoveWorktreeError,
-    Request, RequestId, StartWorkspace, StartWorkspaceError, Taken, ToGiveUp, Unfinished, Unknown,
-    VacateError, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, Workspaces,
-    WorkspacesEvent, WorktreeKind, WorktreeToMake, WorktreeToRemove,
+    Answer, AtPath, BranchAt, BranchNaming, BranchStart, Consent, End, EndWorkspaceError,
+    FactoryUnavailable, FirstSession, FoundCheckouts, FoundWorktree, HeadAt, HubFactory,
+    IfWorkIsLost, Input, KeptWorkspaces, MakeWorktreeError, MergedAt, Nested, Output, Placement,
+    Premises, ReadWorktreeError, RemoveWorktreeError, Request, RequestId, StartWorkspace,
+    StartWorkspaceError, Taken, ToGiveUp, Unfinished, Unknown, VacateError, WorkAt, WorkToLose,
+    Workspace, WorkspaceDir, WorkspaceRepository, Workspaces, WorkspacesEvent, WorktreeKind,
+    WorktreeToMake, WorktreeToRemove,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -179,6 +180,7 @@ fn work_at_links(on: &str, uncommitted: usize) -> WorkAt {
         is_there: true,
         repository: Some(repository(PLATFORM)),
         branch: Some(branch(on)),
+        head: None,
         work: WorkToLose {
             uncommitted,
             unpushed: 0,
@@ -209,6 +211,7 @@ fn removes(path: &str, if_work_is_lost: IfWorkIsLost) -> WorktreeToRemove {
         path: path.into(),
         if_work_is_lost,
         nested: BTreeSet::new(),
+        merged_at: None,
     }
 }
 
@@ -858,9 +861,9 @@ fn forgotten(hub: &mut Workspaces) -> Vec<Output> {
 fn unseen(outputs: &[Output]) -> Vec<&Path> {
     match outputs.last() {
         Some(Output::Answer {
-            answer: Answer::EndedUnseen { places, .. },
+            answer: Answer::EndedNoting { nothing_at, .. },
             ..
-        }) => places.iter().map(PathBuf::as_path).collect(),
+        }) => nothing_at.iter().map(PathBuf::as_path).collect(),
         other => panic!("not ended unseen: {other:?}"),
     }
 }
@@ -1808,4 +1811,301 @@ fn the_checkout_of_somebody_else_in_a_workspace_of_several_repositories_is_none_
             of_others: vec![docs],
         })]
     );
+}
+
+const MERGED: &str = "1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f";
+
+/// The worktree at `path` of a workspace on `fix/links`, at [`MERGED`], with two commits that are on no remote and
+/// `uncommitted` files.
+fn with_commits(path: &str, of: &str, uncommitted: usize) -> WorkAt {
+    WorkAt {
+        path: path.into(),
+        repository: Some(repository(of)),
+        head: Some(HeadAt {
+            commit: MERGED.into(),
+            unpushed: 2,
+        }),
+        work: WorkToLose {
+            uncommitted,
+            unpushed: 2,
+            only_tagged: 0,
+        },
+        ..work_at_links("fix/links", 0)
+    }
+}
+
+fn asks(paths: &[(&str, &str)]) -> Output {
+    let branches = paths.iter().map(|(path, of)| {
+        let branch = BranchAt {
+            repository: repository(of),
+            branch: branch("fix/links"),
+            commit: MERGED.into(),
+        };
+        (path.into(), branch)
+    });
+    Output::AskMerged {
+        id: ID,
+        branches: branches.collect(),
+    }
+}
+
+fn told(hub: &mut Workspaces, merged: &[(&str, MergedAt)]) -> Vec<Output> {
+    let merged = merged.iter().cloned();
+    let merged = merged.map(|(path, merged)| (path.into(), merged)).collect();
+    hears(hub, Input::MergedTold { id: ID, merged })
+}
+
+/// What the forge says of `fix/links` on the platform when it knows no merge.
+fn not_merged() -> MergedAt {
+    MergedAt::NotMerged {
+        repository: repository(PLATFORM),
+        branch: branch("fix/links"),
+    }
+}
+
+fn hub_of_links() -> Workspaces {
+    hub(
+        &[links(&[PLATFORM], None)],
+        vec![links_worktree(PLATFORM, "fix/links")],
+    )
+}
+
+#[test]
+fn commits_that_were_merged_are_no_work_and_the_answer_says_what_they_were_merged_as() {
+    let mut hub = hub_of_links();
+
+    remove_links(&mut hub, Consent::default());
+    let asking = work_read(&mut hub, vec![with_commits(LINKS, PLATFORM, 0)]);
+    let merged = MergedAt::Merged { pull_request: 12 };
+    told(&mut hub, &[(LINKS, merged)]);
+    let removing = marked_and_vacated(&mut hub);
+    worktrees_removed(&mut hub, &[]);
+    let ended = forgotten(&mut hub);
+
+    assert_eq!(asking, [asks(&[(LINKS, PLATFORM)])]);
+    let [Output::RemoveWorktrees { worktrees, .. }] = removing.as_slice() else {
+        panic!("not removed: {removing:?}");
+    };
+    // The commit is looked at again there, and nothing else may be lost.
+    let expected = WorktreeToRemove {
+        merged_at: Some(MERGED.into()),
+        ..removes(LINKS, IfWorkIsLost::Refuse)
+    };
+    assert_eq!(*worktrees, [expected]);
+    let Some(Output::Answer {
+        answer: Answer::EndedNoting {
+            nothing_at, merged, ..
+        },
+        ..
+    }) = ended.last()
+    else {
+        panic!("not ended with what was merged: {ended:?}");
+    };
+    assert!(nothing_at.is_empty());
+    assert_eq!(*merged, BTreeMap::from([(LINKS.into(), 12)]));
+}
+
+#[test]
+fn commits_that_are_not_known_to_be_merged_refuse_and_it_is_said_why() {
+    let not_answered = MergedAt::NotAnswered {
+        reason: "the forge cannot be reached".into(),
+    };
+    for (merged, why) in [
+        (
+            not_merged(),
+            "no pull request of the branch `fix/links` in `github.com/acme/platform` was merged at the commit",
+        ),
+        (
+            not_answered,
+            "whether it was merged could not be asked: the forge cannot be reached",
+        ),
+        (
+            MergedAt::NoForge,
+            "whether it was merged is not known: its repository is on no forge that komrade asks",
+        ),
+    ] {
+        let mut hub = hub_of_links();
+        remove_links(&mut hub, Consent::default());
+        work_read(&mut hub, vec![with_commits(LINKS, PLATFORM, 0)]);
+
+        let refused = told(&mut hub, &[(LINKS, merged.clone())]);
+
+        let error = needs(ToGiveUp {
+            work: vec![with_commits(LINKS, PLATFORM, 0)],
+            merged: BTreeMap::from([(LINKS.into(), merged)]),
+            ..ToGiveUp::default()
+        });
+        assert!(error.to_string().contains(why), "{error}");
+        assert_eq!(refused, [answer(Answer::Ended(Err(error)))]);
+    }
+}
+
+#[test]
+fn a_merge_covers_the_commits_of_the_worktree_and_nothing_else() {
+    let nested_too = WorkAt {
+        nested: vec![nested()],
+        ..with_commits(LINKS, PLATFORM, 1)
+    };
+    let mut hub = hub_of_links();
+    remove_links(&mut hub, Consent::default());
+    work_read(&mut hub, vec![nested_too]);
+
+    let merged = MergedAt::Merged { pull_request: 12 };
+    let refused = told(&mut hub, &[(LINKS, merged.clone())]);
+
+    let left = WorkAt {
+        work: WorkToLose {
+            uncommitted: 1,
+            unpushed: 0,
+            only_tagged: 0,
+        },
+        ..with_commits(LINKS, PLATFORM, 1)
+    };
+    let to_give_up = ToGiveUp {
+        work: vec![left],
+        merged: BTreeMap::from([(LINKS.into(), merged)]),
+        nested: vec![nested()],
+        ..ToGiveUp::default()
+    };
+    assert_eq!(refused, [answer(Answer::Ended(Err(needs(to_give_up))))]);
+}
+
+#[test]
+fn every_worktree_is_asked_about_at_once_and_only_the_one_that_was_not_merged_refuses() {
+    let [docs, platform] = ["/git/kp/fix-links/docs", "/git/kp/fix-links/platform"];
+    let mut hub = hub(
+        &[links(&[DOCS, PLATFORM], None)],
+        vec![
+            found(docs, DOCS, "fix/links", WorktreeKind::Linked),
+            found(platform, PLATFORM, "fix/links", WorktreeKind::Linked),
+        ],
+    );
+    let read = || {
+        vec![
+            with_commits(docs, DOCS, 0),
+            with_commits(platform, PLATFORM, 0),
+        ]
+    };
+
+    remove_links(&mut hub, Consent::default());
+    let asking = work_read(&mut hub, read());
+    let merged = (docs, MergedAt::Merged { pull_request: 7 });
+    let refused = told(&mut hub, &[merged.clone(), (platform, not_merged())]);
+    remove_links(&mut hub, to_lose(&[platform]));
+    let asking_again = work_read(&mut hub, read());
+    let marking = told(&mut hub, &[merged]);
+
+    assert_eq!(asking, [asks(&[(docs, DOCS), (platform, PLATFORM)])]);
+    let to_give_up = ToGiveUp {
+        work: vec![with_commits(platform, PLATFORM, 0)],
+        merged: BTreeMap::from([(platform.into(), not_merged())]),
+        ..ToGiveUp::default()
+    };
+    assert_eq!(refused, [answer(Answer::Ended(Err(needs(to_give_up))))]);
+    // What I agreed to lose is not asked about.
+    assert_eq!(asking_again, [asks(&[(docs, DOCS)])]);
+    assert!(
+        matches!(marking.as_slice(), [Output::Save { .. }]),
+        "{marking:?}"
+    );
+}
+
+#[test]
+fn nothing_is_asked_when_no_commit_is_in_the_way_or_nobody_can_say() {
+    let refused_with = |at: WorkAt| {
+        let mut hub = hub_of_links();
+        remove_links(&mut hub, Consent::default());
+        let outputs = work_read(&mut hub, vec![at]);
+        match outputs.as_slice() {
+            [
+                Output::Answer {
+                    answer: Answer::Ended(Err(EndWorkspaceError::ConsentNeeded { to_give_up, .. })),
+                    ..
+                },
+            ] => to_give_up.merged.get(Path::new(LINKS)).cloned(),
+            other => panic!("not refused at once: {other:?}"),
+        }
+    };
+
+    let of_a_submodule = WorkAt {
+        head: Some(HeadAt {
+            commit: MERGED.into(),
+            unpushed: 0,
+        }),
+        ..with_commits(LINKS, PLATFORM, 0)
+    };
+    let detached = WorkAt {
+        branch: None,
+        ..with_commits(LINKS, PLATFORM, 0)
+    };
+    let without_origin = WorkAt {
+        repository: None,
+        ..with_commits(LINKS, PLATFORM, 0)
+    };
+
+    assert_eq!(refused_with(of_a_submodule), None);
+    let reason = "no branch is checked out".into();
+    assert_eq!(
+        refused_with(detached),
+        Some(MergedAt::NotAnswered { reason })
+    );
+    let reason = "its clone has no `origin` that names a repository".into();
+    assert_eq!(
+        refused_with(without_origin),
+        Some(MergedAt::NotAnswered { reason })
+    );
+}
+
+#[test]
+fn a_commit_since_the_look_keeps_the_worktree_and_the_next_try_asks_again() {
+    let mut hub = hub_of_links();
+    remove_links(&mut hub, Consent::default());
+    work_read(&mut hub, vec![with_commits(LINKS, PLATFORM, 0)]);
+    let merged = MergedAt::Merged { pull_request: 12 };
+    told(&mut hub, &[(LINKS, merged)]);
+    marked_and_vacated(&mut hub);
+
+    let error = RemoveWorktreeError::WorkWouldBeLost {
+        path: LINKS.into(),
+        work: with_commits(LINKS, PLATFORM, 0).work,
+    };
+    let failed = vec![error.clone()];
+    let refused = hears(&mut hub, Input::WorktreesRemoved { id: ID, failed });
+    remove_links(&mut hub, Consent::default());
+    let asking = work_read(&mut hub, vec![with_commits(LINKS, PLATFORM, 0)]);
+
+    assert_eq!(
+        refused,
+        [answer(Answer::Ended(Err(
+            EndWorkspaceError::WorktreeLeft {
+                workspace: at("kp/fix-links"),
+                error: Box::new(error),
+            }
+        )))]
+    );
+    assert_eq!(asking, [asks(&[(LINKS, PLATFORM)])]);
+}
+
+#[test]
+fn a_removal_of_a_merged_branch_that_was_cut_off_asks_again_and_goes_on() {
+    let mut hub = hub(
+        &[going(IfWorkIsLost::Refuse)],
+        vec![links_worktree(PLATFORM, "fix/links")],
+    );
+
+    finish(&mut hub, "kp/fix-links");
+    let asking = work_read(&mut hub, vec![with_commits(LINKS, PLATFORM, 0)]);
+    let merged = MergedAt::Merged { pull_request: 12 };
+    told(&mut hub, &[(LINKS, merged)]);
+    let removing = marked_and_vacated(&mut hub);
+
+    assert_eq!(asking, [asks(&[(LINKS, PLATFORM)])]);
+    let [Output::RemoveWorktrees { worktrees, .. }] = removing.as_slice() else {
+        panic!("not removed: {removing:?}");
+    };
+    let expected = WorktreeToRemove {
+        merged_at: Some(MERGED.into()),
+        ..removes(LINKS, IfWorkIsLost::Refuse)
+    };
+    assert_eq!(*worktrees, [expected]);
 }

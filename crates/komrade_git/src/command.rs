@@ -1,6 +1,6 @@
 //! Shared git command execution utilities.
 
-use crate::{GitError, UnpushedCommits};
+use crate::{CommitsAt, GitError, HeadCommit, UnpushedCommits};
 use std::ffi::OsStr;
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
@@ -151,16 +151,20 @@ pub fn unsaved_work(worktree_path: &Path) -> Result<crate::UnsavedWork, GitError
 
 /// The commits in the worktree at `worktree_path` that are on no remote, as [`unsaved_work`] counts them. It also
 /// counts them when files of the worktree are missing.
-pub fn unpushed_commits(worktree_path: &Path) -> Result<UnpushedCommits, GitError> {
+pub fn unpushed_commits(worktree_path: &Path) -> Result<CommitsAt, GitError> {
     // HEAD names no commit in a repository that has none.
-    let has_commit = run_git_at(worktree_path, &["rev-parse", "--verify", "--quiet", "HEAD"]);
-    let unpushed = match has_commit {
-        Ok(_) => lines_of(worktree_path, &["rev-list", "HEAD", "--not", "--remotes"])?,
-        Err(_) => 0,
+    let head = match run_git_at(worktree_path, &["rev-parse", "--verify", "--quiet", "HEAD"]) {
+        Ok(commit) => Some(HeadCommit {
+            // Of the commit that was read, also when another one is checked out meanwhile.
+            unpushed: lines_of(worktree_path, &["rev-list", &commit, "--not", "--remotes"])?,
+            commit,
+        }),
+        Err(_) => None,
     };
-    let mut commits = unpushed_in_submodules(worktree_path)?;
-    commits.unpushed += unpushed;
-    Ok(commits)
+    Ok(CommitsAt {
+        head,
+        in_submodules: unpushed_in_submodules(worktree_path)?,
+    })
 }
 
 /// The commits of the clone at `path` that are on no remote, whatever holds them: a branch, HEAD, a stash or a tag.
@@ -456,7 +460,7 @@ mod tests {
 
         let work = unsaved_work(&clone).unwrap();
 
-        assert_eq!((work.uncommitted, work.commits.unpushed), (1, 1));
+        assert_eq!((work.uncommitted, work.commits.all().unpushed), (1, 1));
     }
 
     #[test]

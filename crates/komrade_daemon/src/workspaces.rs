@@ -7,10 +7,12 @@ use std::sync::Arc;
 
 use komrade_fleet::FleetDirectory;
 use komrade_kernel::WorkspaceAddress;
+use komrade_review::{ChangeId, CommitId, MergedAt as ReviewSays};
+use komrade_review_server::ReviewServer;
 use komrade_sessions_api::{Place, StartSession};
 use komrade_workspaces::{
-    Contents, EnrollError, FirstSession, HubFactory, Occupants, Premises, Tree, VacateError,
-    Workspace,
+    BranchAt, Contents, EnrollError, FirstSession, HubFactory, MergedAt, Merges, Occupants,
+    Premises, Tree, VacateError, Workspace,
 };
 
 use crate::control::Mounted;
@@ -69,6 +71,44 @@ impl Occupants for SessionsInWorkspaces {
         vacated.map_err(|error| VacateError {
             reason: error.reason,
         })
+    }
+}
+
+/// Review, as what the forges say of the branches of the workspaces. Without it, no forge is known.
+pub(crate) struct MergesInReview(pub(crate) Option<ReviewServer>);
+
+impl Merges for MergesInReview {
+    async fn merged_at(&self, branch: &BranchAt) -> MergedAt {
+        let Some(review) = &self.0 else {
+            return MergedAt::NoForge;
+        };
+        let commit = match CommitId::new(&branch.commit) {
+            Ok(commit) => commit,
+            Err(error) => {
+                let reason = error.to_string();
+                return MergedAt::NotAnswered { reason };
+            }
+        };
+        let change = ChangeId {
+            repository: branch.repository.clone(),
+            branch: branch.branch.clone(),
+        };
+        match review.merged_at(change, commit).await {
+            Some(ReviewSays::Merged(merged)) => MergedAt::Merged {
+                pull_request: merged.number.get(),
+            },
+            Some(ReviewSays::NotMerged) => MergedAt::NotMerged {
+                repository: branch.repository.clone(),
+                branch: branch.branch.clone(),
+            },
+            Some(ReviewSays::NotAnswered { error }) => MergedAt::NotAnswered {
+                reason: error.to_string(),
+            },
+            Some(ReviewSays::NoForge) => MergedAt::NoForge,
+            None => MergedAt::NotAnswered {
+                reason: "review does not run any more".into(),
+            },
+        }
     }
 }
 

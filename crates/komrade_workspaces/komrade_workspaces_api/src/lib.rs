@@ -38,8 +38,9 @@ pub use komrade_kernel::{
 };
 pub use operation::{
     AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, Consent, EndWorkspaceError, Ended,
-    FirstSession, NestedRepository, NestedWork, Placement, RemoveWorkspace, StartWorkspace,
-    StartWorkspaceError, ToGiveUp, Unknown, WorkToLose, WorkspacesOperation,
+    FirstSession, MergedAt, MergedWorktree, NestedRepository, NestedWork, Placement,
+    RemoveWorkspace, StartWorkspace, StartWorkspaceError, ToGiveUp, Unknown, WorkToLose,
+    WorkspacesOperation,
 };
 pub use tree::{
     Contents, Discovered, FactoryStatus, FactoryTree, Folder, Timestamp, Tree, TreeChange,

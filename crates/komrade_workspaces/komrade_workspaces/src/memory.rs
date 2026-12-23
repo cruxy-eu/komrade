@@ -1,18 +1,19 @@
 //! The contracts of workspaces in memory: for tests, and for `komrade-dev`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use komrade_kernel::{BranchName, FactoryName, RemoteUrl, WorkspaceAddress};
 
 use crate::contracts::{
-    Checkouts, IfWorkIsLost, KeptWorkspaces, MakeCloneError, MakeWorktreeError, ReadTakenError,
+    Checkouts, HeadAt, KeptWorkspaces, MakeCloneError, MakeWorktreeError, ReadTakenError,
     ReadWorktreeError, RemoveWorktreeError, Taken, WorkAt, WorkToLose, WorkspaceStore,
     WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
 };
 use crate::discovered::{FoundCheckouts, FoundWorktree, WorktreeKind};
 use crate::workspace::Workspace;
+use crate::workspaces::WorktreeToRemove;
 
 /// A [`WorkspaceStore`] that keeps workspaces in memory, for as long as it lives.
 #[derive(Debug, Default)]
@@ -106,6 +107,8 @@ pub struct MemoryCheckouts {
     worktrees: Mutex<Vec<FoundWorktree>>,
     /// The work that is nowhere else, by the worktree it is in.
     work: Mutex<BTreeMap<PathBuf, WorkToLose>>,
+    /// What was committed and not pushed, by the worktree it is in.
+    heads: Mutex<BTreeMap<PathBuf, HeadAt>>,
 }
 
 impl MemoryCheckouts {
@@ -113,7 +116,7 @@ impl MemoryCheckouts {
     pub fn holding(worktrees: impl IntoIterator<Item = FoundWorktree>) -> Self {
         Self {
             worktrees: Mutex::new(worktrees.into_iter().collect()),
-            work: Mutex::default(),
+            ..Self::default()
         }
     }
 
@@ -126,6 +129,12 @@ impl MemoryCheckouts {
     pub fn work_on(&self, path: impl Into<PathBuf>, work: WorkToLose) {
         let mut held = self.work.lock().unwrap_or_else(PoisonError::into_inner);
         held.insert(path.into(), work);
+    }
+
+    /// Somebody commits in the worktree at `path`, up to `head`, and pushes nothing.
+    pub fn commit_on(&self, path: impl Into<PathBuf>, head: HeadAt) {
+        let mut heads = self.heads.lock().unwrap_or_else(PoisonError::into_inner);
+        heads.insert(path.into(), head);
     }
 
     fn worktrees(&self) -> MutexGuard<'_, Vec<FoundWorktree>> {
@@ -217,24 +226,27 @@ impl Checkouts for MemoryCheckouts {
     async fn work_in(&self, path: &Path, _: &Path) -> Result<WorkAt, ReadWorktreeError> {
         let there = self.at(path);
         let work = self.work.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut work = work.get(path).copied().unwrap_or_default();
+        let heads = self.heads.lock().unwrap_or_else(PoisonError::into_inner);
+        let head = heads.get(path).cloned();
+        work.unpushed += head.as_ref().map_or(0, |head| head.unpushed);
         Ok(WorkAt {
             path: path.into(),
             is_there: there.is_some(),
             repository: there.as_ref().and_then(|it| it.repository().cloned()),
             branch: there.and_then(|it| it.branch),
-            work: work.get(path).copied().unwrap_or_default(),
+            head,
+            work,
             nested: Vec::new(),
         })
     }
 
     async fn remove(
         &self,
-        path: &Path,
+        worktree: &WorktreeToRemove,
         _: &Path,
-        _: IfWorkIsLost,
-        _: &BTreeSet<PathBuf>,
     ) -> Result<(), RemoveWorktreeError> {
-        self.worktrees().retain(|worktree| worktree.path != path);
+        self.worktrees().retain(|it| it.path != worktree.path);
         Ok(())
     }
 
