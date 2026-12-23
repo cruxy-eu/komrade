@@ -964,7 +964,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn nothing_else_changes_a_session_while_one_starts_or_is_renamed_for_nobody_any_more() {
+    fn nothing_else_changes_a_session_while_one_starts_is_renamed_or_ends_for_nobody_any_more() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .max_blocking_threads(1)
@@ -974,7 +974,7 @@ pub(crate) mod tests {
             let dir = tempfile::tempdir().unwrap();
             let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
             let soon = std::time::Duration::from_millis(50);
-            for change in ["start", "rename"] {
+            for change in ["start", "rename", "end"] {
                 // As a tmux that hangs: the one thread that may wait is taken.
                 let (recovers, hangs) = std::sync::mpsc::channel::<()>();
                 let hanging = tokio::task::spawn_blocking(move || hangs.recv());
@@ -987,6 +987,9 @@ pub(crate) mod tests {
                         prompt: None,
                     });
                     tokio::time::timeout(soon, start).await.is_ok()
+                } else if change == "end" {
+                    let end = sessions.end(SessionId::from(SESSION), None);
+                    tokio::time::timeout(soon, end).await.is_ok()
                 } else {
                     let rename = sessions.rename(api::RenameSession {
                         id: SessionId::from(SESSION),
@@ -1005,7 +1008,9 @@ pub(crate) mod tests {
                 assert!(sessions.changing.try_lock().is_ok(), "{change}");
                 let named = |name: &str| seen.sessions.iter().any(|it| it.name == name);
                 assert!(named("notes"), "{change}");
-                assert_eq!(named("two"), change == "rename");
+                assert_eq!(named("two"), change == "rename", "{change}");
+                let is_there = seen.sessions.iter().any(|it| it.id.as_str() == SESSION);
+                assert_eq!(is_there, change != "end", "{change}");
             }
         });
     }

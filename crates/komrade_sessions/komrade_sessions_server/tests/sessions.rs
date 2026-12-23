@@ -16,7 +16,7 @@ use komrade_sessions_client::{
     RenameSession, RenameSessionError, Screen, Session, SessionId, SessionList, SessionListChange,
     SessionName, SessionsClient, StartSession, StartSessionError, StartTerminal,
     StartTerminalError, StartedTerminal, StreamMessage, Terminal, TerminalName, TerminalOf,
-    TerminalOutcome, TerminalState, Timestamp,
+    TerminalOutcome, TerminalState, Timestamp, Window,
 };
 use komrade_sessions_server::{
     EndAllError, KeepPlacesError, ListSessionsError, SessionsContext, SessionsHandle, SessionsSeen,
@@ -596,6 +596,39 @@ async fn what_cannot_be_read_takes_nothing_off_the_list() {
     );
     assert_eq!(snapshot.state.sessions, [unknown]);
     assert_eq!(snapshot.state.terminals, [scratch]);
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_terminal_that_a_client_shows_now_or_that_has_another_window_is_published() {
+    let told = Told::default();
+    let scratch = |attached, windows| SessionListChange::TerminalsChanged {
+        terminals: vec![Terminal {
+            name: "v0.13".to_owned(),
+            place: Place::Free,
+            directory: "/work".into(),
+            attached,
+            windows,
+        }],
+    };
+    told.change(scratch(false, Vec::new()));
+    let served = Served::start(told.clone());
+    let mut stream = served.client.follow().await.unwrap();
+    stream.next().await.unwrap();
+    let vim = Window {
+        index: 0,
+        name: "vim".to_owned(),
+        active: true,
+    };
+
+    for changed in [scratch(true, Vec::new()), scratch(true, vec![vim])] {
+        told.change(changed.clone());
+        served.ticks.due.notify_one();
+        let Ok(StreamMessage::Change(change)) = stream.next().await else {
+            panic!("the terminal is another one");
+        };
+        assert_eq!(change.change, changed);
+    }
     served.server.stop().await;
 }
 
