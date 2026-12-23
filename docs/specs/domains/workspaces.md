@@ -402,7 +402,14 @@ What it began is kept before it touches the first one, and the daemon that start
   When I delete the directory by hand meanwhile, the next try only has git forget the worktree, so that its branch is free again.
   For that komrade looks for the clone in the directory of the factory, and finds none elsewhere.
 - **That a worktree is gone needs proof**: the directory of the factory can be read and is not empty, as the place of a missing disk is, and so can every clone in it, unless the one that knew the worktree is found.
-  Otherwise the workspace stays unfinished, with that reason.
+  Otherwise the workspace stays, with that reason, and komrade says that forcing ends it.
+- **Forcing is my word that it may be lost.**
+  When nothing is found at the place of a worktree, archiving or removing that I force now ends the workspace, and says where nothing was found.
+  A forced one that was cut off is not my word any more, and stays.
+- **Nothing is made in a factory that is empty and was not**: its disk may be missing, and what komrade clones there would hide that.
+  It was not empty when it has, or had, a workspace on this machine, or when a search found a worktree in it since the daemon started.
+  It is unavailable with that reason, until something is in it: when I emptied it myself, I put a clone there.
+  A factory that never had anything starts empty.
 - **The work is looked at twice**: before komrade locks the worktree, and once more before the first file goes.
 - **komrade knows only the git that it started.**
   It does not see a `git worktree add` that I run myself, at the same path and on the same branch.

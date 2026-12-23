@@ -580,7 +580,7 @@ The stream carries review's state to its clients, and the bus carries what happe
 |---|---|---|
 | `start-workspace` | Starts a workspace in a factory, or in a folder of it, from a prompt. It answers once the worktrees are made, which takes minutes when a repository is cloned first. | What cannot be started, and why. `not-started` left nothing, and after `not-finished` the workspace is there and unfinished. |
 | `adopt-worktree` | Makes a discovered worktree, by its path, a workspace, under the name I set or the proposed one. One that is not known is [looked for](../domains/workspaces.md#how-a-worktree-is-found) first, which takes as long as the search. | What cannot be adopted, and why: a name that is taken, a path that gives no name. `unknown-worktree` when there is none, and `not-read` when a directory there cannot be read. |
-| `archive-workspace` | Removes the worktrees of a workspace, and keeps its branches and its record. | `work-would-be-lost`, with each worktree that holds such work, or `not-ended`. |
+| `archive-workspace` | Removes the worktrees of a workspace, and keeps its branches and its record. | `work-would-be-lost`, with each worktree that holds such work, `nothing-found`, when it is [not certain](../domains/workspaces.md#what-was-cut-off) that its worktrees are gone, or `not-ended`. |
 | `remove-workspace` | Removes the worktrees and the record. | The same. |
 
 ```json
@@ -591,6 +591,7 @@ The stream carries review's state to its clients, and the bus carries what happe
 ```
 
 - **Each is answered with the workspace**, as the live state says it, and a removed one as it was last.
+  One that was forced to end where nothing was found says where, as `nothing_at`.
 - **An alias of a factory finds it** wherever an operation names a factory or a workspace.
 - **Archiving and removing refuse when work would be lost**, unless `if_work_is_lost` says `lose-it`.
   `holds` is another git repository in a directory that git ignores.
@@ -624,7 +625,7 @@ The live state is the tree of every factory that the daemon is the hub of.
 | `factory-removed` | The factory is not in the tree any more. |
 | `outside-changed` | The worktrees below the directory of no factory, every one. |
 
-- **The `status` of a factory is `reading`, `ready` or `unavailable`**, the last with why: what was kept of it could not be read, or its directory cannot be.
+- **The `status` of a factory is `reading`, `ready` or `unavailable`**, the last with why: what was kept of it could not be read, or its directory cannot be, or is empty and was not.
 - **`repositories` is what was kept, and `worktrees` what was found.**
   A worktree that I deleted by hand is not in it.
 - **`archived_at` is on an archived workspace**, which a client leaves out of its list.

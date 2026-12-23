@@ -243,10 +243,12 @@ pub struct WorkAt {
 
 /// Why it is not known what a worktree holds.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("the worktree `{}` could not be read: {reason}", path.display())]
-pub struct ReadWorktreeError {
-    pub path: PathBuf,
-    pub reason: String,
+pub enum ReadWorktreeError {
+    #[error("the worktree `{}` could not be read: {reason}", path.display())]
+    NotRead { path: PathBuf, reason: String },
+    /// Nothing is there, and it may be somewhere that cannot be read now: `reason` says why.
+    #[error("nothing is at `{}`, and {reason}", path.display())]
+    NothingFound { path: PathBuf, reason: String },
 }
 
 /// What to do with a worktree that holds work that is nowhere else.
@@ -280,4 +282,8 @@ pub enum RemoveWorktreeError {
     IsClone { path: PathBuf },
     #[error("the worktree `{}` was not removed: {reason}", path.display())]
     NotRemoved { path: PathBuf, reason: String },
+    /// Nothing is there, and it may be somewhere that cannot be read now: `reason` says why. Whoever was told that it
+    /// may be lost can take it for gone.
+    #[error("nothing is at `{}`, and {reason}", path.display())]
+    NothingFound { path: PathBuf, reason: String },
 }

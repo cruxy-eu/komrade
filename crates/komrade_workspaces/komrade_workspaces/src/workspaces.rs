@@ -117,7 +117,7 @@ enum Step {
     /// Its worktrees are being removed.
     Clearing(Ending),
     /// That they were all removed is being kept, of a workspace that is archived.
-    Archiving(Workspace),
+    Archiving(Ending),
     /// That its work may be lost no more is being kept, because its end failed with `error`.
     Withdrawing {
         workspace: Workspace,
@@ -137,6 +137,18 @@ struct Ending {
     within: PathBuf,
     directory_above: Option<PathBuf>,
     if_work_is_lost: IfWorkIsLost,
+    tried: Tried,
+    /// Where nothing was found of it, though it may be somewhere that cannot be read.
+    nothing_at: Option<PathBuf>,
+}
+
+/// Whether somebody waits for the end of a workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tried {
+    /// It was asked for just now.
+    AsAsked,
+    /// It was cut off, and is tried again by itself.
+    Again,
 }
 
 /// How a workspace ends.
@@ -166,6 +178,12 @@ pub enum FactoryUnavailable {
     /// Its directory, or one around it, could not be searched: its disk may be gone. The next search may.
     #[error("`{}` cannot be read: {reason}", path.display())]
     NotSearched { path: PathBuf, reason: String },
+    /// Nothing at all is in its directory, where workspaces or worktrees were.
+    #[error(
+        "`{}` is empty, and was not before: its disk may be missing. If it is not, put a clone there",
+        path.display()
+    )]
+    Emptied { path: PathBuf },
 }
 
 /// Why nothing can be done in a factory now.
@@ -248,6 +266,12 @@ pub enum Answer {
     Started(Result<Workspace, StartWorkspaceError>),
     /// The workspace as it was last.
     Ended(Result<Workspace, EndWorkspaceError>),
+    /// The workspace as it was last, which ended because its work may be lost: nothing was found at `path`, where it
+    /// has a worktree, and it may be somewhere that cannot be read.
+    EndedUnseen {
+        workspace: Workspace,
+        path: PathBuf,
+    },
     /// Nothing of the workspace was cut off, or it is not there any more.
     NothingToFinish {
         workspace: WorkspaceAddress,
@@ -296,10 +320,20 @@ pub enum EndWorkspaceError {
         repository: PathBuf,
         worktrees: Vec<WorkAt>,
     },
-    #[error("it is not known what would be lost with the workspace `{workspace}`: {error}")]
+    #[error("it is not known what would be lost with the workspace `{workspace}`: {reason}")]
     NotRead {
         workspace: WorkspaceAddress,
-        error: ReadWorktreeError,
+        reason: String,
+    },
+    /// Whether its worktrees are gone is not known. Told that they may be lost, it ends.
+    #[error(
+        "nothing of the workspace `{workspace}` is at `{}`, and {reason}. Force it to end the workspace all the same",
+        path.display()
+    )]
+    NothingFound {
+        workspace: WorkspaceAddress,
+        path: PathBuf,
+        reason: String,
     },
     #[error("the end of the workspace `{workspace}` was not kept: {error}")]
     NotKept {
@@ -396,7 +430,8 @@ pub enum Input {
         id: RequestId,
         work: Result<Vec<WorkAt>, ReadWorktreeError>,
     },
-    /// The worktrees of the request `id` were removed, or the first that was not.
+    /// The worktrees of the request `id` were removed, or one was not: the first that stayed, or else one where
+    /// nothing was found.
     WorktreesRemoved {
         id: RequestId,
         removed: Result<(), RemoveWorktreeError>,
@@ -442,8 +477,10 @@ pub enum Output {
         /// The directory of their factory.
         within: PathBuf,
     },
-    /// Remove `worktrees`, one after another up to the first that fails, then `directory_above` when nothing is left
-    /// in it, and answer with [`Input::WorktreesRemoved`].
+    /// Remove `worktrees`, one after another up to the first that stays, then `directory_above` when nothing is left
+    /// in it, and answer with [`Input::WorktreesRemoved`]. One where [nothing is found] holds up no other.
+    ///
+    /// [nothing is found]: RemoveWorktreeError::NothingFound
     RemoveWorktrees {
         id: RequestId,
         worktrees: Vec<PathBuf>,
@@ -706,6 +743,7 @@ impl Workspaces {
             }
             Err(error) => Kept::Unavailable { error },
         };
+        self.settle_empty();
     }
 
     fn saved(&mut self, id: RequestId, saved: Result<(), WorkspaceStoreError>) -> Vec<Output> {
@@ -756,24 +794,22 @@ impl Workspaces {
                     StartWorkspaceError::MadeNotKept { workspace, error },
                 )]
             }
-            (Some(Step::Archiving(workspace)), Ok(())) => {
-                self.keep(&workspace);
+            (Some(Step::Archiving(ending)), Ok(())) => {
+                self.keep(&ending.workspace);
                 vec![
                     Output::Emit(WorkspacesEvent::WorkspaceArchived {
-                        workspace: workspace.clone(),
+                        workspace: ending.workspace.clone(),
                     }),
-                    Output::Answer {
-                        id,
-                        answer: Answer::Ended(Ok(workspace)),
-                    },
+                    ended(id, ending),
                 ]
             }
-            (Some(Step::Archiving(workspace)), Err(error)) => {
+            (Some(Step::Archiving(ending)), Err(error)) => {
+                let workspace = ending.workspace.address;
                 let error = EndWorkspaceError::NotKept {
-                    workspace: workspace.address.clone(),
+                    workspace: workspace.clone(),
                     error,
                 };
-                vec![self.give_up(id, &workspace.address, error)]
+                vec![self.give_up(id, &workspace, error)]
             }
             (Some(Step::Marking(ending)), Ok(())) => {
                 self.keep(&ending.workspace);
@@ -817,9 +853,18 @@ impl Workspaces {
         let mut worktrees = match work {
             Ok(worktrees) => worktrees,
             Err(error) => {
-                let error = EndWorkspaceError::NotRead {
-                    workspace: workspace.clone(),
-                    error,
+                let error = match error {
+                    ReadWorktreeError::NothingFound { path, reason } => {
+                        EndWorkspaceError::NothingFound {
+                            workspace: workspace.clone(),
+                            path,
+                            reason,
+                        }
+                    }
+                    error @ ReadWorktreeError::NotRead { .. } => EndWorkspaceError::NotRead {
+                        workspace: workspace.clone(),
+                        reason: error.to_string(),
+                    },
                 };
                 return vec![self.give_up(id, &workspace, error)];
             }
@@ -911,26 +956,38 @@ impl Workspaces {
         for path in &ending.worktrees {
             self.outdate(path);
         }
-        if let Err(error) = removed {
-            let workspace = ending.workspace.address;
-            let error = EndWorkspaceError::WorktreeLeft {
-                workspace: workspace.clone(),
+        let is_my_word =
+            ending.tried == Tried::AsAsked && ending.if_work_is_lost == IfWorkIsLost::LoseIt;
+        let failed = match removed {
+            Ok(()) => None,
+            Err(RemoveWorktreeError::NothingFound { path, .. }) if is_my_word => {
+                ending.nothing_at = Some(path);
+                None
+            }
+            Err(RemoveWorktreeError::NothingFound { path, reason }) => {
+                Some(EndWorkspaceError::NothingFound {
+                    workspace: ending.workspace.address.clone(),
+                    path,
+                    reason,
+                })
+            }
+            Err(error) => Some(EndWorkspaceError::WorktreeLeft {
+                workspace: ending.workspace.address.clone(),
                 error: Box::new(error),
-            };
-            return vec![self.give_up(id, &workspace, error)];
+            }),
+        };
+        if let Some(error) = failed {
+            return vec![self.give_up(id, &ending.workspace.address, error)];
         }
         self.found
             .worktrees
             .retain(|worktree| !ending.worktrees.contains(&worktree.path));
         match ending.how {
             End::Archive => {
-                let mut workspace = ending.workspace;
-                workspace.unfinished = None;
-                let output = Output::Save {
-                    id,
-                    workspace: workspace.clone(),
-                };
-                vec![self.wait(id, Step::Archiving(workspace), output)]
+                ending.workspace.unfinished = None;
+                let workspace = ending.workspace.clone();
+                let output = Output::Save { id, workspace };
+                vec![self.wait(id, Step::Archiving(ending), output)]
             }
             End::Remove => {
                 ending
@@ -952,10 +1009,11 @@ impl Workspaces {
         id: RequestId,
         forgotten: Result<(), WorkspaceStoreError>,
     ) -> Vec<Output> {
-        let workspace = match self.take_step(id) {
-            Some(Step::Forgetting(ending)) => ending.workspace,
+        let ending = match self.take_step(id) {
+            Some(Step::Forgetting(ending)) => ending,
             step => return self.not_now(id, step),
         };
+        let workspace = &ending.workspace;
         if let Err(error) = forgotten {
             let error = EndWorkspaceError::NotKept {
                 workspace: workspace.address.clone(),
@@ -979,10 +1037,7 @@ impl Workspaces {
             Output::Emit(WorkspacesEvent::WorkspaceRemoved {
                 workspace: workspace.clone(),
             }),
-            Output::Answer {
-                id,
-                answer: Answer::Ended(Ok(workspace)),
-            },
+            ended(id, ending),
         ]
     }
 
@@ -1017,15 +1072,23 @@ impl Workspaces {
         };
         let factory = self.factories.get(&address.factory).ok_or_else(unknown)?;
         // Before the search, what is at the places of its worktrees may be somebody else's.
-        let (workspaces, _) = factory.contents().map_err(|not_ready| match not_ready {
-            NotReady::Reading => EndWorkspaceError::NotLoaded {
-                factory: address.factory.clone(),
-            },
-            NotReady::Unavailable { error } => EndWorkspaceError::Unavailable {
-                factory: address.factory.clone(),
-                error,
-            },
-        })?;
+        // In a directory that is empty now nothing is, and what was there is proven or not where it is removed.
+        let is_emptied = factory.searched == Searched::Emptied;
+        let workspaces = match (factory.contents(), factory.loaded()) {
+            (Ok((workspaces, _)), _) => workspaces,
+            (Err(_), Some(workspaces)) if is_emptied => workspaces,
+            (Err(NotReady::Reading), _) => {
+                return Err(EndWorkspaceError::NotLoaded {
+                    factory: address.factory.clone(),
+                });
+            }
+            (Err(NotReady::Unavailable { error }), _) => {
+                return Err(EndWorkspaceError::Unavailable {
+                    factory: address.factory.clone(),
+                    error,
+                });
+            }
+        };
         let workspace = workspaces.get(address).ok_or_else(unknown)?;
         if workspace.machine != self.this_machine {
             return Err(EndWorkspaceError::OnOtherMachine {
@@ -1047,7 +1110,7 @@ impl Workspaces {
         let clone = self.found.worktrees.iter().find(|worktree| {
             worktree.kind == WorktreeKind::Clone && worktrees.contains(&worktree.path)
         });
-        if let Some(clone) = clone {
+        if let Some(clone) = clone.filter(|_| !is_emptied) {
             return Err(EndWorkspaceError::IsClone {
                 workspace: address.clone(),
                 path: clone.path.clone(),
@@ -1063,6 +1126,8 @@ impl Workspaces {
                 .then(|| workspace.directory.below(directory))
                 .filter(|_| workspace.may_have_worktrees()),
             if_work_is_lost,
+            tried: Tried::AsAsked,
+            nothing_at: None,
         })
     }
 
@@ -1220,7 +1285,12 @@ impl Factory {
         };
         match &self.searched {
             Searched::Whole => Ok((workspaces, retired)),
-            Searched::NotYet => Err(NotReady::Reading),
+            Searched::NotYet | Searched::Empty => Err(NotReady::Reading),
+            Searched::Emptied => Err(NotReady::Unavailable {
+                error: FactoryUnavailable::Emptied {
+                    path: self.stated.directory.clone().unwrap_or_default(),
+                },
+            }),
             Searched::Unreadable { path, reason } => Err(NotReady::Unavailable {
                 error: FactoryUnavailable::NotSearched {
                     path: path.clone(),
@@ -1296,6 +1366,18 @@ fn is_still_of(workspace: &Workspace, at: &WorkAt) -> bool {
                     .as_ref()
                     .is_some_and(|branch| touched.branches.contains(branch))
         })
+}
+
+/// The answer that the workspace of `ending` ended.
+fn ended(id: RequestId, ending: Ending) -> Output {
+    let workspace = ending.workspace;
+    Output::Answer {
+        id,
+        answer: match ending.nothing_at {
+            None => Answer::Ended(Ok(workspace)),
+            Some(path) => Answer::EndedUnseen { workspace, path },
+        },
+    }
 }
 
 fn not_ended(id: RequestId, error: EndWorkspaceError) -> Output {

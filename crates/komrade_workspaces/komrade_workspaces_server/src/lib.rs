@@ -44,7 +44,7 @@ use komrade_workspaces::{
     WorkspacesEvent,
 };
 use komrade_workspaces_api::{
-    AdoptWorktree, RemoveWorkspace, StartWorkspace, Tree, TreeChange, WorkspacesOperation,
+    AdoptWorktree, Ended, RemoveWorkspace, StartWorkspace, Tree, TreeChange, WorkspacesOperation,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
@@ -429,7 +429,9 @@ impl<C: WorkspacesContext> Task<C> {
                 Answer::Started(Ok(workspace)) | Answer::Ended(Ok(workspace)) => {
                     tracing::info!(workspace = %workspace.address, "the workspace is finished");
                 }
-                Answer::Adopted(_) | Answer::NothingToFinish { .. } => {}
+                Answer::Adopted(_)
+                | Answer::EndedUnseen { .. }
+                | Answer::NothingToFinish { .. } => {}
             }
             return;
         };
@@ -443,7 +445,18 @@ impl<C: WorkspacesContext> Task<C> {
             }
             // Archiving has the same answer and the same error.
             Answer::Ended(ended) => {
-                Reply::of::<RemoveWorkspace>(ended.map(listed).map_err(wire::end_error))
+                let ended = ended.map(|workspace| Ended {
+                    workspace: listed(workspace),
+                    nothing_at: None,
+                });
+                Reply::of::<RemoveWorkspace>(ended.map_err(wire::end_error))
+            }
+            Answer::EndedUnseen { workspace, path } => {
+                tracing::warn!(workspace = %workspace.address, path = %path.display(), "the workspace ended, and nothing was found there");
+                Reply::of::<RemoveWorkspace>(Ok(Ended {
+                    workspace: listed(workspace),
+                    nothing_at: Some(wire::readable(&path)),
+                }))
             }
             // No operation asks to finish.
             Answer::NothingToFinish { .. } => Reply::unavailable(),
@@ -466,15 +479,21 @@ async fn read_work(
     Ok(work)
 }
 
-/// Removes `worktrees` one after another, up to the first that stays.
+/// Removes `worktrees` one after another, up to the first that stays. When nothing is at the place of one, the others
+/// go all the same.
 async fn remove(
     checkouts: &impl Checkouts,
     worktrees: &[PathBuf],
     within: &Path,
     if_work_is_lost: IfWorkIsLost,
 ) -> Result<(), RemoveWorktreeError> {
+    let mut removed = Ok(());
     for path in worktrees {
-        checkouts.remove(path, within, if_work_is_lost).await?;
+        match checkouts.remove(path, within, if_work_is_lost).await {
+            Ok(()) => {}
+            nothing @ Err(RemoveWorktreeError::NothingFound { .. }) => removed = nothing,
+            Err(error) => return Err(error),
+        }
     }
-    Ok(())
+    removed
 }

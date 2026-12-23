@@ -29,9 +29,9 @@ use komrade_control_client::{ControlClient, LiveStream, SendError, StreamError};
 
 pub use komrade_workspaces_api::{
     AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, Contents, Discovered, EndWorkspaceError,
-    FactoryStatus, FactoryTree, FirstSession, Folder, IfWorkIsLost, Placement, RemoveWorkspace,
-    StartWorkspace, StartWorkspaceError, Timestamp, Tree, TreeChange, Unfinished, UnfinishedWork,
-    WorkToLose, Workspace, WorkspaceRepository, Workspaces, Worktree, WorktreeKind,
+    Ended, FactoryStatus, FactoryTree, FirstSession, Folder, IfWorkIsLost, Placement,
+    RemoveWorkspace, StartWorkspace, StartWorkspaceError, Timestamp, Tree, TreeChange, Unfinished,
+    UnfinishedWork, WorkToLose, Workspace, WorkspaceRepository, Workspaces, Worktree, WorktreeKind,
 };
 pub use komrade_workspaces_api::{
     BranchName, FactoryName, FolderName, MachineName, Repository, WorkspaceAddress, WorkspaceName,
@@ -119,7 +119,7 @@ impl WorkspacesClient {
     pub async fn archive_workspace(
         &self,
         archive: ArchiveWorkspace,
-    ) -> Result<Result<Workspace, EndWorkspaceError>, SendError> {
+    ) -> Result<Result<Ended, EndWorkspaceError>, SendError> {
         self.control
             .send(archive)
             .await
@@ -134,7 +134,7 @@ impl WorkspacesClient {
     pub async fn remove_workspace(
         &self,
         remove: RemoveWorkspace,
-    ) -> Result<Result<Workspace, EndWorkspaceError>, SendError> {
+    ) -> Result<Result<Ended, EndWorkspaceError>, SendError> {
         self.control
             .send(remove)
             .await

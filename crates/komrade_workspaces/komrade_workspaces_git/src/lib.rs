@@ -96,7 +96,7 @@ impl Checkouts for GitCheckouts {
         tokio::task::spawn_blocking(move || work_in(&worktree, &within))
             .await
             .unwrap_or_else(|error| {
-                Err(ReadWorktreeError {
+                Err(ReadWorktreeError::NotRead {
                     path: path.into(),
                     reason: error.to_string(),
                 })
@@ -135,11 +135,18 @@ fn find(root: &Path, factories: &[PathBuf]) -> FoundCheckouts {
         ..FoundCheckouts::default()
     };
     for factory in factories {
-        if let Err(error) = std::fs::read_dir(factory) {
-            found
-                .unreadable
-                .entry(factory.clone())
-                .or_insert_with(|| error.to_string());
+        match std::fs::read_dir(factory) {
+            Ok(mut entries) => {
+                if entries.next().is_none() {
+                    found.empty.insert(factory.clone());
+                }
+            }
+            Err(error) => {
+                found
+                    .unreadable
+                    .entry(factory.clone())
+                    .or_insert_with(|| error.to_string());
+            }
         }
     }
     for checkout in searched.checkouts {
@@ -379,28 +386,38 @@ fn is_there(path: &Path) -> std::io::Result<bool> {
     }
 }
 
-/// Whether there is no worktree at `path`, which is `within` the directory of a factory.
+/// What is at the place of a worktree.
+enum Place {
+    /// Something with a `.git`.
+    Checkout,
+    /// No worktree, and there is none any more.
+    Gone,
+    /// No worktree, and whether there is one is not known: `reason` says why.
+    Unseen { reason: String },
+}
+
+/// What is at `path`, the place of a worktree `within` the directory of a factory.
 ///
-/// # Errors
-///
-/// It is not known: that directory cannot be read, or is as empty as a place where no disk is mounted.
-fn is_gone(path: &Path, within: &Path) -> std::io::Result<bool> {
+/// Nothing there is proof only when that directory can be read, and is not as empty as a place where no disk is
+/// mounted.
+fn place_of(path: &Path, within: &Path) -> std::io::Result<Place> {
     if is_there(&path.join(".git"))? {
-        return Ok(false);
+        return Ok(Place::Checkout);
     }
-    let unknown = |reason: &str| {
-        let reason = format!("`{}` {reason}", within.display());
-        Err(std::io::Error::other(reason))
+    let unseen = |why: &str| Place::Unseen {
+        reason: format!("`{}` {why}", within.display()),
     };
-    match std::fs::read_dir(within).map(|mut entries| entries.next()) {
-        Ok(Some(Ok(_))) => Ok(true),
-        Ok(None) => unknown("is empty, so its disk may be missing"),
-        Ok(Some(Err(error))) | Err(error) => unknown(&format!("cannot be read: {error}")),
-    }
+    Ok(
+        match std::fs::read_dir(within).map(|mut entries| entries.next()) {
+            Ok(Some(Ok(_))) => Place::Gone,
+            Ok(None) => unseen("is empty, so its disk may be missing"),
+            Ok(Some(Err(error))) | Err(error) => unseen(&format!("cannot be read: {error}")),
+        },
+    )
 }
 
 fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
-    let not_read = |reason: String| ReadWorktreeError {
+    let not_read = |reason: String| ReadWorktreeError::NotRead {
         path: path.into(),
         reason,
     };
@@ -408,14 +425,21 @@ fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
         return Err(not_read(is_a_link(&link)));
     }
     // Without a `.git`, git would read whatever repository is above the directory.
-    if is_gone(path, within).map_err(|error| not_read(error.to_string()))? {
-        return Ok(WorkAt {
-            path: path.into(),
-            repository: None,
-            branch: None,
-            work: WorkToLose::default(),
-            holds: None,
-        });
+    match place_of(path, within).map_err(|error| not_read(error.to_string()))? {
+        Place::Checkout => {}
+        Place::Gone => {
+            return Ok(WorkAt {
+                path: path.into(),
+                repository: None,
+                branch: None,
+                work: WorkToLose::default(),
+                holds: None,
+            });
+        }
+        Place::Unseen { reason } => {
+            let path = path.into();
+            return Err(ReadWorktreeError::NothingFound { path, reason });
+        }
     }
     let found = read(path).map_err(|error| not_read(error.to_string()))?;
     Ok(WorkAt {
@@ -458,7 +482,7 @@ fn work_in_whole(path: &Path) -> Result<WorkToLose, String> {
 ///
 /// The clone is not known any more, so it is looked for `within` the directory of the factory. When none there knows
 /// the worktree, nothing is left to do, unless one could not be read: that may be the one.
-fn forget_gone(path: &Path, within: &Path) -> std::io::Result<()> {
+fn forget_gone(path: &Path, within: &Path) -> Result<(), RemoveWorktreeError> {
     let searched = komrade_git::checkouts_in(within);
     let mut unread = searched.unreadable;
     let mut clones = BTreeSet::new();
@@ -489,26 +513,37 @@ fn forget_gone(path: &Path, within: &Path) -> std::io::Result<()> {
         }
     }
     let Some((clone, gone)) = cut_off else {
-        return match unread.pop_first() {
-            None => Ok(()),
-            Some((place, reason)) => Err(std::io::Error::other(format!(
-                "its clone may be in `{}`, which cannot be read: {reason}",
-                place.display()
-            ))),
+        let Some((place, reason)) = unread.pop_first() else {
+            return Ok(());
         };
+        let reason = format!(
+            "its clone may be in `{}`, which cannot be read: {reason}",
+            place.display()
+        );
+        let is_empty = match std::fs::read_dir(path) {
+            Ok(mut entries) => entries.next().is_none(),
+            Err(error) => error.kind() == ErrorKind::NotFound,
+        };
+        return Err(if is_empty {
+            let path = path.into();
+            RemoveWorktreeError::NothingFound { path, reason }
+        } else {
+            not_removed(path, format!("files are left there, and {reason}"))
+        });
     };
     let _alone = gone
         .was_being_made()
         .then(|| AtWork::alone(&clone))
-        .transpose()?;
+        .transpose()
+        .map_err(|error| not_removed(path, error))?;
     match std::fs::remove_dir(path) {
         Err(error) if error.kind() != ErrorKind::NotFound => {
             let reason = format!("files are left there, and its `.git` is gone: {error}");
-            return Err(std::io::Error::other(reason));
+            return Err(not_removed(path, reason));
         }
         _ => {}
     }
-    gone.clear(&clone)
+    gone.clear(&clone).map_err(|error| not_removed(path, error))
 }
 
 fn remove(
@@ -520,8 +555,13 @@ fn remove(
         return Err(not_removed(path, is_a_link(&link)));
     }
     let git_link = path.join(".git");
-    if is_gone(path, within).map_err(|error| not_removed(path, error))? {
-        return forget_gone(path, within).map_err(|error| not_removed(path, error));
+    match place_of(path, within).map_err(|error| not_removed(path, error))? {
+        Place::Checkout => {}
+        Place::Gone => return forget_gone(path, within),
+        Place::Unseen { reason } => {
+            let path = path.into();
+            return Err(RemoveWorktreeError::NothingFound { path, reason });
+        }
     }
     if git_link.is_dir() {
         return Err(RemoveWorktreeError::IsClone { path: path.into() });

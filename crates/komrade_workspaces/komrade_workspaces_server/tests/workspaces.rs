@@ -37,6 +37,8 @@ struct Disk {
     checkouts: MemoryCheckouts,
     /// Why no worktree can be made, when none can.
     is_full: Mutex<Option<String>>,
+    /// Where nothing is found, and it is not known whether something is.
+    unseen: Mutex<Option<PathBuf>>,
     /// How often a worktree was asked for.
     tries: Mutex<usize>,
     /// Says that a clone was asked for.
@@ -95,6 +97,10 @@ impl Checkouts for Disk {
     }
 
     async fn work_in(&self, path: &Path, root: &Path) -> Result<WorkAt, ReadWorktreeError> {
+        if held(&self.unseen).as_deref() == Some(path) {
+            let (path, reason) = (path.into(), "its disk may be missing".into());
+            return Err(ReadWorktreeError::NothingFound { path, reason });
+        }
         self.checkouts.work_in(path, root).await
     }
 
@@ -104,6 +110,10 @@ impl Checkouts for Disk {
         root: &Path,
         if_work_is_lost: core::IfWorkIsLost,
     ) -> Result<(), RemoveWorktreeError> {
+        if held(&self.unseen).as_deref() == Some(path) {
+            let (path, reason) = (path.into(), "its disk may be missing".into());
+            return Err(RemoveWorktreeError::NothingFound { path, reason });
+        }
         self.checkouts.remove(path, root, if_work_is_lost).await
     }
 
@@ -363,7 +373,8 @@ async fn a_workspace_is_started_archived_and_removed_and_its_events_are_said() {
         })
         .await
         .expect("answered")
-        .expect("archived");
+        .expect("archived")
+        .workspace;
     let listed = in_0_19(&daemon.client.tree().await.expect("the tree")).to_vec();
     let removed = daemon
         .client
@@ -413,6 +424,60 @@ async fn a_workspace_is_started_archived_and_removed_and_its_events_are_said() {
         ),
         "{said:?}"
     );
+}
+
+#[tokio::test]
+async fn a_workspace_that_is_not_found_goes_when_i_force_it_with_the_worktrees_that_are() {
+    let [unseen, there] =
+        ["platform", "docs"].map(|name| Path::new("/git/kp/0.19/authz").join(name));
+    let mut workspace = core::Workspace {
+        unfinished: None,
+        ..cut_off()
+    };
+    workspace.repositories.push(core::WorkspaceRepository {
+        repository: DOCS.parse().expect("a repository"),
+        ..workspace.repositories[0].clone()
+    });
+    let machine = Machine::default();
+    let kept = machine.stores.workspaces().save(&workspace).await;
+    *held(&machine.disk.unseen) = Some(unseen.clone());
+    machine.disk.checkouts.put(FoundWorktree {
+        path: there.clone(),
+        origin: Some(RemoteUrl::ssh(&DOCS.parse().expect("a repository"))),
+        branch: Some("feat/authz".parse().expect("a branch")),
+        kind: core::WorktreeKind::Linked,
+    });
+    let daemon = Daemon::of_kp(machine).await;
+    let remove = async |if_work_is_lost| {
+        let workspace = workspace.address.clone();
+        daemon
+            .client
+            .remove_workspace(RemoveWorkspace {
+                workspace,
+                if_work_is_lost,
+            })
+            .await
+            .expect("answered")
+    };
+
+    let refused = remove(IfWorkIsLost::Refuse).await;
+    let stays = in_0_19(&daemon.client.tree().await.expect("the tree")).len();
+    let forced = remove(IfWorkIsLost::LoseIt).await.expect("removed");
+    let after = daemon.client.tree().await.expect("the tree");
+    let on_disk = daemon.machine.disk.checkouts.find(&there, &[]).await;
+
+    assert_eq!(kept, Ok(()));
+    let error = refused.expect_err("refused");
+    assert!(
+        matches!(&error, EndWorkspaceError::NothingFound { path, .. } if path == &unseen),
+        "{error:?}"
+    );
+    assert!(error.to_string().contains("Force it"), "{error}");
+    assert_eq!(stays, 1);
+    assert_eq!(forced.workspace.address, workspace.address);
+    assert_eq!(forced.nothing_at, Some(unseen));
+    assert_eq!(in_0_19(&after), []);
+    assert_eq!(on_disk.worktrees, []);
 }
 
 #[tokio::test]

@@ -3,9 +3,9 @@
 use komrade_control_api::{AnyOperation, OperationRequest};
 use komrade_workspaces_api::{
     AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, Contents, Discovered, EndWorkspaceError,
-    FactoryStatus, FactoryTree, FirstSession, Folder, IfWorkIsLost, Placement, StartWorkspace,
-    StartWorkspaceError, Tree, TreeChange, Unfinished, UnfinishedWork, WorkToLose, Workspace,
-    WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
+    Ended, FactoryStatus, FactoryTree, FirstSession, Folder, IfWorkIsLost, Placement,
+    StartWorkspace, StartWorkspaceError, Tree, TreeChange, Unfinished, UnfinishedWork, WorkToLose,
+    Workspace, WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
 };
 use serde_json::json;
 
@@ -323,6 +323,28 @@ fn the_operations_are_read_by_their_name() {
 }
 
 #[test]
+fn a_workspace_that_ended_says_where_nothing_was_found() {
+    let whole = serde_json::to_value(authz()).expect("written");
+    let seen = Ended {
+        workspace: authz(),
+        nothing_at: None,
+    };
+    let unseen = Ended {
+        nothing_at: Some("/git/kp/0.19/authz".into()),
+        ..seen.clone()
+    };
+
+    let mut with_path = whole.clone();
+    with_path["nothing_at"] = json!("/git/kp/0.19/authz");
+    assert_eq!(serde_json::to_value(&seen).expect("written"), whole);
+    assert_eq!(serde_json::to_value(&unseen).expect("written"), with_path);
+    assert_eq!(
+        serde_json::from_value::<Ended>(with_path).expect("read"),
+        unseen
+    );
+}
+
+#[test]
 fn the_errors_say_their_case_and_what_would_be_lost() {
     let lost = EndWorkspaceError::WorkWouldBeLost {
         workspace: "kp/0.19/authz".parse().expect("an address"),
@@ -350,6 +372,20 @@ fn the_errors_say_their_case_and_what_would_be_lost() {
                 "unpushed": 0,
                 "holds": "/git/kp/0.19/authz/target/other",
             }],
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(EndWorkspaceError::NothingFound {
+            workspace: "kp/0.19/authz".parse().expect("an address"),
+            path: "/git/kp/0.19/authz".into(),
+            reason: "`/git/kp` is empty".into(),
+        })
+        .expect("written"),
+        json!({
+            "error": "nothing-found",
+            "workspace": "kp/0.19/authz",
+            "path": "/git/kp/0.19/authz",
+            "reason": "`/git/kp` is empty",
         })
     );
     assert_eq!(

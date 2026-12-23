@@ -175,12 +175,13 @@ fn worktree(found: &core::FoundWorktree) -> Option<api::Worktree> {
 fn unavailable(error: core::FactoryUnavailable) -> String {
     match error {
         core::FactoryUnavailable::NotKept { error } => error.reason,
-        error @ core::FactoryUnavailable::NotSearched { .. } => error.to_string(),
+        error @ (core::FactoryUnavailable::NotSearched { .. }
+        | core::FactoryUnavailable::Emptied { .. }) => error.to_string(),
     }
 }
 
 /// `path` for somebody to read, with a mark for what is no text in it.
-fn readable(path: &Path) -> PathBuf {
+pub(crate) fn readable(path: &Path) -> PathBuf {
     path.to_string_lossy().into_owned().into()
 }
 
@@ -304,10 +305,16 @@ pub(crate) fn end_error(error: core::EndWorkspaceError) -> api::EndWorkspaceErro
             workspace,
             worktrees: worktrees.iter().map(work_to_lose).collect(),
         },
-        Core::NotRead { workspace, error } => Wire::NotEnded {
+        Core::NothingFound {
             workspace,
-            reason: error.to_string(),
+            path,
+            reason,
+        } => Wire::NothingFound {
+            workspace,
+            path: readable(&path),
+            reason,
         },
+        Core::NotRead { workspace, reason } => Wire::NotEnded { workspace, reason },
         Core::NotKept { workspace, error } => Wire::NotEnded {
             workspace,
             reason: error.to_string(),

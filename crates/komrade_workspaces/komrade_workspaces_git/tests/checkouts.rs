@@ -470,7 +470,7 @@ async fn a_removal_that_was_cut_off_is_not_done_while_its_disk_or_its_clone_is_m
             .await;
         assert!(work.is_err(), "{when}: {work:?}");
         assert!(
-            matches!(removed, Err(RemoveWorktreeError::NotRemoved { .. })),
+            matches!(removed, Err(RemoveWorktreeError::NothingFound { .. })),
             "{when}: {removed:?}"
         );
     };
@@ -498,7 +498,7 @@ async fn a_removal_that_was_cut_off_is_not_done_while_its_disk_or_its_clone_is_m
     assert!(
         matches!(
             with_broken_clone,
-            Err(RemoveWorktreeError::NotRemoved { .. })
+            Err(RemoveWorktreeError::NothingFound { .. })
         ),
         "{with_broken_clone:?}"
     );
@@ -517,11 +517,17 @@ async fn a_search_lists_what_it_cannot_read_and_the_factories_that_are_not_there
         .find(&machine.factory, std::slice::from_ref(&missing))
         .await;
     let gone = GitCheckouts.find(&missing, &[]).await;
+    fs::create_dir(&missing).expect("a directory");
+    let empty = GitCheckouts
+        .find(&machine.factory, std::slice::from_ref(&missing))
+        .await;
 
     assert_eq!(found.worktrees.len(), 1, "{found:?}");
     assert!(found.broken.keys().eq([&broken]), "{found:?}");
     assert!(found.unreadable.keys().eq([&missing]), "{found:?}");
     assert!(gone.unreadable.keys().eq([&missing]), "{gone:?}");
+    assert!(empty.unreadable.is_empty(), "{empty:?}");
+    assert!(empty.empty.iter().eq([&missing]), "{empty:?}");
 }
 
 #[tokio::test]

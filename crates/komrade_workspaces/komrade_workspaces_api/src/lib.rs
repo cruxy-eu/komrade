@@ -38,7 +38,7 @@ pub use komrade_kernel::{
     BranchName, FactoryName, FolderName, MachineName, Repository, WorkspaceAddress, WorkspaceName,
 };
 pub use operation::{
-    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, EndWorkspaceError, FirstSession,
+    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, EndWorkspaceError, Ended, FirstSession,
     IfWorkIsLost, Placement, RemoveWorkspace, StartWorkspace, StartWorkspaceError, WorkToLose,
     WorkspacesOperation,
 };

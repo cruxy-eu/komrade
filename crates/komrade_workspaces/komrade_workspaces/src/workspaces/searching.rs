@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use komrade_kernel::WorkspaceName;
 
-use super::{HubFactory, Output, Request, RequestId, Workspaces};
+use super::{HubFactory, Kept, Output, Request, RequestId, Workspaces};
 use crate::discovered::{FoundCheckouts, WorktreeKind};
 
 /// The search of one directory.
@@ -28,6 +28,10 @@ pub(super) enum Searched {
     NotYet,
     /// It was, or there is none to search.
     Whole,
+    /// Nothing at all is in it. Whether something was is known once what was kept is.
+    Empty,
+    /// Nothing at all is in it, and something was: its disk may be missing.
+    Emptied,
     /// The last search could not read it, or a directory around it.
     Unreadable { path: PathBuf, reason: String },
 }
@@ -97,6 +101,39 @@ impl Workspaces {
             .collect()
     }
 
+    /// Says of each factory whose directory is empty whether something was in it, once what was kept of it is known.
+    ///
+    /// Only then, and not again before the next search: what komrade makes there meanwhile is no sign of a missing disk.
+    pub(super) fn settle_empty(&mut self) {
+        for factory in self.factories.values_mut() {
+            let (
+                Searched::Empty,
+                Some(own),
+                Kept::Loaded {
+                    workspaces,
+                    retired,
+                },
+            ) = (&factory.searched, &factory.stated.directory, &factory.kept)
+            else {
+                continue;
+            };
+            let had_something = !retired.is_empty()
+                || workspaces
+                    .values()
+                    .any(|workspace| workspace.machine == self.this_machine)
+                || self
+                    .found
+                    .worktrees
+                    .iter()
+                    .any(|worktree| worktree.path.starts_with(own));
+            factory.searched = if had_something {
+                Searched::Emptied
+            } else {
+                Searched::Whole
+            };
+        }
+    }
+
     /// Takes what a search of `directory` found, in place of what was known there.
     pub(super) fn found(&mut self, directory: &Path, checkouts: FoundCheckouts) -> Vec<Output> {
         let search = self.searches.remove(directory);
@@ -119,9 +156,11 @@ impl Workspaces {
                     path: path.into(),
                     reason: reason.into(),
                 },
+                None if self.found.empty.contains(own) => Searched::Empty,
                 None => Searched::Whole,
             };
         }
+        self.settle_empty();
         let (there, waits): (Vec<_>, Vec<_>) = mem::take(&mut self.looked_for)
             .into_iter()
             .partition(|it| it.path.starts_with(directory));

@@ -119,7 +119,7 @@ pub struct ArchiveWorkspace {
 impl Operation for ArchiveWorkspace {
     type Feature = Workspaces;
     const NAME: &'static str = "archive-workspace";
-    type Answer = Workspace;
+    type Answer = Ended;
     type Error = EndWorkspaceError;
 }
 
@@ -137,8 +137,19 @@ pub struct RemoveWorkspace {
 impl Operation for RemoveWorkspace {
     type Feature = Workspaces;
     const NAME: &'static str = "remove-workspace";
-    type Answer = Workspace;
+    type Answer = Ended;
     type Error = EndWorkspaceError;
+}
+
+/// The workspace that ended, as it is then, or as it was last.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ended {
+    #[serde(flatten)]
+    pub workspace: Workspace,
+    /// Where nothing was found of it, though it may be somewhere that cannot be read. It ended because its work might
+    /// be [lost](IfWorkIsLost::LoseIt). Missing otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nothing_at: Option<PathBuf>,
 }
 
 /// What to do when a workspace that ends holds work that is nowhere else. With `serde`: `"refuse"` or `"lose-it"`.
@@ -330,6 +341,16 @@ pub enum EndWorkspaceError {
     WorkWouldBeLost {
         workspace: WorkspaceAddress,
         worktrees: Vec<WorkToLose>,
+    },
+    /// Whether its worktrees are gone is not known, so it stays. Asking again to [lose it](IfWorkIsLost::LoseIt) ends it.
+    #[error(
+        "nothing of the workspace `{workspace}` is at `{}`, and {reason}. Force it to end the workspace all the same",
+        path.display()
+    )]
+    NothingFound {
+        workspace: WorkspaceAddress,
+        path: PathBuf,
+        reason: String,
     },
     /// The live state says whether its end was begun, and is unfinished. Then asking again goes on, and so does the next
     /// start of the daemon.

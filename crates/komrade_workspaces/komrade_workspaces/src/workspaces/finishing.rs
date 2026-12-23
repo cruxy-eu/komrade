@@ -7,8 +7,8 @@ use komrade_kernel::{BranchName, RemoteUrl, WorkspaceAddress};
 
 use super::starting::{Making, StartWorkspaceError, name_in, not_within};
 use super::{
-    Answer, End, EndWorkspaceError, Ending, Output, Request, RequestId, Step, Workspaces,
-    not_ended, not_started,
+    Answer, End, EndWorkspaceError, Ending, Factory, NotReady, Output, Request, RequestId, Step,
+    Tried, Workspaces, not_ended, not_started,
 };
 use crate::contracts::{AtPath, BranchStart, IfWorkIsLost, Taken, WorktreeToMake};
 use crate::discovered::WorktreeKind;
@@ -120,7 +120,20 @@ impl Workspaces {
             Some(Unfinished::Ending { if_work_is_lost }) => if_work_is_lost,
             Some(Unfinished::Making) | None => IfWorkIsLost::Refuse,
         };
-        self.ending(&workspace.address, how, if_work_is_lost)
+        let factory = &workspace.address.factory;
+        let contents = self.factories.get(factory).map(Factory::contents);
+        // I may end it now, and nothing is tried by itself.
+        if let Some(Err(NotReady::Unavailable { error })) = contents {
+            return Err(EndWorkspaceError::Unavailable {
+                factory: factory.clone(),
+                error,
+            });
+        }
+        let ending = self.ending(&workspace.address, how, if_work_is_lost)?;
+        Ok(Ending {
+            tried: Tried::Again,
+            ..ending
+        })
     }
 
     /// What making the rest of `workspace` takes.
