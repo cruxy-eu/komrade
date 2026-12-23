@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use komrade_kernel::{FactoryName, SessionId, WorkspaceAddress};
 
+use super::claimed::HeldBack;
 use super::{
     Answer, Consent, Factory, FactoryUnavailable, ForgetWorkspaceError, Kept, Looked, NotReady,
     Output, RequestId, Step, ToGiveUp, Unknown, Workspaces, WorktreeToRemove, not_removed,
@@ -331,9 +332,7 @@ impl Workspaces {
             }
             None => return not_removed(id, removing.not_removed("nothing was read of it")),
         }
-        let mut paths: BTreeSet<_> = self.places().map(|place| place.path).collect();
-        let factories = self.factories.values();
-        paths.extend(factories.filter_map(|it| it.stated.directory.clone()));
+        let mut paths: BTreeSet<_> = self.claimed().paths().cloned().collect();
         paths.extend(looked.nested.iter().map(|it| it.path.clone()));
         paths.extend(looked.worktrees.iter().cloned());
         paths.insert(removing.path.clone());
@@ -375,43 +374,20 @@ impl Workspaces {
     ) -> Result<(), RemoveCheckoutError> {
         // One may have come since the request did.
         self.every_factory_is_loaded()?;
-        let real = |path: &Path| {
-            resolved.get(path).cloned().ok_or_else(|| {
-                removing.not_removed(format!(
-                    "where `{}` really is, is not known",
-                    path.display()
-                ))
-            })
-        };
-        let path = real(&removing.path)?;
         let nested = looked.nested.iter().map(|it| &it.path);
-        let others = nested.chain(&looked.worktrees).map(|path| real(path));
-        let others: Vec<_> = others.collect::<Result<_, _>>()?;
-        for place in self.places() {
-            let at = real(&place.path)?;
-            if place.has(&at, &path) {
-                return Err(RemoveCheckoutError::IsWorkspace {
-                    path: removing.path.clone(),
-                    workspace: place.workspace.clone(),
-                });
-            }
-            if at.starts_with(&path) || others.iter().any(|other| place.has(&at, other)) {
-                return Err(RemoveCheckoutError::HoldsWorkspace {
-                    path: removing.path.clone(),
-                    workspace: place.workspace.clone(),
-                });
-            }
-        }
-        for (name, factory) in &self.factories {
-            if let Some(directory) = &factory.stated.directory
-                && real(directory)?.starts_with(&path)
-            {
-                return Err(removing.not_removed(format!(
-                    "the directory of the factory `{name}` would go with it"
-                )));
-            }
-        }
-        Ok(())
+        let others = nested.chain(&looked.worktrees).cloned().collect();
+        let path = removing.path.clone();
+        self.claimed()
+            .may_go(&removing.path, &others, resolved)
+            .map_err(|held_back| match held_back {
+                HeldBack::IsWorkspace { workspace } => {
+                    RemoveCheckoutError::IsWorkspace { path, workspace }
+                }
+                HeldBack::HoldsWorkspace { workspace } => {
+                    RemoveCheckoutError::HoldsWorkspace { path, workspace }
+                }
+                other => removing.not_removed(other.to_string()),
+            })
     }
 
     /// Goes on with the removal when everything that would be lost may be, and refuses it otherwise.

@@ -1,0 +1,757 @@
+//! The worktrees that are made for sessions, and go with them. It leaves with the old factory, in step D6 of the plan.
+//!
+//! They are made as `komrade_machine` makes them, and removed over the [`Checkouts`] of the workspaces, which look at
+//! everything that would be lost.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use komrade_machine::{Client, Context, MadeWorktree, StartSessionError, StartSessionOpts};
+use komrade_session::{Place, Session, SessionId, Sessions};
+use komrade_sessions_api::{self as api, EndSessionError};
+use komrade_workspaces::{
+    BranchAt, Checkouts, HeadAt, HeldBack, IfWorkIsLost, MergedAt, Merges, Nested,
+    ReadWorktreeError, RemoveWorktreeError, WorkAt, WorktreeToRemove,
+};
+
+use crate::control::Mounted;
+use crate::workspaces::MergesInReview;
+
+/// How long a forge may take unless a test says otherwise. An end of a workspace waits as long.
+pub(crate) const MERGED_WITHIN: Duration = Duration::from_secs(5);
+
+/// Makes the client for the repository at a path, with the configuration of that, or says why it cannot.
+pub type ClientIn<C> = Arc<dyn Fn(&Path) -> Result<Client<C>, String> + Send + Sync>;
+
+/// What making and removing the worktree of a session takes.
+pub(crate) struct MadeWorktrees<C: Context, K> {
+    pub(crate) client_in: ClientIn<C>,
+    pub(crate) checkouts: K,
+    /// How long a forge may take to say whether a branch was merged, before its commits count as work.
+    pub(crate) merged_within: Duration,
+}
+
+/// A worktree that was made for a session, which did not start yet.
+pub(crate) struct WorktreeForSession<C: Context> {
+    client: Client<C>,
+    made: MadeWorktree,
+}
+
+impl<C: Context> WorktreeForSession<C> {
+    pub(crate) fn directory(&self) -> &Path {
+        self.made.directory()
+    }
+
+    /// Starts the session in it, or says why it did not start.
+    pub(crate) async fn start(self) -> Result<SessionId, String> {
+        let started = self.client.start_in_worktree(self.made).await;
+        started
+            .map(|started| started.session.id)
+            .map_err(|error| error.to_string())
+    }
+}
+
+impl<C: Context, K: Checkouts> MadeWorktrees<C, K> {
+    /// Makes a worktree in the repository around the directory that `start` names. No session starts yet.
+    pub(crate) fn make(
+        &self,
+        start: api::StartSessionInWorktree,
+    ) -> Result<WorktreeForSession<C>, api::StartSessionError> {
+        let api::StartSessionInWorktree {
+            directory,
+            prompt,
+            branch,
+        } = start;
+        let not_made = |reason: String| api::StartSessionError::WorktreeNotMade { reason };
+        let prompt = prompt.unwrap_or_default();
+        if prompt.trim().is_empty() && branch.is_none() {
+            return Err(not_made(
+                "its branch is named after the prompt, and there is none".to_owned(),
+            ));
+        }
+        let unusable = |reason: String| api::StartSessionError::DirectoryUnusable {
+            directory: directory.clone(),
+            reason,
+        };
+        if !directory.is_absolute() {
+            return Err(unusable("it is no absolute path".to_owned()));
+        }
+        let resolved = directory
+            .canonicalize()
+            .map_err(|error| unusable(error.to_string()))?;
+        let repository = komrade_git::repository_around(&resolved)
+            .ok_or_else(|| not_made(format!("`{}` is in no repository", resolved.display())))?;
+        let client = (self.client_in)(repository).map_err(&not_made)?;
+
+        let mut opts = StartSessionOpts::default().cwd(repository);
+        if let Some(branch) = branch {
+            opts = opts.branch(branch);
+        }
+        let made = client.make_worktree(&prompt, opts);
+        let made = made.map_err(|error| match error {
+            StartSessionError::WorktreeFailed { reason } => not_made(reason),
+            StartSessionError::GitRequired => not_made(format!(
+                "git cannot read the repository `{}`",
+                repository.display()
+            )),
+            other => not_made(other.to_string()),
+        })?;
+        Ok(WorktreeForSession { client, made })
+    }
+
+    /// Removes the worktree that was made for `session`, when nothing is lost with it but what was `agreed` to.
+    /// A session that has none, or whose directory is gone or out of reach, has nothing to remove.
+    ///
+    /// The workspaces that are `mounted` say what is theirs: while none are, no worktree goes.
+    pub(crate) async fn remove(
+        &self,
+        mounted: &Mounted,
+        sessions: &Sessions,
+        session: &Session,
+        agreed: Option<&api::WorkToLose>,
+    ) -> Result<(), EndSessionError> {
+        if let Place::Workspace { workspace } = sessions.place_of(session) {
+            return Err(EndSessionError::InWorkspace { workspace });
+        }
+        if !sessions.takes_worktree_along(session) || !sessions.reaches_directory_of(session) {
+            return Ok(());
+        }
+        let guests = sessions.guests_of(session);
+        if !guests.is_empty() {
+            let terminals = guests.iter().map(|guest| guest.terminal().to_string());
+            return Err(EndSessionError::HoldsSessions {
+                terminals: terminals.collect(),
+            });
+        }
+
+        let stays = |reason: String| EndSessionError::WorktreeStays {
+            directory: session.path.clone(),
+            reason,
+        };
+        let (path, within) = placed(&session.path).map_err(&stays)?;
+        let agreed = agreed.cloned().unwrap_or_default();
+        let mut merged_at = None;
+        let holds = match self.checkouts.work_in(&path, &within).await {
+            Ok(mut work) => {
+                if !covers(&agreed, &held_by(work.clone())) {
+                    let merges = MergesInReview(mounted.review.get().cloned());
+                    if let Some(head) = merged_head(&merges, &work, self.merged_within).await {
+                        work.work = work.work.without_commits_of(&head);
+                        merged_at = Some(head.commit);
+                    }
+                }
+                held_by(work)
+            }
+            Err(ReadWorktreeError::NotRead {
+                reason,
+                nested,
+                worktrees,
+                ..
+            }) => api::WorkToLose {
+                nested: nested.into_iter().map(nested_as).collect(),
+                worktrees,
+                not_read: Some(reason),
+                ..api::WorkToLose::default()
+            },
+            Err(ReadWorktreeError::Stays { reason, .. }) => return Err(stays(reason)),
+            Err(error @ ReadWorktreeError::NothingFound { .. }) => {
+                return Err(stays(error.to_string()));
+            }
+        };
+        let others = others_of(&holds);
+        self.is_nobodys(mounted, &path, &others)
+            .await
+            .map_err(|held_back| match held_back {
+                Ok(HeldBack::IsWorkspace { workspace }) => {
+                    EndSessionError::InWorkspace { workspace }
+                }
+                Ok(other) => stays(other.to_string()),
+                Err(reason) => stays(reason),
+            })?;
+
+        let would_be_lost = |lose: api::WorkToLose| EndSessionError::WorkWouldBeLost {
+            directory: session.path.clone(),
+            lose: Box::new(lose),
+        };
+        if !covers(&agreed, &holds) {
+            return Err(would_be_lost(holds));
+        }
+        let worktree = WorktreeToRemove {
+            path,
+            if_work_is_lost: if_work_is_lost(&holds),
+            named: others,
+            merged_at,
+        };
+        match self.checkouts.remove(&worktree, &within).await {
+            Ok(()) => Ok(()),
+            // It came since it was read.
+            Err(RemoveWorktreeError::WorkWouldBeLost { work, .. }) => {
+                Err(would_be_lost(api::WorkToLose {
+                    uncommitted: work.uncommitted,
+                    unpushed: work.unpushed,
+                    only_tagged: work.only_tagged,
+                    ..holds
+                }))
+            }
+            Err(error) => Err(stays(error.to_string())),
+        }
+    }
+
+    /// Whether neither `path` nor one of `others` is a workspace's or a factory's, as the workspaces say now. The error
+    /// is what holds it back, or why that is not known.
+    async fn is_nobodys(
+        &self,
+        mounted: &Mounted,
+        path: &Path,
+        others: &BTreeSet<PathBuf>,
+    ) -> Result<(), Result<HeldBack, String>> {
+        let claimed = match mounted.workspaces.get() {
+            Some(workspaces) => workspaces.claimed().await,
+            None => None,
+        };
+        let claimed = claimed.ok_or_else(|| {
+            Err(
+                "whether it is a workspace is not known, because the workspaces do not run"
+                    .to_owned(),
+            )
+        })?;
+        let mut paths: BTreeSet<_> = claimed.paths().chain(others).cloned().collect();
+        paths.insert(path.into());
+        let resolved = self.checkouts.resolve(&paths).await;
+        claimed.may_go(path, others, &resolved).map_err(Ok)
+    }
+}
+
+/// The path of the worktree at `directory` with every symbolic link above it followed, and the directory it is in. One
+/// at the path itself is not followed: what that leads to is another worktree.
+fn placed(directory: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let (Some(parent), Some(name)) = (directory.parent(), directory.file_name()) else {
+        return Err("it is no directory in another".to_owned());
+    };
+    let within = parent.canonicalize().map_err(|error| error.to_string())?;
+    Ok((within.join(name), within))
+}
+
+/// The commit that `work` has checked out, when the commits up to it are on no remote and its forge says that its branch
+/// was merged there, `within` that time.
+async fn merged_head(merges: &impl Merges, work: &WorkAt, within: Duration) -> Option<HeadAt> {
+    let head = work.head.as_ref().filter(|head| head.unpushed > 0)?;
+    let branch = BranchAt {
+        repository: work.repository.clone()?,
+        branch: work.branch.clone()?,
+        commit: head.commit.clone(),
+    };
+    let merged = tokio::time::timeout(within, merges.merged_at(&branch)).await;
+    matches!(merged, Ok(MergedAt::Merged { .. })).then(|| head.clone())
+}
+
+fn held_by(work: WorkAt) -> api::WorkToLose {
+    api::WorkToLose {
+        uncommitted: work.work.uncommitted,
+        unpushed: work.work.unpushed,
+        only_tagged: work.work.only_tagged,
+        head: work.head.map(|head| head.commit),
+        nested: work.nested.into_iter().map(nested_as).collect(),
+        worktrees: work.worktrees,
+        not_read: None,
+    }
+}
+
+fn nested_as(nested: Nested) -> api::NestedRepository {
+    let path = nested.path;
+    match nested.work {
+        Ok(work) => api::NestedRepository {
+            path,
+            uncommitted: work.uncommitted,
+            unpushed: work.unpushed,
+            only_tagged: work.only_tagged,
+            not_read: None,
+        },
+        Err(reason) => api::NestedRepository {
+            path,
+            not_read: Some(reason),
+            ..api::NestedRepository::default()
+        },
+    }
+}
+
+/// What goes with the worktree, or loses its clone.
+fn others_of(holds: &api::WorkToLose) -> BTreeSet<PathBuf> {
+    let nested = holds.nested.iter().map(|it| &it.path);
+    nested.chain(&holds.worktrees).cloned().collect()
+}
+
+/// Work of its own that comes after it was read is refused, unless some of it may be lost anyway.
+fn if_work_is_lost(holds: &api::WorkToLose) -> IfWorkIsLost {
+    let holds_work = holds.uncommitted + holds.unpushed + holds.only_tagged > 0;
+    if holds_work || holds.not_read.is_some() {
+        IfWorkIsLost::LoseIt
+    } else {
+        IfWorkIsLost::Refuse
+    }
+}
+
+/// Whether everything that a worktree `holds` is among what was `agreed` to. The files are only counted: a file that was
+/// changed already, and changed once more, is not told apart.
+fn covers(agreed: &api::WorkToLose, holds: &api::WorkToLose) -> bool {
+    let commits = holds.unpushed + holds.only_tagged == 0
+        || (holds.head == agreed.head
+            && holds.unpushed <= agreed.unpushed
+            && holds.only_tagged <= agreed.only_tagged);
+    let nested = holds.nested.iter().all(|it| {
+        agreed.nested.iter().any(|named| {
+            named.path == it.path
+                && named.not_read.is_some() == it.not_read.is_some()
+                && it.uncommitted <= named.uncommitted
+                && it.unpushed <= named.unpushed
+                && it.only_tagged <= named.only_tagged
+        })
+    });
+    commits
+        && nested
+        && holds.uncommitted <= agreed.uncommitted
+        && holds.worktrees.is_subset(&agreed.worktrees)
+        && (holds.not_read.is_none() || agreed.not_read.is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use komrade_control_api::RunId;
+    use komrade_git::GitoxideBackend;
+    use komrade_machine::Config;
+    use komrade_pty::MockPtyBackend;
+    use komrade_review::{ChangeId, CommitId, MergedPullRequest, PullRequestNumber};
+    use komrade_review_memory::MemoryFeed;
+    use komrade_session_files::SessionFiles;
+    use komrade_sessions_server::SessionsContext;
+    use komrade_workspaces::{
+        BranchNaming, MemoryCheckouts, MemoryWorkspaceStores, WorkToLose as Work,
+    };
+    use komrade_workspaces_git::GitCheckouts;
+    use komrade_workspaces_server::{WorkspacesContext, WorkspacesServer};
+
+    use super::*;
+    use crate::control::tests::{forge, nine, review_with};
+    use crate::sessions::MachineSessions;
+    use crate::sessions::tests::Sessions as InTest;
+    use crate::workspaces::{MergesInReview, SessionsInWorkspaces};
+
+    fn work(uncommitted: usize, unpushed: usize, head: &str) -> api::WorkToLose {
+        api::WorkToLose {
+            uncommitted,
+            unpushed,
+            head: Some(head.to_owned()),
+            ..api::WorkToLose::default()
+        }
+    }
+
+    #[test]
+    fn what_was_agreed_to_covers_that_and_less_and_nothing_that_came_since() {
+        let agreed = work(2, 1, "a");
+
+        assert!(covers(&agreed, &agreed));
+        assert!(covers(&agreed, &work(1, 1, "a")));
+        assert!(covers(&agreed, &work(2, 0, "b")));
+        assert!(covers(&api::WorkToLose::default(), &work(0, 0, "a")));
+        assert!(!covers(&api::WorkToLose::default(), &work(0, 1, "a")));
+        assert!(!covers(&agreed, &work(3, 1, "a")));
+        assert!(!covers(&agreed, &work(2, 2, "a")));
+        assert!(!covers(&agreed, &work(2, 1, "b")));
+    }
+
+    #[test]
+    fn what_is_nested_or_not_read_or_loses_its_clone_is_agreed_to_by_itself() {
+        let vendor = |unpushed, not_read: Option<&str>| api::WorkToLose {
+            nested: vec![api::NestedRepository {
+                path: "/git/one/vendor".into(),
+                unpushed,
+                not_read: not_read.map(Into::into),
+                ..api::NestedRepository::default()
+            }],
+            ..api::WorkToLose::default()
+        };
+        let elsewhere = api::WorkToLose {
+            worktrees: ["/git/two".into()].into(),
+            ..api::WorkToLose::default()
+        };
+        let not_read = api::WorkToLose {
+            not_read: Some("denied".to_owned()),
+            ..api::WorkToLose::default()
+        };
+        let nothing = api::WorkToLose::default();
+
+        for holds in [
+            vendor(0, None),
+            vendor(0, Some("denied")),
+            elsewhere,
+            not_read,
+        ] {
+            assert!(!covers(&nothing, &holds), "{holds:?}");
+            assert!(covers(&holds, &holds), "{holds:?}");
+        }
+        assert!(!covers(&vendor(1, None), &vendor(2, None)));
+        assert!(!covers(&vendor(0, Some("denied")), &vendor(0, None)));
+        assert!(!covers(&vendor(0, None), &vendor(0, Some("denied"))));
+    }
+
+    /// Workspaces of no factory.
+    #[derive(Default)]
+    struct NoWorkspaces {
+        stores: MemoryWorkspaceStores,
+        checkouts: MemoryCheckouts,
+    }
+
+    impl WorkspacesContext for NoWorkspaces {
+        type Stores = MemoryWorkspaceStores;
+        type Checkouts = MemoryCheckouts;
+
+        fn stores(&self) -> &MemoryWorkspaceStores {
+            &self.stores
+        }
+
+        fn checkouts(&self) -> &MemoryCheckouts {
+            &self.checkouts
+        }
+
+        fn branch_naming(&self) -> BranchNaming {
+            BranchNaming::default()
+        }
+    }
+
+    /// The daemon's features with the workspaces of no factory.
+    fn with_no_factory() -> Arc<Mounted> {
+        let mounted = Arc::new(Mounted::default());
+        let (workspaces, _) = WorkspacesServer::start(
+            NoWorkspaces::default(),
+            SessionsInWorkspaces(Arc::clone(&mounted)),
+            MergesInReview(None),
+            "laptop".parse().unwrap(),
+            Vec::new(),
+            RunId::from_random_bits(1),
+        );
+        mounted.workspaces.get_or_init(|| workspaces);
+        mounted
+    }
+
+    fn git(directory: &Path, args: &[&str]) {
+        let ran = std::process::Command::new("git")
+            .args(args)
+            .current_dir(directory)
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+    }
+
+    /// A repository with one commit, at `main` in the directory. It says who I am itself, as making a branch asks for
+    /// that and a machine need not know it.
+    fn repository(directory: &Path) -> PathBuf {
+        let main = directory.canonicalize().unwrap().join("main");
+        std::fs::create_dir_all(main.join("src")).unwrap();
+        std::fs::write(main.join("src/lib.rs"), "").unwrap();
+        git(&main, &["init", "--quiet"]);
+        git(&main, &["config", "user.name", "Me"]);
+        git(&main, &["config", "user.email", "me@example.com"]);
+        git(&main, &["add", "."]);
+        git(&main, &["commit", "--quiet", "-m", "one"]);
+        main
+    }
+
+    fn sessions_in(directory: &Path) -> MachineSessions<InTest, GitCheckouts> {
+        let records = directory.join("sessions");
+        let client = move |git| {
+            Client::new(InTest {
+                config: Config::default(),
+                registry: SessionFiles::open(records.clone()).unwrap(),
+                pty: MockPtyBackend::new(),
+                git,
+            })
+        };
+        let machine = Arc::new(client(None));
+        let client_in = move |repository: &Path| {
+            let opened = GitoxideBackend::open(Some(&repository.into()), HashMap::new());
+            Ok(client(Some(opened.map_err(|error| error.to_string())?)))
+        };
+        MachineSessions::new(machine, Arc::new(client_in), GitCheckouts)
+    }
+
+    fn start(
+        directory: PathBuf,
+        prompt: &str,
+        branch: Option<&str>,
+    ) -> api::StartSessionInWorktree {
+        api::StartSessionInWorktree {
+            directory,
+            prompt: Some(prompt.to_owned()),
+            branch: branch.map(Into::into),
+        }
+    }
+
+    fn end(id: &SessionId, lose: Option<api::WorkToLose>) -> api::EndSessionWithWorktree {
+        api::EndSessionWithWorktree {
+            id: id.clone(),
+            caller: None,
+            lose,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_worktree_is_made_next_to_the_one_i_am_in_and_goes_with_what_i_agreed_to_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = repository(dir.path());
+        let sessions = sessions_in(dir.path()).next_to(with_no_factory());
+
+        let started = sessions
+            .start_in_worktree(start(main.join("src"), "the login", Some("feature/login")))
+            .await
+            .unwrap();
+        let worktree = started.directory.clone();
+        std::fs::write(worktree.join("notes"), "").unwrap();
+        // The commit of a repository with no remote is on none.
+        let Err(EndSessionError::WorkWouldBeLost { lose, .. }) =
+            sessions.end_with_worktree(end(&started.id, None)).await
+        else {
+            panic!("the work would be lost");
+        };
+        std::fs::write(worktree.join("more"), "").unwrap();
+        let more = sessions
+            .end_with_worktree(end(&started.id, Some((*lose).clone())))
+            .await;
+        std::fs::remove_file(worktree.join("more")).unwrap();
+        let was_there = worktree.is_dir();
+        let ended = sessions
+            .end_with_worktree(end(&started.id, Some((*lose).clone())))
+            .await;
+
+        assert_eq!(worktree, main.with_file_name("feature-login"));
+        assert_eq!(started.branch.as_deref(), Some("feature/login"));
+        assert_eq!((lose.uncommitted, lose.unpushed), (1, 1));
+        assert!(matches!(
+            more,
+            Err(EndSessionError::WorkWouldBeLost { lose, .. }) if lose.uncommitted == 2
+        ));
+        assert!(was_there);
+        assert!(ended.is_ok(), "{ended:?}");
+        assert!(!worktree.exists());
+        assert!(main.join("src/lib.rs").exists());
+        assert!(sessions.list().await.unwrap().sessions.is_empty());
+    }
+
+    fn head_of(directory: &Path) -> String {
+        let mut git = std::process::Command::new("git");
+        git.args(["rev-parse", "HEAD"]).current_dir(directory);
+        let hash = String::from_utf8(git.output().unwrap().stdout).unwrap();
+        hash.trim().to_owned()
+    }
+
+    #[tokio::test]
+    async fn commits_that_the_forge_merged_where_the_worktree_is_are_no_work_and_files_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = repository(dir.path());
+        let mounted = with_no_factory();
+        let feed = MemoryFeed::new(forge(), []);
+        mounted.review.get_or_init(|| review_with(feed.clone()));
+        let sessions = sessions_in(dir.path()).next_to(mounted);
+        let started = sessions
+            .start_in_worktree(start(main, "the login", Some("login")))
+            .await
+            .unwrap();
+        let worktree = started.directory.clone();
+        let origin = "git@example.com:acme/widgets.git";
+        git(&worktree, &["remote", "add", "origin", origin]);
+        let merge = |number: u64, head: &str| {
+            let change = ChangeId {
+                repository: "example.com/acme/widgets".parse().unwrap(),
+                branch: "login".parse().unwrap(),
+            };
+            let merged = MergedPullRequest {
+                number: PullRequestNumber::new(number).unwrap(),
+                head: CommitId::new(head).unwrap(),
+                at: nine(),
+            };
+            feed.merge(change, merged);
+        };
+        let lost = async || match sessions.end_with_worktree(end(&started.id, None)).await {
+            Err(EndSessionError::WorkWouldBeLost { lose, .. }) => (lose.uncommitted, lose.unpushed),
+            other => panic!("the work would be lost: {other:?}"),
+        };
+
+        let not_merged = lost().await;
+        merge(12, &"e".repeat(40));
+        let merged_elsewhere = lost().await;
+        merge(13, &head_of(&worktree));
+        std::fs::write(worktree.join("notes"), "").unwrap();
+        let with_a_file = lost().await;
+        std::fs::remove_file(worktree.join("notes")).unwrap();
+        let ended = sessions.end_with_worktree(end(&started.id, None)).await;
+
+        assert_eq!(not_merged, (0, 1));
+        assert_eq!(merged_elsewhere, (0, 1));
+        assert_eq!(with_a_file, (1, 0));
+        assert!(ended.is_ok(), "{ended:?}");
+        assert!(!worktree.exists());
+    }
+
+    /// Longer than [`soon`] waits, all told, and not for ever.
+    const A_WHILE: Duration = Duration::from_mins(2);
+
+    async fn soon<T>(work: impl Future<Output = T>) -> T {
+        let done = tokio::time::timeout(Duration::from_secs(20), work).await;
+        done.expect("it is done in time")
+    }
+
+    #[tokio::test]
+    async fn other_sessions_open_while_a_worktree_goes_and_none_starts_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = repository(dir.path());
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        let mounted = with_no_factory();
+        let feed = MemoryFeed::new(forge(), []);
+        mounted.review.get_or_init(|| review_with(feed.clone()));
+        // The forge keeps it waiting, as a slow disk would, until the test lets it answer. When the test fails before
+        // that, the worktree lets go of its thread in the end.
+        let sessions = sessions_in(dir.path()).waiting_for_a_forge(A_WHILE);
+        let sessions = Arc::new(sessions.next_to(mounted));
+        let plain = |directory| api::StartSession {
+            directory,
+            place: None,
+            name: None,
+            prompt: None,
+        };
+        let other = sessions.start(plain(elsewhere)).await.unwrap();
+        let going = sessions
+            .start_in_worktree(start(main, "the login", Some("login")))
+            .await
+            .unwrap();
+        let origin = "git@example.com:acme/widgets.git";
+        git(&going.directory, &["remote", "add", "origin", origin]);
+        feed.hold_answers();
+        let ending = tokio::spawn({
+            let (sessions, end) = (Arc::clone(&sessions), end(&going.id, None));
+            async move { sessions.end_with_worktree(end).await }
+        });
+        soon(async {
+            while feed.asked_after().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+
+        let open = sessions.open(api::OpenTerminal {
+            of: api::TerminalOf::Session { id: other.id },
+            client: None,
+        });
+        let opened = soon(open).await;
+        let in_it = soon(sessions.start(plain(going.directory.clone()))).await;
+        feed.answer();
+        let refused = soon(ending).await.unwrap();
+        let once_it_stays = sessions.start(plain(going.directory)).await;
+
+        assert_eq!(opened, Ok(api::Opened::Shown));
+        assert!(matches!(
+            in_it,
+            Err(api::StartSessionError::DirectoryUnusable { .. })
+        ));
+        assert!(matches!(
+            refused,
+            Err(EndSessionError::WorkWouldBeLost { .. })
+        ));
+        assert!(once_it_stays.is_ok(), "{once_it_stays:?}");
+    }
+
+    /// A forge that never answers.
+    struct Silent;
+
+    impl Merges for Silent {
+        async fn merged_at(&self, _: &BranchAt) -> MergedAt {
+            std::future::pending().await
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn commits_are_work_when_the_forge_does_not_answer_in_time() {
+        let work = WorkAt {
+            path: "/git/one".into(),
+            is_there: true,
+            repository: Some("example.com/acme/widgets".parse().unwrap()),
+            branch: Some("login".parse().unwrap()),
+            head: Some(HeadAt {
+                commit: "a".repeat(40),
+                unpushed: 1,
+            }),
+            work: Work {
+                unpushed: 1,
+                ..Work::default()
+            },
+            nested: Vec::new(),
+            worktrees: BTreeSet::new(),
+        };
+
+        assert_eq!(merged_head(&Silent, &work, MERGED_WITHIN).await, None);
+    }
+
+    #[tokio::test]
+    async fn another_repository_in_the_worktree_is_named_before_it_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = repository(dir.path());
+        let sessions = sessions_in(dir.path()).next_to(with_no_factory());
+        let started = sessions
+            .start_in_worktree(start(main, "the login", Some("login")))
+            .await
+            .unwrap();
+        let nested = repository(&started.directory);
+
+        let refused = sessions.end_with_worktree(end(&started.id, None)).await;
+
+        assert!(matches!(
+            refused,
+            Err(EndSessionError::WorkWouldBeLost { lose, .. })
+                if lose.nested.iter().any(|it| it.path == nested)
+        ));
+        assert!(nested.exists());
+    }
+
+    #[tokio::test]
+    async fn no_worktree_goes_while_the_workspaces_do_not_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = repository(dir.path());
+        let sessions = sessions_in(dir.path());
+        let started = sessions
+            .start_in_worktree(start(main, "the login", Some("login")))
+            .await
+            .unwrap();
+
+        let refused = sessions.end_with_worktree(end(&started.id, None)).await;
+
+        assert!(matches!(
+            refused,
+            Err(EndSessionError::WorktreeStays { .. })
+        ));
+        assert!(started.directory.is_dir());
+    }
+
+    #[tokio::test]
+    async fn a_worktree_that_cannot_be_made_is_refused_and_nothing_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = repository(dir.path());
+        let sessions = sessions_in(dir.path());
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+
+        for refused in [
+            start(elsewhere, "the login", None),
+            start(main.clone(), " ", None),
+        ] {
+            let not_made = sessions.start_in_worktree(refused).await;
+            assert!(matches!(
+                not_made,
+                Err(api::StartSessionError::WorktreeNotMade { .. })
+            ));
+        }
+        assert!(sessions.list().await.unwrap().sessions.is_empty());
+    }
+}

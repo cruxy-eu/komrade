@@ -165,7 +165,8 @@ impl SessionsContext for Told {
         Ok(session)
     }
 
-    async fn end(&self, id: SessionId, caller: Option<Caller>) -> Result<Session, EndSessionError> {
+    async fn end(&self, end: EndSession) -> Result<Session, EndSessionError> {
+        let EndSession { id, caller, .. } = end;
         *self.caller.lock().unwrap() = caller;
         let held = self.find(&id).ok_or(EndSessionError::UnknownSession)?;
         self.change(SessionListChange::SessionRemoved { id });

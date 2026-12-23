@@ -5945,8 +5945,10 @@ dependencies = [
 name = "komrade"
 version = "0.1.0"
 dependencies = [
+ "backon",
  "chrono",
  "clap",
+ "exn",
  "gethostname",
  "humantime-serde",
  "komrade-api-client",
@@ -5954,6 +5956,7 @@ dependencies = [
  "komrade-session-picker",
  "komrade-store-sqlite",
  "komrade_archive_sqlite",
+ "komrade_control_api",
  "komrade_control_client",
  "komrade_control_server",
  "komrade_daemon",
@@ -5973,8 +5976,11 @@ dependencies = [
  "komrade_review_github",
  "komrade_review_server",
  "komrade_session",
+ "komrade_sessions_api",
+ "komrade_sessions_client",
  "komrade_tmux",
  "komrade_workspaces",
+ "komrade_workspaces_api",
  "komrade_workspaces_client",
  "komrade_workspaces_git",
  "komrade_workspaces_server",
@@ -6290,6 +6296,7 @@ dependencies = [
  "komrade_workspaces",
  "komrade_workspaces_api",
  "komrade_workspaces_client",
+ "komrade_workspaces_git",
  "komrade_workspaces_server",
  "rand 0.10.3",
  "serde",

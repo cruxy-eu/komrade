@@ -2,22 +2,21 @@
 //!
 //! It asks the local daemon, through the feature `workspaces` of its control plane.
 
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use clap::Args;
-use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError};
 use komrade_machine::prelude::*;
 use komrade_workspaces_client::{
-    AdoptWorktree, AdoptWorktreeError, Workspace, WorkspaceName, WorkspacesClient, WorktreeKind,
+    AdoptWorktree, AdoptWorktreeError, ForgetWorkspace, WorkspaceAddress, WorkspaceName,
 };
 
 use crate::cmd::CmdError;
-use crate::cmd::local_daemon::{daemon_socket, no_daemon};
-
-/// How long the daemon may take: it searches the directory of a factory for a worktree that it does not know, and
-/// that is as slow as the disk.
-const REQUEST_TIMEOUT: Duration = Duration::from_hours(1);
+use crate::cmd::end_workspace::{How, Outcome, WhenSomethingIsLost, end_workspace};
+use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
+use crate::cmd::tmux::Here;
+use crate::cmd::workspace_list::{Named, line, named};
+use crate::prompt;
 
 /// Arguments for `komrade workspace adopt`.
 #[derive(Args)]
@@ -30,9 +29,48 @@ pub struct WorkspaceAdoptArgs {
     #[arg(long)]
     pub name: Option<String>,
 
-    /// The daemon's Unix socket [default: $XDG_RUNTIME_DIR/komrade/daemon.sock]
-    #[arg(long, env = "KOMRADE_SOCKET")]
-    pub socket: Option<PathBuf>,
+    #[command(flatten)]
+    pub daemon: SocketArgs,
+}
+
+/// Arguments for `komrade workspace archive`.
+#[derive(Args)]
+pub struct WorkspaceArchiveArgs {
+    #[command(flatten)]
+    pub workspace: WorkspaceArg,
+}
+
+/// Arguments for `komrade workspace rm`.
+#[derive(Args)]
+pub struct WorkspaceRmArgs {
+    #[command(flatten)]
+    pub workspace: WorkspaceArg,
+
+    /// Do not ask, also when work would be lost or a worktree is forgotten
+    #[arg(short, long)]
+    pub force: bool,
+}
+
+/// Arguments for `komrade workspace forget`.
+#[derive(Args)]
+pub struct WorkspaceForgetArgs {
+    /// The workspace, by its address, as `kp/0.19/authz`
+    pub workspace: WorkspaceAddress,
+
+    #[command(flatten)]
+    pub daemon: SocketArgs,
+}
+
+/// Which workspace a command is about.
+#[derive(Args)]
+pub struct WorkspaceArg {
+    /// The workspace: its address, as `kp/0.19/authz`, `.` for the one I am in, or words of its name, its branch or
+    /// its prompt
+    #[arg(required = true, num_args = 1..)]
+    pub workspace: Vec<String>,
+
+    #[command(flatten)]
+    pub daemon: SocketArgs,
 }
 
 /// Adopt a worktree as a workspace.
@@ -45,20 +83,109 @@ pub async fn workspace_adopt(args: WorkspaceAdoptArgs) -> Result<(), CmdError> {
         })
         .transpose()?;
     let path = worktree_around(&args.path)?;
-    let socket = daemon_socket(args.socket)?;
-    let configuration = ControlClientConfiguration {
-        request_timeout: REQUEST_TIMEOUT,
-        ..ControlClientConfiguration::new(socket.clone())
-    };
-    let control = ControlClient::new(configuration)
-        .or_raise(|| CmdError::failed("Failed to create the client of the daemon"))?;
-    let adopted = WorkspacesClient::new(control)
+    let daemon = ControlPlane::at(args.daemon)?;
+    let adopted = daemon
+        .workspaces()
         .adopt_worktree(AdoptWorktree { path, name })
         .await
-        .map_err(|error| unsent(&socket, &error))?;
+        .map_err(|error| daemon.unsent(&error))?;
     match adopted {
         Ok(workspace) => println!("Adopted {}", line(&workspace)),
         Err(refused) => bail!(CmdError::failed(refusal(&refused))),
+    }
+    Ok(())
+}
+
+/// Archive a workspace: its worktrees go, and its branches and its record stay.
+pub async fn workspace_archive(args: WorkspaceArchiveArgs) -> Result<(), CmdError> {
+    let caller = Here::find().map(|here| here.of_workspaces());
+    end(args.workspace, How::Archive { caller }, None).await
+}
+
+/// Remove a workspace.
+pub async fn workspace_rm(args: WorkspaceRmArgs) -> Result<(), CmdError> {
+    let caller = Here::find().map(|here| here.of_workspaces());
+    let force = args.force.then_some(WhenSomethingIsLost::LoseIt);
+    end(args.workspace, How::Remove { caller }, force).await
+}
+
+/// Ends the workspace that `of` names. Without `when`, whoever is there is asked.
+async fn end(
+    of: WorkspaceArg,
+    how: How,
+    when: Option<WhenSomethingIsLost>,
+) -> Result<(), CmdError> {
+    let daemon = ControlPlane::at(of.daemon)?;
+    let here = std::env::current_dir()
+        .and_then(|here| here.canonicalize())
+        .or_raise(|| CmdError::failed("The directory you are in cannot be read"))?;
+    let words = of.workspace.join(" ");
+    let named = named(&daemon.tree().await?, &words, &here)?;
+    let in_terminal = std::io::stdin().is_terminal();
+    let workspace = match named {
+        Named::Exactly(workspace) => workspace,
+        Named::Loosely(workspace) => {
+            if when.is_none() {
+                if !in_terminal {
+                    bail!(CmdError::failed(format!(
+                        "`{words}` means `{workspace}`: name it so, as there is no terminal to ask in."
+                    )));
+                }
+                if !prompt::confirm(&format!(
+                    "`{words}` is `{workspace}`. Is it to be {}?",
+                    how.done()
+                )) {
+                    println!("Aborted.");
+                    return Ok(());
+                }
+            }
+            workspace
+        }
+    };
+    let when = when.unwrap_or_else(|| match Here::find() {
+        _ if in_terminal => WhenSomethingIsLost::AskInTerminal,
+        Some(here) => WhenSomethingIsLost::AskInPopup { here },
+        None => WhenSomethingIsLost::Refuse,
+    });
+    match end_workspace(&daemon, &workspace, &how, when).await? {
+        Outcome::Ended(ended) => {
+            println!("The workspace `{workspace}` is {}.", how.done());
+            for merged in &ended.merged {
+                println!(
+                    "The commits of `{}` were merged with #{}.",
+                    merged.path.display(),
+                    merged.pull_request
+                );
+            }
+            for path in &ended.nothing_at {
+                println!("Nothing was found at `{}`.", path.display());
+            }
+        }
+        Outcome::NotKnown { reason } => bail!(CmdError::failed(reason)),
+        Outcome::Spared => println!("The workspace `{workspace}` stays."),
+        Outcome::IsClone => bail!(CmdError::failed(format!(
+            "The workspace `{workspace}` is a clone itself, and every branch would go with it. It stays."
+        ))),
+    }
+    Ok(())
+}
+
+/// Drop the record of a workspace that cannot be read.
+pub async fn workspace_forget(args: WorkspaceForgetArgs) -> Result<(), CmdError> {
+    let daemon = ControlPlane::at(args.daemon)?;
+    let forgotten = daemon
+        .workspaces()
+        .forget_workspace(ForgetWorkspace {
+            workspace: args.workspace,
+        })
+        .await
+        .map_err(|error| daemon.unsent(&error))?;
+    match forgotten {
+        Ok(forgotten) => println!(
+            "Forgot `{}`. Its directory is as it was.",
+            forgotten.workspace
+        ),
+        Err(refused) => bail!(CmdError::failed(refused.to_string())),
     }
     Ok(())
 }
@@ -100,23 +227,6 @@ fn is_submodule(directory: &Path) -> bool {
         })
 }
 
-/// One line of a workspace: its address, its directory, and what it has checked out.
-fn line(workspace: &Workspace) -> String {
-    let mut line = workspace.address.to_string();
-    if let Some(directory) = &workspace.directory {
-        line.push_str(&format!("  {}", directory.display()));
-    }
-    for worktree in &workspace.worktrees {
-        if let Some(branch) = &worktree.branch {
-            line.push_str(&format!("  {branch}"));
-        }
-        if worktree.kind == WorktreeKind::Clone {
-            line.push_str("  (the clone itself)");
-        }
-    }
-    line
-}
-
 /// Why the worktree was not adopted, with what to do about it.
 fn refusal(refused: &AdoptWorktreeError) -> String {
     match refused {
@@ -139,25 +249,9 @@ fn refusal(refused: &AdoptWorktreeError) -> String {
     }
 }
 
-/// What a failure to reach the workspaces of the daemon on `socket` is, in words.
-fn unsent(socket: &Path, error: &SendError) -> CmdError {
-    match error {
-        SendError::Unreachable => no_daemon(socket),
-        SendError::NotServed { .. } => CmdError::failed(
-            "The daemon is older than this command and does not serve workspaces. Start it again with this komrade.",
-        ),
-        SendError::Unavailable { .. } => {
-            CmdError::failed("The daemon runs, but its workspaces do not. Its log says why.")
-        }
-        error => CmdError::failed(error.to_string()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
-
-    use komrade_workspaces_client::{Placement, Worktree};
 
     use super::*;
 
@@ -214,54 +308,6 @@ mod tests {
         assert_eq!(around(fix.clone()), fix);
     }
 
-    #[test]
-    fn a_line_names_the_worktree_that_was_adopted_and_says_when_it_is_the_clone() {
-        let worktree = |kind| Worktree {
-            path: "/git/kp/0.19/authz".into(),
-            kind,
-            repository: None,
-            branch: Some("feat/authz".parse().unwrap()),
-        };
-        let workspace = |kind| Workspace {
-            address: "kp/0.19/authz".parse().unwrap(),
-            title: "authz".into(),
-            prompt: None,
-            placement: Placement::Anywhere,
-            machine: "laptop".parse().unwrap(),
-            directory: Some("/git/kp/0.19/authz".into()),
-            parent: None,
-            first_session: None,
-            repositories: vec![],
-            worktrees: vec![worktree(kind)],
-            archived_at: None,
-            unfinished: None,
-        };
-
-        assert_eq!(
-            line(&workspace(WorktreeKind::Linked)),
-            "kp/0.19/authz  /git/kp/0.19/authz  feat/authz"
-        );
-        assert_eq!(
-            line(&workspace(WorktreeKind::Clone)),
-            "kp/0.19/authz  /git/kp/0.19/authz  feat/authz  (the clone itself)"
-        );
-    }
-
-    #[test]
-    fn an_older_daemon_and_one_without_workspaces_are_said_apart() {
-        let said = |error| unsent(Path::new("/run/k.sock"), &error).to_string();
-        let feature = "workspaces";
-
-        let older = said(SendError::NotServed {
-            feature,
-            operation: "adopt-worktree",
-        });
-        let without = said(SendError::Unavailable { feature });
-
-        assert!(older.starts_with("The daemon is older"), "{older}");
-        assert!(without.starts_with("The daemon runs, but"), "{without}");
-    }
-
     #[tokio::test]
     async fn fails_clearly_when_no_daemon_is_running() {
         let dir = tempfile::tempdir().unwrap();
@@ -270,7 +316,7 @@ mod tests {
         let error = workspace_adopt(WorkspaceAdoptArgs {
             path: dir.path().into(),
             name: None,
-            socket: Some(dir.path().join("daemon.sock")),
+            daemon: Some(dir.path().join("daemon.sock")).into(),
         })
         .await
         .unwrap_err();

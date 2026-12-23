@@ -3,11 +3,12 @@
 use std::path::PathBuf;
 
 use komrade_control_api::{AnyOperation, Operation};
-use komrade_kernel::{SessionId, SessionName};
+use komrade_kernel::{SessionId, SessionName, WorkspaceAddress};
 use serde::{Deserialize, Serialize};
 
 use crate::Sessions;
 use crate::list::{Place, Session};
+use crate::made_worktree::{EndSessionWithWorktree, StartSessionInWorktree, WorkToLose};
 use crate::names::{ClientName, TerminalName};
 
 /// Every operation of the sessions, as the server reads it.
@@ -15,8 +16,10 @@ use crate::names::{ClientName, TerminalName};
 #[serde(tag = "operation", rename_all = "kebab-case")]
 pub enum SessionsOperation {
     StartSession(StartSession),
+    StartSessionInWorktree(StartSessionInWorktree),
     RenameSession(RenameSession),
     EndSession(EndSession),
+    EndSessionWithWorktree(EndSessionWithWorktree),
     PruneSessions(PruneSessions),
     StartTerminal(StartTerminal),
     StartShell(StartShell),
@@ -27,8 +30,10 @@ pub enum SessionsOperation {
 impl AnyOperation for SessionsOperation {
     const NAMES: &'static [&'static str] = &[
         StartSession::NAME,
+        StartSessionInWorktree::NAME,
         RenameSession::NAME,
         EndSession::NAME,
+        EndSessionWithWorktree::NAME,
         PruneSessions::NAME,
         StartTerminal::NAME,
         StartShell::NAME,
@@ -82,7 +87,7 @@ impl Operation for RenameSession {
     type Error = RenameSessionError;
 }
 
-/// `end-session`: end the session `id`, with what runs in it. Its directory stays, also when it is a worktree.
+/// `end-session`: end the session `id`, with what runs in it. Its directory stays.
 /// Answered with the session as it was.
 ///
 /// `{ "operation": "end-session", "id": "a1b2c3d4" }`
@@ -282,6 +287,9 @@ pub enum StartSessionError {
     /// The directory is no absolute path, or no directory is there.
     #[error("no session starts in `{directory}`: {reason}", directory = directory.display())]
     DirectoryUnusable { directory: PathBuf, reason: String },
+    /// No session started.
+    #[error("the worktree was not made: {reason}")]
+    WorktreeNotMade { reason: String },
     /// Its tmux session could not be started, or the session could not be kept.
     #[error("the session did not start: {reason}")]
     NotStarted { reason: String },
@@ -323,6 +331,22 @@ pub enum EndSessionError {
     /// start one by hand.
     #[error("the tmux session `{terminal}` did not end, and its session is forgotten: {reason}")]
     TerminalLeftForgotten { terminal: String, reason: String },
+    /// Its worktree holds what I did not agree to lose. Nothing went, and nothing ended.
+    #[error("work would be lost with `{}`", directory.display())]
+    WorkWouldBeLost {
+        directory: PathBuf,
+        /// All of it, to be agreed to as it is.
+        lose: Box<WorkToLose>,
+    },
+    /// Its worktree goes with the workspace alone. Nothing ended.
+    #[error("its worktree is the workspace `{workspace}`, and goes with that")]
+    InWorkspace { workspace: WorkspaceAddress },
+    /// Other sessions live in its worktree, by their tmux sessions. Nothing ended.
+    #[error("other sessions live in its worktree: {}; end them first", terminals.join(", "))]
+    HoldsSessions { terminals: Vec<String> },
+    /// Its worktree was not removed, whatever I agree to. The session goes on.
+    #[error("the worktree `{}` was not removed: {reason}", directory.display())]
+    WorktreeStays { directory: PathBuf, reason: String },
 }
 
 /// Why not every session that was named and whose directory is gone was pruned.

@@ -27,6 +27,7 @@
 //! ```
 
 mod list;
+mod made_worktree;
 mod names;
 mod operation;
 
@@ -36,6 +37,9 @@ pub use komrade_kernel::{KomradeName, SessionId, SessionName, WorkspaceAddress};
 
 pub use list::{
     Place, Session, SessionList, SessionListChange, Terminal, TerminalState, Timestamp, Window,
+};
+pub use made_worktree::{
+    EndSessionWithWorktree, NestedRepository, StartSessionInWorktree, WorkToLose,
 };
 pub use names::{ClientName, ClientNameError, TerminalName, TerminalNameError};
 pub use operation::{

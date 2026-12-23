@@ -333,7 +333,7 @@ pub enum RemoveFactoryError {
     UnknownFactory { name: FactoryName },
     /// Workspaces are left in it that are neither archived nor a clone.
     #[error(
-        "the factory `{factory}` still has workspaces, and no command archives or removes one yet: {}",
+        "the factory `{factory}` still has workspaces, which `komrade workspace archive` or `komrade workspace rm` takes away first: {}",
         listed(workspaces)
     )]
     HasWorkspaces {

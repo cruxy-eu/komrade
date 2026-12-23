@@ -195,6 +195,13 @@ const RUN: RunId = RunId::from_random_bits(0x9f86_d081_884c_7d65);
 /// How long a test waits for something that happens at once.
 const PATIENCE: Duration = Duration::from_secs(5);
 
+/// What `wait` gives, which a test does not wait for without an end.
+async fn soon<T>(wait: impl Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(60), wait)
+        .await
+        .expect("it comes in time")
+}
+
 /// The server side of the feature of the tests. A clone is the same feature.
 #[derive(Clone)]
 struct NotesServer {
@@ -720,13 +727,6 @@ mod followers {
         running.notes.wait_for_followers(0).await;
     }
 
-    /// What `wait` gives, which a test does not wait for without an end.
-    async fn soon<T>(wait: impl Future<Output = T>) -> T {
-        tokio::time::timeout(Duration::from_secs(60), wait)
-            .await
-            .expect("it comes in time")
-    }
-
     /// A client of the same daemon whose streams may be silent for `limit`.
     fn with_silence_limit(running: &Running, limit: Duration) -> ControlClient {
         ControlClient::new(ControlClientConfiguration {
@@ -737,7 +737,7 @@ mod followers {
     }
 
     #[tokio::test]
-    async fn a_stream_that_brings_nothing_for_the_silence_limit_ends_as_unreachable() {
+    async fn a_stream_that_brings_nothing_for_the_silence_limit_ends_without_an_answer() {
         let configuration = ControlServerConfiguration {
             ping_interval: PingInterval::new(Duration::from_secs(3600)).expect("an interval"),
             ..ControlServerConfiguration::default()
@@ -749,7 +749,7 @@ mod followers {
         soon(stream.next()).await.expect("the snapshot");
 
         let error = soon(stream.next()).await.expect_err("the daemon is silent");
-        assert_eq!(*error, StreamError::Unreachable);
+        assert_eq!(*error, StreamError::Unanswered);
     }
 
     #[tokio::test]
@@ -1254,5 +1254,122 @@ mod beside_another_api {
         let (status, _) = ask(&socket, "POST", "/api/unmounted/operations").await;
 
         assert_eq!(status, "HTTP/1.1 405 Method Not Allowed");
+    }
+}
+
+mod without_an_answer {
+    use super::*;
+
+    /// A client that waits for a moment only, and the socket it speaks to.
+    fn hasty(directory: &TempDir) -> (ControlClient, std::path::PathBuf) {
+        let socket = directory.path().join("daemon.sock");
+        let mut configuration = ControlClientConfiguration::new(socket.clone());
+        configuration.request_timeout = Duration::from_millis(100);
+        let client = ControlClient::new(configuration).expect("a client");
+        (client, socket)
+    }
+
+    const UNANSWERED: SendError = SendError::Unanswered {
+        feature: "notes",
+        operation: "add-note",
+    };
+
+    #[tokio::test]
+    async fn a_daemon_that_does_not_run_was_asked_nothing() {
+        let directory = tempfile::tempdir().expect("a directory for the socket");
+        let (client, socket) = hasty(&directory);
+
+        let sent = soon(client.send(note("first"))).await;
+        let read = soon(client.snapshot::<Notes>()).await;
+        // The socket of a daemon that was killed stays.
+        drop(UnixListener::bind(&socket).expect("a socket"));
+        let sent_later = soon(client.send(note("first"))).await;
+
+        assert_eq!(*sent.expect_err("no daemon"), SendError::Unreachable);
+        assert_eq!(*read.expect_err("no daemon"), StreamError::Unreachable);
+        assert_eq!(*sent_later.expect_err("no daemon"), SendError::Unreachable);
+    }
+
+    #[tokio::test]
+    async fn a_daemon_that_does_not_answer_in_time_may_have_done_it() {
+        let directory = tempfile::tempdir().expect("a directory for the socket");
+        let (client, socket) = hasty(&directory);
+        // It takes connections, and nobody serves them.
+        let _listener = UnixListener::bind(&socket).expect("a socket");
+
+        let sent = soon(client.send(note("first"))).await;
+        let read = soon(client.snapshot::<Notes>()).await;
+
+        assert_eq!(*sent.expect_err("no answer"), UNANSWERED);
+        assert_eq!(*read.expect_err("no answer"), StreamError::Unanswered);
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_breaks_may_have_done_it() {
+        let directory = tempfile::tempdir().expect("a directory for the socket");
+        let (client, socket) = hasty(&directory);
+        let listener = UnixListener::bind(&socket).expect("a socket");
+        tokio::spawn(async move {
+            while let Ok((mut connection, _)) = listener.accept().await {
+                let mut asked = [0; 16];
+                let _ = tokio::io::AsyncReadExt::read(&mut connection, &mut asked).await;
+            }
+        });
+
+        let sent = soon(client.send(note("first"))).await;
+
+        assert_eq!(*sent.expect_err("no answer"), UNANSWERED);
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_opens_and_says_nothing_is_not_waited_for() {
+        let directory = tempfile::tempdir().expect("a directory for the socket");
+        let (client, socket) = hasty(&directory);
+        let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+        plane
+            .mount(Speechless::default())
+            .expect("the feature mounts");
+        let _server = ControlServer::start(plane, UnixListener::bind(&socket).expect("a socket"));
+
+        let read = soon(client.snapshot::<Notes>()).await;
+
+        assert_eq!(*read.expect_err("no snapshot"), StreamError::Unanswered);
+    }
+
+    #[tokio::test]
+    async fn the_snapshot_is_the_live_state_as_it_is_now() {
+        let running = start(ControlServerConfiguration::default());
+        running.notes.add(note("first")).expect("a new note");
+
+        let read = soon(running.client.snapshot::<Notes>())
+            .await
+            .expect("a state");
+
+        assert_eq!(read.notes, notes(&["first"]));
+        running.notes.wait_for_followers(0).await;
+    }
+
+    /// The feature of the tests, whose live state never comes.
+    #[derive(Default)]
+    struct Speechless {
+        publisher: Publisher<NoteChange>,
+    }
+
+    impl FeatureServer for Speechless {
+        type Feature = Notes;
+
+        async fn carry_out(&self, _: NoteOperation) -> Reply {
+            std::future::pending().await
+        }
+
+        async fn snapshot(&self) -> exn::Result<Snapshot<NoteState>, SnapshotError> {
+            std::future::pending().await
+        }
+
+        fn publisher(&self) -> &Publisher<NoteChange> {
+            &self.publisher
+        }
+
+        fn followers_changed(&self, _: usize) {}
     }
 }

@@ -27,6 +27,10 @@ komrade session start --switch fixing api login-bug
 # Override branch name
 komrade session start --branch feature/my-branch some description
 
+# In a directory that is in no repository: a tmux session there, no worktree
+# (this, and the commands below about sessions, need a running daemon)
+komrade session start --switch
+
 # Switch to a session (attaches when outside tmux)
 komrade session open login-bug
 
@@ -72,6 +76,15 @@ komrade session prune
 
 # Preview what would be pruned without removing
 komrade session prune --dry-run
+
+# Make a worktree a workspace of its factory, and list the workspaces
+komrade workspace adopt
+komrade workspace list
+
+# Remove the workspace you are in, or archive it and keep its record. It asks
+# before work is lost, and the branches stay
+komrade workspace rm .
+komrade workspace archive .
 
 # View current configuration and config file locations
 komrade config view

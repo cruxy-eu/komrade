@@ -1,9 +1,10 @@
 use crate::cmd::CmdError;
-use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
+use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
+use crate::cmd::sessions::{dir_name, short_id};
 use crate::fmt::table::Table;
 use clap::Args;
 use komrade_machine::prelude::*;
-use komrade_machine::{PruneSessionsError, PruneSessionsOpts};
+use komrade_sessions_client::{PruneSessions, Session, TerminalState};
 
 /// Arguments for the prune command.
 #[derive(Args)]
@@ -13,53 +14,50 @@ pub struct PruneArgs {
     pub dry_run: bool,
 
     #[command(flatten)]
-    pub global: GlobalArgs,
-}
-
-impl HasGlobalArgs for PruneArgs {
-    fn global(&self) -> &GlobalArgs {
-        &self.global
-    }
+    pub daemon: SocketArgs,
 }
 
 pub async fn prune(args: PruneArgs) -> Result<(), CmdError> {
-    let client = args
-        .client()
-        .or_raise(|| CmdError::failed("Failed to create client"))?;
-    let opts = PruneSessionsOpts::default().dry_run(args.dry_run);
-    let output = match client.prune_sessions(opts).await {
-        Ok(o) => o,
-        Err(PruneSessionsError::Cancelled) => {
-            println!("Aborted.");
-            return Ok(());
-        }
-        Err(err) => bail!(CmdError::failed(err.to_string())),
-    };
-
-    if output.sessions.is_empty() {
+    let daemon = ControlPlane::at(args.daemon)?;
+    let mut stale = daemon.session_list().await?.sessions;
+    stale.retain(|session| session.state == TerminalState::Gone);
+    if stale.is_empty() {
         println!("No stale sessions found.");
         return Ok(());
     }
+    if args.dry_run {
+        print(&stale);
+        println!(
+            "\nWould prune {} session(s). Run without --dry-run to remove.",
+            stale.len()
+        );
+        return Ok(());
+    }
 
-    // Show table of stale sessions
+    let ids = stale.into_iter().map(|session| session.id).collect();
+    let pruned = daemon
+        .sessions()
+        .prune_sessions(PruneSessions { ids })
+        .await
+        .map_err(|error| daemon.unsent(&error))?;
+    match pruned {
+        Ok(pruned) => {
+            print(&pruned.sessions);
+            println!("\nPruned {} session(s).", pruned.sessions.len());
+            Ok(())
+        }
+        Err(refused) => bail!(CmdError::failed(refused.to_string())),
+    }
+}
+
+fn print(sessions: &[Session]) {
     let mut table = Table::new().headers(vec!["ID", "DIR", "BRANCH"]);
-    for session in &output.sessions {
+    for session in sessions {
         table = table.row(vec![
-            session.short_id().to_string(),
-            session.dir_name().unwrap_or("-").to_string(),
-            session.branch.clone(),
+            short_id(session).to_owned(),
+            dir_name(session).to_owned(),
+            session.branch.clone().unwrap_or_default(),
         ]);
     }
     table.print();
-
-    if output.dry_run {
-        println!(
-            "\nWould prune {} session(s). Run without --dry-run to remove.",
-            output.sessions.len()
-        );
-    } else {
-        println!("\nPruned {} session(s).", output.sessions.len());
-    }
-
-    Ok(())
 }

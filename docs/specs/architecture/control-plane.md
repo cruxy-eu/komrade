@@ -295,7 +295,7 @@ The app and the daemon are installed together, and one can still be older than t
 | `501` for an operation | It says that the daemon does not serve it yet, and goes on. |
 | `501` for the stream | It says that the daemon does not serve the feature. |
 | `501` for the stream of a subject | It says that the daemon does not serve that kind of subject yet, and shows what the live stream of the feature gives it. |
-| A message or a key it does not know | It ignores the key. A message it cannot read ends the stream with an error that says the daemon is newer. |
+| A message or a key it does not know | It ignores the key. A message it cannot read ends the stream with an error that says the daemon is of another version. |
 
 ## Over the mesh
 
@@ -661,14 +661,14 @@ The stream carries review's state to its clients, and the bus carries what happe
   A session that is not part of the workspace, with its directory in the workspace's, is named in `not-ended`, and then no session ended.
   When a session does not end, or not within 30 seconds, the answer is `not-ended` too, with the reason, and every worktree is still there.
   A tmux session that I started there by hand goes on, and the answer does not name it.
-- **`remove-workspace` takes the `caller` as `end-session` does**, when they are in a tmux session.
+- **`archive-workspace` and `remove-workspace` take the `caller` as `end-session` does**, when they are in a tmux session.
   When it is one of the workspace, it ends after the others, and its clients go to the lobby right before that.
   So whoever asks from inside still hears `consent-needed`, and that another session did not end.
   They hear nothing that comes later, because they end with their tmux session: the live state has it, as the `reason` of `unfinished`.
 - **`not-ended` lists the `worktrees` that were not removed**, when one of them stayed after the sessions had ended: that one, and those after it, which were not tried.
   It is missing when something else kept the workspace from ending.
-- **No client calls them yet**, and `komrade` has no command for them.
-  The same goes for `forget-workspace`, `remove-worktree`, `remove-clone` and `clean-build-directories`.
+- **`komrade workspace archive`, `rm` and `forget` call `archive-workspace`, `remove-workspace` and `forget-workspace`**, and `komrade stop` calls `remove-workspace`.
+  No client calls `remove-worktree`, `remove-clone` and `clean-build-directories` yet.
 - **A daemon whose fleet does not run answers `503`** to each of them: which factories there are is not known.
   It logs why, and serves everything else.
 
@@ -876,6 +876,8 @@ The live state is the sessions of the machine, sorted by ID, and next to them ev
 }
 ```
 
+A daemon from before this state sends `{}`, which is no list: a client says that the daemon is older, and never that there is no session.
+
 A `place` is a `workspace`, a `home` or `free`.
 The `state` is `live`, `down`, `gone` (its directory is gone), `unreachable` (it does not run, and its directory cannot be looked at, so its disk may be missing) or `unknown` (tmux could not be asked).
 The `name` of a session with no name of its own is what its tmux session is called.
@@ -898,7 +900,7 @@ A change that the CLI, the picker or tmux made without the daemon comes five sec
 |---|---|---|
 | `start-session` | A `directory` that is there, as an absolute path. Its `place`: when it is left out or `free`, whose the directory is, so a session is free only in a directory of no place. Its `name`, `terminal` when it is left out, with a number when that is taken. The `prompt` it is started for, when there is one. | `directory-unusable`, `not-started` |
 | `rename-session` | The `id` and the new `name`. Its tmux session is renamed with it, also while it runs. | `unknown-session`, `name-taken`, `not-renamed` |
-| `end-session` | The `id`, and the `caller` when they are in a tmux session. The directory stays. | `unknown-session`. `not-ended` when it could not be forgotten: it runs on. `terminal-left` when its tmux session did not end: the session stays, and can be ended again. `terminal-left-forgotten` when it could not be kept then either |
+| `end-session` | The `id`, and the `caller` when they are in a tmux session. The directory stays. | `unknown-session`. `not-ended` when it could not be forgotten: it runs on. `terminal-left` when its tmux session did not end: the session stays, and can be ended again. `terminal-left-forgotten` when it could not be kept then either. |
 | `prune-sessions` | The `ids` of the sessions that I saw as `gone` in the live state. It forgets those whose directory is gone still, and ends the tmux session of each that still runs. It leaves out the others, and prunes none that became gone since. | `not-pruned`, with the IDs of those that were `pruned` before one could not be forgotten or its tmux session did not end. That one stays |
 
 ```json
@@ -919,6 +921,39 @@ The daemon reads the time that the lobby greets by from its own clock, because t
   }
 }
 ```
+
+#### The worktree of a session
+
+Two operations make a worktree for a session and let it go with it: `start-session-in-worktree` and `end-session-with-worktree`.
+Both leave with the old factory, in [step D6](../plan.md#d6-the-old-factory-leaves): a worktree is a workspace then, and has the [operations of workspaces](#the-operations-of-workspaces).
+They are operations of their own and no field of `start-session` and `end-session`: an older daemon refuses an operation that it does not know, and it leaves out a field without a word.
+
+```json
+{ "operation": "start-session-in-worktree", "directory": "/home/me/git/komrade/main", "prompt": "fix the inbox", "branch": "fix/inbox" }
+{ "operation": "end-session-with-worktree", "id": "a1b2c3d4" }
+{ "operation": "end-session-with-worktree", "id": "a1b2c3d4", "lose": { "uncommitted": 2, "unpushed": 1, "only_tagged": 0, "head": "1a2b3c" } }
+```
+
+`start-session-in-worktree` makes the worktree next to the checkout around `directory`, and names the session after it.
+Its branch is named after the `prompt` when `branch` is left out.
+It refuses as `start-session` does, and with `worktree-not-made`.
+
+`end-session-with-worktree` removes the worktree that was made for the session, and then ends the session.
+It takes the `caller` as `end-session` does, and refuses as that does.
+Other sessions can be started, opened and ended meanwhile, but no session and no terminal starts in the worktree that goes.
+A session that has none, or whose directory is gone, only ends.
+Nothing ends when the worktree stays:
+
+| Error | Means |
+|---|---|
+| `work-would-be-lost` | The worktree at `directory` holds what I did not agree to lose, and `lose` is all of it: the counts of `uncommitted` files, of `unpushed` commits and of those that are `only_tagged`, the commit at `head`, the `nested` repositories with the same counts, the `worktrees` elsewhere that lose their clone, and why it was `not_read`. |
+| `in-workspace` | The worktree is that of a `workspace`, and goes with that alone. |
+| `holds-sessions` | Other sessions live in it, by their `terminals`. |
+| `worktree-stays` | It cannot be removed, whatever I agree to: `reason` says why. |
+
+To agree, a client sends the operation again with `lose` as it was reported.
+The daemon looks again before it removes anything, and refuses when the worktree holds more than that.
+`unpushed` does not count the commits of a branch that its forge says [was merged](../domains/workspaces.md#the-life-of-a-workspace) at exactly the commit that is checked out.
 
 `open-terminal` shows a tmux session in my terminal: `of` names that of a session by the ID of the session, any other by its tmux name, or [my shell](../domains/sessions.md#what-the-feature-serves) in a directory by the path of that directory, which is no session.
 With a `client`, the tmux client of that name switches to it.

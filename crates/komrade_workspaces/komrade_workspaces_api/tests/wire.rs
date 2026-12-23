@@ -331,11 +331,21 @@ fn the_operations_are_read_by_their_name() {
     let unforced = ArchiveWorkspace {
         workspace: "kp/0.19/authz".parse().expect("an address"),
         consent: Consent::default(),
+        caller: None,
     };
     assert_eq!(
         serde_json::to_value(OperationRequest::new(&unforced)).expect("written"),
         json!({ "operation": "archive-workspace", "workspace": "kp/0.19/authz" })
     );
+    let from_inside = json!({
+        "workspace": "kp/0.19/authz",
+        "caller": {
+            "terminal": "kp/0.19/authz/claude",
+            "lobby": { "command": "komrade session pick", "directory": "/home/me" },
+        },
+    });
+    let read: ArchiveWorkspace = serde_json::from_value(from_inside.clone()).expect("read");
+    assert_eq!(serde_json::to_value(&read).expect("written"), from_inside);
     assert_eq!(archive, WorkspacesOperation::ArchiveWorkspace(unforced));
     assert_eq!(
         serde_json::to_value(OperationRequest::new(&adopt)).expect("written"),

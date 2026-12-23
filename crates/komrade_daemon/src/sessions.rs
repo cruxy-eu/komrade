@@ -2,13 +2,13 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, Weak};
 
 use komrade_kernel::{SessionId, WorkspaceAddress};
 use komrade_machine::{
-    Caller, Client, Context, DefaultContext, EndSessionError, Lobby, OpenSessionError,
-    OpenSessionOutput, OpenShellError, OpenTerminalError, PruneSessionsError, RenameSessionError,
-    ShowIn, StartInDirectoryError, StartInDirectoryOpts,
+    Caller, Client, Context, EndSessionError, Lobby, OpenSessionError, OpenSessionOutput,
+    OpenShellError, OpenTerminalError, PruneSessionsError, RenameSessionError, ShowIn,
+    StartInDirectoryError, StartInDirectoryOpts,
 };
 use komrade_session::{
     ClientName, EndSessionError as EndRefusal, ForgetSessionsError, OpenSessionError as Refusal,
@@ -20,30 +20,131 @@ use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::{
     EndAllError, KeepPlacesError, ListSessionsError, SessionsContext, SessionsSeen, TerminalsSeen,
 };
+use komrade_workspaces::Checkouts;
 use tokio::sync::Mutex;
+
+use crate::control::Mounted;
+use crate::made_worktrees::{ClientIn, MERGED_WITHIN, MadeWorktrees};
 
 /// The sessions of this machine, over `komrade_machine`.
 ///
 /// It opens a session as `komrade session open` does: the terminal that shows tmux switches to it, and
 /// `[terminal] focus` brings it to the front.
 /// Every call reads the records and tmux again, so what the CLI or the picker did a moment ago counts.
-pub struct MachineSessions<C: Context = DefaultContext> {
+pub struct MachineSessions<C: Context, K> {
     client: Arc<Client<C>>,
     /// Held while a session is started, opened, renamed, ended or given its place, so that two requests never hand out
-    /// one name.
+    /// one name. Never while a worktree is made or removed: that takes as long as the disk does, and everyone waits.
     changing: Arc<Mutex<()>>,
+    /// Held while a worktree is made for a session or goes with one, so that no two requests are at the same one.
+    /// Whoever takes both takes this one first.
+    at_worktrees: Arc<Mutex<()>>,
+    going: Going,
+    made: Arc<MadeWorktrees<C, K>>,
+    /// The features next to the sessions.
+    mounted: Arc<Mounted>,
 }
 
-impl<C: Context> MachineSessions<C> {
-    pub(crate) fn new(client: Arc<Client<C>>) -> Self {
-        Self {
-            client,
-            changing: Arc::default(),
-        }
+/// The worktree that goes with its session now, in which none starts meanwhile.
+#[derive(Clone, Default)]
+struct Going(Arc<std::sync::Mutex<Weak<PathBuf>>>);
+
+impl Going {
+    /// `directory` is going, until what this returns is let go.
+    fn begin(&self, directory: &Path) -> Arc<PathBuf> {
+        let going = Arc::new(resolved(directory));
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(&going);
+        going
+    }
+
+    fn is_any(&self) -> bool {
+        let going = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        going.strong_count() > 0
+    }
+
+    fn holds(&self, directory: &Path) -> bool {
+        let going = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let going = going.upgrade();
+        going.is_some_and(|going| resolved(directory).starts_with(&*going))
     }
 }
 
-impl<C: Context + Send + Sync + 'static> MachineSessions<C> {
+/// Why nothing starts in a directory that is [`Going`].
+const IS_GOING: &str = "it is being removed with its session";
+
+fn shell_in_going(directory: PathBuf) -> OpenShellError {
+    OpenShellError::DirectoryUnusable {
+        directory,
+        reason: IS_GOING.to_owned(),
+    }
+}
+
+/// Refuses to start the terminal of the session `id` again in a worktree that is `going`. One that runs is left to be
+/// shown.
+async fn check_not_going<C: Context>(
+    going: &Going,
+    client: &Client<C>,
+    id: &SessionId,
+) -> Result<(), OpenSessionError> {
+    if !going.is_any() {
+        return Ok(());
+    }
+    let now = client.sessions_now().await;
+    let now = now.map_err(|error| OpenSessionError::NotLoaded {
+        reason: error.reason,
+    })?;
+    let session = now.records().iter().find(|session| session.id == *id);
+    match session {
+        Some(session)
+            if going.holds(&session.path) && now.state_of(session) != TerminalState::Live =>
+        {
+            Err(OpenSessionError::NotAnswered {
+                reason: format!("`{}`: {IS_GOING}", session.path.display()),
+            })
+        }
+        _ => Ok(()),
+    }
+}
+
+/// `directory` with its symbolic links followed, or as it is when it cannot be looked at.
+fn resolved(directory: &Path) -> PathBuf {
+    directory
+        .canonicalize()
+        .unwrap_or_else(|_| directory.to_path_buf())
+}
+
+impl<C: Context, K: Checkouts> MachineSessions<C, K> {
+    /// Next to no workspaces yet, so it removes no worktree.
+    pub(crate) fn new(client: Arc<Client<C>>, client_in: ClientIn<C>, checkouts: K) -> Self {
+        Self {
+            client,
+            changing: Arc::default(),
+            at_worktrees: Arc::default(),
+            going: Going::default(),
+            made: Arc::new(MadeWorktrees {
+                client_in,
+                checkouts,
+                merged_within: MERGED_WITHIN,
+            }),
+            mounted: Arc::default(),
+        }
+    }
+
+    /// The same sessions, for which a forge may take `limit` to answer.
+    #[cfg(test)]
+    pub(crate) fn waiting_for_a_forge(mut self, limit: std::time::Duration) -> Self {
+        let made = Arc::get_mut(&mut self.made).expect("nobody else has them yet");
+        made.merged_within = limit;
+        self
+    }
+
+    /// The same sessions, next to the features that are `mounted`.
+    pub(crate) fn next_to(self, mounted: Arc<Mounted>) -> Self {
+        Self { mounted, ..self }
+    }
+}
+
+impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions<C, K> {
     /// Runs `work` where it may wait for tmux and the disk, or returns why it broke off.
     async fn carry_out<T, F>(
         &self,
@@ -82,7 +183,11 @@ impl<C: Context + Send + Sync + 'static> MachineSessions<C> {
     }
 }
 
-impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> {
+impl<C, K> SessionsContext for MachineSessions<C, K>
+where
+    C: Context + Send + Sync + 'static,
+    K: Checkouts + 'static,
+{
     async fn list(&self) -> Result<SessionsSeen, ListSessionsError> {
         let now = self
             .carry_out(|client| async move { client.sessions_now().await })
@@ -98,15 +203,24 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
         &self,
         start: api::StartSession,
     ) -> Result<api::Session, api::StartSessionError> {
+        let not_started = |reason| api::StartSessionError::NotStarted { reason };
         let opts = StartInDirectoryOpts {
             directory: start.directory,
             place: start.place.map_or(Place::Free, place_from),
             name: start.name,
             prompt: start.prompt,
         };
-        let not_started = |reason| api::StartSessionError::NotStarted { reason };
+        let going = self.going.clone();
         let started = self
-            .change(|client| async move { client.start_in_directory(opts).await })
+            .change(move |client| async move {
+                if going.holds(&opts.directory) {
+                    return Err(StartInDirectoryError::DirectoryUnusable {
+                        directory: opts.directory,
+                        reason: IS_GOING.to_owned(),
+                    });
+                }
+                client.start_in_directory(opts).await
+            })
             .await
             .map_err(not_started)?
             .map_err(|error| match error {
@@ -139,43 +253,85 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
         Ok(listed(&renamed.sessions, &renamed.session))
     }
 
-    async fn end(
-        &self,
-        id: SessionId,
-        caller: Option<api::Caller>,
-    ) -> Result<api::Session, api::EndSessionError> {
+    async fn end(&self, end: api::EndSession) -> Result<api::Session, api::EndSessionError> {
+        let api::EndSession { id, caller } = end;
         let caller = caller_from(caller);
-        let not_ended = |reason| api::EndSessionError::NotEnded { reason };
         // A caller in the session goes with it, and stops waiting for the answer then.
         self.change(move |client| async move {
             let before = client
                 .sessions_now()
                 .await
                 .map_err(|error| not_ended(error.reason))?;
-            let was = before
-                .records()
-                .iter()
-                .find(|session| session.id == id)
-                .map(|session| listed(&before, session))
-                .ok_or(api::EndSessionError::UnknownSession)?;
-            match client.end_session(id, caller).await {
-                Ok(_) => Ok(was),
-                Err(EndSessionError::Refused {
-                    error: EndRefusal::NotKnown { .. },
-                }) => Err(api::EndSessionError::UnknownSession),
-                Err(EndSessionError::Refused {
-                    error: EndRefusal::TerminalLeft { name, reason },
-                }) => Err(api::EndSessionError::TerminalLeft {
-                    terminal: name.to_string(),
-                    reason,
-                }),
-                Err(EndSessionError::Refused {
-                    error: EndRefusal::TerminalLeftForgotten { name, reason, .. },
-                }) => Err(api::EndSessionError::TerminalLeftForgotten {
-                    terminal: name.to_string(),
-                    reason,
-                }),
-                Err(error) => Err(not_ended(error.to_string())),
+            let was = listed(&before, known(&before, &id)?);
+            end_session(&client, id, caller).await?;
+            Ok(was)
+        })
+        .await
+        .map_err(not_ended)?
+    }
+
+    async fn start_in_worktree(
+        &self,
+        start: api::StartSessionInWorktree,
+    ) -> Result<api::Session, api::StartSessionError> {
+        let not_started = |reason| api::StartSessionError::NotStarted { reason };
+        let at_worktrees = Arc::clone(&self.at_worktrees).lock_owned().await;
+        let (made, changing) = (Arc::clone(&self.made), Arc::clone(&self.changing));
+        self.carry_out(move |client| async move {
+            let _at_worktrees = at_worktrees;
+            // No worktree is made for a session that cannot be kept.
+            let readable = client.sessions_now().await;
+            readable.map_err(|error| not_started(error.reason))?;
+            let worktree = made.make(start)?;
+            let directory = worktree.directory().to_path_buf();
+            let not_started = |reason| {
+                let directory = directory.display();
+                not_started(format!(
+                    "{reason}. The worktree that was made for it is at `{directory}`"
+                ))
+            };
+            let _changing = changing.lock().await;
+            let id = worktree.start().await.map_err(not_started)?;
+            let now = client.sessions_now().await;
+            let now = now.map_err(|error| not_started(error.reason))?;
+            let started = now.records().iter().find(|session| session.id == id);
+            started
+                .map(|session| listed(&now, session))
+                .ok_or_else(|| not_started("it ended as it started".to_owned()))
+        })
+        .await
+        .map_err(not_started)?
+    }
+
+    async fn end_with_worktree(
+        &self,
+        end: api::EndSessionWithWorktree,
+    ) -> Result<api::Session, api::EndSessionError> {
+        let api::EndSessionWithWorktree { id, caller, lose } = end;
+        let caller = caller_from(caller);
+        let at_worktrees = Arc::clone(&self.at_worktrees).lock_owned().await;
+        let (made, mounted) = (Arc::clone(&self.made), Arc::clone(&self.mounted));
+        let (changing, going) = (Arc::clone(&self.changing), self.going.clone());
+        self.carry_out(move |client| async move {
+            let _at_worktrees = at_worktrees;
+            let (before, _going) = {
+                let _changing = changing.lock().await;
+                let before = client
+                    .sessions_now()
+                    .await
+                    .map_err(|error| not_ended(error.reason))?;
+                let going = going.begin(&known(&before, &id)?.path);
+                (before, going)
+            };
+            let session = known(&before, &id)?;
+            let was = listed(&before, session);
+            made.remove(&mounted, &before, session, lose.as_ref())
+                .await?;
+            let _changing = changing.lock().await;
+            match end_session(&client, id, caller).await {
+                // Somebody else ended it while its worktree went.
+                Ok(()) | Err(api::EndSessionError::UnknownSession) => Ok(was),
+                Err(error) => Err(error),
             }
         })
         .await
@@ -227,8 +383,12 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
         &self,
         id: SessionId,
     ) -> Result<api::StartedTerminal, api::StartTerminalError> {
+        let going = self.going.clone();
         let running = self
-            .change(|client| async move { client.start_terminal(id).await })
+            .change(move |client| async move {
+                check_not_going(&going, &client, &id).await?;
+                client.start_terminal(id).await
+            })
             .await
             .map_err(|reason| api::StartTerminalError::NotStarted { reason })?
             .map_err(terminal_not_started)?;
@@ -246,8 +406,14 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
         directory: PathBuf,
     ) -> Result<api::StartedShell, api::StartShellError> {
         let not_started = |reason| api::StartShellError::NotStarted { reason };
+        let going = self.going.clone();
         let opened = self
-            .change(|client| async move { client.start_shell(directory).await })
+            .change(move |client| async move {
+                if going.holds(&directory) {
+                    return Err(shell_in_going(directory));
+                }
+                client.start_shell(directory).await
+            })
             .await
             .map_err(not_started)?
             .map_err(|error| match error {
@@ -272,9 +438,13 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
                 client: ClientName::new(client.as_str()),
             });
         let not_shown = |reason| api::OpenTerminalError::NotShown { reason };
+        let going = self.going.clone();
         match open.of {
             api::TerminalOf::Session { id } => self
-                .change(|client| async move { client.show_session(id, show_in).await })
+                .change(move |client| async move {
+                    check_not_going(&going, &client, &id).await?;
+                    client.show_session(id, show_in).await
+                })
                 .await
                 .map_err(not_shown)?
                 .map(|running| opened_as(&running.opened))
@@ -295,7 +465,12 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
                     other => not_shown(other.to_string()),
                 }),
             api::TerminalOf::Shell { directory } => self
-                .change(|client| async move { client.show_shell(directory, show_in).await })
+                .change(move |client| async move {
+                    if going.holds(&directory) {
+                        return Err(shell_in_going(directory));
+                    }
+                    client.show_shell(directory, show_in).await
+                })
                 .await
                 .map_err(not_shown)?
                 .map(|opened| match opened {
@@ -424,6 +599,44 @@ fn seen(sessions: &Sessions) -> SessionsSeen {
     SessionsSeen {
         sessions: listed,
         terminals,
+    }
+}
+
+fn not_ended(reason: String) -> api::EndSessionError {
+    api::EndSessionError::NotEnded { reason }
+}
+
+fn known<'a>(sessions: &'a Sessions, id: &SessionId) -> Result<&'a Session, api::EndSessionError> {
+    let mut records = sessions.records().iter();
+    records
+        .find(|session| session.id == *id)
+        .ok_or(api::EndSessionError::UnknownSession)
+}
+
+/// Ends the session `id`, and says why it does not end as the wire does.
+async fn end_session<C: Context>(
+    client: &Client<C>,
+    id: SessionId,
+    caller: Caller,
+) -> Result<(), api::EndSessionError> {
+    match client.end_session(id, caller).await {
+        Ok(_) => Ok(()),
+        Err(EndSessionError::Refused {
+            error: EndRefusal::NotKnown { .. },
+        }) => Err(api::EndSessionError::UnknownSession),
+        Err(EndSessionError::Refused {
+            error: EndRefusal::TerminalLeft { name, reason },
+        }) => Err(api::EndSessionError::TerminalLeft {
+            terminal: name.to_string(),
+            reason,
+        }),
+        Err(EndSessionError::Refused {
+            error: EndRefusal::TerminalLeftForgotten { name, reason, .. },
+        }) => Err(api::EndSessionError::TerminalLeftForgotten {
+            terminal: name.to_string(),
+            reason,
+        }),
+        Err(error) => Err(not_ended(error.to_string())),
     }
 }
 
@@ -570,18 +783,30 @@ pub(crate) mod tests {
     use komrade_pty::MockPtyBackend;
     use komrade_pty::PtyName;
     use komrade_session_files::SessionFiles;
+    use komrade_workspaces::MemoryCheckouts;
 
     use super::*;
 
     const SESSION: &str = "a1b2c3d4";
     const TMUX: &str = "widgets/one";
 
-    /// The sessions of a registry in a directory of the test's own, run as tmux sessions in memory, with no git
-    /// and no `[terminal] focus`.
+    /// The sessions of a registry in a directory of the test's own, run as tmux sessions in memory, with no
+    /// `[terminal] focus`.
     pub(crate) struct Sessions {
         pub(crate) config: Config,
         pub(crate) registry: SessionFiles,
         pub(crate) pty: MockPtyBackend,
+        /// The repository that worktrees are made in.
+        pub(crate) git: Option<GitoxideBackend>,
+    }
+
+    /// There is no repository to make a worktree in.
+    pub(crate) fn in_no_repository() -> ClientIn<Sessions> {
+        Arc::new(|repository| Err(format!("no `{}` in this test", repository.display())))
+    }
+
+    fn ending(id: SessionId, caller: Option<api::Caller>) -> api::EndSession {
+        api::EndSession { id, caller }
     }
 
     impl Context for Sessions {
@@ -594,7 +819,7 @@ pub(crate) mod tests {
         }
 
         fn git(&self) -> komrade_machine::Result<&GitoxideBackend, GitUnavailable> {
-            Err(GitUnavailable.into())
+            self.git.as_ref().ok_or_else(|| GitUnavailable.into())
         }
 
         fn sessions(&self) -> &SessionFiles {
@@ -609,12 +834,20 @@ pub(crate) mod tests {
             &self,
         ) -> komrade_machine::Result<WorktreeManager<'_, &GitoxideBackend>, WorktreesUnavailable>
         {
-            Err(WorktreesUnavailable.into())
+            let git = self.git.as_ref().ok_or(WorktreesUnavailable)?;
+            Ok(WorktreeManager::new(
+                git,
+                &self.config.worktree,
+                &self.config.branch,
+                None,
+            ))
         }
     }
 
+    type Machine = MachineSessions<Sessions, MemoryCheckouts>;
+
     /// The session [`SESSION`] in its worktree in `dir`, whose tmux session is [`TMUX`], alive when `pty` says so.
-    async fn machine(dir: &tempfile::TempDir, pty: MockPtyBackend) -> MachineSessions<Sessions> {
+    async fn machine(dir: &tempfile::TempDir, pty: MockPtyBackend) -> Machine {
         let worktree = dir.path().join("one");
         std::fs::create_dir(&worktree).unwrap();
         let registry = SessionFiles::open(dir.path().join("sessions")).unwrap();
@@ -631,8 +864,10 @@ pub(crate) mod tests {
             config: Config::default(),
             registry,
             pty,
+            git: None,
         };
-        MachineSessions::new(Arc::new(Client::new(context)))
+        let client = Arc::new(Client::new(context));
+        MachineSessions::new(client, in_no_repository(), MemoryCheckouts::default())
     }
 
     /// Opening the session `id` in the client that I used last.
@@ -646,7 +881,7 @@ pub(crate) mod tests {
     }
 
     /// The tmux sessions that a terminal was switched to.
-    fn switched(sessions: &MachineSessions<Sessions>) -> Vec<PtyName> {
+    fn switched(sessions: &Machine) -> Vec<PtyName> {
         sessions.client.pty().unwrap().switches()
     }
 
@@ -681,6 +916,47 @@ pub(crate) mod tests {
             assert_eq!(seen.sessions.len(), 1);
             assert_eq!(seen.sessions[0].state, api::TerminalState::Live);
         });
+    }
+
+    #[tokio::test]
+    async fn no_terminal_starts_in_a_worktree_that_is_going() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new()).await;
+        let worktree = dir.path().join("one");
+        let shell = api::OpenTerminal {
+            of: api::TerminalOf::Shell {
+                directory: worktree.clone(),
+            },
+            client: None,
+        };
+        let going = sessions.going.begin(&worktree);
+
+        let started = sessions.start_terminal(SessionId::from(SESSION)).await;
+        let opened = sessions.open(by_id(SESSION)).await;
+        let shell_started = sessions.start_shell(worktree).await;
+        let shell_opened = sessions.open(shell).await;
+        let while_it_went = sessions.client.pty().unwrap().spawns();
+        drop(going);
+        let once_it_stays = sessions.start_terminal(SessionId::from(SESSION)).await;
+
+        assert!(matches!(
+            started,
+            Err(api::StartTerminalError::NotStarted { .. })
+        ));
+        assert!(matches!(
+            opened,
+            Err(api::OpenTerminalError::NotStarted { .. })
+        ));
+        assert!(matches!(
+            shell_started,
+            Err(api::StartShellError::DirectoryUnusable { .. })
+        ));
+        assert!(matches!(
+            shell_opened,
+            Err(api::OpenTerminalError::DirectoryUnusable { .. })
+        ));
+        assert!(while_it_went.is_empty());
+        assert!(once_it_stays.is_ok(), "{once_it_stays:?}");
     }
 
     #[tokio::test]
@@ -797,7 +1073,10 @@ pub(crate) mod tests {
             })
             .await
             .unwrap();
-        let ended = sessions.end(started.id.clone(), None).await.unwrap();
+        let ended = sessions
+            .end(ending(started.id.clone(), None))
+            .await
+            .unwrap();
 
         assert_eq!(started.place, workspace);
         assert_eq!(started.prompt.as_deref(), Some("fix the login"));
@@ -970,7 +1249,7 @@ pub(crate) mod tests {
             let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
 
             let ended = sessions
-                .end(SessionId::from(SESSION), Some(in_session(inside)))
+                .end(ending(SessionId::from(SESSION), Some(in_session(inside))))
                 .await
                 .unwrap();
 
@@ -1066,7 +1345,7 @@ pub(crate) mod tests {
         pty.fail_to_kill(&PtyName::from(TMUX));
         let id = || SessionId::from(SESSION);
 
-        let ended = sessions.end(id(), None).await;
+        let ended = sessions.end(ending(id(), None)).await;
         let after_ending = sessions.list().await.unwrap();
         std::fs::remove_dir(dir.path().join("one")).unwrap();
         let pruned = sessions.prune(vec![id()]).await;
@@ -1131,7 +1410,7 @@ pub(crate) mod tests {
                     });
                     tokio::time::timeout(soon, start).await.is_ok()
                 } else if change == "end" {
-                    let end = sessions.end(SessionId::from(SESSION), None);
+                    let end = sessions.end(ending(SessionId::from(SESSION), None));
                     tokio::time::timeout(soon, end).await.is_ok()
                 } else {
                     let rename = sessions.rename(api::RenameSession {
@@ -1226,7 +1505,7 @@ pub(crate) mod tests {
         );
         assert_eq!(not_renamed, Err(api::RenameSessionError::UnknownSession));
         assert_eq!(
-            sessions.end(unknown(), None).await,
+            sessions.end(ending(unknown(), None)).await,
             Err(api::EndSessionError::UnknownSession)
         );
     }

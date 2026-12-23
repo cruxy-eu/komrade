@@ -14,12 +14,7 @@ mod run;
 pub use komrade_session::{Caller, Lobby};
 
 mod remove;
-pub use remove::{
-    RemoveSessionError, RemoveSessionInfo, RemoveSessionOpts, RemoveSessionOutput, SessionInfo,
-};
-
-mod stop;
-pub use stop::{AtRisk, StopSessionError, StopSessionOpts, StopSessionOutput, WhenWorkWouldBeLost};
+pub use remove::{RemoveSessionError, RemoveSessionOpts, RemoveSessionOutput};
 
 mod remove_worktree;
 pub use remove_worktree::{RemoveWorktreeError, RemoveWorktreeOpts};
@@ -28,10 +23,10 @@ mod remove_clone;
 pub use remove_clone::RemoveCloneError;
 
 mod prune;
-pub use prune::{PruneSessionsError, PruneSessionsOpts, PruneSessionsOutput};
+pub use prune::PruneSessionsError;
 
 mod start;
-pub use start::{StartSessionError, StartSessionOpts, StartSessionOutput};
+pub use start::{MadeWorktree, StartSessionError, StartSessionOpts, StartSessionOutput};
 
 mod handed;
 use handed::Places;
@@ -56,11 +51,6 @@ mod orphan;
 pub use orphan::OrphanSessionError;
 
 use komrade_tmux::{TmuxContext, TmuxPtyBackend};
-
-/// Asks whether to remove a session.
-type SessionConfirmFn = Box<dyn FnOnce(&RemoveSessionInfo) -> bool + Send>;
-/// Asks whether to forget sessions.
-type SessionsConfirmFn = Box<dyn FnOnce(&[Session]) -> bool + Send>;
 
 #[derive(thiserror::Error, Debug)]
 pub enum ClientError {
@@ -258,6 +248,25 @@ impl<C: Context> Client<C> {
         opts: StartSessionOpts,
     ) -> std::result::Result<StartSessionOutput, StartSessionError> {
         start::start_session(&self.context, prompt, opts).await
+    }
+
+    /// The second step of [`start_session`](Self::start_session) alone, which takes as long as the disk does: no
+    /// session starts, and none is read.
+    pub fn make_worktree(
+        &self,
+        prompt: &str,
+        opts: StartSessionOpts,
+    ) -> std::result::Result<MadeWorktree, StartSessionError> {
+        start::make_worktree(&self.context, prompt, opts)
+    }
+
+    /// The third step of [`start_session`](Self::start_session) alone, in the worktree that
+    /// [`make_worktree`](Self::make_worktree) made.
+    pub async fn start_in_worktree(
+        &self,
+        made: MadeWorktree,
+    ) -> std::result::Result<StartSessionOutput, StartSessionError> {
+        start::start_in_worktree(&self.context, made).await
     }
 
     /// Takes whose each directory is, whole: the workspaces of this machine, and the worktrees in them that are none
@@ -492,17 +501,6 @@ impl<C: Context> Client<C> {
         orphan::orphan(&self.context, session).await
     }
 
-    /// Forget the sessions whose directory is gone, and end their terminals.
-    ///
-    /// `opts.dry_run` only says which; `opts.confirm` is asked first, with
-    /// them.
-    pub async fn prune_sessions(
-        &self,
-        opts: PruneSessionsOpts,
-    ) -> std::result::Result<PruneSessionsOutput, PruneSessionsError> {
-        prune::prune_sessions(&self.context, opts).await
-    }
-
     /// Forget those of `seen` whose directory is gone still, and end their terminals.
     pub async fn forget_gone(
         &self,
@@ -511,24 +509,14 @@ impl<C: Context> Client<C> {
         prune::forget_gone(&self.context, seen).await
     }
 
-    /// The one session that `query` matches, as
-    /// [`remove_session`](Self::remove_session) finds it.
-    pub async fn find_session(
-        &self,
-        query: &str,
-    ) -> std::result::Result<Session, RemoveSessionError> {
-        remove::find_session(&self.context, self.places(), query).await
-    }
-
     /// Remove the one session that `query` matches (as
     /// [`open_session`](Self::open_session) matches):
     ///
-    /// 1. **Confirmation** — `opts.confirm`, when given, is asked first.
-    /// 2. **Safety checks** — Unless `opts.force`, refuses when its worktree has
+    /// 1. **Safety checks** — Unless `opts.force`, refuses when its worktree has
     ///    uncommitted changes or unpushed commits.
-    /// 3. **Worktree** — Removes it. Skipped when its directory is gone, and for a session that was handed its
+    /// 2. **Worktree** — Removes it. Skipped when its directory is gone, and for a session that was handed its
     ///    directory, or whose worktree was adopted as a workspace: that stays and is not checked.
-    /// 4. **Session** — The sessions forget it, and end its terminal last,
+    /// 3. **Session** — The sessions forget it, and end its terminal last,
     ///    sending the caller to the lobby first when they are in it.
     pub async fn remove_session(
         &self,
@@ -536,23 +524,6 @@ impl<C: Context> Client<C> {
         opts: RemoveSessionOpts,
     ) -> std::result::Result<RemoveSessionOutput, RemoveSessionError> {
         remove::remove_session(&self.context, self.places(), query, opts).await
-    }
-
-    /// The komrade session the caller is in; what [`Self::stop_session`]
-    /// stops. Its worktree is where git should be opened to stop it.
-    pub async fn session_of(
-        &self,
-        caller: &Caller,
-    ) -> std::result::Result<Session, StopSessionError> {
-        stop::session_of(&self.context, self.places(), caller).await
-    }
-
-    /// Remove the session the caller is in, and send them to the lobby.
-    pub async fn stop_session(
-        &self,
-        opts: StopSessionOpts,
-    ) -> std::result::Result<StopSessionOutput, StopSessionError> {
-        stop::stop_session(&self.context, self.places(), opts).await
     }
 
     /// Bring the local `branch` of this repository up to its remote: pulled

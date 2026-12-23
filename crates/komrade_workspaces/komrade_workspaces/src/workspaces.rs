@@ -24,6 +24,7 @@ use crate::workspace::{
     Placement, Unfinished, WORKTREES, Workspace, WorkspaceDir, WorkspaceRepository,
 };
 
+mod claimed;
 mod finishing;
 mod leaving;
 mod removing;
@@ -31,6 +32,7 @@ mod searching;
 mod starting;
 mod stating;
 
+pub use claimed::{Claimed, HeldBack};
 use finishing::Resuming;
 pub use leaving::LeftInError;
 use removing::Removing;
@@ -1945,7 +1947,7 @@ struct Place<'a> {
 }
 
 /// What is the workspace's at its place.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Holds {
     /// The worktree there.
     Itself,
@@ -1956,7 +1958,14 @@ enum Holds {
 impl Place<'_> {
     /// Whether the worktree at `path` is the workspace's, when this place is at `at`.
     fn has(&self, at: &Path, path: &Path) -> bool {
-        path == at || (self.holds == Holds::WhatIsInIt && path.parent() == Some(at))
+        self.holds.reaches(at, path)
+    }
+}
+
+impl Holds {
+    /// Whether the worktree at `path` is the workspace's whose place is at `at`.
+    fn reaches(self, at: &Path, path: &Path) -> bool {
+        path == at || (self == Self::WhatIsInIt && path.parent() == Some(at))
     }
 }
 

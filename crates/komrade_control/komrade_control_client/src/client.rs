@@ -1,7 +1,7 @@
 //! The client: it sends operations and follows live streams, over the daemon's Unix socket.
 
 use exn::{Exn, ResultExt};
-use komrade_control_api::{Feature, Operation, Subject};
+use komrade_control_api::{Feature, Operation, StreamMessage, Subject};
 use tokio::net::UnixStream;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite;
@@ -50,7 +50,7 @@ impl ControlClient {
     ///
     /// # Errors
     ///
-    /// [`SendError::Unreachable`] when no answer came within the
+    /// [`SendError::Unreachable`] when no daemon listens, [`SendError::Unanswered`] when no answer came within the
     /// [request timeout](ControlClientConfiguration::request_timeout),
     /// [`SendError::NotServed`] when the daemon does not serve the operation yet,
     /// [`SendError::NotRead`] when it could not read the request,
@@ -60,6 +60,10 @@ impl ControlClient {
         operation: O,
     ) -> exn::Result<Result<O::Answer, O::Error>, SendError> {
         let feature = <O::Feature as Feature>::NAME;
+        let unanswered = || SendError::Unanswered {
+            feature,
+            operation: O::NAME,
+        };
         let exchange = async {
             let response = self
                 .http
@@ -68,14 +72,21 @@ impl ControlClient {
                 .body(exchange::request_body(&operation))
                 .send()
                 .await
-                .or_raise(|| SendError::Unreachable)?;
+                .map_err(|error| {
+                    let why = if error.is_connect() {
+                        SendError::Unreachable
+                    } else {
+                        unanswered()
+                    };
+                    Exn::new(error).raise(why)
+                })?;
             let status = response.status().as_u16();
-            let body = response.text().await.or_raise(|| SendError::Unreachable)?;
+            let body = response.text().await.or_raise(unanswered)?;
             Ok::<_, Exn<SendError>>((status, body))
         };
         let (status, body) = tokio::time::timeout(self.configuration.request_timeout, exchange)
             .await
-            .or_raise(|| SendError::Unreachable)??;
+            .or_raise(unanswered)??;
         exchange::read_reply::<O>(status, &body)
     }
 
@@ -86,7 +97,8 @@ impl ControlClient {
     ///
     /// # Errors
     ///
-    /// [`StreamError::Unreachable`] when the daemon did not take the stream within the
+    /// [`StreamError::Unreachable`] when no daemon listens,
+    /// [`StreamError::Unanswered`] when it did not take the stream within the
     /// [request timeout](ControlClientConfiguration::request_timeout),
     /// [`StreamError::NotServed`] when it does not mount the feature,
     /// and [`StreamError::Unreadable`] when something else than a control plane answered.
@@ -94,6 +106,28 @@ impl ControlClient {
         let not_served = StreamError::NotServed { feature: F::NAME };
         let socket = self.open(exchange::stream_url(F::NAME), not_served).await?;
         Ok(LiveStream::new(socket, self.configuration.silence_limit))
+    }
+
+    /// The live state of the feature `F` as it is now: the snapshot that its stream starts with, after which the stream
+    /// is closed.
+    ///
+    /// # Errors
+    ///
+    /// As [`follow`](Self::follow) says, [`StreamError::Unanswered`] when the snapshot did not come within the
+    /// [request timeout](ControlClientConfiguration::request_timeout) either,
+    /// and [`StreamError::Unreadable`] when the stream starts with something else than a snapshot that the client reads.
+    pub async fn snapshot<F: Feature>(&self) -> exn::Result<F::State, StreamError> {
+        let limit = self.configuration.request_timeout;
+        let mut stream = self.follow::<F>().await?;
+        let first = tokio::time::timeout(limit, stream.next())
+            .await
+            .or_raise(|| StreamError::Unanswered)?;
+        // The daemon hears that nobody follows any more. One that does not say goodbye is left without.
+        let _ = tokio::time::timeout(limit, stream.close()).await;
+        match first? {
+            StreamMessage::Snapshot(snapshot) => Ok(snapshot.state),
+            _ => Err(Exn::new(StreamError::Unreadable)),
+        }
     }
 
     /// Opens the stream of the subject of the kind `S` that `name` names, and returns once the daemon took it.
@@ -141,7 +175,7 @@ impl ControlClient {
         };
         tokio::time::timeout(self.configuration.request_timeout, opening)
             .await
-            .or_raise(E::unreachable)?
+            .or_raise(E::unanswered)?
     }
 }
 
@@ -152,7 +186,7 @@ fn refused<E: StreamEnd>(error: tungstenite::Error, not_served: E) -> Exn<E> {
             not_served
         }
         tungstenite::Error::Http(_) => E::unreadable(),
-        _ => E::unreachable(),
+        _ => E::unanswered(),
     };
     Exn::new(error).raise(refusal)
 }

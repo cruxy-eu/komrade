@@ -24,11 +24,11 @@
 //!
 //! It does none of its own: it calls `komrade_control_client`.
 
-use komrade_control_api::StreamMessage;
 use komrade_control_client::{
     ControlClient, LiveStream, SendError, StreamError, SubjectStream, SubjectStreamError,
 };
 
+pub use komrade_control_api::StreamMessage;
 pub use komrade_workspaces_api::{
     AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BuildDirectories, BuildSize,
     BuildSizeChange, BuildSizes, Caller, CleanBuildDirectories, CleanBuildDirectoriesError,
@@ -74,19 +74,14 @@ impl WorkspacesClient {
             .map_err(|error| (*error).clone())
     }
 
-    /// The tree as it is now: the snapshot of the live state, after which the stream is closed.
+    /// The tree as it is now.
     ///
     /// # Errors
     ///
-    /// [`StreamError`] when the live state could not be followed, or did not start with a snapshot.
+    /// As [`ControlClient::snapshot`] says.
     pub async fn tree(&self) -> Result<Tree, StreamError> {
-        let mut stream = self.follow().await?;
-        let first = stream.next().await.map_err(|error| (*error).clone());
-        stream.close().await;
-        match first? {
-            StreamMessage::Snapshot(snapshot) => Ok(snapshot.state),
-            _ => Err(StreamError::Unreadable),
-        }
+        let tree = self.control.snapshot::<Workspaces>().await;
+        tree.map_err(|error| (*error).clone())
     }
 
     /// Starts a workspace, and waits until its worktrees are made.

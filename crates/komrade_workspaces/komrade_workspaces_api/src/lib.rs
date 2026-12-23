@@ -20,6 +20,7 @@
 //! let archive = ArchiveWorkspace {
 //!     workspace: "kp/0.19/main".parse().expect("an address"),
 //!     consent: Consent::default(),
+//!     caller: None,
 //! };
 //! assert_eq!(
 //!     serde_json::to_value(OperationRequest::new(&archive)).expect("written"),

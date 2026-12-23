@@ -1,59 +1,86 @@
-use crate::fmt::checks::{collect_check_columns, format_check_column};
+use crate::cmd::sessions::short_id;
 use crate::fmt::output::Output;
 use crate::fmt::table::Table;
-use komrade_machine::client::SessionEntry;
-use komrade_machine::status::{CheckResult, CheckStatus, StatusValue};
-use komrade_machine::{Directory, Session, SessionOnMachine};
+use komrade_sessions_client::{Session, TerminalState};
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-impl Output for [SessionEntry] {
+/// The sessions as `komrade session list` prints them.
+pub struct Listed {
+    pub sessions: Vec<Session>,
+    pub checks: Checks,
+}
+
+/// Whether the list says of each session if its tmux session runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Checks {
+    Shown,
+    Skipped,
+}
+
+impl Listed {
+    fn records(&self) -> impl Iterator<Item = SessionRecord> {
+        self.sessions
+            .iter()
+            .map(|session| SessionRecord::of(session, self.checks))
+    }
+}
+
+impl Output for Listed {
     const KIND: &'static str = "sessions";
     type Record = SessionRecord;
 
     fn table(&self) -> Table {
-        let check_columns = collect_check_columns(self);
-
         let mut headers = vec!["ID", "PATH", "BRANCH", "STATUS", "PROMPT"];
-        let check_headers: Vec<String> = check_columns.iter().map(|id| id.to_uppercase()).collect();
-        for h in &check_headers {
-            headers.push(h);
+        if self.checks == Checks::Shown {
+            headers.push("PTY");
         }
-
         let mut table = Table::new().headers(headers);
-        for entry in self {
-            let session = &entry.session;
-            let status = match SessionStatus::of(session) {
-                SessionStatus::Ok => "ok",
-                SessionStatus::Stale => "stale",
-                SessionStatus::Unreachable => "unreachable",
-            };
-
+        for (session, record) in self.sessions.iter().zip(self.records()) {
             let mut row = vec![
-                session.short_id().to_string(),
-                session.short_path(),
-                session.branch.clone(),
-                status.to_string(),
-                format!("\"{}\"", session.prompt),
+                short_id(session).to_owned(),
+                short_path(&record.path),
+                record.branch,
+                match record.status {
+                    SessionStatus::Ok => "ok",
+                    SessionStatus::Stale => "stale",
+                    SessionStatus::Unreachable => "unreachable",
+                }
+                .to_owned(),
+                format!("\"{}\"", record.prompt),
             ];
-            for col in &check_columns {
-                row.push(format_check_column(&entry.checks, col));
-            }
-
+            row.extend(record.checks.into_iter().map(|check| check.value));
             table = table.row(row);
         }
         table
     }
 
     fn records(&self) -> Vec<SessionRecord> {
-        self.iter().map(SessionRecord::from).collect()
+        self.records().collect()
     }
 
     fn names(&self) -> Vec<String> {
-        self.iter()
-            .map(|entry| entry.session.id.as_str().to_string())
-            .collect()
+        let ids = self.sessions.iter().map(|session| session.id.to_string());
+        ids.collect()
     }
+}
+
+/// `path`, shortened for display: `~/g/t/k/main` for `/Users/tom/git/tomverelst/komrade/main`.
+fn short_path(path: &Path) -> String {
+    let below_home = std::env::home_dir()
+        .and_then(|home| Some(Path::new("~").join(path.strip_prefix(home).ok()?)));
+    let shown = below_home.as_deref().unwrap_or(path).display().to_string();
+    let parts: Vec<&str> = shown.split('/').filter(|part| !part.is_empty()).collect();
+    let [first, between @ .., last] = &parts[..] else {
+        return shown;
+    };
+    if between.is_empty() {
+        return shown;
+    }
+    let mut short = vec![(*first).to_owned()];
+    short.extend(between.iter().map(|part| part.chars().take(1).collect()));
+    short.push((*last).to_owned());
+    short.join("/")
 }
 
 /// A session as `komrade session list -o json` prints it.
@@ -61,17 +88,12 @@ impl Output for [SessionEntry] {
 pub struct SessionRecord {
     pub id: String,
     pub path: PathBuf,
+    /// Empty when no worktree was made for it.
     pub branch: String,
     pub status: SessionStatus,
     pub prompt: String,
     pub created_at: String,
     pub tmux_session: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub source_path: Option<PathBuf>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub source_branch: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub owner: Option<String>,
     pub checks: Vec<CheckRecord>,
 }
 
@@ -84,92 +106,56 @@ pub enum SessionStatus {
     Unreachable,
 }
 
-impl SessionStatus {
-    fn of(session: &Session) -> Self {
-        match session.directory() {
-            Directory::There => Self::Ok,
-            Directory::Gone => Self::Stale,
-            Directory::Unreachable { .. } => Self::Unreachable,
-        }
-    }
-}
-
+/// Whether the tmux session of a session runs, as `pty`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CheckRecord {
     pub id: String,
     pub status: CheckStatusRecord,
-    pub value: CheckValue,
+    pub value: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CheckStatusRecord {
     Ok,
-    Warning,
     Error,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(untagged)]
-pub enum CheckValue {
-    Int(i64),
-    Text(String),
-    Bool(bool),
-    Diff {
-        lines_added: u32,
-        lines_removed: u32,
-    },
-}
-
-impl From<&SessionEntry> for SessionRecord {
-    fn from(entry: &SessionEntry) -> Self {
-        let session = &entry.session;
-        let status = SessionStatus::of(session);
+impl CheckRecord {
+    fn of(state: TerminalState) -> Self {
+        let (status, value) = match state {
+            TerminalState::Live => (CheckStatusRecord::Ok, "up"),
+            TerminalState::Down | TerminalState::Gone => (CheckStatusRecord::Error, "down"),
+            TerminalState::Unreachable => (CheckStatusRecord::Error, "unreachable"),
+            TerminalState::Unknown => (CheckStatusRecord::Error, "unknown"),
+        };
         Self {
-            id: session.id.as_str().to_string(),
-            path: session.path.clone(),
-            branch: session.branch.clone(),
+            id: "pty".to_owned(),
             status,
-            prompt: session.prompt.clone(),
-            created_at: session.created_at.to_rfc3339(),
-            tmux_session: session.terminal().to_string(),
-            source_path: session.source_path.clone(),
-            source_branch: session.source_branch.clone(),
-            owner: session.owner.clone().map(String::from),
-            checks: entry.checks.iter().map(CheckRecord::from).collect(),
+            value: value.to_owned(),
         }
     }
 }
 
-impl From<&CheckResult> for CheckRecord {
-    fn from(result: &CheckResult) -> Self {
+impl SessionRecord {
+    fn of(session: &Session, checks: Checks) -> Self {
         Self {
-            id: result.check_id.clone(),
-            status: CheckStatusRecord::from(&result.status),
-            value: CheckValue::from(&result.value),
-        }
-    }
-}
-
-impl From<&CheckStatus> for CheckStatusRecord {
-    fn from(status: &CheckStatus) -> Self {
-        match status {
-            CheckStatus::Ok => Self::Ok,
-            CheckStatus::Warning => Self::Warning,
-            CheckStatus::Error => Self::Error,
-        }
-    }
-}
-
-impl From<&StatusValue> for CheckValue {
-    fn from(value: &StatusValue) -> Self {
-        match value {
-            StatusValue::Int(n) => Self::Int(*n),
-            StatusValue::Text(s) => Self::Text(s.clone()),
-            StatusValue::Bool(b) => Self::Bool(*b),
-            StatusValue::DiffStats(diff) => Self::Diff {
-                lines_added: diff.lines_added,
-                lines_removed: diff.lines_removed,
+            id: session.id.to_string(),
+            path: session.directory.clone(),
+            branch: session.branch.clone().unwrap_or_default(),
+            status: match session.state {
+                TerminalState::Live | TerminalState::Down | TerminalState::Unknown => {
+                    SessionStatus::Ok
+                }
+                TerminalState::Gone => SessionStatus::Stale,
+                TerminalState::Unreachable => SessionStatus::Unreachable,
+            },
+            prompt: session.prompt.clone().unwrap_or_default(),
+            created_at: session.started_at.to_rfc3339(),
+            tmux_session: session.terminal.clone(),
+            checks: match checks {
+                Checks::Shown => vec![CheckRecord::of(session.state)],
+                Checks::Skipped => Vec::new(),
             },
         }
     }
@@ -178,56 +164,50 @@ impl From<&StatusValue> for CheckValue {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{TimeZone, Utc};
-    use komrade_machine::status::GitDiffStats;
+    use komrade_sessions_client::Place;
 
     #[test]
     fn session_record_json() {
-        let session = Session::builder()
-            .id("a1b2c3d4")
-            .path("/tmp/komrade-record-test/feat-login")
-            .branch("feat/login")
-            .prompt("add login form")
-            .created_at(Utc.with_ymd_and_hms(2026, 6, 25, 14, 32, 0).unwrap())
-            .source_branch("main")
-            .build();
-        let entry = SessionEntry {
-            session,
-            checks: vec![
-                CheckResult {
-                    check_id: "diff".to_string(),
-                    status: CheckStatus::Ok,
-                    value: StatusValue::DiffStats(GitDiffStats {
-                        lines_added: 3,
-                        lines_removed: 1,
-                    }),
-                },
-                CheckResult {
-                    check_id: "pty".to_string(),
-                    status: CheckStatus::Error,
-                    value: StatusValue::Text("down".to_string()),
-                },
-            ],
+        let mut listed = Listed {
+            sessions: vec![Session {
+                id: "a1b2c3d4".into(),
+                place: Place::Free,
+                name: "feat-login".into(),
+                terminal: "feat-login".into(),
+                state: TerminalState::Live,
+                directory: "/tmp/feat-login".into(),
+                branch: Some("feat/login".into()),
+                prompt: Some("add login form".into()),
+                started_at: "2026-06-25T14:32:00Z".parse().unwrap(),
+            }],
+            checks: Checks::Shown,
         };
-
-        let json = serde_json::to_value(SessionRecord::from(&entry)).unwrap();
-
-        assert_eq!(
-            json,
-            serde_json::json!({
+        let json = |listed: &Listed| serde_json::to_value(Output::records(listed)).unwrap();
+        let printed = |checks| {
+            serde_json::json!([{
                 "id": "a1b2c3d4",
-                "path": "/tmp/komrade-record-test/feat-login",
+                "path": "/tmp/feat-login",
                 "branch": "feat/login",
-                "status": "unreachable",
+                "status": "ok",
                 "prompt": "add login form",
                 "created_at": "2026-06-25T14:32:00+00:00",
                 "tmux_session": "feat-login",
-                "source_branch": "main",
-                "checks": [
-                    { "id": "diff", "status": "ok", "value": { "lines_added": 3, "lines_removed": 1 } },
-                    { "id": "pty", "status": "error", "value": "down" }
-                ]
-            })
+                "checks": checks,
+            }])
+        };
+
+        let pty = serde_json::json!([{ "id": "pty", "status": "ok", "value": "up" }]);
+        assert_eq!(json(&listed), printed(pty));
+        listed.checks = Checks::Skipped;
+        assert_eq!(json(&listed), printed(serde_json::json!([])));
+    }
+
+    #[test]
+    fn a_long_path_is_shown_by_the_first_letter_of_each_directory() {
+        assert_eq!(
+            short_path(Path::new("/srv/git/komrade/main")),
+            "srv/g/k/main"
         );
+        assert_eq!(short_path(Path::new("/srv/main")), "/srv/main");
     }
 }

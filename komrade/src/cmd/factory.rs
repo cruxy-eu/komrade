@@ -14,7 +14,7 @@ use komrade_fleet_client::{
 use komrade_machine::prelude::*;
 
 use crate::cmd::CmdError;
-use crate::cmd::local_daemon::{daemon_socket, no_daemon};
+use crate::cmd::local_daemon::{daemon_socket, no_daemon, silent, unanswered};
 
 /// Arguments every `komrade factory` command takes.
 #[derive(Args)]
@@ -128,6 +128,7 @@ fn fleet(socket: Option<PathBuf>) -> Result<(FleetClient, PathBuf), CmdError> {
 fn unsent(socket: &std::path::Path, error: &SendError) -> CmdError {
     match error {
         SendError::Unreachable => no_daemon(socket),
+        SendError::Unanswered { .. } => unanswered(socket),
         error => CmdError::failed(error.to_string()),
     }
 }
@@ -336,6 +337,7 @@ pub async fn factory_list(args: FactoryArgs) -> Result<(), CmdError> {
     let (fleet, socket) = fleet(args.socket)?;
     let directory = fleet.directory().await.map_err(|error| match error {
         StreamError::Unreachable => no_daemon(&socket),
+        StreamError::Unanswered => silent(&socket),
         error => CmdError::failed(error.to_string()),
     })?;
     if directory.factories.is_empty() {

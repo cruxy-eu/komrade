@@ -1,11 +1,11 @@
-//! Tests for PTY integration in prune_sessions.
+//! Tests for PTY integration in pruning.
 
 mod common;
 
 use komrade_machine::SessionOnMachine;
 
 use common::TempRepo;
-use komrade_machine::{PruneSessionsOpts, StartSessionOpts};
+use komrade_machine::StartSessionOpts;
 
 #[tokio::test]
 async fn prune_connects_to_pty_for_kill() {
@@ -23,7 +23,7 @@ async fn prune_connects_to_pty_for_kill() {
     std::fs::remove_dir_all(&result.session.path).expect("Failed to remove worktree dir");
 
     client
-        .prune_sessions(PruneSessionsOpts::default())
+        .forget_gone(std::slice::from_ref(&result.session.id))
         .await
         .expect("Failed to prune sessions");
 

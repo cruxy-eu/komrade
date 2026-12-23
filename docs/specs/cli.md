@@ -2,7 +2,8 @@
 
 The `komrade` binary is one of four clients of the [control plane](architecture/control-plane.md), next to HQ, the picker and the menu bar item.
 Every command below is one operation of a feature, or a few, sent to the daemon of the machine it runs on.
-Nothing here reads a file of komrade, runs git or speaks to tmux itself, except the commands that open a terminal.
+Nothing here reads a file of komrade, runs git or speaks to tmux itself, except the commands that open a terminal, and to ask which tmux session and which client I am in.
+Without a daemon a command stops, and says how to start one.
 
 These commands are a proposal: the names are suggestions, and the [plan](plan.md) builds them with the feature each belongs to.
 Three kinds of user type them: me, a script, and an agent in a session.
@@ -58,7 +59,7 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 
 | Command | Does |
 |---|---|
-| `komrade workspace list [--factory <f>] [--needs-me]` | Lists workspaces as a tree: factory, workspace, sessions with their status. The discovered worktrees of each factory follow its workspaces. |
+| `komrade workspace list [--factory <f>] [--archived] [--needs-me]` | Lists workspaces as a tree: factory, workspace, sessions with their status. The discovered worktrees of each factory follow its workspaces. `--archived` lists the archived ones too. |
 | `komrade workspace show <workspace>` | One workspace: its worktrees, its stack, its pull requests, its sessions, its parent. |
 | `komrade workspace start [<factory>[/<folder>]] <prompt>... [--name <n>] [--repo <r>]... [--base <branch>] [--parent <workspace>] [--on <machine> \| --label <l>] [--agent <cli> \| --terminal] [--model <m>]` | Makes a workspace from a prompt: a name, a branch, a worktree for each repository, and a first session. The factory and the folder are those of the directory I am in when none is named. It is placed anywhere unless `--on` or `--label` says otherwise. `--parent` stacks it on another workspace. |
 | `komrade workspace adopt [<path>] [--name <n>]` | Takes a worktree I made by hand, the one around the path, or around the directory I am in, as a workspace of the factory whose directory it is below. It prints the address, the directory and the branch of the workspace. Its name is made from its directory unless `--name` says one; a name that is taken is refused. |
@@ -66,6 +67,7 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 | `komrade workspace rename <workspace> --title <t>` | Changes what it is shown as. Its name stays. |
 | `komrade workspace archive <workspace>` | Removes its directory and keeps its branches, so it can be restored. It ends all its sessions, busy or not. |
 | `komrade workspace rm <workspace> [--force]` | Removes it, and ends all its sessions, busy or not. It asks before work is lost or a worktree is forgotten; `--force` does not ask. |
+| `komrade workspace forget <workspace>` | Drops the record of a workspace that [cannot be read](domains/workspaces.md#a-record-that-cannot-be-read), by its address. Nothing on a disk changes. |
 | `komrade pick [--new]` | Opens the picker. `--new` opens it on the dialog that starts a workspace. |
 
 `komrade start <prompt>...` is short for `komrade workspace start`.
@@ -77,6 +79,9 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 - **`rm --force` skips the question, and nothing else.**
   It too names only the paths that komrade just reported.
   When something else turned up meanwhile, it is refused, says what, and does not try again by itself.
+- **They ask in my terminal, or in a tmux popup when they run in a tmux session without one**, as an agent runs them.
+  When nobody can be asked, nothing goes, and `rm` names `--force`.
+- **A workspace that I name by words of it is asked about first**, unless I force it.
 - **No consent ends a workspace while the directory of its factory is missing or cannot be read**, and `--force` does not either.
 
 ## Sessions
@@ -177,7 +182,7 @@ The [skill](architecture/agents.md#the-skill) teaches an agent these.
 | `komrade session pick` | `komrade pick`. |
 | `komrade session open`, `ls` | `komrade workspace open`, `list` for the workspace, and `komrade session` for one terminal in it. |
 | `komrade session rm` | It ends the session, and leaves the workspace and its worktree, as it does today in a worktree that I adopted. `komrade workspace rm` removes the workspace. |
-| `komrade stop` | Stays, inside a session, and drops me in the lobby. In a worktree that I adopted it removes the workspace, from [step A6](plan.md#a6-the-clients) on: today it ends only the session there. In one that I did not adopt it does what it does today. |
+| `komrade stop` | Stays, inside a session, and drops me in the lobby. In a worktree that I adopted it removes the workspace. In one that I did not adopt it does what it does today. |
 | `komrade machine pair`, `add`, `list`, `rm` | Stay. Adding a machine brings it into the fleet, both ways. |
 | `komrade daemon`, `daemon install`, `menubar install` | Stay. `--orchestrator` goes. |
 | `komrade start`, and the issue commands | Go, with the old factory. Work starts from `komrade task create` and `komrade dispatch start`. |

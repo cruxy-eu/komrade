@@ -397,7 +397,6 @@ stateDiagram-v2
   It asks first when work would be lost.
   A tmux session that I started there by hand goes on.
   In an adopted clone, [which is not removed](#the-primary-workspace), it ends only the session.
-  It does this from [step A6](../plan.md#a6-the-clients) on: until then it ends only the session in every workspace.
 - **`komrade session rm`, and `d` on a session in the picker, end only the session**, and the workspace stays.
 - **Removing or archiving refuses when work would be lost**: a change that is not committed, or commits on no remote.
   It says what would be lost, worktree by worktree, and goes ahead once I agree to lose [exactly that](#what-was-cut-off).

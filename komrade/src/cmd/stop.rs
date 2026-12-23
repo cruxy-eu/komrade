@@ -1,13 +1,12 @@
 use crate::cmd::CmdError;
-use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
-use crate::cmd::lobby;
+use crate::cmd::end_session::{self, WhenWorkIsLost, end_with_worktree};
+use crate::cmd::end_workspace::{How, Outcome, WhenSomethingIsLost, end_workspace};
+use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
+use crate::cmd::sessions::short_id;
+use crate::cmd::tmux::Here;
 use clap::Args;
 use komrade_machine::prelude::*;
-use komrade_machine::{AtRisk, StopSessionError, StopSessionOpts, WhenWorkWouldBeLost};
-use komrade_tmux::{PopupAnswer, TmuxContext, TmuxPtyBackend};
-use std::io::BufRead;
-use std::process::ExitCode;
-use std::sync::Arc;
+use komrade_sessions_client::{EndSession, Place, Session};
 
 /// Arguments for the stop command.
 #[derive(Args)]
@@ -18,148 +17,202 @@ pub struct StopArgs {
     pub force: bool,
 
     #[command(flatten)]
-    pub global: GlobalArgs,
+    pub daemon: SocketArgs,
 }
 
-impl HasGlobalArgs for StopArgs {
-    fn global(&self) -> &GlobalArgs {
-        &self.global
-    }
-}
-
-/// Arguments for the question `stop` asks in a tmux popup.
-#[derive(Args)]
-pub struct StopAskArgs {
-    /// The tmux session that would be stopped
-    pub session: String,
-
-    #[arg(long)]
-    pub uncommitted: bool,
-
-    #[arg(long)]
-    pub unpushed: bool,
-}
-
+/// Stops the session I am in, with the workspace it is in, or the worktree that was made for it.
 pub async fn stop(args: StopArgs) -> Result<(), CmdError> {
-    let client = args
-        .client()
-        .or_raise(|| CmdError::failed("Failed to create client"))?;
-    let caller = lobby::caller(&client);
-    // Git is opened at the session's own worktree: an agent that stops its
-    // session may have left it for another directory, even another
-    // repository. When the session is not found, the cwd's client reports
-    // why.
-    let client = match client.session_of(&caller).await {
-        Ok(session) if session.reaches_directory() => args
-            .global
-            .client_in(&session.path)
-            .or_raise(|| CmdError::failed("Failed to create client"))?,
-        _ => client,
-    };
-    let when_work_would_be_lost = if args.force {
-        WhenWorkWouldBeLost::Force
-    } else {
-        let tmux = client.config().tmux.clone();
-        WhenWorkWouldBeLost::Ask(Box::new(move |session, at_risk| {
-            ask(
-                TmuxPtyBackend::new(Arc::new(TmuxContext::new(tmux))),
-                session,
-                at_risk,
-            )
-        }))
-    };
+    let here = Here::find().ok_or_raise(|| {
+        CmdError::failed(
+            "Komrade, you are in no tmux session. `komrade stop` stops the session you are in; \
+             `komrade session rm` removes any other.",
+        )
+    })?;
+    stop_as(&here, &ControlPlane::at(args.daemon)?, args.force).await
+}
 
-    let stopped = match client
-        .stop_session(StopSessionOpts {
-            caller,
-            when_work_would_be_lost,
+/// Stops the session that `here` is in.
+async fn stop_as(here: &Here, daemon: &ControlPlane, force: bool) -> Result<(), CmdError> {
+    let list = daemon.session_list().await?;
+    let session = list
+        .sessions
+        .into_iter()
+        .find(|session| session.terminal == here.terminal.as_str())
+        .ok_or_raise(|| {
+            CmdError::failed(format!(
+                "Komrade, the tmux session `{}` is none of komrade's. There is nothing to stop.",
+                here.terminal
+            ))
+        })?;
+
+    if let Place::Workspace { workspace } = &session.place {
+        let how = How::Remove {
+            caller: Some(here.of_workspaces()),
+        };
+        let when = if force {
+            WhenSomethingIsLost::LoseIt
+        } else {
+            WhenSomethingIsLost::AskInPopup { here: here.clone() }
+        };
+        match end_workspace(daemon, workspace, &how, when).await? {
+            Outcome::Ended(_) => {
+                stopped_as(&session.terminal);
+                return Ok(());
+            }
+            Outcome::Spared => {
+                spared();
+                return Ok(());
+            }
+            Outcome::NotKnown { reason } => {
+                bail!(CmdError::failed(only_the_session(&reason, &session)))
+            }
+            // The clone stays, and the session alone ends.
+            Outcome::IsClone => {}
+        }
+    } else if session.branch.is_some() {
+        let when = if force {
+            WhenWorkIsLost::LoseIt
+        } else {
+            WhenWorkIsLost::AskInPopup {
+                over: here.terminal.clone(),
+            }
+        };
+        let caller = Some(here.of_sessions()?);
+        match end_with_worktree(daemon, &session, caller, when).await? {
+            end_session::Outcome::Ended => stopped_as(&session.terminal),
+            end_session::Outcome::WorktreeStays { reason } => {
+                stopped_as(&session.terminal);
+                println!("Its worktree stays: {reason}");
+            }
+            end_session::Outcome::Spared => spared(),
+        }
+        return Ok(());
+    }
+
+    let ended = daemon
+        .sessions()
+        .end_session(EndSession {
+            id: session.id,
+            caller: Some(here.of_sessions()?),
         })
         .await
-    {
-        Ok(stopped) => stopped,
-        Err(StopSessionError::OutsideAnySession) => bail!(CmdError::failed(
-            "Komrade, you are in no tmux session. `komrade stop` stops the session you are in; \
-             `komrade session rm` removes any other."
-        )),
-        Err(StopSessionError::NotAKomradeSession { name }) => bail!(CmdError::failed(format!(
-            "Komrade, the tmux session `{name}` is none of komrade's. There is nothing to stop."
-        ))),
-        Err(StopSessionError::Cancelled) => {
-            println!("The session is spared, Komrade. Its work stays where it is.");
-            return Ok(());
-        }
-        Err(e) => {
-            return Err(e
-                .raise()
-                .raise(CmdError::failed("Failed to stop the session")));
-        }
-    };
-
-    // Seldom seen: the tmux session this runs in has ended by now.
-    println!(
-        "Komrade, the session `{}` is stopped. ☭",
-        stopped.session.terminal()
-    );
+        .map_err(|error| daemon.unsent(&error))?;
+    match ended {
+        Ok(ended) => stopped_as(&ended.terminal),
+        Err(refused) => bail!(CmdError::failed(refused.to_string())),
+    }
     Ok(())
 }
 
-/// Ask in a popup over the session, which needs no terminal of this
-/// process: `! komrade stop` in an agent has none.
-fn ask(tmux: TmuxPtyBackend<TmuxContext>, session: &Session, at_risk: &AtRisk) -> bool {
-    let Ok(komrade) = std::env::current_exe() else {
-        eprintln!("Komrade, the komrade binary cannot be found to ask. Use `komrade stop -f`.");
-        return false;
-    };
-    let name = session.pty();
-    let mut command = format!("{} stop-ask", lobby::quoted(&komrade));
-    if at_risk.uncommitted_changes {
-        command.push_str(" --uncommitted");
-    }
-    if at_risk.unpushed_commits {
-        command.push_str(" --unpushed");
-    }
-    command.push(' ');
-    command.push_str(&lobby::quoted(std::path::Path::new(name.as_str())));
-
-    match tmux.ask_in_popup(&name, " ☭ KOMRADE ", &command) {
-        Ok(PopupAnswer::Yes) => true,
-        Ok(PopupAnswer::No) => false,
-        Ok(PopupAnswer::NobodyToAsk) => {
-            eprintln!(
-                "Komrade, nobody is looking at `{name}` to answer, and work would be lost. \
-                 Use `komrade stop -f` if it may go."
-            );
-            false
-        }
-        Err(error) => {
-            eprintln!(
-                "Komrade, the question could not be asked ({error}). Use `komrade stop -f` if the work may go."
-            );
-            false
-        }
-    }
+/// How I get out of a session whose workspace cannot be removed, for `reason`.
+fn only_the_session(reason: &str, session: &Session) -> String {
+    format!(
+        "{reason}\nThe session goes on. `komrade session rm {}` ends it alone, and leaves the worktree.",
+        short_id(session)
+    )
 }
 
-/// The question in the popup: success only on a `y`.
-pub fn stop_ask(args: StopAskArgs) -> ExitCode {
-    println!();
-    println!(" Komrade, the session `{}` still holds", args.session);
-    if args.uncommitted {
-        println!("   · uncommitted changes");
-    }
-    if args.unpushed {
-        println!("   · unpushed commits");
-    }
-    println!(" Stopping it now loses them to history.");
-    println!();
-    print!(" Press y and Enter to stop it anyway. Anything else spares it: ");
-    let _ = std::io::Write::flush(&mut std::io::stdout());
+/// Seldom seen: the tmux session this runs in has ended by now.
+fn stopped_as(terminal: &str) {
+    println!("Komrade, the session `{terminal}` is stopped. ☭");
+}
 
-    let mut answer = String::new();
-    let _ = std::io::stdin().lock().read_line(&mut answer);
-    if answer.trim().eq_ignore_ascii_case("y") {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
+fn spared() {
+    println!("The session is spared, Komrade. Its work stays where it is.");
+}
+
+#[cfg(test)]
+mod tests {
+    use komrade_workspaces_api::{EndWorkspaceError, Ended, Placement, Workspace};
+
+    use super::*;
+    use crate::cmd::local_daemon::tests::soon;
+    use crate::cmd::scripted_daemon::{ScriptedDaemon, session_in};
+
+    #[test]
+    fn when_the_workspace_is_not_known_the_way_to_end_the_session_alone_is_named() {
+        let session = session_in(Place::Free);
+
+        let said = only_the_session("The workspaces do not run.", &session);
+
+        assert!(said.starts_with("The workspaces do not run."), "{said}");
+        assert!(
+            said.contains(&format!("komrade session rm {}", short_id(&session))),
+            "{said}"
+        );
+    }
+    /// Stopping the session of the daemon, from inside it.
+    async fn stopped(daemon: &ScriptedDaemon) -> Result<(), CmdError> {
+        soon(stop_as(&Here::in_terminal("login"), &daemon.plane, true)).await
+    }
+
+    fn in_a_workspace() -> Session {
+        let workspace = "kp/login".parse().unwrap();
+        session_in(Place::Workspace { workspace })
+    }
+
+    #[tokio::test]
+    async fn in_an_adopted_worktree_the_workspace_goes_and_the_session_with_it() {
+        let ended = Ended {
+            workspace: Workspace {
+                address: "kp/login".parse().unwrap(),
+                title: "login".to_owned(),
+                prompt: None,
+                placement: Placement::Anywhere,
+                machine: "laptop".parse().unwrap(),
+                directory: None,
+                parent: None,
+                first_session: None,
+                repositories: Vec::new(),
+                worktrees: Vec::new(),
+                archived_at: None,
+                unfinished: None,
+            },
+            nothing_at: Vec::new(),
+            merged: Vec::new(),
+        };
+        let daemon = ScriptedDaemon::start(in_a_workspace(), [], [Ok(ended)]);
+
+        stopped(&daemon).await.unwrap();
+
+        assert_eq!(daemon.asked(), ["remove `kp/login`"]);
+    }
+
+    #[tokio::test]
+    async fn in_an_adopted_clone_the_session_alone_ends() {
+        let is_clone = EndWorkspaceError::IsClone {
+            workspace: "kp/login".parse().unwrap(),
+            path: "/git/login".into(),
+        };
+        let daemon = ScriptedDaemon::start(in_a_workspace(), [], [Err(is_clone)]);
+
+        stopped(&daemon).await.unwrap();
+
+        assert_eq!(daemon.asked(), ["remove `kp/login`", "end the session"]);
+    }
+
+    #[tokio::test]
+    async fn in_a_workspace_that_the_daemon_does_not_know_nothing_ends() {
+        let unknown = EndWorkspaceError::UnknownWorkspace {
+            workspace: "kp/login".parse().unwrap(),
+        };
+        let daemon = ScriptedDaemon::start(in_a_workspace(), [], [Err(unknown)]);
+
+        let said = stopped(&daemon).await.unwrap_err().to_string();
+
+        assert!(said.contains("komrade session rm a1b2c3d4"), "{said}");
+        assert_eq!(daemon.asked(), ["remove `kp/login`"]);
+    }
+
+    #[tokio::test]
+    async fn in_a_worktree_that_nobody_adopted_the_session_goes_with_it() {
+        let daemon = ScriptedDaemon::start(session_in(Place::Free), [Ok(())], []);
+
+        stopped(&daemon).await.unwrap();
+
+        assert_eq!(
+            daemon.asked(),
+            ["end the session and its worktree, losing 0"]
+        );
     }
 }

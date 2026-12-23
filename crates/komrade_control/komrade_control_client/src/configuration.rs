@@ -24,14 +24,15 @@ pub struct ControlClientConfiguration {
     /// Default: 30 seconds.
     ///
     /// How long the client waits for the daemon: for the answer to an operation,
-    /// and for the daemon to take a new live stream.
+    /// for the daemon to take a new live stream, and for a [snapshot](crate::ControlClient::snapshot) alone.
     /// A stream that is open waits for its next message as long as it takes, unless
     /// [`silence_limit`](Self::silence_limit) says otherwise.
     pub request_timeout: Duration,
     /// Default: `None`, which waits as long as it takes.
     ///
     /// How long an open live stream may bring nothing at all, no message and no ping, while its caller waits for the
-    /// next one. The stream then ends as unreachable: the daemon hangs with its socket open.
+    /// next one. The stream of a feature then ends as [unanswered](crate::StreamError::Unanswered), and that of a subject
+    /// as [unreachable](crate::SubjectStreamError::Unreachable): the daemon hangs with its socket open.
     /// The daemon pings every 15 seconds by default, so a limit is longer than that.
     pub silence_limit: Option<Duration>,
 }

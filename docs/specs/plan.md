@@ -287,11 +287,13 @@ Delivers:
 - The discovered worktrees in HQ's sidebar and in the picker, each with Adopt, which asks for its name.
   The worktrees outside every factory's directory, listed apart.
 - The CLI of [workspaces and sessions](cli.md#workspaces): `komrade workspace`, `komrade session`, `komrade start`, `komrade attach`.
-- The commands that archive and remove a workspace, and with them the final words of the refusal of `komrade factory rm`, which says until then that no command does either.
+- Starting a workspace gets a command of its own, `komrade workspace start`, with `komrade start` for short.
+  `komrade session start <words>` makes a worktree for its session for now, also below the directory of a factory, where it is listed as discovered.
+- The commands that archive and remove a workspace: `komrade workspace archive` and `rm`, which the refusal of `komrade factory rm` names.
 - `komrade stop` removes the [workspace](domains/workspaces.md#the-life-of-a-workspace) of the session I am in, over `remove-workspace`, and my terminal lands in the lobby.
   In an adopted clone it ends only the session, and in a worktree that I did not adopt it does what it did before.
   `remove-workspace` takes who asks, and `komrade stop` ends with its tmux session, before the worktrees go.
-  Owed for it: the lobby says which workspace did not go whole, and why, from `unfinished` of the live state.
+  So the lobby says which workspace did not go whole, and why, from `unfinished` of the live state.
 - The picker's `d` and `D` over the control plane: they still delete a worktree that nobody adopted, and a whole clone once I typed its name.
 - `komrade_picker`, over the clients of the control plane, with everything the picker does today but merging a pull request, which [step 26](#26-merging-through-a-forge) brings back.
 - `pair`, `add`, `list` and `remove` of machines as operations of the feature `fleet`, and `komrade machine` over them.
@@ -306,19 +308,21 @@ Delivers:
   `komrade start` starts a workspace from here on, and an issue is started over `POST /api/issues/start`.
   `komrade_machine` and `komrade_session` stay.
 
-Built so far, in the feature `workspaces`, which no client calls yet:
+Built so far, in the feature `workspaces`:
 
 - [Removing a worktree](domains/workspaces.md#removing-a-worktree) that nobody adopted, and a whole clone, with the sessions there that the request names.
 - `komrade factory rm` is not held back by [an adopted clone](domains/workspaces.md#removing-a-factory).
 - [A record that cannot be read](domains/workspaces.md#a-record-that-cannot-be-read) holds up no other workspace, and can be dropped.
 - The [build directories](domains/workspaces.md#build-directories): how much they take, while a client looks, and cleaning them.
 
-Built so far, in the feature `sessions`, which the CLI and the picker do not use yet:
+Built so far, in the feature `sessions`, which the CLI uses and the picker does not yet:
 
 - `open-terminal` in place of `open-session`: it shows a session, or a tmux session that I started by hand, in the tmux client that is named or the one I used last.
 - `start-terminal`, `read-terminal` and `prune-sessions`.
 - `end-session` takes who asks, when they are in a tmux session: when that is the one that ends, its clients go to the lobby.
 - The live state says the branch, the prompt and the start of a session, and lists every tmux session that komrade did not start.
+- [The worktree of a session](architecture/control-plane.md#the-worktree-of-a-session): `start-session-in-worktree` makes one, and `end-session-with-worktree` removes it, over the `Checkouts` of the workspaces and never when it is a workspace.
+  Both leave in [step D6](#d6-the-old-factory-leaves).
 
 Built so far, in the feature `fleet`:
 
@@ -485,6 +489,8 @@ Delivers:
 
 - `komrade-factory`, `komrade-orchestrator`, `komrade-issue`, `komrade-workflow`, `komrade-counter`, `komrade-agent` and `komrade-store-sqlite` are removed, with `--orchestrator`, `/api/issues`, and `komrade-api-spec`, `komrade-api-server` and `komrade-api-client`, which served nothing else since [step A6](#a6-the-clients).
 - The last git parts of `komrade_machine` are deleted: making a worktree for a session, and removing it with the session, which the old factory still does until here.
+- `start-session-in-worktree` and `end-session-with-worktree` are removed, with their errors, and with what the daemon does for them.
+  `komrade session start` starts a session where I am, and `komrade session rm` ends one, and neither makes nor removes a worktree.
 
 Depends on: D2.
 

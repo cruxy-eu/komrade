@@ -499,8 +499,7 @@ impl SessionsContext for Opening {
 
     async fn end(
         &self,
-        _: komrade_kernel::SessionId,
-        _: Option<komrade_sessions_client::Caller>,
+        _: komrade_sessions_client::EndSession,
     ) -> Result<komrade_sessions_client::Session, komrade_sessions_client::EndSessionError> {
         Err(komrade_sessions_client::EndSessionError::UnknownSession)
     }

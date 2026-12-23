@@ -1,14 +1,14 @@
 use crate::cmd::CmdError;
-use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
+use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::fmt::output::OutputFormat;
+use crate::fmt::session::{Checks, Listed};
 use clap::Args;
-use komrade_machine::client::ListSessionsOpts;
 use komrade_machine::prelude::*;
 
 /// Arguments for the list command.
 #[derive(Args)]
 pub struct ListArgs {
-    /// Skip running status checks
+    /// Leave out whether each tmux session runs
     #[arg(long)]
     pub skip_checks: bool,
 
@@ -17,30 +17,20 @@ pub struct ListArgs {
     pub output: OutputFormat,
 
     #[command(flatten)]
-    pub global: GlobalArgs,
-}
-
-impl HasGlobalArgs for ListArgs {
-    fn global(&self) -> &GlobalArgs {
-        &self.global
-    }
+    pub daemon: SocketArgs,
 }
 
 pub async fn list(args: ListArgs) -> Result<(), CmdError> {
-    let client = args
-        .client()
-        .or_raise(|| CmdError::failed("Failed to create client"))?;
-
-    let opts = ListSessionsOpts {
-        skip_checks: args.skip_checks,
-        ..ListSessionsOpts::default()
+    let list = ControlPlane::at(args.daemon)?.session_list().await?;
+    let checks = if args.skip_checks {
+        Checks::Skipped
+    } else {
+        Checks::Shown
     };
-    let entries = client
-        .list_sessions(opts)
-        .await
-        .or_raise(|| CmdError::failed("Failed to list sessions"))?;
-
     args.output
-        .print(entries.as_slice())
+        .print(&Listed {
+            sessions: list.sessions,
+            checks,
+        })
         .or_raise(|| CmdError::failed("Failed to print sessions"))
 }

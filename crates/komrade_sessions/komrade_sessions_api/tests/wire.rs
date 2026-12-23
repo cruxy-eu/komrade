@@ -5,12 +5,13 @@ use std::collections::BTreeSet;
 use komrade_control_api::{AnyOperation, Operation, OperationRequest};
 use komrade_kernel::{Address, SessionId, SessionName};
 use komrade_sessions_api::{
-    Caller, ClientName, EndSession, EndSessionError, Lobby, OpenTerminal, OpenTerminalError,
-    Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError,
-    RenameSession, RenameSessionError, Screen, Session, SessionList, SessionListChange,
-    SessionsOperation, StartSession, StartSessionError, StartShell, StartShellError, StartTerminal,
+    Caller, ClientName, EndSession, EndSessionError, EndSessionWithWorktree, Lobby,
+    NestedRepository, OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions,
+    PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RenameSession, RenameSessionError,
+    Screen, Session, SessionList, SessionListChange, SessionsOperation, StartSession,
+    StartSessionError, StartSessionInWorktree, StartShell, StartShellError, StartTerminal,
     StartTerminalError, StartedShell, StartedTerminal, Terminal, TerminalName, TerminalOf,
-    TerminalOutcome, TerminalState, Window,
+    TerminalOutcome, TerminalState, Window, WorkToLose,
 };
 use serde_json::json;
 
@@ -20,8 +21,10 @@ const SESSION: &str = "a1b2c3d4";
 fn name(operation: &SessionsOperation) -> &'static str {
     match operation {
         SessionsOperation::StartSession(_) => StartSession::NAME,
+        SessionsOperation::StartSessionInWorktree(_) => StartSessionInWorktree::NAME,
         SessionsOperation::RenameSession(_) => RenameSession::NAME,
         SessionsOperation::EndSession(_) => EndSession::NAME,
+        SessionsOperation::EndSessionWithWorktree(_) => EndSessionWithWorktree::NAME,
         SessionsOperation::PruneSessions(_) => PruneSessions::NAME,
         SessionsOperation::StartTerminal(_) => StartTerminal::NAME,
         SessionsOperation::StartShell(_) => StartShell::NAME,
@@ -52,6 +55,22 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
                 place: None,
                 name: None,
                 prompt: None,
+            })),
+        ),
+        (
+            StartSessionInWorktree::NAME,
+            serde_json::to_string(&OperationRequest::new(&StartSessionInWorktree {
+                directory: "/git/komrade/main".into(),
+                prompt: None,
+                branch: None,
+            })),
+        ),
+        (
+            EndSessionWithWorktree::NAME,
+            serde_json::to_string(&OperationRequest::new(&EndSessionWithWorktree {
+                id: id(),
+                caller: None,
+                lose: None,
             })),
         ),
         (
@@ -597,11 +616,12 @@ fn the_list_says_where_each_session_lives_what_it_is_called_and_how_its_terminal
 }
 
 #[test]
-fn the_empty_state_of_an_older_daemon_reads_as_no_session() {
+fn the_empty_state_of_an_older_daemon_is_no_list_without_sessions() {
     assert_eq!(
-        serde_json::from_value::<SessionList>(json!({})).unwrap(),
-        SessionList::default()
+        serde_json::to_value(SessionList::default()).unwrap(),
+        json!({ "sessions": [], "terminals": [] })
     );
+    assert!(serde_json::from_value::<SessionList>(json!({})).is_err());
 }
 
 #[test]
@@ -673,4 +693,118 @@ fn the_changes_from_one_list_to_another_make_it_that_list() {
     assert_eq!(changes.len(), 4);
     assert_eq!(applied, later);
     assert_eq!(later.changes_to(&later), []);
+}
+
+#[test]
+fn the_worktree_of_a_session_is_made_and_removed_by_operations_of_their_own() {
+    let start = |branch: Option<&str>| StartSessionInWorktree {
+        directory: "/git/komrade/main".into(),
+        prompt: Some("fix the inbox".to_owned()),
+        branch: branch.map(Into::into),
+    };
+    let end = |lose| EndSessionWithWorktree {
+        id: SessionId::from(SESSION),
+        caller: None,
+        lose,
+    };
+    let work = WorkToLose {
+        uncommitted: 2,
+        unpushed: 1,
+        head: Some("1a2b3c".to_owned()),
+        ..WorkToLose::default()
+    };
+
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&start(Some("fix/inbox")))).unwrap(),
+        json!({
+            "operation": "start-session-in-worktree",
+            "directory": "/git/komrade/main",
+            "prompt": "fix the inbox",
+            "branch": "fix/inbox",
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&end(None))).unwrap(),
+        json!({ "operation": "end-session-with-worktree", "id": SESSION })
+    );
+    let agreed = json!({
+        "operation": "end-session-with-worktree",
+        "id": SESSION,
+        "lose": { "uncommitted": 2, "unpushed": 1, "only_tagged": 0, "head": "1a2b3c" },
+    });
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&end(Some(work.clone())))).unwrap(),
+        agreed
+    );
+    assert_eq!(
+        serde_json::from_value::<SessionsOperation>(agreed).unwrap(),
+        SessionsOperation::EndSessionWithWorktree(end(Some(work)))
+    );
+}
+
+#[test]
+fn why_a_worktree_is_not_made_or_does_not_go_is_said_by_its_case() {
+    let directory = || "/git/komrade/fix-inbox".into();
+    is_written_as(
+        StartSessionError::WorktreeNotMade {
+            reason: "no repository".to_owned(),
+        },
+        json!({ "error": "worktree-not-made", "reason": "no repository" }),
+    );
+    is_written_as(
+        EndSessionError::WorkWouldBeLost {
+            directory: directory(),
+            lose: Box::new(WorkToLose {
+                nested: vec![NestedRepository {
+                    path: "/git/komrade/fix-inbox/vendor".into(),
+                    not_read: Some("denied".to_owned()),
+                    ..NestedRepository::default()
+                }],
+                worktrees: ["/git/elsewhere".into()].into(),
+                not_read: Some("its clone is gone".to_owned()),
+                ..WorkToLose::default()
+            }),
+        },
+        json!({
+            "error": "work-would-be-lost",
+            "directory": "/git/komrade/fix-inbox",
+            "lose": {
+                "uncommitted": 0,
+                "unpushed": 0,
+                "only_tagged": 0,
+                "nested": [{
+                    "path": "/git/komrade/fix-inbox/vendor",
+                    "uncommitted": 0,
+                    "unpushed": 0,
+                    "only_tagged": 0,
+                    "not_read": "denied",
+                }],
+                "worktrees": ["/git/elsewhere"],
+                "not_read": "its clone is gone",
+            },
+        }),
+    );
+    is_written_as(
+        EndSessionError::InWorkspace {
+            workspace: "komrade/fix-inbox".parse().unwrap(),
+        },
+        json!({ "error": "in-workspace", "workspace": "komrade/fix-inbox" }),
+    );
+    is_written_as(
+        EndSessionError::HoldsSessions {
+            terminals: vec!["notes".to_owned()],
+        },
+        json!({ "error": "holds-sessions", "terminals": ["notes"] }),
+    );
+    is_written_as(
+        EndSessionError::WorktreeStays {
+            directory: directory(),
+            reason: "somebody locked it".to_owned(),
+        },
+        json!({
+            "error": "worktree-stays",
+            "directory": "/git/komrade/fix-inbox",
+            "reason": "somebody locked it",
+        }),
+    );
 }

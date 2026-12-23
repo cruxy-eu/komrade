@@ -57,8 +57,8 @@ pub use workspace::{
     WorkspaceRepository,
 };
 pub use workspaces::{
-    AdoptError, Answer, CloneToRemove, Consent, End, EndWorkspaceError, FactoryUnavailable,
-    FilesLeft, ForgetWorkspaceError, HubFactory, Input, LeftInError, Output, RemoveCheckoutError,
-    Removed, Request, RequestId, StartWorkspace, StartWorkspaceError, ToGiveUp, Unknown,
-    WhatToRemove, Workspaces, WorkspacesEvent, WorktreeToRemove,
+    AdoptError, Answer, Claimed, CloneToRemove, Consent, End, EndWorkspaceError,
+    FactoryUnavailable, FilesLeft, ForgetWorkspaceError, HeldBack, HubFactory, Input, LeftInError,
+    Output, RemoveCheckoutError, Removed, Request, RequestId, StartWorkspace, StartWorkspaceError,
+    ToGiveUp, Unknown, WhatToRemove, Workspaces, WorkspacesEvent, WorktreeToRemove,
 };
