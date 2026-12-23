@@ -161,6 +161,7 @@ Built today, on today's sessions, where a session is a worktree with its tmux se
   Stopping a session from inside it is the intent, so nothing is asked when no work would be lost.
   When uncommitted changes or unpushed commits would be, it asks in a tmux popup over my client, which needs no terminal of its own, so `! komrade stop` works from an agent: `y` stops it anyway, anything else spares it.
   `komrade stop -f` asks nothing.
+  In an adopted workspace it removes the workspace too, from [step A6](../plan.md#a6-the-clients) on: the session ends, the worktree goes, after the same question, and the other komrade sessions in it end as well.
 - **Both open git at the worktree of the session they remove**, not where they run, so an agent that left its worktree, or a session of another repository, is removed from its own repository.
 - **Killing a session by hand still closes its window**, `C-b x` among them: the lobby is komrade's, not a tmux setting such as `detach-on-destroy`.
 
