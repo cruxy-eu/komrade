@@ -13,11 +13,11 @@ use komrade_control_client::{
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
 use komrade_kernel::{BranchName, MachineName, RemoteUrl, SessionId, WorkspaceAddress};
 use komrade_workspaces::{
-    self as core, BranchNaming, BuildDirectoriesError, Checkouts, CloneAt, CloneToRemove,
-    EnrollError, FoundCheckouts, FoundWorktree, HubFactory, LeftBehind, MakeCloneError,
-    MakeWorktreeError, MemoryCheckouts, MemoryWorkspaceStores, Merges, Occupants, Premises,
-    ReadOccupantsError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError,
-    WorkAt, WorkspaceDir, WorkspaceStore, WorkspaceStores, WorkspacesEvent, WorktreeToMake,
+    self as core, BranchNaming, BuildDirectoriesError, Checkouts, CloneToRemove, EnrollError,
+    FoundCheckouts, FoundWorktree, HubFactory, LeftBehind, MakeCloneError, MakeWorktreeError,
+    MemoryCheckouts, MemoryWorkspaceStores, Merges, Occupants, Premises, ReadOccupantsError,
+    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt,
+    WorkspaceDir, WorkspaceStore, WorkspaceStores, WorkspacesEvent, WorktreeToMake,
 };
 use komrade_workspaces_client::{
     AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BuildDirectoriesStream, BuildSizes,
@@ -136,11 +136,7 @@ impl Checkouts for Disk {
         self.checkouts.remove(worktree, root).await
     }
 
-    async fn work_in_clone(
-        &self,
-        path: &Path,
-        within: &Path,
-    ) -> Result<CloneAt, ReadWorktreeError> {
+    async fn work_in_clone(&self, path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
         self.checkouts.work_in_clone(path, within).await
     }
 

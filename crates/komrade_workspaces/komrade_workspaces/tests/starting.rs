@@ -589,6 +589,7 @@ fn a_workspace_of_several_repositories_has_one_branch_and_ends_with_the_director
                 only_tagged: 0,
             },
             nested: Vec::new(),
+            worktrees: BTreeSet::new(),
         })
     });
     let work = work.into();
@@ -630,7 +631,7 @@ fn a_workspace_of_several_repositories_has_one_branch_and_ends_with_the_director
                 .map(|path| WorktreeToRemove {
                     path: path.into(),
                     if_work_is_lost: IfWorkIsLost::LoseIt,
-                    nested: BTreeSet::new(),
+                    named: BTreeSet::new(),
                     merged_at: None,
                 })
                 .into(),

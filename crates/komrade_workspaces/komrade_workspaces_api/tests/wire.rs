@@ -460,6 +460,7 @@ fn the_errors_say_their_case_and_what_would_be_lost() {
                 },
             }])
             .collect(),
+            worktrees: vec!["/git/kp/lib-fix".into()],
             not_read: vec![Unknown {
                 path: "/git/kp/0.19/authz/web".into(),
                 reason: "its clone is gone".into(),
@@ -481,7 +482,8 @@ fn the_errors_say_their_case_and_what_would_be_lost() {
          that only a tag holds, which may be on no remote; \
          `/git/kp/0.19/authz/platform/target/f` could not be read (no git repository); nothing would be lost with \
          `/git/kp/0.19/authz/platform/target/b`, `/git/kp/0.19/authz/platform/target/c`, \
-         `/git/kp/0.19/authz/platform/target/d` and 1 more. Agree to lose what could not be read at `/git/kp/0.19/authz/web` \
+         `/git/kp/0.19/authz/platform/target/d` and 1 more. Agree to leave these worktrees without their clone: \
+         `/git/kp/lib-fix`. Agree to lose what could not be read at `/git/kp/0.19/authz/web` \
          (its clone is gone). Agree to forget what was not found at `/git/kp/0.19/authz/docs` (its disk may be missing)"
     );
     assert_eq!(
@@ -505,6 +507,7 @@ fn the_errors_say_their_case_and_what_would_be_lost() {
                 { "path": "/git/kp/0.19/authz/platform/target/tagged", "uncommitted": 0, "unpushed": 0, "only_tagged": 1 },
                 { "path": "/git/kp/0.19/authz/platform/target/f", "not_read": "no git repository" },
             ],
+            "worktrees": ["/git/kp/lib-fix"],
             "not_read": [{ "path": "/git/kp/0.19/authz/web", "reason": "its clone is gone" }],
             "not_found": [{ "path": "/git/kp/0.19/authz/docs", "reason": "its disk may be missing" }],
         })
@@ -629,9 +632,9 @@ fn what_removing_a_worktree_or_a_clone_is_answered_with() {
                 only_tagged: 0,
                 merged: None,
             }],
+            worktrees: vec!["/git/kp/authz".into()],
             ..ToGiveUp::default()
         }),
-        worktrees: vec!["/git/kp/authz".into()],
     };
     let expected = json!({
         "error": "consent-needed",

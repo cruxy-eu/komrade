@@ -1,33 +1,30 @@
 //! Removing a whole clone: its checkout, and its `.git` with every branch, stash and tag.
 
 use std::collections::BTreeSet;
-use std::ffi::OsStr;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use komrade_git::GitError;
-use komrade_git::command::output_in;
 use komrade_workspaces::{
-    CloneAt, CloneToRemove, IfWorkIsLost, LeftBehind, ReadWorktreeError, RemoveWorktreeError,
-    WorkAt,
+    CloneToRemove, IfWorkIsLost, LeftBehind, ReadWorktreeError, RemoveWorktreeError, WorkAt,
 };
 
 use crate::cut_off::AtWork;
-use crate::nested::{read_nested_in, work_in_checkout};
+use crate::nested::{read_nested, search, work_in_checkout};
 use crate::partial::Partial;
-use crate::{Place, clone_of, holds_no_other, is_a_link, link_to, not_removed, place_of, read};
+use crate::worktrees_elsewhere::worktrees_elsewhere;
+use crate::{Place, clone_of, is_a_link, is_all_named, link_to, not_removed, place_of, read};
 
-pub(crate) fn work_in(path: &Path, within: &Path) -> Result<CloneAt, ReadWorktreeError> {
+pub(crate) fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
     is_whole_clone(path, within)?;
     let stays = |reason: String| ReadWorktreeError::Stays {
         path: path.into(),
         reason,
     };
-    // Apart from the work: nobody can agree to what is not named.
-    let worktrees = worktrees_elsewhere(path, within).map_err(|error| stays(not_listed(&error)))?;
-    let nested = read_nested_in(path).map_err(|error| stays(error.to_string()))?;
+    let searched = search(path).map_err(|error| stays(error.to_string()))?;
+    let worktrees = worktrees_elsewhere(path, within, &searched).map_err(stays)?;
+    let nested = read_nested(searched.nested);
     let read = || Ok::<_, GitError>((read(path)?, work_in_checkout(path)?));
-    let at = match read() {
+    match read() {
         Ok((found, work)) => Ok(WorkAt {
             path: path.into(),
             is_there: true,
@@ -36,18 +33,15 @@ pub(crate) fn work_in(path: &Path, within: &Path) -> Result<CloneAt, ReadWorktre
             head: None,
             work,
             nested,
+            worktrees,
         }),
         Err(error) => Err(ReadWorktreeError::NotRead {
             path: path.into(),
             reason: error.to_string(),
             nested,
+            worktrees,
         }),
-    };
-    Ok(CloneAt { at, worktrees })
-}
-
-fn not_listed(error: &GitError) -> String {
-    format!("its worktrees could not be listed: {error}")
+    }
 }
 
 pub(crate) fn remove(
@@ -104,14 +98,7 @@ fn may_go(
             });
         }
     }
-    let worktrees =
-        worktrees_elsewhere(path, within).map_err(|error| not_removed(path, not_listed(&error)))?;
-    if let Some(worktree) = worktrees.difference(named).next() {
-        let worktree = worktree.display();
-        let reason = format!("its worktree `{worktree}` would lose it, and nobody agreed to that");
-        return Err(not_removed(path, reason));
-    }
-    holds_no_other(path, named)
+    is_all_named(path, within, named)
 }
 
 /// Whether the main checkout of a clone is at `path`, with its git directory in it.
@@ -142,32 +129,4 @@ fn is_whole_clone(path: &Path, within: &Path) -> Result<(), ReadWorktreeError> {
     } else {
         Err(stays("it is no whole clone".into()))
     }
-}
-
-/// The linked worktrees of the clone at `path` that are not in it: each that is there, or may be, and each that
-/// somebody locked, as one does with a worktree on a disk that is not always there. Those in it are
-/// [nested](crate::nested::nested_in).
-///
-/// Git names each with every link in its path followed. One below `within` is named from there.
-fn worktrees_elsewhere(path: &Path, within: &Path) -> Result<BTreeSet<PathBuf>, GitError> {
-    let listed = output_in(path, &["worktree", "list", "--porcelain", "-z"])?;
-    let resolved = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.into());
-    let (clone, root) = (resolved(path), resolved(within));
-    let mut worktrees = BTreeSet::new();
-    let mut last = None;
-    for line in listed.split(|byte| *byte == 0) {
-        if let Some(worktree) = line.strip_prefix(b"worktree ") {
-            let worktree = PathBuf::from(OsStr::from_bytes(worktree));
-            last = (!worktree.starts_with(&clone)).then(|| match worktree.strip_prefix(&root) {
-                Ok(below) => within.join(below),
-                Err(_) => worktree,
-            });
-        }
-        let is_locked = line == b"locked" || line.starts_with(b"locked ");
-        let may_be_there = |it: &Path| !matches!(it.join(".git").try_exists(), Ok(false));
-        if let Some(worktree) = last.take_if(|it| is_locked || may_be_there(it)) {
-            worktrees.insert(worktree);
-        }
-    }
-    Ok(worktrees)
 }

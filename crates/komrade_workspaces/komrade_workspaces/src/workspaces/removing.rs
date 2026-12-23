@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use chrono::{DateTime, Utc};
 use komrade_kernel::{FactoryName, SessionId, WorkspaceAddress};
 
 use super::{
@@ -12,7 +13,7 @@ use super::{
     take_out_merged, to_ask,
 };
 use crate::contracts::{
-    CloneAt, IfWorkIsLost, LeftBehind, MergedAt, Occupant, ReadOccupantsError, ReadWorktreeError,
+    IfWorkIsLost, LeftBehind, MergedAt, Occupant, ReadOccupantsError, ReadWorktreeError,
     RemoveWorktreeError, VacateError, WorkAt, WorkspaceStoreError,
 };
 use crate::discovered::WorktreeKind;
@@ -97,8 +98,6 @@ pub enum RemoveCheckoutError {
     ConsentNeeded {
         path: PathBuf,
         to_give_up: Box<ToGiveUp>,
-        /// The worktrees of the clone that are somewhere else.
-        worktrees: BTreeSet<PathBuf>,
     },
     #[error("`{}` was not removed: {reason}{}", path.display(), by_then(ended, *files))]
     NotRemoved {
@@ -108,6 +107,14 @@ pub enum RemoveCheckoutError {
         ended: BTreeSet<Occupant>,
         files: FilesLeft,
     },
+}
+
+fn not_ready_to_remove(factory: &FactoryName, not_ready: NotReady) -> RemoveCheckoutError {
+    let factory = factory.clone();
+    match not_ready {
+        NotReady::Reading => RemoveCheckoutError::NotLoaded { factory },
+        NotReady::Unavailable { error } => RemoveCheckoutError::Unavailable { factory, error },
+    }
 }
 
 /// What had happened by the time that a removal failed.
@@ -140,8 +147,6 @@ pub(super) struct Removing {
     end: BTreeSet<SessionId>,
     /// What ran there and ended.
     ended: BTreeSet<Occupant>,
-    /// The worktrees elsewhere that it is the clone of, once it was read.
-    worktrees: BTreeSet<PathBuf>,
     /// The commit that is checked out, and the pull request that it was merged with.
     merged: Option<(String, u64)>,
 }
@@ -191,15 +196,8 @@ impl Workspaces {
         let Some((name, factory, _)) = self.factory_at(&path) else {
             return Err(RemoveCheckoutError::NoFactory { path });
         };
-        factory.contents().map_err(|not_ready| match not_ready {
-            NotReady::Reading => RemoveCheckoutError::NotLoaded {
-                factory: name.clone(),
-            },
-            NotReady::Unavailable { error } => RemoveCheckoutError::Unavailable {
-                factory: name.clone(),
-                error,
-            },
-        })?;
+        let contents = factory.contents();
+        contents.map_err(|not_ready| not_ready_to_remove(name, not_ready))?;
         self.every_factory_is_loaded()?;
         if let Some(workspace) = self.owner_at(&path) {
             let workspace = workspace.clone();
@@ -238,29 +236,34 @@ impl Workspaces {
             lose_work,
             end,
             ended: BTreeSet::new(),
-            worktrees: BTreeSet::new(),
             merged: None,
         })
     }
 
-    /// Without what each factory keeps, nobody knows which worktrees are its workspaces. One with no directory on this
-    /// machine has none here.
-    fn every_factory_is_loaded(&self) -> Result<(), RemoveCheckoutError> {
+    /// The first factory of which it is not known what it keeps, so that nobody knows which worktrees are its
+    /// workspaces. One with no directory on this machine has none here.
+    pub(super) fn first_not_loaded(&self) -> Option<(&FactoryName, NotReady)> {
         let mut here = self
             .factories
             .iter()
             .filter(|(_, factory)| factory.stated.directory.is_some());
-        here.try_for_each(|(name, factory)| match &factory.kept {
-            Kept::Loaded { .. } => Ok(()),
-            Kept::Loading => Err(RemoveCheckoutError::NotLoaded {
-                factory: name.clone(),
-            }),
-            Kept::Unavailable { error } => Err(RemoveCheckoutError::Unavailable {
-                factory: name.clone(),
-                error: FactoryUnavailable::NotKept {
-                    error: error.clone(),
+        here.find_map(|(name, factory)| {
+            let not_ready = match &factory.kept {
+                Kept::Loaded { .. } => return None,
+                Kept::Loading => NotReady::Reading,
+                Kept::Unavailable { error } => NotReady::Unavailable {
+                    error: FactoryUnavailable::NotKept {
+                        error: error.clone(),
+                    },
                 },
-            }),
+            };
+            Some((name, not_ready))
+        })
+    }
+
+    fn every_factory_is_loaded(&self) -> Result<(), RemoveCheckoutError> {
+        self.first_not_loaded().map_or(Ok(()), |(name, not_ready)| {
+            Err(not_ready_to_remove(name, not_ready))
         })
     }
 
@@ -280,14 +283,10 @@ impl Workspaces {
     pub(super) fn clone_read(
         &mut self,
         id: RequestId,
-        read: Result<CloneAt, ReadWorktreeError>,
+        read: Result<WorkAt, ReadWorktreeError>,
     ) -> Vec<Output> {
         match self.take_step(id) {
-            Some(Step::ReadingCheckout(mut removing)) if removing.what == WhatToRemove::Clone => {
-                let read = read.and_then(|CloneAt { at, worktrees }| {
-                    removing.worktrees = worktrees;
-                    at
-                });
+            Some(Step::ReadingCheckout(removing)) if removing.what == WhatToRemove::Clone => {
                 vec![self.checkout_read(id, removing, Some(read))]
             }
             step => self.not_now(id, step),
@@ -304,20 +303,24 @@ impl Workspaces {
         let mut looked = Looked {
             known: Vec::new(),
             nested: Vec::new(),
+            worktrees: BTreeSet::new(),
             not_read: Vec::new(),
             not_found: Vec::new(),
         };
         match read {
             Some(Ok(mut at)) => {
                 looked.nested.append(&mut at.nested);
+                looked.worktrees.append(&mut at.worktrees);
                 looked.known.push(at);
             }
             Some(Err(ReadWorktreeError::NotRead {
                 path,
                 reason,
                 nested,
+                worktrees,
             })) => {
                 looked.nested = nested;
+                looked.worktrees = worktrees;
                 looked.not_read.push(Unknown { path, reason });
             }
             Some(Err(ReadWorktreeError::Stays { reason, .. })) => {
@@ -332,7 +335,7 @@ impl Workspaces {
         let factories = self.factories.values();
         paths.extend(factories.filter_map(|it| it.stated.directory.clone()));
         paths.extend(looked.nested.iter().map(|it| it.path.clone()));
-        paths.extend(removing.worktrees.iter().cloned());
+        paths.extend(looked.worktrees.iter().cloned());
         paths.insert(removing.path.clone());
         let output = Output::Resolve { id, paths };
         self.wait(id, Step::ResolvingCheckout(removing, looked), output)
@@ -343,9 +346,13 @@ impl Workspaces {
         &mut self,
         id: RequestId,
         resolved: &BTreeMap<PathBuf, PathBuf>,
+        now: DateTime<Utc>,
     ) -> Vec<Output> {
         let (removing, looked) = match self.take_step(id) {
             Some(Step::ResolvingCheckout(removing, looked)) => (removing, looked),
+            Some(Step::Resolving(ending, looked)) => {
+                return self.go_on_ending(id, ending, looked, resolved, now);
+            }
             step => return self.not_now(id, step),
         };
         if let Err(error) = self.may_go(&removing, &looked, resolved) {
@@ -378,7 +385,7 @@ impl Workspaces {
         };
         let path = real(&removing.path)?;
         let nested = looked.nested.iter().map(|it| &it.path);
-        let others = nested.chain(&removing.worktrees).map(|path| real(path));
+        let others = nested.chain(&looked.worktrees).map(|path| real(path));
         let others: Vec<_> = others.collect::<Result<_, _>>()?;
         for place in self.places() {
             let at = real(&place.path)?;
@@ -418,6 +425,7 @@ impl Workspaces {
         let Looked {
             mut known,
             nested,
+            worktrees,
             not_read,
             not_found,
         } = looked;
@@ -430,7 +438,7 @@ impl Workspaces {
             .map(|at| &at.path)
             .chain(nested.iter().map(|it| &it.path))
             .chain(not_read.iter().map(|it| &it.path))
-            .chain(&removing.worktrees);
+            .chain(&worktrees);
         if !to_lose.all(|path| removing.lose_work.contains(path)) {
             merged.retain(|path, _| known.iter().any(|at| at.path == *path));
             let error = RemoveCheckoutError::ConsentNeeded {
@@ -439,10 +447,10 @@ impl Workspaces {
                     work: known,
                     merged,
                     nested,
+                    worktrees,
                     not_read,
                     not_found,
                 }),
-                worktrees: removing.worktrees,
             };
             return not_removed(id, error);
         }
@@ -517,7 +525,7 @@ impl Workspaces {
                 worktrees: vec![WorktreeToRemove {
                     path: removing.path.clone(),
                     if_work_is_lost: removing.if_work_is_lost(),
-                    nested: removing.named(),
+                    named: removing.named(),
                     merged_at: removing.merged.as_ref().map(|(commit, _)| commit.clone()),
                 }],
                 within,

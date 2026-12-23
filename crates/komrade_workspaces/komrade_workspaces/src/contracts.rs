@@ -137,8 +137,8 @@ pub trait Checkouts: Send + Sync {
     /// Removes the linked `worktree`, and leaves its branch in the clone. One that is not there is removed.
     ///
     /// A directory that is no checkout is somebody else's, and stays. A symbolic link is refused, as it is by
-    /// [`work_in`](Self::work_in). So is a worktree that holds another repository or worktree than those it names,
-    /// whatever `if_work_is_lost` says. Its commits are no work when the one that is checked out is
+    /// [`work_in`](Self::work_in). So is a worktree that holds another repository or worktree than those it names, or
+    /// the clone of a worktree elsewhere that it does not name, whatever `if_work_is_lost` says. Its commits are no work when the one that is checked out is
     /// [`merged_at`](WorktreeToRemove::merged_at). Both are looked at right before the first file goes.
     fn remove(
         &self,
@@ -152,14 +152,12 @@ pub trait Checkouts: Send + Sync {
     ///
     /// # Errors
     ///
-    /// As [`work_in`](Self::work_in) says, but that its work cannot be read is in [`CloneAt::at`].
-    /// [`ReadWorktreeError::Stays`] when no clone is there, and when its worktrees cannot be listed: nobody can agree
-    /// to leave what is not named without its clone.
+    /// As [`work_in`](Self::work_in) says, and [`ReadWorktreeError::Stays`] when no clone is there.
     fn work_in_clone(
         &self,
         path: &Path,
         within: &Path,
-    ) -> impl Future<Output = Result<CloneAt, ReadWorktreeError>> + Send;
+    ) -> impl Future<Output = Result<WorkAt, ReadWorktreeError>> + Send;
 
     /// Removes the whole `clone`, its `.git` with it. Its worktrees that are somewhere else keep their files.
     ///
@@ -495,14 +493,8 @@ pub struct WorkAt {
     pub work: WorkToLose,
     /// Every other git repository or worktree in it, by its path.
     pub nested: Vec<Nested>,
-}
-
-/// What would be lost with a whole clone.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CloneAt {
-    /// The work in it, or why that could not be read.
-    pub at: Result<WorkAt, ReadWorktreeError>,
-    /// Its linked worktrees that are there and not in it, whether its work could be read or not. Without the clone, git cannot read them any more.
+    /// The linked worktrees somewhere else of every repository that would go: of the clone itself, of each that is
+    /// nested in it, and of each submodule. Their files stay, and git cannot read them any more.
     pub worktrees: BTreeSet<PathBuf>,
 }
 
@@ -526,8 +518,11 @@ pub enum ReadWorktreeError {
         reason: String,
         /// What was found in it all the same.
         nested: Vec<Nested>,
+        /// As [`WorkAt::worktrees`].
+        worktrees: BTreeSet<PathBuf>,
     },
-    /// Whatever it holds, [`remove`](Checkouts::remove) refuses it, also when its work may be lost.
+    /// Whatever it holds, [`remove`](Checkouts::remove) refuses it, also when its work may be lost. So it is when the
+    /// worktrees of a repository that would go cannot be listed: nobody can agree to what is not named.
     #[error("the worktree `{}` cannot be removed: {reason}", path.display())]
     Stays { path: PathBuf, reason: String },
     /// Nothing is there, and it may be somewhere that cannot be read now: `reason` says why.

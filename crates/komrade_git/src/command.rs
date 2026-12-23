@@ -187,6 +187,11 @@ pub fn unpushed_in_git_directory(path: &Path) -> Result<UnpushedCommits, GitErro
 /// go to first, and which may be gone.
 const ITSELF: &[&str] = &["--git-dir=.", "--work-tree=."];
 
+/// What git writes for `args` in the git directory at `path` itself, as [`output_in`] does for a repository.
+pub fn output_in_git_directory(path: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
+    output_in(path, &[ITSELF, args].concat())
+}
+
 /// The commits that are on no remote in the repository that git finds at `path` with `options`.
 fn unpushed_in(path: &Path, options: &[&str]) -> Result<UnpushedCommits, GitError> {
     let count = |held: &[&str]| -> Result<usize, GitError> {

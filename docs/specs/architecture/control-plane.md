@@ -616,6 +616,7 @@ The stream carries review's state to its clients, and the bus carries what happe
              "merged": { "is": "not-answered", "reason": "the forge cannot be reached: no network" } }],
   "nested": [{ "path": "/git/kp/0.19/fix-inbox/platform/target/other", "uncommitted": 0, "unpushed": 1, "only_tagged": 0 },
              { "path": "/git/kp/0.19/fix-inbox/platform/target/broken", "not_read": "not a git repository" }],
+  "worktrees": ["/git/kp/0.19/other-fix"],
   "not_read": [{ "path": "/git/kp/0.19/fix-inbox/web", "reason": "its clone is gone" }],
   "not_found": [{ "path": "/git/kp/0.19/fix-inbox/docs", "reason": "its clone may be in `/git/kp/docs`, which cannot be read" }] }
 ```
@@ -625,15 +626,16 @@ The stream carries review's state to its clients, and the bus carries what happe
   One whose commits are on no remote but [were merged](../domains/workspaces.md#the-life-of-a-workspace) lists each such worktree with its pull request, as `merged`: `[{ "path": "/git/kp/0.19/fix-inbox/platform", "pull_request": 12 }]`.
 - **An alias of a factory finds it** wherever an operation names a factory or a workspace.
 - **Archiving and removing give up only what `consent` names**, by the path of each worktree and of each repository in one.
-  `lose_work` covers what `work`, `nested` and `not_read` list, and `forget` what `not_found` lists; either may be missing, and so may `consent`.
+  `lose_work` covers what `work`, `nested`, `worktrees` and `not_read` list, and `forget` what `not_found` lists; either may be missing, and so may `consent`.
   `nested` lists every other git repository or worktree in the worktrees, ignored or not, with its own work, or with `not_read`, which says why that is not known.
+  `worktrees` lists every worktree somewhere else that would lose its clone, because that is nested in one of these worktrees or is a submodule's.
   `only_tagged` counts the commits that only a tag holds, and that a remote may have.
   `merged` says whether the branch of a worktree in `work` was merged at the commit that is checked out: `merged` with its `pull_request`, and then `unpushed` does not count those commits, `not-merged` with the `repository` and the `branch` that were asked about, `not-answered` with the `reason`, or `no-forge`.
   It is missing when none of the worktree's own commits is in the way.
   Naming a worktree does not name what is nested in it, and what changes later in a path that was named is covered.
-  Another workspace in a worktree is `not-ended`, whatever the consent.
+  Another workspace in a worktree, or among `worktrees`, is `not-ended`, whatever the consent.
 - **`remove-worktree` and `remove-clone` take the paths to agree to as `lose_work`**, and answer `consent-needed` in the same form.
-  For a clone it also lists `worktrees`, those that the clone has elsewhere, and each is agreed to by its path too.
+  For a clone `worktrees` also lists those that the clone itself has elsewhere.
   Which of the two was asked says whether a whole clone goes, and a client has me type its name first.
 - **They take the sessions that may end with it as `end_sessions`**, by their IDs.
   `holds-sessions` lists every session there, `[{ "id": "a1b2c3d4", "terminal": "by-hand" }]`, when one of them is not named, and then none ended.

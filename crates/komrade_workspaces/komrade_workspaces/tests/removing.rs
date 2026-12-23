@@ -6,13 +6,13 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, FactoryName, MachineName, SessionId, WorkspaceAddress};
 use komrade_workspaces::{
-    AdoptError, Answer, BranchNaming, CloneAt, CloneToRemove, Consent, End, EndWorkspaceError,
-    FilesLeft, ForgetWorkspaceError, FoundCheckouts, FoundWorktree, HeadAt, HubFactory,
-    IfWorkIsLost, Input, KeptWorkspaces, LeftInError, MergedAt, Nested, Occupant, Output,
-    Placement, ReadOccupantsError, ReadWorktreeError, RemoveCheckoutError, RemoveWorktreeError,
-    Removed, Request, RequestId, UnreadableWorkspace, VacateError, WhatToRemove, WorkAt,
-    WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces,
-    WorkspacesEvent, WorktreeKind, WorktreeToRemove,
+    AdoptError, Answer, BranchNaming, CloneToRemove, Consent, End, EndWorkspaceError, FilesLeft,
+    ForgetWorkspaceError, FoundCheckouts, FoundWorktree, HeadAt, HubFactory, IfWorkIsLost, Input,
+    KeptWorkspaces, LeftInError, MergedAt, Nested, Occupant, Output, Placement, ReadOccupantsError,
+    ReadWorktreeError, RemoveCheckoutError, RemoveWorktreeError, Removed, Request, RequestId,
+    UnreadableWorkspace, VacateError, WhatToRemove, WorkAt, WorkToLose, Workspace, WorkspaceDir,
+    WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
+    WorktreeToRemove,
 };
 
 const ID: RequestId = RequestId::new(1);
@@ -151,6 +151,7 @@ fn work_at(path: &str, uncommitted: usize) -> WorkAt {
             ..WorkToLose::default()
         },
         nested: Vec::new(),
+        worktrees: BTreeSet::new(),
     }
 }
 
@@ -245,7 +246,7 @@ fn a_discovered_worktree_goes_once_nothing_would_be_lost_and_nothing_runs_there(
             worktrees: vec![WorktreeToRemove {
                 path: "/git/kp/authz".into(),
                 if_work_is_lost: IfWorkIsLost::Refuse,
-                nested: BTreeSet::new(),
+                named: BTreeSet::new(),
                 merged_at: None,
             }],
             within: "/git/kp".into(),
@@ -326,12 +327,10 @@ fn a_whole_clone_goes_only_with_everything_named_that_goes_with_it() {
     };
     let read = || Input::CloneRead {
         id: ID,
-        read: Ok(CloneAt {
-            at: Ok(WorkAt {
-                nested: vec![nested()],
-                ..work_at("/git/kp/main", 1)
-            }),
+        read: Ok(WorkAt {
+            nested: vec![nested()],
             worktrees: ["/git/kp/authz".into()].into(),
+            ..work_at("/git/kp/main", 1)
         }),
     };
     let named = ["/git/kp/main", "/git/kp/main/target/other", "/git/kp/authz"];
@@ -342,17 +341,12 @@ fn a_whole_clone_goes_only_with_everything_named_that_goes_with_it() {
         some.remove(left_out);
         hears(&mut hub, remove("/git/kp/main", WhatToRemove::Clone, &some));
         let outputs = looks(&mut hub, read());
-        let RemoveCheckoutError::ConsentNeeded {
-            to_give_up,
-            worktrees,
-            ..
-        } = refused(&outputs)
-        else {
+        let RemoveCheckoutError::ConsentNeeded { to_give_up, .. } = refused(&outputs) else {
             panic!("refused for something else: {outputs:?}");
         };
         assert_eq!(to_give_up.work.len(), 1);
         assert_eq!(to_give_up.nested, [nested()]);
-        assert_eq!(*worktrees, ["/git/kp/authz".into()].into());
+        assert_eq!(to_give_up.worktrees, ["/git/kp/authz".into()].into());
     }
 
     let mut hub = hub(KeptWorkspaces::default());
@@ -453,9 +447,9 @@ fn a_clone_whose_worktree_is_a_workspace_stays_whatever_is_agreed_to() {
         &mut hub,
         Input::CloneRead {
             id: ID,
-            read: Ok(CloneAt {
-                at: Ok(work_at("/git/kp/main", 0)),
+            read: Ok(WorkAt {
                 worktrees: ["/git/kp/authz".into()].into(),
+                ..work_at("/git/kp/main", 0)
             }),
         },
     );
@@ -689,12 +683,10 @@ fn a_removal_that_fails_says_which_sessions_ended_and_whether_files_went() {
 fn a_clone_that_cannot_be_read_holds_its_worktrees_all_the_same() {
     let read = || Input::CloneRead {
         id: ID,
-        read: Ok(CloneAt {
-            at: Err(ReadWorktreeError::NotRead {
-                path: "/git/kp/main".into(),
-                reason: "bad object HEAD".into(),
-                nested: vec![],
-            }),
+        read: Err(ReadWorktreeError::NotRead {
+            path: "/git/kp/main".into(),
+            reason: "bad object HEAD".into(),
+            nested: vec![],
             worktrees: ["/git/kp/authz".into()].into(),
         }),
     };
@@ -714,16 +706,50 @@ fn a_clone_that_cannot_be_read_holds_its_worktrees_all_the_same() {
             workspace: at("kp/authz"),
         }
     );
-    let RemoveCheckoutError::ConsentNeeded {
-        to_give_up,
-        worktrees,
-        ..
-    } = refused(&not_named)
-    else {
+    let RemoveCheckoutError::ConsentNeeded { to_give_up, .. } = refused(&not_named) else {
         panic!("refused for something else: {not_named:?}");
     };
     assert_eq!(to_give_up.not_read[0].reason, "bad object HEAD");
-    assert_eq!(*worktrees, ["/git/kp/authz".into()].into());
+    assert_eq!(to_give_up.worktrees, ["/git/kp/authz".into()].into());
+}
+
+#[test]
+fn a_worktree_goes_only_when_those_that_lose_their_clone_with_it_are_named_and_no_workspace() {
+    let path = "/git/kp/authz";
+    let read = || Input::WorkRead {
+        id: ID,
+        work: vec![Ok(WorkAt {
+            worktrees: ["/git/kp/lib-fix".into()].into(),
+            ..work_at(path, 0)
+        })],
+    };
+    let ask = |lose_work: &[&str]| remove(path, WhatToRemove::Worktree, lose_work);
+
+    let mut adopted = hub(keeps(vec![workspace("kp/lib-fix")]));
+    hears(&mut adopted, ask(&["/git/kp/lib-fix"]));
+    let holds_one = looks(&mut adopted, read());
+    let mut hub = hub(KeptWorkspaces::default());
+    hears(&mut hub, ask(&[path]));
+    let not_named = looks(&mut hub, read());
+    hears(&mut hub, ask(&["/git/kp/lib-fix"]));
+    looks(&mut hub, read());
+    let removes = hears(&mut hub, nobody());
+
+    assert_eq!(
+        *refused(&holds_one),
+        RemoveCheckoutError::HoldsWorkspace {
+            path: path.into(),
+            workspace: at("kp/lib-fix"),
+        }
+    );
+    let RemoveCheckoutError::ConsentNeeded { to_give_up, .. } = refused(&not_named) else {
+        panic!("refused for something else: {not_named:?}");
+    };
+    assert_eq!(to_give_up.worktrees, ["/git/kp/lib-fix".into()].into());
+    let [Output::RemoveWorktrees { worktrees, .. }] = removes.as_slice() else {
+        panic!("it is not removed: {removes:?}");
+    };
+    assert_eq!(worktrees[0].named, ["/git/kp/lib-fix".into()].into());
 }
 
 /// The factories `kp`, at `/git/kp`, and `docs`, at `/work`.
@@ -790,9 +816,9 @@ fn a_workspace_is_known_by_where_it_really_is() {
     };
     let read = |worktree: &str| Input::CloneRead {
         id: ID,
-        read: Ok(CloneAt {
-            at: Ok(work_at("/git/kp/main", 0)),
+        read: Ok(WorkAt {
             worktrees: [worktree.into()].into(),
+            ..work_at("/git/kp/main", 0)
         }),
     };
     let removes = |worktree: &str, to: &str| {

@@ -452,14 +452,9 @@ pub(crate) fn remove_error(error: core::RemoveCheckoutError) -> api::RemoveWorkt
             path: readable(&path),
             sessions: sessions_there(occupants),
         },
-        Core::ConsentNeeded {
-            path,
-            to_give_up,
-            worktrees,
-        } => Wire::ConsentNeeded {
+        Core::ConsentNeeded { path, to_give_up } => Wire::ConsentNeeded {
             path: readable(&path),
             to_give_up: self::to_give_up(*to_give_up),
-            worktrees: worktrees.iter().map(|path| readable(path)).collect(),
         },
         Core::NotRemoved {
             path,
@@ -483,6 +478,7 @@ fn to_give_up(to_give_up: core::ToGiveUp) -> Box<api::ToGiveUp> {
         work,
         merged,
         nested,
+        worktrees,
         not_read,
         not_found,
     } = to_give_up;
@@ -492,6 +488,7 @@ fn to_give_up(to_give_up: core::ToGiveUp) -> Box<api::ToGiveUp> {
             .map(|at| work_to_lose(at, merged.get(&at.path)))
             .collect(),
         nested: nested.into_iter().map(self::nested).collect(),
+        worktrees: worktrees.iter().map(|path| readable(path)).collect(),
         not_read: unknown(not_read),
         not_found: unknown(not_found),
     })

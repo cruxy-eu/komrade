@@ -593,9 +593,9 @@ pub enum EndWorkspaceError {
         workspace: WorkspaceAddress,
         path: PathBuf,
     },
-    /// Asking again ends it, with the [`Consent`] to lose what is at each path of `work`, `nested` and `not_read`, and to
-    /// forget each of `not_found`: all of them, also those that were agreed to. Nothing went, and no session ended,
-    /// unless a worktree was there when all were looked at, and was not found any more when it was to go.
+    /// Asking again ends it, with the [`Consent`] to lose what is at each path of `work`, `nested`, `worktrees` and
+    /// `not_read`, and to forget each of `not_found`: all of them, also those that were agreed to. Nothing went, and no
+    /// session ended, unless a worktree was there when all were looked at, and was not found any more when it was to go.
     #[error("the workspace `{workspace}` did not end. {to_give_up}")]
     ConsentNeeded {
         workspace: WorkspaceAddress,
@@ -695,15 +695,12 @@ pub enum RemoveWorktreeError {
     },
     /// Nothing went. Asking again removes it, with each path of `work`, `nested`, `not_read` and `worktrees` in
     /// `lose_work`: all of them, also those that were there already.
-    #[error("`{}` was not removed. {}", path.display(), of_removal(to_give_up, worktrees))]
+    #[error("`{}` was not removed. {}", path.display(), to_give_up)]
     ConsentNeeded {
         path: PathBuf,
         /// What would be lost. Nothing of it is `not_found`.
         #[serde(flatten)]
         to_give_up: Box<ToGiveUp>,
-        /// The worktrees of the clone that are somewhere else. Their files stay, and git cannot read them any more.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        worktrees: Vec<PathBuf>,
     },
     #[error("`{}` was not removed: {reason}{}", path.display(), by_then(ended, *files))]
     NotRemoved {
@@ -749,21 +746,6 @@ fn by_then(ended: &[SessionThere], files: FilesLeft) -> String {
     text
 }
 
-/// What has to be agreed to for a worktree or a clone to go.
-fn of_removal(to_give_up: &ToGiveUp, worktrees: &[PathBuf]) -> String {
-    let mut needed = to_give_up.to_string();
-    if !worktrees.is_empty() {
-        let paths = worktrees.iter().map(|it| format!("`{}`", it.display()));
-        let paths = paths.collect::<Vec<_>>().join(", ");
-        let split = if needed.is_empty() { "" } else { ". " };
-        needed.push_str(split);
-        needed.push_str(&format!(
-            "Agree to leave these worktrees without their clone: {paths}"
-        ));
-    }
-    needed
-}
-
 /// Why the build directories of a worktree were not cleaned.
 ///
 /// With `serde`: `{ "error": "unknown-worktree", "path": "/git/kp/main" }`.
@@ -794,6 +776,10 @@ pub struct ToGiveUp {
     /// Every other repository in the worktrees, by its path.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nested: Vec<NestedRepository>,
+    /// Each worktree somewhere else that would lose its clone, because that goes too. Its files stay, and git cannot
+    /// read it any more.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worktrees: Vec<PathBuf>,
     /// Each that is there, and whose work could not be read.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_read: Vec<Unknown>,
@@ -816,6 +802,14 @@ impl fmt::Display for ToGiveUp {
         }
         if !self.nested.is_empty() {
             needed.push(of_nested(&self.nested));
+        }
+        if !self.worktrees.is_empty() {
+            let worktrees = self.worktrees.iter();
+            let paths: Vec<_> = worktrees.map(|it| format!("`{}`", it.display())).collect();
+            needed.push(format!(
+                "Agree to leave these worktrees without their clone: {}",
+                paths.join(", ")
+            ));
         }
         if !self.not_read.is_empty() {
             let places = each(&self.not_read);

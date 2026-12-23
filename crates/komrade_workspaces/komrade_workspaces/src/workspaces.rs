@@ -12,7 +12,7 @@ use komrade_kernel::{
 };
 
 use crate::contracts::{
-    BranchAt, CloneAt, EnrollError, IfWorkIsLost, KeptWorkspaces, LeftBehind, MakeCloneError,
+    BranchAt, EnrollError, IfWorkIsLost, KeptWorkspaces, LeftBehind, MakeCloneError,
     MakeWorktreeError, MergedAt, Nested, Occupant, Premises, ReadOccupantsError, ReadTakenError,
     ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt, WorkToLose,
     WorkspaceStoreError, WorktreeToMake,
@@ -132,6 +132,8 @@ enum Step {
     },
     /// The worktrees are looked at, and nothing changed yet.
     Reading(Ending),
+    /// Where the worktrees that would lose their clone really are, and where the workspaces are, is read.
+    Resolving(Ending, Looked),
     /// Whether the branches with commits that are on no remote were merged is asked, and nothing changed yet.
     Asking(Ending, Looked),
     /// That it goes is being kept.
@@ -183,6 +185,8 @@ struct Ending {
     tried: Tried,
     /// Where nothing was found of it, though it may be somewhere that cannot be read.
     nothing_at: BTreeSet<PathBuf>,
+    /// The worktrees that lose their clone with it, as was agreed to, and those of them that are its own.
+    losing_clone: BTreeSet<PathBuf>,
     /// Its worktrees whose commits are on no remote, and were merged.
     merged: BTreeMap<PathBuf, Merge>,
 }
@@ -199,6 +203,8 @@ struct Merge {
 struct Looked {
     known: Vec<WorkAt>,
     nested: Vec<Nested>,
+    /// Those elsewhere that would lose their clone.
+    worktrees: BTreeSet<PathBuf>,
     not_read: Vec<Unknown>,
     not_found: Vec<Unknown>,
 }
@@ -219,7 +225,8 @@ pub struct Consent {
     /// Nothing was found there, and the worktree is forgotten. One that turns out to be there after all stays.
     pub forget: BTreeSet<PathBuf>,
     /// The work there goes with its worktree, also when it could not be read what that is, and also what came since I
-    /// was told. A repository that is [nested](Nested) in a worktree goes only when its own path is here too.
+    /// was told. A repository that is [nested](Nested) in a worktree goes only when its own path is here too,
+    /// and so does the clone of a worktree elsewhere.
     pub lose_work: BTreeSet<PathBuf>,
 }
 
@@ -235,8 +242,8 @@ pub struct Unknown {
 pub struct WorktreeToRemove {
     pub path: PathBuf,
     pub if_work_is_lost: IfWorkIsLost,
-    /// The other repositories in it that may go with it.
-    pub nested: BTreeSet<PathBuf>,
+    /// The other repositories in it that may go with it, and the worktrees elsewhere that may lose their clone.
+    pub named: BTreeSet<PathBuf>,
     /// The commit that its branch was merged at. While that one is checked out, its commits are not lost, and nothing
     /// else is covered.
     pub merged_at: Option<String>,
@@ -455,8 +462,8 @@ pub enum EndWorkspaceError {
         workspace: WorkspaceAddress,
         path: PathBuf,
     },
-    /// It ends with the [`Consent`] to lose what is at each path of `work`, `nested` and `not_read`, and to forget each
-    /// of `not_found`: all of them, also those that were agreed to. Nothing went, and nothing that runs there ended, unless
+    /// It ends with the [`Consent`] to lose what is at each path of `work`, `nested`, `worktrees` and `not_read`, and to
+    /// forget each of `not_found`: all of them, also those that were agreed to. Nothing went, and nothing that runs there ended, unless
     /// a worktree was there when all were looked at, and was not found any more when it was to go.
     #[error("the workspace `{workspace}` did not end: {to_give_up}")]
     ConsentNeeded {
@@ -465,7 +472,8 @@ pub enum EndWorkspaceError {
     },
     /// Nothing changed. No consent covers another workspace: that one is ended first.
     #[error(
-        "the workspace `{nested}` is in the workspace `{workspace}`, at `{}`: end that one first",
+        "the workspace `{nested}`, at `{}`, would go with the workspace `{workspace}`, or lose its clone: end that \
+         one first",
         path.display()
     )]
     HoldsWorkspace {
@@ -512,6 +520,8 @@ pub struct ToGiveUp {
     pub merged: BTreeMap<PathBuf, MergedAt>,
     /// Every other repository in any of the worktrees, with work or without.
     pub nested: Vec<Nested>,
+    /// Each worktree somewhere else that would lose its clone.
+    pub worktrees: BTreeSet<PathBuf>,
     /// Each that is there, and whose work could not be read.
     pub not_read: Vec<Unknown>,
     /// Each that was not found, and may be somewhere that cannot be read.
@@ -535,6 +545,9 @@ impl fmt::Display for ToGiveUp {
                 format!("what is in the git repository `{path}` is not known: {reason}")
             }
         });
+        let worktrees = self.worktrees.iter();
+        let worktrees =
+            worktrees.map(|path| format!("the worktree `{}` would lose its clone", path.display()));
         let not_read = self.not_read.iter().map(|it| {
             format!(
                 "what is in `{}` is not known: {}",
@@ -551,6 +564,7 @@ impl fmt::Display for ToGiveUp {
         });
         let each: Vec<_> = work
             .chain(nested)
+            .chain(worktrees)
             .chain(not_read)
             .chain(not_found)
             .collect();
@@ -656,7 +670,7 @@ pub enum Input {
     /// The work in the clone that the request `id` asked about, or why that is not known.
     CloneRead {
         id: RequestId,
-        read: Result<CloneAt, ReadWorktreeError>,
+        read: Result<WorkAt, ReadWorktreeError>,
     },
     /// Where the paths that the request `id` asked about really are.
     PathsResolved {
@@ -932,7 +946,7 @@ impl Workspaces {
             Input::WorktreesMade { id, made } => self.worktrees_made(id, made),
             Input::WorkRead { id, work } => self.work_read(id, work, now),
             Input::CloneRead { id, read } => self.clone_read(id, read),
-            Input::PathsResolved { id, resolved } => self.paths_resolved(id, &resolved),
+            Input::PathsResolved { id, resolved } => self.paths_resolved(id, &resolved, now),
             Input::OccupantsRead { id, occupants } => self.occupants_read(id, occupants),
             Input::OccupantsEnded { id, ended } => self.occupants_ended(id, ended),
             Input::CloneRemoved { id, removed } => self.clone_removed(id, removed),
@@ -1210,11 +1224,12 @@ impl Workspaces {
         let workspace = ending.workspace.address.clone();
         let mut known = Vec::new();
         let (mut not_read, mut not_found) = (Vec::new(), Vec::new());
-        let mut nested = Vec::new();
+        let (mut nested, mut worktrees) = (Vec::new(), BTreeSet::new());
         for read in work {
             match read {
                 Ok(mut at) => {
                     nested.append(&mut at.nested);
+                    worktrees.append(&mut at.worktrees);
                     known.push(at);
                 }
                 Err(ReadWorktreeError::NothingFound { path, reason }) => {
@@ -1224,8 +1239,10 @@ impl Workspaces {
                     path,
                     reason,
                     nested: found,
+                    worktrees: elsewhere,
                 }) => {
                     nested.extend(found);
+                    worktrees.extend(elsewhere);
                     not_read.push(Unknown { path, reason });
                 }
                 Err(ReadWorktreeError::Stays { path, reason }) => {
@@ -1237,17 +1254,6 @@ impl Workspaces {
                 }
             }
         }
-        let of_another = nested.iter().find_map(|it| {
-            let other = self.owner_at(&it.path)?;
-            (*other != workspace).then(|| EndWorkspaceError::HoldsWorkspace {
-                workspace: workspace.clone(),
-                nested: Box::new(other.clone()),
-                path: it.path.clone(),
-            })
-        });
-        if let Some(error) = of_another {
-            return vec![self.give_up(id, &workspace, error)];
-        }
         // Much may have happened there since an end was cut off, and what cannot be read now may be somebody's.
         let is_known =
             not_read.is_empty() && known.iter().all(|at| is_still_of(&ending.workspace, at));
@@ -1257,15 +1263,88 @@ impl Workspaces {
         let looked = Looked {
             known,
             nested,
+            worktrees,
             not_read,
             not_found,
         };
+        if looked.worktrees.is_empty() {
+            return self.go_on_ending(id, ending, looked, &BTreeMap::new(), now);
+        }
+        let mut paths = looked.worktrees.clone();
+        paths.extend(self.places().map(|place| place.path));
+        let output = Output::Resolve { id, paths };
+        vec![self.wait(id, Step::Resolving(ending, looked), output)]
+    }
+
+    /// Goes on when no other workspace would go, or lose its clone, by where each worktree really is.
+    fn go_on_ending(
+        &mut self,
+        id: RequestId,
+        ending: Ending,
+        looked: Looked,
+        resolved: &BTreeMap<PathBuf, PathBuf>,
+        now: DateTime<Utc>,
+    ) -> Vec<Output> {
+        if let Err(error) = self.holds_no_workspace(&ending, &looked, resolved) {
+            return vec![self.give_up(id, &ending.workspace.address, error)];
+        }
         let (branches, merged) = to_ask(&looked.known, &ending.consent);
         if branches.is_empty() {
             return vec![self.decide_end(id, ending, looked, merged, now)];
         }
         let output = Output::AskMerged { id, branches };
         vec![self.wait(id, Step::Asking(ending, looked), output)]
+    }
+
+    /// Whether no other workspace would go with the one of `ending`, or lose its clone.
+    fn holds_no_workspace(
+        &self,
+        ending: &Ending,
+        looked: &Looked,
+        resolved: &BTreeMap<PathBuf, PathBuf>,
+    ) -> Result<(), EndWorkspaceError> {
+        let workspace = &ending.workspace.address;
+        let holds = |other: &WorkspaceAddress, path: &Path| EndWorkspaceError::HoldsWorkspace {
+            workspace: workspace.clone(),
+            nested: Box::new(other.clone()),
+            path: path.into(),
+        };
+        let mut nested = looked.nested.iter();
+        let in_it = nested.find_map(|it| {
+            let other = self.owner_at(&it.path)?;
+            (other != workspace).then(|| holds(other, &it.path))
+        });
+        if let Some(error) = in_it {
+            return Err(error);
+        }
+        let real = |path: &Path| {
+            resolved.get(path).ok_or_else(|| {
+                let path = path.to_path_buf();
+                let reason = format!("where `{}` really is, is not known", path.display());
+                let error = Box::new(RemoveWorktreeError::NotRemoved { path, reason });
+                EndWorkspaceError::WorktreeLeft {
+                    workspace: workspace.clone(),
+                    error,
+                }
+            })
+        };
+        for worktree in &looked.worktrees {
+            let at = real(worktree)?;
+            for place in self.places().filter(|place| place.workspace != workspace) {
+                if place.has(real(&place.path)?, at) {
+                    return Err(holds(place.workspace, worktree));
+                }
+            }
+        }
+        let holds_any = !looked.nested.is_empty() || !looked.worktrees.is_empty();
+        // What was cut off agrees to none of these, so it is refused below, and tried again once all is known.
+        if ending.tried == Tried::AsAsked
+            && holds_any
+            && let Some((factory, not_ready)) = self.first_not_loaded()
+        {
+            return Err(not_ready_to_end(factory, not_ready));
+        }
+        Ok(())
     }
 
     fn merged_told(
@@ -1302,9 +1381,13 @@ impl Workspaces {
         let Looked {
             mut known,
             nested,
+            worktrees,
             not_read,
             not_found,
         } = looked;
+        let is_of_others = |path: &&PathBuf| !ending.worktrees.contains(path);
+        let of_others = worktrees.iter().filter(is_of_others).cloned();
+        let of_others: BTreeSet<_> = of_others.collect();
         ending.merged.extend(take_out_merged(&mut known, &merged));
         let found_again = known
             .iter()
@@ -1319,6 +1402,7 @@ impl Workspaces {
             .iter()
             .map(|at| &at.path)
             .chain(nested.iter().map(|it| &it.path))
+            .chain(&of_others)
             .chain(not_read.iter().map(|it| &it.path));
         let is_agreed_to = to_lose.all(|path| ending.consent.lose_work.contains(path))
             && ending.is_to_forget(&not_found);
@@ -1330,6 +1414,7 @@ impl Workspaces {
                     work: known,
                     merged,
                     nested,
+                    worktrees: of_others,
                     not_read,
                     not_found,
                 }),
@@ -1340,6 +1425,7 @@ impl Workspaces {
                 path,
             }
         } else {
+            ending.losing_clone = worktrees;
             ending.forget(not_found);
             return self.mark(id, ending, now);
         };
@@ -1590,17 +1676,7 @@ impl Workspaces {
         let workspaces = match (factory.contents(), factory.loaded()) {
             (Ok((workspaces, _)), _) => workspaces,
             (Err(_), Some(workspaces)) if is_emptied => workspaces,
-            (Err(NotReady::Reading), _) => {
-                return Err(EndWorkspaceError::NotLoaded {
-                    factory: address.factory.clone(),
-                });
-            }
-            (Err(NotReady::Unavailable { error }), _) => {
-                return Err(EndWorkspaceError::Unavailable {
-                    factory: address.factory.clone(),
-                    error,
-                });
-            }
+            (Err(not_ready), _) => return Err(not_ready_to_end(&address.factory, not_ready)),
         };
         if let Some(unreadable) = factory.unreadable().and_then(|all| all.get(address)) {
             return Err(EndWorkspaceError::Unreadable {
@@ -1650,6 +1726,7 @@ impl Workspaces {
             consent,
             tried: Tried::AsAsked,
             nothing_at: BTreeSet::new(),
+            losing_clone: BTreeSet::new(),
             merged: BTreeMap::new(),
         })
     }
@@ -1869,6 +1946,14 @@ impl Place<'_> {
     }
 }
 
+fn not_ready_to_end(factory: &FactoryName, not_ready: NotReady) -> EndWorkspaceError {
+    let factory = factory.clone();
+    match not_ready {
+        NotReady::Reading => EndWorkspaceError::NotLoaded { factory },
+        NotReady::Unavailable { error } => EndWorkspaceError::Unavailable { factory, error },
+    }
+}
+
 impl Ending {
     /// Whether each worktree that was `not_found` may be forgotten.
     fn is_to_forget(&self, not_found: &[Unknown]) -> bool {
@@ -1898,11 +1983,12 @@ impl Ending {
                 } else {
                     IfWorkIsLost::Refuse
                 },
-                nested: self
+                named: self
                     .consent
                     .lose_work
                     .iter()
                     .filter(|named| *named != path && named.starts_with(path))
+                    .chain(&self.losing_clone)
                     .cloned()
                     .collect(),
                 merged_at: self.merged.get(path).map(|merge| merge.commit.clone()),

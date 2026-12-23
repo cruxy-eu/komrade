@@ -430,8 +430,14 @@ stateDiagram-v2
   A commit that only a tag holds is unpushed in a clone without a remote, and is said apart in one with a remote, which may have the tag: git does not know.
   I am asked about those too, in a nested clone as in a submodule.
   A repository that was added to git without a submodule is one.
-- **komrade looks for them again right before the first file goes**, also when the removal is forced, and one that I did not name keeps the worktree.
+- **A worktree somewhere else that would lose its clone is named too**, and goes without its clone only when I agree to that path itself.
+  The clone may be nested in the worktree, or be the one of a submodule, checked out or not.
+  The files of that worktree stay, and git cannot read them any more.
+  When the worktrees of such a repository cannot be listed, the worktree stays, whatever I agree to.
+- **komrade looks for all of these again right before the first file goes**, also when the removal is forced, and one that I did not name keeps the worktree.
 - **A workspace in a worktree of another one refuses the end**, whatever I agree to, until I end that one first.
+  So does a workspace whose worktree would lose its clone.
+  While a factory on this machine is not loaded, komrade does not know which worktrees are its workspaces, so an end that finds any of these refuses until it is.
 - **Every other ignored file goes without asking**: `.env`, `target`, `node_modules`.
 - **Archiving or removing a workspace ends all its sessions**, whether an agent in one is busy or not.
   That is so until [step B1](../plan.md#b1-hooks-and-status), which is the first to know whether one is.
@@ -561,7 +567,7 @@ A worktree of a workspace goes with its workspace, and only so.
   No forge is asked whether a branch was merged.
   A submodule that is not checked out any more counts too, as git keeps its commits in the clone, and so does a worktree that is inside `.git`.
 - **Work that would be lost has to be agreed to**, by the path of each, as [for a workspace](#the-life-of-a-workspace).
-  So has each worktree that a clone has elsewhere: its files stay, and it is no worktree any more.
+  So has each worktree elsewhere of a clone that goes, also of one that is nested or a submodule's: its files stay, and it is no worktree any more.
   A clone whose work cannot be read says which worktrees it has all the same, and one whose worktrees cannot be listed stays, whatever I agree to.
 - **A session there ends only when the request names it.**
   A session that it does not name holds the removal back, and komrade answers with every session there.

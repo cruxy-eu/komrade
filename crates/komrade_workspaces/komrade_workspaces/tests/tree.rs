@@ -147,6 +147,7 @@ fn work_read(uncommitted: usize) -> Input {
             only_tagged: 0,
         },
         nested: Vec::new(),
+        worktrees: BTreeSet::new(),
     };
     Input::WorkRead {
         id: ID,

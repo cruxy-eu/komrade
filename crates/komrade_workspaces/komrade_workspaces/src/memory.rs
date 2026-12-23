@@ -7,10 +7,10 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use komrade_kernel::{BranchName, FactoryName, RemoteUrl, WorkspaceAddress};
 
 use crate::contracts::{
-    BuildDirectoriesError, Checkouts, Cleaned, CloneAt, HeadAt, KeptWorkspaces, LeftBehind,
-    MakeCloneError, MakeWorktreeError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError,
-    Taken, UnreadableWorkspace, WorkAt, WorkToLose, WorkspaceStore, WorkspaceStoreError,
-    WorkspaceStores, WorktreeToMake,
+    BuildDirectoriesError, Checkouts, Cleaned, HeadAt, KeptWorkspaces, LeftBehind, MakeCloneError,
+    MakeWorktreeError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken,
+    UnreadableWorkspace, WorkAt, WorkToLose, WorkspaceStore, WorkspaceStoreError, WorkspaceStores,
+    WorktreeToMake,
 };
 use crate::discovered::{FoundCheckouts, FoundWorktree, WorktreeKind};
 use crate::workspace::Workspace;
@@ -292,6 +292,7 @@ impl Checkouts for MemoryCheckouts {
             head,
             work,
             nested: Vec::new(),
+            worktrees: BTreeSet::new(),
         })
     }
 
@@ -304,11 +305,7 @@ impl Checkouts for MemoryCheckouts {
         Ok(())
     }
 
-    async fn work_in_clone(
-        &self,
-        path: &Path,
-        within: &Path,
-    ) -> Result<CloneAt, ReadWorktreeError> {
+    async fn work_in_clone(&self, path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
         let mut at = self.work_in(path, within).await?;
         at.head = None;
         let worktrees = self.worktrees();
@@ -318,10 +315,8 @@ impl Checkouts for MemoryCheckouts {
                 && it.repository() == at.repository.as_ref()
                 && !it.path.starts_with(path)
         });
-        Ok(CloneAt {
-            worktrees: of_clone.map(|it| it.path.clone()).collect(),
-            at: Ok(at),
-        })
+        at.worktrees = of_clone.map(|it| it.path.clone()).collect();
+        Ok(at)
     }
 
     async fn remove_clone(

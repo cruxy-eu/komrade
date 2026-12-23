@@ -9,8 +9,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use komrade_workspaces::{
-    AtPath, BranchStart, Checkouts, Cleaned, CloneAt, CloneToRemove, FoundBareClone, FoundWorktree,
-    HeadAt, IfWorkIsLost, MakeCloneError, MakeWorktreeError, Nested, ReadWorktreeError,
+    AtPath, BranchStart, Checkouts, Cleaned, CloneToRemove, FoundBareClone, FoundWorktree, HeadAt,
+    IfWorkIsLost, MakeCloneError, MakeWorktreeError, Nested, ReadWorktreeError,
     RemoveWorktreeError, Taken, WorkAt, WorkToLose, WorktreeKind, WorktreeToMake, WorktreeToRemove,
 };
 use komrade_workspaces_git::GitCheckouts;
@@ -793,7 +793,7 @@ async fn a_repository_in_an_ignored_directory_is_only_removed_when_it_is_named()
         let removed = GitCheckouts
             .remove(
                 &WorktreeToRemove {
-                    nested: named(&[&nested]),
+                    named: named(&[&nested]),
                     ..to_remove(&path, IfWorkIsLost::Refuse)
                 },
                 &machine.factory,
@@ -849,7 +849,7 @@ async fn every_nested_repository_is_told_with_its_own_work_and_each_has_to_be_na
         let removed = GitCheckouts
             .remove(
                 &WorktreeToRemove {
-                    nested: others,
+                    named: others,
                     ..to_remove(&path, IfWorkIsLost::LoseIt)
                 },
                 &machine.factory,
@@ -861,7 +861,7 @@ async fn every_nested_repository_is_told_with_its_own_work_and_each_has_to_be_na
     let forced = GitCheckouts
         .remove(
             &WorktreeToRemove {
-                nested: named(&all),
+                named: named(&all),
                 ..to_remove(&path, IfWorkIsLost::LoseIt)
             },
             &machine.factory,
@@ -902,7 +902,7 @@ fn to_remove(path: &Path, if_work_is_lost: IfWorkIsLost) -> WorktreeToRemove {
     WorktreeToRemove {
         path: path.into(),
         if_work_is_lost,
-        nested: BTreeSet::new(),
+        named: BTreeSet::new(),
         merged_at: None,
     }
 }
@@ -1114,7 +1114,7 @@ async fn a_repository_that_was_added_without_a_submodule_is_told_and_its_worktre
     let forced = GitCheckouts
         .remove(
             &WorktreeToRemove {
-                nested: named(&[&inner]),
+                named: named(&[&inner]),
                 ..to_remove(&path, IfWorkIsLost::LoseIt)
             },
             &machine.factory,
@@ -1745,12 +1745,14 @@ async fn a_whole_clone_goes_with_what_was_named_and_leaves_nothing_of_it_behind(
     let after_the_refusals = names_in(&machine.factory);
     let removed = remove(whole(&main, lose, &[&nested, &authz])).await;
 
-    let at = read.at.expect("its work is read");
-    assert_eq!(at.path, main);
-    assert_eq!(at.head, None);
-    assert_eq!(at.work.unpushed, 1, "the branch of its worktree is its own");
-    assert!(at.work.uncommitted > 0);
-    assert_eq!(at.nested.len(), 1);
+    assert_eq!(read.path, main);
+    assert_eq!(read.head, None);
+    assert_eq!(
+        read.work.unpushed, 1,
+        "the branch of its worktree is its own"
+    );
+    assert!(read.work.uncommitted > 0);
+    assert_eq!(read.nested.len(), 1);
     assert_eq!(read.worktrees, named(&[&authz]));
     assert!(matches!(
         &refused,
@@ -1891,7 +1893,7 @@ async fn a_build_directory_with_a_repository_in_it_stays_and_is_told() {
     assert!(!built.exists());
 }
 
-async fn read_clone(machine: &Machine) -> Result<CloneAt, ReadWorktreeError> {
+async fn read_clone(machine: &Machine) -> Result<WorkAt, ReadWorktreeError> {
     let main = machine.at("main");
     GitCheckouts.work_in_clone(&main, &machine.factory).await
 }
@@ -1910,7 +1912,7 @@ async fn a_worktree_in_the_git_directory_of_a_clone_is_told_and_has_to_be_named(
 
     assert_eq!(read.worktrees, BTreeSet::new());
     assert_eq!(
-        read.at.expect("its work is read").nested,
+        read.nested,
         [Nested {
             path: hidden.clone(),
             work: Ok(work(1, 0)),
@@ -1982,12 +1984,11 @@ async fn a_commit_in_a_submodule_that_is_not_checked_out_any_more_is_work() {
             .remove(&to_remove(&authz, IfWorkIsLost::Refuse), &machine.factory)
             .await;
 
-        assert_eq!(pushed.at.map(|at| at.work), Ok(WorkToLose::default()));
+        assert_eq!(pushed.work, WorkToLose::default());
         // The one of its worktree is in its git directory too.
-        assert_eq!(checked_out.at.map(|at| at.work), Ok(work(1, 2)));
-        let at = clone.at.expect("its work is read");
-        assert_eq!(at.work, work(0, 2), "in the index: {is_in_the_index}");
-        assert_eq!(at.nested, []);
+        assert_eq!(checked_out.work, work(1, 2));
+        assert_eq!(clone.work, work(0, 2), "in the index: {is_in_the_index}");
+        assert_eq!(clone.nested, []);
         assert_eq!(
             of_clone,
             Err(RemoveWorktreeError::WorkWouldBeLost {
@@ -2015,9 +2016,7 @@ async fn the_worktrees_of_a_clone_that_cannot_be_read_are_told_and_it_stays_when
     fs::remove_dir_all(&objects).expect("removed");
     fs::create_dir(&objects).expect("a directory");
 
-    let without_objects = read_clone(&machine)
-        .await
-        .expect("its worktrees are listed");
+    let without_objects = read_clone(&machine).await;
     let lose = |named: &[&Path]| whole(&main, IfWorkIsLost::LoseIt, named);
     let not_named = GitCheckouts
         .remove_clone(&lose(&[]), &machine.factory)
@@ -2028,11 +2027,10 @@ async fn the_worktrees_of_a_clone_that_cannot_be_read_are_told_and_it_stays_when
         .remove_clone(&lose(&[&authz]), &machine.factory)
         .await;
 
-    assert_eq!(without_objects.worktrees, named(&[&authz]));
-    assert!(
-        matches!(without_objects.at, Err(ReadWorktreeError::NotRead { .. })),
-        "{without_objects:?}"
-    );
+    let Err(ReadWorktreeError::NotRead { worktrees, .. }) = without_objects else {
+        panic!("its worktrees are listed: {without_objects:?}");
+    };
+    assert_eq!(worktrees, named(&[&authz]));
     assert!(
         matches!(without_head, Err(ReadWorktreeError::Stays { .. })),
         "{without_head:?}"
@@ -2044,6 +2042,139 @@ async fn the_worktrees_of_a_clone_that_cannot_be_read_are_told_and_it_stays_when
         );
     }
     assert_eq!(names_in(&machine.factory), ["authz", "main"]);
+}
+
+#[tokio::test]
+async fn the_worktrees_of_a_repository_in_a_clone_or_a_worktree_are_told_and_have_to_be_named() {
+    let machine = machine_that_ignores();
+    let main = machine.at("main");
+    git(&main, &["pull", "--quiet"]);
+    let authz = machine.make("authz", "feat/authz").await;
+    for (path, is_bare) in [(&main, false), (&main, true), (&authz, false)] {
+        let vendor = path.join("ignored/vendor/lib");
+        repository_at(&vendor);
+        let nested = if is_bare {
+            let bare = path.join("ignored/vendor/lib.git");
+            let target = bare.to_str().expect("a path");
+            git(&vendor, &["clone", "--quiet", "--bare", ".", target]);
+            fs::remove_dir_all(&vendor).expect("removed");
+            bare
+        } else {
+            vendor
+        };
+        let fix = machine.at("lib-fix");
+        let target = fix.to_str().expect("a path");
+        git(
+            &nested,
+            &["worktree", "add", "--quiet", "-b", "fix", target],
+        );
+        // It goes with the repository, and is told as nested.
+        let inside = path.join("ignored/inside");
+        let target = inside.to_str().expect("a path");
+        git(&nested, &["worktree", "add", "--quiet", "--detach", target]);
+        // The clone has a worktree of its own.
+        let own: &[&Path] = if *path == main { &[&authz] } else { &[] };
+        let all = [own, &[&nested, &inside, &fix]].concat();
+        let (kept, head) = (nested.join("HEAD"), nested.join(".git/HEAD"));
+        let head = if is_bare { kept } else { head };
+
+        let read = read_either(&machine, path).await.expect("it is read");
+        let not_named = remove_either(&machine, path, &all[..all.len() - 1]).await;
+        let before = fs::read(&head).expect("read");
+        fs::write(&head, "nothing").expect("written");
+        let not_listed = read_either(&machine, path).await;
+        let not_listed_then = remove_either(&machine, path, &all).await;
+        fs::write(&head, before).expect("written");
+
+        assert_eq!(read.worktrees, named(&[own, &[&fix]].concat()));
+        assert!(
+            matches!(not_listed, Err(ReadWorktreeError::Stays { .. })),
+            "{not_listed:?}"
+        );
+        for refused in [not_named, not_listed_then] {
+            assert!(
+                matches!(refused, Err(RemoveWorktreeError::NotRemoved { .. })),
+                "{refused:?}"
+            );
+        }
+        assert!(nested.exists() && inside.exists());
+        if *path == authz {
+            assert_eq!(remove_either(&machine, path, &all).await, Ok(()));
+            assert!(!path.exists() && fix.join(".git").exists());
+        }
+        for left in [&nested, &inside, &fix] {
+            if left.exists() {
+                fs::remove_dir_all(left).expect("removed");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_worktrees_of_a_submodule_are_told_and_have_to_be_named() {
+    let update = [&FROM_DISK[..], &["update", "--init"]].concat();
+    let deinit = ["submodule", "--quiet", "deinit", "--force", "lib"];
+    for is_checked_out in [true, false] {
+        let machine = machine_with_a_submodule();
+        let main = machine.at("main");
+        git(&main, &["merge", "--quiet", "--ff-only", "origin/main"]);
+        let authz = machine.make("authz", "feat/authz").await;
+        let [of_main, of_authz] = ["of-main", "of-authz"].map(|name| machine.at(name));
+        for (checkout, fix) in [(&main, &of_main), (&authz, &of_authz)] {
+            git(checkout, &update);
+            let target = fix.to_str().expect("a path");
+            let add = ["worktree", "add", "--quiet", "--detach", target];
+            git(&checkout.join("lib"), &add);
+            if !is_checked_out {
+                git(checkout, &deinit);
+            }
+        }
+
+        let worktree = read_either(&machine, &authz).await.expect("it is read");
+        let clone = read_either(&machine, &main).await.expect("it is read");
+        let worktree_stays = remove_either(&machine, &authz, &[]).await;
+        let clone_stays = remove_either(&machine, &main, &[&authz, &of_main]).await;
+        let worktree_goes = remove_either(&machine, &authz, &[&of_authz]).await;
+
+        assert_eq!(worktree.worktrees, named(&[&of_authz]));
+        assert_eq!(clone.worktrees, named(&[&authz, &of_main, &of_authz]));
+        for refused in [worktree_stays, clone_stays] {
+            assert!(
+                matches!(refused, Err(RemoveWorktreeError::NotRemoved { .. })),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(worktree_goes, Ok(()), "checked out: {is_checked_out}");
+        assert!(main.exists() && !authz.exists());
+    }
+}
+
+/// Reads the clone or the linked worktree at `path`.
+async fn read_either(machine: &Machine, path: &Path) -> Result<WorkAt, ReadWorktreeError> {
+    if path.join(".git").is_dir() {
+        GitCheckouts.work_in_clone(path, &machine.factory).await
+    } else {
+        GitCheckouts.work_in(path, &machine.factory).await
+    }
+}
+
+/// Removes the clone or the linked worktree at `path`, whose work may be lost, with what is `named_too`.
+async fn remove_either(
+    machine: &Machine,
+    path: &Path,
+    named_too: &[&Path],
+) -> Result<(), RemoveWorktreeError> {
+    let lose = IfWorkIsLost::LoseIt;
+    if path.join(".git").is_dir() {
+        let clone = whole(path, lose, named_too);
+        let removed = GitCheckouts.remove_clone(&clone, &machine.factory).await;
+        return removed.map(|_| ());
+    }
+    let worktree = WorktreeToRemove {
+        named: named(named_too),
+        ..to_remove(path, lose)
+    };
+    GitCheckouts.remove(&worktree, &machine.factory).await
 }
 
 #[tokio::test]
@@ -2118,7 +2249,7 @@ async fn a_stash_a_detached_commit_and_a_locked_worktree_hold_a_clone_back() {
     let removed = remove(IfWorkIsLost::LoseIt, &[&locked]).await;
 
     // A stash is two commits.
-    assert_eq!(read.at.map(|at| at.work), Ok(work(0, 3)));
+    assert_eq!(read.work, work(0, 3));
     assert_eq!(
         read.worktrees,
         named(&[&locked]),
