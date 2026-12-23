@@ -464,22 +464,18 @@ async fn a_removal_that_was_cut_off_is_not_done_while_its_disk_or_its_clone_is_m
     let path = machine.make("authz", "feat/authz").await;
     stop_removing(&machine, &path).await;
     let away = machine.factory.with_file_name("away");
-    let is_unfinished = async |when: &str| {
+    let look_and_remove = async || {
         let work = GitCheckouts.work_in(&path, &machine.factory).await;
         let removed = GitCheckouts
             .remove(&path, &machine.factory, IfWorkIsLost::LoseIt)
             .await;
-        assert!(work.is_err(), "{when}: {work:?}");
-        assert!(
-            matches!(removed, Err(RemoveWorktreeError::NothingFound { .. })),
-            "{when}: {removed:?}"
-        );
+        (work, removed)
     };
 
     fs::rename(&machine.factory, &away).expect("moved");
-    is_unfinished("no directory").await;
+    let without_directory = look_and_remove().await;
     fs::create_dir(&machine.factory).expect("a directory");
-    is_unfinished("an empty directory, as where a disk was mounted").await;
+    let in_an_empty_one = look_and_remove().await;
     fs::remove_dir(&machine.factory).expect("removed");
     fs::rename(&away, &machine.factory).expect("moved back");
     assert!(path.join(".git").exists());
@@ -496,6 +492,26 @@ async fn a_removal_that_was_cut_off_is_not_done_while_its_disk_or_its_clone_is_m
         .remove(&path, &machine.factory, IfWorkIsLost::Refuse)
         .await;
 
+    assert!(
+        matches!(
+            without_directory,
+            (
+                Err(ReadWorktreeError::Stays { .. }),
+                Err(RemoveWorktreeError::NotRemoved { .. })
+            )
+        ),
+        "no consent ends it: {without_directory:?}"
+    );
+    assert!(
+        matches!(
+            in_an_empty_one,
+            (
+                Err(ReadWorktreeError::NothingFound { .. }),
+                Err(RemoveWorktreeError::NothingFound { .. })
+            )
+        ),
+        "as where a disk was mounted: {in_an_empty_one:?}"
+    );
     assert!(
         matches!(
             with_broken_clone,

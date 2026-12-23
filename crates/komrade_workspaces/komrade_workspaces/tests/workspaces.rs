@@ -532,6 +532,7 @@ fn work_read(uncommitted: usize) -> Input {
 fn work_at_authz(uncommitted: usize) -> WorkAt {
     WorkAt {
         path: AUTHZ.into(),
+        is_there: true,
         repository: Some(PLATFORM.parse().expect("a repository")),
         branch: Some("feat/authz".parse().expect("a branch")),
         work: WorkToLose {

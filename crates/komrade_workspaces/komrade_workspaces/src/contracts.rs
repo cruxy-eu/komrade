@@ -231,7 +231,9 @@ impl WorkToLose {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkAt {
     pub path: PathBuf,
-    /// The repository that the `origin` of its clone names now. None when nothing is there.
+    /// Whether a worktree is there. When none is, that is certain.
+    pub is_there: bool,
+    /// The repository that the `origin` of its clone names now. None when that names none, or nothing is there.
     pub repository: Option<Repository>,
     /// What it has checked out now. None when HEAD is detached, or nothing is there.
     pub branch: Option<BranchName>,

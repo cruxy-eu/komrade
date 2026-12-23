@@ -934,7 +934,7 @@ impl Workspaces {
         let found_again = known
             .iter()
             .find(|at| {
-                !is_nothing(at)
+                at.is_there
                     && ending.consent.forget.contains(&at.path)
                     && !ending.consent.lose_work.contains(&at.path)
             })
@@ -1481,14 +1481,9 @@ fn not_started(id: RequestId, error: StartWorkspaceError) -> Output {
     }
 }
 
-/// Whether no worktree is `at` a path.
-fn is_nothing(at: &WorkAt) -> bool {
-    at.repository.is_none() && at.branch.is_none() && at.work.is_none() && at.holds.is_none()
-}
-
 /// Whether what is `at` the path of a worktree of `workspace` is that worktree on one of its branches, or nothing.
 fn is_still_of(workspace: &Workspace, at: &WorkAt) -> bool {
-    is_nothing(at)
+    !at.is_there
         || workspace.repositories.iter().any(|touched| {
             at.repository.as_ref() == Some(&touched.repository)
                 && at

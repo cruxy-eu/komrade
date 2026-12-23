@@ -136,6 +136,7 @@ fn to_lose(path: &str) -> Consent {
 fn work_read(uncommitted: usize) -> Input {
     let at_authz = WorkAt {
         path: AUTHZ.into(),
+        is_there: true,
         repository: Some("github.com/acme/platform".parse().expect("a repository")),
         branch: Some("authz".parse().expect("a branch")),
         work: WorkToLose {

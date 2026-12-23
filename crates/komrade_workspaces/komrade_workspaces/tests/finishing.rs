@@ -176,6 +176,7 @@ fn finish(hub: &mut Workspaces, workspace: &str) -> Vec<Output> {
 fn work_at_links(on: &str, uncommitted: usize) -> WorkAt {
     WorkAt {
         path: LINKS.into(),
+        is_there: true,
         repository: Some(repository(PLATFORM)),
         branch: Some(branch(on)),
         work: WorkToLose {
@@ -785,6 +786,28 @@ fn what_i_agreed_to_forget_and_is_there_again_stays() {
 }
 
 #[test]
+fn a_clean_worktree_with_no_branch_and_no_known_repository_is_there_again_too() {
+    let mut hub = starts(&[links(&[PLATFORM], None)]);
+    search_that_finds_it_empty(&mut hub);
+    let detached = WorkAt {
+        repository: None,
+        branch: None,
+        ..work_at_links("fix/links", 0)
+    };
+
+    remove_links(&mut hub, to_forget(&[LINKS]));
+    let refused = work_read(&mut hub, vec![detached]);
+
+    assert_eq!(
+        refused,
+        [answer(Answer::Ended(Err(EndWorkspaceError::FoundAgain {
+            workspace: at("kp/fix-links"),
+            path: LINKS.into(),
+        })))]
+    );
+}
+
+#[test]
 fn every_worktree_that_is_not_found_is_said() {
     let (platform, docs) = ("/git/kp/fix-links/platform", "/git/kp/fix-links/docs");
     let mut hub = starts(&[links(&[PLATFORM, DOCS], None)]);
@@ -823,6 +846,7 @@ fn hub_of_two() -> Workspaces {
 fn work_at(path: &str, uncommitted: usize) -> WorkAt {
     WorkAt {
         path: path.into(),
+        is_there: true,
         repository: None,
         ..work_at_links("fix/links", uncommitted)
     }

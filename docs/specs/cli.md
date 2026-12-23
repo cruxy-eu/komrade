@@ -65,10 +65,19 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 | `komrade workspace open <workspace>` | Switches my terminal to its last session, and starts a terminal session when it has none. |
 | `komrade workspace rename <workspace> --title <t>` | Changes what it is shown as. Its name stays. |
 | `komrade workspace archive <workspace>` | Removes its directory and keeps its branches, so it can be restored. It ends all its sessions, busy or not. |
-| `komrade workspace rm <workspace> [--force]` | Removes it, and ends all its sessions, busy or not. It refuses when work would be lost, unless forced. |
+| `komrade workspace rm <workspace> [--force]` | Removes it, and ends all its sessions, busy or not. It asks before work is lost or a worktree is forgotten; `--force` does not ask. |
 | `komrade pick [--new]` | Opens the picker. `--new` opens it on the dialog that starts a workspace. |
 
 `komrade start <prompt>...` is short for `komrade workspace start`.
+
+- **`archive` and `rm` first ask komrade to end the workspace with no consent.**
+  When work would be lost, or a worktree was not found, komrade answers with each of them, and nothing is removed.
+- **Then they show what would be lost and what was not found, and ask me.**
+  When I agree, they ask again with a [consent](architecture/control-plane.md#the-operations-of-workspaces) that names exactly those paths.
+- **`rm --force` skips the question, and nothing else.**
+  It too names only what komrade just reported.
+  When something else turned up meanwhile, it is refused, says what, and does not try again by itself.
+- **No consent ends a workspace while the directory of its factory is missing or cannot be read**, and `--force` does not either.
 
 ## Sessions
 

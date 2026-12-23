@@ -577,6 +577,7 @@ fn a_workspace_of_several_repositories_has_one_branch_and_ends_with_the_director
     let work = worktrees.map(|path| {
         Ok(WorkAt {
             path: path.into(),
+            is_there: true,
             repository: None,
             branch: Some(branch("fix/links-2")),
             work: WorkToLose {

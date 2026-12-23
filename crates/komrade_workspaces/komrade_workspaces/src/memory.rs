@@ -219,6 +219,7 @@ impl Checkouts for MemoryCheckouts {
         let work = self.work.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(WorkAt {
             path: path.into(),
+            is_there: there.is_some(),
             repository: there.as_ref().and_then(|it| it.repository().cloned()),
             branch: there.and_then(|it| it.branch),
             work: work.get(path).copied().unwrap_or_default(),

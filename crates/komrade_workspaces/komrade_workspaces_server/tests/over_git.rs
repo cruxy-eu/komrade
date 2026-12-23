@@ -190,6 +190,10 @@ async fn work_that_comes_back_survives_the_consent_to_lose_that_of_another_workt
     let to_forget_too = remove(&client, &[&platform], &[&docs]).await;
     let survived = [&platform, &docs].map(|path| fs::read_to_string(mine(path)).ok());
     fs::rename(&platform, &away).expect("moved");
+    let factory_away = root.join("kp-away");
+    fs::rename(&factory, &factory_away).expect("moved");
+    let without_directory = remove(&client, &[&platform, &docs], &[&platform, &docs]).await;
+    fs::rename(&factory_away, &factory).expect("moved back");
     let ended = remove(&client, &[&platform], &[&docs]).await;
 
     assert_eq!(kept, Ok(()));
@@ -201,6 +205,10 @@ async fn work_that_comes_back_survives_the_consent_to_lose_that_of_another_workt
     assert_eq!(
         survived,
         [Some("of the platform".into()), Some("of the docs".into())]
+    );
+    assert!(
+        matches!(without_directory, Err(EndWorkspaceError::NotEnded { .. })),
+        "{without_directory:?}"
     );
     assert_eq!(ended.expect("removed").nothing_at, [platform]);
     assert!(!docs.exists());

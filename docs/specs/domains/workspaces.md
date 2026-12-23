@@ -343,8 +343,8 @@ stateDiagram-v2
 | Removed | Its worktrees, its sessions and its record are gone. Its name stays taken. |
 
 - **Removing or archiving refuses when work would be lost**: a change that is not committed, or commits on no remote.
-  It says what would be lost.
-  Forced, it goes ahead.
+  It says what would be lost, worktree by worktree, and goes ahead once I agree to lose [exactly that](#what-was-cut-off).
+  Forcing it skips the question, and covers only what komrade just reported.
 - **Commits that a merged pull request holds are not lost.**
   A branch is safe to archive or remove when its forge says that a pull request of it was merged with its head at exactly the commit that is checked out.
   I squash-merge, and once the branch is gone from the remote and pruned here, my commits are on no remote, although their work is.
@@ -384,7 +384,7 @@ What it began is kept before it touches the first one, and the daemon that start
 - **Work that would be lost is looked at again.**
   It is lost only when I agreed to lose the work of every worktree of the workspace, none was forgotten, and the removal really was cut off, and only while every worktree that is left still has a branch of the workspace checked out, which is read again right before.
 - **Forcing counts for one try.**
-  To force is to agree to lose the work of the worktrees that I name.
+  A forced removal is one with the consent to lose the work of the worktrees that it names.
   Once komrade said that a forced removal failed, the next try, also the one of the next start, refuses when work would be lost, until I force it again.
 - **Nothing is removed through a symbolic link**, at the path of a worktree or between it and the directory of its factory: it may lead to a worktree that I moved.
 - **What is in the way stays as it is.**
