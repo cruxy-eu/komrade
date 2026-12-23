@@ -77,10 +77,21 @@ struct Inner {
     dirs: HashMap<PathBuf, PtyName>,
     spawn_errors: HashSet<PtyName>,
     kill_errors: HashSet<PtyName>,
+    /// Why the sessions cannot be listed, when they cannot.
+    not_listed: Option<String>,
     windows: HashMap<PtyName, Vec<PtyWindow>>,
     screens: HashMap<PtyName, String>,
     /// The terminal clients that a session can be shown in by name.
     clients: HashSet<String>,
+}
+
+impl Inner {
+    fn is_listed(&self) -> Result<(), ConnectError> {
+        if let Some(reason) = self.not_listed.clone() {
+            bail!(ConnectError::NotListed { reason });
+        }
+        Ok(())
+    }
 }
 
 /// Mock PTY backend for testing.
@@ -141,6 +152,11 @@ impl MockPtyBackend {
     /// Have the session called `name` live on when it is killed.
     pub fn fail_to_kill(&self, name: &PtyName) {
         self.inner.lock().unwrap().kill_errors.insert(name.clone());
+    }
+
+    /// Have no session listed or found by its name from now on, because of `reason`.
+    pub fn fail_to_list(&self, reason: &str) {
+        self.inner.lock().unwrap().not_listed = Some(reason.to_string());
     }
 
     /// Get all recorded calls.
@@ -312,6 +328,7 @@ impl PtyBackend for MockPtyBackend {
         inner
             .calls
             .push(MockPtyCall::Connect { name: name.clone() });
+        inner.is_listed()?;
         if !inner.alive.contains(name) {
             bail!(ConnectError::NotFound);
         }
@@ -323,6 +340,7 @@ impl PtyBackend for MockPtyBackend {
     /// No client shows any, and the windows are those that were run in it.
     fn alive(&self) -> Result<Vec<AlivePty>, ConnectError> {
         let inner = self.inner.lock().unwrap();
+        inner.is_listed()?;
         Ok(inner
             .alive
             .iter()
@@ -335,6 +353,7 @@ impl PtyBackend for MockPtyBackend {
                     .map(|(directory, _)| directory.clone())
                     .unwrap_or_default(),
                 attached: false,
+                last_active: 0,
                 windows: (0..)
                     .zip(inner.windows.get(name).into_iter().flatten())
                     .map(|(index, window)| AliveWindow {
@@ -584,6 +603,7 @@ mod tests {
                 name: PtyName::new("komrade/fix/claude"),
                 directory: PathBuf::from("/work/fix"),
                 attached: false,
+                last_active: 0,
                 windows: Vec::new(),
             }]
         );

@@ -522,6 +522,16 @@ impl SessionsContext for Opening {
         Err(komrade_sessions_client::StartTerminalError::UnknownSession)
     }
 
+    async fn start_shell(
+        &self,
+        _: std::path::PathBuf,
+    ) -> Result<komrade_sessions_client::StartedShell, komrade_sessions_client::StartShellError>
+    {
+        Err(komrade_sessions_client::StartShellError::NotStarted {
+            reason: "no tmux".to_owned(),
+        })
+    }
+
     async fn read_terminal(
         &self,
         _: komrade_sessions_client::TerminalName,

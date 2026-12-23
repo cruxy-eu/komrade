@@ -14,9 +14,9 @@ use komrade_sessions_client::{
     Caller, ClientName, EndSession, EndSessionError, Lobby, OpenTerminal, OpenTerminalError,
     Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError,
     RenameSession, RenameSessionError, Screen, Session, SessionId, SessionList, SessionListChange,
-    SessionName, SessionsClient, StartSession, StartSessionError, StartTerminal,
-    StartTerminalError, StartedTerminal, StreamMessage, Terminal, TerminalName, TerminalOf,
-    TerminalOutcome, TerminalState, Timestamp, Window,
+    SessionName, SessionsClient, StartSession, StartSessionError, StartShell, StartShellError,
+    StartTerminal, StartTerminalError, StartedShell, StartedTerminal, StreamMessage, Terminal,
+    TerminalName, TerminalOf, TerminalOutcome, TerminalState, Timestamp, Window,
 };
 use komrade_sessions_server::{
     EndAllError, KeepPlacesError, ListSessionsError, SessionsContext, SessionsHandle, SessionsSeen,
@@ -194,6 +194,13 @@ impl SessionsContext for Told {
         Ok(StartedTerminal {
             outcome: TerminalOutcome::Started,
             session,
+        })
+    }
+
+    async fn start_shell(&self, directory: PathBuf) -> Result<StartedShell, StartShellError> {
+        Ok(StartedShell {
+            outcome: TerminalOutcome::Started,
+            terminal: directory.display().to_string(),
         })
     }
 
@@ -487,6 +494,12 @@ async fn sessions_are_pruned_and_a_terminal_is_started_shown_and_read() {
         })
         .await
         .unwrap();
+    let shell = client
+        .start_shell(StartShell {
+            directory: "/work".into(),
+        })
+        .await
+        .unwrap();
     let shown = client.open_terminal(show("notes")).await.unwrap();
     let not_shown = client.open_terminal(show("gone")).await.unwrap();
     let screen = client.read_terminal(read("notes")).await.unwrap();
@@ -500,6 +513,7 @@ async fn sessions_are_pruned_and_a_terminal_is_started_shown_and_read() {
             session: session(SESSION, SESSION),
         })
     );
+    assert_eq!(shell.unwrap().terminal, "/work");
     assert_eq!(shown, Ok(Opened::Shown));
     assert_eq!(not_shown, Err(OpenTerminalError::UnknownTerminal));
     assert_eq!(screen.unwrap().text, "$ ls\n");

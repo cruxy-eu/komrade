@@ -42,8 +42,8 @@ use komrade_sessions_api::{
     Caller, EndSession, EndSessionError, OpenTerminal, OpenTerminalError, Opened, Place,
     PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RenameSession,
     RenameSessionError, Screen, Session, SessionList, SessionListChange, Sessions,
-    SessionsOperation, StartSession, StartSessionError, StartTerminal, StartTerminalError,
-    StartedTerminal, Terminal, TerminalName, WorkspaceAddress,
+    SessionsOperation, StartSession, StartSessionError, StartShell, StartShellError, StartTerminal,
+    StartTerminalError, StartedShell, StartedTerminal, Terminal, TerminalName, WorkspaceAddress,
 };
 use tokio::task::JoinHandle;
 
@@ -141,6 +141,16 @@ pub trait SessionsContext: Send + Sync + 'static {
         &self,
         id: SessionId,
     ) -> impl Future<Output = Result<StartedTerminal, StartTerminalError>> + Send;
+
+    /// Starts a terminal with my shell in `directory`, which is no session, unless one is there. Nothing shows it.
+    ///
+    /// # Errors
+    ///
+    /// The case of [`StartShellError`] that kept it from running.
+    fn start_shell(
+        &self,
+        directory: PathBuf,
+    ) -> impl Future<Output = Result<StartedShell, StartShellError>> + Send;
 
     /// Shows a terminal in the client that is named, or else in the one that I used last, which comes to the front.
     /// That of a session is started again in its directory first when it is gone.
@@ -364,6 +374,9 @@ impl<C: SessionsContext, T: Ticks> FeatureServer for SessionsServer<C, T> {
             }
             SessionsOperation::StartTerminal(StartTerminal { id }) => {
                 Reply::of::<StartTerminal>(context.start_terminal(id).await)
+            }
+            SessionsOperation::StartShell(StartShell { directory }) => {
+                Reply::of::<StartShell>(context.start_shell(directory).await)
             }
             SessionsOperation::OpenTerminal(open) => {
                 Reply::of::<OpenTerminal>(context.open(open).await)

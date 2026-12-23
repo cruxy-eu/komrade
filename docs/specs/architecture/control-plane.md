@@ -682,7 +682,7 @@ Each has the same parts: a sans-IO core, its `api`, its `server` and its `client
 |---|---|---|---|---|---|
 | `fleet` | `komrade_fleet` | Every daemon | The [fleet directory](../domains/fleet.md#the-fleet-directory), with what each machine last said and since when. Built: this machine and the factories. | None. | Built: `declare-factory`, `change-factory`, `remove-factory`. Later `pair`, `add`, `remove`, `declare-komrade` |
 | `workspaces` | `komrade_workspaces` | The hub of a factory, and the machine of a workspace for its directory and its worktrees | The tree of every factory: its workspaces, their stacks and their worktrees. | None. | `start-workspace`, `adopt-worktree`, `archive-workspace`, `remove-workspace` |
-| `sessions` | `komrade_sessions` | Every machine, for the sessions it runs. A hub follows it on the machines of its workspaces. | The sessions of the machine: each with its place, its name, whether it is live, its agent and its status. | `terminal`: the terminal of one session, its bytes out and my keys and its size in. | `start-session`, `end-session`, `rename-session`, `prune-sessions`, `start-terminal`, `open-terminal`, `read-terminal`. Later `start-agent`, `report` |
+| `sessions` | `komrade_sessions` | Every machine, for the sessions it runs. A hub follows it on the machines of its workspaces. | The sessions of the machine: each with its place, its name, whether it is live, its agent and its status. | `terminal`: the terminal of one session, its bytes out and my keys and its size in. | `start-session`, `end-session`, `rename-session`, `prune-sessions`, `start-terminal`, `start-shell`, `open-terminal`, `read-terminal`. Later `start-agent`, `report` |
 | `walkie-talkie` | `komrade_walkie_talkie` | The hub of a factory, and the home of a Komrade | The mailbox of the actor who follows: for me, what waits for me. | `safehouse`: one safehouse, with its messages. | `send`, `reply`, `check`, `ask` |
 | `orchestration` | `komrade_orchestration` | The hub of a factory | The missions of the factory, and the gates that wait. | `board`: the board of one factory, its tasks in columns. | `start-mission`, `add-task`, `dispatch`, `report-done`, `resolve-gate` |
 | `komrades` | `komrade_komrades` | The home of a Komrade | What each Komrade that lives there is doing: asleep, awake and on what, or paused. | None. | `declare`, `change-triggers`, `wake`, `sleep` |
@@ -710,7 +710,7 @@ It is a feature of the target in its own right, next to `workspaces`: its crates
 |---|---|---|
 | The sessions of the machine | Its live state, followed. | Yes, without the agents and their status. |
 | Starting, renaming and ending a session, and forgetting those whose directory is gone | The operations `start-session`, `rename-session`, `end-session` and `prune-sessions`. | Yes. |
-| Starting the tmux session of a session again, and showing and reading any tmux session | The operations `start-terminal`, `open-terminal` and `read-terminal`. | Yes. |
+| Starting the tmux session of a session again, and showing and reading any tmux session | The operations `start-terminal`, `start-shell`, `open-terminal` and `read-terminal`. | Yes. |
 | Starting an agent in one, what a hook reports | Operations. | Not yet. |
 | The terminal of one session | The subject `terminal`. | Not yet. |
 
@@ -787,21 +787,22 @@ The daemon reads the time that the lobby greets by from its own clock, because t
 }
 ```
 
-`open-terminal` shows a tmux session in my terminal: `of` names that of a session by the ID of the session, or any other by its tmux name.
+`open-terminal` shows a tmux session in my terminal: `of` names that of a session by the ID of the session, any other by its tmux name, or [my shell](../domains/sessions.md#what-the-feature-serves) in a directory by the path of that directory, which is no session.
 With a `client`, the tmux client of that name switches to it.
 Without one, the client that I used last does, and the command of `[terminal] focus` brings that terminal to the front.
-A session whose tmux session is gone is started again in its directory first.
+A session whose tmux session is gone is started again in its directory first, and a shell is started when none is there.
 In the target, HQ shows a session in a [terminal pane](../domains/hq.md#terminal-panes) of its own, through the subject `terminal` of `sessions`.
 
 ```json
 { "operation": "open-terminal", "of": { "kind": "session", "id": "a1b2c3d4" } }
 { "operation": "open-terminal", "of": { "kind": "terminal", "name": "notes" }, "client": "/dev/ttys004" }
+{ "operation": "open-terminal", "of": { "kind": "shell", "directory": "/home/me/git/komrade/main" } }
 ```
 
 | Answer | Means |
 |---|---|
 | `"shown"` | The tmux session was there, and the terminal shows it. |
-| `"started"` | The tmux session of the session was gone, was started again, and the terminal shows it. |
+| `"started"` | The tmux session of the session was gone and was started again, or a shell was started, and the terminal shows it. |
 
 | Error | Means |
 |---|---|
@@ -809,7 +810,8 @@ In the target, HQ shows a session in a [terminal pane](../domains/hq.md#terminal
 | `unknown-terminal` | tmux has no session of that name. |
 | `directory-gone` | The directory of the session is gone, so there is nowhere to start it again. |
 | `directory-unreachable` | The directory of the session cannot be looked at, and may be there still. |
-| `not-started` | Its tmux session was gone and could not be started, or tmux could not say what runs. |
+| `directory-unusable` | No shell starts there: the directory is no absolute path, or is not there. |
+| `not-started` | Its tmux session, or the shell, was not there and could not be started, or tmux could not say what runs. |
 | `started-not-kept` | Its tmux session was started again and runs, but the record of the session could not be kept, and nothing shows it. |
 | `not-shown` | The tmux session runs, but the client is not there, or no terminal shows tmux. |
 
@@ -817,6 +819,13 @@ In the target, HQ shows a session in a [terminal pane](../domains/hq.md#terminal
 It is for a caller in a terminal without tmux, who attaches to it themselves.
 It answers the `session`, whose `terminal` says what to attach to, and the `outcome`: `"ran"` or `"started"`.
 It refuses with `unknown-session`, `directory-gone`, `directory-unreachable`, `not-started` and `started-not-kept`.
+
+`start-shell` does the same for my shell in a `directory`, and answers what tmux calls it as `terminal`, with the `outcome`.
+It refuses with `directory-unusable` and `not-started`.
+
+```json
+{ "operation": "start-shell", "directory": "/home/me/git/komrade/main" }
+```
 
 `read-terminal` takes the tmux name of a session as `terminal`, whoever started it, and answers what its screen shows now as plain `text`.
 It refuses with `unknown-terminal` and `not-read`.

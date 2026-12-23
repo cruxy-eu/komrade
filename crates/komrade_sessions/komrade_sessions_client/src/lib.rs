@@ -27,8 +27,9 @@ pub use komrade_sessions_api::{
     OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned,
     ReadTerminal, ReadTerminalError, RenameSession, RenameSessionError, Screen, Session, SessionId,
     SessionList, SessionListChange, SessionName, Sessions, StartSession, StartSessionError,
-    StartTerminal, StartTerminalError, StartedTerminal, Terminal, TerminalName, TerminalNameError,
-    TerminalOf, TerminalOutcome, TerminalState, Timestamp, Window, WorkspaceAddress,
+    StartShell, StartShellError, StartTerminal, StartTerminalError, StartedShell, StartedTerminal,
+    Terminal, TerminalName, TerminalNameError, TerminalOf, TerminalOutcome, TerminalState,
+    Timestamp, Window, WorkspaceAddress,
 };
 
 /// A client of the sessions, over a client of the control plane. A clone shares its connections.
@@ -86,7 +87,8 @@ impl SessionsClient {
     ) -> exn::Result<Result<Session, EndSessionError>, SendError> {
         self.control.send(end).await
     }
-    /// Forgets every session whose directory is gone.
+
+    /// Forgets those of the sessions that are named whose directory is gone.
     ///
     /// # Errors
     ///
@@ -107,6 +109,19 @@ impl SessionsClient {
         &self,
         start: StartTerminal,
     ) -> exn::Result<Result<StartedTerminal, StartTerminalError>, SendError> {
+        self.control.send(start).await
+    }
+
+    /// Starts a tmux session with my shell in a directory, which is no session, unless one is there, for a caller that
+    /// attaches to it itself.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn start_shell(
+        &self,
+        start: StartShell,
+    ) -> exn::Result<Result<StartedShell, StartShellError>, SendError> {
         self.control.send(start).await
     }
 

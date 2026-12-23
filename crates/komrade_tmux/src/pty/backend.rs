@@ -108,6 +108,7 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
                     name: PtyName::new(session.name),
                     directory: session.belongs_to.unwrap_or(session.path),
                     attached: session.attached,
+                    last_active: session.activity,
                     windows: session
                         .windows
                         .into_iter()
@@ -192,12 +193,14 @@ mod tests {
                     name: PtyName::new("fix-login"),
                     directory: "/work/fix-login".into(),
                     attached: true,
+                    last_active: 10,
                     windows: vec![window(0, "zsh", true)],
                 },
                 AlivePty {
                     name: PtyName::new("notes"),
                     directory: "/work/notes".into(),
                     attached: false,
+                    last_active: 5,
                     windows: vec![window(0, "zsh", false), window(2, "vim", true)],
                 },
             ]

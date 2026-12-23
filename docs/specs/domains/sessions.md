@@ -209,6 +209,7 @@ Its crates are `komrade_sessions_api`, `komrade_sessions_server` and `komrade_se
 |---|---|---|
 | Showing a session, or a tmux session that komrade did not start, in my terminal | The operation `open-terminal`. | Yes. |
 | Starting the tmux session of a session again, shown to nobody | `start-terminal` | Yes. |
+| Showing my shell in a directory, with no session, or starting it shown to nobody | `open-terminal`, `start-shell` | Yes. |
 | Starting a session in a place and a directory, with an agent or with none | `start-session` | Yes, with no agent. |
 | Ending one, renaming one | `end-session`, `rename-session` | Yes. |
 | Forgetting the sessions whose directory is gone, of those I saw | `prune-sessions` | Yes. |
@@ -228,6 +229,10 @@ Those that are built are described in [the control plane](../architecture/contro
   `komrade session start` still makes a worktree for a prompt, as before.
 - **The live state lists every tmux session that komrade did not start**, also one in no workspace's directory, whose place is `free`.
   It never lists the lobby.
+- **A shell in a directory is no session**: it is a tmux session with nothing kept of it, as one that I start by hand.
+  `open-terminal` and `start-shell` take the one that is there, and start one when none is.
+  Of several the daemon takes the one that was active last, so no client needs to know when one was, and the live state does not say it.
+  A session that lives in the directory is none of them.
 - **`end-session` sends me to the lobby when I end the session I am in.**
   Whoever asks says which tmux session they are in and how the lobby starts, because the daemon does not know it.
   From anywhere else, nobody is sent there.

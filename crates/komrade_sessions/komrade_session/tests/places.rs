@@ -438,6 +438,7 @@ fn a_terminal_that_i_started_says_whether_a_client_shows_it_and_which_windows_it
     let mut sessions = sessions(&[], &[]);
     let notes = LiveTerminal {
         directory: PathBuf::from("/home/me"),
+        last_active: 0,
         attached: true,
         windows: vec![vim.clone()],
     };

@@ -179,7 +179,10 @@ pub(in crate::client) async fn start<C: Context>(
     places: Places,
     opts: StartInDirectoryOpts,
 ) -> Result<ChangedSession, StartInDirectoryError> {
-    let directory = usable(opts.directory)?;
+    let directory = usable(opts.directory).map_err(|unusable| {
+        let UnusableDirectory { directory, reason } = unusable;
+        StartInDirectoryError::DirectoryUnusable { directory, reason }
+    })?;
     let mut run =
         Run::load_in(ctx, places)
             .await
@@ -215,9 +218,17 @@ pub(in crate::client) async fn start<C: Context>(
     }
 }
 
-/// `directory` with every symbolic link in it followed, when a session can start there.
-fn usable(directory: PathBuf) -> Result<PathBuf, StartInDirectoryError> {
-    let unusable = |reason: String| StartInDirectoryError::DirectoryUnusable {
+/// Why no terminal starts in a directory.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("nothing starts in `{directory}`: {reason}", directory = directory.display())]
+pub(in crate::client) struct UnusableDirectory {
+    pub(in crate::client) directory: PathBuf,
+    pub(in crate::client) reason: String,
+}
+
+/// `directory` with every symbolic link in it followed, when a terminal can start there.
+pub(in crate::client) fn usable(directory: PathBuf) -> Result<PathBuf, UnusableDirectory> {
+    let unusable = |reason: String| UnusableDirectory {
         directory: directory.clone(),
         reason,
     };

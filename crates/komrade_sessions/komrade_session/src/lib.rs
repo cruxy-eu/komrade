@@ -36,8 +36,8 @@ pub use session::{Session, SessionBuilder};
 pub use sessions::{
     Answer, Called, Caller, EndAllError, EndSessionError, EnterLobby, FindSessionError,
     ForgetSessionsError, FoundTerminal, Input, KeepPlacesError, LiveTerminals, OpenSessionError,
-    OpenTerminalError, Opened, OrphanSessionError, Output, PlaceNotKept, RefusedRequest,
-    RenameSessionError, Request, Sessions, SessionsEvent, Sight, StartSession, StartSessionError,
-    TerminalState, Ticket,
+    OpenShellError, OpenTerminalError, Opened, OpenedShell, OrphanSessionError, Output,
+    PlaceNotKept, RefusedRequest, RenameSessionError, Request, Sessions, SessionsEvent, Sight,
+    StartSession, StartSessionError, TerminalState, Ticket,
 };
 pub use terminal::{ClientName, TerminalName};

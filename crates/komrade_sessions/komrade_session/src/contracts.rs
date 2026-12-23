@@ -102,6 +102,8 @@ pub struct LiveTerminal {
     pub directory: PathBuf,
     /// Whether a terminal client shows it.
     pub attached: bool,
+    /// When something last happened in it, in seconds: of two, the greater one is later.
+    pub last_active: u64,
     /// Its windows, in order. Empty when nobody looked since it was started here.
     pub windows: Vec<TerminalWindow>,
 }
@@ -112,6 +114,7 @@ impl LiveTerminal {
         Self {
             directory: directory.into(),
             attached: false,
+            last_active: 0,
             windows: Vec::new(),
         }
     }

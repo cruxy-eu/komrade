@@ -48,6 +48,7 @@ fn live_terminal(pty: AlivePty) -> LiveTerminal {
     LiveTerminal {
         directory: pty.directory,
         attached: pty.attached,
+        last_active: pty.last_active,
         windows: pty
             .windows
             .into_iter()

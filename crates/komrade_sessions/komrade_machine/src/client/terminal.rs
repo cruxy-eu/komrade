@@ -1,15 +1,18 @@
 //! The terminal of one session, started again and shown, and the terminals that komrade did not start.
 
+use std::path::PathBuf;
+
 use komrade_session::{
-    Answer, ClientName, OpenTerminalError as Refusal, Opened, ReadTerminalError, Request,
-    SessionId, Sessions, Show, TerminalName, Terminals,
+    Answer, ClientName, OpenShellError as ShellRefusal, OpenTerminalError as Refusal, Opened,
+    OpenedShell, ReadTerminalError, Request, SessionId, Sessions, Show, TerminalName, Terminals,
 };
 
 use crate::client::Context;
-use crate::client::handed::Places;
+use crate::client::handed::{Places, UnusableDirectory, usable};
 use crate::client::open::OpenSessionError;
 use crate::client::run::{NotAnswered, Run};
-use crate::terminals::PtyTerminals;
+use crate::terminals::{PtyTerminals, terminal_name};
+use crate::workspace::WorkspaceWorktree;
 
 /// Which terminal client shows a terminal.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +56,71 @@ pub enum OpenTerminalError {
     Refused { error: Refusal },
     #[error("the terminal was not opened: {reason}")]
     NotAnswered { reason: String },
+}
+
+#[derive(thiserror::Error, Debug)]
+pub enum OpenShellError {
+    #[error("no shell starts in `{directory}`: {reason}", directory = directory.display())]
+    DirectoryUnusable { directory: PathBuf, reason: String },
+    #[error("the sessions could not be read: {reason}")]
+    NotLoaded { reason: String },
+    #[error("the shell was not opened: {error}")]
+    Refused { error: ShellRefusal },
+    #[error("the shell was not opened: {reason}")]
+    NotAnswered { reason: String },
+}
+
+#[tracing::instrument(skip_all)]
+pub(in crate::client) async fn start_shell<C: Context>(
+    ctx: &C,
+    directory: PathBuf,
+) -> Result<OpenedShell, OpenShellError> {
+    open_shell(ctx, directory, None).await
+}
+
+#[tracing::instrument(skip_all)]
+pub(in crate::client) async fn show_shell<C: Context>(
+    ctx: &C,
+    directory: PathBuf,
+    show_in: ShowIn,
+) -> Result<OpenedShell, OpenShellError> {
+    let opened = open_shell(ctx, directory, Some(show_in.show())).await?;
+    show_in.come_to_front(ctx);
+    Ok(opened)
+}
+
+async fn open_shell<C: Context>(
+    ctx: &C,
+    directory: PathBuf,
+    show: Option<Show>,
+) -> Result<OpenedShell, OpenShellError> {
+    let directory = usable(directory).map_err(|unusable| {
+        let UnusableDirectory { directory, reason } = unusable;
+        OpenShellError::DirectoryUnusable { directory, reason }
+    })?;
+    let mut run = Run::load(ctx)
+        .await
+        .map_err(|error| OpenShellError::NotLoaded {
+            reason: error.reason,
+        })?;
+    let in_project = ctx.config().projects.name_of(&directory);
+    let home = dirs::home_dir();
+    let names = WorkspaceWorktree::pty_names(home.as_deref(), &directory, in_project.as_deref());
+    let request = Request::OpenShell {
+        names: names.iter().map(terminal_name).collect(),
+        directory,
+        show,
+    };
+    match run.ask(request).await {
+        Ok(Answer::ShellOpened(Ok(opened))) => Ok(opened),
+        Ok(Answer::ShellOpened(Err(error))) => Err(OpenShellError::Refused { error }),
+        Ok(answer) => Err(OpenShellError::NotAnswered {
+            reason: NotAnswered::other(&answer).reason,
+        }),
+        Err(error) => Err(OpenShellError::NotAnswered {
+            reason: error.reason,
+        }),
+    }
 }
 
 #[tracing::instrument(skip_all, fields(%id))]

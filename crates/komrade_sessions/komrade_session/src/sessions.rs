@@ -136,6 +136,15 @@ pub enum Request {
     OpenSession { id: SessionId, show: Option<Show> },
     /// Show the terminal `name`, whoever started it.
     OpenTerminal { name: TerminalName, how: Show },
+    /// Show my shell in `directory` that is no session, or not at all: of several the one that was active last, and a
+    /// new one when there is none.
+    OpenShell {
+        /// Without a symbolic link in it.
+        directory: PathBuf,
+        /// What a new one can be called, the first that is free. When none is, the last gets a number.
+        names: Vec<TerminalName>,
+        show: Option<Show>,
+    },
     /// Start a session in a directory.
     Start(Box<StartSession>),
     /// Give a session another name in its place, and its terminal the name that follows.
@@ -264,6 +273,7 @@ pub struct EnterLobby {
 pub enum Answer {
     Opened(Result<Opened, OpenSessionError>),
     TerminalOpened(Result<(), OpenTerminalError>),
+    ShellOpened(Result<OpenedShell, OpenShellError>),
     Started(Result<Session, StartSessionError>),
     Renamed(Result<Session, RenameSessionError>),
     Ended(Result<Session, EndSessionError>),
@@ -281,6 +291,23 @@ pub enum Answer {
 pub enum RefusedRequest {
     #[error("another request is under way under the ticket {}", ticket.0)]
     TicketTaken { ticket: Ticket },
+}
+
+/// A shell that is no session, and how it was opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenedShell {
+    /// It ran, and is shown when that was asked.
+    Ran { terminal: TerminalName },
+    /// There was none, and it was started.
+    Started { terminal: TerminalName },
+}
+
+impl OpenedShell {
+    pub fn terminal(&self) -> &TerminalName {
+        match self {
+            Self::Ran { terminal } | Self::Started { terminal } => terminal,
+        }
+    }
 }
 
 /// A session that was opened, and how.
@@ -386,6 +413,17 @@ pub enum OpenTerminalError {
     NotThere { name: TerminalName },
     #[error("whether the terminal `{name}` runs is not known: {reason}")]
     TerminalsNotListed { name: TerminalName, reason: String },
+    #[error("the terminal `{name}` could not be shown: {reason}")]
+    NotShown { name: TerminalName, reason: String },
+}
+
+/// Why a shell that is no session was not opened.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum OpenShellError {
+    #[error("the terminals could not be listed to find the shell: {reason}")]
+    TerminalsNotListed { reason: String },
+    #[error("the terminal `{name}` could not be started: {reason}")]
+    NotStarted { name: TerminalName, reason: String },
     #[error("the terminal `{name}` could not be shown: {reason}")]
     NotShown { name: TerminalName, reason: String },
 }
@@ -555,6 +593,9 @@ enum About {
     },
     OpenTerminal {
         name: TerminalName,
+    },
+    OpenShell {
+        opened: OpenedShell,
     },
     Start {
         session: Session,
@@ -764,7 +805,7 @@ impl Sessions {
         };
         let found = live
             .iter()
-            .filter(|(name, _)| **name != Lobby::name() && self.of_terminal(name).is_none())
+            .filter(|(name, _)| self.is_no_session(name))
             .map(|(name, terminal)| FoundTerminal {
                 terminal: name.clone(),
                 directory: terminal.directory.clone(),
@@ -873,6 +914,11 @@ impl Sessions {
                 }))),
             },
             Request::OpenTerminal { name, how } => self.open_terminal(name, how),
+            Request::OpenShell {
+                directory,
+                names,
+                show,
+            } => self.open_shell(directory, &names, show),
             Request::Start(start) => self.start(*start, now),
             Request::Rename { id, name } => self.rename(&id, name),
             Request::End { id, caller } => self.end(&id, &caller),
@@ -958,6 +1004,68 @@ impl Sessions {
                 refused(OpenTerminalError::TerminalsNotListed { name, reason })
             }
         }
+    }
+
+    fn open_shell(&self, directory: PathBuf, names: &[TerminalName], show: Option<Show>) -> Plan {
+        let LiveTerminals::Listed(live) = &self.live else {
+            let reason = self.not_listed().unwrap_or_default();
+            return Plan::answer(Answer::ShellOpened(Err(
+                OpenShellError::TerminalsNotListed { reason },
+            )));
+        };
+        let running = live
+            .iter()
+            .filter(|(name, terminal)| terminal.directory == directory && self.is_no_session(name))
+            .max_by_key(|(_, terminal)| terminal.last_active);
+        let (opened, start) = match running {
+            Some((name, _)) => {
+                let terminal = name.clone();
+                (OpenedShell::Ran { terminal }, None)
+            }
+            None => {
+                let terminal = self.free_terminal(live, names, &directory);
+                let start = StartTerminal {
+                    name: terminal.clone(),
+                    directory,
+                    runs: Runs::Shell,
+                };
+                (OpenedShell::Started { terminal }, Some(start))
+            }
+        };
+        let name = opened.terminal().clone();
+        let steps = start.map(Step::Start).into_iter();
+        Plan::steps(Pending::of(
+            About::OpenShell { opened },
+            steps.chain(show.map(|how| Step::Show(name, how))),
+        ))
+    }
+
+    /// The first of `names` that no terminal has, nor a session whose terminal is down: that one would take the new
+    /// terminal for its own.
+    fn free_terminal(
+        &self,
+        live: &BTreeMap<TerminalName, LiveTerminal>,
+        names: &[TerminalName],
+        directory: &Path,
+    ) -> TerminalName {
+        let of_sessions = self.records.iter().map(Session::terminal);
+        let taken: BTreeMap<TerminalName, ()> = live
+            .keys()
+            .cloned()
+            .chain(of_sessions)
+            .map(|name| (name, ()))
+            .collect();
+        let is_free = |name: &&TerminalName| name.free_among(&taken) == **name;
+        names.iter().find(is_free).cloned().unwrap_or_else(|| {
+            let last = names.last().cloned();
+            last.unwrap_or_else(|| TerminalName::for_directory(directory))
+                .free_among(&taken)
+        })
+    }
+
+    /// Whether the terminal `name` is one that I started by hand: no session's, and not the lobby.
+    fn is_no_session(&self, name: &TerminalName) -> bool {
+        *name != Lobby::name() && self.of_terminal(name).is_none()
     }
 
     /// `session` as it is once its terminal is started again. One with a place gets the terminal that follows from its
@@ -1482,6 +1590,7 @@ impl About {
         match self {
             About::Open { opened } => vec![answer(Answer::Opened(Ok(opened)))],
             About::OpenTerminal { .. } => vec![answer(Answer::TerminalOpened(Ok(())))],
+            About::OpenShell { opened } => vec![answer(Answer::ShellOpened(Ok(opened)))],
             About::Start { session } => vec![
                 Output::Event(SessionsEvent::SessionStarted {
                     session: session.clone(),
@@ -1544,6 +1653,14 @@ impl About {
                 vec![answer(Answer::TerminalOpened(Err(
                     OpenTerminalError::NotShown { name, reason },
                 )))]
+            }
+            (About::OpenShell { opened }, step) => {
+                let name = opened.terminal().clone();
+                let error = match step {
+                    Step::Show(..) => OpenShellError::NotShown { name, reason },
+                    _ => OpenShellError::NotStarted { name, reason },
+                };
+                vec![answer(Answer::ShellOpened(Err(error)))]
             }
             (About::Open { opened }, Step::Save(_)) => {
                 vec![answer(Answer::Opened(Err(

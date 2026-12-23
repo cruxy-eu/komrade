@@ -8,8 +8,8 @@ use komrade_kernel::{SessionId, WorkspaceAddress};
 use komrade_sessions_api::{
     Caller, EndSessionError, OpenTerminal, OpenTerminalError, Opened, Place, PruneSessionsError,
     Pruned, ReadTerminalError, RenameSession, RenameSessionError, Screen, Session, StartSession,
-    StartSessionError, StartTerminalError, StartedTerminal, Terminal, TerminalName, TerminalOf,
-    TerminalOutcome, TerminalState, Timestamp, Window,
+    StartSessionError, StartShellError, StartTerminalError, StartedShell, StartedTerminal,
+    Terminal, TerminalName, TerminalOf, TerminalOutcome, TerminalState, Timestamp, Window,
 };
 use komrade_sessions_server::{
     EndAllError, KeepPlacesError, ListSessionsError, SessionsContext, SessionsSeen, TerminalsSeen,
@@ -118,6 +118,12 @@ impl SessionsContext for DevSessions {
         })
     }
 
+    async fn start_shell(&self, _: PathBuf) -> Result<StartedShell, StartShellError> {
+        Err(StartShellError::NotStarted {
+            reason: RUNS_NOTHING.to_owned(),
+        })
+    }
+
     async fn open(&self, open: OpenTerminal) -> Result<Opened, OpenTerminalError> {
         match &open.of {
             TerminalOf::Session { id } if !self.holds(id) => {
@@ -125,6 +131,11 @@ impl SessionsContext for DevSessions {
             }
             TerminalOf::Terminal { name } if !self.runs(name.as_str()) => {
                 return Err(OpenTerminalError::UnknownTerminal);
+            }
+            TerminalOf::Shell { .. } => {
+                return Err(OpenTerminalError::NotStarted {
+                    reason: RUNS_NOTHING.to_owned(),
+                });
             }
             of => tracing::info!(?of, client = ?open.client, "a terminal would be shown"),
         }

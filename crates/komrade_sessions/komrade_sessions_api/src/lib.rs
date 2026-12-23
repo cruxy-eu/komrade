@@ -41,8 +41,9 @@ pub use names::{ClientName, ClientNameError, TerminalName, TerminalNameError};
 pub use operation::{
     Caller, EndSession, EndSessionError, Lobby, OpenTerminal, OpenTerminalError, Opened,
     PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RenameSession,
-    RenameSessionError, Screen, SessionsOperation, StartSession, StartSessionError, StartTerminal,
-    StartTerminalError, StartedTerminal, TerminalOf, TerminalOutcome,
+    RenameSessionError, Screen, SessionsOperation, StartSession, StartSessionError, StartShell,
+    StartShellError, StartTerminal, StartTerminalError, StartedShell, StartedTerminal, TerminalOf,
+    TerminalOutcome,
 };
 
 /// The sessions, as a feature of the control plane: `/api/sessions/operations` and `/api/sessions/stream`.

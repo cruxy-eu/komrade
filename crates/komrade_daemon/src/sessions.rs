@@ -7,13 +7,14 @@ use std::sync::Arc;
 use komrade_kernel::{SessionId, WorkspaceAddress};
 use komrade_machine::{
     Caller, Client, Context, DefaultContext, EndSessionError, Lobby, OpenSessionError,
-    OpenSessionOutput, OpenTerminalError, PruneSessionsError, RenameSessionError, ShowIn,
-    StartInDirectoryError, StartInDirectoryOpts,
+    OpenSessionOutput, OpenShellError, OpenTerminalError, PruneSessionsError, RenameSessionError,
+    ShowIn, StartInDirectoryError, StartInDirectoryOpts,
 };
 use komrade_session::{
     ClientName, EndSessionError as EndRefusal, ForgetSessionsError, OpenSessionError as Refusal,
-    OpenTerminalError as TerminalRefusal, Place, ReadTerminalError,
-    RenameSessionError as RenameRefusal, Session, Sessions, TerminalName, TerminalState,
+    OpenShellError as ShellRefusal, OpenTerminalError as TerminalRefusal, OpenedShell, Place,
+    ReadTerminalError, RenameSessionError as RenameRefusal, Session, Sessions, TerminalName,
+    TerminalState,
 };
 use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::{
@@ -248,6 +249,30 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
         })
     }
 
+    async fn start_shell(
+        &self,
+        directory: PathBuf,
+    ) -> Result<api::StartedShell, api::StartShellError> {
+        let not_started = |reason| api::StartShellError::NotStarted { reason };
+        let opened = self
+            .change(|client| async move { client.start_shell(directory).await })
+            .await
+            .map_err(not_started)?
+            .map_err(|error| match error {
+                OpenShellError::DirectoryUnusable { directory, reason } => {
+                    api::StartShellError::DirectoryUnusable { directory, reason }
+                }
+                other => not_started(other.to_string()),
+            })?;
+        Ok(api::StartedShell {
+            outcome: match &opened {
+                OpenedShell::Ran { .. } => api::TerminalOutcome::Ran,
+                OpenedShell::Started { .. } => api::TerminalOutcome::Started,
+            },
+            terminal: opened.terminal().to_string(),
+        })
+    }
+
     async fn open(&self, open: api::OpenTerminal) -> Result<Opened, api::OpenTerminalError> {
         let show_in = open
             .client
@@ -277,6 +302,15 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
                     } => api::OpenTerminalError::UnknownTerminal,
                     other => not_shown(other.to_string()),
                 }),
+            api::TerminalOf::Shell { directory } => self
+                .change(|client| async move { client.show_shell(directory, show_in).await })
+                .await
+                .map_err(not_shown)?
+                .map(|opened| match opened {
+                    OpenedShell::Ran { .. } => Opened::Shown,
+                    OpenedShell::Started { .. } => Opened::Started,
+                })
+                .map_err(shell_not_shown),
         }
     }
 
@@ -478,6 +512,21 @@ fn terminal_not_started(error: OpenSessionError) -> api::StartTerminalError {
         OpenSessionError::NotLoaded { reason } | OpenSessionError::NotAnswered { reason } => {
             api::StartTerminalError::NotStarted { reason }
         }
+    }
+}
+
+/// Why my shell in a directory was not shown, as the wire says it.
+fn shell_not_shown(error: OpenShellError) -> api::OpenTerminalError {
+    match error {
+        OpenShellError::DirectoryUnusable { directory, reason } => {
+            api::OpenTerminalError::DirectoryUnusable { directory, reason }
+        }
+        OpenShellError::Refused {
+            error: ShellRefusal::NotShown { reason, .. },
+        } => api::OpenTerminalError::NotShown { reason },
+        other => api::OpenTerminalError::NotStarted {
+            reason: other.to_string(),
+        },
     }
 }
 
@@ -840,6 +889,52 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_shell_in_a_directory_is_started_once_shown_where_i_say_and_is_no_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let pty = MockPtyBackend::new().with_client(CLIENT);
+        let sessions = machine(&dir, pty).await;
+        let directory = dir.path().canonicalize().unwrap().join("one");
+        let shell = |client: Option<&str>| api::OpenTerminal {
+            of: api::TerminalOf::Shell {
+                directory: directory.clone(),
+            },
+            client: client.map(|client| api::ClientName::new(client).unwrap()),
+        };
+
+        let started = sessions.start_shell(directory.clone()).await.unwrap();
+        let again = sessions.start_shell(directory.clone()).await.unwrap();
+        let in_client = sessions.open(shell(Some(CLIENT))).await;
+        let last_used = sessions.open(shell(None)).await;
+        let no_directory = sessions.start_shell(dir.path().join("gone")).await;
+
+        assert_eq!(started.outcome, api::TerminalOutcome::Started);
+        assert_eq!(started.terminal, "one");
+        assert_eq!(again.outcome, api::TerminalOutcome::Ran);
+        assert_eq!(again.terminal, started.terminal);
+        assert_eq!(
+            [in_client, last_used],
+            [Ok(Opened::Shown), Ok(Opened::Shown)]
+        );
+        assert!(matches!(
+            no_directory,
+            Err(api::StartShellError::DirectoryUnusable { .. })
+        ));
+        let pty = sessions.client.pty().unwrap();
+        assert_eq!(pty.spawns(), [PtyName::from("one")]);
+        assert_eq!(
+            pty.switched_clients(),
+            [(PtyName::from("one"), CLIENT.to_owned())]
+        );
+        assert_eq!(switched(&sessions), [PtyName::from("one")]);
+        let seen = sessions.list().await.unwrap();
+        assert_eq!(seen.sessions.len(), 1);
+        assert!(matches!(
+            seen.terminals,
+            TerminalsSeen::Listed(terminals) if terminals.len() == 1 && terminals[0].name == "one"
+        ));
+    }
+
+    #[tokio::test]
     async fn with_no_client_named_the_one_i_used_last_shows_it() {
         let dir = tempfile::tempdir().unwrap();
         let sessions = machine(&dir, MockPtyBackend::new().with_alive("notes")).await;
@@ -961,6 +1056,25 @@ pub(crate) mod tests {
             assert_eq!(seen.sessions.len(), 1);
             assert_eq!(seen.terminals, TerminalsSeen::Listed(Vec::new()));
         }
+    }
+
+    #[tokio::test]
+    async fn nothing_is_pruned_while_tmux_cannot_say_what_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
+        std::fs::remove_dir(dir.path().join("one")).unwrap();
+        sessions.client.pty().unwrap().fail_to_list("tmux crashed");
+
+        let pruned = sessions.prune(vec![SessionId::from(SESSION)]).await;
+
+        assert!(matches!(
+            pruned,
+            Err(api::PruneSessionsError::NotPruned { pruned, reason })
+                if pruned.is_empty() && reason.contains("tmux crashed")
+        ));
+        let seen = sessions.list().await.unwrap();
+        assert_eq!(seen.sessions.len(), 1);
+        assert_eq!(seen.terminals, TerminalsSeen::NotListed);
     }
 
     #[test]

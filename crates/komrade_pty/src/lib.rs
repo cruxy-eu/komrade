@@ -105,6 +105,8 @@ pub struct AlivePty {
     pub directory: PathBuf,
     /// Whether a terminal client shows it.
     pub attached: bool,
+    /// When something last happened in it, in seconds.
+    pub last_active: u64,
     /// Its windows, in order.
     pub windows: Vec<AliveWindow>,
 }

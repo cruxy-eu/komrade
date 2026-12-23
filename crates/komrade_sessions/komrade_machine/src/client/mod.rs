@@ -44,7 +44,7 @@ mod open;
 pub use open::{OpenMode, OpenSessionError, OpenSessionOpts, OpenSessionOutput};
 
 mod terminal;
-pub use terminal::{OpenTerminalError, RunningSession, ShowIn};
+pub use terminal::{OpenShellError, OpenTerminalError, RunningSession, ShowIn};
 
 mod list;
 pub use list::{ListSessionsError, ListSessionsOpts, ListSessionsOutput, SessionEntry};
@@ -385,6 +385,23 @@ impl<C: Context> Client<C> {
         show_in: ShowIn,
     ) -> std::result::Result<(), OpenTerminalError> {
         terminal::show_terminal(&self.context, name, show_in).await
+    }
+
+    /// My shell in `directory` that is no session, started when there is none. Nothing shows it.
+    pub async fn start_shell(
+        &self,
+        directory: PathBuf,
+    ) -> std::result::Result<komrade_session::OpenedShell, OpenShellError> {
+        terminal::start_shell(&self.context, directory).await
+    }
+
+    /// Show my shell in `directory` that is no session, starting one first when there is none.
+    pub async fn show_shell(
+        &self,
+        directory: PathBuf,
+        show_in: ShowIn,
+    ) -> std::result::Result<komrade_session::OpenedShell, OpenShellError> {
+        terminal::show_shell(&self.context, directory, show_in).await
     }
 
     /// What is on the screen of the terminal that is called `name`, whoever started it.

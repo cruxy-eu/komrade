@@ -8,8 +8,9 @@ use komrade_sessions_api::{
     Caller, ClientName, EndSession, EndSessionError, Lobby, OpenTerminal, OpenTerminalError,
     Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError,
     RenameSession, RenameSessionError, Screen, Session, SessionList, SessionListChange,
-    SessionsOperation, StartSession, StartSessionError, StartTerminal, StartTerminalError,
-    StartedTerminal, Terminal, TerminalName, TerminalOf, TerminalOutcome, TerminalState, Window,
+    SessionsOperation, StartSession, StartSessionError, StartShell, StartShellError, StartTerminal,
+    StartTerminalError, StartedShell, StartedTerminal, Terminal, TerminalName, TerminalOf,
+    TerminalOutcome, TerminalState, Window,
 };
 use serde_json::json;
 
@@ -23,6 +24,7 @@ fn name(operation: &SessionsOperation) -> &'static str {
         SessionsOperation::EndSession(_) => EndSession::NAME,
         SessionsOperation::PruneSessions(_) => PruneSessions::NAME,
         SessionsOperation::StartTerminal(_) => StartTerminal::NAME,
+        SessionsOperation::StartShell(_) => StartShell::NAME,
         SessionsOperation::OpenTerminal(_) => OpenTerminal::NAME,
         SessionsOperation::ReadTerminal(_) => ReadTerminal::NAME,
     }
@@ -73,6 +75,12 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
         (
             StartTerminal::NAME,
             serde_json::to_string(&OperationRequest::new(&StartTerminal { id: id() })),
+        ),
+        (
+            StartShell::NAME,
+            serde_json::to_string(&OperationRequest::new(&StartShell {
+                directory: "/git/komrade/main".into(),
+            })),
         ),
         (
             OpenTerminal::NAME,
@@ -359,6 +367,53 @@ fn every_other_error_is_named_by_its_error_key_and_says_what_it_is_about() {
             reason: reason(),
         },
         json!({ "error": "terminal-left-forgotten", "terminal": "notes", "reason": "no server" }),
+    );
+}
+
+#[test]
+fn a_shell_is_named_by_its_directory_and_answered_by_what_tmux_calls_it() {
+    let start = StartShell {
+        directory: "/git/komrade/main".into(),
+    };
+    let unusable =
+        json!({ "error": "directory-unusable", "directory": "/gone", "reason": "it is not there" });
+
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&start)).unwrap(),
+        json!({ "operation": "start-shell", "directory": "/git/komrade/main" })
+    );
+    is_written_as(
+        TerminalOf::Shell {
+            directory: "/git/komrade/main".into(),
+        },
+        json!({ "kind": "shell", "directory": "/git/komrade/main" }),
+    );
+    is_written_as(
+        StartedShell {
+            outcome: TerminalOutcome::Started,
+            terminal: "main".to_owned(),
+        },
+        json!({ "outcome": "started", "terminal": "main" }),
+    );
+    is_written_as(
+        StartShellError::DirectoryUnusable {
+            directory: "/gone".into(),
+            reason: "it is not there".to_owned(),
+        },
+        unusable.clone(),
+    );
+    is_written_as(
+        OpenTerminalError::DirectoryUnusable {
+            directory: "/gone".into(),
+            reason: "it is not there".to_owned(),
+        },
+        unusable,
+    );
+    is_written_as(
+        StartShellError::NotStarted {
+            reason: "no server".to_owned(),
+        },
+        json!({ "error": "not-started", "reason": "no server" }),
     );
 }
 

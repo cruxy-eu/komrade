@@ -6,9 +6,10 @@ use chrono::{DateTime, FixedOffset, Utc};
 use komrade_session::{
     Answer, Bulletin, Called, Caller, ClientName, EndSessionError, EnterLobby, FindSessionError,
     ForgetSessionsError, Input, LiveTerminal, LiveTerminals, Lobby, OpenSessionError,
-    OpenTerminalError, Opened, Output, RefusedRequest, Request, Runs, Session, SessionStoreError,
-    Sessions, SessionsEvent, Show, ShowTerminalError, Sight, StartSession, StartSessionError,
-    StartTerminal, StartTerminalError, TerminalName, TerminalState, Ticket,
+    OpenShellError, OpenTerminalError, Opened, OpenedShell, Output, RefusedRequest, Request, Runs,
+    Session, SessionStoreError, Sessions, SessionsEvent, Show, ShowTerminalError, Sight,
+    StartSession, StartSessionError, StartTerminal, StartTerminalError, TerminalName,
+    TerminalState, Ticket,
 };
 
 const TICKET: Ticket = Ticket(1);
@@ -1243,4 +1244,167 @@ fn a_forgetting_that_fails_part_way_says_which_sessions_went() {
         ]
     );
     assert_eq!(sessions.records(), [second]);
+}
+
+/// Sessions that hold `records`, with these terminals alive, each in its directory and last active then.
+fn with_terminals(records: &[Session], terminals: &[(&str, &str, u64)]) -> Sessions {
+    let mut sessions = sessions(records, &[], &[]);
+    let live = terminals
+        .iter()
+        .map(|(called, directory, last_active)| {
+            let terminal = LiveTerminal {
+                last_active: *last_active,
+                ..LiveTerminal::started_in(*directory)
+            };
+            (name(called), terminal)
+        })
+        .collect();
+    sessions.handle(
+        Input::Seen {
+            sight: Sight {
+                live: LiveTerminals::Listed(live),
+                ..Sight::default()
+            },
+        },
+        now(),
+    );
+    sessions
+}
+
+fn open_shell(directory: &str, names: &[&str], show: Option<Show>) -> Request {
+    Request::OpenShell {
+        directory: directory.into(),
+        names: names.iter().map(|it| name(it)).collect(),
+        show,
+    }
+}
+
+#[test]
+fn of_several_shells_in_a_directory_the_one_that_was_active_last_is_shown() {
+    let of_a_session = session("abc123", "main");
+    let terminals = [
+        ("early", "/work/main", 1),
+        ("late", "/work/main", 5),
+        ("main", "/work/main", 9),
+        ("komrade-lobby", "/work/main", 9),
+        ("elsewhere", "/work", 9),
+    ];
+    let mut sessions = with_terminals(&[of_a_session], &terminals);
+
+    let showing = ask(
+        &mut sessions,
+        open_shell("/work/main", &["main"], Some(Show::Switch)),
+    );
+    let answered = shown(&mut sessions);
+    let not_shown = ask(&mut sessions, open_shell("/work/main", &["main"], None));
+
+    assert_eq!(
+        showing,
+        [Output::Show {
+            ticket: TICKET,
+            name: name("late"),
+            how: Show::Switch,
+        }]
+    );
+    let ran = answer(Answer::ShellOpened(Ok(OpenedShell::Ran {
+        terminal: name("late"),
+    })));
+    assert_eq!(answered, std::slice::from_ref(&ran));
+    assert_eq!(not_shown, [ran]);
+}
+
+#[test]
+fn a_shell_is_started_when_none_is_there_under_the_first_name_that_nothing_has() {
+    let down = session("abc123", "main");
+    let terminals = [("komrade/main", "/elsewhere", 1)];
+    let names = ["main", "komrade/main", "git/komrade/main"];
+    for (names, called) in [
+        (&names[..], "git/komrade/main"),
+        (&names[..2], "komrade/main-2"),
+    ] {
+        let mut sessions = with_terminals(std::slice::from_ref(&down), &terminals);
+
+        let starting = ask(&mut sessions, open_shell("/work/main", names, None));
+        let answered = started(&mut sessions);
+
+        assert_eq!(
+            starting,
+            [Output::Start {
+                ticket: TICKET,
+                start: StartTerminal {
+                    name: name(called),
+                    directory: "/work/main".into(),
+                    runs: Runs::Shell,
+                },
+            }]
+        );
+        assert_eq!(
+            answered,
+            [answer(Answer::ShellOpened(Ok(OpenedShell::Started {
+                terminal: name(called),
+            })))]
+        );
+        assert_eq!(sessions.records(), std::slice::from_ref(&down));
+    }
+}
+
+#[test]
+fn no_shell_is_started_while_the_terminals_cannot_be_listed() {
+    let mut sessions = not_listed(&[]);
+
+    assert_eq!(
+        ask(&mut sessions, open_shell("/work/main", &["main"], None)),
+        [answer(Answer::ShellOpened(Err(
+            OpenShellError::TerminalsNotListed {
+                reason: "tmux crashed".to_owned(),
+            }
+        )))]
+    );
+}
+
+#[test]
+fn a_shell_that_does_not_start_or_is_not_shown_says_which() {
+    let mut sessions = with_terminals(&[], &[("late", "/work/main", 1)]);
+    ask(&mut sessions, open_shell("/work/new", &["new"], None));
+    let not_started = sessions.handle(
+        Input::Started {
+            ticket: TICKET,
+            result: Err(komrade_session::StartTerminalError {
+                name: name("new"),
+                reason: "no server".to_owned(),
+            }),
+        },
+        now(),
+    );
+    ask(
+        &mut sessions,
+        open_shell("/work/main", &["main"], Some(Show::Switch)),
+    );
+    let not_shown = sessions.handle(
+        Input::Shown {
+            ticket: TICKET,
+            result: Err(komrade_session::ShowTerminalError {
+                name: name("late"),
+                reason: "no client".to_owned(),
+            }),
+        },
+        now(),
+    );
+
+    assert_eq!(
+        not_started,
+        [answer(Answer::ShellOpened(Err(
+            OpenShellError::NotStarted {
+                name: name("new"),
+                reason: "no server".to_owned(),
+            }
+        )))]
+    );
+    assert_eq!(
+        not_shown,
+        [answer(Answer::ShellOpened(Err(OpenShellError::NotShown {
+            name: name("late"),
+            reason: "no client".to_owned(),
+        })))]
+    );
 }
