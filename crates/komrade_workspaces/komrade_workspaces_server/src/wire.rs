@@ -80,15 +80,25 @@ pub(crate) fn asked(operation: WorkspacesOperation) -> Asked {
                 workspace,
                 how: End::Archive,
                 consent: consent_of(consent),
+                caller: None,
             }
         }
-        WorkspacesOperation::RemoveWorkspace(RemoveWorkspace { workspace, consent }) => {
-            Request::End {
-                workspace,
-                how: End::Remove,
-                consent: consent_of(consent),
-            }
-        }
+        WorkspacesOperation::RemoveWorkspace(RemoveWorkspace {
+            workspace,
+            consent,
+            caller,
+        }) => Request::End {
+            workspace,
+            how: End::Remove,
+            consent: consent_of(consent),
+            caller: caller.map(|caller| core::Caller {
+                terminal: caller.terminal,
+                lobby: core::Lobby {
+                    command: caller.lobby.command,
+                    directory: caller.lobby.directory,
+                },
+            }),
+        },
     };
     Asked::Of(Box::new(request))
 }
@@ -354,18 +364,26 @@ pub(crate) fn end_error(error: core::EndWorkspaceError) -> api::EndWorkspaceErro
         Core::HoldsWorkspace { ref workspace, .. } => Wire::NotEnded {
             workspace: workspace.clone(),
             reason: error.to_string(),
+            worktrees: Vec::new(),
         },
         Core::NotKept { workspace, error } => Wire::NotEnded {
             workspace,
             reason: error.to_string(),
+            worktrees: Vec::new(),
         },
         Core::Occupied { workspace, error } => Wire::NotEnded {
             workspace,
             reason: error.to_string(),
+            worktrees: Vec::new(),
         },
-        Core::WorktreeLeft { workspace, error } => Wire::NotEnded {
+        Core::WorktreeLeft {
+            workspace,
+            error,
+            left,
+        } => Wire::NotEnded {
             workspace,
             reason: error.to_string(),
+            worktrees: left.iter().map(|path| readable(path)).collect(),
         },
     }
 }

@@ -291,7 +291,8 @@ Delivers:
 - The commands that archive and remove a workspace, and with them the final words of the refusal of `komrade factory rm`, which says until then that no command does either.
 - `komrade stop` removes the [workspace](domains/workspaces.md#the-life-of-a-workspace) of the session I am in, over `remove-workspace`, and my terminal lands in the lobby.
   In an adopted clone it ends only the session, and in a worktree that I did not adopt it does what it did before.
-  Owed for it: `remove-workspace` takes who asks, as `end-session` does, so that the clients of their tmux session go to the lobby before it ends.
+  `remove-workspace` takes who asks, and `komrade stop` ends with its tmux session, before the worktrees go.
+  Owed for it: the lobby says which workspace did not go whole, and why, from `unfinished` of the live state.
 - The picker's `d` and `D` over the control plane: they still delete a worktree that nobody adopted, and a whole clone once I typed its name.
 - `komrade_picker`, over the clients of the control plane, with everything the picker does today but merging a pull request, which [step 26](#26-merging-through-a-forge) brings back.
 - `pair`, `add`, `list` and `remove` of machines as operations of the feature `fleet`, and `komrade machine` over them.

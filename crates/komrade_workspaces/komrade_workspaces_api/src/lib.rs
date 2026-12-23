@@ -42,9 +42,9 @@ pub use komrade_kernel::{
     BranchName, FactoryName, FolderName, MachineName, Repository, WorkspaceAddress, WorkspaceName,
 };
 pub use operation::{
-    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, CleanBuildDirectories,
+    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, Caller, CleanBuildDirectories,
     CleanBuildDirectoriesError, Cleaned, Consent, EndWorkspaceError, Ended, FilesLeft,
-    FirstSession, ForgetWorkspace, ForgetWorkspaceError, Forgotten, LeftBehind, MergedAt,
+    FirstSession, ForgetWorkspace, ForgetWorkspaceError, Forgotten, LeftBehind, Lobby, MergedAt,
     MergedWorktree, NestedRepository, NestedWork, Placement, RemoveClone, RemoveWorkspace,
     RemoveWorktree, RemoveWorktreeError, Removed, SessionThere, StartWorkspace,
     StartWorkspaceError, ToGiveUp, Unknown, WorkToLose, WorkspacesOperation,

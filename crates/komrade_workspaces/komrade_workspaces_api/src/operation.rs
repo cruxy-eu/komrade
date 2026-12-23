@@ -142,6 +142,29 @@ pub struct RemoveWorkspace {
     pub workspace: WorkspaceAddress,
     #[serde(default, skip_serializing_if = "Consent::is_none")]
     pub consent: Consent,
+    /// Who asks, when they are in a tmux session. When it is one of the workspace, it ends after the others, and its
+    /// clients go to the lobby right before that. So they get no answer that comes later: the live state says what
+    /// became of the workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<Caller>,
+}
+
+/// Whoever removes a workspace from inside a tmux session, which they know and the daemon does not.
+///
+/// `{ "terminal": "komrade/fix-inbox/claude", "lobby": { "command": "komrade session pick", "directory": "/home/me" } }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Caller {
+    /// The tmux session they are in.
+    pub terminal: String,
+    pub lobby: Lobby,
+}
+
+/// How the lobby is started when it does not run: the tmux session that my client goes to when the one it shows ends.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lobby {
+    /// What runs in it, as a line for the shell.
+    pub command: String,
+    pub directory: PathBuf,
 }
 
 impl Operation for RemoveWorkspace {
@@ -614,11 +637,32 @@ pub enum EndWorkspaceError {
     },
     /// The live state says whether its end was begun, and is unfinished. Then its sessions may have ended, asking again
     /// goes on, and so does the next start of the daemon.
-    #[error("the workspace `{workspace}` did not end: {reason}")]
+    #[error(
+        "the workspace `{workspace}` did not end: {reason}{}",
+        still_there(worktrees)
+    )]
     NotEnded {
         workspace: WorkspaceAddress,
         reason: String,
+        /// Its worktrees that were not removed, when one of them stayed: its sessions have ended by then. Missing when
+        /// something else kept the workspace from ending.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        worktrees: Vec<PathBuf>,
     },
+}
+
+fn still_there(worktrees: &[PathBuf]) -> String {
+    if worktrees.is_empty() {
+        return String::new();
+    }
+    let paths: Vec<_> = worktrees
+        .iter()
+        .map(|it| format!("`{}`", it.display()))
+        .collect();
+    format!(
+        ". Its sessions ended, and these worktrees were not removed: {}",
+        paths.join(", ")
+    )
 }
 
 /// Why the record of a workspace was not dropped.

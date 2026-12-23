@@ -283,9 +283,13 @@ async fn every_session_of_a_workspace_ends_and_the_others_and_mine_go_on() {
         .unwrap();
 
     let ended = client
-        .end_all_of(login(), BTreeMap::new(), vec![started.path.clone()], || {
-            true
-        })
+        .end_all_of(
+            login(),
+            BTreeMap::new(),
+            vec![started.path.clone()],
+            Caller::Elsewhere,
+            || true,
+        )
         .await
         .unwrap();
 
@@ -315,11 +319,13 @@ async fn a_session_ends_with_the_workspace_whose_directory_it_is_in_now_and_with
     let of_others = BTreeMap::from([(started.path.clone(), Place::Free)]);
 
     let nowhere = client
-        .end_all_of(login(), BTreeMap::new(), vec![], || true)
+        .end_all_of(login(), BTreeMap::new(), vec![], Caller::Elsewhere, || true)
         .await;
-    let not_its_own = client.end_all_of(login(), of_others, vec![], || true).await;
+    let not_its_own = client
+        .end_all_of(login(), of_others, vec![], Caller::Elsewhere, || true)
+        .await;
     let ended = client
-        .end_all_of(login(), in_login, going, || true)
+        .end_all_of(login(), in_login, going, Caller::Elsewhere, || true)
         .await
         .unwrap();
 
@@ -344,7 +350,13 @@ async fn no_further_session_ends_once_nobody_waits_for_it() {
     let for_the_first = || asked.fetch_add(1, Ordering::Relaxed) == 0;
 
     let ended = client
-        .end_all_of(login(), BTreeMap::new(), vec![], for_the_first)
+        .end_all_of(
+            login(),
+            BTreeMap::new(),
+            vec![],
+            Caller::Elsewhere,
+            for_the_first,
+        )
         .await;
 
     assert!(ended.is_err());

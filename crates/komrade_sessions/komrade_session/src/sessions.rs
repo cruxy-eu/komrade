@@ -159,9 +159,11 @@ pub enum Request {
     /// The directories `going` go next. So none ends while a session that is not one of its own is in one of them,
     /// as in a worktree that was made for that session, and it stops at the first terminal that does not end.
     /// A terminal that I started there by hand is no session of the workspace's, and goes on.
+    /// The session that `caller` is in ends last, and its clients go to the lobby right before that.
     EndAllOf {
         workspace: WorkspaceAddress,
         going: Vec<PathBuf>,
+        caller: Caller,
     },
     /// Keep the place of each session that is in one by its directory alone. Its terminal keeps its name.
     /// One that cannot be kept keeps none of the others from it.
@@ -933,7 +935,11 @@ impl Sessions {
             Request::Rename { id, name } => self.rename(&id, name),
             Request::End { id, caller } => self.end(&id, &caller),
             Request::Forget { ids } => self.forget(&ids),
-            Request::EndAllOf { workspace, going } => self.end_all_of(workspace, &going),
+            Request::EndAllOf {
+                workspace,
+                going,
+                caller,
+            } => self.end_all_of(workspace, &going, &caller),
             Request::KeepPlaces => self.keep_places(),
             Request::Orphan { id } => self.orphan(&id),
         };
@@ -1214,15 +1220,7 @@ impl Sessions {
         // Last, because the caller may be running inside this terminal: a komrade that ends with it has already
         // cleaned up. When it does not end, its record is kept again: nothing else says whose what runs on there is.
         if self.live.may_have(&name) {
-            if let Caller::InSession {
-                terminal,
-                lobby,
-                now,
-            } = caller
-                && *terminal == name
-            {
-                steps.push(Step::EnterLobby(self.enter_lobby(session, lobby, *now)));
-            }
+            steps.extend(self.lobby_for(session, caller));
             steps.push(Step::End(name));
         }
         Plan::steps(Pending::of(
@@ -1231,6 +1229,20 @@ impl Sessions {
             },
             steps,
         ))
+    }
+
+    /// Sends the clients of the terminal of `leaving` to the lobby, when `caller` is in it.
+    fn lobby_for(&self, leaving: &Session, caller: &Caller) -> Option<Step> {
+        match caller {
+            Caller::InSession {
+                terminal,
+                lobby,
+                now,
+            } if *terminal == leaving.terminal() => {
+                Some(Step::EnterLobby(self.enter_lobby(leaving, lobby, *now)))
+            }
+            Caller::InSession { .. } | Caller::Elsewhere => None,
+        }
     }
 
     fn enter_lobby(
@@ -1300,7 +1312,7 @@ impl Sessions {
             .collect()
     }
 
-    fn end_all_of(&self, workspace: WorkspaceAddress, going: &[PathBuf]) -> Plan {
+    fn end_all_of(&self, workspace: WorkspaceAddress, going: &[PathBuf], caller: &Caller) -> Plan {
         let place = Place::Workspace { workspace };
         let sessions = self.others_inside(going, &place);
         if !sessions.is_empty() {
@@ -1313,14 +1325,17 @@ impl Sessions {
                 reason,
             })));
         }
+        let own = self.records.iter();
+        let own = own.filter(|session| self.place_of(session) == place);
+        // Whoever asks may run in its terminal, and hears what keeps another session from ending only while it is there.
+        let (of_caller, others): (Vec<_>, Vec<_>) =
+            own.partition(|session| self.lobby_for(session, caller).is_some());
         let mut steps = Vec::new();
-        for session in &self.records {
-            if self.place_of(session) != place {
-                continue;
-            }
+        for session in others.into_iter().chain(of_caller) {
             // A record outlives its terminal when this is cut off, so the next try still finds the session.
             let name = session.terminal();
             if self.live.may_have(&name) {
+                steps.extend(self.lobby_for(session, caller));
                 steps.push(Step::End(name));
             }
             steps.push(Step::Remove(session.clone()));

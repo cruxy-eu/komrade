@@ -58,7 +58,12 @@ impl Occupants for Nobody {
         Ok(())
     }
 
-    async fn vacate(&self, _: &WorkspaceAddress, _: &Premises) -> Result<(), VacateError> {
+    async fn vacate(
+        &self,
+        _: &WorkspaceAddress,
+        _: &Premises,
+        _: Option<&komrade_workspaces::Caller>,
+    ) -> Result<(), VacateError> {
         Ok(())
     }
 
@@ -154,7 +159,11 @@ async fn remove(
         lose_work: places(lose_work),
     };
     let workspace = authz().address;
-    let answer = client.remove_workspace(RemoveWorkspace { workspace, consent });
+    let answer = client.remove_workspace(RemoveWorkspace {
+        workspace,
+        consent,
+        caller: None,
+    });
     answer.await.expect("answered")
 }
 

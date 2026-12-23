@@ -226,6 +226,9 @@ pub trait Occupants: Send + Sync {
     /// The worktrees of `premises` go next. What runs in a checkout of somebody else is no part of the workspace, and
     /// neither is a terminal that I started there by hand: they go on.
     ///
+    /// What `caller` is in ends last, and whoever looks at it goes to the lobby right before that: they hear what holds
+    /// back any other.
+    ///
     /// Whoever asks may stop waiting. What was being ended by then may still end, and nothing more is begun.
     ///
     /// # Errors
@@ -235,6 +238,7 @@ pub trait Occupants: Send + Sync {
         &self,
         workspace: &WorkspaceAddress,
         premises: &Premises,
+        caller: Option<&Caller>,
     ) -> impl Future<Output = Result<(), VacateError>> + Send;
 
     /// What komrade runs in `directory`, or in one in it, whether it is part of a workspace or not. Nothing ends.
@@ -259,6 +263,22 @@ pub trait Occupants: Send + Sync {
         directory: &Path,
         named: &BTreeSet<SessionId>,
     ) -> impl Future<Output = Result<(), VacateError>> + Send;
+}
+
+/// Whoever ends a workspace from a terminal, which may be one in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Caller {
+    /// What their terminal is called.
+    pub terminal: String,
+    pub lobby: Lobby,
+}
+
+/// How the lobby is started when it does not run: where they go when their terminal ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lobby {
+    /// What runs in it, as a line for the shell.
+    pub command: String,
+    pub directory: PathBuf,
 }
 
 /// Something that komrade runs in a directory.
@@ -553,6 +573,20 @@ pub struct Cleaned {
 pub struct BuildDirectoriesError {
     pub path: PathBuf,
     pub reason: String,
+}
+
+impl RemoveWorktreeError {
+    /// Where the worktree or the clone is that it is about.
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::WorkWouldBeLost { path, .. }
+            | Self::HoldsRepository { path, .. }
+            | Self::IsClone { path }
+            | Self::NotRemoved { path, .. }
+            | Self::HalfRemoved { path, .. }
+            | Self::NothingFound { path, .. } => path,
+        }
+    }
 }
 
 /// What to do with a worktree that holds work that is nowhere else.

@@ -725,6 +725,7 @@ mod tests {
             _: komrade_kernel::WorkspaceAddress,
             _: BTreeMap<PathBuf, komrade_sessions_api::Place>,
             _: Vec<PathBuf>,
+            _: Option<komrade_sessions_api::Caller>,
         ) -> Result<(), komrade_sessions_server::EndAllError> {
             Ok(())
         }
@@ -1254,6 +1255,7 @@ mod tests {
                 .remove_workspace(komrade_workspaces_client::RemoveWorkspace {
                     workspace,
                     consent: komrade_workspaces_client::Consent::default(),
+                    caller: None,
                 })
                 .await
                 .unwrap()
@@ -1572,6 +1574,7 @@ mod tests {
                     lose_work: [worktree.clone()].into_iter().collect(),
                     ..Default::default()
                 },
+                caller: None,
             })
             .await
             .unwrap()
@@ -1615,6 +1618,7 @@ mod tests {
                 .remove_workspace(komrade_workspaces_client::RemoveWorkspace {
                     workspace,
                     consent: komrade_workspaces_client::Consent::default(),
+                    caller: None,
                 })
                 .await
                 .unwrap();
@@ -1653,7 +1657,11 @@ mod tests {
         let in_nobody = SessionsInWorkspaces(Arc::default());
 
         let vacated = in_nobody
-            .vacate(&"widgets/by-hand".parse().unwrap(), &Premises::default())
+            .vacate(
+                &"widgets/by-hand".parse().unwrap(),
+                &Premises::default(),
+                None,
+            )
             .await;
 
         assert_eq!(

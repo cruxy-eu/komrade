@@ -3,9 +3,9 @@
 use komrade_control_api::{AnyOperation, OperationRequest};
 use komrade_workspaces_api::{
     AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BuildSize, BuildSizeChange, BuildSizes,
-    CleanBuildDirectories, Cleaned, Consent, Contents, Discovered, EndWorkspaceError, Ended,
-    FactoryStatus, FactoryTree, FilesLeft, FirstSession, Folder, ForgetWorkspace,
-    ForgetWorkspaceError, InFactory, LeftBehind, MergedAt, MergedWorktree, NestedRepository,
+    Caller, CleanBuildDirectories, Cleaned, Consent, Contents, Discovered, EndWorkspaceError,
+    Ended, FactoryStatus, FactoryTree, FilesLeft, FirstSession, Folder, ForgetWorkspace,
+    ForgetWorkspaceError, InFactory, LeftBehind, Lobby, MergedAt, MergedWorktree, NestedRepository,
     NestedWork, Placement, RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError,
     Removed, SessionThere, StartWorkspace, StartWorkspaceError, ToGiveUp, Tree, TreeChange,
     Unfinished, UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose, Workspace,
@@ -310,6 +310,7 @@ fn the_operations_are_read_by_their_name() {
         WorkspacesOperation::RemoveWorkspace(RemoveWorkspace {
             workspace: "kp/0.19/authz".parse().expect("an address"),
             consent: both.clone(),
+            caller: None,
         })
     );
     assert_eq!(
@@ -617,6 +618,59 @@ fn removing_what_is_no_workspace_says_whether_a_whole_clone_goes_and_what_is_agr
         let read: WorkspacesOperation = serde_json::from_value(expected).expect("read");
         assert_eq!(read, operation);
     }
+}
+
+#[test]
+fn removing_a_workspace_says_where_i_am_and_is_answered_with_what_was_not_removed() {
+    let remove = RemoveWorkspace {
+        workspace: "kp/authz".parse().expect("an address"),
+        consent: Consent::default(),
+        caller: Some(Caller {
+            terminal: "kp/authz/claude".into(),
+            lobby: Lobby {
+                command: "komrade session pick".into(),
+                directory: "/home/me".into(),
+            },
+        }),
+    };
+    let asked = json!({
+        "operation": "remove-workspace",
+        "workspace": "kp/authz",
+        "caller": {
+            "terminal": "kp/authz/claude",
+            "lobby": { "command": "komrade session pick", "directory": "/home/me" },
+        },
+    });
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&remove)).expect("written"),
+        asked
+    );
+    let read: WorkspacesOperation = serde_json::from_value(asked).expect("read");
+    assert_eq!(read, WorkspacesOperation::RemoveWorkspace(remove));
+
+    let left = EndWorkspaceError::NotEnded {
+        workspace: "kp/authz".parse().expect("an address"),
+        reason: "it is locked".into(),
+        worktrees: vec!["/git/kp/authz/docs".into(), "/git/kp/authz/web".into()],
+    };
+    assert_eq!(
+        serde_json::to_value(&left).expect("written"),
+        json!({
+            "error": "not-ended",
+            "workspace": "kp/authz",
+            "reason": "it is locked",
+            "worktrees": ["/git/kp/authz/docs", "/git/kp/authz/web"],
+        })
+    );
+    assert_eq!(
+        left.to_string(),
+        "the workspace `kp/authz` did not end: it is locked. Its sessions ended, and these worktrees were not removed: \
+         `/git/kp/authz/docs`, `/git/kp/authz/web`"
+    );
+    let before =
+        json!({ "error": "not-ended", "workspace": "kp/authz", "reason": "tmux did not answer" });
+    let read: EndWorkspaceError = serde_json::from_value(before.clone()).expect("read");
+    assert_eq!(serde_json::to_value(read).expect("written"), before);
 }
 
 #[test]

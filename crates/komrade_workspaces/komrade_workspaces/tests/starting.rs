@@ -572,6 +572,7 @@ fn a_workspace_of_several_repositories_has_one_branch_and_ends_with_the_director
                     ]),
                     ..Consent::default()
                 },
+                caller: None,
             },
         },
     );
@@ -746,6 +747,7 @@ fn removing_a_parent_leaves_its_children_with_none() {
                 workspace: at("kp/authz"),
                 how: End::Remove,
                 consent: Consent::default(),
+                caller: None,
             },
         },
     );

@@ -144,15 +144,7 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
         id: SessionId,
         caller: Option<api::Caller>,
     ) -> Result<api::Session, api::EndSessionError> {
-        let caller = caller.map_or(Caller::Elsewhere, |caller| Caller::InSession {
-            terminal: TerminalName::new(caller.terminal.as_str()),
-            lobby: Lobby {
-                command: caller.lobby.command,
-                cwd: caller.lobby.directory,
-            },
-            // The lobby greets by the time of day, and whoever is in a tmux session of this machine is on it.
-            now: chrono::Local::now().fixed_offset(),
-        });
+        let caller = caller_from(caller);
         let not_ended = |reason| api::EndSessionError::NotEnded { reason };
         // A caller in the session goes with it, and stops waiting for the answer then.
         self.change(move |client| async move {
@@ -360,8 +352,10 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
         workspace: WorkspaceAddress,
         places: BTreeMap<PathBuf, api::Place>,
         going: Vec<PathBuf>,
+        caller: Option<api::Caller>,
     ) -> Result<(), EndAllError> {
         let places = places_from(places);
+        let caller = caller_from(caller);
         // It goes with this future, when whoever asked stops waiting for it.
         let waiting = Arc::new(());
         let asked = Arc::downgrade(&waiting);
@@ -369,7 +363,7 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
         let ended = self
             .change(|client| async move {
                 client
-                    .end_all_of(workspace, places, going, is_awaited)
+                    .end_all_of(workspace, places, going, caller, is_awaited)
                     .await
             })
             .await
@@ -382,6 +376,18 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
         }
         Ok(())
     }
+}
+
+fn caller_from(caller: Option<api::Caller>) -> Caller {
+    caller.map_or(Caller::Elsewhere, |caller| Caller::InSession {
+        terminal: TerminalName::new(caller.terminal.as_str()),
+        lobby: Lobby {
+            command: caller.lobby.command,
+            cwd: caller.lobby.directory,
+        },
+        // The lobby greets by the time of day, and whoever is in a tmux session of this machine is on it.
+        now: chrono::Local::now().fixed_offset(),
+    })
 }
 
 /// What `sessions` say of the machine, in the words of the wire.
@@ -664,7 +670,7 @@ pub(crate) mod tests {
             let (recovers, hangs) = std::sync::mpsc::channel::<()>();
             let hanging = tokio::task::spawn_blocking(move || hangs.recv());
 
-            let ending = sessions.end_all_of(workspace, [(worktree, place)].into(), vec![]);
+            let ending = sessions.end_all_of(workspace, [(worktree, place)].into(), vec![], None);
             let ended = tokio::time::timeout(std::time::Duration::from_millis(50), ending).await;
             recovers.send(()).unwrap();
             hanging.await.unwrap().unwrap();
@@ -973,6 +979,29 @@ pub(crate) mod tests {
             assert!(sessions.list().await.unwrap().sessions.is_empty());
             assert!(dir.path().join("one").is_dir());
         }
+    }
+
+    #[tokio::test]
+    async fn removing_the_workspace_i_am_in_sends_me_to_the_lobby() {
+        let dir = tempfile::tempdir().unwrap();
+        let worktree = dir.path().join("one");
+        let pty = MockPtyBackend::new().with_alive_at(&worktree, TMUX);
+        let sessions = machine(&dir, pty).await;
+        let workspace: WorkspaceAddress = "widgets/one".parse().unwrap();
+        let place = api::Place::Workspace {
+            workspace: workspace.clone(),
+        };
+
+        let places = [(worktree, place)].into();
+        let caller = Some(in_session(TMUX));
+        let ended = sessions.end_all_of(workspace, places, vec![], caller).await;
+
+        assert_eq!(ended, Ok(()));
+        assert_eq!(
+            sessions.client.pty().unwrap().sent_clients(),
+            [(PtyName::from(TMUX), PtyName::from("komrade-lobby"))]
+        );
+        assert!(sessions.list().await.unwrap().sessions.is_empty());
     }
 
     #[tokio::test]

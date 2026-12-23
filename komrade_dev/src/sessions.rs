@@ -169,6 +169,7 @@ impl SessionsContext for DevSessions {
         _: WorkspaceAddress,
         _: BTreeMap<PathBuf, Place>,
         _: Vec<PathBuf>,
+        _: Option<Caller>,
     ) -> Result<(), EndAllError> {
         Ok(())
     }

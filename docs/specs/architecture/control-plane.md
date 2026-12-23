@@ -656,10 +656,25 @@ The stream carries review's state to its clients, and the bus carries what happe
   A session that is not part of the workspace, with its directory in the workspace's, is named in `not-ended`, and then no session ended.
   When a session does not end, or not within 30 seconds, the answer is `not-ended` too, with the reason, and every worktree is still there.
   A tmux session that I started there by hand goes on, and the answer does not name it.
-  No client calls them yet, and `komrade` has no command for them.
+- **`remove-workspace` takes the `caller` as `end-session` does**, when they are in a tmux session.
+  When it is one of the workspace, it ends after the others, and its clients go to the lobby right before that.
+  So whoever asks from inside still hears `consent-needed`, and that another session did not end.
+  They hear nothing that comes later, because they end with their tmux session: the live state has it, as the `reason` of `unfinished`.
+- **`not-ended` lists the `worktrees` that were not removed**, when one of them stayed after the sessions had ended: that one, and those after it, which were not tried.
+  It is missing when something else kept the workspace from ending.
+- **No client calls them yet**, and `komrade` has no command for them.
   The same goes for `forget-workspace`, `remove-worktree`, `remove-clone` and `clean-build-directories`.
 - **A daemon whose fleet does not run answers `503`** to each of them: which factories there are is not known.
   It logs why, and serves everything else.
+
+```json
+{ "operation": "remove-workspace", "workspace": "kp/0.19/fix-inbox", "caller": {
+    "terminal": "kp/0.19/fix-inbox/claude", "lobby": { "command": "komrade session pick", "directory": "/home/me" } } }
+```
+
+```json
+{ "error": "not-ended", "workspace": "kp/0.19/fix-inbox", "reason": "…", "worktrees": ["/git/kp/0.19/fix-inbox/docs"] }
+```
 
 ### The live state of workspaces
 

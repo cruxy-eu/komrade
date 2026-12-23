@@ -12,7 +12,7 @@ use komrade_kernel::{
 };
 
 use crate::contracts::{
-    BranchAt, EnrollError, IfWorkIsLost, KeptWorkspaces, LeftBehind, MakeCloneError,
+    BranchAt, Caller, EnrollError, IfWorkIsLost, KeptWorkspaces, LeftBehind, MakeCloneError,
     MakeWorktreeError, MergedAt, Nested, Occupant, Premises, ReadOccupantsError, ReadTakenError,
     ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt, WorkToLose,
     WorkspaceStoreError, WorktreeToMake,
@@ -182,6 +182,7 @@ struct Ending {
     within: PathBuf,
     directory_above: Option<PathBuf>,
     consent: Consent,
+    caller: Option<Caller>,
     tried: Tried,
     /// Where nothing was found of it, though it may be somewhere that cannot be read.
     nothing_at: BTreeSet<PathBuf>,
@@ -366,6 +367,8 @@ pub enum Request {
         workspace: WorkspaceAddress,
         how: End,
         consent: Consent,
+        /// Who asks, when they are in a terminal: it may end with the workspace.
+        caller: Option<Caller>,
     },
     /// Finish `workspace`, one of the [unfinished](Workspaces::unfinished): make the worktrees that are missing, or
     /// remove those that are left. It is answered as what was begun: [`Answer::Started`] or [`Answer::Ended`].
@@ -507,6 +510,8 @@ pub enum EndWorkspaceError {
     WorktreeLeft {
         workspace: WorkspaceAddress,
         error: Box<RemoveWorktreeError>,
+        /// Every worktree that did not go, once they were to: that one, and those after it.
+        left: Vec<PathBuf>,
     },
 }
 
@@ -804,6 +809,7 @@ pub enum Output {
         id: RequestId,
         workspace: WorkspaceAddress,
         premises: Premises,
+        caller: Option<Caller>,
     },
     /// Remove `worktrees`, one after another up to the first that stays, then `directory_above` when nothing is left
     /// in it, and answer with [`Input::WorktreesRemoved`]. One where [nothing is found] holds up no other.
@@ -987,9 +993,11 @@ impl Workspaces {
                     workspace,
                     how,
                     consent,
+                    caller,
                 } => {
                     match self.ending(&workspace, how, consent) {
-                        Ok(ending) => {
+                        Ok(mut ending) => {
+                            ending.caller = caller;
                             self.asked_about.insert(id, workspace);
                             self.read_work(id, ending)
                         }
@@ -1188,6 +1196,7 @@ impl Workspaces {
                         worktrees: ending.worktrees.clone(),
                         of_others: ending.of_others.clone(),
                     },
+                    caller: ending.caller.clone(),
                 };
                 vec![self.wait(id, Step::Vacating(ending), output)]
             }
@@ -1249,6 +1258,7 @@ impl Workspaces {
                     let error = EndWorkspaceError::WorktreeLeft {
                         workspace: workspace.clone(),
                         error: Box::new(RemoveWorktreeError::NotRemoved { path, reason }),
+                        left: Vec::new(),
                     };
                     return vec![self.give_up(id, &workspace, error)];
                 }
@@ -1325,6 +1335,7 @@ impl Workspaces {
                 EndWorkspaceError::WorktreeLeft {
                     workspace: workspace.clone(),
                     error,
+                    left: Vec::new(),
                 }
             })
         };
@@ -1541,8 +1552,10 @@ impl Workspaces {
                 not_found.push(Unknown { path, reason });
                 continue;
             }
+            let stays = |path: &&PathBuf| *path != error.path();
             let error = EndWorkspaceError::WorktreeLeft {
                 workspace: workspace.clone(),
+                left: ending.worktrees.iter().skip_while(stays).cloned().collect(),
                 error: Box::new(error),
             };
             return vec![self.give_up(id, &workspace, error)];
@@ -1724,6 +1737,7 @@ impl Workspaces {
             directory: own,
             of_others,
             consent,
+            caller: None,
             tried: Tried::AsAsked,
             nothing_at: BTreeSet::new(),
             losing_clone: BTreeSet::new(),

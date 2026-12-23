@@ -180,6 +180,8 @@ struct Machine {
     disk: Disk,
     /// Each workspace that was to be vacated, with the worktrees that were there then.
     vacated: Mutex<Vec<(WorkspaceAddress, Vec<PathBuf>)>>,
+    /// Who asked for the last of those, when they said where they are.
+    caller: Mutex<Option<core::Caller>>,
     /// Each workspace that was adopted, with its directory.
     enrolled: Mutex<Vec<(WorkspaceAddress, PathBuf)>>,
     /// Why what runs in a workspace does not join it or end, when it does not.
@@ -220,7 +222,9 @@ impl Occupants for Running {
         &self,
         workspace: &WorkspaceAddress,
         premises: &Premises,
+        caller: Option<&core::Caller>,
     ) -> Result<(), VacateError> {
+        *held(&self.0.caller) = caller.cloned();
         let _ending = self.0.ending.lock().await;
         let mut worktrees = Vec::new();
         if let Some(directory) = &premises.directory {
@@ -534,6 +538,7 @@ async fn a_workspace_is_started_archived_and_removed_and_its_events_are_said() {
         .remove_workspace(RemoveWorkspace {
             workspace: workspace.clone(),
             consent: Consent::default(),
+            caller: None,
         })
         .await
         .expect("answered");
@@ -608,7 +613,11 @@ async fn remove(
     consent: Consent,
 ) -> Result<komrade_workspaces_client::Ended, EndWorkspaceError> {
     let workspace = cut_off().address;
-    let remove = RemoveWorkspace { workspace, consent };
+    let remove = RemoveWorkspace {
+        workspace,
+        consent,
+        caller: None,
+    };
     let answer = daemon.client.remove_workspace(remove).await;
     answer.expect("answered")
 }
@@ -628,6 +637,7 @@ async fn the_worktrees_go_once_what_runs_there_ended_and_a_refused_end_ends_noth
         let remove = RemoveWorkspace {
             workspace: workspace.clone(),
             consent: Consent::default(),
+            caller: None,
         };
         let answer = daemon.client.remove_workspace(remove).await;
         answer.expect("answered")
@@ -653,6 +663,7 @@ async fn the_worktrees_go_once_what_runs_there_ended_and_a_refused_end_ends_noth
         Err(EndWorkspaceError::NotEnded {
             workspace: workspace.clone(),
             reason: "tmux did not answer".into(),
+            worktrees: vec![],
         })
     );
     assert_eq!(left, 1);
@@ -661,6 +672,37 @@ async fn the_worktrees_go_once_what_runs_there_ended_and_a_refused_end_ends_noth
     // The worktree was there each time.
     let vacated = (workspace, vec![path]);
     assert_eq!(*held(&daemon.machine.vacated), [vacated.clone(), vacated]);
+}
+
+#[tokio::test]
+async fn what_ends_with_a_workspace_is_told_where_whoever_removes_it_is() {
+    let daemon = Daemon::of_kp(Machine::default()).await;
+    let started = daemon.start(PLATFORM).await.expect("started");
+
+    let remove = RemoveWorkspace {
+        workspace: started.address,
+        consent: Consent::default(),
+        caller: Some(komrade_workspaces_client::Caller {
+            terminal: "kp/authz/terminal".into(),
+            lobby: komrade_workspaces_client::Lobby {
+                command: "komrade session pick".into(),
+                directory: "/home/me".into(),
+            },
+        }),
+    };
+    let answer = daemon.client.remove_workspace(remove).await;
+
+    assert!(matches!(answer, Ok(Ok(_))), "{answer:?}");
+    assert_eq!(
+        *held(&daemon.machine.caller),
+        Some(core::Caller {
+            terminal: "kp/authz/terminal".into(),
+            lobby: core::Lobby {
+                command: "komrade session pick".into(),
+                directory: "/home/me".into(),
+            },
+        })
+    );
 }
 
 #[tokio::test]
@@ -715,6 +757,7 @@ async fn a_workspace_whose_sessions_do_not_end_in_time_stays_and_ends_when_i_ask
         let remove = RemoveWorkspace {
             workspace: workspace.clone(),
             consent: Consent::default(),
+            caller: None,
         };
         let answer = daemon.client.remove_workspace(remove).await;
         answer.expect("answered")
@@ -731,6 +774,7 @@ async fn a_workspace_whose_sessions_do_not_end_in_time_stays_and_ends_when_i_ask
         Err(EndWorkspaceError::NotEnded {
             workspace: workspace.clone(),
             reason: "what runs there did not end within 200ms".into(),
+            worktrees: vec![],
         })
     );
     assert_eq!(left, 1);
@@ -1066,6 +1110,7 @@ async fn a_merge_is_asked_for_once_and_a_forge_that_does_not_answer_holds_up_an_
         let answer = daemon.client.remove_workspace(RemoveWorkspace {
             workspace: started.address.clone(),
             consent: Consent::default(),
+            caller: None,
         });
         answer.await.expect("answered")
     };

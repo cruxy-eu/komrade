@@ -207,7 +207,8 @@ pub trait SessionsContext: Send + Sync + 'static {
     /// goes on.
     ///
     /// `places` says whose each directory of the workspace is now, and counts over what was stated before. `going` are
-    /// the directories that go next. When this is dropped, a session that is being ended may still end, and no other
+    /// the directories that go next. The session that `caller` is in ends last, and its clients go to the lobby first.
+    /// When this is dropped, a session that is being ended may still end, and no other
     /// is begun.
     ///
     /// # Errors
@@ -220,6 +221,7 @@ pub trait SessionsContext: Send + Sync + 'static {
         workspace: WorkspaceAddress,
         places: BTreeMap<PathBuf, Place>,
         going: Vec<PathBuf>,
+        caller: Option<Caller>,
     ) -> impl Future<Output = Result<(), EndAllError>> + Send;
 }
 

@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, WorkspaceAddress};
 use komrade_session::{
-    Answer, Called, EndAllError, EndTerminalError, FoundTerminal, Input, KeepPlacesError,
-    LiveTerminal, LiveTerminals, Output, Place, PlaceNotKept, RenameSessionError,
+    Answer, Called, Caller, EndAllError, EndTerminalError, FoundTerminal, Input, KeepPlacesError,
+    LiveTerminal, LiveTerminals, Lobby, Output, Place, PlaceNotKept, RenameSessionError,
     RenameTerminalError, Request, Runs, Session, SessionName, SessionStoreError, Sessions, Show,
     Sight, StartSession, StartTerminal, TerminalName, TerminalState, TerminalWindow, Ticket,
 };
@@ -633,6 +633,7 @@ fn end_all() -> Request {
     Request::EndAllOf {
         workspace,
         going: vec![WORKTREE.into()],
+        caller: Caller::Elsewhere,
     }
 }
 
@@ -684,6 +685,71 @@ fn every_session_of_a_workspace_ends_its_terminal_first_and_what_i_started_by_ha
     assert_eq!(
         by_hand.map(|found| found.terminal).collect::<Vec<_>>(),
         ["Scratch", "elsewhere"].map(terminal)
+    );
+}
+
+#[test]
+fn the_session_i_am_in_ends_after_the_others_of_its_workspace_and_sends_me_to_the_lobby_first() {
+    let ends = |caller_in: &str| {
+        let mut sessions = two_of_the_workspace();
+        let Request::EndAllOf {
+            workspace, going, ..
+        } = end_all()
+        else {
+            unreachable!("it ends all of a workspace");
+        };
+        let caller = Caller::InSession {
+            terminal: terminal(caller_in),
+            lobby: Lobby {
+                command: "komrade session pick".to_owned(),
+                cwd: "/home/me".into(),
+            },
+            now: now().fixed_offset(),
+        };
+        let mut outputs = ask(
+            &mut sessions,
+            Request::EndAllOf {
+                workspace,
+                going,
+                caller,
+            },
+        );
+        let mut done = Vec::new();
+        loop {
+            let mut next = None;
+            for output in outputs {
+                match output {
+                    Output::EnterLobby(enter) => done.push(format!("lobby from {}", enter.from)),
+                    Output::End { ticket, name } => {
+                        done.push(format!("end {name}"));
+                        let result = Ok(());
+                        next = Some(Input::Ended { ticket, result });
+                    }
+                    Output::Remove { ticket, .. } => {
+                        let result = Ok(());
+                        next = Some(Input::Removed { ticket, result });
+                    }
+                    Output::Event(_) => {}
+                    Output::Answer { .. } => return done,
+                    other => panic!("nothing else is done: {other:?}"),
+                }
+            }
+            outputs = sessions.handle(next.expect("it goes on until it is answered"), now());
+        }
+    };
+
+    assert_eq!(
+        ends("fix-inbox"),
+        [
+            "end komrade/fix-inbox/claude",
+            "lobby from fix-inbox",
+            "end fix-inbox",
+        ]
+    );
+    // It goes on, and so do its clients.
+    assert_eq!(
+        ends("Scratch"),
+        ["end fix-inbox", "end komrade/fix-inbox/claude"]
     );
 }
 
@@ -880,7 +946,14 @@ fn a_session_with_a_worktree_of_its_own_that_stays_holds_up_no_workspace() {
     };
     let going = vec![PathBuf::from(WORKTREE).join("platform")];
 
-    let outputs = ask(&mut sessions, Request::EndAllOf { workspace, going });
+    let outputs = ask(
+        &mut sessions,
+        Request::EndAllOf {
+            workspace,
+            going,
+            caller: Caller::Elsewhere,
+        },
+    );
 
     assert_eq!(
         outputs,

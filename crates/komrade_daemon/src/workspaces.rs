@@ -12,11 +12,12 @@ use komrade_kernel::{FactoryName, SessionId, WorkspaceAddress};
 use komrade_review::{ChangeId, CommitId, MergedAt as ReviewSays};
 use komrade_review_server::ReviewServer;
 use komrade_sessions_api::{
-    EndSession, Place, SessionList, SessionsOperation, StartSession, TerminalState,
+    self as sessions_api, EndSession, Place, SessionList, SessionsOperation, StartSession,
+    TerminalState,
 };
 use komrade_sessions_server::{SessionsContext, SessionsServer};
 use komrade_workspaces::{
-    BranchAt, Contents, EnrollError, FirstSession, HubFactory, MergedAt, Merges, Occupant,
+    BranchAt, Caller, Contents, EnrollError, FirstSession, HubFactory, MergedAt, Merges, Occupant,
     Occupants, Premises, ReadOccupantsError, Tree, VacateError, Workspace,
 };
 
@@ -87,6 +88,7 @@ impl Occupants for SessionsInWorkspaces {
         &self,
         workspace: &WorkspaceAddress,
         premises: &Premises,
+        caller: Option<&Caller>,
     ) -> Result<(), VacateError> {
         let Some(sessions) = self.0.sessions.get() else {
             let reason = NO_SESSIONS.to_owned();
@@ -94,7 +96,9 @@ impl Occupants for SessionsInWorkspaces {
         };
         let places = places_of(workspace, premises.directory.as_ref(), &premises.of_others);
         let going = premises.worktrees.clone();
-        let vacated = sessions.vacate(workspace, places, going).await;
+        let vacated = sessions
+            .vacate(workspace, places, going, caller.and_then(caller_in))
+            .await;
         vacated.map_err(|error| VacateError {
             reason: error.reason,
         })
@@ -127,6 +131,23 @@ impl Occupants for SessionsInWorkspaces {
             ))),
         }
     }
+}
+
+/// Who asks, as the sessions name them. Nobody is in a tmux session whose name no such session has.
+fn caller_in(caller: &Caller) -> Option<sessions_api::Caller> {
+    let terminal = sessions_api::TerminalName::new(&caller.terminal);
+    let terminal = terminal
+        .inspect_err(
+            |error| tracing::warn!(%error, "whoever ends a workspace is in no tmux session"),
+        )
+        .ok()?;
+    Some(sessions_api::Caller {
+        terminal,
+        lobby: sessions_api::Lobby {
+            command: caller.lobby.command.clone(),
+            directory: caller.lobby.directory.clone(),
+        },
+    })
 }
 
 impl SessionsInWorkspaces {

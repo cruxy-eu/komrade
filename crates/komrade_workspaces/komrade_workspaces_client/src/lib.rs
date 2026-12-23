@@ -31,11 +31,11 @@ use komrade_control_client::{
 
 pub use komrade_workspaces_api::{
     AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BuildDirectories, BuildSize,
-    BuildSizeChange, BuildSizes, CleanBuildDirectories, CleanBuildDirectoriesError, Cleaned,
-    Consent, Contents, Discovered, EndWorkspaceError, Ended, FactoryStatus, FactoryTree,
-    FirstSession, Folder, ForgetWorkspace, ForgetWorkspaceError, Forgotten, InFactory, MergedAt,
-    MergedWorktree, NestedRepository, NestedWork, Placement, RemoveClone, RemoveWorkspace,
-    RemoveWorktree, RemoveWorktreeError, Removed, SessionThere, StartWorkspace,
+    BuildSizeChange, BuildSizes, Caller, CleanBuildDirectories, CleanBuildDirectoriesError,
+    Cleaned, Consent, Contents, Discovered, EndWorkspaceError, Ended, FactoryStatus, FactoryTree,
+    FirstSession, Folder, ForgetWorkspace, ForgetWorkspaceError, Forgotten, InFactory, Lobby,
+    MergedAt, MergedWorktree, NestedRepository, NestedWork, Placement, RemoveClone,
+    RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed, SessionThere, StartWorkspace,
     StartWorkspaceError, Timestamp, ToGiveUp, Tree, TreeChange, Unfinished, UnfinishedWork,
     Unknown, UnreadableWorkspace, WorkToLose, Workspace, WorkspaceRepository, Workspaces, Worktree,
     WorktreeKind,

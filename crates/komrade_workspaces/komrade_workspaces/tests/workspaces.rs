@@ -240,6 +240,7 @@ fn an_adoption_whose_sessions_were_not_kept_says_so_and_nothing_ends_before_its_
         workspace: at("kp/feat"),
         how: End::Remove,
         consent: Consent::default(),
+        caller: None,
     };
     let ending = RequestId::new(2);
     let waits = hub.hears(Input::Asked {
@@ -576,6 +577,7 @@ fn end(how: End, consent: Consent) -> Input {
             workspace: at("kp/0.19/authz"),
             how,
             consent,
+            caller: None,
         },
     }
 }
@@ -671,6 +673,7 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
                     worktrees: vec![AUTHZ.into()],
                     of_others: vec![],
                 },
+                caller: None,
             }],
             vec![Output::RemoveWorktrees {
                 id: END,
@@ -807,6 +810,7 @@ fn a_workspace_whose_worktree_stays_stays_too_and_asking_again_goes_on() {
         [ended(Err(EndWorkspaceError::WorktreeLeft {
             workspace: at("kp/0.19/authz"),
             error: Box::new(error),
+            left: vec![AUTHZ.into()],
         }))]
     );
     assert_eq!(kept.len(), 1);
@@ -837,6 +841,7 @@ fn a_clone_and_a_workspace_that_is_not_there_are_not_removed() {
             workspace: at("docs/main"),
             how: End::Archive,
             consent: to_lose_authz(),
+            caller: None,
         },
     });
 

@@ -121,6 +121,7 @@ fn end(workspace: &str, how: End, consent: Consent) -> Input {
             workspace: workspace.parse().expect("an address"),
             how,
             consent,
+            caller: None,
         },
     }
 }
@@ -510,6 +511,7 @@ fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
         id: ID,
         workspace: archived.address,
         premises: Premises::default(),
+        caller: None,
     };
     assert!(vacating.contains(&vacates), "{vacating:?}");
     let removes_nothing = removing.iter().any(|output| {

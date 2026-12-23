@@ -8,13 +8,13 @@ use komrade_kernel::{
     Address, BranchName, FactoryName, MachineName, RemoteUrl, Repository, WorkspaceAddress,
 };
 use komrade_workspaces::{
-    Answer, AtPath, BranchAt, BranchNaming, BranchStart, Consent, End, EndWorkspaceError,
+    Answer, AtPath, BranchAt, BranchNaming, BranchStart, Caller, Consent, End, EndWorkspaceError,
     FactoryUnavailable, FirstSession, FoundCheckouts, FoundWorktree, HeadAt, HubFactory,
-    IfWorkIsLost, Input, KeptWorkspaces, MakeWorktreeError, MergedAt, Nested, Output, Placement,
-    Premises, ReadWorktreeError, RemoveWorktreeError, Request, RequestId, StartWorkspace,
-    StartWorkspaceError, Taken, ToGiveUp, Unfinished, Unknown, VacateError, WorkAt, WorkToLose,
-    Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent,
-    WorktreeKind, WorktreeToMake, WorktreeToRemove,
+    IfWorkIsLost, Input, KeptWorkspaces, Lobby, MakeWorktreeError, MergedAt, Nested, Output,
+    Placement, Premises, ReadWorktreeError, RemoveWorktreeError, Request, RequestId,
+    StartWorkspace, StartWorkspaceError, Taken, ToGiveUp, Unfinished, Unknown, VacateError, WorkAt,
+    WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces,
+    WorkspacesEvent, WorktreeKind, WorktreeToMake, WorktreeToRemove,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -259,6 +259,7 @@ fn vacates(premises: Premises) -> Output {
         id: ID,
         workspace: at("kp/fix-links"),
         premises,
+        caller: None,
     }
 }
 
@@ -845,6 +846,7 @@ fn a_forced_removal_that_failed_is_not_forced_when_it_is_tried_again() {
         workspace: at("kp/fix-links"),
         how: End::Remove,
         consent: to_lose(&[LINKS]),
+        caller: None,
     };
     hears(&mut first, Input::Asked { id: ID, request });
     work_read(&mut first, vec![work_at_links("fix/links", 1)]);
@@ -868,6 +870,7 @@ fn a_forced_removal_that_failed_is_not_forced_when_it_is_tried_again() {
             EndWorkspaceError::WorktreeLeft {
                 workspace: at("kp/fix-links"),
                 error: Box::new(error),
+                left: vec![LINKS.into()],
             }
         )))]
     );
@@ -930,6 +933,7 @@ fn remove_links(hub: &mut Workspaces, consent: Consent) -> Vec<Output> {
         workspace: at("kp/fix-links"),
         how: End::Remove,
         consent,
+        caller: None,
     };
     hears(hub, Input::Asked { id: ID, request })
 }
@@ -1268,6 +1272,7 @@ fn one_worktree_that_cannot_go_keeps_the_others() {
                     path: docs.into(),
                     reason: "somebody locked it".into(),
                 }),
+                left: vec![],
             }
         )))]
     );
@@ -1319,6 +1324,7 @@ fn archiving_forgets_what_is_not_found_too() {
         workspace: at("kp/fix-links"),
         how: End::Archive,
         consent: to_forget(&[LINKS]),
+        caller: None,
     };
     hears(&mut hub, Input::Asked { id: ID, request });
     work_not_found(&mut hub, &[LINKS]);
@@ -1583,6 +1589,7 @@ fn what_could_not_be_finished_stays_unfinished_and_can_be_removed_around_what_is
             workspace: at("kp/fix-links"),
             how: End::Remove,
             consent: to_lose(&[LINKS]),
+            caller: None,
         };
         hears(&mut hub, Input::Asked { id: ID, request });
         work_read(&mut hub, vec![]);
@@ -1659,6 +1666,62 @@ fn a_worktree_that_is_gone_while_the_others_were_being_made_is_made_again_on_its
             ],
         }]
     );
+}
+
+#[test]
+fn whoever_ends_a_workspace_from_inside_is_known_when_it_is_vacated() {
+    let caller = Caller {
+        terminal: "kp/fix-links/claude".into(),
+        lobby: Lobby {
+            command: "komrade session pick".into(),
+            directory: "/home/me".into(),
+        },
+    };
+    let mut hub = hub_of_links();
+    let request = Request::End {
+        workspace: at("kp/fix-links"),
+        how: End::Remove,
+        consent: Consent::default(),
+        caller: Some(caller.clone()),
+    };
+
+    hears(&mut hub, Input::Asked { id: ID, request });
+    work_read(&mut hub, vec![work_at_links("fix/links", 0)]);
+    let vacating = saved(&mut hub);
+
+    let [Output::Vacate { caller: told, .. }] = vacating.as_slice() else {
+        panic!("not vacated: {vacating:?}");
+    };
+    assert_eq!(*told, Some(caller));
+}
+
+#[test]
+fn the_worktree_that_stays_and_those_after_it_are_told() {
+    let [platform, docs] = TWO;
+    for (stays, not_removed) in [(platform, vec![platform, docs]), (docs, vec![docs])] {
+        let mut hub = hub_of_two();
+        remove_links(&mut hub, Consent::default());
+        work_read(&mut hub, vec![work_at(platform, 0), work_at(docs, 0)]);
+        marked_and_vacated(&mut hub);
+
+        let error = RemoveWorktreeError::NotRemoved {
+            path: stays.into(),
+            reason: "it is locked".into(),
+        };
+        let failed = vec![error.clone()];
+        let answered = hears(&mut hub, Input::WorktreesRemoved { id: ID, failed });
+
+        assert_eq!(
+            answered,
+            [answer(Answer::Ended(Err(
+                EndWorkspaceError::WorktreeLeft {
+                    workspace: at("kp/fix-links"),
+                    error: Box::new(error),
+                    left: not_removed.into_iter().map(PathBuf::from).collect(),
+                }
+            )))]
+        );
+    }
 }
 
 #[test]
@@ -1789,6 +1852,7 @@ fn a_request_that_comes_before_the_search_leaves_what_was_cut_off_to_be_finished
             workspace: at("kp/fix-links"),
             how: End::Archive,
             consent: Consent::default(),
+            caller: None,
         },
         Request::Finish {
             workspace: at("kp/fix-links"),
@@ -1824,6 +1888,7 @@ fn an_end_that_is_refused_before_anything_was_tried_leaves_what_was_cut_off_as_i
         workspace: at("kp/fix-links"),
         how: End::Remove,
         consent: Consent::default(),
+        caller: None,
     };
     let refused = hears(&mut hub, Input::Asked { id: ID, request });
 
@@ -1935,6 +2000,7 @@ fn the_checkout_of_somebody_else_in_a_workspace_of_several_repositories_is_none_
         workspace: at("kp/fix-links"),
         how: End::Remove,
         consent: Consent::default(),
+        caller: None,
     };
     hears(&mut hub, Input::Asked { id: ID, request });
     let of_the_platform = work_at(platform.to_str().expect("text"), 0);
@@ -2218,6 +2284,7 @@ fn a_commit_since_the_look_keeps_the_worktree_and_the_next_try_asks_again() {
             EndWorkspaceError::WorktreeLeft {
                 workspace: at("kp/fix-links"),
                 error: Box::new(error),
+                left: vec![LINKS.into()],
             }
         )))]
     );

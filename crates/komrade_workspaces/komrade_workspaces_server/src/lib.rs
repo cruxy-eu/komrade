@@ -667,11 +667,12 @@ impl<C: WorkspacesContext, O: Occupants + 'static, M: Merges + 'static> Task<C, 
                 id,
                 workspace,
                 premises,
+                caller,
             } => {
                 let occupants = Arc::clone(&self.occupants);
                 self.spawn(async move {
                     let limit = context.occupants_within();
-                    let vacating = occupants.vacate(&workspace, &premises);
+                    let vacating = occupants.vacate(&workspace, &premises, caller.as_ref());
                     let vacated = tokio::time::timeout(limit, vacating)
                         .await
                         .unwrap_or_else(|_| {

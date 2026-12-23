@@ -891,6 +891,7 @@ fn a_record_that_cannot_be_read_blocks_its_own_workspace_alone() {
                     workspace: address.clone(),
                     how: End::Remove,
                     consent: Consent::default(),
+                    caller: None,
                 },
             },
         );
