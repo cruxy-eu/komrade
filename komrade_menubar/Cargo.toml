@@ -12,11 +12,12 @@ name = "komrade-menubar"
 path = "src/main.rs"
 
 [dependencies]
+backon = { workspace = true, features = ["tokio-sleep"] }
 komrade_control_client.workspace = true
 komrade_control_api.workspace = true
 komrade_dirs.workspace = true
 komrade_fleet_client.workspace = true
-tokio = { workspace = true, features = ["rt", "time"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
 clap.workspace = true
 thiserror.workspace = true
 

@@ -1,11 +1,14 @@
 //! What the menu bar item knows about the daemon, and how it finds out.
 
+use std::convert::Infallible;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use backon::{ConstantBuilder, Retryable};
 use komrade_control_api::StreamMessage;
-use komrade_control_client::{ControlClient, ControlClientConfiguration, SubjectStream};
-use komrade_fleet_client::{Activity, Daemon, FleetClient, Health, PollingChange};
+use komrade_control_client::{ControlClient, ControlClientConfiguration};
+use komrade_fleet_client::{Activity, FleetClient, Health, PollingChange};
+use tokio::sync::watch;
 
 /// What the menu bar item shows about the daemon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,56 +145,40 @@ pub enum ProbeError {
 /// menu was asked to.
 ///
 /// Following it does not count as activity, so the probe never keeps the
-/// daemon awake. The stream stays open between two looks; one that ended is
-/// opened again at the next look, so a daemon that starts later is found.
+/// daemon awake. A thread of its own follows it, so what the daemon said last
+/// is there at once, and a daemon that stops is seen as its stream ends.
 pub struct DaemonProbe {
     fleet: FleetClient,
-    followed: Option<Followed>,
+    /// `None` until it is known whether a daemon answers.
+    said: watch::Receiver<Option<DaemonStatus>>,
     runtime: tokio::runtime::Runtime,
 }
 
-/// The open stream of the health, and what it said last.
-struct Followed {
-    stream: SubjectStream<Daemon>,
-    health: Health,
-}
-
-impl Followed {
-    /// How long a look waits for what the daemon may have sent.
-    const LOOK: Duration = Duration::from_millis(20);
-
-    /// Opens the stream. `None` when no daemon says how it is doing.
-    async fn open(fleet: &FleetClient) -> Option<Self> {
-        let mut stream = fleet.follow_health().await.ok()?;
-        let health = Self::said(&mut stream).await?;
-        Some(Self { stream, health })
-    }
-
-    /// The next health that the daemon says. `None` once the stream ended.
-    async fn said(stream: &mut SubjectStream<Daemon>) -> Option<Health> {
-        match stream.next().await.ok()? {
-            StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
-                Some(snapshot.state)
-            }
-            StreamMessage::Change(change) => Some(change.change),
-        }
-    }
-
-    /// Takes in all that the daemon said since. `None` once the stream ended.
-    async fn catch_up(mut self) -> Option<Self> {
-        while let Ok(said) = tokio::time::timeout(Self::LOOK, Self::said(&mut self.stream)).await {
-            self.health = said?;
-        }
-        Some(self)
-    }
-}
+/// Why the stream of the health is not followed any more, or never was.
+struct NotFollowed;
 
 impl DaemonProbe {
     /// How long the daemon gets to answer before it counts as stopped.
     const TIMEOUT: Duration = Duration::from_secs(1);
 
+    /// How long after its stream ended the daemon is looked for again, and
+    /// again after that, for as long as there is none.
+    const LOOK_AGAIN: ConstantBuilder = ConstantBuilder::new()
+        .with_delay(Duration::from_secs(1))
+        .without_max_times();
+
+    /// How long the daemon may say nothing before it counts as stopped: twice
+    /// as long as it waits between two pings. One that hangs keeps its socket
+    /// open.
+    const SILENCE: Duration = Duration::from_secs(30);
+
     pub fn new(socket: PathBuf) -> Result<Self, ProbeError> {
-        let runtime = tokio::runtime::Builder::new_current_thread()
+        Self::with_silence(socket, Self::SILENCE)
+    }
+
+    fn with_silence(socket: PathBuf, silence: Duration) -> Result<Self, ProbeError> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
             .enable_all()
             .build()
             .map_err(|error| ProbeError::Runtime {
@@ -199,44 +186,67 @@ impl DaemonProbe {
             })?;
         let configuration = ControlClientConfiguration {
             request_timeout: Self::TIMEOUT,
+            silence_limit: Some(silence),
             ..ControlClientConfiguration::new(socket)
         };
         let control = ControlClient::new(configuration).map_err(|error| ProbeError::Client {
             reason: error.to_string(),
         })?;
+        let fleet = FleetClient::new(control);
+        let (say, said) = watch::channel(None);
+        let followed = fleet.clone();
+        runtime.spawn(async move {
+            let _: Result<Infallible, NotFollowed> = (|| Self::follow(&followed, &say))
+                .retry(Self::LOOK_AGAIN)
+                .notify(|_, _| {
+                    say.send_replace(Some(DaemonStatus::STOPPED));
+                })
+                .await;
+        });
         Ok(Self {
-            fleet: FleetClient::new(control),
-            followed: None,
+            fleet,
+            said,
             runtime,
         })
     }
 
-    /// What the daemon says now. Blocks for about [`Self::TIMEOUT`] at most.
-    pub fn status(&mut self) -> DaemonStatus {
-        let followed = self.followed.take();
-        let fleet = &self.fleet;
-        let looking = async {
-            let still_open = match followed {
-                Some(followed) => followed.catch_up().await,
-                None => None,
+    /// Says each health of the daemon, until its stream ends.
+    async fn follow(
+        fleet: &FleetClient,
+        say: &watch::Sender<Option<DaemonStatus>>,
+    ) -> Result<Infallible, NotFollowed> {
+        let mut stream = fleet.follow_health().await.map_err(|_| NotFollowed)?;
+        let first = tokio::time::timeout(Self::TIMEOUT, stream.next()).await;
+        let mut message = first.map_err(|_| NotFollowed)?;
+        loop {
+            let health = match message.map_err(|_| NotFollowed)? {
+                StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
+                    snapshot.state
+                }
+                StreamMessage::Change(change) => change.change,
             };
-            match still_open {
-                Some(followed) => Some(followed),
-                None => Followed::open(fleet).await,
-            }
-        };
-        self.followed = self
-            .runtime
-            .block_on(async { tokio::time::timeout(Self::TIMEOUT, looking).await })
-            .unwrap_or_default();
-        match &self.followed {
-            Some(followed) => DaemonStatus::from(followed.health),
-            None => DaemonStatus::STOPPED,
+            say.send_replace(Some(DaemonStatus::from(health)));
+            message = stream.next().await;
         }
     }
 
+    /// What the daemon said last. Waits only for the first time that it is
+    /// known, for at most [`Self::TIMEOUT`].
+    pub fn status(&mut self) -> DaemonStatus {
+        let known = async {
+            let said = self.said.wait_for(Option::is_some);
+            match tokio::time::timeout(Self::TIMEOUT, said).await {
+                Ok(Ok(said)) => *said,
+                Ok(Err(_)) | Err(_) => None,
+            }
+        };
+        self.runtime
+            .block_on(known)
+            .unwrap_or(DaemonStatus::STOPPED)
+    }
+
     /// Tell the daemon to do `command`, and return what it says after
-    /// that. Blocks for about twice [`Self::TIMEOUT`] at most.
+    /// that. Blocks for at most [`Self::TIMEOUT`].
     pub fn send(&mut self, command: Command) -> DaemonStatus {
         let changed = self
             .runtime
@@ -343,14 +353,15 @@ mod tests {
         }
     }
 
-    /// Looks until the daemon is said to be `expected`.
+    /// Looks until the daemon is said to be `expected`, for a few seconds.
     fn once(probe: &mut DaemonProbe, expected: DaemonStatus) {
         let mut said = None;
-        for _ in 0..200 {
+        for _ in 0..500 {
             said = Some(probe.status());
             if said == Some(expected) {
                 return;
             }
+            std::thread::sleep(Duration::from_millis(10));
         }
         panic!("the daemon is not {expected:?}: {said:?}");
     }
@@ -382,7 +393,7 @@ mod tests {
             status(DaemonState::Active, false)
         );
         assert_eq!(probe.send(Command::Stop), status(DaemonState::Idle, false));
-        assert_eq!(probe.status(), status(DaemonState::Idle, false));
+        once(&mut probe, status(DaemonState::Idle, false));
         assert_eq!(
             probe.send(Command::Start),
             status(DaemonState::Active, false)
@@ -394,7 +405,7 @@ mod tests {
     }
 
     #[test]
-    fn a_daemon_that_stops_is_seen_and_so_is_the_next_one() {
+    fn a_daemon_that_is_gone_is_seen_and_so_is_the_next_one_on_a_new_socket_file() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
         let first = daemon(&socket);
@@ -406,6 +417,20 @@ mod tests {
 
         std::fs::remove_file(&socket).unwrap();
         let _next = daemon(&socket);
+        once(&mut probe, status(DaemonState::Active, true));
+        assert_eq!(probe.send(Command::Stop), status(DaemonState::Idle, true));
+    }
+
+    /// The daemon of the test pings every 15 seconds, so it is silent for longer than the probe takes here.
+    #[test]
+    fn a_daemon_that_says_nothing_with_its_socket_open_is_stopped_and_is_looked_for_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let _daemon = daemon(&socket);
+        let mut probe = DaemonProbe::with_silence(socket, Duration::from_millis(500)).unwrap();
+        assert_eq!(probe.status(), status(DaemonState::Active, true));
+
+        once(&mut probe, status(DaemonState::Stopped, true));
         once(&mut probe, status(DaemonState::Active, true));
     }
 
