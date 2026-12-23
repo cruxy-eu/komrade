@@ -1957,6 +1957,9 @@ async fn a_commit_in_a_submodule_that_is_not_checked_out_any_more_is_work() {
         let pushed = read_clone(&machine).await.expect("it is read");
         for checkout in [&main, &authz] {
             commit(&checkout.join("lib"), "nowhere else");
+        }
+        let checked_out = read_clone(&machine).await.expect("it is read");
+        for checkout in [&main, &authz] {
             if is_in_the_index {
                 git(
                     checkout,
@@ -1981,6 +1984,7 @@ async fn a_commit_in_a_submodule_that_is_not_checked_out_any_more_is_work() {
 
         assert_eq!(pushed.at.map(|at| at.work), Ok(WorkToLose::default()));
         // The one of its worktree is in its git directory too.
+        assert_eq!(checked_out.at.map(|at| at.work), Ok(work(1, 2)));
         let at = clone.at.expect("its work is read");
         assert_eq!(at.work, work(0, 2), "in the index: {is_in_the_index}");
         assert_eq!(at.nested, []);
@@ -2085,4 +2089,53 @@ async fn a_path_is_resolved_through_every_link_also_when_its_end_is_not_there() 
         ]
         .into()
     );
+}
+
+#[tokio::test]
+async fn a_stash_a_detached_commit_and_a_locked_worktree_hold_a_clone_back() {
+    let machine = Machine::new();
+    let main = machine.at("main");
+    fs::write(main.join("notes"), "text").expect("written");
+    git(&main, &["add", "notes"]);
+    git(&main, &["stash", "--quiet"]);
+    git(&main, &["switch", "--quiet", "--detach"]);
+    commit(&main, "on no branch");
+    let locked = machine.make("locked", "feat/locked").await;
+    git(&main, &["worktree", "lock", "../locked"]);
+    let gone = machine.make("gone", "feat/gone").await;
+    for worktree in [&locked, &gone] {
+        fs::remove_dir_all(worktree).expect("removed");
+    }
+
+    let read = read_clone(&machine).await.expect("it is read");
+    let remove = async |if_work_is_lost, named: &[&Path]| {
+        let clone = whole(&main, if_work_is_lost, named);
+        GitCheckouts.remove_clone(&clone, &machine.factory).await
+    };
+    let with_work = remove(IfWorkIsLost::Refuse, &[&locked]).await;
+    let not_named = remove(IfWorkIsLost::LoseIt, &[]).await;
+    let is_kept = main.exists();
+    let removed = remove(IfWorkIsLost::LoseIt, &[&locked]).await;
+
+    // A stash is two commits.
+    assert_eq!(read.at.map(|at| at.work), Ok(work(0, 3)));
+    assert_eq!(
+        read.worktrees,
+        named(&[&locked]),
+        "its disk may only be away"
+    );
+    assert_eq!(
+        with_work,
+        Err(RemoveWorktreeError::WorkWouldBeLost {
+            path: main.clone(),
+            work: work(0, 3),
+        })
+    );
+    assert!(
+        matches!(not_named, Err(RemoveWorktreeError::NotRemoved { .. })),
+        "{not_named:?}"
+    );
+    assert!(is_kept);
+    assert_eq!(removed, Ok(None));
+    assert!(!main.exists());
 }

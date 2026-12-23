@@ -255,6 +255,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_database_of_before_directories_were_kept_opens_with_its_workspaces() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let path = directory.path().join("archive.db");
+        let text = path.to_str().expect("a path");
+        let document = r#"{
+            "finalizers": ["komrade.io/worktrees"],
+            "title": "main",
+            "placement": { "machine": "laptop" },
+            "machine": "laptop",
+            "directory": "main",
+            "repositories": [{ "repository": "github.com/acme/platform", "branches": ["main"] }]
+        }"#;
+        {
+            let before = turso::Builder::new_local(text)
+                .build()
+                .await
+                .expect("a database");
+            let connection = before.connect().expect("a connection");
+            connection
+                .execute(SCHEMA, ())
+                .await
+                .expect("the table is made");
+            for (address, root) in [("kp/main", Some(document)), ("kp/old", None)] {
+                connection
+                    .execute(
+                        "INSERT INTO workspaces (address, factory, root) VALUES (?1, 'kp', ?2)",
+                        (address, root),
+                    )
+                    .await
+                    .expect("the row is written");
+            }
+        }
+        let main = kept_workspace::address("kp/main").expect("an address");
+        let old = kept_workspace::address("kp/old").expect("an address");
+
+        let archive = SqliteArchive::open(&path).await.expect("the archive opens");
+        let store = archive.workspaces();
+        let kp = FactoryName::new("kp").expect("a factory name");
+        let kept = store.load(&kp).await.expect("loaded");
+        let directory = Path::new("/git/kp/main");
+        store.forget(&main, directory).await.expect("forgotten");
+        let after = store.load(&kp).await.expect("loaded again");
+
+        let expected = KeptWorkspaces {
+            workspaces: vec![kept_workspace::read(main.clone(), document).expect("it reads")],
+            retired: [old].into(),
+            ..KeptWorkspaces::default()
+        };
+        assert_eq!(kept, expected);
+        assert_eq!(after.forgotten, [(main, directory.into())].into());
+    }
+
+    #[tokio::test]
     async fn forgetting_that_is_cut_off_leaves_the_workspace_or_its_name_with_its_directory() {
         let directory = tempfile::tempdir().expect("a temporary directory");
         let archive = SqliteArchive::open(directory.path().join("archive.db"))
