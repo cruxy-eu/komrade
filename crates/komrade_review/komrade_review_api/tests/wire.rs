@@ -230,6 +230,13 @@ fn a_row_says_that_its_worktree_is_not_adopted_and_nothing_otherwise() {
     });
     let mut json_not_adopted = json.clone();
     json_not_adopted["adoption"] = json!("not-adopted");
+    let mut json_from_a_later_daemon = json.clone();
+    json_from_a_later_daemon["adoption"] = json!("on-its-way");
+
+    assert_eq!(
+        serde_json::from_value::<Row>(json_from_a_later_daemon).unwrap(),
+        with_nothing
+    );
 
     for (row, json) in [(with_nothing, json), (not_adopted, json_not_adopted)] {
         assert_eq!(serde_json::to_value(&row).unwrap(), json);

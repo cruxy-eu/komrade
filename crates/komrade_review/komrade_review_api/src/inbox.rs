@@ -5,7 +5,8 @@
 
 use komrade_control_api::Subject;
 use komrade_kernel::{Repository, RepositoryCode, SessionId};
-use serde::{Deserialize, Serialize};
+use serde::de::value::{Error as ValueError, StrDeserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::Review;
 
@@ -118,10 +119,14 @@ pub struct Row {
     #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
     pub state: Option<ReadState>,
     /// `"not-adopted"` on a worktree that a factory has and that is no workspace of it. Missing on every other row, one
-    /// of a worktree in no factory among them, and from an older daemon.
+    /// of a worktree in no factory among them, and from an older daemon. What this client does not know reads as missing.
     ///
     /// Its directory, which `adopt-worktree` takes, is in its [`Worktree`](Attachment::Worktree) attachment.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "known_adoption"
+    )]
     pub adoption: Option<Adoption>,
     /// Short words that are shown next to the title.
     pub badges: Vec<String>,
@@ -141,6 +146,14 @@ pub struct Row {
 pub enum Adoption {
     /// It is in the directory of a factory, and is no workspace: I may adopt it.
     NotAdopted,
+}
+
+/// The adoption that a later daemon may say in a word of its own, which reads as none: the row stays.
+fn known_adoption<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Adoption>, D::Error> {
+    let word = Option::<String>::deserialize(deserializer)?;
+    Ok(word.and_then(|word| Adoption::deserialize(StrDeserializer::<ValueError>::new(&word)).ok()))
 }
 
 /// How I stand with what is behind a row, or with a change: read, or unread with how much is new when that is known.
