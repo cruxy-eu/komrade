@@ -940,7 +940,7 @@ It refuses as `start-session` does, and with `worktree-not-made`.
 
 `end-session-with-worktree` removes the worktree that was made for the session, and then ends the session.
 It takes the `caller` as `end-session` does, and refuses as that does.
-Other sessions can be started, opened and ended meanwhile, but none starts in the worktree that goes.
+Other sessions can be started, opened and ended meanwhile, but no session and no terminal starts in the worktree that goes.
 A session that has none, or whose directory is gone, only ends.
 Nothing ends when the worktree stays:
 

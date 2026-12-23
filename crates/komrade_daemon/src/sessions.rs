@@ -24,7 +24,7 @@ use komrade_workspaces::Checkouts;
 use tokio::sync::Mutex;
 
 use crate::control::Mounted;
-use crate::made_worktrees::{ClientIn, MadeWorktrees};
+use crate::made_worktrees::{ClientIn, MERGED_WITHIN, MadeWorktrees};
 
 /// The sessions of this machine, over `komrade_machine`.
 ///
@@ -57,10 +57,52 @@ impl Going {
         going
     }
 
+    fn is_any(&self) -> bool {
+        let going = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        going.strong_count() > 0
+    }
+
     fn holds(&self, directory: &Path) -> bool {
         let going = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let going = going.upgrade();
         going.is_some_and(|going| resolved(directory).starts_with(&*going))
+    }
+}
+
+/// Why nothing starts in a directory that is [`Going`].
+const IS_GOING: &str = "it is being removed with its session";
+
+fn shell_in_going(directory: PathBuf) -> OpenShellError {
+    OpenShellError::DirectoryUnusable {
+        directory,
+        reason: IS_GOING.to_owned(),
+    }
+}
+
+/// Refuses to start the terminal of the session `id` again in a worktree that is `going`. One that runs is left to be
+/// shown.
+async fn check_not_going<C: Context>(
+    going: &Going,
+    client: &Client<C>,
+    id: &SessionId,
+) -> Result<(), OpenSessionError> {
+    if !going.is_any() {
+        return Ok(());
+    }
+    let now = client.sessions_now().await;
+    let now = now.map_err(|error| OpenSessionError::NotLoaded {
+        reason: error.reason,
+    })?;
+    let session = now.records().iter().find(|session| session.id == *id);
+    match session {
+        Some(session)
+            if going.holds(&session.path) && now.state_of(session) != TerminalState::Live =>
+        {
+            Err(OpenSessionError::NotAnswered {
+                reason: format!("`{}`: {IS_GOING}", session.path.display()),
+            })
+        }
+        _ => Ok(()),
     }
 }
 
@@ -82,9 +124,18 @@ impl<C: Context, K: Checkouts> MachineSessions<C, K> {
             made: Arc::new(MadeWorktrees {
                 client_in,
                 checkouts,
+                merged_within: MERGED_WITHIN,
             }),
             mounted: Arc::default(),
         }
+    }
+
+    /// The same sessions, for which a forge may take `limit` to answer.
+    #[cfg(test)]
+    pub(crate) fn waiting_for_a_forge(mut self, limit: std::time::Duration) -> Self {
+        let made = Arc::get_mut(&mut self.made).expect("nobody else has them yet");
+        made.merged_within = limit;
+        self
     }
 
     /// The same sessions, next to the features that are `mounted`.
@@ -165,7 +216,7 @@ where
                 if going.holds(&opts.directory) {
                     return Err(StartInDirectoryError::DirectoryUnusable {
                         directory: opts.directory,
-                        reason: "it is being removed with its session".to_owned(),
+                        reason: IS_GOING.to_owned(),
                     });
                 }
                 client.start_in_directory(opts).await
@@ -228,9 +279,19 @@ where
         let (made, changing) = (Arc::clone(&self.made), Arc::clone(&self.changing));
         self.carry_out(move |client| async move {
             let _at_worktrees = at_worktrees;
+            // No worktree is made for a session that cannot be kept.
+            let readable = client.sessions_now().await;
+            readable.map_err(|error| not_started(error.reason))?;
             let worktree = made.make(start)?;
+            let directory = worktree.directory().to_path_buf();
+            let not_started = |reason| {
+                let directory = directory.display();
+                not_started(format!(
+                    "{reason}. The worktree that was made for it is at `{directory}`"
+                ))
+            };
             let _changing = changing.lock().await;
-            let id = worktree.start().await?;
+            let id = worktree.start().await.map_err(not_started)?;
             let now = client.sessions_now().await;
             let now = now.map_err(|error| not_started(error.reason))?;
             let started = now.records().iter().find(|session| session.id == id);
@@ -322,8 +383,12 @@ where
         &self,
         id: SessionId,
     ) -> Result<api::StartedTerminal, api::StartTerminalError> {
+        let going = self.going.clone();
         let running = self
-            .change(|client| async move { client.start_terminal(id).await })
+            .change(move |client| async move {
+                check_not_going(&going, &client, &id).await?;
+                client.start_terminal(id).await
+            })
             .await
             .map_err(|reason| api::StartTerminalError::NotStarted { reason })?
             .map_err(terminal_not_started)?;
@@ -341,8 +406,14 @@ where
         directory: PathBuf,
     ) -> Result<api::StartedShell, api::StartShellError> {
         let not_started = |reason| api::StartShellError::NotStarted { reason };
+        let going = self.going.clone();
         let opened = self
-            .change(|client| async move { client.start_shell(directory).await })
+            .change(move |client| async move {
+                if going.holds(&directory) {
+                    return Err(shell_in_going(directory));
+                }
+                client.start_shell(directory).await
+            })
             .await
             .map_err(not_started)?
             .map_err(|error| match error {
@@ -367,9 +438,13 @@ where
                 client: ClientName::new(client.as_str()),
             });
         let not_shown = |reason| api::OpenTerminalError::NotShown { reason };
+        let going = self.going.clone();
         match open.of {
             api::TerminalOf::Session { id } => self
-                .change(|client| async move { client.show_session(id, show_in).await })
+                .change(move |client| async move {
+                    check_not_going(&going, &client, &id).await?;
+                    client.show_session(id, show_in).await
+                })
                 .await
                 .map_err(not_shown)?
                 .map(|running| opened_as(&running.opened))
@@ -390,7 +465,12 @@ where
                     other => not_shown(other.to_string()),
                 }),
             api::TerminalOf::Shell { directory } => self
-                .change(|client| async move { client.show_shell(directory, show_in).await })
+                .change(move |client| async move {
+                    if going.holds(&directory) {
+                        return Err(shell_in_going(directory));
+                    }
+                    client.show_shell(directory, show_in).await
+                })
                 .await
                 .map_err(not_shown)?
                 .map(|opened| match opened {
@@ -836,6 +916,47 @@ pub(crate) mod tests {
             assert_eq!(seen.sessions.len(), 1);
             assert_eq!(seen.sessions[0].state, api::TerminalState::Live);
         });
+    }
+
+    #[tokio::test]
+    async fn no_terminal_starts_in_a_worktree_that_is_going() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new()).await;
+        let worktree = dir.path().join("one");
+        let shell = api::OpenTerminal {
+            of: api::TerminalOf::Shell {
+                directory: worktree.clone(),
+            },
+            client: None,
+        };
+        let going = sessions.going.begin(&worktree);
+
+        let started = sessions.start_terminal(SessionId::from(SESSION)).await;
+        let opened = sessions.open(by_id(SESSION)).await;
+        let shell_started = sessions.start_shell(worktree).await;
+        let shell_opened = sessions.open(shell).await;
+        let while_it_went = sessions.client.pty().unwrap().spawns();
+        drop(going);
+        let once_it_stays = sessions.start_terminal(SessionId::from(SESSION)).await;
+
+        assert!(matches!(
+            started,
+            Err(api::StartTerminalError::NotStarted { .. })
+        ));
+        assert!(matches!(
+            opened,
+            Err(api::OpenTerminalError::NotStarted { .. })
+        ));
+        assert!(matches!(
+            shell_started,
+            Err(api::StartShellError::DirectoryUnusable { .. })
+        ));
+        assert!(matches!(
+            shell_opened,
+            Err(api::OpenTerminalError::DirectoryUnusable { .. })
+        ));
+        assert!(while_it_went.is_empty());
+        assert!(once_it_stays.is_ok(), "{once_it_stays:?}");
     }
 
     #[tokio::test]

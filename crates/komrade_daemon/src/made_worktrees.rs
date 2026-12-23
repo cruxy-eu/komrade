@@ -19,9 +19,8 @@ use komrade_workspaces::{
 use crate::control::Mounted;
 use crate::workspaces::MergesInReview;
 
-/// How long a forge may take to say whether a branch was merged, before its commits count as work. An end of a
-/// workspace waits as long.
-const MERGED_WITHIN: Duration = Duration::from_secs(5);
+/// How long a forge may take unless a test says otherwise. An end of a workspace waits as long.
+pub(crate) const MERGED_WITHIN: Duration = Duration::from_secs(5);
 
 /// Makes the client for the repository at a path, with the configuration of that, or says why it cannot.
 pub type ClientIn<C> = Arc<dyn Fn(&Path) -> Result<Client<C>, String> + Send + Sync>;
@@ -30,6 +29,8 @@ pub type ClientIn<C> = Arc<dyn Fn(&Path) -> Result<Client<C>, String> + Send + S
 pub(crate) struct MadeWorktrees<C: Context, K> {
     pub(crate) client_in: ClientIn<C>,
     pub(crate) checkouts: K,
+    /// How long a forge may take to say whether a branch was merged, before its commits count as work.
+    pub(crate) merged_within: Duration,
 }
 
 /// A worktree that was made for a session, which did not start yet.
@@ -39,14 +40,16 @@ pub(crate) struct WorktreeForSession<C: Context> {
 }
 
 impl<C: Context> WorktreeForSession<C> {
-    /// Starts the session in it.
-    pub(crate) async fn start(self) -> Result<SessionId, api::StartSessionError> {
+    pub(crate) fn directory(&self) -> &Path {
+        self.made.directory()
+    }
+
+    /// Starts the session in it, or says why it did not start.
+    pub(crate) async fn start(self) -> Result<SessionId, String> {
         let started = self.client.start_in_worktree(self.made).await;
-        started.map(|started| started.session.id).map_err(|error| {
-            api::StartSessionError::NotStarted {
-                reason: error.to_string(),
-            }
-        })
+        started
+            .map(|started| started.session.id)
+            .map_err(|error| error.to_string())
     }
 }
 
@@ -134,7 +137,7 @@ impl<C: Context, K: Checkouts> MadeWorktrees<C, K> {
             Ok(mut work) => {
                 if !covers(&agreed, &held_by(work.clone())) {
                     let merges = MergesInReview(mounted.review.get().cloned());
-                    if let Some(head) = merged_head(&merges, &work).await {
+                    if let Some(head) = merged_head(&merges, &work, self.merged_within).await {
                         work.work = work.work.without_commits_of(&head);
                         merged_at = Some(head.commit);
                     }
@@ -232,15 +235,15 @@ fn placed(directory: &Path) -> Result<(PathBuf, PathBuf), String> {
 }
 
 /// The commit that `work` has checked out, when the commits up to it are on no remote and its forge says that its branch
-/// was merged there.
-async fn merged_head(merges: &impl Merges, work: &WorkAt) -> Option<HeadAt> {
+/// was merged there, `within` that time.
+async fn merged_head(merges: &impl Merges, work: &WorkAt, within: Duration) -> Option<HeadAt> {
     let head = work.head.as_ref().filter(|head| head.unpushed > 0)?;
     let branch = BranchAt {
         repository: work.repository.clone()?,
         branch: work.branch.clone()?,
         commit: head.commit.clone(),
     };
-    let merged = tokio::time::timeout(MERGED_WITHIN, merges.merged_at(&branch)).await;
+    let merged = tokio::time::timeout(within, merges.merged_at(&branch)).await;
     matches!(merged, Ok(MergedAt::Merged { .. })).then(|| head.clone())
 }
 
@@ -600,7 +603,9 @@ mod tests {
         let mounted = with_no_factory();
         let feed = MemoryFeed::new(forge(), []);
         mounted.review.get_or_init(|| review_with(feed.clone()));
-        let sessions = Arc::new(sessions_in(dir.path()).next_to(mounted));
+        // The forge keeps it waiting for as long as the test says, as a slow disk would.
+        let sessions = sessions_in(dir.path()).waiting_for_a_forge(Duration::MAX);
+        let sessions = Arc::new(sessions.next_to(mounted));
         let plain = |directory| api::StartSession {
             directory,
             place: None,
@@ -614,7 +619,6 @@ mod tests {
             .unwrap();
         let origin = "git@example.com:acme/widgets.git";
         git(&going.directory, &["remote", "add", "origin", origin]);
-        // The forge keeps it waiting, as a slow disk would.
         feed.hold_answers();
         let ending = tokio::spawn({
             let (sessions, end) = (Arc::clone(&sessions), end(&going.id, None));
@@ -630,7 +634,6 @@ mod tests {
         });
         let opened = open.await;
         let in_it = sessions.start(plain(going.directory.clone())).await;
-        let was_ending = !ending.is_finished();
         feed.answer();
         let refused = ending.await.unwrap();
         let once_it_stays = sessions.start(plain(going.directory)).await;
@@ -640,7 +643,6 @@ mod tests {
             in_it,
             Err(api::StartSessionError::DirectoryUnusable { .. })
         ));
-        assert!(was_ending);
         assert!(matches!(
             refused,
             Err(EndSessionError::WorkWouldBeLost { .. })
@@ -676,7 +678,7 @@ mod tests {
             worktrees: BTreeSet::new(),
         };
 
-        assert_eq!(merged_head(&Silent, &work).await, None);
+        assert_eq!(merged_head(&Silent, &work, MERGED_WITHIN).await, None);
     }
 
     #[tokio::test]

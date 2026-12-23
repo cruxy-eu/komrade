@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use komrade_git::GitBackend;
 use komrade_session::{Answer, Called, Owner, Request, Session, SessionId, Show, StartSession};
@@ -107,6 +107,12 @@ pub struct MadeWorktree {
     prompt: String,
     source_branch: Option<String>,
     opts: StartSessionOpts,
+}
+
+impl MadeWorktree {
+    pub fn directory(&self) -> &Path {
+        &self.directory
+    }
 }
 
 pub(in crate::client) fn make_worktree<C: Context>(

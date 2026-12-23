@@ -35,6 +35,8 @@ pub async fn session_start(args: SessionStartArgs) -> Result<(), CmdError> {
         .or_raise(|| CmdError::failed("The directory you are in cannot be read"))?;
     let prompt = (!args.description.is_empty()).then(|| args.description.join(" "));
     let daemon = ControlPlane::at(args.daemon)?;
+    // Making a worktree may take long, so whether the daemon answers at all is asked first.
+    daemon.session_list().await?;
     let sessions = daemon.patient_sessions();
     let started = if komrade_git::repository_around(&directory).is_some() {
         if prompt.is_none() {
