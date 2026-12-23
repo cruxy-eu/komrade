@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use komrade_kernel::{FactoryName, FolderName};
+use komrade_kernel::{FactoryName, FolderName, WorkspaceAddress};
 
 use crate::discovered::{Discovered, FoundWorktree};
 use crate::workspace::Workspace;
@@ -46,6 +46,8 @@ pub struct Contents {
     pub workspaces: Vec<ListedWorkspace>,
     /// By path. One whose directories give no names of folders is in the factory itself.
     pub discovered: Vec<Discovered>,
+    /// The workspaces whose records cannot be read, by name.
+    pub unreadable: Vec<ListedUnreadable>,
     /// By name. None is empty.
     pub folders: Vec<Folder>,
 }
@@ -70,6 +72,15 @@ pub struct ListedWorkspace {
     /// Why the last try did not finish what is [unfinished](Workspace::unfinished) of it. A daemon that starts knows of
     /// none.
     pub not_finished: Option<String>,
+}
+
+/// A workspace whose record cannot be read, with where it is on this machine: none when its factory has no directory
+/// here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedUnreadable {
+    pub address: WorkspaceAddress,
+    pub directory: Option<PathBuf>,
+    pub reason: String,
 }
 
 impl Contents {

@@ -56,6 +56,9 @@ pub struct Contents {
     pub workspaces: Vec<Workspace>,
     /// The worktrees that are no workspace, by path.
     pub discovered: Vec<Discovered>,
+    /// The workspaces whose records cannot be read, by name. Missing when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unreadable: Vec<UnreadableWorkspace>,
     /// By name. None is empty.
     pub folders: Vec<Folder>,
 }
@@ -98,6 +101,21 @@ pub struct Workspace {
     /// What its machine still has to do to its worktrees. Missing when they are as they should be.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unfinished: Option<Unfinished>,
+}
+
+/// A workspace whose record cannot be read. Its name is taken, and its directory and its sessions are left alone.
+/// `forget-workspace` drops the record.
+///
+/// With `serde`: `{ "address": "kp/main", "directory": "/git/kp/main", "reason": "…" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnreadableWorkspace {
+    pub address: WorkspaceAddress,
+    /// Where it is, or most likely is when its record does not even say that. Missing when its factory has no directory
+    /// on the machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directory: Option<PathBuf>,
+    /// Why its record cannot be read.
+    pub reason: String,
 }
 
 /// A repository that a workspace touches.

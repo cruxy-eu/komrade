@@ -20,8 +20,8 @@ use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesS
 
 use crate::checkouts::WorkspaceRows;
 use crate::workspaces::{
-    MergesInReview, SessionsInWorkspaces, WorkspacesInFactories, first_session, hub_factories,
-    places,
+    MergesInReview, ServedSessions, SessionsInWorkspaces, WorkspacesInFactories, first_session,
+    hub_factories, places,
 };
 
 /// Every event that the daemon's bus carries: what each feature states, under the feature's name.
@@ -69,6 +69,7 @@ pub(crate) struct Mounted {
     /// The rows of the inbox, which are the workspaces' where there are any.
     rows: OnceLock<WorkspaceRows>,
     pub(crate) sessions: OnceLock<SessionsHandle>,
+    pub(crate) served_sessions: OnceLock<Box<dyn ServedSessions>>,
 }
 
 /// A control plane that mounts no feature, with the default configuration.
@@ -209,11 +210,11 @@ impl Control {
             );
             WorkspacesServer::unavailable()
         };
-        self.plane
-            .mount(workspaces)
-            .or_raise(|| ControlError::NotMounted {
-                feature: <Workspaces as komrade_control_api::Feature>::NAME,
-            })?;
+        let not_mounted = || ControlError::NotMounted {
+            feature: <Workspaces as komrade_control_api::Feature>::NAME,
+        };
+        self.plane.mount(workspaces.clone()).or_raise(not_mounted)?;
+        self.plane.mount_subject(workspaces).or_raise(not_mounted)?;
         Ok(self)
     }
 
@@ -233,8 +234,10 @@ impl Control {
         };
         let sessions = SessionsServer::new(sessions, self.run);
         let handle = sessions.handle();
+        let served = Box::new(sessions.clone());
         self.plane.mount(sessions).or_raise(not_mounted)?;
         self.mounted.sessions.get_or_init(|| handle);
+        self.mounted.served_sessions.get_or_init(|| served);
         Ok(self)
     }
 
@@ -278,11 +281,16 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
                 workspaces.state_factories(hub_factories(&directory));
             }
         }
+        // It comes before the directory without it. When it is lost, the clones are workspaces again once their factory is
+        // declared again.
+        FeatureEvent::Fleet(FleetEvent::FactoryRemoved { name }) => {
+            if let Some(workspaces) = mounted.workspaces.get() {
+                workspaces.factory_removed(name);
+            }
+        }
         // For whoever tells me of it: review and the workspaces take the directory whole, so that a lost event is made up for.
         FeatureEvent::Fleet(
-            FleetEvent::FactoryDeclared { .. }
-            | FleetEvent::FactoryChanged { .. }
-            | FleetEvent::FactoryRemoved { .. },
+            FleetEvent::FactoryDeclared { .. } | FleetEvent::FactoryChanged { .. },
         ) => {}
         FeatureEvent::Workspaces(event) => {
             // The rows are told also where no sessions are served.
@@ -717,6 +725,7 @@ mod tests {
             _: komrade_kernel::WorkspaceAddress,
             _: BTreeMap<PathBuf, komrade_sessions_api::Place>,
             _: Vec<PathBuf>,
+            _: Option<komrade_sessions_api::Caller>,
         ) -> Result<(), komrade_sessions_server::EndAllError> {
             Ok(())
         }
@@ -857,6 +866,14 @@ mod tests {
             self.removes.notify_one();
             let _not_held = self.removal.lock().await;
             self.kept.workspaces().remove(address).await
+        }
+
+        async fn forget(
+            &self,
+            address: &komrade_kernel::WorkspaceAddress,
+            directory: &std::path::Path,
+        ) -> Result<(), komrade_workspaces::WorkspaceStoreError> {
+            self.kept.workspaces().forget(address, directory).await
         }
     }
 
@@ -1238,6 +1255,7 @@ mod tests {
                 .remove_workspace(komrade_workspaces_client::RemoveWorkspace {
                     workspace,
                     consent: komrade_workspaces_client::Consent::default(),
+                    caller: None,
                 })
                 .await
                 .unwrap()
@@ -1345,6 +1363,79 @@ mod tests {
             })
         );
         assert_eq!(removed.unwrap().name, "widgets");
+    }
+
+    #[tokio::test]
+    async fn an_adopted_clone_does_not_keep_its_factory_and_is_no_workspace_of_the_next() {
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+        let adopted = served
+            .workspaces
+            .adopt_worktree(komrade_workspaces_client::AdoptWorktree {
+                path: served.root.join("main"),
+                name: None,
+            })
+            .await
+            .unwrap()
+            .unwrap();
+
+        let removed = served
+            .fleet
+            .remove_factory(komrade_fleet_client::RemoveFactory {
+                factory: "widgets".parse().unwrap(),
+            })
+            .await
+            .unwrap();
+        let dropped = async {
+            use komrade_workspaces::WorkspaceStore;
+            loop {
+                let kept = served.stores.load(&"widgets".parse().unwrap()).await;
+                if kept.unwrap().retired.contains(&adopted.address) {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        };
+
+        assert_eq!(removed.unwrap().name, "widgets");
+        let in_time = tokio::time::timeout(LONG_ENOUGH, dropped).await;
+        in_time.expect("its record is dropped");
+    }
+
+    #[tokio::test]
+    async fn a_worktree_that_nobody_adopted_goes_with_its_session_when_that_is_named() {
+        use komrade_workspaces_client::{RemoveWorktree, RemoveWorktreeError, SessionThere};
+
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+        let path = served.root.join("by-hand");
+
+        let remove = |end_sessions| {
+            served.workspaces.remove_worktree(RemoveWorktree {
+                path: path.clone(),
+                lose_work: [path.clone()].into(),
+                end_sessions,
+            })
+        };
+
+        let refused = remove([].into()).await.unwrap();
+        let alive = served.alive();
+        let removed = remove(["a1b2c3d4".into()].into()).await.unwrap();
+
+        assert_eq!(
+            refused,
+            Err(RemoveWorktreeError::HoldsSessions {
+                path: path.clone(),
+                sessions: vec![SessionThere {
+                    id: "a1b2c3d4".into(),
+                    terminal: "by-hand".into(),
+                }],
+            })
+        );
+        assert_eq!(alive, ["Mine", "by-hand"]);
+        assert_eq!(removed.unwrap().path, path);
+        assert_eq!(served.alive(), ["Mine"], "I started it by hand");
+        assert!(served.kept_once(|_| true).await.is_empty());
     }
 
     #[tokio::test]
@@ -1483,6 +1574,7 @@ mod tests {
                     lose_work: [worktree.clone()].into_iter().collect(),
                     ..Default::default()
                 },
+                caller: None,
             })
             .await
             .unwrap()
@@ -1526,6 +1618,7 @@ mod tests {
                 .remove_workspace(komrade_workspaces_client::RemoveWorkspace {
                     workspace,
                     consent: komrade_workspaces_client::Consent::default(),
+                    caller: None,
                 })
                 .await
                 .unwrap();
@@ -1564,7 +1657,11 @@ mod tests {
         let in_nobody = SessionsInWorkspaces(Arc::default());
 
         let vacated = in_nobody
-            .vacate(&"widgets/by-hand".parse().unwrap(), &Premises::default())
+            .vacate(
+                &"widgets/by-hand".parse().unwrap(),
+                &Premises::default(),
+                None,
+            )
             .await;
 
         assert_eq!(

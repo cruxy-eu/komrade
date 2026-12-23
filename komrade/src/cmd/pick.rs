@@ -19,7 +19,7 @@ use komrade_machine::workspace::{BuildDirs, Workspace, WorkspaceCache, Workspace
 use komrade_machine::worktree_kind::WorktreeKind;
 use komrade_pty::PtyName;
 use komrade_session_picker::{
-    Choice, Directory, Picker, PickerActions, PickerBuildDir, PickerData, PickerProject,
+    Choice, Cleaned, Directory, Picker, PickerActions, PickerBuildDir, PickerData, PickerProject,
     PickerPullRequest, PickerPullRequestState, PickerRecent, PickerSession, PickerSource,
     PickerTmuxSession, PickerTmuxWindow, PickerWorktree, PickerWorktreeKind, RecentlyOpened,
 };
@@ -461,11 +461,14 @@ impl MachineSource {
 }
 
 impl PickerActions for MachineSource {
-    fn clean(&self, worktree: &Path) -> std::result::Result<u64, String> {
+    fn clean(&self, worktree: &Path) -> std::result::Result<Cleaned, String> {
         let git_options = self.client.config().git.options.clone();
-        let freed = BuildDirs::clean(worktree, git_options).map_err(|err| err.to_string())?;
+        let cleaned = BuildDirs::clean(worktree, git_options).map_err(|err| err.to_string())?;
         self.refresh_daemon(vec![worktree.to_string_lossy().into_owned()], Vec::new());
-        Ok(freed)
+        Ok(Cleaned {
+            bytes: cleaned.bytes,
+            kept: cleaned.kept,
+        })
     }
 
     fn delete_session(&self, session: &Session, force: bool) -> std::result::Result<(), String> {

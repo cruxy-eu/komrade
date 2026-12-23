@@ -14,7 +14,7 @@ An event is a fact that a feature states: something that happened in it.
 
 | Feature | Events, for example |
 |---|---|
-| `fleet` | `FactoryDeclared`, `FactoryChanged` and `FactoryRemoved`, with the factory: `FleetEvent` in `komrade_fleet`, built in [step A3](../plan.md#a3-the-fleet-of-one). `DirectoryStated`: the fleet directory after one of them, whole. Later `MachineJoined`, and `MachineStoppedAnswering`, with since when. |
+| `fleet` | `FactoryDeclared`, `FactoryChanged` and `FactoryRemoved`, with the factory: `FleetEvent` in `komrade_fleet`, built in [step A3](../plan.md#a3-the-fleet-of-one). `DirectoryStated`: the fleet directory after one of them, whole. `FactoryRemoved` goes to `workspaces`, which forgets the clones that were workspaces of it; when it is lost, they are workspaces again once I declare the factory again. Later `MachineJoined`, and `MachineStoppedAnswering`, with since when. |
 | `workspaces` | `WorkspacePlaced`, with its machine. `WorkspaceMade`, on its machine, with its directory and what its first session is started with. `WorkspaceArchived`, `WorkspaceRemoved`. `TreeStated`: every factory with what is in it, [whole](#the-tree-is-stated-whole). |
 | `sessions` | `SessionStarted`, with its place. `SessionEnded`. `SessionStatusChanged`, with the status it left and the one it has, where that matters: its agent stopped, or it waits for me. `SessionsStated`: the sessions of this machine, whole, each with its place and its status. |
 | `walkie-talkie` | `MessageSent`, with its sender, its recipient, its type and its safehouse, and never its text. `MessageArrived`, in a mailbox that this daemon keeps. `MessageDelivered`, to the agent of its recipient. |
@@ -58,6 +58,7 @@ What asks and gets an answer stays a contract, and is no event:
 | It stays | Because |
 |---|---|
 | The workspaces ask for the sessions of a worktree to become part of the workspace that it is adopted as, and for the sessions of a workspace to end before its worktrees go: `Occupants`, which the host fills with the sessions. | The adoption is answered once the sessions kept it, or with why they did not. The worktrees wait for the answer, and stay when a session does not end. An event may be lost, and nobody answers one. |
+| The workspaces ask which sessions are in a directory, before they remove a worktree or a clone that is no workspace: `Occupants` too. It has those end that the request names. | The removal waits for the answer, and is refused when there is a session that was not named, when one does not end, or when that is not known. |
 | The workspaces ask whether a branch was merged at the commit that is checked out: `Merges`, which the host fills with review. | The end of a workspace waits for the answer, for five seconds at most. |
 | The fleet asks which workspaces are left in a factory: `FactoryWorkspaces`, which the host fills with the workspaces. | A factory is removed only when none is, and not when that is not known. |
 | The control server tells review how many follow: `FollowersChanged`, `ChangeFollowersChanged`. | It is a count of connections, and no fact of the domain. It is told already: nothing polls. |

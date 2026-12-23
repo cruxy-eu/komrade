@@ -1,0 +1,77 @@
+//! The build directories of the worktrees in a factory, as a subject: how much disk they take, measured only while
+//! somebody follows it, because that walks each of them.
+
+use std::path::PathBuf;
+
+use komrade_control_api::Subject;
+use komrade_kernel::FactoryName;
+use serde::{Deserialize, Serialize};
+
+use crate::Workspaces;
+
+/// The build directories of one factory, as a subject of the control plane:
+/// `/api/workspaces/subjects/build-directories/stream?factory=kp`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BuildDirectories;
+
+impl Subject for BuildDirectories {
+    type Feature = Workspaces;
+    const KIND: &'static str = "build-directories";
+    type Name = InFactory;
+    type State = BuildSizes;
+    type Change = BuildSizeChange;
+}
+
+/// What names the build directories of a factory: that factory, by its own name. As a query: `?factory=kp`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct InFactory {
+    pub factory: FactoryName,
+}
+
+/// What the build directories of each worktree in a factory take, by the path of the worktree. One that was not
+/// measured yet, or could not be, is missing.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildSizes {
+    pub worktrees: Vec<BuildSize>,
+}
+
+/// What the build directories of one worktree take.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildSize {
+    /// The worktree.
+    pub path: PathBuf,
+    /// All of its `target` and `node_modules` that git ignores, together. 0 when it has none.
+    pub bytes: u64,
+}
+
+/// What became of the build directories of one worktree.
+///
+/// `{ "change": "measured", "path": "/git/kp/main", "bytes": 4096 }` or
+/// `{ "change": "gone", "path": "/git/kp/main" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "change", rename_all = "kebab-case")]
+pub enum BuildSizeChange {
+    /// They take this now.
+    Measured(BuildSize),
+    /// The worktree is not in the factory any more, or cannot be measured any more.
+    Gone { path: PathBuf },
+}
+
+impl BuildSizes {
+    /// The sizes with `change` applied, kept by path.
+    pub fn apply(&mut self, change: BuildSizeChange) {
+        let path = match &change {
+            BuildSizeChange::Measured(size) => &size.path,
+            BuildSizeChange::Gone { path } => path,
+        };
+        let at = self.worktrees.binary_search_by(|held| held.path.cmp(path));
+        match (change, at) {
+            (BuildSizeChange::Measured(size), Ok(at)) => self.worktrees[at] = size,
+            (BuildSizeChange::Measured(size), Err(at)) => self.worktrees.insert(at, size),
+            (BuildSizeChange::Gone { .. }, Ok(at)) => {
+                self.worktrees.remove(at);
+            }
+            (BuildSizeChange::Gone { .. }, Err(_)) => {}
+        }
+    }
+}

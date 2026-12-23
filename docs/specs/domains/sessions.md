@@ -236,6 +236,7 @@ Those that are built are described in [the control plane](../architecture/contro
 - **`end-session` sends me to the lobby when I end the session I am in.**
   Whoever asks says which tmux session they are in and how the lobby starts, because the daemon does not know it.
   From anywhere else, nobody is sent there.
+  Removing the workspace I am in does the same, and my session ends after the others of the workspace.
 - **A session whose tmux session does not end stays**, and `end-session` says so: nothing else would say whose what runs on there is, and I can end it again.
   So does one that is pruned, and those after it are not tried.
 - **A directory is gone only when that is certain**: it is not there, and the directory above it is, with something else in it.

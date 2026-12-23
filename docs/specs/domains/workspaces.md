@@ -113,6 +113,11 @@ What is in its directory stays.
 
 - **A factory with a workspace left stays**, and the refusal names each of them: I archive or remove them first.
   So does one whose workspaces are not known, and one in which a workspace is being made.
+  A record that [cannot be read](#a-record-that-cannot-be-read) counts as a workspace.
+- **An adopted clone does not hold it back.**
+  When only clones are left, the factory goes, and komrade forgets them as workspaces.
+  Nothing on a disk is touched: neither the clone nor a worktree of it.
+  When I declare the factory again, each is discovered, and komrade proposes the name it had: the same directory may have it again, and no other.
 - **A workspace that is started just as its factory goes is kept**, but not listed.
   It comes back when I declare the factory again with the same directory.
 - **An archived workspace does not hold it back**, because it has nothing on a disk.
@@ -230,7 +235,7 @@ Its identity is its factory and its name: `komrade/fix-inbox`.
 | Rule | Why |
 |---|---|
 | It is unique in its folder of its factory. | The factory, the folders and the name are its identity, and its address. |
-| It is never reused. | Mail, the journal and old reviews name it, and must not reach a new workspace by mistake. |
+| It is never reused, but by a clone that was [forgotten with its factory](#removing-a-factory), in the same directory. | Mail, the journal and old reviews name it, and must not reach a new workspace by mistake. That clone is no new one: it never went. |
 | It names no machine. | A workspace is found by what it is for, wherever it runs. |
 | Its hub hands it out. | A factory has one writer, so two machines never hand out one name. |
 
@@ -315,7 +320,10 @@ The main checkout of a repository, the clone itself, is the **primary workspace*
 
 - **It is discovered and adopted like every other worktree**, and then lists with the rest of its factory.
 - **komrade says that it is the clone itself** when I adopt it, because removing it is not like removing another.
-- **Removing it deletes the clone, `.git` included**, and only once I type its name, as the session picker asks today.
+- **It is not archived or removed while it is a workspace.**
+  komrade refuses, because every branch and every worktree of the repository would go with it.
+  It is a workspace until [its factory is removed](#removing-a-factory).
+- **A clone that nobody adopted can be [removed whole](#removing-a-worktree)**, `.git` included, and only once I type its name.
 
 ### The parent workspace
 
@@ -380,6 +388,12 @@ stateDiagram-v2
 | Archived | Its sessions ended and its worktrees were removed. Its branches stay in the clone, and its record stays at its hub. |
 | Removed | Its worktrees, its sessions and its record are gone. Its name stays taken. |
 
+- **`komrade stop` removes the workspace of the session I am in**, with every other session of komrade's in it.
+  It asks first when work would be lost.
+  A tmux session that I started there by hand goes on.
+  In an adopted clone, [which is not removed](#the-primary-workspace), it ends only the session.
+  It does this from [step A6](../plan.md#a6-the-clients) on: until then it ends only the session in every workspace.
+- **`komrade session rm`, and `d` on a session in the picker, end only the session**, and the workspace stays.
 - **Removing or archiving refuses when work would be lost**: a change that is not committed, or commits on no remote.
   It says what would be lost, worktree by worktree, and goes ahead once I agree to lose [exactly that](#what-was-cut-off).
   Forcing it skips the question, and covers only the paths that komrade just reported.
@@ -416,8 +430,14 @@ stateDiagram-v2
   A commit that only a tag holds is unpushed in a clone without a remote, and is said apart in one with a remote, which may have the tag: git does not know.
   I am asked about those too, in a nested clone as in a submodule.
   A repository that was added to git without a submodule is one.
-- **komrade looks for them again right before the first file goes**, also when the removal is forced, and one that I did not name keeps the worktree.
+- **A worktree somewhere else that would lose its clone is named too**, and goes without its clone only when I agree to that path itself.
+  The clone may be nested in the worktree, or be the one of a submodule, checked out or not.
+  The files of that worktree stay, and git cannot read them any more.
+  When the worktrees of such a repository cannot be listed, the worktree stays, whatever I agree to.
+- **komrade looks for all of these again right before the first file goes**, also when the removal is forced, and one that I did not name keeps the worktree.
 - **A workspace in a worktree of another one refuses the end**, whatever I agree to, until I end that one first.
+  So does a workspace whose worktree would lose its clone.
+  While a factory on this machine is not loaded, komrade does not know which worktrees are its workspaces, so an end that finds any of these refuses until it is.
 - **Every other ignored file goes without asking**: `.env`, `target`, `node_modules`.
 - **Archiving or removing a workspace ends all its sessions**, whether an agent in one is busy or not.
   That is so until [step B1](../plan.md#b1-hooks-and-status), which is the first to know whether one is.
@@ -517,6 +537,66 @@ What it began is kept before it touches the first one, and the daemon that start
   It does not when I locked it, when it was on another branch, or when git still has staged changes or clones of submodules of it: then komrade says so.
   One that I moved out of the directory of the factory without git's `worktree move` is forgotten too: its files stay, and are no worktree any more.
 - **A workspace that was kept before komrade kept this counts as finished**, unless its removal had begun: that is finished as one that was not forced.
+
+### A record that cannot be read
+
+A later komrade may have kept a workspace in a form that this one does not know, or its record is damaged.
+
+- **It holds up no other workspace.**
+  The factory is ready, and lists the record by its address, with its directory when that can still be read, and with why the rest cannot.
+- **Its name stays taken**, and it holds back `komrade factory rm` until it is dropped.
+- **Nothing is done to it but dropping it.**
+  It cannot be archived or removed, because what is in it is not known.
+- **Dropping the record touches nothing else**: not its directory, not its branches, and no session in it ends.
+  Its name was used, so it stays taken.
+  What is in its directory is discovered from then on.
+- **A worktree in its directory is not discovered before that**, and is neither adopted nor removed.
+  When the directory cannot be read from the record, it is the one that the address proposes.
+- **A record whose address is none is left out**, and is in the log.
+
+### Removing a worktree
+
+I can remove a [discovered](#made-by-komrade-or-adopted) worktree without adopting it first, and a whole clone that nobody adopted.
+A worktree of a workspace goes with its workspace, and only so.
+
+- **The two are asked for apart.**
+  A request to remove a worktree is refused for a clone, and one to remove a clone for anything else.
+  A client has me type the name of a clone before it asks.
+- **Removing a worktree keeps its branch**, in its clone.
+- **Removing a clone removes every branch in it**, so its work is what is in no remote on any of them, in a stash, or in its checkout.
+  No forge is asked whether a branch was merged.
+  A submodule that is not checked out any more counts too, as git keeps its commits in the clone, and so does a worktree that is inside `.git`.
+- **Work that would be lost has to be agreed to**, by the path of each, as [for a workspace](#the-life-of-a-workspace).
+  So has each worktree elsewhere of a clone that goes, also of one that is nested or a submodule's: its files stay, and it is no worktree any more.
+  A clone whose work cannot be read says which worktrees it has all the same, and one whose worktrees cannot be listed stays, whatever I agree to.
+- **A session there ends only when the request names it.**
+  A session that it does not name holds the removal back, and komrade answers with every session there.
+  Those that it names end once every check passed, busy or not, and only then does the worktree go: a refusal has ended nothing.
+  When one does not end, the worktree stays.
+  So does it in the rare case that work turns up, or the disk fails, after they ended.
+  The answer then says which sessions ended, and whether some of the files may be gone.
+- **A clone that is gone may leave files behind**, when the disk does not let komrade delete them.
+  The answer says what is left and where: a hidden directory next to where the clone was.
+- **A tmux session that I started there by hand goes on**, and holds nothing back.
+- **Nothing with a workspace in it is removed**, nor is a clone of which a workspace has a worktree, or one that holds the directory of a factory.
+  What counts is where each really is, with every symbolic link followed.
+  While the workspaces of a factory with a directory on the machine are not known, nothing is removed.
+- **It works in the directory of a factory alone.**
+
+### Build directories
+
+A build leaves directories such as `target` and `node_modules` in a worktree, often of many gigabytes.
+
+- **komrade measures them only while a client looks at them**, for the factory that it looks at, one worktree after another.
+  It measures again with each [search](#how-a-worktree-is-found), and once they were cleaned.
+  Who looks later sees what was measured last at once.
+- **Cleaning removes those of one worktree**, of a workspace or discovered.
+  A worktree that komrade does not know is refused.
+- **Only what git ignores goes**, and nothing that holds a file git tracks.
+  A symbolic link is not followed, and another repository in the worktree is left alone.
+- **A build directory with another repository or worktree in it stays whole**, because its work may be nowhere else.
+  So does one that cannot be searched for that.
+  The answer names each, and what they take is not measured.
 
 ### What a client is shown
 

@@ -13,6 +13,9 @@
 //! What was cut off before the daemon started is finished after the first, once for each workspace, and how that went
 //! is logged.
 //!
+//! It measures the [build directories](BuildDirectories) of the worktrees in a factory while a client follows them,
+//! one worktree after another, and cleans those of one when a client asks: neither holds up a request.
+//!
 //! Each time the tree is another one, it publishes what is, each part under the next revision, before the request that
 //! made it so is answered.
 //!
@@ -25,8 +28,9 @@
 //! # IO
 //!
 //! This crate is part of the IO edge: it runs a task and its channels on Tokio.
-//! The mapping to the wire, and which failures of a search are new, are sans-IO code.
+//! The mapping to the wire, and which failures of a search are new and what is measured next, are sans-IO code.
 
+mod sizes;
 mod unread;
 mod wire;
 
@@ -38,21 +42,28 @@ use std::time::Duration;
 use chrono::Utc;
 use kibernetika_controller_runtime::{Controller, Nudge, run};
 use komrade_control_api::{Revision, RunId, Snapshot};
-use komrade_control_server::{FeatureServer, Publisher, Reply, SnapshotError, SnapshotResult};
+use komrade_control_server::{
+    FeatureServer, Publisher, Reply, SnapshotError, SnapshotResult, SubjectPublisher,
+    SubjectServer, SubjectSnapshotError, SubjectSnapshotResult,
+};
 use komrade_kernel::{FactoryName, MachineName, WorkspaceAddress};
 use komrade_workspaces::{
-    Answer, BranchAt, BranchNaming, Checkouts, EnrollError, HubFactory, Input, LeftInError,
-    MergedAt, Merges, Occupants, Output, ReadWorktreeError, RemoveWorktreeError, Request,
-    RequestId, VacateError, WorkAt, WorkspaceStore, WorkspaceStores, Workspaces, WorkspacesEvent,
-    WorktreeToRemove,
+    Answer, BranchAt, BranchNaming, BuildDirectoriesError, Checkouts, Cleaned, EnrollError,
+    HubFactory, Input, LeftInError, MergedAt, Merges, Occupants, Output, ReadOccupantsError,
+    ReadWorktreeError, RemoveWorktreeError, Request, RequestId, VacateError, WorkAt,
+    WorkspaceStore, WorkspaceStores, Workspaces, WorkspacesEvent, WorktreeToRemove,
 };
 use komrade_workspaces_api::{
-    AdoptWorktree, Ended, RemoveWorkspace, StartWorkspace, Tree, TreeChange, WorkspacesOperation,
+    AdoptWorktree, BuildDirectories, BuildSizes, CleanBuildDirectories, CleanBuildDirectoriesError,
+    Ended, ForgetWorkspace, Forgotten, InFactory, RemoveWorkspace, RemoveWorktree, StartWorkspace,
+    Tree, TreeChange, WorkspacesOperation,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
+use crate::sizes::{Followed, Published, Sizes, worktrees_in};
 use crate::unread::Unread;
+use crate::wire::Asked;
 
 /// The parts the workspaces of a daemon are handed.
 pub trait WorkspacesContext: Send + Sync + 'static {
@@ -100,6 +111,7 @@ const MERGES_WITHIN: Duration = Duration::from_secs(5);
 pub struct WorkspacesServer {
     messages: mpsc::UnboundedSender<Message>,
     publisher: Arc<Publisher<TreeChange>>,
+    sizes: Arc<SubjectPublisher<BuildDirectories>>,
 }
 
 /// What the workspaces tell without being asked, in the order in which it happened.
@@ -121,10 +133,26 @@ enum Message {
     Operation(Box<WorkspacesOperation>, oneshot::Sender<Reply>),
     Snapshot(oneshot::Sender<Snapshot<Tree>>),
     FactoriesStated(Vec<HubFactory>),
+    FactoryRemoved(FactoryName),
     SearchDue,
+    /// Whether anybody follows the build directories of a factory.
+    SizesFollowed(FactoryName, Followed),
+    Sizes(FactoryName, oneshot::Sender<Option<Snapshot<BuildSizes>>>),
     LeftIn(
         FactoryName,
         oneshot::Sender<Result<BTreeSet<WorkspaceAddress>, LeftInError>>,
+    ),
+}
+
+/// What a piece of work ends as.
+enum Done {
+    Input(Input),
+    /// What the build directories of the worktree take, when that could be measured.
+    Measured(PathBuf, Option<u64>),
+    Cleaned(
+        PathBuf,
+        Result<Cleaned, BuildDirectoriesError>,
+        oneshot::Sender<Reply>,
     ),
 }
 
@@ -160,6 +188,7 @@ impl WorkspacesServer {
         let (messages, inbox) = mpsc::unbounded_channel();
         let (emitted, events) = mpsc::unbounded_channel();
         let publisher = Arc::new(Publisher::new());
+        let sizes = Arc::new(SubjectPublisher::new());
         let searches = Searches {
             messages: messages.downgrade(),
         };
@@ -176,6 +205,8 @@ impl WorkspacesServer {
             replies: BTreeMap::new(),
             emitted,
             publisher: Arc::clone(&publisher),
+            sizes: Sizes::default(),
+            sizes_publisher: Arc::clone(&sizes),
             run: run_id,
             published: Tree::default(),
             revision: Revision::INITIAL,
@@ -186,6 +217,7 @@ impl WorkspacesServer {
             Self {
                 messages,
                 publisher,
+                sizes,
             },
             WorkspacesEvents { events },
         )
@@ -197,9 +229,12 @@ impl WorkspacesServer {
         let (messages, _) = mpsc::unbounded_channel();
         let publisher = Arc::new(Publisher::new());
         publisher.close();
+        let sizes = Arc::new(SubjectPublisher::new());
+        sizes.close();
         Self {
             messages,
             publisher,
+            sizes,
         }
     }
 
@@ -220,6 +255,41 @@ impl WorkspacesServer {
     pub fn state_factories(&self, factories: Vec<HubFactory>) {
         // The task is gone when it failed, which it logged, and every operation says so.
         let _ = self.messages.send(Message::FactoriesStated(factories));
+    }
+}
+
+impl WorkspacesServer {
+    /// `factory` was removed from the fleet, after [`left_in`](Self::left_in) said that nothing is left in it. The
+    /// clones that were workspaces of it are forgotten as those, and stay on their disk as they are.
+    pub fn factory_removed(&self, factory: FactoryName) {
+        let _ = self.messages.send(Message::FactoryRemoved(factory));
+    }
+}
+
+/// The build directories of each factory, measured while somebody follows them.
+impl SubjectServer for WorkspacesServer {
+    type Subject = BuildDirectories;
+
+    async fn snapshot(&self, name: &InFactory) -> SubjectSnapshotResult<BuildSizes> {
+        let (answer, answered) = oneshot::channel();
+        let asked = Message::Sizes(name.factory.clone(), answer);
+        if self.messages.send(asked).is_err() {
+            return Err(SubjectSnapshotError::Unavailable.into());
+        }
+        match answered.await {
+            Ok(Some(snapshot)) => Ok(snapshot),
+            Ok(None) => Err(SubjectSnapshotError::NotKnown.into()),
+            Err(_) => Err(SubjectSnapshotError::Unavailable.into()),
+        }
+    }
+
+    fn publisher(&self) -> &SubjectPublisher<BuildDirectories> {
+        &self.sizes
+    }
+
+    fn followers_changed(&self, name: &InFactory, followers: usize) {
+        let followed = Message::SizesFollowed(name.factory.clone(), Followed::by(followers));
+        let _ = self.messages.send(followed);
     }
 }
 
@@ -261,8 +331,8 @@ struct Task<C, O, M> {
     occupants: Arc<O>,
     merges: Arc<M>,
     workspaces: Workspaces,
-    /// What outputs asked for: each ends as the input that answers it.
-    work: JoinSet<Box<Input>>,
+    /// What outputs asked for, each of which ends as the input that answers it, and what is done to build directories.
+    work: JoinSet<Box<Done>>,
     /// What tells when a search is due, which ends with this.
     _background: JoinSet<()>,
     /// What no search could read, which is in the log.
@@ -271,6 +341,9 @@ struct Task<C, O, M> {
     replies: BTreeMap<RequestId, oneshot::Sender<Reply>>,
     emitted: mpsc::UnboundedSender<WorkspacesEvent>,
     publisher: Arc<Publisher<TreeChange>>,
+    /// What the build directories take, and what of it is to be measured.
+    sizes: Sizes,
+    sizes_publisher: Arc<SubjectPublisher<BuildDirectories>>,
     run: RunId,
     /// The live state as it was last published.
     published: Tree,
@@ -288,6 +361,8 @@ impl<C: WorkspacesContext, O: Occupants + 'static, M: Merges + 'static> Task<C, 
         mut inbox: mpsc::UnboundedReceiver<Message>,
     ) {
         let _closing = self.publisher.close_on_drop();
+        let sizes = Arc::clone(&self.sizes_publisher);
+        let _closing_sizes = sizes.close_on_drop();
         self.take(Input::FactoriesStated { factories });
         loop {
             tokio::select! {
@@ -296,7 +371,7 @@ impl<C: WorkspacesContext, O: Occupants + 'static, M: Merges + 'static> Task<C, 
                     None => return,
                 },
                 Some(done) = self.work.join_next() => match done {
-                    Ok(input) => self.take(*input),
+                    Ok(done) => self.done(*done),
                     Err(error) => {
                         // The request that waits for it would wait for good, and hold up all the others.
                         tracing::error!(%error, "work on the workspaces broke off, so they are unavailable");
@@ -309,11 +384,22 @@ impl<C: WorkspacesContext, O: Occupants + 'static, M: Merges + 'static> Task<C, 
 
     fn hear(&mut self, message: Message) {
         match message {
-            Message::Operation(operation, reply) => {
-                let id = self.next_id();
-                self.replies.insert(id, reply);
-                let request = wire::request(*operation);
-                self.take(Input::Asked { id, request });
+            Message::Operation(operation, reply) => match wire::asked(*operation) {
+                Asked::Of(request) => {
+                    let id = self.next_id();
+                    self.replies.insert(id, reply);
+                    let request = *request;
+                    self.take(Input::Asked { id, request });
+                }
+                Asked::Clean { path } => self.clean(path, reply),
+            },
+            Message::FactoryRemoved(factory) => self.take(Input::FactoryRemoved { factory }),
+            Message::SizesFollowed(factory, followed) => {
+                self.sizes.followed(&factory, followed);
+                self.measure_next();
+            }
+            Message::Sizes(factory, answer) => {
+                let _ = answer.send(self.sizes.snapshot(&factory, self.run));
             }
             Message::Snapshot(answer) => {
                 let _ = answer.send(Snapshot {
@@ -323,11 +409,77 @@ impl<C: WorkspacesContext, O: Occupants + 'static, M: Merges + 'static> Task<C, 
                 });
             }
             Message::FactoriesStated(factories) => self.take(Input::FactoriesStated { factories }),
-            Message::SearchDue => self.take(Input::SearchDue),
+            Message::SearchDue => {
+                self.take(Input::SearchDue);
+                self.sizes.measure_again();
+                self.measure_next();
+            }
             Message::LeftIn(factory, answer) => {
                 // Whoever asked and went away takes no answer.
                 let _ = answer.send(self.workspaces.left_in(&factory));
             }
+        }
+    }
+
+    fn done(&mut self, done: Done) {
+        match done {
+            Done::Input(input) => self.take(input),
+            Done::Measured(path, bytes) => {
+                let changes = self.sizes.measured(&path, bytes);
+                self.publish_sizes(changes);
+                self.measure_next();
+            }
+            Done::Cleaned(path, cleaned, reply) => {
+                let changes = self.sizes.cleaned(&path);
+                self.publish_sizes(changes);
+                self.measure_next();
+                let path = wire::readable(&path);
+                let answer = match cleaned {
+                    Ok(cleaned) => Ok(wire::cleaned(path, &cleaned)),
+                    Err(error) => Err(CleanBuildDirectoriesError::NotCleaned {
+                        path,
+                        reason: error.reason,
+                    }),
+                };
+                let _ = reply.send(Reply::of::<CleanBuildDirectories>(answer));
+            }
+        }
+    }
+
+    /// Cleans the build directories of the worktree at `path`, when the tree has it.
+    fn clean(&mut self, path: PathBuf, reply: oneshot::Sender<Reply>) {
+        let mut factories = self.published.factories.iter();
+        if !factories.any(|factory| worktrees_in(&factory.contents).contains(&path)) {
+            let error = CleanBuildDirectoriesError::UnknownWorktree { path };
+            let _ = reply.send(Reply::of::<CleanBuildDirectories>(Err(error)));
+            return;
+        }
+        let context = Arc::clone(&self.context);
+        self.work.spawn(async move {
+            let cleaned = context.checkouts().clean_build_directories(&path).await;
+            Box::new(Done::Cleaned(path, cleaned, reply))
+        });
+    }
+
+    /// Measures the next worktree, when one is to be and none is.
+    fn measure_next(&mut self) {
+        let Some(path) = self.sizes.next() else {
+            return;
+        };
+        let context = Arc::clone(&self.context);
+        self.work.spawn(async move {
+            let measured = context.checkouts().measure_build_directories(&path).await;
+            if let Err(error) = &measured {
+                tracing::debug!(%error, "how much the build directories take is not known");
+            }
+            Box::new(Done::Measured(path, measured.ok()))
+        });
+    }
+
+    fn publish_sizes(&self, changes: Vec<Published>) {
+        for (factory, revision, change) in changes {
+            let name = InFactory { factory };
+            self.sizes_publisher.publish(&name, revision, change);
         }
     }
 
@@ -403,6 +555,60 @@ impl<C: WorkspacesContext, O: Occupants + 'static, M: Merges + 'static> Task<C, 
                 }
                 Input::Forgotten { id, forgotten }
             }),
+            Output::Drop {
+                factory,
+                workspaces,
+            } => self.spawn(async move {
+                let store = context.stores().workspaces();
+                for (workspace, directory) in &workspaces {
+                    if let Err(error) = store.forget(workspace, directory).await {
+                        tracing::error!(%workspace, %error, "the workspace is there again when its factory is");
+                    }
+                }
+                Input::Dropped { factory }
+            }),
+            Output::ReadClone { id, path, within } => self.spawn(async move {
+                let read = context.checkouts().work_in_clone(&path, &within).await;
+                Input::CloneRead { id, read }
+            }),
+            Output::RemoveClone { id, clone, within } => self.spawn(async move {
+                let removed = context.checkouts().remove_clone(&clone, &within).await;
+                Input::CloneRemoved { id, removed }
+            }),
+            Output::Resolve { id, paths } => self.spawn(async move {
+                let resolved = context.checkouts().resolve(&paths).await;
+                Input::PathsResolved { id, resolved }
+            }),
+            Output::ReadOccupants { id, directory } => {
+                let occupants = Arc::clone(&self.occupants);
+                self.spawn(async move {
+                    let limit = context.occupants_within();
+                    let occupants = tokio::time::timeout(limit, occupants.within(&directory))
+                        .await
+                        .unwrap_or_else(|_| {
+                            let reason = format!("there was no answer within {limit:?}");
+                            Err(ReadOccupantsError { reason })
+                        });
+                    Input::OccupantsRead { id, occupants }
+                });
+            }
+            Output::EndOccupants {
+                id,
+                directory,
+                named,
+            } => {
+                let occupants = Arc::clone(&self.occupants);
+                self.spawn(async move {
+                    let limit = context.occupants_within();
+                    let ended = tokio::time::timeout(limit, occupants.end(&directory, &named))
+                        .await
+                        .unwrap_or_else(|_| {
+                            let reason = format!("what runs there did not end within {limit:?}");
+                            Err(VacateError { reason })
+                        });
+                    Input::OccupantsEnded { id, ended }
+                });
+            }
             Output::Clone { url, path } => self.spawn(async move {
                 let cloned = context.checkouts().make_clone(&url, &path).await;
                 Input::Cloned { path, cloned }
@@ -461,11 +667,12 @@ impl<C: WorkspacesContext, O: Occupants + 'static, M: Merges + 'static> Task<C, 
                 id,
                 workspace,
                 premises,
+                caller,
             } => {
                 let occupants = Arc::clone(&self.occupants);
                 self.spawn(async move {
                     let limit = context.occupants_within();
-                    let vacating = occupants.vacate(&workspace, &premises);
+                    let vacating = occupants.vacate(&workspace, &premises, caller.as_ref());
                     let vacated = tokio::time::timeout(limit, vacating)
                         .await
                         .unwrap_or_else(|_| {
@@ -506,7 +713,8 @@ impl<C: WorkspacesContext, O: Occupants + 'static, M: Merges + 'static> Task<C, 
     }
 
     fn spawn(&mut self, work: impl Future<Output = Input> + Send + 'static) {
-        self.work.spawn(async move { Box::new(work.await) });
+        self.work
+            .spawn(async move { Box::new(Done::Input(work.await)) });
     }
 
     /// Publishes each part of the tree that is another one than when this was last called.
@@ -515,7 +723,10 @@ impl<C: WorkspacesContext, O: Occupants + 'static, M: Merges + 'static> Task<C, 
             self.revision = self.revision.next();
             self.publisher.publish(self.revision, change);
         }
+        let changes = self.sizes.listed(&now);
         self.published = now;
+        self.publish_sizes(changes);
+        self.measure_next();
     }
 
     /// Hands `answer` to the client that asked, or logs it: what was cut off is finished for nobody.
@@ -533,7 +744,9 @@ impl<C: WorkspacesContext, O: Occupants + 'static, M: Merges + 'static> Task<C, 
                 }
                 Answer::Adopted(_)
                 | Answer::EndedNoting { .. }
-                | Answer::NothingToFinish { .. } => {}
+                | Answer::NothingToFinish { .. }
+                | Answer::Forgotten(_)
+                | Answer::Removed(_) => {}
             }
             return;
         };
@@ -567,6 +780,14 @@ impl<C: WorkspacesContext, O: Occupants + 'static, M: Merges + 'static> Task<C, 
                     nothing_at: nothing_at.iter().map(|path| wire::readable(path)).collect(),
                     merged: wire::merged_worktrees(&merged),
                 }))
+            }
+            Answer::Forgotten(forgotten) => {
+                let forgotten = forgotten.map(|workspace| Forgotten { workspace });
+                Reply::of::<ForgetWorkspace>(forgotten.map_err(wire::forget_error))
+            }
+            // Removing a clone has the same answer and the same error.
+            Answer::Removed(removed) => {
+                Reply::of::<RemoveWorktree>(removed.map(wire::removed).map_err(wire::remove_error))
             }
             // No operation asks to finish.
             Answer::NothingToFinish { .. } => Reply::unavailable(),

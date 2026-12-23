@@ -563,6 +563,7 @@ impl SessionsContext for Opening {
         _: komrade_kernel::WorkspaceAddress,
         _: BTreeMap<std::path::PathBuf, komrade_sessions_client::Place>,
         _: Vec<std::path::PathBuf>,
+        _: Option<komrade_sessions_client::Caller>,
     ) -> Result<(), komrade_sessions_server::EndAllError> {
         Ok(())
     }

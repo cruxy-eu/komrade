@@ -266,7 +266,9 @@ impl SessionsContext for Told {
         workspace: WorkspaceAddress,
         places: BTreeMap<PathBuf, Place>,
         going: Vec<PathBuf>,
+        caller: Option<Caller>,
     ) -> Result<(), EndAllError> {
+        *self.caller.lock().unwrap() = caller;
         let _hanging = self.hanging.lock().await;
         let told = format!("end {workspace}, {} places, {going:?}", places.len());
         self.of_workspaces.lock().unwrap().push(told);
@@ -741,17 +743,29 @@ async fn what_the_sessions_are_told_of_workspaces_is_done_in_order_and_who_follo
     });
     let places = BTreeMap::from([(directory.to_path_buf(), Place::Free)]);
     let going = vec![directory.to_path_buf()];
-    let vacated = served.handle.vacate(&workspace, places, going).await;
+    let caller = Caller {
+        terminal: TerminalName::new("kp/login/terminal").unwrap(),
+        lobby: Lobby {
+            command: "komrade session pick".to_owned(),
+            directory: "/home/me".into(),
+        },
+    };
+    let vacated = served
+        .handle
+        .vacate(&workspace, places, going, Some(caller.clone()))
+        .await;
+    let told_of = told.caller.lock().unwrap().clone();
     *told.stays.lock().unwrap() = Some("tmux did not answer".to_owned());
     let left = served
         .handle
-        .vacate(&workspace, BTreeMap::new(), vec![])
+        .vacate(&workspace, BTreeMap::new(), vec![], None)
         .await;
     let Ok(StreamMessage::Change(change)) = stream.next().await else {
         panic!("a session that was started is on the list");
     };
 
     assert_eq!(vacated, Ok(()));
+    assert_eq!(told_of, Some(caller));
     assert_eq!(
         left,
         Err(EndAllError {
@@ -782,7 +796,11 @@ async fn no_session_ends_for_somebody_who_stopped_waiting_and_the_next_one_is_an
     let [late, queued, again]: [WorkspaceAddress; 3] =
         ["kp/late", "kp/queued", "kp/again"].map(|address| address.parse().unwrap());
     let soon = Duration::from_millis(50);
-    let vacate = |workspace| served.handle.vacate(workspace, BTreeMap::new(), vec![]);
+    let vacate = |workspace| {
+        served
+            .handle
+            .vacate(workspace, BTreeMap::new(), vec![], None)
+    };
 
     let hanging = told.hanging.lock().await;
     // The first is being done when its time runs out.

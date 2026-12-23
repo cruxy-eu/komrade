@@ -76,4 +76,4 @@ pub use feature::{FeatureServer, Reply, SnapshotResult};
 pub use plane::ControlPlane;
 pub use publisher::{Closing, Publisher, SubjectPublisher};
 pub use server::{ControlServer, ControlStreams};
-pub use subject::SubjectServer;
+pub use subject::{SubjectServer, SubjectSnapshotResult};

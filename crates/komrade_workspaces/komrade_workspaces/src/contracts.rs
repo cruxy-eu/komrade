@@ -6,11 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use komrade_kernel::{BranchName, FactoryName, RemoteUrl, Repository, WorkspaceAddress};
+use komrade_kernel::{BranchName, FactoryName, RemoteUrl, Repository, SessionId, WorkspaceAddress};
 
 use crate::discovered::FoundCheckouts;
-use crate::workspace::Workspace;
-use crate::workspaces::WorktreeToRemove;
+use crate::workspace::{Workspace, WorkspaceDir};
+use crate::workspaces::{CloneToRemove, WorktreeToRemove};
 
 /// Where the hub of a factory keeps its workspaces, each whole.
 pub trait WorkspaceStore: Send + Sync {
@@ -18,8 +18,8 @@ pub trait WorkspaceStore: Send + Sync {
     ///
     /// # Errors
     ///
-    /// [`WorkspaceStoreError`] when it cannot be read, also when one workspace is none that this build reads: one
-    /// that was left out would have its name handed out again.
+    /// [`WorkspaceStoreError`] when it cannot be read. One workspace that is none that this build reads is no error,
+    /// and is [said](KeptWorkspaces::unreadable): one that was left out would have its name handed out again.
     fn load(
         &self,
         factory: &FactoryName,
@@ -36,6 +36,14 @@ pub trait WorkspaceStore: Send + Sync {
         &self,
         address: &WorkspaceAddress,
     ) -> impl Future<Output = Result<(), WorkspaceStoreError>> + Send;
+
+    /// Forgets the workspace at `address` as [`remove`](Self::remove) does, and keeps that it was in `directory`, which
+    /// stays and may have the name again. When that cannot be kept, only the name is.
+    fn forget(
+        &self,
+        address: &WorkspaceAddress,
+        directory: &Path,
+    ) -> impl Future<Output = Result<(), WorkspaceStoreError>> + Send;
 }
 
 /// What a store keeps of one factory.
@@ -45,6 +53,19 @@ pub struct KeptWorkspaces {
     pub workspaces: Vec<Workspace>,
     /// The addresses of those that were removed: none is handed out again.
     pub retired: BTreeSet<WorkspaceAddress>,
+    /// Those among them whose directory stayed on this machine, and may have the name again, with that directory.
+    pub forgotten: BTreeMap<WorkspaceAddress, PathBuf>,
+    /// Those whose records cannot be read.
+    pub unreadable: Vec<UnreadableWorkspace>,
+}
+
+/// A workspace whose record cannot be read. What it is called is known, and that it has the name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnreadableWorkspace {
+    pub address: WorkspaceAddress,
+    /// Its directory, when its record still says that.
+    pub directory: Option<WorkspaceDir>,
+    pub reason: String,
 }
 
 /// Why workspaces were not read or written where they are kept.
@@ -116,14 +137,59 @@ pub trait Checkouts: Send + Sync {
     /// Removes the linked `worktree`, and leaves its branch in the clone. One that is not there is removed.
     ///
     /// A directory that is no checkout is somebody else's, and stays. A symbolic link is refused, as it is by
-    /// [`work_in`](Self::work_in). So is a worktree that holds another repository or worktree than those it names,
-    /// whatever `if_work_is_lost` says. Its commits are no work when the one that is checked out is
+    /// [`work_in`](Self::work_in). So is a worktree that holds another repository or worktree than those it names, or
+    /// the clone of a worktree elsewhere that it does not name, whatever `if_work_is_lost` says. Its commits are no work when the one that is checked out is
     /// [`merged_at`](WorktreeToRemove::merged_at). Both are looked at right before the first file goes.
     fn remove(
         &self,
         worktree: &WorktreeToRemove,
         within: &Path,
     ) -> impl Future<Output = Result<(), RemoveWorktreeError>> + Send;
+
+    /// What would be lost with the whole clone at `path`: the work in its checkout, and the commits of every branch,
+    /// stash and tag that are on no remote, also of a submodule that is not checked out. Its [`head`](WorkAt::head) is
+    /// none, because no merge covers a whole clone.
+    ///
+    /// # Errors
+    ///
+    /// As [`work_in`](Self::work_in) says, and [`ReadWorktreeError::Stays`] when no clone is there.
+    fn work_in_clone(
+        &self,
+        path: &Path,
+        within: &Path,
+    ) -> impl Future<Output = Result<WorkAt, ReadWorktreeError>> + Send;
+
+    /// Removes the whole `clone`, its `.git` with it. Its worktrees that are somewhere else keep their files.
+    ///
+    /// A linked worktree and a symbolic link are refused, and so is a clone with another repository in it, or a
+    /// worktree elsewhere, than those it names. All of that and its work are looked at right before it goes, and it
+    /// goes whole: when this is cut off, no half of it is left at its path. What could not be deleted after that is
+    /// returned.
+    fn remove_clone(
+        &self,
+        clone: &CloneToRemove,
+        within: &Path,
+    ) -> impl Future<Output = Result<Option<LeftBehind>, RemoveWorktreeError>> + Send;
+
+    /// Where each of `paths` really is, with every symbolic link followed in the part of it that is there. One that is
+    /// missing in what is returned is not known.
+    fn resolve(
+        &self,
+        paths: &BTreeSet<PathBuf>,
+    ) -> impl Future<Output = BTreeMap<PathBuf, PathBuf>> + Send;
+
+    /// How many bytes the build directories of the worktree at `path` take: every `target` and `node_modules` in it
+    /// that git ignores, at any depth, but for those in another repository, or with one in them. It walks each of them.
+    fn measure_build_directories(
+        &self,
+        path: &Path,
+    ) -> impl Future<Output = Result<u64, BuildDirectoriesError>> + Send;
+
+    /// Removes those build directories. No symbolic link is followed.
+    fn clean_build_directories(
+        &self,
+        path: &Path,
+    ) -> impl Future<Output = Result<Cleaned, BuildDirectoriesError>> + Send;
 
     /// Removes `directory`, which held the worktrees of a workspace of several repositories, when nothing is left in
     /// it. One that holds something else stays.
@@ -160,6 +226,9 @@ pub trait Occupants: Send + Sync {
     /// The worktrees of `premises` go next. What runs in a checkout of somebody else is no part of the workspace, and
     /// neither is a terminal that I started there by hand: they go on.
     ///
+    /// What `caller` is in ends last, and whoever looks at it goes to the lobby right before that: they hear what holds
+    /// back any other.
+    ///
     /// Whoever asks may stop waiting. What was being ended by then may still end, and nothing more is begun.
     ///
     /// # Errors
@@ -169,7 +238,55 @@ pub trait Occupants: Send + Sync {
         &self,
         workspace: &WorkspaceAddress,
         premises: &Premises,
+        caller: Option<&Caller>,
     ) -> impl Future<Output = Result<(), VacateError>> + Send;
+
+    /// What komrade runs in `directory`, or in one in it, whether it is part of a workspace or not. Nothing ends.
+    ///
+    /// # Errors
+    ///
+    /// [`ReadOccupantsError`] when that is not known.
+    fn within(
+        &self,
+        directory: &Path,
+    ) -> impl Future<Output = Result<BTreeSet<Occupant>, ReadOccupantsError>> + Send;
+
+    /// Ends each of `named` that komrade runs in `directory`, or in one in it, busy or not: the directory goes next.
+    /// A terminal that I started there by hand goes on.
+    ///
+    /// # Errors
+    ///
+    /// [`VacateError`] when something komrade runs there is not among `named`, and then nothing ended, or when
+    /// something may still run there. What ended before that has ended.
+    fn end(
+        &self,
+        directory: &Path,
+        named: &BTreeSet<SessionId>,
+    ) -> impl Future<Output = Result<(), VacateError>> + Send;
+}
+
+/// Whoever ends a workspace from a terminal, which may be one in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Caller {
+    /// What their terminal is called.
+    pub terminal: String,
+    pub lobby: Lobby,
+}
+
+/// How the lobby is started when it does not run: where they go when their terminal ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lobby {
+    /// What runs in it, as a line for the shell.
+    pub command: String,
+    pub directory: PathBuf,
+}
+
+/// Something that komrade runs in a directory.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Occupant {
+    pub id: SessionId,
+    /// What it is called.
+    pub name: String,
 }
 
 /// What the forges say of the branches of workspaces.
@@ -233,6 +350,13 @@ pub struct EnrollError {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{reason}")]
 pub struct VacateError {
+    pub reason: String,
+}
+
+/// Why it is not known what runs in a directory.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("what runs there is not known: {reason}")]
+pub struct ReadOccupantsError {
     pub reason: String,
 }
 
@@ -389,6 +513,9 @@ pub struct WorkAt {
     pub work: WorkToLose,
     /// Every other git repository or worktree in it, by its path.
     pub nested: Vec<Nested>,
+    /// The linked worktrees somewhere else of every repository that would go: of the clone itself, of each that is
+    /// nested in it, and of each submodule. Their files stay, and git cannot read them any more.
+    pub worktrees: BTreeSet<PathBuf>,
 }
 
 /// Another git repository or worktree in a worktree, at any depth, whether git ignores it or not. It would go with the
@@ -411,13 +538,55 @@ pub enum ReadWorktreeError {
         reason: String,
         /// What was found in it all the same.
         nested: Vec<Nested>,
+        /// As [`WorkAt::worktrees`].
+        worktrees: BTreeSet<PathBuf>,
     },
-    /// Whatever it holds, [`remove`](Checkouts::remove) refuses it, also when its work may be lost.
+    /// Whatever it holds, [`remove`](Checkouts::remove) refuses it, also when its work may be lost. So it is when the
+    /// worktrees of a repository that would go cannot be listed: nobody can agree to what is not named.
     #[error("the worktree `{}` cannot be removed: {reason}", path.display())]
     Stays { path: PathBuf, reason: String },
     /// Nothing is there, and it may be somewhere that cannot be read now: `reason` says why.
     #[error("nothing is at `{}`, and {reason}", path.display())]
     NothingFound { path: PathBuf, reason: String },
+}
+
+/// What is left of a clone that was removed, because it could not be deleted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftBehind {
+    /// The hidden directory it is in.
+    pub path: PathBuf,
+    pub reason: String,
+}
+
+/// What cleaning the build directories of a worktree did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Cleaned {
+    /// How much those took that went.
+    pub bytes: u64,
+    /// Those that stay, because another repository or worktree is in them, or may be: they could not be searched whole.
+    pub kept: BTreeSet<PathBuf>,
+}
+
+/// Why the build directories of a worktree were not measured or cleaned.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the build directories of `{}` could not be read or removed: {reason}", path.display())]
+pub struct BuildDirectoriesError {
+    pub path: PathBuf,
+    pub reason: String,
+}
+
+impl RemoveWorktreeError {
+    /// Where the worktree or the clone is that it is about.
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::WorkWouldBeLost { path, .. }
+            | Self::HoldsRepository { path, .. }
+            | Self::IsClone { path }
+            | Self::NotRemoved { path, .. }
+            | Self::HalfRemoved { path, .. }
+            | Self::NothingFound { path, .. } => path,
+        }
+    }
 }
 
 /// What to do with a worktree that holds work that is nowhere else.
@@ -447,8 +616,12 @@ pub enum RemoveWorktreeError {
     /// Every branch of the clone would go with it.
     #[error("`{}` is a clone, and no worktree of one", path.display())]
     IsClone { path: PathBuf },
-    #[error("the worktree `{}` was not removed: {reason}", path.display())]
+    /// Every file of it is there.
+    #[error("`{}` was not removed: {reason}", path.display())]
     NotRemoved { path: PathBuf, reason: String },
+    /// Its removal began, and can go on.
+    #[error("`{}` was not removed whole, and some of its files may be gone: {reason}", path.display())]
+    HalfRemoved { path: PathBuf, reason: String },
     /// Nothing is there, and it may be somewhere that cannot be read now: `reason` says why.
     #[error("nothing is at `{}`, and {reason}", path.display())]
     NothingFound { path: PathBuf, reason: String },

@@ -77,7 +77,7 @@ pub trait FactoryDirs: Send + Sync {
 /// The workspaces of the factories, which another feature owns.
 pub trait FactoryWorkspaces: Send + Sync {
     /// The workspaces left in the factory whose own name is `factory`, which hold back its removal. An archived one
-    /// is not among them.
+    /// is not among them, nor is one that is a clone itself, which is only forgotten once the factory went.
     ///
     /// # Errors
     ///

@@ -75,6 +75,7 @@ fn loaded(workspaces: Vec<Workspace>) -> Input {
         loaded: Ok(KeptWorkspaces {
             workspaces,
             retired: BTreeSet::new(),
+            ..KeptWorkspaces::default()
         }),
     }
 }
@@ -120,6 +121,7 @@ fn end(workspace: &str, how: End, consent: Consent) -> Input {
             workspace: workspace.parse().expect("an address"),
             how,
             consent,
+            caller: None,
         },
     }
 }
@@ -146,6 +148,7 @@ fn work_read(uncommitted: usize) -> Input {
             only_tagged: 0,
         },
         nested: Vec::new(),
+        worktrees: BTreeSet::new(),
     };
     Input::WorkRead {
         id: ID,
@@ -508,6 +511,7 @@ fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
         id: ID,
         workspace: archived.address,
         premises: Premises::default(),
+        caller: None,
     };
     assert!(vacating.contains(&vacates), "{vacating:?}");
     let removes_nothing = removing.iter().any(|output| {

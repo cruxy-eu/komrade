@@ -153,6 +153,7 @@ pub(in crate::client) async fn end_all_of<C: Context>(
     places: Places,
     workspace: WorkspaceAddress,
     going: Vec<PathBuf>,
+    caller: Caller,
     is_awaited: impl Fn() -> bool + Send + Sync,
 ) -> Result<Vec<Session>, EndAllError> {
     let mut run = Run::load_in(ctx, places)
@@ -160,7 +161,11 @@ pub(in crate::client) async fn end_all_of<C: Context>(
         .map_err(|error| EndAllError::NotLoaded {
             reason: error.reason,
         })?;
-    let request = Request::EndAllOf { workspace, going };
+    let request = Request::EndAllOf {
+        workspace,
+        going,
+        caller,
+    };
     match run.ask_while(request, is_awaited).await {
         Ok(Answer::EndedAll(Ok(ended))) => Ok(ended),
         Ok(Answer::EndedAll(Err(error))) => Err(EndAllError::Refused { error }),

@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::mem;
 use std::path::{Path, PathBuf};
 
-use komrade_kernel::{MachineName, WorkspaceName};
+use komrade_kernel::MachineName;
 
 use super::{Factory, HubFactory, Kept, Output, Request, RequestId, Workspaces};
 use crate::discovered::{FoundCheckouts, WorktreeKind};
@@ -65,6 +65,8 @@ impl Factory {
         let Kept::Loaded {
             workspaces,
             retired,
+            unreadable,
+            ..
         } = &self.kept
         else {
             return false;
@@ -79,7 +81,7 @@ impl Factory {
         found.worktrees.iter().any(|it| is_own(&it.path))
             || found.bare_clones.iter().any(|it| is_own(&it.path))
             || if self.is_cleared {
-                here.any(Workspace::may_have_worktrees)
+                !unreadable.is_empty() || here.any(Workspace::may_have_worktrees)
             } else {
                 !retired.is_empty() || here.next().is_some()
             }
@@ -196,13 +198,13 @@ impl Workspaces {
         }
     }
 
-    /// Has the request `id` wait until the worktree at `path`, which no search found, was looked for, and until its
+    /// Has `request`, which is `id`, wait until the worktree at `path`, which no search found, was looked for, and until its
     /// factory was searched. None when it is known, was looked for, or is in no directory that is searched.
     pub(super) fn look_for(
         &mut self,
         id: RequestId,
         path: &Path,
-        name: Option<&WorkspaceName>,
+        request: &Request,
     ) -> Option<Vec<Output>> {
         let is_known = self
             .factory_at(path)
@@ -215,11 +217,7 @@ impl Workspaces {
         if self.was_looked_for.remove(&id) || is_known {
             return None;
         }
-        let request = Request::Adopt {
-            path: path.into(),
-            name: name.cloned(),
-        };
-        self.look_at(id, path, request)
+        self.look_at(id, path, request.clone())
     }
 
     /// Has `request` wait until a search that begins after this looked at `path`. None when that is in no directory

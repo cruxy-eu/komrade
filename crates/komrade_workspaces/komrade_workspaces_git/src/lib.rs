@@ -4,17 +4,22 @@
 //! - **It works in the clones of the user**, as the user's own git does, and fetches nothing into them.
 //! - **It makes a clone that is not there**, with the user's own keys, and never asks for anything.
 //! - **It loses no work unasked**: a worktree with files that are not committed, or commits on no remote, is only
-//!   removed when it is told to lose them, and a clone is never removed.
+//!   removed when it is told to lose them. A whole clone goes only when that is asked for by itself, and what is lost
+//!   with it was named too.
+//! - **It cleans build directories**: those that git ignores, and has no file in.
 //!
 //! # IO
 //!
 //! This crate is part of the IO edge: it reads with gitoxide and changes with the `git` command, on Tokio's blocking
 //! pool. A clone is a process that Tokio waits for, so that a daemon which stops does not wait for it.
 
+mod build_directories;
 mod cloning;
 mod cut_off;
 mod nested;
 mod partial;
+mod whole_clone;
+mod worktrees_elsewhere;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::ErrorKind;
@@ -26,13 +31,15 @@ use komrade_git::{
 };
 use komrade_kernel::{BranchName, RemoteUrl};
 use komrade_workspaces::{
-    AtPath, BranchStart, Checkouts, FoundBareClone, FoundCheckouts, FoundWorktree, HeadAt,
-    IfWorkIsLost, MakeCloneError, MakeWorktreeError, ReadTakenError, ReadWorktreeError,
-    RemoveWorktreeError, Taken, WorkAt, WorkToLose, WorktreeKind, WorktreeToMake, WorktreeToRemove,
+    AtPath, BranchStart, BuildDirectoriesError, Checkouts, Cleaned, CloneToRemove, FoundBareClone,
+    FoundCheckouts, FoundWorktree, HeadAt, IfWorkIsLost, LeftBehind, MakeCloneError,
+    MakeWorktreeError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, WorkAt,
+    WorkToLose, WorktreeKind, WorktreeToMake, WorktreeToRemove,
 };
 
-use crate::cut_off::{AtWork, Begun, CutOff, Gone, remove_all_but_its_link};
-use crate::nested::{first_not_named, read_nested_in};
+use crate::cut_off::{AtWork, Begun, CutOff, Gone, real, remove_all_but_its_link};
+use crate::nested::{first_not_named, read_nested, search};
+use crate::worktrees_elsewhere::worktrees_elsewhere;
 
 /// [`Checkouts`] on this machine's disk.
 #[derive(Debug, Clone, Copy, Default)]
@@ -102,6 +109,7 @@ impl Checkouts for GitCheckouts {
                     path: path.into(),
                     reason: error.to_string(),
                     nested: Vec::new(),
+                    worktrees: BTreeSet::new(),
                 })
             })
     }
@@ -118,12 +126,73 @@ impl Checkouts for GitCheckouts {
             .unwrap_or_else(|error| Err(not_removed(&worktree.path, error)))
     }
 
+    async fn work_in_clone(&self, path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
+        let (clone, within) = (path.to_path_buf(), within.to_path_buf());
+        tokio::task::spawn_blocking(move || whole_clone::work_in(&clone, &within))
+            .await
+            .unwrap_or_else(|error| {
+                Err(ReadWorktreeError::NotRead {
+                    path: path.into(),
+                    reason: error.to_string(),
+                    nested: Vec::new(),
+                    worktrees: BTreeSet::new(),
+                })
+            })
+    }
+
+    async fn remove_clone(
+        &self,
+        clone: &CloneToRemove,
+        within: &Path,
+    ) -> Result<Option<LeftBehind>, RemoveWorktreeError> {
+        let (to_remove, within) = (clone.clone(), within.to_path_buf());
+        tokio::task::spawn_blocking(move || whole_clone::remove(&to_remove, &within))
+            .await
+            .unwrap_or_else(|error| Err(not_removed(&clone.path, error)))
+    }
+
+    async fn resolve(&self, paths: &BTreeSet<PathBuf>) -> BTreeMap<PathBuf, PathBuf> {
+        let paths = paths.clone();
+        let resolved = tokio::task::spawn_blocking(move || {
+            let each = paths.into_iter().map(|path| (path.clone(), real(&path)));
+            each.collect()
+        });
+        resolved.await.unwrap_or_else(|error| {
+            tracing::error!(%error, "paths were not resolved");
+            BTreeMap::new()
+        })
+    }
+
+    async fn measure_build_directories(&self, path: &Path) -> Result<u64, BuildDirectoriesError> {
+        of_build_directories(path, build_directories::measure).await
+    }
+
+    async fn clean_build_directories(&self, path: &Path) -> Result<Cleaned, BuildDirectoriesError> {
+        of_build_directories(path, build_directories::clean).await
+    }
+
     async fn remove_if_empty(&self, directory: &Path) {
         // It fails on a directory that holds something, which is what is asked.
         if let Err(error) = tokio::fs::remove_dir(directory).await {
             tracing::debug!(%error, directory = %directory.display(), "the directory of a workspace stays");
         }
     }
+}
+
+/// Runs `work` on the build directories of the worktree at `path`, where it may wait for the disk.
+async fn of_build_directories<T: Send + 'static>(
+    path: &Path,
+    work: fn(&Path) -> Result<T, BuildDirectoriesError>,
+) -> Result<T, BuildDirectoriesError> {
+    let worktree = path.to_path_buf();
+    tokio::task::spawn_blocking(move || work(&worktree))
+        .await
+        .unwrap_or_else(|error| {
+            Err(BuildDirectoriesError {
+                path: path.into(),
+                reason: error.to_string(),
+            })
+        })
 }
 
 fn open(path: &Path) -> Result<GitoxideBackend, GitError> {
@@ -453,6 +522,7 @@ fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
                 head: None,
                 work: WorkToLose::default(),
                 nested: Vec::new(),
+                worktrees: BTreeSet::new(),
             });
         }
         Place::Unseen { reason } => {
@@ -467,7 +537,13 @@ fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
     if cut_off::is_locked_by_somebody(path) {
         return Err(stays("somebody locked it".into()));
     }
-    let nested = read_nested_in(path);
+    let (nested, worktrees) = match search(path) {
+        Ok(searched) => {
+            let worktrees = worktrees_elsewhere(path, within, &searched).map_err(stays)?;
+            (Ok(read_nested(searched.nested)), worktrees)
+        }
+        Err(error) => (Err(error), BTreeSet::new()),
+    };
     let read = || {
         let found = read(path).map_err(|error| error.to_string())?;
         Ok((found, work_to_lose(path)?))
@@ -481,16 +557,19 @@ fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
             head: there.head,
             work: there.work,
             nested,
+            worktrees,
         }),
         (Err(reason), nested) => Err(ReadWorktreeError::NotRead {
             path: path.into(),
             reason,
             nested: nested.unwrap_or_default(),
+            worktrees,
         }),
         (Ok(_), Err(error)) => Err(ReadWorktreeError::NotRead {
             path: path.into(),
             reason: error.to_string(),
             nested: Vec::new(),
+            worktrees,
         }),
     }
 }
@@ -640,7 +719,7 @@ fn remove(worktree: &WorktreeToRemove, within: &Path) -> Result<(), RemoveWorktr
     let WorktreeToRemove {
         path,
         if_work_is_lost,
-        nested,
+        named,
         merged_at,
     } = worktree;
     let (if_work_is_lost, merged_at) = (*if_work_is_lost, merged_at.as_deref());
@@ -668,10 +747,10 @@ fn remove(worktree: &WorktreeToRemove, within: &Path) -> Result<(), RemoveWorktr
         (Err(error), IfWorkIsLost::Refuse) => return Err(not_removed(path, error)),
         // Its clone does not know it any more, so git cannot remove it.
         (Err(_), IfWorkIsLost::LoseIt) => {
-            holds_no_other(path, nested)?;
+            is_all_named(path, within, named)?;
             return remove_all_but_its_link(path)
                 .and_then(|()| std::fs::remove_dir_all(path))
-                .map_err(|error| not_removed(path, error));
+                .map_err(|error| half_removed(path, error));
         }
     };
     if clone.starts_with(path) {
@@ -696,7 +775,7 @@ fn remove(worktree: &WorktreeToRemove, within: &Path) -> Result<(), RemoveWorktr
         if was_whole && if_work_is_lost == IfWorkIsLost::Refuse {
             is_none_lost(path, work_in_whole(path), merged_at)?;
         }
-        holds_no_other(path, nested)
+        is_all_named(path, within, named)
     };
     if let Err(refused) = looked_again() {
         if was_whole && let Err(error) = begun.take_back(&clone) {
@@ -706,12 +785,25 @@ fn remove(worktree: &WorktreeToRemove, within: &Path) -> Result<(), RemoveWorktr
     }
     begun
         .clear(&clone)
-        .map_err(|error| not_removed(path, error))
+        .map_err(|error| half_removed(path, error))
 }
 
-/// Whether the worktree at `path` holds no other repository than those of `nested`.
-fn holds_no_other(path: &Path, nested: &BTreeSet<PathBuf>) -> Result<(), RemoveWorktreeError> {
-    match first_not_named(path, nested).map_err(|error| not_removed(path, error))? {
+/// Whether everything that would go with the worktree or the clone at `path`, or lose its clone, is among `named`.
+fn is_all_named(
+    path: &Path,
+    within: &Path,
+    named: &BTreeSet<PathBuf>,
+) -> Result<(), RemoveWorktreeError> {
+    let searched = search(path).map_err(|error| not_removed(path, error))?;
+    let worktrees =
+        worktrees_elsewhere(path, within, &searched).map_err(|reason| not_removed(path, reason))?;
+    if let Some(worktree) = worktrees.difference(named).next() {
+        let worktree = worktree.display();
+        let reason =
+            format!("the worktree `{worktree}` would lose its clone, and nobody agreed to that");
+        return Err(not_removed(path, reason));
+    }
+    match first_not_named(searched.nested, named).map_err(|error| not_removed(path, error))? {
         None => Ok(()),
         Some(repository) => Err(RemoveWorktreeError::HoldsRepository {
             path: path.into(),
@@ -753,6 +845,13 @@ fn not_read(path: &Path, reason: impl ToString) -> ReadTakenError {
 fn not_made(worktree: &WorktreeToMake, reason: impl ToString) -> MakeWorktreeError {
     MakeWorktreeError::NotMade {
         path: worktree.path.clone(),
+        reason: reason.to_string(),
+    }
+}
+
+fn half_removed(path: &Path, reason: impl ToString) -> RemoveWorktreeError {
+    RemoveWorktreeError::HalfRemoved {
+        path: path.into(),
         reason: reason.to_string(),
     }
 }

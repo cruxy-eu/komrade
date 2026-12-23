@@ -7,19 +7,24 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use komrade_control_api::{RunId, StreamMessage};
-use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError};
+use komrade_control_client::{
+    ControlClient, ControlClientConfiguration, SendError, SubjectStreamError,
+};
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
-use komrade_kernel::{BranchName, MachineName, RemoteUrl, WorkspaceAddress};
+use komrade_kernel::{BranchName, MachineName, RemoteUrl, SessionId, WorkspaceAddress};
 use komrade_workspaces::{
-    self as core, BranchNaming, Checkouts, EnrollError, FoundCheckouts, FoundWorktree, HubFactory,
-    MakeCloneError, MakeWorktreeError, MemoryCheckouts, MemoryWorkspaceStores, Merges, Occupants,
-    Premises, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt,
+    self as core, BranchNaming, BuildDirectoriesError, Checkouts, CloneToRemove, EnrollError,
+    FoundCheckouts, FoundWorktree, HubFactory, LeftBehind, MakeCloneError, MakeWorktreeError,
+    MemoryCheckouts, MemoryWorkspaceStores, Merges, Occupants, Premises, ReadOccupantsError,
+    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt,
     WorkspaceDir, WorkspaceStore, WorkspaceStores, WorkspacesEvent, WorktreeToMake,
 };
 use komrade_workspaces_client::{
-    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, Consent, EndWorkspaceError, FactoryStatus,
-    MergedAt, MergedWorktree, Placement, RemoveWorkspace, StartWorkspace, StartWorkspaceError,
-    ToGiveUp, Tree, UnfinishedWork, WorkToLose, Workspace, WorkspacesClient, WorktreeKind,
+    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BuildDirectoriesStream, BuildSizes,
+    CleanBuildDirectories, CleanBuildDirectoriesError, Consent, EndWorkspaceError, FactoryStatus,
+    ForgetWorkspace, InFactory, MergedAt, MergedWorktree, Placement, RemoveClone, RemoveWorkspace,
+    RemoveWorktree, SessionThere, StartWorkspace, StartWorkspaceError, ToGiveUp, Tree,
+    UnfinishedWork, WorkToLose, Workspace, WorkspacesClient, WorktreeKind,
 };
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 use tempfile::TempDir;
@@ -46,10 +51,16 @@ struct Disk {
     unseen: Mutex<BTreeSet<PathBuf>>,
     /// How often a worktree was asked for.
     tries: Mutex<usize>,
+    /// How often build directories were measured.
+    measured: Mutex<usize>,
     /// Says that a clone was asked for.
     clone_asked: Notify,
     /// Says that a search looked in a directory.
     looked: Notify,
+    /// The build directories that hold a repository.
+    with_a_repository: Mutex<BTreeSet<PathBuf>>,
+    /// What cannot be deleted of a clone.
+    left_behind: Mutex<Option<LeftBehind>>,
     /// Whoever holds it holds up each clone.
     cloning: tokio::sync::Mutex<()>,
     /// Whoever holds it holds up each search, once that looked.
@@ -125,6 +136,37 @@ impl Checkouts for Disk {
         self.checkouts.remove(worktree, root).await
     }
 
+    async fn work_in_clone(&self, path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
+        self.checkouts.work_in_clone(path, within).await
+    }
+
+    async fn remove_clone(
+        &self,
+        clone: &CloneToRemove,
+        within: &Path,
+    ) -> Result<Option<LeftBehind>, RemoveWorktreeError> {
+        let removed = self.checkouts.remove_clone(clone, within).await;
+        removed.map(|_| held(&self.left_behind).clone())
+    }
+
+    async fn resolve(&self, paths: &BTreeSet<PathBuf>) -> BTreeMap<PathBuf, PathBuf> {
+        self.checkouts.resolve(paths).await
+    }
+
+    async fn measure_build_directories(&self, path: &Path) -> Result<u64, BuildDirectoriesError> {
+        *held(&self.measured) += 1;
+        self.checkouts.measure_build_directories(path).await
+    }
+
+    async fn clean_build_directories(
+        &self,
+        path: &Path,
+    ) -> Result<core::Cleaned, BuildDirectoriesError> {
+        let mut cleaned = self.checkouts.clean_build_directories(path).await?;
+        cleaned.kept = held(&self.with_a_repository).clone();
+        Ok(cleaned)
+    }
+
     async fn remove_if_empty(&self, directory: &Path) {
         held(&self.left_empty).push(directory.into());
         self.checkouts.remove_if_empty(directory).await;
@@ -138,12 +180,16 @@ struct Machine {
     disk: Disk,
     /// Each workspace that was to be vacated, with the worktrees that were there then.
     vacated: Mutex<Vec<(WorkspaceAddress, Vec<PathBuf>)>>,
+    /// Who asked for the last of those, when they said where they are.
+    caller: Mutex<Option<core::Caller>>,
     /// Each workspace that was adopted, with its directory.
     enrolled: Mutex<Vec<(WorkspaceAddress, PathBuf)>>,
     /// Why what runs in a workspace does not join it or end, when it does not.
     stays: Mutex<Option<String>>,
     /// Whoever holds it holds up the end of what runs in a workspace.
     ending: tokio::sync::Mutex<()>,
+    /// What runs in no workspace, by the directory it is in.
+    others: Mutex<BTreeMap<PathBuf, String>>,
     /// What its forge says of each branch.
     forge: Mutex<BTreeMap<String, core::MergedAt>>,
     /// Each branch that its forge was asked about.
@@ -176,7 +222,9 @@ impl Occupants for Running {
         &self,
         workspace: &WorkspaceAddress,
         premises: &Premises,
+        caller: Option<&core::Caller>,
     ) -> Result<(), VacateError> {
+        *held(&self.0.caller) = caller.cloned();
         let _ending = self.0.ending.lock().await;
         let mut worktrees = Vec::new();
         if let Some(directory) = &premises.directory {
@@ -188,6 +236,27 @@ impl Occupants for Running {
             Some(reason) => Err(VacateError { reason }),
             None => Ok(()),
         }
+    }
+
+    async fn within(
+        &self,
+        directory: &Path,
+    ) -> Result<BTreeSet<core::Occupant>, ReadOccupantsError> {
+        let others = held(&self.0.others);
+        let inside = others
+            .iter()
+            .filter(|(path, _)| path.starts_with(directory));
+        Ok(inside
+            .map(|(_, name)| core::Occupant {
+                id: name.as_str().into(),
+                name: name.clone(),
+            })
+            .collect())
+    }
+
+    async fn end(&self, _: &Path, named: &BTreeSet<SessionId>) -> Result<(), VacateError> {
+        held(&self.0.others).retain(|_, name| !named.contains(&name.as_str().into()));
+        Ok(())
     }
 }
 
@@ -258,6 +327,7 @@ impl Daemon {
             WorkspacesServer::start(parts, running, forge, laptop(), factories, run);
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
         plane.mount(workspaces.clone()).expect("mounted");
+        plane.mount_subject(workspaces.clone()).expect("mounted");
         let server = ControlServer::start(plane, UnixListener::bind(&socket).expect("bound"));
         let control =
             ControlClient::new(ControlClientConfiguration::new(socket)).expect("a client");
@@ -468,6 +538,7 @@ async fn a_workspace_is_started_archived_and_removed_and_its_events_are_said() {
         .remove_workspace(RemoveWorkspace {
             workspace: workspace.clone(),
             consent: Consent::default(),
+            caller: None,
         })
         .await
         .expect("answered");
@@ -542,7 +613,11 @@ async fn remove(
     consent: Consent,
 ) -> Result<komrade_workspaces_client::Ended, EndWorkspaceError> {
     let workspace = cut_off().address;
-    let remove = RemoveWorkspace { workspace, consent };
+    let remove = RemoveWorkspace {
+        workspace,
+        consent,
+        caller: None,
+    };
     let answer = daemon.client.remove_workspace(remove).await;
     answer.expect("answered")
 }
@@ -562,6 +637,7 @@ async fn the_worktrees_go_once_what_runs_there_ended_and_a_refused_end_ends_noth
         let remove = RemoveWorkspace {
             workspace: workspace.clone(),
             consent: Consent::default(),
+            caller: None,
         };
         let answer = daemon.client.remove_workspace(remove).await;
         answer.expect("answered")
@@ -587,6 +663,7 @@ async fn the_worktrees_go_once_what_runs_there_ended_and_a_refused_end_ends_noth
         Err(EndWorkspaceError::NotEnded {
             workspace: workspace.clone(),
             reason: "tmux did not answer".into(),
+            worktrees: vec![],
         })
     );
     assert_eq!(left, 1);
@@ -595,6 +672,37 @@ async fn the_worktrees_go_once_what_runs_there_ended_and_a_refused_end_ends_noth
     // The worktree was there each time.
     let vacated = (workspace, vec![path]);
     assert_eq!(*held(&daemon.machine.vacated), [vacated.clone(), vacated]);
+}
+
+#[tokio::test]
+async fn what_ends_with_a_workspace_is_told_where_whoever_removes_it_is() {
+    let daemon = Daemon::of_kp(Machine::default()).await;
+    let started = daemon.start(PLATFORM).await.expect("started");
+
+    let remove = RemoveWorkspace {
+        workspace: started.address,
+        consent: Consent::default(),
+        caller: Some(komrade_workspaces_client::Caller {
+            terminal: "kp/authz/terminal".into(),
+            lobby: komrade_workspaces_client::Lobby {
+                command: "komrade session pick".into(),
+                directory: "/home/me".into(),
+            },
+        }),
+    };
+    let answer = daemon.client.remove_workspace(remove).await;
+
+    assert!(matches!(answer, Ok(Ok(_))), "{answer:?}");
+    assert_eq!(
+        *held(&daemon.machine.caller),
+        Some(core::Caller {
+            terminal: "kp/authz/terminal".into(),
+            lobby: core::Lobby {
+                command: "komrade session pick".into(),
+                directory: "/home/me".into(),
+            },
+        })
+    );
 }
 
 #[tokio::test]
@@ -649,6 +757,7 @@ async fn a_workspace_whose_sessions_do_not_end_in_time_stays_and_ends_when_i_ask
         let remove = RemoveWorkspace {
             workspace: workspace.clone(),
             consent: Consent::default(),
+            caller: None,
         };
         let answer = daemon.client.remove_workspace(remove).await;
         answer.expect("answered")
@@ -665,6 +774,7 @@ async fn a_workspace_whose_sessions_do_not_end_in_time_stays_and_ends_when_i_ask
         Err(EndWorkspaceError::NotEnded {
             workspace: workspace.clone(),
             reason: "what runs there did not end within 200ms".into(),
+            worktrees: vec![],
         })
     );
     assert_eq!(left, 1);
@@ -1000,6 +1110,7 @@ async fn a_merge_is_asked_for_once_and_a_forge_that_does_not_answer_holds_up_an_
         let answer = daemon.client.remove_workspace(RemoveWorkspace {
             workspace: started.address.clone(),
             consent: Consent::default(),
+            caller: None,
         });
         answer.await.expect("answered")
     };
@@ -1032,4 +1143,209 @@ async fn a_merge_is_asked_for_once_and_a_forge_that_does_not_answer_holds_up_an_
             pull_request: 12
         }]
     );
+}
+
+#[tokio::test]
+async fn a_discovered_worktree_and_a_whole_clone_are_removed_with_the_sessions_that_are_named() {
+    let machine = Machine::default();
+    machine.disk.checkouts.put(by_hand());
+    let by_hand = by_hand().path;
+    held(&machine.others).insert(by_hand.join("docs"), "docs".into());
+    *held(&machine.disk.left_behind) = Some(LeftBehind {
+        path: "/git/kp/.main.cloning-x1Yz".into(),
+        reason: "Permission denied".into(),
+    });
+    let daemon = Daemon::of_kp(machine).await;
+    let remove = |end_sessions| {
+        daemon.client.remove_worktree(RemoveWorktree {
+            path: by_hand.clone(),
+            lose_work: BTreeSet::new(),
+            end_sessions,
+        })
+    };
+
+    let occupied = remove(BTreeSet::new()).await.expect("answered");
+    let still_there = held(&daemon.machine.others).len();
+    let removed = remove(["docs".into()].into()).await;
+    let removed = removed.expect("answered").expect("removed");
+    let clone = daemon
+        .client
+        .remove_clone(RemoveClone {
+            path: "/git/kp/main".into(),
+            lose_work: BTreeSet::new(),
+            end_sessions: BTreeSet::new(),
+        })
+        .await
+        .expect("answered")
+        .expect("removed");
+
+    assert_eq!(still_there, 1, "a refusal ends nothing");
+    assert!(held(&daemon.machine.others).is_empty());
+    assert_eq!(
+        occupied,
+        Err(
+            komrade_workspaces_client::RemoveWorktreeError::HoldsSessions {
+                path: by_hand.clone(),
+                sessions: vec![SessionThere {
+                    id: "docs".into(),
+                    terminal: "docs".into(),
+                }],
+            }
+        )
+    );
+    assert_eq!(removed.path, by_hand);
+    assert_eq!(clone.path, Path::new("/git/kp/main"));
+    let left = clone.left.expect("not all of it could be deleted");
+    assert_eq!(left.path, Path::new("/git/kp/.main.cloning-x1Yz"));
+    daemon
+        .once(|tree| tree.factories[0].contents.discovered.is_empty())
+        .await;
+}
+
+#[tokio::test]
+async fn a_record_that_cannot_be_read_is_shown_until_it_is_forgotten() {
+    let broken: WorkspaceAddress = "kp/broken".parse().expect("an address");
+    let machine = Machine::default();
+    machine
+        .stores
+        .workspaces()
+        .break_one(core::UnreadableWorkspace {
+            address: broken.clone(),
+            directory: None,
+            reason: "it is no document".into(),
+        });
+    let daemon = Daemon::of_kp(machine).await;
+
+    let shown = daemon.client.tree().await.expect("the tree").factories[0]
+        .contents
+        .unreadable
+        .clone();
+    let forgotten = daemon
+        .client
+        .forget_workspace(ForgetWorkspace {
+            workspace: broken.clone(),
+        })
+        .await
+        .expect("answered")
+        .expect("forgotten");
+
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].address, broken);
+    assert_eq!(shown[0].reason, "it is no document");
+    assert_eq!(forgotten.workspace, broken);
+    daemon
+        .once(|tree| tree.factories[0].contents.unreadable.is_empty())
+        .await;
+    let kept = daemon.machine.stores.workspaces();
+    let kept = kept.load(&"kp".parse().expect("a name")).await;
+    assert!(kept.expect("loaded").retired.contains(&broken));
+}
+
+#[tokio::test]
+async fn a_clone_is_no_workspace_any_more_once_its_factory_is_removed() {
+    let daemon = Daemon::of_kp(Machine::default()).await;
+    let adopted = daemon.adopt("/git/kp/main").await.expect("adopted");
+    let name: komrade_kernel::FactoryName = "kp".parse().expect("a factory name");
+
+    let left = daemon.workspaces.left_in(&name).await;
+    daemon.workspaces.factory_removed(name);
+    daemon.workspaces.state_factories(vec![]);
+    daemon.once(|tree| tree.factories.is_empty()).await;
+    daemon
+        .workspaces
+        .state_factories(vec![factory("kp", &[DOCS])]);
+    let again = daemon
+        .once(|tree| {
+            tree.factories
+                .iter()
+                .any(|kp| kp.status == FactoryStatus::Ready)
+        })
+        .await;
+
+    assert_eq!(left.expect("answered"), Ok(BTreeSet::new()));
+    assert_eq!(adopted.address.to_string(), "kp/main");
+    let contents = &again.factories[0].contents;
+    assert_eq!(contents.workspaces, []);
+    assert_eq!(contents.discovered.len(), 1, "it stays on its disk");
+    let adopted_again = daemon.adopt("/git/kp/main").await.expect("adopted again");
+    assert_eq!(adopted_again.address, adopted.address);
+}
+
+/// The build directories once they are what `is_it` looks for.
+async fn sizes_once(
+    stream: &mut BuildDirectoriesStream,
+    is_it: impl Fn(&BuildSizes) -> bool,
+) -> BuildSizes {
+    let mut sizes = BuildSizes::default();
+    let becomes_it = async {
+        loop {
+            match stream.next().await.expect("the stream goes on") {
+                StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
+                    sizes = snapshot.state;
+                }
+                StreamMessage::Change(change) => sizes.apply(change.change),
+            }
+            if is_it(&sizes) {
+                return;
+            }
+        }
+    };
+    let in_time = tokio::time::timeout(LONG_ENOUGH, becomes_it).await;
+    assert!(in_time.is_ok(), "the sizes are something else: {sizes:?}");
+    sizes
+}
+
+#[tokio::test]
+async fn build_directories_are_measured_while_somebody_looks_and_again_once_they_are_cleaned() {
+    let main = Path::new("/git/kp/main");
+    let machine = Machine::default();
+    machine.disk.checkouts.build_in(main, 5);
+    held(&machine.disk.with_a_repository).insert(main.join("target"));
+    let daemon = Daemon::of_kp(machine).await;
+    let of = |factory: &str| InFactory {
+        factory: factory.parse().expect("a factory name"),
+    };
+    let clean = |path: &Path| {
+        let path = path.to_path_buf();
+        daemon
+            .client
+            .clean_build_directories(CleanBuildDirectories { path })
+    };
+
+    let while_nobody_looked = *held(&daemon.machine.disk.measured);
+    let kp = of("kp");
+    let mut stream = daemon
+        .client
+        .follow_build_directories(&kp)
+        .await
+        .expect("followed");
+    let is = |bytes| {
+        move |sizes: &BuildSizes| {
+            let [size] = sizes.worktrees.as_slice() else {
+                return false;
+            };
+            size.path == main && size.bytes == bytes
+        }
+    };
+    sizes_once(&mut stream, is(5)).await;
+    let cleaned = clean(main).await.expect("answered").expect("cleaned");
+    sizes_once(&mut stream, is(0)).await;
+    let elsewhere = clean(Path::new("/git/elsewhere")).await.expect("answered");
+
+    assert_eq!(while_nobody_looked, 0);
+    assert_eq!(cleaned.bytes, 5);
+    assert_eq!(cleaned.kept, [main.join("target")]);
+    assert_eq!(
+        elsewhere,
+        Err(CleanBuildDirectoriesError::UnknownWorktree {
+            path: "/git/elsewhere".into()
+        })
+    );
+    let mut unknown = daemon
+        .client
+        .follow_build_directories(&of("nowhere"))
+        .await
+        .expect("followed");
+    let ended = unknown.next().await.expect_err("no such factory");
+    assert!(matches!(*ended, SubjectStreamError::NotKnown));
 }

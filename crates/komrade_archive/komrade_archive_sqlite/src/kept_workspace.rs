@@ -170,6 +170,16 @@ pub(crate) fn read(
     })
 }
 
+/// The directory that `document` says, also when it is no workspace that this build reads.
+pub(crate) fn directory(document: &str) -> Option<WorkspaceDir> {
+    #[derive(Deserialize)]
+    struct Placed {
+        directory: String,
+    }
+    let placed: Placed = serde_json::from_str(document).ok()?;
+    WorkspaceDir::new(Path::new(&placed.directory)).ok()
+}
+
 #[derive(Serialize, Deserialize)]
 struct KeptWorkspace {
     #[serde(skip_serializing_if = "Option::is_none")]

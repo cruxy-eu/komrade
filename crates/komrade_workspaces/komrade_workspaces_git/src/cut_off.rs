@@ -466,7 +466,7 @@ fn if_there<T>(read: Result<T>) -> Result<Option<T>> {
 }
 
 /// `path` with no symbolic link in the part of it that is there.
-fn real(path: &Path) -> PathBuf {
+pub(crate) fn real(path: &Path) -> PathBuf {
     path.canonicalize()
         .unwrap_or_else(|_| match (path.parent(), path.file_name()) {
             (Some(parent), Some(name)) => real(parent).join(name),

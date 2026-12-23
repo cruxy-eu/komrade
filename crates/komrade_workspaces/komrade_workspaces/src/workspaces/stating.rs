@@ -4,10 +4,11 @@ use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{FactoryName, WorkspaceAddress};
 
 use super::{
-    Answer, Factory, NotReady, Output, Request, StartWorkspaceError, Workspaces, WorkspacesEvent,
+    Answer, Factory, Kept, NotReady, Output, Request, StartWorkspaceError, Workspaces,
+    WorkspacesEvent,
 };
 use crate::discovered::{self, WorktreeKind};
-use crate::tree::{Contents, FactoryStatus, FactoryTree, ListedWorkspace, Tree};
+use crate::tree::{Contents, FactoryStatus, FactoryTree, ListedUnreadable, ListedWorkspace, Tree};
 use crate::workspace::{Unfinished, Workspace};
 
 impl Workspaces {
@@ -23,6 +24,13 @@ impl Workspaces {
             })
             .collect();
         for listed in &mut factories {
+            for unreadable in self.unreadable_in(&listed.name) {
+                listed
+                    .contents
+                    .within(&unreadable.address.folders)
+                    .unreadable
+                    .push(unreadable);
+            }
             for workspace in self.of_factory(&listed.name) {
                 listed
                     .contents
@@ -45,6 +53,27 @@ impl Workspaces {
         let mut outside: Vec<_> = self.outside().cloned().collect();
         outside.sort_by(|one, other| one.path.cmp(&other.path));
         Tree { factories, outside }
+    }
+
+    /// The workspaces of `factory` whose records cannot be read, by their addresses.
+    fn unreadable_in(&self, factory: &FactoryName) -> Vec<ListedUnreadable> {
+        let Some(Factory {
+            stated,
+            kept: Kept::Loaded { unreadable, .. },
+            ..
+        }) = self.factories.get(factory)
+        else {
+            return Vec::new();
+        };
+        let listed = unreadable.iter().map(|(address, it)| ListedUnreadable {
+            address: address.clone(),
+            directory: stated
+                .directory
+                .as_deref()
+                .map(|directory| it.directory.below(directory)),
+            reason: it.reason.clone(),
+        });
+        listed.collect()
     }
 
     /// `workspace` with what is known of it and not kept.
@@ -141,14 +170,16 @@ impl Workspaces {
     /// `request` with the name of a factory wherever it has an alias of one.
     pub(super) fn by_name(&self, mut request: Request) -> Request {
         match &mut request {
-            Request::Adopt { .. } => {}
+            Request::Adopt { .. } | Request::Remove { .. } => {}
             Request::Start(asked) => {
                 self.name_factory(&mut asked.factory);
                 if let Some(parent) = &mut asked.parent {
                     self.name_factory(&mut parent.factory);
                 }
             }
-            Request::End { workspace, .. } | Request::Finish { workspace } => {
+            Request::End { workspace, .. }
+            | Request::Finish { workspace }
+            | Request::Forget { workspace } => {
                 self.name_factory(&mut workspace.factory);
             }
         }

@@ -1,13 +1,16 @@
 //! What workspaces say over the control plane, as types of its own.
 //!
 //! The feature `workspaces` serves the tree of every factory as its live state, and starts, adopts, archives and
-//! removes workspaces.
+//! removes workspaces. It also removes worktrees and clones that are no workspace, and cleans build directories.
 //!
 //! | Type | Is |
 //! |---|---|
 //! | [`Workspaces`] | The feature, as the types that travel for it. |
 //! | [`WorkspacesOperation`] | Every operation of workspaces, as one value. |
 //! | [`StartWorkspace`], [`AdoptWorktree`], [`ArchiveWorkspace`], [`RemoveWorkspace`] | The operations, each answered with the [`Workspace`] it is about. |
+//! | [`ForgetWorkspace`] | Drops the record of a workspace that cannot be read. |
+//! | [`RemoveWorktree`], [`RemoveClone`] | Remove a worktree, or a whole clone, that is no workspace. |
+//! | [`CleanBuildDirectories`], [`BuildDirectories`] | Removes the build directories of a worktree, and the subject that says how much disk they take. |
 //! | [`Tree`], [`TreeChange`] | The live state, and what one part of it is now. |
 //!
 //! ```
@@ -27,24 +30,29 @@
 //! );
 //! ```
 
+mod build;
 mod operation;
 mod tree;
 
 use komrade_control_api::Feature;
 
+pub use build::{BuildDirectories, BuildSize, BuildSizeChange, BuildSizes, InFactory};
 /// The names that workspaces speak of, which their types carry.
 pub use komrade_kernel::{
     BranchName, FactoryName, FolderName, MachineName, Repository, WorkspaceAddress, WorkspaceName,
 };
 pub use operation::{
-    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, Consent, EndWorkspaceError, Ended,
-    FirstSession, MergedAt, MergedWorktree, NestedRepository, NestedWork, Placement,
-    RemoveWorkspace, StartWorkspace, StartWorkspaceError, ToGiveUp, Unknown, WorkToLose,
-    WorkspacesOperation,
+    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, Caller, CleanBuildDirectories,
+    CleanBuildDirectoriesError, Cleaned, Consent, EndWorkspaceError, Ended, FilesLeft,
+    FirstSession, ForgetWorkspace, ForgetWorkspaceError, Forgotten, LeftBehind, Lobby, MergedAt,
+    MergedWorktree, NestedRepository, NestedWork, Placement, RemoveClone, RemoveWorkspace,
+    RemoveWorktree, RemoveWorktreeError, Removed, SessionThere, StartWorkspace,
+    StartWorkspaceError, ToGiveUp, Unknown, WorkToLose, WorkspacesOperation,
 };
 pub use tree::{
     Contents, Discovered, FactoryStatus, FactoryTree, Folder, Timestamp, Tree, TreeChange,
-    Unfinished, UnfinishedWork, Workspace, WorkspaceRepository, Worktree, WorktreeKind,
+    Unfinished, UnfinishedWork, UnreadableWorkspace, Workspace, WorkspaceRepository, Worktree,
+    WorktreeKind,
 };
 
 /// Workspaces, as a feature of the control plane: `/api/workspaces/operations` and `/api/workspaces/stream`.

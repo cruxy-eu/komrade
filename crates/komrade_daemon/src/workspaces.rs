@@ -3,16 +3,22 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Arc;
 
+use komrade_control_server::FeatureServer;
 use komrade_fleet::{FactoryWorkspaces, FactoryWorkspacesError, FleetDirectory};
-use komrade_kernel::{FactoryName, WorkspaceAddress};
+use komrade_kernel::{FactoryName, SessionId, WorkspaceAddress};
 use komrade_review::{ChangeId, CommitId, MergedAt as ReviewSays};
 use komrade_review_server::ReviewServer;
-use komrade_sessions_api::{Place, StartSession};
+use komrade_sessions_api::{
+    self as sessions_api, EndSession, Place, SessionList, SessionsOperation, StartSession,
+    TerminalState,
+};
+use komrade_sessions_server::{SessionsContext, SessionsServer};
 use komrade_workspaces::{
-    BranchAt, Contents, EnrollError, FirstSession, HubFactory, MergedAt, Merges, Occupants,
-    Premises, Tree, VacateError, Workspace,
+    BranchAt, Caller, Contents, EnrollError, FirstSession, HubFactory, MergedAt, Merges, Occupant,
+    Occupants, Premises, ReadOccupantsError, Tree, VacateError, Workspace,
 };
 
 use crate::control::Mounted;
@@ -82,6 +88,7 @@ impl Occupants for SessionsInWorkspaces {
         &self,
         workspace: &WorkspaceAddress,
         premises: &Premises,
+        caller: Option<&Caller>,
     ) -> Result<(), VacateError> {
         let Some(sessions) = self.0.sessions.get() else {
             let reason = NO_SESSIONS.to_owned();
@@ -89,9 +96,112 @@ impl Occupants for SessionsInWorkspaces {
         };
         let places = places_of(workspace, premises.directory.as_ref(), &premises.of_others);
         let going = premises.worktrees.clone();
-        let vacated = sessions.vacate(workspace, places, going).await;
+        let vacated = sessions
+            .vacate(workspace, places, going, caller.and_then(caller_in))
+            .await;
         vacated.map_err(|error| VacateError {
             reason: error.reason,
+        })
+    }
+
+    async fn within(&self, directory: &Path) -> Result<BTreeSet<Occupant>, ReadOccupantsError> {
+        let there = self.sessions_in(directory).await;
+        there.map_err(|reason| ReadOccupantsError { reason })
+    }
+
+    async fn end(&self, directory: &Path, named: &BTreeSet<SessionId>) -> Result<(), VacateError> {
+        let not_ended = |reason| VacateError { reason };
+        let there = self.sessions_in(directory).await.map_err(not_ended)?;
+        if let Some(other) = there.iter().find(|it| !named.contains(&it.id)) {
+            let reason = format!("the session `{}` is there too", other.name);
+            return Err(not_ended(reason));
+        }
+        let Some(sessions) = self.0.served_sessions.get() else {
+            return Err(not_ended(NO_SESSIONS.to_owned()));
+        };
+        for session in there {
+            sessions.end(session.id).await;
+        }
+        let left = self.sessions_in(directory).await.map_err(not_ended)?;
+        match left.first() {
+            None => Ok(()),
+            Some(left) => Err(not_ended(format!(
+                "the session `{}` did not end",
+                left.name
+            ))),
+        }
+    }
+}
+
+/// Who asks, as the sessions name them. Nobody is in a tmux session whose name no such session has.
+fn caller_in(caller: &Caller) -> Option<sessions_api::Caller> {
+    let terminal = sessions_api::TerminalName::new(&caller.terminal);
+    let terminal = terminal
+        .inspect_err(
+            |error| tracing::warn!(%error, "whoever ends a workspace is in no tmux session"),
+        )
+        .ok()?;
+    Some(sessions_api::Caller {
+        terminal,
+        lobby: sessions_api::Lobby {
+            command: caller.lobby.command.clone(),
+            directory: caller.lobby.directory.clone(),
+        },
+    })
+}
+
+impl SessionsInWorkspaces {
+    /// The sessions in `directory`, or in one in it, or why they are not known.
+    async fn sessions_in(&self, directory: &Path) -> Result<BTreeSet<Occupant>, String> {
+        let sessions = self.0.served_sessions.get().ok_or(NO_SESSIONS)?;
+        let list = sessions
+            .list()
+            .await
+            .ok_or("the sessions could not be listed")?;
+        let directory = directory.to_path_buf();
+        tokio::task::spawn_blocking(move || sessions_within(&list, &directory))
+            .await
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// The sessions of `list` in `directory`, or in one in it: also one whose tmux session is down, which starts there
+/// again.
+fn sessions_within(list: &SessionList, directory: &Path) -> BTreeSet<Occupant> {
+    let resolved = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.into());
+    let within = resolved(directory);
+    list.sessions
+        .iter()
+        .filter(|session| session.state != TerminalState::Gone)
+        .filter(|session| resolved(&session.directory).starts_with(&within))
+        .map(|session| Occupant {
+            id: session.id.clone(),
+            name: session.terminal.clone(),
+        })
+        .collect()
+}
+
+type Answered<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// The feature `sessions` as this daemon serves it, over whichever context.
+pub(crate) trait ServedSessions: Send + Sync {
+    /// The sessions as they are now, or none when they cannot be listed.
+    fn list(&self) -> Answered<'_, Option<SessionList>>;
+
+    /// Ends the session `id`, as a client would have it ended. Its directory stays.
+    fn end(&self, id: SessionId) -> Answered<'_, ()>;
+}
+
+impl<C: SessionsContext> ServedSessions for SessionsServer<C> {
+    fn list(&self) -> Answered<'_, Option<SessionList>> {
+        Box::pin(async { Some(self.snapshot().await.ok()?.state) })
+    }
+
+    fn end(&self, id: SessionId) -> Answered<'_, ()> {
+        Box::pin(async {
+            let end = SessionsOperation::EndSession(EndSession { id, caller: None });
+            let reply = self.carry_out(end).await;
+            tracing::debug!(?reply, "a session was to end with its worktree");
         })
     }
 }
@@ -165,6 +275,14 @@ pub(crate) fn places(tree: &Tree) -> BTreeMap<PathBuf, Place> {
                     &listed.of_others,
                 ));
             }
+        }
+        // What is there is not known, so nobody may take it for a free worktree.
+        for unreadable in &contents.unreadable {
+            places.extend(places_of(
+                &unreadable.address,
+                unreadable.directory.as_ref(),
+                &[],
+            ));
         }
         for discovered in &contents.discovered {
             let path = discovered.worktree.path.clone();
@@ -242,8 +360,8 @@ mod tests {
     #[test]
     fn the_place_of_a_directory_is_the_workspace_that_is_there_and_an_archived_one_is_nowhere() {
         use komrade_workspaces::{
-            Discovered, FactoryStatus, FactoryTree, Folder, FoundWorktree, ListedWorkspace,
-            Placement, WorkspaceDir, WorktreeKind,
+            Discovered, FactoryStatus, FactoryTree, Folder, FoundWorktree, ListedUnreadable,
+            ListedWorkspace, Placement, WorkspaceDir, WorktreeKind,
         };
         let kept = |address: &str| Workspace {
             metadata: Workspace::with_worktrees(),
@@ -283,6 +401,11 @@ mod tests {
         let in_folder = Contents {
             workspaces: vec![listed(kept("kp/0.19/main"), Some("/git/kp/0.19/main"))],
             discovered: vec![nested],
+            unreadable: vec![ListedUnreadable {
+                address: "kp/0.19/broken".parse().unwrap(),
+                directory: Some("/git/kp/0.19/broken".into()),
+                reason: "it is no document".into(),
+            }],
             folders: vec![],
         };
         // It was cut off while it was made, and somebody else's checkout is where it was to be.
@@ -301,6 +424,7 @@ mod tests {
                         in_the_way,
                     ],
                     discovered: vec![],
+                    unreadable: vec![],
                     folders: vec![Folder {
                         name: "0.19".parse().unwrap(),
                         contents: in_folder,
@@ -311,11 +435,15 @@ mod tests {
         };
 
         let workspace = "kp/0.19/main".parse().unwrap();
+        let unreadable = Place::Workspace {
+            workspace: "kp/0.19/broken".parse().unwrap(),
+        };
         assert_eq!(
             places(&tree),
             BTreeMap::from([
                 ("/git/kp/0.19/main".into(), Place::Workspace { workspace }),
                 ("/git/kp/0.19/main/nested".into(), Place::Free),
+                ("/git/kp/0.19/broken".into(), unreadable),
                 ("/git/kp/fix-links".into(), Place::Free),
             ])
         );

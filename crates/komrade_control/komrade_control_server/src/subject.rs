@@ -4,6 +4,9 @@ use komrade_control_api::{Snapshot, Subject};
 
 use crate::{SubjectPublisher, SubjectSnapshotError};
 
+/// The live state of a subject, or why a feature gives none.
+pub type SubjectSnapshotResult<S> = exn::Result<Snapshot<S>, SubjectSnapshotError>;
+
 /// The three things a feature gives the control server to serve the stream of every subject of one kind.
 ///
 /// | The feature gives | The control server does with it |

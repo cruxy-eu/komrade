@@ -7,9 +7,10 @@ license.workspace = true
 rust-version.workspace = true
 description = "The one task that owns the workspaces in a daemon, and their feature on komrade's control plane"
 
-# The module that maps workspaces to the wire, and never waits: `cargo xtask sans-io` holds it to that.
+# The modules that map workspaces to the wire and choose what is measured, and never wait: `cargo xtask sans-io` holds
+# them to that.
 [package.metadata.komrade]
-sans_io_modules = ["wire"]
+sans_io_modules = ["sizes", "wire"]
 
 [dependencies]
 chrono.workspace = true

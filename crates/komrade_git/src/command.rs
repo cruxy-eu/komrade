@@ -1,8 +1,9 @@
 //! Shared git command execution utilities.
 
 use crate::{CommitsAt, GitError, HeadCommit, UnpushedCommits};
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::path::PathBuf;
@@ -169,15 +170,39 @@ pub fn unpushed_commits(worktree_path: &Path) -> Result<CommitsAt, GitError> {
 
 /// The commits of the clone at `path` that are on no remote, whatever holds them: a branch, HEAD, a stash or a tag.
 pub fn unpushed_in_clone(path: &Path) -> Result<UnpushedCommits, GitError> {
+    unpushed_in(path, &[])
+}
+
+/// The same in the git directory at `path` itself, and in those of its submodules that it keeps. No worktree has to be
+/// there.
+pub fn unpushed_in_git_directory(path: &Path) -> Result<UnpushedCommits, GitError> {
+    let mut commits = unpushed_in(path, ITSELF)?;
+    for submodule in submodules_kept_in(path)? {
+        commits += unpushed_in(&submodule, ITSELF)?;
+    }
+    Ok(commits)
+}
+
+/// Has git take the directory it runs in as the git directory. The one of a submodule names a worktree, which git would
+/// go to first, and which may be gone.
+const ITSELF: &[&str] = &["--git-dir=.", "--work-tree=."];
+
+/// What git writes for `args` in the git directory at `path` itself, as [`output_in`] does for a repository.
+pub fn output_in_git_directory(path: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
+    output_in(path, &[ITSELF, args].concat())
+}
+
+/// The commits that are on no remote in the repository that git finds at `path` with `options`.
+fn unpushed_in(path: &Path, options: &[&str]) -> Result<UnpushedCommits, GitError> {
     let count = |held: &[&str]| -> Result<usize, GitError> {
         let commits = output_in(
             path,
-            &[&["rev-list"], held, &["--not", "--remotes"]].concat(),
+            &[options, &["rev-list"], held, &["--not", "--remotes"]].concat(),
         )?;
         Ok(commits.iter().filter(|byte| **byte == b'\n').count())
     };
     let all = count(&["--all"])?;
-    if all == 0 || output_in(path, &["remote"])?.is_empty() {
+    if all == 0 || output_in(path, &[options, &["remote"]].concat())?.is_empty() {
         return Ok(UnpushedCommits {
             unpushed: all,
             only_tagged: 0,
@@ -190,27 +215,86 @@ pub fn unpushed_in_clone(path: &Path) -> Result<UnpushedCommits, GitError> {
     })
 }
 
-/// The commits that are on no remote, as [`unpushed_in_clone`] counts them, in each repository that the index of the checkout at `path` links
-/// to, and in those of theirs.
+/// The commits that are on no remote, as [`unpushed_in_clone`] counts them, in each repository that the index of the
+/// checkout at `path` links to, in those of theirs, and in each that git keeps of a submodule that is not checked out:
+/// it was deinitialised, or another commit has it.
 ///
 /// `git submodule` fails on a link that `.gitmodules` does not name, as of a repository that was added as it is.
 pub fn unpushed_in_submodules(path: &Path) -> Result<UnpushedCommits, GitError> {
-    let index = output_in(path, &["ls-files", "--stage", "-z"])?;
-    let links = index.split(|byte| *byte == 0).filter_map(|entry| {
-        let of_link = entry.strip_prefix(b"160000 ")?;
-        let tab = of_link.iter().position(|byte| *byte == b'\t')?;
-        Some(path.join(OsStr::from_bytes(of_link.get(tab + 1..)?)))
-    });
-    let mut commits = UnpushedCommits::default();
-    for link in links {
-        // Without a `.git` nothing was checked out there, and a symbolic link leads to a repository that stays.
-        if link.is_symlink() || !link.join(".git").exists() {
-            continue;
+    let mut clones = BTreeSet::new();
+    let mut checkouts = vec![path.to_path_buf()];
+    while let Some(checkout) = checkouts.pop() {
+        let git_directory = git_directory_of(&checkout)?;
+        clones.extend(submodules_kept_in(&git_directory)?);
+        if checkout != path {
+            clones.insert(git_directory);
         }
-        commits += unpushed_in_clone(&link)?;
-        commits += unpushed_in_submodules(&link)?;
+        let index = output_in(&checkout, &["ls-files", "--stage", "-z"])?;
+        let links = index.split(|byte| *byte == 0).filter_map(|entry| {
+            let of_link = entry.strip_prefix(b"160000 ")?;
+            let tab = of_link.iter().position(|byte| *byte == b'\t')?;
+            Some(checkout.join(OsStr::from_bytes(of_link.get(tab + 1..)?)))
+        });
+        // Without a `.git` nothing is checked out there, and a symbolic link leads to a repository that stays.
+        checkouts.extend(links.filter(|link| !link.is_symlink() && link.join(".git").exists()));
+    }
+    let mut commits = UnpushedCommits::default();
+    for clone in clones {
+        commits += unpushed_in(&clone, ITSELF)?;
     }
     Ok(commits)
+}
+
+/// The git directory of the checkout at `path`, with no symbolic link in it.
+fn git_directory_of(path: &Path) -> Result<PathBuf, GitError> {
+    let output = output_in(path, &["rev-parse", "--absolute-git-dir"])?;
+    let directory = output.strip_suffix(b"\n").unwrap_or(&output);
+    Ok(PathBuf::from(OsStr::from_bytes(directory)))
+}
+
+/// The git directories of submodules in the one at `git_directory`: of its own checkout, of its linked worktrees, and of
+/// the submodules in those, whether they are checked out or not.
+pub fn submodules_kept_in(git_directory: &Path) -> Result<BTreeSet<PathBuf>, GitError> {
+    let mut kept = BTreeSet::new();
+    let mut git_directories = vec![git_directory.to_path_buf()];
+    while let Some(directory) = git_directories.pop() {
+        let of_worktrees = directories_in(&directory.join("worktrees"))?;
+        let mut to_search: Vec<_> = of_worktrees.iter().map(|it| it.join("modules")).collect();
+        to_search.push(directory.join("modules"));
+        while let Some(directory) = to_search.pop() {
+            // One of the two is enough: git says what is wrong with one that is not whole. The name of a submodule may
+            // have several parts, each a directory.
+            let is_one =
+                directory.join("HEAD").is_file() || directory.join("objects/pack").is_dir();
+            if is_one {
+                git_directories.push(directory.clone());
+                kept.insert(directory);
+            } else {
+                to_search.extend(directories_in(&directory)?);
+            }
+        }
+    }
+    Ok(kept)
+}
+
+/// The directories in the one at `path`. None when nothing is there.
+fn directories_in(path: &Path) -> Result<Vec<PathBuf>, GitError> {
+    let read = || -> std::io::Result<Vec<PathBuf>> {
+        let mut directories = Vec::new();
+        for entry in std::fs::read_dir(path)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                directories.push(entry.path());
+            }
+        }
+        Ok(directories)
+    };
+    match read() {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+        read => {
+            read.map_err(|error| GitError::CommandError(format!("`{}`: {error}", path.display())))
+        }
+    }
 }
 
 fn lines_of(worktree_path: &Path, args: &[&str]) -> Result<usize, GitError> {

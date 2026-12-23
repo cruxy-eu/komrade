@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use backon::{ExponentialBuilder, Retryable};
-use komrade_sessions_api::{Place, StartSession, WorkspaceAddress};
+use komrade_sessions_api::{Caller, Place, StartSession, WorkspaceAddress};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
@@ -38,6 +38,7 @@ enum Told {
         workspace: WorkspaceAddress,
         places: BTreeMap<PathBuf, Place>,
         going: Vec<PathBuf>,
+        caller: Option<Caller>,
         answer: oneshot::Sender<Result<(), EndAllError>>,
     },
 }
@@ -88,7 +89,7 @@ impl SessionsHandle {
         })
     }
 
-    /// Ends every session of `workspace`, and says when none runs any more:
+    /// Ends every session of `workspace`, the one that `caller` is in last, and says when none runs any more:
     /// see [`SessionsContext::end_all_of`]. When this is dropped while others are done first, none is ended.
     ///
     /// # Errors
@@ -99,12 +100,14 @@ impl SessionsHandle {
         workspace: &WorkspaceAddress,
         places: BTreeMap<PathBuf, Place>,
         going: Vec<PathBuf>,
+        caller: Option<Caller>,
     ) -> Result<(), EndAllError> {
         let (answer, answered) = oneshot::channel();
         self.tell(Told::Vacate {
             workspace: workspace.clone(),
             places,
             going,
+            caller,
             answer,
         });
         answered.await.unwrap_or_else(|_| {
@@ -157,7 +160,7 @@ async fn take<C: SessionsContext>(
             }
             Told::Ended(workspace) => {
                 if let Err(error) = context
-                    .end_all_of(workspace.clone(), BTreeMap::new(), Vec::new())
+                    .end_all_of(workspace.clone(), BTreeMap::new(), Vec::new(), None)
                     .await
                 {
                     tracing::warn!(%workspace, %error, "a session of an ended workspace may still run");
@@ -167,13 +170,14 @@ async fn take<C: SessionsContext>(
                 workspace,
                 places,
                 going,
+                caller,
                 mut answer,
             } => {
                 // Whoever stopped waiting was told that the workspace stays, and asks again.
                 let ended = tokio::select! {
                     biased;
                     () = answer.closed() => continue,
-                    ended = context.end_all_of(workspace, places, going) => ended,
+                    ended = context.end_all_of(workspace, places, going, caller) => ended,
                 };
                 let _ = answer.send(ended);
             }

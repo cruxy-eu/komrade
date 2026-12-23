@@ -317,6 +317,16 @@ Where one differs from a row of the older tables below, it holds, and [what they
 | `komrade_hq` stays a binary of its own, released next to `komrade` for macOS, and `komrade hq` opens it. | It is for macOS alone and brings a graphics stack, and `komrade` runs on Linux and in every session. Tom agreed. | [The CLI](cli.md#the-daemon-and-its-clients) |
 | Pairing moves to the feature `fleet` in step A6, over today's `komrade-net`. | Step A6 removes the API that `komrade machine` calls, and step F1 comes later. Tom agreed. | [Step A6](plan.md#a6-the-clients) |
 
+### By Tom, on 2026-12-23
+
+| Decision | Reason | Spec |
+|---|---|---|
+| The picker's `d` and `D` keep deleting a worktree that nobody adopted, and a whole clone once its name is typed. The control plane has an operation for each. | Tom decided. | [Removing a worktree](domains/workspaces.md#removing-a-worktree) |
+| An adopted clone does not hold `komrade factory rm` back. When only clones are left, the factory goes, komrade forgets them as workspaces, and nothing on a disk is touched. | Tom decided. A clone cannot be archived or removed as a workspace, so its factory could never go. | [Removing a factory](domains/workspaces.md#removing-a-factory) |
+| In a worktree that I adopted, `komrade stop` removes the workspace: the session I am in and every other session of komrade's in it end, and the worktree goes, after a question when work would be lost. In one that I did not adopt it does what it does today. `komrade session rm` and the picker's `d` still end only the session in an adopted one. | Tom decided. | [The life of a workspace](domains/workspaces.md#the-life-of-a-workspace), [the CLI](cli.md) |
+| Once `[projects]` goes, a worktree outside every factory may disappear from the clients. | Tom decided. | [Step A6](plan.md#a6-the-clients) |
+| SQLite in this order: step A6, then a schema version and a backup before a migration for `archive.db`, then the sessions in SQLite with one import of their files, and all of it before step B1. Until then `archive.db` gets new tables or optional fields only. | Tom decided. | [The archive before phase B](plan.md#the-archive-before-phase-b) |
+
 ### What these replace
 
 | An older decision | Now |

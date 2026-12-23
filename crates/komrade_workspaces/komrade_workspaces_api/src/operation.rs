@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 use komrade_control_api::{AnyOperation, Operation};
 use komrade_kernel::{
-    BranchName, FactoryName, FolderName, MachineName, Repository, WorkspaceAddress, WorkspaceName,
+    BranchName, FactoryName, FolderName, MachineName, Repository, SessionId, WorkspaceAddress,
+    WorkspaceName,
 };
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +22,10 @@ pub enum WorkspacesOperation {
     AdoptWorktree(AdoptWorktree),
     ArchiveWorkspace(ArchiveWorkspace),
     RemoveWorkspace(RemoveWorkspace),
+    ForgetWorkspace(ForgetWorkspace),
+    RemoveWorktree(RemoveWorktree),
+    RemoveClone(RemoveClone),
+    CleanBuildDirectories(CleanBuildDirectories),
 }
 
 impl AnyOperation for WorkspacesOperation {
@@ -29,6 +34,10 @@ impl AnyOperation for WorkspacesOperation {
         AdoptWorktree::NAME,
         ArchiveWorkspace::NAME,
         RemoveWorkspace::NAME,
+        ForgetWorkspace::NAME,
+        RemoveWorktree::NAME,
+        RemoveClone::NAME,
+        CleanBuildDirectories::NAME,
     ];
 }
 
@@ -133,6 +142,29 @@ pub struct RemoveWorkspace {
     pub workspace: WorkspaceAddress,
     #[serde(default, skip_serializing_if = "Consent::is_none")]
     pub consent: Consent,
+    /// Who asks, when they are in a tmux session. When it is one of the workspace, it ends after the others, and its
+    /// clients go to the lobby right before that. So they get no answer that comes later: the live state says what
+    /// became of the workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<Caller>,
+}
+
+/// Whoever removes a workspace from inside a tmux session, which they know and the daemon does not.
+///
+/// `{ "terminal": "komrade/fix-inbox/claude", "lobby": { "command": "komrade session pick", "directory": "/home/me" } }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Caller {
+    /// The tmux session they are in.
+    pub terminal: String,
+    pub lobby: Lobby,
+}
+
+/// How the lobby is started when it does not run: the tmux session that my client goes to when the one it shows ends.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lobby {
+    /// What runs in it, as a line for the shell.
+    pub command: String,
+    pub directory: PathBuf,
 }
 
 impl Operation for RemoveWorkspace {
@@ -140,6 +172,143 @@ impl Operation for RemoveWorkspace {
     const NAME: &'static str = "remove-workspace";
     type Answer = Ended;
     type Error = EndWorkspaceError;
+}
+
+/// `forget-workspace`: drop the record of `workspace`, which [cannot be read](crate::UnreadableWorkspace). Its name stays
+/// taken. Nothing on a disk is touched, and no session ends: what is in its directory is discovered from then on.
+///
+/// `{ "operation": "forget-workspace", "workspace": "komrade/fix-inbox" }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgetWorkspace {
+    pub workspace: WorkspaceAddress,
+}
+
+impl Operation for ForgetWorkspace {
+    type Feature = Workspaces;
+    const NAME: &'static str = "forget-workspace";
+    type Answer = Forgotten;
+    type Error = ForgetWorkspaceError;
+}
+
+/// The workspace whose record was dropped.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Forgotten {
+    pub workspace: WorkspaceAddress,
+}
+
+/// `remove-worktree`: remove the discovered linked worktree at `path`, which is no workspace. Its branch stays in its
+/// clone. A clone is refused: `remove-clone` removes that.
+///
+/// `{ "operation": "remove-worktree", "path": "/git/kp/0.19/authz", "lose_work": ["/git/kp/0.19/authz"] }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoveWorktree {
+    /// Its path on the daemon's machine, as the live state says it.
+    pub path: PathBuf,
+    /// Whose work may be lost, as in a [`Consent`]: this worktree, and each repository nested in it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub lose_work: BTreeSet<PathBuf>,
+    /// The sessions there that may end, busy or not. They end once nothing else is in the way, and a session there that
+    /// is not among them holds it back.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub end_sessions: BTreeSet<SessionId>,
+}
+
+impl Operation for RemoveWorktree {
+    type Feature = Workspaces;
+    const NAME: &'static str = "remove-worktree";
+    type Answer = Removed;
+    type Error = RemoveWorktreeError;
+}
+
+/// `remove-clone`: remove the whole discovered clone at `path`, which is no workspace: its checkout, its `.git`, and with
+/// that every branch, stash and tag. A client has me type its name before it asks this.
+///
+/// `{ "operation": "remove-clone", "path": "/git/kp/main", "lose_work": ["/git/kp/main"] }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoveClone {
+    /// Its path on the daemon's machine, as the live state says it.
+    pub path: PathBuf,
+    /// Whose work may be lost, as in a [`Consent`]: this clone, each repository nested in it, and each worktree of it
+    /// that is somewhere else.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub lose_work: BTreeSet<PathBuf>,
+    /// The sessions there that may end, busy or not. They end once nothing else is in the way, and a session there that
+    /// is not among them holds it back.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub end_sessions: BTreeSet<SessionId>,
+}
+
+impl Operation for RemoveClone {
+    type Feature = Workspaces;
+    const NAME: &'static str = "remove-clone";
+    type Answer = Removed;
+    type Error = RemoveWorktreeError;
+}
+
+/// A session in a worktree or a clone that is to be removed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionThere {
+    pub id: SessionId,
+    /// Its tmux session.
+    pub terminal: String,
+}
+
+fn terminals_of(sessions: &[SessionThere]) -> String {
+    let names: Vec<_> = sessions.iter().map(|it| it.terminal.as_str()).collect();
+    names.join(", ")
+}
+
+/// The worktree or the clone that was removed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Removed {
+    pub path: PathBuf,
+    /// The pull request that its commits were merged with, when they are on no remote. Missing otherwise, and for a
+    /// clone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull_request: Option<u64>,
+    /// What is still on the disk of a clone, though nothing is at its path any more. Missing when nothing is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<LeftBehind>,
+}
+
+/// What is left of a clone that was removed, because it could not be deleted.
+///
+/// With `serde`: `{ "path": "/git/kp/.main.cloning-x1Yz", "reason": "Permission denied" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftBehind {
+    /// The hidden directory it is in. The next clone next to it tries to remove that too.
+    pub path: PathBuf,
+    pub reason: String,
+}
+
+/// `clean-build-directories`: remove every `target` and `node_modules` that git ignores in the worktree at `path`, of a
+/// workspace or discovered. Those of a repository nested in it stay, and so does one with a repository in it.
+///
+/// `{ "operation": "clean-build-directories", "path": "/git/kp/main" }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CleanBuildDirectories {
+    /// Its path on the daemon's machine, as the live state says it.
+    pub path: PathBuf,
+}
+
+impl Operation for CleanBuildDirectories {
+    type Feature = Workspaces;
+    const NAME: &'static str = "clean-build-directories";
+    type Answer = Cleaned;
+    type Error = CleanBuildDirectoriesError;
+}
+
+/// What cleaning a worktree gave back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cleaned {
+    /// The worktree.
+    pub path: PathBuf,
+    /// How much disk the build directories took that went.
+    pub bytes: u64,
+    /// The build directories that stay, because another repository or worktree is in them, or because they could not be
+    /// searched for one. Missing when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<PathBuf>,
 }
 
 /// The workspace that ended, as it is then, or as it was last.
@@ -424,6 +593,16 @@ pub enum EndWorkspaceError {
         factory: FactoryName,
         reason: String,
     },
+    /// Nothing of it is removed, because where its worktrees are is not known for sure. `forget-workspace` drops the
+    /// record alone.
+    #[error(
+        "the record of the workspace `{workspace}` cannot be read, so nothing of it was removed. Forgetting the \
+         workspace drops the record, and leaves its directory as it is: {reason}"
+    )]
+    Unreadable {
+        workspace: WorkspaceAddress,
+        reason: String,
+    },
     #[error("the workspace `{workspace}` is on the machine `{machine}`")]
     OnOtherMachine {
         workspace: WorkspaceAddress,
@@ -437,9 +616,9 @@ pub enum EndWorkspaceError {
         workspace: WorkspaceAddress,
         path: PathBuf,
     },
-    /// Asking again ends it, with the [`Consent`] to lose what is at each path of `work`, `nested` and `not_read`, and to
-    /// forget each of `not_found`: all of them, also those that were agreed to. Nothing went, and no session ended,
-    /// unless a worktree was there when all were looked at, and was not found any more when it was to go.
+    /// Asking again ends it, with the [`Consent`] to lose what is at each path of `work`, `nested`, `worktrees` and
+    /// `not_read`, and to forget each of `not_found`: all of them, also those that were agreed to. Nothing went, and no
+    /// session ended, unless a worktree was there when all were looked at, and was not found any more when it was to go.
     #[error("the workspace `{workspace}` did not end. {to_give_up}")]
     ConsentNeeded {
         workspace: WorkspaceAddress,
@@ -458,11 +637,171 @@ pub enum EndWorkspaceError {
     },
     /// The live state says whether its end was begun, and is unfinished. Then its sessions may have ended, asking again
     /// goes on, and so does the next start of the daemon.
-    #[error("the workspace `{workspace}` did not end: {reason}")]
+    #[error(
+        "the workspace `{workspace}` did not end: {reason}{}",
+        still_there(worktrees)
+    )]
     NotEnded {
         workspace: WorkspaceAddress,
         reason: String,
+        /// Its worktrees that were not removed, when one of them stayed: its sessions have ended by then. Missing when
+        /// something else kept the workspace from ending.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        worktrees: Vec<PathBuf>,
     },
+}
+
+fn still_there(worktrees: &[PathBuf]) -> String {
+    if worktrees.is_empty() {
+        return String::new();
+    }
+    let paths: Vec<_> = worktrees
+        .iter()
+        .map(|it| format!("`{}`", it.display()))
+        .collect();
+    format!(
+        ". Its sessions ended, and these worktrees were not removed: {}",
+        paths.join(", ")
+    )
+}
+
+/// Why the record of a workspace was not dropped.
+///
+/// With `serde`: `{ "error": "readable", "workspace": "kp/main" }`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum ForgetWorkspaceError {
+    #[error("there is no workspace `{workspace}`")]
+    UnknownWorkspace { workspace: WorkspaceAddress },
+    /// Asking again a moment later may do.
+    #[error("the workspaces of the factory `{factory}` are still being read")]
+    NotLoaded { factory: FactoryName },
+    #[error("the workspaces of the factory `{factory}` are not known: {reason}")]
+    Unavailable {
+        factory: FactoryName,
+        reason: String,
+    },
+    #[error(
+        "the record of the workspace `{workspace}` can be read: archive or remove the workspace instead"
+    )]
+    Readable { workspace: WorkspaceAddress },
+    #[error("the record of the workspace `{workspace}` is still there: {reason}")]
+    NotForgotten {
+        workspace: WorkspaceAddress,
+        reason: String,
+    },
+}
+
+/// Why a discovered worktree or clone was not removed.
+///
+/// With `serde`: `{ "error": "is-clone", "path": "/git/kp/main" }`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum RemoveWorktreeError {
+    #[error("no worktree was found at `{}`", path.display())]
+    UnknownWorktree { path: PathBuf },
+    /// It may be there: `path` is it, or a directory around it.
+    #[error("`{}` cannot be read: {reason}", path.display())]
+    NotRead { path: PathBuf, reason: String },
+    #[error("`{}` is below the directory of no factory", path.display())]
+    NoFactory { path: PathBuf },
+    /// Asking again a moment later may do.
+    #[error("the workspaces of the factory `{factory}` are still being read")]
+    NotLoaded { factory: FactoryName },
+    /// Without them, it is not known whether it is one.
+    #[error("the workspaces of the factory `{factory}` are not known: {reason}")]
+    Unavailable {
+        factory: FactoryName,
+        reason: String,
+    },
+    #[error("`{}` is the workspace `{workspace}`: remove that instead", path.display())]
+    IsWorkspace {
+        path: PathBuf,
+        workspace: WorkspaceAddress,
+    },
+    /// The whole clone goes only when that is what is asked for.
+    #[error("`{}` is a whole clone, and no worktree of one", path.display())]
+    IsClone { path: PathBuf },
+    #[error("`{}` is a worktree, and no clone", path.display())]
+    IsNoClone { path: PathBuf },
+    /// No consent covers another workspace: that one is removed first.
+    #[error("the workspace `{workspace}` would go with `{}`, or lose its clone: remove that one first", path.display())]
+    HoldsWorkspace {
+        path: PathBuf,
+        workspace: WorkspaceAddress,
+    },
+    /// Not each of these may end, and none did. Asking again removes it, with the `id` of each in `end_sessions`.
+    #[error("these sessions are in `{}`: {}", path.display(), terminals_of(sessions))]
+    HoldsSessions {
+        path: PathBuf,
+        /// Every session there, also those that were in `end_sessions`.
+        sessions: Vec<SessionThere>,
+    },
+    /// Nothing went. Asking again removes it, with each path of `work`, `nested`, `not_read` and `worktrees` in
+    /// `lose_work`: all of them, also those that were there already.
+    #[error("`{}` was not removed. {}", path.display(), to_give_up)]
+    ConsentNeeded {
+        path: PathBuf,
+        /// What would be lost. Nothing of it is `not_found`.
+        #[serde(flatten)]
+        to_give_up: Box<ToGiveUp>,
+    },
+    #[error("`{}` was not removed: {reason}{}", path.display(), by_then(ended, *files))]
+    NotRemoved {
+        path: PathBuf,
+        reason: String,
+        /// The sessions there that ended before that. Missing when none did.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        ended: Vec<SessionThere>,
+        /// Missing when every file is there.
+        #[serde(default, skip_serializing_if = "FilesLeft::is_all")]
+        files: FilesLeft,
+    },
+}
+
+/// What became of the files of a worktree or a clone that was not removed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FilesLeft {
+    #[default]
+    All,
+    /// Some may be gone. Asking again goes on.
+    MaybeNotAll,
+}
+
+impl FilesLeft {
+    fn is_all(&self) -> bool {
+        *self == Self::All
+    }
+}
+
+/// What had happened by the time that a removal failed.
+fn by_then(ended: &[SessionThere], files: FilesLeft) -> String {
+    let mut text = String::new();
+    if !ended.is_empty() {
+        text.push_str(&format!(
+            ". These sessions had ended by then: {}",
+            terminals_of(ended)
+        ));
+    }
+    if files == FilesLeft::MaybeNotAll {
+        text.push_str(". Some of its files may be gone: ask again to go on");
+    }
+    text
+}
+
+/// Why the build directories of a worktree were not cleaned.
+///
+/// With `serde`: `{ "error": "unknown-worktree", "path": "/git/kp/main" }`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum CleanBuildDirectoriesError {
+    /// Only one that the live state lists is cleaned.
+    #[error("no worktree was found at `{}`", path.display())]
+    UnknownWorktree { path: PathBuf },
+    /// Some may be gone.
+    #[error("the build directories of `{}` were not all removed: {reason}", path.display())]
+    NotCleaned { path: PathBuf, reason: String },
 }
 
 /// The place of a worktree of which something is not known: `reason` says why.
@@ -481,6 +820,10 @@ pub struct ToGiveUp {
     /// Every other repository in the worktrees, by its path.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nested: Vec<NestedRepository>,
+    /// Each worktree somewhere else that would lose its clone, because that goes too. Its files stay, and git cannot
+    /// read it any more.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worktrees: Vec<PathBuf>,
     /// Each that is there, and whose work could not be read.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_read: Vec<Unknown>,
@@ -503,6 +846,14 @@ impl fmt::Display for ToGiveUp {
         }
         if !self.nested.is_empty() {
             needed.push(of_nested(&self.nested));
+        }
+        if !self.worktrees.is_empty() {
+            let worktrees = self.worktrees.iter();
+            let paths: Vec<_> = worktrees.map(|it| format!("`{}`", it.display())).collect();
+            needed.push(format!(
+                "Agree to leave these worktrees without their clone: {}",
+                paths.join(", ")
+            ));
         }
         if !self.not_read.is_empty() {
             let places = each(&self.not_read);

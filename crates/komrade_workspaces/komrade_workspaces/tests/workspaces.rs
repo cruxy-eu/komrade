@@ -240,6 +240,7 @@ fn an_adoption_whose_sessions_were_not_kept_says_so_and_nothing_ends_before_its_
         workspace: at("kp/feat"),
         how: End::Remove,
         consent: Consent::default(),
+        caller: None,
     };
     let ending = RequestId::new(2);
     let waits = hub.hears(Input::Asked {
@@ -276,6 +277,7 @@ fn an_adopted_worktree_is_found_again_after_a_restart_under_the_name_i_set() {
     let kept = KeptWorkspaces {
         workspaces: vec![workspace("kp/0.19/authz", "0.19/feat_authz", "feat/authz")],
         retired: BTreeSet::new(),
+        ..KeptWorkspaces::default()
     };
 
     // Another branch is checked out there now.
@@ -298,6 +300,7 @@ fn a_name_that_is_taken_or_was_once_is_refused_in_its_folder_alone() {
     let kept = KeptWorkspaces {
         workspaces: vec![workspace("kp/0.19/main", "0.19/main", "0.19")],
         retired: BTreeSet::from([at("kp/0.19/old")]),
+        ..KeptWorkspaces::default()
     };
     let mut hub = hub(
         kept,
@@ -331,6 +334,7 @@ fn what_cannot_be_adopted_is_refused_and_says_why() {
     let kept = KeptWorkspaces {
         workspaces: vec![workspace("kp/main", "main", "main")],
         retired: BTreeSet::new(),
+        ..KeptWorkspaces::default()
     };
     let mut hub = hub(
         kept,
@@ -555,6 +559,7 @@ fn hub_of_authz(kind: WorktreeKind) -> (Workspaces, Workspace) {
     let kept = KeptWorkspaces {
         workspaces: vec![authz.clone()],
         retired: BTreeSet::new(),
+        ..KeptWorkspaces::default()
     };
     let found = FoundWorktree {
         kind,
@@ -572,6 +577,7 @@ fn end(how: End, consent: Consent) -> Input {
             workspace: at("kp/0.19/authz"),
             how,
             consent,
+            caller: None,
         },
     }
 }
@@ -603,6 +609,7 @@ fn work_at_authz(uncommitted: usize) -> WorkAt {
             only_tagged: 0,
         },
         nested: Vec::new(),
+        worktrees: BTreeSet::new(),
     }
 }
 
@@ -666,13 +673,14 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
                     worktrees: vec![AUTHZ.into()],
                     of_others: vec![],
                 },
+                caller: None,
             }],
             vec![Output::RemoveWorktrees {
                 id: END,
                 worktrees: vec![WorktreeToRemove {
                     path: AUTHZ.into(),
                     if_work_is_lost: IfWorkIsLost::Refuse,
-                    nested: BTreeSet::new(),
+                    named: BTreeSet::new(),
                     merged_at: None,
                 }],
                 within: "/git/kp".into(),
@@ -802,6 +810,7 @@ fn a_workspace_whose_worktree_stays_stays_too_and_asking_again_goes_on() {
         [ended(Err(EndWorkspaceError::WorktreeLeft {
             workspace: at("kp/0.19/authz"),
             error: Box::new(error),
+            left: vec![AUTHZ.into()],
         }))]
     );
     assert_eq!(kept.len(), 1);
@@ -832,6 +841,7 @@ fn a_clone_and_a_workspace_that_is_not_there_are_not_removed() {
             workspace: at("docs/main"),
             how: End::Archive,
             consent: to_lose_authz(),
+            caller: None,
         },
     });
 

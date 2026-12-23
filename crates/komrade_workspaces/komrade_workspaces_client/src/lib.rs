@@ -25,14 +25,20 @@
 //! It does none of its own: it calls `komrade_control_client`.
 
 use komrade_control_api::StreamMessage;
-use komrade_control_client::{ControlClient, LiveStream, SendError, StreamError};
+use komrade_control_client::{
+    ControlClient, LiveStream, SendError, StreamError, SubjectStream, SubjectStreamError,
+};
 
 pub use komrade_workspaces_api::{
-    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, Consent, Contents, Discovered,
-    EndWorkspaceError, Ended, FactoryStatus, FactoryTree, FirstSession, Folder, MergedAt,
-    MergedWorktree, Placement, RemoveWorkspace, StartWorkspace, StartWorkspaceError, Timestamp,
-    ToGiveUp, Tree, TreeChange, Unfinished, UnfinishedWork, Unknown, WorkToLose, Workspace,
-    WorkspaceRepository, Workspaces, Worktree, WorktreeKind,
+    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BuildDirectories, BuildSize,
+    BuildSizeChange, BuildSizes, Caller, CleanBuildDirectories, CleanBuildDirectoriesError,
+    Cleaned, Consent, Contents, Discovered, EndWorkspaceError, Ended, FactoryStatus, FactoryTree,
+    FirstSession, Folder, ForgetWorkspace, ForgetWorkspaceError, Forgotten, InFactory, Lobby,
+    MergedAt, MergedWorktree, NestedRepository, NestedWork, Placement, RemoveClone,
+    RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed, SessionThere, StartWorkspace,
+    StartWorkspaceError, Timestamp, ToGiveUp, Tree, TreeChange, Unfinished, UnfinishedWork,
+    Unknown, UnreadableWorkspace, WorkToLose, Workspace, WorkspaceRepository, Workspaces, Worktree,
+    WorktreeKind,
 };
 pub use komrade_workspaces_api::{
     BranchName, FactoryName, FolderName, MachineName, Repository, WorkspaceAddress, WorkspaceName,
@@ -40,6 +46,10 @@ pub use komrade_workspaces_api::{
 
 /// The live stream of workspaces: a snapshot of the tree, then what each part of it is now.
 pub type TreeStream = LiveStream<Workspaces>;
+
+/// The stream of the build directories in one factory: what they take as far as it is known, then what each worktree's
+/// take now.
+pub type BuildDirectoriesStream = SubjectStream<BuildDirectories>;
 
 /// A client of workspaces, over a client of the control plane. A clone shares its connections.
 #[derive(Debug, Clone)]
@@ -138,6 +148,83 @@ impl WorkspacesClient {
     ) -> Result<Result<Ended, EndWorkspaceError>, SendError> {
         self.control
             .send(remove)
+            .await
+            .map_err(|error| (*error).clone())
+    }
+
+    /// Drops the record of a workspace that cannot be read, and touches nothing else of it. Its name stays taken.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn forget_workspace(
+        &self,
+        forget: ForgetWorkspace,
+    ) -> Result<Result<Forgotten, ForgetWorkspaceError>, SendError> {
+        self.control
+            .send(forget)
+            .await
+            .map_err(|error| (*error).clone())
+    }
+
+    /// Removes a discovered linked worktree, which is no workspace. Its branch stays in its clone.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn remove_worktree(
+        &self,
+        remove: RemoveWorktree,
+    ) -> Result<Result<Removed, RemoveWorktreeError>, SendError> {
+        self.control
+            .send(remove)
+            .await
+            .map_err(|error| (*error).clone())
+    }
+
+    /// Removes a whole discovered clone, which is no workspace, with every branch in it. Have me type its name first.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn remove_clone(
+        &self,
+        remove: RemoveClone,
+    ) -> Result<Result<Removed, RemoveWorktreeError>, SendError> {
+        self.control
+            .send(remove)
+            .await
+            .map_err(|error| (*error).clone())
+    }
+
+    /// Removes the build directories of a worktree that git ignores.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn clean_build_directories(
+        &self,
+        clean: CleanBuildDirectories,
+    ) -> Result<Result<Cleaned, CleanBuildDirectoriesError>, SendError> {
+        self.control
+            .send(clean)
+            .await
+            .map_err(|error| (*error).clone())
+    }
+
+    /// Opens the stream of what the build directories of the worktrees in `factory` take. They are measured for as long
+    /// as somebody follows them, so look at them only while I see them.
+    ///
+    /// # Errors
+    ///
+    /// As [`ControlClient::follow_subject`] says. The stream of a factory that the daemon is not the hub of opens, and
+    /// ends with `SubjectStreamError::NotKnown`.
+    pub async fn follow_build_directories(
+        &self,
+        factory: &InFactory,
+    ) -> Result<BuildDirectoriesStream, SubjectStreamError> {
+        self.control
+            .follow_subject::<BuildDirectories>(factory)
             .await
             .map_err(|error| (*error).clone())
     }

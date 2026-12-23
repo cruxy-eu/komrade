@@ -1,5 +1,5 @@
 //! The workspaces of `komrade-dev`: some that its archive has kept, and worktrees in memory, two of which nobody
-//! adopted.
+//! adopted and two of which hold build directories.
 
 use std::path::{Path, PathBuf};
 
@@ -135,10 +135,11 @@ pub struct DevWorkspaces {
 
 impl DevWorkspaces {
     pub fn seeded(archive: DevArchive) -> Self {
-        Self {
-            archive,
-            checkouts: MemoryCheckouts::holding(SEEDS.iter().map(Seed::worktree)),
+        let checkouts = MemoryCheckouts::holding(SEEDS.iter().map(Seed::worktree));
+        for (seed, bytes) in SEEDS.iter().zip([7_516_192_768, 1_288_490_189]) {
+            checkouts.build_in(seed.worktree().path, bytes);
         }
+        Self { archive, checkouts }
     }
 }
 

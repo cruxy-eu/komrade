@@ -1,4 +1,5 @@
-//! Where a clone is while it is made: a hidden directory of its own, next to where the clone goes.
+//! Where a clone is while it is made, and while it is removed: a hidden directory of its own, next to the place of the
+//! clone.
 
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -16,7 +17,7 @@ const MARK: &str = ".cloning-";
 /// komrade's.
 const LOCK: &str = "komrade.lock";
 
-/// The directory of one clone that is being made. No other try has it, also not one of a daemon that crashed.
+/// The directory of one clone that is being made or removed. No other try has it, also not one of a daemon that crashed.
 #[derive(Debug)]
 pub(crate) struct Partial {
     directory: PathBuf,
@@ -24,7 +25,8 @@ pub(crate) struct Partial {
 }
 
 impl Partial {
-    /// One for the clone that goes to `path`. What was left next to that by clones that were broken off is removed.
+    /// One for the clone at `path`, or that goes there. What was left next to that by clones whose making or removal was
+    /// broken off is removed.
     pub(crate) fn make(path: &Path) -> Result<Self> {
         let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
             let reason = format!("`{}` names no directory", path.display());
@@ -53,7 +55,7 @@ impl Partial {
         &self.directory
     }
 
-    /// Where the clone is made, and where nothing is yet.
+    /// Where the clone is meanwhile, and where nothing is yet.
     pub(crate) fn clone_path(&self) -> PathBuf {
         self.directory.join("clone")
     }

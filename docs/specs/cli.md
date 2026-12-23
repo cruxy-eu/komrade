@@ -37,7 +37,7 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 
 | Command | Does |
 |---|---|
-| `komrade stop [-f]` | Removes the workspace of this session, as `komrade workspace rm .` does, or ends this session when it is a free one, and switches my terminal to the [lobby](architecture/fleet.md#removing-a-session-and-the-lobby), which runs the picker. When work would be lost it asks in a tmux popup over my client, so an agent can run it too. `-f` asks nothing. |
+| `komrade stop [-f]` | Removes the workspace of this session, as `komrade workspace rm .` does, with every other session of komrade's in it. In an adopted clone it ends only this session. A free session goes with the worktree that was made for it, when there is one. It switches my terminal to the [lobby](architecture/fleet.md#removing-a-session-and-the-lobby), which runs the picker. When work would be lost it asks in a tmux popup over my client, so an agent can run it too. `-f` asks nothing. |
 | `komrade whoami` | Prints the address of this session, its workspace, its factory, and the dispatch it works on when it has one. |
 | `komrade agent <cli> [--model <m>] [--brief <text> \| --brief-file <f>] [--resume]` | Starts an agent in this session, with komrade's hooks and its skill, so that it has a status and gets its mail. `--resume` continues the conversation the last agent of this session had. |
 | `komrade agent list` | Lists the agent CLIs komrade knows, and which are installed here. |
@@ -52,7 +52,7 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 | `komrade factory add <name> [--dir <path>] [--repo <url>]... [--default <repo>]... [--code <code>=<repo>]... [--alias <a>]... [--hub <machine>]` | Declares a factory, with its directory on this machine, which is made when it is not there. With no `--dir` it is below `[daemon] workspaces_root`. Its repositories are those of the clones in its directory, and those that `--repo` names, by the URL of a remote, which a machine with no clone [clones from](domains/workspaces.md#cloning-one), or as `github.com/owner/name`. `--default` names, in the same way, those that a new workspace takes when I name none, and each of them is the factory's too. `--code kp=github.com/owner/name` gives a repository its [code](domains/workspaces.md#a-code-for-a-repository). Its hub is this machine unless one is named. |
 | `komrade factory set <factory> [--dir <path>] [--repo <url>]... [--default <repo>]... [--no-default] [--code <code>=<repo>]... [--no-code <repo>]... [--alias <a>]... [--no-aliases] [--board nobody\|<komrade>]` | Changes its directory on this machine, its repositories, its [default set](domains/workspaces.md#the-default-set), the codes of its repositories, its aliases, or who works its board. What it names replaces what the factory had; `--no-aliases` takes every alias away, and with `--no-default` a new workspace takes every repository again. `--repo` leaves the default set alone. `--code` changes the [code](domains/workspaces.md#a-code-for-a-repository) of the repository it names and `--no-code` takes it away, and every other repository keeps its own. |
 | `komrade factory move <factory> --hub <machine>` | Moves its state to another machine. |
-| `komrade factory rm <factory>` | Removes a factory that has [no workspace left](domains/workspaces.md#removing-a-factory). It names those that are. |
+| `komrade factory rm <factory>` | Removes a factory that has [no workspace left](domains/workspaces.md#removing-a-factory) but clones, which stay on their disk. It names those that are left. |
 
 ## Workspaces
 
@@ -175,8 +175,9 @@ The [skill](architecture/agents.md#the-skill) teaches an agent these.
 |---|---|
 | `komrade session start <prompt>` | `komrade workspace start <prompt>`, or `komrade start <prompt>`. |
 | `komrade session pick` | `komrade pick`. |
-| `komrade session open`, `ls`, `rm` | `komrade workspace open`, `list`, `rm` for the workspace, and `komrade session` for one terminal in it. |
-| `komrade stop` | Stays, inside a session: it removes the workspace of the session I am in, or ends a free session, and drops me in the lobby. |
+| `komrade session open`, `ls` | `komrade workspace open`, `list` for the workspace, and `komrade session` for one terminal in it. |
+| `komrade session rm` | It ends the session, and leaves the workspace and its worktree, as it does today in a worktree that I adopted. `komrade workspace rm` removes the workspace. |
+| `komrade stop` | Stays, inside a session, and drops me in the lobby. In a worktree that I adopted it removes the workspace, from [step A6](plan.md#a6-the-clients) on: today it ends only the session there. In one that I did not adopt it does what it does today. |
 | `komrade machine pair`, `add`, `list`, `rm` | Stay. Adding a machine brings it into the fleet, both ways. |
 | `komrade daemon`, `daemon install`, `menubar install` | Stay. `--orchestrator` goes. |
 | `komrade start`, and the issue commands | Go, with the old factory. Work starts from `komrade task create` and `komrade dispatch start`. |

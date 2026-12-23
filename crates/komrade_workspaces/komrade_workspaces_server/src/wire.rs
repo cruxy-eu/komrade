@@ -1,16 +1,51 @@
 //! The workspaces as they travel: each type of `komrade_workspaces` that the feature shows, as the wire's.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use komrade_workspaces::{self as core, End, Request};
+use komrade_workspaces::{self as core, End, Request, WhatToRemove};
 use komrade_workspaces_api::{
-    self as api, AdoptWorktree, ArchiveWorkspace, RemoveWorkspace, StartWorkspace,
-    WorkspacesOperation,
+    self as api, AdoptWorktree, ArchiveWorkspace, CleanBuildDirectories, ForgetWorkspace,
+    RemoveClone, RemoveWorkspace, RemoveWorktree, StartWorkspace, WorkspacesOperation,
 };
 
-pub(crate) fn request(operation: WorkspacesOperation) -> Request {
-    match operation {
+/// What a client asks.
+pub(crate) enum Asked {
+    Of(Box<Request>),
+    /// To clean the build directories of the worktree at `path`, which changes no workspace.
+    Clean {
+        path: PathBuf,
+    },
+}
+
+pub(crate) fn asked(operation: WorkspacesOperation) -> Asked {
+    let request = match operation {
+        WorkspacesOperation::CleanBuildDirectories(CleanBuildDirectories { path }) => {
+            return Asked::Clean { path };
+        }
+        WorkspacesOperation::ForgetWorkspace(ForgetWorkspace { workspace }) => {
+            Request::Forget { workspace }
+        }
+        WorkspacesOperation::RemoveWorktree(RemoveWorktree {
+            path,
+            lose_work,
+            end_sessions,
+        }) => Request::Remove {
+            path,
+            what: WhatToRemove::Worktree,
+            lose_work,
+            end: end_sessions,
+        },
+        WorkspacesOperation::RemoveClone(RemoveClone {
+            path,
+            lose_work,
+            end_sessions,
+        }) => Request::Remove {
+            path,
+            what: WhatToRemove::Clone,
+            lose_work,
+            end: end_sessions,
+        },
         WorkspacesOperation::StartWorkspace(StartWorkspace {
             factory,
             folders,
@@ -45,16 +80,27 @@ pub(crate) fn request(operation: WorkspacesOperation) -> Request {
                 workspace,
                 how: End::Archive,
                 consent: consent_of(consent),
+                caller: None,
             }
         }
-        WorkspacesOperation::RemoveWorkspace(RemoveWorkspace { workspace, consent }) => {
-            Request::End {
-                workspace,
-                how: End::Remove,
-                consent: consent_of(consent),
-            }
-        }
-    }
+        WorkspacesOperation::RemoveWorkspace(RemoveWorkspace {
+            workspace,
+            consent,
+            caller,
+        }) => Request::End {
+            workspace,
+            how: End::Remove,
+            consent: consent_of(consent),
+            caller: caller.map(|caller| core::Caller {
+                terminal: caller.terminal,
+                lobby: core::Lobby {
+                    command: caller.lobby.command,
+                    directory: caller.lobby.directory,
+                },
+            }),
+        },
+    };
+    Asked::Of(Box::new(request))
 }
 
 fn consent_of(asked: api::Consent) -> core::Consent {
@@ -95,6 +141,15 @@ fn contents(contents: &core::Contents) -> api::Contents {
                     worktree: worktree(&discovered.worktree)?,
                     proposed: discovered.proposed.clone(),
                 })
+            })
+            .collect(),
+        unreadable: contents
+            .unreadable
+            .iter()
+            .map(|it| api::UnreadableWorkspace {
+                address: it.address.clone(),
+                directory: it.directory.as_deref().map(readable),
+                reason: it.reason.clone(),
             })
             .collect(),
         folders: contents
@@ -288,6 +343,7 @@ pub(crate) fn end_error(error: core::EndWorkspaceError) -> api::EndWorkspaceErro
             factory,
             reason: unavailable(error),
         },
+        Core::Unreadable { workspace, reason } => Wire::Unreadable { workspace, reason },
         Core::OnOtherMachine { workspace, machine } => Wire::OnOtherMachine { workspace, machine },
         Core::NoDirectory { factory } => Wire::NoDirectory { factory },
         Core::IsClone { workspace, path } => Wire::IsClone {
@@ -299,16 +355,7 @@ pub(crate) fn end_error(error: core::EndWorkspaceError) -> api::EndWorkspaceErro
             to_give_up,
         } => Wire::ConsentNeeded {
             workspace,
-            to_give_up: Box::new(api::ToGiveUp {
-                work: to_give_up
-                    .work
-                    .iter()
-                    .map(|at| work_to_lose(at, to_give_up.merged.get(&at.path)))
-                    .collect(),
-                nested: to_give_up.nested.into_iter().map(nested).collect(),
-                not_read: unknown(to_give_up.not_read),
-                not_found: unknown(to_give_up.not_found),
-            }),
+            to_give_up: self::to_give_up(*to_give_up),
         },
         Core::FoundAgain { workspace, path } => Wire::FoundAgain {
             workspace,
@@ -317,20 +364,152 @@ pub(crate) fn end_error(error: core::EndWorkspaceError) -> api::EndWorkspaceErro
         Core::HoldsWorkspace { ref workspace, .. } => Wire::NotEnded {
             workspace: workspace.clone(),
             reason: error.to_string(),
+            worktrees: Vec::new(),
         },
         Core::NotKept { workspace, error } => Wire::NotEnded {
             workspace,
             reason: error.to_string(),
+            worktrees: Vec::new(),
         },
         Core::Occupied { workspace, error } => Wire::NotEnded {
             workspace,
             reason: error.to_string(),
+            worktrees: Vec::new(),
         },
-        Core::WorktreeLeft { workspace, error } => Wire::NotEnded {
+        Core::WorktreeLeft {
+            workspace,
+            error,
+            left,
+        } => Wire::NotEnded {
             workspace,
             reason: error.to_string(),
+            worktrees: left.iter().map(|path| readable(path)).collect(),
         },
     }
+}
+
+pub(crate) fn forget_error(error: core::ForgetWorkspaceError) -> api::ForgetWorkspaceError {
+    use api::ForgetWorkspaceError as Wire;
+    use core::ForgetWorkspaceError as Core;
+    match error {
+        Core::NoWorkspace { workspace } => Wire::UnknownWorkspace { workspace },
+        Core::NotLoaded { factory } => Wire::NotLoaded { factory },
+        Core::Unavailable { factory, error } => Wire::Unavailable {
+            factory,
+            reason: error.reason,
+        },
+        Core::Readable { workspace } => Wire::Readable { workspace },
+        Core::NotForgotten { workspace, error } => Wire::NotForgotten {
+            workspace,
+            reason: error.reason,
+        },
+    }
+}
+
+pub(crate) fn removed(removed: core::Removed) -> api::Removed {
+    api::Removed {
+        path: readable(&removed.path),
+        pull_request: removed.merged,
+        left: removed.left.map(|left| api::LeftBehind {
+            path: readable(&left.path),
+            reason: left.reason,
+        }),
+    }
+}
+
+pub(crate) fn cleaned(path: PathBuf, cleaned: &core::Cleaned) -> api::Cleaned {
+    api::Cleaned {
+        path,
+        bytes: cleaned.bytes,
+        kept: cleaned.kept.iter().map(|path| readable(path)).collect(),
+    }
+}
+
+fn sessions_there(occupants: BTreeSet<core::Occupant>) -> Vec<api::SessionThere> {
+    let each = occupants.into_iter().map(|it| api::SessionThere {
+        id: it.id,
+        terminal: it.name,
+    });
+    each.collect()
+}
+
+pub(crate) fn remove_error(error: core::RemoveCheckoutError) -> api::RemoveWorktreeError {
+    use api::RemoveWorktreeError as Wire;
+    use core::RemoveCheckoutError as Core;
+    match error {
+        Core::NoWorktree { path } => Wire::UnknownWorktree {
+            path: readable(&path),
+        },
+        Core::NotRead { path, reason } => Wire::NotRead {
+            path: readable(&path),
+            reason,
+        },
+        Core::NoFactory { path } => Wire::NoFactory {
+            path: readable(&path),
+        },
+        Core::NotLoaded { factory } => Wire::NotLoaded { factory },
+        Core::Unavailable { factory, error } => Wire::Unavailable {
+            factory,
+            reason: unavailable(error),
+        },
+        Core::IsWorkspace { path, workspace } => Wire::IsWorkspace {
+            path: readable(&path),
+            workspace,
+        },
+        Core::IsClone { path } => Wire::IsClone {
+            path: readable(&path),
+        },
+        Core::IsNoClone { path } => Wire::IsNoClone {
+            path: readable(&path),
+        },
+        Core::HoldsWorkspace { path, workspace } => Wire::HoldsWorkspace {
+            path: readable(&path),
+            workspace,
+        },
+        Core::Occupied { path, occupants } => Wire::HoldsSessions {
+            path: readable(&path),
+            sessions: sessions_there(occupants),
+        },
+        Core::ConsentNeeded { path, to_give_up } => Wire::ConsentNeeded {
+            path: readable(&path),
+            to_give_up: self::to_give_up(*to_give_up),
+        },
+        Core::NotRemoved {
+            path,
+            reason,
+            ended,
+            files,
+        } => Wire::NotRemoved {
+            path: readable(&path),
+            reason,
+            ended: sessions_there(ended),
+            files: match files {
+                core::FilesLeft::All => api::FilesLeft::All,
+                core::FilesLeft::MaybeNotAll => api::FilesLeft::MaybeNotAll,
+            },
+        },
+    }
+}
+
+fn to_give_up(to_give_up: core::ToGiveUp) -> Box<api::ToGiveUp> {
+    let core::ToGiveUp {
+        work,
+        merged,
+        nested,
+        worktrees,
+        not_read,
+        not_found,
+    } = to_give_up;
+    Box::new(api::ToGiveUp {
+        work: work
+            .iter()
+            .map(|at| work_to_lose(at, merged.get(&at.path)))
+            .collect(),
+        nested: nested.into_iter().map(self::nested).collect(),
+        worktrees: worktrees.iter().map(|path| readable(path)).collect(),
+        not_read: unknown(not_read),
+        not_found: unknown(not_found),
+    })
 }
 
 fn unknown(places: Vec<core::Unknown>) -> Vec<api::Unknown> {
