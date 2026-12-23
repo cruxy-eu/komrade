@@ -232,6 +232,13 @@ fn the_operations_are_read_by_their_name() {
 #[test]
 fn the_errors_say_their_case() {
     assert_eq!(
+        serde_json::to_value(ChangeFactoryError::NoCode {
+            repository: komrade(),
+        })
+        .expect("written"),
+        json!({ "error": "no-code", "repository": "github.com/cruxy-eu/komrade" })
+    );
+    assert_eq!(
         serde_json::to_value(ChangeFactoryError::CodeTaken {
             code: code("kr"),
             repository: komrade(),

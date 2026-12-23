@@ -302,6 +302,9 @@ pub enum ChangeFactoryError {
         code: RepositoryCode,
         factory: FactoryName,
     },
+    /// The code of a repository is to be taken away, and no factory gives it one.
+    #[error("the repository `{repository}` has no code")]
+    NoCode { repository: Box<Repository> },
     /// The directory is another factory's on this machine.
     #[error("the directory `{directory}` is the factory `{factory}`'s")]
     DirectoryTaken {
@@ -530,10 +533,11 @@ impl FleetDirectory {
         let current = self.factory(name).ok_or_else(unknown)?;
         let mut codes = current.codes.clone();
         for (repository, code) in change.codes {
-            match code {
-                Some(code) => codes.insert(repository, code),
-                None => codes.remove(&repository),
-            };
+            if let Some(code) = code {
+                codes.insert(repository, code);
+            } else if codes.remove(&repository).is_none() {
+                return Err(self.without_a_code_of_its_own(repository));
+            }
         }
         let changed = Factory::new(
             current.name.clone(),
@@ -612,6 +616,23 @@ impl FleetDirectory {
         self.factories
             .remove(&key)
             .ok_or_else(|| RemoveFactoryError::UnknownFactory { name: name.clone() })
+    }
+
+    /// Why no code of `repository` is taken away from a factory that gives it none.
+    fn without_a_code_of_its_own(&self, repository: Repository) -> ChangeFactoryError {
+        let elsewhere = self.factories.values().find_map(|factory| {
+            let code = factory.codes.get(&repository)?;
+            Some((code.clone(), factory.name.clone()))
+        });
+        let repository = Box::new(repository);
+        match elsewhere {
+            Some((code, factory)) => ChangeFactoryError::CodedElsewhere {
+                repository,
+                code,
+                factory,
+            },
+            None => ChangeFactoryError::NoCode { repository },
+        }
     }
 
     /// The factory other than `except` that has `directory` on this machine.
@@ -960,6 +981,40 @@ mod tests {
             Ok(codes(&[(APP, "wp"), (PLATFORM, "w")]))
         );
         assert_eq!(changed(&[(APP, None)]), Ok(codes(&[(PLATFORM, "w")])));
+    }
+
+    #[test]
+    fn a_code_that_the_factory_does_not_give_cannot_be_taken_away_from_it() {
+        let mut directory = FleetDirectory::new(machine("laptop"));
+        let widgets = factory("widgets", &[], &[]).with_codes(codes(&[(PLATFORM, "wp")]));
+        directory.declare(widgets, None).expect("declared");
+        directory
+            .declare(factory("docs", &[], &[]), None)
+            .expect("declared");
+        let before = directory.clone();
+        let mut taken_away = |held: &str| {
+            let change = FactoryChange {
+                codes: BTreeMap::from([(repository(held), None)]),
+                ..FactoryChange::default()
+            };
+            directory.change(&name("docs"), change).cloned()
+        };
+
+        assert_eq!(
+            taken_away(APP),
+            Err(ChangeFactoryError::NoCode {
+                repository: Box::new(repository(APP)),
+            })
+        );
+        assert_eq!(
+            taken_away(PLATFORM),
+            Err(ChangeFactoryError::CodedElsewhere {
+                repository: Box::new(repository(PLATFORM)),
+                code: code("wp"),
+                factory: name("widgets"),
+            })
+        );
+        assert_eq!(directory, before);
     }
 
     #[test]

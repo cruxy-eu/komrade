@@ -214,7 +214,7 @@ pub struct ChangeFactory {
     /// Those that a new workspace takes when none is named. With an empty list it takes all of them again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_repositories: Option<Vec<NamedRepository>>,
-    /// The code that each of these repositories has from now on, or `null` to take it away:
+    /// The code that each of these repositories has from now on, or `null` to take away the one it has:
     /// `{ "github.com/acme/platform": "kp" }`. A repository that is not here keeps its code.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub codes: BTreeMap<Repository, Option<RepositoryCode>>,
@@ -321,6 +321,9 @@ pub enum ChangeFactoryError {
         code: RepositoryCode,
         factory: FactoryName,
     },
+    /// The code of a repository is to be taken away, and no factory gives it one.
+    #[error("the repository `{repository}` has no code")]
+    NoCode { repository: Repository },
     /// The directory is another factory's on the daemon's machine.
     #[error("the directory `{directory}` is the factory `{factory}`'s", directory = directory.display())]
     DirectoryTaken {

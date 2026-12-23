@@ -89,6 +89,8 @@ With `--no-code` and the repository it has none again.
   A repository without a code has pull requests that read `#13`.
 - **A code makes no repository the factory's**, and it stays when `--repo` replaces the repositories or a clone goes.
   Only `--no-code`, and removing the factory, take it away.
+  `--no-code` is refused for a repository that has no code, or that has it from another factory, which it then names.
+- **The projects of `[projects.*]` have codes of their own until [step A6](../plan.md#a6-the-clients)**, so a code of a factory and one of a project may name different repositories until then.
 
 ### Its directory
 

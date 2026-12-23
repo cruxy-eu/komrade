@@ -185,6 +185,9 @@ pub(crate) fn change_error(error: fleet::ChangeFactoryError) -> api::ChangeFacto
             code,
             factory,
         },
+        fleet::ChangeFactoryError::NoCode { repository } => api::ChangeFactoryError::NoCode {
+            repository: *repository,
+        },
         fleet::ChangeFactoryError::DirectoryTaken { directory, factory } => {
             api::ChangeFactoryError::DirectoryTaken {
                 directory: directory.as_path().to_path_buf(),
