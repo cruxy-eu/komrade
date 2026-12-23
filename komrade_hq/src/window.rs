@@ -42,6 +42,8 @@ pub(crate) enum Feed {
     LargeFixtures,
     /// The inbox that the state holds itself, on a machine with no factory.
     FixturesWithoutFactory,
+    /// The inbox that the state holds itself, with this as what comes of adopting a worktree.
+    FixturesAdopting(fixtures::Adopting),
 }
 
 /// Where the window keeps its settings.
@@ -107,6 +109,8 @@ pub struct HqWindow {
     socket: Option<PathBuf>,
     /// Where the effects of the state go. A window over fixtures has nobody to ask.
     effects: Option<Effects>,
+    /// What comes of adopting a worktree while there is nobody to ask.
+    adopting: fixtures::Adopting,
     inbox: InboxPane,
     change: ChangePane,
     focus: FocusHandle,
@@ -142,6 +146,10 @@ impl HqWindow {
             kept,
             socket: None,
             effects: None,
+            adopting: match feed {
+                Feed::FixturesAdopting(adopting) => adopting,
+                _ => fixtures::Adopting::default(),
+            },
             inbox,
             change: ChangePane::new(),
             focus: cx.focus_handle(),
@@ -151,7 +159,10 @@ impl HqWindow {
             _inputs: None,
         };
         match feed {
-            Feed::Fixtures | Feed::LargeFixtures | Feed::FixturesWithoutFactory => {
+            Feed::Fixtures
+            | Feed::LargeFixtures
+            | Feed::FixturesWithoutFactory
+            | Feed::FixturesAdopting(_) => {
                 let now = Utc::now();
                 let inbox = match feed {
                     Feed::FixturesWithoutFactory => fixtures::snapshot_without_factory_at(now),
@@ -173,9 +184,16 @@ impl HqWindow {
             } => {
                 this.socket = Some(socket);
                 this.effects = Some(effects);
-                this._inputs = Some(cx.spawn(async move |this, cx| {
+                this._inputs = Some(cx.spawn_in(window, async move |this, cx| {
                     while let Some((input, at)) = inputs.next().await {
-                        let taken = this.update(cx, |this, cx| this.take(input, at, cx));
+                        let taken = this.update_in(cx, |this, window, cx| {
+                            let focus = this.hq.focus();
+                            this.take(input, at, cx);
+                            // A menu closes by itself when nothing is left in it.
+                            if this.hq.focus() != focus {
+                                this.place_the_keys(window, cx);
+                            }
+                        });
                         if taken.is_err() {
                             return;
                         }
@@ -220,6 +238,12 @@ impl HqWindow {
             match effect {
                 Effect::Keep(settings) => self.kept.keep(settings),
                 Effect::Copy { text } => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                Effect::ShowSelected => self.inbox.show_the_selected(self.hq.view().inbox),
+                Effect::AdoptWorktree { row, .. } if self.effects.is_none() => {
+                    if let Some(outcome) = self.adopting.outcome() {
+                        self.take(Input::Adoption { row, outcome }, at, cx);
+                    }
+                }
                 effect => {
                     if let Some(run) = &self.effects {
                         run.run(effect);
@@ -243,6 +267,12 @@ impl HqWindow {
         let view = self.hq.view();
         self.inbox.show(view.inbox, window, cx);
         self.change.show(view.change);
+        self.place_the_keys(window, cx);
+    }
+
+    /// Puts the keys where the state has them.
+    fn place_the_keys(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = self.hq.view();
         let has_the_keys = self.inbox.has_the_keys(window, cx);
         match view.focus {
             Focus::Text | Focus::Menu if has_the_keys != Some(view.focus) => {

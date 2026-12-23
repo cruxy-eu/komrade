@@ -704,3 +704,32 @@ fn hiding_the_file_tree_and_showing_every_file_keep_every_setting_and_a_window_s
     assert_eq!(files.options, chosen);
     assert!(files.code.whole().is_some());
 }
+
+#[test]
+fn a_worktree_that_i_choose_is_adopted_and_selecting_it_then_reads_nothing() {
+    let mut hq = Hq::new();
+    let now = komrade_hq_inbox::fixtures::as_of();
+    hq.handle(Input::Review(komrade_hq::hq::fixtures::snapshot()), now);
+    let mut press = |key: &str| {
+        let command = hq.command_for(key).expect("the key runs a command");
+        hq.handle(Input::Command(command), now)
+    };
+    press("u");
+    let asked = press("enter");
+    let [Effect::AdoptWorktree { row, directory }] = asked.as_slice() else {
+        panic!("the worktree is adopted, and nothing else: {asked:?}");
+    };
+    assert!(directory.starts_with("/work/platform/"), "{directory}");
+    assert_eq!(hq.focus(), Focus::Commands);
+
+    let effects = hq.handle(
+        Input::Adoption {
+            row: row.clone(),
+            outcome: komrade_hq_inbox::AdoptionOutcome::OnlyShown,
+        },
+        now,
+    );
+    assert!(effects.contains(&Effect::ShowSelected), "{effects:?}");
+    let reads = |effect: &Effect| matches!(effect, Effect::MarkRead { .. });
+    assert!(!effects.iter().any(reads), "{effects:?}");
+}

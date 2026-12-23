@@ -148,6 +148,13 @@ impl InboxPane {
         self.menu_was_open.set(view.not_adopted.is_some());
     }
 
+    /// Scrolls the list to the selected tile. The one under a menu that is open stays where it is.
+    pub fn show_the_selected(&self, view: &InboxView) {
+        if view.not_adopted.is_none() {
+            tiles::show_the_selected(&self.rows, view);
+        }
+    }
+
     /// The list. `more_options` are the lines of Display options that the other features add, which the app
     /// hands in: they are drawn after the inbox's own while the menu is open.
     pub fn list(

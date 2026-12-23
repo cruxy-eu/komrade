@@ -9,10 +9,12 @@ use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, ChangeView, Subject,
     UnseenLines,
 };
-use komrade_hq_inbox::{InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView};
+use komrade_hq_inbox::{
+    AdoptionOutcome, InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView,
+};
 use komrade_hq_shell::{
-    ChangeRef, Connection, Focus, Hint, Refreshing, Refusal, SelectedBy, Shell, ShellCommand,
-    ShellEffect, ShellInput, Stream, Timestamp, UnreadCounts, command_for, in_order,
+    ChangeRef, Connection, Focus, Hint, Refreshing, Refusal, RowId, SelectedBy, Shell,
+    ShellCommand, ShellEffect, ShellInput, Stream, Timestamp, UnreadCounts, command_for, in_order,
 };
 
 use komrade_kernel::SessionId;
@@ -50,6 +52,11 @@ pub enum Input {
         change: ChangeRef,
         lines: Vec<UnseenLines>,
     },
+    /// What came of adopting the worktree of `row`, which [`Effect::AdoptWorktree`] asked for.
+    Adoption {
+        row: RowId,
+        outcome: AdoptionOutcome,
+    },
     /// The code has room for `columns` columns of its font.
     CodeResized { columns: u32 },
 }
@@ -85,6 +92,11 @@ pub enum Effect {
     Copy { text: String },
     /// Show `session` in my terminal, and bring the terminal to the front.
     OpenSession { session: SessionId },
+    /// Ask the workspaces to adopt the worktree at `directory`, under the name that they give it. What comes of it
+    /// comes back as [`Input::Adoption`] of `row`.
+    AdoptWorktree { row: RowId, directory: String },
+    /// Scroll the inbox to the selected tile.
+    ShowSelected,
 }
 
 /// What a feature said happened.
@@ -140,8 +152,10 @@ pub fn route(event: Event) -> Vec<Routed> {
             vec![Routed::Shell(ShellInput::Focused(Focus::Menu))]
         }
         Event::Inbox(InboxEvent::MenuLeft) => vec![Routed::Shell(ShellInput::MenuLeft)],
-        // What choosing a worktree does, adopting it or only showing it, is not decided yet.
-        Event::Inbox(InboxEvent::WorktreeChosen { .. }) => Vec::new(),
+        Event::Inbox(InboxEvent::WorktreeChosen { row, directory }) => {
+            vec![Routed::Task(Effect::AdoptWorktree { row, directory })]
+        }
+        Event::Inbox(InboxEvent::ChosenSelected) => vec![Routed::Task(Effect::ShowSelected)],
         Event::Inbox(InboxEvent::SourcesChanged) => {
             vec![Routed::Shell(ShellInput::SourcesChanged)]
         }
@@ -261,6 +275,9 @@ impl Hq {
             Input::Unseen { change, lines } => {
                 vec![Routed::Change(ChangeInput::Unseen { change, lines })]
             }
+            Input::Adoption { row, outcome } => {
+                vec![Routed::Inbox(InboxInput::Adoption { row, outcome })]
+            }
             Input::CodeResized { columns } => {
                 vec![Routed::Change(ChangeInput::CodeResized { columns })]
             }
@@ -373,9 +390,36 @@ impl Hq {
 /// What the app shows without a daemon: the inbox that the inbox holds itself, and what the changes that its
 /// rows name hold, as the change holds it.
 pub mod fixtures {
-    use komrade_hq_inbox::InboxMessage;
+    use komrade_hq_inbox::{AdoptionOutcome, InboxMessage};
 
     use super::Input;
+
+    /// What comes of adopting a worktree without a daemon.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub enum Adopting {
+        /// It is only shown.
+        #[default]
+        OnlyShown,
+        /// Nothing yet, as while a daemon searches for it.
+        Unanswered,
+        /// It is refused, as a daemon refuses a name that is taken.
+        Refused,
+    }
+
+    impl Adopting {
+        /// What is answered, or none while nothing is.
+        pub fn outcome(self) -> Option<AdoptionOutcome> {
+            match self {
+                Self::OnlyShown => Some(AdoptionOutcome::OnlyShown),
+                Self::Unanswered => None,
+                Self::Refused => Some(AdoptionOutcome::Refused {
+                    reason:
+                        "the name `platform/0.19/fix_retry` is taken, or was once: choose another"
+                            .to_owned(),
+                }),
+            }
+        }
+    }
 
     /// The inbox as the first message of a stream.
     pub fn snapshot() -> InboxMessage {

@@ -36,6 +36,11 @@ mod mac {
         #[arg(long, requires = "fixtures", conflicts_with = "large")]
         without_factory: bool,
 
+        /// With `--fixtures`, what comes of adopting a worktree: `unanswered` or `refused`. It is only shown otherwise
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "OUTCOME", requires = "fixtures", conflicts_with_all = ["large", "without_factory"], value_parser = adopting)]
+        adopting: Option<komrade_hq::hq::fixtures::Adopting>,
+
         /// Draw the window into this image file, with nothing on the screen, and quit
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "FILE")]
@@ -106,6 +111,18 @@ mod mac {
             "unread" => Ok(komrade_hq_inbox::Filter::Unread),
             "all" => Ok(komrade_hq_inbox::Filter::All),
             _ => Err(format!("`{written}` is no view, as `unread` and `all` are")),
+        }
+    }
+
+    #[cfg(feature = "screenshot")]
+    fn adopting(written: &str) -> Result<komrade_hq::hq::fixtures::Adopting, String> {
+        use komrade_hq::hq::fixtures::Adopting;
+        match written {
+            "unanswered" => Ok(Adopting::Unanswered),
+            "refused" => Ok(Adopting::Refused),
+            _ => Err(format!(
+                "`{written}` is no outcome, as `unanswered` and `refused` are"
+            )),
         }
     }
 
@@ -181,6 +198,11 @@ mod mac {
             (true, _) => Source::Fixtures,
             (false, Some(socket)) => Source::Daemon(FollowConfiguration::new(socket)),
             (false, None) => Source::Daemon(FollowConfiguration::new(dirs.socket("daemon"))),
+        };
+        #[cfg(feature = "screenshot")]
+        let source = match args.adopting {
+            Some(adopting) => Source::FixturesAdopting(adopting),
+            None => source,
         };
         #[cfg(feature = "screenshot")]
         if let Some(into) = args.screenshot {

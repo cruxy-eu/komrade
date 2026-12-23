@@ -30,6 +30,7 @@ komrade_hq_shell.workspace = true
 komrade_kernel.workspace = true
 komrade_review_client.workspace = true
 komrade_sessions_client.workspace = true
+komrade_workspaces_client.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
@@ -45,6 +46,7 @@ komrade_review_inbox.workspace = true
 komrade_review_memory.workspace = true
 komrade_review_server.workspace = true
 komrade_sessions_server.workspace = true
+komrade_workspaces_api.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "net"] }
 

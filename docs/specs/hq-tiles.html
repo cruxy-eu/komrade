@@ -386,7 +386,7 @@ function step(d) {
 function fileStep(d) { const c = by(s.sel).changes[s.change]; if (c) { s.file = Math.max(0, Math.min(c.files.length-1, s.file+d)); draw(); } }
 document.addEventListener('click', e => {
   const q = a => e.target.closest(`[data-${a}]`)?.dataset[a];
-  // What choosing a worktree does is not decided: here it closes the menu.
+  // Choosing a worktree adopts it: here it only closes the menu.
   if (q('beside') !== undefined || q('worktree') !== undefined) return closeMenu();
   if (q('behind') !== undefined) return openMenu();
   if (q('only')) { s.only = q('only'); return draw(); }

@@ -4,6 +4,7 @@ use komrade_hq_shell::RowId;
 use komrade_kernel::SessionId;
 use komrade_review_api::{Adoption, Checks, Concern, Group, ReadState, Row, Source};
 
+use crate::adopting::{AdoptionNotice, Adoptions};
 use crate::apart::Apart;
 use crate::arrange::{
     self, Attached, ChangedIn, DisplayOptions, Filter, FolderId, Folding, Line, Listing, Show,
@@ -34,6 +35,8 @@ pub struct InboxView {
     pub groups: Vec<GroupView>,
     /// The menu of the worktrees that are not adopted, while it is open.
     pub not_adopted: Option<NotAdoptedMenu>,
+    /// What is said of an adoption that was refused, or that has a warning.
+    pub adoption: Option<AdoptionNotice>,
     /// Why no group is listed, when none is.
     pub empty: Option<Empty>,
     /// Where the inbox was learned from, each with how current it is.
@@ -96,12 +99,14 @@ pub struct GroupView {
 }
 
 /// The line of a factory that its worktrees are behind that are not adopted. It is no tile: it is never selected.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotAdoptedView {
     /// How many there are, or how many of them the search of the inbox finds.
     pub worktrees: usize,
     /// The dot of a line with an unread worktree behind it.
     pub dot: Option<Dot>,
+    /// The worktrees behind it that are being adopted, by their names.
+    pub adopting: Vec<String>,
     /// Whether its menu is the one that the key opens.
     pub by_key: bool,
 }
@@ -130,6 +135,8 @@ pub struct WorktreeLine {
     /// The branch it has checked out, when its name does not say it.
     pub branch: Option<String>,
     pub unread: bool,
+    /// Whether it is being adopted.
+    pub adopting: bool,
 }
 
 impl GroupView {
@@ -198,6 +205,8 @@ pub enum TileKind {
     Workspace,
     /// A worktree in a factory that nobody adopted, and in which something goes on.
     NotAdopted,
+    /// One of those that is being adopted.
+    Adopting,
     /// A pull request or a branch that no workspace and no worktree here has.
     NoWorkspace,
 }
@@ -355,7 +364,7 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
             .map(|(_, items)| items.len())
             .sum()
     };
-    let line_of = |group: &Group| not_adopted(&apart, group, listing);
+    let line_of = |group: &Group| not_adopted(&apart, group, listing, inbox.adoptions());
     let mut groups: Vec<GroupView> = listed
         .iter()
         .map(|(group, items)| GroupView {
@@ -378,6 +387,14 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
     for group in &mut groups {
         if let Some(line) = &mut group.not_adopted {
             line.by_key = by_key.as_ref() == Some(&group.id);
+        }
+        for line in &mut group.lines {
+            if let LineView::Tile(tile) = line
+                && tile.kind == TileKind::NotAdopted
+                && inbox.adoptions().is_running(tile.id.as_str())
+            {
+                tile.kind = TileKind::Adopting;
+            }
         }
     }
     let rows_in_the_inbox = arrange::every_row(inbox.inbox()).count();
@@ -425,7 +442,13 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
         not_adopted: inbox.not_adopted().map(|open| {
             let words = arrange::words(open.menu.query());
             let worktrees = apart.behind(&open.group, &words);
-            let worktrees: Vec<WorktreeLine> = worktrees.into_iter().map(|it| it.line).collect();
+            let worktrees: Vec<WorktreeLine> = worktrees
+                .into_iter()
+                .map(|it| WorktreeLine {
+                    adopting: inbox.adoptions().is_running(it.line.row.as_str()),
+                    ..it.line
+                })
+                .collect();
             let names: Vec<&str> = worktrees.iter().map(|it| it.row.as_str()).collect();
             NotAdoptedMenu {
                 group: open.group.clone(),
@@ -435,6 +458,7 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
                 worktrees,
             }
         }),
+        adoption: inbox.adoptions().notice().cloned(),
         empty,
         sources: inbox.inbox().sources.clone(),
     };
@@ -448,7 +472,12 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
 
 /// The line of `group` that its worktrees are behind that are not adopted. A search counts the ones it finds, and none
 /// has a pull request.
-fn not_adopted(apart: &Apart, group: &Group, listing: Listing<'_>) -> Option<NotAdoptedView> {
+fn not_adopted(
+    apart: &Apart,
+    group: &Group,
+    listing: Listing<'_>,
+    adoptions: &Adoptions,
+) -> Option<NotAdoptedView> {
     let worktrees = match listing.show {
         Show::Everything => apart.behind(&group.id, listing.words),
         Show::WithPullRequest => Vec::new(),
@@ -457,6 +486,11 @@ fn not_adopted(apart: &Apart, group: &Group, listing: Listing<'_>) -> Option<Not
     (!worktrees.is_empty()).then(|| NotAdoptedView {
         worktrees: worktrees.len(),
         dot: is_unread.then_some(Dot { new: None }),
+        adopting: worktrees
+            .iter()
+            .filter(|worktree| adoptions.is_running(worktree.line.row.as_str()))
+            .map(|worktree| worktree.line.name.clone())
+            .collect(),
         by_key: false,
     })
 }

@@ -72,7 +72,8 @@ pub enum UnreadCounts {
 pub enum SelectedBy {
     /// A key or a click of mine on the list.
     Me,
-    /// Nothing I selected: the row that was selected is not drawn any more, or a row came to name another change.
+    /// Nothing I selected in the list: the row that was selected is not drawn any more, a row came to name another
+    /// change, or a worktree that I chose to adopt is a workspace now.
     Itself,
 }
 

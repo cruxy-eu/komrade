@@ -66,7 +66,7 @@ enum What<'a> {
     Group(&'a GroupView, &'a str),
     Folder(&'a FolderView),
     Tile(&'a TileView),
-    NotAdopted(&'a str, NotAdoptedView),
+    NotAdopted(&'a str, &'a NotAdoptedView),
     LeftOut(LeftOut),
 }
 
@@ -105,7 +105,7 @@ fn height_of(tile: &TileView) -> f32 {
     // A tile with no workspace says so on its second line, with the number of its pull request.
     let of_changes = match tile.kind {
         TileKind::NoWorkspace => 1,
-        TileKind::Workspace | TileKind::NotAdopted => tile.lines.len(),
+        TileKind::Workspace | TileKind::NotAdopted | TileKind::Adopting => tile.lines.len(),
     };
     let lines =
         1 + of_changes + usize::from(tile.branch.is_some()) + usize::from(tile.session.is_some());
@@ -125,7 +125,7 @@ fn slots(inbox: &InboxView) -> Vec<Slot<'_>> {
             LineView::Folder(folder) => What::Folder(folder),
             LineView::Tile(tile) => What::Tile(tile),
         });
-        let not_adopted = group.not_adopted;
+        let not_adopted = group.not_adopted.as_ref();
         let not_adopted = not_adopted.map(|line| What::NotAdopted(&group.id, line));
         title.into_iter().chain(lines).chain(not_adopted)
     });
@@ -407,7 +407,7 @@ fn folder(folder: &FolderView, theme: &Theme, run: &Run) -> Stateful<Div> {
 }
 
 /// The line that the worktrees of `group` are behind that are not adopted. A click on it opens their menu.
-fn not_adopted(group: &str, line: NotAdoptedView, theme: &Theme, run: &Run) -> Stateful<Div> {
+fn not_adopted(group: &str, line: &NotAdoptedView, theme: &Theme, run: &Run) -> Stateful<Div> {
     let bright = theme.text;
     let run = Rc::clone(run);
     let command = InboxCommand::OpenNotAdopted {
@@ -426,7 +426,7 @@ fn not_adopted(group: &str, line: NotAdoptedView, theme: &Theme, run: &Run) -> S
         // The keys stay where they are, so the menu can give them back.
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .on_click(move |_, window, cx| run(command.clone(), window, cx))
-        .child(words::not_adopted(line))
+        .child(div().min_w_0().truncate().child(words::not_adopted(line)))
         .child(Icon::ChevronDown.in_colour(theme.muted))
         .children(line.dot.map(|_| unread_dot(theme)))
         .children(line.by_key.then(|| kbd("U", theme).ml_auto()))
@@ -466,7 +466,7 @@ fn tile(tile: &TileView, theme: &Theme, run: &Run) -> Stateful<Div> {
     let run_here = Rc::clone(run);
     let changes: Vec<AnyElement> = match tile.kind {
         TileKind::NoWorkspace => vec![no_workspace(tile, theme).into_any_element()],
-        TileKind::Workspace | TileKind::NotAdopted => tile
+        TileKind::Workspace | TileKind::NotAdopted | TileKind::Adopting => tile
             .lines
             .iter()
             .map(|line| change_line(line, tile, theme, run))
@@ -548,7 +548,11 @@ fn first_line(tile: &TileView, theme: &Theme) -> Div {
         )
         .child(div().flex_1())
         .children(tile.badges.iter().map(|badge| quiet(badge.clone())))
-        .children((tile.kind == TileKind::NotAdopted).then(|| quiet("not adopted".to_owned())))
+        .children(match tile.kind {
+            TileKind::NotAdopted => Some(quiet("not adopted".to_owned())),
+            TileKind::Adopting => Some(quiet("adopting…".to_owned())),
+            TileKind::Workspace | TileKind::NoWorkspace => None,
+        })
         .children(tile.outside.then(|| quiet("older".to_owned())))
         .children(tile.dot.map(|dot| new(dot, theme)))
 }

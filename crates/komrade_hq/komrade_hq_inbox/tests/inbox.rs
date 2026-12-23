@@ -2,10 +2,10 @@
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_inbox::{
-    BranchView, ChangedIn, ChecksMark, ChecksView, DisplayOptions, Dot, Empty, Filter, FolderId,
-    Folding, Hangs, InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView,
-    KEYMAP, LEFT_OUT, LeftOut, LineView, RowIcon, SearchView, SelectedRow, SessionView, Show,
-    StackView, TileKind, TileView, fixtures,
+    AdoptionNotice, AdoptionOutcome, AdoptionSays, BranchView, ChangedIn, ChecksMark, ChecksView,
+    DisplayOptions, Dot, Empty, Filter, FolderId, Folding, Hangs, InboxCommand, InboxEvent,
+    InboxInput, InboxMessage, InboxState, InboxView, KEYMAP, LEFT_OUT, LeftOut, LineView, RowIcon,
+    SearchView, SelectedRow, SessionView, Show, StackView, TileKind, TileView, fixtures,
 };
 use komrade_hq_shell::{ChangeRef, Focus, RowId, SelectedBy, UnreadCounts, command_for};
 use komrade_kernel::SessionId;
@@ -2138,7 +2138,7 @@ fn with_not_adopted() -> InboxState {
 
 /// How many worktrees the line of the first group says, and whether it has a dot.
 fn line(inbox: &InboxState) -> Option<(usize, bool)> {
-    let line = inbox.view().groups.first()?.not_adopted?;
+    let line = inbox.view().groups.first()?.not_adopted.as_ref()?;
     Some((line.worktrees, line.dot.is_some()))
 }
 
@@ -2352,4 +2352,168 @@ fn a_pull_request_is_called_with_the_code_of_its_repository_and_found_by_it() {
     assert_eq!(tile.lines[0].number.as_deref(), Some("kp#13"));
     let strip = inbox.view().strip.as_ref().expect("a tile is selected");
     assert_eq!(strip.number.as_deref(), Some("kp#13"));
+}
+
+const FIX_RETRY: &str = "worktree:/work/0.19/fix_retry";
+
+/// An inbox in which I chose `0.19/fix_retry` in the menu, which nobody answered yet.
+fn adopting() -> InboxState {
+    let mut inbox = with_not_adopted();
+    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
+    let row = RowId::new(FIX_RETRY);
+    command(&mut inbox, InboxCommand::ChooseWorktree { row });
+    inbox
+}
+
+fn answered(inbox: &mut InboxState, outcome: AdoptionOutcome) -> Vec<InboxEvent> {
+    let row = RowId::new(FIX_RETRY);
+    inbox.handle(InboxInput::Adoption { row, outcome }, morning())
+}
+
+/// Review says that `0.19/fix_retry` is a workspace, under the same row.
+fn stated_as_adopted(inbox: &mut InboxState) -> Vec<InboxEvent> {
+    let workspace = Row {
+        adoption: None,
+        ..not_adopted("0.19/fix_retry", "fix/retry", UNREAD)
+    };
+    let rows = vec![
+        aged("main", 1, READ),
+        workspace,
+        not_adopted("notes", "notes", READ),
+    ];
+    let group = group("factory:platform", "platform", rows);
+    inbox.handle(
+        InboxInput::Review(group_changed(SECOND_REVISION, group)),
+        morning(),
+    )
+}
+
+/// What the rest of the app hears when the adopted worktree is selected: it came there by no key and no click of
+/// mine on the list, so nothing is read.
+fn selected_as_adopted() -> [InboxEvent; 2] {
+    let selected = SelectedRow {
+        row: RowId::new(FIX_RETRY),
+        change: Some(ChangeRef {
+            repository: WIDGETS.parse().unwrap(),
+            branch: "fix/retry".to_owned(),
+        }),
+        by: SelectedBy::Itself,
+    };
+    [
+        InboxEvent::ChosenSelected,
+        InboxEvent::Selected(Some(selected)),
+    ]
+}
+
+fn adopting_on_the_line(inbox: &InboxState) -> Vec<String> {
+    let line = inbox.view().groups[0].not_adopted.as_ref();
+    line.expect("a line").adopting.clone()
+}
+
+#[test]
+fn the_line_and_the_menu_say_which_worktree_is_being_adopted_and_it_is_asked_once() {
+    let mut inbox = adopting();
+    assert_eq!(adopting_on_the_line(&inbox), ["0.19/fix_retry"]);
+    assert_eq!(selected(inbox.view()), Some("main"));
+
+    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
+    let menu = inbox.view().not_adopted.as_ref().expect("an open menu");
+    let marked: Vec<bool> = menu.worktrees.iter().map(|it| it.adopting).collect();
+    assert_eq!(marked, [true, false, false]);
+    let row = RowId::new(FIX_RETRY);
+    assert_eq!(
+        command(&mut inbox, InboxCommand::ChooseWorktree { row }),
+        [InboxEvent::MenuLeft]
+    );
+}
+
+#[test]
+fn an_adopted_worktree_is_a_selected_tile_once_both_the_answer_and_the_inbox_say_so() {
+    let mut answer_first = adopting();
+    assert_eq!(answered(&mut answer_first, AdoptionOutcome::Adopted), []);
+    assert_eq!(adopting_on_the_line(&answer_first), ["0.19/fix_retry"]);
+    assert_eq!(stated_as_adopted(&mut answer_first), selected_as_adopted());
+
+    let mut inbox_first = adopting();
+    assert_eq!(stated_as_adopted(&mut inbox_first), []);
+    assert_eq!(
+        answered(&mut inbox_first, AdoptionOutcome::Adopted),
+        selected_as_adopted()
+    );
+
+    for inbox in [answer_first, inbox_first] {
+        assert_eq!(selected(inbox.view()), Some("fix_retry"));
+        assert_eq!(adopting_on_the_line(&inbox), Vec::<String>::new());
+        assert_eq!(inbox.view().adoption, None);
+    }
+}
+
+#[test]
+fn an_adoption_does_not_take_the_selection_from_a_tile_i_selected_since() {
+    let mut inbox = adopting();
+    let row = RowId::new("main");
+    command(&mut inbox, InboxCommand::SelectRow { row });
+
+    answered(&mut inbox, AdoptionOutcome::Adopted);
+    assert_eq!(stated_as_adopted(&mut inbox), []);
+    assert_eq!(selected(inbox.view()), Some("main"));
+}
+
+#[test]
+fn a_refusal_says_why_until_i_dismiss_it_and_the_worktree_stays_in_the_menu() {
+    let mut inbox = adopting();
+    let reason = "the name is taken".to_owned();
+    let refused = AdoptionOutcome::Refused {
+        reason: reason.clone(),
+    };
+    assert_eq!(answered(&mut inbox, refused), []);
+    assert_eq!(
+        inbox.view().adoption,
+        Some(AdoptionNotice {
+            worktree: "0.19/fix_retry".to_owned(),
+            says: AdoptionSays::Refused { reason },
+        })
+    );
+    assert_eq!(adopting_on_the_line(&inbox), Vec::<String>::new());
+    assert_eq!(selected(inbox.view()), Some("main"));
+
+    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
+    assert_eq!(in_the_menu(&inbox).0[0], "0.19/fix_retry");
+    command(&mut inbox, InboxCommand::DismissAdoption);
+    assert_eq!(inbox.view().adoption, None);
+}
+
+#[test]
+fn a_refusal_goes_when_the_inbox_says_that_the_worktree_was_adopted_after_all() {
+    let mut inbox = adopting();
+    let reason = "no daemon answers".to_owned();
+    answered(&mut inbox, AdoptionOutcome::Refused { reason });
+    stated_as_adopted(&mut inbox);
+    assert_eq!(inbox.view().adoption, None);
+    assert_eq!(selected(inbox.view()), Some("main"));
+}
+
+#[test]
+fn an_adoption_with_a_warning_selects_the_workspace_and_says_the_warning() {
+    let mut inbox = adopting();
+    let warning = "its sessions do not say so yet".to_owned();
+    let outcome = AdoptionOutcome::AdoptedWithWarning {
+        warning: warning.clone(),
+    };
+    answered(&mut inbox, outcome);
+    stated_as_adopted(&mut inbox);
+    assert_eq!(selected(inbox.view()), Some("fix_retry"));
+    let said = inbox.view().adoption.as_ref().map(|it| &it.says);
+    assert_eq!(said, Some(&AdoptionSays::Warned { warning }));
+}
+
+#[test]
+fn a_worktree_that_nobody_was_asked_to_adopt_is_selected_as_it_is() {
+    let mut inbox = adopting();
+    assert_eq!(
+        answered(&mut inbox, AdoptionOutcome::OnlyShown),
+        selected_as_adopted()
+    );
+    let tile = tiles(inbox.view()).find(|tile| tile.selected);
+    assert_eq!(tile.map(|tile| tile.kind), Some(TileKind::NotAdopted));
 }

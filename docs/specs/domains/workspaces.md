@@ -268,7 +268,8 @@ A workspace says where it may run, and its hub [binds](fleet.md#placement) it to
   Its sessions, its changes and its address work the same.
 - **Nothing is adopted by itself.**
   A worktree that a machine finds below the directory of a factory is a **discovered worktree** until I adopt it, also when a session runs in it.
-  HQ, the picker and `komrade workspace list` list the discovered worktrees of a factory after its workspaces, in their folders, each with Adopt.
+  The picker and `komrade workspace list` list the discovered worktrees of a factory after its workspaces, in their folders.
+  HQ has them [behind one line](hq.md#worktrees-that-are-not-adopted), in a menu that adopts the one I choose.
 - **A discovered worktree is no workspace.**
   It has no name, no address and no mail, and the hub keeps nothing of it.
   A session in it is a [free session](sessions.md#the-free-session), and becomes a session of the workspace when I adopt it.

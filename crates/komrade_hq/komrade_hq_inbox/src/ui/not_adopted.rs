@@ -72,11 +72,16 @@ fn line(worktree: &WorktreeLine, theme: &Theme) -> gpui::Div {
         )
         .children(worktree.branch.as_ref().map(|branch| {
             div()
-                .flex_1()
                 .min_w_0()
                 .truncate()
                 .text_color(theme.muted)
                 .child(branch.clone())
         }))
-        .children(worktree.unread.then(|| tiles::unread_dot(theme).ml_auto()))
+        .child(div().flex_1())
+        .children(
+            worktree
+                .adopting
+                .then(|| div().flex_none().text_color(theme.muted).child("adopting…")),
+        )
+        .children(worktree.unread.then(|| tiles::unread_dot(theme)))
 }

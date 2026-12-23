@@ -8,6 +8,7 @@ use komrade_hq_shell::words::moment;
 use komrade_hq_shell::{Timestamp, UnreadCounts};
 use komrade_review_api::{Concern, ForgeError, Source, SourceStatus};
 
+use crate::adopting::{AdoptionNotice, AdoptionSays};
 use crate::arrange::{ChangedIn, Show};
 use crate::tiles::Under;
 use crate::view::{ChecksView, LeftOut, NotAdoptedView, StackView, UnderView};
@@ -59,9 +60,24 @@ pub fn under(under: &UnderView) -> String {
     format!("{how} {}", under.of)
 }
 
-/// The line of a factory that its worktrees are behind that are not adopted: `96 not adopted`.
-pub fn not_adopted(line: NotAdoptedView) -> String {
-    format!("{} not adopted", line.worktrees)
+/// The line of a factory that its worktrees are behind that are not adopted: `96 not adopted`, and
+/// `96 not adopted · adopting 0.19/fix_retry…` while one of them is.
+pub fn not_adopted(line: &NotAdoptedView) -> String {
+    let adopting = match line.adopting.as_slice() {
+        [] => String::new(),
+        [one] => format!(" · adopting {one}…"),
+        several => format!(" · adopting {}…", several.len()),
+    };
+    format!("{} not adopted{adopting}", line.worktrees)
+}
+
+/// What is said of an adoption that was refused, or that has a warning.
+pub fn adoption(notice: &AdoptionNotice) -> String {
+    let worktree = &notice.worktree;
+    match &notice.says {
+        AdoptionSays::Refused { reason } => format!("{worktree} was not adopted: {reason}"),
+        AdoptionSays::Warned { warning } => format!("{worktree} is adopted, but: {warning}"),
+    }
 }
 
 /// Why a pull request concerns me.
@@ -173,6 +189,25 @@ mod tests {
             }),
             "A forge · unreachable since 09:00: timed out"
         );
+    }
+
+    #[test]
+    fn a_line_names_the_worktree_that_is_being_adopted_and_counts_several() {
+        let line = |adopting: &[&str]| {
+            not_adopted(&NotAdoptedView {
+                worktrees: 96,
+                dot: None,
+                adopting: adopting.iter().map(ToString::to_string).collect(),
+                by_key: true,
+            })
+        };
+
+        assert_eq!(line(&[]), "96 not adopted");
+        assert_eq!(
+            line(&["0.19/fix_retry"]),
+            "96 not adopted · adopting 0.19/fix_retry…"
+        );
+        assert_eq!(line(&["one", "two"]), "96 not adopted · adopting 2…");
     }
 
     #[test]

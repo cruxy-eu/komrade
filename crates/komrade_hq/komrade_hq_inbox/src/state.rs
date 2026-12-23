@@ -9,6 +9,7 @@ use komrade_hq_shell::{
 use komrade_kernel::SessionId;
 use komrade_review_api::{Inbox, InboxChange};
 
+use crate::adopting::{AdoptionOutcome, Adoptions};
 use crate::apart::{Apart, Worktree};
 use crate::arrange::{self, ChangedIn, DisplayOptions, Filter, FolderId, Listing, Show};
 use crate::keymap::{self, Repositories, Searching, Session};
@@ -25,6 +26,11 @@ pub enum InboxInput {
     Review(InboxMessage),
     /// Something I did, by a key or a click.
     Command(InboxCommand),
+    /// What came of adopting the worktree of `row`, which [`InboxEvent::WorktreeChosen`] said I chose.
+    Adoption {
+        row: RowId,
+        outcome: AdoptionOutcome,
+    },
 }
 
 /// Something I did in the inbox.
@@ -78,6 +84,8 @@ pub enum InboxCommand {
     ChooseWorktree { row: RowId },
     /// Close the menu, and choose none.
     CloseNotAdopted,
+    /// I read what the window says of an adoption.
+    DismissAdoption,
     /// Open the session of the selected row in my terminal. A row without a session has none to open.
     OpenSession,
 }
@@ -107,8 +115,11 @@ pub enum InboxEvent {
     MenuEntered,
     /// The menu closed, and the keys go back to where they were.
     MenuLeft,
-    /// I chose a worktree that is not adopted: the row that names it, and its directory on the daemon's machine.
+    /// I chose a worktree to adopt: the row that names it, and its directory on the daemon's machine. What comes of
+    /// it is taken in as [`InboxInput::Adoption`].
     WorktreeChosen { row: RowId, directory: String },
+    /// The selection came to the worktree that I chose, which may be out of sight.
+    ChosenSelected,
 }
 
 /// The selected row, as the rest of the app knows it.
@@ -157,6 +168,7 @@ pub struct InboxState {
     /// Whether the menu of Display options is open.
     menu: Menu,
     not_adopted: Option<NotAdopted>,
+    adoptions: Adoptions,
     /// The folders that I collapsed, for as long as the window is open.
     collapsed: BTreeSet<FolderId>,
     /// The words of the search as I wrote them, while there is one.
@@ -192,6 +204,7 @@ impl InboxState {
             display,
             menu: Menu::default(),
             not_adopted: None,
+            adoptions: Adoptions::default(),
             collapsed: BTreeSet::new(),
             now: Timestamp::default(),
             search: None,
@@ -219,6 +232,14 @@ impl InboxState {
                 }
             }
             InboxInput::Command(command) => self.run(command, &mut events),
+            InboxInput::Adoption { row, outcome } => {
+                if let Some(shown) = self.adoptions.answer(row.as_str(), outcome) {
+                    self.select_the_chosen(shown, &mut events);
+                }
+            }
+        }
+        if let Some(adopted) = self.adoptions.settle(&self.inbox) {
+            self.select_the_chosen(adopted, &mut events);
         }
         self.close_the_menu_of_none(&mut events);
         let (view, mut selected) = view::of(self);
@@ -291,6 +312,10 @@ impl InboxState {
 
     pub(crate) fn not_adopted(&self) -> Option<&NotAdopted> {
         self.not_adopted.as_ref()
+    }
+
+    pub(crate) fn adoptions(&self) -> &Adoptions {
+        &self.adoptions
     }
 
     /// The inbox, and apart from it the worktrees that are behind the line of their factory.
@@ -511,6 +536,7 @@ impl InboxState {
                     events.push(InboxEvent::MenuLeft);
                 }
             }
+            InboxCommand::DismissAdoption => self.adoptions.dismiss(),
             InboxCommand::ShowItems { show } => {
                 if show != self.display.show {
                     self.keeping_the_selection(|inbox| inbox.display.show = show);
@@ -564,14 +590,37 @@ impl InboxState {
         }
     }
 
-    /// Closes the menu, and says which worktree I chose in it.
+    /// Closes the menu, and says which worktree I chose in it, unless that one is being adopted already.
     fn choose(&mut self, chosen: Worktree, events: &mut Vec<InboxEvent>) {
         self.not_adopted = None;
         events.push(InboxEvent::MenuLeft);
-        events.push(InboxEvent::WorktreeChosen {
-            row: chosen.line.row,
-            directory: chosen.directory,
-        });
+        let row = chosen.line.row;
+        if self.adoptions.ask(row.as_str(), chosen.line.name) {
+            events.push(InboxEvent::WorktreeChosen {
+                row,
+                directory: chosen.directory,
+            });
+        }
+    }
+
+    /// Selects the worktree that I chose, `row`, when the list has a tile for it. It reads nothing: choosing one to
+    /// adopt is not looking at what changed in it.
+    fn select_the_chosen(&mut self, row: String, events: &mut Vec<InboxEvent>) {
+        let before = self.selected.replace(row.clone());
+        self.expand_around_the_selection();
+        let selectable = self.selectable();
+        let tile = selectable
+            .iter()
+            .find(|it| it.id == row || it.opens.contains(&row));
+        let Some(tile) = tile else {
+            self.selected = before;
+            return;
+        };
+        if !tile.opens.contains(&row) {
+            self.selected = Some(tile.opens_first.clone());
+        }
+        self.selected_by = SelectedBy::Itself;
+        events.push(InboxEvent::ChosenSelected);
     }
 
     /// Lists the items that changed in `changed_in`, and says so when that is another window.
@@ -600,6 +649,7 @@ impl InboxState {
 
     /// Selects the listed row that I chose.
     fn select(&mut self, row: String) {
+        self.adoptions.leave_the_selection();
         self.selected = Some(row);
         self.selected_by = SelectedBy::Me;
     }

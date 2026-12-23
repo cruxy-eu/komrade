@@ -1,26 +1,28 @@
 //! The tasks that do what the state asks of the daemon: they follow the inbox for the head that counts and the
-//! stream of the change that the window looks at, send the operations of review, and ask the sessions to open one.
+//! stream of the change that the window looks at, send the operations of review, ask the sessions to open one, and ask
+//! the workspaces to adopt a worktree.
 //!
 //! They run on a Tokio runtime of their own thread, because the control plane's client speaks on Tokio and the
 //! window runs on gpui. Two channels join the two: effects go in, and inputs come out, each with its moment.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use backon::{ExponentialBuilder, Retryable};
 use exn::{Exn, ResultExt};
 use futures::channel::mpsc as to_the_window;
 use komrade_control_client::{
-    ControlClient, ControlClientConfiguration, ControlClientError, SubjectStreamError,
+    ControlClient, ControlClientConfiguration, ControlClientError, SendError, SubjectStreamError,
 };
 use komrade_hq_change::ChangeMessage;
-use komrade_hq_inbox::InboxMessage;
+use komrade_hq_inbox::{AdoptionOutcome, InboxMessage};
 use komrade_hq_shell::{ChangeRef, Refusal, UnreadCounts};
 use komrade_review_client::{
     ChangeName, ChangeStream, CountedInboxStream, MarkRead, Refresh, ReviewClient, Timestamp,
     Unread,
 };
 use komrade_sessions_client::{OpenSession, SessionsClient};
+use komrade_workspaces_client::{AdoptWorktree, AdoptWorktreeError, WorkspacesClient};
 use tokio::sync::mpsc as from_the_window;
 use tokio::task::JoinHandle;
 
@@ -102,24 +104,38 @@ pub fn start(
     Ok((Effects { sender: effects }, inputs))
 }
 
-/// The features of the daemon that the app speaks to, over one client of its control plane.
+/// How long the daemon may take to adopt a worktree: it searches the directory of a factory for one that it does not
+/// know, and that is as slow as the disk.
+const ADOPTION_TIMEOUT: Duration = Duration::from_hours(1);
+
+/// The features of the daemon that the app speaks to, on one socket.
 struct Clients {
     review: ReviewClient,
     sessions: SessionsClient,
+    workspaces: WorkspacesClient,
 }
 
 fn clients(configuration: &FollowConfiguration) -> exn::Result<Clients, ControlClientError> {
     let control = ControlClient::new(ControlClientConfiguration::new(&configuration.socket))?;
+    let patient = ControlClient::new(ControlClientConfiguration {
+        request_timeout: ADOPTION_TIMEOUT,
+        ..ControlClientConfiguration::new(&configuration.socket)
+    })?;
     Ok(Clients {
         review: ReviewClient::new(control.clone()),
         sessions: SessionsClient::new(control),
+        workspaces: WorkspacesClient::new(patient),
     })
 }
 
 /// Does every effect that comes in, until the window lets go of its end.
 /// The inbox is followed by one stream at a time, and so is the change that the window looks at.
 async fn serve(
-    Clients { review, sessions }: Clients,
+    Clients {
+        review,
+        sessions,
+        workspaces,
+    }: Clients,
     configuration: FollowConfiguration,
     mut asked: from_the_window::UnboundedReceiver<Effect>,
     arrived: to_the_window::UnboundedSender<Arrived>,
@@ -180,6 +196,34 @@ async fn serve(
                 // The window keeps its settings itself: it hands this task nothing to keep.
                 tracing::error!("the tasks that reach review were handed settings to keep");
             }
+            Effect::ShowSelected => {
+                // The window scrolls itself.
+                tracing::error!("the tasks that reach review were asked to scroll the inbox");
+            }
+            Effect::AdoptWorktree { row, directory } => {
+                let workspaces = workspaces.clone();
+                let arrived = arrived.clone();
+                let socket = configuration.socket.clone();
+                tokio::spawn(async move {
+                    let adopt = AdoptWorktree {
+                        path: directory.into(),
+                        name: None,
+                    };
+                    let outcome = match workspaces.adopt_worktree(adopt).await {
+                        Ok(Ok(_)) => AdoptionOutcome::Adopted,
+                        Ok(Err(refused)) => adoption_outcome(&refused),
+                        Err(error) => AdoptionOutcome::Refused {
+                            reason: not_answered(&error, &socket),
+                        },
+                    };
+                    if outcome != AdoptionOutcome::Adopted {
+                        tracing::warn!(%row, "adopting a worktree: {outcome:?}");
+                    }
+                    // A window that is gone needs no input.
+                    let _ = arrived
+                        .unbounded_send((Input::Adoption { row, outcome }, chrono::Utc::now()));
+                });
+            }
             Effect::OpenSession { session } => {
                 let sessions = sessions.clone();
                 tokio::spawn(async move {
@@ -213,6 +257,36 @@ async fn serve(
     }
     for stream in following.into_iter().chain(looking) {
         stream.abort();
+    }
+}
+
+/// What came of an adoption that the workspaces answered with an error, in their words.
+fn adoption_outcome(refused: &AdoptWorktreeError) -> AdoptionOutcome {
+    match refused {
+        // The worktree is a workspace, and the daemon tries the rest again by itself.
+        AdoptWorktreeError::SessionsNotKept { .. } => AdoptionOutcome::AdoptedWithWarning {
+            warning: refused.to_string(),
+        },
+        refused => AdoptionOutcome::Refused {
+            reason: refused.to_string(),
+        },
+    }
+}
+
+/// Why the daemon on `socket` gave no answer of its own to an adoption.
+fn not_answered(error: &SendError, socket: &Path) -> String {
+    match error {
+        SendError::Unreachable => format!(
+            "no daemon answers on {}. Start one with `komrade daemon`.",
+            socket.display()
+        ),
+        SendError::NotServed { .. } => "the daemon is older than this app and cannot adopt a \
+             worktree. Start it again with this komrade."
+            .to_owned(),
+        SendError::Unavailable { .. } => {
+            "the daemon runs, but its workspaces do not. Its log says why.".to_owned()
+        }
+        error => error.to_string(),
     }
 }
 

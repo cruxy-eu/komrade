@@ -171,8 +171,14 @@ They are behind one line at the end of the factory, whatever folders they are in
   `↑` and `↓` move, `⏎` chooses, and `esc` or a click beside it closes it and gives the keys back to where they were.
 - **It has a largest height and scrolls**, and draws only what is in sight.
 - **Nothing is marked read or selected by opening it or moving through it.**
-- **What choosing a worktree does is open**: adopting it, or only showing it.
-  The app says which one I chose, and does nothing with it yet.
+- **Choosing a worktree adopts it**, under the name that komrade proposes, as `komrade workspace adopt` does without `--name`.
+  The line says so while it runs, "96 not adopted · adopting 0.19/fix_retry…", and so does the worktree in the menu.
+- **Once it is adopted, the tile of the workspace is there and selected**, unless I selected another one meanwhile.
+  The inbox's own stream brings it, under the same row, so the app follows no workspaces for it.
+  Adopting is not reading: nothing is marked read until I open the tile myself.
+- **A refusal is said above the list, in the words of the daemon**, until I dismiss it or choose again, and the worktree stays in the menu.
+  When no daemon answers, or an older one that cannot adopt, it says that.
+  An adoption whose sessions were not kept yet did happen, and says its warning there.
 - **The line counts all of them, whatever their age and whether they are read**, because it is one line.
   Under `Unread`, a factory with nothing else to list is there only when one of them is unread.
   "Only with a pull request" leaves the line out.

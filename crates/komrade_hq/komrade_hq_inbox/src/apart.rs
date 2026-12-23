@@ -95,6 +95,7 @@ fn worktree(group: &Group, row: &Row) -> Option<Worktree> {
                 .filter(|branch| *branch != row.title)
                 .map(str::to_owned),
             unread: is_unread(row),
+            adopting: false,
         },
         directory: row.worktree()?.to_owned(),
     })
