@@ -10,7 +10,7 @@ use komrade_review_api::{Concern, ForgeError, Source, SourceStatus};
 
 use crate::arrange::{ChangedIn, Show};
 use crate::tiles::Under;
-use crate::view::{ChecksView, LeftOut, StackView, UnderView};
+use crate::view::{ChecksView, LeftOut, NotAdoptedView, StackView, UnderView};
 
 /// One source of the inbox with how current it is: `GitHub · as of 14:02`.
 pub fn source(source: &Source, now: Timestamp, zone: FixedOffset) -> String {
@@ -57,6 +57,11 @@ pub fn under(under: &UnderView) -> String {
         Under::StartedFrom => "from",
     };
     format!("{how} {}", under.of)
+}
+
+/// The line of a factory that its worktrees are behind that are not adopted: `96 not adopted`.
+pub fn not_adopted(line: NotAdoptedView) -> String {
+    format!("{} not adopted", line.worktrees)
 }
 
 /// Why a pull request concerns me.

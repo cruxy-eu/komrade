@@ -33,13 +33,14 @@
 //! let selected = tiles.find(|tile| tile.selected).expect("a tile is selected");
 //! // `Unread` lists the unread items, whole: the first is selected, and the next tile is the one stacked on it.
 //! assert_eq!(selected.title, "feat(orders): orders, parcels and the feed port");
-//! assert_eq!(selected.lines[0].number, Some(105));
+//! assert_eq!(selected.lines[0].number.as_deref(), Some("#105"));
 //! ```
 //!
 //! # IO
 //!
 //! Without the feature `ui` this crate is sans-IO. The feature adds the module `ui`, which draws with gpui.
 
+mod apart;
 mod arrange;
 pub mod fixtures;
 mod keymap;
@@ -59,6 +60,7 @@ pub use state::{
 pub use tiles::Under;
 pub use view::{
     BranchView, ChangeLine, ChecksMark, ChecksView, DisplayView, Dot, Empty, FolderView, GroupView,
-    Hangs, InboxView, LeftOut, LineView, RowIcon, SearchView, SessionView, StackView, Strip,
-    StripChoice, TileKind, TileSession, TileView, UnderView,
+    Hangs, InboxView, LeftOut, LineView, NotAdoptedMenu, NotAdoptedView, RowIcon, SearchView,
+    SessionView, StackView, Strip, StripChoice, TileKind, TileSession, TileView, UnderView,
+    WorktreeLine,
 };

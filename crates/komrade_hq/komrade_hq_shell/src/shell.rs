@@ -136,6 +136,8 @@ pub enum ShellInput {
     Ended(Stream),
     /// The keys went to `focus`.
     Focused(Focus),
+    /// The menu that had the keys closed: they go back to where they were when it opened.
+    MenuLeft,
     /// The window looks at this change now, or at none: the selection came to a row that names it, or left it.
     Looked(Option<ChangeRef>),
     /// This head counts as unread from now on. The inbox and the change I look at are followed again with it.
@@ -168,6 +170,8 @@ struct Followed {
 pub struct Shell {
     front: Screen,
     focus: Focus,
+    /// Where the keys go back to when the menu that has them closes.
+    beneath: Focus,
     inbox: Followed,
     /// The change that the window looks at, and how its stream stands.
     looking: Option<ChangeRef>,
@@ -196,6 +200,7 @@ impl Shell {
         Self {
             front: Screen::default(),
             focus: Focus::Commands,
+            beneath: Focus::Commands,
             inbox: OPENING,
             looking: None,
             change: OPENING,
@@ -255,7 +260,14 @@ impl Shell {
                 vec![ShellEffect::LookAt(self.looking.clone())]
             }
             ShellInput::Focused(focus) => {
+                if focus == Focus::Menu && self.focus != Focus::Menu {
+                    self.beneath = self.focus;
+                }
                 self.focus = focus;
+                Vec::new()
+            }
+            ShellInput::MenuLeft => {
+                self.focus = self.beneath;
                 Vec::new()
             }
             ShellInput::Looked(change) => {
@@ -311,7 +323,7 @@ impl Shell {
     pub fn hints(&self) -> Vec<Hint> {
         match self.focus {
             Focus::Commands => vec![REFRESH],
-            Focus::Text => Vec::new(),
+            Focus::Text | Focus::Menu => Vec::new(),
         }
     }
 

@@ -7,6 +7,7 @@
 //! |---|---|
 //! | [`theme`] | Every colour of the mockup as a named token, and its fonts. |
 //! | [`icons`] | The icons of the mockup, and the source the app loads them from. |
+//! | [`search_menu`] | A menu that I search by typing, over the window. |
 //! | [`bits`] | The small elements that several views share. |
 //!
 //! # IO
@@ -17,6 +18,7 @@
 
 pub mod bits;
 pub mod icons;
+pub mod search_menu;
 pub mod theme;
 
 pub use icons::Icon;

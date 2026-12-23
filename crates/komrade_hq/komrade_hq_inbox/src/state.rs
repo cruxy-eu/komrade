@@ -3,10 +3,13 @@
 use std::collections::BTreeSet;
 
 use komrade_control_api::{Revision, RunId, StreamMessage};
-use komrade_hq_shell::{ChangeRef, Focus, Hint, RowId, SelectedBy, Timestamp, UnreadCounts};
+use komrade_hq_shell::{
+    ChangeRef, Focus, Hint, RowId, SearchMenu, SelectedBy, Timestamp, UnreadCounts,
+};
 use komrade_kernel::SessionId;
 use komrade_review_api::{Inbox, InboxChange};
 
+use crate::apart::{Apart, Worktree};
 use crate::arrange::{self, ChangedIn, DisplayOptions, Filter, FolderId, Listing, Show};
 use crate::keymap::{self, Repositories, Searching, Session};
 use crate::tiles;
@@ -59,6 +62,22 @@ pub enum InboxCommand {
     OpenSelected,
     /// Collapse a folder, or expand it: whether the items in it are drawn.
     ToggleFolder { folder: FolderId },
+    /// Open the menu of the worktrees of `group` that are not adopted. The search of the inbox goes on in it.
+    OpenNotAdopted { group: String },
+    /// Open the menu of the factory of the selected tile, or of the first factory that has one.
+    OpenNotAdoptedHere,
+    /// List the worktrees in the menu that have every word of `query`.
+    SearchNotAdopted { query: String },
+    /// Go to the next worktree in the menu.
+    NextNotAdopted,
+    /// Go to the previous worktree in the menu.
+    PreviousNotAdopted,
+    /// Choose the worktree in the menu that I am at.
+    ChooseNotAdopted,
+    /// Choose the worktree in the menu that `row` names.
+    ChooseWorktree { row: RowId },
+    /// Close the menu, and choose none.
+    CloseNotAdopted,
     /// Open the session of the selected row in my terminal. A row without a session has none to open.
     OpenSession,
 }
@@ -84,6 +103,12 @@ pub enum InboxEvent {
     SourcesChanged,
     /// I chose to open this session, the session of the selected row, in my terminal.
     SessionChosen(SessionId),
+    /// A menu opened, and has the keys.
+    MenuEntered,
+    /// The menu closed, and the keys go back to where they were.
+    MenuLeft,
+    /// I chose a worktree that is not adopted: the row that names it, and its directory on the daemon's machine.
+    WorktreeChosen { row: RowId, directory: String },
 }
 
 /// The selected row, as the rest of the app knows it.
@@ -111,6 +136,13 @@ pub(crate) enum Menu {
     Open,
 }
 
+/// The menu of the worktrees of one factory that are not adopted, while it is open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NotAdopted {
+    pub(crate) group: String,
+    pub(crate) menu: SearchMenu,
+}
+
 /// The state of the inbox of one window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InboxState {
@@ -124,6 +156,7 @@ pub struct InboxState {
     display: DisplayOptions,
     /// Whether the menu of Display options is open.
     menu: Menu,
+    not_adopted: Option<NotAdopted>,
     /// The folders that I collapsed, for as long as the window is open.
     collapsed: BTreeSet<FolderId>,
     /// The words of the search as I wrote them, while there is one.
@@ -158,6 +191,7 @@ impl InboxState {
             filter: Filter::default(),
             display,
             menu: Menu::default(),
+            not_adopted: None,
             collapsed: BTreeSet::new(),
             now: Timestamp::default(),
             search: None,
@@ -186,6 +220,7 @@ impl InboxState {
             }
             InboxInput::Command(command) => self.run(command, &mut events),
         }
+        self.close_the_menu_of_none(&mut events);
         let (view, mut selected) = view::of(self);
         self.view = view;
         if let (Some(now), Some(before)) = (&mut selected, &self.said)
@@ -254,6 +289,15 @@ impl InboxState {
         self.menu
     }
 
+    pub(crate) fn not_adopted(&self) -> Option<&NotAdopted> {
+        self.not_adopted.as_ref()
+    }
+
+    /// The inbox, and apart from it the worktrees that are behind the line of their factory.
+    pub(crate) fn apart(&self) -> Apart {
+        Apart::of(&self.inbox, self.selected.as_deref())
+    }
+
     pub(crate) fn search(&self) -> Option<&str> {
         self.search.as_deref()
     }
@@ -270,7 +314,8 @@ impl InboxState {
     fn selectable(&self) -> Vec<Selectable> {
         let words = self.words();
         let listing = self.listing(&words);
-        let tiles = tiles::drawn(&self.inbox, listing);
+        let apart = self.apart();
+        let tiles = tiles::drawn(&apart.inbox, listing);
         let mut selectable: Vec<Selectable> = tiles
             .iter()
             .map(|tile| Selectable {
@@ -279,7 +324,7 @@ impl InboxState {
                 opens_first: tile.opens_first().id.clone(),
             })
             .collect();
-        if arrange::left_out(&self.inbox, listing).0 > 0 {
+        if arrange::left_out(&apart.inbox, listing).0 > 0 {
             selectable.push(Selectable {
                 id: LEFT_OUT.to_owned(),
                 opens: vec![LEFT_OUT.to_owned()],
@@ -432,6 +477,40 @@ impl InboxState {
                     events.push(InboxEvent::SessionChosen(session.id.clone()));
                 }
             }
+            InboxCommand::OpenNotAdopted { group } => self.open_not_adopted(group, events),
+            InboxCommand::OpenNotAdoptedHere => {
+                if let Some(group) = view::group_of_the_menu(&self.view.groups) {
+                    self.open_not_adopted(group.id.clone(), events);
+                }
+            }
+            InboxCommand::SearchNotAdopted { query } => {
+                if let Some(open) = &mut self.not_adopted {
+                    open.menu.search(query);
+                }
+            }
+            InboxCommand::NextNotAdopted => self.step_in_the_menu(1),
+            InboxCommand::PreviousNotAdopted => self.step_in_the_menu(-1),
+            InboxCommand::ChooseNotAdopted => {
+                let mut worktrees = self.in_the_menu();
+                let at = self
+                    .not_adopted
+                    .as_ref()
+                    .and_then(|open| open.menu.at(&names(&worktrees)));
+                if let Some(at) = at {
+                    self.choose(worktrees.swap_remove(at), events);
+                }
+            }
+            InboxCommand::ChooseWorktree { row } => {
+                let mut worktrees = self.in_the_menu().into_iter();
+                if let Some(chosen) = worktrees.find(|worktree| worktree.line.row == row) {
+                    self.choose(chosen, events);
+                }
+            }
+            InboxCommand::CloseNotAdopted => {
+                if self.not_adopted.take().is_some() {
+                    events.push(InboxEvent::MenuLeft);
+                }
+            }
             InboxCommand::ShowItems { show } => {
                 if show != self.display.show {
                     self.keeping_the_selection(|inbox| inbox.display.show = show);
@@ -439,6 +518,60 @@ impl InboxState {
                 }
             }
         }
+    }
+
+    fn open_not_adopted(&mut self, group: String, events: &mut Vec<InboxEvent>) {
+        if self.not_adopted.is_some() || self.apart().behind(&group, &[]).is_empty() {
+            return;
+        }
+        let query = match self.words().is_empty() {
+            true => String::new(),
+            false => self.search.clone().unwrap_or_default(),
+        };
+        self.menu = Menu::Closed;
+        self.not_adopted = Some(NotAdopted {
+            group,
+            menu: SearchMenu::searching(query),
+        });
+        events.push(InboxEvent::MenuEntered);
+    }
+
+    /// Closes the menu when the last worktree behind its line left.
+    fn close_the_menu_of_none(&mut self, events: &mut Vec<InboxEvent>) {
+        if let Some(open) = &self.not_adopted
+            && self.apart().behind(&open.group, &[]).is_empty()
+        {
+            self.not_adopted = None;
+            events.push(InboxEvent::MenuLeft);
+        }
+    }
+
+    /// The worktrees that the menu lists, or none while it is closed.
+    fn in_the_menu(&self) -> Vec<Worktree> {
+        self.not_adopted
+            .as_ref()
+            .map(|open| {
+                let words = arrange::words(open.menu.query());
+                self.apart().behind(&open.group, &words)
+            })
+            .unwrap_or_default()
+    }
+
+    fn step_in_the_menu(&mut self, by: isize) {
+        let worktrees = self.in_the_menu();
+        if let Some(open) = &mut self.not_adopted {
+            open.menu.step(by, &names(&worktrees));
+        }
+    }
+
+    /// Closes the menu, and says which worktree I chose in it.
+    fn choose(&mut self, chosen: Worktree, events: &mut Vec<InboxEvent>) {
+        self.not_adopted = None;
+        events.push(InboxEvent::MenuLeft);
+        events.push(InboxEvent::WorktreeChosen {
+            row: chosen.line.row,
+            directory: chosen.directory,
+        });
     }
 
     /// Lists the items that changed in `changed_in`, and says so when that is another window.
@@ -525,6 +658,14 @@ impl InboxState {
         let at = was.as_ref().map_or(0, |(at, _)| *at).min(last);
         self.selected = Some(stays.unwrap_or(&selectable[at]).opens_first.clone());
     }
+}
+
+/// What names each of `worktrees` in the menu.
+fn names(worktrees: &[Worktree]) -> Vec<&str> {
+    worktrees
+        .iter()
+        .map(|worktree| worktree.line.row.as_str())
+        .collect()
 }
 
 /// Something of the list that can be selected: a tile, or the last line.

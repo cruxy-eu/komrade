@@ -317,9 +317,14 @@ async fn a_window_that_comes_to_the_front_makes_review_ask_its_forge_again() {
     let feed = MemoryFeed::new(forge(), [pull_request()]);
     let server = serve(&socket, FIRST_RUN, &rows, &feed);
     let mut app = App::open(&socket);
-    let number = |view: &View| view.inbox.strip.as_ref().and_then(|strip| strip.number);
+    let number = |view: &View| {
+        view.inbox
+            .strip
+            .as_ref()
+            .and_then(|strip| strip.number.clone())
+    };
     let view = app
-        .until(|view| number(view) == Some(NUMBER) && forge_as_of(view).is_some())
+        .until(|view| number(view) == Some(format!("#{NUMBER}")) && forge_as_of(view).is_some())
         .await;
     let answered_first = forge_as_of(&view);
 

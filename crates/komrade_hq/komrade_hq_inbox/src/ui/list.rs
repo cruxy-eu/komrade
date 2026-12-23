@@ -12,7 +12,7 @@ use komrade_hq_shell::{Connection, Focus, Timestamp, UnreadCounts, command_for};
 use komrade_hq_theme::bits::{Choice, chip, menu_choice, menu_title, nothing};
 use komrade_hq_theme::{Icon, Theme};
 
-use super::{Around, InboxPane, Run, tiles};
+use super::{Around, InboxPane, Run, not_adopted, tiles};
 use crate::keymap::KEYMAP;
 use crate::state::InboxCommand;
 use crate::state::LEFT_OUT;
@@ -92,6 +92,14 @@ pub(super) fn list(
                 .open
                 .then(|| display_options(inbox.display, more_options, theme, run)),
         )
+        .children(not_adopted::menu(
+            &pane.menu,
+            &pane.rows,
+            inbox,
+            around.window,
+            theme,
+            run,
+        ))
 }
 
 /// The head of the list: its name, its two views, and the search.

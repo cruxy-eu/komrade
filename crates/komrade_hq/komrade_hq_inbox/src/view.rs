@@ -2,8 +2,9 @@
 
 use komrade_hq_shell::RowId;
 use komrade_kernel::SessionId;
-use komrade_review_api::{Checks, Concern, Group, ReadState, Row, Source};
+use komrade_review_api::{Adoption, Checks, Concern, Group, ReadState, Row, Source};
 
+use crate::apart::Apart;
 use crate::arrange::{
     self, Attached, ChangedIn, DisplayOptions, Filter, FolderId, Folding, Line, Listing, Show,
 };
@@ -31,6 +32,8 @@ pub struct InboxView {
     pub search: Option<SearchView>,
     /// The groups that have a row to list, in the order of review.
     pub groups: Vec<GroupView>,
+    /// The menu of the worktrees that are not adopted, while it is open.
+    pub not_adopted: Option<NotAdoptedMenu>,
     /// Why no group is listed, when none is.
     pub empty: Option<Empty>,
     /// Where the inbox was learned from, each with how current it is.
@@ -88,6 +91,45 @@ pub struct GroupView {
     /// How many workspaces it lists, also the ones in a collapsed folder. A pull request with no workspace is none.
     pub count: usize,
     pub lines: Vec<LineView>,
+    /// The line at its end, which the worktrees are behind that nobody adopted and in which nothing goes on.
+    pub not_adopted: Option<NotAdoptedView>,
+}
+
+/// The line of a factory that its worktrees are behind that are not adopted. It is no tile: it is never selected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotAdoptedView {
+    /// How many there are, or how many of them the search of the inbox finds.
+    pub worktrees: usize,
+    /// The dot of a line with an unread worktree behind it.
+    pub dot: Option<Dot>,
+    /// Whether its menu is the one that the key opens.
+    pub by_key: bool,
+}
+
+/// The menu of the worktrees of one factory that are not adopted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotAdoptedMenu {
+    /// The group whose line it is at.
+    pub group: String,
+    /// What I typed in its field.
+    pub query: String,
+    /// The worktrees that have every word of it, by their names.
+    pub worktrees: Vec<WorktreeLine>,
+    /// How many there are without a search.
+    pub all: usize,
+    /// The place among them of the one I am at.
+    pub at: Option<usize>,
+}
+
+/// One worktree in the menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorktreeLine {
+    pub row: RowId,
+    /// Its name with the folders it is in: `0.19/fix_retry`.
+    pub name: String,
+    /// The branch it has checked out, when its name does not say it.
+    pub branch: Option<String>,
+    pub unread: bool,
 }
 
 impl GroupView {
@@ -154,7 +196,7 @@ pub struct TileView {
 pub enum TileKind {
     /// A workspace, or a worktree where there is no factory.
     Workspace,
-    /// A worktree in a factory that nobody adopted.
+    /// A worktree in a factory that nobody adopted, and in which something goes on.
     NotAdopted,
     /// A pull request or a branch that no workspace and no worktree here has.
     NoWorkspace,
@@ -183,8 +225,8 @@ pub struct ChangeLine {
     /// Whether it is the one that the selected tile is at.
     pub opened: bool,
     pub icon: RowIcon,
-    /// The number of its pull request.
-    pub number: Option<u64>,
+    /// How its pull request is called: `kp#13`, or `#13` when its repository has no code.
+    pub number: Option<String>,
     pub title: String,
     pub unread: bool,
     /// How the checks of its pull request stand, when it has checks.
@@ -263,7 +305,7 @@ pub struct SessionView {
 pub struct StripChoice {
     /// What a click on it selects.
     pub row: RowId,
-    /// The number of its pull request, `#13`, or the name of the repository when it has none.
+    /// How its pull request is called, `kp#13`, or the name of the repository when it has none.
     pub label: String,
     pub opened: bool,
 }
@@ -274,8 +316,8 @@ pub struct Strip {
     pub icon: RowIcon,
     /// The repositories of its tile, when that has several, to choose from: what is in the place of its number then.
     pub switch: Vec<StripChoice>,
-    /// The number of its pull request.
-    pub number: Option<u64>,
+    /// How its pull request is called: `kp#13`, or `#13` when its repository has no code.
+    pub number: Option<String>,
     /// The title of its pull request, or what the row is called alone when it has none.
     pub title: String,
     /// What the row is called alone, when neither `title` nor the place of the selection says it.
@@ -300,22 +342,44 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
     let words = inbox.words();
     let display = inbox.display();
     let listing = inbox.listing(&words);
-    let listed = arrange::listed(inbox.inbox(), listing);
-    let (items_left_out, unread_left_out) = arrange::left_out(inbox.inbox(), listing);
+    let apart = inbox.apart();
+    let listed = arrange::listed(&apart.inbox, listing);
+    let (items_left_out, unread_left_out) = arrange::left_out(&apart.inbox, listing);
     let items_under = |filter: Filter| {
         let listing = Listing {
             filter,
             ..inbox.listing(&words)
         };
-        arrange::listed(inbox.inbox(), listing)
+        arrange::listed(&apart.inbox, listing)
             .iter()
             .map(|(_, items)| items.len())
             .sum()
     };
-    let groups: Vec<GroupView> = listed
+    let line_of = |group: &Group| not_adopted(&apart, group, listing);
+    let mut groups: Vec<GroupView> = listed
         .iter()
-        .map(|(group, items)| group_view(group, items, listing))
+        .map(|(group, items)| GroupView {
+            not_adopted: line_of(group),
+            ..group_view(group, items, listing)
+        })
         .collect();
+    // A factory with no tile to list is there for its line, unless only what is unread is listed and nothing behind it is.
+    for group in &apart.inbox.groups {
+        let is_listed = groups.iter().any(|listed| listed.id == group.id);
+        let line = line_of(group).filter(|line| {
+            !is_listed && (inbox.filter() == Filter::All || !words.is_empty() || line.dot.is_some())
+        });
+        groups.extend(line.map(|line| GroupView {
+            not_adopted: Some(line),
+            ..group_view(group, &[], listing)
+        }));
+    }
+    let by_key = group_of_the_menu(&groups).map(|group| group.id.clone());
+    for group in &mut groups {
+        if let Some(line) = &mut group.not_adopted {
+            line.by_key = by_key.as_ref() == Some(&group.id);
+        }
+    }
     let rows_in_the_inbox = arrange::every_row(inbox.inbox()).count();
     let empty = match (rows_in_the_inbox, groups.is_empty()) {
         (0, _) => Some(Empty::NoRows),
@@ -358,6 +422,19 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
             query: query.to_owned(),
         }),
         groups,
+        not_adopted: inbox.not_adopted().map(|open| {
+            let words = arrange::words(open.menu.query());
+            let worktrees = apart.behind(&open.group, &words);
+            let worktrees: Vec<WorktreeLine> = worktrees.into_iter().map(|it| it.line).collect();
+            let names: Vec<&str> = worktrees.iter().map(|it| it.row.as_str()).collect();
+            NotAdoptedMenu {
+                group: open.group.clone(),
+                all: apart.behind(&open.group, &[]).len(),
+                query: open.menu.query().to_owned(),
+                at: open.menu.at(&names),
+                worktrees,
+            }
+        }),
         empty,
         sources: inbox.inbox().sources.clone(),
     };
@@ -367,6 +444,30 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
         by: inbox.selected_by(),
     });
     (view, selected)
+}
+
+/// The line of `group` that its worktrees are behind that are not adopted. A search counts the ones it finds, and none
+/// has a pull request.
+fn not_adopted(apart: &Apart, group: &Group, listing: Listing<'_>) -> Option<NotAdoptedView> {
+    let worktrees = match listing.show {
+        Show::Everything => apart.behind(&group.id, listing.words),
+        Show::WithPullRequest => Vec::new(),
+    };
+    let is_unread = worktrees.iter().any(|worktree| worktree.line.unread);
+    (!worktrees.is_empty()).then(|| NotAdoptedView {
+        worktrees: worktrees.len(),
+        dot: is_unread.then_some(Dot { new: None }),
+        by_key: false,
+    })
+}
+
+/// The group whose menu the key opens: the one of the selected tile when it has a line, and the first with one otherwise.
+pub(crate) fn group_of_the_menu(groups: &[GroupView]) -> Option<&GroupView> {
+    let mut with_a_line = groups.iter().filter(|group| group.not_adopted.is_some());
+    with_a_line
+        .clone()
+        .find(|group| group.tiles().any(|tile| tile.selected))
+        .or_else(|| with_a_line.next())
 }
 
 /// The selected row, and where it is.
@@ -423,6 +524,7 @@ fn group_view(group: &Group, items: &[&Row], listing: Listing<'_>) -> GroupView 
             .filter(|tile| !tiles::has_no_workspace(tile.row))
             .count(),
         lines,
+        not_adopted: None,
     }
 }
 
@@ -483,9 +585,10 @@ fn tile_view(tile: &Tile<'_>, selected: Option<&str>) -> TileView {
     TileView {
         id: RowId::new(&row.id),
         selected: opened.is_some(),
-        kind: match has_no_workspace {
-            true => TileKind::NoWorkspace,
-            false => TileKind::Workspace,
+        kind: match (has_no_workspace, row.adoption) {
+            (true, _) => TileKind::NoWorkspace,
+            (false, Some(Adoption::NotAdopted)) => TileKind::NotAdopted,
+            (false, None) => TileKind::Workspace,
         },
         depth: 0,
         hangs: None,
@@ -521,7 +624,7 @@ fn change_line(row: &Row, opened: Option<&Row>) -> ChangeLine {
             Some(_) => icon(row),
             None => RowIcon::Branch,
         },
-        number: pull_request.map(|pull_request| pull_request.number),
+        number: pull_request.map(arrange::reference),
         title: pull_request.map_or_else(|| row.title.clone(), |it| it.title.clone()),
         unread: arrange::is_unread(row),
         checks: pull_request.and_then(|it| checks(it.checks).map(|checks| checks.mark)),
@@ -578,7 +681,7 @@ fn strip(selected: &Selected<'_>) -> Strip {
     let choice = |it: &&Row| StripChoice {
         row: RowId::new(&it.id),
         label: match it.pull_request() {
-            Some(pull_request) => format!("#{}", pull_request.number),
+            Some(pull_request) => arrange::reference(pull_request),
             None => it.title.clone(),
         },
         opened: it.id == row.id,
@@ -589,7 +692,7 @@ fn strip(selected: &Selected<'_>) -> Strip {
     Strip {
         icon: icon(row),
         switch: tile.repositories.iter().map(choice).collect(),
-        number: pull_request.map(|pull_request| pull_request.number),
+        number: pull_request.map(arrange::reference),
         title: match pull_request {
             Some(pull_request) => pull_request.title.clone(),
             None => full_title.clone().unwrap_or_else(|| row.title.clone()),

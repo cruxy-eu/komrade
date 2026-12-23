@@ -33,12 +33,18 @@ pub fn strip(strip: Option<&Strip>, theme: &Theme, run: &Run) -> impl IntoElemen
     let is_one_of_several = !strip.switch.is_empty();
     bar.children(row_icon(strip.icon, theme))
         .children(is_one_of_several.then(|| switch(&strip.switch, theme, run)))
-        .children(strip.number.filter(|_| !is_one_of_several).map(|number| {
-            div()
-                .flex_none()
-                .text_color(theme.muted)
-                .child(format!("#{number}"))
-        }))
+        .children(
+            strip
+                .number
+                .as_ref()
+                .filter(|_| !is_one_of_several)
+                .map(|number| {
+                    div()
+                        .flex_none()
+                        .text_color(theme.muted)
+                        .child(number.clone())
+                }),
+        )
         .child(
             div()
                 .min_w_0()

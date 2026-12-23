@@ -136,6 +136,12 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Inbox(InboxEvent::SearchLeft) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::Commands))]
         }
+        Event::Inbox(InboxEvent::MenuEntered) => {
+            vec![Routed::Shell(ShellInput::Focused(Focus::Menu))]
+        }
+        Event::Inbox(InboxEvent::MenuLeft) => vec![Routed::Shell(ShellInput::MenuLeft)],
+        // What choosing a worktree does, adopting it or only showing it, is not decided yet.
+        Event::Inbox(InboxEvent::WorktreeChosen { .. }) => Vec::new(),
         Event::Inbox(InboxEvent::SourcesChanged) => {
             vec![Routed::Shell(ShellInput::SourcesChanged)]
         }

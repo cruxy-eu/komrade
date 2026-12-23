@@ -6,9 +6,10 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Div, FontWeight, IntoElement, ScrollHandle, SharedString, Stateful, Svg, div,
-    point, prelude::*, px,
+    AnyElement, Div, FontWeight, IntoElement, MouseButton, Pixels, ScrollHandle, SharedString,
+    Stateful, Svg, div, point, prelude::*, px,
 };
+use komrade_hq_theme::bits::kbd;
 use komrade_hq_theme::{Icon, Theme};
 
 use super::Run;
@@ -17,12 +18,12 @@ use crate::state::InboxCommand;
 use crate::tiles::Under;
 use crate::view::{
     ChangeLine, ChecksMark, Dot, FolderView, GroupView, Hangs, InboxView, LeftOut, LineView,
-    TileKind, TileSession, TileView, UnderView,
+    NotAdoptedView, TileKind, TileSession, TileView, UnderView,
 };
 use crate::{Folding, words};
 
 /// The room at both sides of the list, and between a group and what is next to it.
-const ROOM: f32 = 10.;
+pub(super) const ROOM: f32 = 10.;
 
 /// The height of the title of a group.
 const GROUP_HEIGHT: f32 = 31.;
@@ -65,14 +66,21 @@ enum What<'a> {
     Group(&'a GroupView, &'a str),
     Folder(&'a FolderView),
     Tile(&'a TileView),
+    NotAdopted(&'a str, NotAdoptedView),
     LeftOut(LeftOut),
+}
+
+impl Slot<'_> {
+    fn is_line_of(&self, group: &str) -> bool {
+        matches!(self.what, What::NotAdopted(of, _) if of == group)
+    }
 }
 
 impl What<'_> {
     fn height(self) -> f32 {
         match self {
             Self::Group(..) => GROUP_HEIGHT,
-            Self::Folder(_) => FOLDER_HEIGHT,
+            Self::Folder(_) | Self::NotAdopted(..) => FOLDER_HEIGHT,
             Self::Tile(tile) => height_of(tile),
             Self::LeftOut(_) => ROW_HEIGHT,
         }
@@ -86,8 +94,8 @@ impl What<'_> {
             (Some(Self::Group(..)), Self::Tile(_)) => ROOM,
             (Some(Self::Tile(one)), Self::Tile(other)) if other.depth < one.depth => ROOM,
             (Some(Self::Tile(_)), Self::Tile(_)) => BETWEEN,
-            (Some(Self::Tile(_)), Self::Folder(_)) => BETWEEN,
-            (Some(_), Self::Tile(_) | Self::Folder(_)) => 0.,
+            (Some(Self::Tile(_)), Self::Folder(_) | Self::NotAdopted(..)) => BETWEEN,
+            (Some(_), Self::Tile(_) | Self::Folder(_) | Self::NotAdopted(..)) => 0.,
             (Some(_), Self::Group(..) | Self::LeftOut(_)) => ROOM,
         }
     }
@@ -117,7 +125,9 @@ fn slots(inbox: &InboxView) -> Vec<Slot<'_>> {
             LineView::Folder(folder) => What::Folder(folder),
             LineView::Tile(tile) => What::Tile(tile),
         });
-        title.into_iter().chain(lines)
+        let not_adopted = group.not_adopted;
+        let not_adopted = not_adopted.map(|line| What::NotAdopted(&group.id, line));
+        title.into_iter().chain(lines).chain(not_adopted)
     });
     let left_out = inbox.left_out.map(What::LeftOut);
     let mut top = 0.;
@@ -158,12 +168,37 @@ pub(super) fn show_the_selected(scroll: &ScrollHandle, inbox: &InboxView) {
     let selected = slots.iter().find(|slot| match slot.what {
         What::Tile(tile) => tile.selected,
         What::LeftOut(left_out) => left_out.selected,
-        What::Group(..) | What::Folder(_) => false,
+        What::Group(..) | What::Folder(_) | What::NotAdopted(..) => false,
     });
+    if let Some(slot) = selected {
+        bring_in_sight(scroll, slot);
+    }
+}
+
+/// Scrolls `scroll` as little as it takes to have the line in sight that the worktrees of `group` are behind.
+pub(super) fn show_the_line(scroll: &ScrollHandle, inbox: &InboxView, group: &str) {
+    if let Some(slot) = slots(inbox).iter().find(|slot| slot.is_line_of(group)) {
+        bring_in_sight(scroll, slot);
+    }
+}
+
+/// Where the line is in the window that the worktrees of `group` are behind: its top and its bottom.
+pub(super) fn line_of(
+    scroll: &ScrollHandle,
+    inbox: &InboxView,
+    group: &str,
+) -> Option<(Pixels, Pixels)> {
+    let slots = slots(inbox);
+    let slot = slots.iter().find(|slot| slot.is_line_of(group))?;
+    let top = scroll.bounds().top() + scroll.offset().y + px(slot.top + slot.above);
+    Some((top, top + px(slot.height)))
+}
+
+fn bring_in_sight(scroll: &ScrollHandle, slot: &Slot<'_>) {
     let room = f32::from(scroll.bounds().size.height);
-    let Some(slot) = selected.filter(|_| room > 0.) else {
+    if room <= 0. {
         return;
-    };
+    }
     let offset = scroll.offset();
     // The first tile of a group brings its title with it.
     let top = if slot.top <= GROUP_HEIGHT {
@@ -221,6 +256,10 @@ fn drawn(slot: &Slot<'_>, theme: &Theme, run: &Run) -> AnyElement {
             .into_any_element(),
         What::LeftOut(left_out) => whole
             .child(last_line(left_out, theme, run))
+            .into_any_element(),
+        What::NotAdopted(group, line) => whole
+            .px(px(ROOM))
+            .child(not_adopted(group, line, theme, run))
             .into_any_element(),
         What::Folder(folder) => whole
             .children(folder_lines(folder.depth, theme))
@@ -367,7 +406,33 @@ fn folder(folder: &FolderView, theme: &Theme, run: &Run) -> Stateful<Div> {
         .children(folder.dot.map(|_| unread_dot(theme)))
 }
 
-fn unread_dot(theme: &Theme) -> Div {
+/// The line that the worktrees of `group` are behind that are not adopted. A click on it opens their menu.
+fn not_adopted(group: &str, line: NotAdoptedView, theme: &Theme, run: &Run) -> Stateful<Div> {
+    let bright = theme.text;
+    let run = Rc::clone(run);
+    let command = InboxCommand::OpenNotAdopted {
+        group: group.to_owned(),
+    };
+    div()
+        .id(SharedString::from(format!("not-adopted:{group}")))
+        .h(px(FOLDER_HEIGHT))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .text_size(theme.small_size)
+        .text_color(theme.muted)
+        .cursor_pointer()
+        .hover(move |style| style.text_color(bright))
+        // The keys stay where they are, so the menu can give them back.
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .on_click(move |_, window, cx| run(command.clone(), window, cx))
+        .child(words::not_adopted(line))
+        .child(Icon::ChevronDown.in_colour(theme.muted))
+        .children(line.dot.map(|_| unread_dot(theme)))
+        .children(line.by_key.then(|| kbd("U", theme).ml_auto()))
+}
+
+pub(super) fn unread_dot(theme: &Theme) -> Div {
     div()
         .size(px(6.))
         .flex_none()
@@ -396,7 +461,7 @@ fn line(icon: Option<Svg>, theme: &Theme) -> Div {
 }
 
 fn tile(tile: &TileView, theme: &Theme, run: &Run) -> Stateful<Div> {
-    let is_a_workspace = tile.kind == TileKind::Workspace;
+    let is_here = tile.kind != TileKind::NoWorkspace;
     let name = tile.id.clone();
     let run_here = Rc::clone(run);
     let changes: Vec<AnyElement> = match tile.kind {
@@ -420,11 +485,8 @@ fn tile(tile: &TileView, theme: &Theme, run: &Run) -> Stateful<Div> {
         .py(px(AROUND - 1.))
         .rounded(px(8.))
         .border_1()
-        .when(tile.kind == TileKind::NotAdopted, |tile| {
-            tile.border_dashed()
-        })
         .cursor_pointer()
-        .map(|this| match (tile.selected, is_a_workspace) {
+        .map(|this| match (tile.selected, is_here) {
             (true, _) => this.bg(theme.select).border_color(theme.accent),
             (false, true) => this.bg(theme.panel_2).border_color(theme.line_2),
             (false, false) => this.border_color(theme.line_2),
@@ -486,6 +548,7 @@ fn first_line(tile: &TileView, theme: &Theme) -> Div {
         )
         .child(div().flex_1())
         .children(tile.badges.iter().map(|badge| quiet(badge.clone())))
+        .children((tile.kind == TileKind::NotAdopted).then(|| quiet("not adopted".to_owned())))
         .children(tile.outside.then(|| quiet("older".to_owned())))
         .children(tile.dot.map(|dot| new(dot, theme)))
 }
@@ -520,7 +583,11 @@ fn under(under: &UnderView, theme: &Theme) -> Div {
 fn no_workspace(tile: &TileView, theme: &Theme) -> Div {
     let change = tile.lines.first();
     line(None, theme)
-        .children(change.and_then(|change| change.number).map(number))
+        .children(
+            change
+                .and_then(|change| change.number.as_deref())
+                .map(number),
+        )
         .child(div().flex_none().child("no workspace"))
         .children(tile.under.as_ref().map(|under| self::under(under, theme)))
         .child(div().flex_1())
@@ -531,8 +598,8 @@ fn no_workspace(tile: &TileView, theme: &Theme) -> Div {
         )
 }
 
-fn number(number: u64) -> Div {
-    div().flex_none().child(format!("#{number}"))
+fn number(number: &str) -> Div {
+    div().flex_none().child(number.to_owned())
 }
 
 fn checks(mark: ChecksMark, theme: &Theme) -> Svg {
@@ -549,7 +616,7 @@ fn change_line(change: &ChangeLine, tile: &TileView, theme: &Theme, run: &Run) -
     let is_one_of_several = tile.lines.len() > 1;
     let is_quiet = is_one_of_several && !change.unread;
     let drawn = line(row_icon(change.icon, theme), theme)
-        .children(change.number.map(number))
+        .children(change.number.as_deref().map(number))
         .child(
             div()
                 .flex_1()

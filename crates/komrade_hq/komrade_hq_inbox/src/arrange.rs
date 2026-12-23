@@ -166,6 +166,13 @@ impl Attached for Row {
     }
 }
 
+/// How a pull request is called: `kp#13` with the code of its repository, and `#13` when that has none.
+pub(crate) fn reference(pull_request: &PullRequest) -> String {
+    let code = pull_request.code.as_ref();
+    let code = code.map(ToString::to_string).unwrap_or_default();
+    format!("{code}#{}", pull_request.number)
+}
+
 /// Whether review says that the change of `row` is unread, for the head that counts.
 pub(crate) fn is_unread(row: &Row) -> bool {
     matches!(row.state, Some(ReadState::Unread { .. }))
@@ -188,14 +195,14 @@ pub(crate) fn words(query: &str) -> Vec<String> {
 /// Whether one row has every word, in any order, in what a search reads of it:
 /// its title, also as it is called alone, the number, the title and the author of its pull request, its branch, and
 /// the title of its group and the folders that its `item` is in.
-fn has_words(group: &Group, item: &Row, row: &Row, words: &[String]) -> bool {
+pub(crate) fn has_words(group: &Group, item: &Row, row: &Row, words: &[String]) -> bool {
     let mut read = vec![row.title.to_lowercase()];
     read.extend(row.full_title.as_deref().map(str::to_lowercase));
     read.extend(group.title.as_deref().map(str::to_lowercase));
     read.extend(item.folders.iter().map(|folder| folder.to_lowercase()));
     read.extend(row.branch().map(|(branch, _)| branch.to_lowercase()));
     if let Some(pull_request) = row.pull_request() {
-        read.push(format!("#{}", pull_request.number));
+        read.push(reference(pull_request));
         read.push(pull_request.title.to_lowercase());
         read.push(pull_request.author.to_lowercase());
     }

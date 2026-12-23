@@ -142,6 +142,14 @@ fn the_search_field_of_the_inbox_takes_the_keys_and_gives_them_back() {
         route(Event::Inbox(InboxEvent::SearchLeft)),
         [Routed::Shell(ShellInput::Focused(Focus::Commands))]
     );
+    assert_eq!(
+        route(Event::Inbox(InboxEvent::MenuEntered)),
+        [Routed::Shell(ShellInput::Focused(Focus::Menu))]
+    );
+    assert_eq!(
+        route(Event::Inbox(InboxEvent::MenuLeft)),
+        [Routed::Shell(ShellInput::MenuLeft)]
+    );
 }
 
 #[test]

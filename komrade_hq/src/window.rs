@@ -126,8 +126,10 @@ impl HqWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         let inbox = InboxPane::new(window, cx);
+        let [search, menu] = inbox.fields();
         let subscriptions = vec![
-            cx.subscribe_in(inbox.search_field(), window, Self::search_changed),
+            cx.subscribe_in(search, window, Self::field_changed),
+            cx.subscribe_in(menu, window, Self::field_changed),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     this.take(Input::WindowActivated, Utc::now(), cx);
@@ -241,13 +243,15 @@ impl HqWindow {
         let view = self.hq.view();
         self.inbox.show(view.inbox, window, cx);
         self.change.show(view.change);
-        let in_the_field = self.inbox.has_the_keys(window, cx);
+        let has_the_keys = self.inbox.has_the_keys(window, cx);
         match view.focus {
-            Focus::Text if !in_the_field => self.inbox.take_the_keys(window, cx),
-            Focus::Commands if in_the_field || !self.focus.is_focused(window) => {
+            Focus::Text | Focus::Menu if has_the_keys != Some(view.focus) => {
+                self.inbox.take_the_keys(view.focus, window, cx);
+            }
+            Focus::Commands if has_the_keys.is_some() || !self.focus.is_focused(window) => {
                 window.focus(&self.focus, cx);
             }
-            Focus::Text | Focus::Commands => {}
+            Focus::Text | Focus::Menu | Focus::Commands => {}
         }
     }
 
@@ -267,15 +271,17 @@ impl HqWindow {
         }
     }
 
-    fn search_changed(
+    fn field_changed(
         &mut self,
-        _: &Entity<InputState>,
+        field: &Entity<InputState>,
         event: &InputEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let view = self.hq.view();
-        let command = self.inbox.command_of(event, view.inbox, view.focus, cx);
+        let command = self
+            .inbox
+            .command_of(field, event, view.inbox, view.focus, cx);
         if let Some(command) = command {
             self.command(Command::Inbox(command), window, cx);
         }
@@ -305,7 +311,7 @@ fn zone() -> FixedOffset {
 }
 
 impl Render for HqWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(cx).clone();
         let run_in_the_inbox = Self::run(Command::Inbox, cx);
         let run_in_the_change = Self::run(Command::Change, cx);
@@ -325,6 +331,7 @@ impl Render for HqWindow {
             focus: view.focus,
             now: Utc::now(),
             zone: zone(),
+            window: window.viewport_size(),
         };
         div()
             .id("hq")

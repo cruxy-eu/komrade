@@ -5,7 +5,8 @@
 //! with the pull request of each attached and its stack under it, so the pull requests are here on the rows that hold
 //! them: a stack of four, one of two, checks that passed, run and failed, drafts, and rows with no pull request.
 //! The tiles are the ones of the mockup `docs/specs/hq-tiles.html`: the factory has a folder, a
-//! child workspace that a session started, a workspace with two repositories, and a pull request with no workspace.
+//! child workspace that a session started, a workspace with two repositories, a pull request with no
+//! workspace, and about a hundred worktrees that nobody adopted.
 //!
 //! [`changes`] names the change of each row that has one, so that whoever holds what a change holds can say it
 //! of the row.
@@ -14,8 +15,8 @@ use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_shell::{ChangeRef, RowId};
 use komrade_kernel::{Repository, SessionId};
 use komrade_review_api::{
-    Attachment, Checks, Concern, Group, Inbox, PullRequest, ReadState, Row, Source, SourceStatus,
-    Timestamp,
+    Adoption, Attachment, Checks, Concern, Group, Inbox, PullRequest, ReadState, Row, Source,
+    SourceStatus, Timestamp,
 };
 
 use crate::InboxMessage;
@@ -86,7 +87,7 @@ pub fn snapshot_without_factory_at(now: Timestamp) -> InboxMessage {
 
 /// How long ago each item last changed, by its title, in minutes. An item that is not here has no moment.
 /// Two are older than a week, and both are read.
-const AGES: [(&str, i64); 10] = [
+const AGES: [(&str, i64); 11] = [
     ("main", 3 * DAY),
     ("operations", 3),
     ("keep-selection", 2 * HOUR),
@@ -97,6 +98,7 @@ const AGES: [(&str, i64); 10] = [
     ("scratch", 45 * DAY),
     ("backup-resume", DAY + 2 * HOUR),
     ("release-notes", 5 * DAY),
+    ("fix_offsets", 6 * HOUR),
 ];
 
 const HOUR: i64 = 60;
@@ -322,7 +324,12 @@ fn platform() -> Group {
         folders: vec!["0.19".to_owned()],
         ..workspace(&format!("0.19/{}", row.title), row)
     };
-    Group {
+    let mut offsets = not_adopted("0.19", WIDGETS, "fix_offsets", "fix/offsets");
+    offsets.attachments.insert(
+        1,
+        session("d4e5f6a7", format!("{PLATFORM}/0.19/fix_offsets/claude")),
+    );
+    let mut group = Group {
         id: format!("factory:{PLATFORM}"),
         title: Some(PLATFORM.to_owned()),
         rows: vec![
@@ -336,8 +343,74 @@ fn platform() -> Group {
             in_0_19(fail_fetch),
             in_0_19(links),
             in_0_19(worktree(WIDGETS, "main", "release/0.19")),
+            offsets,
         ],
+    };
+    group.rows.extend(quiet_worktrees());
+    group.rows.iter_mut().for_each(with_codes);
+    group
+}
+
+/// The worktrees of the factory that nobody adopted and in which nothing goes on, one of them unread: as many as a
+/// machine gathers in a year.
+fn quiet_worktrees() -> Vec<Row> {
+    const KINDS: [&str; 6] = ["chore", "docs", "feat", "fix", "refactor", "spike"];
+    const THINGS: [&str; 16] = [
+        "alerts", "backoff", "cache", "drain", "export", "filters", "groups", "headers", "import",
+        "labels", "metrics", "paging", "quota", "retry", "schema", "timeouts",
+    ];
+    let folders = ["0.18", "0.19", "0.20", ""];
+    let repositories = [GIZMOS, WIDGETS];
+    let names = KINDS
+        .iter()
+        .flat_map(|kind| THINGS.iter().map(move |thing| (kind, thing)));
+    names
+        .enumerate()
+        .map(|(at, (kind, thing))| {
+            let mut row = not_adopted(
+                folders[at % folders.len()],
+                repositories[at % repositories.len()],
+                &format!("{kind}_{thing}"),
+                &format!("{kind}/{thing}"),
+            );
+            if (*kind, *thing) == ("fix", "retry") {
+                row.state = Some(ReadState::Unread { new: Some(1) });
+            }
+            row
+        })
+        .collect()
+}
+
+/// The row of a worktree in the directory of the factory that is no workspace of it, in `folder`, or in none when that is
+/// empty.
+fn not_adopted(folder: &str, repository: &str, name: &str, branch: &str) -> Row {
+    let folders: Vec<String> = (!folder.is_empty())
+        .then(|| folder.to_owned())
+        .into_iter()
+        .collect();
+    let below = folders.iter().map(String::as_str).chain([name]);
+    let below = below.collect::<Vec<_>>().join("/");
+    Row {
+        adoption: Some(Adoption::NotAdopted),
+        folders,
+        ..workspace(&below, worktree(repository, name, branch))
     }
+}
+
+/// Gives each pull request of `row`, and of the rows under it, the code that the factory has for its repository.
+fn with_codes(row: &mut Row) {
+    let code = row
+        .change_ref()
+        .map(|change| match change.repository.name() {
+            "gizmos" => "g",
+            _ => "w",
+        });
+    for attachment in &mut row.attachments {
+        if let Attachment::PullRequest(pull_request) = attachment {
+            pull_request.code = code.map(|code| code.parse().expect("a code"));
+        }
+    }
+    row.children.iter_mut().for_each(with_codes);
 }
 
 /// `row` as the one of a workspace of the factory `platform`, or of a worktree in one, at `below` its directory.

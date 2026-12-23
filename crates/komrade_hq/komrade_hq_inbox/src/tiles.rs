@@ -130,7 +130,7 @@ pub(crate) fn has_no_workspace(row: &Row) -> bool {
 /// by its own title.
 pub(crate) fn called(row: &Row) -> String {
     match row.pull_request() {
-        Some(pull_request) if has_no_workspace(row) => format!("#{}", pull_request.number),
+        Some(pull_request) if has_no_workspace(row) => arrange::reference(pull_request),
         _ => row.title.clone(),
     }
 }

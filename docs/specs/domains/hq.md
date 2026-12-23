@@ -76,8 +76,9 @@ komrade  kp                                     5     a factory, its alias, and 
 - **A draft pull request is marked as a draft**, and is a row like any other.
   An agent's work is in the sidebar from the draft it opens when it starts.
 - **A workspace whose machine does not answer is greyed**, with since when, and shows what it last was.
-- **The discovered worktrees of a factory follow its workspaces**, each with Adopt, which asks for a name and proposes one: see [adopting](workspaces.md#made-by-komrade-or-adopted).
-- **A [folder](workspaces.md#folders) of a factory is a line of its own**, with its workspaces and its discovered worktrees under it, and collapses with a click.
+- **The discovered worktrees of a factory are behind one line at its end**, "96 not adopted", which opens [a menu](#worktrees-that-are-not-adopted) of them.
+  One in which something goes on is a row like any other.
+- **A [folder](workspaces.md#folders) of a factory is a line of its own**, with its workspaces under it, and collapses with a click.
   It is named once: a row below it says only the rest of its name, `authz` under `0.19`.
   It is never selected and has no read state of its own, and what is in it is filtered, ordered and selected as if it were not there.
   The keys that move the selection pass over it.
@@ -139,12 +140,48 @@ Each workspace is drawn as a tile, and [`hq-tiles.html`](../hq-tiles.html) is it
   A tile deeper in the tree is not further to the right: its words name the one it belongs to.
 - **A pull request with no workspace is a tile too**, called by its title, and says "no workspace" next to its number.
   The number of a factory does not count it.
-- **A discovered worktree that nobody adopted has a dashed border.**
-  Review does not say yet which ones those are, so no tile is drawn so today, and there is no Adopt in it.
+- **A worktree that nobody adopted is a tile only when something goes on in it**: a session of komrade, or a pull request that the inbox lists.
+  It says "not adopted" in grey, and is a tile like any other, which the number of the factory counts.
+  The others are [behind one line](#worktrees-that-are-not-adopted).
+- **A pull request is called by the code of its repository**, `kp#13`, and `#13` when its factory gives that none.
 - **The line of a session names it, and leaves room for what it does.**
   Its status and its age come with step B1 of the [plan](../plan.md).
 - **Text is cut off, and never wrapped.**
 - **Without a factory the same tiles stand under the projects**, one for each worktree.
+
+### Worktrees that are not adopted
+
+A factory may have a hundred worktrees that nobody [adopted](workspaces.md#made-by-komrade-or-adopted) and in which nothing goes on.
+They are behind one line at the end of the factory, whatever folders they are in, and no tile and no button is drawn for each.
+
+```text
+96 not adopted ⌄ ●                             U     the dot: something behind it is unread
+┌──────────────────────────────────────────────┐
+│ ⌕ fix 0.19                                   │
+├──────────────────────────────────────────────┤
+│ 0.19/fix_backoff  fix/backoff                │     its folder and its name, and its branch
+│ 0.19/fix_retry    fix/retry                ● │
+└──────────────────────────────────────────────┘
+```
+
+- **A click on the line, or `U`, opens a menu at it that I search by typing.**
+  Its field has the keys at once.
+  `U` opens the one of the factory I am in, and otherwise the first.
+- **Typing keeps the worktrees that have every word, in any order**, as the search of the inbox does, and the menu says so when there is none.
+  `↑` and `↓` move, `⏎` chooses, and `esc` or a click beside it closes it and gives the keys back to where they were.
+- **It has a largest height and scrolls**, and draws only what is in sight.
+- **Nothing is marked read or selected by opening it or moving through it.**
+- **What choosing a worktree does is open**: adopting it, or only showing it.
+  The app says which one I chose, and does nothing with it yet.
+- **The line counts all of them, whatever their age and whether they are read**, because it is one line.
+  Under `Unread`, a factory with nothing else to list is there only when one of them is unread.
+  "Only with a pull request" leaves the line out.
+- **A search of the inbox looks behind the line**: the line counts the ones it finds, and its menu opens with the same words.
+- **`J` and `K` pass over it**, and neither the number of the factory nor `Unread` and `All` count what is behind it.
+- **The tile I am on stays while I am on it**, also when its session ends, and goes behind the line when I leave it.
+- **Without a factory nothing is behind a line.**
+
+The menu is a part of its own, for whatever else is chosen from many lines later.
 
 ### The inbox list
 
@@ -522,6 +559,7 @@ The bindings are fixed in the first version.
 |---|---|
 | `J` / `K` | Next and previous tile of the sidebar |
 | `E` | Next repository of the selected workspace, when it has several |
+| `U` | Open the menu of the [worktrees that are not adopted](#worktrees-that-are-not-adopted) |
 | `⌘[` / `⌘]` | Previous and next workspace |
 | `N` / `P` | Next and previous file |
 | `X` | Expand or collapse the file I am at |
