@@ -41,6 +41,12 @@ enum Commands {
         #[command(flatten)]
         args: cmd::StopAskArgs,
     },
+    /// The session picker, as the lobby runs it
+    #[command(hide = true)]
+    Lobby {
+        #[command(flatten)]
+        args: cmd::PickArgs,
+    },
     /// Work with sessions directly, without the factory
     Session {
         #[command(subcommand)]
@@ -161,6 +167,28 @@ enum WorkspaceCommands {
         #[command(flatten)]
         args: cmd::WorkspaceAdoptArgs,
     },
+    /// List the workspaces of each factory, with their sessions, and the worktrees that nobody adopted
+    #[command(alias = "ls")]
+    List {
+        #[command(flatten)]
+        args: cmd::WorkspaceListArgs,
+    },
+    /// Remove the worktrees of a workspace and end its sessions. Its branches and its record stay
+    Archive {
+        #[command(flatten)]
+        args: cmd::WorkspaceArchiveArgs,
+    },
+    /// Remove a workspace: its worktrees, its sessions and its record. Its branches stay in the clone
+    #[command(alias = "remove")]
+    Rm {
+        #[command(flatten)]
+        args: cmd::WorkspaceRmArgs,
+    },
+    /// Drop the record of a workspace that cannot be read. Nothing on disk changes
+    Forget {
+        #[command(flatten)]
+        args: cmd::WorkspaceForgetArgs,
+    },
 }
 
 #[derive(Subcommand)]
@@ -248,6 +276,7 @@ async fn carry_out(cli: Cli) -> ExitCode {
         Commands::Start { args } => run(cmd::start(args).await),
         Commands::Stop { args } => run(cmd::stop(args).await),
         Commands::StopAsk { args } => cmd::stop_ask(args),
+        Commands::Lobby { args } => run(cmd::lobby(args).await),
         Commands::Session { command } => match command {
             SessionCommands::Start { args } => run(cmd::session_start(args).await),
             SessionCommands::List { args } => run(cmd::list(args).await),
@@ -269,6 +298,10 @@ async fn carry_out(cli: Cli) -> ExitCode {
         },
         Commands::Workspace { command } => match command {
             WorkspaceCommands::Adopt { args } => run(cmd::workspace_adopt(args).await),
+            WorkspaceCommands::List { args } => run(cmd::workspace_list(args).await),
+            WorkspaceCommands::Archive { args } => run(cmd::workspace_archive(args).await),
+            WorkspaceCommands::Rm { args } => run(cmd::workspace_rm(args).await),
+            WorkspaceCommands::Forget { args } => run(cmd::workspace_forget(args).await),
         },
         Commands::Machine { command } => match command {
             MachineCommands::Pair { args } => run(cmd::machine_pair(args).await),
@@ -296,6 +329,7 @@ mod tests {
         let cli = Cli::command();
         assert!(!cli.find_subcommand("stop").unwrap().is_hide_set());
         assert!(cli.find_subcommand("stop-ask").unwrap().is_hide_set());
+        assert!(cli.find_subcommand("lobby").unwrap().is_hide_set());
     }
 
     #[test]

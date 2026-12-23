@@ -28,7 +28,7 @@ mod remove_clone;
 pub use remove_clone::RemoveCloneError;
 
 mod prune;
-pub use prune::{PruneSessionsError, PruneSessionsOpts, PruneSessionsOutput};
+pub use prune::PruneSessionsError;
 
 mod start;
 pub use start::{StartSessionError, StartSessionOpts, StartSessionOutput};
@@ -59,8 +59,6 @@ use komrade_tmux::{TmuxContext, TmuxPtyBackend};
 
 /// Asks whether to remove a session.
 type SessionConfirmFn = Box<dyn FnOnce(&RemoveSessionInfo) -> bool + Send>;
-/// Asks whether to forget sessions.
-type SessionsConfirmFn = Box<dyn FnOnce(&[Session]) -> bool + Send>;
 
 #[derive(thiserror::Error, Debug)]
 pub enum ClientError {
@@ -490,17 +488,6 @@ impl<C: Context> Client<C> {
         session: &Session,
     ) -> std::result::Result<Session, OrphanSessionError> {
         orphan::orphan(&self.context, session).await
-    }
-
-    /// Forget the sessions whose directory is gone, and end their terminals.
-    ///
-    /// `opts.dry_run` only says which; `opts.confirm` is asked first, with
-    /// them.
-    pub async fn prune_sessions(
-        &self,
-        opts: PruneSessionsOpts,
-    ) -> std::result::Result<PruneSessionsOutput, PruneSessionsError> {
-        prune::prune_sessions(&self.context, opts).await
     }
 
     /// Forget those of `seen` whose directory is gone still, and end their terminals.

@@ -667,8 +667,8 @@ The stream carries review's state to its clients, and the bus carries what happe
   They hear nothing that comes later, because they end with their tmux session: the live state has it, as the `reason` of `unfinished`.
 - **`not-ended` lists the `worktrees` that were not removed**, when one of them stayed after the sessions had ended: that one, and those after it, which were not tried.
   It is missing when something else kept the workspace from ending.
-- **No client calls them yet**, and `komrade` has no command for them.
-  The same goes for `forget-workspace`, `remove-worktree`, `remove-clone` and `clean-build-directories`.
+- **`komrade workspace archive`, `rm` and `forget` call `archive-workspace`, `remove-workspace` and `forget-workspace`**, and `komrade stop` calls `remove-workspace`.
+  No client calls `remove-worktree`, `remove-clone` and `clean-build-directories` yet.
 - **A daemon whose fleet does not run answers `503`** to each of them: which factories there are is not known.
   It logs why, and serves everything else.
 

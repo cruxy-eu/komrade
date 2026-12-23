@@ -287,11 +287,11 @@ Delivers:
 - The discovered worktrees in HQ's sidebar and in the picker, each with Adopt, which asks for its name.
   The worktrees outside every factory's directory, listed apart.
 - The CLI of [workspaces and sessions](cli.md#workspaces): `komrade workspace`, `komrade session`, `komrade start`, `komrade attach`.
-- The commands that archive and remove a workspace, and with them the final words of the refusal of `komrade factory rm`, which says until then that no command does either.
+- The commands that archive and remove a workspace: `komrade workspace archive` and `rm`, which the refusal of `komrade factory rm` names.
 - `komrade stop` removes the [workspace](domains/workspaces.md#the-life-of-a-workspace) of the session I am in, over `remove-workspace`, and my terminal lands in the lobby.
   In an adopted clone it ends only the session, and in a worktree that I did not adopt it does what it did before.
   `remove-workspace` takes who asks, and `komrade stop` ends with its tmux session, before the worktrees go.
-  Owed for it: the lobby says which workspace did not go whole, and why, from `unfinished` of the live state.
+  So the lobby says which workspace did not go whole, and why, from `unfinished` of the live state.
 - The picker's `d` and `D` over the control plane: they still delete a worktree that nobody adopted, and a whole clone once I typed its name.
 - `komrade_picker`, over the clients of the control plane, with everything the picker does today but merging a pull request, which [step 26](#26-merging-through-a-forge) brings back.
 - `pair`, `add`, `list` and `remove` of machines as operations of the feature `fleet`, and `komrade machine` over them.
@@ -306,14 +306,14 @@ Delivers:
   `komrade start` starts a workspace from here on, and an issue is started over `POST /api/issues/start`.
   `komrade_machine` and `komrade_session` stay.
 
-Built so far, in the feature `workspaces`, which no client calls yet:
+Built so far, in the feature `workspaces`:
 
 - [Removing a worktree](domains/workspaces.md#removing-a-worktree) that nobody adopted, and a whole clone, with the sessions there that the request names.
 - `komrade factory rm` is not held back by [an adopted clone](domains/workspaces.md#removing-a-factory).
 - [A record that cannot be read](domains/workspaces.md#a-record-that-cannot-be-read) holds up no other workspace, and can be dropped.
 - The [build directories](domains/workspaces.md#build-directories): how much they take, while a client looks, and cleaning them.
 
-Built so far, in the feature `sessions`, which the CLI and the picker do not use yet:
+Built so far, in the feature `sessions`, which the CLI uses and the picker does not yet:
 
 - `open-terminal` in place of `open-session`: it shows a session, or a tmux session that I started by hand, in the tmux client that is named or the one I used last.
 - `start-terminal`, `read-terminal` and `prune-sessions`.

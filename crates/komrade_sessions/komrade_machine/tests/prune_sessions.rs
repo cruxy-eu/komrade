@@ -5,8 +5,8 @@ mod common;
 use komrade_machine::SessionOnMachine;
 
 use common::TempRepo;
+use komrade_machine::StartSessionOpts;
 use komrade_machine::client::ListSessionsOpts;
-use komrade_machine::{PruneSessionsOpts, StartSessionOpts};
 
 #[tokio::test]
 async fn removes_stale_sessions() {
@@ -31,13 +31,13 @@ async fn removes_stale_sessions() {
     assert_eq!(sessions.len(), 1);
     assert!(sessions[0].session.is_stale());
 
-    let prune_result = client
-        .prune_sessions(PruneSessionsOpts::default())
+    let pruned = client
+        .forget_gone(std::slice::from_ref(&session_id))
         .await
         .expect("Failed to prune sessions");
 
-    assert_eq!(prune_result.sessions.len(), 1);
-    assert_eq!(prune_result.sessions[0].id, session_id);
+    assert_eq!(pruned.len(), 1);
+    assert_eq!(pruned[0].id, session_id);
 
     let sessions = client
         .list_sessions(ListSessionsOpts::default())
@@ -64,11 +64,11 @@ async fn a_session_whose_disk_may_be_missing_is_not_pruned() {
     // What a disk leaves behind that is not mounted: an empty directory.
     std::fs::remove_dir_all(&started.path).expect("Failed to remove worktree dir");
     let pruned = client
-        .prune_sessions(PruneSessionsOpts::default())
+        .forget_gone(std::slice::from_ref(&started.id))
         .await
         .expect("Failed to prune sessions");
 
-    assert!(pruned.sessions.is_empty());
+    assert!(pruned.is_empty());
     let left = client
         .list_sessions(ListSessionsOpts::default())
         .await

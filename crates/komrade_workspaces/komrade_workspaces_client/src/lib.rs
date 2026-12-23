@@ -24,11 +24,11 @@
 //!
 //! It does none of its own: it calls `komrade_control_client`.
 
-use komrade_control_api::StreamMessage;
 use komrade_control_client::{
     ControlClient, LiveStream, SendError, StreamError, SubjectStream, SubjectStreamError,
 };
 
+pub use komrade_control_api::StreamMessage;
 pub use komrade_workspaces_api::{
     AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BuildDirectories, BuildSize,
     BuildSizeChange, BuildSizes, Caller, CleanBuildDirectories, CleanBuildDirectoriesError,

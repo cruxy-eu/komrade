@@ -8,6 +8,7 @@ rust-version.workspace = true
 description = "komrade: the CLI and the komrade daemon"
 
 [dependencies]
+backon = { workspace = true, features = ["tokio-sleep"] }
 chrono.workspace = true
 humantime-serde.workspace = true
 komrade_tmux.workspace = true
@@ -32,6 +33,7 @@ komrade_dirs.workspace = true
 komrade-api-client.workspace = true
 komrade_machine.workspace = true
 komrade_session.workspace = true
+komrade_sessions_client.workspace = true
 komrade-net.workspace = true
 gethostname.workspace = true
 komrade_git.workspace = true

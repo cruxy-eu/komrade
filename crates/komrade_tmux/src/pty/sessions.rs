@@ -134,6 +134,9 @@ pub enum PopupAnswer {
 }
 
 impl<C: Context> TmuxPtyBackend<C> {
+    /// How wide the popup of [`ask_in_popup`](Self::ask_in_popup) is.
+    pub const POPUP_WIDTH: u16 = 76;
+
     /// Every session on the tmux server, by name, with its windows.
     pub fn sessions(&self) -> Result<Vec<TmuxSession>, TmuxError> {
         let output = self
@@ -156,13 +159,41 @@ impl<C: Context> TmuxPtyBackend<C> {
         Ok(PtyName::new(name))
     }
 
-    /// Run `command` in a popup over a client that shows the session called
+    /// The client that a command run from here acts on, as `switch-client` takes it: the one that shows the pane it runs
+    /// in, or the one that was used last. `None` when no client is attached.
+    pub fn current_client(&self) -> Result<Option<String>, TmuxError> {
+        let name = self.client().display_message("#{client_name}").execute()?;
+        Ok((!name.is_empty()).then_some(name))
+    }
+
+    /// Show `line` on the border above the pane `pane`, as `$TMUX_PANE` names it, in place of what it showed, or no
+    /// border when there is none.
+    pub fn show_above(&self, pane: &str, line: Option<&str>) -> Result<(), TmuxError> {
+        let set = |option: &str, value: &str| {
+            self.client()
+                .set_option(option)
+                .window()
+                .target(pane)
+                .value(value)
+                .execute()
+        };
+        let Some(line) = line else {
+            return set("pane-border-status", "off");
+        };
+        // tmux reads styles after a `#`, and the time after a `%`.
+        let escaped = line.replace('#', "##").replace('%', "%%");
+        set("pane-border-format", &format!(" {escaped} "))?;
+        set("pane-border-status", "top")
+    }
+
+    /// Run `command` in a popup of `height` lines over a client that shows the session called
     /// `session`, and wait for its answer: yes when it exits with success.
     pub fn ask_in_popup(
         &self,
         session: &PtyName,
         title: &str,
         command: &str,
+        height: u16,
     ) -> Result<PopupAnswer, TmuxError> {
         let clients = self
             .client()
@@ -178,7 +209,7 @@ impl<C: Context> TmuxPtyBackend<C> {
             .display_popup(command)
             .client(client)
             .title(title)
-            .size(76, 12)
+            .size(Self::POPUP_WIDTH, height)
             .execute()?;
         Ok(if yes {
             PopupAnswer::Yes
@@ -207,7 +238,7 @@ mod tests {
         let backend = TmuxPtyBackend::new(Arc::clone(&ctx));
 
         let answer = backend
-            .ask_in_popup(&PtyName::new("gmq/fix-foo"), " KOMRADE ", "ask")
+            .ask_in_popup(&PtyName::new("gmq/fix-foo"), " KOMRADE ", "ask", 12)
             .unwrap();
 
         assert_eq!(answer, PopupAnswer::Yes);
@@ -229,12 +260,35 @@ mod tests {
     }
 
     #[test]
+    fn a_line_above_a_pane_is_text_and_goes_again() {
+        let ctx = Arc::new(MockContext::new(
+            MockBackend::new().with_responses(vec!["", "", ""]),
+        ));
+        let backend = TmuxPtyBackend::new(Arc::clone(&ctx));
+
+        backend.show_above("%3", Some("100% of #12")).unwrap();
+        backend.show_above("%3", None).unwrap();
+
+        let set = |option: &str, value: &str| {
+            ["set-option", "-w", "-t", "%3", option, value].map(String::from)
+        };
+        assert_eq!(
+            ctx.backend().all_args(),
+            [
+                set("pane-border-format", " 100%% of ##12 "),
+                set("pane-border-status", "top"),
+                set("pane-border-status", "off"),
+            ]
+        );
+    }
+
+    #[test]
     fn a_session_nobody_shows_cannot_be_asked() {
         let ctx = Arc::new(MockContext::new(MockBackend::new().with_stdout("")));
         let backend = TmuxPtyBackend::new(Arc::clone(&ctx));
 
         let answer = backend
-            .ask_in_popup(&PtyName::new("gmq/fix-foo"), " KOMRADE ", "ask")
+            .ask_in_popup(&PtyName::new("gmq/fix-foo"), " KOMRADE ", "ask", 12)
             .unwrap();
 
         assert_eq!(answer, PopupAnswer::NobodyToAsk);

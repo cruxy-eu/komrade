@@ -52,6 +52,21 @@ impl SessionsClient {
         self.control.follow().await
     }
 
+    /// The sessions as they are now: the snapshot of the live state, after which the stream is closed.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamError`] when the live state could not be followed, or did not start with a snapshot.
+    pub async fn list(&self) -> exn::Result<SessionList, StreamError> {
+        let mut stream = self.follow().await?;
+        let first = stream.next().await;
+        stream.close().await;
+        match first? {
+            StreamMessage::Snapshot(snapshot) => Ok(snapshot.state),
+            _ => Err(StreamError::Unreadable.into()),
+        }
+    }
+
     /// Starts a session in a directory that is there. Nothing shows it until it is opened.
     ///
     /// # Errors

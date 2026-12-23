@@ -5945,6 +5945,7 @@ dependencies = [
 name = "komrade"
 version = "0.1.0"
 dependencies = [
+ "backon",
  "chrono",
  "clap",
  "gethostname",
@@ -5973,6 +5974,7 @@ dependencies = [
  "komrade_review_github",
  "komrade_review_server",
  "komrade_session",
+ "komrade_sessions_client",
  "komrade_tmux",
  "komrade_workspaces",
  "komrade_workspaces_client",

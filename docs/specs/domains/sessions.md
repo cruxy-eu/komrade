@@ -246,14 +246,15 @@ Those that are built are described in [the control plane](../architecture/contro
 - **A session whose directory cannot be reached is not stale.**
   `komrade session list` and the picker say `unreachable`, and removing it takes no worktree along.
   While nothing runs in it, it holds up no removal of the directory around it, and whoever started it, as an issue does, gets a new one.
-- **The CLI and the picker do not use these operations yet.**
-  They work on the records and on tmux themselves, until [step A6](../plan.md#a6-the-clients).
+- **The session commands of the CLI use these operations**, and stop when no daemon runs.
+  Making a worktree for a session in a repository, and removing one that nobody adopted, the CLI still does by itself.
+  The picker works on the records and on tmux itself, until [step A6](../plan.md#a6-the-clients) is done.
 - **`end-session` leaves the directory.**
   `komrade session rm` still removes the worktree that was made for the session, and leaves a directory that the session was handed.
   It leaves the worktree of a session that is in a workspace too, as one is whose worktree I adopted, and so does the picker's `d` on a session: only the session ends.
 - **`komrade stop` in a workspace whose worktree I adopted removes the workspace too.**
   The session ends and the worktree goes, after a question when work would be lost, and the other sessions of the workspace end as well.
-  Tom decided it on 2026-12-23, and the CLI does it from [step A6](../plan.md#a6-the-clients) on: until then only the session ends.
+  Tom decided it on 2026-12-23.
   In a worktree that nobody adopted it removes the session and its worktree, as before.
 - **A worktree is not removed with its session while another session lives in it.**
   `komrade session rm` and `komrade stop` refuse, with `--force` too, and say which sessions are there.

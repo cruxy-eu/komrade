@@ -1,121 +1,86 @@
 use crate::cmd::CmdError;
-use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient};
-use crate::fmt::list::WriteList;
+use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
+use crate::cmd::sessions::{find, short_id};
+use crate::cmd::tmux;
 use clap::Args;
-use komrade_machine::client::{OpenMode, OpenSessionOpts};
 use komrade_machine::prelude::*;
-use komrade_session::{FindSessionError, OpenSessionError as Refusal, Opened, Show};
+use komrade_pty::{Pty, PtyBackend, PtyName};
+use komrade_sessions_client::{
+    OpenTerminal, OpenTerminalError, Opened, StartTerminal, StartTerminalError, TerminalOf,
+    TerminalOutcome,
+};
 
 /// Arguments for the open command.
 #[derive(Args)]
 pub struct OpenArgs {
-    /// Session query (id, directory name, branch, or prompt word)
+    /// Session query (address, id, directory name, branch, or prompt word)
     pub query: String,
 
     #[command(flatten)]
-    pub global: GlobalArgs,
+    pub daemon: SocketArgs,
 }
 
-impl HasGlobalArgs for OpenArgs {
-    fn global(&self) -> &GlobalArgs {
-        &self.global
-    }
-}
-
+/// Inside tmux, switch this client to the session; outside, attach to it.
 pub async fn open(args: OpenArgs) -> Result<(), CmdError> {
-    let client = args
-        .client()
-        .or_raise(|| CmdError::failed("Failed to create client"))?;
+    let daemon = ControlPlane::at(args.daemon)?;
+    let list = daemon.session_list().await?;
+    let session = find(&list.sessions, &args.query)?;
+    let id = session.id.clone();
 
-    // Inside tmux, switch this client to the session; outside, attach to it.
-    let mode = if std::env::var_os("TMUX").is_some() {
-        OpenMode::Switch
-    } else {
-        OpenMode::Attach
-    };
-    let opts = OpenSessionOpts {
-        mode,
-        ..OpenSessionOpts::default()
-    };
-
-    let output = match client.open_session(&args.query, opts).await {
-        Ok(o) => o,
-        Err(OpenSessionError::NotLoaded { reason }) => {
-            bail!(CmdError::failed(format!(
-                "Failed to read the sessions: {reason}"
-            )));
+    if std::env::var_os("TMUX").is_some() {
+        let opened = daemon
+            .sessions()
+            .open_terminal(OpenTerminal {
+                of: TerminalOf::Session { id },
+                client: tmux::client(),
+            })
+            .await
+            .map_err(|error| daemon.unsent(&error))?;
+        match opened {
+            Ok(Opened::Shown) => {}
+            Ok(Opened::Started) => restarted(short_id(session), &session.terminal),
+            Err(OpenTerminalError::DirectoryGone { directory }) => {
+                bail!(stale(short_id(session), &directory))
+            }
+            Err(refused) => bail!(CmdError::failed(refused.to_string())),
         }
-        Err(OpenSessionError::Refused { error }) => match error {
-            Refusal::Unmatched {
-                error: FindSessionError::Ambiguous { query: q, sessions },
-            } => {
-                if sessions.len() > 5 {
-                    bail!(CmdError::failed(format!(
-                        "Too many sessions match '{q}'. Be more specific."
-                    )));
-                }
-                let mut buf = Vec::new();
-                let _ = sessions.write_list(&mut buf);
-                let list = String::from_utf8_lossy(&buf);
-                bail!(CmdError::failed(format!(
-                    "Multiple sessions match '{q}'. Be more specific:\n{list}"
-                )));
-            }
-            Refusal::Unmatched {
-                error: FindSessionError::NotFound { query: q },
-            } => {
-                bail!(CmdError::failed(format!("No session found matching '{q}'")));
-            }
-            Refusal::Gone { id, path } => {
-                bail!(CmdError::failed(format!(
-                    "Session '{}' is stale (worktree no longer exists at {})",
-                    &id.as_str()[..8.min(id.as_str().len())],
-                    path.display()
-                )));
-            }
-            Refusal::Unreachable { id, reason, .. } => {
-                bail!(CmdError::failed(format!(
-                    "The directory of session '{}' cannot be reached: {reason}",
-                    &id.as_str()[..8.min(id.as_str().len())]
-                )));
-            }
-            Refusal::NotRestarted { .. } => {
-                bail!(CmdError::failed("Failed to restart the session"));
-            }
-            Refusal::RestartedNotKept { reason, .. } => {
-                bail!(CmdError::failed(format!(
-                    "The session's tmux session was started again and runs, but the session could not be kept: {reason}"
-                )));
-            }
-            Refusal::TerminalsNotListed { reason, .. } => {
-                bail!(CmdError::failed(format!(
-                    "Failed to tell whether the session runs: {reason}"
-                )));
-            }
-            Refusal::NotShown {
-                how: Show::Switch | Show::SwitchClient { .. },
-                ..
-            } => {
-                bail!(CmdError::failed("Failed to switch to the session"));
-            }
-            Refusal::NotShown {
-                how: Show::Attach, ..
-            } => {
-                bail!(CmdError::failed("Failed to attach to the session"));
-            }
-        },
-        Err(error @ OpenSessionError::NotAnswered { .. }) => {
-            bail!(CmdError::failed(error.to_string()));
-        }
-    };
-
-    if let Opened::Restarted { session } = &output {
-        println!(
-            "Restarted session {} ({})",
-            session.short_id(),
-            session.terminal()
-        );
+        return Ok(());
     }
 
-    Ok(())
+    let started = daemon
+        .sessions()
+        .start_terminal(StartTerminal { id })
+        .await
+        .map_err(|error| daemon.unsent(&error))?;
+    let started = match started {
+        Ok(started) => started,
+        Err(StartTerminalError::DirectoryGone { directory }) => {
+            bail!(stale(short_id(session), &directory))
+        }
+        Err(refused) => bail!(CmdError::failed(refused.to_string())),
+    };
+    if started.outcome == TerminalOutcome::Started {
+        restarted(short_id(session), &started.session.terminal);
+    }
+    attach(&started.session.terminal)
+}
+
+/// Attaches this terminal to the tmux session `terminal`, until it is detached.
+pub fn attach(terminal: &str) -> Result<(), CmdError> {
+    tmux::server()
+        .connect(&PtyName::new(terminal))
+        .or_raise(|| CmdError::failed(format!("The tmux session `{terminal}` is gone")))?
+        .attach()
+        .or_raise(|| CmdError::failed(format!("Failed to attach to `{terminal}`")))
+}
+
+fn restarted(id: &str, terminal: &str) {
+    println!("Restarted session {id} ({terminal})");
+}
+
+fn stale(id: &str, directory: &std::path::Path) -> CmdError {
+    CmdError::failed(format!(
+        "Session '{id}' is stale (its directory no longer exists at {})",
+        directory.display()
+    ))
 }
