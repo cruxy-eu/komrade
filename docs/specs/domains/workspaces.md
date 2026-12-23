@@ -94,7 +94,8 @@ With `--no-code` and the repository it has none again.
 - **The daemon writes the codes to `repo-codes` in the state directory, for scripts**: one `code<TAB>url` for each line, the longest code first.
   It writes the file as it starts and each time a code changes, with the codes of the projects for as long as the config has them.
   Where a factory and a project both have a code, the file has the factory's repository for it.
-  When the fleet directory cannot be read, the file stays as it was.
+  A line that starts with `#` is no code; one of them names the codes that are the factories'.
+  When the fleet directory cannot be read, the file keeps those, next to the codes that the projects have now.
 
 ### Its directory
 

@@ -136,7 +136,8 @@ impl Control {
     ///
     /// The fleet loads its directory as it starts, or makes it, with no factory, on the daemon's first start.
     /// Review is told the codes of the repositories in it, so it is mounted first, and so is the
-    /// [file of the codes](Self::with_repo_codes). When the directory cannot be read, that file stays as it is.
+    /// [file of the codes](Self::with_repo_codes). When the directory cannot be read, that file keeps the codes of the
+    /// factories that it had.
     /// The health of the daemon is mounted with it, as a subject.
     /// It asks the workspaces what is left in a factory before it removes one, so none is removed while they are not
     /// mounted.
@@ -1155,6 +1156,41 @@ mod tests {
 
         let (_fleet, _next_streams) = serve("next").await;
         is_written("next").await;
+    }
+
+    #[tokio::test]
+    async fn with_a_fleet_that_cannot_be_read_the_file_of_the_codes_has_those_of_the_projects() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("repo-codes");
+        let project = komrade_machine::workspace::RepoCode {
+            code: "g".to_owned(),
+            repo: komrade_git::GitRepoUrl::try_from("https://example.com/acme/gadgets".to_owned())
+                .unwrap(),
+        };
+        let stores = komrade_fleet::MemoryFleetStores::over(
+            komrade_fleet::MemoryDirectoryStore::unavailable(),
+        );
+        let fleet = Fleet {
+            stores,
+            ..Fleet::default()
+        };
+
+        let control = Control::default()
+            .with_repo_codes(RepoCodesFile::start(path.clone(), vec![project]))
+            .with_fleet(fleet, MemoryBus::default())
+            .await
+            .unwrap();
+
+        assert!(control.fleet.as_ref().unwrap().directory().await.is_none());
+        tokio::time::timeout(LONG_ENOUGH, async {
+            while !std::fs::read_to_string(&path)
+                .is_ok_and(|contents| contents.ends_with("g\thttps://example.com/acme/gadgets\n"))
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
     }
 
     /// The fleet over the stores of an archive on disk, with its directories in memory.
