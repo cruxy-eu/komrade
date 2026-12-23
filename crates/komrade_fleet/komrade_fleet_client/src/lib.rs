@@ -22,12 +22,17 @@
 //!
 //! It does none of its own: it calls `komrade_control_client`.
 
-use komrade_control_api::StreamMessage;
-use komrade_control_client::{ControlClient, SendError, StreamError};
+use komrade_control_api::{Operation, StreamMessage};
+use komrade_control_client::{
+    ControlClient, SendError, StreamError, SubjectStream, SubjectStreamError,
+};
 
 pub use komrade_fleet_api::{
-    ChangeFactory, ChangeFactoryError, DeclareFactory, DeclareFactoryError, Directory,
-    DirectoryChange, Factory, Fleet, Machine, RemoveFactory, RemoveFactoryError,
+    Activity, AddMachine, AddMachineError, ChangeFactory, ChangeFactoryError, ChangePolling,
+    ChangePollingError, Daemon, DeclareFactory, DeclareFactoryError, Directory, DirectoryChange,
+    Factory, Fleet, Health, Invitation, ListMachines, ListMachinesError, ListedMachine, Machine,
+    Mesh, OffMesh, PairMachine, PairMachineError, PairedMachine, PairingTicket, PollingChange,
+    Reach, RemoveFactory, RemoveFactoryError, RemoveMachine, RemoveMachineError, ThisDaemon,
 };
 pub use komrade_fleet_api::{
     FactoryName, MachineName, NamedRepository, Repository, RepositoryCode,
@@ -72,10 +77,7 @@ impl FleetClient {
         &self,
         declare: DeclareFactory,
     ) -> Result<Result<Factory, DeclareFactoryError>, SendError> {
-        self.control
-            .send(declare)
-            .await
-            .map_err(|error| (*error).clone())
+        self.send(declare).await
     }
 
     /// Changes a factory.
@@ -87,10 +89,7 @@ impl FleetClient {
         &self,
         change: ChangeFactory,
     ) -> Result<Result<Factory, ChangeFactoryError>, SendError> {
-        self.control
-            .send(change)
-            .await
-            .map_err(|error| (*error).clone())
+        self.send(change).await
     }
 
     /// Removes a factory.
@@ -102,8 +101,83 @@ impl FleetClient {
         &self,
         remove: RemoveFactory,
     ) -> Result<Result<Factory, RemoveFactoryError>, SendError> {
+        self.send(remove).await
+    }
+
+    /// Has the daemon hand out a ticket, which another machine is added with.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn pair_machine(&self) -> Result<Result<Invitation, PairMachineError>, SendError> {
+        self.send(PairMachine {}).await
+    }
+
+    /// Adds the machine that handed out a ticket, which waits for that machine.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn add_machine(
+        &self,
+        add: AddMachine,
+    ) -> Result<Result<PairedMachine, AddMachineError>, SendError> {
+        self.send(add).await
+    }
+
+    /// Every machine that the daemon's one is paired with, each asked now whether it is there.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn list_machines(
+        &self,
+    ) -> Result<Result<Vec<ListedMachine>, ListMachinesError>, SendError> {
+        self.send(ListMachines {}).await
+    }
+
+    /// Removes a machine.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn remove_machine(
+        &self,
+        remove: RemoveMachine,
+    ) -> Result<Result<PairedMachine, RemoveMachineError>, SendError> {
+        self.send(remove).await
+    }
+
+    /// Changes one thing of what the daemon polls, and returns its health after that.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn change_polling(
+        &self,
+        change: PollingChange,
+    ) -> Result<Result<Health, ChangePollingError>, SendError> {
+        self.send(ChangePolling { change }).await
+    }
+
+    /// Opens the stream of the health of the daemon, which does not count as activity.
+    ///
+    /// # Errors
+    ///
+    /// [`SubjectStreamError`] when the stream did not open, as [`ControlClient::follow_subject`] says.
+    pub async fn follow_health(&self) -> Result<SubjectStream<Daemon>, SubjectStreamError> {
         self.control
-            .send(remove)
+            .follow_subject::<Daemon>(&ThisDaemon {})
+            .await
+            .map_err(|error| (*error).clone())
+    }
+
+    async fn send<O: Operation>(
+        &self,
+        operation: O,
+    ) -> Result<Result<O::Answer, O::Error>, SendError> {
+        self.control
+            .send(operation)
             .await
             .map_err(|error| (*error).clone())
     }

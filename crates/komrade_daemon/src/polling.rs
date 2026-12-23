@@ -42,6 +42,9 @@ pub(crate) struct Polling {
     /// it is asked once each time someone starts reading the overview.
     github: AtomicBool,
     github_enabled: Notify,
+    /// Told when the daemon stopped or started being idle otherwise than by
+    /// the time that passed, and when GitHub is polled or no longer is.
+    changed: Notify,
     file: PathBuf,
 }
 
@@ -57,6 +60,7 @@ impl Polling {
             activity: Activity::new(idle_after, kept.stopped),
             github: AtomicBool::new(kept.github),
             github_enabled: Notify::new(),
+            changed: Notify::new(),
             file,
         }
     }
@@ -67,12 +71,16 @@ impl Polling {
         if read.was_stopped {
             self.keep();
         }
+        if read.was_idle {
+            self.changed.notify_waiters();
+        }
         read
     }
 
     /// Stop polling now, until the overview is read again.
     pub(crate) fn stop(&self) {
         self.activity.stop();
+        self.changed.notify_waiters();
         self.keep();
     }
 
@@ -87,7 +95,31 @@ impl Polling {
     pub(crate) fn set_github(&self, github: bool) {
         self.github.store(github, Ordering::Relaxed);
         self.github_enabled.notify_waiters();
+        self.changed.notify_waiters();
         self.keep();
+    }
+
+    /// What `ask` says of this once that is something else than `seen`,
+    /// also when the daemon goes idle because nobody reads it.
+    pub(crate) async fn once_other<T: PartialEq>(&self, seen: T, ask: impl Fn(&Self) -> T) -> T {
+        loop {
+            let changed = self.changed.notified();
+            tokio::pin!(changed);
+            // Registered before the check, so a change in between is not missed.
+            changed.as_mut().enable();
+            // Also before it, so a daemon that goes idle in between is asked again.
+            let idle_at = self.activity.idle_at().filter(|_| !self.is_idle());
+            let now = ask(self);
+            if now != seen {
+                return now;
+            }
+            match idle_at {
+                Some(idle_at) => {
+                    let _ = tokio::time::timeout_at(idle_at, changed).await;
+                }
+                None => changed.await,
+            }
+        }
     }
 
     /// Return at once while active; while idle, wait for the next read.

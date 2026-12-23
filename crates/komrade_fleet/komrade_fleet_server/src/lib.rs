@@ -12,14 +12,18 @@
 //! Before it removes a factory, it asks the [`FactoryWorkspaces`] it is handed what is left in it.
 //! It searches the directories of the factories for clones on tasks of their own, as it starts and when a factory
 //! gets another directory, so nothing waits for a search. What one finds is published as it comes in.
-//! A store that cannot load leaves the feature unavailable: nothing is answered and no snapshot is given, so a
-//! directory that a store cannot read is never replaced by a new one.
+//! A store that cannot load leaves the directory unavailable: nothing about it is answered and no snapshot is given,
+//! so a directory that a store cannot read is never replaced by a new one.
+//! It pairs this machine with others through the [`Pairing`] of its context, aside from that task, because pairing
+//! waits for another machine, and publishes how the machine stands on the mesh with the directory.
+//! The health of the daemon is a subject of its own, which does not need the directory.
 //! However the task ends, the publisher of the live state closes with it.
 //!
 //! | Type | Is |
 //! |---|---|
-//! | [`FleetContext`] | The parts the fleet is handed: its stores, the directories of the factories on disk, this machine's name, and where new directories go. |
+//! | [`FleetContext`] | The parts the fleet is handed: its stores, the directories of the factories on disk, the pairing with other machines, the health of the daemon, this machine's name, and where new directories go. |
 //! | [`FleetServer`] | The handle of the task: what the control server mounts. |
+//! | [`HealthServer`] | The health of the daemon: the subject that the control server mounts next to it. |
 //! | [`FleetEvents`] | What the fleet tells without being asked, for the daemon to put on its bus. |
 //!
 //! # IO
@@ -27,7 +31,11 @@
 //! This crate is part of the IO edge: it runs a task and its channels on Tokio.
 //! The mapping to the wire is sans-IO code.
 
+mod health;
+mod host;
 mod wire;
+
+pub use health::HealthServer;
 
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -35,8 +43,9 @@ use std::sync::Arc;
 use komrade_control_api::{Revision, RunId, Snapshot};
 use komrade_control_server::{FeatureServer, Publisher, Reply, SnapshotError, SnapshotResult};
 use komrade_fleet::{
-    Answer, DirectoryStore, FactoryDir, FactoryDirs, FactoryWorkspaces, Fleet, FleetDirectory,
-    FleetEvent, FleetStores, FoundClone, Input, Output, RequestId,
+    Answer, DaemonHealth, DirectoryStore, FactoryDir, FactoryDirs, FactoryWorkspaces, Fleet,
+    FleetDirectory, FleetEvent, FleetStores, FoundClone, Input, MeshState, Output, Pairing,
+    Request, RequestId,
 };
 use komrade_fleet_api::{
     ChangeFactory, DeclareFactory, Directory, DirectoryChange, FleetOperation, RemoveFactory,
@@ -44,6 +53,9 @@ use komrade_fleet_api::{
 use komrade_kernel::MachineName;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
+
+use crate::host::{ContextHost, Host};
+use crate::wire::Asked;
 
 /// The parts the fleet of a daemon is handed.
 pub trait FleetContext: Send + Sync + 'static {
@@ -57,6 +69,16 @@ pub trait FleetContext: Send + Sync + 'static {
 
     fn dirs(&self) -> &Self::Dirs;
 
+    /// The pairing of this machine with others.
+    type Pairing: Pairing + 'static;
+
+    fn pairing(&self) -> &Self::Pairing;
+
+    /// The daemon, as far as it says how it is doing.
+    type Health: DaemonHealth + 'static;
+
+    fn health(&self) -> &Self::Health;
+
     /// Where the directory of a factory is made that is declared with none.
     fn workspaces_root(&self) -> FactoryDir;
 
@@ -69,6 +91,8 @@ pub trait FleetContext: Send + Sync + 'static {
 pub struct FleetServer {
     messages: mpsc::UnboundedSender<Message>,
     publisher: Arc<Publisher<DirectoryChange>>,
+    host: Arc<dyn Host>,
+    health: HealthServer,
 }
 
 /// What the fleet tells without being asked, in the order in which it happened.
@@ -87,7 +111,7 @@ impl FleetEvents {
 
 /// What the task of the fleet takes, one at a time.
 enum Message {
-    Operation(FleetOperation, oneshot::Sender<Reply>),
+    Request(Request, oneshot::Sender<Reply>),
     Snapshot(oneshot::Sender<Snapshot<Directory>>),
     Directory(oneshot::Sender<FleetDirectory>),
 }
@@ -107,8 +131,11 @@ impl FleetServer {
         let (messages, inbox) = mpsc::unbounded_channel();
         let (emitted, events) = mpsc::unbounded_channel();
         let publisher = Arc::new(Publisher::new());
+        let context = Arc::new(context);
+        let host = Arc::new(ContextHost(Arc::clone(&context)));
+        let health = HealthServer::start(Arc::clone(&context), run);
         tokio::spawn(run_fleet(
-            Arc::new(context),
+            context,
             workspaces,
             inbox,
             emitted,
@@ -119,9 +146,16 @@ impl FleetServer {
             Self {
                 messages,
                 publisher,
+                host,
+                health,
             },
             FleetEvents { events },
         )
+    }
+
+    /// The streams of the health of the daemon, for the control server to mount.
+    pub fn health(&self) -> HealthServer {
+        self.health.clone()
     }
 
     /// The fleet directory as it is kept, once it was loaded. None when it could not be: the fleet is unavailable.
@@ -136,10 +170,15 @@ impl FeatureServer for FleetServer {
     type Feature = komrade_fleet_api::Fleet;
 
     async fn carry_out(&self, operation: FleetOperation) -> Reply {
+        let request = match wire::asked(operation) {
+            Ok(Asked::Directory(request)) => request,
+            Ok(Asked::Host(request)) => return self.host.carry_out(request).await,
+            Err(refused) => return refused,
+        };
         let (answer, answered) = oneshot::channel();
         if self
             .messages
-            .send(Message::Operation(operation, answer))
+            .send(Message::Request(request, answer))
             .is_err()
         {
             return Reply::unavailable();
@@ -169,6 +208,7 @@ struct Task<C, W> {
     context: Arc<C>,
     workspaces: W,
     fleet: Fleet,
+    mesh: MeshState,
     searches: JoinSet<(FactoryDir, BTreeSet<FoundClone>)>,
     emitted: mpsc::UnboundedSender<FleetEvent>,
     publisher: Arc<Publisher<DirectoryChange>>,
@@ -180,7 +220,8 @@ struct Task<C, W> {
     next_request: u64,
 }
 
-/// Loads the fleet, then takes one message or the end of one search at a time until every handle is gone.
+/// Loads the fleet, then takes one message, the end of one search or another state on the mesh at a time, until every
+/// handle is gone.
 async fn run_fleet<C: FleetContext, W: FactoryWorkspaces>(
     context: Arc<C>,
     workspaces: W,
@@ -207,11 +248,13 @@ async fn run_fleet<C: FleetContext, W: FactoryWorkspaces>(
             return;
         }
     };
+    let mesh = context.pairing().state().await;
     let mut task = Task {
-        context,
+        context: Arc::clone(&context),
         workspaces,
-        published: wire::directory(&fleet),
+        published: wire::directory(&fleet, &mesh),
         fleet,
+        mesh,
         searches: JoinSet::new(),
         emitted,
         publisher,
@@ -224,6 +267,11 @@ async fn run_fleet<C: FleetContext, W: FactoryWorkspaces>(
     loop {
         let message = tokio::select! {
             message = inbox.recv() => message,
+            mesh = context.pairing().state_after(&task.mesh) => {
+                task.mesh = mesh;
+                task.publish();
+                continue;
+            }
             Some(searched) = task.searches.join_next() => {
                 match searched {
                     Ok((directory, clones)) => {
@@ -237,8 +285,8 @@ async fn run_fleet<C: FleetContext, W: FactoryWorkspaces>(
             }
         };
         match message {
-            Some(Message::Operation(operation, reply)) => {
-                let _ = reply.send(task.operate(operation).await);
+            Some(Message::Request(request, reply)) => {
+                let _ = reply.send(task.ask(request).await);
             }
             Some(Message::Snapshot(answer)) => {
                 let _ = answer.send(Snapshot {
@@ -256,12 +304,8 @@ async fn run_fleet<C: FleetContext, W: FactoryWorkspaces>(
 }
 
 impl<C: FleetContext, W: FactoryWorkspaces> Task<C, W> {
-    /// Carries out `operation` to its end, and returns the reply to it.
-    async fn operate(&mut self, operation: FleetOperation) -> Reply {
-        let request = match wire::request(operation) {
-            Ok(request) => request,
-            Err(refused) => return refused,
-        };
+    /// Carries out `request` to its end, and returns the reply to it.
+    async fn ask(&mut self, request: Request) -> Reply {
         self.next_request += 1;
         let id = RequestId::new(self.next_request);
         self.take(Input::Asked { id, request })
@@ -319,9 +363,9 @@ impl<C: FleetContext, W: FactoryWorkspaces> Task<C, W> {
     }
 
     /// Publishes each factory that is another one than when this was last called: the one that changed, and those
-    /// that a clone came to or went from with it.
+    /// that a clone came to or went from with it. Publishes how this machine stands on the mesh when that changed.
     fn publish(&mut self) {
-        let now = wire::directory(&self.fleet);
+        let now = wire::directory(&self.fleet, &self.mesh);
         for change in self.published.changes_to(&now) {
             self.revision = self.revision.next();
             self.publisher.publish(self.revision, change);

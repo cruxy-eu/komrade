@@ -8,6 +8,7 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
+use tokio::sync::watch;
 
 /// A machine this daemon knows: one it reaches, one that may connect here,
 /// or both. Which, depends on who added whom: adding a machine lets the
@@ -79,6 +80,7 @@ pub struct Machines {
     path: PathBuf,
     writing: Arc<Mutex<()>>,
     read: Arc<Mutex<Option<Read>>>,
+    changes: Arc<watch::Sender<()>>,
 }
 
 impl Machines {
@@ -87,7 +89,14 @@ impl Machines {
             path,
             writing: Arc::default(),
             read: Arc::default(),
+            changes: Arc::default(),
         }
+    }
+
+    /// Tells of each change of the machines from now on. An edit by hand is
+    /// told once somebody asks for the machines after it.
+    pub fn changes(&self) -> watch::Receiver<()> {
+        self.changes.subscribe()
     }
 
     pub fn list(&self) -> Result<Vec<MachineEntry>, NetError> {
@@ -129,7 +138,10 @@ impl Machines {
             Err(e) => return Err(e).or_raise(failed),
         };
         let answer = question(&machines);
-        *self.read() = Some(Read { stamp, machines });
+        let before = self.read().replace(Read { stamp, machines });
+        if before.is_some() {
+            self.changes.send_replace(());
+        }
         Ok(answer)
     }
 
@@ -223,6 +235,7 @@ impl Machines {
             Err(_) => std::fs::write(&file, &text).or_raise(failed)?,
         }
         *self.read() = None;
+        self.changes.send_replace(());
         Ok(())
     }
 
@@ -397,6 +410,29 @@ mod tests {
         std::fs::write(&machines.path, "").unwrap();
 
         assert!(!machines.allows(devbox.id));
+    }
+
+    #[test]
+    fn whoever_waits_is_told_of_each_change_and_of_an_edit_once_somebody_asks() {
+        let (_dir, machines) = machines();
+        let mut changes = machines.changes();
+
+        machines.add(entry("devbox")).unwrap();
+        assert!(changes.has_changed().unwrap());
+        changes.mark_unchanged();
+
+        machines.list().unwrap();
+        machines.list().unwrap();
+        assert!(!changes.has_changed().unwrap());
+
+        std::fs::write(&machines.path, "").unwrap();
+        machines.list().unwrap();
+        assert!(changes.has_changed().unwrap());
+        changes.mark_unchanged();
+
+        machines.add(entry("laptop")).unwrap();
+        machines.remove("laptop").unwrap();
+        assert!(changes.has_changed().unwrap());
     }
 
     #[cfg(unix)]

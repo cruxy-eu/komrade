@@ -4,18 +4,21 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use komrade_control_api::RunId;
+use komrade_control_api::{RunId, StreamMessage};
 use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError};
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
 use komrade_fleet::{
     FactoryDir, FactoryWorkspaces, FactoryWorkspacesError, FleetDirectory, FleetEvent, FleetStores,
-    FoundClone, MemoryDirectoryStore, MemoryFactoryDirs, MemoryFactoryWorkspaces,
-    MemoryFleetStores, NamedRepositories,
+    FoundClone, MemoryDaemonHealth, MemoryDirectoryStore, MemoryFactoryDirs,
+    MemoryFactoryWorkspaces, MemoryFleetStores, MemoryPairing, MeshState, NamedRepositories,
+    PairedMachine,
 };
 use komrade_fleet_client::{
-    ChangeFactory, ChangeFactoryError, DeclareFactory, DeclareFactoryError, Directory, Factory,
-    FactoryName, FleetClient, MachineName, RemoveFactory, RemoveFactoryError, Repository,
-    RepositoryCode,
+    Activity, AddMachine, AddMachineError, ChangeFactory, ChangeFactoryError, DeclareFactory,
+    DeclareFactoryError, Directory, DirectoryChange, Factory, FactoryName, Fleet, FleetClient,
+    Health, ListMachinesError, MachineName, Mesh, OffMesh, PairMachineError, PairingTicket,
+    PollingChange, Reach, RemoveFactory, RemoveFactoryError, RemoveMachine, RemoveMachineError,
+    Repository, RepositoryCode,
 };
 use komrade_fleet_server::{FleetContext, FleetEvents, FleetServer};
 use tempfile::TempDir;
@@ -82,6 +85,8 @@ impl FleetStores for Shared {
 struct Parts {
     stores: Shared,
     dirs: MemoryFactoryDirs,
+    pairing: MemoryPairing,
+    health: MemoryDaemonHealth,
 }
 
 impl FleetContext for Parts {
@@ -94,6 +99,18 @@ impl FleetContext for Parts {
 
     fn dirs(&self) -> &MemoryFactoryDirs {
         &self.dirs
+    }
+
+    type Pairing = MemoryPairing;
+
+    fn pairing(&self) -> &MemoryPairing {
+        &self.pairing
+    }
+
+    type Health = MemoryDaemonHealth;
+
+    fn health(&self) -> &MemoryDaemonHealth {
+        &self.health
     }
 
     fn workspaces_root(&self) -> FactoryDir {
@@ -111,6 +128,7 @@ struct Served {
     control: ControlClient,
     client: FleetClient,
     events: FleetEvents,
+    pairing: MemoryPairing,
     _dir: TempDir,
 }
 
@@ -129,10 +147,14 @@ impl Served {
                 clone("/git/gmq/main", "github.com/cruxy/gaslightmq"),
             ])
             .refusing(dir("/git/refused")),
+            pairing: MemoryPairing::default(),
+            health: MemoryDaemonHealth::default(),
         };
+        let pairing = parts.pairing.clone();
         let (fleet, events) = FleetServer::start(parts, workspaces, RunId::from_random_bits(7));
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
-        plane.mount(fleet).expect("mounted");
+        plane.mount(fleet.clone()).expect("mounted");
+        plane.mount_subject(fleet.health()).expect("mounted");
         let server = ControlServer::start(plane, UnixListener::bind(&socket).expect("bound"));
         let control =
             ControlClient::new(ControlClientConfiguration::new(socket)).expect("a client");
@@ -141,6 +163,7 @@ impl Served {
             client: FleetClient::new(control.clone()),
             control,
             events,
+            pairing,
             _dir: held,
         }
     }
@@ -471,4 +494,142 @@ async fn a_fleet_whose_task_panicked_ends_its_stream_and_answers_that_it_does_no
     assert_eq!(afterwards, unavailable);
     assert!(served.client.directory().await.is_err());
     served.server.stop().await;
+}
+
+fn devbox() -> MachineName {
+    MachineName::new("devbox").expect("a machine name")
+}
+
+fn add_devbox(ticket: &str) -> AddMachine {
+    AddMachine {
+        name: devbox(),
+        ticket: PairingTicket::new(ticket),
+    }
+}
+
+/// A machine that is on the mesh, and knows `machines`.
+fn joined(machines: Vec<PairedMachine>) -> MeshState {
+    MeshState::Joined {
+        id: "3f".into(),
+        machines,
+    }
+}
+
+#[tokio::test]
+async fn a_machine_that_is_added_is_reached_and_not_let_in_until_it_is_removed() {
+    let served = Served::start(Arc::new(MemoryFleetStores::new()));
+    served.pairing.tell(joined(vec![]));
+
+    let added = served.client.add_machine(add_devbox("9a")).await;
+    let listed = served.client.list_machines().await;
+    let removed = served
+        .client
+        .remove_machine(RemoveMachine { name: devbox() })
+        .await;
+    let again = served
+        .client
+        .remove_machine(RemoveMachine { name: devbox() })
+        .await;
+
+    let added = added.expect("answered").expect("added");
+    assert!(added.outbound && !added.inbound);
+    let listed = listed.expect("answered").expect("listed");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].machine, added);
+    assert_eq!(listed[0].reach, Reach::Answers);
+    assert_eq!(removed, Ok(Ok(added)));
+    assert_eq!(
+        again,
+        Ok(Err(RemoveMachineError::UnknownMachine { name: devbox() }))
+    );
+}
+
+#[tokio::test]
+async fn a_daemon_that_is_not_on_the_mesh_says_why_in_its_state_and_to_each_operation() {
+    let served = Served::start(Arc::new(MemoryFleetStores::new()));
+    let error = OffMesh::Local;
+
+    let directory = served.client.directory().await.expect("the directory");
+
+    assert_eq!(directory.mesh, Some(Mesh::Local));
+    assert_eq!(
+        served.client.pair_machine().await,
+        Ok(Err(PairMachineError::OffMesh {
+            error: error.clone()
+        }))
+    );
+    assert_eq!(
+        served.client.add_machine(add_devbox("9a")).await,
+        Ok(Err(AddMachineError::OffMesh {
+            error: error.clone()
+        }))
+    );
+    assert_eq!(
+        served.client.list_machines().await,
+        Ok(Err(ListMachinesError::OffMesh {
+            error: error.clone()
+        }))
+    );
+    assert_eq!(
+        served
+            .client
+            .remove_machine(RemoveMachine { name: devbox() })
+            .await,
+        Ok(Err(RemoveMachineError::OffMesh { error }))
+    );
+}
+
+#[tokio::test]
+async fn a_follower_of_the_fleet_hears_that_the_daemon_joined_and_who_was_paired() {
+    let served = Served::start(Arc::new(MemoryFleetStores::new()));
+    let mut stream = served.control.follow::<Fleet>().await.expect("followed");
+    let snapshot = stream.next().await.expect("a snapshot");
+    assert!(matches!(snapshot, StreamMessage::Snapshot(_)));
+
+    served.pairing.tell(joined(vec![]));
+    let joined = stream.next().await.expect("a change");
+    let added = served
+        .client
+        .add_machine(add_devbox("9a"))
+        .await
+        .expect("answered")
+        .expect("added");
+    let paired = stream.next().await.expect("a change");
+
+    let mesh_of = |message| match message {
+        StreamMessage::Change(change) => match change.change {
+            DirectoryChange::MeshChanged { mesh } => mesh,
+            other => panic!("no change of the mesh: {other:?}"),
+        },
+        other => panic!("no change: {other:?}"),
+    };
+    let on_the_mesh = |machines| Mesh::Joined {
+        id: "3f".into(),
+        machines,
+    };
+    assert_eq!(mesh_of(joined), on_the_mesh(vec![]));
+    assert_eq!(mesh_of(paired), on_the_mesh(vec![added]));
+}
+
+#[tokio::test]
+async fn a_follower_of_the_health_hears_each_change_of_the_polling_also_without_a_directory() {
+    let stores = MemoryFleetStores::over(MemoryDirectoryStore::unavailable());
+    let served = Served::start(Arc::new(stores));
+    let mut stream = served.client.follow_health().await.expect("followed");
+    let StreamMessage::Snapshot(snapshot) = stream.next().await.expect("a snapshot") else {
+        panic!("the stream starts with a snapshot");
+    };
+
+    let stopped = served.client.change_polling(PollingChange::Stop).await;
+    let StreamMessage::Change(change) = stream.next().await.expect("a change") else {
+        panic!("a change follows");
+    };
+
+    let health = |activity| Health {
+        activity,
+        github_polling: true,
+    };
+    assert_eq!(snapshot.state, health(Activity::Active));
+    assert_eq!(stopped, Ok(Ok(health(Activity::Idle))));
+    assert_eq!(change.change, health(Activity::Idle));
 }

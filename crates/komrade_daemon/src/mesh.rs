@@ -1,41 +1,78 @@
-//! The API's machines, bound to the daemon's place in the mesh.
+//! The daemon's place on the mesh, and the API's machines, bound to it.
 
 use std::future::Future;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use axum::http::StatusCode;
 use komrade_api_server::{MachinesOps, ServerError};
 use komrade_api_spec::{AddMachineRequest, MachineSummary, PairResponse};
+use komrade_fleet::OffMesh;
 use komrade_net::{MachineEntry, Mesh, PairTicket};
+use tokio::sync::watch;
 
 use crate::error::IntoServerError;
 
-/// A daemon without a mesh is local: it connects to no machine and none
-/// connects to it. One with a mesh serves before it has joined it, and
-/// goes on serving when it cannot join. Until there is a mesh that is
-/// joined, every question about machines is refused.
+/// The daemon's place on the mesh, or why it has none. A clone is the same place.
+///
+/// A daemon without a relay is local: it connects to no machine and none
+/// connects to it. One with a relay serves before it has joined the mesh, and
+/// goes on serving when it cannot join.
+#[derive(Clone)]
+pub struct MeshPlace {
+    place: Arc<watch::Sender<Result<Mesh, OffMesh>>>,
+}
+
+impl MeshPlace {
+    /// The place of a daemon without a relay, which has none for good.
+    pub fn local() -> Self {
+        Self::off(OffMesh::Local)
+    }
+
+    /// The place of a daemon that is still to join.
+    pub fn joining() -> Self {
+        Self::off(OffMesh::Joining)
+    }
+
+    fn off(why: OffMesh) -> Self {
+        Self {
+            place: Arc::new(watch::Sender::new(Err(why))),
+        }
+    }
+
+    /// The daemon joined, and `mesh` is its place from now on.
+    pub fn joined(&self, mesh: Mesh) {
+        let _before = self.place.send_replace(Ok(mesh));
+    }
+
+    /// The daemon could not join, and runs without the mesh.
+    pub fn not_joined(&self, reason: String) {
+        let _before = self.place.send_replace(Err(OffMesh::NotJoined { reason }));
+    }
+
+    /// The mesh, once the daemon joined it.
+    pub fn mesh(&self) -> Result<Mesh, OffMesh> {
+        self.place.borrow().clone()
+    }
+
+    pub(crate) fn changes(&self) -> watch::Receiver<Result<Mesh, OffMesh>> {
+        self.place.subscribe()
+    }
+}
+
+/// Until the daemon joined the mesh, every question about machines is refused.
 pub struct CoreMachines {
-    mesh: Option<Arc<OnceLock<Mesh>>>,
+    place: MeshPlace,
 }
 
 impl CoreMachines {
-    pub(crate) fn new(mesh: Option<Arc<OnceLock<Mesh>>>) -> Self {
-        Self { mesh }
+    pub(crate) fn new(place: MeshPlace) -> Self {
+        Self { place }
     }
 
-    fn mesh(&self) -> Result<&Mesh, ServerError> {
-        let Some(mesh) = &self.mesh else {
-            return Err(ServerError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "this daemon is local: set `relay_url` in [daemon] and start it again to connect machines",
-            ));
-        };
-        mesh.get().ok_or_else(|| {
-            ServerError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "this daemon is not on the mesh: it is still joining, or its log says why it could not",
-            )
-        })
+    fn mesh(&self) -> Result<Mesh, ServerError> {
+        self.place
+            .mesh()
+            .map_err(|off| ServerError::new(StatusCode::SERVICE_UNAVAILABLE, off.to_string()))
     }
 
     fn summary(machine: MachineEntry, reachable: bool) -> MachineSummary {
@@ -62,7 +99,7 @@ impl MachinesOps for CoreMachines {
             let reachable = futures::future::join_all(
                 machines
                     .iter()
-                    .map(|m| async move { m.outbound && mesh.reaches(m).await }),
+                    .map(async |m| m.outbound && mesh.reaches(m).await),
             )
             .await;
             Ok(machines
@@ -125,7 +162,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_local_daemon_says_how_to_connect_machines() {
-        let machines = CoreMachines::new(None);
+        let machines = CoreMachines::new(MeshPlace::local());
 
         let refused = machines.list().await.unwrap_err();
 
@@ -135,7 +172,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_daemon_that_has_not_joined_yet_refuses_its_machines() {
-        let machines = CoreMachines::new(Some(Arc::default()));
+        let machines = CoreMachines::new(MeshPlace::joining());
 
         let refused = machines.pair().await.unwrap_err();
 

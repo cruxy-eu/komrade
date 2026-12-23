@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use komrade_archive_sqlite::SqliteArchive;
-use komrade_daemon::MachineFactoryDirs;
+use komrade_daemon::{MachineFactoryDirs, MeshPairing, PollingHealth};
 use komrade_dirs::KomradeDirs;
 use komrade_fleet::{FactoryDir, FactoryDirError};
 use komrade_fleet_server::FleetContext;
@@ -11,11 +11,13 @@ use komrade_kernel::MachineName;
 use komrade_machine::config::DaemonConfig;
 use komrade_machine::worktree::expand_path;
 
-/// What the fleet of this daemon is handed: the archive, the directories on this machine's disk, this machine's
-/// name, and where new directories of factories go.
+/// What the fleet of this daemon is handed: the archive, the directories on this machine's disk, its pairing with
+/// others, the health of the daemon, this machine's name, and where new directories of factories go.
 pub struct FleetParts {
     archive: SqliteArchive,
     dirs: MachineFactoryDirs,
+    pairing: MeshPairing,
+    health: PollingHealth,
     this_machine: MachineName,
     workspaces_root: FactoryDir,
 }
@@ -32,6 +34,8 @@ impl FleetParts {
     /// [`FactoryDirError`] when `workspaces_root` is no absolute path.
     pub fn new(
         archive: SqliteArchive,
+        pairing: MeshPairing,
+        health: PollingHealth,
         host_name: &str,
         config: &DaemonConfig,
         dirs: &KomradeDirs,
@@ -49,6 +53,8 @@ impl FleetParts {
         Ok(Self {
             archive,
             dirs: MachineFactoryDirs,
+            pairing,
+            health,
             this_machine,
             workspaces_root,
         })
@@ -80,6 +86,18 @@ impl FleetContext for FleetParts {
 
     fn dirs(&self) -> &MachineFactoryDirs {
         &self.dirs
+    }
+
+    type Pairing = MeshPairing;
+
+    fn pairing(&self) -> &MeshPairing {
+        &self.pairing
+    }
+
+    type Health = PollingHealth;
+
+    fn health(&self) -> &PollingHealth {
+        &self.health
     }
 
     fn workspaces_root(&self) -> FactoryDir {

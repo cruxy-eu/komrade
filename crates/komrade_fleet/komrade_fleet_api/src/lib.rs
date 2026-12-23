@@ -2,13 +2,16 @@
 //!
 //! The feature `fleet` serves the fleet directory of the daemon as its live state, and declares, changes and
 //! removes factories in it. While the fleet is one machine, the directory holds that machine alone, and it is the
-//! hub of every factory.
+//! hub of every factory. Next to the directory it says how the daemon stands on the mesh, and pairs its machine with
+//! others. The health of the daemon is a subject of its own.
 //!
 //! | Type | Is |
 //! |---|---|
 //! | [`Fleet`] | The feature, as the types that travel for it. |
 //! | [`FleetOperation`] | Every operation of the fleet, as one value. |
 //! | [`DeclareFactory`], [`ChangeFactory`], [`RemoveFactory`] | The operations, each answered with the [`Factory`] it is about. |
+//! | [`PairMachine`], [`AddMachine`], [`ListMachines`], [`RemoveMachine`] | The operations on the machines that the daemon's one is paired with. |
+//! | [`Daemon`], [`Health`], [`ChangePolling`] | How the daemon is doing, as a subject, and the operation that changes what it polls. |
 //! | [`Directory`], [`DirectoryChange`] | The live state, and what one part of it is now. |
 //!
 //! ```
@@ -23,13 +26,24 @@
 //! );
 //! ```
 
+mod health;
+mod machines;
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+pub use health::{
+    Activity, ChangePolling, ChangePollingError, Daemon, Health, PollingChange, ThisDaemon,
+};
 use komrade_control_api::{AnyOperation, Feature, Operation};
 /// The names that the fleet speaks of, which its types carry.
 pub use komrade_kernel::{
     FactoryName, MachineName, NamedRepository, Repository, RepositoryCode, WorkspaceAddress,
+};
+pub use machines::{
+    AddMachine, AddMachineError, Invitation, ListMachines, ListMachinesError, ListedMachine, Mesh,
+    OffMesh, PairMachine, PairMachineError, PairedMachine, PairingTicket, Reach, RemoveMachine,
+    RemoveMachineError,
 };
 use serde::{Deserialize, Serialize};
 
@@ -49,10 +63,13 @@ impl Feature for Fleet {
 pub struct Directory {
     /// The machine of the daemon that serves it.
     pub this_machine: MachineName,
-    /// Every machine, by name.
+    /// Every machine, by name. One that this machine is only [paired](PairedMachine) with is not among them.
     pub machines: Vec<Machine>,
     /// Every factory, by name.
     pub factories: Vec<Factory>,
+    /// How this machine stands on the mesh. An older daemon does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh: Option<Mesh>,
 }
 
 /// A machine of the fleet.
@@ -93,7 +110,8 @@ impl Factory {
 
 /// What one part of the directory is now.
 ///
-/// `{ "change": "factory-changed", "factory": { … } }` or `{ "change": "factory-removed", "name": "gmq" }`.
+/// `{ "change": "factory-changed", "factory": { … } }`, `{ "change": "factory-removed", "name": "gmq" }` or
+/// `{ "change": "mesh-changed", "mesh": { "state": "joining" } }`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "change", rename_all = "kebab-case")]
 pub enum DirectoryChange {
@@ -101,10 +119,12 @@ pub enum DirectoryChange {
     FactoryChanged { factory: Factory },
     /// The factory `name` was removed.
     FactoryRemoved { name: FactoryName },
+    /// This machine stands otherwise on the mesh, or a machine was paired, renamed or removed.
+    MeshChanged { mesh: Mesh },
 }
 
 impl Directory {
-    /// What makes this directory `later`, where only factories are other ones: one change for each.
+    /// What makes this directory `later`, where only factories and the mesh are other ones: one change for each.
     pub fn changes_to(&self, later: &Directory) -> Vec<DirectoryChange> {
         let changed = later
             .factories
@@ -120,7 +140,12 @@ impl Directory {
             .map(|factory| DirectoryChange::FactoryRemoved {
                 name: factory.name.clone(),
             });
-        changed.chain(removed).collect()
+        let mesh = later
+            .mesh
+            .iter()
+            .filter(|mesh| self.mesh.as_ref() != Some(mesh))
+            .map(|mesh| DirectoryChange::MeshChanged { mesh: mesh.clone() });
+        changed.chain(removed).chain(mesh).collect()
     }
 
     /// The directory with `change` applied, its factories kept by name.
@@ -138,6 +163,7 @@ impl Directory {
             DirectoryChange::FactoryRemoved { name } => {
                 self.factories.retain(|factory| factory.name != name);
             }
+            DirectoryChange::MeshChanged { mesh } => self.mesh = Some(mesh),
         }
     }
 
@@ -156,6 +182,11 @@ pub enum FleetOperation {
     DeclareFactory(DeclareFactory),
     ChangeFactory(ChangeFactory),
     RemoveFactory(RemoveFactory),
+    PairMachine(PairMachine),
+    AddMachine(AddMachine),
+    ListMachines(ListMachines),
+    RemoveMachine(RemoveMachine),
+    ChangePolling(ChangePolling),
 }
 
 impl AnyOperation for FleetOperation {
@@ -163,6 +194,11 @@ impl AnyOperation for FleetOperation {
         DeclareFactory::NAME,
         ChangeFactory::NAME,
         RemoveFactory::NAME,
+        PairMachine::NAME,
+        AddMachine::NAME,
+        ListMachines::NAME,
+        RemoveMachine::NAME,
+        ChangePolling::NAME,
     ];
 }
 
