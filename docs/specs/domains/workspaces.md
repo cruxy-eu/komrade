@@ -410,6 +410,9 @@ What it began is kept before it touches the first one, and the daemon that start
   It was not empty when it has, or had, a workspace on this machine, or when a search found a worktree in it since the daemon started.
   It is unavailable with that reason, until something is in it: when I emptied it myself, I put a clone there.
   A factory that never had anything starts empty.
+- **A disk below the directory of a factory is not told apart.**
+  When one that is mounted there is missing, or the disk of a clone that is elsewhere, the worktree on it counts as gone: the record is forgotten, and no file is lost.
+- **A disk that comes back later** has what was tried without it tried again at the next start of the daemon, or when I ask.
 - **The work is looked at twice**: before komrade locks the worktree, and once more before the first file goes.
 - **komrade knows only the git that it started.**
   It does not see a `git worktree add` that I run myself, at the same path and on the same branch.
