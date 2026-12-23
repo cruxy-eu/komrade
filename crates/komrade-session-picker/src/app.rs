@@ -1,3 +1,4 @@
+use crate::Cleaned;
 use crate::rows::{
     Directory, Group, PickerBuildDir, PickerData, PickerPullRequest, PickerPullRequestState,
     PickerSession, PickerTmuxSession, PickerWorktree, PickerWorktreeKind, Row, Rows, tilde_path,
@@ -107,8 +108,8 @@ impl Action {
 /// How an action ended well.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Done {
-    /// Build directories were deleted, freeing this many bytes.
-    Freed(u64),
+    /// Build directories were deleted.
+    Freed(Cleaned),
     Deleted,
     /// The pull request was merged; `local_problem` is why the local
     /// branch it merged into could not be brought up to date, if so.
@@ -417,8 +418,14 @@ impl App {
     pub(crate) fn finish(&mut self, action: &Action, result: Result<Done, String>) {
         let name = action.name();
         match result {
-            Ok(Done::Freed(freed)) => {
-                self.notice = Some(format!("freed {} in {name}", Self::size(freed)));
+            Ok(Done::Freed(Cleaned { bytes, kept })) => {
+                let mut notice = format!("freed {} in {name}", Self::size(bytes));
+                if !kept.is_empty() {
+                    let kept: Vec<_> = kept.iter().map(|it| it.to_string_lossy()).collect();
+                    let kept = kept.join(", ");
+                    notice.push_str(&format!(", kept {kept}: may hold a repository"));
+                }
+                self.notice = Some(notice);
             }
             Ok(Done::Deleted) => self.notice = Some(format!("deleted {name}")),
             Ok(Done::Merged { local_problem }) => {
@@ -1388,8 +1395,18 @@ mod tests {
         ));
         assert!(app.take_actions().is_empty());
 
-        app.finish(&actions[0], Ok(Done::Freed(2048)));
+        let mut cleaned = Cleaned {
+            bytes: 2048,
+            kept: Vec::new(),
+        };
+        app.finish(&actions[0], Ok(Done::Freed(cleaned.clone())));
         assert_eq!(app.notice.as_deref(), Some("freed 2.0 KB in main"));
+        cleaned.kept = vec!["api/target".into(), "target".into()];
+        app.finish(&actions[0], Ok(Done::Freed(cleaned)));
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("freed 2.0 KB in main, kept api/target, target: may hold a repository")
+        );
     }
 
     #[test]

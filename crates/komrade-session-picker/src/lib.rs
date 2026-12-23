@@ -36,11 +36,21 @@ pub trait PickerSource: Send + Sync + 'static {
     fn preview(&self, tmux_session: &str) -> Option<String>;
 }
 
+/// What cleaning the build directories of a worktree did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Cleaned {
+    /// The bytes freed.
+    pub bytes: u64,
+    /// Those that stay, relative to the worktree, because a repository is in
+    /// them, or may be.
+    pub kept: Vec<PathBuf>,
+}
+
 /// What the picker does without closing. Each runs on a background thread;
 /// an error is the message to show.
 pub trait PickerActions: Send + Sync + 'static {
-    /// Delete the build directories of `worktree`. Returns the bytes freed.
-    fn clean(&self, worktree: &Path) -> Result<u64, String>;
+    /// Delete the build directories of `worktree`.
+    fn clean(&self, worktree: &Path) -> Result<Cleaned, String>;
 
     /// Remove `session`: its worktree, its tmux session and its entry.
     /// Refuses when work would be lost, unless `force`.

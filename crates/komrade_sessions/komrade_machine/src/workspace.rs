@@ -336,6 +336,16 @@ pub struct BuildDir {
     pub bytes: u64,
 }
 
+/// What cleaning the build directories of a worktree did.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CleanedBuildDirs {
+    /// The bytes freed.
+    pub bytes: u64,
+    /// Those that stay, relative to the worktree: another repository or
+    /// worktree is in them, or may be, as they could not be searched whole.
+    pub kept: Vec<PathBuf>,
+}
+
 /// The build directories of a worktree, sorted by path.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct BuildDirs(Vec<BuildDir>);
@@ -357,42 +367,54 @@ impl BuildDirs {
         self.0.iter().map(|dir| dir.bytes).sum()
     }
 
-    /// Delete these build directories of `worktree`. Returns the bytes
-    /// freed; one already gone counts as freed.
-    pub fn remove(&self, worktree: &Path) -> std::io::Result<u64> {
+    /// Delete these build directories of `worktree`, but those that may
+    /// hold a repository by now. One already gone counts as freed.
+    pub fn remove(&self, worktree: &Path) -> std::io::Result<CleanedBuildDirs> {
+        let mut cleaned = CleanedBuildDirs::default();
         for dir in &self.0 {
-            match std::fs::remove_dir_all(worktree.join(&dir.path)) {
+            let path = worktree.join(&dir.path);
+            if Self::bytes_without_repository(&path).is_none() {
+                cleaned.kept.push(dir.path.clone());
+                continue;
+            }
+            match std::fs::remove_dir_all(path) {
                 Ok(()) => {}
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
                 Err(err) => return Err(err),
             }
+            cleaned.bytes += dir.bytes;
         }
-        Ok(self.bytes())
+        Ok(cleaned)
     }
 
     /// Find and measure the build directories of `worktree`: every
     /// `target/` and `node_modules/` that git ignores, at any depth outside
-    /// nested repositories. Slow on large trees.
+    /// nested repositories. One that holds a repository or a worktree, or
+    /// that cannot be searched whole, is left out. Slow on large trees.
     pub fn measure<G: GitBackend>(worktree: &Path, git: &G) -> Self {
-        let candidates = Self::candidates(worktree);
-        let ignored = git.ignored(worktree, &candidates).unwrap_or_default();
-        Self::new(
-            ignored
-                .into_iter()
-                .map(|path| BuildDir {
-                    bytes: Self::dir_bytes(&worktree.join(&path)),
-                    path,
-                })
-                .collect(),
-        )
+        Self::measured_and_kept(worktree, git).0
     }
 
-    /// Find the build directories of `worktree` and delete them. Returns
-    /// the bytes freed.
+    /// The build directories that can go, and those that stay.
+    fn measured_and_kept<G: GitBackend>(worktree: &Path, git: &G) -> (Self, Vec<PathBuf>) {
+        let candidates = Self::candidates(worktree);
+        let ignored = git.ignored(worktree, &candidates).unwrap_or_default();
+        let (mut measured, mut kept) = (Vec::new(), Vec::new());
+        for path in ignored {
+            match Self::bytes_without_repository(&worktree.join(&path)) {
+                Some(bytes) => measured.push(BuildDir { path, bytes }),
+                None => kept.push(path),
+            }
+        }
+        (Self::new(measured), kept)
+    }
+
+    /// Find the build directories of `worktree` and delete those that hold
+    /// no other repository or worktree.
     pub fn clean(
         worktree: &Path,
         git_options: HashMap<String, String>,
-    ) -> Result<u64, CleanBuildDirsError> {
+    ) -> Result<CleanedBuildDirs, CleanBuildDirsError> {
         let git =
             GitoxideBackend::open(Some(&worktree.to_path_buf()), git_options).map_err(|err| {
                 CleanBuildDirsError::NotAWorktree {
@@ -400,9 +422,13 @@ impl BuildDirs {
                     reason: err.to_string(),
                 }
             })?;
-        Self::measure(worktree, &git)
+        let (measured, kept) = Self::measured_and_kept(worktree, &git);
+        let mut cleaned = measured
             .remove(worktree)
-            .map_err(CleanBuildDirsError::Delete)
+            .map_err(CleanBuildDirsError::Delete)?;
+        cleaned.kept.extend(kept);
+        cleaned.kept.sort();
+        Ok(cleaned)
     }
 
     /// Every directory named like a build directory, relative to
@@ -432,25 +458,39 @@ impl BuildDirs {
         found
     }
 
-    fn dir_bytes(dir: &Path) -> u64 {
+    /// The disk that `dir` takes, or nothing when a repository or a worktree
+    /// is in it, or may be: it cannot be searched whole.
+    fn bytes_without_repository(dir: &Path) -> Option<u64> {
+        // A build may be at work there.
+        let is_gone = |err: &std::io::Error| err.kind() == std::io::ErrorKind::NotFound;
         let mut total = 0;
         let mut pending = vec![dir.to_path_buf()];
         while let Some(dir) = pending.pop() {
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
+            let entries = match std::fs::read_dir(&dir) {
+                Ok(entries) => entries,
+                Err(err) if is_gone(&err) => continue,
+                Err(_) => return None,
             };
-            for entry in entries.flatten() {
-                let Ok(metadata) = entry.metadata() else {
-                    continue;
-                };
-                if metadata.is_dir() {
-                    pending.push(entry.path());
-                } else {
-                    total += metadata.len();
+            let mut of_a_bare_one = 0;
+            for entry in entries {
+                let entry = entry.ok()?;
+                let name = entry.file_name();
+                if name == ".git" {
+                    return None;
+                }
+                of_a_bare_one += usize::from(name == "HEAD" || name == "objects" || name == "refs");
+                match entry.metadata() {
+                    Ok(metadata) if metadata.is_dir() => pending.push(entry.path()),
+                    Ok(metadata) => total += metadata.len(),
+                    Err(err) if is_gone(&err) => {}
+                    Err(_) => return None,
                 }
             }
+            if of_a_bare_one == 3 {
+                return None;
+            }
         }
-        total
+        Some(total)
     }
 }
 
@@ -1310,10 +1350,62 @@ mod tests {
         let git = MockGitBackend::new(dir.to_path_buf()).with_ignored("target");
         let build_dirs = BuildDirs::measure(dir, &git);
 
-        assert_eq!(build_dirs.remove(dir).unwrap(), 10);
+        assert_eq!(build_dirs.remove(dir).unwrap().bytes, 10);
         assert!(!dir.join("target").exists());
         assert!(dir.join("src/target").exists());
-        assert_eq!(build_dirs.remove(dir).unwrap(), 10);
+        assert_eq!(build_dirs.remove(dir).unwrap().bytes, 10);
+    }
+
+    #[test]
+    fn a_build_dir_with_a_repository_in_it_stays_and_is_told() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("app");
+        repo(&dir);
+        fs::write(dir.join(".gitignore"), "target/\n").unwrap();
+        let built = |package: &str| {
+            let target = dir.join(package).join("target");
+            fs::create_dir_all(&target).unwrap();
+            fs::write(target.join("out"), [0u8; 10]).unwrap();
+            target
+        };
+        repo(&built("clone").join("deep/r"));
+        let worktree = built("worktree").join("wt");
+        fs::create_dir_all(&worktree).unwrap();
+        fs::write(worktree.join(".git"), "gitdir: /elsewhere\n").unwrap();
+        let bare = built("bare").join("r.git");
+        for part in ["objects", "refs"] {
+            fs::create_dir_all(bare.join(part)).unwrap();
+        }
+        fs::write(bare.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        let closed = built("closed").join("closed");
+        fs::create_dir_all(&closed).unwrap();
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+        let plain = built("plain");
+
+        let git = GitoxideBackend::open(Some(&dir), HashMap::new()).unwrap();
+        let measured = BuildDirs::measure(&dir, &git);
+        let cleaned = BuildDirs::clean(&dir, HashMap::new());
+        let came_since = BuildDirs::new(vec![BuildDir {
+            path: "clone/target".into(),
+            bytes: 10,
+        }])
+        .remove(&dir);
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let kept = ["bare", "clone", "closed", "worktree"].map(|it| Path::new(it).join("target"));
+        assert_eq!(measured.bytes(), 10);
+        assert_eq!(
+            cleaned.unwrap(),
+            CleanedBuildDirs {
+                bytes: 10,
+                kept: kept.to_vec(),
+            }
+        );
+        assert_eq!(came_since.unwrap().kept, [Path::new("clone/target")]);
+        assert!(kept.iter().all(|it| dir.join(it).join("out").exists()));
+        assert!(!plain.exists());
     }
 
     #[test]
@@ -1327,7 +1419,7 @@ mod tests {
         fs::create_dir_all(dir.join("src/target")).unwrap();
         fs::write(dir.join("src/target/kept.rs"), [0u8; 3]).unwrap();
 
-        assert_eq!(BuildDirs::clean(&dir, HashMap::new()).unwrap(), 10);
+        assert_eq!(BuildDirs::clean(&dir, HashMap::new()).unwrap().bytes, 10);
         assert!(!dir.join("target").exists());
         assert!(dir.join("src/target/kept.rs").exists());
         assert!(matches!(
