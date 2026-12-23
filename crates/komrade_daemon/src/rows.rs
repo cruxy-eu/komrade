@@ -18,7 +18,7 @@ use crate::checkouts::{
 /// What the machine knows of its checkouts and its sessions, for the rows.
 pub(crate) struct Known<'a> {
     /// The checkouts that are there, by their directory.
-    pub(crate) checkouts: HashMap<PathBuf, Checkout>,
+    pub(crate) checkouts: &'a HashMap<PathBuf, Checkout>,
     pub(crate) sessions: &'a [LivingSession],
     /// The repository that each clone is of, by its git directory.
     pub(crate) repositories: &'a HashMap<PathBuf, Repository>,
@@ -746,11 +746,9 @@ mod tests {
                 .or_default()
                 .insert(checkout.branch.clone().unwrap(), head);
         }
+        let there = checkouts.iter().map(|it| (it.path.clone(), it.clone()));
         let known = Known {
-            checkouts: checkouts
-                .iter()
-                .map(|it| (it.path.clone(), it.clone()))
-                .collect(),
+            checkouts: &there.collect(),
             sessions,
             repositories: &repositories,
             heads: &heads,
@@ -951,7 +949,7 @@ mod tests {
     fn a_checkout_that_is_not_there_has_a_row_only_without_a_factory() {
         let nothing = (HashMap::new(), HashMap::new());
         let known = Known {
-            checkouts: HashMap::new(),
+            checkouts: &HashMap::new(),
             sessions: &[],
             repositories: &nothing.0,
             heads: &nothing.1,

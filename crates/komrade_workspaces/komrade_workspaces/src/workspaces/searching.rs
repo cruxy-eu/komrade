@@ -198,6 +198,13 @@ impl Workspaces {
         }
     }
 
+    /// A search that runs may have passed what is another one now.
+    pub(super) fn outdate_all(&mut self) {
+        for search in self.searches.values_mut() {
+            *search = Search::Outdated;
+        }
+    }
+
     /// Has `request`, which is `id`, wait until the worktree at `path`, which no search found, was looked for, and until its
     /// factory was searched. None when it is known, was looked for, or is in no directory that is searched.
     pub(super) fn look_for(

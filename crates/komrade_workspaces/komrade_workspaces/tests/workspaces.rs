@@ -954,6 +954,24 @@ fn a_search_that_is_due_finds_what_i_made_by_hand_and_never_runs_twice_at_once()
 }
 
 #[test]
+fn a_search_that_is_asked_for_while_one_runs_is_done_after_it_and_once() {
+    let mut hub = hub(KeptWorkspaces::default(), vec![]);
+    hub.hears(Input::SearchDue);
+
+    let while_it_runs = [Input::SearchNow, Input::SearchNow].map(|input| hub.hears(input));
+    let passed_already = hub.handle(found(vec![]), now());
+    hub.hears(found(vec![worktree("/git/kp/by-hand", "by-hand")]));
+
+    assert_eq!(while_it_runs, [[], []]);
+    assert_eq!(passed_already, [search("/git/kp")]);
+    assert_eq!(
+        discovered(&hub),
+        [("/git/kp/by-hand".into(), Some("kp/by-hand".into()))]
+    );
+    assert_eq!(hub.hears(Input::SearchNow), [search("/git/kp")]);
+}
+
+#[test]
 fn a_directory_that_is_slow_holds_up_no_other_factory() {
     let mut hub = Workspaces::new(laptop(), BranchNaming::default());
     let gmq = "/git/gmq/main";

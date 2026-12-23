@@ -6,13 +6,15 @@
 //! lists them: see [`outside`](crate::outside), which leaves with the overview.
 //!
 //! It searches nothing itself. What a checkout has checked out, and the commit and the date of each branch, it reads with
-//! gitoxide in the git directory of its clone, each time: it reads no working tree.
+//! gitoxide in the git directory of its clone: it reads no working tree. When a branch moved, it reads the clone of that
+//! one alone, and every clone each other time.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use backon::{ExponentialBuilder, Retryable};
 use komrade_git::{GitBackend, GitoxideBackend, HeadWatch, HeadsChange};
 use komrade_kernel::{RemoteUrlError, Repository, SessionId, WorkspaceAddress};
 use komrade_machine::workspace::WorkspaceCache;
@@ -22,6 +24,7 @@ use komrade_review_inbox::{Attachment, RowId, RowSource, RowsStated, StatedRow};
 use komrade_session::{Place, Session};
 use komrade_tmux::TmuxSession;
 use komrade_workspaces::{Contents, FoundWorktree, Tree};
+use thiserror::Error;
 use tokio::sync::{Mutex, watch};
 use tokio::time::Instant;
 
@@ -38,6 +41,8 @@ use crate::rows::{Known, has_one_that_is_gone, known_directories, with_workspace
 ///
 /// A watch can miss something, so whoever asks has everything [read again](RowSource::read_again), and watched anew.
 /// What was read again and is the same is not stated: also what this daemon wrote in a clone and had stated already.
+///
+/// A read that fails is tried again until it does not, and what was stated last stays meanwhile.
 pub struct CheckoutReporter {
     sessions: ReadSessions,
     rows: WorkspaceRows,
@@ -67,6 +72,13 @@ pub(crate) fn sessions_of(client: Arc<Client<DefaultContext>>) -> ReadSessions {
 /// How long after everything was read again it is not, whoever asks. HQ asks each time its window comes to the front, and
 /// with many worktrees that is a second of work for the disk. What is asked meanwhile is done when this is over.
 const READ_AGAIN_AFTER: Duration = Duration::from_secs(10);
+
+/// How long after a read that failed it is tried again: until it does not fail, ever longer apart, up to as long as
+/// whoever asks may have to wait.
+const TRY_AGAIN: ExponentialBuilder = ExponentialBuilder::new()
+    .with_min_delay(Duration::from_millis(250))
+    .with_max_delay(READ_AGAIN_AFTER)
+    .without_max_times();
 
 /// Whether anybody looks at the rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,12 +139,23 @@ struct Watch {
     heads: Option<HeadWatch>,
     /// Why a set is to be read, while one is: the first one, and one whose read was broken off.
     due: Option<Woken>,
+    /// What the last read found. None before the first one, and after one that was broken off.
+    on_disk: Option<OnDisk>,
     /// The rows that were stated last.
     stated: Vec<StatedRow>,
 }
 
+/// Why nothing was read.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+enum ReadError {
+    #[error("the sessions cannot be listed: {reason}")]
+    Sessions { reason: String },
+    #[error("the read broke off: {reason}")]
+    BrokeOff { reason: String },
+}
+
 /// Why the rows are read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Woken {
     /// What another feature or the overview said, or someone who looks now: the set is stated whatever it is.
     Told,
@@ -219,6 +242,7 @@ impl CheckoutReporter {
                 outside_news: OutsideNews::of(events),
                 heads: None,
                 due: Some(Woken::Told),
+                on_disk: None,
                 stated: Vec::new(),
             }),
         }
@@ -229,15 +253,39 @@ impl CheckoutReporter {
         self.rows.clone()
     }
 
-    /// Reads the rows, as of the moment before the read. `None` when the sessions cannot be read: what was stated last
-    /// stays.
-    async fn read(&self, watch: &mut Watch, woken: Woken) -> Option<RowsStated> {
-        if woken == Woken::Asked {
+    /// Reads the rows, as of the moment before the read.
+    async fn read(&self, watch: &mut Watch, woken: &Woken) -> Result<RowsStated, ReadError> {
+        if *woken == Woken::Asked {
             // One that failed, or whose disk went and came back, is not to be told from one where nothing happens.
             watch.heads = None;
             watch.asked_from = Instant::now() + READ_AGAIN_AFTER;
         }
         let as_of = chrono::Utc::now();
+        let sessions = Arc::clone(&self.sessions);
+        // Without the watch that told of them, others may have changed since.
+        let moved = match woken {
+            Woken::Git(HeadsChange::Heads(clones)) if watch.heads.is_some() => watch
+                .on_disk
+                .take()
+                .map(|on_disk| (on_disk, clones.clone())),
+            _ => None,
+        };
+        // What else changed meanwhile wakes the rows by itself, so nothing is taken from it here.
+        if let Some((mut on_disk, clones)) = moved {
+            let outside = watch.outside.clone();
+            let read = tokio::task::spawn_blocking(move || {
+                let rows = sessions().map(|(sessions, tmux)| {
+                    on_disk.renew(&clones);
+                    on_disk.rows(&outside, &sessions, &tmux)
+                });
+                (on_disk, rows)
+            });
+            let (on_disk, rows) = read.await.map_err(broke_off)?;
+            watch.on_disk = Some(on_disk);
+            let rows = rows.map_err(|reason| ReadError::Sessions { reason })?;
+            return Ok(RowsStated { as_of, rows });
+        }
+
         let tree = Arc::clone(&watch.tree.borrow_and_update());
         watch.sessions.borrow_and_update();
         let attention = *watch.attention.borrow_and_update();
@@ -246,43 +294,37 @@ impl CheckoutReporter {
             Attention::Someone => watch.heads.take().or_else(watch_over_heads),
         };
         let mut outside = watch.outside.clone();
-        let sessions = Arc::clone(&self.sessions);
+        let may_miss = match woken {
+            Woken::Told | Woken::Git(HeadsChange::Heads(_)) => |_: &Tree| false,
+            Woken::Git(HeadsChange::Worktrees) => misses_a_worktree,
+            Woken::Asked => |_: &Tree| true,
+        };
         let read = tokio::task::spawn_blocking(move || {
-            let rows = match sessions() {
-                Ok((sessions, tmux)) => {
-                    let sessions = sessions.iter().filter_map(living).collect();
-                    let tree = with_real_paths(Tree::clone(&tree));
-                    let may_miss = match woken {
-                        Woken::Told | Woken::Git(HeadsChange::Heads) => false,
-                        Woken::Git(HeadsChange::Worktrees) => misses_a_worktree(&tree),
-                        Woken::Asked => true,
-                    };
-                    let rows = look(&tree, &mut outside, heads.as_mut(), sessions, tmux);
-                    Some((rows, may_miss))
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "listing the sessions for review failed");
-                    None
-                }
-            };
+            let rows = sessions().map(|(sessions, tmux)| {
+                let tree = with_real_paths(Tree::clone(&tree));
+                let may_miss = may_miss(&tree);
+                outside.look();
+                let on_disk = OnDisk::read(tree, &outside, heads.as_mut());
+                let rows = on_disk.rows(&outside, &sessions, &tmux);
+                (rows, on_disk, may_miss)
+            });
             (outside, heads, rows)
-        })
-        .await;
-        match read {
-            Ok((outside, heads, rows)) => {
-                watch.outside = outside;
-                watch.heads = heads;
-                let (rows, may_miss) = rows?;
-                if may_miss {
-                    self.searches.send_replace(());
-                }
-                Some(RowsStated { as_of, rows })
-            }
-            Err(error) => {
-                tracing::warn!("reading the worktrees for review failed: {error}");
-                None
-            }
+        });
+        let (outside, heads, rows) = read.await.map_err(broke_off)?;
+        watch.outside = outside;
+        watch.heads = heads;
+        let (rows, on_disk, may_miss) = rows.map_err(|reason| ReadError::Sessions { reason })?;
+        watch.on_disk = Some(on_disk);
+        if may_miss {
+            self.searches.send_replace(());
         }
+        Ok(RowsStated { as_of, rows })
+    }
+}
+
+fn broke_off(error: tokio::task::JoinError) -> ReadError {
+    ReadError::BrokeOff {
+        reason: error.to_string(),
     }
 }
 
@@ -300,18 +342,18 @@ impl RowSource for CheckoutReporter {
     }
 
     async fn next(&self) -> RowsStated {
-        let mut watch = self.watch.lock().await;
         loop {
-            let woken = match watch.due {
-                Some(woken) => woken,
-                None => watch.woken().await,
-            };
-            watch.due = Some(woken);
-            let read = self.read(&mut watch, woken).await;
-            watch.due = None;
-            let Some(stated) = read else {
+            let woken = self.watch.lock().await.due().await;
+            let read = || async { self.read(&mut *self.watch.lock().await, &woken).await };
+            let read = read.retry(TRY_AGAIN).notify(|error, after| {
+                tracing::warn!(%error, ?after, "the rows for review are read again");
+            });
+            // It gives up on no failure. If it did, what was due still is.
+            let Ok(stated) = read.await else {
                 continue;
             };
+            let mut watch = self.watch.lock().await;
+            watch.due = None;
             if woken == Woken::Told || stated.rows != watch.stated {
                 watch.stated.clone_from(&stated.rows);
                 return stated;
@@ -321,6 +363,16 @@ impl RowSource for CheckoutReporter {
 }
 
 impl Watch {
+    /// Why a set is to be read, once one is. It stays due until it was read, also when whoever waits for it goes away.
+    async fn due(&mut self) -> Woken {
+        let woken = match self.due.take() {
+            Some(woken) => woken,
+            None => self.woken().await,
+        };
+        self.due = Some(woken.clone());
+        woken
+    }
+
     /// Waits until the rows may be others, and says why.
     async fn woken(&mut self) -> Woken {
         loop {
@@ -365,41 +417,94 @@ fn watch_over_heads() -> Option<HeadWatch> {
         .ok()
 }
 
-/// The rows of the workspaces and checkouts of `tree`, and of what only the overview knows. The clones are watched by
-/// `heads` before their branches are read, so whatever moves after that is told.
-fn look(
-    tree: &Tree,
-    outside: &mut Outside,
-    heads: Option<&mut HeadWatch>,
-    sessions: Vec<LivingSession>,
-    tmux: Vec<TmuxSession>,
-) -> Vec<StatedRow> {
-    outside.look();
-    let mut repositories = outside.repositories().clone();
-    let in_factories: Vec<&FoundWorktree> = in_factories(tree)
-        .filter(|found| found.path.exists())
-        .collect();
-    for found in &in_factories {
-        repositories.extend(clone_of(found));
+/// What was read of the checkouts of the workspaces, and of those that only the overview knows.
+struct OnDisk {
+    /// With no link in any path.
+    tree: Tree,
+    /// By their directory.
+    checkouts: HashMap<PathBuf, Checkout>,
+    /// The repository that each clone is of, by its git directory.
+    repositories: HashMap<PathBuf, Repository>,
+    /// The head of each branch of each clone, by its git directory.
+    heads: HashMap<PathBuf, HashMap<String, BranchHead>>,
+}
+
+impl OnDisk {
+    /// Reads all of it. The clones are watched by `heads` before their branches are read, so whatever moves after that
+    /// is told.
+    fn read(tree: Tree, outside: &Outside, heads: Option<&mut HeadWatch>) -> Self {
+        let mut repositories = outside.repositories().clone();
+        let in_factories: Vec<&FoundWorktree> = in_factories(&tree)
+            .filter(|found| found.path.exists())
+            .collect();
+        for found in &in_factories {
+            repositories.extend(clone_of(found));
+        }
+        if let Some(heads) = heads {
+            heads.follow(&repositories.keys().cloned().collect());
+        }
+        let of_the_tree = in_factories.iter().map(|found| {
+            let last = found.branch.as_ref().map(ToString::to_string);
+            Checkout::at(&found.path, last)
+        });
+        // What the tree has counts over what the overview has at the same path.
+        let checkouts = outside.checkouts().into_iter().chain(of_the_tree);
+        let checkouts = checkouts.map(|it| (it.path.clone(), it)).collect();
+        let heads = repositories
+            .keys()
+            .filter_map(|clone| Some((clone.clone(), heads_of(clone)?)))
+            .collect();
+        Self {
+            tree,
+            checkouts,
+            repositories,
+            heads,
+        }
     }
-    if let Some(heads) = heads {
-        let clones: BTreeSet<PathBuf> = repositories.keys().cloned().collect();
-        heads.follow(&clones);
+
+    /// Reads the clones with these git directories again, with what their checkouts have checked out, and no other.
+    fn renew(&mut self, clones: &BTreeSet<PathBuf>) {
+        let is_of_them = |checkout: &Checkout| {
+            checkout
+                .clone
+                .as_ref()
+                .is_some_and(|it| clones.contains(it))
+        };
+        self.checkouts
+            .retain(|path, checkout| !is_of_them(checkout) || path.exists());
+        for (path, checkout) in &mut self.checkouts {
+            if is_of_them(checkout) {
+                *checkout = Checkout {
+                    clone: checkout.clone.take(),
+                    ..Checkout::at(path, checkout.branch.take())
+                };
+            }
+        }
+        for clone in clones {
+            match heads_of(clone) {
+                Some(heads) => self.heads.insert(clone.clone(), heads),
+                None => self.heads.remove(clone),
+            };
+        }
     }
-    let of_the_tree = in_factories.iter().map(|found| {
-        let last = found.branch.as_ref().map(ToString::to_string);
-        Checkout::at(&found.path, last)
-    });
-    // What the tree has counts over what the overview has at the same path.
-    let checkouts = outside.checkouts().into_iter().chain(of_the_tree);
-    let known = Known {
-        checkouts: checkouts.map(|it| (it.path.clone(), it)).collect(),
-        sessions: &sessions,
-        heads: &self::heads(&repositories),
-        repositories: &repositories,
-        tmux: &tmux,
-    };
-    with_workspaces(outside.rows(&known), &known, tree)
+
+    /// The rows of all of it, with `sessions`.
+    fn rows(
+        &self,
+        outside: &Outside,
+        sessions: &[Session],
+        tmux: &[TmuxSession],
+    ) -> Vec<StatedRow> {
+        let sessions: Vec<LivingSession> = sessions.iter().filter_map(living).collect();
+        let known = Known {
+            checkouts: &self.checkouts,
+            sessions: &sessions,
+            heads: &self.heads,
+            repositories: &self.repositories,
+            tmux,
+        };
+        with_workspaces(outside.rows(&known), &known, &self.tree)
+    }
 }
 
 /// Whether git has a worktree in a clone of the factories of `tree` that `tree` does not know, or `tree` has one that is
@@ -497,18 +602,11 @@ pub(crate) struct BranchHead {
     pub(crate) at: Timestamp,
 }
 
-/// The head of each branch of each clone in `repositories`, by the clone's git directory and the branch's name,
-/// read with gitoxide. A clone whose branches cannot be read has none.
-fn heads(
-    repositories: &HashMap<PathBuf, Repository>,
-) -> HashMap<PathBuf, HashMap<String, BranchHead>> {
-    repositories
-        .keys()
-        .filter_map(|clone| {
-            let git = GitoxideBackend::open(Some(clone), HashMap::new()).ok()?;
-            Some((clone.clone(), branch_heads(&git)))
-        })
-        .collect()
+/// The head of each branch of the clone with the git directory `clone`, by the branch's name, read with gitoxide. None
+/// when git cannot read it.
+fn heads_of(clone: &Path) -> Option<HashMap<String, BranchHead>> {
+    let git = GitoxideBackend::open(Some(&clone.to_path_buf()), HashMap::new()).ok()?;
+    Some(branch_heads(&git))
 }
 
 /// The head of each local branch that `git` reads, by the branch's name.
@@ -680,7 +778,10 @@ mod tests {
 
     /// A reporter on a machine with no session, whose overview knows nothing.
     fn reporter() -> CheckoutReporter {
-        let no_sessions: ReadSessions = Arc::new(|| Ok((Vec::new(), Vec::new())));
+        reporter_of(Arc::new(|| Ok((Vec::new(), Vec::new()))))
+    }
+
+    fn reporter_of(no_sessions: ReadSessions) -> CheckoutReporter {
         let cache = Arc::new(WorkspaceCache::new(&komrade_machine::Config::default()));
         CheckoutReporter::new(no_sessions, cache, &EventBus::new())
     }
@@ -787,6 +888,91 @@ mod tests {
     /// Takes sets until one has these heads. The system may tell of what was written just before the watch began.
     async fn until(reporter: &CheckoutReporter, heads: &[(String, String)]) {
         while heads_in(&soon(reporter).await) != heads {}
+    }
+
+    #[test]
+    fn a_clone_that_changed_is_read_again_and_no_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let (one, two) = (root.join("one"), root.join("two"));
+        clone_at(&one);
+        clone_at(&two);
+        let cache = Arc::new(WorkspaceCache::new(&komrade_machine::Config::default()));
+        let outside = Outside::new(cache);
+        let mut on_disk = OnDisk::read(found_at(&[&one, &two]), &outside, None);
+        let before = on("main", &two);
+        git(&one, &["switch", "--quiet", "--create", "login"]);
+        commit(&one);
+        commit(&two);
+
+        on_disk.renew(&[one.join(".git")].into());
+
+        let stated = RowsStated {
+            as_of: chrono::Utc::now(),
+            rows: on_disk.rows(&outside, &[], &[]),
+        };
+        assert_eq!(
+            heads_in(&stated),
+            [on("login", &one), before].concat(),
+            "the commit in the other one is read once it is told"
+        );
+    }
+
+    /// How a read of the sessions goes wrong.
+    #[derive(Debug, Clone, Copy)]
+    enum Failure {
+        Refused,
+        Panicked,
+    }
+
+    /// The sessions of a machine that has none. Each failure that is put in the queue is one read that fails.
+    fn failing(failures: &Arc<std::sync::Mutex<Vec<Failure>>>) -> ReadSessions {
+        let failures = Arc::clone(failures);
+        Arc::new(move || {
+            let failure = failures.lock().unwrap().pop();
+            match failure {
+                None => Ok((Vec::new(), Vec::new())),
+                Some(Failure::Refused) => Err("the records are locked".into()),
+                Some(Failure::Panicked) => panic!("a read that panics"),
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn a_read_that_fails_is_tried_again_and_loses_no_commit_and_no_search() {
+        let dir = tempfile::tempdir().unwrap();
+        let clone = dir.path().canonicalize().unwrap().join("main");
+        clone_at(&clone);
+        let failures = Arc::default();
+        let reporter = reporter_of(failing(&failures));
+        let fail = |all: &[Failure]| failures.lock().unwrap().extend(all);
+        let rows = reporter.workspaces();
+        let searches = rows.searches();
+        rows.state(found_at(&[&clone]));
+
+        fail(&[Failure::Refused, Failure::Panicked]);
+        reporter.work().await;
+        assert_eq!(heads_in(&soon(&reporter).await), on("main", &clone));
+
+        for failure in [Failure::Refused, Failure::Panicked] {
+            fail(&[failure]);
+            commit(&clone);
+            until(&reporter, &on("main", &clone)).await;
+            commit(&clone);
+            until(&reporter, &on("main", &clone)).await;
+        }
+
+        fail(&[Failure::Refused, Failure::Panicked]);
+        reporter.read_again().await;
+        commit(&clone);
+        until(&reporter, &on("main", &clone)).await;
+        let searched = async {
+            while !searches.has_changed().unwrap() {
+                let _ = tokio::time::timeout(Duration::from_secs(1), reporter.next()).await;
+            }
+        };
+        let searched = tokio::time::timeout(Duration::from_secs(20), searched).await;
+        searched.expect("the search that was asked for is told");
     }
 
     #[tokio::test]

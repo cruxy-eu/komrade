@@ -345,7 +345,7 @@ mod tests {
         tmux: &[TmuxSession],
     ) -> Vec<StatedRow> {
         let known = Known {
-            checkouts: HashMap::new(),
+            checkouts: &HashMap::new(),
             sessions,
             repositories,
             heads,
