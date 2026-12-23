@@ -21,7 +21,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use komrade_git::command::{self, run_git_at};
-use komrade_git::{CheckoutKind, GitBackend, GitError, GitoxideBackend};
+use komrade_git::{CheckoutKind, GitBackend, GitError, GitoxideBackend, UnpushedCommits};
 use komrade_kernel::{BranchName, RemoteUrl};
 use komrade_workspaces::{
     AtPath, BranchStart, Checkouts, FoundBareClone, FoundCheckouts, FoundWorktree, IfWorkIsLost,
@@ -30,7 +30,7 @@ use komrade_workspaces::{
 };
 
 use crate::cut_off::{AtWork, Begun, CutOff, Gone, remove_all_but_its_link};
-use crate::nested::repository_in;
+use crate::nested::{first_not_named, read_nested_in};
 
 /// [`Checkouts`] on this machine's disk.
 #[derive(Debug, Clone, Copy, Default)]
@@ -99,6 +99,7 @@ impl Checkouts for GitCheckouts {
                 Err(ReadWorktreeError::NotRead {
                     path: path.into(),
                     reason: error.to_string(),
+                    nested: Vec::new(),
                 })
             })
     }
@@ -108,10 +109,12 @@ impl Checkouts for GitCheckouts {
         path: &Path,
         within: &Path,
         if_work_is_lost: IfWorkIsLost,
+        nested: &BTreeSet<PathBuf>,
     ) -> Result<(), RemoveWorktreeError> {
         let within = within.to_path_buf();
         let worktree = path.to_path_buf();
-        tokio::task::spawn_blocking(move || remove(&worktree, &within, if_work_is_lost))
+        let nested = nested.clone();
+        tokio::task::spawn_blocking(move || remove(&worktree, &within, if_work_is_lost, &nested))
             .await
             .unwrap_or_else(|error| Err(not_removed(path, error)))
     }
@@ -425,10 +428,6 @@ fn place_of(path: &Path, within: &Path) -> std::io::Result<Place> {
 }
 
 fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
-    let not_read = |reason: String| ReadWorktreeError::NotRead {
-        path: path.into(),
-        reason,
-    };
     let stays = |reason: String| ReadWorktreeError::Stays {
         path: path.into(),
         reason,
@@ -453,7 +452,7 @@ fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
                 repository: None,
                 branch: None,
                 work: WorkToLose::default(),
-                holds: None,
+                nested: Vec::new(),
             });
         }
         Place::Unseen { reason } => {
@@ -468,16 +467,31 @@ fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
     if cut_off::is_locked_by_somebody(path) {
         return Err(stays("somebody locked it".into()));
     }
-    let found = read(path).map_err(|error| not_read(error.to_string()))?;
-    Ok(WorkAt {
-        path: path.into(),
-        is_there: true,
-        repository: found.repository().cloned(),
-        branch: found.branch,
-        // First, because it brings back what says which files are ignored.
-        work: work_to_lose(path).map_err(not_read)?,
-        holds: repository_in(path).map_err(|error| not_read(error.to_string()))?,
-    })
+    let nested = read_nested_in(path);
+    let read = || {
+        let found = read(path).map_err(|error| error.to_string())?;
+        Ok((found, work_to_lose(path)?))
+    };
+    match (read(), nested) {
+        (Ok((found, work)), Ok(nested)) => Ok(WorkAt {
+            path: path.into(),
+            is_there: true,
+            repository: found.repository().cloned(),
+            branch: found.branch,
+            work,
+            nested,
+        }),
+        (Err(reason), nested) => Err(ReadWorktreeError::NotRead {
+            path: path.into(),
+            reason,
+            nested: nested.unwrap_or_default(),
+        }),
+        (Ok(_), Err(error)) => Err(ReadWorktreeError::NotRead {
+            path: path.into(),
+            reason: error.to_string(),
+            nested: Vec::new(),
+        }),
+    }
 }
 
 /// The work in the worktree at `path`, or why it could not be read.
@@ -487,11 +501,8 @@ fn work_to_lose(path: &Path) -> Result<WorkToLose, String> {
         let uncommitted = cut_off
             .files_of_others()
             .map_err(|error| error.to_string())?;
-        let unpushed = command::unpushed_commits(path).map_err(|error| error.to_string())?;
-        return Ok(WorkToLose {
-            uncommitted,
-            unpushed,
-        });
+        let commits = command::unpushed_commits(path).map_err(|error| error.to_string())?;
+        return Ok(work_of(uncommitted, commits));
     }
     work_in_whole(path)
 }
@@ -499,10 +510,15 @@ fn work_to_lose(path: &Path) -> Result<WorkToLose, String> {
 /// The work in the worktree at `path`, which has all its files.
 fn work_in_whole(path: &Path) -> Result<WorkToLose, String> {
     let work = command::unsaved_work(path).map_err(|error| error.to_string())?;
-    Ok(WorkToLose {
-        uncommitted: work.uncommitted,
-        unpushed: work.unpushed,
-    })
+    Ok(work_of(work.uncommitted, work.commits))
+}
+
+pub(crate) fn work_of(uncommitted: usize, commits: UnpushedCommits) -> WorkToLose {
+    WorkToLose {
+        uncommitted,
+        unpushed: commits.unpushed,
+        only_tagged: commits.only_tagged,
+    }
 }
 
 /// What git still knows of the worktree at `path`, where no `.git` is, when its making or its removal was cut off, with
@@ -595,6 +611,7 @@ fn remove(
     path: &Path,
     within: &Path,
     if_work_is_lost: IfWorkIsLost,
+    nested: &BTreeSet<PathBuf>,
 ) -> Result<(), RemoveWorktreeError> {
     if let Some(link) = link_to(path, within) {
         return Err(not_removed(path, is_a_link(&link)));
@@ -620,6 +637,7 @@ fn remove(
         (Err(error), IfWorkIsLost::Refuse) => return Err(not_removed(path, error)),
         // Its clone does not know it any more, so git cannot remove it.
         (Err(_), IfWorkIsLost::LoseIt) => {
+            holds_no_other(path, nested)?;
             return remove_all_but_its_link(path)
                 .and_then(|()| std::fs::remove_dir_all(path))
                 .map_err(|error| not_removed(path, error));
@@ -643,9 +661,13 @@ fn remove(
     let begun = cut_off
         .map_or_else(|| CutOff::begin_removal(&clone, path), Ok)
         .map_err(|error| not_removed(path, error))?;
-    if if_work_is_lost == IfWorkIsLost::Refuse
-        && let Err(refused) = is_none_lost_now(path, was_whole)
-    {
+    let looked_again = || {
+        if was_whole && if_work_is_lost == IfWorkIsLost::Refuse {
+            is_none_lost(path, work_in_whole(path))?;
+        }
+        holds_no_other(path, nested)
+    };
+    if let Err(refused) = looked_again() {
         if was_whole && let Err(error) = begun.take_back(&clone) {
             tracing::warn!(%error, path = %path.display(), "a worktree that stays is still locked");
         }
@@ -656,13 +678,9 @@ fn remove(
         .map_err(|error| not_removed(path, error))
 }
 
-/// Whether the worktree at `path`, which is locked for its removal and `was_whole` before, can go without losing any
-/// work, also what came since it was looked at.
-fn is_none_lost_now(path: &Path, was_whole: bool) -> Result<(), RemoveWorktreeError> {
-    if was_whole {
-        is_none_lost(path, work_in_whole(path))?;
-    }
-    match repository_in(path).map_err(|error| not_removed(path, error))? {
+/// Whether the worktree at `path` holds no other repository than those of `nested`.
+fn holds_no_other(path: &Path, nested: &BTreeSet<PathBuf>) -> Result<(), RemoveWorktreeError> {
+    match first_not_named(path, nested).map_err(|error| not_removed(path, error))? {
         None => Ok(()),
         Some(repository) => Err(RemoveWorktreeError::HoldsRepository {
             path: path.into(),

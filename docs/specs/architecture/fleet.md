@@ -242,7 +242,7 @@ The model is Kubernetes', through the kibernetika crates, and none of its runtim
 | A workspace | Its directory and worktrees | Nothing. Reports each worktree's branch and stack. |
 | A workspace, just made | Its directory and worktrees | Says so, with the first session it asks for: `sessions` starts it, with my shell, and the agent and its hooks when the spec names one. |
 | Nothing | A worktree below the directory of a factory | Reports it as discovered, and does nothing more. It is a workspace once I adopt it. |
-| A workspace being removed | Its worktrees | Refuses when work would be lost, except in the worktrees that the consent of the removal names. Then has `sessions` end its sessions, and only once they ended removes the worktrees, then its finalizer. |
+| A workspace being removed | Its worktrees | Refuses when work would be lost, or another git repository would go with one, except at the paths that the consent of the removal names. Then has `sessions` end its sessions, and only once they ended removes the worktrees, then its finalizer. |
 
 `sessions` finds the tmux sessions of the machine by itself: one in a workspace's directory that komrade did not start is listed with that workspace, and it reports each as live or down, with the status of its agent.
 

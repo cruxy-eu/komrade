@@ -111,12 +111,15 @@ impl Checkouts for Disk {
         path: &Path,
         root: &Path,
         if_work_is_lost: core::IfWorkIsLost,
+        nested: &BTreeSet<PathBuf>,
     ) -> Result<(), RemoveWorktreeError> {
         if held(&self.unseen).contains(path) {
             let (path, reason) = (path.into(), "its disk may be missing".into());
             return Err(RemoveWorktreeError::NothingFound { path, reason });
         }
-        self.checkouts.remove(path, root, if_work_is_lost).await
+        self.checkouts
+            .remove(path, root, if_work_is_lost, nested)
+            .await
     }
 
     async fn remove_if_empty(&self, directory: &Path) {
@@ -409,6 +412,7 @@ async fn a_workspace_is_started_archived_and_removed_and_its_events_are_said() {
     let work = core::WorkToLose {
         uncommitted: 2,
         unpushed: 0,
+        only_tagged: 0,
     };
     daemon.machine.disk.checkouts.work_on(&path, work);
     let refused = daemon
@@ -454,7 +458,7 @@ async fn a_workspace_is_started_archived_and_removed_and_its_events_are_said() {
                     path,
                     uncommitted: 2,
                     unpushed: 0,
-                    holds: None,
+                    only_tagged: 0,
                 }],
                 ..ToGiveUp::default()
             }),
@@ -525,6 +529,7 @@ async fn the_worktrees_go_once_what_runs_there_ended_and_a_refused_end_ends_noth
     let work = |uncommitted| core::WorkToLose {
         uncommitted,
         unpushed: 0,
+        only_tagged: 0,
     };
     let end = || async {
         let remove = RemoveWorkspace {
@@ -720,6 +725,7 @@ async fn work_that_is_there_again_survives_the_consent_to_forget_it() {
     let work = core::WorkToLose {
         uncommitted: 2,
         unpushed: 0,
+        only_tagged: 0,
     };
     machine.disk.checkouts.work_on(&path, work);
     held(&machine.disk.unseen).insert(path.clone());

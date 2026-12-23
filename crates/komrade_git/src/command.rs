@@ -1,7 +1,9 @@
 //! Shared git command execution utilities.
 
-use crate::GitError;
+use crate::{GitError, UnpushedCommits};
+use std::ffi::OsStr;
 use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -20,6 +22,24 @@ pub fn run_git_at(path: &Path, args: &[&str]) -> Result<String, GitError> {
     }
 
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// What git writes for `args` in the repository at `path` itself. When none is there it fails, and does not go on to the
+/// one that `path` is in.
+pub fn output_in(path: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
+    let output = Command::new("git")
+        .env("GIT_CEILING_DIRECTORIES", path.parent().unwrap_or(path))
+        .arg("-C")
+        .arg(path)
+        .args(args)
+        .output()
+        .map_err(|e| GitError::CommandError(e.to_string()))?;
+    if output.status.success() {
+        Ok(output.stdout)
+    } else {
+        let reason = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        Err(GitError::CommandError(reason))
+    }
 }
 
 /// The subset of `paths` that git ignores in the worktree at `worktree_path`.
@@ -113,7 +133,8 @@ pub fn has_unpushed_commits(worktree_path: &Path) -> Result<bool, GitError> {
 /// The work in the worktree at `worktree_path` that is nowhere else.
 ///
 /// A commit counts when no branch of a remote, as last fetched, has it: also on a branch that follows none, which
-/// [`has_unpushed_commits`] lets pass. In a submodule every branch counts, because its clone goes with the worktree.
+/// [`has_unpushed_commits`] lets pass. In a submodule every branch, stash and tag counts, because its clone goes with
+/// the worktree.
 pub fn unsaved_work(worktree_path: &Path) -> Result<crate::UnsavedWork, GitError> {
     // The user may have git say nothing of a submodule, and its changes go with the worktree all the same.
     let status = [
@@ -124,30 +145,68 @@ pub fn unsaved_work(worktree_path: &Path) -> Result<crate::UnsavedWork, GitError
     ];
     Ok(crate::UnsavedWork {
         uncommitted: lines_of(worktree_path, &status)?,
-        unpushed: unpushed_commits(worktree_path)?,
+        commits: unpushed_commits(worktree_path)?,
     })
 }
 
 /// The commits in the worktree at `worktree_path` that are on no remote, as [`unsaved_work`] counts them. It also
 /// counts them when files of the worktree are missing.
-pub fn unpushed_commits(worktree_path: &Path) -> Result<usize, GitError> {
+pub fn unpushed_commits(worktree_path: &Path) -> Result<UnpushedCommits, GitError> {
     // HEAD names no commit in a repository that has none.
     let has_commit = run_git_at(worktree_path, &["rev-parse", "--verify", "--quiet", "HEAD"]);
-    let own = match has_commit {
+    let unpushed = match has_commit {
         Ok(_) => lines_of(worktree_path, &["rev-list", "HEAD", "--not", "--remotes"])?,
         Err(_) => 0,
     };
-    let in_submodules = lines_of(
-        worktree_path,
-        &[
-            "submodule",
-            "foreach",
-            "--recursive",
-            "--quiet",
-            "git rev-list HEAD --branches --not --remotes",
-        ],
-    )?;
-    Ok(own + in_submodules)
+    let mut commits = unpushed_in_submodules(worktree_path)?;
+    commits.unpushed += unpushed;
+    Ok(commits)
+}
+
+/// The commits of the clone at `path` that are on no remote, whatever holds them: a branch, HEAD, a stash or a tag.
+pub fn unpushed_in_clone(path: &Path) -> Result<UnpushedCommits, GitError> {
+    let count = |held: &[&str]| -> Result<usize, GitError> {
+        let commits = output_in(
+            path,
+            &[&["rev-list"], held, &["--not", "--remotes"]].concat(),
+        )?;
+        Ok(commits.iter().filter(|byte| **byte == b'\n').count())
+    };
+    let all = count(&["--all"])?;
+    if all == 0 || output_in(path, &["remote"])?.is_empty() {
+        return Ok(UnpushedCommits {
+            unpushed: all,
+            only_tagged: 0,
+        });
+    }
+    let unpushed = count(&["--exclude=refs/tags/*", "--all"])?;
+    Ok(UnpushedCommits {
+        unpushed,
+        only_tagged: all.saturating_sub(unpushed),
+    })
+}
+
+/// The commits that are on no remote, as [`unpushed_in_clone`] counts them, in each repository that the index of the checkout at `path` links
+/// to, and in those of theirs.
+///
+/// `git submodule` fails on a link that `.gitmodules` does not name, as of a repository that was added as it is.
+pub fn unpushed_in_submodules(path: &Path) -> Result<UnpushedCommits, GitError> {
+    let index = output_in(path, &["ls-files", "--stage", "-z"])?;
+    let links = index.split(|byte| *byte == 0).filter_map(|entry| {
+        let of_link = entry.strip_prefix(b"160000 ")?;
+        let tab = of_link.iter().position(|byte| *byte == b'\t')?;
+        Some(path.join(OsStr::from_bytes(of_link.get(tab + 1..)?)))
+    });
+    let mut commits = UnpushedCommits::default();
+    for link in links {
+        // Without a `.git` nothing was checked out there, and a symbolic link leads to a repository that stays.
+        if link.is_symlink() || !link.join(".git").exists() {
+            continue;
+        }
+        commits += unpushed_in_clone(&link)?;
+        commits += unpushed_in_submodules(&link)?;
+    }
+    Ok(commits)
 }
 
 fn lines_of(worktree_path: &Path, args: &[&str]) -> Result<usize, GitError> {
@@ -380,6 +439,35 @@ mod tests {
             vec![PathBuf::from("api/target"), PathBuf::from("target")]
         );
         assert_eq!(ignored(dir, &paths[1..2]).unwrap(), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn commits_of_a_repository_that_was_added_without_a_submodule_are_unpushed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (clone, _) = origin_ahead_of_clone(tmp.path());
+        let inner = clone.join("inner");
+        std::fs::create_dir_all(&inner).unwrap();
+        git(&inner, &["init", "--quiet", "--initial-branch", "main"]);
+        git(
+            &inner,
+            &["commit", "--quiet", "--allow-empty", "-m", "nowhere else"],
+        );
+        git(&clone, &["add", "inner"]);
+
+        let work = unsaved_work(&clone).unwrap();
+
+        assert_eq!((work.uncommitted, work.commits.unpushed), (1, 1));
+    }
+
+    #[test]
+    fn git_does_not_go_on_to_the_repository_around_a_directory_that_is_none() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (clone, _) = origin_ahead_of_clone(tmp.path());
+        let broken = clone.join("broken");
+        std::fs::create_dir_all(broken.join(".git")).unwrap();
+
+        assert!(run_git_at(&broken, &["status", "--porcelain"]).is_ok());
+        assert!(output_in(&broken, &["status", "--porcelain"]).is_err());
     }
 
     #[test]

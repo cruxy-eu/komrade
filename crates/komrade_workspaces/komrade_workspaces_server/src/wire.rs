@@ -300,6 +300,7 @@ pub(crate) fn end_error(error: core::EndWorkspaceError) -> api::EndWorkspaceErro
             workspace,
             to_give_up: Box::new(api::ToGiveUp {
                 work: to_give_up.work.iter().map(work_to_lose).collect(),
+                nested: to_give_up.nested.into_iter().map(nested).collect(),
                 not_read: unknown(to_give_up.not_read),
                 not_found: unknown(to_give_up.not_found),
             }),
@@ -307,6 +308,10 @@ pub(crate) fn end_error(error: core::EndWorkspaceError) -> api::EndWorkspaceErro
         Core::FoundAgain { workspace, path } => Wire::FoundAgain {
             workspace,
             path: readable(&path),
+        },
+        Core::HoldsWorkspace { ref workspace, .. } => Wire::NotEnded {
+            workspace: workspace.clone(),
+            reason: error.to_string(),
         },
         Core::NotKept { workspace, error } => Wire::NotEnded {
             workspace,
@@ -336,6 +341,20 @@ fn work_to_lose(at: &core::WorkAt) -> api::WorkToLose {
         path: readable(&at.path),
         uncommitted: at.work.uncommitted,
         unpushed: at.work.unpushed,
-        holds: at.holds.as_deref().map(readable),
+        only_tagged: at.work.only_tagged,
+    }
+}
+
+fn nested(nested: core::Nested) -> api::NestedRepository {
+    api::NestedRepository {
+        path: readable(&nested.path),
+        work: match nested.work {
+            Ok(work) => api::NestedWork::Read {
+                uncommitted: work.uncommitted,
+                unpushed: work.unpushed,
+                only_tagged: work.only_tagged,
+            },
+            Err(not_read) => api::NestedWork::NotRead { not_read },
+        },
     }
 }

@@ -346,7 +346,8 @@ stateDiagram-v2
 
 - **Removing or archiving refuses when work would be lost**: a change that is not committed, or commits on no remote.
   It says what would be lost, worktree by worktree, and goes ahead once I agree to lose [exactly that](#what-was-cut-off).
-  Forcing it skips the question, and covers only what komrade just reported.
+  Forcing it skips the question, and covers only the paths that komrade just reported.
+  Consent is per path: what changes later in a path that I named is covered, and a path that I did not name never is.
 - **Commits that a merged pull request holds are not lost.**
   A branch is safe to archive or remove when its forge says that a pull request of it was merged with its head at exactly the commit that is checked out.
   I squash-merge, and once the branch is gone from the remote and pruned here, my commits are on no remote, although their work is.
@@ -361,10 +362,17 @@ stateDiagram-v2
   - It rests on a forge that keeps the head of a merged pull request where it was, whatever is pushed to the branch later.
     GitHub does: that was seen on public repositories on 2026-12-22, and its documentation does not say it.
   - A pull request from a fork does not count: its branch is in another repository.
-- **It refuses too when an ignored directory holds another git repository or worktree**, such as one below `.claude/worktrees`, whether it has unsaved work or not, and names its path.
-  Git says nothing of what it ignores, so its work would go unseen.
-  One that a tool put there counts as well.
-  A submodule is none: its work is looked at with the worktree's.
+- **It refuses too when a worktree holds another git repository or worktree**, such as one below `.claude/worktrees`, at any depth and whether git ignores it or not.
+  It names every one at once, by its path, with its own uncommitted and unpushed work, and each goes only when I agree to lose that path itself.
+  Git says nothing of what it ignores, and names a repository that it does not ignore as one file, so its work would go unseen.
+  One without work is named too, also when a tool or a build put it there.
+  One that cannot be read is said to be so, and so is a directory that cannot be searched.
+  A submodule is none: its work is looked at with the worktree's, its stashes and tags too.
+  A commit that only a tag holds is unpushed in a clone without a remote, and is said apart in one with a remote, which may have the tag: git does not know.
+  I am asked about those too, in a nested clone as in a submodule.
+  A repository that was added to git without a submodule is one.
+- **komrade looks for them again right before the first file goes**, also when the removal is forced, and one that I did not name keeps the worktree.
+- **A workspace in a worktree of another one refuses the end**, whatever I agree to, until I end that one first.
 - **Every other ignored file goes without asking**: `.env`, `target`, `node_modules`.
 - **Archiving or removing a workspace ends all its sessions**, whether an agent in one is busy or not.
   That is so until [step B1](../plan.md#b1-hooks-and-status), which is the first to know whether one is.
@@ -424,11 +432,12 @@ What it began is kept before it touches the first one, and the daemon that start
   When a worktree was not found, I can agree to forget it, by its place, and the workspace ends and says where nothing was found.
   One that is there after all is not removed: komrade says what work would be lost, or that it is there again.
 - **Agreeing to lose work names its worktrees too**, once I heard what is in them.
+  Naming a worktree does not name the repositories in it.
   Work in any other worktree of the workspace stops the end, also in one that was missing when I was told and is back, and one that is not found is not forgotten.
 - **komrade says at once everything that I have to agree to**, and one end can have both consents.
   It looks at every worktree before it removes the first, so an end that is refused for one removes none.
   What changes in a worktree after that look can still stop the end halfway.
-  Both consents count for one try, and an end that was cut off has no consent to forget.
+  Both consents count for one try, and an end that was cut off has no consent to forget, nor to lose a repository in a worktree: it refuses, and I am asked again.
 - **While the directory of the factory itself cannot be read, or is missing, nothing ends**, whatever I agree to: the factory is [unavailable](#how-a-worktree-is-found).
 - **Nothing is made in a factory that is empty and had something**: its disk may be missing, and what komrade clones there would hide that.
   It had something when it has, or had, a workspace on this machine, or when a search found a clone or a worktree in it since the daemon started.

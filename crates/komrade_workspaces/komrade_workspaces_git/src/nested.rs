@@ -1,82 +1,238 @@
-//! The git repositories in what a worktree ignores: git says nothing of them, and they would go with the worktree.
+//! The other git repositories and worktrees in a worktree: they would go with it, and git says nothing of what is in
+//! them, or nothing at all.
 //!
-//! It asks git for the ignored directories, each once and not for what is in it, and lists only those, by the names
-//! and the kinds that a directory holds: it opens no file and asks for the size or the time of none.
+//! One look lists each directory once, by the names and the kinds of what it holds: it opens no file and asks for the
+//! size or the time of none. Git is asked only where there is a repository.
 
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{Error, ErrorKind, Result};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-use crate::cut_off::{entries, submodules_in, succeeded};
-use crate::link_to;
+use komrade_git::GitError;
+use komrade_git::command::{
+    output_in, unpushed_commits, unpushed_in_clone, unpushed_in_submodules,
+};
+use komrade_workspaces::{Nested, WorkToLose};
 
-/// The first repository found in the ignored directories of the checkout at `path`, or of a submodule in it: a clone,
-/// a worktree or a bare repository.
-pub(crate) fn repository_in(path: &Path) -> Result<Option<PathBuf>> {
-    let ignored = list(
-        path,
-        &["--others", "--ignored", "--exclude-standard", "--directory"],
-    )?;
-    let directories = entries(&ignored).filter(|entry| entry.ends_with(b"/"));
-    for directory in directories {
-        let found = first_below(path.join(OsStr::from_bytes(directory)))?;
-        if found.is_some() {
-            return Ok(found);
-        }
-    }
-    for (_, submodule) in submodules_in(&list(path, &["--stage"])?) {
-        let submodule = path.join(submodule);
-        if link_to(&submodule, path).is_none() && submodule.join(".git").exists() {
-            let found = repository_in(&submodule)?;
-            if found.is_some() {
-                return Ok(found);
-            }
-        }
-    }
-    Ok(None)
+use crate::cut_off::{entries, submodules_in};
+use crate::work_of;
+
+/// Something in a worktree that does not go without being named.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Found {
+    pub(crate) path: PathBuf,
+    pub(crate) kind: FoundKind,
 }
 
-fn list(path: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(path)
-        .args(["ls-files", "-z"])
-        .args(args)
-        .output()?;
-    succeeded(output)
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum FoundKind {
+    /// A clone or a linked worktree.
+    Checkout,
+    Bare,
+    /// A directory that could not be listed, so what is in it is not known.
+    NotSearched {
+        reason: String,
+    },
 }
 
-/// The first repository in `directory`, itself among them. It follows no symbolic link.
-fn first_below(directory: PathBuf) -> Result<Option<PathBuf>> {
-    let mut to_search = vec![directory];
-    while let Some(directory) = to_search.pop() {
-        let listed = match fs::read_dir(&directory) {
+/// Every other repository and worktree in the one at `worktree`, at any depth, by their paths.
+///
+/// A submodule is none: its work is looked at with that of the checkout it is in. A link in the index that
+/// `.gitmodules` does not name is no submodule. No symbolic link is followed.
+///
+/// # Errors
+///
+/// When `worktree` itself cannot be listed.
+pub(crate) fn nested_in(worktree: &Path) -> Result<Vec<Found>> {
+    let mut found = Vec::new();
+    let mut submodules = submodules_of(worktree);
+    let mut to_search = list(worktree)?.directories;
+    while let Some(path) = to_search.pop() {
+        let listed = match list(&path) {
             Ok(listed) => listed,
             // A build may be at work there.
             Err(error) if error.kind() == ErrorKind::NotFound => continue,
             Err(error) => {
-                let reason = format!("`{}` could not be searched: {error}", directory.display());
-                return Err(Error::other(reason));
+                let reason = format!("it could not be searched: {error}");
+                let kind = FoundKind::NotSearched { reason };
+                found.push(Found { path, kind });
+                continue;
             }
         };
-        let mut of_a_bare_one = 0;
-        for entry in listed {
-            let entry = entry?;
-            let name = entry.file_name();
-            if name == ".git" {
-                return Ok(Some(directory));
+        to_search.extend(listed.directories);
+        match listed.holds {
+            Holds::Checkout => {
+                submodules.extend(submodules_of(&path));
+                if !submodules.contains(&path) {
+                    let kind = FoundKind::Checkout;
+                    found.push(Found { path, kind });
+                }
             }
-            of_a_bare_one += usize::from(name == "HEAD" || name == "objects" || name == "refs");
-            if entry.file_type()?.is_dir() {
-                to_search.push(entry.path());
+            Holds::Bare => {
+                let kind = FoundKind::Bare;
+                found.push(Found { path, kind });
             }
-        }
-        if of_a_bare_one == 3 {
-            return Ok(Some(directory));
+            Holds::NoRepository => {}
         }
     }
-    Ok(None)
+    found.sort();
+    Ok(found)
+}
+
+/// The same, each with the work in it.
+pub(crate) fn read_nested_in(worktree: &Path) -> Result<Vec<Nested>> {
+    let nested = nested_in(worktree)?.into_iter().map(|found| {
+        let work = match found.kind {
+            FoundKind::Checkout => work_in_checkout(&found.path).map_err(|error| error.to_string()),
+            FoundKind::Bare => unpushed_in_clone(&found.path)
+                .map(|commits| work_of(0, commits))
+                .map_err(|error| error.to_string()),
+            FoundKind::NotSearched { reason } => Err(reason),
+        };
+        Nested {
+            path: found.path,
+            work,
+        }
+    });
+    Ok(nested.collect())
+}
+
+/// What a directory is by its entries, and the directories in it to look into.
+struct Listed {
+    holds: Holds,
+    directories: Vec<PathBuf>,
+}
+
+enum Holds {
+    Checkout,
+    Bare,
+    NoRepository,
+}
+
+fn list(directory: &Path) -> Result<Listed> {
+    let mut directories = Vec::new();
+    let mut is_checkout = false;
+    let mut of_a_bare_one = 0;
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name == ".git" {
+            is_checkout = true;
+            continue;
+        }
+        of_a_bare_one += usize::from(name == "HEAD" || name == "objects" || name == "refs");
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => directories.push(entry.path()),
+            Ok(_) => {}
+            // It went since it was listed.
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    let holds = if is_checkout {
+        Holds::Checkout
+    } else if of_a_bare_one == 3 {
+        Holds::Bare
+    } else {
+        Holds::NoRepository
+    };
+    Ok(Listed { holds, directories })
+}
+
+/// Where the submodules of the checkout at `path` are. None when git cannot say: what is there then counts as another
+/// repository.
+fn submodules_of(path: &Path) -> BTreeSet<PathBuf> {
+    let read = || -> std::result::Result<BTreeSet<PathBuf>, GitError> {
+        let links = submodules_in(&output_in(path, &["ls-files", "--stage", "-z"])?);
+        if links.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        // From the index: a removal that was cut off may have taken the file.
+        let named = output_in(
+            path,
+            &[
+                "config",
+                "--blob",
+                ":.gitmodules",
+                "-z",
+                "--get-regexp",
+                r"^submodule\..*\.path$",
+            ],
+        )?;
+        let named: BTreeSet<&Path> = entries(&named)
+            .filter_map(|entry| {
+                let end_of_key = entry.iter().position(|byte| *byte == b'\n')?;
+                Some(Path::new(OsStr::from_bytes(entry.get(end_of_key + 1..)?)))
+            })
+            .collect();
+        Ok(links
+            .into_iter()
+            .filter(|(_, link)| named.contains(link.as_path()))
+            .map(|(_, link)| path.join(link))
+            .collect())
+    };
+    read().unwrap_or_default()
+}
+
+/// The work that would go with the clone or the linked worktree at `path`.
+fn work_in_checkout(path: &Path) -> std::result::Result<WorkToLose, GitError> {
+    let status = [
+        "-c",
+        "core.fsmonitor=false",
+        "status",
+        "--porcelain",
+        "--untracked-files=normal",
+        "--ignore-submodules=none",
+    ];
+    let commits = if is_linked(path) {
+        // Its branches, stashes and tags stay in its clone.
+        unpushed_commits(path)?
+    } else {
+        let mut commits = unpushed_in_clone(path)?;
+        commits += unpushed_in_submodules(path)?;
+        commits
+    };
+    Ok(work_of(lines_in(path, &status)?, commits))
+}
+
+/// Whether the checkout at `path` is a worktree of a clone that is somewhere else.
+fn is_linked(path: &Path) -> bool {
+    fs::read_to_string(path.join(".git")).is_ok_and(|link| {
+        link.trim_end()
+            .strip_prefix("gitdir: ")
+            .is_some_and(|of_git| path.join(of_git).join("commondir").exists())
+    })
+}
+
+fn lines_in(path: &Path, args: &[&str]) -> std::result::Result<usize, GitError> {
+    let output = output_in(path, args)?;
+    Ok(output
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .count())
+}
+
+/// The first other repository in `worktree` that is not among `named`.
+///
+/// # Errors
+///
+/// When a directory that is not among them cannot be searched: there may be one in it.
+pub(crate) fn first_not_named(
+    worktree: &Path,
+    named: &BTreeSet<PathBuf>,
+) -> Result<Option<PathBuf>> {
+    let other = nested_in(worktree)?
+        .into_iter()
+        .find(|found| !named.contains(&found.path));
+    match other {
+        Some(Found {
+            path,
+            kind: FoundKind::NotSearched { reason },
+        }) => Err(Error::other(format!("`{}`: {reason}", path.display()))),
+        Some(Found { path, .. }) => Ok(Some(path)),
+        None => Ok(None),
+    }
 }

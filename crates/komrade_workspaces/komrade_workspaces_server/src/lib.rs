@@ -548,9 +548,13 @@ async fn remove(
     for WorktreeToRemove {
         path,
         if_work_is_lost,
+        nested,
     } in worktrees
     {
-        if let Err(error) = checkouts.remove(path, within, *if_work_is_lost).await {
+        if let Err(error) = checkouts
+            .remove(path, within, *if_work_is_lost, nested)
+            .await
+        {
             let stays = !matches!(error, RemoveWorktreeError::NothingFound { .. });
             failed.push(error);
             if stays {

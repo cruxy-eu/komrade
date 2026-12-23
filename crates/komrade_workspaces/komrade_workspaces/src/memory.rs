@@ -1,6 +1,6 @@
 //! The contracts of workspaces in memory: for tests, and for `komrade-dev`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -223,7 +223,7 @@ impl Checkouts for MemoryCheckouts {
             repository: there.as_ref().and_then(|it| it.repository().cloned()),
             branch: there.and_then(|it| it.branch),
             work: work.get(path).copied().unwrap_or_default(),
-            holds: None,
+            nested: Vec::new(),
         })
     }
 
@@ -232,6 +232,7 @@ impl Checkouts for MemoryCheckouts {
         path: &Path,
         _: &Path,
         _: IfWorkIsLost,
+        _: &BTreeSet<PathBuf>,
     ) -> Result<(), RemoveWorktreeError> {
         self.worktrees().retain(|worktree| worktree.path != path);
         Ok(())

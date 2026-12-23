@@ -12,8 +12,8 @@ use komrade_kernel::{
 };
 
 use crate::contracts::{
-    EnrollError, IfWorkIsLost, KeptWorkspaces, MakeCloneError, MakeWorktreeError, Premises,
-    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt,
+    EnrollError, IfWorkIsLost, KeptWorkspaces, MakeCloneError, MakeWorktreeError, Nested, Premises,
+    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt, WorkToLose,
     WorkspaceStoreError, WorktreeToMake,
 };
 use crate::discovered::{self, Discovered, FoundCheckouts, FoundWorktree, WorktreeKind};
@@ -168,7 +168,8 @@ enum Tried {
 pub struct Consent {
     /// Nothing was found there, and the worktree is forgotten. One that turns out to be there after all stays.
     pub forget: BTreeSet<PathBuf>,
-    /// The work there goes with its worktree, also when it could not be read what that is.
+    /// The work there goes with its worktree, also when it could not be read what that is, and also what came since I
+    /// was told. A repository that is [nested](Nested) in a worktree goes only when its own path is here too.
     pub lose_work: BTreeSet<PathBuf>,
 }
 
@@ -184,6 +185,8 @@ pub struct Unknown {
 pub struct WorktreeToRemove {
     pub path: PathBuf,
     pub if_work_is_lost: IfWorkIsLost,
+    /// The other repositories in it that may go with it.
+    pub nested: BTreeSet<PathBuf>,
 }
 
 /// How a workspace ends.
@@ -342,13 +345,23 @@ pub enum EndWorkspaceError {
         workspace: WorkspaceAddress,
         path: PathBuf,
     },
-    /// It ends with the [`Consent`] to lose the work in each worktree of `work` and `not_read`, and to forget each of
-    /// `not_found`: all of them, also those that were agreed to. Nothing went, and nothing that runs there ended, unless
+    /// It ends with the [`Consent`] to lose what is at each path of `work`, `nested` and `not_read`, and to forget each
+    /// of `not_found`: all of them, also those that were agreed to. Nothing went, and nothing that runs there ended, unless
     /// a worktree was there when all were looked at, and was not found any more when it was to go.
     #[error("the workspace `{workspace}` did not end: {to_give_up}")]
     ConsentNeeded {
         workspace: WorkspaceAddress,
         to_give_up: Box<ToGiveUp>,
+    },
+    /// Nothing changed. No consent covers another workspace: that one is ended first.
+    #[error(
+        "the workspace `{nested}` is in the workspace `{workspace}`, at `{}`: end that one first",
+        path.display()
+    )]
+    HoldsWorkspace {
+        workspace: WorkspaceAddress,
+        nested: Box<WorkspaceAddress>,
+        path: PathBuf,
     },
     /// Nothing changed. It was to be forgotten, because nothing was found there before.
     #[error(
@@ -382,8 +395,10 @@ pub enum EndWorkspaceError {
 /// What a workspace has to give up to end.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToGiveUp {
-    /// Each worktree with work that is nowhere else, or that holds another repository.
+    /// Each worktree with work that is nowhere else.
     pub work: Vec<WorkAt>,
+    /// Every other repository in any of the worktrees, with work or without.
+    pub nested: Vec<Nested>,
     /// Each that is there, and whose work could not be read.
     pub not_read: Vec<Unknown>,
     /// Each that was not found, and may be somewhere that cannot be read.
@@ -392,16 +407,14 @@ pub struct ToGiveUp {
 
 impl fmt::Display for ToGiveUp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let work = self.work.iter().map(|at| {
-            let holds = at.holds.as_ref().map_or_else(String::new, |repository| {
-                format!(", and the git repository `{}`", repository.display())
-            });
-            format!(
-                "`{}` holds {} files not committed and {} commits on no remote{holds}",
-                at.path.display(),
-                at.work.uncommitted,
-                at.work.unpushed
-            )
+        let holds = |path: &Path, work: &WorkToLose| format!("`{}` holds {work}", path.display());
+        let work = self.work.iter().map(|at| holds(&at.path, &at.work));
+        let nested = self.nested.iter().map(|it| match &it.work {
+            Ok(work) => format!("the git repository {}", holds(&it.path, work)),
+            Err(reason) => {
+                let path = it.path.display();
+                format!("what is in the git repository `{path}` is not known: {reason}")
+            }
         });
         let not_read = self.not_read.iter().map(|it| {
             format!(
@@ -417,7 +430,11 @@ impl fmt::Display for ToGiveUp {
                 it.reason
             )
         });
-        let each: Vec<_> = work.chain(not_read).chain(not_found).collect();
+        let each: Vec<_> = work
+            .chain(nested)
+            .chain(not_read)
+            .chain(not_found)
+            .collect();
         f.write_str(&each.join("; "))
     }
 }
@@ -962,13 +979,22 @@ impl Workspaces {
         let workspace = ending.workspace.address.clone();
         let mut known = Vec::new();
         let (mut not_read, mut not_found) = (Vec::new(), Vec::new());
+        let mut nested = Vec::new();
         for read in work {
             match read {
-                Ok(at) => known.push(at),
+                Ok(mut at) => {
+                    nested.append(&mut at.nested);
+                    known.push(at);
+                }
                 Err(ReadWorktreeError::NothingFound { path, reason }) => {
                     not_found.push(Unknown { path, reason });
                 }
-                Err(ReadWorktreeError::NotRead { path, reason }) => {
+                Err(ReadWorktreeError::NotRead {
+                    path,
+                    reason,
+                    nested: found,
+                }) => {
+                    nested.extend(found);
                     not_read.push(Unknown { path, reason });
                 }
                 Err(ReadWorktreeError::Stays { path, reason }) => {
@@ -979,6 +1005,17 @@ impl Workspaces {
                     return vec![self.give_up(id, &workspace, error)];
                 }
             }
+        }
+        let of_another = nested.iter().find_map(|it| {
+            let other = self.workspace_at(&it.path)?;
+            (other.address != workspace).then(|| EndWorkspaceError::HoldsWorkspace {
+                workspace: workspace.clone(),
+                nested: Box::new(other.address.clone()),
+                path: it.path.clone(),
+            })
+        });
+        if let Some(error) = of_another {
+            return vec![self.give_up(id, &workspace, error)];
         }
         // Much may have happened there since an end was cut off, and what cannot be read now may be somebody's.
         let is_known =
@@ -994,10 +1031,11 @@ impl Workspaces {
                     && !ending.consent.lose_work.contains(&at.path)
             })
             .map(|at| at.path.clone());
-        known.retain(|at| !at.work.is_none() || at.holds.is_some());
+        known.retain(|at| !at.work.is_none());
         let mut to_lose = known
             .iter()
             .map(|at| &at.path)
+            .chain(nested.iter().map(|it| &it.path))
             .chain(not_read.iter().map(|it| &it.path));
         let is_agreed_to = to_lose.all(|path| ending.consent.lose_work.contains(path))
             && ending.is_to_forget(&not_found);
@@ -1006,6 +1044,7 @@ impl Workspaces {
                 workspace: workspace.clone(),
                 to_give_up: Box::new(ToGiveUp {
                     work: known,
+                    nested,
                     not_read,
                     not_found,
                 }),
@@ -1480,13 +1519,21 @@ impl Ending {
                 } else {
                     IfWorkIsLost::Refuse
                 },
+                nested: self
+                    .consent
+                    .lose_work
+                    .iter()
+                    .filter(|named| *named != path && named.starts_with(path))
+                    .cloned()
+                    .collect(),
             });
         }
         worktrees
     }
 
     /// What is kept of the consent, for when this is cut off: the work may be lost only when that goes for every
-    /// worktree, because what is kept names none. One that is forgotten now may be there again then.
+    /// worktree, because what is kept names none. One that is forgotten now may be there again then, and what is nested
+    /// in one has to be named again.
     fn if_work_is_lost(&self) -> IfWorkIsLost {
         let is_for_each = self
             .worktrees

@@ -38,9 +38,9 @@ pub use kibernetika_apimachinery::{Finalizer, ObjectMeta};
 
 pub use contracts::{
     AtPath, BranchStart, Checkouts, EnrollError, IfWorkIsLost, KeptWorkspaces, MakeCloneError,
-    MakeWorktreeError, Occupants, Premises, ReadTakenError, ReadWorktreeError, RemoveWorktreeError,
-    Taken, VacateError, WorkAt, WorkToLose, WorkspaceStore, WorkspaceStoreError, WorkspaceStores,
-    WorktreeToMake,
+    MakeWorktreeError, Nested, Occupants, Premises, ReadTakenError, ReadWorktreeError,
+    RemoveWorktreeError, Taken, VacateError, WorkAt, WorkToLose, WorkspaceStore,
+    WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
 };
 pub use discovered::{Discovered, FoundBareClone, FoundCheckouts, FoundWorktree, WorktreeKind};
 #[cfg(feature = "memory")]

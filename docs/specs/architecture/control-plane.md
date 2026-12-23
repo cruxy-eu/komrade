@@ -580,7 +580,7 @@ The stream carries review's state to its clients, and the bus carries what happe
 |---|---|---|
 | `start-workspace` | Starts a workspace in a factory, or in a folder of it, from a prompt. It answers once the worktrees are made, which takes minutes when a repository is cloned first. | What cannot be started, and why. `not-started` left nothing, and after `not-finished` the workspace is there and unfinished. |
 | `adopt-worktree` | Makes a discovered worktree, by its path, a workspace, under the name I set or the proposed one. One that is not known is [looked for](../domains/workspaces.md#how-a-worktree-is-found) first, which takes as long as the search. | What cannot be adopted, and why: a name that is taken, a path that gives no name. `unknown-worktree` when there is none, and `not-read` when a directory there cannot be read. After `sessions-not-kept` the workspace is there, and it was not kept yet that its sessions are part of it. |
-| `archive-workspace` | Removes the worktrees of a workspace, and keeps its branches and its record. | `consent-needed`, with each worktree that holds work that would be lost, or whose work cannot be read, or that is not found while it is [not certain](../domains/workspaces.md#what-was-cut-off) that it is gone. `found-again`, or `not-ended`. |
+| `archive-workspace` | Removes the worktrees of a workspace, and keeps its branches and its record. | `consent-needed`, with each worktree that holds work that would be lost, or that holds another git repository, or whose work cannot be read, or that is not found while it is [not certain](../domains/workspaces.md#what-was-cut-off) that it is gone. `found-again`, or `not-ended`. |
 | `remove-workspace` | Removes the worktrees and the record. | The same. |
 
 ```json
@@ -588,7 +588,9 @@ The stream carries review's state to its clients, and the bus carries what happe
 { "operation": "remove-workspace", "workspace": "kp/0.19/fix-inbox", "consent": {
     "lose_work": ["/git/kp/0.19/fix-inbox/platform"], "forget": ["/git/kp/0.19/fix-inbox/docs"] } }
 { "error": "consent-needed", "workspace": "kp/0.19/fix-inbox",
-  "work": [{ "path": "/git/kp/0.19/fix-inbox/platform", "uncommitted": 2, "unpushed": 0, "holds": "/git/kp/0.19/fix-inbox/platform/target/other" }],
+  "work": [{ "path": "/git/kp/0.19/fix-inbox/platform", "uncommitted": 2, "unpushed": 0, "only_tagged": 0 }],
+  "nested": [{ "path": "/git/kp/0.19/fix-inbox/platform/target/other", "uncommitted": 0, "unpushed": 1, "only_tagged": 0 },
+             { "path": "/git/kp/0.19/fix-inbox/platform/target/broken", "not_read": "not a git repository" }],
   "not_read": [{ "path": "/git/kp/0.19/fix-inbox/web", "reason": "its clone is gone" }],
   "not_found": [{ "path": "/git/kp/0.19/fix-inbox/docs", "reason": "its clone may be in `/git/kp/docs`, which cannot be read" }] }
 ```
@@ -596,9 +598,12 @@ The stream carries review's state to its clients, and the bus carries what happe
 - **Each is answered with the workspace**, as the live state says it, and a removed one as it was last.
   One that ended though a worktree was not found lists where, as `nothing_at`.
 - **An alias of a factory finds it** wherever an operation names a factory or a workspace.
-- **Archiving and removing give up only what `consent` names**, by the path of each worktree.
-  `lose_work` covers what `work` and `not_read` list, and `forget` what `not_found` lists; either may be missing, and so may `consent`.
-  `holds` is another git repository in a directory that git ignores.
+- **Archiving and removing give up only what `consent` names**, by the path of each worktree and of each repository in one.
+  `lose_work` covers what `work`, `nested` and `not_read` list, and `forget` what `not_found` lists; either may be missing, and so may `consent`.
+  `nested` lists every other git repository or worktree in the worktrees, ignored or not, with its own work, or with `not_read`, which says why that is not known.
+  `only_tagged` counts the commits that only a tag holds, and that a remote may have.
+  Naming a worktree does not name what is nested in it, and what changes later in a path that was named is covered.
+  Another workspace in a worktree is `not-ended`, whatever the consent.
 - **`consent-needed` says everything at once**, also what was agreed to already, so one more try with its paths is enough when nothing changed.
   A list that is empty is missing.
 - **Every worktree is looked at before anything is removed**, and one that is refused keeps the others.

@@ -598,8 +598,9 @@ fn work_at_authz(uncommitted: usize) -> WorkAt {
         work: WorkToLose {
             uncommitted,
             unpushed: 0,
+            only_tagged: 0,
         },
-        holds: None,
+        nested: Vec::new(),
     }
 }
 
@@ -669,6 +670,7 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
                 worktrees: vec![WorktreeToRemove {
                     path: AUTHZ.into(),
                     if_work_is_lost: IfWorkIsLost::Refuse,
+                    nested: BTreeSet::new(),
                 }],
                 within: "/git/kp".into(),
                 directory_above: None,
