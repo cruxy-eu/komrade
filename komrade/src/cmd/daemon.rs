@@ -228,6 +228,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         .or_raise(|| CmdError::failed("`workspaces_root` in [daemon] is no directory"))?;
     let workspaces = WorkspacesParts::new(archive.clone(), branch_config);
     let bus = MemoryBus::default();
+    let workspace_rows = checkouts.workspaces();
     let control = review::control(
         &dirs.config_file(),
         dirs.review_clones(),
@@ -236,6 +237,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         bus.clone(),
     )
     .await?
+    .with_workspace_rows(workspace_rows)
     .with_fleet(fleet, bus.clone())
     .or_raise(|| CmdError::failed("Failed to mount the fleet"))?
     .with_sessions(ops.sessions())

@@ -18,6 +18,7 @@ use komrade_workspaces::WorkspacesEvent;
 use komrade_workspaces_api::Workspaces;
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 
+use crate::checkouts::WorkspaceRows;
 use crate::workspaces::{
     MergesInReview, SessionsInWorkspaces, first_session, hub_factories, places,
 };
@@ -63,6 +64,8 @@ pub struct Control {
 #[derive(Default)]
 pub(crate) struct Mounted {
     workspaces: OnceLock<WorkspacesServer>,
+    /// The rows of the inbox, which are the workspaces' where there are any.
+    rows: OnceLock<WorkspaceRows>,
     pub(crate) sessions: OnceLock<SessionsHandle>,
 }
 
@@ -222,6 +225,14 @@ impl Control {
         Ok(self)
     }
 
+    /// The same control plane, which also tells `rows`, a source of rows of review, of the workspaces, each time they
+    /// are others. It is said before the workspaces are mounted: their first tree is one of them.
+    #[must_use]
+    pub fn with_workspace_rows(self, rows: WorkspaceRows) -> Self {
+        self.mounted.rows.get_or_init(|| rows);
+        self
+    }
+
     /// The routes of the mounted features, for the router of the Unix socket, and what ends their live streams.
     pub(crate) fn into_router(self) -> (Router, ControlStreams) {
         self.plane.into_router()
@@ -258,6 +269,12 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             | FleetEvent::FactoryRemoved { .. },
         ) => {}
         FeatureEvent::Workspaces(event) => {
+            // The rows are told also where no sessions are served.
+            if let (WorkspacesEvent::TreeStated { tree, .. }, Some(rows)) =
+                (&*event, mounted.rows.get())
+            {
+                rows.state(tree.clone());
+            }
             let Some(sessions) = mounted.sessions.get() else {
                 return;
             };
@@ -813,6 +830,30 @@ mod tests {
         fn branch_naming(&self) -> komrade_workspaces::BranchNaming {
             komrade_workspaces::BranchNaming::default()
         }
+    }
+
+    #[test]
+    fn the_rows_are_told_of_the_workspaces_also_where_no_sessions_are_served() {
+        let (rows, told) = WorkspaceRows::told();
+        let mounted = Mounted::default();
+        assert!(mounted.rows.set(rows).is_ok());
+        let tree = komrade_workspaces::Tree {
+            outside: vec![komrade_workspaces::FoundWorktree {
+                path: "/work/widgets/one".into(),
+                origin: None,
+                branch: None,
+                kind: komrade_workspaces::WorktreeKind::Linked,
+            }],
+            ..komrade_workspaces::Tree::default()
+        };
+
+        let stated = WorkspacesEvent::TreeStated {
+            tree: tree.clone(),
+            as_of: nine(),
+        };
+        route(FeatureEvent::Workspaces(Box::new(stated)), &mounted);
+
+        assert_eq!(**told.borrow(), tree);
     }
 
     #[tokio::test]

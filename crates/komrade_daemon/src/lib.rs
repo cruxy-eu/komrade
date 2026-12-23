@@ -21,13 +21,14 @@ mod mesh;
 mod ops;
 mod overview;
 mod polling;
+mod rows;
 mod serve;
 mod service;
 mod sessions;
 mod workspaces;
 
 pub use agents::AgentDirs;
-pub use checkouts::CheckoutReporter;
+pub use checkouts::{CheckoutReporter, WorkspaceRows};
 pub use control::{Control, ControlError, FeatureEvent};
 pub use events::EventBus;
 pub use factory_dirs::MachineFactoryDirs;
