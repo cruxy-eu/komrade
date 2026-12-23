@@ -149,21 +149,22 @@ impl Adoptions {
         if self.asked.is_empty() && self.refused.is_empty() && self.to_select.is_none() {
             return Settled::default();
         }
-        let state_of = |id: &str| {
-            let mut rows = arrange::every_row(inbox);
-            rows.find(|row| row.id == id).map(|row| row.adoption)
+        let row_of = |id: &str| arrange::every_row(inbox).find(|row| row.id == id);
+        let not_adopted =
+            |row: &str| row_of(row).is_some_and(|row| row.adoption == Some(Adoption::NotAdopted));
+        // A worktree that is in no factory any more, because its factory was removed, is no workspace: only a row of a
+        // factory has a full title.
+        let is_workspace = |row: &str| {
+            row_of(row).is_some_and(|row| row.adoption.is_none() && row.full_title.is_some())
         };
-        let not_adopted = |row: &str| state_of(row) == Some(Some(Adoption::NotAdopted));
         // The daemon may have done what it could not answer any more, or I did it on the command line.
-        let over = self
-            .refused
-            .extract_if(.., |row| state_of(row) == Some(None));
+        let over = self.refused.extract_if(.., |row| is_workspace(row));
         let unsay = over.map(|row| subject(&row)).collect();
         self.asked
             .retain(|row, asked| asked.progress == Progress::Running || not_adopted(row));
         let row = self.to_select.take_if(|row| !self.asked.contains_key(row));
         Settled {
-            select: row.filter(|row| state_of(row) == Some(None)),
+            select: row.filter(|row| is_workspace(row)),
             unsay,
         }
     }

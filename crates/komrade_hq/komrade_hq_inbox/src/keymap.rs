@@ -1,8 +1,9 @@
 //! The keys of the inbox: which key runs which of its commands, and the hints that name them.
 
-use komrade_hq_shell::{Binding, Focus, Hint, HintKind};
+use komrade_hq_shell::{Binding, Focus, Hint, HintKind, command_for};
 
 use crate::state::InboxCommand;
+use crate::view::InboxView;
 
 /// Every key of the inbox. The bindings are fixed.
 ///
@@ -159,6 +160,16 @@ pub(crate) enum Session {
 pub(crate) enum Repositories {
     One,
     Several,
+}
+
+/// The command that `key` runs in the inbox as `view` shows it, while the keys are at `focus`. Escape closes one thing at
+/// a time: the menu of Display options, then the search. With neither it runs none, so something else may want it.
+pub(crate) fn command_in(view: &InboxView, key: &str, focus: Focus) -> Option<InboxCommand> {
+    match command_for(&KEYMAP, key, focus)? {
+        InboxCommand::CloseSearch if view.display.open => Some(InboxCommand::ToggleDisplayOptions),
+        InboxCommand::CloseSearch if view.search.is_none() => None,
+        command => Some(command),
+    }
 }
 
 /// The hints of the inbox while the keys are at `focus`.

@@ -100,6 +100,15 @@ impl Toasts {
             toast,
             goes_at,
         });
+        self.release_the_hidden(now);
+    }
+
+    /// The mouse is on no toast that is out of sight, and nobody hears that it left: its time starts again.
+    fn release_the_hidden(&mut self, now: Timestamp) {
+        let hidden = self.shown.len().saturating_sub(TOASTS_IN_SIGHT);
+        for shown in &mut self.shown[..hidden] {
+            shown.goes_at = shown.goes_at.or_else(|| goes_at(shown.toast.tone, now));
+        }
     }
 
     pub(crate) fn unsay(&mut self, about: &ToastSubject) {
@@ -125,7 +134,10 @@ impl Toasts {
             ToastCommand::Dismiss => {
                 self.shown.remove(at);
             }
-            ToastCommand::Hold => shown.goes_at = None,
+            ToastCommand::Hold => {
+                shown.goes_at = None;
+                self.release_the_hidden(now);
+            }
             ToastCommand::Release => shown.goes_at = goes_at(shown.toast.tone, now),
             ToastCommand::Copy => {
                 return shown

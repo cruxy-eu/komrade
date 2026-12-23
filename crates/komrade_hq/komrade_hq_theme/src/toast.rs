@@ -1,11 +1,12 @@
-//! The toasts: small cards over the window, at its bottom right, which take no room from anything and no keys.
+//! The toasts: small cards over the window and its menus, at the bottom right, which take no room from anything and no
+//! keys.
 //!
 //! They are drawn from what their owner holds, and tell it what the mouse does with them.
 
 use std::rc::Rc;
 
 use gpui::{
-    App, Div, FontWeight, IntoElement, MouseButton, SharedString, Stateful, Window, div,
+    App, Div, FontWeight, IntoElement, MouseButton, SharedString, Stateful, Window, deferred, div,
     prelude::*, px,
 };
 
@@ -53,7 +54,7 @@ pub fn toasts(
     theme: &Theme,
     on: &OnCardInput,
 ) -> impl IntoElement + use<> {
-    div()
+    let cards = div()
         .absolute()
         .right(px(14.))
         .bottom(px(above_the_foot + 14.))
@@ -61,7 +62,9 @@ pub fn toasts(
         .flex()
         .flex_col()
         .gap(px(8.))
-        .children(cards.into_iter().map(|it| card(it, theme, on)))
+        .children(cards.into_iter().map(|it| card(it, theme, on)));
+    // After the menus, which are over the window too.
+    deferred(cards).with_priority(2)
 }
 
 fn card(card: Card, theme: &Theme, on: &OnCardInput) -> Stateful<Div> {

@@ -136,3 +136,21 @@ fn the_button_copies_its_text_and_the_toast_stays() {
     );
     assert_eq!(titles(&shell), ["failed"]);
 }
+
+#[test]
+fn a_warning_that_newer_toasts_push_out_of_sight_is_not_held_any_more() {
+    let mut shell = Shell::new();
+    let warning = say(&mut shell, toast("warning", ToastTone::Warning), nine());
+    run(&mut shell, warning, ToastCommand::Hold, nine());
+    let later = nine() + TimeDelta::hours(1);
+    for name in ["one", "two"] {
+        say(&mut shell, toast(name, ToastTone::Failed), later);
+    }
+    assert_eq!(shell.wakes_at(), None, "it is in sight, and held");
+
+    say(&mut shell, toast("three", ToastTone::Failed), later);
+    assert_eq!(titles(&shell), ["one", "two", "three"]);
+    assert_eq!(shell.wakes_at(), Some(later + WARNING_SHOWN_FOR));
+    run(&mut shell, warning, ToastCommand::Hold, later);
+    assert_eq!(shell.wakes_at(), Some(later + WARNING_SHOWN_FOR));
+}

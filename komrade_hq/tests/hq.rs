@@ -809,13 +809,19 @@ fn press(hq: &mut Hq, key: &str) -> Vec<Effect> {
 }
 
 #[test]
-fn escape_closes_the_menu_and_the_search_before_it_dismisses_a_toast() {
+fn escape_closes_a_menu_and_the_search_before_it_dismisses_a_toast() {
     let (mut hq, _) = with_a_refusal();
     assert_eq!(hq.focus(), Focus::Commands, "a toast takes no keys");
 
     press(&mut hq, "u");
     press(&mut hq, "escape");
     assert_eq!(hq.view().inbox.not_adopted, None);
+    assert_eq!(hq.view().toasts.len(), 1);
+
+    let options = Command::Inbox(InboxCommand::ToggleDisplayOptions);
+    hq.handle(Input::Command(options), morning());
+    press(&mut hq, "escape");
+    assert!(!hq.view().inbox.display.open);
     assert_eq!(hq.view().toasts.len(), 1);
 
     press(&mut hq, "/");

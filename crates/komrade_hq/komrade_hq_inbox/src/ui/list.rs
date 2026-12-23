@@ -8,12 +8,12 @@ use gpui::{
     prelude::*, px,
 };
 use gpui_component::input::{Enter, Escape, Input, MoveDown};
-use komrade_hq_shell::{Connection, Focus, Timestamp, UnreadCounts, command_for};
+use komrade_hq_shell::{Connection, Focus, Timestamp, UnreadCounts};
 use komrade_hq_theme::bits::{Choice, chip, menu_choice, menu_title, nothing};
 use komrade_hq_theme::{Icon, Theme};
 
 use super::{Around, InboxPane, Run, not_adopted, tiles};
-use crate::keymap::KEYMAP;
+use crate::keymap::command_in;
 use crate::state::InboxCommand;
 use crate::state::LEFT_OUT;
 use crate::view::LeftOut;
@@ -61,7 +61,7 @@ pub(super) fn list(
             inbox
                 .search
                 .is_some()
-                .then(|| search(pane, around.focus, theme, run)),
+                .then(|| search(pane, inbox, around.focus, theme, run)),
         )
         .children(notice.map(|notice| self::notice(notice, around.connection, theme)))
         .child(match inbox.empty {
@@ -331,11 +331,18 @@ fn show(filter: Filter, run: &Run) -> impl Fn(&ClickEvent, &mut Window, &mut App
 }
 
 /// The search field. The keys that leave it are the keymap's: it says what each of them does.
-fn search(pane: &InboxPane, focus: Focus, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
+fn search(
+    pane: &InboxPane,
+    inbox: &InboxView,
+    focus: Focus,
+    theme: &Theme,
+    run: &Run,
+) -> impl IntoElement + use<> {
     let leave = |key: &'static str| {
         let run = Rc::clone(run);
+        let command = command_in(inbox, key, focus);
         move |window: &mut Window, cx: &mut App| {
-            if let Some(command) = command_for(&KEYMAP, key, focus) {
+            if let Some(command) = command.clone() {
                 run(command, window, cx);
                 cx.stop_propagation();
             }

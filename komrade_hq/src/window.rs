@@ -232,8 +232,8 @@ impl HqWindow {
     }
 
     /// Takes in an input that comes from outside the features: what the daemon said, what happened to the window, or
-    /// what I did with a toast. The tiles
-    /// in sight stay where they are, and the keys go where the state has them when it moved them.
+    /// what I did with a toast. The tiles in sight stay where they are, and the keys go where the state has them when
+    /// it moved them.
     fn arrive(&mut self, input: Input, at: Timestamp, window: &mut Window, cx: &mut Context<Self>) {
         let focus = self.hq.focus();
         let in_sight = self.inbox.in_sight(self.hq.view().inbox);
@@ -507,9 +507,12 @@ impl Render for HqWindow {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
+    use gpui::{
+        AppContext, Entity, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point,
+        size,
+    };
     use gpui_component::Root;
-    use komrade_hq_inbox::{AdoptionOutcome, InboxCommand};
+    use komrade_hq_inbox::{AdoptionOutcome, Filter, InboxCommand, InboxMessage};
     use komrade_hq_shell::WARNING_SHOWN_FOR;
     use komrade_hq_theme::theme;
 
@@ -566,6 +569,7 @@ mod tests {
         let after = cx.update(|_, cx| selected(hq.read(cx)));
         assert_ne!(before, after, "a key is a command again");
     }
+
     #[gpui::test]
     fn a_warning_goes_by_itself_and_the_keys_stay_in_the_search(cx: &mut TestAppContext) {
         let (hq, mut cx) = window(cx);
@@ -594,5 +598,65 @@ mod tests {
         cx.executor().advance_clock(wait);
         cx.run_until_parked();
         cx.update(|_, cx| assert_eq!(hq.read(cx).hq.view().toasts, []));
+    }
+
+    /// The inbox of the fixtures with a tile on top that it did not have.
+    fn with_a_new_tile(now: Timestamp) -> Input {
+        let InboxMessage::Snapshot(mut snapshot) = fixtures::snapshot_at(now) else {
+            panic!("the fixtures are a snapshot");
+        };
+        let rows = &mut snapshot.state.groups[0].rows;
+        let mut new = rows[0].clone();
+        new.id = "worktree:/work/new".to_owned();
+        new.children.clear();
+        new.changed_at = Some(now);
+        rows.insert(0, new);
+        Input::Review(InboxMessage::Snapshot(snapshot))
+    }
+
+    #[gpui::test]
+    fn a_new_tile_is_seen_at_the_top_and_moves_nothing_when_the_list_is_scrolled(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = window(cx);
+        cx.simulate_resize(size(px(1200.), px(500.)));
+        let all = InboxCommand::Show {
+            filter: Filter::All,
+        };
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| hq.command(Command::Inbox(all), window, cx));
+        });
+        cx.run_until_parked();
+        let in_sight = |hq: &HqWindow| hq.inbox.in_sight(hq.hq.view().inbox).tiles().to_vec();
+        let new_tile = |hq: &Entity<HqWindow>, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                hq.update(cx, |hq, cx| {
+                    let now = Utc::now();
+                    let before = in_sight(hq);
+                    hq.arrive(with_a_new_tile(now), now, window, cx);
+                    (before, in_sight(hq))
+                })
+            })
+        };
+
+        let (at_the_top, after) = new_tile(&hq, &mut cx);
+        assert_eq!(after[0].0.as_str(), "worktree:/work/new");
+
+        let now = Utc::now();
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                hq.arrive(Input::Review(fixtures::snapshot_at(now)), now, window, cx);
+            });
+        });
+        cx.simulate_event(ScrollEvent {
+            position: point(px(100.), px(300.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-250.))),
+            ..ScrollEvent::default()
+        });
+        cx.run_until_parked();
+        let (before, after) = new_tile(&hq, &mut cx);
+        assert_ne!(before[0].0, at_the_top[0].0, "it is scrolled");
+        assert_eq!(before[0].0, after[0].0);
+        assert!((before[0].1 - after[0].1).abs() < 0.01);
     }
 }

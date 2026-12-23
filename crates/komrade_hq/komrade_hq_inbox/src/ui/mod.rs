@@ -155,7 +155,7 @@ impl InboxPane {
     }
 
     /// Keeps what was in sight where it was, now that the list shows `view`: a tile does not move under my mouse
-    /// because the ones above it changed.
+    /// because the ones above it changed. At the top of the list, it stays at the top.
     pub fn keep_in_sight(&self, before: &InSight, view: &InboxView) {
         tiles::keep_in_sight(&self.rows, before, view);
     }

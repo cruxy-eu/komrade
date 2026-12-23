@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_hq_shell::{
     ChangeRef, Focus, Hint, RowId, SearchMenu, SelectedBy, Timestamp, Toast, ToastSubject,
-    UnreadCounts, command_for,
+    UnreadCounts,
 };
 use komrade_kernel::SessionId;
 use komrade_review_api::{Inbox, InboxChange};
@@ -284,13 +284,10 @@ impl InboxState {
         &self.view
     }
 
-    /// The command that `key` runs while the keys are at `focus`. Escape runs none in the window when there is no search
-    /// to close, so that something else may want it.
+    /// The command that `key` runs while the keys are at `focus`. Escape runs none in the window when the inbox has
+    /// nothing to close, so that something else may want it.
     pub fn command_for(&self, key: &str, focus: Focus) -> Option<InboxCommand> {
-        command_for(&keymap::KEYMAP, key, focus).filter(|command| {
-            let closes_nothing = *command == InboxCommand::CloseSearch && self.search.is_none();
-            !closes_nothing
-        })
+        keymap::command_in(&self.view, key, focus)
     }
 
     /// The keys of the inbox that work while the keys are at `focus`.

@@ -2630,3 +2630,42 @@ fn enter_chooses_nothing_when_the_worktree_i_was_at_is_gone() {
     command(&mut inbox, InboxCommand::NextNotAdopted);
     assert_eq!(in_the_menu(&inbox).1, Some("notes"));
 }
+
+#[test]
+fn a_refusal_stays_when_its_factory_is_removed() {
+    let mut inbox = adopting();
+    let toast = refused(&mut inbox, "no daemon answers");
+    let in_no_factory = Row {
+        adoption: None,
+        full_title: None,
+        ..not_adopted("0.19/fix_retry", "fix/retry", UNREAD)
+    };
+    let rows = vec![aged("main", 1, READ), in_no_factory];
+    let project = group("factory:platform", "platform", rows);
+    let events = inbox.handle(
+        InboxInput::Review(group_changed(SECOND_REVISION, project)),
+        morning(),
+    );
+    assert!(
+        !events.contains(&InboxEvent::Unsay(toast.about)),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn escape_closes_display_options_before_the_search_wherever_the_keys_are() {
+    let mut inbox = with_not_adopted();
+    command(&mut inbox, InboxCommand::OpenSearch);
+    command(&mut inbox, InboxCommand::ToggleDisplayOptions);
+    for focus in [Focus::Commands, Focus::Text] {
+        assert_eq!(
+            inbox.command_for("escape", focus),
+            Some(InboxCommand::ToggleDisplayOptions)
+        );
+    }
+    command(&mut inbox, InboxCommand::ToggleDisplayOptions);
+    assert_eq!(
+        inbox.command_for("escape", Focus::Text),
+        Some(InboxCommand::CloseSearch)
+    );
+}

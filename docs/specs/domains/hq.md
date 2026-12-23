@@ -179,7 +179,7 @@ They are behind one line at the end of the factory, whatever folders they are in
   The inbox's own stream brings it, under the same row, so the app follows no workspaces for it.
   Adopting is not reading: nothing is marked read until I open the tile myself.
 - **A refusal is said in a [toast](#toasts), in the words of the daemon**, and the worktree stays in the menu.
-  It goes when I choose that worktree again, or when it was adopted after all.
+  It goes when I choose that worktree again, or when it was adopted after all, and stays when the worktree only left its factory.
   When its name is taken, the toast has a button that copies `komrade workspace adopt <path> --name `, for the name I write after it.
   When no daemon answers, or an older one that cannot adopt, it says that.
   An adoption whose sessions were not kept yet did happen, and its toast is a warning.
@@ -195,11 +195,11 @@ The menu is a part of its own, for whatever else is chosen from many lines later
 
 ### Toasts
 
-What goes wrong with something I did is said in a toast: a small card at the bottom right of the window, over everything and above the hints.
+What goes wrong with something I did is said in a toast: a small card at the bottom right of the window, over everything, an open menu too, and above the hints.
 It takes no room, so nothing moves when it comes or goes, and it takes no keys.
 
 - **It says what happened in its title, and why below it**, wrapped at the width of the card, and may have one button that copies a text.
-- **A failure stays until I dismiss it**, with its cross or with `esc` when no menu and no search is there to close.
+- **A failure stays until I dismiss it**, with its cross or with `esc`, which closes an open menu first, Display options among them, and then the search.
 - **A warning goes by itself after ten seconds**, but not while the mouse is on it, and the ten seconds start again when the mouse leaves.
 - **Three are in sight at most, the newest at the bottom.**
   An older failure waits, and comes back when there is room.
@@ -245,6 +245,9 @@ gmq
   A stack is in the order of its branches, as the inbox hands it over.
 - **The list moves when a message arrives, and never under a key.**
   The selection stays on its item.
+- **What I look at stays where it is when tiles above it come, go or move.**
+  The first tile in sight that kept its order among the others keeps its place in the window, so a tile that moves to the top does not take the list with it.
+  At the top of the list nothing is held, so new work shows there at once.
 - **My reading moves nothing.**
   Opening an item is no activity, so the list does not move while I go through it.
 - **Recently opened comes on top.**
