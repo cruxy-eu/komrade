@@ -555,8 +555,12 @@ A worktree of a workspace goes with its workspace, and only so.
   No forge is asked whether a branch was merged.
 - **Work that would be lost has to be agreed to**, by the path of each, as [for a workspace](#the-life-of-a-workspace).
   So has each worktree that a clone has elsewhere: its files stay, and it is no worktree any more.
-- **Nothing is removed while a session has its directory there**, whatever I agree to.
-  A tmux session that I started there by hand is not seen.
+- **A session there ends only when the request names it.**
+  A session that it does not name holds the removal back, and komrade answers with every session there.
+  Those that it names end once every check passed, busy or not, and only then does the worktree go: a refusal has ended nothing.
+  When one does not end, the worktree stays.
+  So does it in the rare case that work turns up, or the disk fails, after they ended.
+- **A tmux session that I started there by hand goes on**, and holds nothing back.
 - **Nothing with a workspace in it is removed**, nor is a clone of which a workspace has a worktree, or one that holds the directory of a factory.
 - **It works in the directory of a factory alone.**
 

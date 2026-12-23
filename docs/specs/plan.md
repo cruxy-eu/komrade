@@ -114,7 +114,7 @@ Phase F waits for the clients of A6 alone, so it can start early, and its later 
 | Read and unread: the read mark, the local head and the pushed head of a change, the count of new commits, `mark-read` and `mark-unread`, the inbox followed for the head that counts, and in HQ the dots, `Unread` and `All`, and "Unread counts". | Step 17 of the first plan. |
 | The order of the list: `changed_at` on each item, the list ordered by last activity, and Display options with "Changed in", "Unread counts" and "Show". | Step 30 of the first plan. |
 | In HQ: the file tree nests its folders and collapses them, and `⌘1` hides it. Every file in one scroll, `⌥A`, sideways scroll and zoom. Code selected with the mouse and copied with `⌘C`. A refresh button and `⌘R`. | Step 3 of the first plan, and later pull requests. |
-| `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client` with one operation, `open-session`, which `komrade_daemon` carries out with `komrade_machine`. They grow into the feature `sessions` in phase A. In HQ, the strip names the session of a row by its tmux session, and `T` or a click opens it. | Ahead of steps 24 and 25 of the first plan, which phase A replaces. |
+| `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client` with one operation, now `open-terminal`, which `komrade_daemon` carries out with `komrade_machine`. They grow into the feature `sessions` in phase A. In HQ, the strip names the session of a row by its tmux session, and `T` or a click opens it. | Ahead of steps 24 and 25 of the first plan, which phase A replaces. |
 | A lobby with the picker when I remove the session I am in, and `komrade stop`. | After the first plan, outside it. |
 | The checks `sans-io`, `dependencies`, `crate-names`, `workspace-rules` and `ci-parity`. | Step 2 of the first plan. |
 
@@ -239,7 +239,7 @@ Delivers:
 - `komrade_session_conformance`, which the store in memory and `komrade_session_files` pass.
 - `komrade_machine` as the terminal runtime behind `Terminals`, over `komrade_pty` and `komrade_tmux`, with no decision left in it.
   Its git parts stay next to that until [A5](#a5-the-feature-and-the-host), [A6](#a6-the-clients) and [D6](#d6-the-old-factory-leaves) replace or delete them.
-- The CLI and `komrade_daemon` carry on over the new core: `komrade session` and `open-session` behave as before.
+- The CLI and `komrade_daemon` carry on over the new core: `komrade session` and `open-terminal` behave as before.
 
 Every session that this step knows is a free one, in the worktree it was started for: no workspace and no Komrade exists yet.
 The place of a session and its name in its place come with [A5](#a5-the-feature-and-the-host), where a session is first started in a workspace, and the agent in it and its status with [B1](#b1-hooks-and-status), which brings `komrade_agents` and the hooks that report it.
@@ -253,7 +253,7 @@ Delivers:
 
 - `komrade_workspaces_api`, `komrade_workspaces_server`, `komrade_workspaces_client`: the feature `workspaces`, with the tree of every factory as live state.
 - `komrade workspace adopt <path> [--name <name>]`, over that feature.
-- The feature [`sessions`](domains/sessions.md) grows on `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`, which exist and serve `open-session`, over the core of [step A4b](#a4b-sessions-the-core): the place of a session and its name in its place, starting, ending and renaming a session in a workspace or in a plain directory, a free session, and the sessions of the machine as live state.
+- The feature [`sessions`](domains/sessions.md) grows on `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`, which exist and serve `open-terminal`, over the core of [step A4b](#a4b-sessions-the-core): the place of a session and its name in its place, starting, ending and renaming a session in a workspace or in a plain directory, a free session, and the sessions of the machine as live state.
 - `komrade-daemon` is renamed `komrade_daemon`, as the other crates that stay were, and grows: it mounts fleet, workspaces, sessions and review, runs the reconcile loop of this machine on `kibernetika_controller_runtime`, and routes their events: a workspace that was made asks `sessions` for its first session.
   It carries the old factory until [step D6](#d6-the-old-factory-leaves).
 - Review's rows are the workspaces, and the sessions are listed under them, each stated by its feature through the routing. The inbox groups by factory.
@@ -304,10 +304,17 @@ Delivers:
 
 Built so far, in the feature `workspaces`, which no client calls yet:
 
-- [Removing a worktree](domains/workspaces.md#removing-a-worktree) that nobody adopted, and a whole clone.
+- [Removing a worktree](domains/workspaces.md#removing-a-worktree) that nobody adopted, and a whole clone, with the sessions there that the request names.
 - `komrade factory rm` is not held back by [an adopted clone](domains/workspaces.md#removing-a-factory).
 - [A record that cannot be read](domains/workspaces.md#a-record-that-cannot-be-read) holds up no other workspace, and can be dropped.
 - The [build directories](domains/workspaces.md#build-directories): how much they take, while a client looks, and cleaning them.
+
+Built so far, in the feature `sessions`, which the CLI and the picker do not use yet:
+
+- `open-terminal` in place of `open-session`: it shows a session, or a tmux session that I started by hand, in the tmux client that is named or the one I used last.
+- `start-terminal`, `read-terminal` and `prune-sessions`.
+- `end-session` takes who asks, when they are in a tmux session: when that is the one that ends, its clients go to the lobby.
+- The live state says the branch, the prompt and the start of a session, and lists every tmux session that komrade did not start.
 
 Depends on: A5.
 
@@ -595,7 +602,7 @@ Steps 4 and 5 of the first plan are in A6 and A1.
 Steps 17, 29 and 30 are [built](#what-is-built), and step 18 waits for nothing that is not built.
 Steps 18 and 23 are due before [step D5](#d5-review-closes-the-loop), and the others at any moment that what they depend on allows.
 Steps 24, 25 and 27, the sessions feature and the fleet in the inbox, are replaced by phases A and F.
-What steps 24 and 25 built ahead of themselves, `open-session` and `T`, is [built](#what-is-built), and phase A takes it in.
+What steps 24 and 25 built ahead of themselves, `open-terminal` and `T`, is [built](#what-is-built), and phase A takes it in.
 
 [The page on changes and items](changes-and-items.html) revised steps 17 to 24 and added steps 29 and 30.
 Tom approved it on 2026-12-07, and [what he settled](open-questions.md#by-tom) holds its choices.

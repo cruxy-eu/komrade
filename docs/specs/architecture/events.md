@@ -58,7 +58,7 @@ What asks and gets an answer stays a contract, and is no event:
 | It stays | Because |
 |---|---|
 | The workspaces ask for the sessions of a worktree to become part of the workspace that it is adopted as, and for the sessions of a workspace to end before its worktrees go: `Occupants`, which the host fills with the sessions. | The adoption is answered once the sessions kept it, or with why they did not. The worktrees wait for the answer, and stay when a session does not end. An event may be lost, and nobody answers one. |
-| The workspaces ask which sessions are in a directory, before they remove a worktree or a clone that is no workspace: `Occupants` too. | The removal waits for the answer, and is refused when there is one, or when that is not known. |
+| The workspaces ask which sessions are in a directory, before they remove a worktree or a clone that is no workspace: `Occupants` too. It has those end that the request names. | The removal waits for the answer, and is refused when there is a session that was not named, when one does not end, or when that is not known. |
 | The workspaces ask whether a branch was merged at the commit that is checked out: `Merges`, which the host fills with review. | The end of a workspace waits for the answer, for five seconds at most. |
 | The fleet asks which workspaces are left in a factory: `FactoryWorkspaces`, which the host fills with the workspaces. | A factory is removed only when none is, and not when that is not known. |
 | The control server tells review how many follow: `FollowersChanged`, `ChangeFollowersChanged`. | It is a count of connections, and no fact of the domain. It is told already: nothing polls. |

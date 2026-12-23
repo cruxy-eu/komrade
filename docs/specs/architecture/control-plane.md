@@ -635,6 +635,9 @@ The stream carries review's state to its clients, and the bus carries what happe
 - **`remove-worktree` and `remove-clone` take the paths to agree to as `lose_work`**, and answer `consent-needed` in the same form.
   For a clone it also lists `worktrees`, those that the clone has elsewhere, and each is agreed to by its path too.
   Which of the two was asked says whether a whole clone goes, and a client has me type its name first.
+- **They take the sessions that may end with it as `end_sessions`**, by their IDs.
+  `holds-sessions` lists every session there, `[{ "id": "a1b2c3d4", "terminal": "by-hand" }]`, when one of them is not named, and then none ended.
+  It comes after `consent-needed`, because the sessions are looked at last.
 - **`consent-needed` says everything at once**, also what was agreed to already, so one more try with its paths is enough when nothing changed.
   A list that is empty is missing.
 - **Every worktree is looked at before anything is removed**, and one that is refused keeps the others.
