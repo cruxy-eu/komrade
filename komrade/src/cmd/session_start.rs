@@ -7,7 +7,7 @@ use crate::cmd::sessions::short_id;
 use crate::cmd::tmux;
 use clap::Args;
 use komrade_machine::prelude::*;
-use komrade_sessions_client::{NewWorktree, OpenTerminal, StartSession, TerminalOf};
+use komrade_sessions_client::{OpenTerminal, StartSession, StartSessionInWorktree, TerminalOf};
 
 /// Arguments for `komrade session start`.
 #[derive(Args)]
@@ -34,36 +34,35 @@ pub async fn session_start(args: SessionStartArgs) -> Result<(), CmdError> {
     let directory = std::env::current_dir()
         .or_raise(|| CmdError::failed("The directory you are in cannot be read"))?;
     let prompt = (!args.description.is_empty()).then(|| args.description.join(" "));
-    let worktree = if komrade_git::repository_around(&directory).is_some() {
+    let daemon = ControlPlane::at(args.daemon)?;
+    let sessions = daemon.patient_sessions();
+    let started = if komrade_git::repository_around(&directory).is_some() {
         if prompt.is_none() {
             bail!(CmdError::failed(
                 "Say what the session is for: its branch is named after it."
             ));
         }
-        Some(NewWorktree {
+        let start = StartSessionInWorktree {
+            directory,
+            prompt,
             branch: args.branch,
-        })
+        };
+        sessions.start_session_in_worktree(start).await
     } else if args.branch.is_some() {
         bail!(CmdError::failed(format!(
             "`{}` is in no repository, so there is no branch to make.",
             directory.display()
         )));
     } else {
-        None
-    };
-
-    let daemon = ControlPlane::at(args.daemon)?;
-    let started = daemon
-        .patient_sessions()
-        .start_session(StartSession {
+        let start = StartSession {
             directory,
             place: None,
             name: None,
             prompt,
-            worktree,
-        })
-        .await
-        .map_err(|error| daemon.unsent(&error))?;
+        };
+        sessions.start_session(start).await
+    };
+    let started = started.map_err(|error| daemon.unsent(&error))?;
     let session = match started {
         Ok(session) => session,
         Err(refused) => bail!(CmdError::failed(refused.to_string())),
@@ -86,4 +85,31 @@ pub async fn session_start(args: SessionStartArgs) -> Result<(), CmdError> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cmd::local_daemon::tests::{OlderDaemon, at};
+
+    #[tokio::test]
+    async fn an_older_daemon_starts_no_session_where_a_worktree_was_asked_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let older = OlderDaemon::default();
+        let _server = older.listen(&socket);
+
+        // The tests run in the repository of komrade.
+        let started = session_start(SessionStartArgs {
+            description: vec!["the login".to_owned()],
+            branch: None,
+            switch: true,
+            daemon: at(&socket),
+        })
+        .await;
+
+        let said = started.unwrap_err().to_string();
+        assert!(said.starts_with("The daemon is older"), "{said}");
+        assert!(older.asked().is_empty());
+    }
 }

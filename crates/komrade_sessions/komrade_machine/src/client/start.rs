@@ -24,7 +24,7 @@ pub enum StartSessionError {
     NotAnswered { reason: String },
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct StartSessionOpts {
     pub branch: Option<String>,
     pub cwd: Option<PathBuf>,
@@ -96,13 +96,31 @@ pub(in crate::client) async fn start_session<C: Context>(
         });
     }
 
+    start(&mut run, make_worktree(ctx, prompt, opts)?).await
+}
+
+/// A worktree that was made for a session, which starts in it.
+#[derive(Debug)]
+pub struct MadeWorktree {
+    directory: PathBuf,
+    branch: String,
+    prompt: String,
+    source_branch: Option<String>,
+    opts: StartSessionOpts,
+}
+
+pub(in crate::client) fn make_worktree<C: Context>(
+    ctx: &C,
+    prompt: &str,
+    opts: StartSessionOpts,
+) -> Result<MadeWorktree, StartSessionError> {
     let worktrees = ctx
         .worktrees()
         .map_err(|_| StartSessionError::GitRequired)?;
-    let current_branch = ctx.git().ok().and_then(|git| git.current_branch().ok());
+    let source_branch = ctx.git().ok().and_then(|git| git.current_branch().ok());
     let create_opts = CreateOpts {
         current_worktree: opts.cwd.as_deref(),
-        source_branch: current_branch.as_deref(),
+        source_branch: source_branch.as_deref(),
         on_conflict: ctx.config().branch.on_conflict,
     };
     let worktree = match &opts.branch {
@@ -112,17 +130,41 @@ pub(in crate::client) async fn start_session<C: Context>(
     .map_err(|error| StartSessionError::WorktreeFailed {
         reason: error.to_string(),
     })?;
-
-    let request = Request::Start(Box::new(StartSession {
-        id: new_session_id(),
-        called: Called::AfterDirectory,
+    Ok(MadeWorktree {
         directory: worktree.path,
         branch: worktree.branch,
         prompt: prompt.to_owned(),
-        source_path: opts.cwd,
-        source_branch: current_branch,
-        owner: opts.owner,
-        show: opts.switch.then_some(Show::Switch),
+        source_branch,
+        opts,
+    })
+}
+
+pub(in crate::client) async fn start_in_worktree<C: Context>(
+    ctx: &C,
+    made: MadeWorktree,
+) -> Result<StartSessionOutput, StartSessionError> {
+    let mut run = Run::load(ctx)
+        .await
+        .map_err(|error| StartSessionError::NotLoaded {
+            reason: error.reason,
+        })?;
+    start(&mut run, made).await
+}
+
+async fn start<C: Context>(
+    run: &mut Run<'_, C>,
+    made: MadeWorktree,
+) -> Result<StartSessionOutput, StartSessionError> {
+    let request = Request::Start(Box::new(StartSession {
+        id: new_session_id(),
+        called: Called::AfterDirectory,
+        directory: made.directory,
+        branch: made.branch,
+        prompt: made.prompt,
+        source_path: made.opts.cwd,
+        source_branch: made.source_branch,
+        owner: made.opts.owner,
+        show: made.opts.switch.then_some(Show::Switch),
     }));
     match run.ask(request).await {
         Ok(Answer::Started(Ok(session))) => Ok(StartSessionOutput {

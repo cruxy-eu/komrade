@@ -1478,11 +1478,11 @@ pub(crate) mod tests {
     /// Ending the session `by-hand` with its worktree, agreeing to `lose` that.
     fn with_its_worktree(
         lose: Option<komrade_sessions_client::WorkToLose>,
-    ) -> komrade_sessions_client::EndSession {
-        komrade_sessions_client::EndSession {
+    ) -> komrade_sessions_client::EndSessionWithWorktree {
+        komrade_sessions_client::EndSessionWithWorktree {
             id: "a1b2c3d4".into(),
             caller: None,
-            worktree: Some(komrade_sessions_client::RemovedWorktree { lose }),
+            lose,
         }
     }
 
@@ -1497,7 +1497,10 @@ pub(crate) mod tests {
         };
         let served = WithSessions::with_commits(&dir, [], Some(head)).await;
         let end = async |lose| {
-            let ended = served.sessions.end_session(with_its_worktree(lose)).await;
+            let ended = served
+                .sessions
+                .end_session_with_worktree(with_its_worktree(lose))
+                .await;
             ended.unwrap()
         };
 
@@ -1532,7 +1535,10 @@ pub(crate) mod tests {
         let served = WithSessions::served(&dir).await;
         let workspace = served.adopt_by_hand().await;
 
-        let refused = served.sessions.end_session(with_its_worktree(None)).await;
+        let refused = served
+            .sessions
+            .end_session_with_worktree(with_its_worktree(None))
+            .await;
 
         assert_eq!(
             refused.unwrap(),

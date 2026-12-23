@@ -11,6 +11,10 @@ use komrade_tmux::{PopupAnswer, TmuxContext, TmuxError, TmuxPtyBackend};
 use crate::cmd::end_workspace::bullets;
 use crate::cmd::tmux::{quoted, quoted_text, server};
 
+/// What becomes of all that, once it is ended. The branch of a worktree stays in its clone.
+pub const WHAT_GOES: &str = "What is not committed is lost, and so is every repository inside.\n\
+     The commits of its branch stay on it: on no remote, in this clone alone.";
+
 /// Arguments for the question in the popup.
 #[derive(Args)]
 pub struct StopAskArgs {
@@ -43,7 +47,7 @@ fn height(holds: &[String]) -> u16 {
     let lines = holds
         .iter()
         .map(|line| (line.chars().count() + 4).div_ceil(width));
-    u16::try_from(lines.sum::<usize>() + 10).unwrap_or(u16::MAX)
+    u16::try_from(lines.sum::<usize>() + 11).unwrap_or(u16::MAX)
 }
 
 /// The question in the popup: success only on a `y`.
@@ -51,7 +55,9 @@ pub fn stop_ask(args: StopAskArgs) -> ExitCode {
     println!();
     println!(" Komrade, {} still holds", args.what);
     println!("{}", bullets(&args.holds));
-    println!(" Ending it now loses them to history.");
+    for line in WHAT_GOES.lines() {
+        println!(" {line}");
+    }
     println!();
     print!(" Press y and Enter to end it anyway. Anything else spares it: ");
     let _ = std::io::stdout().flush();
@@ -71,7 +77,7 @@ mod tests {
 
     #[test]
     fn the_popup_is_as_high_as_what_it_lists() {
-        assert_eq!(height(&["uncommitted changes".into()]), 11);
-        assert_eq!(height(&["x".repeat(71), "y".into()]), 13);
+        assert_eq!(height(&["uncommitted changes".into()]), 12);
+        assert_eq!(height(&["x".repeat(71), "y".into()]), 14);
     }
 }

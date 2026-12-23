@@ -161,6 +161,7 @@ async fn end(
                 println!("Nothing was found at `{}`.", path.display());
             }
         }
+        Outcome::NotKnown { reason } => bail!(CmdError::failed(reason)),
         Outcome::Spared => println!("The workspace `{workspace}` stays."),
         Outcome::IsClone => bail!(CmdError::failed(format!(
             "The workspace `{workspace}` is a clone itself, and every branch would go with it. It stays."

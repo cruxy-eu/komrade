@@ -358,7 +358,6 @@ async fn each_operation_asks_the_context_and_answers_what_it_did_or_why_not() {
             place: None,
             name: Some(SessionName::new("notes").unwrap()),
             prompt: None,
-            worktree: None,
         })
         .await
         .unwrap();
@@ -380,7 +379,6 @@ async fn each_operation_asks_the_context_and_answers_what_it_did_or_why_not() {
         .end_session(EndSession {
             id: id(),
             caller: None,
-            worktree: None,
         })
         .await
         .unwrap();
@@ -388,7 +386,6 @@ async fn each_operation_asks_the_context_and_answers_what_it_did_or_why_not() {
         .end_session(EndSession {
             id: id(),
             caller: None,
-            worktree: None,
         })
         .await
         .unwrap();
@@ -420,7 +417,6 @@ async fn a_follower_gets_the_list_and_then_what_an_operation_changes() {
         .end_session(EndSession {
             id: SessionId::from(SESSION),
             caller: None,
-            worktree: None,
         })
         .await
         .unwrap()
@@ -457,7 +453,6 @@ async fn whoever_ends_a_session_from_inside_a_terminal_is_told_to_the_context() 
         .end_session(EndSession {
             id: SessionId::from(SESSION),
             caller: Some(caller.clone()),
-            worktree: None,
         })
         .await
         .unwrap();
@@ -664,7 +659,6 @@ async fn one_look_waits_for_the_one_before_it() {
         served.client.end_session(EndSession {
             id: SessionId::from(SESSION),
             caller: None,
-            worktree: None,
         })
     };
 
@@ -713,7 +707,6 @@ async fn nothing_looks_at_the_sessions_while_nobody_follows() {
         served.client.end_session(EndSession {
             id: SessionId::from(SESSION),
             caller: None,
-            worktree: None,
         })
     };
     end().await.unwrap().unwrap_err();
@@ -748,7 +741,6 @@ async fn what_the_sessions_are_told_of_workspaces_is_done_in_order_and_who_follo
         place: Some(place),
         name: Some(SessionName::new("terminal").unwrap()),
         prompt: None,
-        worktree: None,
     });
     let places = BTreeMap::from([(directory.to_path_buf(), Place::Free)]);
     let going = vec![directory.to_path_buf()];

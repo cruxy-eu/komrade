@@ -224,13 +224,13 @@ Its crates are `komrade_sessions_api`, `komrade_sessions_server` and `komrade_se
 The names of the operations are not final.
 Those that are built are described in [the control plane](../architecture/control-plane.md#sessions).
 
-- **`start-session` starts a session in a directory that is there**, and makes no worktree unless it is asked for one.
+- **`start-session` starts a session in a directory that is there**, and makes no worktree.
   It takes the prompt that the session is started for, and no branch: a branch says that a worktree was made for the session, and that worktree goes when the session is removed.
 - **Until the old factory leaves, a session can have a worktree made for it, which goes with it.**
   `komrade session start` asks for one in a repository, also below the directory of a factory: the worktree is listed there as discovered, and I may adopt it.
   It is made next to the checkout around the directory I am in.
   `komrade stop` and `komrade session rm` ask that it goes with its session.
-  Both are the field `worktree` of [`start-session` and `end-session`](../architecture/control-plane.md#sessions), which leave in [step D6](../plan.md#d6-the-old-factory-leaves).
+  Both are [operations of their own](../architecture/control-plane.md#the-worktree-of-a-session), which leave in [step D6](../plan.md#d6-the-old-factory-leaves).
 - **The worktree of a workspace never goes this way.**
   The daemon asks the workspaces right before it removes a worktree, and keeps it when it is one, holds one, or is the clone of one, and when that is not known.
 - **Nothing is lost with a made worktree that I did not agree to.**
@@ -259,13 +259,17 @@ Those that are built are described in [the control plane](../architecture/contro
   `komrade session list` and the picker say `unreachable`, and removing it takes no worktree along.
   While nothing runs in it, it holds up no removal of the directory around it, and whoever started it, as an issue does, gets a new one.
 - **The session commands of the CLI use these operations**, and stop when no daemon runs.
+  A daemon that is older than the command is said to be so, before anything happens.
+  One that gave no answer is told apart from one that does not run: what I asked may have been done.
   The picker works on the records and on tmux itself, until [step A6](../plan.md#a6-the-clients) is done.
-- **`end-session` leaves the directory**, unless it is asked to remove the worktree that was made for the session.
-  `komrade session rm` asks that. It removes the worktree that was made for the session, and leaves a directory that the session was handed.
+- **`end-session` leaves the directory.**
+  `komrade session rm` asks for the worktree to go too, with `end-session-with-worktree`: it removes the worktree that was made for the session, and leaves a directory that the session was handed.
   It leaves the worktree of a session that is in a workspace too, as one is whose worktree I adopted, and so does the picker's `d` on a session: only the session ends.
 - **`komrade stop` in a workspace whose worktree I adopted removes the workspace too.**
   The session ends and the worktree goes, after a question when work would be lost, and the other sessions of the workspace end as well.
   Tom decided it on 2026-12-23.
+  When the workspace holds more by the time I agreed than the question said, I am asked again.
+  When its workspace cannot be ended because the daemon does not know it, it names `komrade session rm`, which ends the session alone.
   In a worktree that nobody adopted it removes the session and its worktree, as before.
 - **A worktree is not removed with its session while another session lives in it.**
   `komrade session rm` and `komrade stop` refuse, with `--force` too, and say which sessions are there.

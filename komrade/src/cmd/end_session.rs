@@ -4,7 +4,7 @@
 use komrade_machine::prelude::*;
 use komrade_pty::PtyName;
 use komrade_sessions_client::{
-    Caller, EndSession, EndSessionError, RemovedWorktree, Session, WorkToLose,
+    Caller, EndSession, EndSessionError, EndSessionWithWorktree, Session, WorkToLose,
 };
 use komrade_tmux::PopupAnswer;
 
@@ -44,18 +44,20 @@ pub async fn end_with_worktree(
     caller: Option<Caller>,
     when: WhenWorkIsLost,
 ) -> Result<Outcome, CmdError> {
-    let send = async |worktree| {
-        let end = EndSession {
+    let send = async |lose| {
+        let end = EndSessionWithWorktree {
             id: session.id.clone(),
             caller: caller.clone(),
-            worktree,
+            lose,
         };
-        let sent = daemon.patient_sessions().end_session(end).await;
+        let sent = daemon
+            .patient_sessions()
+            .end_session_with_worktree(end)
+            .await;
         sent.map_err(|error| daemon.unsent(&error))
     };
-    let agreeing_to = |lose| Some(RemovedWorktree { lose });
 
-    let mut ended = send(agreeing_to(None)).await?;
+    let mut ended = send(None).await?;
     if let Err(EndSessionError::WorkWouldBeLost { lose, .. }) = &ended {
         let holds = held(lose);
         match &when {
@@ -81,7 +83,7 @@ pub async fn end_with_worktree(
                 ))
             }
         }
-        ended = send(agreeing_to(Some((**lose).clone()))).await?;
+        ended = send(Some((**lose).clone())).await?;
         if let Err(EndSessionError::WorkWouldBeLost { lose, .. }) = &ended {
             bail!(CmdError::failed(format!(
                 "The session goes on: something else turned up meanwhile. Its worktree holds\n{}",
@@ -92,7 +94,12 @@ pub async fn end_with_worktree(
     match ended {
         Ok(_) => Ok(Outcome::Ended),
         Err(EndSessionError::WorktreeStays { reason, .. }) if when == WhenWorkIsLost::LoseIt => {
-            match send(None).await? {
+            let end = EndSession {
+                id: session.id.clone(),
+                caller,
+            };
+            let ended = daemon.sessions().end_session(end).await;
+            match ended.map_err(|error| daemon.unsent(&error))? {
                 Ok(_) => Ok(Outcome::WorktreeStays { reason }),
                 Err(refused) => bail!(CmdError::failed(refused.to_string())),
             }
@@ -158,9 +165,36 @@ fn held(lose: &WorkToLose) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use komrade_sessions_client::NestedRepository;
+    use komrade_sessions_client::{NestedRepository, Place, TerminalState, Timestamp};
 
     use super::*;
+    use crate::cmd::local_daemon::tests::{OlderDaemon, at};
+
+    #[tokio::test]
+    async fn an_older_daemon_ends_no_session_whose_worktree_is_to_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let older = OlderDaemon::default();
+        let _server = older.listen(&socket);
+        let session = Session {
+            id: "a1b2c3d4".into(),
+            place: Place::Free,
+            name: "login".to_owned(),
+            terminal: "login".to_owned(),
+            state: TerminalState::Live,
+            directory: "/git/login".into(),
+            branch: Some("login".to_owned()),
+            prompt: None,
+            started_at: Timestamp::UNIX_EPOCH,
+        };
+
+        let daemon = ControlPlane::at(at(&socket)).unwrap();
+        let ended = end_with_worktree(&daemon, &session, None, WhenWorkIsLost::LoseIt).await;
+
+        let said = ended.unwrap_err().to_string();
+        assert!(said.starts_with("The daemon is older"), "{said}");
+        assert!(older.asked().is_empty());
+    }
 
     #[test]
     fn everything_that_would_be_lost_is_said() {

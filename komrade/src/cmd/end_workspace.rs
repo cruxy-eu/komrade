@@ -1,15 +1,16 @@
 //! Archiving and removing a workspace: first with no consent, and once more with what I agreed to lose.
 
+use komrade_control_client::SendError;
 use komrade_machine::prelude::*;
 use komrade_tmux::PopupAnswer;
 use komrade_workspaces_client::{
     ArchiveWorkspace, Caller, Consent, EndWorkspaceError, Ended, NestedWork, RemoveWorkspace,
-    ToGiveUp, WorkspaceAddress,
+    ToGiveUp, Unknown, WorkspaceAddress,
 };
 
 use crate::cmd::CmdError;
 use crate::cmd::local_daemon::ControlPlane;
-use crate::cmd::stop_ask::ask_in_popup;
+use crate::cmd::stop_ask::{WHAT_GOES, ask_in_popup};
 use crate::cmd::tmux::Here;
 use crate::prompt;
 
@@ -53,71 +54,126 @@ pub enum Outcome {
     Spared,
     /// It is the clone itself, which stays with every branch in it.
     IsClone,
+    /// The daemon does not know it, or does not know its workspaces: this says why.
+    NotKnown {
+        reason: String,
+    },
 }
 
-/// Ends `workspace`, and asks as `when` says before anything is lost.
+/// Ends `workspace`, and asks as `when` says before anything is lost: again when it holds more by the time I agreed.
 pub async fn end_workspace(
     daemon: &ControlPlane,
     workspace: &WorkspaceAddress,
     how: &How,
     when: WhenSomethingIsLost,
 ) -> Result<Outcome, CmdError> {
-    let to_give_up = match send(daemon, workspace, how, Consent::default()).await? {
-        Ok(ended) => return Ok(Outcome::Ended(Box::new(ended))),
-        Err(EndWorkspaceError::IsClone { .. }) => return Ok(Outcome::IsClone),
-        Err(EndWorkspaceError::ConsentNeeded { to_give_up, .. }) => to_give_up,
-        Err(refused) => bail!(CmdError::failed(refused.to_string())),
+    let mut to_give_up = match send(daemon, workspace, how, Consent::default()).await? {
+        Said::Is(outcome) => return Ok(outcome),
+        Said::Holds(to_give_up) => to_give_up,
     };
-    let holds = losses(&to_give_up);
-    let agreed = match when {
-        WhenSomethingIsLost::LoseIt => true,
-        WhenSomethingIsLost::AskInTerminal => prompt::confirm(&format!(
-            "The workspace `{workspace}` still holds\n{}\nIt is lost once the workspace is {}. Go on?",
-            bullets(&holds),
-            how.done()
-        )),
-        WhenSomethingIsLost::AskInPopup { here } => {
-            match ask_in_popup(
-                &here.terminal,
-                &format!("the workspace `{workspace}`"),
-                &holds,
-            ) {
-                Ok(PopupAnswer::Yes) => true,
-                Ok(PopupAnswer::No) => false,
-                Ok(PopupAnswer::NobodyToAsk) => {
-                    bail!(unasked(
-                        workspace,
-                        how,
-                        &holds,
-                        "nobody is looking to answer"
-                    ))
-                }
-                Err(error) => bail!(unasked(workspace, how, &holds, &error.to_string())),
+    if !matches!(when, WhenSomethingIsLost::LoseIt) {
+        loop {
+            if !is_agreed(workspace, how, &when, &losses(&to_give_up))? {
+                return Ok(Outcome::Spared);
+            }
+            // Consent names paths and not what is there, so what came while I read the question is looked for first.
+            match send(daemon, workspace, how, Consent::default()).await? {
+                Said::Is(outcome) => return Ok(outcome),
+                Said::Holds(now) if covers(&to_give_up, &now) => break,
+                Said::Holds(now) => to_give_up = now,
             }
         }
-        WhenSomethingIsLost::Refuse => {
-            bail!(unasked(
-                workspace,
-                how,
-                &holds,
-                "there is no terminal to ask in"
-            ))
-        }
-    };
-    if !agreed {
-        return Ok(Outcome::Spared);
     }
     match send(daemon, workspace, how, consent_to(&to_give_up)).await? {
-        Ok(ended) => Ok(Outcome::Ended(Box::new(ended))),
-        Err(EndWorkspaceError::ConsentNeeded { to_give_up, .. }) => {
-            bail!(CmdError::failed(format!(
-                "The workspace `{workspace}` is not {}: something else turned up meanwhile. It holds\n{}",
-                how.done(),
-                bullets(&losses(&to_give_up))
-            )))
-        }
-        Err(refused) => bail!(CmdError::failed(refused.to_string())),
+        Said::Is(outcome) => Ok(outcome),
+        Said::Holds(to_give_up) => bail!(CmdError::failed(format!(
+            "The workspace `{workspace}` is not {}: something else turned up meanwhile. It holds\n{}",
+            how.done(),
+            bullets(&losses(&to_give_up))
+        ))),
     }
+}
+
+/// Whether I agree to lose what the workspace `holds`.
+fn is_agreed(
+    workspace: &WorkspaceAddress,
+    how: &How,
+    when: &WhenSomethingIsLost,
+    holds: &[String],
+) -> Result<bool, CmdError> {
+    let why_not = match when {
+        WhenSomethingIsLost::LoseIt => return Ok(true),
+        WhenSomethingIsLost::AskInTerminal => {
+            return Ok(prompt::confirm(&format!(
+                "The workspace `{workspace}` still holds\n{}\n{WHAT_GOES}\nIs it to be {}?",
+                bullets(holds),
+                how.done()
+            )));
+        }
+        WhenSomethingIsLost::AskInPopup { here } => {
+            let what = format!("the workspace `{workspace}`");
+            match ask_in_popup(&here.terminal, &what, holds) {
+                Ok(PopupAnswer::Yes) => return Ok(true),
+                Ok(PopupAnswer::No) => return Ok(false),
+                Ok(PopupAnswer::NobodyToAsk) => "nobody is looking to answer".to_owned(),
+                Err(error) => error.to_string(),
+            }
+        }
+        WhenSomethingIsLost::Refuse => "there is no terminal to ask in".to_owned(),
+    };
+    bail!(unasked(workspace, how, holds, &why_not))
+}
+
+/// Whether everything that a workspace holds `now` is among what I `agreed` to. Files and commits are only counted.
+fn covers(agreed: &ToGiveUp, now: &ToGiveUp) -> bool {
+    let work = now.work.iter().all(|now| {
+        agreed.work.iter().any(|it| {
+            it.path == now.path
+                && now.uncommitted <= it.uncommitted
+                && now.unpushed <= it.unpushed
+                && now.only_tagged <= it.only_tagged
+        })
+    });
+    let nested = now.nested.iter().all(|now| {
+        agreed.nested.iter().any(|it| {
+            it.path == now.path
+                && match (&it.work, &now.work) {
+                    (
+                        NestedWork::Read {
+                            uncommitted,
+                            unpushed,
+                            only_tagged,
+                        },
+                        NestedWork::Read {
+                            uncommitted: uncommitted_now,
+                            unpushed: unpushed_now,
+                            only_tagged: only_tagged_now,
+                        },
+                    ) => {
+                        uncommitted_now <= uncommitted
+                            && unpushed_now <= unpushed
+                            && only_tagged_now <= only_tagged
+                    }
+                    (NestedWork::NotRead { .. }, NestedWork::NotRead { .. }) => true,
+                    _ => false,
+                }
+        })
+    });
+    let among = |agreed: &[Unknown], now: &[Unknown]| {
+        let mut now = now.iter();
+        now.all(|now| agreed.iter().any(|it| it.path == now.path))
+    };
+    work && nested
+        && now.worktrees.iter().all(|it| agreed.worktrees.contains(it))
+        && among(&agreed.not_read, &now.not_read)
+        && among(&agreed.not_found, &now.not_found)
+}
+
+/// What the daemon said to a request to end a workspace.
+enum Said {
+    Is(Outcome),
+    /// It ends once I agree to give this up.
+    Holds(Box<ToGiveUp>),
 }
 
 async fn send(
@@ -125,13 +181,13 @@ async fn send(
     workspace: &WorkspaceAddress,
     how: &How,
     consent: Consent,
-) -> Result<std::result::Result<Ended, EndWorkspaceError>, CmdError> {
-    let workspace = workspace.clone();
+) -> Result<Said, CmdError> {
+    let of = workspace.clone();
     let workspaces = daemon.workspaces();
     let sent = match how {
         How::Archive { caller } => {
             let archive = ArchiveWorkspace {
-                workspace,
+                workspace: of,
                 consent,
                 caller: caller.clone(),
             };
@@ -139,14 +195,43 @@ async fn send(
         }
         How::Remove { caller } => {
             let remove = RemoveWorkspace {
-                workspace,
+                workspace: of,
                 consent,
                 caller: caller.clone(),
             };
             workspaces.remove_workspace(remove).await
         }
     };
-    sent.map_err(|error| daemon.unsent(&error).into())
+    let answer = match sent {
+        Ok(answer) => answer,
+        Err(error) => {
+            let said = daemon.unsent(&error);
+            return match error {
+                SendError::Unavailable { .. } | SendError::NotServed { .. } => {
+                    Ok(Said::Is(Outcome::NotKnown {
+                        reason: said.to_string(),
+                    }))
+                }
+                _ => Err(said.into()),
+            };
+        }
+    };
+    match answer {
+        Ok(ended) => Ok(Said::Is(Outcome::Ended(Box::new(ended)))),
+        Err(EndWorkspaceError::IsClone { .. }) => Ok(Said::Is(Outcome::IsClone)),
+        Err(EndWorkspaceError::ConsentNeeded { to_give_up, .. }) => Ok(Said::Holds(to_give_up)),
+        Err(
+            unknown @ (EndWorkspaceError::UnknownWorkspace { .. }
+            | EndWorkspaceError::NotLoaded { .. }
+            | EndWorkspaceError::Unavailable { .. }
+            | EndWorkspaceError::Unreadable { .. }
+            | EndWorkspaceError::OnOtherMachine { .. }
+            | EndWorkspaceError::NoDirectory { .. }),
+        ) => Ok(Said::Is(Outcome::NotKnown {
+            reason: format!("The workspace is not {}: {unknown}.", how.done()),
+        })),
+        Err(refused) => bail!(CmdError::failed(refused.to_string())),
+    }
 }
 
 fn unasked(workspace: &WorkspaceAddress, how: &How, holds: &[String], why: &str) -> CmdError {
@@ -241,9 +326,71 @@ fn consent_to(to_give_up: &ToGiveUp) -> Consent {
 
 #[cfg(test)]
 mod tests {
-    use komrade_workspaces_client::{NestedRepository, Unknown, WorkToLose};
+    use komrade_workspaces_client::{NestedRepository, WorkToLose};
 
     use super::*;
+    use crate::cmd::local_daemon::tests::{OlderDaemon, at};
+
+    fn holding(uncommitted: usize, unpushed: usize) -> ToGiveUp {
+        ToGiveUp {
+            work: vec![WorkToLose {
+                path: "/git/kp/authz".into(),
+                uncommitted,
+                unpushed,
+                only_tagged: 0,
+                merged: None,
+            }],
+            ..ToGiveUp::default()
+        }
+    }
+
+    #[test]
+    fn what_came_while_i_was_asked_is_not_agreed_to() {
+        let agreed = holding(2, 1);
+        let vendor = |work| ToGiveUp {
+            nested: vec![NestedRepository {
+                path: "/git/kp/authz/vendor".into(),
+                work,
+            }],
+            ..ToGiveUp::default()
+        };
+        let read = |unpushed| {
+            vendor(NestedWork::Read {
+                uncommitted: 0,
+                unpushed,
+                only_tagged: 0,
+            })
+        };
+        let not_read = vendor(NestedWork::NotRead {
+            not_read: "denied".into(),
+        });
+
+        assert!(covers(&agreed, &agreed));
+        assert!(covers(&agreed, &holding(1, 1)));
+        assert!(covers(&agreed, &ToGiveUp::default()));
+        assert!(!covers(&agreed, &holding(7, 1)));
+        assert!(!covers(&agreed, &holding(2, 2)));
+        assert!(!covers(&agreed, &read(0)));
+        assert!(covers(&read(1), &read(1)));
+        assert!(!covers(&read(1), &read(2)));
+        assert!(covers(&not_read, &not_read));
+        assert!(!covers(&read(1), &not_read));
+        assert!(!covers(&not_read, &read(0)));
+    }
+
+    #[tokio::test]
+    async fn a_daemon_whose_workspaces_are_not_there_does_not_know_the_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let _server = OlderDaemon::default().listen(&socket);
+        let daemon = ControlPlane::at(at(&socket)).unwrap();
+        let workspace = "kp/authz".parse().unwrap();
+
+        let how = How::Remove { caller: None };
+        let ended = end_workspace(&daemon, &workspace, &how, WhenSomethingIsLost::LoseIt).await;
+
+        assert!(matches!(ended, Ok(Outcome::NotKnown { .. })), "{ended:?}");
+    }
 
     #[test]
     fn everything_that_would_be_lost_is_said_and_nothing_else_is_agreed_to() {

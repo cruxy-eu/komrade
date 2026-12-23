@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Sessions;
 use crate::list::{Place, Session};
-use crate::made_worktree::{NewWorktree, RemovedWorktree, WorkToLose};
+use crate::made_worktree::{EndSessionWithWorktree, StartSessionInWorktree, WorkToLose};
 use crate::names::{ClientName, TerminalName};
 
 /// Every operation of the sessions, as the server reads it.
@@ -16,8 +16,10 @@ use crate::names::{ClientName, TerminalName};
 #[serde(tag = "operation", rename_all = "kebab-case")]
 pub enum SessionsOperation {
     StartSession(StartSession),
+    StartSessionInWorktree(StartSessionInWorktree),
     RenameSession(RenameSession),
     EndSession(EndSession),
+    EndSessionWithWorktree(EndSessionWithWorktree),
     PruneSessions(PruneSessions),
     StartTerminal(StartTerminal),
     StartShell(StartShell),
@@ -28,8 +30,10 @@ pub enum SessionsOperation {
 impl AnyOperation for SessionsOperation {
     const NAMES: &'static [&'static str] = &[
         StartSession::NAME,
+        StartSessionInWorktree::NAME,
         RenameSession::NAME,
         EndSession::NAME,
+        EndSessionWithWorktree::NAME,
         PruneSessions::NAME,
         StartTerminal::NAME,
         StartShell::NAME,
@@ -42,7 +46,7 @@ impl AnyOperation for SessionsOperation {
 ///
 /// `{ "operation": "start-session", "directory": "/home/tom/notes", "name": "notes" }`
 ///
-/// It makes no worktree unless it is asked for one, and nothing shows it: [`OpenTerminal`] does.
+/// It makes no worktree, and nothing shows it: [`OpenTerminal`] does.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartSession {
     /// An absolute path on the machine of the daemon.
@@ -57,12 +61,6 @@ pub struct StartSession {
     /// What it is started for, in my words. It is kept with the session, and nothing runs it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
-    /// Makes a worktree in the repository around `directory`, and starts the session there. The session is named after
-    /// that, so `place` and `name` are not set.
-    ///
-    /// It leaves with the old factory, in step D6 of the plan.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub worktree: Option<NewWorktree>,
 }
 
 impl Operation for StartSession {
@@ -89,7 +87,7 @@ impl Operation for RenameSession {
     type Error = RenameSessionError;
 }
 
-/// `end-session`: end the session `id`, with what runs in it. Its directory stays, unless `worktree` says otherwise.
+/// `end-session`: end the session `id`, with what runs in it. Its directory stays.
 /// Answered with the session as it was.
 ///
 /// `{ "operation": "end-session", "id": "a1b2c3d4" }`
@@ -99,12 +97,6 @@ pub struct EndSession {
     /// Who asks, when they are in a tmux session. When it is the one that ends, its clients go to the lobby first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caller: Option<Caller>,
-    /// Removes the worktree that was made for the session, before the session ends. A directory that it was handed
-    /// stays, and the worktree of a workspace is refused.
-    ///
-    /// It leaves with the old factory, in step D6 of the plan.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub worktree: Option<RemovedWorktree>,
 }
 
 /// Whoever ends a session from inside a tmux session, which they know and the daemon does not.

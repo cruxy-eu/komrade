@@ -23,13 +23,14 @@ use komrade_control_client::{ControlClient, LiveStream, SendError, StreamError};
 
 pub use komrade_control_api::StreamMessage;
 pub use komrade_sessions_api::{
-    Caller, ClientName, ClientNameError, EndSession, EndSessionError, KomradeName, Lobby,
-    NestedRepository, NewWorktree, OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions,
-    PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RemovedWorktree, RenameSession,
+    Caller, ClientName, ClientNameError, EndSession, EndSessionError, EndSessionWithWorktree,
+    KomradeName, Lobby, NestedRepository, OpenTerminal, OpenTerminalError, Opened, Place,
+    PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RenameSession,
     RenameSessionError, Screen, Session, SessionId, SessionList, SessionListChange, SessionName,
-    Sessions, StartSession, StartSessionError, StartShell, StartShellError, StartTerminal,
-    StartTerminalError, StartedShell, StartedTerminal, Terminal, TerminalName, TerminalNameError,
-    TerminalOf, TerminalOutcome, TerminalState, Timestamp, Window, WorkToLose, WorkspaceAddress,
+    Sessions, StartSession, StartSessionError, StartSessionInWorktree, StartShell, StartShellError,
+    StartTerminal, StartTerminalError, StartedShell, StartedTerminal, Terminal, TerminalName,
+    TerminalNameError, TerminalOf, TerminalOutcome, TerminalState, Timestamp, Window, WorkToLose,
+    WorkspaceAddress,
 };
 
 /// A client of the sessions, over a client of the control plane. A clone shares its connections.
@@ -52,19 +53,13 @@ impl SessionsClient {
         self.control.follow().await
     }
 
-    /// The sessions as they are now: the snapshot of the live state, after which the stream is closed.
+    /// The sessions as they are now.
     ///
     /// # Errors
     ///
-    /// [`StreamError`] when the live state could not be followed, or did not start with a snapshot.
+    /// As [`ControlClient::snapshot`] says: [`StreamError::Unreadable`] when the daemon is from before the list.
     pub async fn list(&self) -> exn::Result<SessionList, StreamError> {
-        let mut stream = self.follow().await?;
-        let first = stream.next().await;
-        stream.close().await;
-        match first? {
-            StreamMessage::Snapshot(snapshot) => Ok(snapshot.state),
-            _ => Err(StreamError::Unreadable.into()),
-        }
+        self.control.snapshot::<Sessions>().await
     }
 
     /// Starts a session in a directory that is there. Nothing shows it until it is opened.
@@ -77,6 +72,32 @@ impl SessionsClient {
         start: StartSession,
     ) -> exn::Result<Result<Session, StartSessionError>, SendError> {
         self.control.send(start).await
+    }
+
+    /// Makes a worktree and starts a session in it. The client of the control plane needs a request timeout as long as
+    /// that takes.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn start_session_in_worktree(
+        &self,
+        start: StartSessionInWorktree,
+    ) -> exn::Result<Result<Session, StartSessionError>, SendError> {
+        self.control.send(start).await
+    }
+
+    /// Removes the worktree that was made for a session, and ends the session. The client of the control plane needs a
+    /// request timeout as long as that takes.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn end_session_with_worktree(
+        &self,
+        end: EndSessionWithWorktree,
+    ) -> exn::Result<Result<Session, EndSessionError>, SendError> {
+        self.control.send(end).await
     }
 
     /// Gives a session another name in its place.

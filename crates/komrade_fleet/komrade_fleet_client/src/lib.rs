@@ -22,7 +22,7 @@
 //!
 //! It does none of its own: it calls `komrade_control_client`.
 
-use komrade_control_api::{Operation, StreamMessage};
+use komrade_control_api::Operation;
 use komrade_control_client::{
     ControlClient, SendError, StreamError, SubjectStream, SubjectStreamError,
 };
@@ -49,23 +49,14 @@ impl FleetClient {
         Self { control }
     }
 
-    /// The fleet directory as it is now: the snapshot of the live state, after which the stream is closed.
+    /// The fleet directory as it is now.
     ///
     /// # Errors
     ///
-    /// [`StreamError`] when the live state could not be followed, or did not start with a snapshot.
+    /// As [`ControlClient::snapshot`] says.
     pub async fn directory(&self) -> Result<Directory, StreamError> {
-        let mut stream = self
-            .control
-            .follow::<Fleet>()
-            .await
-            .map_err(|error| (*error).clone())?;
-        let first = stream.next().await.map_err(|error| (*error).clone());
-        stream.close().await;
-        match first? {
-            StreamMessage::Snapshot(snapshot) => Ok(snapshot.state),
-            _ => Err(StreamError::Unreadable),
-        }
+        let directory = self.control.snapshot::<Fleet>().await;
+        directory.map_err(|error| (*error).clone())
     }
 
     /// Declares a factory, with the daemon's machine as its hub.

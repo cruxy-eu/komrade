@@ -321,8 +321,8 @@ Built so far, in the feature `sessions`, which the CLI uses and the picker does 
 - `start-terminal`, `read-terminal` and `prune-sessions`.
 - `end-session` takes who asks, when they are in a tmux session: when that is the one that ends, its clients go to the lobby.
 - The live state says the branch, the prompt and the start of a session, and lists every tmux session that komrade did not start.
-- [The worktree of a session](architecture/control-plane.md#the-worktree-of-a-session): `start-session` makes one, and `end-session` removes it, over the `Checkouts` of the workspaces and never when it is a workspace.
-  Both are the field `worktree`, which leaves in [step D6](#d6-the-old-factory-leaves).
+- [The worktree of a session](architecture/control-plane.md#the-worktree-of-a-session): `start-session-in-worktree` makes one, and `end-session-with-worktree` removes it, over the `Checkouts` of the workspaces and never when it is a workspace.
+  Both leave in [step D6](#d6-the-old-factory-leaves).
 
 Built so far, in the feature `fleet`:
 
@@ -489,7 +489,7 @@ Delivers:
 
 - `komrade-factory`, `komrade-orchestrator`, `komrade-issue`, `komrade-workflow`, `komrade-counter`, `komrade-agent` and `komrade-store-sqlite` are removed, with `--orchestrator`, `/api/issues`, and `komrade-api-spec`, `komrade-api-server` and `komrade-api-client`, which served nothing else since [step A6](#a6-the-clients).
 - The last git parts of `komrade_machine` are deleted: making a worktree for a session, and removing it with the session, which the old factory still does until here.
-- The field `worktree` of `start-session` and of `end-session` is removed, with their errors, and with what the daemon does for them.
+- `start-session-in-worktree` and `end-session-with-worktree` are removed, with their errors, and with what the daemon does for them.
   `komrade session start` starts a session where I am, and `komrade session rm` ends one, and neither makes nor removes a worktree.
 
 Depends on: D2.

@@ -148,8 +148,7 @@ Built today, on today's sessions, where a session is a worktree with its tmux se
   Before the session ends, every client that shows it is switched to the lobby, `komrade-lobby`, a tmux session komrade owns, so the terminal stays open.
   Removing a session from anywhere else sends nobody to the lobby.
   Ending a session through the daemon drops me there too, when the request says that I am in that session.
-  So does removing the workspace I am in.
-  Archiving it does not yet: my client goes with its session.
+  So does removing or archiving the workspace I am in.
 - **The lobby says which workspaces are unfinished**, on a line above the picker: each that was not made, archived or removed, with the reason, and then each that komrade is at.
   `komrade stop` ends with its tmux session, before the worktrees go, so nothing else would tell me that one stayed.
   The line follows the daemon, is gone when nothing is unfinished, and is cut off where the window ends: `komrade workspace list` says all of it.

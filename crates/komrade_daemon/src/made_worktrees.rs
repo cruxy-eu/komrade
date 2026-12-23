@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use komrade_machine::{Client, Context, StartSessionError, StartSessionOpts};
+use komrade_machine::{Client, Context, MadeWorktree, StartSessionError, StartSessionOpts};
 use komrade_session::{Place, Session, SessionId, Sessions};
 use komrade_sessions_api::{self as api, EndSessionError};
 use komrade_workspaces::{
@@ -32,28 +32,38 @@ pub(crate) struct MadeWorktrees<C: Context, K> {
     pub(crate) checkouts: K,
 }
 
+/// A worktree that was made for a session, which did not start yet.
+pub(crate) struct WorktreeForSession<C: Context> {
+    client: Client<C>,
+    made: MadeWorktree,
+}
+
+impl<C: Context> WorktreeForSession<C> {
+    /// Starts the session in it.
+    pub(crate) async fn start(self) -> Result<SessionId, api::StartSessionError> {
+        let started = self.client.start_in_worktree(self.made).await;
+        started.map(|started| started.session.id).map_err(|error| {
+            api::StartSessionError::NotStarted {
+                reason: error.to_string(),
+            }
+        })
+    }
+}
+
 impl<C: Context, K: Checkouts> MadeWorktrees<C, K> {
-    /// Makes a worktree in the repository around `directory`, and starts a session there.
-    pub(crate) async fn start(
+    /// Makes a worktree in the repository around the directory that `start` names. No session starts yet.
+    pub(crate) fn make(
         &self,
-        start: api::StartSession,
-        worktree: api::NewWorktree,
-    ) -> Result<SessionId, api::StartSessionError> {
-        let api::StartSession {
+        start: api::StartSessionInWorktree,
+    ) -> Result<WorktreeForSession<C>, api::StartSessionError> {
+        let api::StartSessionInWorktree {
             directory,
-            place,
-            name,
             prompt,
-            worktree: _,
+            branch,
         } = start;
         let not_made = |reason: String| api::StartSessionError::WorktreeNotMade { reason };
-        if place.is_some() || name.is_some() {
-            return Err(not_made(
-                "the session is named after it, so no place and no name can be set".to_owned(),
-            ));
-        }
         let prompt = prompt.unwrap_or_default();
-        if prompt.trim().is_empty() && worktree.branch.is_none() {
+        if prompt.trim().is_empty() && branch.is_none() {
             return Err(not_made(
                 "its branch is named after the prompt, and there is none".to_owned(),
             ));
@@ -73,22 +83,19 @@ impl<C: Context, K: Checkouts> MadeWorktrees<C, K> {
         let client = (self.client_in)(repository).map_err(&not_made)?;
 
         let mut opts = StartSessionOpts::default().cwd(repository);
-        if let Some(branch) = worktree.branch {
+        if let Some(branch) = branch {
             opts = opts.branch(branch);
         }
-        let started = client.start_session(&prompt, opts).await;
-        started
-            .map(|started| started.session.id)
-            .map_err(|error| match error {
-                StartSessionError::WorktreeFailed { reason } => not_made(reason),
-                StartSessionError::GitRequired => not_made(format!(
-                    "git cannot read the repository `{}`",
-                    repository.display()
-                )),
-                other => api::StartSessionError::NotStarted {
-                    reason: other.to_string(),
-                },
-            })
+        let made = client.make_worktree(&prompt, opts);
+        let made = made.map_err(|error| match error {
+            StartSessionError::WorktreeFailed { reason } => not_made(reason),
+            StartSessionError::GitRequired => not_made(format!(
+                "git cannot read the repository `{}`",
+                repository.display()
+            )),
+            other => not_made(other.to_string()),
+        })?;
+        Ok(WorktreeForSession { client, made })
     }
 
     /// Removes the worktree that was made for `session`, when nothing is lost with it but what was `agreed` to.
@@ -467,23 +474,23 @@ mod tests {
         MachineSessions::new(machine, Arc::new(client_in), GitCheckouts)
     }
 
-    fn start(directory: PathBuf, prompt: &str, branch: Option<&str>) -> api::StartSession {
-        api::StartSession {
+    fn start(
+        directory: PathBuf,
+        prompt: &str,
+        branch: Option<&str>,
+    ) -> api::StartSessionInWorktree {
+        api::StartSessionInWorktree {
             directory,
-            place: None,
-            name: None,
             prompt: Some(prompt.to_owned()),
-            worktree: Some(api::NewWorktree {
-                branch: branch.map(Into::into),
-            }),
+            branch: branch.map(Into::into),
         }
     }
 
-    fn end(id: &SessionId, lose: Option<api::WorkToLose>) -> api::EndSession {
-        api::EndSession {
+    fn end(id: &SessionId, lose: Option<api::WorkToLose>) -> api::EndSessionWithWorktree {
+        api::EndSessionWithWorktree {
             id: id.clone(),
             caller: None,
-            worktree: Some(api::RemovedWorktree { lose }),
+            lose,
         }
     }
 
@@ -494,22 +501,26 @@ mod tests {
         let sessions = sessions_in(dir.path()).next_to(with_no_factory());
 
         let started = sessions
-            .start(start(main.join("src"), "the login", Some("feature/login")))
+            .start_in_worktree(start(main.join("src"), "the login", Some("feature/login")))
             .await
             .unwrap();
         let worktree = started.directory.clone();
         std::fs::write(worktree.join("notes"), "").unwrap();
         // The commit of a repository with no remote is on none.
         let Err(EndSessionError::WorkWouldBeLost { lose, .. }) =
-            sessions.end(end(&started.id, None)).await
+            sessions.end_with_worktree(end(&started.id, None)).await
         else {
             panic!("the work would be lost");
         };
         std::fs::write(worktree.join("more"), "").unwrap();
-        let more = sessions.end(end(&started.id, Some((*lose).clone()))).await;
+        let more = sessions
+            .end_with_worktree(end(&started.id, Some((*lose).clone())))
+            .await;
         std::fs::remove_file(worktree.join("more")).unwrap();
         let was_there = worktree.is_dir();
-        let ended = sessions.end(end(&started.id, Some((*lose).clone()))).await;
+        let ended = sessions
+            .end_with_worktree(end(&started.id, Some((*lose).clone())))
+            .await;
 
         assert_eq!(worktree, main.with_file_name("feature-login"));
         assert_eq!(started.branch.as_deref(), Some("feature/login"));
@@ -541,7 +552,7 @@ mod tests {
         mounted.review.get_or_init(|| review_with(feed.clone()));
         let sessions = sessions_in(dir.path()).next_to(mounted);
         let started = sessions
-            .start(start(main, "the login", Some("login")))
+            .start_in_worktree(start(main, "the login", Some("login")))
             .await
             .unwrap();
         let worktree = started.directory.clone();
@@ -559,7 +570,7 @@ mod tests {
             };
             feed.merge(change, merged);
         };
-        let lost = async || match sessions.end(end(&started.id, None)).await {
+        let lost = async || match sessions.end_with_worktree(end(&started.id, None)).await {
             Err(EndSessionError::WorkWouldBeLost { lose, .. }) => (lose.uncommitted, lose.unpushed),
             other => panic!("the work would be lost: {other:?}"),
         };
@@ -571,13 +582,70 @@ mod tests {
         std::fs::write(worktree.join("notes"), "").unwrap();
         let with_a_file = lost().await;
         std::fs::remove_file(worktree.join("notes")).unwrap();
-        let ended = sessions.end(end(&started.id, None)).await;
+        let ended = sessions.end_with_worktree(end(&started.id, None)).await;
 
         assert_eq!(not_merged, (0, 1));
         assert_eq!(merged_elsewhere, (0, 1));
         assert_eq!(with_a_file, (1, 0));
         assert!(ended.is_ok(), "{ended:?}");
         assert!(!worktree.exists());
+    }
+
+    #[tokio::test]
+    async fn other_sessions_open_while_a_worktree_goes_and_none_starts_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = repository(dir.path());
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        let mounted = with_no_factory();
+        let feed = MemoryFeed::new(forge(), []);
+        mounted.review.get_or_init(|| review_with(feed.clone()));
+        let sessions = Arc::new(sessions_in(dir.path()).next_to(mounted));
+        let plain = |directory| api::StartSession {
+            directory,
+            place: None,
+            name: None,
+            prompt: None,
+        };
+        let other = sessions.start(plain(elsewhere)).await.unwrap();
+        let going = sessions
+            .start_in_worktree(start(main, "the login", Some("login")))
+            .await
+            .unwrap();
+        let origin = "git@example.com:acme/widgets.git";
+        git(&going.directory, &["remote", "add", "origin", origin]);
+        // The forge keeps it waiting, as a slow disk would.
+        feed.hold_answers();
+        let ending = tokio::spawn({
+            let (sessions, end) = (Arc::clone(&sessions), end(&going.id, None));
+            async move { sessions.end_with_worktree(end).await }
+        });
+        while feed.asked_after().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+
+        let open = sessions.open(api::OpenTerminal {
+            of: api::TerminalOf::Session { id: other.id },
+            client: None,
+        });
+        let opened = open.await;
+        let in_it = sessions.start(plain(going.directory.clone())).await;
+        let was_ending = !ending.is_finished();
+        feed.answer();
+        let refused = ending.await.unwrap();
+        let once_it_stays = sessions.start(plain(going.directory)).await;
+
+        assert_eq!(opened, Ok(api::Opened::Shown));
+        assert!(matches!(
+            in_it,
+            Err(api::StartSessionError::DirectoryUnusable { .. })
+        ));
+        assert!(was_ending);
+        assert!(matches!(
+            refused,
+            Err(EndSessionError::WorkWouldBeLost { .. })
+        ));
+        assert!(once_it_stays.is_ok(), "{once_it_stays:?}");
     }
 
     /// A forge that never answers.
@@ -617,12 +685,12 @@ mod tests {
         let main = repository(dir.path());
         let sessions = sessions_in(dir.path()).next_to(with_no_factory());
         let started = sessions
-            .start(start(main, "the login", Some("login")))
+            .start_in_worktree(start(main, "the login", Some("login")))
             .await
             .unwrap();
         let nested = repository(&started.directory);
 
-        let refused = sessions.end(end(&started.id, None)).await;
+        let refused = sessions.end_with_worktree(end(&started.id, None)).await;
 
         assert!(matches!(
             refused,
@@ -638,11 +706,11 @@ mod tests {
         let main = repository(dir.path());
         let sessions = sessions_in(dir.path());
         let started = sessions
-            .start(start(main, "the login", Some("login")))
+            .start_in_worktree(start(main, "the login", Some("login")))
             .await
             .unwrap();
 
-        let refused = sessions.end(end(&started.id, None)).await;
+        let refused = sessions.end_with_worktree(end(&started.id, None)).await;
 
         assert!(matches!(
             refused,
@@ -658,17 +726,12 @@ mod tests {
         let sessions = sessions_in(dir.path());
         let elsewhere = dir.path().join("elsewhere");
         std::fs::create_dir(&elsewhere).unwrap();
-        let placed = api::StartSession {
-            place: Some(api::Place::Free),
-            ..start(main.clone(), "the login", None)
-        };
 
         for refused in [
             start(elsewhere, "the login", None),
             start(main.clone(), " ", None),
-            placed,
         ] {
-            let not_made = sessions.start(refused).await;
+            let not_made = sessions.start_in_worktree(refused).await;
             assert!(matches!(
                 not_made,
                 Err(api::StartSessionError::WorktreeNotMade { .. })

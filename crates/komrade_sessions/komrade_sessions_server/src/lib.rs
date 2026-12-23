@@ -39,11 +39,12 @@ use komrade_control_api::{Revision, RunId, Snapshot};
 use komrade_control_server::{FeatureServer, Publisher, Reply, SnapshotError};
 use komrade_kernel::SessionId;
 use komrade_sessions_api::{
-    Caller, EndSession, EndSessionError, OpenTerminal, OpenTerminalError, Opened, Place,
-    PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RenameSession,
-    RenameSessionError, Screen, Session, SessionList, SessionListChange, Sessions,
-    SessionsOperation, StartSession, StartSessionError, StartShell, StartShellError, StartTerminal,
-    StartTerminalError, StartedShell, StartedTerminal, Terminal, TerminalName, WorkspaceAddress,
+    Caller, EndSession, EndSessionError, EndSessionWithWorktree, OpenTerminal, OpenTerminalError,
+    Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError,
+    RenameSession, RenameSessionError, Screen, Session, SessionList, SessionListChange, Sessions,
+    SessionsOperation, StartSession, StartSessionError, StartSessionInWorktree, StartShell,
+    StartShellError, StartTerminal, StartTerminalError, StartedShell, StartedTerminal, Terminal,
+    TerminalName, WorkspaceAddress,
 };
 use tokio::task::JoinHandle;
 
@@ -85,13 +86,15 @@ pub enum TerminalsSeen {
     NotListed,
 }
 
+/// Why a context that makes no worktree makes and removes none.
+const MAKES_NO_WORKTREE: &str = "no worktree is made for a session here";
+
 /// The sessions of a machine, as the feature reaches them.
 pub trait SessionsContext: Send + Sync + 'static {
     /// The sessions as they are now.
     fn list(&self) -> impl Future<Output = Result<SessionsSeen, ListSessionsError>> + Send;
 
-    /// Starts a session in a directory that is there, or in the worktree that it makes when it is asked for one.
-    /// Nothing shows it.
+    /// Starts a session in a directory that is there. Nothing shows it.
     ///
     /// # Errors
     ///
@@ -100,6 +103,20 @@ pub trait SessionsContext: Send + Sync + 'static {
         &self,
         start: StartSession,
     ) -> impl Future<Output = Result<Session, StartSessionError>> + Send;
+
+    /// Makes a worktree and starts a session in it. A context that makes none refuses.
+    ///
+    /// # Errors
+    ///
+    /// The case of [`StartSessionError`] that kept it from being started.
+    fn start_in_worktree(
+        &self,
+        _start: StartSessionInWorktree,
+    ) -> impl Future<Output = Result<Session, StartSessionError>> + Send {
+        std::future::ready(Err(StartSessionError::WorktreeNotMade {
+            reason: MAKES_NO_WORKTREE.to_owned(),
+        }))
+    }
 
     /// Gives a session another name in its place.
     ///
@@ -111,14 +128,29 @@ pub trait SessionsContext: Send + Sync + 'static {
         rename: RenameSession,
     ) -> impl Future<Output = Result<Session, RenameSessionError>> + Send;
 
-    /// Ends a session, and returns it as it was. Its directory stays, unless its worktree is to go with it. When the
-    /// caller is in the terminal that ends, its clients go to the lobby first.
+    /// Ends a session, and returns it as it was. Its directory stays. When the caller is in the terminal that ends, its
+    /// clients go to the lobby first.
     ///
     /// # Errors
     ///
     /// The case of [`EndSessionError`] that kept it from being ended.
     fn end(&self, end: EndSession)
     -> impl Future<Output = Result<Session, EndSessionError>> + Send;
+
+    /// Removes the worktree that was made for a session, and then ends the session as [`end`](Self::end) does. A context
+    /// that makes no worktree refuses.
+    ///
+    /// # Errors
+    ///
+    /// The case of [`EndSessionError`] that kept it from being ended.
+    fn end_with_worktree(
+        &self,
+        _end: EndSessionWithWorktree,
+    ) -> impl Future<Output = Result<Session, EndSessionError>> + Send {
+        std::future::ready(Err(EndSessionError::NotEnded {
+            reason: MAKES_NO_WORKTREE.to_owned(),
+        }))
+    }
 
     /// Forgets those of the sessions `ids` whose directory is gone still, and returns them as they were.
     ///
@@ -362,6 +394,12 @@ impl<C: SessionsContext, T: Ticks> FeatureServer for SessionsServer<C, T> {
         let reply = match operation {
             SessionsOperation::StartSession(start) => {
                 Reply::of::<StartSession>(context.start(start).await)
+            }
+            SessionsOperation::StartSessionInWorktree(start) => {
+                Reply::of::<StartSessionInWorktree>(context.start_in_worktree(start).await)
+            }
+            SessionsOperation::EndSessionWithWorktree(end) => {
+                Reply::of::<EndSessionWithWorktree>(context.end_with_worktree(end).await)
             }
             SessionsOperation::RenameSession(rename) => {
                 Reply::of::<RenameSession>(context.rename(rename).await)

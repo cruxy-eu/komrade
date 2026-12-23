@@ -2,10 +2,11 @@ use crate::cmd::CmdError;
 use crate::cmd::end_session::{self, WhenWorkIsLost, end_with_worktree};
 use crate::cmd::end_workspace::{How, Outcome, WhenSomethingIsLost, end_workspace};
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
+use crate::cmd::sessions::short_id;
 use crate::cmd::tmux::Here;
 use clap::Args;
 use komrade_machine::prelude::*;
-use komrade_sessions_client::{EndSession, Place};
+use komrade_sessions_client::{EndSession, Place, Session};
 
 /// Arguments for the stop command.
 #[derive(Args)]
@@ -58,6 +59,9 @@ pub async fn stop(args: StopArgs) -> Result<(), CmdError> {
                 spared();
                 return Ok(());
             }
+            Outcome::NotKnown { reason } => {
+                bail!(CmdError::failed(only_the_session(&reason, &session)))
+            }
             // The clone stays, and the session alone ends.
             Outcome::IsClone => {}
         }
@@ -86,7 +90,6 @@ pub async fn stop(args: StopArgs) -> Result<(), CmdError> {
         .end_session(EndSession {
             id: session.id,
             caller: Some(here.of_sessions()?),
-            worktree: None,
         })
         .await
         .map_err(|error| daemon.unsent(&error))?;
@@ -97,6 +100,14 @@ pub async fn stop(args: StopArgs) -> Result<(), CmdError> {
     Ok(())
 }
 
+/// How I get out of a session whose workspace cannot be removed, for `reason`.
+fn only_the_session(reason: &str, session: &Session) -> String {
+    format!(
+        "{reason}\nThe session goes on. `komrade session rm {}` ends it alone, and leaves the worktree.",
+        short_id(session)
+    )
+}
+
 /// Seldom seen: the tmux session this runs in has ended by now.
 fn stopped_as(terminal: &str) {
     println!("Komrade, the session `{terminal}` is stopped. ☭");
@@ -104,4 +115,34 @@ fn stopped_as(terminal: &str) {
 
 fn spared() {
     println!("The session is spared, Komrade. Its work stays where it is.");
+}
+
+#[cfg(test)]
+mod tests {
+    use komrade_sessions_client::{TerminalState, Timestamp};
+
+    use super::*;
+
+    #[test]
+    fn when_the_workspace_is_not_known_the_way_to_end_the_session_alone_is_named() {
+        let session = Session {
+            id: "a1b2c3d4".into(),
+            place: Place::Free,
+            name: "claude".to_owned(),
+            terminal: "kp/authz/claude".to_owned(),
+            state: TerminalState::Live,
+            directory: "/git/kp/authz".into(),
+            branch: None,
+            prompt: None,
+            started_at: Timestamp::UNIX_EPOCH,
+        };
+
+        let said = only_the_session("The workspaces do not run.", &session);
+
+        assert!(said.starts_with("The workspaces do not run."), "{said}");
+        assert!(
+            said.contains(&format!("komrade session rm {}", short_id(&session))),
+            "{said}"
+        );
+    }
 }

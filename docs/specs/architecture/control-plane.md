@@ -295,7 +295,7 @@ The app and the daemon are installed together, and one can still be older than t
 | `501` for an operation | It says that the daemon does not serve it yet, and goes on. |
 | `501` for the stream | It says that the daemon does not serve the feature. |
 | `501` for the stream of a subject | It says that the daemon does not serve that kind of subject yet, and shows what the live stream of the feature gives it. |
-| A message or a key it does not know | It ignores the key. A message it cannot read ends the stream with an error that says the daemon is newer. |
+| A message or a key it does not know | It ignores the key. A message it cannot read ends the stream with an error that says the daemon is of another version. |
 
 ## Over the mesh
 
@@ -876,6 +876,8 @@ The live state is the sessions of the machine, sorted by ID, and next to them ev
 }
 ```
 
+A daemon from before this state sends `{}`, which is no list: a client says that the daemon is older, and never that there is no session.
+
 A `place` is a `workspace`, a `home` or `free`.
 The `state` is `live`, `down`, `gone` (its directory is gone), `unreachable` (it does not run, and its directory cannot be looked at, so its disk may be missing) or `unknown` (tmux could not be asked).
 The `name` of a session with no name of its own is what its tmux session is called.
@@ -896,9 +898,9 @@ A change that the CLI, the picker or tmux made without the daemon comes five sec
 
 | Operation | Takes | Refuses with |
 |---|---|---|
-| `start-session` | A `directory` that is there, as an absolute path. Its `place`: when it is left out or `free`, whose the directory is, so a session is free only in a directory of no place. Its `name`, `terminal` when it is left out, with a number when that is taken. The `prompt` it is started for, when there is one. A [`worktree`](#the-worktree-of-a-session) to make for it. | `directory-unusable`, `not-started`, `worktree-not-made` |
+| `start-session` | A `directory` that is there, as an absolute path. Its `place`: when it is left out or `free`, whose the directory is, so a session is free only in a directory of no place. Its `name`, `terminal` when it is left out, with a number when that is taken. The `prompt` it is started for, when there is one. | `directory-unusable`, `not-started` |
 | `rename-session` | The `id` and the new `name`. Its tmux session is renamed with it, also while it runs. | `unknown-session`, `name-taken`, `not-renamed` |
-| `end-session` | The `id`, and the `caller` when they are in a tmux session. The directory stays, unless its [`worktree`](#the-worktree-of-a-session) is to go. | `unknown-session`. `not-ended` when it could not be forgotten: it runs on. `terminal-left` when its tmux session did not end: the session stays, and can be ended again. `terminal-left-forgotten` when it could not be kept then either. With `worktree`: `work-would-be-lost`, `in-workspace`, `holds-sessions`, `worktree-stays` |
+| `end-session` | The `id`, and the `caller` when they are in a tmux session. The directory stays. | `unknown-session`. `not-ended` when it could not be forgotten: it runs on. `terminal-left` when its tmux session did not end: the session stays, and can be ended again. `terminal-left-forgotten` when it could not be kept then either. |
 | `prune-sessions` | The `ids` of the sessions that I saw as `gone` in the live state. It forgets those whose directory is gone still, and ends the tmux session of each that still runs. It leaves out the others, and prunes none that became gone since. | `not-pruned`, with the IDs of those that were `pruned` before one could not be forgotten or its tmux session did not end. That one stays |
 
 ```json
@@ -922,19 +924,23 @@ The daemon reads the time that the lobby greets by from its own clock, because t
 
 #### The worktree of a session
 
-`start-session` and `end-session` take the field `worktree`, by which a worktree is made for a session and goes with it.
-Both fields leave with the old factory, in [step D6](../plan.md#d6-the-old-factory-leaves): a worktree is a workspace then, and has the [operations of workspaces](#the-operations-of-workspaces).
+Two operations make a worktree for a session and let it go with it: `start-session-in-worktree` and `end-session-with-worktree`.
+Both leave with the old factory, in [step D6](../plan.md#d6-the-old-factory-leaves): a worktree is a workspace then, and has the [operations of workspaces](#the-operations-of-workspaces).
+They are operations of their own and no field of `start-session` and `end-session`: an older daemon refuses an operation that it does not know, and it leaves out a field without a word.
 
 ```json
-{ "operation": "start-session", "directory": "/home/me/git/komrade/main", "prompt": "fix the inbox", "worktree": { "branch": "fix/inbox" } }
-{ "operation": "end-session", "id": "a1b2c3d4", "worktree": {} }
-{ "operation": "end-session", "id": "a1b2c3d4", "worktree": { "lose": { "uncommitted": 2, "unpushed": 1, "only_tagged": 0, "head": "1a2b3c" } } }
+{ "operation": "start-session-in-worktree", "directory": "/home/me/git/komrade/main", "prompt": "fix the inbox", "branch": "fix/inbox" }
+{ "operation": "end-session-with-worktree", "id": "a1b2c3d4" }
+{ "operation": "end-session-with-worktree", "id": "a1b2c3d4", "lose": { "uncommitted": 2, "unpushed": 1, "only_tagged": 0, "head": "1a2b3c" } }
 ```
 
-`start-session` makes the worktree next to the checkout around `directory`.
-Its branch is named after the `prompt` when `branch` is left out, and `place` and `name` are not set, because the session is named after its worktree.
+`start-session-in-worktree` makes the worktree next to the checkout around `directory`, and names the session after it.
+Its branch is named after the `prompt` when `branch` is left out.
+It refuses as `start-session` does, and with `worktree-not-made`.
 
-`end-session` removes the worktree that was made for the session, and then ends the session.
+`end-session-with-worktree` removes the worktree that was made for the session, and then ends the session.
+It takes the `caller` as `end-session` does, and refuses as that does.
+Other sessions can be started, opened and ended meanwhile, but none starts in the worktree that goes.
 A session that has none, or whose directory is gone, only ends.
 Nothing ends when the worktree stays:
 

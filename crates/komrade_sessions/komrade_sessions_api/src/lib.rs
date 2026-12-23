@@ -38,7 +38,9 @@ pub use komrade_kernel::{KomradeName, SessionId, SessionName, WorkspaceAddress};
 pub use list::{
     Place, Session, SessionList, SessionListChange, Terminal, TerminalState, Timestamp, Window,
 };
-pub use made_worktree::{NestedRepository, NewWorktree, RemovedWorktree, WorkToLose};
+pub use made_worktree::{
+    EndSessionWithWorktree, NestedRepository, StartSessionInWorktree, WorkToLose,
+};
 pub use names::{ClientName, ClientNameError, TerminalName, TerminalNameError};
 pub use operation::{
     Caller, EndSession, EndSessionError, Lobby, OpenTerminal, OpenTerminalError, Opened,

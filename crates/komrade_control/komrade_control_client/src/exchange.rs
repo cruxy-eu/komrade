@@ -98,8 +98,10 @@ pub(crate) fn read_reply<O: Operation>(
 
 /// Why a stream ended, in the words of its kind: the stream of a feature, or the one of a subject.
 pub(crate) trait StreamEnd: std::error::Error + Clone + Send + Sync + 'static {
-    /// The stream did not open in time, or it broke without a close frame.
+    /// Nothing listens.
     fn unreachable() -> Self;
+    /// The stream did not open in time, or it broke without a close frame.
+    fn unanswered() -> Self;
     /// The daemon and the client do not read each other.
     fn unreadable() -> Self;
     /// The daemon closed the stream with `code`, and said why in `reason`.
@@ -112,6 +114,10 @@ const GOING_AWAY: u16 = 1001;
 impl StreamEnd for StreamError {
     fn unreachable() -> Self {
         Self::Unreachable
+    }
+
+    fn unanswered() -> Self {
+        Self::Unanswered
     }
 
     fn unreadable() -> Self {
@@ -130,6 +136,10 @@ impl StreamEnd for StreamError {
 
 impl StreamEnd for SubjectStreamError {
     fn unreachable() -> Self {
+        Self::Unreachable
+    }
+
+    fn unanswered() -> Self {
         Self::Unreachable
     }
 

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, Weak};
 
 use komrade_kernel::{SessionId, WorkspaceAddress};
 use komrade_machine::{
@@ -34,11 +34,41 @@ use crate::made_worktrees::{ClientIn, MadeWorktrees};
 pub struct MachineSessions<C: Context, K> {
     client: Arc<Client<C>>,
     /// Held while a session is started, opened, renamed, ended or given its place, so that two requests never hand out
-    /// one name.
+    /// one name. Never while a worktree is made or removed: that takes as long as the disk does, and everyone waits.
     changing: Arc<Mutex<()>>,
+    /// Held while a worktree is made for a session or goes with one, so that no two requests are at the same one.
+    /// Whoever takes both takes this one first.
+    at_worktrees: Arc<Mutex<()>>,
+    going: Going,
     made: Arc<MadeWorktrees<C, K>>,
     /// The features next to the sessions.
     mounted: Arc<Mounted>,
+}
+
+/// The worktree that goes with its session now, in which none starts meanwhile.
+#[derive(Clone, Default)]
+struct Going(Arc<std::sync::Mutex<Weak<PathBuf>>>);
+
+impl Going {
+    /// `directory` is going, until what this returns is let go.
+    fn begin(&self, directory: &Path) -> Arc<PathBuf> {
+        let going = Arc::new(resolved(directory));
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(&going);
+        going
+    }
+
+    fn holds(&self, directory: &Path) -> bool {
+        let going = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let going = going.upgrade();
+        going.is_some_and(|going| resolved(directory).starts_with(&*going))
+    }
+}
+
+/// `directory` with its symbolic links followed, or as it is when it cannot be looked at.
+fn resolved(directory: &Path) -> PathBuf {
+    directory
+        .canonicalize()
+        .unwrap_or_else(|_| directory.to_path_buf())
 }
 
 impl<C: Context, K: Checkouts> MachineSessions<C, K> {
@@ -47,6 +77,8 @@ impl<C: Context, K: Checkouts> MachineSessions<C, K> {
         Self {
             client,
             changing: Arc::default(),
+            at_worktrees: Arc::default(),
+            going: Going::default(),
             made: Arc::new(MadeWorktrees {
                 client_in,
                 checkouts,
@@ -118,32 +150,26 @@ where
 
     async fn start(
         &self,
-        mut start: api::StartSession,
+        start: api::StartSession,
     ) -> Result<api::Session, api::StartSessionError> {
         let not_started = |reason| api::StartSessionError::NotStarted { reason };
-        if let Some(worktree) = start.worktree.take() {
-            let made = Arc::clone(&self.made);
-            return self
-                .change(move |client| async move {
-                    let id = made.start(start, worktree).await?;
-                    let now = client.sessions_now().await;
-                    let now = now.map_err(|error| not_started(error.reason))?;
-                    let started = now.records().iter().find(|session| session.id == id);
-                    started
-                        .map(|session| listed(&now, session))
-                        .ok_or_else(|| not_started("it ended as it started".to_owned()))
-                })
-                .await
-                .map_err(not_started)?;
-        }
         let opts = StartInDirectoryOpts {
             directory: start.directory,
             place: start.place.map_or(Place::Free, place_from),
             name: start.name,
             prompt: start.prompt,
         };
+        let going = self.going.clone();
         let started = self
-            .change(|client| async move { client.start_in_directory(opts).await })
+            .change(move |client| async move {
+                if going.holds(&opts.directory) {
+                    return Err(StartInDirectoryError::DirectoryUnusable {
+                        directory: opts.directory,
+                        reason: "it is being removed with its session".to_owned(),
+                    });
+                }
+                client.start_in_directory(opts).await
+            })
             .await
             .map_err(not_started)?
             .map_err(|error| match error {
@@ -177,48 +203,74 @@ where
     }
 
     async fn end(&self, end: api::EndSession) -> Result<api::Session, api::EndSessionError> {
-        let api::EndSession {
-            id,
-            caller,
-            worktree,
-        } = end;
+        let api::EndSession { id, caller } = end;
         let caller = caller_from(caller);
-        let (made, mounted) = (Arc::clone(&self.made), Arc::clone(&self.mounted));
-        let not_ended = |reason| api::EndSessionError::NotEnded { reason };
         // A caller in the session goes with it, and stops waiting for the answer then.
         self.change(move |client| async move {
             let before = client
                 .sessions_now()
                 .await
                 .map_err(|error| not_ended(error.reason))?;
-            let session = before
-                .records()
-                .iter()
-                .find(|session| session.id == id)
-                .ok_or(api::EndSessionError::UnknownSession)?;
+            let was = listed(&before, known(&before, &id)?);
+            end_session(&client, id, caller).await?;
+            Ok(was)
+        })
+        .await
+        .map_err(not_ended)?
+    }
+
+    async fn start_in_worktree(
+        &self,
+        start: api::StartSessionInWorktree,
+    ) -> Result<api::Session, api::StartSessionError> {
+        let not_started = |reason| api::StartSessionError::NotStarted { reason };
+        let at_worktrees = Arc::clone(&self.at_worktrees).lock_owned().await;
+        let (made, changing) = (Arc::clone(&self.made), Arc::clone(&self.changing));
+        self.carry_out(move |client| async move {
+            let _at_worktrees = at_worktrees;
+            let worktree = made.make(start)?;
+            let _changing = changing.lock().await;
+            let id = worktree.start().await?;
+            let now = client.sessions_now().await;
+            let now = now.map_err(|error| not_started(error.reason))?;
+            let started = now.records().iter().find(|session| session.id == id);
+            started
+                .map(|session| listed(&now, session))
+                .ok_or_else(|| not_started("it ended as it started".to_owned()))
+        })
+        .await
+        .map_err(not_started)?
+    }
+
+    async fn end_with_worktree(
+        &self,
+        end: api::EndSessionWithWorktree,
+    ) -> Result<api::Session, api::EndSessionError> {
+        let api::EndSessionWithWorktree { id, caller, lose } = end;
+        let caller = caller_from(caller);
+        let at_worktrees = Arc::clone(&self.at_worktrees).lock_owned().await;
+        let (made, mounted) = (Arc::clone(&self.made), Arc::clone(&self.mounted));
+        let (changing, going) = (Arc::clone(&self.changing), self.going.clone());
+        self.carry_out(move |client| async move {
+            let _at_worktrees = at_worktrees;
+            let (before, _going) = {
+                let _changing = changing.lock().await;
+                let before = client
+                    .sessions_now()
+                    .await
+                    .map_err(|error| not_ended(error.reason))?;
+                let going = going.begin(&known(&before, &id)?.path);
+                (before, going)
+            };
+            let session = known(&before, &id)?;
             let was = listed(&before, session);
-            if let Some(worktree) = worktree {
-                made.remove(&mounted, &before, session, worktree.lose.as_ref())
-                    .await?;
-            }
-            match client.end_session(id, caller).await {
-                Ok(_) => Ok(was),
-                Err(EndSessionError::Refused {
-                    error: EndRefusal::NotKnown { .. },
-                }) => Err(api::EndSessionError::UnknownSession),
-                Err(EndSessionError::Refused {
-                    error: EndRefusal::TerminalLeft { name, reason },
-                }) => Err(api::EndSessionError::TerminalLeft {
-                    terminal: name.to_string(),
-                    reason,
-                }),
-                Err(EndSessionError::Refused {
-                    error: EndRefusal::TerminalLeftForgotten { name, reason, .. },
-                }) => Err(api::EndSessionError::TerminalLeftForgotten {
-                    terminal: name.to_string(),
-                    reason,
-                }),
-                Err(error) => Err(not_ended(error.to_string())),
+            made.remove(&mounted, &before, session, lose.as_ref())
+                .await?;
+            let _changing = changing.lock().await;
+            match end_session(&client, id, caller).await {
+                // Somebody else ended it while its worktree went.
+                Ok(()) | Err(api::EndSessionError::UnknownSession) => Ok(was),
+                Err(error) => Err(error),
             }
         })
         .await
@@ -470,6 +522,44 @@ fn seen(sessions: &Sessions) -> SessionsSeen {
     }
 }
 
+fn not_ended(reason: String) -> api::EndSessionError {
+    api::EndSessionError::NotEnded { reason }
+}
+
+fn known<'a>(sessions: &'a Sessions, id: &SessionId) -> Result<&'a Session, api::EndSessionError> {
+    let mut records = sessions.records().iter();
+    records
+        .find(|session| session.id == *id)
+        .ok_or(api::EndSessionError::UnknownSession)
+}
+
+/// Ends the session `id`, and says why it does not end as the wire does.
+async fn end_session<C: Context>(
+    client: &Client<C>,
+    id: SessionId,
+    caller: Caller,
+) -> Result<(), api::EndSessionError> {
+    match client.end_session(id, caller).await {
+        Ok(_) => Ok(()),
+        Err(EndSessionError::Refused {
+            error: EndRefusal::NotKnown { .. },
+        }) => Err(api::EndSessionError::UnknownSession),
+        Err(EndSessionError::Refused {
+            error: EndRefusal::TerminalLeft { name, reason },
+        }) => Err(api::EndSessionError::TerminalLeft {
+            terminal: name.to_string(),
+            reason,
+        }),
+        Err(EndSessionError::Refused {
+            error: EndRefusal::TerminalLeftForgotten { name, reason, .. },
+        }) => Err(api::EndSessionError::TerminalLeftForgotten {
+            terminal: name.to_string(),
+            reason,
+        }),
+        Err(error) => Err(not_ended(error.to_string())),
+    }
+}
+
 fn listed(sessions: &Sessions, session: &Session) -> api::Session {
     api::Session {
         id: session.id.clone(),
@@ -636,11 +726,7 @@ pub(crate) mod tests {
     }
 
     fn ending(id: SessionId, caller: Option<api::Caller>) -> api::EndSession {
-        api::EndSession {
-            id,
-            caller,
-            worktree: None,
-        }
+        api::EndSession { id, caller }
     }
 
     impl Context for Sessions {
@@ -856,7 +942,6 @@ pub(crate) mod tests {
                 place: Some(workspace.clone()),
                 name: None,
                 prompt: Some("fix the login".to_owned()),
-                worktree: None,
             })
             .await
             .unwrap();
@@ -1111,7 +1196,6 @@ pub(crate) mod tests {
                 place: None,
                 name: None,
                 prompt: None,
-                worktree: None,
             })
             .await
             .unwrap();
@@ -1202,7 +1286,6 @@ pub(crate) mod tests {
                         place: None,
                         name: Some(name("notes")),
                         prompt: None,
-                        worktree: None,
                     });
                     tokio::time::timeout(soon, start).await.is_ok()
                 } else if change == "end" {
@@ -1276,7 +1359,6 @@ pub(crate) mod tests {
                 place: None,
                 name: None,
                 prompt: None,
-                worktree: None,
             })
             .await;
         let taken = sessions

@@ -5,12 +5,13 @@ use std::collections::BTreeSet;
 use komrade_control_api::{AnyOperation, Operation, OperationRequest};
 use komrade_kernel::{Address, SessionId, SessionName};
 use komrade_sessions_api::{
-    Caller, ClientName, EndSession, EndSessionError, Lobby, NestedRepository, NewWorktree,
-    OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned,
-    ReadTerminal, ReadTerminalError, RemovedWorktree, RenameSession, RenameSessionError, Screen,
-    Session, SessionList, SessionListChange, SessionsOperation, StartSession, StartSessionError,
-    StartShell, StartShellError, StartTerminal, StartTerminalError, StartedShell, StartedTerminal,
-    Terminal, TerminalName, TerminalOf, TerminalOutcome, TerminalState, Window, WorkToLose,
+    Caller, ClientName, EndSession, EndSessionError, EndSessionWithWorktree, Lobby,
+    NestedRepository, OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions,
+    PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RenameSession, RenameSessionError,
+    Screen, Session, SessionList, SessionListChange, SessionsOperation, StartSession,
+    StartSessionError, StartSessionInWorktree, StartShell, StartShellError, StartTerminal,
+    StartTerminalError, StartedShell, StartedTerminal, Terminal, TerminalName, TerminalOf,
+    TerminalOutcome, TerminalState, Window, WorkToLose,
 };
 use serde_json::json;
 
@@ -20,8 +21,10 @@ const SESSION: &str = "a1b2c3d4";
 fn name(operation: &SessionsOperation) -> &'static str {
     match operation {
         SessionsOperation::StartSession(_) => StartSession::NAME,
+        SessionsOperation::StartSessionInWorktree(_) => StartSessionInWorktree::NAME,
         SessionsOperation::RenameSession(_) => RenameSession::NAME,
         SessionsOperation::EndSession(_) => EndSession::NAME,
+        SessionsOperation::EndSessionWithWorktree(_) => EndSessionWithWorktree::NAME,
         SessionsOperation::PruneSessions(_) => PruneSessions::NAME,
         SessionsOperation::StartTerminal(_) => StartTerminal::NAME,
         SessionsOperation::StartShell(_) => StartShell::NAME,
@@ -52,7 +55,22 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
                 place: None,
                 name: None,
                 prompt: None,
-                worktree: None,
+            })),
+        ),
+        (
+            StartSessionInWorktree::NAME,
+            serde_json::to_string(&OperationRequest::new(&StartSessionInWorktree {
+                directory: "/git/komrade/main".into(),
+                prompt: None,
+                branch: None,
+            })),
+        ),
+        (
+            EndSessionWithWorktree::NAME,
+            serde_json::to_string(&OperationRequest::new(&EndSessionWithWorktree {
+                id: id(),
+                caller: None,
+                lose: None,
             })),
         ),
         (
@@ -67,7 +85,6 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
             serde_json::to_string(&OperationRequest::new(&EndSession {
                 id: id(),
                 caller: None,
-                worktree: None,
             })),
         ),
         (
@@ -127,14 +144,12 @@ fn start_session_names_a_directory_and_what_else_is_known() {
         place: None,
         name: None,
         prompt: None,
-        worktree: None,
     };
     let placed = StartSession {
         directory: "/git/komrade/fix-inbox".into(),
         place: Some(workspace("komrade/fix-inbox")),
         name: Some(name_of("claude")),
         prompt: Some("fix the login".to_owned()),
-        worktree: None,
     };
 
     assert_eq!(
@@ -176,7 +191,6 @@ fn rename_session_and_end_session_name_the_session_by_its_id() {
     let end = EndSession {
         id: SessionId::from(SESSION),
         caller: None,
-        worktree: None,
     };
 
     assert_eq!(
@@ -200,7 +214,6 @@ fn end_session_says_where_the_caller_is_and_how_the_lobby_starts() {
                 directory: "/home/tom".into(),
             },
         }),
-        worktree: None,
     };
 
     assert_eq!(
@@ -603,11 +616,12 @@ fn the_list_says_where_each_session_lives_what_it_is_called_and_how_its_terminal
 }
 
 #[test]
-fn the_empty_state_of_an_older_daemon_reads_as_no_session() {
+fn the_empty_state_of_an_older_daemon_is_no_list_without_sessions() {
     assert_eq!(
-        serde_json::from_value::<SessionList>(json!({})).unwrap(),
-        SessionList::default()
+        serde_json::to_value(SessionList::default()).unwrap(),
+        json!({ "sessions": [], "terminals": [] })
     );
+    assert!(serde_json::from_value::<SessionList>(json!({})).is_err());
 }
 
 #[test]
@@ -682,20 +696,16 @@ fn the_changes_from_one_list_to_another_make_it_that_list() {
 }
 
 #[test]
-fn the_worktree_of_a_session_is_made_and_removed_when_it_is_asked_for() {
-    let start = |branch: Option<&str>| StartSession {
+fn the_worktree_of_a_session_is_made_and_removed_by_operations_of_their_own() {
+    let start = |branch: Option<&str>| StartSessionInWorktree {
         directory: "/git/komrade/main".into(),
-        place: None,
-        name: None,
         prompt: Some("fix the inbox".to_owned()),
-        worktree: Some(NewWorktree {
-            branch: branch.map(Into::into),
-        }),
+        branch: branch.map(Into::into),
     };
-    let end = |lose| EndSession {
+    let end = |lose| EndSessionWithWorktree {
         id: SessionId::from(SESSION),
         caller: None,
-        worktree: Some(RemovedWorktree { lose }),
+        lose,
     };
     let work = WorkToLose {
         uncommitted: 2,
@@ -707,33 +717,28 @@ fn the_worktree_of_a_session_is_made_and_removed_when_it_is_asked_for() {
     assert_eq!(
         serde_json::to_value(OperationRequest::new(&start(Some("fix/inbox")))).unwrap(),
         json!({
-            "operation": "start-session",
+            "operation": "start-session-in-worktree",
             "directory": "/git/komrade/main",
             "prompt": "fix the inbox",
-            "worktree": { "branch": "fix/inbox" },
+            "branch": "fix/inbox",
         })
     );
     assert_eq!(
-        serde_json::to_value(start(None)).unwrap()["worktree"],
-        json!({})
-    );
-    assert_eq!(
-        serde_json::to_value(end(None)).unwrap(),
-        json!({ "id": SESSION, "worktree": {} })
+        serde_json::to_value(OperationRequest::new(&end(None))).unwrap(),
+        json!({ "operation": "end-session-with-worktree", "id": SESSION })
     );
     let agreed = json!({
+        "operation": "end-session-with-worktree",
         "id": SESSION,
-        "worktree": {
-            "lose": { "uncommitted": 2, "unpushed": 1, "only_tagged": 0, "head": "1a2b3c" },
-        },
+        "lose": { "uncommitted": 2, "unpushed": 1, "only_tagged": 0, "head": "1a2b3c" },
     });
     assert_eq!(
-        serde_json::to_value(end(Some(work.clone()))).unwrap(),
+        serde_json::to_value(OperationRequest::new(&end(Some(work.clone())))).unwrap(),
         agreed
     );
     assert_eq!(
-        serde_json::from_value::<EndSession>(agreed).unwrap(),
-        end(Some(work))
+        serde_json::from_value::<SessionsOperation>(agreed).unwrap(),
+        SessionsOperation::EndSessionWithWorktree(end(Some(work)))
     );
 }
 

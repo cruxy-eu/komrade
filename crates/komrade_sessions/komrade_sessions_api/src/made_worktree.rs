@@ -6,27 +6,62 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+use komrade_control_api::Operation;
+use komrade_kernel::SessionId;
 use serde::{Deserialize, Serialize};
 
-/// A worktree to make for a session, in the repository around its directory, next to the worktree there.
+use crate::Sessions;
+use crate::list::Session;
+use crate::operation::{Caller, EndSessionError, StartSessionError};
+
+/// `start-session-in-worktree`: make a worktree in the repository around `directory`, next to the worktree there, and
+/// start a session in it, which is named after it. Answered with the session.
 ///
-/// `{}`, or `{ "branch": "feature/login" }`
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NewWorktree {
+/// `{ "operation": "start-session-in-worktree", "directory": "/git/komrade/main", "prompt": "fix the inbox" }`
+///
+/// It is no field of `start-session`, because a daemon that does not know a field starts the session without it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartSessionInWorktree {
+    /// An absolute path on the machine of the daemon.
+    pub directory: PathBuf,
+    /// What it is started for, in my words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
     /// The branch it has checked out, which is made when it is not there. Named after the prompt when it is not set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
 }
 
-/// That the worktree that was made for a session goes with it.
+impl Operation for StartSessionInWorktree {
+    type Feature = Sessions;
+    const NAME: &'static str = "start-session-in-worktree";
+    type Answer = Session;
+    type Error = StartSessionError;
+}
+
+/// `end-session-with-worktree`: remove the worktree that was made for the session `id`, and then end the session. A
+/// directory that it was handed stays, and the worktree of a workspace is refused. Answered with the session as it was.
 ///
-/// `{}`, or `{ "lose": { … } }`
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RemovedWorktree {
-    /// What I agreed to lose, as it was [reported](crate::EndSessionError::WorkWouldBeLost). Nothing else is lost: what
-    /// came since is reported again.
+/// `{ "operation": "end-session-with-worktree", "id": "a1b2c3d4" }`
+///
+/// It is no field of `end-session`, because a daemon that does not know a field leaves the worktree and says nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EndSessionWithWorktree {
+    pub id: SessionId,
+    /// As that of [`EndSession`](crate::EndSession).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<Caller>,
+    /// What I agreed to lose, as it was [reported](EndSessionError::WorkWouldBeLost). Nothing else is lost: what came
+    /// since is reported again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lose: Option<WorkToLose>,
+}
+
+impl Operation for EndSessionWithWorktree {
+    type Feature = Sessions;
+    const NAME: &'static str = "end-session-with-worktree";
+    type Answer = Session;
+    type Error = EndSessionError;
 }
 
 /// What would be lost with a worktree.

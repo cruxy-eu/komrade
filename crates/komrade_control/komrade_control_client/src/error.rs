@@ -15,11 +15,19 @@ pub enum ControlClientError {
 /// see [`ControlClient::send`](crate::ControlClient::send). A failure of the transport is never a refusal.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SendError {
-    /// No answer came: the daemon does not run, the connection broke,
-    /// or the [request timeout](crate::ControlClientConfiguration::request_timeout) passed.
-    /// The daemon may have done the operation.
+    /// No daemon listens, so nothing was asked.
     #[error("the daemon is unreachable")]
     Unreachable,
+    /// No answer came: the connection broke,
+    /// or the [request timeout](crate::ControlClientConfiguration::request_timeout) passed.
+    /// The daemon may have done the operation, or do it still.
+    #[error(
+        "the daemon gave no answer, and may have done the operation `{operation}` of `{feature}`"
+    )]
+    Unanswered {
+        feature: &'static str,
+        operation: &'static str,
+    },
     /// The daemon does not serve the operation yet: it does not mount the feature, or the feature does not know the
     /// operation. The daemon is older than the client.
     #[error("the daemon does not serve the operation `{operation}` of `{feature}` yet")]
@@ -44,11 +52,14 @@ pub enum SendError {
 /// and the new stream starts with a snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum StreamError {
-    /// The stream did not open within the [request timeout](crate::ControlClientConfiguration::request_timeout),
-    /// it broke without a close frame, or it brought nothing for the
-    /// [silence limit](crate::ControlClientConfiguration::silence_limit).
+    /// No daemon listens.
     #[error("the live stream is unreachable")]
     Unreachable,
+    /// The stream did not open within the [request timeout](crate::ControlClientConfiguration::request_timeout),
+    /// a [snapshot](crate::ControlClient::snapshot) did not come within it, the stream broke without a close frame,
+    /// or it brought nothing for the [silence limit](crate::ControlClientConfiguration::silence_limit).
+    #[error("the daemon did not answer on the live stream")]
+    Unanswered,
     /// The daemon does not mount the feature. The daemon is older than the client.
     #[error("the daemon does not serve the feature `{feature}`")]
     NotServed { feature: &'static str },
@@ -58,8 +69,10 @@ pub enum StreamError {
     /// The daemon ended the stream for another reason, which `reason` says: the feature could not give a snapshot.
     #[error("the daemon closed the live stream: {reason}")]
     Closed { reason: String },
-    /// The daemon sent a message that the client cannot read: the daemon is newer than the client.
-    #[error("the live stream sent what the client cannot read, so the daemon is newer")]
+    /// The daemon sent a message that the client cannot read: the daemon is of another version than the client.
+    #[error(
+        "the live stream sent what the client cannot read, so the daemon is of another version"
+    )]
     Unreadable,
 }
 

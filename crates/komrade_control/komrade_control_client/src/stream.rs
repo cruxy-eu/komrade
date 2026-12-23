@@ -45,9 +45,10 @@ impl<F: Feature> LiveStream<F> {
     ///
     /// # Errors
     ///
-    /// [`StreamError::Unreachable`] when the stream broke or was silent for too long, [`StreamError::Stopped`] when the daemon stops,
+    /// [`StreamError::Unanswered`] when the stream broke or was silent for too long,
+    /// [`StreamError::Stopped`] when the daemon stops,
     /// [`StreamError::Closed`] when the daemon closed it for another reason,
-    /// and [`StreamError::Unreadable`] when a message is none that the client knows: the daemon is newer.
+    /// and [`StreamError::Unreadable`] when a message is none that the client knows: the daemon is of another version.
     /// The stream then ends, and every later call returns the same error.
     pub async fn next(&mut self) -> exn::Result<StreamMessage<F::State, F::Change>, StreamError> {
         self.frames.next().await
@@ -143,19 +144,19 @@ impl<E: StreamEnd> Frames<E> {
             let frame = match self.silence_limit {
                 Some(limit) => tokio::time::timeout(limit, self.socket.next())
                     .await
-                    .or_raise(E::unreachable)?,
+                    .or_raise(E::unanswered)?,
                 None => self.socket.next().await,
             };
             let Some(frame) = frame else {
-                exn::bail!(E::unreachable());
+                exn::bail!(E::unanswered());
             };
-            match frame.or_raise(E::unreachable)? {
+            match frame.or_raise(E::unanswered)? {
                 Message::Text(text) => return read_message(text.as_str()),
                 Message::Binary(_) => exn::bail!(E::unreadable()),
                 Message::Close(Some(frame)) => {
                     exn::bail!(E::closed(frame.code.into(), frame.reason.as_str()))
                 }
-                Message::Close(None) => exn::bail!(E::unreachable()),
+                Message::Close(None) => exn::bail!(E::unanswered()),
                 // The WebSocket answers a ping itself.
                 Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
             }

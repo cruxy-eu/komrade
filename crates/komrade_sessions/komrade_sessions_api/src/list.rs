@@ -7,11 +7,10 @@ use serde::{Deserialize, Serialize};
 
 /// The sessions of the machine of the daemon that serves it.
 ///
-/// A daemon from before this state sends `{}`, which reads as none.
+/// A daemon from before this state sends `{}`. That is no list, and does not read as one without sessions.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionList {
     /// The sessions that komrade started, by ID.
-    #[serde(default)]
     pub sessions: Vec<Session>,
     /// The terminals that I started by hand, wherever they run, by name. komrade keeps nothing of them.
     #[serde(default)]

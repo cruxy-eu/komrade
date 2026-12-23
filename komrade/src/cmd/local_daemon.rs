@@ -32,6 +32,23 @@ pub fn no_daemon(socket: &Path) -> CmdError {
     ))
 }
 
+/// That the daemon on `socket` was asked to do something and gave no answer, in words.
+pub fn unanswered(socket: &Path) -> CmdError {
+    CmdError::failed(format!(
+        "The daemon on {} gave no answer in time, or stopped before it did. What you asked may have been done, or may \
+         still be: look before you ask again.",
+        socket.display()
+    ))
+}
+
+/// That the daemon on `socket` does not say how things stand, in words. Nothing was asked of it.
+pub fn silent(socket: &Path) -> CmdError {
+    CmdError::failed(format!(
+        "The daemon on {} listens, and does not answer. Nothing was done. Its log may say why.",
+        socket.display()
+    ))
+}
+
 /// Where the daemon of a command listens.
 #[derive(Args, Clone, Default)]
 pub struct SocketArgs {
@@ -106,6 +123,7 @@ impl ControlPlane {
     pub fn unsent(&self, error: &SendError) -> CmdError {
         match error {
             SendError::Unreachable => no_daemon(&self.socket),
+            SendError::Unanswered { .. } => unanswered(&self.socket),
             SendError::NotServed { .. } => older_daemon(),
             SendError::Unavailable { feature } => not_running(feature),
             error => CmdError::failed(error.to_string()),
@@ -116,7 +134,9 @@ impl ControlPlane {
     pub fn unread(&self, error: &StreamError) -> CmdError {
         match error {
             StreamError::Unreachable => no_daemon(&self.socket),
+            StreamError::Unanswered => silent(&self.socket),
             StreamError::NotServed { .. } => older_daemon(),
+            StreamError::Unreadable => other_daemon(),
             error => CmdError::failed(error.to_string()),
         }
     }
@@ -125,6 +145,14 @@ impl ControlPlane {
 fn older_daemon() -> CmdError {
     CmdError::failed(
         "The daemon is older than this command and does not serve it. Start it again with this komrade.",
+    )
+}
+
+/// The live state of a daemon from before it had one is empty, which reads as none.
+fn other_daemon() -> CmdError {
+    CmdError::failed(
+        "The daemon is older than this command, or of another version, and they do not read each other. Start it again \
+         with this komrade.",
     )
 }
 
@@ -169,22 +197,104 @@ impl LocalDaemon {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use komrade_control_api::{AnyOperation, Feature, Revision, RunId, Snapshot};
+    use komrade_control_server::{
+        ControlPlane as Served, ControlServer, ControlServerConfiguration, FeatureServer,
+        Publisher, Reply, SnapshotError,
+    };
+    use serde::{Deserialize, Serialize};
+    use tokio::net::UnixListener;
+
     use super::*;
 
+    /// The sessions as a daemon had them before they had a live state.
+    pub(crate) struct SessionsOfBefore;
+
+    impl Feature for SessionsOfBefore {
+        const NAME: &'static str = "sessions";
+        type Operation = OperationOfBefore;
+        type State = Nothing;
+        type Change = ();
+    }
+
+    #[derive(Debug, Serialize, Deserialize)]
+    pub(crate) struct Nothing {}
+
+    /// It leaves out the fields that it does not know, as every daemon does.
+    #[derive(Debug, Deserialize)]
+    #[serde(tag = "operation", rename_all = "kebab-case")]
+    pub(crate) enum OperationOfBefore {
+        StartSession {},
+        EndSession {},
+    }
+
+    impl AnyOperation for OperationOfBefore {
+        const NAMES: &'static [&'static str] = &["start-session", "end-session"];
+    }
+
+    /// An older daemon, and what it was asked to do.
+    #[derive(Clone, Default)]
+    pub(crate) struct OlderDaemon {
+        asked: Arc<Mutex<Vec<String>>>,
+        publisher: Arc<Publisher<()>>,
+    }
+
+    impl FeatureServer for OlderDaemon {
+        type Feature = SessionsOfBefore;
+
+        async fn carry_out(&self, operation: OperationOfBefore) -> Reply {
+            self.asked.lock().unwrap().push(format!("{operation:?}"));
+            panic!("an older daemon was asked {operation:?}")
+        }
+
+        async fn snapshot(&self) -> exn::Result<Snapshot<Nothing>, SnapshotError> {
+            Ok(Snapshot {
+                run: RunId::from_random_bits(1),
+                revision: Revision::INITIAL,
+                state: Nothing {},
+            })
+        }
+
+        fn publisher(&self) -> &Publisher<()> {
+            &self.publisher
+        }
+
+        fn followers_changed(&self, _: usize) {}
+    }
+
+    impl OlderDaemon {
+        /// Listens on `socket` for as long as the server is held.
+        pub(crate) fn listen(&self, socket: &Path) -> ControlServer {
+            let mut plane = Served::new(ControlServerConfiguration::default());
+            plane.mount(self.clone()).unwrap();
+            ControlServer::start(plane, UnixListener::bind(socket).unwrap())
+        }
+
+        pub(crate) fn asked(&self) -> Vec<String> {
+            self.asked.lock().unwrap().clone()
+        }
+    }
+
+    pub(crate) fn at(socket: &Path) -> SocketArgs {
+        SocketArgs {
+            socket: Some(socket.into()),
+        }
+    }
+
     #[test]
-    fn an_older_daemon_and_one_whose_feature_does_not_run_are_said_apart() {
-        let socket = Some(PathBuf::from("/run/k.sock"));
-        let daemon = ControlPlane::at(SocketArgs { socket }).unwrap();
+    fn why_a_daemon_did_not_answer_is_said_apart() {
+        let daemon = ControlPlane::at(at(Path::new("/run/k.sock"))).unwrap();
         let said = |error| daemon.unsent(&error).to_string();
         let feature = "workspaces";
+        let operation = "adopt-worktree";
 
-        let older = said(SendError::NotServed {
-            feature,
-            operation: "adopt-worktree",
-        });
+        let older = said(SendError::NotServed { feature, operation });
         let without = said(SendError::Unavailable { feature });
         let none = said(SendError::Unreachable);
+        let unanswered = said(SendError::Unanswered { feature, operation });
 
         assert!(older.starts_with("The daemon is older"), "{older}");
         assert!(
@@ -192,6 +302,21 @@ mod tests {
             "{without}"
         );
         assert!(none.starts_with("No komrade daemon running"), "{none}");
+        assert!(unanswered.contains("may have been done"), "{unanswered}");
         assert_eq!(daemon.unread(&StreamError::Unreachable).to_string(), none);
+        let silent = daemon.unread(&StreamError::Unanswered).to_string();
+        assert!(silent.contains("does not answer"), "{silent}");
+    }
+
+    #[tokio::test]
+    async fn a_daemon_from_before_the_list_is_said_to_be_older_and_not_to_have_no_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let _server = OlderDaemon::default().listen(&socket);
+
+        let list = ControlPlane::at(at(&socket)).unwrap().session_list().await;
+
+        let said = list.unwrap_err().to_string();
+        assert!(said.starts_with("The daemon is older"), "{said}");
     }
 }

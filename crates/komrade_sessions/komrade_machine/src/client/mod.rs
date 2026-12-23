@@ -26,7 +26,7 @@ mod prune;
 pub use prune::PruneSessionsError;
 
 mod start;
-pub use start::{StartSessionError, StartSessionOpts, StartSessionOutput};
+pub use start::{MadeWorktree, StartSessionError, StartSessionOpts, StartSessionOutput};
 
 mod handed;
 use handed::Places;
@@ -248,6 +248,25 @@ impl<C: Context> Client<C> {
         opts: StartSessionOpts,
     ) -> std::result::Result<StartSessionOutput, StartSessionError> {
         start::start_session(&self.context, prompt, opts).await
+    }
+
+    /// The second step of [`start_session`](Self::start_session) alone, which takes as long as the disk does: no
+    /// session starts, and none is read.
+    pub fn make_worktree(
+        &self,
+        prompt: &str,
+        opts: StartSessionOpts,
+    ) -> std::result::Result<MadeWorktree, StartSessionError> {
+        start::make_worktree(&self.context, prompt, opts)
+    }
+
+    /// The third step of [`start_session`](Self::start_session) alone, in the worktree that
+    /// [`make_worktree`](Self::make_worktree) made.
+    pub async fn start_in_worktree(
+        &self,
+        made: MadeWorktree,
+    ) -> std::result::Result<StartSessionOutput, StartSessionError> {
+        start::start_in_worktree(&self.context, made).await
     }
 
     /// Takes whose each directory is, whole: the workspaces of this machine, and the worktrees in them that are none

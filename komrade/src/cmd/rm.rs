@@ -59,7 +59,6 @@ pub async fn rm(args: RmArgs) -> Result<(), CmdError> {
             .end_session(EndSession {
                 id: session.id.clone(),
                 caller,
-                worktree: None,
             })
             .await
             .map_err(|error| daemon.unsent(&error))?;
