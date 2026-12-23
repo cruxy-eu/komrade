@@ -1156,7 +1156,7 @@ fn a_forced_removal_that_was_cut_off_is_not_my_word_that_what_is_missing_is_gone
     let mut hub = hub(&[going(IfWorkIsLost::LoseIt)], vec![]);
     finish(&mut hub, "kp/fix-links");
     work_read(&mut hub, vec![work_at_links("fix/links", 0)]);
-    saved(&mut hub);
+    marked_and_vacated(&mut hub);
 
     let failed = vec![RemoveWorktreeError::NothingFound {
         path: LINKS.into(),
@@ -1425,7 +1425,7 @@ fn a_removal_that_was_cut_off_before_its_record_went_ends_with_that() {
 
     finish(&mut hub, "kp/fix-links");
     work_read(&mut hub, vec![work_at_links("fix/links", 0)]);
-    saved(&mut hub);
+    marked_and_vacated(&mut hub);
     let failed = vec![];
     let forgets = hears(&mut hub, Input::WorktreesRemoved { id: ID, failed });
     let forgotten = Ok(());
@@ -1459,7 +1459,7 @@ fn an_archive_is_finished_when_it_was_cut_off_and_left_alone_when_it_ended() {
 
     finish(&mut cut_off, "kp/fix-links");
     work_read(&mut cut_off, vec![work_at_links("fix/links", 1)]);
-    let removing = saved(&mut cut_off);
+    let removing = marked_and_vacated(&mut cut_off);
     let failed = vec![];
     let keeping = hears(&mut cut_off, Input::WorktreesRemoved { id: ID, failed });
     let done = saved(&mut cut_off);

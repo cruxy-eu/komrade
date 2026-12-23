@@ -96,10 +96,12 @@ fn answered(sessions: &mut Sessions, outputs: Vec<Output>) -> Answer {
             .drain(..)
             .find_map(|output| match output {
                 Output::Answer { answer, .. } => Some(Err(answer)),
-                Output::Save { ticket, .. } => Some(Ok(Input::Saved {
-                    ticket,
-                    result: Ok(()),
-                })),
+                Output::Save { ticket, .. } | Output::SavePlace { ticket, .. } => {
+                    Some(Ok(Input::Saved {
+                        ticket,
+                        result: Ok(()),
+                    }))
+                }
                 Output::Start { ticket, .. } => Some(Ok(Input::Started {
                     ticket,
                     result: Ok(()),
