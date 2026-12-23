@@ -866,6 +866,14 @@ mod tests {
             let _not_held = self.removal.lock().await;
             self.kept.workspaces().remove(address).await
         }
+
+        async fn forget(
+            &self,
+            address: &komrade_kernel::WorkspaceAddress,
+            directory: &std::path::Path,
+        ) -> Result<(), komrade_workspaces::WorkspaceStoreError> {
+            self.kept.workspaces().forget(address, directory).await
+        }
     }
 
     /// The workspaces of a machine, in memory.

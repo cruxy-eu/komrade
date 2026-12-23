@@ -36,6 +36,14 @@ pub trait WorkspaceStore: Send + Sync {
         &self,
         address: &WorkspaceAddress,
     ) -> impl Future<Output = Result<(), WorkspaceStoreError>> + Send;
+
+    /// Forgets the workspace at `address` as [`remove`](Self::remove) does, and keeps that it was in `directory`, which
+    /// stays and may have the name again. When that cannot be kept, only the name is.
+    fn forget(
+        &self,
+        address: &WorkspaceAddress,
+        directory: &Path,
+    ) -> impl Future<Output = Result<(), WorkspaceStoreError>> + Send;
 }
 
 /// What a store keeps of one factory.
@@ -45,6 +53,8 @@ pub struct KeptWorkspaces {
     pub workspaces: Vec<Workspace>,
     /// The addresses of those that were removed: none is handed out again.
     pub retired: BTreeSet<WorkspaceAddress>,
+    /// Those among them whose directory stayed on this machine, and may have the name again, with that directory.
+    pub forgotten: BTreeMap<WorkspaceAddress, PathBuf>,
     /// Those whose records cannot be read.
     pub unreadable: Vec<UnreadableWorkspace>,
 }

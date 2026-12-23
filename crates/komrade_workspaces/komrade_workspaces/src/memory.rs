@@ -23,6 +23,8 @@ pub struct MemoryWorkspaceStore {
     kept: Mutex<BTreeMap<WorkspaceAddress, Option<Workspace>>>,
     /// Those whose records cannot be read.
     unreadable: Mutex<Vec<UnreadableWorkspace>>,
+    /// The directory of each that was forgotten.
+    forgotten: Mutex<BTreeMap<WorkspaceAddress, PathBuf>>,
 }
 
 impl MemoryWorkspaceStore {
@@ -53,6 +55,12 @@ impl MemoryWorkspaceStore {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn forgotten(&self) -> MutexGuard<'_, BTreeMap<WorkspaceAddress, PathBuf>> {
+        self.forgotten
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn keep(&self, address: WorkspaceAddress, workspace: Option<Workspace>) {
         self.kept
             .lock()
@@ -78,6 +86,9 @@ impl WorkspaceStore for MemoryWorkspaceStore {
                 Some(workspace) => loaded.workspaces.push(workspace.clone()),
                 None => {
                     loaded.retired.insert(address.clone());
+                    if let Some(directory) = self.forgotten().get(address) {
+                        loaded.forgotten.insert(address.clone(), directory.clone());
+                    }
                 }
             }
         }
@@ -91,7 +102,18 @@ impl WorkspaceStore for MemoryWorkspaceStore {
 
     async fn remove(&self, address: &WorkspaceAddress) -> Result<(), WorkspaceStoreError> {
         self.unreadable().retain(|it| &it.address != address);
+        self.forgotten().remove(address);
         self.keep(address.clone(), None);
+        Ok(())
+    }
+
+    async fn forget(
+        &self,
+        address: &WorkspaceAddress,
+        directory: &Path,
+    ) -> Result<(), WorkspaceStoreError> {
+        self.remove(address).await?;
+        self.forgotten().insert(address.clone(), directory.into());
         Ok(())
     }
 }

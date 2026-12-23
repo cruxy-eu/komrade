@@ -1206,6 +1206,8 @@ async fn a_clone_is_no_workspace_any_more_once_its_factory_is_removed() {
     let contents = &again.factories[0].contents;
     assert_eq!(contents.workspaces, []);
     assert_eq!(contents.discovered.len(), 1, "it stays on its disk");
+    let adopted_again = daemon.adopt("/git/kp/main").await.expect("adopted again");
+    assert_eq!(adopted_again.address, adopted.address);
 }
 
 /// The build directories once they are what `is_it` looks for.

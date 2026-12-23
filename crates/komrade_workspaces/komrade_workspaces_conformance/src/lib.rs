@@ -29,6 +29,7 @@ pub async fn check<T: StoreUnderTest>() {
     each_workspace_is_loaded_whole_with_its_factory::<T>().await;
     saving_again_replaces_a_workspace::<T>().await;
     a_removed_workspace_leaves_its_address::<T>().await;
+    a_forgotten_workspace_leaves_its_directory_too::<T>().await;
 }
 
 fn kp() -> FactoryName {
@@ -77,7 +78,7 @@ fn kept(workspaces: Vec<Workspace>, retired: &[&str]) -> KeptWorkspaces {
     KeptWorkspaces {
         workspaces,
         retired: retired.iter().copied().map(address).collect(),
-        unreadable: vec![],
+        ..KeptWorkspaces::default()
     }
 }
 
@@ -173,6 +174,38 @@ async fn a_removed_workspace_leaves_its_address<T: StoreUnderTest>() {
         load(store).await,
         kept(vec![main], &["kp/0.19/main"]),
         "a workspace that was removed is gone, and its address stays used"
+    );
+}
+
+async fn a_forgotten_workspace_leaves_its_directory_too<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let main = workspace("kp/main", "main");
+    let directory = Path::new("/git/kp/main");
+
+    store.save(&main).await.expect("saved");
+    store
+        .forget(&main.address, directory)
+        .await
+        .expect("forgotten");
+    let forgotten = load(store).await;
+    store.save(&main).await.expect("saved again");
+    let again = load(store).await;
+    store.remove(&main.address).await.expect("removed");
+
+    assert_eq!(
+        forgotten,
+        KeptWorkspaces {
+            forgotten: [(main.address.clone(), directory.into())].into(),
+            ..kept(vec![], &["kp/main"])
+        },
+        "a workspace that was forgotten leaves its address, and the directory that may have it again"
+    );
+    assert_eq!(again, kept(vec![main], &[]), "it is a workspace again");
+    assert_eq!(
+        load(store).await,
+        kept(vec![], &["kp/main"]),
+        "once it was removed, no directory may have its address again"
     );
 }
 

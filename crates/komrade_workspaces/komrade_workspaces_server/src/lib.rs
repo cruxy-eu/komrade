@@ -559,8 +559,9 @@ impl<C: WorkspacesContext, O: Occupants + 'static, M: Merges + 'static> Task<C, 
                 factory,
                 workspaces,
             } => self.spawn(async move {
-                for workspace in &workspaces {
-                    if let Err(error) = context.stores().workspaces().remove(workspace).await {
+                let store = context.stores().workspaces();
+                for (workspace, directory) in &workspaces {
+                    if let Err(error) = store.forget(workspace, directory).await {
                         tracing::error!(%workspace, %error, "the workspace is there again when its factory is");
                     }
                 }

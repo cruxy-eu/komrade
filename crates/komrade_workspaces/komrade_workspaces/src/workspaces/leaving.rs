@@ -1,6 +1,7 @@
 //! Which workspaces are left in a factory, for whoever is to remove it, and what becomes of its clones once it is gone.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use komrade_kernel::{FactoryName, WorkspaceAddress};
 
@@ -91,15 +92,16 @@ impl Workspaces {
     }
 
     /// Forgets the workspaces of `factory` that are clones, because the factory was removed. Nothing on a disk is
-    /// touched, and no session ends. Their names stay taken, as those of all that were removed.
+    /// touched, and no session ends. Their names stay taken, but for the directory that had each.
     pub(super) fn factory_removed(&mut self, factory: &FactoryName) -> Vec<Output> {
         let Some(known) = self.factories.get(factory) else {
             return Vec::new();
         };
-        let clones: BTreeSet<_> = self
+        let directory = known.stated.directory.as_deref().unwrap_or(Path::new(""));
+        let clones: BTreeMap<_, _> = self
             .of_factory(factory)
             .filter(|it| it.may_have_worktrees() && self.is_clone(known, it))
-            .map(|it| it.address.clone())
+            .map(|it| (it.address.clone(), it.directory.below(directory)))
             .collect();
         if clones.is_empty() {
             return Vec::new();
@@ -109,16 +111,18 @@ impl Workspaces {
                 Kept::Loaded {
                     workspaces,
                     retired,
+                    forgotten,
                     ..
                 },
             ..
         }) = self.factories.get_mut(factory)
         {
-            for clone in &clones {
+            for clone in clones.keys() {
                 workspaces.remove(clone);
                 leave_children(workspaces, clone);
             }
-            retired.extend(clones.iter().cloned());
+            retired.extend(clones.keys().cloned());
+            forgotten.extend(clones.clone());
         }
         self.dropping.insert(factory.clone());
         vec![Output::Drop {

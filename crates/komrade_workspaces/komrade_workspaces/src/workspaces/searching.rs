@@ -66,6 +66,7 @@ impl Factory {
             workspaces,
             retired,
             unreadable,
+            ..
         } = &self.kept
         else {
             return false;

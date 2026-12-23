@@ -1,5 +1,7 @@
 //! The workspaces of each factory, in the table `workspaces`: one row for each address that was ever used.
 
+use std::path::Path;
+
 use komrade_kernel::{FactoryName, WorkspaceAddress};
 use komrade_workspaces::{
     KeptWorkspaces, UnreadableWorkspace, Workspace, WorkspaceStore, WorkspaceStoreError,
@@ -15,10 +17,18 @@ pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS workspaces (
     root TEXT
 )";
 
+/// The directory of each workspace that was forgotten and stayed on the disk. A row counts only while the one of its
+/// address in `workspaces` holds nothing.
+pub(crate) const FORGOTTEN_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS workspaces_forgotten (
+    address TEXT PRIMARY KEY,
+    factory TEXT NOT NULL,
+    directory TEXT NOT NULL
+)";
+
 /// [`WorkspaceStore`] in the database of the archive: one row for each workspace.
 ///
 /// A save replaces its row whole, in one statement. A removed workspace leaves its row with no document, so its
-/// address is never handed out again.
+/// address is never handed out again. One that was only forgotten leaves its directory too, in a table of its own.
 /// A row that this build cannot read stays as it is, and is said by its address with why: the others are not held up,
 /// and its name is not free again. Removing it empties it as any other.
 /// One whose address is none is left out and logged, because no workspace could have that name.
@@ -84,6 +94,22 @@ impl WorkspaceStore for SqliteWorkspaceStore {
                 reason,
             });
         }
+        let mut rows = connection
+            .query(
+                "SELECT address, directory FROM workspaces_forgotten WHERE factory = ?1",
+                [factory.to_string()],
+            )
+            .await
+            .map_err(failed)?;
+        while let Some(row) = rows.next().await.map_err(failed)? {
+            let (address, directory) = (text(&row, 0), text(&row, 1));
+            if let (Ok(Some(address)), Ok(Some(directory))) = (address, directory)
+                && let Ok(address) = kept_workspace::address(&address)
+                && kept.retired.contains(&address)
+            {
+                kept.forgotten.insert(address, directory.into());
+            }
+        }
         Ok(kept)
     }
 
@@ -107,11 +133,43 @@ impl WorkspaceStore for SqliteWorkspaceStore {
 
     async fn remove(&self, address: &WorkspaceAddress) -> Result<(), WorkspaceStoreError> {
         let connection = self.database.connect().map_err(failed)?;
+        // First, so that a removal that is cut off never leaves the name to a directory.
+        connection
+            .execute(
+                "DELETE FROM workspaces_forgotten WHERE address = ?1",
+                [address.to_string()],
+            )
+            .await
+            .map_err(failed)?;
         connection
             .execute(
                 "INSERT INTO workspaces (address, factory, root) VALUES (?1, ?2, NULL) \
                  ON CONFLICT(address) DO UPDATE SET root = NULL",
                 [address.to_string(), address.factory.to_string()],
+            )
+            .await
+            .map_err(failed)?;
+        Ok(())
+    }
+
+    async fn forget(
+        &self,
+        address: &WorkspaceAddress,
+        directory: &Path,
+    ) -> Result<(), WorkspaceStoreError> {
+        self.remove(address).await?;
+        let Some(directory) = directory.to_str() else {
+            return Ok(());
+        };
+        let connection = self.database.connect().map_err(failed)?;
+        connection
+            .execute(
+                "INSERT INTO workspaces_forgotten (address, factory, directory) VALUES (?1, ?2, ?3)",
+                [
+                    address.to_string(),
+                    address.factory.to_string(),
+                    directory.to_owned(),
+                ],
             )
             .await
             .map_err(failed)?;

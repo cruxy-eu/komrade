@@ -740,6 +740,45 @@ fn an_adopted_clone_holds_its_factory_back_only_until_it_is_found() {
 }
 
 #[test]
+fn a_forgotten_clone_gets_its_name_again_and_no_other_directory_does() {
+    let forgotten = || KeptWorkspaces {
+        retired: [at("kp/platform"), at("kp/old")].into(),
+        forgotten: [(at("kp/platform"), "/git/kp/main".into())].into(),
+        ..KeptWorkspaces::default()
+    };
+    let adopts = |path: &str, name: Option<&str>| {
+        let request = Request::Adopt {
+            path: path.into(),
+            name: name.map(|name| name.parse().expect("a name")),
+        };
+        hears(&mut hub(forgotten()), Input::Asked { id: ID, request })
+    };
+
+    let proposed: Vec<_> = hub(forgotten())
+        .discovered()
+        .map(|it| it.proposed)
+        .collect();
+    let again = adopts("/git/kp/main", None);
+    let by_name = adopts("/git/kp/main", Some("platform"));
+    let another = adopts("/git/kp/authz", Some("platform"));
+    let removed = adopts("/git/kp/main", Some("old"));
+
+    assert_eq!(proposed, [Some(at("kp/authz")), Some(at("kp/platform"))]);
+    for saves in [again, by_name] {
+        let [Output::Save { workspace, .. }] = saves.as_slice() else {
+            panic!("it is not adopted: {saves:?}");
+        };
+        assert_eq!(workspace.address, at("kp/platform"));
+    }
+    for (refused, workspace) in [(another, at("kp/platform")), (removed, at("kp/old"))] {
+        assert_eq!(
+            *answered(&refused),
+            Answer::Adopted(Err(AdoptError::NameTaken { workspace }))
+        );
+    }
+}
+
+#[test]
 fn the_clones_of_a_removed_factory_are_forgotten_and_nothing_else_of_them_goes() {
     let mut hub = hub(keeps(vec![workspace("kp/main")]));
 
@@ -753,7 +792,7 @@ fn the_clones_of_a_removed_factory_are_forgotten_and_nothing_else_of_them_goes()
         drops,
         [Output::Drop {
             factory: kp(),
-            workspaces: [at("kp/main")].into(),
+            workspaces: [(at("kp/main"), "/git/kp/main".into())].into(),
         }]
     );
     assert!(left.contains(&"/git/kp/main".into()));

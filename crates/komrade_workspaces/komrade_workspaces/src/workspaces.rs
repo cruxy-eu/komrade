@@ -297,6 +297,8 @@ enum Kept {
         workspaces: BTreeMap<WorkspaceAddress, Workspace>,
         /// Every name that is taken by no workspace among those: of those that were removed, and of the unreadable.
         retired: BTreeSet<WorkspaceAddress>,
+        /// Those among them that one directory may have again.
+        forgotten: BTreeMap<WorkspaceAddress, PathBuf>,
         unreadable: BTreeMap<WorkspaceAddress, Unreadable>,
     },
 }
@@ -751,11 +753,11 @@ pub enum Output {
         /// The directory of its factory.
         within: PathBuf,
     },
-    /// Remove the records of `workspaces` but for their names, because their `factory` was removed, and answer with
+    /// Forget each of `workspaces`, which stays in its directory, because their `factory` was removed, and answer with
     /// [`Input::Dropped`] once each was tried.
     Drop {
         factory: FactoryName,
-        workspaces: BTreeSet<WorkspaceAddress>,
+        workspaces: BTreeMap<WorkspaceAddress, PathBuf>,
     },
     /// Ask of each of `branches` whether it was merged, all at once, and answer with [`Input::MergedTold`]. Each is
     /// named by the worktree that has it checked out.
@@ -863,7 +865,10 @@ impl Workspaces {
             Some(Discovered {
                 worktree: worktree.clone(),
                 factory: name.clone(),
-                proposed: address(name, &worktree.path, &directory, None).ok(),
+                proposed: factory
+                    .address_before(&worktree.path)
+                    .cloned()
+                    .or_else(|| address(name, &worktree.path, &directory, None).ok()),
             })
         })
     }
@@ -1065,6 +1070,7 @@ impl Workspaces {
                 Kept::Loaded {
                     workspaces,
                     retired,
+                    forgotten: kept.forgotten,
                     unreadable,
                 }
             }
@@ -1536,10 +1542,18 @@ impl Workspaces {
     /// Holds `workspace` as it was kept.
     fn keep(&mut self, workspace: &Workspace) {
         if let Some(Factory {
-            kept: Kept::Loaded { workspaces, .. },
+            kept:
+                Kept::Loaded {
+                    workspaces,
+                    retired,
+                    forgotten,
+                    ..
+                },
             ..
         }) = self.factories.get_mut(&workspace.address.factory)
         {
+            retired.remove(&workspace.address);
+            forgotten.remove(&workspace.address);
             workspaces.insert(workspace.address.clone(), workspace.clone());
         }
     }
@@ -1687,8 +1701,13 @@ impl Workspaces {
                 workspace: workspace.clone(),
             });
         }
-        let address = address(factory_name, path, &directory, name)?;
-        if workspaces.contains_key(&address) || retired.contains(&address) {
+        let before = factory.address_before(path);
+        let address = match (before, name) {
+            (Some(before), None) => before.clone(),
+            (_, name) => address(factory_name, path, &directory, name)?,
+        };
+        let is_retired = retired.contains(&address) && before != Some(&address);
+        if workspaces.contains_key(&address) || is_retired {
             return Err(AdoptError::NameTaken { workspace: address });
         }
         let repositories: Vec<_> = worktree
@@ -1851,6 +1870,17 @@ impl Ending {
 }
 
 impl Factory {
+    /// The address that the directory at `path` had until it was forgotten as a workspace, and may have again.
+    fn address_before(&self, path: &Path) -> Option<&WorkspaceAddress> {
+        let Kept::Loaded { forgotten, .. } = &self.kept else {
+            return None;
+        };
+        let mut forgotten = forgotten.iter();
+        forgotten
+            .find(|(_, directory)| *directory == path)
+            .map(|(address, _)| address)
+    }
+
     /// Its workspaces, and the addresses that are not used again, once both what was kept and what is in its directory
     /// are known.
     fn contents(

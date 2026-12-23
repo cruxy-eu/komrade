@@ -108,6 +108,7 @@ impl SqliteArchive {
             change_marks::SCHEMA,
             fleet_directory::SCHEMA,
             workspaces::SCHEMA,
+            workspaces::FORGOTTEN_SCHEMA,
         ] {
             connection
                 .execute(schema, ())
