@@ -288,8 +288,7 @@ Delivers:
   The worktrees outside every factory's directory, listed apart.
 - The CLI of [workspaces and sessions](cli.md#workspaces): `komrade workspace`, `komrade session`, `komrade start`, `komrade attach`.
 - The commands that archive and remove a workspace, and with them the final words of the refusal of `komrade factory rm`, which says until then that no command does either.
-- Owed: a factory can be removed when the record of one of its workspaces cannot be read.
-  Today one unreadable record fails the load of all the workspaces of its factory, so that factory cannot be removed until the record can be read and the daemon is started again.
+- The picker's `d` and `D` over the control plane: they still delete a worktree that nobody adopted, and a whole clone once I typed its name.
 - `komrade_picker`, over the clients of the control plane, with everything the picker does today but merging a pull request, which [step 26](#26-merging-through-a-forge) brings back.
 - `pair`, `add`, `list` and `remove` of machines as operations of the feature `fleet`, and `komrade machine` over them.
   They call the pairing that is there, `komrade-net`, which stays as it is, one-way trust included, until [step F1](#f1-one-trust-list).
@@ -297,12 +296,30 @@ Delivers:
 - The menu bar item reads health through the control plane.
 - The overview and `komrade-session-picker` leave.
   With them go the git parts of `komrade_machine` that only they and the CLI use: its module `workspace`, with the projects and the cache of worktrees, removing a worktree or a clone that has no session, bringing a branch up to its remote after a merge, and what `komrade stop` and the list of sessions ask git.
-  `BuildDirs`, which finds, measures and cleans the build directories of a worktree, goes to `komrade_workspaces_git`, because the picker keeps cleaning them.
+  Its `BuildDirs` leaves with them: the workspaces [measure and clean the build directories](domains/workspaces.md#build-directories).
+  Once `[projects]` goes, a worktree outside every factory may disappear from the clients.
   `komrade-api-spec`, `komrade-api-server` and `komrade-api-client` keep the issues and the workflow of the old factory alone, until [step D6](#d6-the-old-factory-leaves).
   `komrade start` starts a workspace from here on, and an issue is started over `POST /api/issues/start`.
   `komrade_machine` and `komrade_session` stay.
 
+Built so far, in the feature `workspaces`, which no client calls yet:
+
+- [Removing a worktree](domains/workspaces.md#removing-a-worktree) that nobody adopted, and a whole clone.
+- `komrade factory rm` is not held back by [an adopted clone](domains/workspaces.md#removing-a-factory).
+- [A record that cannot be read](domains/workspaces.md#a-record-that-cannot-be-read) holds up no other workspace, and can be dropped.
+- The [build directories](domains/workspaces.md#build-directories): how much they take, while a client looks, and cleaning them.
+
 Depends on: A5.
+
+#### The archive before phase B
+
+Two pieces of work follow A6, in this order, and both come before [B1](#b1-hooks-and-status).
+
+1. `archive.db` gets a schema version, and a daemon makes a backup of it before it migrates it.
+2. The sessions are kept in the archive, in SQLite, instead of in a file for each.
+   What the files hold is imported once.
+
+Until the first is there, `archive.db` gets new tables or optional fields only.
 
 ### A7. The terminal in HQ
 
@@ -326,7 +343,7 @@ Delivers:
 - `komrade agent <cli>` and `komrade hook`: an agent started by komrade has its hooks, komrade's skill and the address of its session when it has one, for that session alone.
 - The [status](domains/sessions.md#status) of a session in the live state of `sessions`, and the roll-up of its workspace, which the inbox works out: the glyphs in HQ's sidebar and in the picker, and the default order by what needs me.
 
-Depends on: A5.
+Depends on: A5, and on [the archive before phase B](#the-archive-before-phase-b).
 
 ### B2. Mail
 

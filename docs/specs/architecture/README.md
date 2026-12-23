@@ -254,7 +254,7 @@ See [open questions](../open-questions.md#where-reviews-live).
 |---|---|---|
 | The fleet directory | The archive: `archive.db` in the data directory | No. |
 | The resources of the factories a daemon is the hub of: workspaces, as wanted and as last reported | The same | No. What runs is read again from tmux and git. |
-| The sessions a machine runs: their places, their names, what each was started with | The registry of sessions, in the data directory | No. Whether each is live is read again from tmux. |
+| The sessions a machine runs: their places, their names, what each was started with | The registry of sessions, in the data directory, and the archive [before phase B](../plan.md#the-archive-before-phase-b) | No. Whether each is live is read again from tmux. |
 | Mail, safehouses, what is owed to other machines | The same | No. |
 | Missions, tasks, dispatches, gates | The same | No. |
 | Marks, kept diffs, reviews, what each forge last said | The same | No. |
