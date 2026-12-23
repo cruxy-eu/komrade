@@ -719,6 +719,47 @@ mod followers {
 
         running.notes.wait_for_followers(0).await;
     }
+
+    /// A client of the same daemon whose streams may be silent for `limit`.
+    fn with_silence_limit(running: &Running, limit: Duration) -> ControlClient {
+        ControlClient::new(ControlClientConfiguration {
+            silence_limit: Some(limit),
+            ..running.client.configuration().clone()
+        })
+        .expect("a client")
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_brings_nothing_for_the_silence_limit_ends_as_unreachable() {
+        let configuration = ControlServerConfiguration {
+            ping_interval: PingInterval::new(Duration::from_secs(3600)).expect("an interval"),
+            ..ControlServerConfiguration::default()
+        };
+        let running = start(configuration);
+        let client = with_silence_limit(&running, Duration::from_millis(100));
+
+        let mut stream = client.follow::<Notes>().await.expect("a stream");
+        stream.next().await.expect("the snapshot");
+
+        let error = stream.next().await.expect_err("the daemon is silent");
+        assert_eq!(*error, StreamError::Unreachable);
+    }
+
+    #[tokio::test]
+    async fn the_pings_of_the_daemon_keep_a_stream_with_a_silence_limit_open() {
+        let configuration = ControlServerConfiguration {
+            ping_interval: PingInterval::new(Duration::from_millis(100)).expect("an interval"),
+            ..ControlServerConfiguration::default()
+        };
+        let running = start(configuration);
+        let client = with_silence_limit(&running, Duration::from_secs(1));
+
+        let mut stream = client.follow::<Notes>().await.expect("a stream");
+        stream.next().await.expect("the snapshot");
+
+        let next = tokio::time::timeout(Duration::from_secs(2), stream.next()).await;
+        assert!(next.is_err(), "nothing changed, and the stream ended");
+    }
 }
 
 mod subject_streams {

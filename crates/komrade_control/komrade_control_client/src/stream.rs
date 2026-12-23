@@ -1,6 +1,7 @@
 //! The live streams that one client follows: the one of a feature, and the one of a subject.
 
 use std::marker::PhantomData;
+use std::time::Duration;
 
 use exn::{Exn, ResultExt};
 use futures::{SinkExt, StreamExt};
@@ -29,18 +30,22 @@ pub struct LiveStream<F: Feature> {
 }
 
 impl<F: Feature> LiveStream<F> {
-    pub(crate) fn new(socket: WebSocketStream<UnixStream>) -> Self {
+    pub(crate) fn new(
+        socket: WebSocketStream<UnixStream>,
+        silence_limit: Option<Duration>,
+    ) -> Self {
         Self {
-            frames: Frames::new(socket),
+            frames: Frames::new(socket, silence_limit),
             feature: PhantomData,
         }
     }
 
-    /// The next message. Waits as long as it takes.
+    /// The next message. Waits as long as it takes, or until the daemon was silent for the
+    /// [silence limit](crate::ControlClientConfiguration::silence_limit).
     ///
     /// # Errors
     ///
-    /// [`StreamError::Unreachable`] when the stream broke, [`StreamError::Stopped`] when the daemon stops,
+    /// [`StreamError::Unreachable`] when the stream broke or was silent for too long, [`StreamError::Stopped`] when the daemon stops,
     /// [`StreamError::Closed`] when the daemon closed it for another reason,
     /// and [`StreamError::Unreadable`] when a message is none that the client knows: the daemon is newer.
     /// The stream then ends, and every later call returns the same error.
@@ -67,19 +72,23 @@ pub struct SubjectStream<S: Subject> {
 }
 
 impl<S: Subject> SubjectStream<S> {
-    pub(crate) fn new(socket: WebSocketStream<UnixStream>) -> Self {
+    pub(crate) fn new(
+        socket: WebSocketStream<UnixStream>,
+        silence_limit: Option<Duration>,
+    ) -> Self {
         Self {
-            frames: Frames::new(socket),
+            frames: Frames::new(socket, silence_limit),
             subject: PhantomData,
         }
     }
 
-    /// The next message. Waits as long as it takes.
+    /// The next message. Waits as long as it takes, or until the daemon was silent for the
+    /// [silence limit](crate::ControlClientConfiguration::silence_limit).
     ///
     /// # Errors
     ///
     /// [`SubjectStreamError::NotKnown`] when the feature does not know the subject,
-    /// [`SubjectStreamError::Unreachable`] when the stream broke,
+    /// [`SubjectStreamError::Unreachable`] when the stream broke or was silent for too long,
     /// [`SubjectStreamError::Stopped`] when the daemon stops,
     /// [`SubjectStreamError::Closed`] when the daemon closed it for another reason,
     /// and [`SubjectStreamError::Unreadable`] when a message is none that the client knows: the daemon is newer.
@@ -99,14 +108,17 @@ impl<S: Subject> SubjectStream<S> {
 /// The frames of one stream, of whichever state, which ends with an `E`.
 struct Frames<E> {
     socket: WebSocketStream<UnixStream>,
+    /// How long nothing at all may come. `None` waits as long as it takes.
+    silence_limit: Option<Duration>,
     /// Why the stream ended, which every later call returns.
     ended: Option<E>,
 }
 
 impl<E: StreamEnd> Frames<E> {
-    fn new(socket: WebSocketStream<UnixStream>) -> Self {
+    fn new(socket: WebSocketStream<UnixStream>, silence_limit: Option<Duration>) -> Self {
         Self {
             socket,
+            silence_limit,
             ended: None,
         }
     }
@@ -128,7 +140,13 @@ impl<E: StreamEnd> Frames<E> {
         &mut self,
     ) -> exn::Result<StreamMessage<State, Change>, E> {
         loop {
-            let Some(frame) = self.socket.next().await else {
+            let frame = match self.silence_limit {
+                Some(limit) => tokio::time::timeout(limit, self.socket.next())
+                    .await
+                    .or_raise(E::unreachable)?,
+                None => self.socket.next().await,
+            };
+            let Some(frame) = frame else {
                 exn::bail!(E::unreachable());
             };
             match frame.or_raise(E::unreachable)? {

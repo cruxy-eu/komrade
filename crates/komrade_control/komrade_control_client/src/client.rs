@@ -93,7 +93,7 @@ impl ControlClient {
     pub async fn follow<F: Feature>(&self) -> exn::Result<LiveStream<F>, StreamError> {
         let not_served = StreamError::NotServed { feature: F::NAME };
         let socket = self.open(exchange::stream_url(F::NAME), not_served).await?;
-        Ok(LiveStream::new(socket))
+        Ok(LiveStream::new(socket, self.configuration.silence_limit))
     }
 
     /// Opens the stream of the subject of the kind `S` that `name` names, and returns once the daemon took it.
@@ -121,7 +121,7 @@ impl ControlClient {
         let socket = self
             .open(exchange::subject_stream_url::<S>(name), not_served)
             .await?;
-        Ok(SubjectStream::new(socket))
+        Ok(SubjectStream::new(socket, self.configuration.silence_limit))
     }
 
     /// Opens the WebSocket at `url`. A daemon that does not serve it refuses with `not_served`.
