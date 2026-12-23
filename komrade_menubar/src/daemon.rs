@@ -3,7 +3,9 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use komrade_api_client::{ApiClient, DaemonActivity, HealthResponse, PollingRequest};
+use komrade_control_api::StreamMessage;
+use komrade_control_client::{ControlClient, ControlClientConfiguration, SubjectStream};
+use komrade_fleet_client::{Activity, Daemon, FleetClient, Health, PollingChange};
 
 /// What the menu bar item shows about the daemon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,11 +37,11 @@ impl DaemonState {
     }
 }
 
-impl From<DaemonActivity> for DaemonState {
-    fn from(activity: DaemonActivity) -> Self {
+impl From<Activity> for DaemonState {
+    fn from(activity: Activity) -> Self {
         match activity {
-            DaemonActivity::Active => Self::Active,
-            DaemonActivity::Idle => Self::Idle,
+            Activity::Active => Self::Active,
+            Activity::Idle => Self::Idle,
         }
     }
 }
@@ -78,8 +80,8 @@ impl DaemonStatus {
     }
 }
 
-impl From<HealthResponse> for DaemonStatus {
-    fn from(health: HealthResponse) -> Self {
+impl From<Health> for DaemonStatus {
+    fn from(health: Health) -> Self {
         Self {
             state: DaemonState::from(health.activity),
             github_polling: health.github_polling,
@@ -118,43 +120,70 @@ impl Command {
         }
     }
 
-    fn request(self) -> PollingRequest {
+    fn change(self) -> PollingChange {
         match self {
-            Self::Start => PollingRequest {
-                running: Some(true),
-                github: None,
-            },
-            Self::Stop => PollingRequest {
-                running: Some(false),
-                github: None,
-            },
-            Self::EnableGithub => PollingRequest {
-                running: None,
-                github: Some(true),
-            },
-            Self::DisableGithub => PollingRequest {
-                running: None,
-                github: Some(false),
-            },
+            Self::Start => PollingChange::Start,
+            Self::Stop => PollingChange::Stop,
+            Self::EnableGithub => PollingChange::EnableGithub,
+            Self::DisableGithub => PollingChange::DisableGithub,
         }
     }
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProbeError {
-    #[error("failed to start the runtime: {0}")]
-    Runtime(#[source] std::io::Error),
-    #[error("failed to build the daemon client: {0}")]
-    Client(#[source] reqwest::Error),
+    #[error("failed to start the runtime: {reason}")]
+    Runtime { reason: String },
+    #[error("failed to build the daemon client: {reason}")]
+    Client { reason: String },
 }
 
-/// Asks the daemon on a Unix socket for its state, and tells it what the
+/// Follows the health of the daemon on a Unix socket, and tells it what the
 /// menu was asked to.
-/// Asking the daemon's health does not count as activity, so the probe never
-/// keeps the daemon awake.
+///
+/// Following it does not count as activity, so the probe never keeps the
+/// daemon awake. The stream stays open between two looks; one that ended is
+/// opened again at the next look, so a daemon that starts later is found.
 pub struct DaemonProbe {
-    client: ApiClient,
+    fleet: FleetClient,
+    followed: Option<Followed>,
     runtime: tokio::runtime::Runtime,
+}
+
+/// The open stream of the health, and what it said last.
+struct Followed {
+    stream: SubjectStream<Daemon>,
+    health: Health,
+}
+
+impl Followed {
+    /// How long a look waits for what the daemon may have sent.
+    const LOOK: Duration = Duration::from_millis(20);
+
+    /// Opens the stream. `None` when no daemon says how it is doing.
+    async fn open(fleet: &FleetClient) -> Option<Self> {
+        let mut stream = fleet.follow_health().await.ok()?;
+        let health = Self::said(&mut stream).await?;
+        Some(Self { stream, health })
+    }
+
+    /// The next health that the daemon says. `None` once the stream ended.
+    async fn said(stream: &mut SubjectStream<Daemon>) -> Option<Health> {
+        match stream.next().await.ok()? {
+            StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
+                Some(snapshot.state)
+            }
+            StreamMessage::Change(change) => Some(change.change),
+        }
+    }
+
+    /// Takes in all that the daemon said since. `None` once the stream ended.
+    async fn catch_up(mut self) -> Option<Self> {
+        while let Ok(said) = tokio::time::timeout(Self::LOOK, Self::said(&mut self.stream)).await {
+            self.health = said?;
+        }
+        Some(self)
+    }
 }
 
 impl DaemonProbe {
@@ -165,88 +194,146 @@ impl DaemonProbe {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
-            .map_err(ProbeError::Runtime)?;
-        let client = ApiClient::unix(socket).map_err(ProbeError::Client)?;
-        Ok(Self { client, runtime })
+            .map_err(|error| ProbeError::Runtime {
+                reason: error.to_string(),
+            })?;
+        let configuration = ControlClientConfiguration {
+            request_timeout: Self::TIMEOUT,
+            ..ControlClientConfiguration::new(socket)
+        };
+        let control = ControlClient::new(configuration).map_err(|error| ProbeError::Client {
+            reason: error.to_string(),
+        })?;
+        Ok(Self {
+            fleet: FleetClient::new(control),
+            followed: None,
+            runtime,
+        })
     }
 
-    /// What the daemon says now. Blocks for at most [`Self::TIMEOUT`].
-    pub fn status(&self) -> DaemonStatus {
-        let health = self.runtime.block_on(async {
-            tokio::time::timeout(Self::TIMEOUT, self.client.health().check()).await
-        });
-        match health {
-            Ok(Ok(health)) => DaemonStatus::from(health),
-            Ok(Err(_)) | Err(_) => DaemonStatus::STOPPED,
+    /// What the daemon says now. Blocks for about [`Self::TIMEOUT`] at most.
+    pub fn status(&mut self) -> DaemonStatus {
+        let followed = self.followed.take();
+        let fleet = &self.fleet;
+        let looking = async {
+            let still_open = match followed {
+                Some(followed) => followed.catch_up().await,
+                None => None,
+            };
+            match still_open {
+                Some(followed) => Some(followed),
+                None => Followed::open(fleet).await,
+            }
+        };
+        self.followed = self
+            .runtime
+            .block_on(async { tokio::time::timeout(Self::TIMEOUT, looking).await })
+            .unwrap_or_default();
+        match &self.followed {
+            Some(followed) => DaemonStatus::from(followed.health),
+            None => DaemonStatus::STOPPED,
         }
     }
 
     /// Tell the daemon to do `command`, and return what it says after
-    /// that. Blocks for at most [`Self::TIMEOUT`].
-    pub fn send(&self, command: Command) -> DaemonStatus {
-        let request = command.request();
-        let health = self.runtime.block_on(async {
-            tokio::time::timeout(Self::TIMEOUT, self.client.health().set_polling(&request)).await
-        });
-        match health {
+    /// that. Blocks for about twice [`Self::TIMEOUT`] at most.
+    pub fn send(&mut self, command: Command) -> DaemonStatus {
+        let changed = self
+            .runtime
+            .block_on(self.fleet.change_polling(command.change()));
+        match changed {
             Ok(Ok(health)) => DaemonStatus::from(health),
+            Ok(Err(refused)) => match refused {},
             // A daemon that does not know the command is still there.
-            Ok(Err(_)) | Err(_) => self.status(),
+            Err(_) => self.status(),
         }
     }
 }
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::*;
-    use axum::{Json, Router, routing::get, routing::post};
     use std::path::Path;
-    use std::sync::{Arc, Mutex};
 
-    /// Serve a health endpoint reporting `activity` on `socket`, from a
-    /// thread of its own: the probe blocks the thread it is asked on.
-    /// Returns the polling requests it gets; after one, it says it does not
-    /// poll GitHub.
-    fn daemon(socket: &Path, activity: DaemonActivity) -> Arc<Mutex<Vec<PollingRequest>>> {
-        let requests = Arc::new(Mutex::new(Vec::new()));
-        let received = Arc::clone(&requests);
-        let socket = socket.to_path_buf();
-        let (ready, listening) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            runtime.block_on(async move {
-                let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-                let app = Router::new()
-                    .route(
-                        "/api/health",
-                        get(move || async move {
-                            Json(HealthResponse {
-                                status: "ok".into(),
-                                activity,
-                                github_polling: true,
-                            })
-                        }),
-                    )
-                    .route(
-                        "/api/polling",
-                        post(move |Json(request): Json<PollingRequest>| async move {
-                            received.lock().unwrap().push(request);
-                            Json(HealthResponse {
-                                status: "ok".into(),
-                                activity,
-                                github_polling: false,
-                            })
-                        }),
-                    );
-                ready.send(()).unwrap();
-                axum::serve(listener, app).await.unwrap();
-            });
-        });
-        listening.recv().unwrap();
-        requests
+    use komrade_control_api::RunId;
+    use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
+    use komrade_fleet::{
+        DaemonHealth, FactoryDir, MemoryDaemonHealth, MemoryFactoryDirs, MemoryFactoryWorkspaces,
+        MemoryFleetStores, MemoryPairing,
+    };
+    use komrade_fleet_server::{FleetContext, FleetServer};
+    use komrade_kernel::MachineName;
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Fleet {
+        stores: MemoryFleetStores,
+        dirs: MemoryFactoryDirs,
+        pairing: MemoryPairing,
+        health: MemoryDaemonHealth,
+    }
+
+    impl FleetContext for Fleet {
+        type Stores = MemoryFleetStores;
+        type Dirs = MemoryFactoryDirs;
+        type Pairing = MemoryPairing;
+        type Health = MemoryDaemonHealth;
+
+        fn stores(&self) -> &MemoryFleetStores {
+            &self.stores
+        }
+
+        fn dirs(&self) -> &MemoryFactoryDirs {
+            &self.dirs
+        }
+
+        fn pairing(&self) -> &MemoryPairing {
+            &self.pairing
+        }
+
+        fn health(&self) -> &MemoryDaemonHealth {
+            &self.health
+        }
+
+        fn workspaces_root(&self) -> FactoryDir {
+            FactoryDir::new("/srv/factories").unwrap()
+        }
+
+        fn this_machine(&self) -> MachineName {
+            MachineName::new("laptop").unwrap()
+        }
+    }
+
+    /// A daemon on a runtime of its own, as the probe blocks the thread it is
+    /// asked on. It stops when this is dropped.
+    struct Running {
+        health: MemoryDaemonHealth,
+        _server: ControlServer,
+        _runtime: tokio::runtime::Runtime,
+    }
+
+    fn daemon(socket: &Path) -> Running {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let entered = runtime.enter();
+        let fleet = Fleet::default();
+        let health = fleet.health.clone();
+        let workspaces = MemoryFactoryWorkspaces::default();
+        let (fleet, _events) = FleetServer::start(fleet, workspaces, RunId::from_random_bits(7));
+        let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+        plane.mount_subject(fleet.health()).unwrap();
+        plane.mount(fleet).unwrap();
+        let listener = tokio::net::UnixListener::bind(socket).unwrap();
+        let server = ControlServer::start(plane, listener);
+        drop(entered);
+        Running {
+            health,
+            _server: server,
+            _runtime: runtime,
+        }
     }
 
     fn status(state: DaemonState, github_polling: bool) -> DaemonStatus {
@@ -256,48 +343,70 @@ mod tests {
         }
     }
 
+    /// Looks until the daemon is said to be `expected`.
+    fn once(probe: &mut DaemonProbe, expected: DaemonStatus) {
+        let mut said = None;
+        for _ in 0..200 {
+            said = Some(probe.status());
+            if said == Some(expected) {
+                return;
+            }
+        }
+        panic!("the daemon is not {expected:?}: {said:?}");
+    }
+
     #[test]
     fn the_state_follows_the_daemons_activity() {
         let dir = tempfile::tempdir().unwrap();
-        let active = dir.path().join("active.sock");
-        let idle = dir.path().join("idle.sock");
-        daemon(&active, DaemonActivity::Active);
-        daemon(&idle, DaemonActivity::Idle);
+        let socket = dir.path().join("daemon.sock");
+        let daemon = daemon(&socket);
+        let mut probe = DaemonProbe::new(socket).unwrap();
+        assert_eq!(probe.status(), status(DaemonState::Active, true));
 
-        assert_eq!(
-            DaemonProbe::new(active).unwrap().status(),
-            status(DaemonState::Active, true)
-        );
-        assert_eq!(
-            DaemonProbe::new(idle).unwrap().status(),
-            status(DaemonState::Idle, true)
-        );
+        daemon
+            .health
+            .change_polling(komrade_fleet::PollingChange::Stop);
+
+        once(&mut probe, status(DaemonState::Idle, true));
     }
 
     #[test]
     fn a_command_reaches_the_daemon_and_returns_what_it_says_after() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
-        let requests = daemon(&socket, DaemonActivity::Active);
-        let probe = DaemonProbe::new(socket).unwrap();
+        let _daemon = daemon(&socket);
+        let mut probe = DaemonProbe::new(socket).unwrap();
 
-        let after = probe.send(Command::DisableGithub);
-        probe.send(Command::Stop);
-
-        assert_eq!(after, status(DaemonState::Active, false));
         assert_eq!(
-            *requests.lock().unwrap(),
-            vec![
-                PollingRequest {
-                    running: None,
-                    github: Some(false),
-                },
-                PollingRequest {
-                    running: Some(false),
-                    github: None,
-                },
-            ]
+            probe.send(Command::DisableGithub),
+            status(DaemonState::Active, false)
         );
+        assert_eq!(probe.send(Command::Stop), status(DaemonState::Idle, false));
+        assert_eq!(probe.status(), status(DaemonState::Idle, false));
+        assert_eq!(
+            probe.send(Command::Start),
+            status(DaemonState::Active, false)
+        );
+        assert_eq!(
+            probe.send(Command::EnableGithub),
+            status(DaemonState::Active, true)
+        );
+    }
+
+    #[test]
+    fn a_daemon_that_stops_is_seen_and_so_is_the_next_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let first = daemon(&socket);
+        let mut probe = DaemonProbe::new(socket.clone()).unwrap();
+        assert_eq!(probe.status(), status(DaemonState::Active, true));
+
+        drop(first);
+        once(&mut probe, status(DaemonState::Stopped, true));
+
+        std::fs::remove_file(&socket).unwrap();
+        let _next = daemon(&socket);
+        once(&mut probe, status(DaemonState::Active, true));
     }
 
     #[test]
@@ -327,7 +436,7 @@ mod tests {
     #[test]
     fn without_a_daemon_on_the_socket_it_is_stopped() {
         let dir = tempfile::tempdir().unwrap();
-        let probe = DaemonProbe::new(dir.path().join("nobody.sock")).unwrap();
+        let mut probe = DaemonProbe::new(dir.path().join("nobody.sock")).unwrap();
 
         assert_eq!(probe.status(), status(DaemonState::Stopped, true));
         assert_eq!(
