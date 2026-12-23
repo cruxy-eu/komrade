@@ -191,7 +191,7 @@ Declaring a factory makes its directory, keeps the change, and only then answers
 A directory is kept as the path that every symbolic link in it leads to, so two factories never share one under two names.
 The daemon searches the directory of each factory for clones as it starts, and when a factory gets another directory, and the repositories it finds are live state, which nothing keeps.
 A clone that is made later is seen at the next start, until [A4](#a4-workspaces-the-core) has a machine state its worktrees.
-The picker, `komrade session`, review's rows and `repo-codes` still read `[projects]` as before, until steps A4 to A6 replace them.
+The picker, `komrade session` and `repo-codes` still read `[projects]` as before, until steps A4 to A6 replace them, and so do the rows of review for what is in no factory.
 A machine's key, labels and capacity wait for [F1](#f1-one-trust-list) and [F3](#f3-machines-report-and-reconcile), and who works a board for [E3](#e3-who-works-the-board).
 The search finds each clone with its path and the repository of its `origin` (`FoundClone`), which A4 takes to learn the clones a machine has.
 
@@ -256,7 +256,7 @@ Delivers:
 - `komrade-daemon` is renamed `komrade_daemon`, as the other crates that stay were, and grows: it mounts fleet, workspaces, sessions and review, runs the reconcile loop of this machine on `kibernetika_controller_runtime`, and routes their events: a workspace that was made asks `sessions` for its first session.
   It carries the old factory until [step D6](#d6-the-old-factory-leaves).
 - Review's rows are the workspaces, and the sessions are listed under them, each stated by its feature through the routing. The inbox groups by factory.
-  They replace the rows that `CheckoutReporter` reads from the cache of worktrees of `komrade_machine`.
+  They take the place of the rows that `CheckoutReporter` reads from the cache of worktrees of `komrade_machine`, which stay for what is in no factory, until [A6](#a6-the-clients).
 - `komrade_machine` starts a session in a directory it is handed, next to making a worktree for one as today: the worktrees of a workspace come from `komrade_workspaces_git`.
 - `komrade-dev` seeds factories, workspaces and sessions.
 
