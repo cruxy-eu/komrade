@@ -28,7 +28,6 @@ use crate::events::{EventBus, EventBusSink};
 use crate::health::PollingHealth;
 use crate::machines::LocalMachine;
 use crate::made_worktrees::ClientIn;
-use crate::mesh::{CoreMachines, MeshPlace};
 use crate::overview::{CoreOverview, OverviewRefresher};
 use crate::polling::Polling;
 use crate::sessions::MachineSessions;
@@ -42,7 +41,6 @@ pub struct CoreServer {
     issues: CoreIssues,
     workflow: CoreWorkflow,
     overview: CoreOverview,
-    machines: CoreMachines,
     polling: Arc<Polling>,
     events: EventBus,
 }
@@ -52,14 +50,12 @@ impl CoreServer {
     /// this machine, the [`OverviewRefresher`] that keeps the overview
     /// fresh and the [`CheckoutReporter`], which review follows for the
     /// worktrees the overview knows; the caller decides which of them to run. What it polls is
-    /// kept in the file at `polling`. `mesh` is its place among the other
-    /// machines; while it has none it serves everything but them.
+    /// kept in the file at `polling`.
     pub fn new(
         client: Client<DefaultContext>,
         store: SqliteStore,
         agents: AgentDirs,
         polling: PathBuf,
-        mesh: MeshPlace,
     ) -> (Self, Reconciler, OverviewRefresher, CheckoutReporter) {
         let events = EventBus::new();
         let nudge = Nudge::new();
@@ -102,7 +98,6 @@ impl CoreServer {
             },
             issues: CoreIssues::new(store, events.clone(), nudge),
             workflow: CoreWorkflow,
-            machines: CoreMachines::new(mesh),
             polling,
             events,
         };
@@ -149,11 +144,6 @@ impl ServerOps for CoreServer {
     type Issues = CoreIssues;
     type Workflow = CoreWorkflow;
     type Overview = CoreOverview;
-    type Machines = CoreMachines;
-
-    fn machines(&self) -> &CoreMachines {
-        &self.machines
-    }
 
     fn sessions(&self) -> &CoreSessions {
         &self.sessions
@@ -169,31 +159,6 @@ impl ServerOps for CoreServer {
 
     fn workflow(&self) -> &CoreWorkflow {
         &self.workflow
-    }
-
-    fn activity(&self) -> wire::DaemonActivity {
-        if self.polling.is_idle() {
-            wire::DaemonActivity::Idle
-        } else {
-            wire::DaemonActivity::Active
-        }
-    }
-
-    fn github_polling(&self) -> bool {
-        self.polling.github()
-    }
-
-    fn set_polling(&self, request: wire::PollingRequest) {
-        match request.running {
-            Some(true) => {
-                self.polling.read();
-            }
-            Some(false) => self.polling.stop(),
-            None => {}
-        }
-        if let Some(github) = request.github {
-            self.polling.set_github(github);
-        }
     }
 
     fn subscribe(&self) -> broadcast::Receiver<Event> {

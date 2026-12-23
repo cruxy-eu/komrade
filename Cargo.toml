@@ -137,7 +137,6 @@ objc2 = "0.6"
 # The members name the classes they use, so the workspace enables none.
 objc2-app-kit = { version = "0.3", default-features = false }
 objc2-foundation = { version = "0.3", default-features = false }
-percent-encoding = "2"
 postcard = { version = "1", features = ["use-std"] }
 rand = "0.10"
 tower = "0.5"

@@ -1,12 +1,10 @@
 use std::future::Future;
 use std::sync::Mutex;
 
-use komrade_api_server::{
-    IssuesOps, MachinesOps, OverviewOps, ServerError, ServerOps, SessionsOps,
-};
+use komrade_api_server::{IssuesOps, OverviewOps, ServerError, ServerOps, SessionsOps};
 use komrade_api_spec::{
-    CreateIssueRequest, DaemonActivity, Event, Overview, OverviewSession, OverviewWorktree,
-    PhaseId, PollingRequest, SessionId, SessionSummary,
+    CreateIssueRequest, Event, Overview, OverviewSession, OverviewWorktree, PhaseId, SessionId,
+    SessionSummary,
 };
 use tokio::sync::broadcast;
 
@@ -45,11 +43,6 @@ impl ServerOps for DevServer {
     type Issues = CoreIssues;
     type Workflow = CoreWorkflow;
     type Overview = DevOverview;
-    type Machines = DevMachines;
-
-    fn machines(&self) -> &DevMachines {
-        &DevMachines
-    }
 
     fn sessions(&self) -> &DevSessions {
         &self.sessions
@@ -67,61 +60,8 @@ impl ServerOps for DevServer {
         &self.workflow
     }
 
-    /// Dev serves seeded data and never goes idle.
-    fn activity(&self) -> DaemonActivity {
-        DaemonActivity::Active
-    }
-
-    fn github_polling(&self) -> bool {
-        true
-    }
-
-    /// Dev polls nothing.
-    fn set_polling(&self, _request: PollingRequest) {}
-
     fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.events.subscribe()
-    }
-}
-
-/// Dev is on its own: it trusts no machine and pairs with none.
-pub struct DevMachines;
-
-impl DevMachines {
-    fn alone<T>() -> Result<T, ServerError> {
-        Err(ServerError::conflict(
-            "the dev daemon is not part of a mesh",
-        ))
-    }
-}
-
-impl MachinesOps for DevMachines {
-    #[allow(clippy::manual_async_fn)]
-    fn list(
-        &self,
-    ) -> impl Future<Output = Result<Vec<komrade_api_spec::MachineSummary>, ServerError>> + Send
-    {
-        async { Ok(Vec::new()) }
-    }
-
-    #[allow(clippy::manual_async_fn)]
-    fn pair(
-        &self,
-    ) -> impl Future<Output = Result<komrade_api_spec::PairResponse, ServerError>> + Send {
-        async { Self::alone() }
-    }
-
-    #[allow(clippy::manual_async_fn)]
-    fn add(
-        &self,
-        _request: komrade_api_spec::AddMachineRequest,
-    ) -> impl Future<Output = Result<komrade_api_spec::MachineSummary, ServerError>> + Send {
-        async { Self::alone() }
-    }
-
-    #[allow(clippy::manual_async_fn)]
-    fn remove(&self, _name: String) -> impl Future<Output = Result<(), ServerError>> + Send {
-        async { Self::alone() }
     }
 }
 

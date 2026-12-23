@@ -80,7 +80,6 @@ The daemon is active while someone reads it, and idle once nobody has for `[daem
 An idle daemon asks no forge anything.
 It still reconciles, delivers mail and wakes Komrades: those are not reads, and a factory runs by itself while I am away.
 The feature `fleet` says whether it is active or idle, and whether it polls GitHub, as [the health of the daemon](control-plane.md#the-health-of-the-daemon), and following that is no read.
-`GET /api/health` says the same, on both listeners.
 The menu bar item follows the health, and its menu starts and stops the polling.
 In the target it also shows what needs me.
 

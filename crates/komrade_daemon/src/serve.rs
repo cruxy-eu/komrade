@@ -12,12 +12,11 @@ use crate::Control;
 
 /// How the daemon serves.
 pub struct ServeOpts {
-    /// TCP address for the HTTP API, without what decides
-    /// who may connect to this machine. Keep it on loopback (`127.0.0.1`)
+    /// TCP address for the HTTP API, without the control plane. Keep it on loopback (`127.0.0.1`)
     /// unless the API should be reachable from other hosts: it has no
     /// authentication.
     pub listen: SocketAddr,
-    /// Unix socket the CLI talks to, for the whole API. Only the owning user
+    /// Unix socket the CLI talks to, for the API and the control plane. Only the owning user
     /// can connect (0600).
     pub socket: PathBuf,
 }
@@ -46,8 +45,8 @@ impl Listeners {
 /// Serve the API over `ops` until the server stops: on
 /// `opts.listen` over TCP, and on `opts.socket` for the CLI.
 ///
-/// Only the socket proves who asks, so only there machines are paired,
-/// added and removed, and only there the features of `control` are served.
+/// Only the socket proves who asks, so only there the features of `control` are served, pairing with other machines
+/// among them.
 ///
 /// `listening` is called once both are this daemon's: what must not start
 /// while another daemon may be running starts there.
@@ -73,10 +72,9 @@ pub async fn serve_on<S: ServerOps>(
 ) -> io::Result<()> {
     // Held while the daemon serves: letting go of it ends the live streams.
     let (control, _streams) = control.into_router();
-    let owner = komrade_api_server::router(Arc::clone(&ops))
-        .merge(control)
-        .layer(TraceLayer::new_for_http());
-    let anyone = komrade_api_server::public_router(ops).layer(TraceLayer::new_for_http());
+    let api = komrade_api_server::router(ops);
+    let owner = api.clone().merge(control).layer(TraceLayer::new_for_http());
+    let anyone = api.layer(TraceLayer::new_for_http());
 
     tokio::try_join!(
         axum::serve(listeners.tcp, anyone),

@@ -1,7 +1,5 @@
 pub mod error;
-pub mod health;
 pub mod issues;
-pub mod machines;
 pub mod overview;
 pub mod sessions;
 pub mod workflow;
@@ -9,9 +7,7 @@ pub mod workflow;
 use serde::de::DeserializeOwned;
 
 pub use error::{ApiError, RequestError};
-pub use health::{HealthApi, HealthError};
 pub use issues::{IssuesApi, IssuesError};
-pub use machines::{MachinesApi, MachinesError};
 pub use overview::{OverviewApi, OverviewError};
 pub use sessions::{SessionsApi, SessionsError};
 pub use workflow::{WorkflowApi, WorkflowError};
@@ -19,12 +15,11 @@ pub use workflow::{WorkflowApi, WorkflowError};
 // Re-export the spec types that appear in this client's API surface, so
 // consumers depend on the client alone, not on komrade-api-spec directly.
 pub use komrade_api_spec::{
-    AddMachineRequest, CreateIssueRequest, DaemonActivity, DeleteIssueOptions, Event,
-    HealthResponse, IssueNumber, IssueSummary, IssueTitle, IssueTitleError, ListIssuesResponse,
-    MachineSummary, MoveIssueRequest, Overview, OverviewBuildDir, OverviewProject,
-    OverviewPullRequest, OverviewPullRequestState, OverviewSession, OverviewTmuxSession,
-    OverviewTmuxWindow, OverviewWorktree, PairResponse, Phase, PhaseAction, PhaseId,
-    PollingRequest, RefreshOverviewRequest, SessionId, SessionSummary, StartIssueRequest, Workflow,
+    CreateIssueRequest, DeleteIssueOptions, Event, IssueNumber, IssueSummary, IssueTitle,
+    IssueTitleError, ListIssuesResponse, MoveIssueRequest, Overview, OverviewBuildDir,
+    OverviewProject, OverviewPullRequest, OverviewPullRequestState, OverviewSession,
+    OverviewTmuxSession, OverviewTmuxWindow, OverviewWorktree, Phase, PhaseAction, PhaseId,
+    RefreshOverviewRequest, SessionId, SessionSummary, StartIssueRequest, Workflow,
 };
 
 #[derive(Clone)]
@@ -54,10 +49,6 @@ impl ApiClient {
         })
     }
 
-    pub fn health(&self) -> HealthApi<'_> {
-        HealthApi(self)
-    }
-
     pub fn sessions(&self) -> SessionsApi<'_> {
         SessionsApi(self)
     }
@@ -68,10 +59,6 @@ impl ApiClient {
 
     pub fn issues(&self) -> IssuesApi<'_> {
         IssuesApi(self)
-    }
-
-    pub fn machines(&self) -> MachinesApi<'_> {
-        MachinesApi(self)
     }
 
     pub fn workflow(&self) -> WorkflowApi<'_> {
@@ -168,19 +155,13 @@ mod tests {
         let socket = dir.path().join("daemon.sock");
         let listener = tokio::net::UnixListener::bind(&socket).unwrap();
         let app = Router::new().route(
-            "/api/health",
-            get(|| async {
-                Json(HealthResponse {
-                    status: "ok".into(),
-                    activity: DaemonActivity::Active,
-                    github_polling: true,
-                })
-            }),
+            "/api/sessions",
+            get(|| async { Json(Vec::<SessionSummary>::new()) }),
         );
         tokio::spawn(async move { axum::serve(listener, app).await });
 
         let client = ApiClient::unix(&socket).unwrap();
-        let health = client.health().check().await.unwrap();
-        assert_eq!(health.status, "ok");
+        let sessions = client.sessions().list().await.unwrap();
+        assert!(sessions.is_empty());
     }
 }

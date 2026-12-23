@@ -327,8 +327,9 @@ Built so far, in the feature `sessions`, which the CLI uses and the picker does 
 Built so far, in the feature `fleet`:
 
 - [`pair-machine`, `add-machine`, `list-machines` and `remove-machine`](architecture/control-plane.md#the-machines-of-the-fleet), and how the machine stands on the mesh as live state.
-  `komrade machine` does not use them yet.
+  `komrade machine` goes through them, and `/api/machines` and `/api/pair` are gone.
 - [The health of the daemon](architecture/control-plane.md#the-health-of-the-daemon) as a subject, with `change-polling`, which the menu bar item reads.
+  `/api/health` and `/api/polling` are gone.
 - The file `repo-codes` has the [codes that the factories give their repositories](domains/workspaces.md#a-code-for-a-repository), next to those of `[projects]`.
 
 Depends on: A5.

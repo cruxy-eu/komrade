@@ -7,6 +7,7 @@ use clap::Args;
 use komrade_api_client::{ApiClient, RequestError};
 use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError, StreamError};
 use komrade_dirs::KomradeDirs;
+use komrade_fleet_client::FleetClient;
 use komrade_machine::prelude::*;
 use komrade_sessions_client::{SessionList, SessionsClient};
 use komrade_workspaces_client::{Tree, WorkspacesClient};
@@ -101,6 +102,10 @@ impl ControlPlane {
     /// The sessions, for an operation that makes or removes a worktree.
     pub fn patient_sessions(&self) -> SessionsClient {
         SessionsClient::new(self.patient.clone())
+    }
+
+    pub fn fleet(&self) -> FleetClient {
+        FleetClient::new(self.control.clone())
     }
 
     pub fn workspaces(&self) -> WorkspacesClient {
