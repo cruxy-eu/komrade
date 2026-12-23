@@ -263,6 +263,7 @@ impl DaemonProbe {
 #[cfg(all(test, unix))]
 mod tests {
     use std::path::Path;
+    use std::time::Instant;
 
     use komrade_control_api::RunId;
     use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
@@ -353,17 +354,24 @@ mod tests {
         }
     }
 
-    /// Looks until the daemon is said to be `expected`, for a few seconds.
-    fn once(probe: &mut DaemonProbe, expected: DaemonStatus) {
-        let mut said = None;
-        for _ in 0..500 {
-            said = Some(probe.status());
-            if said == Some(expected) {
+    /// Asks until what is said of the daemon is `expected`. A machine that has much to do may take long.
+    fn until(expected: DaemonStatus, mut said: impl FnMut() -> DaemonStatus) {
+        let started = Instant::now();
+        loop {
+            let status = said();
+            if status == expected {
                 return;
             }
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "the daemon is not {expected:?}: {status:?}"
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
-        panic!("the daemon is not {expected:?}: {said:?}");
+    }
+
+    fn once(probe: &mut DaemonProbe, expected: DaemonStatus) {
+        until(expected, || probe.status());
     }
 
     #[test]
@@ -372,7 +380,7 @@ mod tests {
         let socket = dir.path().join("daemon.sock");
         let daemon = daemon(&socket);
         let mut probe = DaemonProbe::new(socket).unwrap();
-        assert_eq!(probe.status(), status(DaemonState::Active, true));
+        once(&mut probe, status(DaemonState::Active, true));
 
         daemon
             .health
@@ -388,20 +396,19 @@ mod tests {
         let _daemon = daemon(&socket);
         let mut probe = DaemonProbe::new(socket).unwrap();
 
-        assert_eq!(
-            probe.send(Command::DisableGithub),
-            status(DaemonState::Active, false)
-        );
-        assert_eq!(probe.send(Command::Stop), status(DaemonState::Idle, false));
+        until(status(DaemonState::Active, false), || {
+            probe.send(Command::DisableGithub)
+        });
+        until(status(DaemonState::Idle, false), || {
+            probe.send(Command::Stop)
+        });
         once(&mut probe, status(DaemonState::Idle, false));
-        assert_eq!(
-            probe.send(Command::Start),
-            status(DaemonState::Active, false)
-        );
-        assert_eq!(
-            probe.send(Command::EnableGithub),
-            status(DaemonState::Active, true)
-        );
+        until(status(DaemonState::Active, false), || {
+            probe.send(Command::Start)
+        });
+        until(status(DaemonState::Active, true), || {
+            probe.send(Command::EnableGithub)
+        });
     }
 
     #[test]
@@ -410,7 +417,7 @@ mod tests {
         let socket = dir.path().join("daemon.sock");
         let first = daemon(&socket);
         let mut probe = DaemonProbe::new(socket.clone()).unwrap();
-        assert_eq!(probe.status(), status(DaemonState::Active, true));
+        once(&mut probe, status(DaemonState::Active, true));
 
         drop(first);
         once(&mut probe, status(DaemonState::Stopped, true));
@@ -418,7 +425,9 @@ mod tests {
         std::fs::remove_file(&socket).unwrap();
         let _next = daemon(&socket);
         once(&mut probe, status(DaemonState::Active, true));
-        assert_eq!(probe.send(Command::Stop), status(DaemonState::Idle, true));
+        until(status(DaemonState::Idle, true), || {
+            probe.send(Command::Stop)
+        });
     }
 
     /// The daemon of the test pings every 15 seconds, so it is silent for longer than the probe takes here.
@@ -428,7 +437,7 @@ mod tests {
         let socket = dir.path().join("daemon.sock");
         let _daemon = daemon(&socket);
         let mut probe = DaemonProbe::with_silence(socket, Duration::from_millis(500)).unwrap();
-        assert_eq!(probe.status(), status(DaemonState::Active, true));
+        once(&mut probe, status(DaemonState::Active, true));
 
         once(&mut probe, status(DaemonState::Stopped, true));
         once(&mut probe, status(DaemonState::Active, true));

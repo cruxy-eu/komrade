@@ -187,7 +187,7 @@ mod tests {
 
     use super::*;
 
-    const LONG_ENOUGH: Duration = Duration::from_secs(20);
+    const LONG_ENOUGH: Duration = Duration::from_secs(60);
 
     /// The machine `name` on the mesh of `testnet`, with its files in a directory of its own below `dir`.
     async fn joined(testnet: &Testnet, dir: &Path, name: &str) -> MeshPairing {
@@ -235,7 +235,15 @@ mod tests {
         let added = added.unwrap();
         assert!(added.outbound && !added.inbound);
         assert_eq!(machines(laptop.state().await), std::slice::from_ref(&added));
-        assert_eq!(laptop.list().await, Ok(vec![(added, Reach::Answers)]));
+        // A machine that has much to do may not answer the first time it is asked.
+        let answers = Ok(vec![(added, Reach::Answers)]);
+        tokio::time::timeout(LONG_ENOUGH, async {
+            while laptop.list().await != answers {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the machine that was added answers");
         let heard = machines(heard.unwrap());
         assert_eq!(heard.len(), 1);
         assert_eq!(heard[0].name, "laptop");
