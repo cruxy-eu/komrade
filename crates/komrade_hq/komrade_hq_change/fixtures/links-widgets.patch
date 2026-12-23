@@ -1,0 +1,13 @@
+diff --git a/docs/backup.md b/docs/backup.md
+index 91c0b7e..3f6ad25 100644
+--- a/docs/backup.md
++++ b/docs/backup.md
+@@ -1,6 +1,7 @@
+ # Backups
+ 
+ A backup reads every partition of a topic.
+-See [fetching](https://example.com/manual/fetch).
++See [fetching](https://example.com/gizmos/fetch),
++and [the release notes](release-notes/0.19.4.md).
+ 
+ ## Resuming

@@ -1,9 +1,10 @@
 //! An inbox to show without a daemon: one in the shape of the mockup `docs/specs/pr-review-v2.html`,
 //! as review would state it today, with names that are nobody's.
 //!
-//! The mockup lists pull requests. Review lists worktrees and sessions under their projects, with the pull request
-//! of each attached and its stack under it, so the pull requests are here on the rows of the worktrees that hold
-//! them: a stack of four, one of two, checks that passed, run and failed, drafts, and worktrees with no pull request.
+//! The mockup lists pull requests. Review lists workspaces under their factory, and worktrees under their project,
+//! with the pull request of each attached and its stack under it, so the pull requests are here on the rows that hold
+//! them: a stack of four, one of two, checks that passed, run and failed, drafts, and rows with no pull request.
+//! The factory has a folder, a child workspace that a session started, and a workspace with two repositories.
 //!
 //! [`changes`] names the change of each row that has one, so that whoever holds what a change holds can say it
 //! of the row.
@@ -22,6 +23,9 @@ use crate::arrange::{self, Attached};
 const GADGETS: &str = "example.com/acme/gadgets";
 const GIZMOS: &str = "example.com/acme/gizmos";
 const WIDGETS: &str = "example.com/acme/widgets";
+
+/// The factory of the fixtures.
+const PLATFORM: &str = "platform";
 
 const ME: &str = "dev";
 const A_COLLEAGUE: &str = "robin";
@@ -68,12 +72,13 @@ pub fn snapshot_at(now: Timestamp) -> InboxMessage {
 
 /// How long ago each item last changed, by its title, in minutes. An item that is not here has no moment.
 /// Three are older than a week, and one of them is unread.
-const AGES: [(&str, i64); 9] = [
+const AGES: [(&str, i64); 10] = [
     ("main", 3 * DAY),
     ("operations", 3),
     ("keep-selection", 2 * HOUR),
     ("deps", 12 * DAY),
     ("fail-fetch", 40),
+    ("links", 4 * HOUR),
     ("revision-counter", 20 * DAY),
     ("scratch", 45 * DAY),
     ("backup-resume", DAY + 2 * HOUR),
@@ -108,7 +113,8 @@ fn url(repository: &str, number: u64) -> String {
     format!("https://{repository}/pull/{number}")
 }
 
-/// The inbox: three projects, their worktrees and sessions, and the stacks under them, as of [`as_of`].
+/// The inbox: a project and a factory, their worktrees, workspaces and sessions, and the stacks under them, as of
+/// [`as_of`].
 pub fn inbox() -> Inbox {
     inbox_at(as_of())
 }
@@ -128,7 +134,7 @@ pub fn inbox_at(now: Timestamp) -> Inbox {
                 status: SourceStatus::Current { at: as_of() },
             },
         ],
-        groups: vec![gadgets(), gizmos(), widgets()],
+        groups: vec![platform(), gadgets()],
     };
     for item in inbox.groups.iter_mut().flat_map(|group| &mut group.rows) {
         item.changed_at = AGES
@@ -209,7 +215,9 @@ fn gadgets() -> Group {
     )
 }
 
-fn gizmos() -> Group {
+/// The factory `platform`, with two repositories: a folder `0.19` with a stack over two workspaces, a workspace that a
+/// session of the first of them started, and a workspace with both repositories, and workspaces in no folder.
+fn platform() -> Group {
     let armed = Change {
         number: 414,
         title: "feat(ui): show armed failures per partition",
@@ -225,6 +233,19 @@ fn gizmos() -> Group {
         state: ReadState::Unread { new: Some(3) },
         ..Change::of(GIZMOS)
     };
+    let links_of_gizmos = Change {
+        number: 415,
+        title: "docs: link to the guide of backups",
+        branch: "fix/links",
+        ..Change::of(GIZMOS)
+    };
+    let links_of_widgets = Change {
+        number: 1695,
+        title: "docs: link to fetching where it moved",
+        branch: "fix/links",
+        state: ReadState::Unread { new: Some(1) },
+        ..Change::of(WIDGETS)
+    };
     let revision = Change {
         number: 409,
         title: "refactor(api): one revision counter per run",
@@ -234,21 +255,6 @@ fn gizmos() -> Group {
         state: ReadState::Unread { new: None },
         ..Change::of(GIZMOS)
     };
-    let two = |position| Some((position, 2));
-    project(
-        "acme/gizmos",
-        vec![
-            Row {
-                children: vec![armed.stacked(two(2))],
-                ..fetch.in_session("fail-fetch", "e5f6a7b8", two(1))
-            },
-            revision.in_worktree("revision-counter", None),
-            worktree(GIZMOS, "scratch", "scratch"),
-        ],
-    )
-}
-
-fn widgets() -> Group {
     let backup = Change {
         number: 1694,
         title: "fix(backup): resume from the last committed offset",
@@ -265,13 +271,81 @@ fn widgets() -> Group {
         state: ReadState::Unread { new: Some(1) },
         ..Change::of(WIDGETS)
     };
-    project(
-        "acme/widgets",
-        vec![
-            backup.in_session("backup-resume", "0099aabb", None),
-            notes.in_worktree("release-notes", None),
+    let two = |position| Some((position, 2));
+    let mut spike = worktree(GIZMOS, "spike", "spike/partitions");
+    spike
+        .attachments
+        .insert(1, session("f7a8b9c0", String::new()));
+    let fail_fetch = Row {
+        children: vec![
+            workspace(
+                "0.19/armed-failures",
+                armed.in_worktree("armed-failures", two(2)),
+            ),
+            workspace("0.19/spike", spike),
         ],
-    )
+        ..fetch.in_session("fail-fetch", "e5f6a7b8", two(1))
+    };
+    let links = Row {
+        state: None,
+        attachments: vec![Attachment::Worktree {
+            path: String::new(),
+        }],
+        children: vec![
+            workspace(
+                "0.19/links/gizmos",
+                links_of_gizmos.in_worktree("gizmos", None),
+            ),
+            workspace(
+                "0.19/links/widgets",
+                links_of_widgets.in_worktree("widgets", None),
+            ),
+        ],
+        ..worktree(WIDGETS, "links", "")
+    };
+    let in_0_19 = |row: Row| Row {
+        folders: vec!["0.19".to_owned()],
+        ..workspace(&format!("0.19/{}", row.title), row)
+    };
+    Group {
+        id: format!("factory:{PLATFORM}"),
+        title: Some(PLATFORM.to_owned()),
+        rows: vec![
+            workspace(
+                "backup-resume",
+                backup.in_session("backup-resume", "0099aabb", None),
+            ),
+            workspace("release-notes", notes.in_worktree("release-notes", None)),
+            workspace(
+                "revision-counter",
+                revision.in_worktree("revision-counter", None),
+            ),
+            workspace("scratch", worktree(GIZMOS, "scratch", "scratch")),
+            in_0_19(fail_fetch),
+            in_0_19(links),
+            in_0_19(worktree(WIDGETS, "main", "release/0.19")),
+        ],
+    }
+}
+
+/// `row` as the one of a workspace of the factory `platform`, or of a worktree in one, at `below` its directory.
+fn workspace(below: &str, row: Row) -> Row {
+    let full_title = format!("{PLATFORM}/{below}");
+    let at = format!("/work/{full_title}");
+    let attachments = row.attachments.into_iter().map(|it| match it {
+        Attachment::Worktree { .. } => Attachment::Worktree { path: at.clone() },
+        Attachment::Session { id, .. } => Attachment::Session {
+            id,
+            name: Some(format!("{full_title}/claude")),
+        },
+        other => other,
+    });
+    Row {
+        id: format!("worktree:{at}"),
+        attachments: attachments.collect(),
+        full_title: Some(full_title),
+        ..row
+    }
 }
 
 /// The group of the project `name`.
@@ -370,16 +444,16 @@ impl Change {
         let mut row = self.in_worktree(name, stack);
         row.attachments.insert(
             1,
-            Attachment::Session {
-                id: SessionId::from(session),
-                name: Some(format!(
+            self::session(
+                session,
+                format!(
                     "{}/{name}",
                     self.repository
                         .rsplit('/')
                         .next()
                         .unwrap_or(self.repository)
-                )),
-            },
+                ),
+            ),
         );
         row
     }
@@ -397,6 +471,14 @@ impl Change {
             children: Vec::new(),
             changed_at: None,
         }
+    }
+}
+
+/// The session `id`, whose terminal is called `name`.
+fn session(id: &str, name: String) -> Attachment {
+    Attachment::Session {
+        id: SessionId::from(id),
+        name: Some(name),
     }
 }
 

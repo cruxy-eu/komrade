@@ -279,7 +279,7 @@ fn every_pull_request_of_the_fixtures_has_files_that_read_and_no_other_row_has()
         .inbox
         .groups
         .iter()
-        .flat_map(|group| &group.rows)
+        .flat_map(|group| group.rows())
         .map(|row| (row.id.clone(), row.number.is_some()))
         .collect();
     for (row, has_pull_request) in &rows {
@@ -461,7 +461,7 @@ fn t_on_a_row_with_a_session_opens_that_session() {
         .inbox
         .groups
         .iter()
-        .flat_map(|group| &group.rows)
+        .flat_map(|group| group.rows())
         .find(|row| row.session.is_some())
         .map(|row| (row.id.clone(), row.session.clone()))
         .expect("a row of the fixtures has a session");
@@ -566,7 +566,7 @@ fn opening_an_unread_change_marks_it_read_at_the_head_that_counts_once() {
         .inbox
         .groups
         .iter()
-        .flat_map(|group| &group.rows)
+        .flat_map(|group| group.rows())
         .find(|row| row.selected)
         .map(|row| row.id.clone())
         .and_then(|row| {

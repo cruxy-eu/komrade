@@ -1,11 +1,13 @@
 //! The state of the inbox: what review said, where the selection is, and what is listed.
 
+use std::collections::BTreeSet;
+
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_hq_shell::{ChangeRef, Focus, Hint, RowId, Timestamp, UnreadCounts};
 use komrade_kernel::SessionId;
 use komrade_review_api::{Inbox, InboxChange};
 
-use crate::arrange::{self, ChangedIn, DisplayOptions, Filter, Listing, Show};
+use crate::arrange::{self, ChangedIn, DisplayOptions, Filter, FolderId, Listing, Show};
 use crate::keymap::{self, Searching, Session};
 use crate::view::{self, InboxView};
 
@@ -51,6 +53,8 @@ pub enum InboxCommand {
     /// Do what the selected line does: the last line of the list widens the window of time one step.
     /// A row does nothing yet.
     OpenSelected,
+    /// Collapse a folder, or expand it: whether the items in it are drawn.
+    ToggleFolder { folder: FolderId },
     /// Open the session of the selected row in my terminal. A row without a session has none to open.
     OpenSession,
 }
@@ -112,6 +116,8 @@ pub struct InboxState {
     display: DisplayOptions,
     /// Whether the menu of Display options is open.
     menu: Menu,
+    /// The folders that I collapsed, for as long as the window is open.
+    collapsed: BTreeSet<FolderId>,
     /// The words of the search as I wrote them, while there is one.
     search: Option<String>,
     /// The moment of the last input, which the age of an item is judged at.
@@ -143,6 +149,7 @@ impl InboxState {
             filter: Filter::default(),
             display,
             menu: Menu::default(),
+            collapsed: BTreeSet::new(),
             now: Timestamp::default(),
             search: None,
             view: InboxView::default(),
@@ -250,6 +257,7 @@ impl InboxState {
             changed_in: self.display.changed_in,
             words,
             selected: self.selected.as_deref(),
+            collapsed: &self.collapsed,
             now: self.now,
         }
     }
@@ -319,6 +327,11 @@ impl InboxState {
                     Menu::Open => Menu::Closed,
                 };
             }
+            InboxCommand::ToggleFolder { folder } => self.keeping_the_selection(|inbox| {
+                if !inbox.collapsed.remove(&folder) {
+                    inbox.collapsed.insert(folder);
+                }
+            }),
             InboxCommand::CountUnread { counts } => {
                 if counts != self.display.unread_counts {
                     self.display.unread_counts = counts;

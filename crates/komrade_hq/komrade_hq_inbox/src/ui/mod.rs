@@ -17,7 +17,7 @@ use komrade_hq_shell::{Connection, Focus, Timestamp};
 use komrade_hq_theme::Theme;
 
 use crate::state::InboxCommand;
-use crate::view::InboxView;
+use crate::view::{InboxView, LineView};
 
 pub use list::WIDTH;
 pub use strip::strip;
@@ -105,8 +105,8 @@ impl InboxPane {
         let mut at = 0;
         for group in &view.groups {
             at += usize::from(group.title.is_some());
-            for row in &group.rows {
-                if row.selected {
+            for line in &group.lines {
+                if matches!(line, LineView::Row(row) if row.selected) {
                     self.rows.scroll_to_item(at);
                     return;
                 }

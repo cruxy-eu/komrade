@@ -44,6 +44,13 @@ pub fn strip(strip: Option<&Strip>, theme: &Theme, run: &Run) -> impl IntoElemen
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(strip.title.clone()),
         )
+        .children(strip.full_title.as_ref().map(|full_title| {
+            div()
+                .flex_none()
+                .text_size(theme.small_size)
+                .text_color(theme.muted)
+                .child(full_title.clone())
+        }))
         .children(strip.checks.map(|checks| checks_prop(checks, theme)))
         .children(strip.draft.then(|| prop(theme).child("draft")))
         .children(strip.concern.map(|concern| concern_prop(concern, theme)))

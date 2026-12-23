@@ -3,6 +3,8 @@
 //! An item is a row of a group, with everything under it: a worktree with its stack.
 //! A filter and a search keep an item whole or leave it out whole, so a stack is never torn.
 
+use std::collections::BTreeSet;
+
 use komrade_hq_shell::{ChangeRef, Timestamp, UnreadCounts};
 use komrade_kernel::SessionId;
 use komrade_review_api::{Attachment, Group, Inbox, PullRequest, ReadState, Row};
@@ -177,10 +179,13 @@ pub(crate) fn words(query: &str) -> Vec<String> {
 }
 
 /// Whether one row has every word, in any order, in what a search reads of it:
-/// its title, the number, the title and the author of its pull request, its branch, and the title of its group.
-fn has_words(group: &Group, row: &Row, words: &[String]) -> bool {
+/// its title, also as it is called alone, the number, the title and the author of its pull request, its branch, and
+/// the title of its group and the folders that its `item` is in.
+fn has_words(group: &Group, item: &Row, row: &Row, words: &[String]) -> bool {
     let mut read = vec![row.title.to_lowercase()];
+    read.extend(row.full_title.as_deref().map(str::to_lowercase));
     read.extend(group.title.as_deref().map(str::to_lowercase));
+    read.extend(item.folders.iter().map(|folder| folder.to_lowercase()));
     read.extend(row.branch().map(|(branch, _)| branch.to_lowercase()));
     if let Some(pull_request) = row.pull_request() {
         read.push(format!("#{}", pull_request.number));
@@ -202,6 +207,8 @@ pub(crate) struct Listing<'a> {
     /// The selected row: `Unread` and the time filter keep the item it is in, so the item I am on does not leave
     /// under me.
     pub(crate) selected: Option<&'a str>,
+    /// The folders whose items are not drawn. A search draws them all the same.
+    pub(crate) collapsed: &'a BTreeSet<FolderId>,
     /// The moment the app was handed with its last input, which the age of an item is judged at.
     pub(crate) now: Timestamp,
 }
@@ -231,7 +238,9 @@ impl Listing<'_> {
             Show::Everything => true,
             Show::WithPullRequest => rows.iter().any(|row| row.pull_request().is_some()),
         };
-        let found = rows.iter().any(|row| has_words(group, row, self.words));
+        let found = rows
+            .iter()
+            .any(|row| has_words(group, item, row, self.words));
         if !(filtered && shown && found) {
             return Verdict::Out;
         }
@@ -279,6 +288,89 @@ pub(crate) fn listed<'a>(inbox: &'a Inbox, listing: Listing<'_>) -> Vec<(&'a Gro
     groups
 }
 
+/// What names a folder of the list: the group it is in, and its path in that group, the outermost folder first.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FolderId {
+    pub group: String,
+    pub path: Vec<String>,
+}
+
+/// Whether the items in a folder are drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Folding {
+    Expanded,
+    Collapsed,
+}
+
+/// A line that stands directly in a group: a folder, or an item. Each is in `depth` folders.
+#[derive(Debug)]
+pub(crate) enum Line<'a> {
+    Folder {
+        id: FolderId,
+        depth: usize,
+        folding: Folding,
+        /// How many of the listed items are in it, at any depth.
+        items: usize,
+    },
+    Item {
+        item: &'a Row,
+        depth: usize,
+    },
+}
+
+/// The listed `items` of `group` in their folders, each folder once, where the first of its items is: so a folder
+/// stands where its newest item does. A folder with no listed item has no line.
+pub(crate) fn lines<'a>(group: &Group, items: &[&'a Row], listing: Listing<'_>) -> Vec<Line<'a>> {
+    let mut lines = Vec::new();
+    add_lines(group, items, &[], listing, &mut lines);
+    lines
+}
+
+/// Adds the lines of `items`, which are in the folder `path` of `group`, at any depth.
+fn add_lines<'a>(
+    group: &Group,
+    items: &[&'a Row],
+    path: &[String],
+    listing: Listing<'_>,
+    lines: &mut Vec<Line<'a>>,
+) {
+    let depth = path.len();
+    let mut drawn: BTreeSet<&str> = BTreeSet::new();
+    for item in items {
+        let Some(folder) = item.folders.get(depth) else {
+            lines.push(Line::Item { item, depth });
+            continue;
+        };
+        if !drawn.insert(folder) {
+            continue;
+        }
+        let in_it: Vec<&Row> = items
+            .iter()
+            .filter(|item| item.folders.get(depth) == Some(folder))
+            .copied()
+            .collect();
+        let id = FolderId {
+            group: group.id.clone(),
+            path: [path, std::slice::from_ref(folder)].concat(),
+        };
+        let folding = if listing.words.is_empty() && listing.collapsed.contains(&id) {
+            Folding::Collapsed
+        } else {
+            Folding::Expanded
+        };
+        let path = id.path.clone();
+        lines.push(Line::Folder {
+            id,
+            depth,
+            folding,
+            items: in_it.len(),
+        });
+        if folding == Folding::Expanded {
+            add_lines(group, &in_it, &path, listing, lines);
+        }
+    }
+}
+
 /// The newest moment first, and no moment last.
 fn newest_first(one: Option<Timestamp>, other: Option<Timestamp>) -> std::cmp::Ordering {
     other.cmp(&one)
@@ -304,11 +396,15 @@ pub(crate) fn left_out(inbox: &Inbox, listing: Listing<'_>) -> (usize, usize) {
     (too_old.len(), unread)
 }
 
-/// The names of the listed rows, in the order of the list.
+/// The names of the rows that are drawn, in the order of the list. A folder is no row, and has none.
 pub(crate) fn listed_rows(inbox: &Inbox, listing: Listing<'_>) -> Vec<String> {
     listed(inbox, listing)
         .into_iter()
-        .flat_map(|(_, items)| items)
+        .flat_map(|(group, items)| lines(group, &items, listing))
+        .filter_map(|line| match line {
+            Line::Item { item, .. } => Some(item),
+            Line::Folder { .. } => None,
+        })
         .flat_map(with_rows_under)
         .map(|row| row.id.clone())
         .collect()

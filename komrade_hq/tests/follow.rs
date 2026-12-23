@@ -246,7 +246,7 @@ fn titles<'a>(view: &View<'a>) -> Vec<&'a str> {
     view.inbox
         .groups
         .iter()
-        .flat_map(|group| &group.rows)
+        .flat_map(|group| group.rows())
         .map(|row| row.title.as_str())
         .collect()
 }
@@ -255,7 +255,7 @@ fn selected<'a>(view: &View<'a>) -> Option<&'a str> {
     view.inbox
         .groups
         .iter()
-        .flat_map(|group| &group.rows)
+        .flat_map(|group| group.rows())
         .find(|row| row.selected)
         .map(|row| row.title.as_str())
 }

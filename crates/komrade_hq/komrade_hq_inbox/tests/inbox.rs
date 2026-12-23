@@ -2,9 +2,10 @@
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_inbox::{
-    BranchView, ChangedIn, ChecksMark, ChecksView, DisplayOptions, Dot, Empty, Filter, Guide,
-    InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView, KEYMAP, LEFT_OUT,
-    LeftOut, RowIcon, RowView, SearchView, SelectedRow, SessionView, Show, StackView, fixtures,
+    BranchView, ChangedIn, ChecksMark, ChecksView, DisplayOptions, Dot, Empty, Filter, FolderId,
+    Folding, Guide, InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView,
+    KEYMAP, LEFT_OUT, LeftOut, LineView, RowIcon, RowView, SearchView, SelectedRow, SessionView,
+    Show, StackView, fixtures,
 };
 use komrade_hq_shell::{ChangeRef, Focus, RowId, UnreadCounts, command_for};
 use komrade_kernel::SessionId;
@@ -158,19 +159,19 @@ fn change_ref(branch: &str) -> ChangeRef {
 fn listed(view: &InboxView) -> Vec<&str> {
     view.groups
         .iter()
-        .flat_map(|group| &group.rows)
+        .flat_map(|group| group.rows())
         .map(|row| row.title.as_str())
         .collect()
 }
 
 fn rows(view: &InboxView) -> impl Iterator<Item = &RowView> {
-    view.groups.iter().flat_map(|group| &group.rows)
+    view.groups.iter().flat_map(|group| group.rows())
 }
 
 fn selected(view: &InboxView) -> Option<&str> {
     view.groups
         .iter()
-        .flat_map(|group| &group.rows)
+        .flat_map(|group| group.rows())
         .find(|row| row.selected)
         .map(|row| row.id.as_str())
 }
@@ -224,8 +225,7 @@ fn the_rows_under_a_row_are_drawn_as_a_tree() {
 
     let view = inbox.view();
     let guides: Vec<(&str, &[Guide])> = view.groups[0]
-        .rows
-        .iter()
+        .rows()
         .map(|row| (row.title.as_str(), row.guides.as_slice()))
         .collect();
     assert_eq!(
@@ -238,6 +238,175 @@ fn the_rows_under_a_row_are_drawn_as_a_tree() {
             ("under the last", &[Guide::Blank, Guide::LastBranch]),
         ]
     );
+}
+
+/// The lines of the list as they are drawn, each after the columns before it: a folder by its name with `/`, and `+` with
+/// how many items it holds while it is collapsed, and a row by its title.
+fn drawn(view: &InboxView) -> Vec<String> {
+    let line = |line: &LineView| match line {
+        LineView::Folder(folder) => {
+            let hidden = match folder.folding {
+                Folding::Expanded => String::new(),
+                Folding::Collapsed => format!(" +{}", folder.items),
+            };
+            format!("{}{}/{hidden}", "  ".repeat(folder.depth), folder.name)
+        }
+        LineView::Row(row) => format!("{}{}", "  ".repeat(row.guides.len()), row.title),
+    };
+    let lines = view.groups.iter().flat_map(|group| &group.lines);
+    lines.map(line).collect()
+}
+
+fn in_folders(folders: &[&str], row: Row) -> Row {
+    Row {
+        folders: folders.iter().map(ToString::to_string).collect(),
+        full_title: Some(format!("widgets/{}/{}", folders.join("/"), row.title)),
+        ..row
+    }
+}
+
+/// A factory whose newest item is in the folder `0.19`, with a child from `0.20`, and with a folder in a folder.
+fn with_folders() -> InboxState {
+    let login = Row {
+        children: vec![Row {
+            full_title: Some("widgets/0.20/spike".to_owned()),
+            ..row("0.20/spike")
+        }],
+        ..aged("login", 1, UNREAD)
+    };
+    holding(vec![group(
+        WIDGETS_GROUP,
+        "widgets",
+        vec![
+            aged("docs", 2, READ),
+            in_folders(&["0.19"], aged("main", 5, READ)),
+            in_folders(&["releases", "0.18"], aged("fix", 3, UNREAD)),
+            in_folders(&["0.19"], login),
+            in_folders(&["releases"], aged("notes", 4, READ)),
+        ],
+    )])
+}
+
+fn folder(path: &[&str]) -> InboxCommand {
+    InboxCommand::ToggleFolder {
+        folder: FolderId {
+            group: WIDGETS_GROUP.to_owned(),
+            path: path.iter().map(ToString::to_string).collect(),
+        },
+    }
+}
+
+#[test]
+fn a_folder_is_one_line_above_the_items_in_it_and_stands_where_its_newest_item_does() {
+    let mut inbox = with_folders();
+
+    assert_eq!(
+        drawn(inbox.view()),
+        [
+            "0.19/",
+            "  login",
+            "    0.20/spike",
+            "  main",
+            "docs",
+            "releases/",
+            "  0.18/",
+            "    fix",
+            "  notes",
+        ]
+    );
+    assert_eq!(inbox.view().all, 5, "a folder is no item");
+    assert_eq!(inbox.view().unread, 2);
+
+    let unread = InboxCommand::Show {
+        filter: Filter::Unread,
+    };
+    command(&mut inbox, unread);
+    assert_eq!(
+        drawn(inbox.view()),
+        [
+            "0.19/",
+            "  login",
+            "    0.20/spike",
+            "releases/",
+            "  0.18/",
+            "    fix"
+        ],
+        "each item is judged by itself, and a folder is there for what is listed in it"
+    );
+}
+
+#[test]
+fn a_folder_is_never_selected_and_what_it_collapses_is_passed_over() {
+    let mut inbox = with_folders();
+    assert_eq!(selected(inbox.view()), Some("login"));
+
+    command(&mut inbox, folder(&["releases"]));
+    command(&mut inbox, folder(&["0.19"]));
+    assert_eq!(
+        drawn(inbox.view()),
+        ["0.19/ +2", "docs", "releases/ +2"],
+        "it says how many items it holds, at any depth"
+    );
+    assert_eq!(
+        selected(inbox.view()),
+        Some("docs"),
+        "the row that took the place of the one that was collapsed"
+    );
+    assert_eq!(inbox.view().all, 5, "what is collapsed is still listed");
+    command(&mut inbox, InboxCommand::NextRow);
+    assert_eq!(selected(inbox.view()), Some("docs"));
+
+    command(&mut inbox, folder(&["0.19"]));
+    command(&mut inbox, InboxCommand::PreviousRow);
+    assert_eq!(selected(inbox.view()), Some("main"));
+}
+
+#[test]
+fn a_search_finds_a_row_by_its_folder_and_looks_into_a_collapsed_one() {
+    let mut inbox = with_folders();
+    command(&mut inbox, folder(&["0.19"]));
+    let mut searched = |query: &str| {
+        let query = query.to_owned();
+        command(&mut inbox, InboxCommand::Search { query });
+        drawn(inbox.view())
+    };
+
+    let in_0_19 = ["0.19/", "  login", "    0.20/spike", "  main"];
+    assert_eq!(searched("0.19"), in_0_19);
+    assert_eq!(searched("widgets/0.19/login"), in_0_19[..3]);
+    assert_eq!(searched("widgets/0.20/spike"), in_0_19[..3]);
+    assert_eq!(
+        searched("releases fix"),
+        ["releases/", "  0.18/", "    fix"]
+    );
+}
+
+#[test]
+fn the_strip_and_the_crumbs_say_the_whole_place_of_a_row_in_a_folder() {
+    let mut inbox = with_folders();
+    let strip = inbox.view().strip.clone().expect("a row is selected");
+    assert_eq!(strip.title, "widgets/0.19/login");
+    assert_eq!(strip.full_title, None, "it is said once");
+    assert_eq!(inbox.view().crumbs, ["Inbox", "widgets", "0.19", "login"]);
+
+    let with_pull_request = Row {
+        attachments: vec![Attachment::PullRequest(pull_request(
+            LOGIN_PULL_REQUEST,
+            "Add the form",
+            "robin",
+        ))],
+        ..in_folders(&["0.19"], row("login"))
+    };
+    inbox.handle(
+        InboxInput::Review(group_changed(
+            SECOND_REVISION,
+            group(WIDGETS_GROUP, "widgets", vec![with_pull_request]),
+        )),
+        morning(),
+    );
+    let strip = inbox.view().strip.clone().expect("a row is selected");
+    assert_eq!(strip.title, "Add the form");
+    assert_eq!(strip.full_title.as_deref(), Some("widgets/0.19/login"));
 }
 
 #[test]
@@ -529,7 +698,7 @@ fn a_search_keeps_the_items_that_have_every_word_in_any_order() {
             .view()
             .groups
             .iter()
-            .flat_map(|group| &group.rows)
+            .flat_map(|group| group.rows())
             .map(|row| row.title.clone())
             .collect::<Vec<_>>()
     };
@@ -1006,8 +1175,7 @@ fn a_row_shows_what_it_has_attached_and_nothing_it_lacks() {
 
     let view = inbox.view();
     let shown: Vec<_> = view.groups[0]
-        .rows
-        .iter()
+        .rows()
         .map(|row| {
             (
                 row.title.as_str(),
@@ -1364,7 +1532,7 @@ fn the_fixtures_are_an_inbox_as_review_states_one() {
     let mut names: Vec<&str> = view
         .groups
         .iter()
-        .flat_map(|group| &group.rows)
+        .flat_map(|group| group.rows())
         .map(|row| row.id.as_str())
         .collect();
     let rows = names.len();

@@ -17,12 +17,18 @@ use crate::keymap::KEYMAP;
 use crate::state::InboxCommand;
 use crate::state::LEFT_OUT;
 use crate::view::LeftOut;
-use crate::view::{ChecksMark, DisplayView, Empty, GroupView, Guide, InboxView, RowIcon, RowView};
+use crate::view::{
+    ChecksMark, DisplayView, Empty, FolderView, GroupView, Guide, InboxView, LineView, RowIcon,
+    RowView,
+};
 use crate::words;
-use crate::{ChangedIn, Filter, Show};
+use crate::{ChangedIn, Filter, Folding, Show};
 
 /// The width of the inbox of the mockup.
 pub const WIDTH: f32 = 330.;
+
+/// The height of the line of a folder: lower than a row, as it holds only a name.
+const FOLDER_HEIGHT: f32 = 26.;
 
 /// The height of a row of the inbox of the mockup.
 const ROW_HEIGHT: f32 = 34.;
@@ -60,10 +66,10 @@ pub(super) fn list(
                 .title
                 .as_ref()
                 .map(|title| group_header(group, title, theme).into_any_element());
-            let rows = group
-                .rows
-                .iter()
-                .map(|row| self::row(row, theme, run).into_any_element());
+            let rows = group.lines.iter().map(|line| match line {
+                LineView::Folder(folder) => self::folder(folder, theme, run).into_any_element(),
+                LineView::Row(row) => self::row(row, theme, run).into_any_element(),
+            });
             header.into_iter().chain(rows).collect::<Vec<AnyElement>>()
         }))
         .children(
@@ -426,7 +432,61 @@ fn group_header(group: &GroupView, title: &str, theme: &Theme) -> impl IntoEleme
             div()
                 .text_color(theme.muted)
                 .font_weight(FontWeight::NORMAL)
-                .child(format!("· {}", group.rows.len())),
+                .child(format!("· {}", group.rows().count())),
+        )
+}
+
+/// The line of a folder: its name, above the rows in it, and how many items it holds while it is collapsed.
+/// A click on it collapses it or expands it.
+fn folder(folder: &FolderView, theme: &Theme, run: &Run) -> Stateful<Div> {
+    let chevron = match folder.folding {
+        Folding::Expanded => Icon::ChevronDown,
+        Folding::Collapsed => Icon::Chevron,
+    };
+    div()
+        .id(SharedString::from(format!(
+            "folder:{}:{}",
+            folder.id.group,
+            folder.id.path.join("/")
+        )))
+        .h(px(FOLDER_HEIGHT))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(7.))
+        .px(px(12.))
+        .border_b_1()
+        .border_color(theme.line)
+        .text_size(theme.small_size)
+        .text_color(theme.muted)
+        .cursor_pointer()
+        .hover(|style| style.bg(theme.hover))
+        .on_click({
+            let run = Rc::clone(run);
+            let folder = folder.id.clone();
+            move |_, window, cx| {
+                let folder = folder.clone();
+                run(InboxCommand::ToggleFolder { folder }, window, cx);
+            }
+        })
+        .child(div().w(px(6.)).flex_none())
+        .children((0..folder.depth).map(|_| div().w(px(GUIDE_WIDTH)).flex_none()))
+        .child(
+            div()
+                .w(px(14.))
+                .flex_none()
+                .child(chevron.in_colour(theme.muted)),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(theme.text_2)
+                .child(folder.name.clone()),
+        )
+        .children(
+            (folder.folding == Folding::Collapsed)
+                .then(|| div().flex_none().child(format!("· {}", folder.items))),
         )
 }
 
