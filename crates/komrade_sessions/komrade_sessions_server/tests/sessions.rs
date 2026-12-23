@@ -11,12 +11,12 @@ use komrade_control_client::{ControlClient, ControlClientConfiguration, SendErro
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
 use komrade_kernel::WorkspaceAddress;
 use komrade_sessions_client::{
-    Caller, ClientName, EndSession, EndSessionError, Lobby, OpenSession, OpenSessionError,
-    OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned,
-    ReadTerminal, ReadTerminalError, RenameSession, RenameSessionError, Screen, Session, SessionId,
-    SessionList, SessionListChange, SessionName, SessionsClient, StartSession, StartSessionError,
-    StartTerminal, StartTerminalError, StartedTerminal, StreamMessage, Terminal, TerminalName,
-    TerminalOf, TerminalOutcome, TerminalState, Timestamp,
+    Caller, ClientName, EndSession, EndSessionError, Lobby, OpenTerminal, OpenTerminalError,
+    Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError,
+    RenameSession, RenameSessionError, Screen, Session, SessionId, SessionList, SessionListChange,
+    SessionName, SessionsClient, StartSession, StartSessionError, StartTerminal,
+    StartTerminalError, StartedTerminal, StreamMessage, Terminal, TerminalName, TerminalOf,
+    TerminalOutcome, TerminalState, Timestamp,
 };
 use komrade_sessions_server::{
     EndAllError, KeepPlacesError, ListSessionsError, SessionsContext, SessionsHandle, SessionsSeen,
@@ -43,6 +43,14 @@ fn session(id: &str, name: &str) -> Session {
     }
 }
 
+/// Opening the session `id` in the client that I used last.
+fn session_of(id: SessionId) -> OpenTerminal {
+    OpenTerminal {
+        of: TerminalOf::Session { id },
+        client: None,
+    }
+}
+
 /// Sessions in a list, which a test changes behind the back of the server, as the CLI does.
 #[derive(Clone, Default)]
 struct Told {
@@ -58,7 +66,7 @@ struct Told {
     /// How many more times the places cannot be kept.
     fails_to_keep: Arc<Mutex<u32>>,
     /// Whoever ended a session from inside a terminal, last.
-    sent_to_lobby: Arc<Mutex<Option<Caller>>>,
+    caller: Arc<Mutex<Option<Caller>>>,
     /// Whoever holds it holds up whatever it is told of the workspaces.
     hanging: Arc<tokio::sync::Mutex<()>>,
 }
@@ -143,12 +151,6 @@ impl SessionsContext for Told {
         Ok(session)
     }
 
-    async fn open(&self, id: SessionId) -> Result<Opened, OpenSessionError> {
-        self.find(&id)
-            .map(|_| Opened::Shown)
-            .ok_or(OpenSessionError::UnknownSession)
-    }
-
     async fn rename(&self, rename: RenameSession) -> Result<Session, RenameSessionError> {
         let held = self
             .find(&rename.id)
@@ -163,15 +165,11 @@ impl SessionsContext for Told {
         Ok(session)
     }
 
-    async fn end(&self, id: SessionId) -> Result<Session, EndSessionError> {
+    async fn end(&self, id: SessionId, caller: Option<Caller>) -> Result<Session, EndSessionError> {
+        *self.caller.lock().unwrap() = caller;
         let held = self.find(&id).ok_or(EndSessionError::UnknownSession)?;
         self.change(SessionListChange::SessionRemoved { id });
         Ok(held)
-    }
-
-    async fn end_from(&self, id: SessionId, caller: Caller) -> Result<Session, EndSessionError> {
-        *self.sent_to_lobby.lock().unwrap() = Some(caller);
-        self.end(id).await
     }
 
     async fn prune(&self) -> Result<Pruned, PruneSessionsError> {
@@ -199,8 +197,12 @@ impl SessionsContext for Told {
         })
     }
 
-    async fn open_terminal(&self, open: OpenTerminal) -> Result<Opened, OpenTerminalError> {
+    async fn open(&self, open: OpenTerminal) -> Result<Opened, OpenTerminalError> {
         match (open.of, open.client) {
+            (TerminalOf::Session { id }, None) => self
+                .find(&id)
+                .map(|_| Opened::Shown)
+                .ok_or(OpenTerminalError::UnknownSession),
             (TerminalOf::Terminal { name }, Some(client)) if name.as_str() == "notes" => {
                 assert_eq!(client.as_str(), "/dev/ttys004");
                 Ok(Opened::Shown)
@@ -338,11 +340,8 @@ async fn each_operation_asks_the_context_and_answers_what_it_did_or_why_not() {
     let unknown = || SessionId::from("0099aabb");
     let two = SessionName::new("two").unwrap();
 
-    let shown = client.open_session(OpenSession { id: id() }).await.unwrap();
-    let not_shown = client
-        .open_session(OpenSession { id: unknown() })
-        .await
-        .unwrap();
+    let shown = client.open_terminal(session_of(id())).await.unwrap();
+    let not_shown = client.open_terminal(session_of(unknown())).await.unwrap();
     let started = client
         .start_session(StartSession {
             directory: "/work".into(),
@@ -381,7 +380,7 @@ async fn each_operation_asks_the_context_and_answers_what_it_did_or_why_not() {
         .unwrap();
 
     assert_eq!(shown, Ok(Opened::Shown));
-    assert_eq!(not_shown, Err(OpenSessionError::UnknownSession));
+    assert_eq!(not_shown, Err(OpenTerminalError::UnknownSession));
     assert_eq!(started, Ok(session(OTHER, "notes")));
     assert_eq!(renamed.unwrap().name, "two");
     assert_eq!(not_renamed, Err(RenameSessionError::UnknownSession));
@@ -448,7 +447,7 @@ async fn whoever_ends_a_session_from_inside_a_terminal_is_told_to_the_context() 
         .unwrap();
 
     assert_eq!(ended, Ok(session(SESSION, "one")));
-    assert_eq!(*told.sent_to_lobby.lock().unwrap(), Some(caller));
+    assert_eq!(*told.caller.lock().unwrap(), Some(caller));
     served.server.stop().await;
 }
 
@@ -631,9 +630,7 @@ async fn a_look_that_panics_ends_the_stream_and_no_session_is_opened_any_more() 
     let refused = again.next().await.unwrap_err();
     let opened = served
         .client
-        .open_session(OpenSession {
-            id: SessionId::from(SESSION),
-        })
+        .open_terminal(session_of(SessionId::from(SESSION)))
         .await;
 
     for error in [ended, refused] {

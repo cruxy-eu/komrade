@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use komrade_kernel::{SessionId, WorkspaceAddress};
 use komrade_machine::{
-    Caller, Client, Context, DefaultContext, EndSessionError, Lobby, OpenMode, OpenSessionError,
-    OpenSessionOpts, OpenSessionOutput, OpenTerminalError, PruneSessionsError, PruneSessionsOpts,
+    Caller, Client, Context, DefaultContext, EndSessionError, Lobby, OpenSessionError,
+    OpenSessionOutput, OpenTerminalError, PruneSessionsError, PruneSessionsOpts,
     RenameSessionError, ShowIn, StartInDirectoryError, StartInDirectoryOpts,
 };
 use komrade_session::{
@@ -79,37 +79,6 @@ impl<C: Context + Send + Sync + 'static> MachineSessions<C> {
         })
         .await
     }
-
-    /// Ends the session `id` for `caller`, and returns it as the live state had it.
-    async fn end_for(
-        &self,
-        id: SessionId,
-        caller: Caller,
-    ) -> Result<api::Session, api::EndSessionError> {
-        let not_ended = |reason| api::EndSessionError::NotEnded { reason };
-        // A caller in the session goes with it, and stops waiting for the answer then.
-        self.change(move |client| async move {
-            let before = client
-                .sessions_now()
-                .await
-                .map_err(|error| not_ended(error.reason))?;
-            let was = before
-                .records()
-                .iter()
-                .find(|session| session.id == id)
-                .map(|session| listed(&before, session))
-                .ok_or(api::EndSessionError::UnknownSession)?;
-            match client.end_session(id, caller).await {
-                Ok(_) => Ok(was),
-                Err(EndSessionError::Refused {
-                    error: EndRefusal::NotKnown { .. },
-                }) => Err(api::EndSessionError::UnknownSession),
-                Err(error) => Err(not_ended(error.to_string())),
-            }
-        })
-        .await
-        .map_err(not_ended)?
-    }
 }
 
 impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> {
@@ -170,16 +139,12 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
         Ok(listed(&renamed.sessions, &renamed.session))
     }
 
-    async fn end(&self, id: SessionId) -> Result<api::Session, api::EndSessionError> {
-        self.end_for(id, Caller::Elsewhere).await
-    }
-
-    async fn end_from(
+    async fn end(
         &self,
         id: SessionId,
-        caller: api::Caller,
+        caller: Option<api::Caller>,
     ) -> Result<api::Session, api::EndSessionError> {
-        let caller = Caller::InSession {
+        let caller = caller.map_or(Caller::Elsewhere, |caller| Caller::InSession {
             terminal: TerminalName::new(caller.terminal.as_str()),
             lobby: Lobby {
                 command: caller.lobby.command,
@@ -187,8 +152,30 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
             },
             // The lobby greets by the time of day, and whoever is in a tmux session of this machine is on it.
             now: chrono::Local::now().fixed_offset(),
-        };
-        self.end_for(id, caller).await
+        });
+        let not_ended = |reason| api::EndSessionError::NotEnded { reason };
+        // A caller in the session goes with it, and stops waiting for the answer then.
+        self.change(move |client| async move {
+            let before = client
+                .sessions_now()
+                .await
+                .map_err(|error| not_ended(error.reason))?;
+            let was = before
+                .records()
+                .iter()
+                .find(|session| session.id == id)
+                .map(|session| listed(&before, session))
+                .ok_or(api::EndSessionError::UnknownSession)?;
+            match client.end_session(id, caller).await {
+                Ok(_) => Ok(was),
+                Err(EndSessionError::Refused {
+                    error: EndRefusal::NotKnown { .. },
+                }) => Err(api::EndSessionError::UnknownSession),
+                Err(error) => Err(not_ended(error.to_string())),
+            }
+        })
+        .await
+        .map_err(not_ended)?
     }
 
     async fn prune(&self) -> Result<api::Pruned, api::PruneSessionsError> {
@@ -240,10 +227,7 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
         })
     }
 
-    async fn open_terminal(
-        &self,
-        open: api::OpenTerminal,
-    ) -> Result<Opened, api::OpenTerminalError> {
+    async fn open(&self, open: api::OpenTerminal) -> Result<Opened, api::OpenTerminalError> {
         let show_in = open
             .client
             .map_or(ShowIn::LastUsed, |client| ShowIn::Client {
@@ -342,25 +326,6 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
             tracing::info!(id = %session.id, terminal = %session.terminal(), "a session ended with its workspace");
         }
         Ok(())
-    }
-
-    async fn open(&self, id: SessionId) -> Result<Opened, api::OpenSessionError> {
-        let _changing = self.changing.lock().await;
-        let opts = OpenSessionOpts {
-            mode: OpenMode::Switch,
-            focus_terminal: true,
-        };
-        let opened = self
-            .carry_out(|client| async move { client.open_session(id.as_str(), opts).await })
-            .await;
-        match opened {
-            Ok(Ok(output)) => Ok(opened_as(&output)),
-            Ok(Err(error)) => {
-                tracing::info!(?error, "a session was not opened");
-                Err(refused_as(&error))
-            }
-            Err(_) => Err(api::OpenSessionError::NotStarted),
-        }
     }
 }
 
@@ -510,24 +475,6 @@ fn session_not_shown(error: OpenSessionError) -> api::OpenTerminalError {
     }
 }
 
-/// Why a session was not opened, as the wire says it.
-fn refused_as(error: &OpenSessionError) -> api::OpenSessionError {
-    match error {
-        OpenSessionError::Refused { error } => match error {
-            Refusal::Unmatched { .. } => api::OpenSessionError::UnknownSession,
-            Refusal::Gone { .. } => api::OpenSessionError::WorktreeGone,
-            Refusal::NotRestarted { .. } | Refusal::TerminalsNotListed { .. } => {
-                api::OpenSessionError::NotStarted
-            }
-            Refusal::RestartedNotKept { .. } => api::OpenSessionError::StartedNotKept,
-            Refusal::NotShown { .. } => api::OpenSessionError::NoTerminal,
-        },
-        OpenSessionError::NotLoaded { .. } | OpenSessionError::NotAnswered { .. } => {
-            api::OpenSessionError::NotStarted
-        }
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use komrade_git::GitoxideBackend;
@@ -602,6 +549,16 @@ pub(crate) mod tests {
         MachineSessions::new(Arc::new(Client::new(context)))
     }
 
+    /// Opening the session `id` in the client that I used last.
+    fn by_id(id: &str) -> api::OpenTerminal {
+        api::OpenTerminal {
+            of: api::TerminalOf::Session {
+                id: SessionId::from(id),
+            },
+            client: None,
+        }
+    }
+
     /// The tmux sessions that a terminal was switched to.
     fn switched(sessions: &MachineSessions<Sessions>) -> Vec<PtyName> {
         sessions.client.pty().unwrap().switches()
@@ -645,7 +602,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
 
-        let opened = sessions.open(SessionId::from(SESSION)).await;
+        let opened = sessions.open(by_id(SESSION)).await;
 
         assert_eq!(opened, Ok(Opened::Shown));
         assert_eq!(switched(&sessions), [PtyName::from(TMUX)]);
@@ -656,7 +613,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sessions = machine(&dir, MockPtyBackend::new()).await;
 
-        let opened = sessions.open(SessionId::from(SESSION)).await;
+        let opened = sessions.open(by_id(SESSION)).await;
 
         assert_eq!(opened, Ok(Opened::Started));
         assert_eq!(
@@ -671,11 +628,14 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sessions = machine(&dir, MockPtyBackend::new().with_spawn_error(TMUX)).await;
 
-        let unknown = sessions.open(SessionId::from("e5f6a7b8")).await;
-        let not_started = sessions.open(SessionId::from(SESSION)).await;
+        let unknown = sessions.open(by_id("e5f6a7b8")).await;
+        let not_started = sessions.open(by_id(SESSION)).await;
 
-        assert_eq!(unknown, Err(api::OpenSessionError::UnknownSession));
-        assert_eq!(not_started, Err(api::OpenSessionError::NotStarted));
+        assert_eq!(unknown, Err(api::OpenTerminalError::UnknownSession));
+        assert!(matches!(
+            not_started,
+            Err(api::OpenTerminalError::NotStarted { .. })
+        ));
         assert!(switched(&sessions).is_empty());
     }
 
@@ -685,9 +645,14 @@ pub(crate) mod tests {
         let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
         std::fs::remove_dir(dir.path().join("one")).unwrap();
 
-        let opened = sessions.open(SessionId::from(SESSION)).await;
+        let opened = sessions.open(by_id(SESSION)).await;
 
-        assert_eq!(opened, Err(api::OpenSessionError::WorktreeGone));
+        assert_eq!(
+            opened,
+            Err(api::OpenTerminalError::DirectoryGone {
+                directory: dir.path().join("one")
+            })
+        );
     }
 
     fn name(name: &str) -> api::SessionName {
@@ -745,7 +710,7 @@ pub(crate) mod tests {
             })
             .await
             .unwrap();
-        let ended = sessions.end(started.id.clone()).await.unwrap();
+        let ended = sessions.end(started.id.clone(), None).await.unwrap();
 
         assert_eq!(started.place, workspace);
         assert_eq!(started.terminal, "komrade/one/terminal");
@@ -814,19 +779,13 @@ pub(crate) mod tests {
             id: SessionId::from(SESSION),
         };
 
-        let started = sessions.open_terminal(open_in(of_session(), CLIENT)).await;
-        let shown = sessions
-            .open_terminal(open_in(by_name("notes"), CLIENT))
-            .await;
+        let started = sessions.open(open_in(of_session(), CLIENT)).await;
+        let shown = sessions.open(open_in(by_name("notes"), CLIENT)).await;
         let no_client = sessions
-            .open_terminal(open_in(by_name("notes"), "/dev/ttys009"))
+            .open(open_in(by_name("notes"), "/dev/ttys009"))
             .await;
-        let no_client_for_a_session = sessions
-            .open_terminal(open_in(of_session(), "/dev/ttys009"))
-            .await;
-        let not_there = sessions
-            .open_terminal(open_in(by_name("gone"), CLIENT))
-            .await;
+        let no_client_for_a_session = sessions.open(open_in(of_session(), "/dev/ttys009")).await;
+        let not_there = sessions.open(open_in(by_name("gone"), CLIENT)).await;
 
         assert_eq!(started, Ok(Opened::Started));
         assert_eq!(shown, Ok(Opened::Shown));
@@ -852,7 +811,7 @@ pub(crate) mod tests {
         let sessions = machine(&dir, MockPtyBackend::new().with_alive("notes")).await;
 
         let opened = sessions
-            .open_terminal(api::OpenTerminal {
+            .open(api::OpenTerminal {
                 of: by_name("notes"),
                 client: None,
             })
@@ -876,7 +835,7 @@ pub(crate) mod tests {
             let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
 
             let ended = sessions
-                .end_from(SessionId::from(SESSION), in_session(inside))
+                .end(SessionId::from(SESSION), Some(in_session(inside)))
                 .await
                 .unwrap();
 
@@ -972,7 +931,7 @@ pub(crate) mod tests {
         );
         assert_eq!(not_renamed, Err(api::RenameSessionError::UnknownSession));
         assert_eq!(
-            sessions.end(unknown()).await,
+            sessions.end(unknown(), None).await,
             Err(api::EndSessionError::UnknownSession)
         );
     }

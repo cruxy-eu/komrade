@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use komrade_api_spec::SessionSummary;
 use komrade_kernel::{SessionId, WorkspaceAddress};
 use komrade_sessions_api::{
-    EndSessionError, OpenSessionError, OpenTerminal, OpenTerminalError, Opened, Place,
-    PruneSessionsError, Pruned, ReadTerminalError, RenameSession, RenameSessionError, Screen,
-    Session, StartSession, StartSessionError, StartTerminalError, StartedTerminal, Terminal,
-    TerminalName, TerminalOf, TerminalOutcome, TerminalState, Timestamp, Window,
+    Caller, EndSessionError, OpenTerminal, OpenTerminalError, Opened, Place, PruneSessionsError,
+    Pruned, ReadTerminalError, RenameSession, RenameSessionError, Screen, Session, StartSession,
+    StartSessionError, StartTerminalError, StartedTerminal, Terminal, TerminalName, TerminalOf,
+    TerminalOutcome, TerminalState, Timestamp, Window,
 };
 use komrade_sessions_server::{
     EndAllError, KeepPlacesError, ListSessionsError, SessionsContext, SessionsSeen, TerminalsSeen,
@@ -83,15 +83,6 @@ impl SessionsContext for DevSessions {
         })
     }
 
-    async fn open(&self, id: SessionId) -> Result<Opened, OpenSessionError> {
-        if self.holds(&id) {
-            tracing::info!(%id, "a session would be opened");
-            Ok(Opened::Shown)
-        } else {
-            Err(OpenSessionError::UnknownSession)
-        }
-    }
-
     async fn rename(&self, rename: RenameSession) -> Result<Session, RenameSessionError> {
         if self.holds(&rename.id) {
             Err(RenameSessionError::NotRenamed {
@@ -102,7 +93,7 @@ impl SessionsContext for DevSessions {
         }
     }
 
-    async fn end(&self, id: SessionId) -> Result<Session, EndSessionError> {
+    async fn end(&self, id: SessionId, _: Option<Caller>) -> Result<Session, EndSessionError> {
         if self.holds(&id) {
             Err(EndSessionError::NotEnded {
                 reason: RUNS_NOTHING.to_owned(),
@@ -127,7 +118,7 @@ impl SessionsContext for DevSessions {
         })
     }
 
-    async fn open_terminal(&self, open: OpenTerminal) -> Result<Opened, OpenTerminalError> {
+    async fn open(&self, open: OpenTerminal) -> Result<Opened, OpenTerminalError> {
         match &open.of {
             TerminalOf::Session { id } if !self.holds(id) => {
                 return Err(OpenTerminalError::UnknownSession);

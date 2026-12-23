@@ -15,7 +15,6 @@ use crate::names::{ClientName, TerminalName};
 #[serde(tag = "operation", rename_all = "kebab-case")]
 pub enum SessionsOperation {
     StartSession(StartSession),
-    OpenSession(OpenSession),
     RenameSession(RenameSession),
     EndSession(EndSession),
     PruneSessions(PruneSessions),
@@ -27,7 +26,6 @@ pub enum SessionsOperation {
 impl AnyOperation for SessionsOperation {
     const NAMES: &'static [&'static str] = &[
         StartSession::NAME,
-        OpenSession::NAME,
         RenameSession::NAME,
         EndSession::NAME,
         PruneSessions::NAME,
@@ -41,7 +39,7 @@ impl AnyOperation for SessionsOperation {
 ///
 /// `{ "operation": "start-session", "directory": "/home/tom/notes", "name": "notes" }`
 ///
-/// It makes no worktree, and nothing shows it: [`OpenSession`] does.
+/// It makes no worktree, and nothing shows it: [`OpenTerminal`] does.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartSession {
     /// An absolute path on the machine of the daemon.
@@ -60,24 +58,6 @@ impl Operation for StartSession {
     const NAME: &'static str = "start-session";
     type Answer = Session;
     type Error = StartSessionError;
-}
-
-/// `open-session`: show the session `id` in my terminal.
-///
-/// `{ "operation": "open-session", "id": "a1b2c3d4" }`
-///
-/// The terminal that shows tmux switches to the session, and comes to the front.
-/// A session whose tmux session is gone is started again in its directory first.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OpenSession {
-    pub id: SessionId,
-}
-
-impl Operation for OpenSession {
-    type Feature = Sessions;
-    const NAME: &'static str = "open-session";
-    type Answer = Opened;
-    type Error = OpenSessionError;
 }
 
 /// `rename-session`: give the session `id` another name in its place. Its tmux session gets the name that follows,
@@ -194,8 +174,7 @@ pub enum TerminalOutcome {
 ///
 /// `{ "operation": "open-terminal", "of": { "kind": "terminal", "name": "notes" }, "client": "/dev/ttys004" }`
 ///
-/// With no client it is shown as [`OpenSession`] shows a session: in the client that I used last, which comes to the
-/// front. The tmux session of a session is started again first when it is gone.
+/// With no client it is shown in the one that I used last, which comes to the front. The tmux session of a session is started again first when it is gone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenTerminal {
     pub of: TerminalOf,
@@ -263,30 +242,6 @@ pub enum StartSessionError {
     /// Its tmux session could not be started, or the session could not be kept.
     #[error("the session did not start: {reason}")]
     NotStarted { reason: String },
-}
-
-/// Why a session was not opened.
-///
-/// With `serde`: `{ "error": "unknown-session" }`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
-#[serde(tag = "error", rename_all = "kebab-case")]
-pub enum OpenSessionError {
-    /// No session of this machine has that ID.
-    #[error("no session has that ID")]
-    UnknownSession,
-    /// The worktree of the session is gone, so there is nowhere to start it again.
-    #[error("the worktree of the session is gone")]
-    WorktreeGone,
-    /// Its tmux session was gone, and could not be started again.
-    #[error("the session could not be started")]
-    NotStarted,
-    /// Its tmux session was gone and was started again, and it runs; the session that names it could not be kept, and
-    /// it was not shown.
-    #[error("the session was started again, and could not be kept")]
-    StartedNotKept,
-    /// No terminal shows tmux, so there is none to switch to the session.
-    #[error("no terminal shows tmux")]
-    NoTerminal,
 }
 
 /// Why a session was not renamed.

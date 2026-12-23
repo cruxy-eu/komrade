@@ -27,7 +27,7 @@ use komrade_review_client::SourceStatus;
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
 use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows, MemoryStores};
 use komrade_review_server::{ReviewContext, ReviewServer, Titled};
-use komrade_sessions_client::{OpenSessionError, Opened, SessionId};
+use komrade_sessions_client::{OpenTerminal, OpenTerminalError, Opened, SessionId, TerminalOf};
 use komrade_sessions_server::{SessionsContext, SessionsServer};
 use komrade_workspaces_api::{
     AdoptWorktree, AdoptWorktreeError, Tree, TreeChange, Workspaces, WorkspacesOperation,
@@ -470,7 +470,7 @@ async fn the_app_says_why_the_selected_row_has_no_files_to_show() {
 
 /// Sessions that open each one they are asked to, and tell the test which.
 struct Opening {
-    opened: tokio::sync::mpsc::UnboundedSender<SessionId>,
+    opened: tokio::sync::mpsc::UnboundedSender<OpenTerminal>,
 }
 
 impl SessionsContext for Opening {
@@ -500,8 +500,32 @@ impl SessionsContext for Opening {
     async fn end(
         &self,
         _: komrade_kernel::SessionId,
+        _: Option<komrade_sessions_client::Caller>,
     ) -> Result<komrade_sessions_client::Session, komrade_sessions_client::EndSessionError> {
         Err(komrade_sessions_client::EndSessionError::UnknownSession)
+    }
+
+    async fn prune(
+        &self,
+    ) -> Result<komrade_sessions_client::Pruned, komrade_sessions_client::PruneSessionsError> {
+        Ok(komrade_sessions_client::Pruned {
+            sessions: Vec::new(),
+        })
+    }
+
+    async fn start_terminal(
+        &self,
+        _: komrade_kernel::SessionId,
+    ) -> Result<komrade_sessions_client::StartedTerminal, komrade_sessions_client::StartTerminalError>
+    {
+        Err(komrade_sessions_client::StartTerminalError::UnknownSession)
+    }
+
+    async fn read_terminal(
+        &self,
+        _: komrade_sessions_client::TerminalName,
+    ) -> Result<komrade_sessions_client::Screen, komrade_sessions_client::ReadTerminalError> {
+        Err(komrade_sessions_client::ReadTerminalError::UnknownTerminal)
     }
 
     async fn state_places(
@@ -532,8 +556,8 @@ impl SessionsContext for Opening {
         Ok(())
     }
 
-    async fn open(&self, id: SessionId) -> Result<Opened, OpenSessionError> {
-        let _ = self.opened.send(id);
+    async fn open(&self, open: OpenTerminal) -> Result<Opened, OpenTerminalError> {
+        let _ = self.opened.send(open);
         Ok(Opened::Shown)
     }
 }
@@ -582,10 +606,16 @@ async fn t_on_a_row_with_a_session_asks_the_daemon_to_open_it() {
     let command = app.hq.command_for("t").expect("T runs a command");
     app.take(Input::Command(command), nine());
 
-    let id = tokio::time::timeout(PATIENCE, asked.recv())
+    let open = tokio::time::timeout(PATIENCE, asked.recv())
         .await
         .expect("the daemon is asked to open a session");
-    assert_eq!(id, Some(SessionId::from("a1b2c3d4")));
+    let in_the_client_i_used_last = OpenTerminal {
+        of: TerminalOf::Session {
+            id: SessionId::from("a1b2c3d4"),
+        },
+        client: None,
+    };
+    assert_eq!(open, Some(in_the_client_i_used_last));
     server.stop().await;
 }
 

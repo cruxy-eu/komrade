@@ -5,12 +5,11 @@ use std::collections::BTreeSet;
 use komrade_control_api::{AnyOperation, Operation, OperationRequest};
 use komrade_kernel::{Address, SessionId, SessionName};
 use komrade_sessions_api::{
-    Caller, ClientName, EndSession, EndSessionError, Lobby, OpenSession, OpenSessionError,
-    OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned,
-    ReadTerminal, ReadTerminalError, RenameSession, RenameSessionError, Screen, Session,
-    SessionList, SessionListChange, SessionsOperation, StartSession, StartSessionError,
-    StartTerminal, StartTerminalError, StartedTerminal, Terminal, TerminalName, TerminalOf,
-    TerminalOutcome, TerminalState, Window,
+    Caller, ClientName, EndSession, EndSessionError, Lobby, OpenTerminal, OpenTerminalError,
+    Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError,
+    RenameSession, RenameSessionError, Screen, Session, SessionList, SessionListChange,
+    SessionsOperation, StartSession, StartSessionError, StartTerminal, StartTerminalError,
+    StartedTerminal, Terminal, TerminalName, TerminalOf, TerminalOutcome, TerminalState, Window,
 };
 use serde_json::json;
 
@@ -20,7 +19,6 @@ const SESSION: &str = "a1b2c3d4";
 fn name(operation: &SessionsOperation) -> &'static str {
     match operation {
         SessionsOperation::StartSession(_) => StartSession::NAME,
-        SessionsOperation::OpenSession(_) => OpenSession::NAME,
         SessionsOperation::RenameSession(_) => RenameSession::NAME,
         SessionsOperation::EndSession(_) => EndSession::NAME,
         SessionsOperation::PruneSessions(_) => PruneSessions::NAME,
@@ -52,10 +50,6 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
                 place: None,
                 name: None,
             })),
-        ),
-        (
-            OpenSession::NAME,
-            serde_json::to_string(&OperationRequest::new(&OpenSession { id: id() })),
         ),
         (
             RenameSession::NAME,
@@ -103,19 +97,7 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
 }
 
 #[test]
-fn open_session_names_the_session_by_its_id() {
-    let open = OpenSession {
-        id: SessionId::from(SESSION),
-    };
-
-    assert_eq!(
-        serde_json::to_value(OperationRequest::new(&open)).unwrap(),
-        json!({ "operation": "open-session", "id": SESSION })
-    );
-}
-
-#[test]
-fn open_session_answers_what_it_did() {
+fn open_terminal_answers_what_it_did() {
     let answers = [
         (Opened::Shown, json!("shown")),
         (Opened::Started, json!("started")),
@@ -124,26 +106,6 @@ fn open_session_answers_what_it_did() {
     for (answer, written) in answers {
         assert_eq!(serde_json::to_value(answer).unwrap(), written);
         assert_eq!(serde_json::from_value::<Opened>(written).unwrap(), answer);
-    }
-}
-
-#[test]
-fn every_error_of_open_session_is_named_by_its_error_key() {
-    let errors = [
-        (OpenSessionError::UnknownSession, "unknown-session"),
-        (OpenSessionError::WorktreeGone, "worktree-gone"),
-        (OpenSessionError::NotStarted, "not-started"),
-        (OpenSessionError::StartedNotKept, "started-not-kept"),
-        (OpenSessionError::NoTerminal, "no-terminal"),
-    ];
-
-    for (error, named) in errors {
-        let written = json!({ "error": named });
-        assert_eq!(serde_json::to_value(error).unwrap(), written);
-        assert_eq!(
-            serde_json::from_value::<OpenSessionError>(written).unwrap(),
-            error
-        );
     }
 }
 

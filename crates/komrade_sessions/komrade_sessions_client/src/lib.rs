@@ -4,12 +4,13 @@
 //!
 //! ```no_run
 //! use komrade_control_client::{ControlClient, ControlClientConfiguration};
-//! use komrade_sessions_client::{OpenSession, SessionId, SessionsClient};
+//! use komrade_sessions_client::{OpenTerminal, SessionId, SessionsClient, TerminalOf};
 //!
 //! # async fn open() -> Result<(), Box<dyn std::error::Error>> {
 //! let control = ControlClient::new(ControlClientConfiguration::new("/run/user/1000/komrade/daemon.sock"))?;
 //! let sessions = SessionsClient::new(control);
-//! sessions.open_session(OpenSession { id: SessionId::from("a1b2c3d4") }).await??;
+//! let of = TerminalOf::Session { id: SessionId::from("a1b2c3d4") };
+//! sessions.open_terminal(OpenTerminal { of, client: None }).await??;
 //! # Ok(())
 //! # }
 //! ```
@@ -23,12 +24,11 @@ use komrade_control_client::{ControlClient, LiveStream, SendError, StreamError};
 pub use komrade_control_api::StreamMessage;
 pub use komrade_sessions_api::{
     Caller, ClientName, ClientNameError, EndSession, EndSessionError, KomradeName, Lobby,
-    OpenSession, OpenSessionError, OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions,
-    PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RenameSession, RenameSessionError,
-    Screen, Session, SessionId, SessionList, SessionListChange, SessionName, Sessions,
-    StartSession, StartSessionError, StartTerminal, StartTerminalError, StartedTerminal, Terminal,
-    TerminalName, TerminalNameError, TerminalOf, TerminalOutcome, TerminalState, Timestamp, Window,
-    WorkspaceAddress,
+    OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned,
+    ReadTerminal, ReadTerminalError, RenameSession, RenameSessionError, Screen, Session, SessionId,
+    SessionList, SessionListChange, SessionName, Sessions, StartSession, StartSessionError,
+    StartTerminal, StartTerminalError, StartedTerminal, Terminal, TerminalName, TerminalNameError,
+    TerminalOf, TerminalOutcome, TerminalState, Timestamp, Window, WorkspaceAddress,
 };
 
 /// A client of the sessions, over a client of the control plane. A clone shares its connections.
@@ -85,18 +85,6 @@ impl SessionsClient {
         end: EndSession,
     ) -> exn::Result<Result<Session, EndSessionError>, SendError> {
         self.control.send(end).await
-    }
-
-    /// Shows a session in the terminal that shows tmux, and brings that terminal to the front.
-    ///
-    /// # Errors
-    ///
-    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
-    pub async fn open_session(
-        &self,
-        open: OpenSession,
-    ) -> exn::Result<Result<Opened, OpenSessionError>, SendError> {
-        self.control.send(open).await
     }
     /// Forgets every session whose directory is gone.
     ///

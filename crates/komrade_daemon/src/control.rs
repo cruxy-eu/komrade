@@ -653,8 +653,33 @@ mod tests {
         async fn end(
             &self,
             _: komrade_kernel::SessionId,
+            _: Option<komrade_sessions_api::Caller>,
         ) -> Result<komrade_sessions_api::Session, komrade_sessions_api::EndSessionError> {
             Err(komrade_sessions_api::EndSessionError::UnknownSession)
+        }
+
+        async fn prune(
+            &self,
+        ) -> Result<komrade_sessions_api::Pruned, komrade_sessions_api::PruneSessionsError>
+        {
+            Ok(komrade_sessions_api::Pruned {
+                sessions: Vec::new(),
+            })
+        }
+
+        async fn start_terminal(
+            &self,
+            _: komrade_kernel::SessionId,
+        ) -> Result<komrade_sessions_api::StartedTerminal, komrade_sessions_api::StartTerminalError>
+        {
+            Err(komrade_sessions_api::StartTerminalError::UnknownSession)
+        }
+
+        async fn read_terminal(
+            &self,
+            _: komrade_sessions_api::TerminalName,
+        ) -> Result<komrade_sessions_api::Screen, komrade_sessions_api::ReadTerminalError> {
+            Err(komrade_sessions_api::ReadTerminalError::UnknownTerminal)
         }
 
         async fn state_places(
@@ -687,8 +712,8 @@ mod tests {
 
         async fn open(
             &self,
-            _: komrade_kernel::SessionId,
-        ) -> Result<komrade_sessions_api::Opened, komrade_sessions_api::OpenSessionError> {
+            _: komrade_sessions_api::OpenTerminal,
+        ) -> Result<komrade_sessions_api::Opened, komrade_sessions_api::OpenTerminalError> {
             Ok(komrade_sessions_api::Opened::Shown)
         }
     }
@@ -722,7 +747,7 @@ mod tests {
             Request::post("/api/sessions/operations")
                 .header("content-type", "application/json")
                 .body(Body::from(
-                    r#"{ "operation": "open-session", "id": "a1b2c3d4" }"#,
+                    r#"{ "operation": "open-terminal", "of": { "kind": "session", "id": "a1b2c3d4" } }"#,
                 ))
                 .unwrap(),
         )
