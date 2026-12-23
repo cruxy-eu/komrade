@@ -15,7 +15,7 @@
 //! | Type | Is |
 //! |---|---|
 //! | [`InboxProjection`], [`Settled`] | The inbox, kept current over what its sources stated and what review said, and what of it is another one now. |
-//! | [`Inbox`], [`Group`], [`Row`], [`Attachment`] | What the inbox shows. |
+//! | [`Inbox`], [`Group`], [`Row`], [`Attachment`], [`Adoption`] | What the inbox shows. |
 //! | [`RowsStated`], [`StatedRow`], [`StatedGroup`] | What a source of rows states. |
 //! | [`RowSource`] | The contract of a source of rows. |
 //! | [`RowId`], [`GroupId`] | What names a row and a group. |
@@ -29,5 +29,5 @@ mod source;
 pub use inbox::{Group, Inbox, Row};
 pub use names::{GroupId, RowId};
 pub use projection::{InboxProjection, Settled};
-pub use row::{Attachment, RowsStated, StatedGroup, StatedRow};
+pub use row::{Adoption, Attachment, RowsStated, StatedGroup, StatedRow};
 pub use source::RowSource;

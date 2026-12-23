@@ -56,7 +56,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         bus.clone(),
     )
     .await?
-    .with_fleet(DevFleet::seeded(archive.clone()), bus.clone())?
+    .with_fleet(DevFleet::seeded(archive.clone()), bus.clone())
+    .await?
     .with_sessions(DevSessions::seeded(dev::seeded_sessions()))?
     .with_workspaces(DevWorkspaces::seeded(archive), bus)
     .await?;

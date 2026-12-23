@@ -403,6 +403,7 @@ impl Change {
             },
             Attachment::PullRequest(PullRequest {
                 number: self.number,
+                code: None,
                 title: self.title.to_owned(),
                 author: self.author.to_owned(),
                 draft: self.draft,
@@ -432,6 +433,7 @@ impl Change {
             full_title: None,
             folders: Vec::new(),
             state: Some(self.state),
+            adoption: None,
             badges: Vec::new(),
             attachments,
             children: Vec::new(),
@@ -466,6 +468,7 @@ impl Change {
             full_title: None,
             folders: Vec::new(),
             state: Some(self.state),
+            adoption: None,
             badges: Vec::new(),
             attachments: self.attachments(stack),
             children: Vec::new(),
@@ -491,6 +494,7 @@ fn worktree(repository: &str, name: &str, branch: &str) -> Row {
         full_title: None,
         folders: Vec::new(),
         state: Some(ReadState::Read),
+        adoption: None,
         badges: Vec::new(),
         attachments: vec![
             Attachment::Worktree { path },

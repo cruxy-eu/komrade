@@ -4,8 +4,9 @@
 //! a row has a name, a title, badges, whatever is attached to it, and the rows under it.
 
 use komrade_control_api::Subject;
-use komrade_kernel::{Repository, SessionId};
-use serde::{Deserialize, Serialize};
+use komrade_kernel::{Repository, RepositoryCode, SessionId};
+use serde::de::value::{Error as ValueError, StrDeserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::Review;
 
@@ -117,6 +118,16 @@ pub struct Row {
     /// there on [the inbox that counts a head](crate::CountedInbox) for a row that has something to read.
     #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
     pub state: Option<ReadState>,
+    /// `"not-adopted"` on a worktree that a factory has and that is no workspace of it. Missing on every other row, one
+    /// of a worktree in no factory among them, and from an older daemon. What this client does not know reads as missing.
+    ///
+    /// Its directory, which `adopt-worktree` takes, is in its [`Worktree`](Attachment::Worktree) attachment.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "known_adoption"
+    )]
+    pub adoption: Option<Adoption>,
     /// Short words that are shown next to the title.
     pub badges: Vec<String>,
     /// What the row is about. There may be nothing.
@@ -127,6 +138,22 @@ pub struct Row {
     /// Missing on a row under another, and on an item of which nothing is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_at: Option<Timestamp>,
+}
+
+/// How the worktree of a row stands with the factory that it is in. With `serde`: `"not-adopted"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Adoption {
+    /// It is in the directory of a factory, and is no workspace: I may adopt it.
+    NotAdopted,
+}
+
+/// The adoption that a later daemon may say in a word of its own, which reads as none: the row stays.
+fn known_adoption<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Adoption>, D::Error> {
+    let word = Option::<String>::deserialize(deserializer)?;
+    Ok(word.and_then(|word| Adoption::deserialize(StrDeserializer::<ValueError>::new(&word)).ok()))
 }
 
 /// How I stand with what is behind a row, or with a change: read, or unread with how much is new when that is known.
@@ -205,6 +232,10 @@ pub enum Attachment {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequest {
     pub number: u64,
+    /// The code of its repository, when a factory gives it one: `kp`, which makes it `kp#13`.
+    /// Said on a row of the inbox alone. No key when there is none, or from an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<RepositoryCode>,
     pub title: String,
     /// The login that opened it.
     pub author: String,

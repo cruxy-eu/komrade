@@ -43,6 +43,7 @@ fn summary() -> ChangeSummary {
         base: Some("main".into()),
         pull_request: Some(PullRequest {
             number: 1,
+            code: None,
             title: "the change of feature/one".into(),
             author: "someone".into(),
             draft: true,

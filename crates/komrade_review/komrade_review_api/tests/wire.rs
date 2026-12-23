@@ -9,9 +9,9 @@ use komrade_control_api::{
 };
 use komrade_kernel::{Repository, SessionId};
 use komrade_review_api::{
-    Attachment, Checks, Concern, CountedInbox, ForgeError, Group, Inbox, InboxChange, InboxName,
-    MarkError, MarkRead, MarkUnread, PullRequest, ReadState, Refresh, RefreshError, Review,
-    ReviewOperation, Row, Source, SourceStatus, Timestamp, Unread,
+    Adoption, Attachment, Checks, Concern, CountedInbox, ForgeError, Group, Inbox, InboxChange,
+    InboxName, MarkError, MarkRead, MarkUnread, PullRequest, ReadState, Refresh, RefreshError,
+    Review, ReviewOperation, Row, Source, SourceStatus, Timestamp, Unread,
 };
 use serde_json::{Value, json};
 
@@ -39,6 +39,7 @@ fn repository(name: &str) -> Repository {
 fn pull_request(number: u64, branch: &str, draft: bool) -> PullRequest {
     PullRequest {
         number,
+        code: None,
         title: format!("the change of {branch}"),
         author: "someone".into(),
         draft,
@@ -114,6 +115,7 @@ fn widgets() -> Group {
             state: Some(ReadState::Unread {
                 new: Some(NEW_COMMITS),
             }),
+            adoption: None,
             badges: Vec::new(),
             attachments: vec![
                 Attachment::Worktree {
@@ -141,6 +143,7 @@ fn widgets() -> Group {
                 full_title: None,
                 folders: Vec::new(),
                 state: Some(ReadState::Read),
+                adoption: None,
                 badges: vec!["new".into()],
                 attachments: vec![
                     Attachment::Branch {
@@ -211,6 +214,56 @@ fn pull_request_attachment_json(number: u64, branch: &str, draft: bool) -> Value
     attachment
 }
 
+#[test]
+fn a_row_says_that_its_worktree_is_not_adopted_and_nothing_otherwise() {
+    let with_nothing = notes().rows.remove(0);
+    let not_adopted = Row {
+        adoption: Some(Adoption::NotAdopted),
+        ..with_nothing.clone()
+    };
+    let json = json!({
+        "id": "note:1",
+        "title": "read me",
+        "badges": [],
+        "attachments": [],
+        "children": [],
+    });
+    let mut json_not_adopted = json.clone();
+    json_not_adopted["adoption"] = json!("not-adopted");
+    let mut json_from_a_later_daemon = json.clone();
+    json_from_a_later_daemon["adoption"] = json!("on-its-way");
+
+    assert_eq!(
+        serde_json::from_value::<Row>(json_from_a_later_daemon).unwrap(),
+        with_nothing
+    );
+
+    for (row, json) in [(with_nothing, json), (not_adopted, json_not_adopted)] {
+        assert_eq!(serde_json::to_value(&row).unwrap(), json);
+        assert_eq!(serde_json::from_value::<Row>(json).unwrap(), row);
+    }
+}
+
+#[test]
+fn a_pull_request_carries_the_code_of_its_repository_only_when_it_has_one() {
+    let with_none = Attachment::PullRequest(pull_request(13, "feature/one", false));
+    let with_a_code = Attachment::PullRequest(PullRequest {
+        code: Some("wp".parse().unwrap()),
+        ..pull_request(13, "feature/one", false)
+    });
+    let json = pull_request_attachment_json(13, "feature/one", false);
+    let mut json_with_a_code = json.clone();
+    json_with_a_code["code"] = json!("wp");
+
+    for (attachment, json) in [(with_none, json), (with_a_code, json_with_a_code)] {
+        assert_eq!(serde_json::to_value(&attachment).unwrap(), json);
+        assert_eq!(
+            serde_json::from_value::<Attachment>(json).unwrap(),
+            attachment
+        );
+    }
+}
+
 /// A group with no title, of one row that has a name and a title and nothing else.
 fn notes() -> Group {
     Group {
@@ -222,6 +275,7 @@ fn notes() -> Group {
             full_title: None,
             folders: Vec::new(),
             state: None,
+            adoption: None,
             badges: Vec::new(),
             attachments: Vec::new(),
             children: Vec::new(),

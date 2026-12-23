@@ -7,7 +7,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use komrade_fleet::{Factory, FactoryDir, FactoryDirError, FactoryError, FleetDirectory, Machine};
-use komrade_kernel::{FactoryName, MachineName, NamedRepository, NamedRepositoryError};
+use komrade_kernel::{
+    FactoryName, MachineName, NamedRepository, NamedRepositoryError, RepositoryCode,
+    RepositoryCodeError,
+};
 use serde::{Deserialize, Serialize};
 
 /// What is kept is no directory that this build reads, or the directory could not be written.
@@ -47,6 +50,11 @@ pub(crate) fn write(directory: &FleetDirectory) -> Result<String, KeptDirectoryE
                     .iter()
                     .map(ToString::to_string)
                     .collect(),
+                codes: factory
+                    .codes()
+                    .iter()
+                    .map(|(repository, code)| (repository.to_string(), code.to_string()))
+                    .collect(),
                 hub: factory.hub().clone(),
             })
             .collect(),
@@ -56,15 +64,24 @@ pub(crate) fn write(directory: &FleetDirectory) -> Result<String, KeptDirectoryE
     })
 }
 
-/// A repository of `factory` that was kept and that this build does not read.
+/// A part of `factory` that was kept and that this build does not read.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct LeftOut {
     pub(crate) factory: FactoryName,
-    pub(crate) error: NamedRepositoryError,
+    pub(crate) error: LeftOutError,
 }
 
-/// The directory that `document` is, and the repositories that are left out of it: one that cannot be read does not
-/// take the fleet with it.
+/// Why a part of a factory is not read.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum LeftOutError {
+    #[error("a repository: {error}")]
+    Repository { error: NamedRepositoryError },
+    #[error("the code of a repository: {error}")]
+    Code { error: RepositoryCodeError },
+}
+
+/// The directory that `document` is, and the repositories and codes that are left out of it: one that cannot be
+/// read does not take the fleet with it.
 pub(crate) fn read(document: &str) -> Result<(FleetDirectory, Vec<LeftOut>), KeptDirectoryError> {
     let unreadable = |reason: String| KeptDirectoryError { reason };
     let document: KeptDirectory =
@@ -81,7 +98,7 @@ pub(crate) fn read(document: &str) -> Result<(FleetDirectory, Vec<LeftOut>), Kep
                         Ok(repository) => repositories.push(repository),
                         Err(error) => left_out.push(LeftOut {
                             factory: kept.name.clone(),
-                            error,
+                            error: LeftOutError::Repository { error },
                         }),
                     }
                 }
@@ -89,8 +106,30 @@ pub(crate) fn read(document: &str) -> Result<(FleetDirectory, Vec<LeftOut>), Kep
             };
             let repositories = readable(kept.repositories);
             let default_repositories = readable(kept.default_repositories);
+            let mut codes = BTreeMap::new();
+            for (text, code) in kept.codes {
+                let coded = text
+                    .parse::<NamedRepository>()
+                    .map_err(|error| LeftOutError::Repository { error })
+                    .and_then(|named| {
+                        let code = RepositoryCode::new(&code)
+                            .map_err(|error| LeftOutError::Code { error })?;
+                        Ok((named.repository().clone(), code))
+                    });
+                match coded {
+                    Ok((repository, code)) => {
+                        codes.insert(repository, code);
+                    }
+                    Err(error) => left_out.push(LeftOut {
+                        factory: kept.name.clone(),
+                        error,
+                    }),
+                }
+            }
             let factory = Factory::new(kept.name, kept.aliases, repositories, kept.hub)?;
-            Ok(factory.with_default_repositories(default_repositories))
+            Ok(factory
+                .with_default_repositories(default_repositories)
+                .with_codes(codes))
         })
         .collect::<Result<Vec<_>, FactoryError>>()
         .map_err(|error| unreadable(error.to_string()))?;
@@ -135,6 +174,9 @@ struct KeptFactory {
     /// Its default set, each written as those are. An earlier build kept none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     default_repositories: Vec<String>,
+    /// The code of each repository that has one, by `host/owner/name`. An earlier build kept none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    codes: BTreeMap<String, String>,
     hub: MachineName,
 }
 
@@ -196,6 +238,57 @@ mod tests {
     }
 
     #[test]
+    fn the_codes_of_the_repositories_are_kept() {
+        let document = DOCUMENT.replace(
+            r#""hub":"laptop""#,
+            r#""codes":{"github.com/cruxy-eu/komrade":"kr"},"hub":"laptop""#,
+        );
+        let with_one_unreadable =
+            document.replace(r#""codes":{"#, r#""codes":{"../acme/widgets":"w","#);
+
+        let (directory, left_out) = read(&document).expect("read");
+
+        let codes = directory.codes();
+        assert_eq!(
+            codes
+                .iter()
+                .map(|(repository, code)| (repository.to_string(), code.as_str()))
+                .collect::<Vec<_>>(),
+            [("github.com/cruxy-eu/komrade".to_owned(), "kr")]
+        );
+        assert_eq!(left_out, []);
+        assert_eq!(write(&directory).expect("written"), document);
+        let (read, left_out) = read(&with_one_unreadable).expect("read");
+        assert_eq!(read, directory);
+        assert_eq!(left_out.len(), 1);
+    }
+
+    #[test]
+    fn a_code_that_is_none_any_more_is_left_out_alone() {
+        let codes = |of: &str| {
+            DOCUMENT.replace(
+                r#""hub":"laptop""#,
+                &format!(r#""codes":{{{of}}},"hub":"laptop""#),
+            )
+        };
+        let readable = r#""github.com/cruxy-eu/komrade":"kr""#;
+        let refused = format!(r#""github.com/cruxy-eu/docs":"D_1",{readable}"#);
+
+        let (directory, left_out) = read(&codes(&refused)).expect("read");
+
+        assert_eq!(directory, read(&codes(readable)).expect("read").0);
+        assert_eq!(
+            left_out,
+            [LeftOut {
+                factory: FactoryName::new("komrade").expect("a name"),
+                error: LeftOutError::Code {
+                    error: RepositoryCodeError::Invalid { name: "D_1".into() }
+                },
+            }]
+        );
+    }
+
+    #[test]
     fn a_repository_that_is_none_any_more_is_left_out_of_its_factory() {
         // An earlier build took the path `../acme/widgets` for a repository on the host `..`, and `@`, `?` and `#`
         // for a part of a name.
@@ -222,7 +315,7 @@ mod tests {
             left_out,
             errors.map(|error| LeftOut {
                 factory: FactoryName::new("komrade").expect("a name"),
-                error,
+                error: LeftOutError::Repository { error },
             })
         );
     }

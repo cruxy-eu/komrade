@@ -40,8 +40,8 @@ pub use change::{
 };
 
 pub use inbox::{
-    Attachment, Checks, Concern, CountedInbox, ForgeError, Group, Inbox, InboxChange, InboxName,
-    PullRequest, ReadState, Row, Source, SourceStatus, Timestamp, Unread,
+    Adoption, Attachment, Checks, Concern, CountedInbox, ForgeError, Group, Inbox, InboxChange,
+    InboxName, PullRequest, ReadState, Row, Source, SourceStatus, Timestamp, Unread,
 };
 pub use operation::{
     MarkError, MarkRead, MarkUnread, Refresh, RefreshError, Review, ReviewOperation,

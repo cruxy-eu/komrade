@@ -55,14 +55,15 @@ pub struct Control {
     run: RunId,
     /// The fleet, once it is mounted: the workspaces start with the factories that it knows.
     fleet: Option<FleetServer>,
-    /// Review, once it is mounted: the workspaces ask it what was merged.
-    review: Option<ReviewServer>,
     mounted: Arc<Mounted>,
 }
 
 /// The features that events are routed to, each from when it runs.
 #[derive(Default)]
 pub(crate) struct Mounted {
+    /// Review, which shows a pull request with the code that a factory gives its repository, and which the workspaces
+    /// ask what was merged.
+    review: OnceLock<ReviewServer>,
     workspaces: OnceLock<WorkspacesServer>,
     /// The rows of the inbox, which are the workspaces' where there are any.
     rows: OnceLock<WorkspaceRows>,
@@ -83,7 +84,6 @@ impl Control {
             plane: ControlPlane::new(configuration),
             run: RunId::from_random_bits(rand::random()),
             fleet: None,
-            review: None,
             mounted: Arc::default(),
         }
     }
@@ -120,7 +120,7 @@ impl Control {
             .mount_subject(review.inboxes())
             .or_raise(not_mounted)?;
         plane.mount_subject(review.clone()).or_raise(not_mounted)?;
-        control.review = Some(review);
+        control.mounted.review.get_or_init(|| review);
         tokio::spawn(put_on_bus(events, Arc::clone(&bus)));
         tokio::spawn(follow_bus(subscription, Arc::clone(&control.mounted)));
         Ok(control)
@@ -130,11 +130,12 @@ impl Control {
     /// that review's events go on, whose events are routed from when review was mounted.
     ///
     /// The fleet loads its directory as it starts, or makes it, with no factory, on the daemon's first start.
+    /// Review is told the codes of the repositories in it, so it is mounted first.
     ///
     /// # Errors
     ///
     /// [`ControlError::NotMounted`] when the fleet is mounted already.
-    pub fn with_fleet<C, B>(mut self, context: C, bus: B) -> exn::Result<Self, ControlError>
+    pub async fn with_fleet<C, B>(mut self, context: C, bus: B) -> exn::Result<Self, ControlError>
     where
         C: FleetContext,
         B: Bus<Event = FeatureEvent>,
@@ -146,6 +147,11 @@ impl Control {
                 feature: <komrade_fleet_api::Fleet as komrade_control_api::Feature>::NAME,
             })?;
         tokio::spawn(put_fleet_on_bus(events, bus));
+        if let (Some(review), Some(directory)) =
+            (self.mounted.review.get(), fleet.directory().await)
+        {
+            review.state_codes(directory.codes());
+        }
         self.fleet = Some(fleet);
         Ok(self)
     }
@@ -183,7 +189,7 @@ impl Control {
             let (workspaces, events) = WorkspacesServer::start(
                 context,
                 SessionsInWorkspaces(Arc::clone(&self.mounted)),
-                MergesInReview(self.review.clone()),
+                MergesInReview(self.mounted.review.get().cloned()),
                 directory.this_machine().clone(),
                 hub_factories(&directory),
                 self.run,
@@ -258,11 +264,14 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             | ReviewEvent::ChangeMarkedUnread { .. },
         ) => {}
         FeatureEvent::Fleet(FleetEvent::DirectoryStated { directory }) => {
+            if let Some(review) = mounted.review.get() {
+                review.state_codes(directory.codes());
+            }
             if let Some(workspaces) = mounted.workspaces.get() {
                 workspaces.state_factories(hub_factories(&directory));
             }
         }
-        // For whoever tells me of it: the workspaces take the directory whole, so that a lost event is made up for.
+        // For whoever tells me of it: review and the workspaces take the directory whole, so that a lost event is made up for.
         FeatureEvent::Fleet(
             FleetEvent::FactoryDeclared { .. }
             | FleetEvent::FactoryChanged { .. }
@@ -867,6 +876,7 @@ mod tests {
                 .await
                 .unwrap()
                 .with_fleet(Fleet::default(), bus.clone())
+                .await
                 .unwrap()
                 .with_workspaces(InMemory::default(), bus)
                 .await
@@ -893,6 +903,7 @@ mod tests {
                 aliases: vec![],
                 repositories: vec![],
                 default_repositories: vec![],
+                codes: BTreeMap::new(),
                 hub: None,
                 directory: None,
             })
@@ -915,6 +926,96 @@ mod tests {
                 panic!("only changes follow the snapshot");
             };
             tree.apply(change.change);
+        }
+    }
+
+    /// The codes of the pull requests in `inbox`.
+    fn codes(inbox: &wire::Inbox) -> Vec<Option<String>> {
+        let rows = inbox.groups.iter().flat_map(|group| &group.rows);
+        rows.flat_map(|row| &row.attachments)
+            .filter_map(|attachment| match attachment {
+                wire::Attachment::PullRequest(it) => {
+                    Some(it.code.as_ref().map(ToString::to_string))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_pull_request_has_the_code_that_a_factory_gives_its_repository_also_after_a_restart()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = SqliteArchive::open(dir.path().join("archive.db"))
+            .await
+            .unwrap();
+        let serve = async |socket: &str| {
+            let socket = dir.path().join(socket);
+            let bus = MemoryBus::default();
+            let memory = Memory::with_the_worktree(
+                [MemoryFeed::new(forge(), [pull_request()])],
+                MemoryStores::new(),
+            );
+            let control =
+                Control::with_review(ControlServerConfiguration::default(), memory, bus.clone())
+                    .await
+                    .unwrap()
+                    .with_fleet(KeptFleet(archive.clone(), Fleet::default()), bus)
+                    .await
+                    .unwrap();
+            let (router, streams) = control.into_router();
+            let listener = UnixListener::bind(&socket).unwrap();
+            tokio::spawn(async move { axum::serve(listener, router).await });
+            let client = ControlClient::new(ControlClientConfiguration::new(socket)).unwrap();
+            (client, streams)
+        };
+        let coded = |code: Option<&str>| vec![code.map(str::to_owned)];
+        let (first, _first_streams) = serve("first.sock").await;
+        let review = ReviewClient::new(first.clone());
+        let fleet = komrade_fleet_client::FleetClient::new(first);
+
+        inbox_once(&review, |inbox| codes(inbox) == coded(None)).await;
+        fleet
+            .declare_factory(komrade_fleet_client::DeclareFactory {
+                name: komrade_kernel::FactoryName::new("acme").unwrap(),
+                aliases: vec![],
+                repositories: vec![],
+                default_repositories: vec![],
+                codes: BTreeMap::from([(WIDGETS.parse().unwrap(), "w".parse().unwrap())]),
+                hub: None,
+                directory: None,
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        inbox_once(&review, |inbox| codes(inbox) == coded(Some("w"))).await;
+
+        let (next, _next_streams) = serve("next.sock").await;
+        let review = ReviewClient::new(next);
+        inbox_once(&review, |inbox| codes(inbox) == coded(Some("w"))).await;
+    }
+
+    /// The fleet over the stores of an archive on disk, with its directories in memory.
+    struct KeptFleet(SqliteArchive, Fleet);
+
+    impl FleetContext for KeptFleet {
+        type Stores = SqliteArchive;
+        type Dirs = komrade_fleet::MemoryFactoryDirs;
+
+        fn stores(&self) -> &SqliteArchive {
+            &self.0
+        }
+
+        fn dirs(&self) -> &komrade_fleet::MemoryFactoryDirs {
+            self.1.dirs()
+        }
+
+        fn workspaces_root(&self) -> komrade_fleet::FactoryDir {
+            self.1.workspaces_root()
+        }
+
+        fn this_machine(&self) -> komrade_kernel::MachineName {
+            self.1.this_machine()
         }
     }
 
@@ -994,6 +1095,7 @@ mod tests {
                     .await
                     .unwrap()
                     .with_fleet(Fleet::default(), bus.clone())
+                    .await
                     .unwrap()
                     .with_sessions(crate::sessions::MachineSessions::new(Arc::clone(&machine)))
                     .unwrap()
@@ -1011,6 +1113,7 @@ mod tests {
                     aliases: vec![],
                     repositories: vec![],
                     default_repositories: vec![],
+                    codes: BTreeMap::new(),
                     hub: None,
                     directory: Some(root.clone()),
                 })
@@ -1372,6 +1475,7 @@ mod tests {
                 .await
                 .unwrap()
                 .with_fleet(Fleet::default(), bus)
+                .await
                 .unwrap();
         let (router, _streams) = control.into_router();
         let listener = UnixListener::bind(&socket).unwrap();
@@ -1386,6 +1490,7 @@ mod tests {
                 aliases: vec![],
                 repositories: vec![WIDGETS.parse().unwrap()],
                 default_repositories: vec![],
+                codes: BTreeMap::new(),
                 hub: None,
                 directory: None,
             })

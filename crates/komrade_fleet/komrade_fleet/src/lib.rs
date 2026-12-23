@@ -15,7 +15,7 @@
 //! | [`DirectoryStore`], [`FleetStores`] | Where the directory is kept: the contract, and every store of the fleet as one trait. |
 //!
 //! ```
-//! use std::collections::BTreeSet;
+//! use std::collections::{BTreeMap, BTreeSet};
 //!
 //! use komrade_fleet::{
 //!     Answer, FactoryDir, Fleet, Input, NamedRepositories, Output, Request, RequestId,
@@ -35,6 +35,7 @@
 //!         aliases: BTreeSet::new(),
 //!         repositories: NamedRepositories::default(),
 //!         default_repositories: NamedRepositories::default(),
+//!         codes: BTreeMap::new(),
 //!         hub: None,
 //!         directory: Some(kp.clone()),
 //!     },

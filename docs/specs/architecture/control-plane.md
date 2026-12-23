@@ -419,7 +419,7 @@ Its state holds them all before the first goes out, so a snapshot never shows ha
 Content is no part of the inbox.
 It is the live state of the change that a client has open.
 
-A row has five fields beside its title, its badges and its attachments, and each is there only when it says something:
+A row has six fields beside its title, its badges and its attachments, and each is there only when it says something:
 
 | On the row | Holds | There when |
 |---|---|---|
@@ -427,6 +427,7 @@ A row has five fields beside its title, its badges and its attachments, and each
 | `new` | How many things are new since I read it. For a change: commits. | The row is unread, and the number is known. |
 | `folders` | The folders of its group that it is listed in, the outermost first: `["0.19"]`. | The row is an item, and is in one. |
 | `full_title` | What it is called where it stands alone: `platform/0.19/authz`. | Its title does not say it all. |
+| `adoption` | `not-adopted`: its worktree is in the directory of a factory and is no workspace. | The worktree is [discovered](../domains/workspaces.md#made-by-komrade-or-adopted). One in no factory has no such key. Its directory, which `adopt-worktree` takes, is in its `worktree` attachment. |
 | `changed_at` | The moment of the last activity of the row and everything under it. | The row is a row of a group, an item, and something is known of it. From [step 30](../plan.md#what-is-built). |
 
 A folder is no part of the state by itself: a client draws a line for it, once, above the items that are in it.
@@ -463,6 +464,15 @@ The same row when I read it, when it is unread and how much is new is not known,
 { "id": "worktree:/work/widgets/one", "title": "one", "state": "unread", "attachments": [ ] }
 { "id": "worktree:/work/notes", "title": "notes", "attachments": [ { "kind": "worktree", "path": "/work/notes" } ] }
 ```
+
+The pull request of a repository that has a [code](../domains/workspaces.md#a-code-for-a-repository) carries it as `code`:
+
+```json
+{ "kind": "pull-request", "number": 13, "code": "kp", "title": "…" }
+```
+
+A repository without one has no such key, and neither does the pull request on the stream of a change.
+A client that does not know the key shows the number alone, as it does with a daemon that does not send it.
 
 - **The read state is directly on the row**, as `state`, beside its `id`, its `title` and its `attachments`.
   No object wraps it, and it is no kind of attachment.

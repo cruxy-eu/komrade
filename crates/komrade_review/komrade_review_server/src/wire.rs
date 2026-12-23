@@ -7,7 +7,7 @@ use komrade_review::{
     SourceStatus, StackPlace,
 };
 use komrade_review_api as api;
-use komrade_review_inbox::{Attachment, Group, Inbox, Row};
+use komrade_review_inbox::{Adoption, Attachment, Group, Inbox, Row};
 
 pub(crate) fn inbox(inbox: &Inbox) -> api::Inbox {
     api::Inbox {
@@ -243,6 +243,9 @@ fn row(row: &Row) -> api::Row {
         full_title: row.full_title.clone(),
         folders: row.folders.clone(),
         state: row.state.map(read_state),
+        adoption: row.adoption.map(|adoption| match adoption {
+            Adoption::NotAdopted => api::Adoption::NotAdopted,
+        }),
         badges: row.badges.clone(),
         attachments: row.attachments.iter().map(attachment).collect(),
         children: row.children.iter().map(self::row).collect(),
@@ -264,7 +267,12 @@ fn attachment(attachment: &Attachment) -> api::Attachment {
             branch: change.branch.to_string(),
             base: base.as_ref().map(ToString::to_string),
         },
-        Attachment::PullRequest(summary) => api::Attachment::PullRequest(pull_request(summary)),
+        Attachment::PullRequest { summary, code } => {
+            api::Attachment::PullRequest(api::PullRequest {
+                code: code.clone(),
+                ..pull_request(summary)
+            })
+        }
         Attachment::Stack(place) => api::Attachment::Stack {
             position: place.position,
             size: place.size,
@@ -276,6 +284,7 @@ fn attachment(attachment: &Attachment) -> api::Attachment {
 fn pull_request(pull_request: &PullRequestSummary) -> api::PullRequest {
     api::PullRequest {
         number: pull_request.number.get(),
+        code: None,
         title: pull_request.title.clone(),
         author: pull_request.author.clone(),
         draft: pull_request.draft,

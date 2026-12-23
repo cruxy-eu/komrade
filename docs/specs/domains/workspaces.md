@@ -43,6 +43,7 @@ Everything belongs to one factory, and the inbox groups by it.
 | Directory | Where it is on a machine. Each machine has its own: see [its directory](#its-directory). | `~/git/cruxy/komrade` |
 | Repositories | The repositories it works on: those of the clones in its directory, and those I name, by URL or by host, owner and name. | `github.com/cruxy-eu/komrade` |
 | Default set | The repositories a new workspace takes when I name none: see [the default set](#the-default-set). | All of them, unless it says less. |
+| Codes | A short name for a repository, for each that I give one: see [a code for a repository](#a-code-for-a-repository). | None |
 | Hub | The machine its state lives on, and the one writer of that state: see [hub](fleet.md#hub). | `minipc` |
 | Board worker | Who works its [board](orchestration.md#the-board): nobody, or a [Komrade](komrades.md). | Nobody |
 
@@ -70,6 +71,26 @@ With `--no-default` a new workspace takes every repository of the factory again.
   So it can name one that the machine has no clone of yet, which is [cloned](#cloning-one) when a workspace takes it.
 - **Replacing the repositories with `--repo` leaves it alone.**
   One that is still in it stays the factory's.
+
+### A code for a repository
+
+A factory of several repositories has pull requests of each, and `#13` does not say of which.
+So a repository can have a code, and its pull request 13 then reads `kp#13`.
+
+I give it with `komrade factory add` or `set`, and `--code kp=github.com/acme/widgets-platform`.
+With `--no-code` and the repository it has none again.
+
+- **It follows the grammar of [addresses](../architecture/addresses.md#the-four-forms)**: a lowercase letter, then lowercase letters, digits and `-`, at most 16.
+- **It names one repository in the whole fleet**, so `kp#13` is one pull request.
+  A repository has one code, from one factory: another factory on the same repository gives it none, and its pull requests carry it there too.
+- **It is no name of a factory.**
+  The factory `kp` and the code `kp` can both be there, of whatever repository.
+- **None is made up.**
+  A repository without a code has pull requests that read `#13`.
+- **A code makes no repository the factory's**, and it stays when `--repo` replaces the repositories or a clone goes.
+  Only `--no-code`, and removing the factory, take it away.
+  `--no-code` is refused for a repository that has no code, or that has it from another factory, which it then names.
+- **The projects of `[projects.*]` have codes of their own until [step A6](../plan.md#a6-the-clients)**, so a code of a factory and one of a project may name different repositories until then.
 
 ### Its directory
 
@@ -617,13 +638,14 @@ The hub of a factory keeps its workspaces as resources, on the model of [kiberne
 | **Root** | The [fleet directory](fleet.md#the-fleet-directory), `FleetDirectory` in `komrade_fleet`, of which a factory, `Factory`, is an entity. `komrade_workspaces` hears of each factory through the fleet's events. |
 | **Identifier** | Its `FactoryName`. |
 | **Entities** | None. |
-| **Value objects** | Its aliases, each a `FactoryName`; its directory on each machine, in the entry of that machine; its repositories, each a `Repository`, with the URL I named it by when I did, and the default set among them; its hub, a `MachineName`; its board worker, nobody or a `KomradeName`. |
+| **Value objects** | Its aliases, each a `FactoryName`; its directory on each machine, in the entry of that machine; its repositories, each a `Repository`, with the URL I named it by when I did, and the default set among them; the code of a repository, a `RepositoryCode`; its hub, a `MachineName`; its board worker, nobody or a `KomradeName`. |
 | **Store** | The [fleet directory](fleet.md#the-fleet-directory), where it is one entry, saved whole and copied to every machine. |
 
 Invariants:
 
 - Its default set is among its repositories, of which there may be none yet.
 - A name or an alias belongs to one factory of the fleet.
+- A code names one repository of the fleet, and a repository has its code from one factory.
 - Its directory on a machine is no other factory's there.
 - It has one hub.
 

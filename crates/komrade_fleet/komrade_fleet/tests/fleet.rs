@@ -1,6 +1,6 @@
 //! The fleet as a state machine, driven by plain function calls.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use komrade_fleet::{
@@ -61,6 +61,7 @@ fn declare(called: &str, directory: Option<&str>) -> Request {
         aliases: BTreeSet::new(),
         repositories: NamedRepositories::default(),
         default_repositories: NamedRepositories::default(),
+        codes: BTreeMap::new(),
         hub: None,
         directory: directory.map(dir),
     }

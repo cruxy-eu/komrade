@@ -23,11 +23,12 @@
 //! );
 //! ```
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use komrade_control_api::{AnyOperation, Feature, Operation};
 /// The names that the fleet speaks of, which its types carry.
-pub use komrade_kernel::{FactoryName, MachineName, NamedRepository, Repository};
+pub use komrade_kernel::{FactoryName, MachineName, NamedRepository, Repository, RepositoryCode};
 use serde::{Deserialize, Serialize};
 
 /// The fleet, as a feature of the control plane: `/api/fleet/operations` and `/api/fleet/stream`.
@@ -70,6 +71,10 @@ pub struct Factory {
     /// Those of them that a new workspace takes when none is named, sorted. All of them when there are none here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub default_repositories: Vec<Repository>,
+    /// The code of each repository that it gives one, which a pull request is shown with, `kp#13`:
+    /// `{ "github.com/acme/platform": "kp" }`. No key when it gives none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub codes: BTreeMap<Repository, RepositoryCode>,
     /// The machine its state lives on.
     pub hub: MachineName,
     /// Its directory on the machine of the daemon that serves it, when it has one there.
@@ -179,6 +184,9 @@ pub struct DeclareFactory {
     /// of its repositories when there are none here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub default_repositories: Vec<NamedRepository>,
+    /// The code of each repository that gets one, unique in the fleet. It makes no repository the factory's.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub codes: BTreeMap<Repository, RepositoryCode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hub: Option<MachineName>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -193,7 +201,7 @@ impl Operation for DeclareFactory {
 }
 
 /// `change-factory`: change the factory that `factory` finds, by its name or an alias. A part that is there
-/// replaces what the factory had, and a part that is not leaves it. Answered with the factory as it is now.
+/// replaces what the factory had, and a part that is not leaves it. Only `codes` is taken one by one. Answered with the factory as it is now.
 ///
 /// `{ "operation": "change-factory", "factory": "kp", "aliases": [] }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,6 +214,10 @@ pub struct ChangeFactory {
     /// Those that a new workspace takes when none is named. With an empty list it takes all of them again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_repositories: Option<Vec<NamedRepository>>,
+    /// The code that each of these repositories has from now on, or `null` to take away the one it has:
+    /// `{ "github.com/acme/platform": "kp" }`. A repository that is not here keeps its code.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub codes: BTreeMap<Repository, Option<RepositoryCode>>,
     /// Its directory on the daemon's machine, an absolute path, which is made when it is not there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub directory: Option<PathBuf>,
@@ -246,6 +258,20 @@ pub enum DeclareFactoryError {
         name: FactoryName,
         factory: FactoryName,
     },
+    /// Another repository has the code, in this factory or in another.
+    #[error("the code `{code}` is the repository `{repository}`'s, in the factory `{factory}`")]
+    CodeTaken {
+        code: RepositoryCode,
+        repository: Repository,
+        factory: FactoryName,
+    },
+    /// Another factory gives the repository its code.
+    #[error("the repository `{repository}` has the code `{code}` from the factory `{factory}`")]
+    CodedElsewhere {
+        repository: Repository,
+        code: RepositoryCode,
+        factory: FactoryName,
+    },
     /// The directory is another factory's on the daemon's machine.
     #[error("the directory `{directory}` is the factory `{factory}`'s", directory = directory.display())]
     DirectoryTaken {
@@ -281,6 +307,23 @@ pub enum ChangeFactoryError {
         name: FactoryName,
         factory: FactoryName,
     },
+    /// Another repository has the code, in this factory or in another.
+    #[error("the code `{code}` is the repository `{repository}`'s, in the factory `{factory}`")]
+    CodeTaken {
+        code: RepositoryCode,
+        repository: Repository,
+        factory: FactoryName,
+    },
+    /// Another factory gives the repository its code.
+    #[error("the repository `{repository}` has the code `{code}` from the factory `{factory}`")]
+    CodedElsewhere {
+        repository: Repository,
+        code: RepositoryCode,
+        factory: FactoryName,
+    },
+    /// The code of a repository is to be taken away, and no factory gives it one.
+    #[error("the repository `{repository}` has no code")]
+    NoCode { repository: Repository },
     /// The directory is another factory's on the daemon's machine.
     #[error("the directory `{directory}` is the factory `{factory}`'s", directory = directory.display())]
     DirectoryTaken {

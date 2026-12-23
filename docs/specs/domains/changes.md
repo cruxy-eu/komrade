@@ -342,7 +342,7 @@ gmq
   Where somebody else's checkout is in the directory of a workspace, that one keeps the name and a row of its own.
 - **An archived workspace has no row**, and its children are listed where they would be without it.
   Its worktree does not come back as a loose one, also while the overview still has it: with a factory, a worktree whose directory is gone has no row.
-- **A worktree of a factory that is not adopted is listed in the factory too**, in its folder.
+- **A worktree of a factory that is not adopted is listed in the factory too**, in its folder, and its row says that it is not adopted.
   One that is inside the directory of a workspace has a row beside it, `main/nested`.
 - **A workspace that is not finished says so in a badge**: `being made`, `being removed` or `not finished`.
 - **A workspace has one change for each branch of its stack, in each repository it touches.**

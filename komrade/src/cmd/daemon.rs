@@ -239,6 +239,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     .await?
     .with_workspace_rows(workspace_rows)
     .with_fleet(fleet, bus.clone())
+    .await
     .or_raise(|| CmdError::failed("Failed to mount the fleet"))?
     .with_sessions(ops.sessions())
     .or_raise(|| CmdError::failed("Failed to mount the sessions"))?

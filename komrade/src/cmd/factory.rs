@@ -2,13 +2,14 @@
 //!
 //! Every command asks the local daemon, through the feature `fleet` of its control plane.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
 use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError, StreamError};
 use komrade_fleet_client::{
     ChangeFactory, DeclareFactory, Factory, FactoryName, FleetClient, MachineName, NamedRepository,
-    RemoveFactory,
+    RemoveFactory, Repository, RepositoryCode,
 };
 use komrade_machine::prelude::*;
 
@@ -44,6 +45,11 @@ pub struct FactoryAddArgs {
     #[arg(long = "default")]
     pub default_repositories: Vec<String>,
 
+    /// The code of a repository, as `kp=github.com/owner/name`, with which a pull request of it is shown as `kp#13`:
+    /// a lowercase letter, then lowercase letters, digits and `-`, at most 16. No other repository of the fleet has it
+    #[arg(long = "code", value_name = "CODE=REPO")]
+    pub codes: Vec<String>,
+
     /// Another name that finds it
     #[arg(long = "alias")]
     pub aliases: Vec<String>,
@@ -78,6 +84,15 @@ pub struct FactorySetArgs {
     /// Have a new workspace take every repository of the factory again
     #[arg(long)]
     pub no_default: bool,
+
+    /// The code of a repository, as `kp=github.com/owner/name`, in place of the one it had. The other repositories
+    /// keep theirs
+    #[arg(long = "code", value_name = "CODE=REPO")]
+    pub codes: Vec<String>,
+
+    /// A repository that has no code any more
+    #[arg(long = "no-code", value_name = "REPO")]
+    pub no_codes: Vec<String>,
 
     /// The other names that find it, in place of the ones it has
     #[arg(long = "alias", conflicts_with = "no_aliases")]
@@ -140,6 +155,29 @@ fn repositories(texts: &[String]) -> Result<Vec<NamedRepository>, CmdError> {
     texts.iter().map(|text| repository(text)).collect()
 }
 
+/// The repository that each of `texts` gives a code, as `kp=github.com/owner/name`. A text that cannot be read is not
+/// repeated, as for a [`repository`].
+fn codes(texts: &[String]) -> Result<BTreeMap<Repository, RepositoryCode>, CmdError> {
+    let mut codes = BTreeMap::new();
+    for text in texts {
+        let Some((code, named)) = text.split_once('=') else {
+            bail!(CmdError::failed(
+                "A code is given as `<code>=<repository>`: `--code kp=github.com/owner/name`"
+            ));
+        };
+        let code =
+            RepositoryCode::new(code).map_err(|error| CmdError::failed(error.to_string()))?;
+        let repository = repository(named)?.repository().clone();
+        if codes.contains_key(&repository) {
+            bail!(CmdError::failed(format!(
+                "`{repository}` is given two codes, and it has one"
+            )));
+        }
+        codes.insert(repository, code);
+    }
+    Ok(codes)
+}
+
 /// The absolute path of `directory`, which the daemon does not run in. A `..` in it goes up as it does on disk.
 fn absolute(directory: &Path) -> Result<PathBuf, CmdError> {
     let failed = || CmdError::failed(format!("`{}` is no directory", directory.display()));
@@ -150,8 +188,8 @@ fn absolute(directory: &Path) -> Result<PathBuf, CmdError> {
     Ok(path)
 }
 
-/// One line of a factory: its name, its aliases, its directory, its repositories, its hub, and its default set when it
-/// has one.
+/// One line of a factory: its name, its aliases, its directory, its repositories, its hub, and its default set and the
+/// codes of its repositories when it has any.
 fn line(factory: &Factory) -> String {
     let mut line = factory.name.to_string();
     if !factory.aliases.is_empty() {
@@ -178,6 +216,14 @@ fn line(factory: &Factory) -> String {
             .collect();
         line.push_str(&format!("  default {}", default_set.join(", ")));
     }
+    if !factory.codes.is_empty() {
+        let codes: Vec<String> = factory
+            .codes
+            .iter()
+            .map(|(repository, code)| format!("{code}={repository}"))
+            .collect();
+        line.push_str(&format!("  codes {}", codes.join(", ")));
+    }
     line
 }
 
@@ -188,6 +234,7 @@ fn declaration(args: &FactoryAddArgs) -> Result<DeclareFactory, CmdError> {
         aliases: names(&args.aliases)?,
         repositories: repositories(&args.repositories)?,
         default_repositories: repositories(&args.default_repositories)?,
+        codes: codes(&args.codes)?,
         hub: args
             .hub
             .as_deref()
@@ -221,14 +268,27 @@ fn change(args: &FactorySetArgs) -> Result<ChangeFactory, CmdError> {
     } else {
         Some(repositories(&args.repositories)?)
     };
+    let mut codes: BTreeMap<Repository, Option<RepositoryCode>> = codes(&args.codes)?
+        .into_iter()
+        .map(|(repository, code)| (repository, Some(code)))
+        .collect();
+    for named in self::repositories(&args.no_codes)? {
+        let repository = named.repository();
+        if codes.insert(repository.clone(), None).flatten().is_some() {
+            bail!(CmdError::failed(format!(
+                "`{repository}` is named by both --code and --no-code"
+            )));
+        }
+    }
     let directory = args.directory.as_deref().map(absolute).transpose()?;
     if aliases.is_none()
         && repositories.is_none()
         && default_repositories.is_none()
+        && codes.is_empty()
         && directory.is_none()
     {
         bail!(CmdError::failed(
-            "Nothing to change: name --dir, --repo, --default, --no-default, --alias or --no-aliases"
+            "Nothing to change: name --dir, --repo, --default, --no-default, --code, --no-code, --alias or --no-aliases"
         ));
     }
     Ok(ChangeFactory {
@@ -236,6 +296,7 @@ fn change(args: &FactorySetArgs) -> Result<ChangeFactory, CmdError> {
         aliases,
         repositories,
         default_repositories,
+        codes,
         directory,
     })
 }
@@ -255,7 +316,7 @@ pub async fn factory_add(args: FactoryAddArgs) -> Result<(), CmdError> {
     Ok(())
 }
 
-/// Change a factory's directory, repositories, default set or aliases.
+/// Change a factory's directory, repositories, default set, codes or aliases.
 pub async fn factory_set(args: FactorySetArgs) -> Result<(), CmdError> {
     let change = change(&args)?;
     let (fleet, socket) = fleet(args.daemon.socket)?;
@@ -376,12 +437,64 @@ mod tests {
     }
 
     #[test]
+    fn a_code_is_given_with_its_repository_replaced_and_taken_away() {
+        let platform: Repository = "github.com/acme/platform".parse().unwrap();
+        let docs: Repository = "github.com/acme/docs".parse().unwrap();
+        let p = RepositoryCode::new("p").unwrap();
+        let change = |arguments: &[&str]| change(&parsed(arguments).unwrap());
+
+        let declared =
+            declaration(&parsed(&["kp", "--code", "p=https://github.com/acme/platform"]).unwrap())
+                .unwrap();
+        let changed = change(&[
+            "kp",
+            "--code",
+            "p=github.com/acme/platform",
+            "--no-code",
+            "github.com/acme/docs",
+        ])
+        .unwrap();
+
+        assert_eq!(
+            declared.codes,
+            BTreeMap::from([(platform.clone(), p.clone())])
+        );
+        assert_eq!(declared.repositories, []);
+        assert_eq!(
+            changed.codes,
+            BTreeMap::from([(platform, Some(p)), (docs, None)])
+        );
+        for refused in [
+            &["kp", "--code", "p"][..],
+            &["kp", "--code", "P=github.com/acme/platform"],
+            &["kp", "--code", "p=platform"],
+            &[
+                "kp",
+                "--code",
+                "p=github.com/acme/platform",
+                "--code",
+                "q=git@github.com:acme/platform.git",
+            ],
+            &[
+                "kp",
+                "--code",
+                "p=github.com/acme/platform",
+                "--no-code",
+                "github.com/acme/platform",
+            ],
+        ] {
+            assert!(change(refused).is_err(), "{refused:?}");
+        }
+    }
+
+    #[test]
     fn a_line_says_what_a_factory_has() {
         let bare = Factory {
             name: FactoryName::new("kp").unwrap(),
             aliases: vec![],
             repositories: vec![],
             default_repositories: vec![],
+            codes: BTreeMap::new(),
             hub: MachineName::new("laptop").unwrap(),
             directory: None,
         };
@@ -400,7 +513,20 @@ mod tests {
             ..bare.clone()
         };
 
+        let with_codes = Factory {
+            codes: codes(&[
+                "p=github.com/acme/platform".to_owned(),
+                "docs=git@github.com:acme/docs.git".to_owned(),
+            ])
+            .unwrap(),
+            ..bare.clone()
+        };
+
         assert_eq!(line(&bare), "kp  hub laptop");
+        assert_eq!(
+            line(&with_codes),
+            "kp  hub laptop  codes docs=github.com/acme/docs, p=github.com/acme/platform"
+        );
         assert_eq!(
             line(&with_default_set),
             "kp  hub laptop  default github.com/acme/docs, github.com/acme/platform"

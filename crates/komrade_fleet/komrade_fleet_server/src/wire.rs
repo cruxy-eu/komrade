@@ -16,6 +16,7 @@ pub(crate) fn request(operation: FleetOperation) -> Result<Request, Reply> {
             aliases,
             repositories,
             default_repositories,
+            codes,
             hub,
             directory,
         }) => Request::DeclareFactory {
@@ -23,6 +24,7 @@ pub(crate) fn request(operation: FleetOperation) -> Result<Request, Reply> {
             aliases: aliases.into_iter().collect(),
             repositories: repositories.into_iter().collect(),
             default_repositories: default_repositories.into_iter().collect(),
+            codes,
             hub,
             directory: factory_dir(directory).map_err(|(directory, reason)| {
                 Reply::of::<DeclareFactory>(Err(api::DeclareFactoryError::DirectoryUnusable {
@@ -36,6 +38,7 @@ pub(crate) fn request(operation: FleetOperation) -> Result<Request, Reply> {
             aliases,
             repositories,
             default_repositories,
+            codes,
             directory,
         }) => Request::ChangeFactory {
             factory,
@@ -44,6 +47,7 @@ pub(crate) fn request(operation: FleetOperation) -> Result<Request, Reply> {
                 repositories: repositories.map(|repositories| repositories.into_iter().collect()),
                 default_repositories: default_repositories
                     .map(|repositories| repositories.into_iter().collect()),
+                codes,
                 directory: factory_dir(directory).map_err(|(directory, reason)| {
                     Reply::of::<ChangeFactory>(Err(api::ChangeFactoryError::DirectoryUnusable {
                         directory,
@@ -98,6 +102,7 @@ pub(crate) fn factory(fleet: &Fleet, factory: &fleet::Factory) -> api::Factory {
             .iter()
             .map(|named| named.repository().clone())
             .collect(),
+        codes: factory.codes().clone(),
         hub: factory.hub().clone(),
         directory: fleet
             .directory()
@@ -115,6 +120,24 @@ pub(crate) fn declare_error(error: fleet::DeclareFactoryError) -> api::DeclareFa
         fleet::DeclareFactoryError::UnknownHub { hub } => {
             api::DeclareFactoryError::UnknownHub { hub }
         }
+        fleet::DeclareFactoryError::CodeTaken {
+            code,
+            repository,
+            factory,
+        } => api::DeclareFactoryError::CodeTaken {
+            code,
+            repository: *repository,
+            factory,
+        },
+        fleet::DeclareFactoryError::CodedElsewhere {
+            repository,
+            code,
+            factory,
+        } => api::DeclareFactoryError::CodedElsewhere {
+            repository: *repository,
+            code,
+            factory,
+        },
         fleet::DeclareFactoryError::DirectoryTaken { directory, factory } => {
             api::DeclareFactoryError::DirectoryTaken {
                 directory: directory.as_path().to_path_buf(),
@@ -144,6 +167,27 @@ pub(crate) fn change_error(error: fleet::ChangeFactoryError) -> api::ChangeFacto
         fleet::ChangeFactoryError::NameTaken { name, factory } => {
             api::ChangeFactoryError::NameTaken { name, factory }
         }
+        fleet::ChangeFactoryError::CodeTaken {
+            code,
+            repository,
+            factory,
+        } => api::ChangeFactoryError::CodeTaken {
+            code,
+            repository: *repository,
+            factory,
+        },
+        fleet::ChangeFactoryError::CodedElsewhere {
+            repository,
+            code,
+            factory,
+        } => api::ChangeFactoryError::CodedElsewhere {
+            repository: *repository,
+            code,
+            factory,
+        },
+        fleet::ChangeFactoryError::NoCode { repository } => api::ChangeFactoryError::NoCode {
+            repository: *repository,
+        },
         fleet::ChangeFactoryError::DirectoryTaken { directory, factory } => {
             api::ChangeFactoryError::DirectoryTaken {
                 directory: directory.as_path().to_path_buf(),
