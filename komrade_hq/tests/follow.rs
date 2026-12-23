@@ -507,6 +507,7 @@ impl SessionsContext for Opening {
 
     async fn prune(
         &self,
+        _: Vec<komrade_kernel::SessionId>,
     ) -> Result<komrade_sessions_client::Pruned, komrade_sessions_client::PruneSessionsError> {
         Ok(komrade_sessions_client::Pruned {
             sessions: Vec::new(),

@@ -104,7 +104,7 @@ impl SessionsContext for DevSessions {
     }
 
     /// Every seeded session is live, so none is pruned.
-    async fn prune(&self) -> Result<Pruned, PruneSessionsError> {
+    async fn prune(&self, _: Vec<SessionId>) -> Result<Pruned, PruneSessionsError> {
         Ok(Pruned {
             sessions: Vec::new(),
         })

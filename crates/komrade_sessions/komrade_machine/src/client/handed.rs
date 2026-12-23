@@ -28,6 +28,8 @@ pub struct StartInDirectoryOpts {
     pub place: Place,
     /// `terminal` when it is `None`, with a number when it is taken.
     pub name: Option<SessionName>,
+    /// What it is started for.
+    pub prompt: Option<String>,
 }
 
 #[derive(thiserror::Error, Debug)]
@@ -192,7 +194,7 @@ pub(in crate::client) async fn start<C: Context>(
         },
         directory,
         branch: String::new(),
-        prompt: String::new(),
+        prompt: opts.prompt.unwrap_or_default(),
         source_path: None,
         source_branch: None,
         owner: None,

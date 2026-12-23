@@ -1,6 +1,5 @@
 //! The sessions as a state machine, driven by plain calls.
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use chrono::{DateTime, FixedOffset, Utc};
@@ -54,7 +53,7 @@ fn sessions(records: &[Session], live: &[&str], gone: &[&str]) -> Sessions {
                         .collect(),
                 ),
                 gone: gone.iter().map(PathBuf::from).collect(),
-                resolved: BTreeMap::new(),
+                ..Sight::default()
             },
         },
         now(),
@@ -117,6 +116,19 @@ fn ended(sessions: &mut Sessions) -> Vec<Output> {
         Input::Ended {
             ticket: TICKET,
             result: Ok(()),
+        },
+        now(),
+    )
+}
+
+fn not_ended(sessions: &mut Sessions, terminal: &str) -> Vec<Output> {
+    sessions.handle(
+        Input::Ended {
+            ticket: TICKET,
+            result: Err(komrade_session::EndTerminalError {
+                name: name(terminal),
+                reason: "tmux did not answer".to_owned(),
+            }),
         },
         now(),
     )
@@ -598,7 +610,7 @@ fn ending_a_session_forgets_it_and_ends_its_terminal_last() {
 }
 
 #[test]
-fn a_terminal_that_does_not_end_still_ends_the_session() {
+fn a_session_whose_terminal_does_not_end_is_kept_again() {
     let fix = session("abc123", "fix-login");
     let mut sessions = sessions(std::slice::from_ref(&fix), &["fix-login"], &[]);
     ask(
@@ -610,18 +622,136 @@ fn a_terminal_that_does_not_end_still_ends_the_session() {
     );
     removed(&mut sessions);
 
-    let outputs = sessions.handle(
-        Input::Ended {
+    let undoing = not_ended(&mut sessions, "fix-login");
+    let answered = saved(&mut sessions);
+
+    assert_eq!(
+        undoing,
+        [Output::Save {
             ticket: TICKET,
-            result: Err(komrade_session::EndTerminalError {
-                name: name("fix-login"),
-                reason: "gone already".to_owned(),
+            session: fix.clone(),
+        }]
+    );
+    assert_eq!(
+        answered,
+        [answer(Answer::Ended(Err(EndSessionError::TerminalLeft {
+            name: name("fix-login"),
+            reason: "tmux did not answer".to_owned(),
+        })))]
+    );
+    assert_eq!(sessions.records(), std::slice::from_ref(&fix));
+    assert_eq!(sessions.state_of(&fix), TerminalState::Live);
+}
+
+#[test]
+fn a_session_that_cannot_be_kept_again_is_said_to_be_forgotten_with_its_terminal_left() {
+    let fix = session("abc123", "fix-login");
+    let mut sessions = sessions(std::slice::from_ref(&fix), &["fix-login"], &[]);
+    ask(
+        &mut sessions,
+        Request::End {
+            id: fix.id.clone(),
+            caller: Caller::Elsewhere,
+        },
+    );
+    removed(&mut sessions);
+    not_ended(&mut sessions, "fix-login");
+
+    let outputs = sessions.handle(
+        Input::Saved {
+            ticket: TICKET,
+            result: Err(SessionStoreError {
+                reason: "disk full".to_owned(),
             }),
         },
         now(),
     );
 
-    assert_eq!(outputs.last(), Some(&answer(Answer::Ended(Ok(fix)))));
+    assert_eq!(
+        outputs,
+        [
+            Output::Event(SessionsEvent::SessionEnded { session: fix }),
+            answer(Answer::Ended(Err(EndSessionError::TerminalLeftForgotten {
+                name: name("fix-login"),
+                reason: "tmux did not answer".to_owned(),
+                not_kept: "disk full".to_owned(),
+            }))),
+        ]
+    );
+    assert!(sessions.records().is_empty());
+}
+
+#[test]
+fn a_session_whose_terminal_does_not_end_is_not_forgotten_nor_are_those_after_it() {
+    let down = session("abc123", "down");
+    let left = session("def456", "left");
+    let after = session("fed789", "after");
+    let mut sessions = sessions(
+        &[down.clone(), left.clone(), after.clone()],
+        &["left", "after"],
+        &["/work/down", "/work/left", "/work/after"],
+    );
+    ask(
+        &mut sessions,
+        Request::Forget {
+            ids: vec![down.id.clone(), left.id.clone(), after.id.clone()],
+        },
+    );
+    removed(&mut sessions);
+
+    let outputs = not_ended(&mut sessions, "left");
+
+    assert_eq!(
+        outputs,
+        [
+            Output::Event(SessionsEvent::SessionEnded {
+                session: down.clone()
+            }),
+            answer(Answer::Forgotten(Err(ForgetSessionsError::TerminalLeft {
+                name: name("left"),
+                forgotten: vec![down.id],
+                reason: "tmux did not answer".to_owned(),
+            }))),
+        ]
+    );
+    assert_eq!(sessions.records().len(), 2);
+}
+
+#[test]
+fn a_session_whose_directory_cannot_be_reached_is_not_gone_and_not_opened() {
+    let fix = session("abc123", "fix-login");
+    let away = |live: &[&str]| {
+        let mut sessions = sessions(std::slice::from_ref(&fix), live, &[]);
+        let live = live
+            .iter()
+            .map(|it| (name(it), LiveTerminal::started_in("/elsewhere")))
+            .collect();
+        sessions.handle(
+            Input::Seen {
+                sight: Sight {
+                    live: LiveTerminals::Listed(live),
+                    unreachable: [(fix.path.clone(), "no disk".to_owned())].into(),
+                    ..Sight::default()
+                },
+            },
+            now(),
+        );
+        sessions
+    };
+    let mut down = away(&[]);
+
+    assert_eq!(down.state_of(&fix), TerminalState::Unreachable);
+    assert_eq!(away(&["fix-login"]).state_of(&fix), TerminalState::Live);
+    assert!(down.gone().is_empty());
+    assert!(!down.reaches_directory_of(&fix));
+    assert_eq!(
+        ask(&mut down, open("fix-login", Show::Switch)),
+        [answer(Answer::Opened(Err(OpenSessionError::Unreachable {
+            id: fix.id.clone(),
+            path: fix.path.clone(),
+            reason: "no disk".to_owned(),
+        })))]
+    );
 }
 
 #[test]
@@ -968,7 +1098,7 @@ fn not_listed(records: &[Session]) -> Sessions {
                     reason: "tmux crashed".to_owned(),
                 },
                 gone: Default::default(),
-                resolved: BTreeMap::new(),
+                ..Sight::default()
             },
         },
         now(),

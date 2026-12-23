@@ -172,12 +172,12 @@ impl SessionsContext for Told {
         Ok(held)
     }
 
-    async fn prune(&self) -> Result<Pruned, PruneSessionsError> {
+    async fn prune(&self, ids: Vec<SessionId>) -> Result<Pruned, PruneSessionsError> {
         let mut list = self.list.lock().unwrap();
         let (sessions, left) = list
             .sessions
             .drain(..)
-            .partition(|session| session.state == TerminalState::Gone);
+            .partition(|session| session.state == TerminalState::Gone && ids.contains(&session.id));
         list.sessions = left;
         Ok(Pruned { sessions })
     }
@@ -347,6 +347,7 @@ async fn each_operation_asks_the_context_and_answers_what_it_did_or_why_not() {
             directory: "/work".into(),
             place: None,
             name: Some(SessionName::new("notes").unwrap()),
+            prompt: None,
         })
         .await
         .unwrap();
@@ -474,7 +475,12 @@ async fn sessions_are_pruned_and_a_terminal_is_started_shown_and_read() {
         terminal: TerminalName::new(terminal).unwrap(),
     };
 
-    let pruned = client.prune_sessions(PruneSessions {}).await.unwrap();
+    let pruned = client
+        .prune_sessions(PruneSessions {
+            ids: vec![SessionId::from(OTHER)],
+        })
+        .await
+        .unwrap();
     let started = client
         .start_terminal(StartTerminal {
             id: SessionId::from(SESSION),
@@ -684,6 +690,7 @@ async fn what_the_sessions_are_told_of_workspaces_is_done_in_order_and_who_follo
         directory: directory.to_path_buf(),
         place: Some(place),
         name: Some(SessionName::new("terminal").unwrap()),
+        prompt: None,
     });
     let places = BTreeMap::from([(directory.to_path_buf(), Place::Free)]);
     let going = vec![directory.to_path_buf()];

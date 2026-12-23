@@ -22,6 +22,7 @@ fn notes(repo: &TempRepo) -> StartInDirectoryOpts {
         directory,
         place: Place::Free,
         name: Some(name("notes")),
+        prompt: None,
     }
 }
 
@@ -415,6 +416,7 @@ async fn started_in(client: &Client<TestContext>, host: &Session) -> Session {
         directory: host.path.clone(),
         place: Place::Free,
         name: Some(name("claude")),
+        prompt: None,
     };
     let session = started(client, opts).await;
     assert_eq!(session.terminal().as_str(), "kp/login/claude");

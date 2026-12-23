@@ -122,12 +122,15 @@ pub trait SessionsContext: Send + Sync + 'static {
         caller: Option<Caller>,
     ) -> impl Future<Output = Result<Session, EndSessionError>> + Send;
 
-    /// Forgets every session whose directory is gone, and returns them as they were.
+    /// Forgets those of the sessions `ids` whose directory is gone still, and returns them as they were.
     ///
     /// # Errors
     ///
-    /// [`PruneSessionsError`] when one was not forgotten, with those that were.
-    fn prune(&self) -> impl Future<Output = Result<Pruned, PruneSessionsError>> + Send;
+    /// [`PruneSessionsError`] when one was not forgotten or its terminal did not end, with those that were.
+    fn prune(
+        &self,
+        ids: Vec<SessionId>,
+    ) -> impl Future<Output = Result<Pruned, PruneSessionsError>> + Send;
 
     /// Starts the terminal of the session `id` again when it is gone. Nothing shows it.
     ///
@@ -356,8 +359,8 @@ impl<C: SessionsContext, T: Ticks> FeatureServer for SessionsServer<C, T> {
             SessionsOperation::EndSession(EndSession { id, caller }) => {
                 Reply::of::<EndSession>(context.end(id, caller).await)
             }
-            SessionsOperation::PruneSessions(PruneSessions {}) => {
-                Reply::of::<PruneSessions>(context.prune().await)
+            SessionsOperation::PruneSessions(PruneSessions { ids }) => {
+                Reply::of::<PruneSessions>(context.prune(ids).await)
             }
             SessionsOperation::StartTerminal(StartTerminal { id }) => {
                 Reply::of::<StartTerminal>(context.start_terminal(id).await)

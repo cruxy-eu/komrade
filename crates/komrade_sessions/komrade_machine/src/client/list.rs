@@ -76,9 +76,9 @@ pub(in crate::client) async fn list_sessions<C: Context>(
         .map(|session| {
             let path = session.path.clone();
             let source_branch = session.source_branch.clone();
-            let is_stale = state(session) == TerminalState::Gone;
+            let is_there = run.sessions.reaches_directory_of(session);
             tokio::spawn(async move {
-                if is_stale {
+                if !is_there {
                     return Vec::new();
                 }
                 run_checks(path, source_branch).await
@@ -97,6 +97,7 @@ pub(in crate::client) async fn list_sessions<C: Context>(
             TerminalState::Gone => continue,
             TerminalState::Live => (CheckStatus::Ok, "up"),
             TerminalState::Down => (CheckStatus::Error, "down"),
+            TerminalState::Unreachable => (CheckStatus::Error, "unreachable"),
             TerminalState::Unknown => (CheckStatus::Error, "unknown"),
         };
         entry.checks.push(CheckResult {

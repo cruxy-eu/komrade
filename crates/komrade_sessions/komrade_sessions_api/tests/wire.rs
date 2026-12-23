@@ -49,6 +49,7 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
                 directory: "/home/tom/notes".into(),
                 place: None,
                 name: None,
+                prompt: None,
             })),
         ),
         (
@@ -67,7 +68,7 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
         ),
         (
             PruneSessions::NAME,
-            serde_json::to_string(&OperationRequest::new(&PruneSessions {})),
+            serde_json::to_string(&OperationRequest::new(&PruneSessions { ids: vec![id()] })),
         ),
         (
             StartTerminal::NAME,
@@ -115,11 +116,13 @@ fn start_session_names_a_directory_and_what_else_is_known() {
         directory: "/home/tom/notes".into(),
         place: None,
         name: None,
+        prompt: None,
     };
     let placed = StartSession {
         directory: "/git/komrade/fix-inbox".into(),
         place: Some(workspace("komrade/fix-inbox")),
         name: Some(name_of("claude")),
+        prompt: Some("fix the login".to_owned()),
     };
 
     assert_eq!(
@@ -133,8 +136,23 @@ fn start_session_names_a_directory_and_what_else_is_known() {
             "directory": "/git/komrade/fix-inbox",
             "place": { "kind": "workspace", "workspace": "komrade/fix-inbox" },
             "name": "claude",
+            "prompt": "fix the login",
         })
     );
+}
+
+#[test]
+fn prune_sessions_names_those_that_were_seen() {
+    let prune = PruneSessions {
+        ids: vec![SessionId::from(SESSION)],
+    };
+
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&prune)).unwrap(),
+        json!({ "operation": "prune-sessions", "ids": [SESSION] })
+    );
+    let none = json!({ "operation": "prune-sessions" });
+    assert!(serde_json::from_value::<SessionsOperation>(none).is_err());
 }
 
 #[test]
@@ -233,12 +251,12 @@ fn an_operation_with_a_name_that_tmux_gives_nothing_is_not_read_and_the_reason_n
         })
     };
     let refused = [
-        (caller("notes:1"), r#""notes:1""#),
-        (open("notes.0", "/dev/ttys004"), r#""notes.0""#),
-        (open("notes", "/dev/ttys004\n"), r#""/dev/ttys004\\n""#),
+        (caller("a\tb"), r#""a\tb""#),
+        (open("a\nb", "/dev/ttys004"), r#""a\nb""#),
+        (open("notes", "/dev/ttys004\n"), r#""/dev/ttys004\n""#),
         (
-            json!({ "operation": "read-terminal", "terminal": "notes:1" }),
-            r#""notes:1""#,
+            json!({ "operation": "read-terminal", "terminal": "\u{1b}[2J" }),
+            r#""\u{1b}[2J""#,
         ),
         (
             json!({ "operation": "read-terminal", "terminal": "" }),
@@ -328,6 +346,20 @@ fn every_other_error_is_named_by_its_error_key_and_says_what_it_is_about() {
         EndSessionError::NotEnded { reason: reason() },
         json!({ "error": "not-ended", "reason": "no server" }),
     );
+    is_written_as(
+        EndSessionError::TerminalLeft {
+            terminal: "notes".to_owned(),
+            reason: reason(),
+        },
+        json!({ "error": "terminal-left", "terminal": "notes", "reason": "no server" }),
+    );
+    is_written_as(
+        EndSessionError::TerminalLeftForgotten {
+            terminal: "notes".to_owned(),
+            reason: reason(),
+        },
+        json!({ "error": "terminal-left-forgotten", "terminal": "notes", "reason": "no server" }),
+    );
 }
 
 #[test]
@@ -335,6 +367,25 @@ fn every_error_about_a_terminal_and_of_pruning_is_named_by_its_error_key() {
     let reason = || "no server".to_owned();
     let not_kept = || "komrade/fix-inbox/claude".to_owned();
     let gone = json!({ "error": "directory-gone", "directory": "/gone" });
+    let unreachable = json!({
+        "error": "directory-unreachable",
+        "directory": "/disk/one",
+        "reason": "no server",
+    });
+    is_written_as(
+        StartTerminalError::DirectoryUnreachable {
+            directory: "/disk/one".into(),
+            reason: reason(),
+        },
+        unreachable.clone(),
+    );
+    is_written_as(
+        OpenTerminalError::DirectoryUnreachable {
+            directory: "/disk/one".into(),
+            reason: reason(),
+        },
+        unreachable,
+    );
     let started_not_kept = json!({
         "error": "started-not-kept",
         "terminal": "komrade/fix-inbox/claude",
@@ -486,6 +537,7 @@ fn the_list_says_where_each_session_lives_what_it_is_called_and_how_its_terminal
         }),
     );
     is_written_as(TerminalState::Gone, json!("gone"));
+    is_written_as(TerminalState::Unreachable, json!("unreachable"));
     is_written_as(TerminalState::Unknown, json!("unknown"));
 }
 

@@ -97,7 +97,10 @@ pub enum TerminalState {
     Down,
     /// The directory of the session is gone.
     Gone,
-    /// The directory is there, and tmux could not say whether it runs.
+    /// It does not run, and the directory cannot be reached, so whether that is gone is not known: its disk may be
+    /// missing.
+    Unreachable,
+    /// The directory is there, or may be, and tmux could not say whether it runs.
     Unknown,
 }
 

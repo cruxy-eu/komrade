@@ -466,8 +466,7 @@ fn terminals_that_cannot_be_listed_are_unknown_and_not_down_or_gone() {
                 live: LiveTerminals::NotListed {
                     reason: "tmux failed".to_owned(),
                 },
-                gone: Default::default(),
-                resolved: Default::default(),
+                ..Sight::default()
             },
         },
         now(),

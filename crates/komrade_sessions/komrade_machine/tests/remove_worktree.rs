@@ -187,6 +187,7 @@ async fn refuses_while_a_session_that_was_handed_a_directory_in_it_lives_there()
             directory: directory.clone(),
             place: Place::Free,
             name: Some("notes".parse().unwrap()),
+            prompt: None,
         })
         .await
         .unwrap()

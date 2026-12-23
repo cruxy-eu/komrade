@@ -76,6 +76,7 @@ struct Inner {
     /// The session of each directory one was started in.
     dirs: HashMap<PathBuf, PtyName>,
     spawn_errors: HashSet<PtyName>,
+    kill_errors: HashSet<PtyName>,
     windows: HashMap<PtyName, Vec<PtyWindow>>,
     screens: HashMap<PtyName, String>,
     /// The terminal clients that a session can be shown in by name.
@@ -135,6 +136,11 @@ impl MockPtyBackend {
     pub fn with_spawn_error(self, name: impl Into<PtyName>) -> Self {
         self.inner.lock().unwrap().spawn_errors.insert(name.into());
         self
+    }
+
+    /// Have the session called `name` live on when it is killed.
+    pub fn fail_to_kill(&self, name: &PtyName) {
+        self.inner.lock().unwrap().kill_errors.insert(name.clone());
     }
 
     /// Get all recorded calls.
@@ -447,7 +453,11 @@ impl Pty for MockPty {
         self.record(MockPtyCall::Kill {
             name: self.name.clone(),
         });
-        self.inner.lock().unwrap().alive.remove(&self.name);
+        let mut inner = self.inner.lock().unwrap();
+        if inner.kill_errors.contains(&self.name) {
+            bail!(KillError::Failed);
+        }
+        inner.alive.remove(&self.name);
         Ok(())
     }
 

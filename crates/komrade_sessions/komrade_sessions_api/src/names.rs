@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 
 /// What tmux calls a session, whoever started it: `notes`, or `komrade/fix-inbox/claude`.
 ///
-/// tmux writes `_` for a `:` and a `.` in one, because they end the name in a target: `notes:1` is a window.
+/// Any name that tmux lists is one, also `v0.13` and `n:1`. It is the whole name and no target: it never means a window,
+/// an ID or a pattern.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct TerminalName(String);
@@ -15,7 +16,7 @@ pub struct TerminalName(String);
 pub enum TerminalNameError {
     #[error("the name of a tmux session is not empty")]
     Empty,
-    #[error("the name of a tmux session has no `:`, no `.` and no control character: {name:?}")]
+    #[error("the name of a tmux session has no control character: {name:?}")]
     Invalid { name: String },
 }
 
@@ -25,7 +26,7 @@ impl TerminalName {
         if name.is_empty() {
             return Err(TerminalNameError::Empty);
         }
-        if name.contains([':', '.']) || name.contains(char::is_control) {
+        if name.contains(char::is_control) {
             return Err(TerminalNameError::Invalid { name });
         }
         Ok(Self(name))
@@ -101,11 +102,20 @@ mod tests {
 
     #[test]
     fn a_tmux_session_is_called_anything_that_tmux_can_call_one() {
-        for name in ["notes", "komrade/fix-inbox/claude", "My notes", "été", "-x"] {
+        for name in [
+            "notes",
+            "komrade/fix-inbox/claude",
+            "My notes",
+            "été",
+            "-x",
+            "v0.13",
+            "n:1",
+            "$0",
+        ] {
             assert_eq!(TerminalName::new(name).unwrap().as_str(), name);
         }
         assert_eq!(TerminalName::new(""), Err(TerminalNameError::Empty));
-        for name in ["notes:1", "notes.0", "notes\nkill-server", "\u{1b}[2J"] {
+        for name in ["notes\nkill-server", "a\tb", "\u{1b}[2J"] {
             let refused = TerminalNameError::Invalid {
                 name: name.to_owned(),
             };

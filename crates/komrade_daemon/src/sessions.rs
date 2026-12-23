@@ -7,8 +7,8 @@ use std::sync::Arc;
 use komrade_kernel::{SessionId, WorkspaceAddress};
 use komrade_machine::{
     Caller, Client, Context, DefaultContext, EndSessionError, Lobby, OpenSessionError,
-    OpenSessionOutput, OpenTerminalError, PruneSessionsError, PruneSessionsOpts,
-    RenameSessionError, ShowIn, StartInDirectoryError, StartInDirectoryOpts,
+    OpenSessionOutput, OpenTerminalError, PruneSessionsError, RenameSessionError, ShowIn,
+    StartInDirectoryError, StartInDirectoryOpts,
 };
 use komrade_session::{
     ClientName, EndSessionError as EndRefusal, ForgetSessionsError, OpenSessionError as Refusal,
@@ -97,15 +97,15 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
         &self,
         start: api::StartSession,
     ) -> Result<api::Session, api::StartSessionError> {
-        let _changing = self.changing.lock().await;
         let opts = StartInDirectoryOpts {
             directory: start.directory,
             place: start.place.map_or(Place::Free, place_from),
             name: start.name,
+            prompt: start.prompt,
         };
         let not_started = |reason| api::StartSessionError::NotStarted { reason };
         let started = self
-            .carry_out(|client| async move { client.start_in_directory(opts).await })
+            .change(|client| async move { client.start_in_directory(opts).await })
             .await
             .map_err(not_started)?
             .map_err(|error| match error {
@@ -121,10 +121,9 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
         &self,
         rename: api::RenameSession,
     ) -> Result<api::Session, api::RenameSessionError> {
-        let _changing = self.changing.lock().await;
         let not_renamed = |reason| api::RenameSessionError::NotRenamed { reason };
         let renamed = self
-            .carry_out(|client| async move { client.rename_session(rename.id, rename.name).await })
+            .change(|client| async move { client.rename_session(rename.id, rename.name).await })
             .await
             .map_err(not_renamed)?
             .map_err(|error| match error {
@@ -171,6 +170,18 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
                 Err(EndSessionError::Refused {
                     error: EndRefusal::NotKnown { .. },
                 }) => Err(api::EndSessionError::UnknownSession),
+                Err(EndSessionError::Refused {
+                    error: EndRefusal::TerminalLeft { name, reason },
+                }) => Err(api::EndSessionError::TerminalLeft {
+                    terminal: name.to_string(),
+                    reason,
+                }),
+                Err(EndSessionError::Refused {
+                    error: EndRefusal::TerminalLeftForgotten { name, reason, .. },
+                }) => Err(api::EndSessionError::TerminalLeftForgotten {
+                    terminal: name.to_string(),
+                    reason,
+                }),
                 Err(error) => Err(not_ended(error.to_string())),
             }
         })
@@ -178,7 +189,7 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
         .map_err(not_ended)?
     }
 
-    async fn prune(&self) -> Result<api::Pruned, api::PruneSessionsError> {
+    async fn prune(&self, ids: Vec<SessionId>) -> Result<api::Pruned, api::PruneSessionsError> {
         let not_pruned = |pruned, reason| api::PruneSessionsError::NotPruned { pruned, reason };
         self.change(move |client| async move {
             let before = client
@@ -186,7 +197,7 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
                 .await
                 .map_err(|error| not_pruned(Vec::new(), error.reason))?;
             let pruned = client
-                .prune_sessions(PruneSessionsOpts::default())
+                .forget_gone(&ids)
                 .await
                 .map_err(|error| match error {
                     PruneSessionsError::Refused {
@@ -195,11 +206,21 @@ impl<C: Context + Send + Sync + 'static> SessionsContext for MachineSessions<C> 
                                 forgotten, reason, ..
                             },
                     } => not_pruned(forgotten, reason),
+                    PruneSessionsError::Refused {
+                        error:
+                            ForgetSessionsError::TerminalLeft {
+                                name,
+                                forgotten,
+                                reason,
+                            },
+                    } => not_pruned(
+                        forgotten,
+                        format!("the tmux session `{name}` did not end: {reason}"),
+                    ),
                     other => not_pruned(Vec::new(), other.to_string()),
                 })?;
             Ok(api::Pruned {
                 sessions: pruned
-                    .sessions
                     .iter()
                     .map(|session| listed(&before, session))
                     .collect(),
@@ -376,6 +397,7 @@ fn listed(sessions: &Sessions, session: &Session) -> api::Session {
             TerminalState::Live => api::TerminalState::Live,
             TerminalState::Down => api::TerminalState::Down,
             TerminalState::Gone => api::TerminalState::Gone,
+            TerminalState::Unreachable => api::TerminalState::Unreachable,
             TerminalState::Unknown => api::TerminalState::Unknown,
         },
         directory: session.path.clone(),
@@ -439,6 +461,12 @@ fn terminal_not_started(error: OpenSessionError) -> api::StartTerminalError {
             Refusal::Gone { path, .. } => {
                 api::StartTerminalError::DirectoryGone { directory: path }
             }
+            Refusal::Unreachable { path, reason, .. } => {
+                api::StartTerminalError::DirectoryUnreachable {
+                    directory: path,
+                    reason,
+                }
+            }
             Refusal::RestartedNotKept { name, reason } => api::StartTerminalError::StartedNotKept {
                 terminal: name.to_string(),
                 reason,
@@ -465,6 +493,9 @@ fn session_not_shown(error: OpenSessionError) -> api::OpenTerminalError {
         api::StartTerminalError::UnknownSession => api::OpenTerminalError::UnknownSession,
         api::StartTerminalError::DirectoryGone { directory } => {
             api::OpenTerminalError::DirectoryGone { directory }
+        }
+        api::StartTerminalError::DirectoryUnreachable { directory, reason } => {
+            api::OpenTerminalError::DirectoryUnreachable { directory, reason }
         }
         api::StartTerminalError::NotStarted { reason } => {
             api::OpenTerminalError::NotStarted { reason }
@@ -700,6 +731,7 @@ pub(crate) mod tests {
                 directory: dir.path().join("one"),
                 place: Some(workspace.clone()),
                 name: None,
+                prompt: Some("fix the login".to_owned()),
             })
             .await
             .unwrap();
@@ -713,6 +745,8 @@ pub(crate) mod tests {
         let ended = sessions.end(started.id.clone(), None).await.unwrap();
 
         assert_eq!(started.place, workspace);
+        assert_eq!(started.prompt.as_deref(), Some("fix the login"));
+        assert_eq!(started.branch, None);
         assert_eq!(started.terminal, "komrade/one/terminal");
         assert_eq!(started.state, api::TerminalState::Live);
         assert_eq!(renamed.terminal, "komrade/one/claude");
@@ -847,21 +881,133 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn a_session_whose_directory_is_gone_is_pruned_and_no_other() {
+    async fn a_session_that_was_seen_and_whose_directory_is_gone_is_pruned_and_no_other() {
         let dir = tempfile::tempdir().unwrap();
         let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
 
-        let none = sessions.prune().await.unwrap();
+        let seen = || vec![SessionId::from(SESSION), SessionId::from("e5f6a7b8")];
+
+        let none = sessions.prune(seen()).await.unwrap();
         std::fs::remove_dir(dir.path().join("one")).unwrap();
-        let pruned = sessions.prune().await.unwrap();
+        let not_seen = sessions.prune(Vec::new()).await.unwrap();
+        let pruned = sessions.prune(seen()).await.unwrap();
 
         assert!(none.sessions.is_empty());
+        assert!(not_seen.sessions.is_empty());
         assert_eq!(pruned.sessions.len(), 1);
         assert_eq!(pruned.sessions[0].id, SessionId::from(SESSION));
         assert_eq!(pruned.sessions[0].state, api::TerminalState::Gone);
         let seen = sessions.list().await.unwrap();
         assert!(seen.sessions.is_empty());
         assert_eq!(seen.terminals, TerminalsSeen::Listed(Vec::new()));
+    }
+
+    #[tokio::test]
+    async fn a_session_whose_disk_may_be_missing_is_neither_pruned_nor_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new()).await;
+        let mounted = dir.path().join("disk/two");
+        std::fs::create_dir_all(&mounted).unwrap();
+        let started = sessions
+            .start(api::StartSession {
+                directory: mounted.clone(),
+                place: None,
+                name: None,
+                prompt: None,
+            })
+            .await
+            .unwrap();
+        let pty = sessions.client.pty().unwrap();
+        pty.mark_dead(&PtyName::from(started.terminal.as_str()));
+        std::fs::remove_dir(&mounted).unwrap();
+
+        let pruned = sessions.prune(vec![started.id.clone()]).await.unwrap();
+        let opened = sessions.open(by_id(started.id.as_str())).await;
+        let seen = sessions.list().await.unwrap().sessions;
+
+        assert!(pruned.sessions.is_empty());
+        assert!(matches!(
+            opened,
+            Err(api::OpenTerminalError::DirectoryUnreachable { .. })
+        ));
+        let state = seen.iter().find(|session| session.id == started.id);
+        assert_eq!(state.unwrap().state, api::TerminalState::Unreachable);
+    }
+
+    #[tokio::test]
+    async fn a_session_whose_tmux_session_does_not_end_stays_and_the_answer_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
+        let pty = sessions.client.pty().unwrap();
+        pty.fail_to_kill(&PtyName::from(TMUX));
+        let id = || SessionId::from(SESSION);
+
+        let ended = sessions.end(id(), None).await;
+        let after_ending = sessions.list().await.unwrap();
+        std::fs::remove_dir(dir.path().join("one")).unwrap();
+        let pruned = sessions.prune(vec![id()]).await;
+        let after_pruning = sessions.list().await.unwrap();
+
+        assert!(matches!(
+            ended,
+            Err(api::EndSessionError::TerminalLeft { terminal, .. }) if terminal == TMUX
+        ));
+        assert!(matches!(
+            pruned,
+            Err(api::PruneSessionsError::NotPruned { pruned, reason })
+                if pruned.is_empty() && reason.contains(TMUX)
+        ));
+        for seen in [after_ending, after_pruning] {
+            assert_eq!(seen.sessions.len(), 1);
+            assert_eq!(seen.terminals, TerminalsSeen::Listed(Vec::new()));
+        }
+    }
+
+    #[test]
+    fn nothing_else_changes_a_session_while_one_starts_or_is_renamed_for_nobody_any_more() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
+            let soon = std::time::Duration::from_millis(50);
+            for change in ["start", "rename"] {
+                // As a tmux that hangs: the one thread that may wait is taken.
+                let (recovers, hangs) = std::sync::mpsc::channel::<()>();
+                let hanging = tokio::task::spawn_blocking(move || hangs.recv());
+
+                let is_over = if change == "start" {
+                    let start = sessions.start(api::StartSession {
+                        directory: dir.path().join("one"),
+                        place: None,
+                        name: Some(name("notes")),
+                        prompt: None,
+                    });
+                    tokio::time::timeout(soon, start).await.is_ok()
+                } else {
+                    let rename = sessions.rename(api::RenameSession {
+                        id: SessionId::from(SESSION),
+                        name: name("two"),
+                    });
+                    tokio::time::timeout(soon, rename).await.is_ok()
+                };
+                let is_held = sessions.changing.try_lock().is_err();
+                recovers.send(()).unwrap();
+                hanging.await.unwrap().unwrap();
+                // It waits for that thread too, so what was asked before is done.
+                let seen = sessions.list().await.unwrap();
+
+                assert!(!is_over, "{change}");
+                assert!(is_held, "{change}");
+                assert!(sessions.changing.try_lock().is_ok(), "{change}");
+                let named = |name: &str| seen.sessions.iter().any(|it| it.name == name);
+                assert!(named("notes"), "{change}");
+                assert_eq!(named("two"), change == "rename");
+            }
+        });
     }
 
     #[tokio::test]
@@ -906,6 +1052,7 @@ pub(crate) mod tests {
                 directory: dir.path().join("gone"),
                 place: None,
                 name: None,
+                prompt: None,
             })
             .await;
         let taken = sessions

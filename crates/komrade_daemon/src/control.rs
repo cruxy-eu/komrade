@@ -660,6 +660,7 @@ mod tests {
 
         async fn prune(
             &self,
+            _: Vec<komrade_kernel::SessionId>,
         ) -> Result<komrade_sessions_api::Pruned, komrade_sessions_api::PruneSessionsError>
         {
             Ok(komrade_sessions_api::Pruned {
@@ -1386,6 +1387,7 @@ mod tests {
                     workspace: adopted.clone(),
                 },
                 name: None,
+                prompt: None,
             };
             let started = served.machine.start_in_directory(opts).await;
             started.unwrap();

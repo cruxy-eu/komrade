@@ -51,6 +51,9 @@ pub struct StartSession {
     /// What to call it, `terminal` when it is not there. It gets a number when it is taken in its place: `claude-2`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<SessionName>,
+    /// What it is started for, in my words. It is kept with the session, and nothing runs it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
 }
 
 impl Operation for StartSession {
@@ -114,13 +117,17 @@ impl Operation for EndSession {
     type Error = EndSessionError;
 }
 
-/// `prune-sessions`: forget every session whose directory is gone, and end the tmux session of each that still runs.
+/// `prune-sessions`: forget those of the sessions `ids` whose directory is gone, and end the tmux session of each that
+/// still runs.
 ///
-/// `{ "operation": "prune-sessions" }`
+/// `{ "operation": "prune-sessions", "ids": ["a1b2c3d4"] }`
 ///
-/// The live state says beforehand which those are: their state is `gone`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PruneSessions {}
+/// The live state says beforehand which are gone, by their state, `gone`. One that is not gone any more, or that ended
+/// already, is left out, and one that became gone since is not pruned: nobody saw that one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PruneSessions {
+    pub ids: Vec<SessionId>,
+}
 
 impl Operation for PruneSessions {
     type Feature = Sessions;
@@ -273,15 +280,22 @@ pub enum EndSessionError {
     /// The session could not be forgotten, and runs on.
     #[error("the session did not end: {reason}")]
     NotEnded { reason: String },
+    /// Its tmux session did not end. The session stays, so it can be ended again.
+    #[error("the tmux session `{terminal}` did not end, so the session stays: {reason}")]
+    TerminalLeft { terminal: String, reason: String },
+    /// Its tmux session did not end, and the session is forgotten all the same: what runs on is a tmux session as I
+    /// start one by hand.
+    #[error("the tmux session `{terminal}` did not end, and its session is forgotten: {reason}")]
+    TerminalLeftForgotten { terminal: String, reason: String },
 }
 
-/// Why not every session whose directory is gone was pruned.
+/// Why not every session that was named and whose directory is gone was pruned.
 ///
 /// With `serde`: `{ "error": "not-pruned", "pruned": ["a1b2c3d4"], "reason": "the disk is full" }`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "error", rename_all = "kebab-case")]
 pub enum PruneSessionsError {
-    /// Those of `pruned` went before it failed.
+    /// Those of `pruned` went before one could not be forgotten, or its tmux session did not end. That one stays.
     #[error("not every session was pruned, {} were: {reason}", pruned.len())]
     NotPruned {
         pruned: Vec<SessionId>,
@@ -301,6 +315,9 @@ pub enum StartTerminalError {
     /// The directory of the session is gone, so there is nowhere to start it again.
     #[error("the directory of the session is gone: `{directory}`", directory = directory.display())]
     DirectoryGone { directory: PathBuf },
+    /// The directory of the session cannot be reached, and may be there still.
+    #[error("the directory of the session cannot be reached: {reason}")]
+    DirectoryUnreachable { directory: PathBuf, reason: String },
     #[error("the tmux session could not be started: {reason}")]
     NotStarted { reason: String },
     /// It was started again, and it runs; the session that names it could not be kept.
@@ -325,6 +342,9 @@ pub enum OpenTerminalError {
     /// The directory of the session is gone, so there is nowhere to start it again.
     #[error("the directory of the session is gone: `{directory}`", directory = directory.display())]
     DirectoryGone { directory: PathBuf },
+    /// The directory of the session cannot be reached, and may be there still.
+    #[error("the directory of the session cannot be reached: {reason}")]
+    DirectoryUnreachable { directory: PathBuf, reason: String },
     /// The tmux session of the session was gone and could not be started again, or tmux could not say what runs.
     #[error("the tmux session could not be started: {reason}")]
     NotStarted { reason: String },

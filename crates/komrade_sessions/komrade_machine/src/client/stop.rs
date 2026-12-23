@@ -1,5 +1,5 @@
 use komrade_git::GitBackend;
-use komrade_session::{Caller, Session, TerminalName, TerminalState};
+use komrade_session::{Caller, Session, TerminalName};
 
 use crate::client::Context;
 use crate::client::handed::Places;
@@ -134,9 +134,7 @@ fn at_risk<C: Context>(
     run: &Run<'_, C>,
     session: &Session,
 ) -> Result<AtRisk, StopSessionError> {
-    if !run.sessions.takes_worktree_along(session)
-        || run.sessions.state_of(session) == TerminalState::Gone
-    {
+    if !run.sessions.takes_worktree_along(session) || !run.sessions.reaches_directory_of(session) {
         return Ok(AtRisk {
             uncommitted_changes: false,
             unpushed_commits: false,

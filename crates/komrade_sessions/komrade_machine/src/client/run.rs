@@ -1,7 +1,7 @@
 //! The edge of the sessions in one call of the client: it reads the records and the terminals, hands them to the
 //! core, asks it one request, and carries out what it returns until it answers. It decides nothing.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 
 use chrono::Utc;
@@ -11,6 +11,7 @@ use komrade_session::{
 };
 
 use crate::client::Context;
+use crate::directory::Directory;
 use crate::terminals::PtyTerminals;
 
 /// The sessions of this machine as one call of the client reads them, and the parts that carry out what they ask.
@@ -46,12 +47,20 @@ impl<'a, C: Context> Run<'a, C> {
                 }
             }
         };
-        let gone = sessions
-            .records()
-            .iter()
-            .filter(|session| !session.path.exists())
-            .map(|session| session.path.clone())
-            .collect();
+        let mut gone = BTreeSet::new();
+        let mut unreachable = BTreeMap::new();
+        for session in sessions.records() {
+            let path = session.path.clone();
+            match Directory::at(&path) {
+                Directory::There => {}
+                Directory::Gone => {
+                    gone.insert(path);
+                }
+                Directory::Unreachable { reason } => {
+                    unreachable.insert(path, reason);
+                }
+            }
+        }
         let resolved = sessions
             .records()
             .iter()
@@ -65,6 +74,7 @@ impl<'a, C: Context> Run<'a, C> {
                 sight: Sight {
                     live,
                     gone,
+                    unreachable,
                     resolved,
                 },
             },

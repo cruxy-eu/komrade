@@ -8,7 +8,7 @@ use crate::terminals::pty_name;
 
 /// A session as this machine shows it.
 pub trait SessionOnMachine {
-    /// Whether its directory is gone.
+    /// Whether its directory is not there to work in: gone, or out of reach. Only one that is gone is pruned.
     fn is_stale(&self) -> bool;
 
     /// The name of its PTY session.

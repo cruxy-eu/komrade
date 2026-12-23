@@ -484,6 +484,14 @@ impl<C: Context> Client<C> {
         prune::prune_sessions(&self.context, opts).await
     }
 
+    /// Forget those of `seen` whose directory is gone still, and end their terminals.
+    pub async fn forget_gone(
+        &self,
+        seen: &[SessionId],
+    ) -> std::result::Result<Vec<Session>, PruneSessionsError> {
+        prune::forget_gone(&self.context, seen).await
+    }
+
     /// The one session that `query` matches, as
     /// [`remove_session`](Self::remove_session) finds it.
     pub async fn find_session(

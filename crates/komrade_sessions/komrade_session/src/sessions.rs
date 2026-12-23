@@ -29,6 +29,7 @@ pub struct Sessions {
     records: Vec<Session>,
     live: LiveTerminals,
     gone: BTreeSet<PathBuf>,
+    unreachable: BTreeMap<PathBuf, String>,
     resolved: BTreeMap<PathBuf, PathBuf>,
     /// Whose each directory is, as the host last said.
     places: BTreeMap<PathBuf, Place>,
@@ -46,6 +47,8 @@ pub struct Sight {
     pub live: LiveTerminals,
     /// The directories of sessions that are no more.
     pub gone: BTreeSet<PathBuf>,
+    /// The directories of sessions that cannot be looked at now, each with why: they may be there still.
+    pub unreachable: BTreeMap<PathBuf, String>,
     /// The directories of sessions that have a symbolic link in them, each with what it is without.
     pub resolved: BTreeMap<PathBuf, PathBuf>,
 }
@@ -319,7 +322,9 @@ pub enum TerminalState {
     Down,
     /// Its directory is gone.
     Gone,
-    /// Its directory is there, and whether its terminal runs is not known: the terminals could not be listed.
+    /// Its terminal is gone, and whether its directory is there is not known: its disk may be missing.
+    Unreachable,
+    /// Its directory is there, or may be, and whether its terminal runs is not known: the terminals could not be listed.
     Unknown,
 }
 
@@ -354,6 +359,12 @@ pub enum OpenSessionError {
     TerminalsNotListed { name: TerminalName, reason: String },
     #[error("the directory of the session `{id}` is gone: `{}`", path.display())]
     Gone { id: SessionId, path: PathBuf },
+    #[error("the directory of the session `{id}` cannot be reached: {reason}")]
+    Unreachable {
+        id: SessionId,
+        path: PathBuf,
+        reason: String,
+    },
     #[error("the terminal `{name}` was down and could not be started again: {reason}")]
     NotRestarted { name: TerminalName, reason: String },
     #[error(
@@ -418,6 +429,18 @@ pub enum EndSessionError {
     NotKnown { id: SessionId },
     #[error("the session `{id}` could not be forgotten: {reason}")]
     NotForgotten { id: SessionId, reason: String },
+    /// The session is kept, so it can be ended again.
+    #[error("the terminal `{name}` did not end, so its session stays: {reason}")]
+    TerminalLeft { name: TerminalName, reason: String },
+    /// The session was forgotten before its terminal failed to end, and could not be kept again.
+    #[error(
+        "the terminal `{name}` did not end: {reason}; its session is forgotten, and could not be kept again: {not_kept}"
+    )]
+    TerminalLeftForgotten {
+        name: TerminalName,
+        reason: String,
+        not_kept: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -428,6 +451,13 @@ pub enum ForgetSessionsError {
     #[error("the session `{id}` could not be forgotten, after {} that were: {reason}", forgotten.len())]
     NotForgotten {
         id: SessionId,
+        forgotten: Vec<SessionId>,
+        reason: String,
+    },
+    /// The same, when the terminal of a session did not end: that session is kept.
+    #[error("the terminal `{name}` did not end, so its session stays, after {} that were forgotten: {reason}", forgotten.len())]
+    TerminalLeft {
+        name: TerminalName,
         forgotten: Vec<SessionId>,
         reason: String,
     },
@@ -542,6 +572,12 @@ enum About {
     End {
         session: Session,
     },
+    /// The terminal `name` did not end, and its session, which was forgotten, is kept again.
+    EndUndone {
+        session: Session,
+        name: TerminalName,
+        reason: String,
+    },
     /// The sessions forgotten so far.
     Forget {
         forgotten: Vec<Session>,
@@ -571,7 +607,6 @@ enum Step {
         from: TerminalName,
         to: TerminalName,
     },
-    /// Its failure is let go, but when all of a workspace end: something may still run in the directory then.
     End(TerminalName),
     EnterLobby(EnterLobby),
 }
@@ -593,6 +628,7 @@ impl Sessions {
             Input::Seen { sight } => {
                 self.live = sight.live;
                 self.gone = sight.gone;
+                self.unreachable = sight.unreachable;
                 self.resolved = sight.resolved;
                 Vec::new()
             }
@@ -649,9 +685,17 @@ impl Sessions {
         }
         match self.live.knows(&session.terminal()) {
             Some(true) => TerminalState::Live,
+            Some(false) if self.unreachable.contains_key(&session.path) => {
+                TerminalState::Unreachable
+            }
             Some(false) => TerminalState::Down,
             None => TerminalState::Unknown,
         }
+    }
+
+    /// Whether the directory of `session` is there to work in: neither gone, nor out of reach.
+    pub fn reaches_directory_of(&self, session: &Session) -> bool {
+        !self.gone.contains(&session.path) && !self.unreachable.contains_key(&session.path)
     }
 
     /// Where `session` lives: where its record says, or whose its directory is when the record says nothing.
@@ -856,6 +900,14 @@ impl Sessions {
                 id: session.id,
                 path: session.path,
             }))),
+            TerminalState::Unreachable => {
+                let reason = self.unreachable.get(&session.path).cloned();
+                Plan::answer(Answer::Opened(Err(OpenSessionError::Unreachable {
+                    id: session.id,
+                    path: session.path,
+                    reason: reason.unwrap_or_default(),
+                })))
+            }
             TerminalState::Unknown => {
                 let reason = self.not_listed().unwrap_or_default();
                 Plan::answer(Answer::Opened(Err(OpenSessionError::TerminalsNotListed {
@@ -1042,7 +1094,7 @@ impl Sessions {
         let name = session.terminal();
         let mut steps = vec![Step::Remove(session.clone())];
         // Last, because the caller may be running inside this terminal: a komrade that ends with it has already
-        // cleaned up. A terminal that may be alive is ended: one that is not fails to end, and that is let go.
+        // cleaned up. When it does not end, its record is kept again: nothing else says whose what runs on there is.
         if self.live.may_have(&name) {
             if let Caller::InSession {
                 terminal,
@@ -1244,7 +1296,6 @@ impl Sessions {
                 }
                 self.advance(ticket)
             }
-            Err(_) if step.may_fail(&pending.about) => self.advance(ticket),
             Err(reason) if let Step::SavePlace(session) = &step => {
                 if let About::KeepPlaces { not_kept } = &mut pending.about {
                     let session = session.clone();
@@ -1345,8 +1396,8 @@ impl Pending {
         }
     }
 
-    /// Takes back what was done before `step` failed with `reason`. Only a rename leaves something behind: a
-    /// terminal with a name that no record has.
+    /// Takes back what was done before `step` failed with `reason`, when that leaves a terminal without its record:
+    /// a rename leaves one with a name that no record has, and an end one whose record is removed.
     fn undo(&mut self, step: &Step, reason: String) -> Undo {
         match (&self.about, step) {
             (About::Rename { session, from }, Step::Save(_)) if session.terminal() != *from => {
@@ -1356,6 +1407,15 @@ impl Pending {
                 }]);
                 self.about = About::RenameUndone {
                     id: session.id.clone(),
+                    reason,
+                };
+                Undo::Steps
+            }
+            (About::End { session }, Step::End(name)) => {
+                self.steps = VecDeque::from([Step::Save(session.clone())]);
+                self.about = About::EndUndone {
+                    session: session.clone(),
+                    name: name.clone(),
                     reason,
                 };
                 Undo::Steps
@@ -1403,11 +1463,6 @@ impl Step {
         }
     }
 
-    /// Whether a request that is `about` something goes on when this fails.
-    fn may_fail(&self, about: &About) -> bool {
-        matches!(self, Step::End(_)) && !matches!(about, About::EndAll { .. })
-    }
-
     fn is(&self, done: Done) -> bool {
         matches!(
             (self, done),
@@ -1446,6 +1501,12 @@ impl About {
                 }),
                 answer(Answer::Ended(Ok(session))),
             ],
+            About::EndUndone { name, reason, .. } => {
+                vec![answer(Answer::Ended(Err(EndSessionError::TerminalLeft {
+                    name,
+                    reason,
+                })))]
+            }
             About::Forget { forgotten } => {
                 let mut outputs = ended(&forgotten);
                 outputs.push(answer(Answer::Forgotten(Ok(forgotten))));
@@ -1546,17 +1607,39 @@ impl About {
                     reason,
                 })))]
             }
-            (About::Forget { forgotten }, step) => {
-                let mut outputs = ended(&forgotten);
-                outputs.push(answer(Answer::Forgotten(Err(
-                    ForgetSessionsError::NotForgotten {
-                        id: step
-                            .session_id()
-                            .expect("only removing a record fails a forgetting"),
-                        forgotten: forgotten.into_iter().map(|session| session.id).collect(),
+            (
+                About::EndUndone {
+                    session,
+                    name,
+                    reason: left,
+                },
+                _,
+            ) => vec![
+                Output::Event(SessionsEvent::SessionEnded { session }),
+                answer(Answer::Ended(Err(EndSessionError::TerminalLeftForgotten {
+                    name,
+                    reason: left,
+                    not_kept: reason,
+                }))),
+            ],
+            (About::Forget { forgotten: gone }, step) => {
+                let forgotten = gone.iter().map(|session| session.id.clone()).collect();
+                let error = match step {
+                    Step::End(name) => ForgetSessionsError::TerminalLeft {
+                        name: name.clone(),
+                        forgotten,
                         reason,
                     },
-                ))));
+                    step => ForgetSessionsError::NotForgotten {
+                        id: step
+                            .session_id()
+                            .expect("a session is forgotten in two steps"),
+                        forgotten,
+                        reason,
+                    },
+                };
+                let mut outputs = ended(&gone);
+                outputs.push(answer(Answer::Forgotten(Err(error))));
                 outputs
             }
             (About::EndAll { ended: gone }, step) => {
