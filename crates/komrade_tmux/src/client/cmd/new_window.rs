@@ -51,7 +51,7 @@ impl<'b, B: Backend> NewWindow<'b, B> {
         self
     }
 
-    /// Create the window at the next free index of `session` (`-t <session>:`).
+    /// Create the window at the next free index of `session`, a target that ends in a colon (`-t <session>:`).
     pub fn target_session(mut self, session: &str) -> Self {
         self.target_session = Some(session.to_string());
         self
@@ -105,7 +105,7 @@ impl<B: Backend> Args for NewWindow<'_, B> {
             builder.arg("-t").arg(&target.to_string());
         }
         if let Some(session) = &self.target_session {
-            builder.arg("-t").arg(&format!("{session}:"));
+            builder.arg("-t").arg(session);
         }
         if let Some(format) = &self.format {
             builder.arg("-F").arg(format);

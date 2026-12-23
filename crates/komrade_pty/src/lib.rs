@@ -24,9 +24,6 @@ pub enum SpawnError {
 pub enum ConnectError {
     #[error("session not found")]
     NotFound,
-
-    #[error("session unavailable")]
-    Unavailable,
     #[error("the PTY sessions could not be listed: {reason}")]
     NotListed { reason: String },
 }

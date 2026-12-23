@@ -11,6 +11,8 @@ use super::{TmuxPty, TmuxPtyBackend, exact};
 /// A tmux session on the default server, whoever started it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TmuxSession {
+    /// What tmux calls it for as long as it lives, whatever its name is: `$3`.
+    pub id: String,
     pub name: String,
     /// Whether a client shows it.
     pub attached: bool,
@@ -37,7 +39,12 @@ impl TmuxSession {
     /// The session option that says which directory a session belongs to.
     pub(super) const BELONGS_TO: &str = "@komrade_worktree";
 
-    const FORMAT: &str = "#{session_name}\t#{session_attached}\t#{session_path}\t#{@komrade_worktree}\t#{session_activity}\t#{window_index}\t#{window_name}\t#{window_active}";
+    const FORMAT: &str = "#{session_id}\t#{session_name}\t#{session_attached}\t#{session_path}\t#{@komrade_worktree}\t#{session_activity}\t#{window_index}\t#{window_name}\t#{window_active}";
+
+    /// A tmux target for this session, whatever its name holds.
+    pub(super) fn target(&self) -> String {
+        format!("{}:", self.id)
+    }
 
     /// The session among `sessions` that belongs to the directory `dir`:
     /// the one that says so, or else one that says nothing and was started
@@ -66,6 +73,7 @@ impl TmuxSession {
         for line in lines {
             let mut fields = line.split('\t');
             let (
+                Some(id),
                 Some(name),
                 Some(attached),
                 Some(path),
@@ -75,6 +83,7 @@ impl TmuxSession {
                 Some(window),
                 Some(active),
             ) = (
+                fields.next(),
                 fields.next(),
                 fields.next(),
                 fields.next(),
@@ -95,9 +104,10 @@ impl TmuxSession {
                 name: window.to_string(),
                 active: active == "1",
             };
-            match sessions.iter_mut().find(|session| session.name == name) {
+            match sessions.iter_mut().find(|session| session.id == id) {
                 Some(session) => session.windows.push(window),
                 None => sessions.push(Self {
+                    id: id.to_string(),
                     name: name.to_string(),
                     attached: attached != "0",
                     path: Self::resolved(Path::new(path)),
@@ -158,7 +168,7 @@ impl<C: Context> TmuxPtyBackend<C> {
             .client()
             .list_clients()
             .format("#{client_name}")
-            .target_session(&format!("{}:", exact(session)))
+            .target_session(&exact(session))
             .execute()?;
         let Some(client) = clients.first() else {
             return Ok(PopupAnswer::NobodyToAsk);
@@ -179,7 +189,7 @@ impl<C: Context> TmuxPtyBackend<C> {
 
     /// What the active pane of the session called `name` shows.
     pub fn preview(&self, name: &PtyName) -> Result<String, TmuxError> {
-        TmuxPty::new(name.clone(), Arc::clone(&self.ctx)).capture()
+        TmuxPty::called(name.clone(), Arc::clone(&self.ctx)).capture()
     }
 }
 
@@ -234,9 +244,9 @@ mod tests {
     #[test]
     fn windows_are_grouped_by_session() {
         let lines = [
-            "work\t1\t/git/work\t/git/work\t20\t0\teditor\t0",
-            "notes\t0\t/git/notes\t\t10\t0\tzsh\t1",
-            "work\t1\t/git/work\t/git/work\t20\t1\tserver\t1",
+            "$1\twork\t1\t/git/work\t/git/work\t20\t0\teditor\t0",
+            "$2\tnotes\t0\t/git/notes\t\t10\t0\tzsh\t1",
+            "$1\twork\t1\t/git/work\t/git/work\t20\t1\tserver\t1",
             "garbage",
         ]
         .map(String::from);
@@ -245,6 +255,7 @@ mod tests {
             TmuxSession::parse(&lines),
             vec![
                 TmuxSession {
+                    id: "$2".to_string(),
                     name: "notes".to_string(),
                     attached: false,
                     path: PathBuf::from("/git/notes"),
@@ -257,6 +268,7 @@ mod tests {
                     }],
                 },
                 TmuxSession {
+                    id: "$1".to_string(),
                     name: "work".to_string(),
                     attached: true,
                     path: PathBuf::from("/git/work"),
