@@ -56,6 +56,15 @@ impl Here {
         })
     }
 
+    /// Whoever is in the tmux session `terminal` of a test.
+    #[cfg(test)]
+    pub fn in_terminal(terminal: &str) -> Self {
+        Self {
+            terminal: PtyName::from(terminal),
+            lobby: ("komrade lobby".to_owned(), "/home/me".into()),
+        }
+    }
+
     /// Them, as an operation on sessions takes it.
     pub fn of_sessions(&self) -> Result<sessions::Caller, CmdError> {
         let terminal = sessions::TerminalName::new(self.terminal.as_str())

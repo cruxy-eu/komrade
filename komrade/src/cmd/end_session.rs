@@ -165,10 +165,11 @@ fn held(lose: &WorkToLose) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use komrade_sessions_client::{NestedRepository, Place, TerminalState, Timestamp};
+    use komrade_sessions_client::{NestedRepository, Place};
 
     use super::*;
     use crate::cmd::local_daemon::tests::{OlderDaemon, at};
+    use crate::cmd::scripted_daemon::{ScriptedDaemon, holding, session_in};
 
     #[tokio::test]
     async fn an_older_daemon_ends_no_session_whose_worktree_is_to_go() {
@@ -176,17 +177,7 @@ mod tests {
         let socket = dir.path().join("daemon.sock");
         let older = OlderDaemon::default();
         let _server = older.listen(&socket);
-        let session = Session {
-            id: "a1b2c3d4".into(),
-            place: Place::Free,
-            name: "login".to_owned(),
-            terminal: "login".to_owned(),
-            state: TerminalState::Live,
-            directory: "/git/login".into(),
-            branch: Some("login".to_owned()),
-            prompt: None,
-            started_at: Timestamp::UNIX_EPOCH,
-        };
+        let session = session_in(Place::Free);
 
         let daemon = ControlPlane::at(at(&socket)).unwrap();
         let ended = end_with_worktree(&daemon, &session, None, WhenWorkIsLost::LoseIt).await;
@@ -221,5 +212,68 @@ mod tests {
                 "the clone of the worktree `/git/two`",
             ]
         );
+    }
+    const ASKED: &str = "end the session and its worktree, losing 0";
+    const AGREED: &str = "end the session and its worktree, losing 2";
+
+    async fn ended(daemon: &ScriptedDaemon, when: WhenWorkIsLost) -> Result<Outcome, CmdError> {
+        end_with_worktree(&daemon.plane, &session_in(Place::Free), None, when).await
+    }
+
+    #[tokio::test]
+    async fn work_that_would_be_lost_is_refused_and_nothing_ends() {
+        let daemon = ScriptedDaemon::start(session_in(Place::Free), [Err(holding(2))], []);
+
+        let said = ended(&daemon, WhenWorkIsLost::Refuse).await.unwrap_err();
+
+        let said = said.to_string();
+        assert!(said.contains("2 files not committed"), "{said}");
+        assert_eq!(daemon.asked(), [ASKED]);
+    }
+
+    #[tokio::test]
+    async fn what_was_reported_is_agreed_to_and_the_session_goes_with_its_worktree() {
+        let answers = [Err(holding(2)), Ok(())];
+        let daemon = ScriptedDaemon::start(session_in(Place::Free), answers, []);
+
+        let outcome = ended(&daemon, WhenWorkIsLost::LoseIt).await;
+
+        assert!(matches!(outcome, Ok(Outcome::Ended)), "{outcome:?}");
+        assert_eq!(daemon.asked(), [ASKED, AGREED]);
+    }
+
+    #[tokio::test]
+    async fn work_that_turns_up_once_i_agreed_ends_nothing() {
+        let answers = [Err(holding(2)), Err(holding(7))];
+        let daemon = ScriptedDaemon::start(session_in(Place::Free), answers, []);
+
+        let said = ended(&daemon, WhenWorkIsLost::LoseIt).await.unwrap_err();
+
+        let said = said.to_string();
+        assert!(said.contains("7 files not committed"), "{said}");
+        assert_eq!(daemon.asked(), [ASKED, AGREED]);
+    }
+
+    #[tokio::test]
+    async fn a_worktree_that_stays_keeps_its_session_unless_it_is_forced() {
+        let stays = || {
+            Err(EndSessionError::WorktreeStays {
+                directory: "/git/login".into(),
+                reason: "somebody locked it".to_owned(),
+            })
+        };
+        let refusing = ScriptedDaemon::start(session_in(Place::Free), [stays()], []);
+        let forced = ScriptedDaemon::start(session_in(Place::Free), [stays()], []);
+
+        let refused = ended(&refusing, WhenWorkIsLost::Refuse).await;
+        let outcome = ended(&forced, WhenWorkIsLost::LoseIt).await;
+
+        assert!(refused.is_err());
+        assert_eq!(refusing.asked(), [ASKED]);
+        assert!(
+            matches!(&outcome, Ok(Outcome::WorktreeStays { reason }) if reason == "somebody locked it"),
+            "{outcome:?}"
+        );
+        assert_eq!(forced.asked(), [ASKED, "end the session"]);
     }
 }

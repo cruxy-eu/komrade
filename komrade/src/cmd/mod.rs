@@ -16,6 +16,8 @@ mod pick;
 mod prune;
 mod review;
 mod rm;
+#[cfg(test)]
+mod scripted_daemon;
 mod service;
 mod session_start;
 pub mod sessions;

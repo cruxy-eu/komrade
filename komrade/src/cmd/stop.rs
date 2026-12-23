@@ -28,7 +28,11 @@ pub async fn stop(args: StopArgs) -> Result<(), CmdError> {
              `komrade session rm` removes any other.",
         )
     })?;
-    let daemon = ControlPlane::at(args.daemon.clone())?;
+    stop_as(&here, &ControlPlane::at(args.daemon)?, args.force).await
+}
+
+/// Stops the session that `here` is in.
+async fn stop_as(here: &Here, daemon: &ControlPlane, force: bool) -> Result<(), CmdError> {
     let list = daemon.session_list().await?;
     let session = list
         .sessions
@@ -45,12 +49,12 @@ pub async fn stop(args: StopArgs) -> Result<(), CmdError> {
         let how = How::Remove {
             caller: Some(here.of_workspaces()),
         };
-        let when = if args.force {
+        let when = if force {
             WhenSomethingIsLost::LoseIt
         } else {
             WhenSomethingIsLost::AskInPopup { here: here.clone() }
         };
-        match end_workspace(&daemon, workspace, &how, when).await? {
+        match end_workspace(daemon, workspace, &how, when).await? {
             Outcome::Ended(_) => {
                 stopped_as(&session.terminal);
                 return Ok(());
@@ -66,7 +70,7 @@ pub async fn stop(args: StopArgs) -> Result<(), CmdError> {
             Outcome::IsClone => {}
         }
     } else if session.branch.is_some() {
-        let when = if args.force {
+        let when = if force {
             WhenWorkIsLost::LoseIt
         } else {
             WhenWorkIsLost::AskInPopup {
@@ -74,7 +78,7 @@ pub async fn stop(args: StopArgs) -> Result<(), CmdError> {
             }
         };
         let caller = Some(here.of_sessions()?);
-        match end_with_worktree(&daemon, &session, caller, when).await? {
+        match end_with_worktree(daemon, &session, caller, when).await? {
             end_session::Outcome::Ended => stopped_as(&session.terminal),
             end_session::Outcome::WorktreeStays { reason } => {
                 stopped_as(&session.terminal);
@@ -119,23 +123,14 @@ fn spared() {
 
 #[cfg(test)]
 mod tests {
-    use komrade_sessions_client::{TerminalState, Timestamp};
+    use komrade_workspaces_api::{EndWorkspaceError, Ended, Placement, Workspace};
 
     use super::*;
+    use crate::cmd::scripted_daemon::{ScriptedDaemon, session_in};
 
     #[test]
     fn when_the_workspace_is_not_known_the_way_to_end_the_session_alone_is_named() {
-        let session = Session {
-            id: "a1b2c3d4".into(),
-            place: Place::Free,
-            name: "claude".to_owned(),
-            terminal: "kp/authz/claude".to_owned(),
-            state: TerminalState::Live,
-            directory: "/git/kp/authz".into(),
-            branch: None,
-            prompt: None,
-            started_at: Timestamp::UNIX_EPOCH,
-        };
+        let session = session_in(Place::Free);
 
         let said = only_the_session("The workspaces do not run.", &session);
 
@@ -143,6 +138,80 @@ mod tests {
         assert!(
             said.contains(&format!("komrade session rm {}", short_id(&session))),
             "{said}"
+        );
+    }
+    /// Stopping the session of the daemon, from inside it.
+    async fn stopped(daemon: &ScriptedDaemon) -> Result<(), CmdError> {
+        stop_as(&Here::in_terminal("login"), &daemon.plane, true).await
+    }
+
+    fn in_a_workspace() -> Session {
+        let workspace = "kp/login".parse().unwrap();
+        session_in(Place::Workspace { workspace })
+    }
+
+    #[tokio::test]
+    async fn in_an_adopted_worktree_the_workspace_goes_and_the_session_with_it() {
+        let ended = Ended {
+            workspace: Workspace {
+                address: "kp/login".parse().unwrap(),
+                title: "login".to_owned(),
+                prompt: None,
+                placement: Placement::Anywhere,
+                machine: "laptop".parse().unwrap(),
+                directory: None,
+                parent: None,
+                first_session: None,
+                repositories: Vec::new(),
+                worktrees: Vec::new(),
+                archived_at: None,
+                unfinished: None,
+            },
+            nothing_at: Vec::new(),
+            merged: Vec::new(),
+        };
+        let daemon = ScriptedDaemon::start(in_a_workspace(), [], [Ok(ended)]);
+
+        stopped(&daemon).await.unwrap();
+
+        assert_eq!(daemon.asked(), ["remove `kp/login`"]);
+    }
+
+    #[tokio::test]
+    async fn in_an_adopted_clone_the_session_alone_ends() {
+        let is_clone = EndWorkspaceError::IsClone {
+            workspace: "kp/login".parse().unwrap(),
+            path: "/git/login".into(),
+        };
+        let daemon = ScriptedDaemon::start(in_a_workspace(), [], [Err(is_clone)]);
+
+        stopped(&daemon).await.unwrap();
+
+        assert_eq!(daemon.asked(), ["remove `kp/login`", "end the session"]);
+    }
+
+    #[tokio::test]
+    async fn in_a_workspace_that_the_daemon_does_not_know_nothing_ends() {
+        let unknown = EndWorkspaceError::UnknownWorkspace {
+            workspace: "kp/login".parse().unwrap(),
+        };
+        let daemon = ScriptedDaemon::start(in_a_workspace(), [], [Err(unknown)]);
+
+        let said = stopped(&daemon).await.unwrap_err().to_string();
+
+        assert!(said.contains("komrade session rm a1b2c3d4"), "{said}");
+        assert_eq!(daemon.asked(), ["remove `kp/login`"]);
+    }
+
+    #[tokio::test]
+    async fn in_a_worktree_that_nobody_adopted_the_session_goes_with_it() {
+        let daemon = ScriptedDaemon::start(session_in(Place::Free), [Ok(())], []);
+
+        stopped(&daemon).await.unwrap();
+
+        assert_eq!(
+            daemon.asked(),
+            ["end the session and its worktree, losing 0"]
         );
     }
 }

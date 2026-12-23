@@ -54,4 +54,6 @@ thiserror.workspace = true
 [dev-dependencies]
 exn.workspace = true
 komrade_control_api.workspace = true
+komrade_sessions_api.workspace = true
+komrade_workspaces_api.workspace = true
 tempfile.workspace = true
