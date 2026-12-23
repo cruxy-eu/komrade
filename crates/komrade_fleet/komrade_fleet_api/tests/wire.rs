@@ -288,4 +288,20 @@ fn the_errors_say_their_case() {
             .expect("written"),
         json!({ "error": "unknown-factory", "name": "gmq" })
     );
+    assert_eq!(
+        serde_json::to_value(RemoveFactoryError::HasWorkspaces {
+            factory: name("gmq"),
+            workspaces: vec!["gmq/0.2/fix-links".parse().expect("an address")],
+        })
+        .expect("written"),
+        json!({ "error": "has-workspaces", "factory": "gmq", "workspaces": ["gmq/0.2/fix-links"] })
+    );
+    assert_eq!(
+        serde_json::to_value(RemoveFactoryError::WorkspacesNotKnown {
+            factory: name("gmq"),
+            reason: "they are being read".into(),
+        })
+        .expect("written"),
+        json!({ "error": "workspaces-not-known", "factory": "gmq", "reason": "they are being read" })
+    );
 }

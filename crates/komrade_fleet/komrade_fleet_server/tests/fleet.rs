@@ -9,7 +9,7 @@ use komrade_control_client::{ControlClient, ControlClientConfiguration, SendErro
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
 use komrade_fleet::{
     FactoryDir, FleetDirectory, FleetEvent, FleetStores, FoundClone, MemoryDirectoryStore,
-    MemoryFactoryDirs, MemoryFleetStores, NamedRepositories,
+    MemoryFactoryDirs, MemoryFactoryWorkspaces, MemoryFleetStores, NamedRepositories,
 };
 use komrade_fleet_client::{
     ChangeFactory, ChangeFactoryError, DeclareFactory, DeclareFactoryError, Directory, Factory,
@@ -114,6 +114,10 @@ struct Served {
 
 impl Served {
     fn start(stores: Arc<MemoryFleetStores>) -> Self {
+        Self::with(stores, MemoryFactoryWorkspaces::default())
+    }
+
+    fn with(stores: Arc<MemoryFleetStores>, workspaces: MemoryFactoryWorkspaces) -> Self {
         let held = TempDir::new().expect("a temporary directory");
         let socket = held.path().join("daemon.sock");
         let parts = Parts {
@@ -124,7 +128,7 @@ impl Served {
             ])
             .refusing(dir("/git/refused")),
         };
-        let (fleet, events) = FleetServer::start(parts, RunId::from_random_bits(7));
+        let (fleet, events) = FleetServer::start(parts, workspaces, RunId::from_random_bits(7));
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
         plane.mount(fleet).expect("mounted");
         let server = ControlServer::start(plane, UnixListener::bind(&socket).expect("bound"));
@@ -394,5 +398,32 @@ async fn a_store_that_cannot_load_leaves_the_fleet_unavailable_and_makes_no_dire
 
     assert_eq!(removed, Err(SendError::Unavailable { feature: "fleet" }));
     assert!(directory.is_err(), "{directory:?}");
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_factory_with_a_workspace_is_not_removed_and_says_which() {
+    let inbox: komrade_kernel::WorkspaceAddress = "komrade/fix-inbox".parse().expect("an address");
+    let workspaces = MemoryFactoryWorkspaces::default();
+    workspaces.state(Ok([inbox.clone()].into()));
+    let stores = stores_with_komrade();
+    let served = Served::with(Arc::clone(&stores), workspaces);
+
+    let refused = served
+        .client
+        .remove_factory(RemoveFactory {
+            factory: name("kp"),
+        })
+        .await;
+
+    assert_eq!(
+        refused,
+        Ok(Err(RemoveFactoryError::HasWorkspaces {
+            factory: name("komrade"),
+            workspaces: vec![inbox],
+        }))
+    );
+    let kept = stores.directory().kept().expect("the directory is kept");
+    assert_eq!(kept.factories().count(), 1);
     served.server.stop().await;
 }

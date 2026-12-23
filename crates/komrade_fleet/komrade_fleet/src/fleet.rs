@@ -2,9 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use komrade_kernel::{FactoryName, MachineName, Repository, RepositoryCode};
+use komrade_kernel::{FactoryName, MachineName, Repository, RepositoryCode, WorkspaceAddress};
 
-use crate::contracts::{DirectoryStoreError, FactoryDirsError, FoundClone};
+use crate::contracts::{DirectoryStoreError, FactoryDirsError, FactoryWorkspacesError, FoundClone};
 use crate::directory::{
     ChangeFactoryError, DeclareFactoryError, Factory, FactoryChange, FleetDirectory,
     RemoveFactoryError,
@@ -21,6 +21,7 @@ use crate::named_repositories::NamedRepositories;
 /// | Step | The edge is asked | And answers |
 /// |---|---|---|
 /// | The request names a directory, or declares a factory | [`Output::MakeDirectory`] | [`Input::DirectoryMade`] |
+/// | The request removes a factory | [`Output::AskWorkspaces`] | [`Input::WorkspacesTold`] |
 /// | Something changes | [`Output::Save`] | [`Input::Saved`] |
 ///
 /// Only a change that was kept is there: until then [`directory`](Self::directory) is as it was, and when the
@@ -47,6 +48,11 @@ enum Pending {
         request: Request,
         directory: FactoryDir,
         gives: Gives,
+    },
+    /// Which workspaces are left in `factory` is asked.
+    Removing {
+        id: RequestId,
+        factory: FactoryName,
     },
     Saving {
         id: RequestId,
@@ -104,7 +110,7 @@ pub enum Request {
         factory: FactoryName,
         change: FactoryChange,
     },
-    /// Remove the factory that `factory` finds, by its name or an alias.
+    /// Remove the factory that `factory` finds, by its name or an alias. It is refused while workspaces are left in it.
     RemoveFactory { factory: FactoryName },
 }
 
@@ -127,6 +133,11 @@ pub enum Input {
         id: RequestId,
         made: Result<FactoryDir, FactoryDirsError>,
     },
+    /// The workspaces that are left in the factory that the request `id` removes, or why they are not known.
+    WorkspacesTold {
+        id: RequestId,
+        left: Result<BTreeSet<WorkspaceAddress>, FactoryWorkspacesError>,
+    },
     /// The directory that the request `id` changed was kept, or was not.
     Saved {
         id: RequestId,
@@ -147,6 +158,8 @@ pub enum Output {
         id: RequestId,
         directory: FactoryDir,
     },
+    /// Ask which workspaces are left in `factory`, and answer with [`Input::WorkspacesTold`].
+    AskWorkspaces { id: RequestId, factory: FactoryName },
     /// Keep `directory` in place of the one that was kept, and answer with [`Input::Saved`] under the request it is
     /// for. The directory of a first start is for none, and nothing waits for it.
     Save {
@@ -242,6 +255,7 @@ impl Fleet {
                 Vec::new()
             }
             Input::DirectoryMade { id, made } => self.directory_made(id, made),
+            Input::WorkspacesTold { id, left } => self.workspaces_told(id, left),
             Input::Saved { id, saved } => self.saved(id, saved),
             Input::Searched { directory, clones } => {
                 // A search of a directory that is no factory's any more says nothing.
@@ -260,8 +274,12 @@ impl Fleet {
         outputs
     }
 
-    /// The first step of `request`: its directory when it needs one, or its change.
+    /// The first step of `request`: its directory when it needs one, what is left in a factory that goes, or its
+    /// change.
     fn begin(&mut self, id: RequestId, request: Request) -> Vec<Output> {
+        if let Request::RemoveFactory { factory } = request {
+            return self.remove(id, factory);
+        }
         let request = self.with_directory(request);
         let Some((directory, gives)) = directory_in(&request) else {
             return self.save(id, request);
@@ -305,6 +323,50 @@ impl Fleet {
                 id,
                 answer: unusable(gives, directory, error.reason),
             }],
+        }
+    }
+
+    /// Asks what is left in the factory that `called` finds, before it goes.
+    fn remove(&mut self, id: RequestId, called: FactoryName) -> Vec<Output> {
+        let Some(factory) = self.directory.factory(&called) else {
+            let error = RemoveFactoryError::UnknownFactory { name: called };
+            return vec![not_removed(id, error)];
+        };
+        let factory = factory.name().clone();
+        self.pending = Some(Pending::Removing {
+            id,
+            factory: factory.clone(),
+        });
+        vec![Output::AskWorkspaces { id, factory }]
+    }
+
+    fn workspaces_told(
+        &mut self,
+        id: RequestId,
+        left: Result<BTreeSet<WorkspaceAddress>, FactoryWorkspacesError>,
+    ) -> Vec<Output> {
+        let factory = match self.pending.take() {
+            Some(Pending::Removing { id: asked, factory }) if asked == id => factory,
+            other => {
+                self.pending = other;
+                return Vec::new();
+            }
+        };
+        match left {
+            Ok(workspaces) if workspaces.is_empty() => {
+                self.save(id, Request::RemoveFactory { factory })
+            }
+            Ok(workspaces) => {
+                let error = RemoveFactoryError::HasWorkspaces {
+                    factory,
+                    workspaces,
+                };
+                vec![not_removed(id, error)]
+            }
+            Err(error) => {
+                let error = RemoveFactoryError::WorkspacesNotKnown { factory, error };
+                vec![not_removed(id, error)]
+            }
         }
     }
 
@@ -464,6 +526,13 @@ fn directory_in(request: &Request) -> Option<(FactoryDir, Gives)> {
         Request::DeclareFactory { directory, .. } => Some((directory.clone()?, Gives::Declaring)),
         Request::ChangeFactory { change, .. } => Some((change.directory.clone()?, Gives::Changing)),
         Request::RemoveFactory { .. } => None,
+    }
+}
+
+fn not_removed(id: RequestId, error: RemoveFactoryError) -> Output {
+    Output::Answer {
+        id,
+        answer: Answer::FactoryRemoved(Err(error)),
     }
 }
 

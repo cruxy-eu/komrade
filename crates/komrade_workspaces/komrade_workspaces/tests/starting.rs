@@ -10,10 +10,11 @@ use komrade_kernel::{
 };
 use komrade_workspaces::{
     Answer, AtPath, BranchNaming, BranchStart, Consent, End, FirstSession, FoundBareClone,
-    FoundCheckouts, FoundWorktree, HubFactory, IfWorkIsLost, Input, KeptWorkspaces, MakeCloneError,
-    MakeWorktreeError, Output, Placement, Request, RequestId, StartWorkspace, StartWorkspaceError,
-    Taken, Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
-    Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToMake, WorktreeToRemove,
+    FoundCheckouts, FoundWorktree, HubFactory, IfWorkIsLost, Input, KeptWorkspaces, LeftInError,
+    MakeCloneError, MakeWorktreeError, Output, Placement, Request, RequestId, StartWorkspace,
+    StartWorkspaceError, Taken, Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir,
+    WorkspaceRepository, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToMake,
+    WorktreeToRemove,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -1126,6 +1127,16 @@ fn a_clone_that_is_not_made_refuses_the_workspaces_that_wait_for_it() {
         [refusal(ID, not_cloned.clone()), refusal(second, not_cloned)]
     );
     assert_eq!(hub.of_factory(&kp()).count(), 0);
+}
+
+#[test]
+fn a_workspace_that_waits_for_a_clone_is_being_made_until_the_clone_failed() {
+    let mut hub = hub_that_clones_the_docs();
+    let while_cloning = hub.left_in(&kp());
+    hears(&mut hub, docs_cloned(Err(key_refused())));
+
+    assert_eq!(while_cloning, Err(LeftInError::BeingMade { factory: kp() }));
+    assert_eq!(hub.left_in(&kp()), Ok(BTreeSet::new()));
 }
 
 #[test]

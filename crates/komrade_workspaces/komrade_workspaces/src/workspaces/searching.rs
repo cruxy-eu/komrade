@@ -49,7 +49,7 @@ impl Searched {
 pub(super) struct LookedFor {
     id: RequestId,
     path: PathBuf,
-    request: Request,
+    pub(super) request: Request,
 }
 
 impl LookedFor {

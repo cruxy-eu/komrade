@@ -59,6 +59,7 @@ What asks and gets an answer stays a contract, and is no event:
 |---|---|
 | The workspaces ask for the sessions of a worktree to become part of the workspace that it is adopted as, and for the sessions of a workspace to end before its worktrees go: `Occupants`, which the host fills with the sessions. | The adoption is answered once the sessions kept it, or with why they did not. The worktrees wait for the answer, and stay when a session does not end. An event may be lost, and nobody answers one. |
 | The workspaces ask whether a branch was merged at the commit that is checked out: `Merges`, which the host fills with review. | The end of a workspace waits for the answer, for five seconds at most. |
+| The fleet asks which workspaces are left in a factory: `FactoryWorkspaces`, which the host fills with the workspaces. | A factory is removed only when none is, and not when that is not known. |
 | The control server tells review how many follow: `FollowersChanged`, `ChangeFollowersChanged`. | It is a count of connections, and no fact of the domain. It is told already: nothing polls. |
 | Review orders a feed: `work`, `rest`, `look_at`, `look_for_merges`, `ask_now`. | They are outputs that the server carries out. `look_at` and `look_for_merges` hand over the whole set, so twice is harmless, and an event that is lost would not be. |
 | Review orders its clones: `Fetch`, answered by `Fetched` or `FetchFailed`. | An order and its answer. The fact that follows is an event: `HeadFetched`. |

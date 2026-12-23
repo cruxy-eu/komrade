@@ -24,11 +24,13 @@ use crate::workspace::{
 };
 
 mod finishing;
+mod leaving;
 mod searching;
 mod starting;
 mod stating;
 
 use finishing::Resuming;
+pub use leaving::LeftInError;
 use searching::{LookedFor, Search, Searched};
 use starting::{Held, Making, Starting};
 pub use starting::{StartWorkspace, StartWorkspaceError};

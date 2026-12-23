@@ -1,12 +1,12 @@
-//! What the fleet needs from outside: a store for its directory, and the directories of the factories on this
-//! machine.
+//! What the fleet needs from outside: a store for its directory, the directories of the factories on this machine,
+//! and what is left in a factory that is to go.
 //!
 //! The core calls none of it: it says what to do in its outputs, and the edge does it.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use komrade_kernel::Repository;
+use komrade_kernel::{FactoryName, Repository, WorkspaceAddress};
 
 use crate::directory::FleetDirectory;
 use crate::factory_dir::FactoryDir;
@@ -72,6 +72,27 @@ pub trait FactoryDirs: Send + Sync {
         &self,
         directory: &FactoryDir,
     ) -> impl Future<Output = BTreeSet<FoundClone>> + Send;
+}
+
+/// The workspaces of the factories, which another feature owns.
+pub trait FactoryWorkspaces: Send + Sync {
+    /// The workspaces left in the factory whose own name is `factory`, which hold back its removal. An archived one
+    /// is not among them.
+    ///
+    /// # Errors
+    ///
+    /// [`FactoryWorkspacesError`] when it is not known which there are, also when one is being made.
+    fn left_in(
+        &self,
+        factory: &FactoryName,
+    ) -> impl Future<Output = Result<BTreeSet<WorkspaceAddress>, FactoryWorkspacesError>> + Send;
+}
+
+/// Why it is not known which workspaces are left in a factory.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{reason}")]
+pub struct FactoryWorkspacesError {
+    pub reason: String,
 }
 
 /// Why a directory was not made.

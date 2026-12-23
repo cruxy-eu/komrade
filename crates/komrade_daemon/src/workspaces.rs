@@ -1,12 +1,12 @@
 //! What the workspaces are told of the fleet, the factories that this daemon is the hub of, and what they and the
 //! sessions tell each other.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use komrade_fleet::FleetDirectory;
-use komrade_kernel::WorkspaceAddress;
+use komrade_fleet::{FactoryWorkspaces, FactoryWorkspacesError, FleetDirectory};
+use komrade_kernel::{FactoryName, WorkspaceAddress};
 use komrade_review::{ChangeId, CommitId, MergedAt as ReviewSays};
 use komrade_review_server::ReviewServer;
 use komrade_sessions_api::{Place, StartSession};
@@ -32,6 +32,28 @@ pub(crate) fn hub_factories(directory: &FleetDirectory) -> Vec<HubFactory> {
             default_repositories: factory.default_repositories().iter().cloned().collect(),
         })
         .collect()
+}
+
+/// The workspaces, as what is left in the factories of the fleet.
+pub(crate) struct WorkspacesInFactories(pub(crate) Arc<Mounted>);
+
+impl FactoryWorkspaces for WorkspacesInFactories {
+    async fn left_in(
+        &self,
+        factory: &FactoryName,
+    ) -> Result<BTreeSet<WorkspaceAddress>, FactoryWorkspacesError> {
+        let left = match self.0.workspaces.get() {
+            Some(workspaces) => workspaces.left_in(factory).await,
+            None => None,
+        };
+        let Some(left) = left else {
+            let reason = "the workspaces do not run in this daemon".to_owned();
+            return Err(FactoryWorkspacesError { reason });
+        };
+        left.map_err(|error| FactoryWorkspacesError {
+            reason: error.to_string(),
+        })
+    }
 }
 
 /// Why nothing is known of the sessions in a workspace while none are served.
@@ -168,10 +190,8 @@ pub(crate) fn first_session(workspace: &Workspace, directory: PathBuf) -> Option
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use komrade_fleet::{Factory, FactoryDir, Machine, NamedRepositories};
-    use komrade_kernel::{FactoryName, MachineName, NamedRepository};
+    use komrade_kernel::{MachineName, NamedRepository};
 
     use super::*;
 

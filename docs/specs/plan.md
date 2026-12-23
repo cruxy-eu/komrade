@@ -275,10 +275,7 @@ Built so far:
 - `komrade workspace adopt`.
 - `komrade-dev` seeds workspaces, and worktrees that nobody adopted.
 
-Still to build, next to the rest of what it delivers:
-
-- `komrade factory rm` refuses while the factory has a workspace left, before [step A6](#a6-the-clients).
-  Until then the workspaces of a factory that was removed stay kept, and are there again when it is declared again.
+- `komrade factory rm` refuses while the factory has [a workspace left](domains/workspaces.md#removing-a-factory).
 
 Depends on: A4 and A4b.
 

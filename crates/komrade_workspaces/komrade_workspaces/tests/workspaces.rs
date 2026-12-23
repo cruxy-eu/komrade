@@ -8,9 +8,10 @@ use komrade_kernel::{Address, FactoryName, MachineName, WorkspaceAddress, Worksp
 use komrade_workspaces::{
     AdoptError, Answer, BranchNaming, Consent, End, EndWorkspaceError, EnrollError,
     FactoryUnavailable, FoundCheckouts, FoundWorktree, HubFactory, IfWorkIsLost, Input,
-    KeptWorkspaces, Output, Placement, Premises, RemoveWorktreeError, Request, RequestId, ToGiveUp,
-    Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
-    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToRemove,
+    KeptWorkspaces, LeftInError, Output, Placement, Premises, RemoveWorktreeError, Request,
+    RequestId, ToGiveUp, Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir,
+    WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
+    WorktreeToRemove,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -991,5 +992,75 @@ fn a_hub_with_no_factory_searches_nothing_and_one_that_lost_its_factory_answers_
                 path: "/git/kp/main".into()
             })),
         }]
+    );
+}
+
+#[test]
+fn what_is_left_in_a_factory_is_each_workspace_that_is_not_archived() {
+    let kp = name("kp");
+    let archived = Workspace {
+        archived_at: Some(now()),
+        ..workspace("kp/old", "old", "old")
+    };
+    let half_archived = Workspace {
+        archived_at: Some(now()),
+        unfinished: Some(Unfinished::Ending {
+            if_work_is_lost: IfWorkIsLost::Refuse,
+        }),
+        ..workspace("kp/going", "going", "going")
+    };
+    let of = |workspaces| KeptWorkspaces {
+        workspaces,
+        ..KeptWorkspaces::default()
+    };
+    let in_use = workspace("kp/0.19/authz", "0.19/authz", "authz");
+
+    let some = hub(of(vec![archived.clone(), half_archived, in_use]), vec![]);
+    let none = hub(of(vec![archived]), vec![]);
+
+    assert_eq!(
+        some.left_in(&kp),
+        Ok([at("kp/0.19/authz"), at("kp/going")].into())
+    );
+    assert_eq!(none.left_in(&kp), Ok(BTreeSet::new()));
+}
+
+#[test]
+fn what_is_left_is_not_known_before_it_was_read_and_while_a_workspace_is_being_made() {
+    let kp = name("kp");
+    let not_loaded = Err(LeftInError::NotLoaded {
+        factory: kp.clone(),
+    });
+    let lost = WorkspaceStoreError {
+        reason: "the disk is broken".into(),
+    };
+
+    let mut reading = Workspaces::new(laptop(), BranchNaming::default());
+    let before = reading.left_in(&kp);
+    reading.hears(stated(&[("kp", "/git/kp")]));
+    let while_reading = reading.left_in(&kp);
+    reading.hears(Input::Loaded {
+        factory: kp.clone(),
+        loaded: Err(lost.clone()),
+    });
+    let unread = reading.left_in(&kp);
+    let mut adopting = hub(
+        KeptWorkspaces::default(),
+        vec![worktree("/git/kp/fix-inbox", "fix-inbox")],
+    );
+    adopting.hears(adopt(1, "/git/kp/fix-inbox", None));
+
+    assert_eq!(before, not_loaded);
+    assert_eq!(while_reading, not_loaded);
+    assert_eq!(
+        unread,
+        Err(LeftInError::Unavailable {
+            factory: kp.clone(),
+            error: lost,
+        })
+    );
+    assert_eq!(
+        adopting.left_in(&kp),
+        Err(LeftInError::BeingMade { factory: kp })
     );
 }
