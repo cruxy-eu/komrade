@@ -48,6 +48,7 @@ mod app {
     use komrade_hq_theme::{icons, theme};
 
     use crate::follow::{self, FollowConfiguration, FollowError};
+    use crate::hq::fixtures::Adopting;
     use crate::window::{Feed, HqWindow, KeptIn};
 
     /// Where the window gets its inbox from.
@@ -60,6 +61,10 @@ mod app {
         /// The same, with the change of its first row as large as a pull request gets: how the window is held to
         /// one.
         LargeFixtures,
+        /// The inbox that the state holds itself, on a machine with no factory.
+        FixturesWithoutFactory,
+        /// The inbox that the state holds itself, with this as what comes of adopting a worktree.
+        FixturesAdopting(Adopting),
     }
 
     /// The size the window opens at: the one of the mockup.
@@ -96,6 +101,8 @@ mod app {
         match source {
             Source::Fixtures => Ok(Feed::Fixtures),
             Source::LargeFixtures => Ok(Feed::LargeFixtures),
+            Source::FixturesWithoutFactory => Ok(Feed::FixturesWithoutFactory),
+            Source::FixturesAdopting(adopting) => Ok(Feed::FixturesAdopting(adopting)),
             Source::Daemon(configuration) => {
                 let socket = configuration.socket.clone();
                 let (effects, inputs) = follow::start(configuration)?;

@@ -2,6 +2,7 @@
 
 use crate::keymap::{Binding, Focus, Hint, HintKind};
 use crate::names::ChangeRef;
+use crate::toasts::{ShownToast, Toast, ToastCommand, ToastId, ToastSubject, Toasts};
 
 /// A moment. Review writes its moments as the same type.
 pub type Timestamp = chrono::DateTime<chrono::Utc>;
@@ -72,7 +73,8 @@ pub enum UnreadCounts {
 pub enum SelectedBy {
     /// A key or a click of mine on the list.
     Me,
-    /// Nothing I selected: the row that was selected is not drawn any more, or a row came to name another change.
+    /// Nothing I selected in the list: the row that was selected is not drawn any more, a row came to name another
+    /// change, or a worktree that I chose to adopt is a workspace now.
     Itself,
 }
 
@@ -81,6 +83,8 @@ pub enum SelectedBy {
 pub enum ShellCommand {
     /// Ask review to ask its forges now, as when the window comes to the front.
     Refresh,
+    /// Do something with a toast that is shown.
+    Toast { id: ToastId, command: ToastCommand },
 }
 
 /// Whether review is asking its sources because the window asked it to.
@@ -126,6 +130,12 @@ pub enum ShellInput {
     WindowActivated,
     /// Something I did, by a key or a click.
     Command(ShellCommand),
+    /// Say this in a toast.
+    Say(Toast),
+    /// What was said about this is over: take its toast away.
+    Unsay(ToastSubject),
+    /// The moment came that [`Shell::wakes_at`] named.
+    TimePassed,
     /// The sources of the inbox said how current they are: a refresh that was asked is answered.
     SourcesChanged,
     /// A stream brought a message.
@@ -136,6 +146,8 @@ pub enum ShellInput {
     Ended(Stream),
     /// The keys went to `focus`.
     Focused(Focus),
+    /// The menu that had the keys closed: they go back to where they were when it opened.
+    MenuLeft,
     /// The window looks at this change now, or at none: the selection came to a row that names it, or left it.
     Looked(Option<ChangeRef>),
     /// This head counts as unread from now on. The inbox and the change I look at are followed again with it.
@@ -154,6 +166,8 @@ pub enum ShellEffect {
     /// Following is how the daemon learns what the window looks at, and no operation says it.
     /// A message of that stream comes back as [`ShellInput::Heard`] of [`Stream::Change`].
     LookAt(Option<ChangeRef>),
+    /// Put `text` on the clipboard.
+    Copy { text: String },
 }
 
 /// How one stream stands, and when it last said something.
@@ -168,6 +182,8 @@ struct Followed {
 pub struct Shell {
     front: Screen,
     focus: Focus,
+    /// Where the keys go back to when the menu that has them closes.
+    beneath: Focus,
     inbox: Followed,
     /// The change that the window looks at, and how its stream stands.
     looking: Option<ChangeRef>,
@@ -176,6 +192,7 @@ pub struct Shell {
     counting: UnreadCounts,
     /// When a refresh was asked that the sources did not answer yet.
     refresh_asked: Option<Timestamp>,
+    toasts: Toasts,
 }
 
 /// A stream that is being opened, and brought nothing yet.
@@ -196,11 +213,13 @@ impl Shell {
         Self {
             front: Screen::default(),
             focus: Focus::Commands,
+            beneath: Focus::Commands,
             inbox: OPENING,
             looking: None,
             change: OPENING,
             counting: UnreadCounts::default(),
             refresh_asked: None,
+            toasts: Toasts::default(),
         }
     }
 
@@ -214,7 +233,24 @@ impl Shell {
 
     /// Takes in one input at the moment `now`, and returns what the app has to do.
     pub fn handle(&mut self, input: ShellInput, now: Timestamp) -> Vec<ShellEffect> {
+        self.toasts.pass(now);
         match input {
+            ShellInput::TimePassed => Vec::new(),
+            ShellInput::Say(toast) => {
+                self.toasts.say(toast, now);
+                Vec::new()
+            }
+            ShellInput::Unsay(about) => {
+                self.toasts.unsay(&about);
+                Vec::new()
+            }
+            ShellInput::Command(ShellCommand::Toast { id, command }) => {
+                let copied = self.toasts.run(id, command, now);
+                copied
+                    .map(|text| ShellEffect::Copy { text })
+                    .into_iter()
+                    .collect()
+            }
             ShellInput::WindowOpened => vec![ShellEffect::Follow(Stream::Inbox)],
             ShellInput::WindowActivated | ShellInput::Command(ShellCommand::Refresh) => {
                 self.refresh(now)
@@ -255,7 +291,14 @@ impl Shell {
                 vec![ShellEffect::LookAt(self.looking.clone())]
             }
             ShellInput::Focused(focus) => {
+                if focus == Focus::Menu && self.focus != Focus::Menu {
+                    self.beneath = self.focus;
+                }
                 self.focus = focus;
+                Vec::new()
+            }
+            ShellInput::MenuLeft => {
+                self.focus = self.beneath;
                 Vec::new()
             }
             ShellInput::Looked(change) => {
@@ -307,11 +350,31 @@ impl Shell {
         }
     }
 
+    /// The toasts in sight, the newest last.
+    pub fn toasts(&self) -> &[ShownToast] {
+        self.toasts.in_sight()
+    }
+
+    /// When the shell has to be told that [time passed](ShellInput::TimePassed), if it has to.
+    pub fn wakes_at(&self) -> Option<Timestamp> {
+        self.toasts.next_goes_at()
+    }
+
+    /// What `key` does with the toasts when nothing else wants it: `escape` dismisses the newest, while the keys are
+    /// in the window.
+    pub fn dismissed_by(&self, key: &str) -> Option<ShellCommand> {
+        let newest = self.toasts.in_sight().last()?;
+        (key == "escape" && self.focus == Focus::Commands).then_some(ShellCommand::Toast {
+            id: newest.id,
+            command: ToastCommand::Dismiss,
+        })
+    }
+
     /// The keys that no feature binds and that work now.
     pub fn hints(&self) -> Vec<Hint> {
         match self.focus {
             Focus::Commands => vec![REFRESH],
-            Focus::Text => Vec::new(),
+            Focus::Text | Focus::Menu => Vec::new(),
         }
     }
 

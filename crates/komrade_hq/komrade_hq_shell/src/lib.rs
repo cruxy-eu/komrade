@@ -19,6 +19,8 @@
 //! | [`Focus`] | Where the keys go. |
 //! | [`Binding`], [`command_for`] | One key of a feature's keymap, and the command a key runs in one. |
 //! | [`Hint`], [`HintKind`], [`in_order`] | Keys that work right now, and the order the window names them in. |
+//! | [`SearchMenu`] | The state of a menu that I search by typing. |
+//! | [`Toast`], [`ShownToast`] | What the window says for a while in a card over it, and one that is shown. |
 //! | [`words`] | What the window says of a stream, and how it writes a moment. |
 //!
 //! ```
@@ -33,13 +35,20 @@
 //! ```
 
 mod keymap;
+mod menu;
 mod names;
 mod shell;
+mod toasts;
 pub mod words;
 
 pub use keymap::{Binding, Focus, Hint, HintKind, command_for, in_order};
+pub use menu::SearchMenu;
 pub use names::{ChangeRef, FilePath, PullRequestRef, RowId};
 pub use shell::{
     Connection, KEYMAP, REFRESH_SHOWN_FOR, Refreshing, Refusal, Screen, SelectedBy, Shell,
     ShellCommand, ShellEffect, ShellInput, Stream, Timestamp, UnreadCounts,
+};
+pub use toasts::{
+    CopyButton, ShownToast, TOASTS_IN_SIGHT, Toast, ToastCommand, ToastId, ToastSubject, ToastTone,
+    WARNING_SHOWN_FOR,
 };

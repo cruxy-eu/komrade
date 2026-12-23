@@ -9,6 +9,9 @@ pub enum Focus {
     Commands,
     /// A text field: a key is text, but for the ones that leave the field.
     Text,
+    /// The search field of a menu that is open: a key is text, but for the ones that move through the menu, choose and
+    /// close it.
+    Menu,
 }
 
 /// One key, and the command it runs while the keys are at `focus`.

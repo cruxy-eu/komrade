@@ -6,6 +6,7 @@ It is where I work in my sessions, with no terminal window of their own, and how
 It is a native window, in the dark and dense look of Linear, and every part of it answers to a key.
 The chosen design is the mockup [`hq-v3.html`](../hq-v3.html).
 Version 2, [`pr-review-v2.html`](../pr-review-v2.html), stays the reference for the review screens.
+The inbox in the sidebar is drawn as [`hq-tiles.html`](../hq-tiles.html) shows it: each workspace is a tile.
 
 The app holds no state of review, or of any other feature.
 It holds what I look at, and this document describes that: the concepts of the app as state, before anything is drawn.
@@ -75,8 +76,9 @@ komrade  kp                                     5     a factory, its alias, and 
 - **A draft pull request is marked as a draft**, and is a row like any other.
   An agent's work is in the sidebar from the draft it opens when it starts.
 - **A workspace whose machine does not answer is greyed**, with since when, and shows what it last was.
-- **The discovered worktrees of a factory follow its workspaces**, each with Adopt, which asks for a name and proposes one: see [adopting](workspaces.md#made-by-komrade-or-adopted).
-- **A [folder](workspaces.md#folders) of a factory is a line of its own**, with its workspaces and its discovered worktrees under it, and collapses with a click.
+- **The discovered worktrees of a factory are behind one line at its end**, "96 not adopted", which opens [a menu](#worktrees-that-are-not-adopted) of them.
+  One in which something goes on is a row like any other.
+- **A [folder](workspaces.md#folders) of a factory is a line of its own**, with its workspaces under it, and collapses with a click.
   It is named once: a row below it says only the rest of its name, `authz` under `0.19`.
   It is never selected and has no read state of its own, and what is in it is filtered, ordered and selected as if it were not there.
   The keys that move the selection pass over it.
@@ -84,7 +86,8 @@ komrade  kp                                     5     a factory, its alias, and 
   The number of a factory counts what is in a collapsed folder too.
   What I collapsed is not kept when the app quits, and a search looks into it: when the search ends, the folders around the selected row are expanded.
   A child workspace from another folder than its parent is under its parent, as `0.20/spike`.
-- **Where a row stands alone its whole address is there**: the strip of the selected row says `platform/0.19/authz`.
+- **The breadcrumb has the whole address of what is selected**: `Inbox > platform > 0.19 > authz`.
+  So the strip leaves it out next to the title of a pull request, which needs the room, and says it where there is no pull request.
 
 ```text
 platform
@@ -113,6 +116,98 @@ platform
 | None | Nothing: no agent runs. |
 
 The glyph of a workspace is its roll-up: the status of the session that needs me most.
+
+### Tiles
+
+Each workspace is drawn as a tile, and [`hq-tiles.html`](../hq-tiles.html) is its picture.
+
+```text
+╭ ⎇ links                             ● 1 new ╮    its name, and what is new in all of its repositories
+│ ⑂ #20  docs: links name the version       ✓ │    a line for each repository, with its pull request
+│ ⑂ #21  fix(ui): links name the version  ● ✓ │    the dot is on the one that is unread
+│ ▣ claude                                    │    its session
+╰─────────────────────────────────────────────╯
+```
+
+- **The tile is what I select, and it opens the workspace**: at its first pull request with something unread, and otherwise at its first pull request.
+- **The line of a pull request is a shortcut** in a tile with several: it selects the same tile, at that repository.
+- **A workspace with several repositories has a switch in the strip**, in the place of the number, and `E` goes to the next one.
+  `J` and `K` go from tile to tile, and never from line to line.
+- **Only the repository that I open is marked read.**
+  Its neighbours in the tile stay unread, and so does the tile while one of them is.
+- **A workspace under another is a tile of its own**, one step to the right, on a line that comes down from the first.
+  It says how it came there: `on authz` when its branch is stacked on the one of the other, `under authz` when it is the other way around, and `from authz` when it was started from it.
+  A tile deeper in the tree is not further to the right: its words name the one it belongs to.
+- **A pull request with no workspace is a tile too**, called by its title, and says "no workspace" next to its number.
+  The number of a factory does not count it.
+- **A worktree that nobody adopted is a tile only when something goes on in it**: a session of komrade, or a pull request that the inbox lists.
+  It says "not adopted" in grey, and is a tile like any other, which the number of the factory counts.
+  The others are [behind one line](#worktrees-that-are-not-adopted).
+- **A pull request is called by the code of its repository**, `kp#13`, and `#13` when its factory gives that none.
+- **The line of a session names it, and leaves room for what it does.**
+  Its status and its age come with step B1 of the [plan](../plan.md).
+- **Text is cut off, and never wrapped.**
+- **Without a factory the same tiles stand under the projects**, one for each worktree.
+
+### Worktrees that are not adopted
+
+A factory may have a hundred worktrees that nobody [adopted](workspaces.md#made-by-komrade-or-adopted) and in which nothing goes on.
+They are behind one line at the end of the factory, whatever folders they are in, and no tile and no button is drawn for each.
+
+```text
+96 not adopted ⌄ ●                             U     the dot: something behind it is unread
+┌──────────────────────────────────────────────┐
+│ ⌕ fix 0.19                                   │
+├──────────────────────────────────────────────┤
+│ 0.19/fix_backoff  fix/backoff                │     its folder and its name, and its branch
+│ 0.19/fix_retry    fix/retry                ● │
+└──────────────────────────────────────────────┘
+```
+
+- **A click on the line, or `U`, opens a menu at it that I search by typing.**
+  Its field has the keys at once.
+  `U` opens the one of the factory I am in, and otherwise the first.
+- **When the worktree I am at goes, I am at none until I move or type**, so `⏎` never adopts another one than I saw.
+- **The menu goes with its line**, and the keys go back.
+- **Typing keeps the worktrees that have every word, in any order**, as the search of the inbox does, and the menu says so when there is none.
+  `↑` and `↓` move, `⏎` chooses, and `esc` or a click beside it closes it and gives the keys back to where they were.
+- **It has a largest height and scrolls**, and draws only what is in sight.
+- **Nothing is marked read or selected by opening it or moving through it.**
+- **Choosing a worktree adopts it**, under the name that komrade proposes, as `komrade workspace adopt` does without `--name`.
+  The line says so while it runs, "96 not adopted · adopting 0.19/fix_retry…", and so does the worktree in the menu.
+- **Once it is adopted, the tile of the workspace is there and selected**, unless I selected another one meanwhile.
+  The inbox's own stream brings it, under the same row, so the app follows no workspaces for it.
+  Adopting is not reading: nothing is marked read until I open the tile myself.
+- **A refusal is said in a [toast](#toasts), in the words of the daemon**, and the worktree stays in the menu.
+  It goes when I choose that worktree again, or when it was adopted after all, and stays when the worktree only left its factory.
+  When its name is taken, the toast has a button that copies `komrade workspace adopt <path> --name `, for the name I write after it.
+  When no daemon answers, or an older one that cannot adopt, it says that.
+  An adoption whose sessions were not kept yet did happen, and its toast is a warning.
+- **The line counts all of them, whatever their age and whether they are read**, because it is one line.
+  Under `Unread`, a factory with nothing else to list is there only when one of them is unread.
+  "Only with a pull request" leaves the line out.
+- **A search of the inbox looks behind the line**: the line counts the ones it finds, and its menu opens with the same words.
+- **`J` and `K` pass over it**, and neither the number of the factory nor `Unread` and `All` count what is behind it.
+- **The tile I am on stays while I am on it**, also when its session ends, and goes behind the line when I leave it.
+- **Without a factory nothing is behind a line.**
+
+The menu is a part of its own, for whatever else is chosen from many lines later.
+
+### Toasts
+
+What goes wrong with something I did is said in a toast: a small card at the bottom right of the window, over everything, an open menu too, and above the hints.
+It takes no room, so nothing moves when it comes or goes, and it takes no keys.
+
+- **It says what happened in its title, and why below it**, wrapped at the width of the card, and may have one button that copies a text.
+- **A failure stays until I dismiss it**, with its cross or with `esc`, which closes an open menu first, Display options among them, and then the search.
+- **A warning goes by itself after ten seconds**, but not while the mouse is on it, and the ten seconds start again when the mouse leaves.
+- **Three are in sight at most, the newest at the bottom.**
+  An older failure waits, and comes back when there is room.
+- **A toast about the same thing takes the place of the old one.**
+- **What went well needs none**: I see it happen.
+
+The shell holds the toasts, and any feature can say one, as an event.
+Today the adoption of a worktree alone does.
 
 ### The inbox list
 
@@ -150,6 +245,9 @@ gmq
   A stack is in the order of its branches, as the inbox hands it over.
 - **The list moves when a message arrives, and never under a key.**
   The selection stays on its item.
+- **What I look at stays where it is when tiles above it come, go or move.**
+  The first tile in sight that did not move up itself keeps its place in the window, so a tile or a factory that moves to the top does not take the list with it.
+  At the top of the list nothing is held, so new work shows there at once.
 - **My reading moves nothing.**
   Opening an item is no activity, so the list does not move while I go through it.
 - **Recently opened comes on top.**
@@ -329,7 +427,7 @@ The selection is the one row of the sidebar the window is about: a workspace, or
 Under Changes it is a change, and the file and the line I am at inside it.
 
 - **Moving through the sidebar selects.**
-  `J` and `K` go to the next and the previous row while the window has the keys, `⌘[` and `⌘]` to the previous and the next workspace from anywhere, and the rest of the window follows at once.
+  `J` and `K` go to the next and the previous [tile](#tiles) while the window has the keys, `⌘[` and `⌘]` to the previous and the next workspace from anywhere, and the rest of the window follows at once.
 - **A selection survives a change.**
   When the inbox changes under it, the selection stays on the same row.
   When that row leaves the inbox, or I collapse the folder it is in, the selection goes to the row that took its place.
@@ -488,7 +586,9 @@ The bindings are fixed in the first version.
 
 | Key | Command |
 |---|---|
-| `J` / `K` | Next and previous row of the sidebar |
+| `J` / `K` | Next and previous tile of the sidebar |
+| `E` | Next repository of the selected workspace, when it has several |
+| `U` | Open the menu of the [worktrees that are not adopted](#worktrees-that-are-not-adopted) |
 | `⌘[` / `⌘]` | Previous and next workspace |
 | `N` / `P` | Next and previous file |
 | `X` | Expand or collapse the file I am at |
@@ -656,7 +756,7 @@ The app holds it as features, each a crate of its own that has its state and the
 
 | Feature | Crate | Holds |
 |---|---|---|
-| **The inbox** | `komrade_hq_inbox` | The rows of review as the tree of the sidebar, in the order of what needs me and of their last activity, the selection, the search, `Unread` and `All`, the filters of Display options with what they leave out, the strip of the selected row, and the choice to open its session. |
+| **The inbox** | `komrade_hq_inbox` | The rows of review as the [tiles](#tiles) of the sidebar, in the order of what needs me and of their last activity, the selection, the search, `Unread` and `All`, the filters of Display options with what they leave out, the strip of the selected row, and the choice to open its session. |
 | **The change** | `komrade_hq_change` | What the selected row changes: its files as a tree, the file I am at, and the diff of that file in one column or two. |
 | **The terminal** | `komrade_hq_terminal` | The panes of the selected workspace, which of them has the keys, and the grid of each from a terminal emulator. |
 | **The Walkie Talkie** | `komrade_hq_mail` | The safehouses I am in, what waits for me, and what I answer. Also the Walkie Talkie of a workspace. |

@@ -304,3 +304,17 @@ fn a_window_starts_on_the_head_its_settings_count() {
         UnreadCounts::Here
     );
 }
+
+#[test]
+fn a_menu_that_closes_gives_the_keys_back_to_where_they_were() {
+    for beneath in [Focus::Commands, Focus::Text] {
+        let mut shell = Shell::new();
+        shell.handle(ShellInput::Focused(beneath), morning());
+        shell.handle(ShellInput::Focused(Focus::Menu), morning());
+        assert_eq!(shell.focus(), Focus::Menu);
+        assert_eq!(shell.hints(), []);
+
+        shell.handle(ShellInput::MenuLeft, morning());
+        assert_eq!(shell.focus(), beneath);
+    }
+}

@@ -5,11 +5,12 @@
 
 use chrono::FixedOffset;
 use komrade_hq_shell::words::moment;
-use komrade_hq_shell::{Timestamp, UnreadCounts};
+use komrade_hq_shell::{CopyButton, Timestamp, Toast, ToastSubject, ToastTone, UnreadCounts};
 use komrade_review_api::{Concern, ForgeError, Source, SourceStatus};
 
 use crate::arrange::{ChangedIn, Show};
-use crate::view::{ChecksView, LeftOut, StackView};
+use crate::tiles::Under;
+use crate::view::{ChecksView, LeftOut, NotAdoptedView, StackView, UnderView};
 
 /// One source of the inbox with how current it is: `GitHub · as of 14:02`.
 pub fn source(source: &Source, now: Timestamp, zone: FixedOffset) -> String {
@@ -46,6 +47,77 @@ pub fn checks(checks: ChecksView) -> String {
 /// The place of a branch in its stack: `1/4`.
 pub fn stack(stack: StackView) -> String {
     format!("{}/{}", stack.position, stack.size)
+}
+
+/// How a tile came to be under another: `on login`, `from login`.
+pub fn under(under: &UnderView) -> String {
+    let how = match under.how {
+        Under::StackedOn => "on",
+        Under::Below => "under",
+        Under::StartedFrom => "from",
+    };
+    format!("{how} {}", under.of)
+}
+
+/// The line of a factory that its worktrees are behind that are not adopted: `96 not adopted`, and
+/// `96 not adopted · adopting 0.19/fix_retry…` while one of them is.
+pub fn not_adopted(line: &NotAdoptedView) -> String {
+    let adopting = match line.adopting.as_slice() {
+        [] => String::new(),
+        [one] => format!(" · adopting {one}…"),
+        several => format!(" · adopting {}…", several.len()),
+    };
+    format!("{} not adopted{adopting}", line.worktrees)
+}
+
+/// What is said of `worktree` when it was not adopted, for this `reason`.
+pub(crate) fn not_adopted_because(about: ToastSubject, worktree: &str, reason: &str) -> Toast {
+    Toast {
+        about,
+        tone: ToastTone::Failed,
+        title: format!("{worktree} was not adopted"),
+        reason: reason.to_owned(),
+        button: None,
+    }
+}
+
+/// The same when its name is taken, with the command to copy that adopts it, at `directory`, under a name I write
+/// after it.
+pub(crate) fn name_taken(
+    about: ToastSubject,
+    worktree: &str,
+    directory: &str,
+    reason: &str,
+) -> Toast {
+    let button = CopyButton {
+        label: "Copy command",
+        copies: format!("komrade workspace adopt {} --name ", quoted(directory)),
+    };
+    Toast {
+        button: Some(button),
+        ..not_adopted_because(about, worktree, reason)
+    }
+}
+
+/// What is said of `worktree` when it was adopted with this `warning`.
+pub(crate) fn adopted_with_warning(about: ToastSubject, worktree: &str, warning: &str) -> Toast {
+    Toast {
+        about,
+        tone: ToastTone::Warning,
+        title: format!("{worktree} is adopted, with a warning"),
+        reason: warning.to_owned(),
+        button: None,
+    }
+}
+
+/// `path` as one word of a shell, in quotes only when it needs them.
+fn quoted(path: &str) -> String {
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || "-_./:,@%+=".contains(c);
+    if path.chars().all(is_plain) {
+        path.to_owned()
+    } else {
+        format!("'{}'", path.replace('\'', r"'\''"))
+    }
 }
 
 /// Why a pull request concerns me.
@@ -160,6 +232,25 @@ mod tests {
     }
 
     #[test]
+    fn a_line_names_the_worktree_that_is_being_adopted_and_counts_several() {
+        let line = |adopting: &[&str]| {
+            not_adopted(&NotAdoptedView {
+                worktrees: 96,
+                dot: None,
+                adopting: adopting.iter().map(ToString::to_string).collect(),
+                by_key: true,
+            })
+        };
+
+        assert_eq!(line(&[]), "96 not adopted");
+        assert_eq!(
+            line(&["0.19/fix_retry"]),
+            "96 not adopted · adopting 0.19/fix_retry…"
+        );
+        assert_eq!(line(&["one", "two"]), "96 not adopted · adopting 2…");
+    }
+
+    #[test]
     fn only_a_source_that_cannot_be_asked_is_old() {
         let nine = at("2026-01-02T09:00:00Z");
 
@@ -169,6 +260,13 @@ mod tests {
             since: nine,
             error: ForgeError::NotSignedIn,
         })));
+    }
+
+    #[test]
+    fn a_path_is_quoted_for_a_shell_only_when_it_needs_it() {
+        assert_eq!(quoted("/work/0.19/fix_retry"), "/work/0.19/fix_retry");
+        assert_eq!(quoted("/work/my notes"), "'/work/my notes'");
+        assert_eq!(quoted("/work/it's $HOME"), r"'/work/it'\''s $HOME'");
     }
 
     #[test]

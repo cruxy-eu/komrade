@@ -6457,6 +6457,8 @@ dependencies = [
  "komrade_review_server",
  "komrade_sessions_client",
  "komrade_sessions_server",
+ "komrade_workspaces_api",
+ "komrade_workspaces_client",
  "serde",
  "tempfile",
  "thiserror 2.0.17",

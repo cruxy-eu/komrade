@@ -9,12 +9,15 @@ use chrono::TimeZone;
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use komrade_control_api::RunId;
-use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
+use komrade_control_server::{
+    ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, Publisher, Reply,
+    SnapshotResult,
+};
 use komrade_hq::follow::{self, Arrived, Effects, FollowConfiguration};
 use komrade_hq::hq::{Command, Hq, Input, View};
 use komrade_hq_change::{ChangeView, FetchFailure};
 use komrade_hq_inbox::{ChangedIn, Filter, InboxCommand};
-use komrade_hq_shell::Connection;
+use komrade_hq_shell::{Connection, Toast, ToastTone};
 use komrade_kernel::Repository;
 use komrade_review::{
     BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FetchSource,
@@ -26,6 +29,9 @@ use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows, Me
 use komrade_review_server::{ReviewContext, ReviewServer, Titled};
 use komrade_sessions_client::{OpenSessionError, Opened, SessionId};
 use komrade_sessions_server::{SessionsContext, SessionsServer};
+use komrade_workspaces_api::{
+    AdoptWorktree, AdoptWorktreeError, Tree, TreeChange, Workspaces, WorkspacesOperation,
+};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
 
@@ -246,7 +252,7 @@ fn titles<'a>(view: &View<'a>) -> Vec<&'a str> {
     view.inbox
         .groups
         .iter()
-        .flat_map(|group| group.rows())
+        .flat_map(|group| group.tiles())
         .map(|row| row.title.as_str())
         .collect()
 }
@@ -255,7 +261,7 @@ fn selected<'a>(view: &View<'a>) -> Option<&'a str> {
     view.inbox
         .groups
         .iter()
-        .flat_map(|group| group.rows())
+        .flat_map(|group| group.tiles())
         .find(|row| row.selected)
         .map(|row| row.title.as_str())
 }
@@ -317,9 +323,14 @@ async fn a_window_that_comes_to_the_front_makes_review_ask_its_forge_again() {
     let feed = MemoryFeed::new(forge(), [pull_request()]);
     let server = serve(&socket, FIRST_RUN, &rows, &feed);
     let mut app = App::open(&socket);
-    let number = |view: &View| view.inbox.strip.as_ref().and_then(|strip| strip.number);
+    let number = |view: &View| {
+        view.inbox
+            .strip
+            .as_ref()
+            .and_then(|strip| strip.number.clone())
+    };
     let view = app
-        .until(|view| number(view) == Some(NUMBER) && forge_as_of(view).is_some())
+        .until(|view| number(view) == Some(format!("#{NUMBER}")) && forge_as_of(view).is_some())
         .await;
     let answered_first = forge_as_of(&view);
 
@@ -576,4 +587,123 @@ async fn t_on_a_row_with_a_session_asks_the_daemon_to_open_it() {
         .expect("the daemon is asked to open a session");
     assert_eq!(id, Some(SessionId::from("a1b2c3d4")));
     server.stop().await;
+}
+
+/// Workspaces that answer every adoption with the refusal they hold, and tell the test which directory it was about.
+struct Refusing {
+    refusal: AdoptWorktreeError,
+    asked: tokio::sync::mpsc::UnboundedSender<AdoptWorktree>,
+    changes: Publisher<TreeChange>,
+}
+
+impl FeatureServer for Refusing {
+    type Feature = Workspaces;
+
+    async fn carry_out(&self, operation: WorkspacesOperation) -> Reply {
+        let WorkspacesOperation::AdoptWorktree(adopt) = operation else {
+            panic!("the app only adopts: {operation:?}");
+        };
+        let _ = self.asked.send(adopt);
+        Reply::of::<AdoptWorktree>(Err(self.refusal.clone()))
+    }
+
+    async fn snapshot(&self) -> SnapshotResult<Tree> {
+        panic!("the app follows no workspaces: the inbox brings what it shows");
+    }
+
+    fn publisher(&self) -> &Publisher<TreeChange> {
+        &self.changes
+    }
+
+    fn followers_changed(&self, _: usize) {}
+}
+
+/// Chooses the one worktree that is not adopted of the inbox that `plane` serves next to its features, and returns
+/// what the window says of its adoption.
+async fn said_of_an_adoption(mut plane: ControlPlane) -> Toast {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let not_adopted = StatedRow {
+        adoption: Some(komrade_review_inbox::Adoption::NotAdopted),
+        attachments: vec![Attachment::Worktree {
+            path: DIRECTORY.into(),
+        }],
+        ..row("fix_retry")
+    };
+    let memory = Memory {
+        row_sources: BTreeMap::from([(
+            SourceId::new("rows"),
+            Titled::new("Rows", MemoryRows::new(stated(vec![not_adopted]))),
+        )]),
+        forges: BTreeMap::new(),
+        clones: MemoryClones::default(),
+        stores: MemoryStores::new(),
+    };
+    let (review, _events) = ReviewServer::start(memory, RunId::from_random_bits(FIRST_RUN));
+    plane.mount(review.clone()).unwrap();
+    plane.mount_subject(review.inboxes()).unwrap();
+    let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
+    let mut app = App::open(&socket);
+    let has_a_line = |view: &View| view.inbox.groups.iter().any(|it| it.not_adopted.is_some());
+    app.until(has_a_line).await;
+    for key in ["u", "enter"] {
+        let command = app.hq.command_for(key).expect("the key runs a command");
+        app.take(Input::Command(command), nine());
+    }
+    let view = app.until(|view| !view.toasts.is_empty()).await;
+    let toast = view.toasts[0].toast.clone();
+    server.stop().await;
+    toast
+}
+
+const DIRECTORY: &str = "/work/platform/0.19/fix_retry";
+
+#[tokio::test]
+async fn a_refused_adoption_says_why_in_the_words_of_the_daemon_and_an_unkept_session_is_a_warning()
+{
+    let taken = AdoptWorktreeError::NameTaken {
+        workspace: "platform/0.19/fix-retry".parse().unwrap(),
+    };
+    let not_kept = AdoptWorktreeError::SessionsNotKept {
+        workspace: "platform/0.19/fix-retry".parse().unwrap(),
+        reason: "the disk is full".to_owned(),
+    };
+    for (refusal, tone, copies) in [
+        (
+            taken,
+            ToastTone::Failed,
+            Some(format!("komrade workspace adopt {DIRECTORY} --name ")),
+        ),
+        (not_kept, ToastTone::Warning, None),
+    ] {
+        let says = refusal.to_string();
+        let (asked, mut adoptions) = tokio::sync::mpsc::unbounded_channel();
+        let changes = Publisher::new();
+        let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+        plane
+            .mount(Refusing {
+                refusal,
+                asked,
+                changes,
+            })
+            .unwrap();
+
+        let toast = said_of_an_adoption(plane).await;
+        assert_eq!((toast.tone, toast.reason), (tone, says));
+        assert_eq!(toast.button.map(|button| button.copies), copies);
+        let path = DIRECTORY.into();
+        assert_eq!(
+            adoptions.recv().await,
+            Some(AdoptWorktree { path, name: None }),
+            "the daemon proposes the name"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_older_daemon_that_serves_no_workspaces_is_said_to_be_older() {
+    let plane = ControlPlane::new(ControlServerConfiguration::default());
+    let Toast { tone, reason, .. } = said_of_an_adoption(plane).await;
+    assert_eq!(tone, ToastTone::Failed);
+    assert!(reason.starts_with("the daemon is older"), "{reason}");
 }

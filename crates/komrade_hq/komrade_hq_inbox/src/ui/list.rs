@@ -4,40 +4,31 @@ use std::rc::Rc;
 
 use chrono::FixedOffset;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, FontWeight, HighlightStyle, Hsla, IntoElement, SharedString,
-    Stateful, StyledText, Svg, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Div, FontWeight, Hsla, IntoElement, Stateful, Svg, Window, div,
+    prelude::*, px,
 };
 use gpui_component::input::{Enter, Escape, Input, MoveDown};
-use komrade_hq_shell::{Connection, Focus, Timestamp, UnreadCounts, command_for};
+use komrade_hq_shell::{Connection, Focus, Timestamp, UnreadCounts};
 use komrade_hq_theme::bits::{Choice, chip, menu_choice, menu_title, nothing};
 use komrade_hq_theme::{Icon, Theme};
 
-use super::{Around, InboxPane, Run};
-use crate::keymap::KEYMAP;
+use super::{Around, InboxPane, Run, not_adopted, tiles};
+use crate::keymap::command_in;
 use crate::state::InboxCommand;
 use crate::state::LEFT_OUT;
 use crate::view::LeftOut;
-use crate::view::{
-    ChecksMark, DisplayView, Dot, Empty, FolderView, GroupView, Guide, InboxView, LineView,
-    RowIcon, RowView,
-};
+use crate::view::{ChecksMark, DisplayView, Empty, InboxView, RowIcon};
 use crate::words;
-use crate::{ChangedIn, Filter, Folding, Show};
+use crate::{ChangedIn, Filter, Show};
 
 /// The width of the inbox of the mockup.
 pub const WIDTH: f32 = 330.;
 
-/// The height of the line of a folder: lower than a row, as it holds only a name.
-const FOLDER_HEIGHT: f32 = 26.;
+/// The height of the head of the list.
+const HEAD_HEIGHT: f32 = 44.;
 
-/// The height of a row of the inbox of the mockup.
-const ROW_HEIGHT: f32 = 34.;
-
-/// The width of one column of the tree before a row.
-const GUIDE_WIDTH: f32 = 14.;
-
-/// Where a line of the tree runs inside its column, from the left.
-const GUIDE_LINE: f32 = 6.;
+/// The height of the search and of the last line of the list.
+pub(super) const ROW_HEIGHT: f32 = 34.;
 
 pub(super) fn list(
     pane: &InboxPane,
@@ -55,28 +46,7 @@ pub(super) fn list(
             &socket.display().to_string(),
         )
     });
-    let rows = div()
-        .id("rows")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .track_scroll(&pane.rows)
-        .children(inbox.groups.iter().flat_map(|group| {
-            let header = group
-                .title
-                .as_ref()
-                .map(|title| group_header(group, title, theme).into_any_element());
-            let rows = group.lines.iter().map(|line| match line {
-                LineView::Folder(folder) => self::folder(folder, theme, run).into_any_element(),
-                LineView::Row(row) => self::row(row, theme, run).into_any_element(),
-            });
-            header.into_iter().chain(rows).collect::<Vec<AnyElement>>()
-        }))
-        .children(
-            inbox
-                .left_out
-                .map(|left_out| last_line(left_out, theme, run)),
-        );
+    let rows = tiles::tiles(&pane.rows, inbox, theme, run);
     div()
         .relative()
         .w(px(WIDTH))
@@ -91,7 +61,7 @@ pub(super) fn list(
             inbox
                 .search
                 .is_some()
-                .then(|| search(pane, around.focus, theme, run)),
+                .then(|| search(pane, inbox, around.focus, theme, run)),
         )
         .children(notice.map(|notice| self::notice(notice, around.connection, theme)))
         .child(match inbox.empty {
@@ -122,6 +92,14 @@ pub(super) fn list(
                 .open
                 .then(|| display_options(inbox.display, more_options, theme, run)),
         )
+        .children(not_adopted::menu(
+            &pane.menu,
+            &pane.rows,
+            inbox,
+            around.window,
+            theme,
+            run,
+        ))
 }
 
 /// The head of the list: its name, its two views, and the search.
@@ -135,7 +113,7 @@ fn head(inbox: &InboxView, theme: &Theme, run: &Run) -> impl IntoElement + use<>
         }
     };
     div()
-        .h(px(40.))
+        .h(px(HEAD_HEIGHT))
         .flex_none()
         .flex()
         .items_center()
@@ -184,7 +162,7 @@ fn head(inbox: &InboxView, theme: &Theme, run: &Run) -> impl IntoElement + use<>
 
 /// The last line of the list: what the time filter leaves out. Selecting it and pressing Enter, or clicking it,
 /// widens the window one step.
-fn last_line(left_out: LeftOut, theme: &Theme, run: &Run) -> Stateful<Div> {
+pub(super) fn last_line(left_out: LeftOut, theme: &Theme, run: &Run) -> Stateful<Div> {
     let run = Rc::clone(run);
     div()
         .id(LEFT_OUT)
@@ -291,7 +269,7 @@ fn display_options(
     });
     div()
         .absolute()
-        .top(px(40.))
+        .top(px(HEAD_HEIGHT))
         .right(px(8.))
         .w(px(250.))
         .flex()
@@ -353,11 +331,18 @@ fn show(filter: Filter, run: &Run) -> impl Fn(&ClickEvent, &mut Window, &mut App
 }
 
 /// The search field. The keys that leave it are the keymap's: it says what each of them does.
-fn search(pane: &InboxPane, focus: Focus, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
+fn search(
+    pane: &InboxPane,
+    inbox: &InboxView,
+    focus: Focus,
+    theme: &Theme,
+    run: &Run,
+) -> impl IntoElement + use<> {
     let leave = |key: &'static str| {
         let run = Rc::clone(run);
+        let command = command_in(inbox, key, focus);
         move |window: &mut Window, cx: &mut App| {
-            if let Some(command) = command_for(&KEYMAP, key, focus) {
+            if let Some(command) = command.clone() {
                 run(command, window, cx);
                 cx.stop_propagation();
             }
@@ -403,238 +388,6 @@ fn notice(notice: String, connection: Connection, theme: &Theme) -> impl IntoEle
         .text_size(theme.small_size)
         .text_color(colour)
         .child(notice)
-}
-
-fn group_header(group: &GroupView, title: &str, theme: &Theme) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(8.))
-        .pt(px(7.))
-        .pb(px(5.))
-        .px(px(12.))
-        .bg(theme.panel_2)
-        .border_b_1()
-        .border_color(theme.line)
-        .text_size(px(12.5))
-        .text_color(theme.text_2)
-        .font_weight(FontWeight::MEDIUM)
-        .child(
-            div()
-                .size(px(8.))
-                .flex_none()
-                .rounded(px(2.))
-                .bg(theme.group_mark(&group.id)),
-        )
-        .child(title.to_owned())
-        .child(
-            div()
-                .text_color(theme.muted)
-                .font_weight(FontWeight::NORMAL)
-                .child(format!("· {}", group.count)),
-        )
-}
-
-/// The line of a folder: its name, above the rows in it, and how many items it holds while it is collapsed.
-/// A click on it collapses it or expands it.
-fn folder(folder: &FolderView, theme: &Theme, run: &Run) -> Stateful<Div> {
-    let chevron = match folder.folding {
-        Folding::Expanded => Icon::ChevronDown,
-        Folding::Collapsed => Icon::Chevron,
-    };
-    div()
-        .id(SharedString::from(format!(
-            "folder:{}:{}",
-            folder.id.group,
-            folder.id.path.join("/")
-        )))
-        .h(px(FOLDER_HEIGHT))
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(px(7.))
-        .px(px(12.))
-        .border_b_1()
-        .border_color(theme.line)
-        .text_size(theme.small_size)
-        .text_color(theme.muted)
-        .cursor_pointer()
-        .hover(|style| style.bg(theme.hover))
-        .on_click({
-            let run = Rc::clone(run);
-            let folder = folder.id.clone();
-            move |_, window, cx| {
-                let folder = folder.clone();
-                run(InboxCommand::ToggleFolder { folder }, window, cx);
-            }
-        })
-        .child(unread_dot(folder.dot, theme))
-        .children((0..folder.depth).map(|_| div().w(px(GUIDE_WIDTH)).flex_none()))
-        .child(
-            div()
-                .w(px(14.))
-                .flex_none()
-                .child(chevron.in_colour(theme.muted)),
-        )
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .text_color(theme.text_2)
-                .child(folder.name.clone()),
-        )
-        .children(
-            (folder.folding == Folding::Collapsed)
-                .then(|| div().flex_none().child(format!("· {}", folder.items))),
-        )
-}
-
-/// The first column of a line, with the dot of what is unread.
-fn unread_dot(dot: Option<Dot>, theme: &Theme) -> Div {
-    let drawn = dot.map(|_| div().size(px(6.)).rounded_full().bg(theme.accent));
-    div().w(px(6.)).flex_none().children(drawn)
-}
-
-fn row(row: &RowView, theme: &Theme, run: &Run) -> Stateful<Div> {
-    let name = row.id.clone();
-    let title_colour = if row.selected || row.dot.is_some() {
-        theme.text
-    } else {
-        theme.text_2
-    };
-    div()
-        .id(SharedString::from(format!("row:{}", row.id)))
-        .relative()
-        .h(px(ROW_HEIGHT))
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(px(7.))
-        .px(px(12.))
-        .border_b_1()
-        .border_color(theme.line)
-        .cursor_pointer()
-        .map(|this| {
-            if row.selected {
-                this.bg(theme.select).child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .bottom_0()
-                        .w(px(2.))
-                        .bg(theme.accent),
-                )
-            } else {
-                this.hover(|style| style.bg(theme.hover))
-            }
-        })
-        .on_click({
-            let run = Rc::clone(run);
-            move |_, window, cx| run(InboxCommand::SelectRow { row: name.clone() }, window, cx)
-        })
-        .child(unread_dot(row.dot, theme))
-        .children(row.guides.iter().map(|guide| self::guide(*guide, theme)))
-        .child(
-            div()
-                .w(px(14.))
-                .flex_none()
-                .children(row_icon(row.icon, theme)),
-        )
-        .children(row.number.map(|number| {
-            div()
-                .min_w(px(34.))
-                .flex_none()
-                .whitespace_nowrap()
-                .text_size(theme.small_size)
-                .text_color(theme.muted)
-                .child(format!("#{number}"))
-        }))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_color(title_colour)
-                .when(row.dot.is_some(), |title| {
-                    title.font_weight(FontWeight::MEDIUM)
-                })
-                .child(title(row, theme)),
-        )
-        .children(row.dot.and_then(|dot| dot.new).map(|new| {
-            div()
-                .flex_none()
-                .text_size(theme.fine_size)
-                .text_color(theme.accent)
-                .child(words::new_commits(new))
-        }))
-        .children(row.outside.then(|| {
-            div()
-                .flex_none()
-                .text_size(theme.fine_size)
-                .text_color(theme.faint)
-                .child("older")
-        }))
-        .children(row.badges.iter().map(|badge| {
-            div()
-                .flex_none()
-                .text_size(theme.fine_size)
-                .text_color(theme.faint)
-                .child(badge.clone())
-        }))
-        .children(
-            (row.session.is_some() && row.icon != RowIcon::Session)
-                .then(|| Icon::Session.in_colour(theme.muted)),
-        )
-        .children(row.checks.map(|mark| {
-            let colour = match mark {
-                ChecksMark::Passed => theme.green,
-                ChecksMark::Running => theme.yellow,
-                ChecksMark::Failed => theme.red,
-            };
-            checks_icon(mark, colour)
-        }))
-}
-
-/// The title of a row, and after it, quieter, the title of its pull request when the row is not called by it.
-fn title(row: &RowView, theme: &Theme) -> StyledText {
-    let Some(detail) = &row.detail else {
-        return StyledText::new(row.title.clone());
-    };
-    let text = format!("{}  {detail}", row.title);
-    let quiet = HighlightStyle {
-        color: Some(theme.muted),
-        ..HighlightStyle::default()
-    };
-    let detail = row.title.len()..text.len();
-    StyledText::new(text).with_highlights([(detail, quiet)])
-}
-
-/// One column of the tree before a row: the line that comes down from the row above, and the one that goes to
-/// the row.
-fn guide(guide: Guide, theme: &Theme) -> Div {
-    let line = || div().absolute().bg(theme.line_2);
-    let half = ROW_HEIGHT / 2.;
-    let down = |height: f32| line().left(px(GUIDE_LINE)).top_0().w(px(1.)).h(px(height));
-    let across = || {
-        line()
-            .left(px(GUIDE_LINE))
-            .top(px(half))
-            .w(px(GUIDE_WIDTH - GUIDE_LINE))
-            .h(px(1.))
-    };
-    let column = div()
-        .relative()
-        .w(px(GUIDE_WIDTH))
-        .h(px(ROW_HEIGHT))
-        .flex_none();
-    match guide {
-        Guide::Branch => column.child(down(ROW_HEIGHT)).child(across()),
-        Guide::LastBranch => column.child(down(half)).child(across()),
-        Guide::Pass => column.child(down(ROW_HEIGHT)),
-        Guide::Blank => column,
-    }
 }
 
 /// The icon that says what a row is, or none for a row with nothing to say it by.

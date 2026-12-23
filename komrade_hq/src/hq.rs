@@ -9,10 +9,13 @@ use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, ChangeView, Subject,
     UnseenLines,
 };
-use komrade_hq_inbox::{InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView};
+use komrade_hq_inbox::{
+    AdoptionOutcome, InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView,
+};
 use komrade_hq_shell::{
-    ChangeRef, Connection, Focus, Hint, Refreshing, Refusal, SelectedBy, Shell, ShellCommand,
-    ShellEffect, ShellInput, Stream, Timestamp, UnreadCounts, command_for, in_order,
+    ChangeRef, Connection, Focus, Hint, Refreshing, Refusal, RowId, SelectedBy, Shell,
+    ShellCommand, ShellEffect, ShellInput, ShownToast, Stream, Timestamp, UnreadCounts,
+    command_for, in_order,
 };
 
 use komrade_kernel::SessionId;
@@ -50,6 +53,13 @@ pub enum Input {
         change: ChangeRef,
         lines: Vec<UnseenLines>,
     },
+    /// What came of adopting the worktree of `row`, which [`Effect::AdoptWorktree`] asked for.
+    Adoption {
+        row: RowId,
+        outcome: AdoptionOutcome,
+    },
+    /// The moment came that [`Hq::wakes_at`] named.
+    TimePassed,
     /// The code has room for `columns` columns of its font.
     CodeResized { columns: u32 },
 }
@@ -85,6 +95,11 @@ pub enum Effect {
     Copy { text: String },
     /// Show `session` in my terminal, and bring the terminal to the front.
     OpenSession { session: SessionId },
+    /// Ask the workspaces to adopt the worktree at `directory`, under the name that they give it. What comes of it
+    /// comes back as [`Input::Adoption`] of `row`.
+    AdoptWorktree { row: RowId, directory: String },
+    /// Scroll the inbox to the selected tile.
+    ShowSelected,
 }
 
 /// What a feature said happened.
@@ -136,6 +151,16 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Inbox(InboxEvent::SearchLeft) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::Commands))]
         }
+        Event::Inbox(InboxEvent::MenuEntered) => {
+            vec![Routed::Shell(ShellInput::Focused(Focus::Menu))]
+        }
+        Event::Inbox(InboxEvent::MenuLeft) => vec![Routed::Shell(ShellInput::MenuLeft)],
+        Event::Inbox(InboxEvent::WorktreeChosen { row, directory }) => {
+            vec![Routed::Task(Effect::AdoptWorktree { row, directory })]
+        }
+        Event::Inbox(InboxEvent::Say(toast)) => vec![Routed::Shell(ShellInput::Say(toast))],
+        Event::Inbox(InboxEvent::Unsay(about)) => vec![Routed::Shell(ShellInput::Unsay(about))],
+        Event::Inbox(InboxEvent::ChosenSelected) => vec![Routed::Task(Effect::ShowSelected)],
         Event::Inbox(InboxEvent::SourcesChanged) => {
             vec![Routed::Shell(ShellInput::SourcesChanged)]
         }
@@ -173,6 +198,8 @@ pub struct View<'a> {
     pub change: &'a ChangeView,
     /// How the stream of the change that the selected row names stands.
     pub change_connection: Connection,
+    /// The toasts in sight, the newest last.
+    pub toasts: &'a [ShownToast],
     /// The keys that work now.
     pub hints: Vec<Hint>,
 }
@@ -255,6 +282,10 @@ impl Hq {
             Input::Unseen { change, lines } => {
                 vec![Routed::Change(ChangeInput::Unseen { change, lines })]
             }
+            Input::Adoption { row, outcome } => {
+                vec![Routed::Inbox(InboxInput::Adoption { row, outcome })]
+            }
+            Input::TimePassed => vec![Routed::Shell(ShellInput::TimePassed)],
             Input::CodeResized { columns } => {
                 vec![Routed::Change(ChangeInput::CodeResized { columns })]
             }
@@ -285,6 +316,7 @@ impl Hq {
                     // Review asks its forges for the inbox and for every followed change with one operation.
                     ShellEffect::Refresh(Stream::Inbox | Stream::Change) => Effect::Refresh,
                     ShellEffect::LookAt(change) => Effect::LookAt { change, unread },
+                    ShellEffect::Copy { text } => Effect::Copy { text },
                 }));
                 Vec::new()
             }
@@ -321,19 +353,26 @@ impl Hq {
             inbox: self.inbox.view(),
             change: self.change.view(),
             change_connection: self.shell.connection(Stream::Change),
+            toasts: self.shell.toasts(),
             hints: self.hints(),
         }
     }
 
     /// The command that `key` runs now. A key is written as gpui writes a keystroke: `j`, `/`, `escape`.
     /// The shell and then the features are asked in turn, so a key that two of them bind runs the command of the
-    /// first.
+    /// first. A toast is dismissed by a key that nobody else wants.
     pub fn command_for(&self, key: &str) -> Option<Command> {
         let focus = self.shell.focus();
         command_for(&komrade_hq_shell::KEYMAP, key, focus)
             .map(Command::Shell)
-            .or_else(|| command_for(&komrade_hq_inbox::KEYMAP, key, focus).map(Command::Inbox))
+            .or_else(|| self.inbox.command_for(key, focus).map(Command::Inbox))
             .or_else(|| command_for(&komrade_hq_change::KEYMAP, key, focus).map(Command::Change))
+            .or_else(|| self.shell.dismissed_by(key).map(Command::Shell))
+    }
+
+    /// When the app has to be told that [time passed](Input::TimePassed), if it has to.
+    pub fn wakes_at(&self) -> Option<Timestamp> {
+        self.shell.wakes_at()
     }
 
     /// Whether a refresh that the window asked for waits for the sources at `now`.
@@ -367,9 +406,36 @@ impl Hq {
 /// What the app shows without a daemon: the inbox that the inbox holds itself, and what the changes that its
 /// rows name hold, as the change holds it.
 pub mod fixtures {
-    use komrade_hq_inbox::InboxMessage;
+    use komrade_hq_inbox::{AdoptionOutcome, InboxMessage};
 
     use super::Input;
+
+    /// What comes of adopting a worktree without a daemon.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub enum Adopting {
+        /// It is only shown.
+        #[default]
+        OnlyShown,
+        /// Nothing yet, as while a daemon searches for it.
+        Unanswered,
+        /// It is refused, as a daemon refuses a name that is taken.
+        Refused,
+    }
+
+    impl Adopting {
+        /// What is answered, or none while nothing is.
+        pub fn outcome(self) -> Option<AdoptionOutcome> {
+            match self {
+                Self::OnlyShown => Some(AdoptionOutcome::OnlyShown),
+                Self::Unanswered => None,
+                Self::Refused => Some(AdoptionOutcome::NameTaken {
+                    reason:
+                        "the name `platform/0.19/fix-retry` is taken, or was once: choose another"
+                            .to_owned(),
+                }),
+            }
+        }
+    }
 
     /// The inbox as the first message of a stream.
     pub fn snapshot() -> InboxMessage {
@@ -379,6 +445,11 @@ pub mod fixtures {
     /// The same, with the last activity of each item counted back from `now`.
     pub fn snapshot_at(now: komrade_hq_shell::Timestamp) -> InboxMessage {
         komrade_hq_inbox::fixtures::snapshot_at(now)
+    }
+
+    /// The same, on a machine with no factory.
+    pub fn snapshot_without_factory_at(now: komrade_hq_shell::Timestamp) -> InboxMessage {
+        komrade_hq_inbox::fixtures::snapshot_without_factory_at(now)
     }
 
     /// What the changes of the inbox hold, as the streams of those changes would bring it: both features name a

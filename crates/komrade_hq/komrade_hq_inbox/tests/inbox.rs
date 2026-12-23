@@ -2,16 +2,18 @@
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_inbox::{
-    BranchView, ChangedIn, ChecksMark, ChecksView, DisplayOptions, Dot, Empty, Filter, FolderId,
-    Folding, Guide, InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView,
-    KEYMAP, LEFT_OUT, LeftOut, LineView, RowIcon, RowView, SearchView, SelectedRow, SessionView,
-    Show, StackView, fixtures,
+    AdoptionOutcome, BranchView, ChangedIn, ChecksMark, ChecksView, DisplayOptions, Dot, Empty,
+    Filter, FolderId, Folding, Hangs, InboxCommand, InboxEvent, InboxInput, InboxMessage,
+    InboxState, InboxView, KEYMAP, LEFT_OUT, LeftOut, LineView, RowIcon, SearchView, SelectedRow,
+    SessionView, Show, StackView, TileKind, TileView, fixtures,
 };
-use komrade_hq_shell::{ChangeRef, Focus, RowId, SelectedBy, UnreadCounts, command_for};
+use komrade_hq_shell::{
+    ChangeRef, Focus, RowId, SelectedBy, Toast, ToastTone, UnreadCounts, command_for,
+};
 use komrade_kernel::SessionId;
 use komrade_review_api::{
-    Attachment, Checks, Concern, Group, Inbox, InboxChange, PullRequest, ReadState, Row, Source,
-    SourceStatus, Timestamp,
+    Adoption, Attachment, Checks, Concern, Group, Inbox, InboxChange, PullRequest, ReadState, Row,
+    Source, SourceStatus, Timestamp,
 };
 
 const WIDGETS: &str = "github.com/acme/widgets";
@@ -162,19 +164,19 @@ fn change_ref(branch: &str) -> ChangeRef {
 fn listed(view: &InboxView) -> Vec<&str> {
     view.groups
         .iter()
-        .flat_map(|group| group.rows())
+        .flat_map(|group| group.tiles())
         .map(|row| row.title.as_str())
         .collect()
 }
 
-fn rows(view: &InboxView) -> impl Iterator<Item = &RowView> {
-    view.groups.iter().flat_map(|group| group.rows())
+fn tiles(view: &InboxView) -> impl Iterator<Item = &TileView> {
+    view.groups.iter().flat_map(|group| group.tiles())
 }
 
 fn selected(view: &InboxView) -> Option<&str> {
     view.groups
         .iter()
-        .flat_map(|group| group.rows())
+        .flat_map(|group| group.tiles())
         .find(|row| row.selected)
         .map(|row| row.id.as_str())
 }
@@ -210,35 +212,29 @@ fn a_snapshot_selects_its_first_row_and_says_so() {
 }
 
 #[test]
-fn the_rows_under_a_row_are_drawn_as_a_tree() {
+fn the_tiles_under_a_tile_hang_one_step_in_however_deep_they_are() {
     let stack = Row {
         children: vec![
             Row {
                 children: vec![row("under the first")],
                 ..row("first")
             },
-            Row {
-                children: vec![row("under the last")],
-                ..row("last")
-            },
+            row("last"),
         ],
         ..row("item")
     };
     let inbox = holding(vec![group(WIDGETS_GROUP, "acme/widgets", vec![stack])]);
 
-    let view = inbox.view();
-    let guides: Vec<(&str, &[Guide])> = view.groups[0]
-        .rows()
-        .map(|row| (row.title.as_str(), row.guides.as_slice()))
+    let hangs: Vec<(&str, Option<Hangs>)> = tiles(inbox.view())
+        .map(|tile| (tile.title.as_str(), tile.hangs))
         .collect();
     assert_eq!(
-        guides,
+        hangs,
         [
-            ("item", [].as_slice()),
-            ("first", &[Guide::Branch]),
-            ("under the first", &[Guide::Pass, Guide::LastBranch]),
-            ("last", &[Guide::LastBranch]),
-            ("under the last", &[Guide::Blank, Guide::LastBranch]),
+            ("item", None),
+            ("first", Some(Hangs::Between)),
+            ("under the first", Some(Hangs::Between)),
+            ("last", Some(Hangs::Last)),
         ]
     );
 }
@@ -257,7 +253,10 @@ fn drawn(view: &InboxView) -> Vec<String> {
             };
             format!("{}{}/{hidden}", "  ".repeat(folder.depth), folder.name)
         }
-        LineView::Row(row) => format!("{}{}", "  ".repeat(row.guides.len()), row.title),
+        LineView::Tile(tile) => {
+            let columns = tile.depth + usize::from(tile.hangs.is_some());
+            format!("{}{}", "  ".repeat(columns), tile.title)
+        }
     };
     let lines = view.groups.iter().flat_map(|group| &group.lines);
     lines.map(line).collect()
@@ -356,7 +355,7 @@ fn a_folder_is_never_selected_and_what_it_collapses_is_passed_over() {
     assert_eq!(
         inbox.view().groups[0].count,
         6,
-        "the group counts every row, drawn or not"
+        "the group counts every workspace, drawn or not"
     );
     assert_eq!(
         selected(inbox.view()),
@@ -531,7 +530,8 @@ fn the_strip_and_the_crumbs_say_the_whole_place_of_a_row_in_a_folder() {
     );
     let strip = inbox.view().strip.clone().expect("a row is selected");
     assert_eq!(strip.title, "Add the form");
-    assert_eq!(strip.full_title.as_deref(), Some("widgets/0.19/login"));
+    assert_eq!(strip.full_title, None, "the crumbs say where it is");
+    assert_eq!(inbox.view().crumbs, ["Inbox", "widgets", "0.19", "login"]);
 }
 
 #[test]
@@ -823,7 +823,7 @@ fn a_search_keeps_the_items_that_have_every_word_in_any_order() {
             .view()
             .groups
             .iter()
-            .flat_map(|group| group.rows())
+            .flat_map(|group| group.tiles())
             .map(|row| row.title.clone())
             .collect::<Vec<_>>()
     };
@@ -1102,8 +1102,12 @@ fn a_pull_request_on_a_row_that_names_no_branch_is_in_no_repository_that_the_row
 
     assert_eq!(events, [selected_row(SCRATCH, SelectedBy::Itself)]);
     assert_eq!(
-        inbox.view().strip.as_ref().and_then(|strip| strip.number),
-        Some(7),
+        inbox
+            .view()
+            .strip
+            .as_ref()
+            .and_then(|strip| strip.number.as_deref()),
+        Some("#7"),
         "the list still shows what the forge said"
     );
 }
@@ -1146,7 +1150,7 @@ fn unread_keeps_an_item_that_is_unread_or_has_an_unread_row_under_it_and_all_kee
         ["read with an unread one under it", "unread under", "unread"]
     );
     assert_eq!((view.unread, view.all), (2, 3), "the items each view lists");
-    let dots: Vec<Option<Dot>> = rows(view).map(|row| row.dot).collect();
+    let dots: Vec<Option<Dot>> = tiles(view).map(|tile| tile.dot).collect();
     assert_eq!(
         dots,
         [
@@ -1257,6 +1261,9 @@ fn a_row_shows_what_it_has_attached_and_nothing_it_lacks() {
         attachments,
         ..row(id)
     };
+    let here = || Attachment::Worktree {
+        path: "/work/one".to_owned(),
+    };
     let draft = PullRequest {
         draft: true,
         checks: checks(1, 0, 1),
@@ -1275,13 +1282,8 @@ fn a_row_shows_what_it_has_attached_and_nothing_it_lacks() {
         "acme/widgets",
         vec![
             row("plain"),
-            with(
-                "worktree",
-                vec![Attachment::Worktree {
-                    path: "/work/one".to_owned(),
-                }],
-            ),
-            with("branch", vec![branch("feat/one", None)]),
+            with("worktree", vec![here()]),
+            with("branch", vec![here(), branch("feat/one", None)]),
             with(
                 "session",
                 vec![
@@ -1292,8 +1294,8 @@ fn a_row_shows_what_it_has_attached_and_nothing_it_lacks() {
                     branch("feat/two", None),
                 ],
             ),
-            with("draft", vec![Attachment::PullRequest(draft)]),
-            with("failing", vec![Attachment::PullRequest(failing)]),
+            with("draft", vec![here(), Attachment::PullRequest(draft)]),
+            with("failing", vec![here(), Attachment::PullRequest(failing)]),
             with(
                 "passed",
                 vec![
@@ -1310,58 +1312,63 @@ fn a_row_shows_what_it_has_attached_and_nothing_it_lacks() {
 
     let view = inbox.view();
     let shown: Vec<_> = view.groups[0]
-        .rows()
-        .map(|row| {
+        .tiles()
+        .map(|tile| {
+            let line = tile.lines.first();
             (
-                row.title.as_str(),
-                row.icon,
-                row.number,
-                row.detail.as_deref(),
-                row.session.as_ref(),
-                row.checks,
+                tile.title.as_str(),
+                tile.icon,
+                line.map(|line| {
+                    (
+                        line.icon,
+                        line.number.as_deref(),
+                        line.title.as_str(),
+                        line.checks,
+                    )
+                }),
+                tile.branch.as_deref(),
+                tile.session.as_ref().map(|session| &session.id),
             )
         })
         .collect();
+    let pull_request =
+        |icon, number, title, checks| Some((icon, Some(number), title, Some(checks)));
     // Items of which nothing is known are listed by their title.
     let mut expected = vec![
-        ("plain", RowIcon::Plain, None, None, None, None),
-        ("worktree", RowIcon::Worktree, None, None, None, None),
-        ("branch", RowIcon::Branch, None, None, None, None),
+        ("plain", RowIcon::Plain, None, None, None),
+        ("worktree", RowIcon::Worktree, None, None, None),
+        ("branch", RowIcon::Branch, None, Some("feat/one"), None),
         (
             "session",
-            RowIcon::Session,
+            RowIcon::Branch,
             None,
-            None,
+            Some("feat/two"),
             Some(&session),
-            None,
         ),
         (
             "draft",
-            RowIcon::Draft,
-            Some(3),
-            Some("A draft"),
+            RowIcon::Branch,
+            pull_request(RowIcon::Draft, "#3", "A draft", ChecksMark::Running),
             None,
-            Some(ChecksMark::Running),
+            None,
         ),
         (
             "failing",
-            RowIcon::PullRequest,
-            Some(4),
+            RowIcon::Branch,
+            pull_request(RowIcon::PullRequest, "#4", "failing", ChecksMark::Failed),
             None,
             None,
-            Some(ChecksMark::Failed),
         ),
         (
             "passed",
-            RowIcon::PullRequest,
-            Some(5),
-            Some("Passed"),
+            RowIcon::Branch,
+            pull_request(RowIcon::PullRequest, "#5", "Passed", ChecksMark::Passed),
+            None,
             Some(&session),
-            Some(ChecksMark::Passed),
         ),
-        ("unknown", RowIcon::Plain, None, None, None, None),
+        ("unknown", RowIcon::Plain, None, None, None),
     ];
-    expected.sort_by_key(|row| row.0);
+    expected.sort_by_key(|tile| tile.0);
     assert_eq!(shown, expected);
 }
 
@@ -1405,10 +1412,10 @@ fn the_strip_says_everything_about_the_selected_row_on_one_line() {
     )]);
 
     let view = inbox.view();
-    assert_eq!(view.crumbs, ["Inbox", "acme/widgets", "#12"]);
+    assert_eq!(view.crumbs, ["Inbox", "acme/widgets", LOGIN]);
     let strip = view.strip.as_ref().expect("a row is selected");
     assert_eq!(strip.icon, RowIcon::Draft);
-    assert_eq!(strip.number, Some(12));
+    assert_eq!(strip.number.as_deref(), Some("#12"));
     assert_eq!(strip.title, "Add the form");
     assert_eq!(
         strip.checks,
@@ -1667,7 +1674,7 @@ fn the_fixtures_are_an_inbox_as_review_states_one() {
     let mut names: Vec<&str> = view
         .groups
         .iter()
-        .flat_map(|group| group.rows())
+        .flat_map(|group| group.tiles())
         .map(|row| row.id.as_str())
         .collect();
     let rows = names.len();
@@ -1800,6 +1807,865 @@ fn the_selected_item_stays_while_it_grows_old_and_a_search_looks_past_the_window
     assert!(stays, "the item I am on is never left out");
     let view = inbox.view();
     assert_eq!(listed(view), ["a month"]);
-    let outside: Vec<bool> = rows(view).map(|row| row.outside).collect();
+    let outside: Vec<bool> = tiles(view).map(|tile| tile.outside).collect();
     assert_eq!(outside, [true], "what it found outside the window says so");
+}
+
+/// The repository `name` of the workspace `links`, on `fix/links`, with its pull request when `number` names one.
+fn repository_of_links(name: &str, number: Option<u64>, state: Option<ReadState>) -> Row {
+    let on_its_branch = Attachment::Branch {
+        repository: format!("example.com/acme/{name}").parse().unwrap(),
+        branch: "fix/links".to_owned(),
+        base: Some("main".to_owned()),
+    };
+    let its_pull_request = number
+        .map(|it| Attachment::PullRequest(pull_request(it, "Links name the version", "robin")));
+    Row {
+        id: format!("worktree:/work/links/{name}"),
+        full_title: Some(format!("platform/0.19/links/{name}")),
+        attachments: std::iter::once(on_its_branch)
+            .chain(its_pull_request)
+            .collect(),
+        state,
+        ..row(name)
+    }
+}
+
+const NEW: Option<ReadState> = Some(ReadState::Unread {
+    new: Some(NEW_COMMITS),
+});
+
+/// The workspace `links`, with a session and these repositories.
+fn links(repositories: Vec<Row>) -> Row {
+    Row {
+        folders: vec!["0.19".to_owned()],
+        full_title: Some("platform/0.19/links".to_owned()),
+        attachments: vec![Attachment::Session {
+            id: SessionId::from("a1b2c3d4"),
+            name: Some("platform/0.19/links/claude".to_owned()),
+        }],
+        children: repositories,
+        ..row("links")
+    }
+}
+
+/// A factory with the workspace `links` between two others.
+fn with_links(repositories: Vec<Row>) -> InboxState {
+    holding(vec![group(
+        "factory:platform",
+        "platform",
+        vec![
+            aged("before", 1, READ),
+            Row {
+                changed_at: Some(morning() - chrono::TimeDelta::days(2)),
+                ..links(repositories)
+            },
+            aged("then", 3, READ),
+        ],
+    )])
+}
+
+/// The row that the last of `events` says the selection came to, and who moved it.
+fn came_to(events: &[InboxEvent]) -> Option<(&str, SelectedBy)> {
+    events.iter().rev().find_map(|event| match event {
+        InboxEvent::Selected(selected) => selected.as_ref().map(|it| (it.row.as_str(), it.by)),
+        _ => None,
+    })
+}
+
+fn select(row: &str) -> InboxCommand {
+    InboxCommand::SelectRow {
+        row: RowId::new(row),
+    }
+}
+
+const GIZMOS_OF_LINKS: &str = "worktree:/work/links/gizmos";
+const WIDGETS_OF_LINKS: &str = "worktree:/work/links/widgets";
+
+#[test]
+fn a_workspace_with_several_repositories_is_one_tile_with_a_line_for_each() {
+    let inbox = with_links(vec![
+        repository_of_links("gizmos", Some(20), READ),
+        repository_of_links("widgets", Some(21), NEW),
+        repository_of_links("notes", None, READ),
+    ]);
+
+    let view = inbox.view();
+    assert_eq!(listed(view), ["before", "links", "then"]);
+    assert_eq!(view.groups[0].count, 3);
+    let tile = tiles(view).nth(1).expect("the workspace");
+    let lines: Vec<_> = tile
+        .lines
+        .iter()
+        .map(|line| (line.number.as_deref(), line.title.as_str(), line.unread))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            (Some("#20"), "Links name the version", false),
+            (Some("#21"), "Links name the version", true),
+            (None, "notes", false),
+        ]
+    );
+    assert_eq!(
+        tile.dot,
+        Some(Dot {
+            new: Some(NEW_COMMITS)
+        })
+    );
+    assert_eq!(
+        tile.session.as_ref().map(|it| it.name.as_str()),
+        Some("claude")
+    );
+}
+
+#[test]
+fn the_keys_go_from_tile_to_tile_and_a_tile_opens_at_what_is_unread_in_it() {
+    let mut inbox = with_links(vec![
+        repository_of_links("gizmos", Some(20), READ),
+        repository_of_links("widgets", Some(21), NEW),
+    ]);
+
+    let to_links = command(&mut inbox, InboxCommand::NextRow);
+    assert_eq!(came_to(&to_links), Some((WIDGETS_OF_LINKS, SelectedBy::Me)));
+    assert_eq!(selected(inbox.view()), Some("links"));
+    assert_eq!(inbox.view().crumbs, ["Inbox", "platform", "0.19", "links"]);
+    let on = command(&mut inbox, InboxCommand::NextRow);
+    assert_eq!(came_to(&on), Some(("then", SelectedBy::Me)));
+
+    let mut read = with_links(vec![
+        repository_of_links("notes", None, READ),
+        repository_of_links("gizmos", Some(20), READ),
+        repository_of_links("widgets", Some(21), READ),
+    ]);
+    let to_links = command(&mut read, InboxCommand::NextRow);
+    assert_eq!(
+        came_to(&to_links),
+        Some((GIZMOS_OF_LINKS, SelectedBy::Me)),
+        "its first pull request"
+    );
+}
+
+#[test]
+fn a_line_and_the_switch_select_the_tile_at_one_repository_and_name_no_other() {
+    let mut inbox = with_links(vec![
+        repository_of_links("gizmos", Some(20), NEW),
+        repository_of_links("widgets", Some(21), NEW),
+    ]);
+
+    let at_a_line = command(&mut inbox, select(WIDGETS_OF_LINKS));
+    let named: Vec<_> = at_a_line
+        .iter()
+        .filter(|event| matches!(event, InboxEvent::Selected(_)))
+        .collect();
+    assert_eq!(
+        named.len(),
+        1,
+        "one change is opened, so one is read: {named:?}"
+    );
+    assert_eq!(
+        came_to(&at_a_line),
+        Some((WIDGETS_OF_LINKS, SelectedBy::Me))
+    );
+    let switch = |inbox: &InboxState| -> Vec<(String, bool)> {
+        let strip = inbox.view().strip.as_ref().expect("a tile is selected");
+        strip
+            .switch
+            .iter()
+            .map(|it| (it.label.clone(), it.opened))
+            .collect()
+    };
+    assert_eq!(
+        switch(&inbox),
+        [("#20".to_owned(), false), ("#21".to_owned(), true)]
+    );
+    assert_eq!(
+        command(&mut inbox, select("links")),
+        [],
+        "the tile stays where it is"
+    );
+
+    assert_eq!(
+        command_for(&KEYMAP, "e", Focus::Commands),
+        Some(InboxCommand::NextRepository)
+    );
+    let round = command(&mut inbox, InboxCommand::NextRepository);
+    assert_eq!(came_to(&round), Some((GIZMOS_OF_LINKS, SelectedBy::Me)));
+    let caps = |inbox: &InboxState| {
+        inbox
+            .hints(Focus::Commands)
+            .iter()
+            .any(|hint| hint.keys == ["E"])
+    };
+    assert!(caps(&inbox));
+
+    command(&mut inbox, select("then"));
+    assert!(!caps(&inbox), "it has one repository");
+    assert_eq!(command(&mut inbox, InboxCommand::NextRepository), []);
+}
+
+#[test]
+fn a_tile_stays_selected_when_its_repository_leaves_and_the_other_one_is_not_mine() {
+    let mut inbox = with_links(vec![
+        repository_of_links("gizmos", Some(20), NEW),
+        repository_of_links("widgets", Some(21), NEW),
+    ]);
+    command(&mut inbox, select(WIDGETS_OF_LINKS));
+
+    let left = inbox.handle(
+        InboxInput::Review(group_changed(
+            SECOND_REVISION,
+            group(
+                "factory:platform",
+                "platform",
+                vec![
+                    aged("before", 1, READ),
+                    links(vec![repository_of_links("gizmos", Some(20), NEW)]),
+                ],
+            ),
+        )),
+        morning(),
+    );
+
+    assert_eq!(selected(inbox.view()), Some("links"));
+    assert_eq!(came_to(&left), Some((GIZMOS_OF_LINKS, SelectedBy::Itself)));
+}
+
+#[test]
+fn a_tile_under_another_says_how_it_came_there() {
+    let on = |id: &str, name: &str, base: &str, more: Vec<Attachment>| Row {
+        attachments: std::iter::once(branch(name, Some(base)))
+            .chain(more)
+            .collect(),
+        ..row(id)
+    };
+    let here = || {
+        vec![Attachment::Worktree {
+            path: "/work/one".to_owned(),
+        }]
+    };
+    let with_no_workspace = vec![Attachment::PullRequest(pull_request(
+        14, "The docs", "robin",
+    ))];
+    let item = Row {
+        children: vec![
+            on("below", "base", "main", here()),
+            Row {
+                children: vec![on("The docs", "docs", "api", with_no_workspace)],
+                ..on("api", "api", "authz", here())
+            },
+            on("spike", "spike", "main", here()),
+            row("a note"),
+        ],
+        ..on("authz", "authz", "base", here())
+    };
+    let inbox = holding(vec![group(WIDGETS_GROUP, "acme/widgets", vec![item])]);
+    assert_eq!(
+        inbox.view().groups[0].count,
+        5,
+        "a pull request with no workspace is not counted as one"
+    );
+
+    let said: Vec<(&str, TileKind, Option<String>)> = tiles(inbox.view())
+        .map(|tile| {
+            let under = tile.under.as_ref().map(komrade_hq_inbox::words::under);
+            (tile.title.as_str(), tile.kind, under)
+        })
+        .collect();
+    let says = |words: &str| Some(words.to_owned());
+    assert_eq!(
+        said,
+        [
+            ("authz", TileKind::Workspace, None),
+            ("below", TileKind::Workspace, says("under authz")),
+            ("api", TileKind::Workspace, says("on authz")),
+            ("The docs", TileKind::NoWorkspace, says("on api")),
+            ("spike", TileKind::Workspace, says("from authz")),
+            ("a note", TileKind::Workspace, None),
+        ]
+    );
+}
+
+/// A worktree of the factory `platform` that nobody adopted, at `name` below its directory, on `branch_name`.
+fn not_adopted(name: &str, branch_name: &str, state: Option<ReadState>) -> Row {
+    let (folders, title) = match name.rsplit_once('/') {
+        Some((folders, title)) => (folders.split('/').map(str::to_owned).collect(), title),
+        None => (Vec::new(), name),
+    };
+    Row {
+        id: format!("worktree:/work/{name}"),
+        folders,
+        full_title: Some(format!("platform/{name}")),
+        adoption: Some(Adoption::NotAdopted),
+        attachments: vec![
+            Attachment::Worktree {
+                path: format!("/work/{name}"),
+            },
+            branch(branch_name, None),
+        ],
+        state,
+        ..row(title)
+    }
+}
+
+fn with(mut row: Row, attachment: Attachment) -> Row {
+    row.attachments.push(attachment);
+    row
+}
+
+fn a_session() -> Attachment {
+    Attachment::Session {
+        id: SessionId::from("a1b2c3d4"),
+        name: None,
+    }
+}
+
+/// A factory with a workspace, and with three worktrees that nobody adopted and in which nothing goes on, one of them
+/// under the workspace.
+fn with_not_adopted() -> InboxState {
+    let main = Row {
+        children: vec![not_adopted("0.20/spike", "spike", READ)],
+        ..aged("main", 1, READ)
+    };
+    holding(vec![group(
+        "factory:platform",
+        "platform",
+        vec![
+            main,
+            not_adopted("0.19/fix_retry", "fix/retry", UNREAD),
+            not_adopted("notes", "notes", READ),
+        ],
+    )])
+}
+
+/// How many worktrees the line of the first group says, and whether it has a dot.
+fn line(inbox: &InboxState) -> Option<(usize, bool)> {
+    let line = inbox.view().groups.first()?.not_adopted.as_ref()?;
+    Some((line.worktrees, line.dot.is_some()))
+}
+
+/// The names in the menu, and the one I am at.
+fn in_the_menu(inbox: &InboxState) -> (Vec<&str>, Option<&str>) {
+    let menu = inbox.view().not_adopted.as_ref().expect("an open menu");
+    let names: Vec<&str> = menu.worktrees.iter().map(|it| it.name.as_str()).collect();
+    let at = menu.at.map(|at| names[at]);
+    (names, at)
+}
+
+fn typed(inbox: &mut InboxState, query: &str) {
+    let query = query.to_owned();
+    command(inbox, InboxCommand::SearchNotAdopted { query });
+}
+
+#[test]
+fn worktrees_that_nobody_adopted_are_behind_one_line_of_their_factory() {
+    let mut inbox = with_not_adopted();
+
+    assert_eq!(drawn(inbox.view()), ["main"]);
+    assert_eq!(line(&inbox), Some((3, true)));
+    assert_eq!(inbox.view().groups[0].count, 1);
+    assert_eq!(inbox.view().all, 1);
+    assert_eq!(
+        inbox.view().left_out,
+        None,
+        "their age leaves none of them out"
+    );
+    command(&mut inbox, InboxCommand::NextRow);
+    assert_eq!(
+        selected(inbox.view()),
+        Some("main"),
+        "the keys pass over them"
+    );
+}
+
+#[test]
+fn a_worktree_in_which_something_goes_on_is_a_tile_in_its_folder() {
+    let change = Attachment::PullRequest(pull_request(7, "Retry later", "robin"));
+    let items = vec![
+        with(not_adopted("0.19/busy", "busy", READ), a_session()),
+        with(not_adopted("0.19/reviewed", "reviewed", READ), change),
+        not_adopted("0.19/quiet", "quiet", READ),
+    ];
+    let recent = items.into_iter().map(|item| Row {
+        changed_at: Some(morning()),
+        ..item
+    });
+    let inbox = holding(vec![group(
+        "factory:platform",
+        "platform",
+        recent.collect(),
+    )]);
+
+    assert_eq!(drawn(inbox.view()), ["0.19/", "  busy", "  reviewed"]);
+    assert!(tiles(inbox.view()).all(|tile| tile.kind == TileKind::NotAdopted));
+    assert_eq!(line(&inbox), Some((1, false)));
+    assert_eq!(inbox.view().groups[0].count, 2);
+}
+
+#[test]
+fn a_tile_whose_session_ends_goes_behind_the_line_when_i_leave_it() {
+    let busy = with(not_adopted("busy", "busy", READ), a_session());
+    let rows = |busy: Row| {
+        let recent = Row {
+            changed_at: Some(morning()),
+            ..busy
+        };
+        group(
+            "factory:platform",
+            "platform",
+            vec![recent, aged("then", 1, READ)],
+        )
+    };
+    let mut inbox = holding(vec![rows(busy)]);
+    assert_eq!(selected(inbox.view()), Some("worktree:/work/busy"));
+
+    let ended = rows(not_adopted("busy", "busy", READ));
+    inbox.handle(
+        InboxInput::Review(group_changed(SECOND_REVISION, ended)),
+        morning(),
+    );
+    assert_eq!(drawn(inbox.view()), ["busy", "then"]);
+    assert_eq!(line(&inbox), None);
+
+    command(&mut inbox, InboxCommand::NextRow);
+    assert_eq!(drawn(inbox.view()), ["then"]);
+    assert_eq!(line(&inbox), Some((1, false)));
+}
+
+#[test]
+fn a_search_of_the_inbox_looks_behind_the_line_and_goes_on_in_its_menu() {
+    let mut inbox = with_not_adopted();
+    let query = "retry 0.19".to_owned();
+    command(&mut inbox, InboxCommand::Search { query });
+
+    assert_eq!(drawn(inbox.view()), Vec::<String>::new());
+    assert_eq!(line(&inbox), Some((1, true)));
+    assert_eq!(inbox.view().empty, None);
+
+    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
+    assert_eq!(
+        in_the_menu(&inbox),
+        (vec!["0.19/fix_retry"], Some("0.19/fix_retry"))
+    );
+}
+
+#[test]
+fn the_menu_is_searched_and_gone_through_and_reads_and_selects_nothing() {
+    let mut inbox = with_not_adopted();
+    assert_eq!(
+        command_for(&KEYMAP, "u", Focus::Commands),
+        Some(InboxCommand::OpenNotAdoptedHere)
+    );
+
+    assert_eq!(
+        command(&mut inbox, InboxCommand::OpenNotAdoptedHere),
+        [InboxEvent::MenuEntered]
+    );
+    let all = vec!["0.19/fix_retry", "0.20/spike", "notes"];
+    assert_eq!(in_the_menu(&inbox), (all.clone(), Some("0.19/fix_retry")));
+    assert_eq!(command(&mut inbox, InboxCommand::NextNotAdopted), []);
+    assert_eq!(in_the_menu(&inbox), (all, Some("0.20/spike")));
+
+    typed(&mut inbox, "RETRY fix/");
+    assert_eq!(
+        in_the_menu(&inbox),
+        (vec!["0.19/fix_retry"], Some("0.19/fix_retry"))
+    );
+    typed(&mut inbox, "nothing like it");
+    assert_eq!(in_the_menu(&inbox), (vec![], None));
+    assert_eq!(command(&mut inbox, InboxCommand::ChooseNotAdopted), []);
+
+    assert_eq!(
+        command(&mut inbox, InboxCommand::CloseNotAdopted),
+        [InboxEvent::MenuLeft]
+    );
+    assert_eq!(inbox.view().not_adopted, None);
+    assert_eq!(selected(inbox.view()), Some("main"));
+}
+
+#[test]
+fn choosing_a_worktree_closes_the_menu_and_says_its_directory() {
+    let chosen = |name: &str| {
+        let chosen = InboxEvent::WorktreeChosen {
+            row: RowId::new(format!("worktree:/work/{name}")),
+            directory: format!("/work/{name}"),
+        };
+        [InboxEvent::MenuLeft, chosen]
+    };
+    let mut inbox = with_not_adopted();
+    let group = "factory:platform".to_owned();
+    command(&mut inbox, InboxCommand::OpenNotAdopted { group });
+    command(&mut inbox, InboxCommand::NextNotAdopted);
+    assert_eq!(
+        command(&mut inbox, InboxCommand::ChooseNotAdopted),
+        chosen("0.20/spike")
+    );
+    assert_eq!(inbox.view().not_adopted, None);
+
+    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
+    let row = RowId::new("worktree:/work/notes");
+    assert_eq!(
+        command(&mut inbox, InboxCommand::ChooseWorktree { row }),
+        chosen("notes")
+    );
+}
+
+#[test]
+fn a_menu_closes_when_the_last_worktree_behind_its_line_leaves() {
+    let mut inbox = with_not_adopted();
+    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
+
+    let adopted = group("factory:platform", "platform", vec![aged("main", 1, READ)]);
+    let events = inbox.handle(
+        InboxInput::Review(group_changed(SECOND_REVISION, adopted)),
+        morning(),
+    );
+    assert_eq!(events, [InboxEvent::MenuLeft]);
+    assert_eq!(line(&inbox), None);
+}
+
+#[test]
+fn a_pull_request_is_called_with_the_code_of_its_repository_and_found_by_it() {
+    let coded = PullRequest {
+        code: Some("kp".parse().unwrap()),
+        ..pull_request(13, "Ask the policy", "robin")
+    };
+    let policy = Row {
+        attachments: vec![
+            Attachment::Worktree {
+                path: "/work/policy".to_owned(),
+            },
+            branch("policy", None),
+            Attachment::PullRequest(coded),
+        ],
+        ..row("policy")
+    };
+    let mut inbox = holding(vec![group(
+        WIDGETS_GROUP,
+        "acme/widgets",
+        vec![policy, row(SCRATCH)],
+    )]);
+    for query in ["kp#13", "#13"] {
+        let query = query.to_owned();
+        command(&mut inbox, InboxCommand::Search { query });
+        assert_eq!(listed(inbox.view()), ["policy"]);
+    }
+    let tile = tiles(inbox.view()).next().expect("a tile");
+    assert_eq!(tile.lines[0].number.as_deref(), Some("kp#13"));
+    let strip = inbox.view().strip.as_ref().expect("a tile is selected");
+    assert_eq!(strip.number.as_deref(), Some("kp#13"));
+}
+
+const FIX_RETRY: &str = "worktree:/work/0.19/fix_retry";
+
+/// An inbox in which I chose `0.19/fix_retry` in the menu, which nobody answered yet.
+fn adopting() -> InboxState {
+    let mut inbox = with_not_adopted();
+    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
+    let row = RowId::new(FIX_RETRY);
+    command(&mut inbox, InboxCommand::ChooseWorktree { row });
+    inbox
+}
+
+fn answered(inbox: &mut InboxState, outcome: AdoptionOutcome) -> Vec<InboxEvent> {
+    let row = RowId::new(FIX_RETRY);
+    inbox.handle(InboxInput::Adoption { row, outcome }, morning())
+}
+
+/// Review says that `0.19/fix_retry` is a workspace, under the same row.
+fn stated_as_adopted(inbox: &mut InboxState) -> Vec<InboxEvent> {
+    let workspace = Row {
+        adoption: None,
+        ..not_adopted("0.19/fix_retry", "fix/retry", UNREAD)
+    };
+    let rows = vec![
+        aged("main", 1, READ),
+        workspace,
+        not_adopted("notes", "notes", READ),
+    ];
+    let group = group("factory:platform", "platform", rows);
+    inbox.handle(
+        InboxInput::Review(group_changed(SECOND_REVISION, group)),
+        morning(),
+    )
+}
+
+/// What the rest of the app hears when the adopted worktree is selected: it came there by no key and no click of
+/// mine on the list, so nothing is read.
+fn selected_as_adopted() -> [InboxEvent; 2] {
+    let selected = SelectedRow {
+        row: RowId::new(FIX_RETRY),
+        change: Some(ChangeRef {
+            repository: WIDGETS.parse().unwrap(),
+            branch: "fix/retry".to_owned(),
+        }),
+        by: SelectedBy::Itself,
+    };
+    [
+        InboxEvent::ChosenSelected,
+        InboxEvent::Selected(Some(selected)),
+    ]
+}
+
+fn adopting_on_the_line(inbox: &InboxState) -> Vec<String> {
+    let line = inbox.view().groups[0].not_adopted.as_ref();
+    line.expect("a line").adopting.clone()
+}
+
+#[test]
+fn the_line_and_the_menu_say_which_worktree_is_being_adopted_and_it_is_asked_once() {
+    let mut inbox = adopting();
+    assert_eq!(adopting_on_the_line(&inbox), ["0.19/fix_retry"]);
+    assert_eq!(selected(inbox.view()), Some("main"));
+
+    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
+    let menu = inbox.view().not_adopted.as_ref().expect("an open menu");
+    let marked: Vec<bool> = menu.worktrees.iter().map(|it| it.adopting).collect();
+    assert_eq!(marked, [true, false, false]);
+    let row = RowId::new(FIX_RETRY);
+    assert_eq!(
+        command(&mut inbox, InboxCommand::ChooseWorktree { row }),
+        [InboxEvent::MenuLeft]
+    );
+}
+
+#[test]
+fn an_adopted_worktree_is_a_selected_tile_once_both_the_answer_and_the_inbox_say_so() {
+    let mut answer_first = adopting();
+    assert_eq!(answered(&mut answer_first, AdoptionOutcome::Adopted), []);
+    assert_eq!(adopting_on_the_line(&answer_first), ["0.19/fix_retry"]);
+    assert_eq!(stated_as_adopted(&mut answer_first), selected_as_adopted());
+
+    let mut inbox_first = adopting();
+    assert_eq!(stated_as_adopted(&mut inbox_first), []);
+    assert_eq!(
+        answered(&mut inbox_first, AdoptionOutcome::Adopted),
+        selected_as_adopted()
+    );
+
+    for inbox in [answer_first, inbox_first] {
+        assert_eq!(selected(inbox.view()), Some(FIX_RETRY));
+        assert_eq!(adopting_on_the_line(&inbox), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn an_adoption_does_not_take_the_selection_from_a_tile_i_selected_since() {
+    let mut inbox = adopting();
+    let row = RowId::new("main");
+    command(&mut inbox, InboxCommand::SelectRow { row });
+
+    answered(&mut inbox, AdoptionOutcome::Adopted);
+    assert_eq!(stated_as_adopted(&mut inbox), []);
+    assert_eq!(selected(inbox.view()), Some("main"));
+}
+
+/// The toast that `events` say, and nothing else.
+fn said(events: Vec<InboxEvent>) -> Toast {
+    match <[InboxEvent; 1]>::try_from(events) {
+        Ok([InboxEvent::Say(toast)]) => toast,
+        other => panic!("one toast: {other:?}"),
+    }
+}
+
+fn refused(inbox: &mut InboxState, reason: &str) -> Toast {
+    let reason = reason.to_owned();
+    said(answered(inbox, AdoptionOutcome::Refused { reason }))
+}
+
+#[test]
+fn a_refusal_is_said_in_the_words_of_the_daemon_and_the_worktree_stays_in_the_menu() {
+    let mut inbox = adopting();
+    let toast = refused(&mut inbox, "its directory is gone");
+    assert_eq!(toast.tone, ToastTone::Failed);
+    assert_eq!(toast.title, "0.19/fix_retry was not adopted");
+    assert_eq!(toast.reason, "its directory is gone");
+    assert_eq!(toast.button, None);
+    assert_eq!(adopting_on_the_line(&inbox), Vec::<String>::new());
+    assert_eq!(selected(inbox.view()), Some("main"));
+
+    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
+    assert_eq!(in_the_menu(&inbox).0[0], "0.19/fix_retry");
+}
+
+#[test]
+fn a_taken_name_offers_the_command_to_adopt_it_under_another_one() {
+    let mut inbox = adopting();
+    let reason = "the name is taken".to_owned();
+    let toast = said(answered(
+        &mut inbox,
+        AdoptionOutcome::NameTaken {
+            reason: reason.clone(),
+        },
+    ));
+    assert_eq!(toast.reason, reason);
+    let copies = toast.button.map(|button| button.copies);
+    assert_eq!(
+        copies.as_deref(),
+        Some("komrade workspace adopt /work/0.19/fix_retry --name ")
+    );
+}
+
+#[test]
+fn the_copied_command_quotes_a_path_with_a_space() {
+    let mut inbox = listing_all();
+    let spaced = not_adopted("my notes", "notes", READ);
+    let row = RowId::new(&spaced.id);
+    let rows = vec![aged("main", 1, READ), spaced];
+    let platform = group("factory:platform", "platform", rows);
+    inbox.handle(InboxInput::Review(snapshot(vec![platform])), morning());
+    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
+    command(
+        &mut inbox,
+        InboxCommand::ChooseWorktree { row: row.clone() },
+    );
+
+    let reason = "the name is taken".to_owned();
+    let outcome = AdoptionOutcome::NameTaken { reason };
+    let toast = said(inbox.handle(InboxInput::Adoption { row, outcome }, morning()));
+    let copies = toast.button.map(|button| button.copies);
+    assert_eq!(
+        copies.as_deref(),
+        Some("komrade workspace adopt '/work/my notes' --name ")
+    );
+}
+
+#[test]
+fn a_refusal_is_over_when_i_choose_the_worktree_again() {
+    let mut inbox = adopting();
+    let toast = refused(&mut inbox, "no daemon answers");
+    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
+    let row = RowId::new(FIX_RETRY);
+    let again = command(&mut inbox, InboxCommand::ChooseWorktree { row });
+    assert!(again.contains(&InboxEvent::Unsay(toast.about.clone())));
+
+    assert_eq!(refused(&mut inbox, "no daemon answers"), toast);
+}
+
+#[test]
+fn a_refusal_is_over_when_the_inbox_says_that_the_worktree_was_adopted_after_all() {
+    let mut inbox = adopting();
+    let toast = refused(&mut inbox, "no daemon answers");
+    assert_eq!(
+        stated_as_adopted(&mut inbox),
+        [InboxEvent::Unsay(toast.about)]
+    );
+    assert_eq!(selected(inbox.view()), Some("main"));
+}
+
+#[test]
+fn an_adoption_with_a_warning_selects_the_workspace_and_says_the_warning() {
+    let mut inbox = adopting();
+    let warning = "its sessions do not say so yet".to_owned();
+    let outcome = AdoptionOutcome::AdoptedWithWarning {
+        warning: warning.clone(),
+    };
+    let toast = said(answered(&mut inbox, outcome));
+    assert_eq!((toast.tone, toast.reason), (ToastTone::Warning, warning));
+    assert_eq!(stated_as_adopted(&mut inbox), selected_as_adopted());
+    assert_eq!(selected(inbox.view()), Some(FIX_RETRY));
+}
+
+#[test]
+fn escape_is_left_to_others_unless_there_is_a_search_to_close() {
+    let mut inbox = with_not_adopted();
+    assert_eq!(inbox.command_for("escape", Focus::Commands), None);
+    let query = "retry".to_owned();
+    command(&mut inbox, InboxCommand::Search { query });
+    assert_eq!(
+        inbox.command_for("escape", Focus::Commands),
+        Some(InboxCommand::CloseSearch)
+    );
+}
+
+#[test]
+fn a_worktree_that_nobody_was_asked_to_adopt_is_selected_as_it_is() {
+    let mut inbox = adopting();
+    assert_eq!(
+        answered(&mut inbox, AdoptionOutcome::OnlyShown),
+        selected_as_adopted()
+    );
+    let tile = tiles(inbox.view()).find(|tile| tile.selected);
+    assert_eq!(tile.map(|tile| tile.kind), Some(TileKind::NotAdopted));
+}
+
+#[test]
+fn a_menu_goes_with_its_line_when_the_only_worktree_that_the_search_finds_becomes_a_tile() {
+    let mut inbox = with_not_adopted();
+    let query = "retry".to_owned();
+    command(&mut inbox, InboxCommand::Search { query });
+    command(&mut inbox, InboxCommand::KeepSearch);
+    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
+    assert!(inbox.view().not_adopted.is_some());
+
+    let busy = with(
+        not_adopted("0.19/fix_retry", "fix/retry", UNREAD),
+        a_session(),
+    );
+    let rows = vec![
+        aged("main", 1, READ),
+        busy,
+        not_adopted("notes", "notes", READ),
+    ];
+    let platform = group("factory:platform", "platform", rows);
+    let events = inbox.handle(
+        InboxInput::Review(group_changed(SECOND_REVISION, platform)),
+        morning(),
+    );
+    assert!(events.contains(&InboxEvent::MenuLeft), "{events:?}");
+    assert_eq!(line(&inbox), None);
+    assert_eq!(inbox.view().not_adopted, None);
+}
+
+#[test]
+fn enter_chooses_nothing_when_the_worktree_i_was_at_is_gone() {
+    let mut inbox = with_not_adopted();
+    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
+    assert_eq!(in_the_menu(&inbox).1, Some("0.19/fix_retry"));
+
+    stated_as_adopted(&mut inbox);
+    assert_eq!(in_the_menu(&inbox), (vec!["notes"], None));
+    assert_eq!(command(&mut inbox, InboxCommand::ChooseNotAdopted), []);
+
+    command(&mut inbox, InboxCommand::NextNotAdopted);
+    assert_eq!(in_the_menu(&inbox).1, Some("notes"));
+}
+
+#[test]
+fn a_refusal_stays_when_its_factory_is_removed() {
+    let mut inbox = adopting();
+    let toast = refused(&mut inbox, "no daemon answers");
+    let in_no_factory = Row {
+        adoption: None,
+        full_title: None,
+        ..not_adopted("0.19/fix_retry", "fix/retry", UNREAD)
+    };
+    let rows = vec![aged("main", 1, READ), in_no_factory];
+    let project = group("factory:platform", "platform", rows);
+    let events = inbox.handle(
+        InboxInput::Review(group_changed(SECOND_REVISION, project)),
+        morning(),
+    );
+    assert!(
+        !events.contains(&InboxEvent::Unsay(toast.about)),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn escape_closes_display_options_before_the_search_wherever_the_keys_are() {
+    let mut inbox = with_not_adopted();
+    command(&mut inbox, InboxCommand::OpenSearch);
+    command(&mut inbox, InboxCommand::ToggleDisplayOptions);
+    for focus in [Focus::Commands, Focus::Text] {
+        assert_eq!(
+            inbox.command_for("escape", focus),
+            Some(InboxCommand::ToggleDisplayOptions)
+        );
+    }
+    command(&mut inbox, InboxCommand::ToggleDisplayOptions);
+    assert_eq!(
+        inbox.command_for("escape", Focus::Text),
+        Some(InboxCommand::CloseSearch)
+    );
 }

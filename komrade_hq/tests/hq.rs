@@ -9,7 +9,7 @@ use komrade_hq_change::{
 use komrade_hq_inbox::{DisplayOptions, Filter, InboxCommand, InboxEvent, SelectedRow};
 use komrade_hq_shell::{
     ChangeRef, Connection, FilePath, Focus, Refreshing, Refusal, RowId, SelectedBy, ShellCommand,
-    ShellInput, Timestamp, UnreadCounts,
+    ShellInput, Timestamp, ToastCommand, UnreadCounts,
 };
 
 fn morning() -> Timestamp {
@@ -141,6 +141,14 @@ fn the_search_field_of_the_inbox_takes_the_keys_and_gives_them_back() {
     assert_eq!(
         route(Event::Inbox(InboxEvent::SearchLeft)),
         [Routed::Shell(ShellInput::Focused(Focus::Commands))]
+    );
+    assert_eq!(
+        route(Event::Inbox(InboxEvent::MenuEntered)),
+        [Routed::Shell(ShellInput::Focused(Focus::Menu))]
+    );
+    assert_eq!(
+        route(Event::Inbox(InboxEvent::MenuLeft)),
+        [Routed::Shell(ShellInput::MenuLeft)]
     );
 }
 
@@ -281,8 +289,14 @@ fn every_pull_request_of_the_fixtures_has_files_that_read_and_no_other_row_has()
         .inbox
         .groups
         .iter()
-        .flat_map(|group| group.rows())
-        .map(|row| (row.id.clone(), row.number.is_some()))
+        .flat_map(|group| group.tiles())
+        .flat_map(|tile| match tile.lines.as_slice() {
+            [] => vec![(tile.id.clone(), false)],
+            lines => lines
+                .iter()
+                .map(|line| (line.id.clone(), line.number.is_some()))
+                .collect(),
+        })
         .collect();
     for (row, has_pull_request) in &rows {
         in_the_inbox(&mut hq, InboxCommand::SelectRow { row: row.clone() });
@@ -463,9 +477,9 @@ fn t_on_a_row_with_a_session_opens_that_session() {
         .inbox
         .groups
         .iter()
-        .flat_map(|group| group.rows())
+        .flat_map(|group| group.tiles())
         .find(|row| row.session.is_some())
-        .map(|row| (row.id.clone(), row.session.clone()))
+        .map(|row| (row.id.clone(), row.session.as_ref().map(|it| it.id.clone())))
         .expect("a row of the fixtures has a session");
     let (row, session) = in_session;
     hq.handle(
@@ -568,7 +582,7 @@ fn an_unread_change_is_marked_read_once_at_the_head_that_counts_when_i_select_it
         .inbox
         .groups
         .iter()
-        .flat_map(|group| group.rows())
+        .flat_map(|group| group.tiles())
         .find(|row| row.selected)
         .map(|row| row.id.clone())
         .and_then(|row| {
@@ -689,4 +703,155 @@ fn hiding_the_file_tree_and_showing_every_file_keep_every_setting_and_a_window_s
     };
     assert_eq!(files.options, chosen);
     assert!(files.code.whole().is_some());
+}
+
+#[test]
+fn a_worktree_that_i_choose_is_adopted_and_selecting_it_then_reads_nothing() {
+    let mut hq = Hq::new();
+    let now = komrade_hq_inbox::fixtures::as_of();
+    hq.handle(Input::Review(komrade_hq::hq::fixtures::snapshot()), now);
+    let mut press = |key: &str| {
+        let command = hq.command_for(key).expect("the key runs a command");
+        hq.handle(Input::Command(command), now)
+    };
+    press("u");
+    let asked = press("enter");
+    let [Effect::AdoptWorktree { row, directory }] = asked.as_slice() else {
+        panic!("the worktree is adopted, and nothing else: {asked:?}");
+    };
+    assert!(directory.starts_with("/work/platform/"), "{directory}");
+    assert_eq!(hq.focus(), Focus::Commands);
+
+    let effects = hq.handle(
+        Input::Adoption {
+            row: row.clone(),
+            outcome: komrade_hq_inbox::AdoptionOutcome::OnlyShown,
+        },
+        now,
+    );
+    assert!(effects.contains(&Effect::ShowSelected), "{effects:?}");
+    let reads = |effect: &Effect| matches!(effect, Effect::MarkRead { .. });
+    assert!(!effects.iter().any(reads), "{effects:?}");
+}
+
+#[test]
+fn a_workspace_of_two_repositories_marks_the_one_read_that_it_is_at_and_the_other_when_i_go_there()
+{
+    const HEAD: &str = "1111111111111111111111111111111111111111";
+    let mut hq = Hq::new();
+    let now = komrade_hq_inbox::fixtures::as_of();
+    hq.handle(Input::Review(fixtures::snapshot()), now);
+    let view = hq.view().inbox.clone();
+    let mut tiles = view.groups.iter().flat_map(|group| group.tiles());
+    let workspace = tiles
+        .find(|tile| tile.lines.len() == 2)
+        .expect("a workspace of two repositories");
+    let named = komrade_hq_inbox::fixtures::changes();
+    let change_of = |row: &RowId| {
+        let mut named = named.iter();
+        let named = named.find(|named| named.row == *row);
+        named.expect("a repository names a change").change.clone()
+    };
+    let changes: Vec<ChangeRef> = workspace
+        .lines
+        .iter()
+        .map(|line| change_of(&line.id))
+        .collect();
+    let row = workspace.id.clone();
+    for change in &changes {
+        let message = unread_at(HEAD, HEAD);
+        let change = change.clone();
+        let said = hq.handle(Input::Change { change, message }, now);
+        assert_eq!(said, [], "nobody opened it");
+    }
+
+    let mut read_by = |command: InboxCommand| -> Vec<ChangeRef> {
+        let effects = hq.handle(Input::Command(Command::Inbox(command)), now);
+        let read = effects.into_iter().filter_map(|effect| match effect {
+            Effect::MarkRead { change, .. } => Some(change),
+            _ => None,
+        });
+        read.collect()
+    };
+    let first = read_by(InboxCommand::SelectRow { row: row.clone() });
+    let again = read_by(InboxCommand::SelectRow { row });
+    let second = read_by(InboxCommand::NextRepository);
+
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert_eq!(again, []);
+    assert_eq!(second.len(), 1, "{second:?}");
+    assert_ne!(first, second);
+    assert!(changes.contains(&first[0]) && changes.contains(&second[0]));
+}
+
+/// A window over the fixtures with the toast of a refused adoption, and the row that was refused.
+fn with_a_refusal() -> (Hq, RowId) {
+    let mut hq = over_the_fixtures();
+    press(&mut hq, "u");
+    let asked = press(&mut hq, "enter");
+    let [Effect::AdoptWorktree { row, .. }] = asked.as_slice() else {
+        panic!("the worktree is adopted, and nothing else: {asked:?}");
+    };
+    let row = row.clone();
+    refuse(&mut hq, &row);
+    (hq, row)
+}
+
+fn refuse(hq: &mut Hq, row: &RowId) {
+    let outcome = fixtures::Adopting::Refused.outcome().expect("a refusal");
+    let row = row.clone();
+    assert_eq!(hq.handle(Input::Adoption { row, outcome }, morning()), []);
+}
+
+fn press(hq: &mut Hq, key: &str) -> Vec<Effect> {
+    let command = hq.command_for(key).expect("the key runs a command");
+    hq.handle(Input::Command(command), morning())
+}
+
+#[test]
+fn escape_closes_a_menu_and_the_search_before_it_dismisses_a_toast() {
+    let (mut hq, _) = with_a_refusal();
+    assert_eq!(hq.focus(), Focus::Commands, "a toast takes no keys");
+
+    press(&mut hq, "u");
+    press(&mut hq, "escape");
+    assert_eq!(hq.view().inbox.not_adopted, None);
+    assert_eq!(hq.view().toasts.len(), 1);
+
+    let options = Command::Inbox(InboxCommand::ToggleDisplayOptions);
+    hq.handle(Input::Command(options), morning());
+    press(&mut hq, "escape");
+    assert!(!hq.view().inbox.display.open);
+    assert_eq!(hq.view().toasts.len(), 1);
+
+    press(&mut hq, "/");
+    press(&mut hq, "escape");
+    assert_eq!(hq.view().inbox.search, None);
+    assert_eq!(hq.view().toasts.len(), 1);
+
+    press(&mut hq, "escape");
+    assert_eq!(hq.view().toasts, []);
+    assert_eq!(hq.command_for("escape"), None);
+}
+
+#[test]
+fn the_button_of_a_refusal_copies_its_command_and_a_second_refusal_takes_its_place() {
+    let (mut hq, row) = with_a_refusal();
+    let shown = hq.view().toasts[0].clone();
+    let copy = Command::Shell(ShellCommand::Toast {
+        id: shown.id,
+        command: ToastCommand::Copy,
+    });
+    let text = shown.toast.button.expect("a button").copies;
+    assert_eq!(
+        hq.handle(Input::Command(copy), morning()),
+        [Effect::Copy { text }]
+    );
+
+    let again = InboxCommand::ChooseWorktree { row: row.clone() };
+    press(&mut hq, "u");
+    hq.handle(Input::Command(Command::Inbox(again)), morning());
+    assert_eq!(hq.view().toasts, [], "it is tried again");
+    refuse(&mut hq, &row);
+    assert_eq!(hq.view().toasts.len(), 1);
 }

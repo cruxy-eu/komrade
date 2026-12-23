@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use gpui::{Div, FontWeight, IntoElement, div, prelude::*, px};
+use gpui::{Div, FontWeight, IntoElement, SharedString, div, prelude::*, px};
 use komrade_hq_theme::bits::{prop, toned_prop};
 use komrade_hq_theme::{Icon, Theme};
 use komrade_review_api::Concern;
@@ -10,7 +10,7 @@ use komrade_review_api::Concern;
 use super::Run;
 use super::list::{checks_icon, row_icon};
 use crate::state::InboxCommand;
-use crate::view::{ChecksMark, ChecksView, Strip};
+use crate::view::{ChecksMark, ChecksView, Strip, StripChoice};
 use crate::words;
 
 /// The strip of the selected row, or an empty one while no row is selected.
@@ -30,13 +30,21 @@ pub fn strip(strip: Option<&Strip>, theme: &Theme, run: &Run) -> impl IntoElemen
     let Some(strip) = strip else {
         return bar;
     };
+    let is_one_of_several = !strip.switch.is_empty();
     bar.children(row_icon(strip.icon, theme))
-        .children(strip.number.map(|number| {
-            div()
-                .flex_none()
-                .text_color(theme.muted)
-                .child(format!("#{number}"))
-        }))
+        .children(is_one_of_several.then(|| switch(&strip.switch, theme, run)))
+        .children(
+            strip
+                .number
+                .as_ref()
+                .filter(|_| !is_one_of_several)
+                .map(|number| {
+                    div()
+                        .flex_none()
+                        .text_color(theme.muted)
+                        .child(number.clone())
+                }),
+        )
         .child(
             div()
                 .min_w_0()
@@ -108,13 +116,45 @@ pub fn strip(strip: Option<&Strip>, theme: &Theme, run: &Run) -> impl IntoElemen
         }))
         .children(strip.worktree.as_ref().map(|worktree| {
             div()
-                .ml_auto()
+                // It gets the room that is left, so the title is not cut off for it.
+                .flex_1()
                 .min_w_0()
+                .text_right()
                 .truncate()
                 .font_family(theme.mono.clone())
                 .text_size(theme.fine_size)
                 .text_color(theme.faint)
                 .child(worktree.clone())
+        }))
+}
+
+/// The repositories of the tile, to choose the one that is shown.
+fn switch(choices: &[StripChoice], theme: &Theme, run: &Run) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .border_1()
+        .border_color(theme.line_2)
+        .rounded(px(6.))
+        .overflow_hidden()
+        .children(choices.iter().map(|choice| {
+            let run = Rc::clone(run);
+            let row = choice.row.clone();
+            div()
+                .id(SharedString::from(format!("switch:{}", choice.row)))
+                .px(px(10.))
+                .py(px(3.))
+                .text_size(theme.small_size)
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .map(|this| match choice.opened {
+                    true => this.bg(theme.select).text_color(theme.text),
+                    false => this.text_color(theme.muted),
+                })
+                .on_click(move |_, window, cx| {
+                    run(InboxCommand::SelectRow { row: row.clone() }, window, cx);
+                })
+                .child(choice.label.clone())
         }))
 }
 
