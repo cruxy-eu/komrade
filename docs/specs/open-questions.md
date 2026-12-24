@@ -169,23 +169,10 @@ Two places are on the table, and neither is chosen:
 It only matters at [step 19](plan.md#19-fetching-ahead), which builds fetching ahead, and no step before it waits for the answer.
 Until then the specs call the setting `fetch_ahead`, and name no table for it.
 
-#### Waking the overview for local heads
-
-Following the inbox does not wake the daemon's overview: that is [settled](#by-tom), from the data-flow page.
-It was settled before a local head meant anything.
-Since 2026-12-07 a change has a [local head](domains/changes.md#heads), which its source states when the overview says that its data changed, and the [order of the list](domains/hq.md#the-inbox-list) hangs on the same statements.
-An agent's commit does not wake the overview, and the overview rests while nothing reads it.
-So with HQ open and no session picker, an agent's commit shows late: its item stays read, and stays where it is in the list, until something reads the overview.
-
-Should following the inbox wake the overview, or keep it awake?
-
-No recommendation is written yet.
-[The page on changes and items](changes-and-items.html) marks it as worth asking again, and nothing in steps 29, 17 and 30 waits for the answer: they are as current as the overview, and the inbox says as of when.
-
 #### The session of a pull request
 
 Settled: the sessions are attached to the row of their worktree.
-The daemon states the worktrees and sessions that its overview knows as [rows](domains/changes.md#what-the-workspaces-state), and review follows that source.
+The daemon states the workspaces, the worktrees that nobody adopted and their sessions as [rows](domains/changes.md#what-the-workspaces-state), and review follows that source.
 With [the features of phase A](plan.md#a5-the-feature-and-the-host), `workspaces` states the rows and `sessions` the sessions under them, and `T` opens the session.
 Nothing reads the git state of a worktree for it.
 
@@ -405,7 +392,7 @@ These were put to Tom while the specs were written, or came from him.
 | A branch with no pull request shows its diff: the commits that the clone on this machine has, fetched into review's own clone when I select its row and when I refresh, against the base that its row states. This revises "nothing reads the git state of a worktree" and "what is not pushed is not seen": review reads commits, in the git directory of a clone, when I look. It reads no working tree and writes nothing into a clone of mine. As settled then, such a change was never unread, and a pull request took over once there was one: Tom revised both on 2026-12-07, see the rows on the heads of a change and on the follow of a change, below. | LGTM on [the data-flow page](review-data-flow.html), 2026-12-04: choice E. It is the only way a repository that no forge knows shows a diff. | [A branch with no pull request](domains/changes.md#a-branch-with-no-pull-request), [step 22](plan.md#22-a-branch-with-no-pull-request) |
 | GitHub is asked on events alone, with no timer: when HQ opens, when its window comes to the front, when a change gets its first follower and when I refresh. What it said goes stale in between, and the inbox says as of when. | LGTM on [the data-flow page](review-data-flow.html), 2026-12-04: choice F. It is "only while I look", and one that asks at an interval or is told fits behind the same contract later. | [GitHub's feed](domains/changes.md#githubs-feed) |
 | `review.pull_request_limit` is set in `[review]` of the global configuration, which the daemon reads when it starts. HQ does not know it. Where `fetch_ahead` is set is [open](#where-fetch_ahead-is-set). | LGTM on [the data-flow page](review-data-flow.html), 2026-12-04: choice G. The daemon does the work, so the daemon holds the number. | [Configuration](architecture/README.md#configuration) |
-| Following the inbox does not wake the daemon's overview. The rows of the sessions are as current as the overview, and the inbox says as of when. Local heads and the order of the list hang on the overview since 2026-12-07, so this is [worth asking again](#waking-the-overview-for-local-heads). | LGTM on [the data-flow page](review-data-flow.html), 2026-12-04: choice H. A session that tells the daemon that it started can wake the same stream later. | [The sources of the inbox](domains/changes.md#the-sources-of-the-inbox) |
+| Following the inbox does not wake the daemon's overview. The inbox says as of when its rows are. Since [step A6](plan.md#a6-the-clients) the local heads and the order of the list do not hang on the overview: [the machine watches the branches](domains/changes.md#what-wakes-the-rows). | LGTM on [the data-flow page](review-data-flow.html), 2026-12-04: choice H. A session that tells the daemon that it started can wake the same stream later. | [The sources of the inbox](domains/changes.md#the-sources-of-the-inbox) |
 | The pull requests that ask for my review are the ones that name me, and not the ones that name a team I am in. | LGTM on [the data-flow page](review-data-flow.html), 2026-12-04: choice I. A team request is for whoever takes it. | [GitHub's feed](domains/changes.md#githubs-feed) |
 | The last delivery of each forge is kept in the workspace, and the next run of the daemon starts from it. The rows of a source are not kept: a source states them again. | LGTM on [the data-flow page](review-data-flow.html), 2026-12-04: choice J. With GitHub down, the inbox is what GitHub last said. | [The feed](domains/changes.md#the-feed), [step 16](plan.md#what-is-built) |
 | Read and unread are kept by review, and new commits alone make a change unread. What others write on a forge and a check that turns red do not. | LGTM on [the data-flow page](review-data-flow.html), 2026-12-04: choice K. It works with no forge, and a forge's notifications say nothing of what I did myself. | [Read mark](domains/reviewing.md#read-mark) |

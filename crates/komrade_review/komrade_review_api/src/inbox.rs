@@ -187,6 +187,25 @@ pub enum Unread {
     Local,
 }
 
+/// Where the worktree of a row is next to the pull request that merged its branch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CheckoutAt {
+    /// At the commit that was merged: nothing of it is lost with the worktree.
+    MergedCommit,
+    /// At another one. It can hold commits that nobody merged.
+    AnotherCommit,
+}
+
+/// What a merged pull request is called, and where it went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergedDetails {
+    pub title: String,
+    /// The branch it was merged into.
+    pub base: String,
+    pub url: String,
+}
+
 /// Something a row is about. A row needs none, and may have several, of any kind.
 ///
 /// With `serde`, its `kind` key names it: `{ "kind": "worktree", "path": "/work/widgets/one" }`.
@@ -213,6 +232,17 @@ pub enum Attachment {
     },
     /// What a forge says of a pull request.
     PullRequest(PullRequest),
+    /// The pull request that merged the row's branch, on a row with a worktree and no open pull request alone.
+    MergedPullRequest {
+        number: u64,
+        /// The code of its repository, when a factory gives it one. No key when there is none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<RepositoryCode>,
+        checkout: CheckoutAt,
+        /// No key while its forge has not said it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        details: Option<MergedDetails>,
+    },
     /// The place of the row's branch in its stack: `1` of `4` is the branch nearest to the trunk.
     /// A branch that is in no stack has none.
     Stack {

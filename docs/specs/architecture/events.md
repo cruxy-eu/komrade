@@ -81,6 +81,8 @@ What happened to a change:
 | `ChangeMoved` | The change, which head, its commit, and when. | One of its [heads](../domains/changes.md#heads) is another commit. | Local: a source states another head commit for its branch. Pushed: a delivery names another head for its pull request. | The inbox writes the read state of its item again, in each inbox that is followed for that head, and when it moved. In the same step review works out unread for that head, and asks its clones for the commit: at once when the change is followed, and ahead from [step 19](../plan.md#19-fetching-ahead). |
 | `PullRequestChanged` | The change, the number or none, and when. | What its forge says of its pull request changed: one came, it went, it is another one, or its title, its checks or its base changed. | A delivery. "When" is what the forge says: `updated_at`. | The inbox attaches it again, with its checks. In the same step review tells the followers of the change, and hands the feed the set to look at. |
 | `PullRequestMerged` | The change, the number, the commit its head was at, and when. | A pull request of it was merged. | The feed says what was merged from the branches that checkouts have, or from the one that someone asked about, and review did not know of this one. Once for each. "When" is the moment of the merge. | Nobody yet. Later the workspaces, over the bus: a branch that was merged at the commit it is at is [safe to archive](../domains/workspaces.md#the-life-of-a-workspace). Whoever starts, or lost an event, reads every known merge from review. |
+| `MergeDescribed` | The change and the number. | The title, the base and the address of a merged pull request are known now. | The feed says them of a merge that was kept without them. | The inbox. |
+| `UnmergedChanged` | The change. | Another pull request of its branch, one that was not merged, was opened or closed next to the merged ones. | The feed says it of a branch that a merge is known of. | The inbox: the row of the branch names the merged one, or does not any more. |
 | `ChangeLeft` | The change. | The change is not known any more: no checkout has its branch, and no forge has an open pull request of it. | A statement or a delivery that no longer holds it. | The inbox takes its item, and takes it out of the stacks. In the same step review tells its followers `left`, and notes the moment: `review.keep_marks` counts from it. |
 | `BaseChanged` | The change, and its base. | It is compared with another branch now, so a stack may have moved. | A forge points a pull request at another base, as it does when the one below merges. Or a source states another base. | The inbox hangs the stacks again. |
 | `ForgeStatusChanged` | The host, and its status. | How current a forge is changed: it delivered, or it could not be asked, and why. | A delivery, a failure of the feed, or what the archive kept. | The inbox writes its list of sources again: `GitHub · as of 14:02`. |
@@ -110,7 +112,7 @@ What I decided:
 - **`ChangeMoved` names the head as a value**: local or pushed.
   A listener that does not care matches once, and a third kind of head, on another machine, would be a value and no new event.
 - **An event arrives with the [step](../plan.md) that builds what it says.**
-  `ChangeAppeared`, `ChangeMoved`, `PullRequestChanged`, `PullRequestMerged` and `ChangeLeft` are built.
+  `ChangeAppeared`, `ChangeMoved`, `PullRequestChanged`, `PullRequestMerged`, `MergeDescribed`, `UnmergedChanged` and `ChangeLeft` are built.
   `BaseChanged` and `ForgeStatusChanged` come with step 29, `ChangeRead`, `ChangeMarkedUnread`, `HeadFetched` and the local head of `ChangeMoved` with step 17, the events of the seen mark and the viewed mark with step 18, and `ChangeReviewed` with step 23.
 
 ## An event inside a feature
@@ -172,7 +174,7 @@ flowchart LR
   The app listens to no event of the daemon: it follows streams.
 
 Today what review shows does not come over the bus: a source of rows and the feed of a forge are contracts, streams that the edge follows.
-`komrade_daemon` fills the first as its `CheckoutReporter`, with the workspaces of the tree it is told and the worktrees and sessions that its overview knows: one statement, which review's server reads twice, as the branches for review and as the rows for the inbox.
+`komrade_daemon` fills the first as its `CheckoutReporter`, with the workspaces and worktrees of the tree it is told, the sessions, and what only its overview knows: one statement, which review's server reads twice, as the branches for review and as the rows for the inbox.
 In the target, `workspaces` states the tree of each factory as its events, and `sessions` the sessions of each machine, and the host's `match` maps them into the inputs of review and of the inbox, so no feature names another: see [the routes](#the-routes).
 
 Whatever states something states the whole of it, with its moment.

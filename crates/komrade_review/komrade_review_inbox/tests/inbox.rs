@@ -7,14 +7,16 @@
 )]
 mod common;
 
-use common::{DEFAULT_BRANCH, Desk, Outline, Scene};
+use common::{DEFAULT_BRANCH, Desk, HEAD, Outline, Scene};
 use komrade_kernel::{Repository, RepositoryCode, SessionId};
 use komrade_review::{
-    BranchName, Concern, Delivery, FeedError, ForgeHost, ForgeStack, Input, PullRequestSummary,
-    Review, ReviewConfig, ReviewEvent, SourceId, SourceStatus,
+    BranchName, CommitId, Concern, Delivery, FeedError, FetchSource, ForgeHost, ForgeStack, Input,
+    LocalHead, MergedBranch, MergedPullRequest, MergesFound, PullRequestNumber, PullRequestSummary,
+    Review, ReviewConfig, ReviewEvent, SourceId, SourceStatus, Unmerged,
 };
 use komrade_review_inbox::{
-    Adoption, Attachment, GroupId, InboxProjection, RowId, StatedGroup, StatedRow,
+    Adoption, Attachment, CheckoutAt, GroupId, Inbox, InboxProjection, RowId, StatedGroup,
+    StatedRow,
 };
 
 #[test]
@@ -984,6 +986,117 @@ acme/widgets (project:widgets)
   feature/one | worktree /work/widgets/feature/one | branch feature/one
 "
     );
+}
+
+#[test]
+fn a_row_names_the_pull_request_that_merged_its_branch_and_whether_it_is_at_that_commit() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let at_commit = |branch: &str, commit: &str| StatedRow {
+        head: Some(LocalHead {
+            commit: CommitId::new(commit).unwrap(),
+            at: scene.at(0),
+            source: FetchSource {
+                address: "/work/widgets/.git".into(),
+                head_ref: format!("refs/heads/{branch}"),
+            },
+        }),
+        ..scene.worktree(&widgets, branch)
+    };
+    let worked_on = "2222222222222222222222222222222222222222";
+    let mut desk = Scene::desk();
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(
+            0,
+            vec![
+                at_commit("merged", HEAD),
+                at_commit("worked-on", worked_on),
+                at_commit("reopened", HEAD),
+                at_commit("of-a-colleague", HEAD),
+                at_commit("given-up", HEAD),
+                at_commit("merged-again", HEAD),
+            ],
+        ),
+        scene.at(0),
+    );
+    desk.handle(
+        Input::Delivered(scene.delivery(vec![scene.pull_request(
+            &widgets,
+            4,
+            "reopened",
+            DEFAULT_BRANCH,
+        )])),
+        scene.at(1),
+    );
+
+    let merged = |number: u64, branch: &str| MergedBranch {
+        change: scene.change(&widgets, branch),
+        pull_requests: vec![MergedPullRequest {
+            number: PullRequestNumber::new(number).unwrap(),
+            head: CommitId::new(HEAD).unwrap(),
+            at: scene.at(1),
+            details: None,
+        }],
+        unmerged: None,
+    };
+    let next_to = |unmerged, merged| MergedBranch {
+        unmerged: Some(unmerged),
+        ..merged
+    };
+    let closed = |number| Unmerged::Closed(PullRequestNumber::new(number).unwrap());
+    let mut merged_again = next_to(closed(8), merged(7, "merged-again"));
+    merged_again.pull_requests.push(MergedPullRequest {
+        number: PullRequestNumber::new(9).unwrap(),
+        head: CommitId::new(worked_on).unwrap(),
+        at: scene.at(1),
+        details: None,
+    });
+    let found = MergesFound {
+        host: Scene::host(),
+        branches: vec![
+            merged(1, "merged"),
+            merged(2, "worked-on"),
+            merged(3, "reopened"),
+            next_to(Unmerged::Open, merged(5, "of-a-colleague")),
+            next_to(closed(7), merged(6, "given-up")),
+            merged_again,
+        ],
+    };
+    desk.handle(Input::MergesFound(found), scene.at(2));
+
+    assert_eq!(
+        merges_in(desk.inbox()),
+        [
+            ("merged", 1, CheckoutAt::MergedCommit),
+            ("worked-on", 2, CheckoutAt::AnotherCommit),
+            ("merged-again", 9, CheckoutAt::MergedCommit),
+        ],
+        "the others have an open one, or a newer one that was closed"
+    );
+
+    let closed_since = MergesFound {
+        host: Scene::host(),
+        branches: vec![next_to(closed(4), merged(5, "of-a-colleague"))],
+    };
+    desk.handle(Input::MergesFound(closed_since), scene.at(3));
+    assert!(merges_in(desk.inbox()).contains(&("of-a-colleague", 5, CheckoutAt::MergedCommit)));
+}
+
+/// The title of each row whose branch was merged, with the pull request and where its checkout is.
+fn merges_in(inbox: &Inbox) -> Vec<(&str, u64, CheckoutAt)> {
+    inbox
+        .rows()
+        .flat_map(|row| {
+            let numbers = row.attachments.iter().filter_map(|it| match it {
+                Attachment::MergedPullRequest {
+                    number, checkout, ..
+                } => Some((number.get(), *checkout)),
+                _ => None,
+            });
+            numbers.map(|(number, checkout)| (row.title.as_str(), number, checkout))
+        })
+        .collect()
 }
 
 #[test]

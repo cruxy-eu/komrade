@@ -154,6 +154,7 @@ impl MemoryFeed {
             .map(|change| MergedBranch {
                 change: change.clone(),
                 pull_requests: forge.merged.get(change).cloned().unwrap_or_default(),
+                unmerged: None,
             })
             .collect();
         self.shared.delivered.push(Ok(FeedNews::Merges(MergesFound {
@@ -221,6 +222,7 @@ impl PullRequestFeed for MemoryFeed {
         Ok(MergedBranch {
             change,
             pull_requests,
+            unmerged: None,
         })
     }
 

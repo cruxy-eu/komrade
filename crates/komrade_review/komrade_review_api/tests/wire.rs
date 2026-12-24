@@ -9,9 +9,9 @@ use komrade_control_api::{
 };
 use komrade_kernel::{Repository, SessionId};
 use komrade_review_api::{
-    Adoption, Attachment, Checks, Concern, CountedInbox, ForgeError, Group, Inbox, InboxChange,
-    InboxName, MarkError, MarkRead, MarkUnread, PullRequest, ReadState, Refresh, RefreshError,
-    Review, ReviewOperation, Row, Source, SourceStatus, Timestamp, Unread,
+    Adoption, Attachment, CheckoutAt, Checks, Concern, CountedInbox, ForgeError, Group, Inbox,
+    InboxChange, InboxName, MarkError, MarkRead, MarkUnread, MergedDetails, PullRequest, ReadState,
+    Refresh, RefreshError, Review, ReviewOperation, Row, Source, SourceStatus, Timestamp, Unread,
 };
 use serde_json::{Value, json};
 
@@ -565,6 +565,53 @@ fn an_attachment_of_a_kind_that_is_not_known_reads_as_unknown_and_its_row_stays(
             },
         ]
     );
+}
+
+#[test]
+fn a_merged_pull_request_says_where_the_worktree_is_next_to_it_and_what_is_known_of_it() {
+    let bare = Attachment::MergedPullRequest {
+        number: 12,
+        code: None,
+        checkout: CheckoutAt::AnotherCommit,
+        details: None,
+    };
+    let whole = Attachment::MergedPullRequest {
+        number: 12,
+        code: Some("wd".parse().unwrap()),
+        checkout: CheckoutAt::MergedCommit,
+        details: Some(MergedDetails {
+            title: "add login".into(),
+            base: "main".into(),
+            url: "https://example.com/acme/widgets/pull/12".into(),
+        }),
+    };
+
+    for (attachment, json) in [
+        (
+            bare,
+            json!({ "kind": "merged-pull-request", "number": 12, "checkout": "another-commit" }),
+        ),
+        (
+            whole,
+            json!({
+                "kind": "merged-pull-request",
+                "number": 12,
+                "code": "wd",
+                "checkout": "merged-commit",
+                "details": {
+                    "title": "add login",
+                    "base": "main",
+                    "url": "https://example.com/acme/widgets/pull/12",
+                },
+            }),
+        ),
+    ] {
+        assert_eq!(serde_json::to_value(&attachment).unwrap(), json);
+        assert_eq!(
+            serde_json::from_value::<Attachment>(json).unwrap(),
+            attachment
+        );
+    }
 }
 
 #[test]

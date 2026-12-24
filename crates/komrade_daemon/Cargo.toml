@@ -39,8 +39,9 @@ komrade_workspaces.workspace = true
 komrade_workspaces_api.workspace = true
 komrade_workspaces_server.workspace = true
 rand.workspace = true
+rustix.workspace = true
 futures.workspace = true
-backon.workspace = true
+backon = { workspace = true, features = ["tokio-sleep"] }
 exn.workspace = true
 thiserror.workspace = true
 serde.workspace = true

@@ -180,6 +180,7 @@ impl ReviewServer {
             counted: BTreeMap::new(),
             followers: 0,
             inbox_followers: BTreeMap::new(),
+            rows_followed_by: 0,
             messages: messages.downgrade(),
         };
         tokio::spawn(task.run(inbox));
@@ -381,6 +382,8 @@ struct Task<C> {
     followers: u32,
     /// How many follow the inbox for each head that counts.
     inbox_followers: BTreeMap<ChangeHead, u32>,
+    /// How many followed either when the sources of rows were last told that someone looks, or that nobody does.
+    rows_followed_by: u32,
     /// Where what the clones answer comes back to this task. The task holds no handle of its own,
     /// so it ends when the last handle of review is gone.
     messages: mpsc::WeakUnboundedSender<Message>,
@@ -412,6 +415,11 @@ impl<C: ReviewContext> Task<C> {
                     continue;
                 }
                 Message::Request(request, answer) => {
+                    if matches!(request, Request::Refresh { .. }) {
+                        for rows in self.context.row_sources().values() {
+                            rows.source.read_again().await;
+                        }
+                    }
                     let id = self.next_request_id();
                     self.pending.insert(id, answer);
                     Input::Requested { id, request }
@@ -497,6 +505,14 @@ impl<C: ReviewContext> Task<C> {
             .fold(self.followers, |all, followers| {
                 all.saturating_add(*followers)
             });
+        let followed_before = std::mem::replace(&mut self.rows_followed_by, followers);
+        for rows in self.context.row_sources().values() {
+            match (followed_before, followers) {
+                (0, 1..) => rows.source.work().await,
+                (1.., 0) => rows.source.rest().await,
+                _ => {}
+            }
+        }
         self.handle(Input::FollowersChanged { followers }).await;
     }
 

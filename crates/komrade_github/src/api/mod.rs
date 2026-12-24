@@ -132,6 +132,10 @@ pub struct MergedBranch {
     /// The default branch of its repository, when it has one.
     pub default_branch: Option<String>,
     pub pull_requests: Vec<MergedPullRequest>,
+    /// The numbers of the open ones from the branch.
+    pub open: Vec<u64>,
+    /// The numbers of the newest ones that were closed and not merged.
+    pub closed: Vec<u64>,
 }
 
 /// One pull request that was merged.
@@ -144,6 +148,10 @@ pub struct MergedPullRequest {
     /// to after the merge was seen, on public repositories, and is not documented.
     pub head_commit: String,
     pub merged_at: DateTime<Utc>,
+    pub title: String,
+    /// The branch it was merged into.
+    pub base: String,
+    pub url: String,
 }
 
 /// One open pull request, as GitHub has it now.

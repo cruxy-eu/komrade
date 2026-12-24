@@ -17,7 +17,7 @@ use crate::forge::KnownPullRequests;
 use crate::marks::{ChangeMarks, CommitsSince, ReadState, SinceMark};
 use crate::pull_request::{
     Delivery, MergedAt, MergedBranch, MergedPullRequest, MergesFound, PullRequestId,
-    PullRequestSummary,
+    PullRequestSummary, Unmerged,
 };
 use crate::request::{Answer, MarkError, RefreshError, Request, RequestId};
 use crate::source::{Source, SourceStatus};
@@ -237,6 +237,9 @@ pub struct Review {
     looked_at: BTreeMap<ForgeHost, BTreeSet<PullRequestId>>,
     /// The branches that the feed of each forge was last told to look for merges of.
     looked_for: BTreeMap<ForgeHost, BTreeSet<ChangeId>>,
+    /// The changes whose forge said in this run what was merged from their branch, as long as nothing says that it may
+    /// be another answer now.
+    answered: BTreeSet<ChangeId>,
     /// Who waits for their forge to say whether a commit was merged: the change and the commit that they asked about.
     ask_merged: BTreeMap<RequestId, (ChangeId, CommitId)>,
     /// The changes review knows: what its events are about.
@@ -356,6 +359,7 @@ impl Review {
             counted: BTreeMap::new(),
             looked_at: BTreeMap::new(),
             looked_for: BTreeMap::new(),
+            answered: BTreeSet::new(),
             ask_merged: BTreeMap::new(),
             changes: KnownChanges::default(),
             contents: BTreeMap::new(),
@@ -389,6 +393,13 @@ impl Review {
                 host,
                 pull_requests,
             }) => {
+                // How an open one ends is asked once it is gone.
+                for open in pull_requests.iter().filter(|it| !it.from_fork) {
+                    self.answered.remove(&ChangeId {
+                        repository: open.repository.clone(),
+                        branch: open.head.clone(),
+                    });
+                }
                 self.told_by(&host, &mut outputs, |known| {
                     known.delivered(pull_requests, now);
                 });
@@ -948,22 +959,30 @@ impl Review {
         self.told_by(host, outputs, |known| {
             for (branch, commits) in found {
                 let change = branch.change.clone();
-                learned.extend(
-                    known
-                        .found(branch, &commits)
-                        .into_iter()
-                        .map(|merged| (change.clone(), merged)),
-                );
+                learned.push((change, known.found(branch, &commits)));
             }
         });
-        outputs.extend(learned.into_iter().map(|(change, merged)| {
-            Output::Emit(ReviewEvent::PullRequestMerged {
-                change,
-                pull_request: merged.number,
-                head: merged.head,
-                at: merged.at,
-            })
-        }));
+        for (change, learned) in learned {
+            self.answered.insert(change.clone());
+            if learned.is_next_to_another {
+                let change = change.clone();
+                outputs.push(Output::Emit(ReviewEvent::UnmergedChanged { change }));
+            }
+            outputs.extend(learned.merged.into_iter().map(|merged| {
+                Output::Emit(ReviewEvent::PullRequestMerged {
+                    change: change.clone(),
+                    pull_request: merged.number,
+                    head: merged.head,
+                    at: merged.at,
+                })
+            }));
+            outputs.extend(learned.described.into_iter().map(|pull_request| {
+                Output::Emit(ReviewEvent::MergeDescribed {
+                    change: change.clone(),
+                    pull_request,
+                })
+            }));
+        }
     }
 
     /// Answers from what is known when that says that `commit` was merged, and asks the forge otherwise.
@@ -1053,14 +1072,16 @@ impl Review {
     /// Lets go of what was merged from branches that no checkout has for long enough, and hands each forge the
     /// branches to look for merges of, when they are not the ones it was handed last.
     ///
-    /// A branch is looked for until a pull request is known that was merged at the commit it is at. One that
-    /// several checkouts have is looked for until that holds for each of them.
+    /// A branch is looked for until its forge answered in this run, a pull request is known that was merged at the
+    /// commit it is at, and none of it is open. One that several checkouts have is looked for until that holds for each
+    /// of them. So one whose merge was kept from before is looked for once more, whatever was kept of it.
     fn follow_up_merges(&mut self, now: Timestamp, outputs: &mut Vec<Output>) {
         if self.stated.is_empty() {
             // No source of checkouts said anything yet, so nothing is known to be gone.
             return;
         }
         let checked_out = self.checked_out();
+        self.answered.retain(|change| checked_out.contains(change));
         let keep = chrono::TimeDelta::days(ReviewConfig::KEEP_MERGES_DAYS);
         for known in self.known.values_mut() {
             let before = known.clone();
@@ -1076,11 +1097,15 @@ impl Review {
                 .flat_map(StatedBranches::iter)
                 .filter(|branch| ForgeHost::of(&branch.change.repository) == *host)
                 .filter(|branch| {
-                    let merged = known
-                        .merged_from(&branch.change)
-                        .zip(branch.head.as_ref())
-                        .and_then(|(merged, local)| merged.at(&local.commit));
-                    merged.is_none()
+                    let of_branch = known.merged_from(&branch.change);
+                    let is_settled =
+                        of_branch
+                            .zip(branch.head.as_ref())
+                            .is_some_and(|(merged, local)| {
+                                merged.at(&local.commit).is_some()
+                                    && merged.unmerged != Some(Unmerged::Open)
+                            });
+                    !is_settled || !self.answered.contains(&branch.change)
                 })
                 .map(|branch| branch.change.clone())
                 .collect();

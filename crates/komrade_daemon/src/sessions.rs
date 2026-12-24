@@ -69,6 +69,15 @@ impl Going {
     }
 }
 
+/// Tells the rows of the inbox that the sessions may be others, once the work that holds it is done or broke off.
+struct TellsTheRows(Arc<Mounted>);
+
+impl Drop for TellsTheRows {
+    fn drop(&mut self) {
+        self.0.sessions_changed();
+    }
+}
+
 /// Why nothing starts in a directory that is [`Going`].
 const IS_GOING: &str = "it is being removed with its session";
 
@@ -175,7 +184,9 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
         F: Future<Output = T>,
     {
         let changing = Arc::clone(&self.changing).lock_owned().await;
+        let tells = TellsTheRows(Arc::clone(&self.mounted));
         self.carry_out(|client| async move {
+            let _tells = tells;
             let _changing = changing;
             work(client).await
         })
@@ -277,7 +288,9 @@ where
         let not_started = |reason| api::StartSessionError::NotStarted { reason };
         let at_worktrees = Arc::clone(&self.at_worktrees).lock_owned().await;
         let (made, changing) = (Arc::clone(&self.made), Arc::clone(&self.changing));
+        let tells = TellsTheRows(Arc::clone(&self.mounted));
         self.carry_out(move |client| async move {
+            let _tells = tells;
             let _at_worktrees = at_worktrees;
             // No worktree is made for a session that cannot be kept.
             let readable = client.sessions_now().await;
@@ -312,7 +325,9 @@ where
         let at_worktrees = Arc::clone(&self.at_worktrees).lock_owned().await;
         let (made, mounted) = (Arc::clone(&self.made), Arc::clone(&self.mounted));
         let (changing, going) = (Arc::clone(&self.changing), self.going.clone());
+        let tells = TellsTheRows(Arc::clone(&self.mounted));
         self.carry_out(move |client| async move {
+            let _tells = tells;
             let _at_worktrees = at_worktrees;
             let (before, _going) = {
                 let _changing = changing.lock().await;
@@ -786,6 +801,7 @@ pub(crate) mod tests {
     use komrade_workspaces::MemoryCheckouts;
 
     use super::*;
+    use crate::checkouts::WorkspaceRows;
 
     const SESSION: &str = "a1b2c3d4";
     const TMUX: &str = "widgets/one";
@@ -1335,6 +1351,25 @@ pub(crate) mod tests {
         ));
         let state = seen.iter().find(|session| session.id == started.id);
         assert_eq!(state.unwrap().state, api::TerminalState::Unreachable);
+    }
+
+    #[tokio::test]
+    async fn the_rows_are_told_when_a_session_changed_and_not_when_one_is_only_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let (rows, _tree, mut told) = WorkspaceRows::told();
+        let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX))
+            .await
+            .next_to(Arc::new(Mounted::with_rows(rows)));
+
+        sessions.list().await.unwrap();
+        assert!(!told.has_changed().unwrap());
+        let ended = sessions.end(ending(SessionId::from(SESSION), None)).await;
+        ended.unwrap();
+
+        // It is told once the work is done, which may be a moment after the answer.
+        let soon = std::time::Duration::from_secs(20);
+        let told = tokio::time::timeout(soon, told.changed()).await;
+        told.expect("they are told in time").unwrap();
     }
 
     #[tokio::test]

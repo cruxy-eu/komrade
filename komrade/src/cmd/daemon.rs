@@ -149,6 +149,7 @@ fn hostname() -> String {
 }
 
 pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
+    komrade_daemon::raise_open_files();
     let dirs = KomradeDirs::from_env().or_raise(|| CmdError::failed("No home directory"))?;
     let config = ConfigResolver::load(None, &dirs, &current_repo())
         .or_raise(|| CmdError::failed("Failed to load config"))?;

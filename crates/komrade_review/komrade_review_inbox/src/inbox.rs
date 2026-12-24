@@ -11,7 +11,7 @@ use komrade_review::{
 };
 
 use crate::names::{GroupId, RowId};
-use crate::row::{Adoption, Attachment, StatedRow};
+use crate::row::{Adoption, Attachment, CheckoutAt, StatedRow};
 
 /// One row of the inbox. Its name and its title are all it needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -415,8 +415,32 @@ impl Arranged<'_, '_> {
             .collect();
         if let Some((change, _)) = stated.branch() {
             attachments.extend(self.hung_on(change));
+            attachments.extend(self.merged(stated, change));
         }
         attachments
+    }
+
+    /// The merged pull request of `change`, unless another one says more: see [`MergedBranch::current`]. With it whether
+    /// the checkout of `stated` is at a commit that was merged, by that one or another.
+    ///
+    /// [`MergedBranch::current`]: komrade_review::MergedBranch::current
+    fn merged(&self, stated: &StatedRow, change: &ChangeId) -> Option<Attachment> {
+        if self.pull_request(change).is_some() {
+            return None;
+        }
+        let head = stated.head.as_ref()?;
+        let of_branch = self.changes.merged(change)?;
+        let merged = of_branch.current()?;
+        let checkout = match of_branch.at(&head.commit) {
+            Some(_) => CheckoutAt::MergedCommit,
+            None => CheckoutAt::AnotherCommit,
+        };
+        Some(Attachment::MergedPullRequest {
+            number: merged.number,
+            code: self.codes.get(&change.repository).cloned(),
+            checkout,
+            details: merged.details.clone(),
+        })
     }
 
     /// What is attached to a row of `change` that no source stated:

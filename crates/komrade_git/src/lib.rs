@@ -4,6 +4,7 @@ mod clone;
 pub mod command;
 mod gitoxide;
 mod gitoxide_clone;
+mod head_watch;
 mod repo_url;
 mod search;
 
@@ -21,6 +22,7 @@ pub use branches::{BranchHead, BranchHeadsError};
 pub use clone::{Access, CommitInfo, FetchError, FetchRef, GitClone, GitCloneError, OwnAccess};
 pub use gitoxide::GitoxideBackend;
 pub use gitoxide_clone::GitoxideClone;
+pub use head_watch::{HeadWatch, HeadWatchError, HeadsChange};
 pub use repo_url::{GitRepoUrl, InvalidGitRepoUrl};
 pub use search::{CheckoutKind, FoundCheckout, SearchedDirectory, checkouts_in};
 

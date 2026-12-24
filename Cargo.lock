@@ -6299,6 +6299,7 @@ dependencies = [
  "komrade_workspaces_git",
  "komrade_workspaces_server",
  "rand 0.10.3",
+ "rustix 1.1.6",
  "serde",
  "tempfile",
  "thiserror 2.0.17",
@@ -6416,6 +6417,7 @@ version = "0.1.0"
 dependencies = [
  "exn",
  "gix",
+ "notify",
  "serde",
  "tempfile",
  "thiserror 2.0.17",

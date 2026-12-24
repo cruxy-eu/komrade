@@ -47,7 +47,7 @@ pub use starting::{StartWorkspace, StartWorkspaceError};
 /// hands out no name in it before it knows that.
 ///
 /// It has the directory of a factory searched ([`Output::Search`]) once it is stated, each time that is due
-/// ([`Input::SearchDue`]), and when a worktree is to be adopted that no search found: that request waits for it.
+/// ([`Input::SearchDue`]) or asked for ([`Input::SearchNow`]), and when a worktree is to be adopted that no search found: that request waits for it.
 ///
 /// It carries out one request at a time, and the others wait: a workspace is there once it was kept
 /// ([`Output::Save`], [`Input::Saved`]), and when it could not be, the request is refused and nothing changed.
@@ -647,6 +647,8 @@ pub enum Input {
     },
     /// Some time went by since the directories were searched.
     SearchDue,
+    /// Something in the directories may be another one than a search found, also one that runs now.
+    SearchNow,
     /// A client asks something, under `id`.
     Asked { id: RequestId, request: Request },
     /// The workspace of the request `id` was kept, or was not.
@@ -940,6 +942,10 @@ impl Workspaces {
                 checkouts,
             } => self.found(&directory, checkouts),
             Input::SearchDue => self.search_all(),
+            Input::SearchNow => {
+                self.outdate_all();
+                self.search_all()
+            }
             Input::Asked { id, request } => {
                 let request = self.by_name(request);
                 if let Request::Finish { workspace } = &request {

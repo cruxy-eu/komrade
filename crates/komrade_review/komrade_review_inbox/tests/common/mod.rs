@@ -303,6 +303,13 @@ fn write_row(f: &mut fmt::Formatter<'_>, row: &Row, depth: usize) -> fmt::Result
                     f.write_str(" draft")?;
                 }
             }
+            Attachment::MergedPullRequest { number, code, .. } => {
+                f.write_str(" | merged ")?;
+                if let Some(code) = code {
+                    write!(f, "{code}")?;
+                }
+                write!(f, "{number}")?;
+            }
             Attachment::Stack(place) => {
                 write!(f, " | stack {}/{}", place.position, place.size)?;
                 if let Some(id) = &place.id {

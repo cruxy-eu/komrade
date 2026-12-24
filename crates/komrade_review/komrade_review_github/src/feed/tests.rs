@@ -3,7 +3,7 @@
 use chrono::{TimeDelta, TimeZone};
 use komrade_github::{CommitChecks, Cursor, ListPage, MergedPullRequest, RepositoryName};
 use komrade_review::{
-    BranchName, Checks, CommitId, FetchSource, PullRequestNumber, PullRequestSummary,
+    BranchName, Checks, CommitId, FetchSource, PullRequestNumber, PullRequestSummary, Unmerged,
 };
 
 use super::*;
@@ -669,7 +669,12 @@ fn a_round_ends_with_one_question_about_the_branches_that_have_no_open_pull_requ
                     number: 5,
                     head_commit: HEAD.into(),
                     merged_at: github.at(-1),
+                    title: "add login".into(),
+                    base: "main".into(),
+                    url: "https://github.com/acme/widgets/pull/5".into(),
                 }],
+                open: Vec::new(),
+                closed: vec![2, 3],
             }]),
         },
         github.at(0),
@@ -685,7 +690,13 @@ fn a_round_ends_with_one_question_about_the_branches_that_have_no_open_pull_requ
                     number: PullRequestNumber::new(5).unwrap(),
                     head: CommitId::new(HEAD).unwrap(),
                     at: github.at(-1),
+                    details: Some(komrade_review::MergedDetails {
+                        title: "add login".into(),
+                        base: BranchName::new("main").unwrap(),
+                        url: "https://github.com/acme/widgets/pull/5".into(),
+                    }),
                 }],
+                unmerged: Some(Unmerged::Closed(PullRequestNumber::new(3).unwrap())),
             }],
         })]
     );
@@ -802,6 +813,8 @@ fn the_default_branch_is_not_asked_after_once_github_named_it() {
         },
         default_branch: Some("main".into()),
         pull_requests: Vec::new(),
+        open: Vec::new(),
+        closed: Vec::new(),
     }]);
     feed.handle(
         Event::MergesAnswered {

@@ -1,7 +1,7 @@
 //! The control plane a daemon serves on its Unix socket, the features it mounts there,
 //! and the composition root of their events: the bus it is handed, and the one function that routes them.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 
 use axum::Router;
 use exn::ResultExt;
@@ -18,6 +18,7 @@ use komrade_sessions_server::{SessionsContext, SessionsHandle, SessionsServer};
 use komrade_workspaces::{Checkouts, WorkspacesEvent};
 use komrade_workspaces_api::Workspaces;
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
+use tokio::sync::watch;
 
 use crate::checkouts::WorkspaceRows;
 use crate::repo_codes::RepoCodesFile;
@@ -69,7 +70,7 @@ pub(crate) struct Mounted {
     /// ask what was merged.
     pub(crate) review: OnceLock<ReviewServer>,
     pub(crate) workspaces: OnceLock<WorkspacesServer>,
-    /// The rows of the inbox, which are the workspaces' where there are any.
+    /// The rows of the inbox, which are the workspaces' where there are any, and which show the sessions.
     rows: OnceLock<WorkspaceRows>,
     /// The file of the codes of the repositories, for scripts.
     repo_codes: OnceLock<RepoCodesFile>,
@@ -212,6 +213,10 @@ impl Control {
                 self.run,
             );
             tokio::spawn(put_workspaces_on_bus(events, bus));
+            if let Some(rows) = self.mounted.rows.get() {
+                let mounted = Arc::downgrade(&self.mounted);
+                tokio::spawn(search_when_asked(rows.searches(), mounted));
+            }
             self.mounted.workspaces.get_or_init(|| workspaces).clone()
         } else {
             tracing::error!(
@@ -291,6 +296,22 @@ impl Control {
 }
 
 impl Mounted {
+    /// Nothing but where the rows are told.
+    #[cfg(test)]
+    pub(crate) fn with_rows(rows: WorkspaceRows) -> Self {
+        Self {
+            rows: rows.into(),
+            ..Self::default()
+        }
+    }
+
+    /// Tells the rows that a session is another one.
+    pub(crate) fn sessions_changed(&self) {
+        if let Some(rows) = self.rows.get() {
+            rows.sessions_changed();
+        }
+    }
+
     /// Tells whoever shows a repository by its code which codes the factories of `directory` give.
     fn state_codes(&self, directory: &FleetDirectory) {
         if let Some(review) = self.review.get() {
@@ -313,6 +334,8 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             | ReviewEvent::ChangeMoved { .. }
             | ReviewEvent::PullRequestChanged { .. }
             | ReviewEvent::PullRequestMerged { .. }
+            | ReviewEvent::MergeDescribed { .. }
+            | ReviewEvent::UnmergedChanged { .. }
             | ReviewEvent::BaseChanged { .. }
             | ReviewEvent::ChangeLeft { .. }
             | ReviewEvent::ForgeStatusChanged { .. }
@@ -392,6 +415,18 @@ async fn put_workspaces_on_bus<B: Bus<Event = FeatureEvent>>(mut events: Workspa
     while let Some(event) = events.next().await {
         if let Err(error) = bus.publish(FeatureEvent::Workspaces(Box::new(event))).await {
             tracing::warn!(error = ?error, "an event of the workspaces did not reach the bus");
+        }
+    }
+}
+
+/// Has the workspaces search each time the rows say that the tree may miss something, until either is gone.
+async fn search_when_asked(mut searches: watch::Receiver<()>, mounted: Weak<Mounted>) {
+    while searches.changed().await.is_ok() {
+        let Some(mounted) = mounted.upgrade() else {
+            return;
+        };
+        if let Some(workspaces) = mounted.workspaces.get() {
+            workspaces.search_now();
         }
     }
 }
@@ -967,9 +1002,8 @@ pub(crate) mod tests {
 
     #[test]
     fn the_rows_are_told_of_the_workspaces_also_where_no_sessions_are_served() {
-        let (rows, told) = WorkspaceRows::told();
-        let mounted = Mounted::default();
-        assert!(mounted.rows.set(rows).is_ok());
+        let (rows, told, _) = WorkspaceRows::told();
+        let mounted = Mounted::with_rows(rows);
         let tree = komrade_workspaces::Tree {
             outside: vec![komrade_workspaces::FoundWorktree {
                 path: "/work/widgets/one".into(),
@@ -1850,6 +1884,7 @@ pub(crate) mod tests {
             number: PullRequestNumber::new(NUMBER).unwrap(),
             head: CommitId::new(HEAD).unwrap(),
             at: nine(),
+            details: None,
         };
         let by_hand = ChangeId {
             repository: WIDGETS.parse().unwrap(),
