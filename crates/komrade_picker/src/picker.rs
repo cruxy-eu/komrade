@@ -791,6 +791,72 @@ mod tests {
     }
 
     #[test]
+    fn a_new_session_is_described_before_anything_is_listed_and_goes_in_the_first_project() {
+        for is_empty_list_there in [false, true] {
+            let mut picker = picker(RunsIn::Lobby);
+            if is_empty_list_there {
+                refuse(&mut picker);
+                lists(&mut picker, Vec::new());
+                after(&mut picker, searched(TreeSearch::First, &[]));
+            }
+
+            assert!(press(&mut picker, "nfix d").is_empty());
+            refuse(&mut picker);
+            lists(&mut picker, Vec::new());
+            after(&mut picker, searched(TreeSearch::First, &[LOGIN]));
+            assert!(press(&mut picker, "y").is_empty());
+            assert!(picker.handle(Input::Key(Key::Enter)).is_empty());
+            let said = picker.app.status.clone().unwrap_or_default();
+            assert!(said.contains("still looked for"), "{said}");
+            after(&mut picker, outside(&[LOGIN]));
+            let created = picker.handle(Input::Key(Key::Enter));
+
+            let [Effect::Close(Choice::Create { cwd, prompt })] = &created[..] else {
+                panic!("a session starts: {created:?}");
+            };
+            assert_eq!(cwd, std::path::Path::new(LOGIN));
+            assert_eq!(prompt, "fix dy");
+        }
+    }
+
+    #[test]
+    fn what_i_type_for_a_new_session_on_a_tmux_session_stays_in_the_dialog() {
+        for is_missing in [false, true] {
+            let tmux = || SessionList {
+                sessions: Vec::new(),
+                terminals: vec![terminal("notes", "/home/notes", StartedBy::NotKnown)],
+            };
+            let mut picker = picker(RunsIn::Lobby);
+            refuse(&mut picker);
+            picker.handle(Input::Sessions(snapshot(tmux())));
+            after(&mut picker, outside(&[LOGIN]));
+            press(&mut picker, "G");
+            assert_eq!(picker.previewed(), Some("notes"));
+            if is_missing {
+                after(&mut picker, searched(TreeSearch::First, &[]));
+                lists(&mut picker, Vec::new());
+                assert_eq!(picker.previewed(), None);
+            }
+
+            assert!(press(&mut picker, "nfix d").is_empty());
+            picker.handle(Input::Sessions(snapshot(tmux())));
+            after(&mut picker, outside(&[LOGIN]));
+            assert!(press(&mut picker, "y").is_empty());
+            assert!(picker.handle(Input::Key(Key::Enter)).is_empty());
+
+            let said = picker.app.status.clone().unwrap_or_default();
+            assert!(said.contains("no place"), "{said}");
+            assert!(
+                matches!(&picker.app.mode, Mode::Create { input, .. } if input == "fix dy"),
+                "{:?}",
+                picker.app.mode
+            );
+            picker.handle(Input::Key(Key::Esc));
+            assert_eq!(picker.app.mode, Mode::Normal);
+        }
+    }
+
+    #[test]
     fn a_key_for_the_row_that_is_missing_says_why_nothing_happens() {
         let mut picker = picker(RunsIn::Command);
         refuse(&mut picker);

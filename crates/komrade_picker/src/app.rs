@@ -234,14 +234,21 @@ impl Mode {
 /// goes into the dialog, to the place that it was opened for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NewSessionPlace {
-    /// The directory that the picker was opened for, until everything is listed: its project may turn out to be
-    /// another one.
-    opened_for: Option<PathBuf>,
+    /// What the dialog was opened for, until everything is listed: its project may turn out to be another one.
+    /// `None` without `from` is a row that is in no project, such as a tmux session.
+    opened_for: Option<OpenedFor>,
     /// What its group is called.
     pub(crate) label: String,
     /// The worktree next to which the session gets its own.
     from: Option<PathBuf>,
     pub(crate) standing: Standing,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum OpenedFor {
+    Directory(PathBuf),
+    /// Nothing was listed to start from: the first project that a session can start in, once everything is listed.
+    FirstProject,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -373,7 +380,7 @@ impl App {
     /// not be listed yet. What is typed meanwhile goes into it.
     pub(crate) fn new_session_in(mut self, dir: PathBuf) -> Self {
         self.mode = Mode::Create {
-            place: self.place_for(dir),
+            place: self.place_for(Some(OpenedFor::Directory(dir))),
             input: String::new(),
             quit_on_esc: true,
             made: None,
@@ -471,12 +478,16 @@ impl App {
         self.loaded = true;
     }
 
-    /// Where a session for `dir` goes, which may not be listed yet. The worktree that the picker was opened in is known
-    /// before anything is listed.
-    fn place_for(&self, dir: PathBuf) -> NewSessionPlace {
+    /// Where a session for `opened_for` goes, which may not be listed yet. The worktree that the picker was opened in
+    /// is known before anything is listed.
+    fn place_for(&self, opened_for: Option<OpenedFor>) -> NewSessionPlace {
+        let label = match &opened_for {
+            Some(OpenedFor::Directory(dir)) => self.here.tilde_path(dir),
+            Some(OpenedFor::FirstProject) | None => "a project".to_string(),
+        };
         self.placed(NewSessionPlace {
-            label: self.here.tilde_path(&dir),
-            opened_for: Some(dir),
+            label,
+            opened_for,
             from: None,
             standing: Standing::LookedFor,
         })
@@ -485,13 +496,21 @@ impl App {
     /// `place` as what is listed now says it is.
     fn placed(&self, mut place: NewSessionPlace) -> NewSessionPlace {
         let is_whole = self.listing == Listing::Whole;
-        if let Some(dir) = &place.opened_for {
-            let is_known = self.here.current_worktree.as_ref() == Some(dir) || self.is_listed(dir);
-            // The directory above may be that of another project, as long as its own may still come in.
-            let around = || (is_whole || is_known).then(|| self.rows.group_of(dir));
-            let group = self.rows.group_at(dir).or_else(|| around().flatten());
-            let from = group.and_then(|group| group.create_from.clone());
-            place.from = from.or(place.from);
+        match &place.opened_for {
+            Some(OpenedFor::Directory(dir)) => {
+                let is_known =
+                    self.here.current_worktree.as_ref() == Some(dir) || self.is_listed(dir);
+                // The directory above may be that of another project, as long as its own may still come in.
+                let around = || (is_whole || is_known).then(|| self.rows.group_of(dir));
+                let group = self.rows.group_at(dir).or_else(|| around().flatten());
+                let from = group.and_then(|group| group.create_from.clone());
+                place.from = from.or(place.from);
+            }
+            Some(OpenedFor::FirstProject) if is_whole => {
+                let mut groups = self.rows.rows.iter().map(|row| self.home_group(*row));
+                place.from = groups.find_map(|group| self.rows.groups[group].create_from.clone());
+            }
+            Some(OpenedFor::FirstProject) | None => {}
         }
         if is_whole && place.from.is_some() {
             place.opened_for = None;
@@ -542,10 +561,7 @@ impl App {
 
     fn selected_as(&self, row: Row) -> Selected {
         let directory = match row {
-            Row::Group(group) => {
-                let group = &self.rows.groups[group];
-                (!group.is_recent && !group.is_tmux).then(|| group.path.clone())
-            }
+            Row::Group(group) => self.rows.groups[group].directory(),
             Row::Session { session, .. } => Some(self.sessions[session].session.directory.clone()),
             Row::Worktree { worktree, .. } => Some(self.worktrees[worktree].path.clone()),
             Row::Tmux { .. } => None,
@@ -1198,42 +1214,39 @@ impl App {
             .is_some_and(|awaited| !matches!(awaited.key, RowKey::Group(_)))
     }
 
+    /// Opens the dialog, whatever is listed: what is typed next is what the session is for, and no command.
     fn open_create(&mut self) {
-        if let Some(awaited) = &self.awaited {
-            // What is typed next is what the session is for, and no command.
-            match awaited.directory.clone() {
-                Some(directory) => {
-                    self.mode = Mode::Create {
-                        place: self.place_for(directory),
-                        input: String::new(),
-                        quit_on_esc: false,
-                        made: None,
-                    };
-                }
-                None => self.say_still_looked_for(),
+        let place = match (&self.awaited, self.selected_row()) {
+            (Some(awaited), _) => {
+                self.place_for(awaited.directory.clone().map(OpenedFor::Directory))
             }
-            return;
-        }
-        let Some(row) = self.selected_row() else {
-            self.status = Some("nothing is listed yet to start a session from".to_string());
-            return;
+            (None, Some(row)) => self.place_next_to(row),
+            (None, None) => {
+                let current = self.here.current_worktree.clone();
+                self.place_for(Some(
+                    current.map_or(OpenedFor::FirstProject, OpenedFor::Directory),
+                ))
+            }
         };
-        let group = self.home_group(row);
-        let group = &self.rows.groups[group];
-        if let Some(from) = &group.create_from {
-            self.mode = Mode::Create {
-                place: NewSessionPlace {
-                    opened_for: None,
-                    label: group.label.clone(),
-                    from: Some(from.clone()),
-                    standing: Standing::There,
-                },
-                input: String::new(),
-                quit_on_esc: false,
-                made: None,
-            };
-        } else {
-            self.status = Some("no usable worktree in this group to start from".to_string());
+        self.mode = Mode::Create {
+            place,
+            input: String::new(),
+            quit_on_esc: false,
+            made: None,
+        };
+    }
+
+    /// Where a session goes that is started from `row`.
+    fn place_next_to(&self, row: Row) -> NewSessionPlace {
+        let group = &self.rows.groups[self.home_group(row)];
+        match &group.create_from {
+            Some(from) => NewSessionPlace {
+                opened_for: None,
+                label: group.label.clone(),
+                from: Some(from.clone()),
+                standing: Standing::There,
+            },
+            None => self.place_for(group.directory().map(OpenedFor::Directory)),
         }
     }
 

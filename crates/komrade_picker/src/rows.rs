@@ -310,6 +310,11 @@ impl Group {
         }
     }
 
+    /// The directory that it is the group of, which what was opened last and the tmux sessions have none of.
+    pub(crate) fn directory(&self) -> Option<PathBuf> {
+        (!self.is_recent && !self.is_tmux).then(|| self.path.clone())
+    }
+
     /// What the worktree at `path` is called in this group: its path below
     /// the group's directory, so that the `main` worktrees of several
     /// repositories in one group can be told apart.

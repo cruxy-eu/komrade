@@ -149,9 +149,11 @@ It reads no directory, no record and no tmux session itself.
   The pull requests and the sizes of the build directories come in after them.
 - **The cursor and the marks stay on their rows when rows move.**
   When the daemon starts again and does not list them yet, no row is selected and nothing happens to the marked ones, until they are there or the search ended without them.
-  A key that would work on the row says so, and `n` opens the dialog, which waits for the place of the session.
+  A key that would work on the row says so.
   Until I press a key in the list the cursor is on the first session or worktree.
 - **What I type goes where I began to type it.**
+  `n` always opens the dialog, also when the row or the whole list is not there yet: the dialog then waits for the place of the session, and says so when there is none, as for a tmux session in no project.
+  When nothing was listed, the place is the worktree that the picker was opened in, or else the first project of the list once the search ended.
   A dialog, a question and the search stay open whatever comes in.
   When the worktree that a new session was to start next to is gone, it starts next to another one of its group, and without one the dialog keeps my text and says so.
   A question that comes by itself is answered by `Y` or `esc`, and by nothing that I may be typing.
