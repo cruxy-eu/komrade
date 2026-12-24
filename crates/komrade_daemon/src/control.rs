@@ -16,7 +16,7 @@ use komrade_review::ReviewEvent;
 use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer};
 use komrade_sessions_api::Sessions;
 use komrade_sessions_server::{SessionsContext, SessionsHandle, SessionsServer};
-use komrade_workspaces::{Checkouts, WorkspacesEvent};
+use komrade_workspaces::{Checkouts, OutsideFactories, WorkspacesEvent};
 use komrade_workspaces_api::Workspaces;
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 use tokio::sync::watch;
@@ -194,13 +194,31 @@ impl Control {
     /// # Errors
     ///
     /// [`ControlError::NotMounted`] when the workspaces are mounted already.
-    pub async fn with_workspaces<C, B>(
+    pub async fn with_workspaces<C, B>(self, context: C, bus: B) -> exn::Result<Self, ControlError>
+    where
+        C: WorkspacesContext,
+        B: Bus<Event = FeatureEvent>,
+    {
+        let projects = self.mounted.projects.get().cloned().unwrap_or_default();
+        let outside = InProjectsAndSessions::new(projects, Arc::clone(&self.mounted));
+        self.with_workspaces_and(context, outside, bus).await
+    }
+
+    /// The same as [`with_workspaces`](Self::with_workspaces), where `outside` says which worktrees are in no factory,
+    /// and nothing looks for them on the disk.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NotMounted`] when the workspaces are mounted already.
+    pub async fn with_workspaces_and<C, O, B>(
         mut self,
         context: C,
+        outside: O,
         bus: B,
     ) -> exn::Result<Self, ControlError>
     where
         C: WorkspacesContext,
+        O: OutsideFactories + 'static,
         B: Bus<Event = FeatureEvent>,
     {
         let directory = match &self.fleet {
@@ -212,10 +230,7 @@ impl Control {
                 context,
                 SessionsInWorkspaces(Arc::clone(&self.mounted)),
                 MergesInReview(self.mounted.review.get().cloned()),
-                InProjectsAndSessions::new(
-                    self.mounted.projects.get().cloned().unwrap_or_default(),
-                    Arc::clone(&self.mounted),
-                ),
+                outside,
                 directory.this_machine().clone(),
                 hub_factories(&directory),
                 self.run,
