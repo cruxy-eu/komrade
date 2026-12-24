@@ -717,3 +717,65 @@ fn a_forge_that_gives_no_answer_says_so_of_each_branch_though_a_merge_is_known()
     assert_eq!(checked(&outputs, 1), Some(vec![not_answered]));
     assert_eq!(checked(&late, 1), None);
 }
+
+#[test]
+fn many_branches_are_checked_in_parts_and_one_without_an_answer_fails_its_own_alone() {
+    let scene = Scene::new();
+    let mut review = run(&scene);
+    let branches: Vec<ChangeId> = (0..=ReviewConfig::CHECKED_AT_ONCE)
+        .map(|number| ChangeId {
+            branch: BranchName::new(&format!("feature/{number:03}")).unwrap(),
+            ..one(&scene)
+        })
+        .collect();
+    let id = RequestId::new(1);
+    let request = Request::CheckPullRequests {
+        branches: branches.clone(),
+    };
+
+    let asked = review.handle(Input::Requested { id, request }, scene.at(5));
+    let parts: Vec<&Vec<ChangeId>> = asked
+        .iter()
+        .filter_map(|output| match output {
+            Output::AskMergedFrom { branches, .. } => Some(branches),
+            _ => None,
+        })
+        .collect();
+    let mut answer = |branches: &[ChangeId], answer| {
+        review.handle(
+            Input::MergedFromAnswered {
+                id,
+                host: Scene::host(),
+                branches: branches.to_vec(),
+                answer,
+            },
+            scene.at(5),
+        )
+    };
+    let merged_from = |change: &ChangeId| MergedBranch {
+        change: change.clone(),
+        pull_requests: vec![merged(&scene, 5, HEAD)],
+        unmerged: None,
+    };
+
+    let [first, second] = parts[..] else {
+        panic!("not two questions: {asked:?}");
+    };
+    let too_early = answer(second, Err(no_answer()));
+    let late = answer(second, Ok(second.iter().map(merged_from).collect()));
+    let done = answer(first, Ok(first.iter().map(merged_from).collect()));
+
+    assert_eq!((first.len(), second.len()), (branches.len() - 1, 1));
+    assert_eq!((checked(&too_early, 1), checked(&late, 1)), (None, None));
+    let checked = checked(&done, 1).expect("every part has its answer");
+    let (last, others) = checked.split_last().unwrap();
+    assert_eq!(
+        *last,
+        CheckedPullRequest::NotAnswered { error: no_answer() }
+    );
+    assert!(
+        others
+            .iter()
+            .all(|it| matches!(it, CheckedPullRequest::Merged { .. }))
+    );
+}

@@ -43,6 +43,10 @@ impl ReviewConfig {
     /// a checkout of it may come back while its forge cannot be asked.
     pub const KEEP_MERGES_DAYS: i64 = 30;
 
+    /// The most branches that a forge is asked about in one question when someone waits for all of them. Each question
+    /// has a time of its own.
+    pub const CHECKED_AT_ONCE: usize = 50;
+
     /// Review with a forge for each of these hosts, each under its title.
     pub fn new(forges: impl IntoIterator<Item = (ForgeHost, String)>) -> Self {
         Self {
@@ -264,7 +268,8 @@ pub struct Review {
 #[derive(Debug, Clone)]
 struct Check {
     branches: Vec<ChangeId>,
-    waits_for: BTreeSet<ForgeHost>,
+    /// The branches that a forge was asked about and gave no answer for yet, nor failed to.
+    waits_for: BTreeSet<ChangeId>,
     /// What is known by now. A branch that is not here is on a host with no forge, once nobody is waited for.
     checked: BTreeMap<ChangeId, CheckedPullRequest>,
 }
@@ -1040,7 +1045,8 @@ impl Review {
         }
     }
 
-    /// Asks each forge of `branches` once about the ones that it has, for the one who asked under the number `id`.
+    /// Asks each forge of `branches` once about the ones that it has, for the one who asked under the number `id`: some
+    /// of them in each question, so that one with no answer is one for its own branches alone.
     fn asked_to_check(
         &mut self,
         id: RequestId,
@@ -1058,21 +1064,24 @@ impl Review {
             id,
             Check {
                 branches,
-                waits_for: by_forge.keys().cloned().collect(),
+                waits_for: by_forge.values().flatten().cloned().collect(),
                 checked: BTreeMap::new(),
             },
         );
         for (host, branches) in by_forge {
-            outputs.push(Output::AskMergedFrom {
-                id,
-                host,
-                branches: branches.into_iter().collect(),
-            });
+            let branches: Vec<ChangeId> = branches.into_iter().collect();
+            for asked in branches.chunks(ReviewConfig::CHECKED_AT_ONCE) {
+                outputs.push(Output::AskMergedFrom {
+                    id,
+                    host: host.clone(),
+                    branches: asked.to_vec(),
+                });
+            }
         }
         self.answer_check(id, outputs);
     }
 
-    /// Answers the check of the number `id` once no forge is waited for any more.
+    /// Answers the check of the number `id` once no branch is waited for any more.
     fn answer_check(&mut self, id: RequestId, outputs: &mut Vec<Output>) {
         if !self
             .checks
@@ -1148,10 +1157,11 @@ impl Review {
                 .collect(),
         };
         self.answer_whether_merged(id, &branches, &not_answered, outputs);
-        if let Some(check) = self.checks.get_mut(&id)
-            && check.waits_for.remove(host)
-        {
+        if let Some(check) = self.checks.get_mut(&id) {
             for change in branches {
+                if !check.waits_for.remove(&change) {
+                    continue;
+                }
                 let known = self.known.get(host).and_then(|it| it.merged_from(&change));
                 let pull_request = match (not_answered.get(&change), known) {
                     (Some(error), _) => CheckedPullRequest::NotAnswered {
