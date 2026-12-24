@@ -5,9 +5,8 @@ use serde::{Deserialize, Serialize};
 pub struct HealthResponse {
     pub status: String,
     pub activity: DaemonActivity,
-    /// Whether the daemon asks GitHub for pull requests on its own while it
-    /// is active. When not, it asks once each time someone starts reading
-    /// the overview. A daemon that does not say polls.
+    /// Whether the daemon was last told to poll GitHub. One that does not
+    /// say was.
     #[serde(default = "HealthResponse::default_github_polling")]
     pub github_polling: bool,
 }
@@ -18,13 +17,13 @@ impl HealthResponse {
     }
 }
 
-/// Whether the daemon keeps what it knows about the machine fresh.
+/// What the daemon was last told to be. It does the same in both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DaemonActivity {
-    /// Someone read the overview lately, so the daemon refreshes it.
+    /// It started, or was told to start, lately.
     Active,
-    /// Nobody reads the overview, so the daemon refreshes nothing.
+    /// That was a while ago, or it was told to stop.
     Idle,
 }
 

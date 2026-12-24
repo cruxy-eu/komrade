@@ -6,8 +6,7 @@ use komrade_fleet::{Activity, DaemonHealth, Health, PollingChange};
 
 use crate::polling::Polling;
 
-/// The health of the daemon, from what it polls and when its overview was last read.
-/// Asking for it reads no overview, so it does not keep the daemon active.
+/// The health of the daemon, from what it was told to poll. Asking for it does not keep the daemon active.
 pub struct PollingHealth {
     polling: Arc<Polling>,
 }
@@ -39,9 +38,7 @@ impl DaemonHealth for PollingHealth {
 
     fn change_polling(&self, change: PollingChange) -> Health {
         match change {
-            PollingChange::Start => {
-                self.polling.read();
-            }
+            PollingChange::Start => self.polling.start(),
             PollingChange::Stop => self.polling.stop(),
             PollingChange::EnableGithub => self.polling.set_github(true),
             PollingChange::DisableGithub => self.polling.set_github(false),
@@ -94,14 +91,14 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_read_while_somebody_waits_puts_off_that_the_daemon_goes_idle() {
+    async fn a_start_while_somebody_waits_puts_off_that_the_daemon_goes_idle() {
         let dir = tempfile::tempdir().unwrap();
         let daemon = daemon(&dir);
         let since = tokio::time::Instant::now();
 
         let (health, ()) = tokio::join!(soon(daemon.health_after(ACTIVE)), async {
             tokio::time::sleep(IDLE_AFTER / 2).await;
-            daemon.polling.read();
+            daemon.polling.start();
         });
 
         assert_eq!(health, IDLE);
@@ -141,13 +138,13 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_read_of_an_idle_daemon_is_heard() {
+    async fn a_start_of_an_idle_daemon_is_heard() {
         let dir = tempfile::tempdir().unwrap();
         let daemon = daemon(&dir);
         tokio::time::advance(IDLE_AFTER).await;
 
         let (heard, _) = tokio::join!(soon(daemon.health_after(IDLE)), async {
-            daemon.polling.read()
+            daemon.polling.start()
         });
 
         assert_eq!(heard, ACTIVE);
@@ -239,11 +236,9 @@ mod tests {
             .await
             .expect("the daemon goes idle while its health is followed");
 
-        // Another one that comes while it is idle does not wake it, nor does what waits to poll.
+        // Another one that comes while it is idle does not wake it.
         let mut second = client.follow_health().await.unwrap();
         soon(second.next()).await.unwrap();
-        let polls = tokio::time::timeout(SOON, polling.wait_until_active()).await;
-        assert!(polls.is_err(), "following the health started the polling");
         assert!(polling.is_idle());
         assert!(
             !file.exists(),

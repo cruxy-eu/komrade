@@ -94,7 +94,7 @@ pub const DEFAULT_CONFIG: &str = r#"# Komrade configuration
 # paths = ["~/git/work", "~/git/work/*"]
 
 [daemon]
-# How long after the last read of the overview the daemon goes idle.
+# How long after it started the menu bar item shows the daemon as idle.
 # Read from the user config only.
 # idle_after = "15m"
 
@@ -227,8 +227,8 @@ pub struct ProjectConfig {
 /// How the daemon behaves.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DaemonConfig {
-    /// How long after the last read of the overview the daemon goes idle
-    /// and stops refreshing it, such as `15m`, `90s` or `1h 30m`.
+    /// How long after it started the daemon counts as idle, such as `15m`,
+    /// `90s` or `1h 30m`.
     #[serde(default = "DaemonConfig::default_idle_after", with = "humantime_serde")]
     pub idle_after: Duration,
 

@@ -9,7 +9,6 @@ use komrade_api_server::{IssuesOps, ServerError, ServerOps, SessionsOps, Workflo
 use komrade_api_spec::{self as wire, CreateIssueRequest, Event, IssueSummary, SessionSummary};
 use komrade_factory::{Command, Dispatcher};
 use komrade_issue::{DeleteOptions, IssueRepository};
-use komrade_machine::workspace::WorkspaceCache;
 use komrade_machine::{
     Caller, Client, DefaultContext, ListSessionsOpts, OpenMode, OpenSessionOpts, RemoveSessionOpts,
     SessionEntry, SessionOnMachine,
@@ -28,7 +27,6 @@ use crate::events::{EventBus, EventBusSink};
 use crate::health::PollingHealth;
 use crate::machines::LocalMachine;
 use crate::made_worktrees::ClientIn;
-use crate::overview::{CoreOverview, OverviewRefresher};
 use crate::polling::Polling;
 use crate::sessions::MachineSessions;
 
@@ -40,37 +38,25 @@ pub struct CoreServer {
     sessions: CoreSessions,
     issues: CoreIssues,
     workflow: CoreWorkflow,
-    overview: CoreOverview,
     polling: Arc<Polling>,
     events: EventBus,
 }
 
 impl CoreServer {
-    /// The server, plus the [`Reconciler`] that runs the board's issues on
-    /// this machine, the [`OverviewRefresher`] that keeps the overview
-    /// fresh and the [`CheckoutReporter`], which review follows for the
-    /// checkouts and sessions of this machine; the caller decides which of them to run. What it polls is
-    /// kept in the file at `polling`.
+    /// The server, plus the [`Reconciler`] that runs the board's issues on this machine, which the caller runs or not,
+    /// and the [`CheckoutReporter`], which review follows for the checkouts and sessions of this machine. What it polls
+    /// is kept in the file at `polling`.
     pub fn new(
         client: Client<DefaultContext>,
         store: SqliteStore,
         agents: AgentDirs,
         polling: PathBuf,
-    ) -> (Self, Reconciler, OverviewRefresher, CheckoutReporter) {
+    ) -> (Self, Reconciler, CheckoutReporter) {
         let events = EventBus::new();
         let nudge = Nudge::new();
         let client = Arc::new(client);
-        let workspace = Arc::new(WorkspaceCache::new(client.config()));
-        let pull_requests = Arc::new(komrade_github::PullRequests::default());
         let polling = Arc::new(Polling::restore(client.config().daemon.idle_after, polling));
         let checkouts = CheckoutReporter::new(sessions_of(Arc::clone(&client)));
-        let refresher = OverviewRefresher::new(
-            Arc::clone(&client),
-            Arc::clone(&workspace),
-            Arc::clone(&pull_requests),
-            Arc::clone(&polling),
-            events.clone(),
-        );
         let reconciler = Reconciler {
             orchestrator: Orchestrator::new(
                 OrchestratorContext {
@@ -85,13 +71,6 @@ impl CoreServer {
             nudge: nudge.clone(),
         };
         let server = Self {
-            overview: CoreOverview::new(
-                Arc::clone(&client),
-                workspace,
-                pull_requests,
-                Arc::clone(&polling),
-                events.clone(),
-            ),
             sessions: CoreSessions {
                 client,
                 events: events.clone(),
@@ -101,7 +80,7 @@ impl CoreServer {
             polling,
             events,
         };
-        (server, reconciler, refresher, checkouts)
+        (server, reconciler, checkouts)
     }
 }
 
@@ -143,14 +122,9 @@ impl ServerOps for CoreServer {
     type Sessions = CoreSessions;
     type Issues = CoreIssues;
     type Workflow = CoreWorkflow;
-    type Overview = CoreOverview;
 
     fn sessions(&self) -> &CoreSessions {
         &self.sessions
-    }
-
-    fn overview(&self) -> &CoreOverview {
-        &self.overview
     }
 
     fn issues(&self) -> &CoreIssues {
@@ -252,7 +226,7 @@ impl SessionsOps for CoreSessions {
 }
 
 /// Project a core [`SessionEntry`] onto the wire [`SessionSummary`].
-pub(crate) fn session_summary(entry: SessionEntry) -> SessionSummary {
+fn session_summary(entry: SessionEntry) -> SessionSummary {
     let session = entry.session;
     SessionSummary {
         id: session.id.clone(),

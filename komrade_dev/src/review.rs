@@ -73,7 +73,7 @@ impl ReviewContext for DevReview {
     }
 }
 
-/// One seeded row that has a worktree: the one of a seeded session, at the path the dev overview shows,
+/// One seeded row that has a worktree: the one of a seeded session, at a path that is on no disk,
 /// or one made by hand.
 struct Worktree {
     path: &'static str,

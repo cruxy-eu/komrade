@@ -317,10 +317,6 @@ impl GitBackend for GitoxideBackend {
         Ok(())
     }
 
-    fn ignored(&self, worktree_path: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, GitError> {
-        command::ignored(worktree_path, paths)
-    }
-
     fn branch_heads(&self) -> exn::Result<Vec<BranchHead>, BranchHeadsError> {
         let failed = || BranchHeadsError::Failed;
         let repo = self.repo().or_raise(failed)?;

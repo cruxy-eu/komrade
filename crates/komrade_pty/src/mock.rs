@@ -23,9 +23,6 @@ pub enum MockPtyCall {
     Connect {
         name: PtyName,
     },
-    ConnectAt {
-        dir: PathBuf,
-    },
     Attach {
         name: PtyName,
     },
@@ -118,7 +115,7 @@ impl MockPtyBackend {
     }
 
     /// Mark the session called `name` as alive and as the one that belongs
-    /// to the directory `dir` (`connect_at` will succeed).
+    /// to the directory `dir`.
     pub fn with_alive_at(self, dir: impl Into<PathBuf>, name: impl Into<PtyName>) -> Self {
         let name = name.into();
         let mut inner = self.inner.lock().unwrap();
@@ -376,19 +373,6 @@ impl PtyBackend for MockPtyBackend {
             })
             .collect())
     }
-
-    fn connect_at(&self, dir: &Path) -> Result<MockPty, ConnectError> {
-        let mut inner = self.inner.lock().unwrap();
-        inner.calls.push(MockPtyCall::ConnectAt {
-            dir: dir.to_path_buf(),
-        });
-        let name = match inner.dirs.get(dir) {
-            Some(name) if inner.alive.contains(name) => name.clone(),
-            _ => bail!(ConnectError::NotFound),
-        };
-        drop(inner);
-        Ok(self.handle(&name))
-    }
 }
 
 /// Mock PTY session handle.
@@ -588,20 +572,6 @@ mod tests {
         pty.kill().unwrap();
         assert!(!pty.is_alive().unwrap());
         assert!(mock.connect(&PtyName::new("test")).is_err());
-    }
-
-    #[test]
-    fn a_session_is_found_by_the_directory_it_was_started_in() {
-        let mock = MockPtyBackend::new();
-        mock.spawn_shell(&PtyName::new("main"), Path::new("/git/komrade/main"))
-            .unwrap();
-
-        let found = mock.connect_at(Path::new("/git/komrade/main")).unwrap();
-
-        assert_eq!(found.name(), &PtyName::new("main"));
-        assert!(mock.connect_at(Path::new("/git/herdr/main")).is_err());
-        found.kill().unwrap();
-        assert!(mock.connect_at(Path::new("/git/komrade/main")).is_err());
     }
 
     #[test]

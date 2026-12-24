@@ -163,9 +163,6 @@ pub trait GitBackend: Debug {
     /// Remove stale worktree entries whose working directories no longer exist.
     fn prune_worktrees(&self) -> Result<(), GitError>;
 
-    /// The subset of `paths` that git ignores in the worktree at `worktree_path`.
-    fn ignored(&self, worktree_path: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, GitError>;
-
     /// Every local branch of the repository, by name, with the commit it is at and when that was committed.
     /// It reads refs and commits alone, and no worktree.
     ///
@@ -224,10 +221,6 @@ impl<T: GitBackend> GitBackend for &T {
 
     fn prune_worktrees(&self) -> Result<(), GitError> {
         (**self).prune_worktrees()
-    }
-
-    fn ignored(&self, worktree_path: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, GitError> {
-        (**self).ignored(worktree_path, paths)
     }
 
     fn branch_heads(&self) -> exn::Result<Vec<BranchHead>, BranchHeadsError> {

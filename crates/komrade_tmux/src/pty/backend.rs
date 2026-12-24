@@ -2,7 +2,7 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
-use komrade_pty::{AlivePty, AliveWindow, ConnectError, Pty, PtyBackend, PtyName, SpawnError};
+use komrade_pty::{AlivePty, AliveWindow, ConnectError, PtyBackend, PtyName, SpawnError};
 
 use crate::client::{Client, Execute, Operations};
 use crate::prelude::*;
@@ -156,21 +156,6 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
             }),
         }
     }
-
-    /// A session that was started in `dir` by hand says nothing about where
-    /// it belongs; it is made to, so it stays that directory's.
-    fn connect_at(&self, dir: &Path) -> exn::Result<TmuxPty<C>, ConnectError> {
-        // Without a server there are no sessions.
-        let sessions = self.sessions().unwrap_or_default();
-        let Some(found) = TmuxSession::of(&sessions, dir) else {
-            bail!(ConnectError::NotFound);
-        };
-        let pty = TmuxPty::of(found, Arc::clone(&self.ctx));
-        if found.belongs_to.is_none() {
-            self.belongs_to(pty.name(), &found.target(), dir);
-        }
-        Ok(pty)
-    }
 }
 
 /// What a user reads of a listing that failed: that tmux could not be run, when it could not.
@@ -191,6 +176,8 @@ fn says_no_server(error: &TmuxError) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use komrade_pty::Pty;
+
     use super::*;
     use crate::MockContext;
     use crate::client::test_helpers::MockBackend;
@@ -352,47 +339,6 @@ mod tests {
             .unwrap();
 
         assert_eq!(pty_backend.ctx.backend().all_args().len(), 1);
-    }
-
-    #[test]
-    fn the_session_of_a_directory_is_found_whatever_it_is_called() {
-        let listed = "$1\tmain\t0\t/git/herdr/main\t/git/herdr/main\t5\t0\tzsh\t1\n\
-                      $2\tmain-2\t0\t/git/komrade/main\t/git/komrade/main\t5\t0\tzsh\t1\n";
-        let pty_backend = mock_backend(MockBackend::new().with_stdout(listed));
-
-        let found = pty_backend
-            .connect_at(Path::new("/git/komrade/main"))
-            .unwrap();
-
-        assert_eq!(found.name(), &PtyName::new("main-2"));
-        assert!(pty_backend.connect_at(Path::new("/git/kp/main")).is_err());
-    }
-
-    #[test]
-    fn a_session_started_by_hand_in_a_directory_is_made_that_directory_s() {
-        let listed = "$4\tnotes\t0\t/git/komrade/main\t\t5\t0\tzsh\t1\n";
-        let pty_backend = mock_backend(MockBackend::new().with_stdout(listed));
-
-        let found = pty_backend
-            .connect_at(Path::new("/git/komrade/main"))
-            .unwrap();
-
-        assert_eq!(found.name(), &PtyName::new("notes"));
-        assert_eq!(
-            pty_backend.ctx.backend().all_args().len(),
-            2,
-            "nothing says that komrade started it"
-        );
-        assert_eq!(
-            pty_backend.ctx.backend().last_args(),
-            vec![
-                "set-option",
-                "-t",
-                "$4:",
-                "@komrade_worktree",
-                "/git/komrade/main"
-            ]
-        );
     }
 
     /// The names that tmux keeps as they are, each of which it would take for something else as a target.

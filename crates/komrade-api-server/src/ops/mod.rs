@@ -8,7 +8,6 @@
 //! generic over these ports and never depends on `komrade_machine`.
 
 pub mod issues;
-pub mod overview;
 pub mod sessions;
 pub mod workflow;
 
@@ -16,7 +15,6 @@ use komrade_api_spec::{DaemonActivity, Event};
 use tokio::sync::broadcast;
 
 pub use issues::IssuesOps;
-pub use overview::OverviewOps;
 pub use sessions::SessionsOps;
 pub use workflow::WorkflowOps;
 
@@ -25,13 +23,9 @@ pub trait ServerOps: Send + Sync + 'static {
     type Sessions: SessionsOps;
     type Issues: IssuesOps;
     type Workflow: WorkflowOps;
-    type Overview: OverviewOps;
 
     /// Session-related operations.
     fn sessions(&self) -> &Self::Sessions;
-
-    /// The machine overview.
-    fn overview(&self) -> &Self::Overview;
 
     /// Issue-related operations.
     fn issues(&self) -> &Self::Issues;
@@ -39,7 +33,7 @@ pub trait ServerOps: Send + Sync + 'static {
     /// Workflow-related operations.
     fn workflow(&self) -> &Self::Workflow;
 
-    /// Whether the daemon keeps the overview fresh right now.
+    /// Whether the daemon is active or idle.
     fn activity(&self) -> DaemonActivity;
 
     /// Whether the daemon asks GitHub for pull requests on its own.

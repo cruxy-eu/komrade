@@ -186,10 +186,9 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         Some(_) => MeshPlace::joining(),
         None => MeshPlace::local(),
     };
-    let (server, reconciler, overview, checkouts) =
+    let (server, reconciler, checkouts) =
         CoreServer::new(client, store, AgentDirs::new(agent_dirs), dirs.polling());
     let ops = Arc::new(server);
-    tokio::spawn(overview.run());
     if args.orchestrator {
         tokio::spawn(reconciler.run());
     }

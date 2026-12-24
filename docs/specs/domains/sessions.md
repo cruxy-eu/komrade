@@ -324,7 +324,7 @@ Those that are built are described in [the control plane](../architecture/contro
   So does the picker, when it deletes a worktree or a clone in which a session lives that was handed its directory.
 - **An older komrade does not see a session that was handed its directory.**
   It would take the directory for a worktree that was made for the session, and remove it, so the record has no `branch`, which an older komrade needs to read one.
-- **What the CLI, the picker or a hand on tmux did without the daemon is noticed by looking.**
+- **What a hand on tmux did without the daemon is noticed by looking.**
   Nothing tells the daemon of it, so it reads the records and lists the tmux sessions while someone follows: when they start, after each operation but `read-terminal`, which changes nothing, and every five seconds.
   A look costs one short `tmux` process, and a record is read again only when its file changed, by its modification time and its length. Such a change is seen about five seconds late at most.
   A look that finds nothing new publishes nothing, and none starts before the one before it ended.

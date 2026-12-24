@@ -13,7 +13,6 @@ komrade-api-spec.workspace = true
 komrade_machine.workspace = true
 komrade-net.workspace = true
 komrade_git.workspace = true
-komrade_github.workspace = true
 komrade_tmux.workspace = true
 komrade-issue.workspace = true
 komrade-workflow.workspace = true

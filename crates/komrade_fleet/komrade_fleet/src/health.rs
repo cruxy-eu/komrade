@@ -4,26 +4,25 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Health {
     pub activity: Activity,
-    /// Whether it asks GitHub for pull requests on its own while it is active.
-    /// When not, it asks once each time someone starts reading the overview.
+    /// Whether it was last told to poll GitHub. It polls nothing since the overview left.
     pub github_polling: bool,
 }
 
-/// Whether the daemon keeps what it knows of its machine fresh.
+/// What the daemon was last told to be. It does the same in both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Activity {
-    /// Someone read the overview lately.
+    /// It started, or was told to start, lately.
     Active,
-    /// Nobody did, or the daemon was told to stop, so it refreshes nothing.
+    /// That was a while ago, or it was told to stop.
     Idle,
 }
 
 /// What to change of the polling of the daemon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PollingChange {
-    /// Poll from now on, as a read of the overview would make it.
+    /// Be active from now on.
     Start,
-    /// Poll nothing until the overview is read again.
+    /// Be idle until it is told to start.
     Stop,
     EnableGithub,
     DisableGithub,

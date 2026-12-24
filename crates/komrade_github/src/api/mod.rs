@@ -2,7 +2,6 @@
 //! branches were merged.
 //!
 //! [`GitHubApi`] is the port; [`GitHubClient`] is the real thing: one HTTP client, with the token that `gh` hands out.
-//! It stands next to [`GhCli`](crate::GhCli) and shares nothing with it.
 //!
 //! One query answers the first question whole: the pull requests the login opened and the ones that ask for its review,
 //! each whole, with how its checks stand.

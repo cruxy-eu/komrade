@@ -46,7 +46,7 @@ There is one per machine and per user, so two users on one machine run two daemo
 
 - **Only the socket and the mesh prove who asks.**
   No feature is mounted on the TCP port.
-  Today's API is still served there, next to health, until the picker and the CLI read through features; then only health is left.
+  Today the issues and the sessions of the old API are still served there, next to health, until [the old factory leaves](../plan.md#d6-the-old-factory-leaves).
 - **`GET /api/health` is for whoever watches the daemon from outside**, such as a script or a monitor, and the socket serves it too.
   It only reads, and asking it is no activity.
   Komrade's own clients take the health from [the control plane](control-plane.md#the-health-of-the-daemon).
@@ -80,6 +80,7 @@ What it does depends on what the [fleet directory](../domains/fleet.md#the-fleet
 ### Active and idle
 
 The daemon is active while someone reads it, and idle once nobody has for `[daemon] idle_after`, 15 minutes by default.
+Today nothing counts as reading it since the overview left, so it goes idle that long after it started, or was told to start.
 An idle daemon asks no forge anything.
 It still reconciles, delivers mail and wakes Komrades: those are not reads, and a factory runs by itself while I am away.
 The feature `fleet` says whether it is active or idle, and whether it polls GitHub, as [the health of the daemon](control-plane.md#the-health-of-the-daemon), and following that is no read.
