@@ -385,10 +385,10 @@ None names a forge: review finds it from the repository.
 None names a row, a group or an item either: those are words of the inbox, and review has no type for them.
 Only `merge` and `check-pull-requests` ask a forge and wait, and no operation of a review reaches one.
 
-`check-pull-requests` names a set of branches, which review need not know, and asks each forge once for all of its own.
+`check-pull-requests` names a set of branches, which review need not know, and asks each forge for all of its own, 50 in one question.
 An open pull request of a branch comes before any other, whoever opened it, and else the newest one counts.
-A forge has five seconds.
-One that gives no answer by then is an answer for its branches, and no error: the client says so, and I choose.
+Each question has five seconds.
+One that has no answer by then is an answer for its own branches, and no error: the client says so, and I choose.
 What a forge says is kept, so the inbox shows it too.
 
 An operation arrives with the step of [the plan](../plan.md) that builds what it needs.

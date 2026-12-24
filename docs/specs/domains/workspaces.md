@@ -332,7 +332,10 @@ So nothing disappears from a client before I declared a factory for it.
 - **Each says its project**: what its directory is called, also under each alias of the project.
 - **Each is measured, cleaned and [removed](#removing-a-worktree) like one in a factory**, with the same checks.
   It cannot be adopted.
-- **It looks with each search, when a session starts or ends, and every ten seconds while a client follows the tree.**
+- **One that I declare a factory around stays in this list until that factory is searched.**
+  So its row never goes in between, and keeps its ID.
+- **It looks once as the daemon starts, and after that only while somebody looks or asks.**
+  While a client follows the tree or the inbox it looks with each search and when a session starts or ends, and every ten seconds while one follows the tree.
   When the sessions cannot be listed, what was known stays.
 
 All of this leaves with `[projects]`, in the step after I declared my factories.
@@ -510,6 +513,7 @@ What it began is kept before it touches the first one, and the daemon that start
   komrade locks it with a reason of its own before the first file goes, and its `.git` goes last, so what a removal that was cut off left is still known as that worktree.
   The next one goes on from there: what was committed or is ignored goes, and a file that came or changed since stays, unless the removal was forced.
   Then the workspace stays listed, and komrade says which directory is left.
+  A worktree that lost its `.git` some other way and still holds files is not removed: komrade says that files are left there, and git goes on listing it.
   A submodule goes the same way, its `.git` last, and one that lost its `.git` and still holds files is somebody's.
   When I delete the directory by hand meanwhile, the next try only has git forget the worktree, so that its branch is free again.
   For that komrade looks for the clone in the directory of the factory, and finds none elsewhere.
