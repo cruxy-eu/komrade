@@ -31,10 +31,10 @@ use komrade_git::{
 };
 use komrade_kernel::{BranchName, RemoteUrl};
 use komrade_workspaces::{
-    AtPath, BranchStart, BuildDirectoriesError, Checkouts, Cleaned, CloneToRemove, FoundBareClone,
-    FoundCheckouts, FoundWorktree, HeadAt, IfWorkIsLost, LeftBehind, MakeCloneError,
-    MakeWorktreeError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, WorkAt,
-    WorkToLose, WorktreeKind, WorktreeToMake, WorktreeToRemove,
+    AtPath, BranchStart, BuildDirectoriesError, BuildDirectory, Checkouts, Cleaned, CloneToRemove,
+    FoundBareClone, FoundCheckouts, FoundWorktree, HeadAt, IfWorkIsLost, LeftBehind,
+    MakeCloneError, MakeWorktreeError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError,
+    Taken, WorkAt, WorkToLose, WorktreeKind, WorktreeToMake, WorktreeToRemove,
 };
 
 use crate::cut_off::{AtWork, Begun, CutOff, Gone, real, remove_all_but_its_link};
@@ -163,7 +163,10 @@ impl Checkouts for GitCheckouts {
         })
     }
 
-    async fn measure_build_directories(&self, path: &Path) -> Result<u64, BuildDirectoriesError> {
+    async fn measure_build_directories(
+        &self,
+        path: &Path,
+    ) -> Result<Vec<BuildDirectory>, BuildDirectoriesError> {
         of_build_directories(path, build_directories::measure).await
     }
 
@@ -629,15 +632,27 @@ pub(crate) fn work_of(uncommitted: usize, commits: UnpushedCommits) -> WorkToLos
     }
 }
 
-/// What git still knows of the worktree at `path`, where no `.git` is, when its making or its removal was cut off, with
-/// the clone that knows it.
+/// What is known of a place where no `.git` is, and no file either.
+enum NoWorktree {
+    /// Its making or its removal was cut off, and the clone still knows it.
+    CutOff {
+        clone: PathBuf,
+        gone: Gone,
+    },
+    /// Git lists a worktree there, whose directory is empty or gone.
+    KnownToGit,
+    Unknown,
+}
+
+/// What git still knows of the worktree at `path`, where no `.git` is.
 ///
-/// The clone is not known any more, so it is looked for `within` the directory of the factory. When none there knows
+/// Its clone is not known any more, so it is looked for `within` the directory of the factory. When none there knows
 /// the worktree, there is nothing, unless one could not be read: that may be the one.
-fn cut_off_there(
-    path: &Path,
-    within: &Path,
-) -> Result<Option<(PathBuf, Gone)>, RemoveWorktreeError> {
+///
+/// # Errors
+///
+/// When files are left there, whoever knows of it: nobody says whose they are.
+fn cut_off_there(path: &Path, within: &Path) -> Result<NoWorktree, RemoveWorktreeError> {
     let searched = komrade_git::checkouts_in(within);
     let mut unread = searched.unreadable;
     let mut clones = BTreeSet::new();
@@ -655,13 +670,16 @@ fn cut_off_there(
         }
     }
     let mut cut_off = None;
+    let mut is_known = false;
     for clone in clones {
         match Gone::from(&clone, path) {
             Ok(Some(gone)) if gone.was_being_made() || gone.was_being_removed() => {
                 cut_off = Some((clone, gone));
                 break;
             }
-            Ok(_) => {}
+            // On a disk that is not always there, which somebody locks it for, its directory is an empty one.
+            Ok(Some(gone)) => is_known |= !gone.is_locked(),
+            Ok(None) => {}
             Err(error) => {
                 unread.insert(clone, error.to_string());
             }
@@ -671,48 +689,56 @@ fn cut_off_there(
         Ok(mut entries) => entries.next().is_some(),
         Err(error) => error.kind() != ErrorKind::NotFound,
     };
-    if cut_off.is_some() {
-        return if holds_files {
-            let reason = "files are left there, and its `.git` is gone";
-            Err(not_removed(path, reason))
-        } else {
-            Ok(cut_off)
-        };
+    if holds_files {
+        return Err(not_removed(
+            path,
+            "files are left there, and its `.git` is gone",
+        ));
+    }
+    if let Some((clone, gone)) = cut_off {
+        return Ok(NoWorktree::CutOff { clone, gone });
     }
     let Some((place, reason)) = unread.pop_first() else {
-        return Ok(None);
+        return Ok(if is_known {
+            NoWorktree::KnownToGit
+        } else {
+            NoWorktree::Unknown
+        });
     };
     let reason = format!(
         "its clone may be in `{}`, which cannot be read: {reason}",
         place.display()
     );
-    Err(if holds_files {
-        not_removed(path, format!("files are left there, and {reason}"))
-    } else {
-        let path = path.into();
-        RemoveWorktreeError::NothingFound { path, reason }
-    })
+    let path = path.into();
+    Err(RemoveWorktreeError::NothingFound { path, reason })
 }
 
 /// Has git forget the worktree at `path`, where no `.git` is, when its making or its removal was cut off: git would
 /// keep its branch checked out there for ever.
 fn forget_gone(path: &Path, within: &Path) -> Result<(), RemoveWorktreeError> {
-    let Some((clone, gone)) = cut_off_there(path, within)? else {
-        return Ok(());
+    let (clone, gone) = match cut_off_there(path, within)? {
+        NoWorktree::CutOff { clone, gone } => (clone, gone),
+        NoWorktree::KnownToGit => return remove_empty(path),
+        NoWorktree::Unknown => return Ok(()),
     };
     let _alone = gone
         .was_being_made()
         .then(|| AtWork::alone(&clone))
         .transpose()
         .map_err(|error| not_removed(path, error))?;
+    remove_empty(path)?;
+    gone.clear(&clone).map_err(|error| not_removed(path, error))
+}
+
+/// Removes the directory at `path`, in which nothing was found, when it is there.
+fn remove_empty(path: &Path) -> Result<(), RemoveWorktreeError> {
     match std::fs::remove_dir(path) {
         Err(error) if error.kind() != ErrorKind::NotFound => {
             let reason = format!("files are left there, and its `.git` is gone: {error}");
-            return Err(not_removed(path, reason));
+            Err(not_removed(path, reason))
         }
-        _ => {}
+        _ => Ok(()),
     }
-    gone.clear(&clone).map_err(|error| not_removed(path, error))
 }
 
 fn remove(worktree: &WorktreeToRemove, within: &Path) -> Result<(), RemoveWorktreeError> {

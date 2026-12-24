@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use komrade_kernel::{FactoryName, FolderName, WorkspaceAddress};
 
-use crate::discovered::{Discovered, FoundWorktree};
+use crate::discovered::{Discovered, FoundWorktree, OutsideWorktree};
 use crate::workspace::Workspace;
 use crate::workspaces::FactoryUnavailable;
 
@@ -16,7 +16,20 @@ pub struct Tree {
     /// By name.
     pub factories: Vec<FactoryTree>,
     /// The worktrees below the directory of no factory, by path.
-    pub outside: Vec<FoundWorktree>,
+    pub outside: Vec<OutsideWorktree>,
+    pub search: TreeSearch,
+}
+
+/// How far the search is that found what a [`Tree`] lists.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TreeSearch {
+    /// Some of it was never searched to the end, so something that is there may be missing.
+    First,
+    /// Somebody began to look, and it is searched again for them: what is listed may have gone, and what is new is
+    /// missing.
+    Again,
+    #[default]
+    Done,
 }
 
 /// One factory, with everything in it.

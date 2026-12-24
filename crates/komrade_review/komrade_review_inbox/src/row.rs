@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use komrade_kernel::{RepositoryCode, SessionId};
 use komrade_review::{
     BranchName, BranchesStated, ChangeId, LocalHead, MergedDetails, PullRequestNumber,
-    PullRequestSummary, StackPlace, StatedBranch, Timestamp,
+    PullRequestSummary, StackPlace, StatedBranch, Timestamp, Unmerged,
 };
 
 use crate::names::{GroupId, RowId};
@@ -49,6 +49,13 @@ pub enum Attachment {
         code: Option<RepositoryCode>,
         checkout: CheckoutAt,
         details: Option<MergedDetails>,
+    },
+    /// The pull request of the row's branch that was not merged, with the code of its repository when a factory gives
+    /// it one: a closed one, or an open one that does not concern me. A row with a pull request of another kind has
+    /// none.
+    UnmergedPullRequest {
+        unmerged: Unmerged,
+        code: Option<RepositoryCode>,
     },
     /// The place of the row's branch in its stack. A branch that is in no stack has none.
     Stack(StackPlace),

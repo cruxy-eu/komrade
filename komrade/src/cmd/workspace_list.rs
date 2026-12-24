@@ -72,7 +72,7 @@ fn lines(tree: &Tree, sessions: &[Session], archived: Archived) -> Vec<String> {
     }
     if !tree.outside.is_empty() {
         lines.push("in no factory".to_owned());
-        let outside = tree.outside.iter().map(worktree_line);
+        let outside = tree.outside.iter().map(|it| worktree_line(&it.worktree));
         lines.extend(outside.map(|line| format!("  {line}")));
     }
     lines
@@ -304,7 +304,7 @@ pub mod tests {
                     ..Contents::default()
                 },
             }],
-            outside: vec![],
+            ..Tree::default()
         }
     }
 

@@ -10,8 +10,8 @@ use komrade_sessions_api::{
     PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RenameSession, RenameSessionError,
     Screen, Session, SessionList, SessionListChange, SessionsOperation, StartSession,
     StartSessionError, StartSessionInWorktree, StartShell, StartShellError, StartTerminal,
-    StartTerminalError, StartedShell, StartedTerminal, Terminal, TerminalName, TerminalOf,
-    TerminalOutcome, TerminalState, Window, WorkToLose,
+    StartTerminalError, StartedBy, StartedShell, StartedTerminal, Terminal, TerminalName,
+    TerminalOf, TerminalOutcome, TerminalState, Window, WorkToLose,
 };
 use serde_json::json;
 
@@ -564,6 +564,8 @@ fn list() -> SessionList {
                 komrade: "yuri".parse().unwrap(),
             },
             directory: "/home/tom/yuri".into(),
+            started_by: StartedBy::NotKnown,
+            is_shell: false,
             attached: true,
             windows: vec![Window {
                 index: 1,
@@ -608,6 +610,23 @@ fn the_list_says_where_each_session_lives_what_it_is_called_and_how_its_terminal
                 "attached": true,
                 "windows": [{ "index": 1, "name": "vim", "active": true }],
             }],
+        }),
+    );
+    let shell = Terminal {
+        started_by: StartedBy::Komrade,
+        is_shell: false,
+        windows: Vec::new(),
+        ..list().terminals.remove(0)
+    };
+    is_written_as(
+        shell,
+        json!({
+            "name": "scratch",
+            "place": { "kind": "home", "komrade": "yuri" },
+            "directory": "/home/tom/yuri",
+            "started_by": "komrade",
+            "attached": true,
+            "windows": [],
         }),
     );
     is_written_as(TerminalState::Gone, json!("gone"));

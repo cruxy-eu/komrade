@@ -36,13 +36,13 @@ pub trait PullRequestFeed: Send + Sync {
     /// works. A feed that rests asks nothing.
     fn look_for_merges(&self, branches: Vec<ChangeId>) -> impl Future<Output = ()> + Send;
 
-    /// What was merged from the branch of `change`, asked at once and for it alone: I do something that needs to know.
-    /// A feed that rests asks too. It fails when the forge gave no answer for that branch, and what it answers is
-    /// not in [`next`](Self::next). How long it is waited for is up to whoever asks.
+    /// What was merged from `branches`, all of this forge, asked at once and for them alone: I do something that needs
+    /// to know. A feed that rests asks too. A branch that the forge says nothing of is not in the answer, and what it
+    /// answers is not in [`next`](Self::next). How long it is waited for is up to whoever asks.
     fn merged_from(
         &self,
-        change: ChangeId,
-    ) -> impl Future<Output = Result<MergedBranch, Exn<FeedError>>> + Send;
+        branches: Vec<ChangeId>,
+    ) -> impl Future<Output = Result<Vec<MergedBranch>, Exn<FeedError>>> + Send;
 
     /// Bring the forge up to date at once: I asked for a refresh, or came back to the window.
     fn ask_now(&self) -> impl Future<Output = ()> + Send;

@@ -1,26 +1,18 @@
 //! What was opened from the picker before, kept in a file so the picker can
 //! list it first.
 
+use komrade_picker::PickerRecent;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use thiserror::Error;
 
-/// Something that was opened before.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PickerRecent {
-    /// The worktree at this path, or the session in it.
-    Worktree(PathBuf),
-    /// The tmux session of this name, one komrade did not start.
-    Tmux(String),
-}
-
-#[derive(Error, Debug)]
+/// Why what was opened is not remembered.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum RecentError {
-    #[error("failed to write what was opened last: {0}")]
-    Write(#[source] std::io::Error),
-    #[error("failed to encode what was opened last: {0}")]
-    Encode(#[source] toml::ser::Error),
+    #[error("what was opened last could not be written: {reason}")]
+    NotWritten { reason: String },
+    #[error("what was opened last could not be encoded: {reason}")]
+    NotEncoded { reason: String },
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -61,11 +53,17 @@ impl RecentlyOpened {
         all.insert(0, opened);
         all.truncate(Self::KEPT);
 
-        let text = toml::to_string(&RecentFile { opened: all }).map_err(RecentError::Encode)?;
+        let text =
+            toml::to_string(&RecentFile { opened: all }).map_err(|e| RecentError::NotEncoded {
+                reason: e.to_string(),
+            })?;
+        let not_written = |e: std::io::Error| RecentError::NotWritten {
+            reason: e.to_string(),
+        };
         if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir).map_err(RecentError::Write)?;
+            std::fs::create_dir_all(dir).map_err(not_written)?;
         }
-        std::fs::write(&self.path, text).map_err(RecentError::Write)
+        std::fs::write(&self.path, text).map_err(not_written)
     }
 }
 

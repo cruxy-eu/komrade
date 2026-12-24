@@ -254,24 +254,6 @@ async fn removing_the_session_of_an_adopted_worktree_leaves_the_worktree_also_fo
 }
 
 #[tokio::test]
-async fn an_adopted_worktree_is_not_removed_under_its_session() {
-    let repo = TempRepo::new();
-    let client = repo.client().build();
-    let started = adopted(&client).await;
-
-    let refused = client
-        .remove_worktree(&started.path, RemoveWorktreeOpts::default().force(true))
-        .await
-        .unwrap_err();
-
-    assert!(matches!(
-        &*refused,
-        RemoveWorktreeError::SessionsInside { .. }
-    ));
-    assert!(started.path.is_dir());
-}
-
-#[tokio::test]
 async fn every_session_of_a_workspace_ends_and_the_others_and_mine_go_on() {
     let repo = TempRepo::new();
     let client = repo.client().build();

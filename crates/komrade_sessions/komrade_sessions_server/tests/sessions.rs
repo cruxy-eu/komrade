@@ -15,8 +15,8 @@ use komrade_sessions_client::{
     Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError,
     RenameSession, RenameSessionError, Screen, Session, SessionId, SessionList, SessionListChange,
     SessionName, SessionsClient, StartSession, StartSessionError, StartShell, StartShellError,
-    StartTerminal, StartTerminalError, StartedShell, StartedTerminal, StreamMessage, Terminal,
-    TerminalName, TerminalOf, TerminalOutcome, TerminalState, Timestamp, Window,
+    StartTerminal, StartTerminalError, StartedBy, StartedShell, StartedTerminal, StreamMessage,
+    Terminal, TerminalName, TerminalOf, TerminalOutcome, TerminalState, Timestamp, Window,
 };
 use komrade_sessions_server::{
     EndAllError, KeepPlacesError, ListSessionsError, SessionsContext, SessionsHandle, SessionsSeen,
@@ -578,6 +578,8 @@ async fn what_cannot_be_read_takes_nothing_off_the_list() {
         name: "scratch".to_owned(),
         place: Place::Free,
         directory: "/work".into(),
+        started_by: StartedBy::NotKnown,
+        is_shell: false,
         attached: false,
         windows: Vec::new(),
     };
@@ -624,6 +626,8 @@ async fn a_terminal_that_a_client_shows_now_or_that_has_another_window_is_publis
             name: "v0.13".to_owned(),
             place: Place::Free,
             directory: "/work".into(),
+            started_by: StartedBy::NotKnown,
+            is_shell: false,
             attached,
             windows,
         }],

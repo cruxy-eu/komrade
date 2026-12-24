@@ -63,11 +63,7 @@ impl CoreServer {
         let workspace = Arc::new(WorkspaceCache::new(client.config()));
         let pull_requests = Arc::new(komrade_github::PullRequests::default());
         let polling = Arc::new(Polling::restore(client.config().daemon.idle_after, polling));
-        let checkouts = CheckoutReporter::new(
-            sessions_of(Arc::clone(&client)),
-            Arc::clone(&workspace),
-            &events,
-        );
+        let checkouts = CheckoutReporter::new(sessions_of(Arc::clone(&client)));
         let refresher = OverviewRefresher::new(
             Arc::clone(&client),
             Arc::clone(&workspace),

@@ -64,11 +64,10 @@ pub const STILL_ON_EXN: [&str; 24] = [
 
 /// The crates of before the rules that break them without `exn`. No name joins this list.
 /// A crate leaves it when it is removed (A6, D6) or rewritten (A6), or as soon as it keeps the rules.
-pub const OLDER_THAN_THE_RULES: [&str; 7] = [
+pub const OLDER_THAN_THE_RULES: [&str; 6] = [
     "komrade-api-client",
     "komrade-counter",
     "komrade-issue",
-    "komrade-session-picker",
     "komrade-store-sqlite",
     "komrade_dev",
     "komrade_menubar",

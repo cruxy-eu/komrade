@@ -104,6 +104,7 @@ Review holds a **summary** of every open pull request that concerns me:
   Review names no repository to it, and keeps no list of repositories.
   GitHub's feed brings no pull request of someone else that asks nothing of me.
   So a workspace of mine on such a branch is a change with no pull request.
+  What review learns next to its merges of [such a pull request](#githubs-feed) is attached to the row of the branch, for the session picker alone.
 - **A pull request belongs to the change of its head branch.**
   When two open pull requests come from one branch, into two bases, the one with the lowest number is the change's.
 - **Review holds open pull requests only.**
@@ -371,9 +372,7 @@ gmq
 Today the daemon's `CheckoutReporter` states the rows: it is told the tree of the workspaces, and reads the sessions and the heads itself.
 Every worktree that the tree has is stated from the tree alone, whether it is adopted or not.
 A worktree that is in no factory is a row as before the factories: in the group of its project of `[projects.*]`, or of its directory.
-Those rows still come from the daemon's overview, and are as current as it is, until `[projects]` and the overview [leave](../plan.md#a6-the-clients).
-The two meet by the directory of a worktree: one that the tree has is listed once, as the tree has it, and one in a factory that no search found yet stays where the overview has it.
-Without a factory every row is one of the overview's.
+The tree has those too, [until `[projects]` leaves](workspaces.md#the-worktrees-in-no-factory).
 When the daemon starts, its first statement may come before it knows the factories: a row then moves once from the group of its project to its factory.
 It reads what happens in a session from tmux itself, and what happens there wakes nothing.
 A session is an attachment of its workspace and no row for now, one in a plain directory is not listed, and the row of a workspace attaches the branch that is checked out alone.
@@ -413,8 +412,7 @@ So the machine watches the files that git writes for them, **while someone follo
   A refresh within those ten seconds is carried out when they are over, and several of them are one.
   The watch goes on meanwhile, so a commit shows as soon as ever, and the forges are asked at once.
 - **A clone that I make by hand is not heard of**: nobody watches the directories of a factory for one, so it shows with a refresh or the next search.
-- **Following the inbox does not wake the overview**, on which no local head hangs any more.
-  Until it leaves, a worktree outside every factory that I make by hand shows with its next refresh.
+- **Following the inbox does not wake the overview**, on which nothing in it hangs any more.
 
 ### What the sessions state
 
@@ -555,7 +553,6 @@ Each source has a **status**:
 - **A source of rows is current as of the moment its rows were stated for.**
   For the workspaces that is as current as what the hub of each factory last said.
   A factory whose hub does not answer keeps its rows as they last were, and says since when.
-  Today a worktree outside every factory is as current as the overview of the daemon, which rests while nothing reads it: one made while it rests shows with its next read.
 - **A forge that never answered still says why**: `GitHub · not signed in` stands over an inbox whose items have no pull request.
 
 ## Forges
@@ -657,14 +654,16 @@ A round starts with one query, which asks for two lists, and for each pull reque
   So one whose merge was kept from before is asked after once, and gets its title then when that was kept without it, unless its forge does not name it any more: review says `MergeDescribed` when it does.
   Once I had a pull request open from it again, it is asked after again.
   One that somebody else opens later from a branch that is left out is not heard of until the daemon starts again, or the checkout is at another commit.
-  They are asked by their names, 50 in one query, and the newest ten merged pull requests of each are read, with the numbers of ten open ones and of the newest ten that were closed and not merged.
-  Review says `UnmergedChanged` when that makes another one count.
+  They are asked by their names, 50 in one query, and the newest ten merged pull requests of each are read, with ten open ones and the newest ten that were closed and not merged, whoever opened them.
+  One of a fork, whose branch is only called the same, counts when it was not merged and the branch has none of its own: that is how a pull request of a fork shows that I checked out.
+  Of those that were not merged, the newest open one is kept, or else the newest closed one, with its title, its base and its page, also of a branch that nothing was merged from.
+  Review says `UnmergedChanged` when that is another one, or stands otherwise.
   So a merge is found that happened while the daemon was off, or before komrade knew the branch.
   A merge that is older than those is not known, and nothing is ever taken for merged that was not found.
   A repository that is not there, or that my login cannot see, has no answer, and the other branches have theirs.
-  The default branch of a repository is not asked after, once an answer said which it is.
+  The default branch of a repository is asked after like any other: `main` can be the head of a pull request too.
   With no such branch there is no such query.
-  A feed that rests asks after one branch alone, when something I do needs to know it.
+  A feed that rests asks too when something I do needs to know it, after the branches that it is about alone.
   Without an answer the delivery stands, and the next round asks again.
 - **When GitHub asks to wait, nothing is asked until that moment**, whichever question it said it to: no next page, no next branches, and no branch that something I do needs.
   A round that still has pages to read is given up, and the branches that are left wait for the next round.
@@ -786,7 +785,7 @@ What a forge last said about the pull requests that concern me.
 | **Root** | `KnownPullRequests` |
 | **Identifier** | A `ForgeHost`: the host of the forge, in lowercase. |
 | **Entities** | None. |
-| **Value objects** | `PullRequestSummary` for every open pull request, the instant of the delivery, and how the last question ended. `KnownMerges` for each branch that a pull request was merged from: the merged ones, whether one is open or was closed next to them, and since when no checkout has the branch. |
+| **Value objects** | `PullRequestSummary` for every open pull request, the instant of the delivery, and how the last question ended. `KnownMerges` for each branch that a forge named a pull request of: the merged ones, the one that is open or was closed without a merge, and since when no checkout has the branch. |
 | **Store** | `KnownPullRequestsStore`: load every root, save one root, remove one root. |
 
 Invariants:

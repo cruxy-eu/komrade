@@ -127,22 +127,44 @@ pub struct MergedDetails {
 
 /// The pull requests that were merged from the branch of one change, in the repository that the change is in.
 ///
-/// There can be several: a branch that merged into two others, or a name that was used again.
+/// There can be none, and there can be several: a branch that merged into two others, or a name that was used again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergedBranch {
     pub change: ChangeId,
     pub pull_requests: Vec<MergedPullRequest>,
-    /// The one from the branch that was not merged, when its forge named any.
+    /// The one from the branch that was not merged, when its forge named any: the newest open one, or the newest
+    /// closed one when none is open.
     pub unmerged: Option<Unmerged>,
 }
 
-/// A pull request that was not merged, next to the merged ones of its branch, whoever opened it.
+/// A pull request of a branch that was not merged, whoever opened it and whether it concerns me or not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unmerged {
+    pub number: PullRequestNumber,
+    pub state: UnmergedState,
+    pub title: String,
+    /// The branch it is to merge into.
+    pub base: BranchName,
+    pub url: String,
+}
+
+/// How a pull request that was not merged stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Unmerged {
-    /// One is open.
+pub enum UnmergedState {
     Open,
-    /// None is open, and this is the newest one that was closed.
-    Closed(PullRequestNumber),
+    /// Open, and not ready for a review.
+    Draft,
+    Closed,
+}
+
+impl Unmerged {
+    /// Whether it can still be merged as it is, a draft included.
+    pub fn is_open(&self) -> bool {
+        match self.state {
+            UnmergedState::Open | UnmergedState::Draft => true,
+            UnmergedState::Closed => false,
+        }
+    }
 }
 
 impl MergedBranch {
@@ -160,10 +182,52 @@ impl MergedBranch {
     /// other, and else it is the newest, by its number. `None` when that one was not merged.
     pub fn current(&self) -> Option<&MergedPullRequest> {
         let newest = self.pull_requests.iter().max_by_key(|it| it.number)?;
-        match self.unmerged {
-            Some(Unmerged::Open) => None,
-            Some(Unmerged::Closed(number)) if number > newest.number => None,
-            Some(Unmerged::Closed(_)) | None => Some(newest),
+        match &self.unmerged {
+            Some(unmerged) if unmerged.is_open() || unmerged.number > newest.number => None,
+            _ => Some(newest),
+        }
+    }
+}
+
+/// The pull request of one branch, as its forge has it at the moment someone asks: an open one is before any other, and
+/// else it is the newest one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckedBranch {
+    pub change: ChangeId,
+    pub pull_request: CheckedPullRequest,
+}
+
+/// What review answers of the pull request of one branch that someone asks its forge about now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckedPullRequest {
+    /// It was merged, and none is open.
+    Merged { number: PullRequestNumber },
+    /// It is open, whoever opened it.
+    Open { number: PullRequestNumber },
+    /// It was closed and not merged.
+    Closed { number: PullRequestNumber },
+    /// The forge names no pull request of the branch.
+    NoPullRequest,
+    /// The forge gave no answer now.
+    NotAnswered { error: FeedError },
+    /// The repository is on a host that review has no forge for.
+    NoForge,
+}
+
+impl CheckedPullRequest {
+    /// What `branch` says, as its forge answered it.
+    pub(crate) fn of(branch: &MergedBranch) -> Self {
+        match (branch.current(), &branch.unmerged) {
+            (Some(merged), _) => Self::Merged {
+                number: merged.number,
+            },
+            (None, Some(unmerged)) if unmerged.is_open() => Self::Open {
+                number: unmerged.number,
+            },
+            (None, Some(unmerged)) => Self::Closed {
+                number: unmerged.number,
+            },
+            (None, None) => Self::NoPullRequest,
         }
     }
 }

@@ -16,12 +16,6 @@ pub use komrade_session::{Caller, Lobby};
 mod remove;
 pub use remove::{RemoveSessionError, RemoveSessionOpts, RemoveSessionOutput};
 
-mod remove_worktree;
-pub use remove_worktree::{RemoveWorktreeError, RemoveWorktreeOpts};
-
-mod remove_clone;
-pub use remove_clone::RemoveCloneError;
-
 mod prune;
 pub use prune::PruneSessionsError;
 
@@ -39,7 +33,7 @@ mod open;
 pub use open::{OpenMode, OpenSessionError, OpenSessionOpts, OpenSessionOutput};
 
 mod terminal;
-pub use terminal::{OpenShellError, OpenTerminalError, RunningSession, ShowIn};
+pub use terminal::{EndShellsError, OpenShellError, OpenTerminalError, RunningSession, ShowIn};
 
 mod list;
 pub use list::{ListSessionsError, ListSessionsOpts, ListSessionsOutput, SessionEntry};
@@ -406,6 +400,12 @@ impl<C: Context> Client<C> {
         terminal::start_shell(&self.context, directory).await
     }
 
+    /// End the shells that komrade started in `directory`, which is gone, and that are no session. One that I started
+    /// there by hand goes on.
+    pub async fn end_shells(&self, directory: PathBuf) -> std::result::Result<(), EndShellsError> {
+        terminal::end_shells(&self.context, directory).await
+    }
+
     /// Show my shell in `directory` that is no session, starting one first when there is none.
     pub async fn show_shell(
         &self,
@@ -524,53 +524,6 @@ impl<C: Context> Client<C> {
         opts: RemoveSessionOpts,
     ) -> std::result::Result<RemoveSessionOutput, RemoveSessionError> {
         remove::remove_session(&self.context, self.places(), query, opts).await
-    }
-
-    /// Bring the local `branch` of this repository up to its remote: pulled
-    /// in the worktree that has it checked out, fetched otherwise. Never
-    /// rewrites the branch.
-    pub fn fast_forward_branch(
-        &self,
-        branch: &str,
-    ) -> std::result::Result<(), komrade_git::GitError> {
-        let git = self
-            .git()
-            .map_err(|_| komrade_git::GitError::NotARepository)?;
-        let worktrees = git.list_worktrees()?;
-        komrade_git::command::fast_forward_branch(&worktrees, branch)
-    }
-
-    /// Remove the worktree at `path`, one without a session, and the shell
-    /// opened for it. Its branch stays.
-    ///
-    /// # Errors
-    ///
-    /// - [`RemoveWorktreeError::UncommittedChanges`] — Worktree has uncommitted changes (unless forced).
-    /// - [`RemoveWorktreeError::UnpushedCommits`] — Worktree has unpushed commits (unless forced).
-    /// - [`RemoveWorktreeError::GitRequired`] — No git repository available.
-    /// - [`RemoveWorktreeError::Clone`] — It is a repository's own clone; see [`Client::remove_clone`].
-    /// - [`RemoveWorktreeError::WorktreeFailed`] — Git refused.
-    /// - [`RemoveWorktreeError::SessionsInside`] — Sessions that were handed a directory in it live there (also when forced).
-    /// - [`RemoveWorktreeError::SessionsNotLoaded`] — Whether any does could not be read.
-    pub async fn remove_worktree(
-        &self,
-        path: &std::path::Path,
-        opts: RemoveWorktreeOpts,
-    ) -> Result<(), RemoveWorktreeError> {
-        remove_worktree::remove_worktree(&self.context, self.places(), path, opts).await
-    }
-
-    /// Remove the clone at `path`, the whole directory with its `.git`,
-    /// and the shell opened for it. Needs no repository around it.
-    ///
-    /// # Errors
-    ///
-    /// - [`RemoveCloneError::NotAClone`] — Its `.git` is not a directory, e.g. a linked worktree.
-    /// - [`RemoveCloneError::RemoveFailed`] — The directory could not be removed.
-    /// - [`RemoveCloneError::SessionsInside`] — Sessions that were handed a directory in it live there.
-    /// - [`RemoveCloneError::SessionsNotLoaded`] — Whether any does could not be read.
-    pub async fn remove_clone(&self, path: &std::path::Path) -> Result<(), RemoveCloneError> {
-        remove_clone::remove_clone(&self.context, self.places(), path).await
     }
 }
 

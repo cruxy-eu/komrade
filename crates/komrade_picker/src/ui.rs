@@ -1,14 +1,67 @@
-use crate::app::{Action, App, Mode};
+//! The picker drawn with ratatui, and the keys of a terminal.
+
+use crate::app::{Action, App, Mode, NewSessionPlace, NotChecked, Standing, workspace_of};
+use crate::key::Key;
+use crate::picker::{Picker, RunsIn};
 use crate::rows::{
-    Directory, PickerPullRequest, PickerPullRequestState, PickerSession, PickerWorktree,
-    PickerWorktreeKind, Row,
+    Directory, Listing, PickerPullRequest, PickerPullRequestState, PickerSession, PickerWorktree,
+    PickerWorktreeKind, Row, ended_with, left_running, owns_worktree,
 };
+use komrade_sessions_api::{Session, TerminalState};
 use ratatui::Frame;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap};
 use std::path::Path;
+
+/// The key that `event` is, when one was pressed.
+pub fn key_of(event: KeyEvent) -> Option<Key> {
+    if event.kind != KeyEventKind::Press {
+        return None;
+    }
+    Some(match event.code {
+        KeyCode::Char('c') if event.modifiers.contains(KeyModifiers::CONTROL) => Key::Interrupt,
+        KeyCode::Char(typed) => Key::Char(typed),
+        KeyCode::Enter => Key::Enter,
+        KeyCode::Esc => Key::Esc,
+        KeyCode::Backspace => Key::Backspace,
+        KeyCode::Up => Key::Up,
+        KeyCode::Down => Key::Down,
+        _ => Key::Other,
+    })
+}
+
+/// Draws `picker` over the whole of `frame`.
+pub fn render(picker: &Picker, frame: &mut Frame) {
+    match picker.no_daemon() {
+        Some((reason, runs_in)) => render_no_daemon(frame, reason, runs_in),
+        None => picker.app.render(frame, picker.trouble()),
+    }
+}
+
+/// Why there is nothing to list, in place of the list.
+fn render_no_daemon(frame: &mut Frame, reason: &str, runs_in: RunsIn) {
+    let hint = match runs_in {
+        RunsIn::Command => "any key closes",
+        RunsIn::Lobby => "trying again until it answers    s  a shell    q  quit",
+    };
+    let lines = vec![
+        Line::default(),
+        Line::from(Span::styled(
+            reason.to_owned(),
+            Style::default().fg(Color::Red),
+        )),
+        Line::default(),
+        Line::from(Span::styled(hint, App::dim())),
+    ];
+    let block = Block::default().borders(Borders::ALL).title(" sessions ");
+    let text = Paragraph::new(lines)
+        .block(block)
+        .wrap(Wrap { trim: false });
+    frame.render_widget(text, frame.area());
+}
 
 struct Columns {
     dir: usize,
@@ -22,36 +75,61 @@ struct Columns {
 }
 
 impl App {
-    pub(crate) fn render(&self, frame: &mut Frame) {
-        let [main, footer] =
-            Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(frame.area());
+    /// `trouble` is why what is listed may be old, or not whole.
+    pub(crate) fn render(&self, frame: &mut Frame, trouble: Option<&str>) {
+        let [main, why, footer] = Layout::vertical([
+            Constraint::Min(1),
+            Constraint::Length(trouble.is_some().into()),
+            Constraint::Length(1),
+        ])
+        .areas(frame.area());
         let [list, details] =
             Layout::horizontal([Constraint::Percentage(55), Constraint::Percentage(45)])
                 .areas(main);
 
-        self.render_list(frame, list);
+        self.render_list(frame, list, trouble);
         self.render_details(frame, details);
-        self.render_footer(frame, footer);
-        if let Some((label, _)) = self.create_target() {
-            self.render_dialog(frame, label);
+        if let Some(trouble) = trouble {
+            let red = Style::default().fg(Color::Red);
+            let said = Line::from(Span::styled(format!(" {trouble}"), red));
+            frame.render_widget(Paragraph::new(said), why);
         }
+        self.render_footer(frame, footer);
         match &self.mode {
             Mode::Confirm(action) => self.render_confirm(frame, action),
-            Mode::ConfirmAll(actions) => self.render_confirm_all(frame, actions),
+            Mode::ConfirmAll(actions) => self.render_confirm_all(frame, actions, None),
+            Mode::ConfirmNotChecked(NotChecked { actions, reason }) => {
+                self.render_confirm_all(frame, actions, Some(reason));
+            }
             Mode::ConfirmByName { action, typed } => {
                 self.render_confirm_by_name(frame, action, typed);
             }
-            _ => {}
+            Mode::Create {
+                place, input, made, ..
+            } => self.render_dialog(frame, place, input, made.as_ref()),
+            Mode::Normal | Mode::Search => {}
         }
     }
 
-    fn render_list(&self, frame: &mut Frame, area: Rect) {
-        let title = match self.mode {
+    /// What the list is of, and how current it is.
+    fn title(&self, trouble: Option<&str>) -> String {
+        let search = match self.mode {
             Mode::Search => format!(" /{}▏", self.query),
-            _ if !self.loaded => " sessions  loading… ".to_string(),
             _ if !self.query.is_empty() => format!(" sessions  /{} ", self.query),
             _ => " sessions ".to_string(),
         };
+        let standing = match self.listing {
+            _ if !self.loaded => " loading… ",
+            _ if trouble.is_some() => " may be old ",
+            Listing::First => " looking for worktrees… ",
+            Listing::Again => " as last seen, looking again… ",
+            Listing::Whole => "",
+        };
+        format!("{search}{standing}")
+    }
+
+    fn render_list(&self, frame: &mut Frame, area: Rect, trouble: Option<&str>) {
+        let title = self.title(trouble);
         let columns = self.columns(area.width.saturating_sub(4) as usize);
         let items: Vec<ListItem> = self
             .visible
@@ -59,7 +137,7 @@ impl App {
             .enumerate()
             .map(|(position, &index)| {
                 let line = self.row_line(self.rows.rows[index], &columns);
-                if position == self.cursor {
+                if Some(position) == self.selected() {
                     ListItem::new(Self::on_highlight(line))
                 } else {
                     ListItem::new(line)
@@ -76,7 +154,7 @@ impl App {
             .highlight_symbol("▌ ");
         let mut state = ListState::default()
             .with_offset(self.list_offset.get())
-            .with_selected(Some(self.cursor));
+            .with_selected(self.selected());
         frame.render_stateful_widget(list, area, &mut state);
         self.list_offset.set(state.offset());
     }
@@ -182,15 +260,17 @@ impl App {
                     Span::styled("● live", Style::default().fg(Color::Green))
                 } else if entry.directory == Directory::Unreachable {
                     Span::styled(Self::UNREACHABLE, Style::default().fg(Color::Red))
+                } else if entry.session.state == TerminalState::Unknown {
+                    Span::styled("unknown", Style::default().fg(Color::Yellow))
                 } else {
                     Span::styled("○ down", Style::default().fg(Color::Yellow))
                 };
                 Self::entry_line(
                     &label,
                     marked,
-                    &entry.session.branch,
-                    self.pull_request_at(&entry.session.path),
-                    self.build_size_at(&entry.session.path),
+                    entry.session.branch.as_deref().unwrap_or_default(),
+                    self.pull_request_at(&entry.session.directory),
+                    self.build_size_at(&entry.session.directory),
                     status,
                     columns,
                 )
@@ -304,26 +384,28 @@ impl App {
                     "live"
                 } else if entry.directory == Directory::Unreachable {
                     "unreachable (its disk may be missing)"
+                } else if entry.session.state == TerminalState::Unknown {
+                    "unknown (tmux does not say)"
                 } else {
                     "down (restarts on open)"
                 };
                 let mut lines = vec![
-                    Self::field("path", entry.session.path.display().to_string()),
-                    Self::field("branch", entry.session.branch.clone()),
-                    Self::field("prompt", entry.session.prompt.clone()),
-                    Self::field("tmux", entry.session.terminal().to_string()),
+                    Self::field("path", entry.session.directory.display().to_string()),
+                    Self::field("branch", entry.session.branch.clone().unwrap_or_default()),
+                    Self::field("prompt", entry.session.prompt.clone().unwrap_or_default()),
+                    Self::field("tmux", entry.session.terminal.clone()),
                     Self::field(
                         "created",
                         entry
                             .session
-                            .created_at
+                            .started_at
                             .format("%Y-%m-%d %H:%M")
                             .to_string(),
                     ),
                     Self::field("state", state.to_string()),
                 ];
-                lines.extend(self.pull_request_lines(&entry.session.path));
-                lines.extend(self.build_lines(&entry.session.path));
+                lines.extend(self.pull_request_lines(&entry.session.directory));
+                lines.extend(self.build_lines(&entry.session.directory));
                 lines
             }
             Some(Row::Worktree { worktree, .. }) => {
@@ -420,18 +502,21 @@ impl App {
         let Some(pull_request) = self.pull_request_at(path) else {
             return Vec::new();
         };
-        vec![
-            Line::from(vec![
-                Span::styled(format!("{:<9}", "pr"), Self::dim()),
-                Span::styled(
-                    format!("#{} {}", pull_request.number, pull_request.state_label()),
-                    Self::pull_request_style(pull_request),
-                ),
-                Span::styled(format!(" into {}", pull_request.base), Self::dim()),
-            ]),
-            Self::field("", pull_request.title.clone()),
-            Self::field("", pull_request.url.clone()),
-        ]
+        let into = pull_request.base.as_ref();
+        let into = into.map(|base| format!(" into {base}")).unwrap_or_default();
+        let state = Line::from(vec![
+            Span::styled(format!("{:<9}", "pr"), Self::dim()),
+            Span::styled(
+                format!("#{} {}", pull_request.number, pull_request.state_label()),
+                Self::pull_request_style(pull_request),
+            ),
+            Span::styled(into, Self::dim()),
+        ]);
+        let said = [&pull_request.title, &pull_request.url];
+        let said = said.into_iter().filter(|said| !said.is_empty());
+        std::iter::once(state)
+            .chain(said.map(|said| Self::field("", said.clone())))
+            .collect()
     }
 
     /// The build directories of the worktree at `path` and their sizes;
@@ -464,7 +549,7 @@ impl App {
         ])
     }
 
-    fn dim() -> Style {
+    pub(crate) fn dim() -> Style {
         Style::default().fg(Color::DarkGray)
     }
 
@@ -480,14 +565,13 @@ impl App {
                 Style::default().fg(Color::Green),
             ))
         } else {
-            let hints: &[(&str, &str)] = match self.mode {
+            let hints: &[(&str, &str)] = match &self.mode {
                 Mode::Normal if self.marked_count() > 0 => &[
                     ("space", "mark"),
                     ("M", "mark merged"),
                     ("x", "clean marked"),
                     ("d", "delete marked"),
                     ("D", "force delete marked"),
-                    ("m", "merge marked"),
                     ("esc", "unmark all"),
                 ],
                 Mode::Normal => &[
@@ -499,16 +583,25 @@ impl App {
                     ("x", "clean"),
                     ("d", "delete"),
                     ("D", "force delete"),
-                    ("m", "merge"),
                     ("/", "search"),
                     ("q", "quit"),
                 ],
                 Mode::Search => &[("type", "filter"), ("enter", "done"), ("esc", "clear")],
+                Mode::Create { made: Some(_), .. } => &[("enter", "open it")],
+                Mode::Create {
+                    place:
+                        NewSessionPlace {
+                            standing: Standing::InNone,
+                            ..
+                        },
+                    ..
+                } => &[("esc", "the list")],
                 Mode::Create {
                     quit_on_esc: true, ..
                 } => &[("enter", "create"), ("esc", "quit")],
                 Mode::Create { .. } => &[("enter", "create"), ("esc", "cancel")],
                 Mode::Confirm(_) | Mode::ConfirmAll(_) => &[("y", "yes"), ("n", "no")],
+                Mode::ConfirmNotChecked(_) => &[("Y", "yes"), ("esc", "no")],
                 Mode::ConfirmByName { .. } => {
                     &[("type", "its name"), ("enter", "delete"), ("esc", "cancel")]
                 }
@@ -520,7 +613,11 @@ impl App {
                     Style::default().fg(Color::Yellow),
                 ));
             }
-            for (key, action) in hints {
+            let shell: &[(&str, &str)] = match (self.runs_in, &self.mode) {
+                (RunsIn::Lobby, Mode::Normal) => &[("s", "a shell")],
+                _ => &[],
+            };
+            for (key, action) in shell.iter().chain(hints) {
                 spans.push(Span::styled(
                     format!(" {key} "),
                     Style::default().add_modifier(Modifier::BOLD),
@@ -532,9 +629,29 @@ impl App {
         frame.render_widget(Paragraph::new(line), area);
     }
 
-    fn render_dialog(&self, frame: &mut Frame, label: &str) {
-        let Mode::Create { input, .. } = &self.mode else {
-            return;
+    fn render_dialog(
+        &self,
+        frame: &mut Frame,
+        place: &NewSessionPlace,
+        input: &str,
+        made: Option<&Session>,
+    ) {
+        let label = &place.label;
+        let (says, style) = match place.standing {
+            _ if made.is_some() => (" it was made; enter opens it", Self::dim()),
+            Standing::There => (
+                " becomes the branch name and the worktree directory",
+                Self::dim(),
+            ),
+            Standing::LookedFor => (" its worktrees are still looked for…", Self::dim()),
+            Standing::Gone => (
+                " the worktree that it would start next to is gone",
+                Style::default().fg(Color::Red),
+            ),
+            Standing::InNone => (
+                " no project to start a session in there",
+                Style::default().fg(Color::Red),
+            ),
         };
         let width = 64.min(frame.area().width.saturating_sub(4));
         let [area] = Layout::horizontal([Constraint::Length(width)])
@@ -557,15 +674,12 @@ impl App {
         frame.render_widget(
             Paragraph::new(Line::from(vec![
                 Span::styled(" describe> ", Style::default().fg(Color::Cyan)),
-                Span::raw(input.clone()),
+                Span::raw(input.to_owned()),
             ])),
             prompt_area,
         );
         frame.render_widget(
-            Paragraph::new(Line::from(Span::styled(
-                " becomes the branch name and the worktree directory",
-                Self::dim(),
-            ))),
+            Paragraph::new(Line::from(Span::styled(says, style))),
             hint_area,
         );
         frame.set_cursor_position((
@@ -586,22 +700,22 @@ impl App {
                 directory,
                 force,
             } => {
-                let goes = match directory {
-                    Directory::Present => {
-                        " the worktree, its tmux session and the session entry go"
-                    }
-                    Directory::Gone => " the session entry goes; the worktree is already gone",
-                    Directory::Unreachable => {
-                        " the session entry goes; the worktree cannot be reached and stays"
-                    }
-                };
-                let mut lines = vec![
-                    Line::from(format!(" {}", session.path.display())),
-                    Line::from(format!(" {}", session.branch)),
-                    Line::from(Span::styled(goes, Self::dim())),
-                    Line::from(Span::styled(" the branch stays", Self::dim())),
-                ];
-                if *force {
+                let mut lines = vec![Line::from(format!(" {}", session.directory.display()))];
+                lines.extend(
+                    session
+                        .branch
+                        .as_ref()
+                        .map(|branch| Line::from(format!(" {branch}"))),
+                );
+                lines.extend(
+                    Self::goes_with(session, *directory)
+                        .into_iter()
+                        .map(|goes| Line::from(Span::styled(format!(" {goes}"), Self::dim()))),
+                );
+                if action.takes_worktree() {
+                    lines.extend(self.runs_on_lines(&[&session.directory]));
+                }
+                if *force && action.takes_worktree() {
                     lines.push(Self::force_warning());
                 }
                 (format!(" {} the session {name}? ", action.verb()), lines)
@@ -614,11 +728,15 @@ impl App {
                         worktree.branch.as_deref().unwrap_or("detached")
                     )),
                     Line::from(Span::styled(
-                        " the worktree and its tmux session go",
+                        match self.shell_that_ends(&worktree.path) {
+                            Some(shell) => format!(" the worktree and {shell} go"),
+                            None => " the worktree goes".to_string(),
+                        },
                         Self::dim(),
                     )),
                     Line::from(Span::styled(" the branch stays", Self::dim())),
                 ];
+                lines.extend(self.runs_on_lines(&[&worktree.path]));
                 if *force {
                     lines.push(Self::force_warning());
                 }
@@ -626,36 +744,42 @@ impl App {
             }
             Action::DeleteClone { clone } => (
                 format!(" {} the clone {name}? ", action.verb()),
-                Self::clone_lines(clone),
-            ),
-            Action::Merge { pull_request, .. } => (
-                format!(
-                    " merge #{} into {}? ",
-                    pull_request.number, pull_request.base
-                ),
-                vec![
-                    Line::from(format!(" {}", pull_request.title)),
-                    Line::from(format!(" {}", pull_request.url)),
-                    Line::from(Span::styled(
-                        " merged on GitHub the way the repository prefers",
-                        Self::dim(),
-                    )),
-                    Line::from(Span::styled(
-                        format!(
-                            " then local {} is fast-forwarded; the branches stay",
-                            pull_request.base
-                        ),
-                        Self::dim(),
-                    )),
-                ],
+                self.clone_lines(clone),
             ),
         };
-        self.render_confirm_box(frame, title, lines, action.verb());
+        self.render_confirm_box(frame, title, lines, action.verb(), ["y", "n"]);
+    }
+
+    /// What goes when `session` does, and what stays.
+    fn goes_with(session: &Session, directory: Directory) -> Vec<String> {
+        let alone = "its tmux session and the session entry go";
+        match directory {
+            Directory::Gone => {
+                vec!["the session entry goes; the worktree is already gone".to_string()]
+            }
+            Directory::Unreachable => {
+                vec!["the session entry goes; the worktree cannot be reached and stays".to_string()]
+            }
+            Directory::Present if owns_worktree(session) => vec![
+                "the worktree, its tmux session and the session entry go".to_string(),
+                "the branch stays".to_string(),
+            ],
+            Directory::Present => {
+                let stays = match workspace_of(session) {
+                    Some(workspace) => {
+                        format!("the workspace {workspace} stays, with its worktree")
+                    }
+                    None => "the directory stays".to_string(),
+                };
+                vec![alone.to_string(), stays]
+            }
+        }
     }
 
     /// Ask about every action on the marked rows at once: what happens to
-    /// how many, and to which.
-    fn render_confirm_all(&self, frame: &mut Frame, actions: &[Action]) {
+    /// how many, and to which. `not_checked` is why it is not known whether
+    /// what `M` marked is still merged.
+    fn render_confirm_all(&self, frame: &mut Frame, actions: &[Action], not_checked: Option<&str>) {
         /// More rows than this are counted instead of named.
         const NAMED: usize = 12;
         let Some(first) = actions.first() else {
@@ -671,7 +795,6 @@ impl App {
             | Action::DeleteClone { .. } => {
                 format!(" {} {count} sessions and worktrees? ", first.verb())
             }
-            Action::Merge { .. } => format!(" merge {count} pull requests? "),
         };
         let mut lines: Vec<Line> = actions
             .iter()
@@ -684,12 +807,11 @@ impl App {
                         }
                         None => "not measured".to_string(),
                     },
-                    Action::DeleteSession { session, .. } => session.path.display().to_string(),
+                    Action::DeleteSession { session, .. } => {
+                        session.directory.display().to_string()
+                    }
                     Action::DeleteWorktree { worktree, .. } => worktree.path.display().to_string(),
                     Action::DeleteClone { clone } => clone.path.display().to_string(),
-                    Action::Merge { pull_request, .. } => {
-                        format!("#{} into {}", pull_request.number, pull_request.base)
-                    }
                 };
                 Line::from(vec![
                     Span::raw(format!(" {}  ", action.name())),
@@ -709,14 +831,33 @@ impl App {
         ) {
             lines.push(Self::force_warning());
         }
-        self.render_confirm_box(frame, title, lines, first.verb());
+        if let Some(reason) = not_checked {
+            let red = Style::default().fg(Color::Red);
+            let said = [
+                " whether these are still merged is not known:".to_string(),
+                format!(" {reason}"),
+            ];
+            lines.push(Line::default());
+            lines.extend(said.map(|said| Line::from(Span::styled(said, red))));
+        }
+        let goes: Vec<&Path> = actions
+            .iter()
+            .filter(|action| action.takes_worktree())
+            .map(Action::directory)
+            .collect();
+        lines.extend(self.runs_on_lines(&goes));
+        let keys = match not_checked {
+            Some(_) => ["Y", "esc"],
+            None => ["y", "n"],
+        };
+        self.render_confirm_box(frame, title, lines, first.verb(), keys);
     }
 
     /// Ask for the name of what `action` works on, `typed` so far.
     fn render_confirm_by_name(&self, frame: &mut Frame, action: &Action, typed: &str) {
         let name = action.name();
         let mut lines = match action {
-            Action::DeleteClone { clone } => Self::clone_lines(clone),
+            Action::DeleteClone { clone } => self.clone_lines(clone),
             _ => Vec::new(),
         };
         lines.push(Line::default());
@@ -740,8 +881,8 @@ impl App {
     }
 
     /// What deleting the clone `clone` takes with it.
-    fn clone_lines(clone: &PickerWorktree) -> Vec<Line<'static>> {
-        vec![
+    fn clone_lines(&self, clone: &PickerWorktree) -> Vec<Line<'static>> {
+        let mut lines = vec![
             Line::from(format!(" {}", clone.path.display())),
             Line::from(format!(
                 " {}",
@@ -751,12 +892,37 @@ impl App {
                 " a clone, not a worktree: the whole directory goes, .git included,",
                 Self::dim(),
             )),
-            Line::from(Span::styled(" and its tmux session", Self::dim())),
+        ];
+        let shell = self.shell_that_ends(&clone.path);
+        lines.extend(
+            shell.map(|shell| Line::from(Span::styled(format!(" and {shell}"), Self::dim()))),
+        );
+        lines.extend(self.runs_on_lines(&[&clone.path]));
+        lines.push(Line::from(Span::styled(
+            " every branch, stash and unpushed commit in it is lost",
+            Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+        )));
+        lines
+    }
+
+    /// The shell that komrade started in the directory `gone`, which ends with it.
+    fn shell_that_ends(&self, gone: &Path) -> Option<String> {
+        let shells = ended_with(&self.terminals, gone);
+        named(&shells)
+    }
+
+    /// Which tmux sessions go on when the directories `gone` go: komrade ends none that it did not start.
+    fn runs_on_lines(&self, gone: &[&Path]) -> Option<Line<'static>> {
+        let running = gone
+            .iter()
+            .flat_map(|gone| left_running(&self.terminals, gone))
+            .collect::<Vec<_>>();
+        (!running.is_empty()).then(|| {
             Line::from(Span::styled(
-                " every branch, stash and unpushed commit in it is lost",
-                Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
-            )),
-        ]
+                format!(" runs on in tmux: {}", running.join(", ")),
+                Style::default().fg(Color::Yellow),
+            ))
+        })
     }
 
     /// What a forced deletion says on top of the plain one.
@@ -768,19 +934,26 @@ impl App {
     }
 
     /// The dialog asking yes or no: `lines` under `title`, with `verb`
-    /// naming what yes does.
+    /// naming what yes does, and the `keys` for yes and for no.
     fn render_confirm_box(
         &self,
         frame: &mut Frame,
         title: String,
         mut lines: Vec<Line>,
         verb: &str,
+        [yes, no]: [&str; 2],
     ) {
         lines.push(Line::default());
         lines.push(Line::from(vec![
-            Span::styled(" y ", Style::default().add_modifier(Modifier::BOLD)),
+            Span::styled(
+                format!(" {yes} "),
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
             Span::styled(format!("{verb}  "), Self::dim()),
-            Span::styled(" n ", Style::default().add_modifier(Modifier::BOLD)),
+            Span::styled(
+                format!(" {no} "),
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
             Span::styled("cancel", Self::dim()),
         ]));
         self.render_box(frame, title, lines);
@@ -836,22 +1009,32 @@ impl App {
     }
 }
 
+/// The tmux sessions `terminals` in words.
+fn named(terminals: &[String]) -> Option<String> {
+    match terminals {
+        [] => None,
+        [terminal] => Some(format!("the tmux session {terminal}")),
+        terminals => Some(format!("the tmux sessions {}", terminals.join(", "))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
+    use crate::app::App;
+    use crate::key::Key;
+    use crate::picker::RunsIn;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-
-    use crate::app::App;
     use ratatui::buffer::Buffer;
     use ratatui::style::Color;
 
-    use komrade_session::Session;
+    use komrade_sessions_api::{Place, Session, TerminalState};
 
     use crate::rows::{
-        Directory, PickerBuildDir, PickerData, PickerSession, PickerWorktree, PickerWorktreeKind,
+        Directory, Here, PickerBuildDir, PickerData, PickerSession, PickerWorktree,
+        PickerWorktreeKind,
     };
 
     fn worktree(number: usize, build_dirs: Option<Vec<PickerBuildDir>>) -> PickerWorktree {
@@ -859,20 +1042,20 @@ mod tests {
             path: PathBuf::from(format!("/repos/alpha/wt-{number:02}")),
             kind: PickerWorktreeKind::Linked,
             branch: Some("main".to_string()),
+            workspace: None,
             live: false,
             build_dirs,
             pull_request: None,
+            change: None,
         }
     }
 
     fn app_of(worktrees: Vec<PickerWorktree>) -> App {
-        let mut app = App::new(None, 0);
+        let mut app = App::new(Here::default(), 0);
         app.set_data(PickerData {
             sessions: Vec::new(),
             worktrees,
-            projects: Vec::new(),
-            tmux_sessions: Vec::new(),
-            recent: Vec::new(),
+            ..PickerData::default()
         });
         app
     }
@@ -925,7 +1108,7 @@ mod tests {
             worktree(1, None),
             worktree(2, Some(Vec::new())),
         ]);
-        terminal.draw(|frame| app.render(frame)).unwrap();
+        terminal.draw(|frame| app.render(frame, None)).unwrap();
         let buffer = terminal.backend().buffer();
 
         let (measured, _) = row_of(buffer, "wt-00", "512.0 MB");
@@ -950,7 +1133,7 @@ mod tests {
             worktree(1, Some(vec![build_dir("target", App::LARGE_BUILD)])),
             worktree(2, Some(vec![build_dir("target", SMALL)])),
         ]);
-        terminal.draw(|frame| app.render(frame)).unwrap();
+        terminal.draw(|frame| app.render(frame, None)).unwrap();
         let buffer = terminal.backend().buffer();
 
         let (large, colour) = row_of(buffer, "wt-01", "1.0 GB");
@@ -962,32 +1145,84 @@ mod tests {
     #[test]
     fn a_session_whose_directory_cannot_be_reached_says_so_and_not_that_it_is_stale() {
         let mut terminal = Terminal::new(TestBackend::new(100, 12)).unwrap();
-        let mut app = App::new(None, 0);
+        let mut app = App::new(Here::default(), 0);
         app.set_data(PickerData {
-            sessions: vec![PickerSession {
-                session: Session::builder()
-                    .id("a1b2c3d4")
-                    .path("/repos/alpha/wt-00")
-                    .branch("main")
-                    .created_at(Default::default())
-                    .build(),
-                live: false,
-                directory: Directory::Unreachable,
-            }],
+            sessions: vec![PickerSession::from(session(TerminalState::Unreachable))],
             worktrees: Vec::new(),
-            projects: Vec::new(),
-            tmux_sessions: Vec::new(),
-            recent: Vec::new(),
+            ..PickerData::default()
         });
-        terminal.draw(|frame| app.render(frame)).unwrap();
+        terminal.draw(|frame| app.render(frame, None)).unwrap();
 
         let (row, _) = row_of(terminal.backend().buffer(), "wt-00", "wt-00");
 
         assert!(row.contains("unreachable"), "{row:?}");
     }
 
-    fn press(app: &mut App, code: KeyCode) {
-        app.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
+    fn session(state: TerminalState) -> Session {
+        Session {
+            id: "a1b2c3d4".into(),
+            place: Place::Free,
+            name: "wt-00".to_string(),
+            terminal: "wt-00".to_string(),
+            state,
+            directory: PathBuf::from("/repos/alpha/wt-00"),
+            branch: Some("main".to_string()),
+            prompt: None,
+            started_at: Default::default(),
+        }
+    }
+
+    #[test]
+    fn the_question_says_that_an_adopted_or_handed_directory_stays() {
+        let made = session(TerminalState::Live);
+        let adopted = Session {
+            place: Place::Workspace {
+                workspace: "kp/login".parse().unwrap(),
+            },
+            ..made.clone()
+        };
+        let handed = Session {
+            branch: None,
+            ..made.clone()
+        };
+
+        let said = [made, adopted, handed]
+            .map(|session| App::goes_with(&session, Directory::Present).remove(1));
+
+        assert_eq!(
+            said,
+            [
+                "the branch stays",
+                "the workspace kp/login stays, with its worktree",
+                "the directory stays"
+            ]
+        );
+    }
+
+    #[test]
+    fn without_a_daemon_the_screen_says_why_and_the_lobby_offers_a_shell() {
+        let shown = |runs_in| {
+            let mut terminal = Terminal::new(TestBackend::new(100, 8)).unwrap();
+            terminal
+                .draw(|frame| super::render_no_daemon(frame, "No komrade daemon running", runs_in))
+                .unwrap();
+            let buffer = terminal.backend().buffer().clone();
+            (0..buffer.area.height)
+                .map(|y| row_text(&buffer, y))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+
+        let command = shown(RunsIn::Command);
+        let lobby = shown(RunsIn::Lobby);
+
+        assert!(command.contains("No komrade daemon running"), "{command}");
+        assert!(command.contains("any key closes"), "{command}");
+        assert!(lobby.contains("a shell"), "{lobby}");
+    }
+
+    fn press(app: &mut App, key: Key) {
+        app.handle_key(key);
     }
 
     #[test]
@@ -995,20 +1230,20 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(100, 12)).unwrap();
         let mut app = app_with_worktrees(40);
 
-        press(&mut app, KeyCode::Char('G'));
-        terminal.draw(|frame| app.render(frame)).unwrap();
+        press(&mut app, Key::Char('G'));
+        terminal.draw(|frame| app.render(frame, None)).unwrap();
         let at_the_bottom = app.list_offset.get();
         assert!(at_the_bottom > 0);
 
         for _ in 0..3 {
-            press(&mut app, KeyCode::Char('k'));
-            terminal.draw(|frame| app.render(frame)).unwrap();
+            press(&mut app, Key::Char('k'));
+            terminal.draw(|frame| app.render(frame, None)).unwrap();
         }
         assert_eq!(app.list_offset.get(), at_the_bottom);
 
         for _ in 0..20 {
-            press(&mut app, KeyCode::Char('k'));
-            terminal.draw(|frame| app.render(frame)).unwrap();
+            press(&mut app, Key::Char('k'));
+            terminal.draw(|frame| app.render(frame, None)).unwrap();
         }
         assert_eq!(app.list_offset.get(), app.cursor);
     }
@@ -1017,8 +1252,8 @@ mod tests {
     fn the_selected_row_shows_its_branch_and_status_on_the_highlight() {
         let mut terminal = Terminal::new(TestBackend::new(100, 12)).unwrap();
         let mut app = app_with_worktrees(3);
-        press(&mut app, KeyCode::Char('j'));
-        terminal.draw(|frame| app.render(frame)).unwrap();
+        press(&mut app, Key::Char('j'));
+        terminal.draw(|frame| app.render(frame, None)).unwrap();
 
         let buffer = terminal.backend().buffer();
         let highlighted: Vec<u16> = (0..buffer.area.height)

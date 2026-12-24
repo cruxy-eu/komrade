@@ -6,7 +6,7 @@
 //! `widgets` has a row for `main`, and a stack: a worktree on `feat/auth`, the session on `feat/login`
 //! that was started from it, and under that session the worktree of an agent it started, on a pull request
 //! of someone else that asks for my review. Next to them are a fix whose checks still run, and a draft.
-//! `gadgets` has a worktree with no pull request, one whose branch was merged at the commit it is at, and a pull request
+//! `gadgets` has a worktree whose pull request was closed, one whose branch was merged at the commit it is at, and a pull request
 //! with no worktree, which has an item of its own.
 //! Two rows have nothing attached at all.
 //!
@@ -24,7 +24,7 @@ use komrade_kernel::{Repository, SessionId};
 use komrade_review::{
     BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FetchSource,
     ForgeHost, LocalHead, MergedDetails, MergedPullRequest, PullRequestNumber, PullRequestSummary,
-    SourceId, Timestamp,
+    SourceId, Timestamp, Unmerged, UnmergedState,
 };
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
 use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows};
@@ -87,6 +87,8 @@ struct Worktree {
     under: Option<&'static str>,
     /// The pull request that merged its branch.
     merged: Option<Merged>,
+    /// The number and the title of the one that was closed and not merged.
+    closed: Option<(u64, &'static str)>,
 }
 
 /// One seeded pull request that was merged into `main`, with its head at the commit that its worktree is at.
@@ -107,6 +109,7 @@ const WORKTREES: [Worktree; 8] = [
         started_from: None,
         under: None,
         merged: None,
+        closed: None,
     },
     Worktree {
         path: "/dev/widgets/auth",
@@ -117,6 +120,7 @@ const WORKTREES: [Worktree; 8] = [
         started_from: None,
         under: None,
         merged: None,
+        closed: None,
     },
     Worktree {
         path: "/dev/a1b2c3d4",
@@ -127,6 +131,7 @@ const WORKTREES: [Worktree; 8] = [
         started_from: Some("feat/auth"),
         under: None,
         merged: None,
+        closed: None,
     },
     Worktree {
         path: "/dev/widgets/remember-me",
@@ -137,6 +142,7 @@ const WORKTREES: [Worktree; 8] = [
         started_from: Some("feat/login"),
         under: Some("/dev/a1b2c3d4"),
         merged: None,
+        closed: None,
     },
     Worktree {
         path: "/dev/e5f6a7b8",
@@ -147,6 +153,7 @@ const WORKTREES: [Worktree; 8] = [
         started_from: Some("main"),
         under: None,
         merged: None,
+        closed: None,
     },
     Worktree {
         path: "/dev/0099aabb",
@@ -157,6 +164,7 @@ const WORKTREES: [Worktree; 8] = [
         started_from: Some("main"),
         under: None,
         merged: None,
+        closed: None,
     },
     Worktree {
         path: "/dev/gadgets/scratch",
@@ -167,6 +175,7 @@ const WORKTREES: [Worktree; 8] = [
         started_from: None,
         under: None,
         merged: None,
+        closed: Some((2, "Try another upload")),
     },
     Worktree {
         path: "/dev/gadgets/icons",
@@ -181,6 +190,7 @@ const WORKTREES: [Worktree; 8] = [
             title: "Draw the icons",
             commit: '7',
         }),
+        closed: None,
     },
 ];
 
@@ -209,6 +219,18 @@ impl Worktree {
                 base: BranchName::new("main").expect("a branch name"),
                 url: format!("https://{}/pull/{}", self.repository, merged.number),
             }),
+        })
+    }
+
+    /// The pull request of its branch that was not merged, as the forge says it.
+    fn unmerged(&self) -> Option<Unmerged> {
+        let (number, title) = self.closed?;
+        Some(Unmerged {
+            number: PullRequestNumber::new(number).expect("a pull request number"),
+            state: UnmergedState::Closed,
+            title: title.to_owned(),
+            base: BranchName::new("main").expect("a branch name"),
+            url: format!("https://{}/pull/{number}", self.repository),
         })
     }
 
@@ -414,6 +436,9 @@ impl DevReview {
             if let Some(merged) = worktree.merged() {
                 feed.merge(worktree.change(), merged);
             }
+            if let Some(unmerged) = worktree.unmerged() {
+                feed.hold_unmerged(worktree.change(), unmerged);
+            }
         }
         let seeds = MemoryRows::new(RowsStated {
             as_of: seeded_at(),
@@ -538,7 +563,7 @@ mod tests {
                     .map(|worktree| MergedBranch {
                         change: worktree.change(),
                         pull_requests: worktree.merged().into_iter().collect(),
-                        unmerged: None,
+                        unmerged: worktree.unmerged(),
                     })
                     .collect(),
             }),

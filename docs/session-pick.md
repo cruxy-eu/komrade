@@ -9,20 +9,25 @@ komrade session pick
 
 ![The picker listing sessions and worktrees grouped by repository](images/session-pick-list.gif)
 
+It lists what the daemon knows, so it needs a running one: without it, it says so.
+
 ## What it shows
 
-Every komrade session plus every worktree of the repository you run it from, grouped by parent directory.
-A group is a repository, or one release line of a repository laid out as `repo/<version>/<worktree>`.
-The group of the worktree you started from comes first.
+Every komrade session and every worktree of this machine, under its factory or its project, by its path below that.
+What is in neither is grouped by its parent directory.
+The group of the worktree you started from comes first, and the tmux sessions that komrade did not start come last, with a preview of their screen.
+What you opened last is listed once more on top.
 
-Each entry shows its directory, its branch and its state.
+Each entry shows its directory, its branch, its pull request, the size of its build directories and its state.
 
 | State | Meaning |
 | --- | --- |
 | `● live` | Its tmux session is running. Enter switches to it. |
 | `○ down` | A komrade session whose tmux session is gone. Enter restarts it. |
 | `stale` | A komrade session whose worktree no longer exists. |
-| `worktree` | A worktree without a komrade session. Enter starts a tmux session in it. |
+| `unreachable` | A komrade session whose directory cannot be reached, such as one on a disk that is not mounted. |
+| `unknown` | tmux does not say whether it runs. |
+| `worktree` | A worktree without a komrade session. Enter opens a shell in it. |
 
 ## Keys
 
@@ -31,9 +36,18 @@ Each entry shows its directory, its branch and its state.
 | `j` / `k`, arrows | Move |
 | `g` / `G` | First and last entry |
 | `enter` | Open the entry; on a group header, start a session in it |
-| `i` | Start a new session in the highlighted entry's group |
-| `/` | Filter by directory, branch or prompt; `enter` keeps the filter, `esc` clears it |
+| `i`, `n` | Start a new session in the highlighted entry's group |
+| `/` | Filter by words in any order; `enter` keeps the filter, `esc` clears it |
+| `space` | Mark the entry, or the whole group on its header |
+| `M` | Mark every entry whose pull request is merged |
+| `x` | Clean the build directories |
+| `d` | Delete a session with the worktree made for it, or a worktree, when no work is lost |
+| `D` | The same when work is lost, and a whole clone once you type its name |
 | `q`, `esc` | Quit |
+
+`x`, `d` and `D` ask first, and work on the marked entries when there are any.
+A workspace stays: `d` on its session ends the session alone, and `komrade workspace rm` removes the workspace.
+Before `d` deletes what `M` marked, the forge is asked once more whether it is merged.
 
 ## Starting a session
 

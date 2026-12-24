@@ -13,7 +13,7 @@ use komrade_kernel::{SessionId, SessionName, WorkspaceAddress};
 
 use crate::contracts::{
     EndTerminalError, LiveTerminal, RenameTerminalError, Runs, SessionStoreError, Show,
-    ShowTerminalError, StartTerminal, StartTerminalError, TerminalWindow,
+    ShowTerminalError, StartTerminal, StartTerminalError, StartedBy, TerminalWindow,
 };
 use crate::lobby::{Bulletin, Lobby};
 use crate::matcher::SessionMatch;
@@ -146,6 +146,12 @@ pub enum Request {
         names: Vec<TerminalName>,
         show: Option<Show>,
     },
+    /// End the shells that komrade started in `directory`, which is gone, and that are no session.
+    /// One that I started there by hand goes on.
+    EndShells {
+        /// Without a symbolic link in it.
+        directory: PathBuf,
+    },
     /// Start a session in a directory.
     Start(Box<StartSession>),
     /// Give a session another name in its place, and its terminal the name that follows.
@@ -277,6 +283,7 @@ pub enum Answer {
     Opened(Result<Opened, OpenSessionError>),
     TerminalOpened(Result<(), OpenTerminalError>),
     ShellOpened(Result<OpenedShell, OpenShellError>),
+    ShellsEnded(Result<(), EndShellsError>),
     Started(Result<Session, StartSessionError>),
     Renamed(Result<Session, RenameSessionError>),
     Ended(Result<Session, EndSessionError>),
@@ -358,13 +365,17 @@ pub enum TerminalState {
     Unknown,
 }
 
-/// A terminal that I started by hand, of which nothing is kept. It is named as its terminal is.
+/// A terminal that is no session's: one that I started by hand, or the shell that komrade opened in a directory. Nothing
+/// is kept of it, and it is named as its terminal is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoundTerminal {
     pub terminal: TerminalName,
     pub directory: PathBuf,
     /// Whose its directory is. One in no workspace and in no home of a Komrade is [`Place::Free`].
     pub place: Place,
+    pub started_by: StartedBy,
+    /// Whether it is the shell that is opened in its directory ([`Request::OpenShell`]).
+    pub is_shell: bool,
     pub attached: bool,
     pub windows: Vec<TerminalWindow>,
 }
@@ -429,6 +440,15 @@ pub enum OpenShellError {
     NotStarted { name: TerminalName, reason: String },
     #[error("the terminal `{name}` could not be shown: {reason}")]
     NotShown { name: TerminalName, reason: String },
+}
+
+/// Why the shells in a directory may still run.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EndShellsError {
+    #[error("the terminals could not be listed to find the shells: {reason}")]
+    TerminalsNotListed { reason: String },
+    #[error("the terminal `{name}` did not end: {reason}")]
+    NotEnded { name: TerminalName, reason: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -600,6 +620,7 @@ enum About {
     OpenShell {
         opened: OpenedShell,
     },
+    EndShells,
     Start {
         session: Session,
     },
@@ -807,7 +828,7 @@ impl Sessions {
         )
     }
 
-    /// The terminals that I started by hand, by name. The lobby is none.
+    /// The terminals that are no session's, by name. The lobby is none.
     ///
     /// `None` when the terminals could not be listed: that says nothing of what runs.
     pub fn found(&self) -> Option<Vec<FoundTerminal>> {
@@ -821,11 +842,26 @@ impl Sessions {
                 terminal: name.clone(),
                 directory: terminal.directory.clone(),
                 place: self.place_at(&terminal.directory),
+                started_by: terminal.started_by,
+                is_shell: self
+                    .shell_in(live, &terminal.directory)
+                    .is_some_and(|(shell, _)| shell == name),
                 attached: terminal.attached,
                 windows: terminal.windows.clone(),
             })
             .collect();
         Some(found)
+    }
+
+    /// The shell of `directory`, when one runs there: the one that is marked as that, and else the one last used.
+    fn shell_in<'a>(
+        &self,
+        live: &'a BTreeMap<TerminalName, LiveTerminal>,
+        directory: &Path,
+    ) -> Option<(&'a TerminalName, &'a LiveTerminal)> {
+        live.iter()
+            .filter(|(name, terminal)| terminal.directory == directory && self.is_no_session(name))
+            .max_by_key(|(_, terminal)| (terminal.is_marked, terminal.last_active))
     }
 
     /// Whose `directory` is: that of the nearest directory above it, or itself, that was stated.
@@ -931,6 +967,7 @@ impl Sessions {
                 names,
                 show,
             } => self.open_shell(directory, &names, show),
+            Request::EndShells { directory } => self.end_shells(&directory),
             Request::Start(start) => self.start(*start, now),
             Request::Rename { id, name } => self.rename(&id, name),
             Request::End { id, caller } => self.end(&id, &caller),
@@ -1029,11 +1066,7 @@ impl Sessions {
                 OpenShellError::TerminalsNotListed { reason },
             )));
         };
-        let running = live
-            .iter()
-            .filter(|(name, terminal)| terminal.directory == directory && self.is_no_session(name))
-            .max_by_key(|(_, terminal)| (terminal.is_marked, terminal.last_active));
-        let (opened, start) = match running {
+        let (opened, start) = match self.shell_in(live, &directory) {
             Some((name, _)) => {
                 let terminal = name.clone();
                 (OpenedShell::Ran { terminal }, None)
@@ -1054,6 +1087,21 @@ impl Sessions {
             About::OpenShell { opened },
             steps.chain(show.map(|how| Step::Show(name, how))),
         ))
+    }
+
+    fn end_shells(&self, directory: &Path) -> Plan {
+        let LiveTerminals::Listed(live) = &self.live else {
+            let reason = self.not_listed().unwrap_or_default();
+            return Plan::answer(Answer::ShellsEnded(Err(
+                EndShellsError::TerminalsNotListed { reason },
+            )));
+        };
+        let shells = live
+            .iter()
+            .filter(|(name, terminal)| terminal.directory == directory && self.is_no_session(name))
+            .filter(|(_, terminal)| terminal.started_by == StartedBy::Komrade);
+        let steps = shells.map(|(name, _)| Step::End(name.clone()));
+        Plan::steps(Pending::of(About::EndShells, steps))
     }
 
     /// The first of `names` that no terminal has, nor a session whose terminal is down: that one would take the new
@@ -1616,6 +1664,7 @@ impl About {
             About::Open { opened } => vec![answer(Answer::Opened(Ok(opened)))],
             About::OpenTerminal { .. } => vec![answer(Answer::TerminalOpened(Ok(())))],
             About::OpenShell { opened } => vec![answer(Answer::ShellOpened(Ok(opened)))],
+            About::EndShells => vec![answer(Answer::ShellsEnded(Ok(())))],
             About::Start { session } => vec![
                 Output::Event(SessionsEvent::SessionStarted {
                     session: session.clone(),
@@ -1686,6 +1735,16 @@ impl About {
                     _ => OpenShellError::NotStarted { name, reason },
                 };
                 vec![answer(Answer::ShellOpened(Err(error)))]
+            }
+            (About::EndShells, step) => {
+                let Step::End(name) = step else {
+                    unreachable!("shells only end");
+                };
+                let name = name.clone();
+                vec![answer(Answer::ShellsEnded(Err(EndShellsError::NotEnded {
+                    name,
+                    reason,
+                })))]
             }
             (About::Open { opened }, Step::Save(_)) => {
                 vec![answer(Answer::Opened(Err(

@@ -1,4 +1,5 @@
-//! A typed client of the fleet on the control plane: one method for each operation, and the directory as it is now.
+//! A typed client of the fleet on the control plane: one method for each operation, and the directory, as it is now or
+//! as it changes.
 //!
 //! It re-exports the types of `komrade_fleet_api` that its methods name, so its callers depend on it alone.
 //!
@@ -24,7 +25,7 @@
 
 use komrade_control_api::Operation;
 use komrade_control_client::{
-    ControlClient, SendError, StreamError, SubjectStream, SubjectStreamError,
+    ControlClient, LiveStream, SendError, StreamError, SubjectStream, SubjectStreamError,
 };
 
 pub use komrade_fleet_api::{
@@ -47,6 +48,16 @@ pub struct FleetClient {
 impl FleetClient {
     pub fn new(control: ControlClient) -> Self {
         Self { control }
+    }
+
+    /// Follows the fleet directory: the whole of it first, then what changes in it.
+    ///
+    /// # Errors
+    ///
+    /// As [`ControlClient::follow`] says.
+    pub async fn follow(&self) -> Result<LiveStream<Fleet>, StreamError> {
+        let stream = self.control.follow().await;
+        stream.map_err(|error| (*error).clone())
     }
 
     /// The fleet directory as it is now.

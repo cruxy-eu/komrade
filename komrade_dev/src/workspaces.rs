@@ -1,12 +1,15 @@
 //! The workspaces of `komrade-dev`: some that its archive has kept, and worktrees in memory, two of which nobody
-//! adopted and two of which hold build directories.
+//! adopted and two of which hold build directories. Two more are in no factory: those of the project `acme/gadgets`,
+//! whose rows review seeds.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use komrade_kernel::{BranchName, RemoteUrl, Repository};
 use komrade_workspaces::{
-    BranchNaming, FoundWorktree, MemoryCheckouts, Placement, Workspace, WorkspaceDir,
-    WorkspaceRepository, WorktreeKind,
+    BranchNaming, Checkouts, FindOutsideError, FoundWorktree, InProject, MemoryCheckouts,
+    OutsideFactories, OutsideWorktree, Placement, Workspace, WorkspaceDir, WorkspaceRepository,
+    WorktreeKind,
 };
 use komrade_workspaces_server::WorkspacesContext;
 
@@ -75,6 +78,22 @@ const SEEDS: [Seed; 5] = [
     },
 ];
 
+/// The project that the worktrees in no factory are in, and its directory.
+const PROJECT: (&str, &str) = ("acme/gadgets", "/dev/gadgets");
+
+/// The worktrees in no factory, by what each is called in the directory of the project, with its branch.
+const OUTSIDE: [(&str, &str); 2] = [("scratch", "scratch"), ("icons", "feat/icons")];
+
+fn outside_worktree((directory, branch): (&str, &str)) -> FoundWorktree {
+    let repository: Repository = "github.com/acme/gadgets".parse().expect("a repository");
+    FoundWorktree {
+        path: Path::new(PROJECT.1).join(directory),
+        origin: Some(RemoteUrl::ssh(&repository)),
+        branch: Some(BranchName::new(branch).expect("a branch name")),
+        kind: WorktreeKind::Linked,
+    }
+}
+
 impl Seed {
     fn repository(&self) -> Repository {
         self.repository.parse().expect("a repository")
@@ -130,16 +149,44 @@ pub fn kept() -> impl Iterator<Item = Workspace> {
 /// The parts of the workspaces in `komrade-dev`: its archive in memory, and its worktrees, none of which is on disk.
 pub struct DevWorkspaces {
     archive: DevArchive,
-    checkouts: MemoryCheckouts,
+    checkouts: Arc<MemoryCheckouts>,
 }
 
 impl DevWorkspaces {
     pub fn seeded(archive: DevArchive) -> Self {
-        let checkouts = MemoryCheckouts::holding(SEEDS.iter().map(Seed::worktree));
+        let outside = OUTSIDE.into_iter().map(outside_worktree);
+        let checkouts = MemoryCheckouts::holding(SEEDS.iter().map(Seed::worktree).chain(outside));
         for (seed, bytes) in SEEDS.iter().zip([7_516_192_768, 1_288_490_189]) {
             checkouts.build_in(seed.worktree().path, bytes);
         }
-        Self { archive, checkouts }
+        Self {
+            archive,
+            checkouts: Arc::new(checkouts),
+        }
+    }
+
+    /// Those of its worktrees that are in no factory, for as long as nobody removed them.
+    pub fn outside(&self) -> DevOutside {
+        DevOutside(Arc::clone(&self.checkouts))
+    }
+}
+
+/// The worktrees of `komrade-dev` that are in no factory.
+pub struct DevOutside(Arc<MemoryCheckouts>);
+
+impl OutsideFactories for DevOutside {
+    async fn find(&self) -> Result<Vec<OutsideWorktree>, FindOutsideError> {
+        let (name, directory) = PROJECT;
+        let found = self.0.find(Path::new(directory), &[]).await;
+        let in_project = |worktree| OutsideWorktree {
+            worktree,
+            project: Some(InProject {
+                name: name.to_owned(),
+                aliases: vec!["gadgets".to_owned()],
+                directory: directory.into(),
+            }),
+        };
+        Ok(found.worktrees.into_iter().map(in_project).collect())
     }
 }
 
@@ -162,6 +209,10 @@ impl WorkspacesContext for DevWorkspaces {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
+    use komrade_workspaces::{IfWorkIsLost, WorktreeToRemove};
+
     use super::*;
     use crate::fleet;
 
@@ -175,5 +226,34 @@ mod tests {
             assert!(seed.worktree().path.starts_with(of_the_factory.as_path()));
         }
         assert_eq!(kept().count(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_worktree_in_no_factory_is_one_until_it_is_removed() {
+        let workspaces = DevWorkspaces::seeded(DevArchive::default());
+        let outside = workspaces.outside();
+        let directory = fleet::directory();
+        let found = outside.find().await.unwrap();
+        let paths: Vec<_> = found.iter().map(|it| it.worktree.path.clone()).collect();
+
+        let removed = WorktreeToRemove {
+            path: paths[1].clone(),
+            if_work_is_lost: IfWorkIsLost::Refuse,
+            named: BTreeSet::new(),
+            merged_at: None,
+        };
+        let within = Path::new(PROJECT.1);
+        workspaces
+            .checkouts()
+            .remove(&removed, within)
+            .await
+            .unwrap();
+
+        assert_eq!(paths, [within.join("scratch"), within.join("icons")]);
+        for factory in directory.factories() {
+            let around = directory.directory_of(factory.name()).unwrap();
+            assert!(paths.iter().all(|path| !path.starts_with(around.as_path())));
+        }
+        assert_eq!(outside.find().await.unwrap(), found[..1]);
     }
 }

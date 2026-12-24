@@ -12,9 +12,10 @@
 //! | [`ReviewOperation`] | Every operation of review, as one value. |
 //! | [`Refresh`], [`RefreshError`] | The operation `refresh`, and why it failed. |
 //! | [`MarkRead`], [`MarkUnread`], [`MarkError`] | The operations `mark-read` and `mark-unread`, and why one failed. |
+//! | [`CheckPullRequests`], [`CheckedBranch`], [`CheckPullRequestsError`] | The operation `check-pull-requests`, what it answers of each branch, and why it failed. |
 //! | [`Inbox`], [`InboxChange`] | The live state, and what its sources or one group of it are now. |
 //! | [`CountedInbox`], [`InboxName`], [`Unread`] | The inbox as a subject, named by the head that counts as unread. |
-//! | [`Row`], [`Attachment`], [`CheckoutAt`], [`MergedDetails`], [`ReadState`] | A row of the inbox, what can be attached to one, and how I stand with it. A row needs nothing attached. |
+//! | [`Row`], [`Attachment`], [`CheckoutAt`], [`MergedDetails`], [`UnmergedState`], [`ReadState`] | A row of the inbox, what can be attached to one, and how I stand with it. A row needs nothing attached. |
 //! | [`Change`], [`ChangeName`] | One change, as a subject that a client follows while it looks at it, and what names it. |
 //! | [`ChangeContent`], [`ContentChange`], [`Heads`], [`HeadAt`], [`HeadsNow`] | The live state of a change, what one part of it is now, and its heads. |
 //! | [`ChangeFiles`], [`FilesAtHead`], [`ChangedFile`] | The commits and the files of a change at its head, each file with its patch, or why they are not there. |
@@ -42,8 +43,9 @@ pub use change::{
 pub use inbox::{
     Adoption, Attachment, CheckoutAt, Checks, Concern, CountedInbox, ForgeError, Group, Inbox,
     InboxChange, InboxName, MergedDetails, PullRequest, ReadState, Row, Source, SourceStatus,
-    Timestamp, Unread,
+    Timestamp, UnmergedState, Unread,
 };
 pub use operation::{
+    BranchToCheck, CheckPullRequests, CheckPullRequestsError, CheckedBranch, CheckedPullRequest,
     MarkError, MarkRead, MarkUnread, Refresh, RefreshError, Review, ReviewOperation,
 };

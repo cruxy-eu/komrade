@@ -15,6 +15,5 @@ pub mod status;
 pub mod terminals;
 pub mod workspace;
 pub mod worktree;
-pub mod worktree_kind;
 
 pub use prelude::*;

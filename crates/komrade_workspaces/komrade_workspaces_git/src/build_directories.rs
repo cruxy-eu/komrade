@@ -9,20 +9,22 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use komrade_git::command::{ignored, output_in};
-use komrade_workspaces::{BuildDirectoriesError, Cleaned};
+use komrade_workspaces::{BuildDirectoriesError, BuildDirectory, Cleaned};
 
 use crate::nested::may_hold_one;
 
 const NAMES: [&str; 2] = ["target", "node_modules"];
 
-/// How many bytes the files in the build directories of `worktree` take.
-pub(crate) fn measure(worktree: &Path) -> Result<u64, BuildDirectoriesError> {
-    let found = build_directories(worktree)?;
-    let paths = found.iter().map(|path| worktree.join(path));
-    Ok(paths
-        .filter(|path| !may_hold_one(path))
-        .map(|path| bytes_in(&path))
-        .sum())
+/// How many bytes the files in each of the build directories of `worktree` take.
+pub(crate) fn measure(worktree: &Path) -> Result<Vec<BuildDirectory>, BuildDirectoriesError> {
+    let found = build_directories(worktree)?.into_iter();
+    Ok(found
+        .filter(|path| !may_hold_one(&worktree.join(path)))
+        .map(|path| BuildDirectory {
+            bytes: bytes_in(&worktree.join(&path)),
+            path,
+        })
+        .collect())
 }
 
 /// Removes them, and returns how many bytes they took. One that is gone meanwhile counts too.

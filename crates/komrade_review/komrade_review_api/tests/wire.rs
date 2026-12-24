@@ -9,9 +9,11 @@ use komrade_control_api::{
 };
 use komrade_kernel::{Repository, SessionId};
 use komrade_review_api::{
-    Adoption, Attachment, CheckoutAt, Checks, Concern, CountedInbox, ForgeError, Group, Inbox,
+    Adoption, Attachment, BranchToCheck, CheckPullRequests, CheckPullRequestsError, CheckedBranch,
+    CheckedPullRequest, CheckoutAt, Checks, Concern, CountedInbox, ForgeError, Group, Inbox,
     InboxChange, InboxName, MarkError, MarkRead, MarkUnread, MergedDetails, PullRequest, ReadState,
-    Refresh, RefreshError, Review, ReviewOperation, Row, Source, SourceStatus, Timestamp, Unread,
+    Refresh, RefreshError, Review, ReviewOperation, Row, Source, SourceStatus, Timestamp,
+    UnmergedState, Unread,
 };
 use serde_json::{Value, json};
 
@@ -303,6 +305,7 @@ fn name(operation: &ReviewOperation) -> &'static str {
         ReviewOperation::Refresh(_) => Refresh::NAME,
         ReviewOperation::MarkRead(_) => MarkRead::NAME,
         ReviewOperation::MarkUnread(_) => MarkUnread::NAME,
+        ReviewOperation::CheckPullRequests(_) => CheckPullRequests::NAME,
     }
 }
 
@@ -321,6 +324,15 @@ fn mark_unread() -> MarkUnread {
     }
 }
 
+fn check_pull_requests() -> CheckPullRequests {
+    CheckPullRequests {
+        branches: vec![BranchToCheck {
+            repository: repository(WIDGETS),
+            branch: "feature/one".into(),
+        }],
+    }
+}
+
 #[test]
 fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
     let every_operation = [
@@ -335,6 +347,10 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
         (
             MarkUnread::NAME,
             serde_json::to_string(&OperationRequest::new(&mark_unread())).unwrap(),
+        ),
+        (
+            CheckPullRequests::NAME,
+            serde_json::to_string(&OperationRequest::new(&check_pull_requests())).unwrap(),
         ),
     ];
 
@@ -612,6 +628,84 @@ fn a_merged_pull_request_says_where_the_worktree_is_next_to_it_and_what_is_known
             attachment
         );
     }
+}
+
+#[test]
+fn a_check_names_its_branches_and_answers_how_the_pull_request_of_each_stands() {
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&check_pull_requests())).unwrap(),
+        json!({
+            "operation": "check-pull-requests",
+            "branches": [{ "repository": WIDGETS, "branch": "feature/one" }],
+        })
+    );
+    let no_answer = ForgeError::Unreachable {
+        reason: "timed out".into(),
+    };
+    for (pull_request, json) in [
+        (
+            CheckedPullRequest::Merged { number: 7 },
+            json!({ "state": "merged", "number": 7 }),
+        ),
+        (
+            CheckedPullRequest::Open { number: 8 },
+            json!({ "state": "open", "number": 8 }),
+        ),
+        (
+            CheckedPullRequest::Closed { number: 9 },
+            json!({ "state": "closed", "number": 9 }),
+        ),
+        (CheckedPullRequest::None, json!({ "state": "none" })),
+        (
+            CheckedPullRequest::NotAnswered { error: no_answer },
+            json!({
+                "state": "not-answered",
+                "error": { "error": "unreachable", "reason": "timed out" },
+            }),
+        ),
+        (CheckedPullRequest::NoForge, json!({ "state": "no-forge" })),
+    ] {
+        let checked = CheckedBranch {
+            repository: repository(WIDGETS),
+            branch: "feature/one".into(),
+            pull_request,
+        };
+        assert_eq!(
+            round_trip(&checked),
+            json!({ "repository": WIDGETS, "branch": "feature/one", "pull_request": json })
+        );
+    }
+    let error = CheckPullRequestsError::InvalidBranch {
+        branch: "one two".into(),
+    };
+    assert_eq!(
+        round_trip(&error),
+        json!({ "error": "invalid-branch", "branch": "one two" })
+    );
+}
+
+#[test]
+fn a_pull_request_that_was_not_merged_says_how_it_stands() {
+    let attachment = Attachment::UnmergedPullRequest {
+        number: 12,
+        code: None,
+        state: UnmergedState::Draft,
+        title: "try another login".into(),
+        base: "main".into(),
+        url: "https://example.com/acme/widgets/pull/12".into(),
+    };
+
+    assert_eq!(
+        round_trip(&attachment),
+        json!({
+            "kind": "unmerged-pull-request",
+            "number": 12,
+            "state": "draft",
+            "title": "try another login",
+            "base": "main",
+            "url": "https://example.com/acme/widgets/pull/12",
+        })
+    );
 }
 
 #[test]

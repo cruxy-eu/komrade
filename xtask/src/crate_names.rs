@@ -46,7 +46,7 @@ pub const PRODUCT: &str = "komrade";
 /// The hyphenated crates that the plan removes, which keep their names and their place until they go.
 ///
 /// No name joins this list: a new crate follows the rules.
-pub const EXISTING: [&str; 13] = [
+pub const EXISTING: [&str; 12] = [
     "komrade-agent",
     "komrade-api-client",
     "komrade-api-server",
@@ -57,7 +57,6 @@ pub const EXISTING: [&str; 13] = [
     "komrade-net",
     "komrade-orchestrator",
     "komrade-protocol",
-    "komrade-session-picker",
     "komrade-store-sqlite",
     "komrade-workflow",
 ];

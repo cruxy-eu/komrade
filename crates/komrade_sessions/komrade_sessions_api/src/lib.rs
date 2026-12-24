@@ -36,7 +36,8 @@ use komrade_control_api::Feature;
 pub use komrade_kernel::{KomradeName, SessionId, SessionName, WorkspaceAddress};
 
 pub use list::{
-    Place, Session, SessionList, SessionListChange, Terminal, TerminalState, Timestamp, Window,
+    Place, Session, SessionList, SessionListChange, StartedBy, Terminal, TerminalState, Timestamp,
+    Window,
 };
 pub use made_worktree::{
     EndSessionWithWorktree, NestedRepository, StartSessionInWorktree, WorkToLose,

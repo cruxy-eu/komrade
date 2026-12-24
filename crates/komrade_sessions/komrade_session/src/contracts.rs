@@ -103,6 +103,7 @@ pub struct LiveTerminal {
     /// Whether it says itself that it is that directory's, as one does that komrade started. One that I started there
     /// by hand says nothing.
     pub is_marked: bool,
+    pub started_by: StartedBy,
     /// Whether a terminal client shows it.
     pub attached: bool,
     /// When something last happened in it, in seconds: of two, the greater one is later.
@@ -117,11 +118,20 @@ impl LiveTerminal {
         Self {
             directory: directory.into(),
             is_marked: true,
+            started_by: StartedBy::Komrade,
             attached: false,
             last_active: 0,
             windows: Vec::new(),
         }
     }
+}
+
+/// Who started a terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartedBy {
+    Komrade,
+    /// Nothing says that komrade did, so it counts as mine.
+    NotKnown,
 }
 
 /// A window of a terminal.

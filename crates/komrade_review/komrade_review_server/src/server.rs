@@ -19,8 +19,8 @@ use komrade_review::{
     ReviewStores, SinceMark, SourceId,
 };
 use komrade_review_api::{
-    self as api, ChangeContent, ChangeName, Inbox, InboxChange, InboxName, MarkRead, MarkUnread,
-    Refresh, ReviewOperation,
+    self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
+    MarkRead, MarkUnread, Refresh, ReviewOperation,
 };
 use komrade_review_inbox::{InboxProjection, RowSource, RowsStated};
 use tokio::sync::{mpsc, oneshot};
@@ -204,7 +204,8 @@ impl ReviewServer {
         answered.await.ok()
     }
 
-    /// For how long a forge is waited for when someone asks whether a commit was merged.
+    /// For how long a forge is waited for when someone asks whether a commit was merged, or how the pull requests of
+    /// some branches stand.
     pub const MERGED_AT_LIMIT: Duration = Duration::from_secs(5);
 
     /// Whether `change` was merged with its head at exactly `commit`, the commit that is checked out.
@@ -295,6 +296,10 @@ impl FeatureServer for ReviewServer {
                     repository: mark.repository,
                     branch: mark.branch,
                 })),
+            },
+            ReviewOperation::CheckPullRequests(check) => match wire::branches_to_check(check) {
+                Ok(branches) => self.ask(Request::CheckPullRequests { branches }).await,
+                Err(error) => Reply::of::<CheckPullRequests>(Err(error)),
             },
             ReviewOperation::MarkUnread(mark) => match wire::marked_unread(&mark) {
                 Some(change) => self.ask(Request::MarkUnread { change }).await,
@@ -615,11 +620,10 @@ impl<C: ReviewContext> Task<C> {
                     forge.source.look_for_merges(branches).await;
                 }
             }
-            Output::AskMergedFrom { id, change } => {
+            Output::AskMergedFrom { id, host, branches } => {
                 tokio::spawn(ask_merged_from(
                     Arc::clone(&self.context),
-                    id,
-                    change,
+                    Asked { id, host, branches },
                     self.messages.clone(),
                 ));
             }
@@ -742,6 +746,9 @@ fn reply(answer: Answer) -> Reply {
         }
         Answer::MarkedRead(marked) => Reply::of::<MarkRead>(mark(marked)),
         Answer::MarkedUnread(marked) => Reply::of::<MarkUnread>(mark(marked)),
+        Answer::PullRequestsChecked(checked) => {
+            Reply::of::<CheckPullRequests>(Ok(checked.iter().map(wire::checked_branch).collect()))
+        }
     }
 }
 
@@ -806,33 +813,41 @@ async fn fetch<C: ReviewContext>(
     let _ = messages.send(Message::Input(input));
 }
 
-/// Asks the forge of `change` what was merged from its branch, and hands review the answer.
+/// What a forge is asked while someone waits: the branches, and the number of the one who waits.
+struct Asked {
+    id: RequestId,
+    host: ForgeHost,
+    branches: Vec<ChangeId>,
+}
+
+/// Asks a forge what was merged from some branches, and hands review the answer.
 ///
 /// Someone waits for it: after [`ReviewServer::MERGED_AT_LIMIT`] review hears that there is no answer. The question
 /// stays with the forge, and review hears its answer too when it comes after all.
 /// It holds no handle of review while it waits: a forge that never answers does not keep review running.
 async fn ask_merged_from<C: ReviewContext>(
     context: Arc<C>,
-    id: RequestId,
-    change: ChangeId,
+    question: Asked,
     messages: mpsc::WeakUnboundedSender<Message>,
 ) {
-    let hand_over = |answer: Result<MergedBranch, FeedError>| {
+    let Asked { id, host, branches } = question;
+    let hand_over = |answer: Result<Vec<MergedBranch>, FeedError>| {
         if let Some(messages) = messages.upgrade() {
             // Review may be gone by now, and then nobody waits for the answer.
             let _ = messages.send(Message::Input(Input::MergedFromAnswered {
                 id,
-                change: change.clone(),
+                host: host.clone(),
+                branches: branches.clone(),
                 answer,
             }));
         }
     };
-    let Some(forge) = context.forges().get(&ForgeHost::of(&change.repository)) else {
+    let Some(forge) = context.forges().get(&host) else {
         return hand_over(Err(FeedError::Unreachable {
             reason: "it is no forge of this machine".into(),
         }));
     };
-    let mut asked = std::pin::pin!(forge.source.merged_from(change.clone()));
+    let mut asked = std::pin::pin!(forge.source.merged_from(branches.clone()));
     let limit = ReviewServer::MERGED_AT_LIMIT;
     let answered = match tokio::time::timeout(limit, &mut asked).await {
         Ok(answered) => answered,
@@ -844,7 +859,7 @@ async fn ask_merged_from<C: ReviewContext>(
         }
     };
     hand_over(answered.map_err(|error| {
-        tracing::warn!(%change, error = ?error, "a forge did not say what was merged from a branch");
+        tracing::warn!(%host, error = ?error, "a forge did not say what was merged from some branches");
         (*error).clone()
     }));
 }

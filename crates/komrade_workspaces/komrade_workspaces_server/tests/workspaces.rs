@@ -10,7 +10,9 @@ use komrade_control_api::{RunId, StreamMessage};
 use komrade_control_client::{
     ControlClient, ControlClientConfiguration, SendError, SubjectStreamError,
 };
-use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
+use komrade_control_server::{
+    ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer,
+};
 use komrade_kernel::{BranchName, MachineName, RemoteUrl, SessionId, WorkspaceAddress};
 use komrade_workspaces::{
     self as core, BranchNaming, BuildDirectoriesError, Checkouts, CloneToRemove, EnrollError,
@@ -20,11 +22,12 @@ use komrade_workspaces::{
     WorkspaceDir, WorkspaceStore, WorkspaceStores, WorkspacesEvent, WorktreeToMake,
 };
 use komrade_workspaces_client::{
-    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BuildDirectoriesStream, BuildSizes,
-    CleanBuildDirectories, CleanBuildDirectoriesError, Consent, EndWorkspaceError, FactoryStatus,
-    ForgetWorkspace, InFactory, MergedAt, MergedWorktree, Placement, RemoveClone, RemoveWorkspace,
-    RemoveWorktree, SessionThere, StartWorkspace, StartWorkspaceError, ToGiveUp, Tree,
-    UnfinishedWork, WorkToLose, Workspace, WorkspacesClient, WorktreeKind,
+    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BuildDirectoriesIn,
+    BuildDirectoriesStream, BuildSizes, CleanBuildDirectories, CleanBuildDirectoriesError, Consent,
+    EndWorkspaceError, FactoryStatus, ForgetWorkspace, MergedAt, MergedWorktree, Placement,
+    RemoveClone, RemoveWorkspace, RemoveWorktree, SessionThere, StartWorkspace,
+    StartWorkspaceError, ToGiveUp, Tree, TreeSearch, UnfinishedWork, WorkToLose, Workspace,
+    WorkspacesClient, WorktreeKind,
 };
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 use tempfile::TempDir;
@@ -153,7 +156,10 @@ impl Checkouts for Disk {
         self.checkouts.resolve(paths).await
     }
 
-    async fn measure_build_directories(&self, path: &Path) -> Result<u64, BuildDirectoriesError> {
+    async fn measure_build_directories(
+        &self,
+        path: &Path,
+    ) -> Result<Vec<core::BuildDirectory>, BuildDirectoriesError> {
         *held(&self.measured) += 1;
         self.checkouts.measure_build_directories(path).await
     }
@@ -178,6 +184,8 @@ impl Checkouts for Disk {
 struct Machine {
     stores: MemoryWorkspaceStores,
     disk: Disk,
+    /// The worktrees in no factory.
+    outside: core::MemoryOutside,
     /// Each workspace that was to be vacated, with the worktrees that were there then.
     vacated: Mutex<Vec<(WorkspaceAddress, Vec<PathBuf>)>>,
     /// Who asked for the last of those, when they said where they are.
@@ -196,6 +204,10 @@ struct Machine {
     asked: Mutex<Vec<core::BranchAt>>,
     /// How long that may take, when not as long as it may in any daemon.
     occupants_within: Option<Duration>,
+    /// How often it was looked for what is in no factory.
+    looked_outside: Mutex<usize>,
+    /// How often its daemon looks for what is in no factory, while the tree is followed.
+    search_outside_every: Option<Duration>,
     /// How often its daemon searches, when not as often as any does.
     search_every: Option<Duration>,
 }
@@ -274,6 +286,16 @@ impl Merges for Forge {
     }
 }
 
+/// What is in no factory of a machine.
+struct Outside(Arc<Machine>);
+
+impl core::OutsideFactories for Outside {
+    async fn find(&self) -> Result<Vec<core::OutsideWorktree>, core::FindOutsideError> {
+        *held(&self.0.looked_outside) += 1;
+        self.0.outside.find().await
+    }
+}
+
 impl WorkspacesContext for Parts {
     type Stores = MemoryWorkspaceStores;
     type Checkouts = Disk;
@@ -288,6 +310,11 @@ impl WorkspacesContext for Parts {
 
     fn branch_naming(&self) -> BranchNaming {
         BranchNaming::default()
+    }
+
+    fn search_outside_every(&self) -> Duration {
+        let every = self.0.search_outside_every;
+        every.unwrap_or(Duration::from_hours(1))
     }
 
     fn search_every(&self) -> Duration {
@@ -322,9 +349,10 @@ impl Daemon {
         let parts = Parts(Arc::clone(&machine));
         let running = Running(Arc::clone(&machine));
         let forge = Forge(Arc::clone(&machine));
+        let outside = Outside(Arc::clone(&machine));
         let run = RunId::from_random_bits(7);
         let (workspaces, events) =
-            WorkspacesServer::start(parts, running, forge, laptop(), factories, run);
+            WorkspacesServer::start(parts, running, forge, outside, laptop(), factories, run);
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
         plane.mount(workspaces.clone()).expect("mounted");
         plane.mount_subject(workspaces.clone()).expect("mounted");
@@ -481,10 +509,18 @@ async fn a_discovered_worktree_is_adopted_and_followers_hear_of_it() {
         .await
         .expect("answered")
         .expect("adopted");
-    let Ok(StreamMessage::Change(change)) = stream.next().await else {
-        panic!("no change");
+    let hears_all = async {
+        while followed.factories[0].contents.workspaces.is_empty()
+            || followed.search != TreeSearch::Done
+        {
+            let Ok(StreamMessage::Change(change)) = stream.next().await else {
+                panic!("no change");
+            };
+            followed.apply(change.change);
+        }
     };
-    followed.apply(change.change);
+    let heard = tokio::time::timeout(LONG_ENOUGH, hears_all).await;
+    heard.expect("followers hear of it, and of the end of the search");
 
     assert_eq!(discovered.len(), 1);
     assert_eq!(discovered[0].worktree.kind, WorktreeKind::Clone);
@@ -1315,8 +1351,8 @@ async fn build_directories_are_measured_while_somebody_looks_and_again_once_they
     machine.disk.checkouts.build_in(main, 5);
     held(&machine.disk.with_a_repository).insert(main.join("target"));
     let daemon = Daemon::of_kp(machine).await;
-    let of = |factory: &str| InFactory {
-        factory: factory.parse().expect("a factory name"),
+    let of = |factory: &str| BuildDirectoriesIn {
+        factory: Some(factory.parse().expect("a factory name")),
     };
     let clean = |path: &Path| {
         let path = path.to_path_buf();
@@ -1361,4 +1397,157 @@ async fn build_directories_are_measured_while_somebody_looks_and_again_once_they
         .expect("followed");
     let ended = unknown.next().await.expect_err("no such factory");
     assert!(matches!(*ended, SubjectStreamError::NotKnown));
+}
+
+#[tokio::test]
+async fn what_is_in_no_factory_is_listed_with_its_project_measured_cleaned_and_removed() {
+    let path = Path::new("/git/notes/authz");
+    let worktree = of_the_platform("/git/notes/authz", "authz", core::WorktreeKind::Linked);
+    let machine = Machine::default();
+    machine.disk.checkouts.put(worktree.clone());
+    machine.disk.checkouts.build_in(path, 7);
+    machine.outside.hold(vec![core::OutsideWorktree {
+        worktree,
+        project: Some(core::InProject {
+            name: "notes".into(),
+            aliases: vec!["n".into()],
+            directory: "/git/notes".into(),
+        }),
+    }]);
+    let daemon = Daemon::on(Arc::new(machine), vec![]);
+
+    let tree = daemon.once(|tree| !tree.outside.is_empty()).await;
+    let mut stream = daemon
+        .client
+        .follow_build_directories(&BuildDirectoriesIn::default())
+        .await
+        .expect("followed");
+    let takes = |bytes| move |sizes: &BuildSizes| matches!(sizes.worktrees.as_slice(), [it] if it.bytes == bytes);
+    let sizes = sizes_once(&mut stream, takes(7)).await;
+    let clean = CleanBuildDirectories { path: path.into() };
+    let cleaned = daemon.client.clean_build_directories(clean).await;
+    sizes_once(&mut stream, takes(0)).await;
+    let remove = RemoveWorktree {
+        path: path.into(),
+        lose_work: BTreeSet::new(),
+        end_sessions: BTreeSet::new(),
+    };
+    let removed = daemon.client.remove_worktree(remove).await;
+    daemon.machine.outside.hold(vec![]);
+
+    let project = tree.outside[0].project.as_ref().expect("it is in one");
+    assert_eq!(tree.outside[0].worktree.path, path);
+    assert_eq!(project.aliases, ["n"]);
+    let [directory] = sizes.worktrees[0].directories.as_slice() else {
+        panic!("not one: {sizes:?}");
+    };
+    assert_eq!(directory.path, Path::new("target"));
+    assert_eq!(cleaned.expect("answered").expect("cleaned").bytes, 7);
+    removed.expect("answered").expect("removed");
+    daemon.once(|tree| tree.outside.is_empty()).await;
+}
+
+#[tokio::test]
+async fn what_somebody_made_in_no_factory_is_seen_while_the_tree_is_followed() {
+    let machine = Machine {
+        search_outside_every: Some(Duration::from_millis(20)),
+        ..Machine::default()
+    };
+    let daemon = Daemon::on(Arc::new(machine), vec![]);
+    let machine = Arc::clone(&daemon.machine);
+    let made = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let worktree = of_the_platform("/git/notes", "notes", core::WorktreeKind::Clone);
+        let project = None;
+        machine
+            .outside
+            .hold(vec![core::OutsideWorktree { worktree, project }]);
+    });
+
+    let tree = daemon.once(|tree| !tree.outside.is_empty()).await;
+
+    made.await.expect("it was made");
+    assert_eq!(tree.outside[0].project, None);
+}
+
+#[tokio::test]
+async fn what_is_in_no_factory_is_looked_for_once_until_somebody_looks() {
+    let machine = Machine {
+        search_every: Some(Duration::from_millis(5)),
+        ..Machine::default()
+    };
+    let daemon = Daemon::on(Arc::new(machine), vec![]);
+    let looked = || *held(&daemon.machine.looked_outside);
+    let looked_more_than = async |times: usize| {
+        let looking = async {
+            while looked() <= times {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        let looking = tokio::time::timeout(Duration::from_secs(10), looking).await;
+        looking.expect("it is looked for");
+    };
+
+    looked_more_than(0).await;
+    daemon.workspaces.search_outside_now();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(looked(), 1, "only as the daemon starts");
+
+    daemon.workspaces.followed_elsewhere(1);
+    looked_more_than(2).await;
+}
+
+/// What a follower is told first, and the tree once the search that this begins has ended.
+async fn first_and_then(daemon: &Daemon) -> (Tree, Tree) {
+    let mut stream = daemon.client.follow().await.expect("followed");
+    let StreamMessage::Snapshot(first) = stream.next().await.expect("a snapshot") else {
+        panic!("a stream begins with a snapshot");
+    };
+    let mut tree = first.state.clone();
+    let ends = async {
+        while tree.search != TreeSearch::Done {
+            let message = stream.next().await.expect("the stream goes on");
+            if let StreamMessage::Change(change) = message {
+                tree.apply(change.change);
+            }
+        }
+    };
+    let ended = tokio::time::timeout(LONG_ENOUGH, ends).await;
+    ended.expect("the search ends");
+    (first.state, tree)
+}
+
+#[tokio::test]
+async fn the_first_list_after_a_rest_says_that_it_is_searched_again_and_then_what_was_found() {
+    let in_none = |path: &str| core::OutsideWorktree {
+        worktree: of_the_platform(path, "notes", core::WorktreeKind::Clone),
+        project: None,
+    };
+    let machine = Machine::default();
+    machine.outside.hold(vec![in_none("/git/old")]);
+    let daemon = Daemon::on(Arc::new(machine), vec![]);
+    // Nobody follows: whoever does begins a search.
+    let searched = async {
+        while daemon
+            .workspaces
+            .snapshot()
+            .await
+            .expect("a tree")
+            .state
+            .search
+            != TreeSearch::Done
+        {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    let searched = tokio::time::timeout(LONG_ENOUGH, searched).await;
+    searched.expect("the first search ends");
+    daemon.machine.outside.hold(vec![in_none("/git/new")]);
+
+    let (first, then) = first_and_then(&daemon).await;
+
+    assert_eq!(first.search, TreeSearch::Again);
+    assert_eq!(first.outside[0].worktree.path, Path::new("/git/old"));
+    assert_eq!(then.outside.len(), 1);
+    assert_eq!(then.outside[0].worktree.path, Path::new("/git/new"));
 }

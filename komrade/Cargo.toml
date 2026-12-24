@@ -18,9 +18,11 @@ komrade_events.workspace = true
 komrade_fleet.workspace = true
 komrade_fleet_client.workspace = true
 komrade_fleet_server.workspace = true
+komrade_control_api.workspace = true
 komrade_control_client.workspace = true
 komrade_kernel.workspace = true
 komrade_review.workspace = true
+komrade_review_client.workspace = true
 komrade_review_git.workspace = true
 komrade_review_github.workspace = true
 komrade_review_server.workspace = true
@@ -38,9 +40,10 @@ komrade-net.workspace = true
 gethostname.workspace = true
 komrade_git.workspace = true
 komrade_github.workspace = true
-komrade-session-picker.workspace = true
+komrade_picker = { workspace = true, features = ["ui"] }
 komrade_pty.workspace = true
 komrade_logging.workspace = true
+ratatui.workspace = true
 komrade-store-sqlite.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal"] }
 clap.workspace = true
@@ -53,7 +56,6 @@ thiserror.workspace = true
 
 [dev-dependencies]
 exn.workspace = true
-komrade_control_api.workspace = true
 komrade_fleet = { workspace = true, features = ["memory"] }
 komrade_sessions_api.workspace = true
 komrade_workspaces_api.workspace = true

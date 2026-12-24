@@ -5953,7 +5953,6 @@ dependencies = [
  "humantime-serde",
  "komrade-api-client",
  "komrade-net",
- "komrade-session-picker",
  "komrade-store-sqlite",
  "komrade_archive_sqlite",
  "komrade_control_api",
@@ -5970,8 +5969,10 @@ dependencies = [
  "komrade_kernel",
  "komrade_logging",
  "komrade_machine",
+ "komrade_picker",
  "komrade_pty",
  "komrade_review",
+ "komrade_review_client",
  "komrade_review_git",
  "komrade_review_github",
  "komrade_review_server",
@@ -5984,6 +5985,7 @@ dependencies = [
  "komrade_workspaces_client",
  "komrade_workspaces_git",
  "komrade_workspaces_server",
+ "ratatui",
  "serde",
  "serde_json",
  "tempfile",
@@ -6123,19 +6125,6 @@ dependencies = [
  "postcard",
  "serde",
  "thiserror 2.0.17",
-]
-
-[[package]]
-name = "komrade-session-picker"
-version = "0.1.0"
-dependencies = [
- "dirs 6.0.0",
- "komrade_session",
- "ratatui",
- "serde",
- "tempfile",
- "thiserror 2.0.17",
- "toml 0.8.23",
 ]
 
 [[package]]
@@ -6586,6 +6575,21 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.17",
  "tokio",
+]
+
+[[package]]
+name = "komrade_picker"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "komrade_control_api",
+ "komrade_fleet_api",
+ "komrade_kernel",
+ "komrade_review_api",
+ "komrade_sessions_api",
+ "komrade_workspaces_api",
+ "ratatui",
+ "serde",
 ]
 
 [[package]]

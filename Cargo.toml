@@ -13,6 +13,7 @@ members = [
     "crates/komrade_github",
     "crates/komrade_kernel",
     "crates/komrade_logging",
+    "crates/komrade_picker",
     "crates/komrade_pty",
     "crates/komrade_tmux",
     "crates/komrade_control/*",
@@ -92,7 +93,7 @@ komrade_dirs = { path = "crates/komrade_dirs" }
 komrade_session = { path = "crates/komrade_sessions/komrade_session" }
 komrade_session_files = { path = "crates/komrade_sessions/komrade_session_files" }
 komrade_session_conformance = { path = "crates/komrade_sessions/komrade_session_conformance" }
-komrade-session-picker = { path = "crates/komrade-session-picker" }
+komrade_picker = { path = "crates/komrade_picker" }
 komrade_review = { path = "crates/komrade_review/komrade_review" }
 komrade_review_api = { path = "crates/komrade_review/komrade_review_api" }
 komrade_review_client = { path = "crates/komrade_review/komrade_review_client" }

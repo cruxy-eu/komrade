@@ -49,6 +49,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ops = Arc::new(DevServer::new(events, issues));
 
     let archive = DevArchive::with(fleet::directory(), workspaces::kept());
+    let workspaces = DevWorkspaces::seeded(archive.clone());
+    let outside = workspaces.outside();
     let bus = MemoryBus::default();
     let control = Control::with_review(
         ControlServerConfiguration::default(),
@@ -56,10 +58,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         bus.clone(),
     )
     .await?
-    .with_fleet(DevFleet::seeded(archive.clone()), bus.clone())
+    .with_fleet(DevFleet::seeded(archive), bus.clone())
     .await?
     .with_sessions(DevSessions::seeded(dev::seeded_sessions()))?
-    .with_workspaces(DevWorkspaces::seeded(archive), bus)
+    .with_workspaces_and(workspaces, outside, bus)
     .await?;
 
     // A separate socket from the real daemon's, so both can run side by side.

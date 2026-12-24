@@ -1,4 +1,4 @@
-//! The build directories of the worktrees in a factory, as a subject: how much disk they take, measured only while
+//! The build directories of the worktrees in a factory, or in none, as a subject: how much disk they take, measured only while
 //! somebody follows it, because that walks each of them.
 
 use std::path::PathBuf;
@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Workspaces;
 
-/// The build directories of one factory, as a subject of the control plane:
+/// The build directories of one factory, or of the worktrees in none, as a subject of the control plane:
 /// `/api/workspaces/subjects/build-directories/stream?factory=kp`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BuildDirectories;
@@ -17,18 +17,20 @@ pub struct BuildDirectories;
 impl Subject for BuildDirectories {
     type Feature = Workspaces;
     const KIND: &'static str = "build-directories";
-    type Name = InFactory;
+    type Name = BuildDirectoriesIn;
     type State = BuildSizes;
     type Change = BuildSizeChange;
 }
 
-/// What names the build directories of a factory: that factory, by its own name. As a query: `?factory=kp`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct InFactory {
-    pub factory: FactoryName,
+/// What names the build directories: the factory that their worktrees are in, by its own name. As a query:
+/// `?factory=kp`, and an empty one for the worktrees in no factory.
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct BuildDirectoriesIn {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub factory: Option<FactoryName>,
 }
 
-/// What the build directories of each worktree in a factory take, by the path of the worktree. One that was not
+/// What the build directories of each worktree take, by the path of the worktree. One that was not
 /// measured yet, or could not be, is missing.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BuildSizes {
@@ -42,18 +44,29 @@ pub struct BuildSize {
     pub path: PathBuf,
     /// All of its `target` and `node_modules` that git ignores, together. 0 when it has none.
     pub bytes: u64,
+    /// Each of them, by path.
+    pub directories: Vec<BuildDirectory>,
+}
+
+/// One build directory of a worktree.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildDirectory {
+    /// Below the worktree: `api/target`.
+    pub path: PathBuf,
+    pub bytes: u64,
 }
 
 /// What became of the build directories of one worktree.
 ///
-/// `{ "change": "measured", "path": "/git/kp/main", "bytes": 4096 }` or
+/// `{ "change": "measured", "path": "/git/kp/main", "bytes": 4096, "directories": [{ "path": "target", "bytes": 4096 }] }`
+/// or
 /// `{ "change": "gone", "path": "/git/kp/main" }`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "change", rename_all = "kebab-case")]
 pub enum BuildSizeChange {
     /// They take this now.
     Measured(BuildSize),
-    /// The worktree is not in the factory any more, or cannot be measured any more.
+    /// The worktree is not there any more, or cannot be measured any more.
     Gone { path: PathBuf },
 }
 

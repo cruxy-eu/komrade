@@ -1,11 +1,14 @@
-use crate::Cleaned;
+use crate::key::Key;
+use crate::picker::RunsIn;
 use crate::rows::{
-    Directory, Group, PickerBuildDir, PickerData, PickerPullRequest, PickerPullRequestState,
-    PickerSession, PickerTmuxSession, PickerWorktree, PickerWorktreeKind, Row, Rows, tilde_path,
+    Directory, Group, Here, Listing, PickerBuildDir, PickerData, PickerPullRequest,
+    PickerPullRequestState, PickerSession, PickerTmuxSession, PickerWorktree, PickerWorktreeKind,
+    Row, Rows, dir_name, owns_worktree,
 };
 use crate::search::Query;
-use komrade_session::{Session, SessionId};
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use komrade_review_api::{BranchToCheck, CheckedBranch, CheckedPullRequest, ForgeError};
+use komrade_sessions_api::{Place, Session, SessionId, Terminal};
+use komrade_workspaces_api::Cleaned;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
@@ -13,16 +16,22 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choice {
     Open(Session),
-    /// Open a worktree that has no komrade session.
-    OpenWorktree(PickerWorktree),
-    /// Open the tmux session of this name, one komrade did not start.
+    /// Open my shell in the worktree at this path, which has no session.
+    OpenWorktree(PathBuf),
+    /// Open the tmux session of this name, which is no session of komrade's.
     OpenTmux(String),
-    /// Start a session described by `prompt`, as a sibling of the worktree at `cwd`.
+    /// Start a session described by `prompt`, in a worktree next to the one at `cwd`.
     Create {
         cwd: PathBuf,
         prompt: String,
     },
     Quit,
+    /// There was nothing to pick from: no daemon answers, for this reason.
+    NoDaemon {
+        reason: String,
+    },
+    /// A shell instead of the lobby.
+    Shell,
 }
 
 /// Something the picker does without closing.
@@ -36,7 +45,8 @@ pub(crate) enum Action {
         /// What will be deleted, when it has been measured.
         build_dirs: Option<Vec<PickerBuildDir>>,
     },
-    /// Remove a session: its worktree, its tmux session and its entry.
+    /// Remove a session: its tmux session, its entry, and the worktree that
+    /// was made for it. One of a workspace, or that it was handed, stays.
     /// Forced, uncommitted changes and unpushed commits go with it.
     DeleteSession {
         session: Session,
@@ -52,14 +62,6 @@ pub(crate) enum Action {
     /// Remove a repository's own clone, the whole directory with its `.git`,
     /// and its tmux session. Always forced, and asked for by its name.
     DeleteClone { clone: PickerWorktree },
-    /// Merge the pull request of the worktree at `worktree` on GitHub, then
-    /// bring the local branch it merges into up to date.
-    Merge {
-        worktree: PathBuf,
-        /// The worktree's directory name, for messages.
-        name: String,
-        pull_request: PickerPullRequest,
-    },
 }
 
 impl Action {
@@ -67,10 +69,9 @@ impl Action {
     pub(crate) fn name(&self) -> &str {
         match self {
             Action::Clean { name, .. } => name,
-            Action::DeleteSession { session, .. } => session.dir_name().unwrap_or("-"),
+            Action::DeleteSession { session, .. } => dir_name(&session.directory),
             Action::DeleteWorktree { worktree, .. } => worktree.dir_name(),
             Action::DeleteClone { clone } => clone.dir_name(),
-            Action::Merge { name, .. } => name,
         }
     }
 
@@ -80,6 +81,39 @@ impl Action {
         matches!(self, Action::DeleteClone { .. })
     }
 
+    /// Whether a worktree goes with it.
+    pub(crate) fn takes_worktree(&self) -> bool {
+        match self {
+            Action::Clean { .. } => false,
+            Action::DeleteSession {
+                session, directory, ..
+            } => *directory == Directory::Present && owns_worktree(session),
+            Action::DeleteWorktree { .. } | Action::DeleteClone { .. } => true,
+        }
+    }
+
+    /// The row that it is about.
+    fn row(&self) -> RowKey {
+        match self {
+            Action::Clean { worktree, .. } => RowKey::Worktree(worktree.clone()),
+            Action::DeleteSession { session, .. } => RowKey::Session(session.id.clone()),
+            Action::DeleteWorktree { worktree, .. } | Action::DeleteClone { clone: worktree } => {
+                RowKey::Worktree(worktree.path.clone())
+            }
+        }
+    }
+
+    /// The directory that it works on.
+    pub(crate) fn directory(&self) -> &Path {
+        match self {
+            Action::Clean { worktree, .. } => worktree,
+            Action::DeleteSession { session, .. } => &session.directory,
+            Action::DeleteWorktree { worktree, .. } | Action::DeleteClone { clone: worktree } => {
+                &worktree.path
+            }
+        }
+    }
+
     fn doing(&self) -> &'static str {
         match self {
             Action::Clean { .. } => "cleaning",
@@ -87,7 +121,6 @@ impl Action {
             | Action::DeleteWorktree { force: true, .. }
             | Action::DeleteClone { .. } => "force deleting",
             Action::DeleteSession { .. } | Action::DeleteWorktree { .. } => "deleting",
-            Action::Merge { .. } => "merging",
         }
     }
 
@@ -100,7 +133,6 @@ impl Action {
             Action::Clean { .. } | Action::DeleteSession { .. } | Action::DeleteWorktree { .. } => {
                 "delete"
             }
-            Action::Merge { .. } => "merge",
         }
     }
 }
@@ -111,11 +143,48 @@ pub(crate) enum Done {
     /// Build directories were deleted.
     Freed(Cleaned),
     Deleted,
-    /// The pull request was merged; `local_problem` is why the local
-    /// branch it merged into could not be brought up to date, if so.
-    Merged {
-        local_problem: Option<String>,
+    /// It is deleted, and this is left of it.
+    DeletedAllBut {
+        left: String,
     },
+}
+
+/// The rows that `M` marked and that I agreed to delete. A forge is asked once more whether each was merged, because a
+/// pull request may be opened after the daemon last heard of its branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ToCheck {
+    /// Each with its branch, when the daemon knows it.
+    actions: Vec<(Action, Option<BranchToCheck>)>,
+}
+
+impl ToCheck {
+    /// What it is about, for messages.
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+        self.actions.iter().map(|(action, _)| action.name())
+    }
+
+    /// The branches to ask about, each once.
+    pub(crate) fn branches(&self) -> Vec<BranchToCheck> {
+        let mut branches: Vec<BranchToCheck> = Vec::new();
+        for branch in self
+            .actions
+            .iter()
+            .filter_map(|(_, branch)| branch.as_ref())
+        {
+            if !branches.contains(branch) {
+                branches.push(branch.clone());
+            }
+        }
+        branches
+    }
+}
+
+/// The deletions for which no forge said whether the branch is still merged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NotChecked {
+    pub(crate) actions: Vec<Action>,
+    /// Why it is not known.
+    pub(crate) reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,22 +192,68 @@ pub(crate) enum Mode {
     Normal,
     Search,
     Create {
-        group: usize,
+        place: NewSessionPlace,
         input: String,
         /// Whether esc quits the picker instead of closing the dialog:
         /// when the picker was opened for the dialog.
         quit_on_esc: bool,
+        /// The session that was made for this text, and did not open.
+        made: Option<Session>,
     },
     /// Asking before `Action` runs.
     Confirm(Action),
     /// Asking before the actions on every marked row run.
     ConfirmAll(Vec<Action>),
+    /// Asking before rows go of which no forge says that they are merged.
+    ConfirmNotChecked(NotChecked),
     /// Asking for the name of what `action` works on, `typed` so far,
     /// before it runs.
     ConfirmByName {
         action: Action,
         typed: String,
     },
+}
+
+impl Mode {
+    /// Whether keys go to something that I opened or am asked, and not to the list: then none of them closes the
+    /// picker or opens a shell because of what the daemon says or does not say.
+    pub(crate) fn takes_the_keys(&self) -> bool {
+        match self {
+            Mode::Normal => false,
+            Mode::Search
+            | Mode::Create { .. }
+            | Mode::Confirm(_)
+            | Mode::ConfirmAll(_)
+            | Mode::ConfirmNotChecked(_)
+            | Mode::ConfirmByName { .. } => true,
+        }
+    }
+}
+
+/// Where a new session goes. It belongs to the dialog: what is listed may change under it, and what is typed then still
+/// goes into the dialog, to the place that it was opened for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NewSessionPlace {
+    /// The directory that the picker was opened for, until everything is listed: its project may turn out to be
+    /// another one.
+    opened_for: Option<PathBuf>,
+    /// What its group is called.
+    pub(crate) label: String,
+    /// The worktree next to which the session gets its own.
+    from: Option<PathBuf>,
+    pub(crate) standing: Standing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Standing {
+    /// A session can start there.
+    There,
+    /// It is not listed yet, and may be there.
+    LookedFor,
+    /// The worktree that was there is gone.
+    Gone,
+    /// The directory is in no project and next to no worktree.
+    InNone,
 }
 
 /// Why a row gets no action.
@@ -149,6 +264,8 @@ enum Refusal {
     Status(String),
     /// There is nothing to do, said as a remark.
     Notice(String),
+    /// The row is a worktree of the workspace of this name, which stays.
+    Workspace(String),
 }
 
 /// What a row stands for, to find it again after the data changed.
@@ -160,6 +277,7 @@ enum RowKey {
     Tmux(String),
 }
 
+#[derive(Debug)]
 pub(crate) struct App {
     pub(crate) sessions: Vec<PickerSession>,
     pub(crate) worktrees: Vec<PickerWorktree>,
@@ -171,12 +289,18 @@ pub(crate) struct App {
     pub(crate) rows: Rows,
     pub(crate) visible: Vec<usize>,
     pub(crate) cursor: usize,
+    /// The row that the cursor was on, and whether among what was opened last, while it is not listed and may come
+    /// back: until then no row is selected.
+    awaited: Option<(RowKey, bool)>,
+    was_current_listed: bool,
     /// The first row the list showed when it was last drawn, so the list
     /// only scrolls when the cursor leaves what is on screen.
     pub(crate) list_offset: Cell<usize>,
-    /// The rows marked with space or `M`; `x`, `d`, `D` and `m` work on
-    /// all of them.
+    /// The rows marked with space or `M`; `x`, `d` and `D` work on all of
+    /// them.
     marked: Vec<RowKey>,
+    /// Those of them that `M` marked.
+    marked_as_merged: Vec<RowKey>,
     pub(crate) mode: Mode,
     pub(crate) query: String,
     pub(crate) status: Option<String>,
@@ -184,61 +308,111 @@ pub(crate) struct App {
     pub(crate) notice: Option<String>,
     /// Confirmed actions the picker has yet to start.
     actions: Vec<Action>,
+    /// Confirmed actions that a forge is to be asked about first.
+    checks: Vec<ToCheck>,
+    /// Those that wait for me to say what to do, one question after another.
+    not_checked: Vec<NotChecked>,
     /// Whether the first read has arrived.
     pub(crate) loaded: bool,
-    /// The directory to start a session in: the dialog opens in its group
-    /// once that is listed, unless a key was pressed first.
-    new_in: Option<PathBuf>,
-    current_worktree: Option<PathBuf>,
+    pub(crate) listing: Listing,
+    /// Every tmux session that is no session of komrade's.
+    pub(crate) terminals: Vec<Terminal>,
+    /// Whether I pressed a key in the list, so that the cursor is where I left it.
+    is_used: bool,
+    pub(crate) runs_in: RunsIn,
+    pub(crate) here: Here,
 }
 
 impl App {
     /// An empty picker, waiting for its first read. It lists up to
     /// `recent_count` of what was opened last on top.
-    pub(crate) fn new(current_worktree: Option<PathBuf>, recent_count: usize) -> Self {
+    pub(crate) fn new(here: Here, recent_count: usize) -> Self {
         Self {
             sessions: Vec::new(),
             worktrees: Vec::new(),
             tmux_sessions: Vec::new(),
             recent_count,
             preview: None,
-            rows: Rows::build(&[], &[], &[], &[], &[], 0, current_worktree.as_deref()),
+            rows: Rows::build(&[], &[], &[], &[], &[], 0, &here),
             visible: Vec::new(),
             cursor: 0,
+            awaited: None,
+            was_current_listed: false,
             list_offset: Cell::new(0),
             marked: Vec::new(),
+            marked_as_merged: Vec::new(),
             mode: Mode::Normal,
             query: String::new(),
             status: None,
             notice: None,
             actions: Vec::new(),
+            checks: Vec::new(),
+            not_checked: Vec::new(),
             loaded: false,
-            new_in: None,
-            current_worktree,
+            listing: Listing::First,
+            terminals: Vec::new(),
+            is_used: false,
+            runs_in: RunsIn::Command,
+            here,
         }
     }
 
-    /// Open the dialog starting a session in the group of `dir` as soon as
-    /// it is listed.
+    /// Open the dialog starting a session in the group of `dir`, which may
+    /// not be listed yet. What is typed meanwhile goes into it.
     pub(crate) fn new_session_in(mut self, dir: PathBuf) -> Self {
-        self.new_in = Some(dir);
+        // The worktree that the picker was opened in is known before anything is listed.
+        let place = self.placed(NewSessionPlace {
+            label: self.here.tilde_path(&dir),
+            opened_for: Some(dir),
+            from: None,
+            standing: Standing::LookedFor,
+        });
+        self.mode = Mode::Create {
+            place,
+            input: String::new(),
+            quit_on_esc: true,
+            made: None,
+        };
         self
     }
 
-    /// Show `data`, keeping the selection, the search and an open dialog
-    /// where what they point at is still there.
+    /// The picker is there again after what I chose failed, for this
+    /// reason.
+    pub(crate) fn failed(&mut self, reason: String) {
+        self.notice = None;
+        self.status = Some(reason);
+    }
+
+    /// The session of the open dialog was made, and did not open for this
+    /// reason: enter opens it, and makes no other one for the same text.
+    pub(crate) fn made(&mut self, session: Session, reason: String) {
+        if let Mode::Create { made, .. } = &mut self.mode {
+            *made = Some(session);
+        }
+        self.failed(reason);
+    }
+
+    /// Show `data`, keeping the selection, the marks, the search and an open
+    /// dialog where what they point at is still there, or may come back.
     pub(crate) fn set_data(&mut self, data: PickerData) {
-        let selected = self
-            .selected_row()
-            .map(|row| (self.key_of(row), self.is_recent(row)));
-        let create_in = match &self.mode {
-            Mode::Create { group, .. } => Some(self.rows.groups[*group].path.clone()),
-            _ => None,
-        };
+        let selected = self.awaited.take().or_else(|| {
+            let row = self.selected_row()?;
+            Some((self.key_of(row), self.is_recent(row)))
+        });
 
         self.sessions = data.sessions;
         self.worktrees = data.worktrees;
         self.tmux_sessions = data.tmux_sessions;
+        self.terminals = data.terminals;
+        self.listing = data.listing;
+        let is_whole = self.listing == Listing::Whole;
+        let current = self.here.current_worktree.as_deref();
+        if current.is_some_and(|path| self.is_listed(path)) {
+            self.was_current_listed = true;
+            self.here.is_current_gone = false;
+        } else if is_whole {
+            self.here.is_current_gone = self.was_current_listed;
+        }
         self.rows = Rows::build(
             &self.sessions,
             &self.worktrees,
@@ -246,60 +420,108 @@ impl App {
             &self.tmux_sessions,
             &data.recent,
             self.recent_count,
-            self.current_worktree.as_deref(),
+            &self.here,
         );
         self.refilter();
-        let keys: Vec<RowKey> = self.rows.rows.iter().map(|row| self.key_of(*row)).collect();
-        self.marked.retain(|key| keys.contains(key));
+        if is_whole {
+            let keys = self.listed_keys();
+            self.marked.retain(|key| keys.contains(key));
+            self.marked_as_merged.retain(|key| keys.contains(key));
+        }
 
-        let found = selected.and_then(|(key, recent)| {
+        let found = selected.as_ref().and_then(|(key, recent)| {
             self.visible.iter().position(|&index| {
                 let row = self.rows.rows[index];
-                self.is_recent(row) == recent && self.key_of(row) == key
+                self.is_recent(row) == *recent && self.key_of(row) == *key
             })
         });
-        if let Some(cursor) = found {
-            self.cursor = cursor;
-        } else if !self.loaded {
-            self.cursor = self
-                .visible
-                .iter()
-                .position(|&index| !matches!(self.rows.rows[index], Row::Group(_)))
-                .unwrap_or(0);
+        let was_on_work = matches!(
+            &selected,
+            Some((RowKey::Session(_) | RowKey::Worktree(_), _))
+        );
+        let is_on_work = found.is_some_and(|cursor| {
+            let row = self.rows.rows[self.visible[cursor]];
+            matches!(row, Row::Session { .. } | Row::Worktree { .. })
+        });
+        match found {
+            Some(cursor) if self.is_used || is_on_work => self.cursor = cursor,
+            None if !is_whole && (self.is_used || was_on_work) => self.awaited = selected,
+            // Worktrees come in after the first read too.
+            _ if !self.is_used => {
+                self.cursor = self
+                    .visible
+                    .iter()
+                    .position(|&index| !matches!(self.rows.rows[index], Row::Group(_)))
+                    .unwrap_or(0);
+            }
+            _ => {}
         }
 
-        if let Some(path) = create_in {
-            let still_there = self
-                .rows
-                .groups
-                .iter()
-                .position(|group| group.path == path && group.create_from.is_some());
-            match (still_there, &mut self.mode) {
-                (Some(index), Mode::Create { group, .. }) => *group = index,
-                _ => self.mode = Mode::Normal,
-            }
-        }
-        if let Some(dir) = &self.new_in {
-            match self.rows.group_at(dir) {
-                Some(group) if self.rows.groups[group].create_from.is_some() => {
-                    self.mode = Mode::Create {
-                        group,
-                        input: String::new(),
-                        quit_on_esc: true,
-                    };
-                    self.status = None;
-                    self.new_in = None;
-                }
-                _ if !self.loaded => {
-                    self.status = Some(format!(
-                        "no project to start a session in at {}",
-                        tilde_path(dir)
-                    ));
-                }
-                _ => {}
+        if let Mode::Create { place, .. } = &self.mode {
+            let place = self.placed(place.clone());
+            if let Mode::Create { place: held, .. } = &mut self.mode {
+                *held = place;
             }
         }
         self.loaded = true;
+    }
+
+    /// `place` as what is listed now says it is.
+    fn placed(&self, mut place: NewSessionPlace) -> NewSessionPlace {
+        let is_whole = self.listing == Listing::Whole;
+        if let Some(dir) = &place.opened_for {
+            let is_current = self.here.current_worktree.as_ref() == Some(dir);
+            // The directory above may be that of another project, as long as its own may still come in.
+            let around = || (is_whole || is_current).then(|| self.rows.group_of(dir));
+            let group = self.rows.group_at(dir).or_else(|| around().flatten());
+            let from = group.and_then(|group| group.create_from.clone());
+            place.from = from.or(place.from);
+        }
+        if is_whole && place.from.is_some() {
+            place.opened_for = None;
+        }
+        if let Some(from) = &place.from
+            && is_whole
+            && !self.is_there(from)
+        {
+            // Another worktree of its group does as well.
+            let group = self.rows.group_of(from);
+            place.from = group
+                .and_then(|group| group.create_from.clone())
+                .or(place.from);
+        }
+        place.standing = match &place.from {
+            Some(from) if !is_whole || self.is_there(from) => Standing::There,
+            Some(_) => Standing::Gone,
+            None if is_whole => Standing::InNone,
+            None => Standing::LookedFor,
+        };
+        let group = place
+            .from
+            .as_ref()
+            .filter(|_| place.standing == Standing::There);
+        if let Some(group) = group.and_then(|from| self.rows.group_of(from)) {
+            place.label = group.label.clone();
+        }
+        place
+    }
+
+    /// Whether a session can start next to the worktree at `path`.
+    fn is_there(&self, path: &Path) -> bool {
+        let is_current = self.here.current_worktree.as_deref() == Some(path);
+        is_current && !self.here.is_current_gone || self.is_listed(path)
+    }
+
+    /// Whether there is a worktree at `path`, as far as the list says.
+    fn is_listed(&self, path: &Path) -> bool {
+        let session = |entry: &PickerSession| {
+            entry.session.directory == path && entry.directory == Directory::Present
+        };
+        self.worktree_at(path).is_some() || self.sessions.iter().any(session)
+    }
+
+    fn listed_keys(&self) -> Vec<RowKey> {
+        self.rows.rows.iter().map(|row| self.key_of(*row)).collect()
     }
 
     fn key_of(&self, row: Row) -> RowKey {
@@ -338,7 +560,7 @@ impl App {
     /// What a search looks through for `row`.
     fn search_fields(&self, row: Row) -> Vec<String> {
         let at = |path: &Path| {
-            let mut fields = vec![tilde_path(path)];
+            let mut fields = vec![self.here.tilde_path(path)];
             fields.extend(self.rows.names_of(path));
             if let Some(pull_request) = self.pull_request_at(path) {
                 fields.push(format!("#{}", pull_request.number));
@@ -350,9 +572,9 @@ impl App {
             Row::Group(_) => Vec::new(),
             Row::Session { session, .. } => {
                 let session = &self.sessions[session].session;
-                let mut fields = at(&session.path);
-                fields.push(session.branch.clone());
-                fields.push(session.prompt.clone());
+                let mut fields = at(&session.directory);
+                fields.extend(session.branch.clone());
+                fields.extend(session.prompt.clone());
                 fields.push(session.id.to_string());
                 fields
             }
@@ -377,7 +599,7 @@ impl App {
         match row {
             Row::Group(_) => group.label.clone(),
             Row::Session { session, .. } => {
-                self.member_label(group, &self.sessions[session].session.path)
+                self.member_label(group, &self.sessions[session].session.directory)
             }
             Row::Worktree { worktree, .. } => {
                 self.member_label(group, &self.worktrees[worktree].path)
@@ -409,6 +631,12 @@ impl App {
         self.preview = Some((name, text));
     }
 
+    /// What to ask the forges before a confirmed action starts, each handed
+    /// out once.
+    pub(crate) fn take_checks(&mut self) -> Vec<ToCheck> {
+        std::mem::take(&mut self.checks)
+    }
+
     /// The confirmed actions, each handed out once.
     pub(crate) fn take_actions(&mut self) -> Vec<Action> {
         std::mem::take(&mut self.actions)
@@ -418,7 +646,7 @@ impl App {
     pub(crate) fn finish(&mut self, action: &Action, result: Result<Done, String>) {
         let name = action.name();
         match result {
-            Ok(Done::Freed(Cleaned { bytes, kept })) => {
+            Ok(Done::Freed(Cleaned { bytes, kept, .. })) => {
                 let mut notice = format!("freed {} in {name}", Self::size(bytes));
                 if !kept.is_empty() {
                     let kept: Vec<_> = kept.iter().map(|it| it.to_string_lossy()).collect();
@@ -428,25 +656,66 @@ impl App {
                 self.notice = Some(notice);
             }
             Ok(Done::Deleted) => self.notice = Some(format!("deleted {name}")),
-            Ok(Done::Merged { local_problem }) => {
-                let Action::Merge { pull_request, .. } = action else {
-                    return;
-                };
-                let (number, base) = (pull_request.number, &pull_request.base);
-                match local_problem {
-                    None => self.notice = Some(format!("merged #{number} into {base}")),
-                    Some(problem) => {
-                        self.notice = None;
-                        self.status = Some(format!(
-                            "merged #{number}, but updating local {base} failed: {problem}"
-                        ));
-                    }
-                }
+            Ok(Done::DeletedAllBut { left }) => {
+                self.notice = None;
+                self.status = Some(format!("deleted {name}, but {left}"));
             }
             Err(message) => {
                 self.notice = None;
                 self.status = Some(format!("{} {name} failed: {message}", action.doing()));
             }
+        }
+    }
+
+    /// Add to the last message that the tmux sessions `terminals` run on in a
+    /// directory that is gone: komrade ends none that it did not start.
+    pub(crate) fn say_left_running(&mut self, terminals: &[String]) {
+        let Some(message) = self.notice.as_mut().or(self.status.as_mut()) else {
+            return;
+        };
+        let runs = match terminals {
+            [] => return,
+            [terminal] => format!("the tmux session {terminal} runs"),
+            terminals => format!("the tmux sessions {} run", terminals.join(", ")),
+        };
+        message.push_str(&format!("; {runs} on in the directory that is gone"));
+    }
+
+    /// Take in what the forges say of the rows of `check` now. Those that are
+    /// merged go. One with a newer pull request stays, and one of which
+    /// nothing is known is asked about.
+    pub(crate) fn checked(&mut self, check: ToCheck, answer: Result<Vec<CheckedBranch>, String>) {
+        let mut kept = Vec::new();
+        let mut not_checked: Vec<NotChecked> = Vec::new();
+        for (action, branch) in check.actions {
+            let name = action.name().to_owned();
+            match standing(branch.as_ref(), &answer) {
+                MergeStanding::Merged => self.actions.push(action),
+                MergeStanding::NotMerged(why) => kept.push(format!("{name}: {why}")),
+                MergeStanding::NotKnown(reason) => {
+                    match not_checked.iter_mut().find(|held| held.reason == reason) {
+                        Some(held) => held.actions.push(action),
+                        None => not_checked.push(NotChecked {
+                            actions: vec![action],
+                            reason,
+                        }),
+                    }
+                }
+            }
+        }
+        if !kept.is_empty() {
+            self.notice = None;
+            self.status = Some(format!("left out {}", kept.join("; ")));
+        }
+        self.not_checked.extend(not_checked);
+        self.ask_next();
+    }
+
+    /// Ask about the next rows of which nothing is known, unless I am at
+    /// something else.
+    fn ask_next(&mut self) {
+        if self.mode == Mode::Normal && !self.not_checked.is_empty() {
+            self.mode = Mode::ConfirmNotChecked(self.not_checked.remove(0));
         }
     }
 
@@ -463,44 +732,36 @@ impl App {
 
     /// The pull request of the worktree at `path`, when known.
     pub(crate) fn pull_request_at(&self, path: &Path) -> Option<&PickerPullRequest> {
-        self.worktrees
-            .iter()
-            .find(|worktree| worktree.path == path)
-            .and_then(|worktree| worktree.pull_request.as_ref())
+        self.worktree_at(path)?.pull_request.as_ref()
     }
 
     /// The build directories of the worktree at `path`, when measured.
     pub(crate) fn build_dirs_at(&self, path: &Path) -> Option<&[PickerBuildDir]> {
-        self.worktrees
-            .iter()
-            .find(|worktree| worktree.path == path)
-            .and_then(|worktree| worktree.build_dirs.as_deref())
+        self.worktree_at(path)?.build_dirs.as_deref()
     }
 
     /// What the build directories of the worktree at `path` take
     /// together, when it has any and they are measured.
     pub(crate) fn build_size_at(&self, path: &Path) -> Option<u64> {
-        self.worktrees
-            .iter()
-            .find(|worktree| worktree.path == path)
-            .and_then(PickerWorktree::build_size)
+        self.worktree_at(path)?.build_size()
     }
 
-    pub(crate) fn handle_key(&mut self, key: KeyEvent) -> Option<Choice> {
-        self.new_in = None;
+    pub(crate) fn handle_key(&mut self, key: Key) -> Option<Choice> {
+        // A key before there is a list, or in the dialog, puts the cursor nowhere.
+        self.is_used |= self.loaded && !matches!(self.mode, Mode::Create { .. });
         self.status = None;
         self.notice = None;
-        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+        if key == Key::Interrupt {
             return Some(Choice::Quit);
         }
-        match self.mode {
+        let choice = match self.mode {
             Mode::Normal => self.handle_normal(key),
             Mode::Search => {
                 self.handle_search(key);
                 None
             }
             Mode::Create { .. } => self.handle_create(key),
-            Mode::Confirm(_) | Mode::ConfirmAll(_) => {
+            Mode::Confirm(_) | Mode::ConfirmAll(_) | Mode::ConfirmNotChecked(_) => {
                 self.handle_confirm(key);
                 None
             }
@@ -508,26 +769,31 @@ impl App {
                 self.handle_confirm_by_name(key);
                 None
             }
-        }
+        };
+        self.ask_next();
+        choice
     }
 
-    fn handle_normal(&mut self, key: KeyEvent) -> Option<Choice> {
-        match key.code {
-            KeyCode::Char('j') | KeyCode::Down => self.move_cursor(1),
-            KeyCode::Char('k') | KeyCode::Up => self.move_cursor(-1),
-            KeyCode::Char('g') => self.cursor = 0,
-            KeyCode::Char('G') => self.cursor = self.visible.len().saturating_sub(1),
-            KeyCode::Char('/') => self.mode = Mode::Search,
-            KeyCode::Char('n') | KeyCode::Char('i') => self.open_create(),
-            KeyCode::Char(' ') => self.toggle_mark(),
-            KeyCode::Char('M') => self.mark_merged(),
-            KeyCode::Char('x') => self.open_action(Self::clean_action),
-            KeyCode::Char('d') => self.open_action(Self::delete_action),
-            KeyCode::Char('D') => self.open_action(Self::force_delete_action),
-            KeyCode::Char('m') => self.open_action(Self::merge_action),
-            KeyCode::Enter => return self.activate(),
-            KeyCode::Esc if !self.marked.is_empty() => self.marked.clear(),
-            KeyCode::Char('q') | KeyCode::Esc => return Some(Choice::Quit),
+    fn handle_normal(&mut self, key: Key) -> Option<Choice> {
+        match key {
+            Key::Char('j') | Key::Down => self.move_cursor(1),
+            Key::Char('k') | Key::Up => self.move_cursor(-1),
+            Key::Char('g') => self.move_cursor(isize::MIN),
+            Key::Char('G') => self.move_cursor(isize::MAX),
+            Key::Char('/') => self.mode = Mode::Search,
+            Key::Char('n') | Key::Char('i') => self.open_create(),
+            Key::Char(' ') => self.toggle_mark(),
+            Key::Char('M') => self.mark_merged(),
+            Key::Char('x') => self.open_action(Self::clean_action),
+            Key::Char('d') => self.open_action(Self::delete_action),
+            Key::Char('D') => self.open_action(Self::force_delete_action),
+            Key::Char('m') => self.say_no_merging(),
+            Key::Enter if self.awaited.is_some() => {
+                self.status = Some("the row you were on is still looked for".to_string());
+            }
+            Key::Enter => return self.activate(),
+            Key::Esc if !self.marked.is_empty() => self.unmark_all(),
+            Key::Char('q') | Key::Esc => return Some(Choice::Quit),
             _ => {}
         }
         None
@@ -539,7 +805,7 @@ impl App {
                 Some(Choice::Open(self.sessions[session].session.clone()))
             }
             Row::Worktree { worktree, .. } => {
-                Some(Choice::OpenWorktree(self.worktrees[worktree].clone()))
+                Some(Choice::OpenWorktree(self.worktrees[worktree].path.clone()))
             }
             Row::Tmux { session, .. } => {
                 Some(Choice::OpenTmux(self.tmux_sessions[session].name.clone()))
@@ -570,6 +836,8 @@ impl App {
         let keys: Vec<RowKey> = rows.into_iter().map(|row| self.key_of(row)).collect();
         if keys.iter().all(|key| self.marked.contains(key)) {
             self.marked.retain(|marked| !keys.contains(marked));
+            self.marked_as_merged
+                .retain(|marked| !keys.contains(marked));
         } else {
             for key in keys {
                 if !self.marked.contains(&key) {
@@ -601,9 +869,17 @@ impl App {
         }
         for key in keys {
             if !self.marked.contains(&key) {
-                self.marked.push(key);
+                self.marked.push(key.clone());
+            }
+            if !self.marked_as_merged.contains(&key) {
+                self.marked_as_merged.push(key);
             }
         }
+    }
+
+    fn unmark_all(&mut self) {
+        self.marked.clear();
+        self.marked_as_merged.clear();
     }
 
     pub(crate) fn is_marked(&self, row: Row) -> bool {
@@ -634,24 +910,54 @@ impl App {
                 Ok(action) => self.mode = Mode::Confirm(action),
                 Err(Refusal::Status(status)) => self.status = Some(status),
                 Err(Refusal::Notice(notice)) => self.notice = Some(notice),
+                Err(Refusal::Workspace(workspace)) => {
+                    self.status = Some(format!(
+                        "{} is the workspace {workspace}, which `komrade workspace rm` removes",
+                        self.label_of(row)
+                    ));
+                }
                 Err(Refusal::NotApplicable) => {}
             }
             return;
         }
-        let (by_name, actions): (Vec<Action>, Vec<Action>) = self
-            .rows
-            .rows
-            .iter()
-            .filter(|row| !self.is_recent(**row) && self.is_marked(**row))
-            .filter_map(|row| action(self, *row).ok())
-            .partition(Action::asks_for_its_name);
-        let left_out = (!by_name.is_empty()).then(|| {
-            let names: Vec<&str> = by_name.iter().map(Action::name).collect();
+        let listed = self.listed_keys();
+        let missing = self.marked.iter().filter(|key| !listed.contains(key));
+        let missing = missing.count();
+        if missing > 0 {
+            self.status = Some(format!(
+                "{missing} of the marked rows are still looked for; esc unmarks all"
+            ));
+            return;
+        }
+        let rows = self.rows.rows.iter();
+        let rows = rows.filter(|row| !self.is_recent(**row) && self.is_marked(**row));
+        let mut actions = Vec::new();
+        let mut by_name = Vec::new();
+        let mut workspaces = Vec::new();
+        for row in rows {
+            match action(self, *row) {
+                Ok(action) if action.asks_for_its_name() => {
+                    by_name.push(action.name().to_string());
+                }
+                Ok(action) => actions.push(action),
+                Err(Refusal::Workspace(workspace)) => workspaces.push(workspace),
+                Err(Refusal::NotApplicable | Refusal::Status(_) | Refusal::Notice(_)) => {}
+            }
+        }
+        let clones = (!by_name.is_empty()).then(|| {
             format!(
                 "left out {}: a clone is deleted on its own, by typing its name",
-                names.join(", ")
+                by_name.join(", ")
             )
         });
+        let workspaces = (!workspaces.is_empty()).then(|| {
+            format!(
+                "left out {}: `komrade workspace rm` removes a workspace",
+                workspaces.join(", ")
+            )
+        });
+        let left_out: Vec<String> = clones.into_iter().chain(workspaces).collect();
+        let left_out = (!left_out.is_empty()).then(|| left_out.join("; "));
         if actions.is_empty() {
             self.status =
                 Some(left_out.unwrap_or_else(|| "nothing to do for the marked rows".to_string()));
@@ -666,7 +972,10 @@ impl App {
         match row {
             Row::Session { session, .. } => {
                 let entry = &self.sessions[session];
-                Ok((entry.session.path.clone(), entry.dir_name().to_string()))
+                Ok((
+                    entry.session.directory.clone(),
+                    entry.dir_name().to_string(),
+                ))
             }
             Row::Worktree { worktree, .. } => {
                 let entry = &self.worktrees[worktree];
@@ -716,6 +1025,9 @@ impl App {
             }),
             Row::Worktree { worktree, .. } => {
                 let worktree = &self.worktrees[worktree];
+                if let Some(workspace) = &worktree.workspace {
+                    return Err(Refusal::Workspace(workspace.to_string()));
+                }
                 match (worktree.kind, force) {
                     (PickerWorktreeKind::Linked, _) => Ok(Action::DeleteWorktree {
                         worktree: worktree.clone(),
@@ -734,67 +1046,107 @@ impl App {
         }
     }
 
-    fn merge_action(&self, row: Row) -> Result<Action, Refusal> {
-        let (worktree, name) = self.worktree_of(row)?;
-        let Some(pull_request) = self.pull_request_at(&worktree).cloned() else {
-            return Err(Refusal::Status(format!("no pull request known for {name}")));
-        };
-        if pull_request.state != PickerPullRequestState::Open || pull_request.is_draft {
-            return Err(Refusal::Status(format!(
-                "#{} is {}",
-                pull_request.number,
-                pull_request.state_label()
-            )));
+    /// Say why nothing is merged: a later version merges again.
+    fn say_no_merging(&mut self) {
+        if !self.marked.is_empty() {
+            self.status = Some("merging is not there for now".to_string());
+            return;
         }
-        Ok(Action::Merge {
-            worktree,
-            name,
-            pull_request,
-        })
+        let Some(Ok((worktree, name))) = self.selected_row().map(|row| self.worktree_of(row))
+        else {
+            return;
+        };
+        self.status = Some(match self.pull_request_at(&worktree) {
+            None => format!("no pull request known for {name}"),
+            Some(it) if it.state == PickerPullRequestState::Open && !it.is_draft => {
+                format!(
+                    "merging is not there for now: merge #{} on its page",
+                    it.number
+                )
+            }
+            Some(it) => format!("#{} is {}", it.number, it.state_label()),
+        });
     }
 
-    fn handle_confirm(&mut self, key: KeyEvent) {
+    /// Whether a worktree goes with `action` because `M` found it merged.
+    fn goes_as_merged(&self, action: &Action) -> bool {
+        action.takes_worktree() && self.marked_as_merged.contains(&action.row())
+    }
+
+    fn worktree_at(&self, path: &Path) -> Option<&PickerWorktree> {
+        self.worktrees.iter().find(|worktree| worktree.path == path)
+    }
+
+    fn handle_confirm(&mut self, key: Key) {
         let actions = match &self.mode {
             Mode::Confirm(action) => vec![action.clone()],
-            Mode::ConfirmAll(actions) => actions.clone(),
+            Mode::ConfirmAll(actions) | Mode::ConfirmNotChecked(NotChecked { actions, .. }) => {
+                actions.clone()
+            }
             _ => return,
         };
-        match key.code {
-            KeyCode::Char('y') | KeyCode::Enter => {
+        let is_checked = !matches!(self.mode, Mode::ConfirmAll(_));
+        // That question comes by itself, while I may be about to type a search or what a new session is for: no letter
+        // of that answers it, or goes on to the rows.
+        let comes_by_itself = matches!(self.mode, Mode::ConfirmNotChecked(_));
+        let is_yes = match key {
+            Key::Char('Y') => comes_by_itself,
+            Key::Char('y') | Key::Enter => !comes_by_itself,
+            _ => false,
+        };
+        match key {
+            _ if is_yes => {
                 self.notice = Some(match actions.as_slice() {
                     [action] => format!("{} {}…", action.doing(), action.name()),
                     actions => format!("{} {} rows…", actions[0].doing(), actions.len()),
                 });
-                self.actions.extend(actions);
-                self.marked.clear();
+                let (to_check, sure): (Vec<Action>, Vec<Action>) = actions
+                    .into_iter()
+                    .partition(|action| !is_checked && self.goes_as_merged(action));
+                if !to_check.is_empty() {
+                    let actions = to_check
+                        .into_iter()
+                        .map(|action| {
+                            let change = self.worktree_at(action.directory());
+                            let change = change.and_then(|worktree| worktree.change.clone());
+                            (action, change)
+                        })
+                        .collect();
+                    self.checks.push(ToCheck { actions });
+                }
+                self.actions.extend(sure);
+                if !comes_by_itself {
+                    self.unmark_all();
+                }
                 self.mode = Mode::Normal;
             }
-            KeyCode::Char('n') | KeyCode::Esc => self.mode = Mode::Normal,
+            Key::Char('n') if !comes_by_itself => self.mode = Mode::Normal,
+            Key::Esc => self.mode = Mode::Normal,
             _ => {}
         }
     }
 
     /// Take the name typed to confirm an action: only the exact name of
     /// what it works on runs it, and esc cancels.
-    fn handle_confirm_by_name(&mut self, key: KeyEvent) {
+    fn handle_confirm_by_name(&mut self, key: Key) {
         let Mode::ConfirmByName { action, typed } = &mut self.mode else {
             return;
         };
-        match key.code {
-            KeyCode::Esc => self.mode = Mode::Normal,
-            KeyCode::Enter if typed.as_str() == action.name() => {
+        match key {
+            Key::Esc => self.mode = Mode::Normal,
+            Key::Enter if typed.as_str() == action.name() => {
                 let action = action.clone();
                 self.notice = Some(format!("{} {}…", action.doing(), action.name()));
                 self.actions.push(action);
                 self.mode = Mode::Normal;
             }
-            KeyCode::Enter => {
+            Key::Enter => {
                 self.status = Some(format!("type {} to {} it", action.name(), action.verb()));
             }
-            KeyCode::Backspace => {
+            Key::Backspace => {
                 typed.pop();
             }
-            KeyCode::Char(c) => typed.push(c),
+            Key::Char(c) => typed.push(c),
             _ => {}
         }
     }
@@ -804,30 +1156,40 @@ impl App {
             return;
         };
         let group = self.home_group(row);
-        if self.rows.groups[group].create_from.is_some() {
+        let group = &self.rows.groups[group];
+        if let Some(from) = &group.create_from {
             self.mode = Mode::Create {
-                group,
+                place: NewSessionPlace {
+                    opened_for: None,
+                    label: group.label.clone(),
+                    from: Some(from.clone()),
+                    standing: Standing::There,
+                },
                 input: String::new(),
                 quit_on_esc: false,
+                made: None,
             };
         } else {
             self.status = Some("no usable worktree in this group to start from".to_string());
         }
     }
 
-    fn handle_search(&mut self, key: KeyEvent) {
-        match key.code {
-            KeyCode::Esc => {
+    fn handle_search(&mut self, key: Key) {
+        match key {
+            Key::Esc => {
+                self.awaited = None;
                 self.query.clear();
                 self.mode = Mode::Normal;
                 self.refilter();
             }
-            KeyCode::Enter => self.mode = Mode::Normal,
-            KeyCode::Backspace => {
+            Key::Enter => self.mode = Mode::Normal,
+            Key::Backspace => {
+                self.awaited = None;
                 self.query.pop();
                 self.refilter();
             }
-            KeyCode::Char(c) => {
+            Key::Char(c) => {
+                self.awaited = None;
                 self.query.push(c);
                 self.refilter();
             }
@@ -835,34 +1197,49 @@ impl App {
         }
     }
 
-    fn handle_create(&mut self, key: KeyEvent) -> Option<Choice> {
+    fn handle_create(&mut self, key: Key) -> Option<Choice> {
         let Mode::Create {
-            group,
+            place,
             input,
             quit_on_esc,
+            made,
         } = &mut self.mode
         else {
             return None;
         };
-        match key.code {
-            KeyCode::Esc if *quit_on_esc => Some(Choice::Quit),
-            KeyCode::Esc => {
+        match key {
+            // Without a place for it, what is left is the list.
+            Key::Esc if *quit_on_esc && place.standing != Standing::InNone => Some(Choice::Quit),
+            Key::Esc => {
                 self.mode = Mode::Normal;
                 None
             }
-            KeyCode::Enter => {
+            Key::Enter if made.is_some() => made.clone().map(Choice::Open),
+            Key::Enter => {
                 let prompt = input.trim().to_string();
                 if prompt.is_empty() {
                     return None;
                 }
-                let cwd = self.rows.groups[*group].create_from.clone()?;
+                let cwd = match place.standing {
+                    Standing::There => place.from.clone()?,
+                    Standing::LookedFor => {
+                        self.status = Some("its worktrees are still looked for".to_string());
+                        return None;
+                    }
+                    Standing::Gone | Standing::InNone => {
+                        self.status = Some("there is no place to start it in".to_string());
+                        return None;
+                    }
+                };
                 Some(Choice::Create { cwd, prompt })
             }
-            KeyCode::Backspace => {
+            Key::Backspace => {
+                *made = None;
                 input.pop();
                 None
             }
-            KeyCode::Char(c) => {
+            Key::Char(c) => {
+                *made = None;
                 input.push(c);
                 None
             }
@@ -898,22 +1275,87 @@ impl App {
         if self.visible.is_empty() {
             return;
         }
+        self.awaited = None;
         let last = self.visible.len() as isize - 1;
-        self.cursor = (self.cursor as isize + delta).clamp(0, last) as usize;
+        self.cursor = (self.cursor as isize).saturating_add(delta).clamp(0, last) as usize;
+    }
+
+    /// Where the cursor is, when the row that it was put on is listed.
+    pub(crate) fn selected(&self) -> Option<usize> {
+        self.awaited.is_none().then_some(self.cursor)
     }
 
     pub(crate) fn selected_row(&self) -> Option<Row> {
         self.visible
-            .get(self.cursor)
+            .get(self.selected()?)
             .map(|&index| self.rows.rows[index])
     }
 
+    #[cfg(test)]
     pub(crate) fn create_target(&self) -> Option<(&str, &Path)> {
-        let Mode::Create { group, .. } = &self.mode else {
+        let Mode::Create { place, .. } = &self.mode else {
             return None;
         };
-        let group = &self.rows.groups[*group];
-        Some((group.label.as_str(), group.create_from.as_deref()?))
+        Some((place.label.as_str(), place.from.as_deref()?))
+    }
+}
+
+/// How a branch that was merged stands now.
+enum MergeStanding {
+    Merged,
+    /// Its row stays, for this reason.
+    NotMerged(String),
+    /// No forge says, for this reason.
+    NotKnown(String),
+}
+
+fn standing(
+    branch: Option<&BranchToCheck>,
+    answer: &Result<Vec<CheckedBranch>, String>,
+) -> MergeStanding {
+    let checked = match answer {
+        Ok(checked) => checked,
+        Err(reason) => return MergeStanding::NotKnown(reason.clone()),
+    };
+    let found = branch.and_then(|branch| {
+        checked
+            .iter()
+            .find(|it| it.repository == branch.repository && it.branch == branch.branch)
+    });
+    let Some(found) = found else {
+        return MergeStanding::NotKnown("the daemon does not know its branch".to_string());
+    };
+    match &found.pull_request {
+        CheckedPullRequest::Merged { .. } => MergeStanding::Merged,
+        CheckedPullRequest::Open { number } => {
+            MergeStanding::NotMerged(format!("#{number} is open"))
+        }
+        CheckedPullRequest::Closed { number } => {
+            MergeStanding::NotMerged(format!("#{number} was closed and not merged"))
+        }
+        CheckedPullRequest::None => {
+            MergeStanding::NotMerged("no pull request of its branch is merged".to_string())
+        }
+        CheckedPullRequest::NoForge => {
+            MergeStanding::NotKnown("its repository is on no forge that komrade asks".to_string())
+        }
+        CheckedPullRequest::NotAnswered { error } => MergeStanding::NotKnown(match error {
+            ForgeError::NotSignedIn => "komrade is not signed in to its forge".to_string(),
+            ForgeError::AskedToWait { until } => {
+                format!("its forge asks to wait until {} UTC", until.format("%H:%M"))
+            }
+            ForgeError::Unreachable { reason } => {
+                format!("its forge did not answer: {reason}")
+            }
+        }),
+    }
+}
+
+/// The workspace that `session` lives in, which its worktree stays with.
+pub(crate) fn workspace_of(session: &Session) -> Option<String> {
+    match &session.place {
+        Place::Workspace { workspace } => Some(workspace.to_string()),
+        Place::Home { .. } | Place::Free => None,
     }
 }
 
@@ -922,22 +1364,31 @@ mod tests {
     use super::*;
     use crate::recent::PickerRecent;
     use crate::rows::PickerProject;
-
-    fn key(code: KeyCode) -> KeyEvent {
-        KeyEvent::new(code, KeyModifiers::NONE)
-    }
+    use komrade_sessions_api::TerminalState;
 
     fn session(path: &str, branch: &str, prompt: &str, live: bool) -> PickerSession {
-        PickerSession {
-            session: Session::builder()
-                .id(branch)
-                .path(path)
-                .branch(branch)
-                .prompt(prompt)
-                .created_at(Default::default())
-                .build(),
-            live,
-            directory: Directory::at(Path::new(path)),
+        PickerSession::from(Session {
+            id: branch.into(),
+            place: Place::Free,
+            name: branch.to_string(),
+            terminal: branch.to_string(),
+            state: if live {
+                TerminalState::Live
+            } else {
+                TerminalState::Down
+            },
+            directory: PathBuf::from(path),
+            branch: Some(branch.to_string()),
+            prompt: Some(prompt.to_string()),
+            started_at: Default::default(),
+        })
+    }
+
+    fn here() -> Here {
+        Here {
+            current_worktree: Some(PathBuf::from("/repos/alpha/main")),
+            is_current_gone: false,
+            home: None,
         }
     }
 
@@ -946,9 +1397,11 @@ mod tests {
             path: PathBuf::from(path),
             kind: PickerWorktreeKind::Linked,
             branch: Some("main".to_string()),
+            workspace: None,
             live: false,
             build_dirs: None,
             pull_request: None,
+            change: None,
         }
     }
 
@@ -965,13 +1418,12 @@ mod tests {
             ],
             worktrees: vec![worktree("/repos/alpha/main")],
             projects: Vec::new(),
-            tmux_sessions: Vec::new(),
-            recent: Vec::new(),
+            ..PickerData::default()
         }
     }
 
     fn app() -> App {
-        let mut app = App::new(Some(PathBuf::from("/repos/alpha/main")), 5);
+        let mut app = App::new(here(), 5);
         app.set_data(data());
         app
     }
@@ -989,36 +1441,36 @@ mod tests {
     fn starts_on_the_first_entry_and_moves_with_j_and_k() {
         let mut app = app();
         assert_eq!(selected_dir(&app), Some("feat-login"));
-        app.handle_key(key(KeyCode::Char('j')));
+        app.handle_key(Key::Char('j'));
         assert_eq!(selected_dir(&app), Some("fix-crash"));
-        app.handle_key(key(KeyCode::Char('j')));
+        app.handle_key(Key::Char('j'));
         assert_eq!(selected_dir(&app), Some("main"));
-        app.handle_key(key(KeyCode::Char('j')));
+        app.handle_key(Key::Char('j'));
         assert_eq!(selected_dir(&app), Some("main"));
-        app.handle_key(key(KeyCode::Char('g')));
+        app.handle_key(Key::Char('g'));
         assert_eq!(app.selected_row(), Some(Row::Group(0)));
     }
 
     #[test]
     fn enter_opens_the_selected_session_or_worktree() {
         let mut app = app();
-        let choice = app.handle_key(key(KeyCode::Enter));
-        assert!(matches!(choice, Some(Choice::Open(s)) if s.branch == "feat/login"));
+        let choice = app.handle_key(Key::Enter);
+        assert!(matches!(choice, Some(Choice::Open(s)) if s.id.as_str() == "feat/login"));
 
-        app.handle_key(key(KeyCode::Char('G')));
-        let choice = app.handle_key(key(KeyCode::Enter));
-        assert!(matches!(choice, Some(Choice::OpenWorktree(w)) if w.dir_name() == "main"));
+        app.handle_key(Key::Char('G'));
+        let choice = app.handle_key(Key::Enter);
+        assert!(matches!(choice, Some(Choice::OpenWorktree(w)) if dir_name(&w) == "main"));
     }
 
     #[test]
     fn i_opens_the_dialog_and_enter_creates_next_to_the_current_worktree() {
         let mut app = app();
-        app.handle_key(key(KeyCode::Char('i')));
+        app.handle_key(Key::Char('i'));
         assert!(matches!(app.mode, Mode::Create { .. }));
         for c in "add logout".chars() {
-            app.handle_key(key(KeyCode::Char(c)));
+            app.handle_key(Key::Char(c));
         }
-        let choice = app.handle_key(key(KeyCode::Enter));
+        let choice = app.handle_key(Key::Enter);
         assert_eq!(
             choice,
             Some(Choice::Create {
@@ -1031,33 +1483,33 @@ mod tests {
     #[test]
     fn esc_closes_the_dialog_without_creating() {
         let mut app = app();
-        app.handle_key(key(KeyCode::Char('i')));
-        app.handle_key(key(KeyCode::Char('x')));
-        assert_eq!(app.handle_key(key(KeyCode::Esc)), None);
+        app.handle_key(Key::Char('i'));
+        app.handle_key(Key::Char('x'));
+        assert_eq!(app.handle_key(Key::Esc), None);
         assert_eq!(app.mode, Mode::Normal);
     }
 
     #[test]
     fn search_filters_rows_and_esc_clears() {
         let mut app = app();
-        app.handle_key(key(KeyCode::Char('/')));
-        app.handle_key(key(KeyCode::Char('c')));
-        app.handle_key(key(KeyCode::Char('r')));
+        app.handle_key(Key::Char('/'));
+        app.handle_key(Key::Char('c'));
+        app.handle_key(Key::Char('r'));
         assert_eq!(app.visible.len(), 2);
-        app.handle_key(key(KeyCode::Enter));
+        app.handle_key(Key::Enter);
         assert_eq!(app.mode, Mode::Normal);
         assert_eq!(selected_dir(&app), Some("fix-crash"));
-        app.handle_key(key(KeyCode::Char('/')));
-        app.handle_key(key(KeyCode::Esc));
+        app.handle_key(Key::Char('/'));
+        app.handle_key(Key::Esc);
         assert_eq!(app.visible.len(), 4);
     }
 
     fn search(app: &mut App, typed: &str) {
-        app.handle_key(key(KeyCode::Char('/')));
+        app.handle_key(Key::Char('/'));
         for c in typed.chars() {
-            app.handle_key(key(KeyCode::Char(c)));
+            app.handle_key(Key::Char(c));
         }
-        app.handle_key(key(KeyCode::Enter));
+        app.handle_key(Key::Enter);
     }
 
     fn project(path: &str, name: &str, aliases: &[&str]) -> PickerProject {
@@ -1077,7 +1529,7 @@ mod tests {
 
     #[test]
     fn search_words_match_in_any_order_and_in_the_path_above_the_row() {
-        let mut app = App::new(None, 0);
+        let mut app = App::new(Here::default(), 0);
         app.set_data(PickerData {
             worktrees: vec![
                 worktree("/work/acme/blog/main"),
@@ -1094,15 +1546,15 @@ mod tests {
         search(&mut app, "blog main");
         assert_eq!(shown(&app), vec!["acme", "blog/main"]);
 
-        app.handle_key(key(KeyCode::Char('/')));
-        app.handle_key(key(KeyCode::Esc));
+        app.handle_key(Key::Char('/'));
+        app.handle_key(Key::Esc);
         search(&mut app, "MAIN acme/bl");
         assert_eq!(shown(&app), vec!["acme", "blog/main"]);
     }
 
     #[test]
     fn a_project_is_found_by_its_alias_and_recent_rows_are_named_after_it() {
-        let mut app = App::new(None, 5);
+        let mut app = App::new(Here::default(), 5);
         app.set_data(PickerData {
             worktrees: vec![
                 worktree("/work/acme/webshop/main"),
@@ -1133,14 +1585,14 @@ mod tests {
         ));
         search(&mut app, "LOGIN #83");
         assert_eq!(shown(&app).len(), 2);
-        app.handle_key(key(KeyCode::Char('/')));
-        app.handle_key(key(KeyCode::Esc));
+        app.handle_key(Key::Char('/'));
+        app.handle_key(Key::Esc);
         search(&mut app, "#91");
         assert_eq!(shown(&app), Vec::<String>::new());
     }
 
     fn app_with_recent() -> App {
-        let mut app = App::new(Some(PathBuf::from("/repos/alpha/main")), 5);
+        let mut app = App::new(here(), 5);
         app.set_data(PickerData {
             recent: vec![
                 PickerRecent::Worktree(PathBuf::from("/repos/alpha/main")),
@@ -1167,19 +1619,19 @@ mod tests {
             ]
         );
 
-        let choice = app.handle_key(key(KeyCode::Enter));
-        assert!(matches!(choice, Some(Choice::OpenWorktree(w)) if w.dir_name() == "main"));
+        let choice = app.handle_key(Key::Enter);
+        assert!(matches!(choice, Some(Choice::OpenWorktree(w)) if dir_name(&w) == "main"));
     }
 
     #[test]
     fn a_row_marked_on_top_is_acted_on_once_and_n_creates_next_to_it() {
         let mut app = app_with_recent();
-        app.handle_key(key(KeyCode::Char(' ')));
-        app.handle_key(key(KeyCode::Char('d')));
+        app.handle_key(Key::Char(' '));
+        app.handle_key(Key::Char('d'));
         assert!(matches!(&app.mode, Mode::ConfirmAll(actions) if actions.len() == 1));
-        app.handle_key(key(KeyCode::Esc));
+        app.handle_key(Key::Esc);
 
-        app.handle_key(key(KeyCode::Char('n')));
+        app.handle_key(Key::Char('n'));
         assert_eq!(
             app.create_target().map(|(label, _)| label),
             Some("/repos/alpha")
@@ -1189,7 +1641,7 @@ mod tests {
     #[test]
     fn fresh_data_keeps_the_selection_on_the_row_below_not_the_one_on_top() {
         let mut app = app_with_recent();
-        app.handle_key(key(KeyCode::Char('G')));
+        app.handle_key(Key::Char('G'));
         let cursor = app.cursor;
 
         app.set_data(PickerData {
@@ -1203,7 +1655,8 @@ mod tests {
 
     #[test]
     fn a_new_session_opens_the_dialog_in_the_project_of_the_directory_and_esc_quits() {
-        let mut app = App::new(None, 5).new_session_in(PathBuf::from("/work/acme/webshop"));
+        let mut app =
+            App::new(Here::default(), 5).new_session_in(PathBuf::from("/work/acme/webshop"));
         app.set_data(PickerData {
             worktrees: vec![
                 worktree("/work/acme/webshop/main"),
@@ -1220,52 +1673,60 @@ mod tests {
             app.create_target(),
             Some(("shop", Path::new("/work/acme/webshop/main")))
         );
-        assert_eq!(app.handle_key(key(KeyCode::Esc)), Some(Choice::Quit));
+        assert_eq!(app.handle_key(Key::Esc), Some(Choice::Quit));
     }
 
     #[test]
-    fn a_new_session_waits_for_its_project_until_a_key_is_pressed() {
-        let mut app = App::new(None, 5).new_session_in(PathBuf::from("/repos/beta/main"));
+    fn a_new_session_waits_for_its_project_and_keeps_what_is_typed() {
+        let mut app =
+            App::new(Here::default(), 5).new_session_in(PathBuf::from("/repos/beta/main"));
+        assert_eq!(standing_of(&app), Some(Standing::LookedFor));
+        type_text(&mut app, "make it ready");
         app.set_data(data());
-        assert_eq!(app.mode, Mode::Normal);
-        assert!(app.status.is_some());
+        assert_eq!(standing_of(&app), Some(Standing::InNone));
+        assert_eq!(app.handle_key(Key::Enter), None);
 
         let mut later = data();
         later.worktrees.push(worktree("/repos/beta/main"));
-        app.set_data(later.clone());
-        assert!(matches!(
-            app.mode,
-            Mode::Create {
-                quit_on_esc: true,
-                ..
-            }
-        ));
-
-        let mut app = App::new(None, 5).new_session_in(PathBuf::from("/repos/beta/main"));
-        app.set_data(data());
-        app.handle_key(key(KeyCode::Char('j')));
         app.set_data(later);
+        let created = app.handle_key(Key::Enter);
+        assert!(
+            matches!(&created, Some(Choice::Create { cwd, prompt }) if cwd == Path::new("/repos/beta/main") && prompt == "make it ready"),
+            "{created:?}"
+        );
+
+        let mut app =
+            App::new(Here::default(), 5).new_session_in(PathBuf::from("/repos/beta/main"));
+        app.set_data(data());
+        assert_eq!(app.handle_key(Key::Esc), None, "the list is what is left");
         assert_eq!(app.mode, Mode::Normal);
+    }
+
+    fn standing_of(app: &App) -> Option<Standing> {
+        match &app.mode {
+            Mode::Create { place, .. } => Some(place.standing),
+            _ => None,
+        }
     }
 
     #[test]
     fn n_opens_the_dialog_like_i() {
         let mut app = app();
-        app.handle_key(key(KeyCode::Char('n')));
+        app.handle_key(Key::Char('n'));
         assert!(matches!(app.mode, Mode::Create { .. }));
     }
 
     #[test]
     fn before_the_first_read_there_is_nothing_to_pick() {
-        let mut app = App::new(Some(PathBuf::from("/repos/alpha/main")), 5);
+        let mut app = App::new(here(), 5);
         assert!(!app.loaded);
-        assert_eq!(app.handle_key(key(KeyCode::Enter)), None);
+        assert_eq!(app.handle_key(Key::Enter), None);
     }
 
     #[test]
     fn fresh_data_keeps_the_selection_on_the_same_entry() {
         let mut app = app();
-        app.handle_key(key(KeyCode::Char('j')));
+        app.handle_key(Key::Char('j'));
         assert_eq!(selected_dir(&app), Some("fix-crash"));
 
         let mut fresh = data();
@@ -1287,7 +1748,7 @@ mod tests {
     #[test]
     fn fresh_data_without_the_selected_entry_stays_in_place() {
         let mut app = app();
-        app.handle_key(key(KeyCode::Char('j')));
+        app.handle_key(Key::Char('j'));
         let cursor = app.cursor;
 
         let mut fresh = data();
@@ -1301,12 +1762,12 @@ mod tests {
     #[test]
     fn fresh_data_keeps_the_search_and_the_open_dialog() {
         let mut app = app();
-        app.handle_key(key(KeyCode::Char('/')));
-        app.handle_key(key(KeyCode::Char('c')));
-        app.handle_key(key(KeyCode::Char('r')));
-        app.handle_key(key(KeyCode::Enter));
-        app.handle_key(key(KeyCode::Char('n')));
-        app.handle_key(key(KeyCode::Char('x')));
+        app.handle_key(Key::Char('/'));
+        app.handle_key(Key::Char('c'));
+        app.handle_key(Key::Char('r'));
+        app.handle_key(Key::Enter);
+        app.handle_key(Key::Char('n'));
+        app.handle_key(Key::Char('x'));
 
         let mut fresh = data();
         fresh.worktrees.insert(0, worktree("/repos/beta/main"));
@@ -1322,21 +1783,48 @@ mod tests {
     }
 
     #[test]
-    fn the_dialog_closes_when_its_group_is_gone() {
-        let mut app = App::new(None, 5);
+    fn the_dialog_stays_when_its_group_is_gone_and_says_so() {
+        let mut app = App::new(Here::default(), 5);
         app.set_data(data());
-        app.handle_key(key(KeyCode::Char('n')));
+        app.handle_key(Key::Char('n'));
         assert!(matches!(app.mode, Mode::Create { .. }));
 
         app.set_data(PickerData {
             sessions: Vec::new(),
             worktrees: vec![worktree("/repos/beta/main")],
-            projects: Vec::new(),
-            tmux_sessions: Vec::new(),
-            recent: Vec::new(),
+            ..PickerData::default()
         });
+        type_text(&mut app, "dy");
 
-        assert_eq!(app.mode, Mode::Normal);
+        assert_eq!(standing_of(&app), Some(Standing::Gone));
+        assert!(matches!(&app.mode, Mode::Create { input, .. } if input == "dy"));
+        assert_eq!(app.handle_key(Key::Enter), None);
+        assert!(app.take_actions().is_empty());
+    }
+
+    #[test]
+    fn the_cursor_goes_to_the_first_worktree_that_comes_in_and_stays_where_i_put_it() {
+        let empty = || PickerData {
+            listing: Listing::First,
+            ..PickerData::default()
+        };
+        let mut app = App::new(here(), 5);
+        app.set_data(empty());
+        assert_eq!(app.selected_row(), Some(Row::Group(0)));
+
+        app.set_data(data());
+        assert_eq!(selected_dir(&app), Some("feat-login"));
+
+        let mut app = App::new(here(), 5);
+        app.handle_key(Key::Enter);
+        app.set_data(data());
+        assert_eq!(selected_dir(&app), Some("feat-login"));
+
+        let mut app = App::new(here(), 5);
+        app.set_data(empty());
+        app.handle_key(Key::Char('g'));
+        app.set_data(data());
+        assert_eq!(app.selected_row(), Some(Row::Group(0)));
     }
 
     fn measured(path: &str, build_dirs: Vec<(&str, u64)>) -> PickerWorktree {
@@ -1379,13 +1867,13 @@ mod tests {
         let mut fresh = data();
         fresh.worktrees = vec![measured("/repos/alpha/main", vec![("target", 2048)])];
         app.set_data(fresh);
-        app.handle_key(key(KeyCode::Char('G')));
+        app.handle_key(Key::Char('G'));
 
-        app.handle_key(key(KeyCode::Char('x')));
+        app.handle_key(Key::Char('x'));
         assert!(matches!(app.mode, Mode::Confirm(_)));
         assert!(app.take_actions().is_empty());
 
-        app.handle_key(key(KeyCode::Char('y')));
+        app.handle_key(Key::Char('y'));
         assert_eq!(app.mode, Mode::Normal);
         let actions = app.take_actions();
         assert!(matches!(
@@ -1396,6 +1884,7 @@ mod tests {
         assert!(app.take_actions().is_empty());
 
         let mut cleaned = Cleaned {
+            path: PathBuf::from("/repos/alpha/main"),
             bytes: 2048,
             kept: Vec::new(),
         };
@@ -1412,9 +1901,9 @@ mod tests {
     #[test]
     fn esc_cancels_cleaning() {
         let mut app = app();
-        app.handle_key(key(KeyCode::Char('G')));
-        app.handle_key(key(KeyCode::Char('x')));
-        app.handle_key(key(KeyCode::Esc));
+        app.handle_key(Key::Char('G'));
+        app.handle_key(Key::Char('x'));
+        app.handle_key(Key::Esc);
 
         assert_eq!(app.mode, Mode::Normal);
         assert!(app.take_actions().is_empty());
@@ -1426,9 +1915,9 @@ mod tests {
         let mut fresh = data();
         fresh.worktrees = vec![measured("/repos/alpha/main", Vec::new())];
         app.set_data(fresh);
-        app.handle_key(key(KeyCode::Char('G')));
+        app.handle_key(Key::Char('G'));
 
-        app.handle_key(key(KeyCode::Char('x')));
+        app.handle_key(Key::Char('x'));
 
         assert_eq!(app.mode, Mode::Normal);
         assert_eq!(app.notice.as_deref(), Some("no build directories in main"));
@@ -1453,7 +1942,7 @@ mod tests {
 
     #[test]
     fn worktrees_are_called_by_their_path_below_the_group() {
-        let mut app = App::new(None, 5);
+        let mut app = App::new(Here::default(), 5);
         app.set_data(PickerData {
             sessions: Vec::new(),
             worktrees: vec![
@@ -1462,8 +1951,7 @@ mod tests {
                 worktree("/git/kannika/dave/octocrab"),
             ],
             projects: vec![project("/git/kannika", "kannika", &[])],
-            tmux_sessions: Vec::new(),
-            recent: Vec::new(),
+            ..PickerData::default()
         });
 
         let labels: Vec<String> = app
@@ -1477,7 +1965,7 @@ mod tests {
         );
 
         for c in "/siege".chars() {
-            app.handle_key(key(KeyCode::Char(c)));
+            app.handle_key(Key::Char(c));
         }
         assert_eq!(app.visible.len(), 2);
     }
@@ -1485,22 +1973,22 @@ mod tests {
     #[test]
     fn space_marks_rows_and_d_deletes_all_of_them_after_one_question() {
         let mut app = app();
-        app.handle_key(key(KeyCode::Char(' ')));
-        app.handle_key(key(KeyCode::Char(' ')));
+        app.handle_key(Key::Char(' '));
+        app.handle_key(Key::Char(' '));
         assert_eq!(app.marked_count(), 2);
         assert_eq!(selected_dir(&app), Some("main"));
 
-        app.handle_key(key(KeyCode::Char('d')));
+        app.handle_key(Key::Char('d'));
         let Mode::ConfirmAll(asked) = &app.mode else {
             panic!("expected one question for both rows");
         };
         assert_eq!(asked.len(), 2);
-        app.handle_key(key(KeyCode::Char('n')));
+        app.handle_key(Key::Char('n'));
         assert!(app.take_actions().is_empty());
         assert_eq!(app.marked_count(), 2);
 
-        app.handle_key(key(KeyCode::Char('d')));
-        app.handle_key(key(KeyCode::Char('y')));
+        app.handle_key(Key::Char('d'));
+        app.handle_key(Key::Char('y'));
         let actions = app.take_actions();
         assert!(matches!(
             &actions[..],
@@ -1508,7 +1996,7 @@ mod tests {
                 Action::DeleteSession { session: first, force: false, .. },
                 Action::DeleteSession { session: second, force: false, .. },
             ]
-                if first.branch == "feat/login" && second.branch == "fix/crash"
+                if first.id.as_str() == "feat/login" && second.id.as_str() == "fix/crash"
         ));
         assert_eq!(app.notice.as_deref(), Some("deleting 2 rows…"));
         assert_eq!(app.marked_count(), 0);
@@ -1517,26 +2005,27 @@ mod tests {
     #[test]
     fn space_on_a_group_marks_its_rows_and_esc_unmarks_before_it_quits() {
         let mut app = app();
-        app.handle_key(key(KeyCode::Char('g')));
-        app.handle_key(key(KeyCode::Char(' ')));
+        app.handle_key(Key::Char('g'));
+        app.handle_key(Key::Char(' '));
         assert_eq!(app.marked_count(), 3);
 
-        app.handle_key(key(KeyCode::Char('g')));
-        app.handle_key(key(KeyCode::Char(' ')));
+        app.handle_key(Key::Char('g'));
+        app.handle_key(Key::Char(' '));
         assert_eq!(app.marked_count(), 0);
 
-        app.handle_key(key(KeyCode::Char(' ')));
+        app.handle_key(Key::Char(' '));
         assert_eq!(app.marked_count(), 1);
-        assert_eq!(app.handle_key(key(KeyCode::Esc)), None);
+        assert_eq!(app.handle_key(Key::Esc), None);
         assert_eq!(app.marked_count(), 0);
-        assert_eq!(app.handle_key(key(KeyCode::Esc)), Some(Choice::Quit));
+        assert_eq!(app.handle_key(Key::Esc), Some(Choice::Quit));
     }
 
     #[test]
     fn marked_rows_an_action_does_not_apply_to_are_left_out() {
         let mut app = app();
-        app.handle_key(key(KeyCode::Char(' ')));
-        app.handle_key(key(KeyCode::Char('m')));
+        app.sessions[0].directory = Directory::Gone;
+        app.handle_key(Key::Char(' '));
+        app.handle_key(Key::Char('x'));
 
         assert_eq!(app.mode, Mode::Normal);
         assert_eq!(
@@ -1548,28 +2037,28 @@ mod tests {
     #[test]
     fn d_asks_first_and_y_deletes_the_selected_session_or_worktree() {
         let mut app = app();
-        app.handle_key(key(KeyCode::Char('d')));
+        app.handle_key(Key::Char('d'));
         assert!(matches!(
             &app.mode,
             Mode::Confirm(Action::DeleteSession { force: false, .. })
         ));
-        app.handle_key(key(KeyCode::Char('n')));
+        app.handle_key(Key::Char('n'));
         assert!(app.take_actions().is_empty());
 
-        app.handle_key(key(KeyCode::Char('d')));
-        app.handle_key(key(KeyCode::Enter));
+        app.handle_key(Key::Char('d'));
+        app.handle_key(Key::Enter);
         let actions = app.take_actions();
         assert!(matches!(
             &actions[..],
-            [Action::DeleteSession { session, force: false, .. }] if session.branch == "feat/login"
+            [Action::DeleteSession { session, force: false, .. }] if session.id.as_str() == "feat/login"
         ));
         assert_eq!(app.notice.as_deref(), Some("deleting feat-login…"));
         app.finish(&actions[0], Ok(Done::Deleted));
         assert_eq!(app.notice.as_deref(), Some("deleted feat-login"));
 
-        app.handle_key(key(KeyCode::Char('G')));
-        app.handle_key(key(KeyCode::Char('d')));
-        app.handle_key(key(KeyCode::Char('y')));
+        app.handle_key(Key::Char('G'));
+        app.handle_key(Key::Char('d'));
+        app.handle_key(Key::Char('y'));
         let actions = app.take_actions();
         assert!(matches!(
             &actions[..],
@@ -1585,32 +2074,55 @@ mod tests {
     #[test]
     fn shift_d_asks_first_and_y_force_deletes_the_selected_row() {
         let mut app = app();
-        app.handle_key(key(KeyCode::Char('D')));
-        app.handle_key(key(KeyCode::Char('y')));
+        app.handle_key(Key::Char('D'));
+        app.handle_key(Key::Char('y'));
         let actions = app.take_actions();
         assert!(matches!(
             &actions[..],
-            [Action::DeleteSession { session, force: true, .. }] if session.branch == "feat/login"
+            [Action::DeleteSession { session, force: true, .. }] if session.id.as_str() == "feat/login"
         ));
         assert_eq!(app.notice.as_deref(), Some("force deleting feat-login…"));
     }
 
-    #[test]
-    fn shift_m_marks_the_rows_whose_pull_request_is_merged() {
+    /// An app with a session whose branch is merged as #83, which `M` marked and I agreed to delete.
+    fn deleting_what_was_merged() -> App {
         let mut app = app_with(with_pull_request(
             "/repos/alpha/feat-login",
             PickerPullRequestState::Merged,
             false,
         ));
-        app.handle_key(key(KeyCode::Char('M')));
+        app.handle_key(Key::Char('M'));
         assert_eq!(app.marked_count(), 1);
+        app.handle_key(Key::Char('d'));
+        app.handle_key(Key::Char('y'));
+        app
+    }
 
-        app.handle_key(key(KeyCode::Char('d')));
-        app.handle_key(key(KeyCode::Char('y')));
-        let actions = app.take_actions();
+    fn checked(pull_request: CheckedPullRequest) -> Result<Vec<CheckedBranch>, String> {
+        Ok(vec![CheckedBranch {
+            repository: login().repository,
+            branch: login().branch,
+            pull_request,
+        }])
+    }
+
+    #[test]
+    fn shift_m_marks_the_rows_whose_pull_request_is_merged_and_they_go_once_the_forge_says_so_again()
+     {
+        let mut app = deleting_what_was_merged();
+        assert!(app.take_actions().is_empty());
+        let mut checks = app.take_checks();
+        assert_eq!(checks.len(), 1);
+        assert_eq!(checks[0].branches(), [login()]);
+
+        app.checked(
+            checks.remove(0),
+            checked(CheckedPullRequest::Merged { number: 83 }),
+        );
+
         assert!(matches!(
-            &actions[..],
-            [Action::DeleteSession { session, .. }] if session.branch == "feat/login"
+            &app.take_actions()[..],
+            [Action::DeleteSession { session, .. }] if session.id.as_str() == "feat/login"
         ));
 
         let mut app = app_with(with_pull_request(
@@ -1618,9 +2130,118 @@ mod tests {
             PickerPullRequestState::Open,
             false,
         ));
-        app.handle_key(key(KeyCode::Char('M')));
+        app.handle_key(Key::Char('M'));
         assert_eq!(app.marked_count(), 0);
         assert_eq!(app.notice.as_deref(), Some("no merged pull requests shown"));
+    }
+
+    #[test]
+    fn a_row_that_shift_m_marked_stays_when_its_branch_has_a_newer_pull_request() {
+        let mut app = deleting_what_was_merged();
+        let check = app.take_checks().remove(0);
+
+        app.checked(check, checked(CheckedPullRequest::Open { number: 91 }));
+
+        assert!(app.take_actions().is_empty());
+        assert_eq!(app.mode, Mode::Normal);
+        assert_eq!(
+            app.status.as_deref(),
+            Some("left out feat-login: #91 is open")
+        );
+    }
+
+    #[test]
+    fn when_the_forge_does_not_answer_i_say_what_happens_once_i_am_done_with_what_i_am_at() {
+        let not_answered = || {
+            checked(CheckedPullRequest::NotAnswered {
+                error: ForgeError::Unreachable {
+                    reason: "timed out".to_string(),
+                },
+            })
+        };
+        let mut app = deleting_what_was_merged();
+        let check = app.take_checks().remove(0);
+        app.handle_key(Key::Char('/'));
+
+        app.checked(check, not_answered());
+        assert_eq!(app.mode, Mode::Search);
+        app.handle_key(Key::Enter);
+        let Mode::ConfirmNotChecked(asked) = &app.mode else {
+            panic!("it asks: {:?}", app.mode);
+        };
+        assert_eq!(asked.reason, "its forge did not answer: timed out");
+        app.handle_key(Key::Enter);
+        type_text(&mut app, "/my inbox");
+        assert!(app.take_actions().is_empty());
+        assert!(matches!(app.mode, Mode::ConfirmNotChecked(_)));
+        app.handle_key(Key::Char('Y'));
+        assert_eq!(app.take_actions().len(), 1);
+        assert!(app.take_checks().is_empty());
+
+        let mut app = deleting_what_was_merged();
+        let check = app.take_checks().remove(0);
+        app.checked(check, not_answered());
+        app.handle_key(Key::Esc);
+        assert_eq!(app.mode, Mode::Normal);
+        assert!(app.take_actions().is_empty());
+    }
+
+    #[test]
+    fn a_row_that_i_marked_by_hand_is_not_checked() {
+        let mut app = app_with(with_pull_request(
+            "/repos/alpha/feat-login",
+            PickerPullRequestState::Merged,
+            false,
+        ));
+        app.handle_key(Key::Char(' '));
+        app.handle_key(Key::Char('d'));
+        app.handle_key(Key::Char('y'));
+
+        assert!(app.take_checks().is_empty());
+        assert_eq!(app.take_actions().len(), 1);
+    }
+
+    #[test]
+    fn a_worktree_of_a_workspace_is_not_deleted_and_says_why() {
+        let adopted = || PickerWorktree {
+            workspace: Some("kp/login".parse().unwrap()),
+            ..worktree("/repos/alpha/login")
+        };
+        for key in ['d', 'D'] {
+            let mut app = app_with(adopted());
+            app.handle_key(Key::Char('G'));
+            app.handle_key(Key::Char(key));
+            assert_eq!(app.mode, Mode::Normal);
+            assert_eq!(
+                app.status.as_deref(),
+                Some("login is the workspace kp/login, which `komrade workspace rm` removes")
+            );
+        }
+
+        let mut app = app_with(adopted());
+        app.handle_key(Key::Char('g'));
+        app.handle_key(Key::Char(' '));
+        app.handle_key(Key::Char('d'));
+        assert!(matches!(&app.mode, Mode::ConfirmAll(actions) if actions.len() == 2));
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("left out kp/login: `komrade workspace rm` removes a workspace")
+        );
+    }
+
+    #[test]
+    fn a_tmux_session_that_runs_on_where_a_worktree_was_is_said() {
+        let mut app = app();
+        app.notice = Some("deleted main".to_string());
+
+        app.say_left_running(&[]);
+        assert_eq!(app.notice.as_deref(), Some("deleted main"));
+        app.say_left_running(&["notes".to_string()]);
+
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("deleted main; the tmux session notes runs on in the directory that is gone")
+        );
     }
 
     fn clone(path: &str) -> PickerWorktree {
@@ -1633,16 +2254,16 @@ mod tests {
 
     fn type_text(app: &mut App, typed: &str) {
         for c in typed.chars() {
-            app.handle_key(key(KeyCode::Char(c)));
+            app.handle_key(Key::Char(c));
         }
     }
 
     #[test]
     fn d_on_a_clone_refuses_and_deletes_nothing() {
         let mut app = app_with(clone("/repos/alpha/gcloud-sdk-rs"));
-        app.handle_key(key(KeyCode::Char('G')));
+        app.handle_key(Key::Char('G'));
 
-        app.handle_key(key(KeyCode::Char('d')));
+        app.handle_key(Key::Char('d'));
 
         assert_eq!(app.mode, Mode::Normal);
         assert_eq!(
@@ -1656,8 +2277,8 @@ mod tests {
     /// name.
     fn asking_for_the_clone_name() -> App {
         let mut app = app_with(clone("/repos/alpha/gcloud-sdk-rs"));
-        app.handle_key(key(KeyCode::Char('G')));
-        app.handle_key(key(KeyCode::Char('D')));
+        app.handle_key(Key::Char('G'));
+        app.handle_key(Key::Char('D'));
         app
     }
 
@@ -1677,7 +2298,7 @@ mod tests {
         let mut app = asking_for_the_clone_name();
 
         type_text(&mut app, "gcloud-sdk");
-        app.handle_key(key(KeyCode::Enter));
+        app.handle_key(Key::Enter);
 
         assert!(matches!(&app.mode, Mode::ConfirmByName { typed, .. } if typed == "gcloud-sdk"));
         assert_eq!(
@@ -1691,8 +2312,8 @@ mod tests {
     fn y_is_typed_into_the_name_and_does_not_answer() {
         let mut app = asking_for_the_clone_name();
 
-        app.handle_key(key(KeyCode::Char('y')));
-        app.handle_key(key(KeyCode::Enter));
+        app.handle_key(Key::Char('y'));
+        app.handle_key(Key::Enter);
 
         assert!(matches!(&app.mode, Mode::ConfirmByName { typed, .. } if typed == "y"));
         assert!(app.take_actions().is_empty());
@@ -1703,7 +2324,7 @@ mod tests {
         let mut app = asking_for_the_clone_name();
 
         type_text(&mut app, "gcx");
-        app.handle_key(key(KeyCode::Backspace));
+        app.handle_key(Key::Backspace);
 
         assert!(matches!(&app.mode, Mode::ConfirmByName { typed, .. } if typed == "gc"));
     }
@@ -1713,7 +2334,7 @@ mod tests {
         let mut app = asking_for_the_clone_name();
 
         type_text(&mut app, "gcloud-sdk-rs");
-        app.handle_key(key(KeyCode::Esc));
+        app.handle_key(Key::Esc);
 
         assert_eq!(app.mode, Mode::Normal);
         assert!(app.take_actions().is_empty());
@@ -1724,7 +2345,7 @@ mod tests {
         let mut app = asking_for_the_clone_name();
 
         type_text(&mut app, "gcloud-sdk-rs");
-        app.handle_key(key(KeyCode::Enter));
+        app.handle_key(Key::Enter);
 
         assert_eq!(app.mode, Mode::Normal);
         let actions = app.take_actions();
@@ -1741,11 +2362,11 @@ mod tests {
         let mut fresh = data();
         fresh.worktrees.push(clone("/repos/alpha/gcloud-sdk-rs"));
         app.set_data(fresh);
-        app.handle_key(key(KeyCode::Char('g')));
-        app.handle_key(key(KeyCode::Char(' ')));
+        app.handle_key(Key::Char('g'));
+        app.handle_key(Key::Char(' '));
         assert_eq!(app.marked_count(), 4);
 
-        app.handle_key(key(KeyCode::Char('D')));
+        app.handle_key(Key::Char('D'));
         let Mode::ConfirmAll(asked) = &app.mode else {
             panic!("expected one question for the rows that are not clones");
         };
@@ -1757,9 +2378,9 @@ mod tests {
         );
 
         let mut app = app_with(clone("/repos/alpha/gcloud-sdk-rs"));
-        app.handle_key(key(KeyCode::Char('G')));
-        app.handle_key(key(KeyCode::Char(' ')));
-        app.handle_key(key(KeyCode::Char('D')));
+        app.handle_key(Key::Char('G'));
+        app.handle_key(Key::Char(' '));
+        app.handle_key(Key::Char('D'));
         assert_eq!(app.mode, Mode::Normal);
         assert_eq!(
             app.status.as_deref(),
@@ -1770,9 +2391,16 @@ mod tests {
     #[test]
     fn d_on_a_group_does_nothing() {
         let mut app = app();
-        app.handle_key(key(KeyCode::Char('g')));
-        app.handle_key(key(KeyCode::Char('d')));
+        app.handle_key(Key::Char('g'));
+        app.handle_key(Key::Char('d'));
         assert_eq!(app.mode, Mode::Normal);
+    }
+
+    fn login() -> BranchToCheck {
+        BranchToCheck {
+            repository: "github.com/acme/app".parse().unwrap(),
+            branch: "feat/login".to_string(),
+        }
     }
 
     fn with_pull_request(
@@ -1786,9 +2414,10 @@ mod tests {
                 title: "add login".to_string(),
                 state,
                 is_draft,
-                base: "main".to_string(),
+                base: Some("main".to_string()),
                 url: "https://github.com/acme/app/pull/83".to_string(),
             }),
+            change: Some(login()),
             ..worktree(path)
         }
     }
@@ -1802,47 +2431,26 @@ mod tests {
     }
 
     #[test]
-    fn m_asks_first_and_y_merges_the_open_pull_request() {
+    fn m_says_that_merging_is_not_there() {
         let mut app = app_with(with_pull_request(
             "/repos/alpha/feat-login",
             PickerPullRequestState::Open,
             false,
         ));
 
-        app.handle_key(key(KeyCode::Char('m')));
-        assert!(matches!(&app.mode, Mode::Confirm(Action::Merge { .. })));
-        app.handle_key(key(KeyCode::Char('y')));
-        let actions = app.take_actions();
-        assert!(matches!(
-            &actions[..],
-            [Action::Merge { worktree, pull_request, .. }]
-                if worktree == Path::new("/repos/alpha/feat-login") && pull_request.number == 83
-        ));
+        app.handle_key(Key::Char('m'));
 
-        app.finish(
-            &actions[0],
-            Ok(Done::Merged {
-                local_problem: None,
-            }),
-        );
-        assert_eq!(app.notice.as_deref(), Some("merged #83 into main"));
-
-        app.finish(
-            &actions[0],
-            Ok(Done::Merged {
-                local_problem: Some("not possible to fast-forward".to_string()),
-            }),
-        );
+        assert_eq!(app.mode, Mode::Normal);
         assert_eq!(
             app.status.as_deref(),
-            Some("merged #83, but updating local main failed: not possible to fast-forward")
+            Some("merging is not there for now: merge #83 on its page")
         );
     }
 
     #[test]
-    fn m_refuses_what_is_not_an_open_pull_request() {
+    fn m_says_of_what_is_not_an_open_pull_request_what_it_is() {
         let mut app = app();
-        app.handle_key(key(KeyCode::Char('m')));
+        app.handle_key(Key::Char('m'));
         assert_eq!(
             app.status.as_deref(),
             Some("no pull request known for feat-login")
@@ -1858,7 +2466,7 @@ mod tests {
                 state,
                 is_draft,
             ));
-            app.handle_key(key(KeyCode::Char('m')));
+            app.handle_key(Key::Char('m'));
             assert_eq!(app.mode, Mode::Normal);
             assert_eq!(app.status.as_deref(), Some(message));
         }
@@ -1874,15 +2482,15 @@ mod tests {
             windows: Vec::new(),
         }];
         app.set_data(fresh);
-        app.handle_key(key(KeyCode::Char('G')));
+        app.handle_key(Key::Char('G'));
         assert_eq!(app.selected_tmux(), Some("notes"));
 
         for action in ['x', 'd', 'm'] {
-            app.handle_key(key(KeyCode::Char(action)));
+            app.handle_key(Key::Char(action));
             assert_eq!(app.mode, Mode::Normal);
         }
         assert_eq!(
-            app.handle_key(key(KeyCode::Enter)),
+            app.handle_key(Key::Enter),
             Some(Choice::OpenTmux("notes".to_string()))
         );
     }
@@ -1898,6 +2506,6 @@ mod tests {
     #[test]
     fn q_quits() {
         let mut app = app();
-        assert_eq!(app.handle_key(key(KeyCode::Char('q'))), Some(Choice::Quit));
+        assert_eq!(app.handle_key(Key::Char('q')), Some(Choice::Quit));
     }
 }

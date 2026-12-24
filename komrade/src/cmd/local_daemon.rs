@@ -9,6 +9,7 @@ use komrade_control_client::{ControlClient, ControlClientConfiguration, SendErro
 use komrade_dirs::KomradeDirs;
 use komrade_fleet_client::FleetClient;
 use komrade_machine::prelude::*;
+use komrade_review_client::ReviewClient;
 use komrade_sessions_client::{SessionList, SessionsClient};
 use komrade_workspaces_client::{Tree, WorkspacesClient};
 
@@ -68,7 +69,12 @@ impl From<Option<PathBuf>> for SocketArgs {
 /// merged, and removes worktrees, which are as slow as the disk and the network.
 const WORKTREES_TIMEOUT: Duration = Duration::from_hours(1);
 
-/// The control plane of the daemon on this machine.
+/// How long an open stream may bring nothing, not even the ping that a daemon sends every fifteen seconds, before the
+/// daemon counts as one that hangs.
+const SILENCE_LIMIT: Duration = Duration::from_secs(45);
+
+/// The control plane of the daemon on this machine. A clone shares its connections.
+#[derive(Clone)]
 pub struct ControlPlane {
     control: ControlClient,
     /// Waits as long as an operation on worktrees takes.
@@ -80,7 +86,10 @@ impl ControlPlane {
     /// That of the daemon listening on the socket of `args`, or on the default socket.
     pub fn at(args: SocketArgs) -> Result<Self, CmdError> {
         let socket = daemon_socket(args.socket)?;
-        let configuration = ControlClientConfiguration::new(socket.clone());
+        let configuration = ControlClientConfiguration {
+            silence_limit: Some(SILENCE_LIMIT),
+            ..ControlClientConfiguration::new(socket.clone())
+        };
         let failed = || CmdError::failed("Failed to create the client of the daemon");
         let patient = ControlClient::new(ControlClientConfiguration {
             request_timeout: WORKTREES_TIMEOUT,
@@ -108,7 +117,16 @@ impl ControlPlane {
         FleetClient::new(self.control.clone())
     }
 
+    pub fn review(&self) -> ReviewClient {
+        ReviewClient::new(self.control.clone())
+    }
+
     pub fn workspaces(&self) -> WorkspacesClient {
+        WorkspacesClient::new(self.control.clone())
+    }
+
+    /// The workspaces, for an operation on worktrees.
+    pub fn patient_workspaces(&self) -> WorkspacesClient {
         WorkspacesClient::new(self.patient.clone())
     }
 
@@ -120,7 +138,7 @@ impl ControlPlane {
 
     /// The workspaces, as they are now.
     pub async fn tree(&self) -> Result<Tree, CmdError> {
-        let tree = WorkspacesClient::new(self.control.clone()).tree().await;
+        let tree = self.workspaces().tree().await;
         tree.map_err(|error| self.unread(&error).into())
     }
 

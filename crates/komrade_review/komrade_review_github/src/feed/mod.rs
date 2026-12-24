@@ -10,16 +10,14 @@
 pub(crate) mod merges;
 mod summary;
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 
 use komrade_github::{
     AskError, BRANCHES_PER_QUESTION, Cursor, FoundPullRequests, HeadBranch, MergedBranch,
     OpenPullRequest, PAGE_SIZE, Page, Pages,
 };
-use komrade_kernel::Repository;
 use komrade_review::{
-    BranchName, ChangeId, Concern, Delivery, FeedError, ForgeHost, MergesFound, PullRequestId,
-    Timestamp,
+    ChangeId, Concern, Delivery, FeedError, ForgeHost, MergesFound, PullRequestId, Timestamp,
 };
 
 /// How GitHub's feed is set up.
@@ -112,8 +110,6 @@ pub(crate) struct Feed {
     /// The branches that review looks for merges of.
     looked_for: BTreeSet<ChangeId>,
     look: Option<Look>,
-    /// The default branch of each repository that GitHub named one of. No round asks what was merged from it.
-    default_branches: BTreeMap<Repository, BranchName>,
 }
 
 /// The question about merges that is with GitHub, and the branches that are still to be asked after.
@@ -153,7 +149,6 @@ impl Feed {
             round: None,
             looked_for: BTreeSet::new(),
             look: None,
-            default_branches: BTreeMap::new(),
         }
     }
 
@@ -320,14 +315,10 @@ impl Feed {
 
     /// Asks after the first of `branches`, as many as one question takes. `None` when there is none, and
     /// while GitHub asked to wait: the next round asks after them.
-    ///
-    /// The default branch of a repository is left out once GitHub said which it is: pull requests merge into it.
     fn look_for(&mut self, mut branches: VecDeque<ChangeId>, now: Timestamp) -> Option<Effect> {
         if self.asked_to_wait(now).is_some() {
             return None;
         }
-        branches
-            .retain(|change| self.default_branches.get(&change.repository) != Some(&change.branch));
         let asked: Vec<HeadBranch> = branches
             .drain(..branches.len().min(BRANCHES_PER_QUESTION))
             .map(|change| merges::head_branch(&change))
@@ -366,12 +357,6 @@ impl Feed {
                 return Vec::new();
             }
         };
-        self.default_branches.extend(
-            found
-                .iter()
-                .filter_map(|branch| merges::default_branch(&self.config.host, branch))
-                .map(|change| (change.repository, change.branch)),
-        );
         let found = MergesFound {
             host: self.config.host.clone(),
             branches: found

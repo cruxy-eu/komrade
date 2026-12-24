@@ -373,7 +373,9 @@ fn what_cannot_be_adopted_is_refused_and_says_why() {
         }
     );
     assert_eq!(
-        hub.outside().map(|found| &found.path).collect::<Vec<_>>(),
+        hub.outside()
+            .map(|found| found.worktree.path)
+            .collect::<Vec<_>>(),
         [Path::new("/git/notes")]
     );
 }

@@ -774,6 +774,49 @@ async fn a_forge_is_waited_for_no_longer_than_the_limit_and_its_late_answer_is_k
 }
 
 #[tokio::test]
+async fn a_check_asks_the_forge_again_and_an_open_pull_request_of_a_merged_branch_wins() {
+    let rows = MemoryRows::new(stated(0, vec![worktree()]));
+    let feed = MemoryFeed::new(forge(), []);
+    feed.merge(the_change(), the_merge());
+    let served = Served::start(Memory::of(&rows, &feed)).await;
+    let check = async |branch: &str| {
+        let asked = wire::CheckPullRequests {
+            branches: vec![wire::BranchToCheck {
+                repository: widgets(),
+                branch: branch.to_owned(),
+            }],
+        };
+        let answer = served.client.check_pull_requests(asked).await.unwrap();
+        answer.map(|checked| checked[0].pull_request.clone())
+    };
+
+    let merged = wire::CheckedPullRequest::Merged { number: NUMBER };
+    assert_eq!(check(BRANCH).await, Ok(merged));
+
+    let opened_since = NUMBER + 1;
+    feed.hold_unmerged(
+        the_change(),
+        komrade_review::Unmerged {
+            number: PullRequestNumber::new(opened_since).unwrap(),
+            state: komrade_review::UnmergedState::Open,
+            title: "add more".into(),
+            base: BranchName::new("main").unwrap(),
+            url: "https://github.com/acme/widgets/pull/6".into(),
+        },
+    );
+    let open = wire::CheckedPullRequest::Open {
+        number: opened_since,
+    };
+    assert_eq!(check(BRANCH).await, Ok(open));
+    let no_branch = "one two";
+    let refused = wire::CheckPullRequestsError::InvalidBranch {
+        branch: no_branch.to_owned(),
+    };
+    assert_eq!(check(no_branch).await, Err(refused));
+    served.server.stop().await;
+}
+
+#[tokio::test]
 async fn with_its_forge_down_review_that_starts_again_shows_what_the_forge_last_said() {
     let stores = MemoryStores::new();
     a_run_that_was_told_of_the_pull_request(&stores).await;

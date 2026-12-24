@@ -38,7 +38,7 @@ komrade session open login-bug
 komrade session pick
 
 # Run the daemon as a service that starts at login (launchd on macOS, a
-# systemd user unit on Linux); the picker then opens without scanning
+# systemd user unit on Linux). The picker, HQ and most commands need it
 komrade daemon install
 
 # Stop the service and remove it

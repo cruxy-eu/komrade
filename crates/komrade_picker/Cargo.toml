@@ -1,0 +1,29 @@
+[package]
+name = "komrade_picker"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The session picker as state: what it lists, what each key asks for, and its view for a terminal"
+
+# The feature that adds code that does IO: `cargo xtask sans-io` holds the crate to sans-IO without it.
+[package.metadata.komrade]
+io_features = ["ui"]
+
+[features]
+# The view, drawn with ratatui. Without it the crate is sans-IO.
+ui = ["dep:ratatui"]
+
+[dependencies]
+komrade_control_api.workspace = true
+komrade_fleet_api.workspace = true
+komrade_kernel.workspace = true
+komrade_review_api.workspace = true
+komrade_sessions_api.workspace = true
+komrade_workspaces_api.workspace = true
+ratatui = { workspace = true, optional = true }
+serde.workspace = true
+
+[dev-dependencies]
+chrono.workspace = true

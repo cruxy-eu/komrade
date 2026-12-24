@@ -17,8 +17,31 @@ pub type Timestamp = chrono::DateTime<chrono::Utc>;
 pub struct Tree {
     /// By name.
     pub factories: Vec<FactoryTree>,
-    /// The worktrees below the directory of no factory, by path. They cannot be adopted.
-    pub outside: Vec<Worktree>,
+    /// The worktrees below the directory of no factory, by path. They cannot be adopted. They are looked for in the
+    /// directories of `[projects]` and in the repositories that sessions live in, and leave with `[projects]`.
+    pub outside: Vec<OutsideWorktree>,
+    /// Missing when it is done.
+    #[serde(default, skip_serializing_if = "TreeSearch::is_done")]
+    pub search: TreeSearch,
+}
+
+/// How far the search is that found what a tree lists. With `serde`: `"first"`, `"again"` or `"done"`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TreeSearch {
+    /// The daemon did not search everything yet since it started, or since a factory was declared: a worktree that is
+    /// not listed may be there.
+    First,
+    /// Somebody began to follow the tree, so it is searched again. What is listed was found before.
+    Again,
+    #[default]
+    Done,
+}
+
+impl TreeSearch {
+    fn is_done(&self) -> bool {
+        *self == Self::Done
+    }
 }
 
 /// One factory, with everything in it. What a factory is, its aliases and its directory, the feature `fleet` says.
@@ -166,6 +189,26 @@ pub struct Worktree {
     pub branch: Option<BranchName>,
 }
 
+/// A worktree in no factory. With `serde`, its keys are those of the worktree, and `project` when it is in one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutsideWorktree {
+    #[serde(flatten)]
+    pub worktree: Worktree,
+    /// Missing when it is in none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<InProject>,
+}
+
+/// The directory of a project of `[projects]` that a worktree is in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InProject {
+    /// What the directory is called: `gmq`, or `cruxy/komrade` where a `*` matched `komrade`.
+    pub name: String,
+    /// What it is called under each alias of the project: `cx/komrade`.
+    pub aliases: Vec<String>,
+    pub directory: PathBuf,
+}
+
 /// What a worktree is to its clone. With `serde`: `"clone"` or `"linked"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -188,8 +231,8 @@ pub struct Discovered {
 
 /// What one part of the tree is now.
 ///
-/// `{ "change": "factory-changed", "factory": { … } }`, `{ "change": "factory-removed", "name": "gmq" }` or
-/// `{ "change": "outside-changed", "worktrees": [ … ] }`.
+/// `{ "change": "factory-changed", "factory": { … } }`, `{ "change": "factory-removed", "name": "gmq" }`,
+/// `{ "change": "outside-changed", "worktrees": [ … ] }` or `{ "change": "search-changed", "search": "done" }`.
 /// A change says the whole of its part, so one that repeats what a client holds changes nothing when it is applied.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "change", rename_all = "kebab-case")]
@@ -199,12 +242,14 @@ pub enum TreeChange {
     /// The factory `name` is not in the tree any more.
     FactoryRemoved { name: FactoryName },
     /// The worktrees that are in no factory are now `worktrees`.
-    OutsideChanged { worktrees: Vec<Worktree> },
+    OutsideChanged { worktrees: Vec<OutsideWorktree> },
+    /// The search is now this far. It comes after everything that was found.
+    SearchChanged { search: TreeSearch },
 }
 
 impl Tree {
-    /// The changes that make this tree `later`: one for each factory that is another one, one for each that went, and
-    /// one for the worktrees in no factory.
+    /// The changes that make this tree `later`: one for each factory that is another one, one for each that went,
+    /// one for the worktrees in no factory, and the search last.
     pub fn changes_to(&self, later: &Tree) -> Vec<TreeChange> {
         let changed = later
             .factories
@@ -223,7 +268,14 @@ impl Tree {
         let outside = (self.outside != later.outside).then(|| TreeChange::OutsideChanged {
             worktrees: later.outside.clone(),
         });
-        changed.chain(removed).chain(outside).collect()
+        let search = (self.search != later.search).then_some(TreeChange::SearchChanged {
+            search: later.search,
+        });
+        changed
+            .chain(removed)
+            .chain(outside)
+            .chain(search)
+            .collect()
     }
 
     /// The tree with `change` applied, its factories kept by name.
@@ -242,6 +294,7 @@ impl Tree {
                 self.factories.retain(|factory| factory.name != name);
             }
             TreeChange::OutsideChanged { worktrees } => self.outside = worktrees,
+            TreeChange::SearchChanged { search } => self.search = search,
         }
     }
 }

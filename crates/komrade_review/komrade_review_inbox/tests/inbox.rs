@@ -12,7 +12,7 @@ use komrade_kernel::{Repository, RepositoryCode, SessionId};
 use komrade_review::{
     BranchName, CommitId, Concern, Delivery, FeedError, FetchSource, ForgeHost, ForgeStack, Input,
     LocalHead, MergedBranch, MergedPullRequest, MergesFound, PullRequestNumber, PullRequestSummary,
-    Review, ReviewConfig, ReviewEvent, SourceId, SourceStatus, Unmerged,
+    Review, ReviewConfig, ReviewEvent, SourceId, SourceStatus, Unmerged, UnmergedState,
 };
 use komrade_review_inbox::{
     Adoption, Attachment, CheckoutAt, GroupId, Inbox, InboxProjection, RowId, StatedGroup,
@@ -1044,7 +1044,14 @@ fn a_row_names_the_pull_request_that_merged_its_branch_and_whether_it_is_at_that
         unmerged: Some(unmerged),
         ..merged
     };
-    let closed = |number| Unmerged::Closed(PullRequestNumber::new(number).unwrap());
+    let unmerged = |number, state| Unmerged {
+        number: PullRequestNumber::new(number).unwrap(),
+        state,
+        title: "try again".into(),
+        base: BranchName::new(DEFAULT_BRANCH).unwrap(),
+        url: "https://example.com/acme/widgets/pull".into(),
+    };
+    let closed = |number| unmerged(number, UnmergedState::Closed);
     let mut merged_again = next_to(closed(8), merged(7, "merged-again"));
     merged_again.pull_requests.push(MergedPullRequest {
         number: PullRequestNumber::new(9).unwrap(),
@@ -1058,7 +1065,10 @@ fn a_row_names_the_pull_request_that_merged_its_branch_and_whether_it_is_at_that
             merged(1, "merged"),
             merged(2, "worked-on"),
             merged(3, "reopened"),
-            next_to(Unmerged::Open, merged(5, "of-a-colleague")),
+            next_to(
+                unmerged(8, UnmergedState::Open),
+                merged(5, "of-a-colleague"),
+            ),
             next_to(closed(7), merged(6, "given-up")),
             merged_again,
         ],
@@ -1073,6 +1083,25 @@ fn a_row_names_the_pull_request_that_merged_its_branch_and_whether_it_is_at_that
             ("merged-again", 9, CheckoutAt::MergedCommit),
         ],
         "the others have an open one, or a newer one that was closed"
+    );
+    let not_merged: Vec<(&str, u64, UnmergedState)> = desk
+        .inbox()
+        .rows()
+        .flat_map(|row| row.attachments.iter().map(|it| (row.title.as_str(), it)))
+        .filter_map(|(title, attachment)| match attachment {
+            Attachment::UnmergedPullRequest { unmerged, .. } => {
+                Some((title, unmerged.number.get(), unmerged.state))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        not_merged,
+        [
+            ("of-a-colleague", 8, UnmergedState::Open),
+            ("given-up", 7, UnmergedState::Closed),
+        ],
+        "and those rows name that one"
     );
 
     let closed_since = MergesFound {

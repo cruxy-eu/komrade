@@ -363,6 +363,7 @@ For looking at changes, in the first milestone:
 | `refresh` | Asks the forge of one repository, or every forge, now. A followed change has its local head fetched again, and every source of rows [reads its rows again](../domains/changes.md#what-wakes-the-rows). | Nothing. | The repository is not known. |
 | `mark-read` | Sets the [read mark](../domains/reviewing.md#read-mark) of a change to a commit: the head I had on the screen. | The read mark it replaced. | The change is not known. |
 | `mark-unread` | Removes the read mark. | The read mark it removed. | The change is not known. |
+| `check-pull-requests` | Asks the forges now how the pull request of each of some branches stands, before something is done that only a merge makes safe. | Each branch, with its pull request: `merged`, `open` or `closed` and its number, `none`, `not-answered` and why, or `no-forge`. | One is no name of a branch. |
 | `mark-seen` | Sets the [seen mark](../domains/reviewing.md#seen-mark) to the head that was on the screen, and the commit it was compared with. | The seen mark it replaced. | The change is not known. Review's clone does not have that head. |
 | `unmark-seen` | Removes the seen mark. | The seen mark it removed. | The change is not known. |
 | `mark-viewed`, `unmark-viewed` | Sets or removes the [viewed mark](../domains/reviewing.md#viewed-mark) of a file. | Whether the file was viewed before. | The change or the file is not known. |
@@ -382,7 +383,13 @@ Every operation names a change by its repository and its branch.
 "Not known" means that review holds no such change: no checkout has its branch, and no forge has an open pull request of it.
 None names a forge: review finds it from the repository.
 None names a row, a group or an item either: those are words of the inbox, and review has no type for them.
-Only `merge` needs a forge to answer, and no operation of a review reaches one.
+Only `merge` and `check-pull-requests` ask a forge and wait, and no operation of a review reaches one.
+
+`check-pull-requests` names a set of branches, which review need not know, and asks each forge for all of its own, 50 in one question.
+An open pull request of a branch comes before any other, whoever opened it, and else the newest one counts.
+Each question has five seconds.
+One that has no answer by then is an answer for its own branches, and no error: the client says so, and I choose.
+What a forge says is kept, so the inbox shows it too.
 
 An operation arrives with the step of [the plan](../plan.md) that builds what it needs.
 
@@ -424,6 +431,9 @@ An attachment is a thing: a worktree, a session, a branch, a pull request, the p
 The pull request that merged the branch is one too, only on a row with no open pull request: `{ "kind": "merged-pull-request", "number": 12, "code": "wd", "checkout": "merged-commit", "details": { "title": "add login", "base": "main", "url": "https://…" } }`.
 Its `checkout` is `merged-commit` when the worktree is at exactly the commit that was merged, and `another-commit` otherwise.
 It has no `code` when its repository has none, and no `details` until its forge said them.
+The pull request that was not merged is the last kind, on a row with a worktree that has neither of those two: `{ "kind": "unmerged-pull-request", "number": 13, "state": "open", "title": "try again", "base": "main", "url": "https://…" }`.
+Its `state` is `open` or `draft` for one that does not concern me, and `closed`.
+It is there for the session picker, and the app shows nothing of it.
 A session says its ID, and its `name`: what its tmux session is called, as tmux and the session picker show it, `gmq/main`.
 A daemon that names none sends no `name`, or `null`, and the app shows the ID.
 A message holds a whole group, because a stack is only right as a whole: a row that moves under another changes two trees at once.
@@ -697,7 +707,9 @@ The live state is the tree of every factory that the daemon is the hub of.
           "repositories": [{ "repository": "github.com/cymo-eu/kp", "branches": ["authz"] }],
           "worktrees": [{ "path": "/git/kp/0.19/authz", "kind": "linked", "repository": "github.com/cymo-eu/kp", "branch": "authz" }],
           "unfinished": { "work": "removing", "reason": "…" } }] }] }],
-  "outside": [] }
+  "search": "again",
+  "outside": [{ "path": "/git/cruxy/hq/main", "kind": "clone", "repository": "github.com/cruxy-eu/hq", "branch": "main",
+    "project": { "name": "cruxy/hq", "aliases": ["cx/hq"], "directory": "/git/cruxy/hq" } }] }
 ```
 
 | Message | Says |
@@ -705,7 +717,10 @@ The live state is the tree of every factory that the daemon is the hub of.
 | `factory-changed` | What one factory is now, whole: its status, its workspaces, its discovered worktrees and its folders. |
 | `factory-removed` | The factory is not in the tree any more. |
 | `outside-changed` | The worktrees below the directory of no factory, every one. |
+| `search-changed` | How far the `search` is now, after everything that it found. |
 
+- **`search` is `first` until everything was searched once, and `again` while it is searched because somebody [began to follow](../domains/workspaces.md#how-a-worktree-is-found).**
+  It is missing when the tree is what was found last.
 - **The `status` of a factory is `reading`, `ready` or `unavailable`**, the last with why: what was kept of it could not be read, or its directory cannot be, or is empty and had something.
 - **`repositories` is what was kept, and `worktrees` what was found.**
   A worktree that I deleted by hand is not in it.
@@ -713,20 +728,24 @@ The live state is the tree of every factory that the daemon is the hub of.
 - **`unfinished` says what is being done to the worktrees**: `making`, `archiving` or `removing`, with a `reason` once a try failed.
 - **`unreadable` lists the records that cannot be read**, each with its `address`, its `directory` when that is known, and the `reason`.
   It is missing when there is none.
+- **`outside` lists [the worktrees in no factory](../domains/workspaces.md#the-worktrees-in-no-factory)**, each with its `project`, which is missing when it is in none.
+  Both leave with `[projects]`.
 - **What a factory is, its aliases, its hub and its directory, `fleet` says**, and not this.
 
 ### The live state of build directories
 
 `build-directories` is a subject of `workspaces`, named by a factory: `GET /api/workspaces/subjects/build-directories/stream?factory=kp`.
-Its state is what the build directories of each worktree in the factory take, as far as it was measured.
+Without a `factory` it is those of the worktrees in no factory.
+Its state is what the build directories of each worktree take, together and each by itself, as far as it was measured.
 
 ```json
-{ "worktrees": [{ "path": "/git/kp/0.19/authz", "bytes": 7516192768 }] }
+{ "worktrees": [{ "path": "/git/kp/0.19/authz", "bytes": 7516192768,
+    "directories": [{ "path": "target", "bytes": 7516192768 }] }] }
 ```
 
 | Message | Says |
 |---|---|
-| `measured` | What those of one worktree take now, by its `path`, in `bytes`. |
+| `measured` | What those of one worktree take now, by its `path`, in `bytes`, and what each of its `directories` takes, by its path in the worktree. |
 | `gone` | Nothing is known of the worktree at `path` any more: it went, or it could not be measured. |
 
 - **They are measured only while somebody follows**, so a client follows while I can see the sizes, and stops after.
@@ -887,7 +906,8 @@ The `state` is `live`, `down`, `gone` (its directory is gone), `unreachable` (it
 The `name` of a session with no name of its own is what its tmux session is called.
 The `branch` is that of the worktree that was made for the session, and is left out when the session was handed its directory.
 The `prompt` is left out when the session was started without one.
-A terminal is `attached` when a tmux client shows it.
+The `terminals` are the tmux sessions that are no session's: those I started by hand, and the shells that komrade opened in a directory, which say `"started_by": "komrade"`.
+A terminal is `attached` when a tmux client shows it, and has `is_shell` when it is the one that opening the shell of its directory shows.
 
 | Change | Says |
 |---|---|
@@ -1010,7 +1030,7 @@ The name of a tmux client is not empty, and has no `:`, no space and no control 
 Which session works on a row, and what its tmux session is called, the app reads from review: a row has the session [attached](#the-live-state-of-review), `{ "kind": "session", "id": "a1b2c3d4", "name": "widgets/one" }`.
 
 - **It stands next to today's API, and replaces nothing.**
-  The session picker and its sources go on using today's API.
+  Its session routes leave with [the old factory](../plan.md#d6-the-old-factory-leaves). The picker and the CLI use this feature.
 - **It carries no pull requests.**
   The app gets those from review.
 - **Today `komrade_daemon` is the inbox's source of rows itself**: it states the workspaces and worktrees of the tree that `workspaces` keeps, with their sessions.

@@ -706,7 +706,7 @@ pub enum RemoveWorktreeError {
     /// It may be there: `path` is it, or a directory around it.
     #[error("`{}` cannot be read: {reason}", path.display())]
     NotRead { path: PathBuf, reason: String },
-    #[error("`{}` is below the directory of no factory", path.display())]
+    #[error("`{}` is below the directory of no factory, and no worktree was found there", path.display())]
     NoFactory { path: PathBuf },
     /// Asking again a moment later may do.
     #[error("the workspaces of the factory `{factory}` are still being read")]

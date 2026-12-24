@@ -182,6 +182,19 @@ pub trait SessionsContext: Send + Sync + 'static {
         directory: PathBuf,
     ) -> impl Future<Output = Result<StartedShell, StartShellError>> + Send;
 
+    /// Ends the shells that komrade started in `directory`, which is gone, and that are no session. A terminal that I
+    /// started there by hand goes on. A context whose sessions run nowhere has none.
+    ///
+    /// # Errors
+    ///
+    /// [`EndAllError`] when one of them may still run.
+    fn end_shells(
+        &self,
+        _directory: PathBuf,
+    ) -> impl Future<Output = Result<(), EndAllError>> + Send {
+        std::future::ready(Ok(()))
+    }
+
     /// Shows a terminal in the client that is named, or else in the one that I used last, which comes to the front.
     /// That of a session is started again in its directory first when it is gone.
     ///
@@ -262,7 +275,7 @@ pub struct KeepPlacesError {
     pub reason: String,
 }
 
-/// Why a session of a workspace may still run.
+/// Why a session of a workspace, or a shell in a directory that is gone, may still run.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{reason}")]
 pub struct EndAllError {

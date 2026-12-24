@@ -256,7 +256,7 @@ Delivers:
 - `komrade-daemon` is renamed `komrade_daemon`, as the other crates that stay were, and grows: it mounts fleet, workspaces, sessions and review, runs the reconcile loop of this machine on `kibernetika_controller_runtime`, and routes their events: a workspace that was made asks `sessions` for its first session.
   It carries the old factory until [step D6](#d6-the-old-factory-leaves).
 - Review's rows are the workspaces, and the sessions are listed under them, each stated by its feature through the routing. The inbox groups by factory.
-  They take the place of the rows that `CheckoutReporter` reads from the cache of worktrees of `komrade_machine`, which stay for what is in no factory, until `[projects]` leaves in [A6](#a6-the-clients).
+  They take the place of the rows that `CheckoutReporter` read from the cache of worktrees of `komrade_machine`.
 - `komrade_machine` starts a session in a directory it is handed, next to making a worktree for one as today: the worktrees of a workspace come from `komrade_workspaces_git`.
 - `komrade-dev` seeds factories, workspaces and sessions.
 
@@ -300,7 +300,7 @@ Delivers:
   They call the pairing that is there, `komrade-net`, which stays as it is, one-way trust included, until [step F1](#f1-one-trust-list).
 - `komrade hq`, which opens the app, and `komrade_hq` in the release: a binary of its own, next to `komrade` in the archives for macOS.
 - The menu bar item reads health through the control plane.
-- The overview and `komrade-session-picker` leave.
+- The overview leaves.
   With them go the git parts of `komrade_machine` that only they and the CLI use: its module `workspace`, with the projects and the cache of worktrees, removing a worktree or a clone that has no session, bringing a branch up to its remote after a merge, and what `komrade stop` and the list of sessions ask git.
   Its `BuildDirs` leaves with them: the workspaces [measure and clean the build directories](domains/workspaces.md#build-directories).
   Once `[projects]` goes, a worktree outside every factory may disappear from the clients.
@@ -313,9 +313,11 @@ Built so far, in the feature `workspaces`:
 - [Removing a worktree](domains/workspaces.md#removing-a-worktree) that nobody adopted, and a whole clone, with the sessions there that the request names.
 - `komrade factory rm` is not held back by [an adopted clone](domains/workspaces.md#removing-a-factory).
 - [A record that cannot be read](domains/workspaces.md#a-record-that-cannot-be-read) holds up no other workspace, and can be dropped.
-- The [build directories](domains/workspaces.md#build-directories): how much they take, while a client looks, and cleaning them.
+- The [build directories](domains/workspaces.md#build-directories): how much each takes, while a client looks, and cleaning them.
+- [The worktrees in no factory](domains/workspaces.md#the-worktrees-in-no-factory), with their project, so that the picker shows and removes the same as before while I declared no factory.
+  In `komrade_daemon` they are one module, `projects`, which goes with `[projects]`.
 
-Built so far, in the feature `sessions`, which the CLI uses and the picker does not yet:
+Built so far, in the feature `sessions`, which the CLI and the picker use:
 
 - `open-terminal` in place of `open-session`: it shows a session, or a tmux session that I started by hand, in the tmux client that is named or the one I used last.
 - `start-terminal`, `read-terminal` and `prune-sessions`.
@@ -332,12 +334,21 @@ Built so far, in the feature `fleet`:
   `/api/polling` is gone, and `GET /api/health` stays for whoever watches the daemon from outside.
 - The file `repo-codes` has the [codes that the factories give their repositories](domains/workspaces.md#a-code-for-a-repository), next to those of `[projects]`.
 
+Built so far, of the picker, in place of `komrade-session-picker`:
+
+- [`komrade_picker`](domains/sessions.md#the-picker) follows the live states of `fleet`, `workspaces`, `sessions` and `review`, and everything it does is an operation.
+  Its keys, its order and its search are as they were, and so is all it lists while I declared no factory.
+- `d` and `D` over `end-session-with-worktree`, `remove-worktree` and `remove-clone`.
+- `m` says that merging is not there, until [step 26](#26-merging-through-a-forge).
+- Adopting a worktree from the picker is not built yet.
+
 Built so far, of the inbox:
 
-- Every row of a worktree in a factory comes from the tree of the workspaces, and none from the overview.
-  The rows of what is in no factory still do, in one module of `komrade_daemon`, `outside`, which goes with the overview and `[projects]`.
+- Every row of a worktree comes from the tree of the workspaces, and none from the overview.
 - [What wakes the rows](domains/changes.md#what-wakes-the-rows): while someone follows the inbox, the machine watches the branches of its clones.
-- A row whose branch was merged [names the merged pull request](domains/changes.md#what-the-workspaces-state), which the picker needs to show, find and mark it.
+- A row whose branch was merged [names the merged pull request](domains/changes.md#what-the-workspaces-state), which the picker shows, finds and marks it by.
+- For the picker alone, such a row names a pull request that was closed, or an open one that does not concern me, too.
+- [`check-pull-requests`](architecture/control-plane.md#the-operations-of-review) asks the forges again before the picker removes what was merged.
 
 Depends on: A5.
 

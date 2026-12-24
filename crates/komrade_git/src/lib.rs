@@ -17,7 +17,7 @@ pub use mock::MockGitBackend;
 #[cfg(any(test, feature = "test-support"))]
 pub use mock_clone::{MockFetch, MockGitClone};
 
-pub use around::repository_around;
+pub use around::{is_checkout, repository_around};
 pub use branches::{BranchHead, BranchHeadsError};
 pub use clone::{Access, CommitInfo, FetchError, FetchRef, GitClone, GitCloneError, OwnAccess};
 pub use gitoxide::GitoxideBackend;

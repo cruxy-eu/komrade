@@ -9,9 +9,10 @@ use std::process::Command;
 use std::time::Duration;
 
 use komrade_workspaces::{
-    AtPath, BranchStart, Checkouts, Cleaned, CloneToRemove, FoundBareClone, FoundWorktree, HeadAt,
-    IfWorkIsLost, MakeCloneError, MakeWorktreeError, Nested, ReadWorktreeError,
-    RemoveWorktreeError, Taken, WorkAt, WorkToLose, WorktreeKind, WorktreeToMake, WorktreeToRemove,
+    AtPath, BranchStart, BuildDirectory, Checkouts, Cleaned, CloneToRemove, FoundBareClone,
+    FoundWorktree, HeadAt, IfWorkIsLost, MakeCloneError, MakeWorktreeError, Nested,
+    ReadWorktreeError, RemoveWorktreeError, Taken, WorkAt, WorkToLose, WorktreeKind,
+    WorktreeToMake, WorktreeToRemove,
 };
 use komrade_workspaces_git::GitCheckouts;
 use rustix::process::{Pid, Signal, kill_process_group};
@@ -1815,7 +1816,14 @@ async fn only_build_directories_that_git_ignores_and_has_no_file_of_are_measured
     let after = GitCheckouts.measure_build_directories(&main).await;
     let nowhere = GitCheckouts.clean_build_directories(&machine.factory).await;
 
-    assert_eq!(measured, Ok(10));
+    let built = |path: &str| BuildDirectory {
+        path: path.into(),
+        bytes: 5,
+    };
+    assert_eq!(
+        measured,
+        Ok(vec![built("target"), built("web/node_modules")])
+    );
     assert_eq!(
         cleaned,
         Ok(Cleaned {
@@ -1823,7 +1831,7 @@ async fn only_build_directories_that_git_ignores_and_has_no_file_of_are_measured
             kept: BTreeSet::new(),
         })
     );
-    assert_eq!(after, Ok(0));
+    assert_eq!(after, Ok(vec![]));
     assert!(nowhere.is_err());
     assert!(!main.join("target").exists());
     assert!(!main.join("web/node_modules").exists());
@@ -1881,7 +1889,13 @@ async fn a_build_directory_with_a_repository_in_it_stays_and_is_told() {
         &unsearched,
         &itself_one,
     ];
-    assert_eq!(measured, Ok(5));
+    assert_eq!(
+        measured,
+        Ok(vec![BuildDirectory {
+            path: "f/target".into(),
+            bytes: 5,
+        }])
+    );
     assert_eq!(
         cleaned,
         Ok(Cleaned {
@@ -2269,4 +2283,56 @@ async fn a_stash_a_detached_commit_and_a_locked_worktree_hold_a_clone_back() {
     assert!(is_kept);
     assert_eq!(removed, Ok(None));
     assert!(!main.exists());
+}
+
+#[tokio::test]
+async fn what_git_lists_without_its_git_link_stays_while_files_are_left_there() {
+    let machine = Machine::new();
+    let around = machine.at("around");
+    fs::create_dir_all(&around).expect("a directory");
+    git(
+        &around,
+        &["clone", "--quiet", "--bare", "../../origin", ".bare"],
+    );
+    fs::write(around.join(".git"), "gitdir: ./.bare\n").expect("written");
+    let all = "+refs/heads/*:refs/remotes/origin/*";
+    git(&around, &["config", "remote.origin.fetch", all]);
+    git(&around, &["fetch", "--quiet"]);
+    let make = async |name: &str| {
+        let worktree = WorktreeToMake {
+            clone: around.clone(),
+            path: around.join(name),
+            ..machine.worktree(name, name, BranchStart::DefaultBranch)
+        };
+        GitCheckouts.make(&worktree).await.expect("made");
+        worktree.path
+    };
+    let (whole, left, empty) = (make("whole").await, make("left").await, make("empty").await);
+    fs::remove_file(left.join(".git")).expect("removed");
+    fs::write(left.join("mine"), "text").expect("written");
+    fs::remove_dir_all(&empty).expect("removed");
+    fs::create_dir(&empty).expect("a directory");
+
+    // Within the directory of its project, and within one from which its clone is not found.
+    let elsewhere = machine.at("main");
+    for within in [&around, &elsewhere] {
+        let work = GitCheckouts.work_in(&left, within).await;
+        let removed = GitCheckouts
+            .remove(&to_remove(&left, IfWorkIsLost::LoseIt), within)
+            .await;
+        assert!(
+            matches!(&work, Err(ReadWorktreeError::Stays { reason, .. }) if reason.contains("files are left")),
+            "{work:?}"
+        );
+        assert!(
+            matches!(removed, Err(RemoveWorktreeError::NotRemoved { .. })),
+            "{removed:?}"
+        );
+    }
+    let refuse = |path: &Path| to_remove(path, IfWorkIsLost::Refuse);
+    assert_eq!(GitCheckouts.remove(&refuse(&empty), &around).await, Ok(()));
+    assert_eq!(GitCheckouts.remove(&refuse(&whole), &around).await, Ok(()));
+
+    assert!(left.join("mine").exists());
+    assert!(!empty.exists() && !whole.exists());
 }

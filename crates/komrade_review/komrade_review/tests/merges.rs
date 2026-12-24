@@ -9,9 +9,10 @@ mod common;
 
 use common::{DEFAULT_BRANCH, HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
-    BranchName, ChangeId, CommitId, FeedError, Input, KnownPullRequests, MergedAt, MergedBranch,
-    MergedDetails, MergedPullRequest, MergesFound, Output, PullRequestNumber, RequestId, Review,
-    ReviewConfig, ReviewEvent, StatedBranch, Unmerged,
+    Answer, BranchName, ChangeId, CheckedBranch, CheckedPullRequest, CommitId, FeedError, Input,
+    KnownPullRequests, MergedAt, MergedBranch, MergedDetails, MergedPullRequest, MergesFound,
+    Output, PullRequestNumber, Request, RequestId, Review, ReviewConfig, ReviewEvent, StatedBranch,
+    Unmerged, UnmergedState,
 };
 
 const BRANCH: &str = "feature/one";
@@ -42,6 +43,17 @@ fn merged(scene: &Scene, number: u64, head: &str) -> MergedPullRequest {
             base: BranchName::new("main").unwrap(),
             url: "https://github.com/acme/widgets/pull/5".into(),
         }),
+    }
+}
+
+/// Pull request `number`, which was not merged.
+fn unmerged(number: u64, state: UnmergedState) -> Unmerged {
+    Unmerged {
+        number: PullRequestNumber::new(number).unwrap(),
+        state,
+        title: "try another login".into(),
+        base: BranchName::new("main").unwrap(),
+        url: format!("https://github.com/acme/widgets/pull/{number}"),
     }
 }
 
@@ -219,12 +231,12 @@ fn an_open_or_a_newer_closed_pull_request_says_more_of_a_branch_than_a_merged_on
         let merged = review.changes().merged(&one(&scene))?.current()?;
         Some(merged.number.get())
     };
-    let closed = |number| Some(Unmerged::Closed(PullRequestNumber::new(number).unwrap()));
+    let closed = |number| Some(unmerged(number, UnmergedState::Closed));
     let changed = Output::Emit(ReviewEvent::UnmergedChanged {
         change: one(&scene),
     });
 
-    let open = review.handle(next_to(Some(Unmerged::Open)), scene.at(4));
+    let open = review.handle(next_to(Some(unmerged(6, UnmergedState::Open))), scene.at(4));
     assert_eq!(current(&review), None);
     assert_eq!(
         looked_for(&open),
@@ -403,11 +415,14 @@ fn asked(scene: &Scene, id: u64, commit: &str) -> Input {
 fn answered(scene: &Scene, id: u64, answer: Result<Vec<MergedPullRequest>, FeedError>) -> Input {
     Input::MergedFromAnswered {
         id: RequestId::new(id),
-        change: one(scene),
-        answer: answer.map(|pull_requests| MergedBranch {
-            change: one(scene),
-            pull_requests,
-            unmerged: None,
+        host: Scene::host(),
+        branches: vec![one(scene)],
+        answer: answer.map(|pull_requests| {
+            vec![MergedBranch {
+                change: one(scene),
+                pull_requests,
+                unmerged: None,
+            }]
         }),
     }
 }
@@ -415,7 +430,8 @@ fn answered(scene: &Scene, id: u64, answer: Result<Vec<MergedPullRequest>, FeedE
 fn question(scene: &Scene, id: u64) -> Output {
     Output::AskMergedFrom {
         id: RequestId::new(id),
-        change: one(scene),
+        host: Scene::host(),
+        branches: vec![one(scene)],
     }
 }
 
@@ -537,4 +553,229 @@ fn a_merge_of_a_branch_that_no_checkout_has_is_let_go_after_the_same_days() {
 
     assert_eq!(review.changes().merged_at(&one(&scene), &head), None);
     assert_eq!(kept(&outputs).unwrap().merges().count(), 0);
+}
+
+#[test]
+fn a_pull_request_that_was_not_merged_is_known_of_a_branch_that_nothing_was_merged_from() {
+    let scene = Scene::new();
+    let mut review = run(&scene);
+    let named = |unmerged| {
+        Input::MergesFound(MergesFound {
+            host: Scene::host(),
+            branches: vec![MergedBranch {
+                change: one(&scene),
+                pull_requests: Vec::new(),
+                unmerged,
+            }],
+        })
+    };
+    let changed = Output::Emit(ReviewEvent::UnmergedChanged {
+        change: one(&scene),
+    });
+    let draft = unmerged(7, UnmergedState::Draft);
+
+    let learned = review.handle(named(Some(draft.clone())), scene.at(4));
+    let again = review.handle(named(Some(draft.clone())), scene.at(5));
+
+    assert!(learned.contains(&changed), "{learned:?}");
+    assert!(kept(&learned).is_some());
+    assert_eq!(again, []);
+    let known = review.changes().merged(&one(&scene)).unwrap();
+    assert_eq!(known.unmerged.as_ref(), Some(&draft));
+    assert_eq!(review.changes().merges().count(), 0, "nothing was merged");
+
+    let gone = review.handle(named(None), scene.at(6));
+    assert!(gone.contains(&changed), "{gone:?}");
+    assert_eq!(review.changes().merged(&one(&scene)), None);
+}
+
+/// The answer that review gave the request of the number `id` about how pull requests stand.
+fn checked(outputs: &[Output], id: u64) -> Option<Vec<CheckedPullRequest>> {
+    outputs.iter().find_map(|output| match output {
+        Output::Answer {
+            id: answered,
+            answer: Answer::PullRequestsChecked(checked),
+        } if *answered == RequestId::new(id) => Some(
+            checked
+                .iter()
+                .map(|CheckedBranch { pull_request, .. }| pull_request.clone())
+                .collect(),
+        ),
+        _ => None,
+    })
+}
+
+#[test]
+fn the_forge_is_asked_once_how_the_pull_requests_of_some_branches_stand_and_an_open_one_wins() {
+    let scene = Scene::new();
+    let mut review = run(&scene);
+    review.handle(found(&scene, vec![merged(&scene, 5, HEAD)]), scene.at(4));
+    let widgets = scene.widgets();
+    let branch = |name: &str| scene.change(&widgets, name);
+    let elsewhere = ChangeId {
+        repository: "elsewhere.example/acme/widgets".parse().unwrap(),
+        ..one(&scene)
+    };
+    let id = RequestId::new(1);
+
+    let asked = review.handle(
+        Input::Requested {
+            id,
+            request: Request::CheckPullRequests {
+                branches: vec![
+                    one(&scene),
+                    elsewhere,
+                    branch("feature/two"),
+                    branch("feature/three"),
+                    branch("feature/four"),
+                    branch("feature/five"),
+                ],
+            },
+        },
+        scene.at(5),
+    );
+    let [
+        Output::AskMergedFrom {
+            id: question,
+            host,
+            branches,
+        },
+    ] = &asked[..]
+    else {
+        panic!("one forge is asked one question: {asked:?}");
+    };
+    assert_eq!((*question, host), (id, &Scene::host()));
+    assert_eq!(branches.len(), 5);
+
+    let of = |name: &str, pull_requests, unmerged| MergedBranch {
+        change: branch(name),
+        pull_requests,
+        unmerged,
+    };
+    let answered = review.handle(
+        Input::MergedFromAnswered {
+            id,
+            host: host.clone(),
+            branches: branches.clone(),
+            answer: Ok(vec![
+                of(
+                    BRANCH,
+                    vec![merged(&scene, 5, HEAD)],
+                    Some(unmerged(6, UnmergedState::Open)),
+                ),
+                of("feature/two", vec![merged(&scene, 8, HEAD)], None),
+                of(
+                    "feature/three",
+                    Vec::new(),
+                    Some(unmerged(9, UnmergedState::Closed)),
+                ),
+                of("feature/four", Vec::new(), None),
+            ]),
+        },
+        scene.at(5),
+    );
+
+    let number = |number| PullRequestNumber::new(number).unwrap();
+    let checked = checked(&answered, 1).expect("every forge answered");
+    assert_eq!(
+        checked[..5],
+        [
+            CheckedPullRequest::Open { number: number(6) },
+            CheckedPullRequest::NoForge,
+            CheckedPullRequest::Merged { number: number(8) },
+            CheckedPullRequest::Closed { number: number(9) },
+            CheckedPullRequest::NoPullRequest,
+        ]
+    );
+    assert!(matches!(checked[5], CheckedPullRequest::NotAnswered { .. }));
+    let known = review.changes().merged(&one(&scene)).unwrap();
+    assert_eq!(known.current(), None, "what the forge said is kept");
+}
+
+#[test]
+fn a_forge_that_gives_no_answer_says_so_of_each_branch_though_a_merge_is_known() {
+    let scene = Scene::new();
+    let mut review = run(&scene);
+    review.handle(found(&scene, vec![merged(&scene, 5, HEAD)]), scene.at(4));
+
+    review.handle(
+        Input::Requested {
+            id: RequestId::new(1),
+            request: Request::CheckPullRequests {
+                branches: vec![one(&scene)],
+            },
+        },
+        scene.at(5),
+    );
+    let outputs = review.handle(answered(&scene, 1, Err(no_answer())), scene.at(5));
+    let late = review.handle(
+        answered(&scene, 1, Ok(vec![merged(&scene, 5, HEAD)])),
+        scene.at(6),
+    );
+
+    let not_answered = CheckedPullRequest::NotAnswered { error: no_answer() };
+    assert_eq!(checked(&outputs, 1), Some(vec![not_answered]));
+    assert_eq!(checked(&late, 1), None);
+}
+
+#[test]
+fn many_branches_are_checked_in_parts_and_one_without_an_answer_fails_its_own_alone() {
+    let scene = Scene::new();
+    let mut review = run(&scene);
+    let branches: Vec<ChangeId> = (0..=ReviewConfig::CHECKED_AT_ONCE)
+        .map(|number| ChangeId {
+            branch: BranchName::new(&format!("feature/{number:03}")).unwrap(),
+            ..one(&scene)
+        })
+        .collect();
+    let id = RequestId::new(1);
+    let request = Request::CheckPullRequests {
+        branches: branches.clone(),
+    };
+
+    let asked = review.handle(Input::Requested { id, request }, scene.at(5));
+    let parts: Vec<&Vec<ChangeId>> = asked
+        .iter()
+        .filter_map(|output| match output {
+            Output::AskMergedFrom { branches, .. } => Some(branches),
+            _ => None,
+        })
+        .collect();
+    let mut answer = |branches: &[ChangeId], answer| {
+        review.handle(
+            Input::MergedFromAnswered {
+                id,
+                host: Scene::host(),
+                branches: branches.to_vec(),
+                answer,
+            },
+            scene.at(5),
+        )
+    };
+    let merged_from = |change: &ChangeId| MergedBranch {
+        change: change.clone(),
+        pull_requests: vec![merged(&scene, 5, HEAD)],
+        unmerged: None,
+    };
+
+    let [first, second] = parts[..] else {
+        panic!("not two questions: {asked:?}");
+    };
+    let too_early = answer(second, Err(no_answer()));
+    let late = answer(second, Ok(second.iter().map(merged_from).collect()));
+    let done = answer(first, Ok(first.iter().map(merged_from).collect()));
+
+    assert_eq!((first.len(), second.len()), (branches.len() - 1, 1));
+    assert_eq!((checked(&too_early, 1), checked(&late, 1)), (None, None));
+    let checked = checked(&done, 1).expect("every part has its answer");
+    let (last, others) = checked.split_last().unwrap();
+    assert_eq!(
+        *last,
+        CheckedPullRequest::NotAnswered { error: no_answer() }
+    );
+    assert!(
+        others
+            .iter()
+            .all(|it| matches!(it, CheckedPullRequest::Merged { .. }))
+    );
 }
