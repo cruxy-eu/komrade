@@ -902,6 +902,7 @@ The `state` is `live`, `down`, `gone` (its directory is gone), `unreachable` (it
 The `name` of a session with no name of its own is what its tmux session is called.
 The `branch` is that of the worktree that was made for the session, and is left out when the session was handed its directory.
 The `prompt` is left out when the session was started without one.
+The `terminals` are the tmux sessions that are no session's: those I started by hand, and the shells that komrade opened in a directory, which say `"started_by": "komrade"`.
 A terminal is `attached` when a tmux client shows it.
 
 | Change | Says |

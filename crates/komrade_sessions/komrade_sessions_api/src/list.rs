@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 pub struct SessionList {
     /// The sessions that komrade started, by ID.
     pub sessions: Vec<Session>,
-    /// The terminals that I started by hand, wherever they run, by name. komrade keeps nothing of them.
+    /// The terminals that are no session's, wherever they run, by name: those that I started by hand, and the shells that
+    /// komrade opened. komrade keeps nothing of them.
     #[serde(default)]
     pub terminals: Vec<Terminal>,
 }
@@ -46,7 +47,7 @@ pub struct Session {
 /// A moment, in UTC: `2026-12-23T09:15:00Z`.
 pub type Timestamp = chrono::DateTime<chrono::Utc>;
 
-/// A tmux session that I started by hand. It is live, and called what tmux calls it.
+/// A tmux session that is no session of komrade's. It is live, and called what tmux calls it.
 ///
 /// `{ "name": "notes", "place": { "kind": "free" }, "directory": "/home/tom/notes", "attached": true,
 /// "windows": [{ "index": 0, "name": "vim", "active": true }] }`
@@ -56,10 +57,30 @@ pub struct Terminal {
     /// Whose its directory is. One in the directory of no workspace and in no home is `free`.
     pub place: Place,
     pub directory: PathBuf,
+    /// Missing when it is not known, as of one that I started by hand.
+    #[serde(default, skip_serializing_if = "StartedBy::is_not_known")]
+    pub started_by: StartedBy,
     /// Whether a terminal client shows it.
     pub attached: bool,
     /// Its windows, in order.
     pub windows: Vec<Window>,
+}
+
+/// Who started a tmux session. With `serde`: `"komrade"` or `"not-known"`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StartedBy {
+    /// It is the shell that komrade opened in its directory, and ends when komrade removes that.
+    Komrade,
+    /// Nothing says that komrade did, so it counts as mine, and is left alone.
+    #[default]
+    NotKnown,
+}
+
+impl StartedBy {
+    fn is_not_known(&self) -> bool {
+        *self == Self::NotKnown
+    }
 }
 
 /// A window of a tmux session.
@@ -111,7 +132,7 @@ pub enum SessionListChange {
     SessionChanged { session: Box<Session> },
     /// The session `id` ended.
     SessionRemoved { id: SessionId },
-    /// The terminals that I started by hand are now `terminals`, whole.
+    /// The terminals that are no session's are now `terminals`, whole.
     TerminalsChanged { terminals: Vec<Terminal> },
 }
 

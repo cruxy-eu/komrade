@@ -8,9 +8,9 @@ use komrade_kernel::{SessionId, WorkspaceAddress};
 use komrade_sessions_api::{
     Caller, EndSession, EndSessionError, OpenTerminal, OpenTerminalError, Opened, Place,
     PruneSessionsError, Pruned, ReadTerminalError, RenameSession, RenameSessionError, Screen,
-    Session, StartSession, StartSessionError, StartShellError, StartTerminalError, StartedShell,
-    StartedTerminal, Terminal, TerminalName, TerminalOf, TerminalOutcome, TerminalState, Timestamp,
-    Window,
+    Session, StartSession, StartSessionError, StartShellError, StartTerminalError, StartedBy,
+    StartedShell, StartedTerminal, Terminal, TerminalName, TerminalOf, TerminalOutcome,
+    TerminalState, Timestamp, Window,
 };
 use komrade_sessions_server::{
     EndAllError, KeepPlacesError, ListSessionsError, SessionsContext, SessionsSeen, TerminalsSeen,
@@ -47,6 +47,7 @@ impl DevSessions {
             name: "notes".to_owned(),
             place: Place::Free,
             directory: "/dev/null/notes".into(),
+            started_by: StartedBy::NotKnown,
             attached: true,
             windows: vec![Window {
                 index: 0,

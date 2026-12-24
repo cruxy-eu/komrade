@@ -13,8 +13,8 @@ use komrade_machine::{
 use komrade_session::{
     ClientName, EndSessionError as EndRefusal, ForgetSessionsError, OpenSessionError as Refusal,
     OpenShellError as ShellRefusal, OpenTerminalError as TerminalRefusal, OpenedShell, Place,
-    ReadTerminalError, RenameSessionError as RenameRefusal, Session, Sessions, TerminalName,
-    TerminalState,
+    ReadTerminalError, RenameSessionError as RenameRefusal, Session, Sessions, StartedBy,
+    TerminalName, TerminalState,
 };
 use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::{
@@ -614,6 +614,10 @@ fn seen(sessions: &Sessions) -> SessionsSeen {
                     name: found.terminal.to_string(),
                     place: place_to(found.place),
                     directory: found.directory,
+                    started_by: match found.started_by {
+                        StartedBy::Komrade => api::StartedBy::Komrade,
+                        StartedBy::NotKnown => api::StartedBy::NotKnown,
+                    },
                     attached: found.attached,
                     windows: found
                         .windows
@@ -1528,6 +1532,7 @@ pub(crate) mod tests {
                 name: "notes".to_owned(),
                 place: api::Place::Free,
                 directory: "/home/me/notes".into(),
+                started_by: api::StartedBy::NotKnown,
                 attached: false,
                 windows: Vec::new(),
             }])

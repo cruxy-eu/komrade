@@ -28,9 +28,9 @@ pub use komrade_sessions_api::{
     PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RenameSession,
     RenameSessionError, Screen, Session, SessionId, SessionList, SessionListChange, SessionName,
     Sessions, StartSession, StartSessionError, StartSessionInWorktree, StartShell, StartShellError,
-    StartTerminal, StartTerminalError, StartedShell, StartedTerminal, Terminal, TerminalName,
-    TerminalNameError, TerminalOf, TerminalOutcome, TerminalState, Timestamp, Window, WorkToLose,
-    WorkspaceAddress,
+    StartTerminal, StartTerminalError, StartedBy, StartedShell, StartedTerminal, Terminal,
+    TerminalName, TerminalNameError, TerminalOf, TerminalOutcome, TerminalState, Timestamp, Window,
+    WorkToLose, WorkspaceAddress,
 };
 
 /// A client of the sessions, over a client of the control plane. A clone shares its connections.

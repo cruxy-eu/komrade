@@ -365,13 +365,15 @@ pub enum TerminalState {
     Unknown,
 }
 
-/// A terminal that I started by hand, of which nothing is kept. It is named as its terminal is.
+/// A terminal that is no session's: one that I started by hand, or the shell that komrade opened in a directory. Nothing
+/// is kept of it, and it is named as its terminal is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoundTerminal {
     pub terminal: TerminalName,
     pub directory: PathBuf,
     /// Whose its directory is. One in no workspace and in no home of a Komrade is [`Place::Free`].
     pub place: Place,
+    pub started_by: StartedBy,
     pub attached: bool,
     pub windows: Vec<TerminalWindow>,
 }
@@ -824,7 +826,7 @@ impl Sessions {
         )
     }
 
-    /// The terminals that I started by hand, by name. The lobby is none.
+    /// The terminals that are no session's, by name. The lobby is none.
     ///
     /// `None` when the terminals could not be listed: that says nothing of what runs.
     pub fn found(&self) -> Option<Vec<FoundTerminal>> {
@@ -838,6 +840,7 @@ impl Sessions {
                 terminal: name.clone(),
                 directory: terminal.directory.clone(),
                 place: self.place_at(&terminal.directory),
+                started_by: terminal.started_by,
                 attached: terminal.attached,
                 windows: terminal.windows.clone(),
             })
