@@ -1026,7 +1026,7 @@ The name of a tmux client is not empty, and has no `:`, no space and no control 
 Which session works on a row, and what its tmux session is called, the app reads from review: a row has the session [attached](#the-live-state-of-review), `{ "kind": "session", "id": "a1b2c3d4", "name": "widgets/one" }`.
 
 - **It stands next to today's API, and replaces nothing.**
-  The session picker and its sources go on using today's API.
+  Its session routes leave with [the old factory](../plan.md#d6-the-old-factory-leaves). The picker and the CLI use this feature.
 - **It carries no pull requests.**
   The app gets those from review.
 - **Today `komrade_daemon` is the inbox's source of rows itself**: it states the workspaces and worktrees of the tree that `workspaces` keeps, with their sessions.

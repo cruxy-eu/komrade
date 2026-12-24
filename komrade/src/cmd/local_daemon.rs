@@ -9,6 +9,7 @@ use komrade_control_client::{ControlClient, ControlClientConfiguration, SendErro
 use komrade_dirs::KomradeDirs;
 use komrade_fleet_client::FleetClient;
 use komrade_machine::prelude::*;
+use komrade_review_client::ReviewClient;
 use komrade_sessions_client::{SessionList, SessionsClient};
 use komrade_workspaces_client::{Tree, WorkspacesClient};
 
@@ -68,7 +69,8 @@ impl From<Option<PathBuf>> for SocketArgs {
 /// merged, and removes worktrees, which are as slow as the disk and the network.
 const WORKTREES_TIMEOUT: Duration = Duration::from_hours(1);
 
-/// The control plane of the daemon on this machine.
+/// The control plane of the daemon on this machine. A clone shares its connections.
+#[derive(Clone)]
 pub struct ControlPlane {
     control: ControlClient,
     /// Waits as long as an operation on worktrees takes.
@@ -106,6 +108,10 @@ impl ControlPlane {
 
     pub fn fleet(&self) -> FleetClient {
         FleetClient::new(self.control.clone())
+    }
+
+    pub fn review(&self) -> ReviewClient {
+        ReviewClient::new(self.control.clone())
     }
 
     pub fn workspaces(&self) -> WorkspacesClient {

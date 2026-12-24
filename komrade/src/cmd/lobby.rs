@@ -10,19 +10,20 @@ use komrade_machine::prelude::*;
 use komrade_workspaces_client::{StreamMessage, Tree, WorkspacesClient};
 
 use crate::cmd::CmdError;
+use crate::cmd::PickArgs;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
+use crate::cmd::pick::pick_in_lobby;
 use crate::cmd::tmux;
 use crate::cmd::workspace_list::{unfinished, workspaces_of};
-use crate::cmd::{PickArgs, pick};
 
 /// The longest that the lobby waits before it tries the daemon again.
 const RETRY_AT_MOST: Duration = Duration::from_secs(10);
 
 /// Runs the picker, with the unfinished workspaces above it.
 pub async fn lobby(args: PickArgs) -> Result<(), CmdError> {
-    let socket = args.socket.clone();
-    let telling = tmux::pane().map(|pane| tokio::spawn(tell_unfinished(pane, socket.into())));
-    let picked = pick(args).await;
+    let socket = args.daemon.clone();
+    let telling = tmux::pane().map(|pane| tokio::spawn(tell_unfinished(pane, socket)));
+    let picked = pick_in_lobby(args).await;
     if let Some(telling) = telling {
         telling.abort();
     }

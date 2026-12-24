@@ -44,6 +44,11 @@ impl GlobalArgs {
         Client::from_config_in(config, &dirs, worktree)
     }
 
+    /// The configuration of the repository komrade runs in, with what was set on the command line.
+    pub fn config_here(&self, dirs: &KomradeDirs) -> Result<Config, ClientError> {
+        self.config(dirs, &current_repo())
+    }
+
     fn config(&self, dirs: &KomradeDirs, repo: &RepoDir) -> Result<Config, ClientError> {
         let mut config = ConfigResolver::load(self.config.clone(), dirs, repo)
             .or_raise(|| ClientError::ConfigFailed)?;

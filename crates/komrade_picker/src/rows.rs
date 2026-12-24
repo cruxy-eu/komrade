@@ -1,10 +1,12 @@
 use crate::recent::PickerRecent;
-use komrade_session::Session;
+use komrade_review_api::BranchToCheck;
+use komrade_sessions_api::{Place, Session, TerminalState};
+use komrade_workspaces_api::WorkspaceAddress;
 use std::path::{Path, PathBuf};
 
 /// A session as the picker shows it.
-#[derive(Debug, Clone)]
-pub struct PickerSession {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PickerSession {
     pub session: Session,
     /// Its tmux session is running.
     pub live: bool,
@@ -14,7 +16,7 @@ pub struct PickerSession {
 
 /// Whether the directory of a session is there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Directory {
+pub(crate) enum Directory {
     Present,
     /// Its worktree is gone: the session is stale.
     Gone,
@@ -22,34 +24,52 @@ pub enum Directory {
     Unreachable,
 }
 
-#[cfg(test)]
-impl Directory {
-    /// Whether `path` is there now.
-    pub(crate) fn at(path: &Path) -> Self {
-        if path.exists() {
-            Self::Present
-        } else {
-            Self::Gone
+impl From<Session> for PickerSession {
+    fn from(session: Session) -> Self {
+        Self {
+            live: session.state == TerminalState::Live,
+            directory: match session.state {
+                TerminalState::Gone => Directory::Gone,
+                TerminalState::Unreachable => Directory::Unreachable,
+                TerminalState::Live | TerminalState::Down | TerminalState::Unknown => {
+                    Directory::Present
+                }
+            },
+            session,
         }
     }
 }
 
+/// Whether the worktree at the directory of `session` was made for it, and goes with it. That of a workspace goes with
+/// the workspace alone.
+pub(crate) fn owns_worktree(session: &Session) -> bool {
+    let in_workspace = matches!(session.place, Place::Workspace { .. });
+    session.branch.is_some() && !in_workspace
+}
+
+/// What the directory at `path` is called.
+pub(crate) fn dir_name(path: &Path) -> &str {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("-")
+}
+
 impl PickerSession {
     pub(crate) fn dir_name(&self) -> &str {
-        self.session.dir_name().unwrap_or("-")
+        dir_name(&self.session.directory)
     }
 }
 
 /// One build directory of a worktree and the disk it takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PickerBuildDir {
+pub(crate) struct PickerBuildDir {
     /// Relative to the worktree, e.g. `api/target`.
     pub path: PathBuf,
     pub bytes: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PickerPullRequestState {
+pub(crate) enum PickerPullRequestState {
     Open,
     Merged,
     Closed,
@@ -57,13 +77,14 @@ pub enum PickerPullRequestState {
 
 /// The pull request of a worktree's branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PickerPullRequest {
+pub(crate) struct PickerPullRequest {
     pub number: u64,
     pub title: String,
     pub state: PickerPullRequestState,
     pub is_draft: bool,
-    /// The branch it merges into.
-    pub base: String,
+    /// The branch it merges into, when that is known.
+    pub base: Option<String>,
+    /// Its page. Empty while its forge has not said it, as its title is.
     pub url: String,
 }
 
@@ -81,7 +102,7 @@ impl PickerPullRequest {
 
 /// What a worktree is on disk, which decides how it may be deleted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PickerWorktreeKind {
+pub(crate) enum PickerWorktreeKind {
     /// A linked worktree: deleting it leaves its repository.
     Linked,
     /// A repository's own clone, `.git` included: deleting it deletes the
@@ -91,25 +112,26 @@ pub enum PickerWorktreeKind {
 
 /// A worktree. Listed as its session when it has one.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PickerWorktree {
+pub(crate) struct PickerWorktree {
     pub path: PathBuf,
     pub kind: PickerWorktreeKind,
     /// `None` when HEAD is detached.
     pub branch: Option<String>,
+    /// The workspace that it is of, when somebody made it one or adopted it.
+    pub workspace: Option<WorkspaceAddress>,
     /// A tmux session for it is running.
     pub live: bool,
     /// `None` when they have not been measured.
     pub build_dirs: Option<Vec<PickerBuildDir>>,
     /// `None` when its branch has none, or it is not known.
     pub pull_request: Option<PickerPullRequest>,
+    /// The branch that a pull request of it is of, as a forge is asked about it.
+    pub change: Option<BranchToCheck>,
 }
 
 impl PickerWorktree {
-    pub fn dir_name(&self) -> &str {
-        self.path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("-")
+    pub(crate) fn dir_name(&self) -> &str {
+        dir_name(&self.path)
     }
 
     /// What its build directories take together; `None` when it has none
@@ -127,9 +149,9 @@ impl PickerWorktree {
     }
 }
 
-/// A tmux session komrade did not start.
+/// A tmux session that is no session of komrade's, nor the shell of a worktree.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PickerTmuxSession {
+pub(crate) struct PickerTmuxSession {
     pub name: String,
     /// Whether a tmux client shows it.
     pub attached: bool,
@@ -138,7 +160,7 @@ pub struct PickerTmuxSession {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PickerTmuxWindow {
+pub(crate) struct PickerTmuxWindow {
     pub index: u32,
     pub name: String,
     /// Whether it is the session's current window.
@@ -147,7 +169,7 @@ pub struct PickerTmuxWindow {
 
 /// A project: a directory grouping worktrees, and the names it goes by.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PickerProject {
+pub(crate) struct PickerProject {
     pub path: PathBuf,
     /// Shown instead of its path, such as `gmq` or `cruxy/komrade`.
     pub name: String,
@@ -178,14 +200,14 @@ impl PickerProject {
 
 /// Everything the picker lists, as one consistent read.
 #[derive(Debug, Clone, Default)]
-pub struct PickerData {
+pub(crate) struct PickerData {
     pub sessions: Vec<PickerSession>,
     /// The worktrees; one that has a session is listed as that session.
     pub worktrees: Vec<PickerWorktree>,
     /// The projects that group worktrees and sessions. One outside every
     /// project is grouped by its parent directory.
     pub projects: Vec<PickerProject>,
-    /// The tmux sessions komrade did not start, listed last.
+    /// The other tmux sessions, listed last.
     pub tmux_sessions: Vec<PickerTmuxSession>,
     /// What was opened before, most recent first. Those still there are
     /// listed once more on top, as many as the picker was told to.
@@ -197,7 +219,7 @@ pub struct PickerData {
 /// next to an existing worktree, so this is also the unit a session is
 /// created in.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Group {
+pub(crate) struct Group {
     pub path: PathBuf,
     /// The project's name, or the directory's path outside every project.
     pub label: String,
@@ -216,10 +238,10 @@ pub struct Group {
 impl Group {
     /// The group of the project at `path`, or of the directory at `path`
     /// when it is no project.
-    fn new(path: PathBuf, projects: &[PickerProject]) -> Self {
+    fn new(path: PathBuf, projects: &[PickerProject], here: &Here) -> Self {
         let project = projects.iter().find(|project| project.path == path);
         Self {
-            label: project.map_or_else(|| tilde_path(&path), |project| project.name.clone()),
+            label: project.map_or_else(|| here.tilde_path(&path), |project| project.name.clone()),
             aliases: project
                 .map(|project| project.aliases.clone())
                 .unwrap_or_default(),
@@ -266,18 +288,25 @@ impl Group {
     }
 }
 
-/// `path` with the home directory written as `~`.
-pub(crate) fn tilde_path(path: &Path) -> String {
-    if let Some(home) = dirs::home_dir()
-        && let Ok(rest) = path.strip_prefix(&home)
-    {
-        return format!("~/{}", rest.display());
+/// Where the picker was opened, and by whom.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Here {
+    pub current_worktree: Option<PathBuf>,
+    pub home: Option<PathBuf>,
+}
+
+impl Here {
+    /// `path` with the home directory written as `~`.
+    pub(crate) fn tilde_path(&self, path: &Path) -> String {
+        match self.home.as_ref().map(|home| path.strip_prefix(home)) {
+            Some(Ok(below)) => format!("~/{}", below.display()),
+            _ => path.display().to_string(),
+        }
     }
-    path.display().to_string()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Row {
+pub(crate) enum Row {
     Group(usize),
     Session { group: usize, session: usize },
     Tmux { group: usize, session: usize },
@@ -299,10 +328,11 @@ impl Row {
 /// header followed by its worktrees and sessions by their path below it.
 /// What was opened last comes first, in a group of its own.
 #[derive(Debug, Clone)]
-pub struct Rows {
+pub(crate) struct Rows {
     pub groups: Vec<Group>,
     pub rows: Vec<Row>,
     projects: Vec<PickerProject>,
+    here: Here,
 }
 
 /// Which worktree a group starts new sessions from, best first.
@@ -315,15 +345,17 @@ enum CreateFromRank {
     None,
 }
 
-struct GroupBuilder {
+struct GroupBuilder<'a> {
+    here: &'a Here,
     groups: Vec<Group>,
     members: Vec<Vec<(String, Row)>>,
     ranks: Vec<CreateFromRank>,
 }
 
-impl GroupBuilder {
-    fn new() -> Self {
+impl<'a> GroupBuilder<'a> {
+    fn new(here: &'a Here) -> Self {
         Self {
+            here,
             groups: Vec::new(),
             members: Vec::new(),
             ranks: Vec::new(),
@@ -334,7 +366,7 @@ impl GroupBuilder {
         if let Some(index) = self.groups.iter().position(|g| g.path == path) {
             return index;
         }
-        self.groups.push(Group::new(path, projects));
+        self.groups.push(Group::new(path, projects, self.here));
         self.members.push(Vec::new());
         self.ranks.push(CreateFromRank::None);
         self.groups.len() - 1
@@ -349,16 +381,17 @@ impl GroupBuilder {
 }
 
 impl Rows {
-    pub fn build(
+    pub(crate) fn build(
         sessions: &[PickerSession],
         worktrees: &[PickerWorktree],
         projects: &[PickerProject],
         tmux_sessions: &[PickerTmuxSession],
         recent: &[PickerRecent],
         recent_count: usize,
-        current_worktree: Option<&Path>,
+        here: &Here,
     ) -> Self {
-        let mut builder = GroupBuilder::new();
+        let mut builder = GroupBuilder::new(here);
+        let current_worktree = here.current_worktree.as_deref();
 
         let current_group = current_worktree.map(|current| Self::group_path(current, projects));
         if let (Some(parent), Some(current)) = (&current_group, current_worktree) {
@@ -367,7 +400,10 @@ impl Rows {
         }
 
         for (index, worktree) in worktrees.iter().enumerate() {
-            if sessions.iter().any(|s| s.session.path == worktree.path) {
+            if sessions
+                .iter()
+                .any(|s| s.session.directory == worktree.path)
+            {
                 continue;
             }
             let group = builder.group(Self::group_path(&worktree.path, projects), projects);
@@ -387,16 +423,23 @@ impl Rows {
         }
 
         for (index, entry) in sessions.iter().enumerate() {
-            let group = builder.group(Self::group_path(&entry.session.path, projects), projects);
+            let group = builder.group(
+                Self::group_path(&entry.session.directory, projects),
+                projects,
+            );
             builder.members[group].push((
-                builder.groups[group].member_label(&entry.session.path),
+                builder.groups[group].member_label(&entry.session.directory),
                 Row::Session {
                     group,
                     session: index,
                 },
             ));
             if entry.directory == Directory::Present {
-                builder.offer_create_from(group, &entry.session.path, CreateFromRank::LiveSession);
+                builder.offer_create_from(
+                    group,
+                    &entry.session.directory,
+                    CreateFromRank::LiveSession,
+                );
             }
         }
 
@@ -424,7 +467,7 @@ impl Rows {
             .filter_map(|entry| match entry {
                 PickerRecent::Worktree(path) => sessions
                     .iter()
-                    .position(|s| s.session.path == *path)
+                    .position(|s| s.session.directory == *path)
                     .map(|session| Row::Session { group, session })
                     .or_else(|| {
                         worktrees
@@ -471,6 +514,7 @@ impl Rows {
             groups,
             rows,
             projects: projects.to_vec(),
+            here: here.clone(),
         }
     }
 
@@ -507,7 +551,7 @@ impl Rows {
         self.names_of(path)
             .into_iter()
             .next()
-            .unwrap_or_else(|| tilde_path(path))
+            .unwrap_or_else(|| self.here.tilde_path(path))
     }
 
     pub(crate) fn members(&self, group: usize) -> impl Iterator<Item = Row> + '_ {
@@ -523,16 +567,17 @@ mod tests {
     use super::*;
 
     fn session(path: &str, branch: &str) -> PickerSession {
-        PickerSession {
-            session: Session::builder()
-                .id(path)
-                .path(path)
-                .branch(branch)
-                .created_at(Default::default())
-                .build(),
-            live: false,
-            directory: Directory::at(Path::new(path)),
-        }
+        PickerSession::from(Session {
+            id: path.into(),
+            place: Place::Free,
+            name: branch.to_string(),
+            terminal: branch.to_string(),
+            state: TerminalState::Down,
+            directory: PathBuf::from(path),
+            branch: Some(branch.to_string()),
+            prompt: None,
+            started_at: Default::default(),
+        })
     }
 
     fn worktree(path: &str, branch: &str) -> PickerWorktree {
@@ -540,9 +585,18 @@ mod tests {
             path: PathBuf::from(path),
             kind: PickerWorktreeKind::Linked,
             branch: Some(branch.to_string()),
+            workspace: None,
             live: false,
             build_dirs: None,
             pull_request: None,
+            change: None,
+        }
+    }
+
+    fn at(current_worktree: &str) -> Here {
+        Here {
+            current_worktree: Some(PathBuf::from(current_worktree)),
+            home: None,
         }
     }
 
@@ -561,7 +615,7 @@ mod tests {
             aliases: vec!["store".to_string()],
             ..project("/work/acme/webshop", "shop")
         }];
-        let rows = Rows::build(&[], &worktrees, &projects, &[], &[], 0, None);
+        let rows = Rows::build(&[], &worktrees, &projects, &[], &[], 0, &Here::default());
 
         assert_eq!(rows.groups[0].label, "shop");
         assert_eq!(rows.groups[0].aliases, vec!["store"]);
@@ -578,15 +632,7 @@ mod tests {
             session("/repos/beta/fix-b", "fix/b"),
             session("/repos/alpha/0.1/feat-c", "feat/c"),
         ];
-        let rows = Rows::build(
-            &sessions,
-            &[],
-            &[],
-            &[],
-            &[],
-            0,
-            Some(Path::new("/repos/beta/main")),
-        );
+        let rows = Rows::build(&sessions, &[], &[], &[], &[], 0, &at("/repos/beta/main"));
 
         let labels: Vec<&str> = rows.groups.iter().map(|g| g.label.as_str()).collect();
         assert_eq!(labels, vec!["/repos/beta", "/repos/alpha/0.1"]);
@@ -622,7 +668,7 @@ mod tests {
             worktree("/repos/alpha/main", "main"),
             worktree("/repos/alpha/feat-a", "feat/a"),
         ];
-        let rows = Rows::build(&sessions, &worktrees, &[], &[], &[], 0, None);
+        let rows = Rows::build(&sessions, &worktrees, &[], &[], &[], 0, &Here::default());
 
         assert_eq!(
             rows.rows,
@@ -663,7 +709,7 @@ mod tests {
             &[],
             &[],
             0,
-            Some(Path::new("/repos/kp/0.19/main")),
+            &at("/repos/kp/0.19/main"),
         );
 
         let labels: Vec<&str> = rows.groups.iter().map(|g| g.label.as_str()).collect();
@@ -698,7 +744,7 @@ mod tests {
             &[tmux("work"), tmux("notes")],
             &[],
             0,
-            None,
+            &Here::default(),
         );
 
         assert_eq!(
@@ -726,8 +772,11 @@ mod tests {
 
     #[test]
     fn group_without_usable_worktree_cannot_create() {
-        let sessions = vec![session("/repos/gone/feat-a", "feat/a")];
-        let rows = Rows::build(&sessions, &[], &[], &[], &[], 0, None);
+        let sessions = vec![PickerSession {
+            directory: Directory::Gone,
+            ..session("/repos/gone/feat-a", "feat/a")
+        }];
+        let rows = Rows::build(&sessions, &[], &[], &[], &[], 0, &Here::default());
         assert_eq!(rows.groups[0].create_from, None);
     }
 
@@ -750,7 +799,15 @@ mod tests {
             PickerRecent::Worktree(PathBuf::from("/repos/alpha/feat-a")),
             PickerRecent::Worktree(PathBuf::from("/repos/alpha/main")),
         ];
-        let rows = Rows::build(&sessions, &worktrees, &[], &tmux, &recent, 3, None);
+        let rows = Rows::build(
+            &sessions,
+            &worktrees,
+            &[],
+            &tmux,
+            &recent,
+            3,
+            &Here::default(),
+        );
 
         let group = rows.groups.len() - 1;
         assert!(rows.groups[group].is_recent);
@@ -774,7 +831,7 @@ mod tests {
     fn nothing_opened_before_means_no_group_for_it() {
         let worktrees = vec![worktree("/repos/alpha/main", "main")];
         let recent = vec![PickerRecent::Worktree(PathBuf::from("/repos/gone/main"))];
-        let rows = Rows::build(&[], &worktrees, &[], &[], &recent, 5, None);
+        let rows = Rows::build(&[], &worktrees, &[], &[], &recent, 5, &Here::default());
         assert!(rows.groups.iter().all(|group| !group.is_recent));
     }
 }

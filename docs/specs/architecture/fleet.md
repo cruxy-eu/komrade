@@ -18,8 +18,8 @@ Built:
 - **The daemon as a per-user service.**
   `komrade daemon` runs one per machine and per user, as a launchd agent or a systemd user unit.
   The CLI reaches it over a Unix socket, and its HTTP port binds to `127.0.0.1`.
-- **The overview and the picker.**
-  The daemon keeps an overview of the machine's worktrees and sessions fresh while someone reads it, and `komrade session pick` lists it.
+- **The picker.**
+  `komrade session pick` lists the worktrees and the sessions of the machine, as the live states of the daemon say them.
 - **The lobby.**
   Removing the session I am in, with `komrade session rm` or `komrade stop`, drops me in the picker instead of closing my terminal.
   See [removing a session](#removing-a-session-and-the-lobby).
@@ -157,6 +157,7 @@ Built today, on today's sessions, where a session is a worktree with its tmux se
 - **The lobby runs the session picker.**
   komrade starts the lobby when it is not there, and it ends when the picker does.
   After I pick a session the client is already there, and after I quit the picker the client detaches and the window closes, as quitting does.
+  When no daemon answers, [the picker stays](../domains/sessions.md#the-picker), says why, and offers me a shell.
 - **In the target the lobby is a [free session](../domains/sessions.md#the-lobby) of komrade's own.**
   It has no agent, and it is not listed.
 - **The lobby's status line says what happened, in character.**

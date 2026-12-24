@@ -136,8 +136,41 @@ Removing the session I am in drops me there, so my terminal stays open: see [rem
   The live state lists it with its place and with no ID, because komrade keeps nothing of it.
   Its tmux name, its place and its directory are enough to show it.
   Over the control plane `open-terminal` opens one and `read-terminal` reads its screen, both by its tmux name.
-  The picker does not use them yet: it opens one and previews it as before.
+  The picker uses both.
 - **A home session is listed with its Komrade**, in the place Komrades of HQ.
+
+### The picker
+
+`komrade session pick` follows the live states of `fleet`, `workspaces`, `sessions` and `review`, and everything it does is an operation of one of them.
+It reads no directory, no record and no tmux session itself.
+
+- **It opens at once, and stays current.**
+  Its rows come together, once the daemon said which factories, worktrees and sessions there are, so that none moves under my hand.
+  The pull requests and the sizes of the build directories come in after them.
+- **What it has stays when a stream breaks.**
+  Its title then says that it may be old, and its last line why, until the daemon is back.
+- **Without a daemon it says so, and does nothing else.**
+  As a command it closes at any key and fails with the reason.
+  In the lobby it goes on trying, because closing it may close the last tmux session in my terminal, and `s` gives me my shell instead.
+  There it is also back, with the reason, when what I chose did not open.
+- **A worktree with no session opens as a plain shell**, and no session comes of it.
+  Such a row stands for the shell too: the one that komrade started there, or the only tmux session there.
+  Another one that I started there is listed with the tmux sessions.
+- **`d` on a session takes the worktree that was made for it, and no other.**
+  A workspace, and a directory that the session was handed, stay, and the question says so.
+- **`d` on a worktree removes it when nobody adopted it.**
+  Of a workspace it says that `komrade workspace rm` removes it.
+  `D` on a clone removes the clone, once I typed its name.
+- **`d` loses nothing, and `D` whatever is there.**
+  What the daemon reports and is no loss, as another repository in the worktree whose work is all on its remote, `d` agrees to without a word.
+- **A tmux session that I started goes on when its worktree goes**, and the picker says which runs on in a directory that is gone.
+- **What `M` marked is checked again before its worktree goes.**
+  `M` marks every row whose branch was merged, as far as the daemon knows, and a colleague may have opened another pull request since.
+  So the picker sends `check-pull-requests` after I agreed.
+  A row whose branch has an open pull request stays, and so does one whose last was closed.
+  When a forge gives no answer, the picker says why and asks whether these rows go all the same.
+  A row that I marked by hand is not checked.
+- **Closing it between two steps of a removal is asked about once**, since nobody would send the second.
 
 ## Agent
 
@@ -263,7 +296,7 @@ Those that are built are described in [the control plane](../architecture/contro
 - **The session commands of the CLI use these operations**, and stop when no daemon runs.
   A daemon that is older than the command is said to be so, before anything happens.
   One that gave no answer is told apart from one that does not run: what I asked may have been done.
-  The picker works on the records and on tmux itself, until [step A6](../plan.md#a6-the-clients) is done.
+  So does [the picker](#the-picker).
 - **`end-session` leaves the directory.**
   `komrade session rm` asks for the worktree to go too, with `end-session-with-worktree`: it removes the worktree that was made for the session, and leaves a directory that the session was handed.
   It leaves the worktree of a session that is in a workspace too, as one is whose worktree I adopted, and so does the picker's `d` on a session: only the session ends.
