@@ -6,14 +6,14 @@ use komrade_control_api::StreamMessage;
 use komrade_fleet_api::{Directory, DirectoryChange};
 use komrade_review_api::{CheckPullRequests, CheckedBranch, Inbox, InboxChange};
 use komrade_sessions_api::{
-    EndSession, EndSessionError, EndSessionWithWorktree, SessionList, SessionListChange,
+    EndSession, EndSessionError, EndSessionWithWorktree, Session, SessionList, SessionListChange,
 };
 use komrade_workspaces_api::{
     BuildDirectoriesIn, BuildSizeChange, BuildSizes, CleanBuildDirectories, Cleaned, RemoveClone,
     RemoveWorktree, RemoveWorktreeError, Removed, Tree, TreeChange,
 };
 
-use crate::app::{Action, App, Choice, Done, Mode, ToCheck};
+use crate::app::{Action, App, Choice, Done, ToCheck};
 use crate::key::Key;
 use crate::live::{Followed, Live};
 use crate::recent::PickerRecent;
@@ -170,6 +170,7 @@ impl Picker {
         } = configuration;
         let here = Here {
             current_worktree,
+            is_current_gone: false,
             home,
         };
         let mut app = App::new(here, recent_count);
@@ -199,10 +200,15 @@ impl Picker {
         self.app.failed(reason);
     }
 
-    /// Why there is nothing to list, once that is known, and what closing the picker closes then. An open dialog stays,
-    /// with that reason below it: what I am typing does not close anything.
+    /// The session that I described was made, and did not open for this reason.
+    pub fn made(&mut self, session: Session, reason: String) {
+        self.app.made(session, reason);
+    }
+
+    /// Why there is nothing to list, once that is known, and what closing the picker closes then. What I am typing or
+    /// am asked stays, with that reason below it.
     pub(crate) fn no_daemon(&self) -> Option<(&str, RunsIn)> {
-        if matches!(self.app.mode, Mode::Create { .. }) {
+        if self.app.mode.takes_the_keys() {
             return None;
         }
         self.live.no_daemon().map(|reason| (reason, self.runs_in))
@@ -254,7 +260,7 @@ impl Picker {
 
     /// Whether `key` gives me my shell in place of the lobby, which it does whatever the daemon says.
     fn is_way_out(&self, key: Key) -> bool {
-        self.runs_in == RunsIn::Lobby && key == Key::Char('s') && self.app.mode == Mode::Normal
+        self.runs_in == RunsIn::Lobby && key == Key::Char('s') && !self.app.mode.takes_the_keys()
     }
 
     /// Closes the picker, unless a deletion has yet to ask the daemon for its last step: nobody would, once the picker
@@ -398,6 +404,7 @@ mod tests {
     use komrade_sessions_api::{StartedBy, WorkToLose};
 
     use super::*;
+    use crate::app::Mode;
     use crate::live::tests::{outside, session_at, snapshot, terminal};
     use komrade_workspaces_api::TreeSearch;
 
@@ -637,6 +644,142 @@ mod tests {
             assert!(said.contains("login") && said.contains("main"), "{said}");
             assert_eq!(press(&mut picker, "q"), [Effect::Close(Choice::Quit)]);
         }
+    }
+
+    fn opened_for(directory: &str) -> Picker {
+        Picker::new(PickerConfiguration {
+            current_worktree: None,
+            home: None,
+            recent: Vec::new(),
+            recent_count: 0,
+            new_session_in: Some(directory.into()),
+            runs_in: RunsIn::Command,
+        })
+    }
+
+    fn lists(picker: &mut Picker, sessions: Vec<Session>) {
+        let terminals = Vec::new();
+        let list = SessionList {
+            sessions,
+            terminals,
+        };
+        picker.handle(Input::Sessions(snapshot(list)));
+    }
+
+    #[test]
+    fn a_search_that_i_am_typing_when_the_daemon_turns_out_silent_closes_nothing() {
+        for runs_in in [RunsIn::Command, RunsIn::Lobby] {
+            let mut picker = picker(runs_in);
+            press(&mut picker, "/fix");
+            refuse(&mut picker);
+
+            assert!(press(&mut picker, " session").is_empty());
+
+            assert_eq!(picker.app.query, "fix session");
+            assert!(picker.no_daemon().is_none());
+            picker.handle(Input::Key(Key::Esc));
+            assert!(picker.no_daemon().is_some());
+        }
+    }
+
+    #[test]
+    fn a_new_session_goes_in_no_project_next_door_while_its_own_may_come_in() {
+        let mut picker = opened_for("/git/cruxy/komrade");
+        refuse(&mut picker);
+        lists(&mut picker, vec![session_at("/git/cruxy/hq")]);
+        press(&mut picker, "fix inbox");
+        for search in [TreeSearch::First, TreeSearch::Again] {
+            after(&mut picker, searched(search, &[]));
+            assert!(picker.handle(Input::Key(Key::Enter)).is_empty());
+        }
+
+        let own = &["/git/cruxy/komrade/main"];
+        after(&mut picker, searched(TreeSearch::First, own));
+        let created = picker.handle(Input::Key(Key::Enter));
+
+        assert!(
+            matches!(&created[..], [Effect::Close(Choice::Create { cwd, .. })] if cwd == std::path::Path::new(own[0])),
+            "{created:?}"
+        );
+    }
+
+    #[test]
+    fn the_dialog_goes_on_from_another_worktree_when_its_own_is_gone() {
+        let current = Some("/git/gmq/main".into());
+        for current_worktree in [None, current] {
+            let mut picker = Picker::new(PickerConfiguration {
+                current_worktree,
+                home: None,
+                recent: Vec::new(),
+                recent_count: 0,
+                new_session_in: None,
+                runs_in: RunsIn::Command,
+            });
+            refuse(&mut picker);
+            lists(&mut picker, Vec::new());
+            after(&mut picker, outside(&["/git/gmq/main", LOGIN]));
+
+            press(&mut picker, "nfix inbox");
+            after(&mut picker, outside(&[LOGIN]));
+            let created = picker.handle(Input::Key(Key::Enter));
+
+            let [Effect::Close(Choice::Create { cwd, prompt })] = &created[..] else {
+                panic!("a session starts: {created:?}");
+            };
+            assert_eq!(cwd, std::path::Path::new(LOGIN));
+            assert_eq!(prompt, "fix inbox");
+        }
+    }
+
+    #[test]
+    fn a_restart_of_the_daemon_keeps_the_row_i_am_on_and_the_marks() {
+        let all = &["/git/gmq/a", "/git/gmq/b", "/git/gmq/c"];
+        let mut picker = picker(RunsIn::Command);
+        refuse(&mut picker);
+        lists(&mut picker, Vec::new());
+        after(&mut picker, outside(all));
+        press(&mut picker, "  ");
+
+        after(&mut picker, searched(TreeSearch::First, &[]));
+        assert!(picker.handle(Input::Key(Key::Enter)).is_empty());
+        after(&mut picker, searched(TreeSearch::First, &all[..1]));
+        assert!(picker.handle(Input::Key(Key::Enter)).is_empty());
+        assert!(press(&mut picker, "dy").is_empty(), "not all are listed");
+        after(&mut picker, outside(all));
+
+        assert_eq!(picker.app.marked_count(), 2);
+        let opened = picker.handle(Input::Key(Key::Enter));
+        let third = Choice::OpenWorktree("/git/gmq/c".into());
+        assert_eq!(opened, [Effect::Close(third)]);
+
+        after(&mut picker, searched(TreeSearch::First, &[]));
+        after(&mut picker, outside(&all[1..2]));
+        assert_eq!(picker.app.marked_count(), 1);
+        assert!(picker.app.selected_row().is_some(), "it did not come back");
+    }
+
+    #[test]
+    fn a_session_that_was_made_and_did_not_open_is_opened_and_not_made_again() {
+        let mut picker = with_a_session();
+        press(&mut picker, "nfix inbox");
+        let created = picker.handle(Input::Key(Key::Enter));
+        assert!(matches!(
+            created[..],
+            [Effect::Close(Choice::Create { .. })]
+        ));
+
+        let made = session_at("/git/gmq/fix-inbox");
+        picker.made(made.clone(), "no tmux client".to_owned());
+        assert_eq!(picker.app.status.as_deref(), Some("no tmux client"));
+        let opened = picker.handle(Input::Key(Key::Enter));
+        assert_eq!(opened, [Effect::Close(Choice::Open(made))]);
+
+        press(&mut picker, " again");
+        let other = picker.handle(Input::Key(Key::Enter));
+        assert!(
+            matches!(&other[..], [Effect::Close(Choice::Create { prompt, .. })] if prompt == "fix inbox again"),
+            "{other:?}"
+        );
     }
 
     #[cfg(feature = "ui")]

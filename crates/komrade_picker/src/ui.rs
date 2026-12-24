@@ -104,7 +104,9 @@ impl App {
             Mode::ConfirmByName { action, typed } => {
                 self.render_confirm_by_name(frame, action, typed);
             }
-            Mode::Create { place, input, .. } => self.render_dialog(frame, place, input),
+            Mode::Create {
+                place, input, made, ..
+            } => self.render_dialog(frame, place, input, made.as_ref()),
             Mode::Normal | Mode::Search => {}
         }
     }
@@ -135,7 +137,7 @@ impl App {
             .enumerate()
             .map(|(position, &index)| {
                 let line = self.row_line(self.rows.rows[index], &columns);
-                if position == self.cursor {
+                if Some(position) == self.selected() {
                     ListItem::new(Self::on_highlight(line))
                 } else {
                     ListItem::new(line)
@@ -152,7 +154,7 @@ impl App {
             .highlight_symbol("▌ ");
         let mut state = ListState::default()
             .with_offset(self.list_offset.get())
-            .with_selected(Some(self.cursor));
+            .with_selected(self.selected());
         frame.render_stateful_widget(list, area, &mut state);
         self.list_offset.set(state.offset());
     }
@@ -585,6 +587,7 @@ impl App {
                     ("q", "quit"),
                 ],
                 Mode::Search => &[("type", "filter"), ("enter", "done"), ("esc", "clear")],
+                Mode::Create { made: Some(_), .. } => &[("enter", "open it")],
                 Mode::Create {
                     place:
                         NewSessionPlace {
@@ -626,9 +629,16 @@ impl App {
         frame.render_widget(Paragraph::new(line), area);
     }
 
-    fn render_dialog(&self, frame: &mut Frame, place: &NewSessionPlace, input: &str) {
+    fn render_dialog(
+        &self,
+        frame: &mut Frame,
+        place: &NewSessionPlace,
+        input: &str,
+        made: Option<&Session>,
+    ) {
         let label = &place.label;
         let (says, style) = match place.standing {
+            _ if made.is_some() => (" it was made; enter opens it", Self::dim()),
             Standing::There => (
                 " becomes the branch name and the worktree directory",
                 Self::dim(),

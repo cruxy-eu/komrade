@@ -326,6 +326,8 @@ impl Group {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Here {
     pub current_worktree: Option<PathBuf>,
+    /// It was listed, and is gone since: nothing starts next to it.
+    pub is_current_gone: bool,
     pub home: Option<PathBuf>,
 }
 
@@ -430,7 +432,9 @@ impl Rows {
         let current_group = current_worktree.map(|current| Self::group_path(current, projects));
         if let (Some(parent), Some(current)) = (&current_group, current_worktree) {
             let group = builder.group(parent.clone(), projects);
-            builder.offer_create_from(group, current, CreateFromRank::Current);
+            if !here.is_current_gone {
+                builder.offer_create_from(group, current, CreateFromRank::Current);
+            }
         }
 
         for (index, worktree) in worktrees.iter().enumerate() {
@@ -560,23 +564,16 @@ impl Rows {
             .unwrap_or_else(|| path.parent().map(Path::to_path_buf).unwrap_or_default())
     }
 
-    /// The group a new session started in `dir` goes to: the project at
-    /// `dir`, or the group `dir` would be listed in.
-    pub(crate) fn group_at(&self, dir: &Path) -> Option<usize> {
-        let listed = |path: &Path| {
-            self.groups
-                .iter()
-                .position(|group| !group.is_recent && !group.is_tmux && group.path == path)
-        };
-        listed(dir).or_else(|| listed(&Self::group_path(dir, &self.projects)))
+    /// The group of the project at `dir`, or of the worktrees right below it.
+    pub(crate) fn group_at(&self, dir: &Path) -> Option<&Group> {
+        self.groups
+            .iter()
+            .find(|group| !group.is_recent && !group.is_tmux && group.path == dir)
     }
 
     /// The group that the worktree at `path` is, or would be, listed in.
     pub(crate) fn group_of(&self, path: &Path) -> Option<&Group> {
-        let of = Self::group_path(path, &self.projects);
-        self.groups
-            .iter()
-            .find(|group| !group.is_recent && !group.is_tmux && group.path == of)
+        self.group_at(&Self::group_path(path, &self.projects))
     }
 
     /// What `path` is called under each name of the project containing
@@ -638,6 +635,7 @@ mod tests {
     fn at(current_worktree: &str) -> Here {
         Here {
             current_worktree: Some(PathBuf::from(current_worktree)),
+            is_current_gone: false,
             home: None,
         }
     }

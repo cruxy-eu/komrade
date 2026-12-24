@@ -509,10 +509,18 @@ async fn a_discovered_worktree_is_adopted_and_followers_hear_of_it() {
         .await
         .expect("answered")
         .expect("adopted");
-    let Ok(StreamMessage::Change(change)) = stream.next().await else {
-        panic!("no change");
+    let hears_all = async {
+        while followed.factories[0].contents.workspaces.is_empty()
+            || followed.search != TreeSearch::Done
+        {
+            let Ok(StreamMessage::Change(change)) = stream.next().await else {
+                panic!("no change");
+            };
+            followed.apply(change.change);
+        }
     };
-    followed.apply(change.change);
+    let heard = tokio::time::timeout(LONG_ENOUGH, hears_all).await;
+    heard.expect("followers hear of it, and of the end of the search");
 
     assert_eq!(discovered.len(), 1);
     assert_eq!(discovered[0].worktree.kind, WorktreeKind::Clone);

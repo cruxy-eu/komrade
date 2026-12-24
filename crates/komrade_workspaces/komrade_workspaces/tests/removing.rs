@@ -188,10 +188,11 @@ fn looks_through(hub: &mut Workspaces, read: Input, links: &[(&str, &str)]) -> V
 }
 
 fn answered(outputs: &[Output]) -> &Answer {
-    match outputs {
-        [Output::Answer { answer, .. }, ..] => answer,
-        other => panic!("no answer: {other:?}"),
-    }
+    let answers = outputs.iter().find_map(|output| match output {
+        Output::Answer { answer, .. } => Some(answer),
+        _ => None,
+    });
+    answers.unwrap_or_else(|| panic!("no answer: {outputs:?}"))
 }
 
 fn refused(outputs: &[Output]) -> &RemoveCheckoutError {

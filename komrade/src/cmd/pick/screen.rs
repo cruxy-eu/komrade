@@ -6,6 +6,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use komrade_picker::{Choice, Effect, Input, Picker, ui};
+use komrade_sessions_client::Session;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event};
 use tokio::runtime::Handle;
@@ -20,6 +21,14 @@ const KEY_WAIT: Duration = Duration::from_millis(100);
 /// How long the screen of a tmux session is shown before it is read again.
 const PREVIEW_INTERVAL: Duration = Duration::from_secs(1);
 
+/// Drops what was typed so far: it was meant for no picker.
+fn forget_typed() -> io::Result<()> {
+    while event::poll(Duration::ZERO)? {
+        event::read()?;
+    }
+    Ok(())
+}
+
 /// An open picker. It follows the daemon for as long as it is held, also while what I chose is carried out.
 pub struct Screen {
     picker: Picker,
@@ -29,6 +38,8 @@ pub struct Screen {
     sender: Sender<Input>,
     /// The tmux session whose screen was asked for last, and when.
     previewed: Option<(String, Instant)>,
+    /// Whether keys may wait that I typed while no picker was there to see.
+    was_away: bool,
 }
 
 impl Screen {
@@ -41,13 +52,18 @@ impl Screen {
             daemon,
             sender,
             previewed: None,
+            was_away: false,
         }
     }
 
     /// Takes over the terminal until I pick something or quit.
     pub fn choose(&mut self) -> io::Result<Choice> {
         let mut terminal = ratatui::init();
-        let choice = self.until_closed(&mut terminal);
+        let forgotten = match std::mem::replace(&mut self.was_away, true) {
+            true => forget_typed(),
+            false => Ok(()),
+        };
+        let choice = forgotten.and_then(|()| self.until_closed(&mut terminal));
         ratatui::restore();
         choice
     }
@@ -55,6 +71,11 @@ impl Screen {
     /// What I chose failed, for this reason, which it says when it is there [again](Self::choose).
     pub fn failed(&mut self, reason: String) {
         self.picker.failed(reason);
+    }
+
+    /// The session that I described was made, and did not open for this reason.
+    pub fn made(&mut self, session: Session, reason: String) {
+        self.picker.made(session, reason);
     }
 
     fn until_closed(&mut self, terminal: &mut DefaultTerminal) -> io::Result<Choice> {

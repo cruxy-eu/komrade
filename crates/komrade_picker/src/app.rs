@@ -197,6 +197,8 @@ pub(crate) enum Mode {
         /// Whether esc quits the picker instead of closing the dialog:
         /// when the picker was opened for the dialog.
         quit_on_esc: bool,
+        /// The session that was made for this text, and did not open.
+        made: Option<Session>,
     },
     /// Asking before `Action` runs.
     Confirm(Action),
@@ -210,6 +212,22 @@ pub(crate) enum Mode {
         action: Action,
         typed: String,
     },
+}
+
+impl Mode {
+    /// Whether keys go to something that I opened or am asked, and not to the list: then none of them closes the
+    /// picker or opens a shell because of what the daemon says or does not say.
+    pub(crate) fn takes_the_keys(&self) -> bool {
+        match self {
+            Mode::Normal => false,
+            Mode::Search
+            | Mode::Create { .. }
+            | Mode::Confirm(_)
+            | Mode::ConfirmAll(_)
+            | Mode::ConfirmNotChecked(_)
+            | Mode::ConfirmByName { .. } => true,
+        }
+    }
 }
 
 /// Where a new session goes. It belongs to the dialog: what is listed may change under it, and what is typed then still
@@ -271,6 +289,10 @@ pub(crate) struct App {
     pub(crate) rows: Rows,
     pub(crate) visible: Vec<usize>,
     pub(crate) cursor: usize,
+    /// The row that the cursor was on, and whether among what was opened last, while it is not listed and may come
+    /// back: until then no row is selected.
+    awaited: Option<(RowKey, bool)>,
+    was_current_listed: bool,
     /// The first row the list showed when it was last drawn, so the list
     /// only scrolls when the cursor leaves what is on screen.
     pub(crate) list_offset: Cell<usize>,
@@ -314,6 +336,8 @@ impl App {
             rows: Rows::build(&[], &[], &[], &[], &[], 0, &here),
             visible: Vec::new(),
             cursor: 0,
+            awaited: None,
+            was_current_listed: false,
             list_offset: Cell::new(0),
             marked: Vec::new(),
             marked_as_merged: Vec::new(),
@@ -347,6 +371,7 @@ impl App {
             place,
             input: String::new(),
             quit_on_esc: true,
+            made: None,
         };
         self
     }
@@ -358,18 +383,36 @@ impl App {
         self.status = Some(reason);
     }
 
-    /// Show `data`, keeping the selection, the search and an open dialog
-    /// where what they point at is still there.
+    /// The session of the open dialog was made, and did not open for this
+    /// reason: enter opens it, and makes no other one for the same text.
+    pub(crate) fn made(&mut self, session: Session, reason: String) {
+        if let Mode::Create { made, .. } = &mut self.mode {
+            *made = Some(session);
+        }
+        self.failed(reason);
+    }
+
+    /// Show `data`, keeping the selection, the marks, the search and an open
+    /// dialog where what they point at is still there, or may come back.
     pub(crate) fn set_data(&mut self, data: PickerData) {
-        let selected = self
-            .selected_row()
-            .map(|row| (self.key_of(row), self.is_recent(row)));
+        let selected = self.awaited.take().or_else(|| {
+            let row = self.selected_row()?;
+            Some((self.key_of(row), self.is_recent(row)))
+        });
 
         self.sessions = data.sessions;
         self.worktrees = data.worktrees;
         self.tmux_sessions = data.tmux_sessions;
         self.terminals = data.terminals;
         self.listing = data.listing;
+        let is_whole = self.listing == Listing::Whole;
+        let current = self.here.current_worktree.as_deref();
+        if current.is_some_and(|path| self.is_listed(path)) {
+            self.was_current_listed = true;
+            self.here.is_current_gone = false;
+        } else if is_whole {
+            self.here.is_current_gone = self.was_current_listed;
+        }
         self.rows = Rows::build(
             &self.sessions,
             &self.worktrees,
@@ -380,22 +423,29 @@ impl App {
             &self.here,
         );
         self.refilter();
-        let keys: Vec<RowKey> = self.rows.rows.iter().map(|row| self.key_of(*row)).collect();
-        self.marked.retain(|key| keys.contains(key));
-        self.marked_as_merged.retain(|key| keys.contains(key));
+        if is_whole {
+            let keys = self.listed_keys();
+            self.marked.retain(|key| keys.contains(key));
+            self.marked_as_merged.retain(|key| keys.contains(key));
+        }
 
-        let found = selected.and_then(|(key, recent)| {
+        let found = selected.as_ref().and_then(|(key, recent)| {
             self.visible.iter().position(|&index| {
                 let row = self.rows.rows[index];
-                self.is_recent(row) == recent && self.key_of(row) == key
+                self.is_recent(row) == *recent && self.key_of(row) == *key
             })
         });
+        let was_on_work = matches!(
+            &selected,
+            Some((RowKey::Session(_) | RowKey::Worktree(_), _))
+        );
         let is_on_work = found.is_some_and(|cursor| {
             let row = self.rows.rows[self.visible[cursor]];
             matches!(row, Row::Session { .. } | Row::Worktree { .. })
         });
         match found {
             Some(cursor) if self.is_used || is_on_work => self.cursor = cursor,
+            None if !is_whole && (self.is_used || was_on_work) => self.awaited = selected,
             // Worktrees come in after the first read too.
             _ if !self.is_used => {
                 self.cursor = self
@@ -418,14 +468,27 @@ impl App {
 
     /// `place` as what is listed now says it is.
     fn placed(&self, mut place: NewSessionPlace) -> NewSessionPlace {
+        let is_whole = self.listing == Listing::Whole;
         if let Some(dir) = &place.opened_for {
-            let group = self.rows.group_at(dir);
-            let from = group.and_then(|group| self.rows.groups[group].create_from.clone());
+            let is_current = self.here.current_worktree.as_ref() == Some(dir);
+            // The directory above may be that of another project, as long as its own may still come in.
+            let around = || (is_whole || is_current).then(|| self.rows.group_of(dir));
+            let group = self.rows.group_at(dir).or_else(|| around().flatten());
+            let from = group.and_then(|group| group.create_from.clone());
             place.from = from.or(place.from);
         }
-        let is_whole = self.listing == Listing::Whole;
         if is_whole && place.from.is_some() {
             place.opened_for = None;
+        }
+        if let Some(from) = &place.from
+            && is_whole
+            && !self.is_there(from)
+        {
+            // Another worktree of its group does as well.
+            let group = self.rows.group_of(from);
+            place.from = group
+                .and_then(|group| group.create_from.clone())
+                .or(place.from);
         }
         place.standing = match &place.from {
             Some(from) if !is_whole || self.is_there(from) => Standing::There,
@@ -445,12 +508,20 @@ impl App {
 
     /// Whether a session can start next to the worktree at `path`.
     fn is_there(&self, path: &Path) -> bool {
+        let is_current = self.here.current_worktree.as_deref() == Some(path);
+        is_current && !self.here.is_current_gone || self.is_listed(path)
+    }
+
+    /// Whether there is a worktree at `path`, as far as the list says.
+    fn is_listed(&self, path: &Path) -> bool {
         let session = |entry: &PickerSession| {
             entry.session.directory == path && entry.directory == Directory::Present
         };
-        self.here.current_worktree.as_deref() == Some(path)
-            || self.worktree_at(path).is_some()
-            || self.sessions.iter().any(session)
+        self.worktree_at(path).is_some() || self.sessions.iter().any(session)
+    }
+
+    fn listed_keys(&self) -> Vec<RowKey> {
+        self.rows.rows.iter().map(|row| self.key_of(*row)).collect()
     }
 
     fn key_of(&self, row: Row) -> RowKey {
@@ -707,8 +778,8 @@ impl App {
         match key {
             Key::Char('j') | Key::Down => self.move_cursor(1),
             Key::Char('k') | Key::Up => self.move_cursor(-1),
-            Key::Char('g') => self.cursor = 0,
-            Key::Char('G') => self.cursor = self.visible.len().saturating_sub(1),
+            Key::Char('g') => self.move_cursor(isize::MIN),
+            Key::Char('G') => self.move_cursor(isize::MAX),
             Key::Char('/') => self.mode = Mode::Search,
             Key::Char('n') | Key::Char('i') => self.open_create(),
             Key::Char(' ') => self.toggle_mark(),
@@ -717,6 +788,9 @@ impl App {
             Key::Char('d') => self.open_action(Self::delete_action),
             Key::Char('D') => self.open_action(Self::force_delete_action),
             Key::Char('m') => self.say_no_merging(),
+            Key::Enter if self.awaited.is_some() => {
+                self.status = Some("the row you were on is still looked for".to_string());
+            }
             Key::Enter => return self.activate(),
             Key::Esc if !self.marked.is_empty() => self.unmark_all(),
             Key::Char('q') | Key::Esc => return Some(Choice::Quit),
@@ -844,6 +918,15 @@ impl App {
                 }
                 Err(Refusal::NotApplicable) => {}
             }
+            return;
+        }
+        let listed = self.listed_keys();
+        let missing = self.marked.iter().filter(|key| !listed.contains(key));
+        let missing = missing.count();
+        if missing > 0 {
+            self.status = Some(format!(
+                "{missing} of the marked rows are still looked for; esc unmarks all"
+            ));
             return;
         }
         let rows = self.rows.rows.iter();
@@ -1084,6 +1167,7 @@ impl App {
                 },
                 input: String::new(),
                 quit_on_esc: false,
+                made: None,
             };
         } else {
             self.status = Some("no usable worktree in this group to start from".to_string());
@@ -1093,16 +1177,19 @@ impl App {
     fn handle_search(&mut self, key: Key) {
         match key {
             Key::Esc => {
+                self.awaited = None;
                 self.query.clear();
                 self.mode = Mode::Normal;
                 self.refilter();
             }
             Key::Enter => self.mode = Mode::Normal,
             Key::Backspace => {
+                self.awaited = None;
                 self.query.pop();
                 self.refilter();
             }
             Key::Char(c) => {
+                self.awaited = None;
                 self.query.push(c);
                 self.refilter();
             }
@@ -1115,6 +1202,7 @@ impl App {
             place,
             input,
             quit_on_esc,
+            made,
         } = &mut self.mode
         else {
             return None;
@@ -1126,6 +1214,7 @@ impl App {
                 self.mode = Mode::Normal;
                 None
             }
+            Key::Enter if made.is_some() => made.clone().map(Choice::Open),
             Key::Enter => {
                 let prompt = input.trim().to_string();
                 if prompt.is_empty() {
@@ -1145,10 +1234,12 @@ impl App {
                 Some(Choice::Create { cwd, prompt })
             }
             Key::Backspace => {
+                *made = None;
                 input.pop();
                 None
             }
             Key::Char(c) => {
+                *made = None;
                 input.push(c);
                 None
             }
@@ -1184,13 +1275,19 @@ impl App {
         if self.visible.is_empty() {
             return;
         }
+        self.awaited = None;
         let last = self.visible.len() as isize - 1;
-        self.cursor = (self.cursor as isize + delta).clamp(0, last) as usize;
+        self.cursor = (self.cursor as isize).saturating_add(delta).clamp(0, last) as usize;
+    }
+
+    /// Where the cursor is, when the row that it was put on is listed.
+    pub(crate) fn selected(&self) -> Option<usize> {
+        self.awaited.is_none().then_some(self.cursor)
     }
 
     pub(crate) fn selected_row(&self) -> Option<Row> {
         self.visible
-            .get(self.cursor)
+            .get(self.selected()?)
             .map(|&index| self.rows.rows[index])
     }
 
@@ -1290,6 +1387,7 @@ mod tests {
     fn here() -> Here {
         Here {
             current_worktree: Some(PathBuf::from("/repos/alpha/main")),
+            is_current_gone: false,
             home: None,
         }
     }

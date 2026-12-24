@@ -16,8 +16,8 @@ use komrade_dirs::KomradeDirs;
 use komrade_machine::prelude::*;
 use komrade_picker::{Choice, Picker, PickerConfiguration, PickerRecent, RunsIn};
 use komrade_sessions_client::{
-    OpenTerminal, SessionId, StartSessionInWorktree, StartShell, StartTerminal, TerminalName,
-    TerminalOf,
+    OpenTerminal, Session, SessionId, StartSessionInWorktree, StartShell, StartTerminal,
+    TerminalName, TerminalOf,
 };
 
 use crate::cmd::CmdError;
@@ -65,7 +65,28 @@ async fn pick_in(args: PickArgs, runs_in: RunsIn) -> Result<(), CmdError> {
         }
         match picking.carry_out(choice).await {
             Ok(()) => return Ok(()),
-            Err(error) => screen.failed(error.to_string()),
+            Err(NotDone::Failed { reason }) => screen.failed(reason),
+            Err(NotDone::NotOpened { session, reason }) => screen.made(*session, reason),
+        }
+    }
+}
+
+/// Why what I chose did not happen.
+enum NotDone {
+    Failed {
+        reason: String,
+    },
+    /// A new session was made, and is there.
+    NotOpened {
+        session: Box<Session>,
+        reason: String,
+    },
+}
+
+impl NotDone {
+    fn failed(error: Exn<CmdError>) -> Self {
+        Self::Failed {
+            reason: error.to_string(),
         }
     }
 }
@@ -110,11 +131,11 @@ impl Picking {
         })
     }
 
-    async fn carry_out(&self, choice: Choice) -> Result<(), CmdError> {
-        match choice {
+    async fn carry_out(&self, choice: Choice) -> std::result::Result<(), NotDone> {
+        let done = match choice {
             Choice::Quit => Ok(()),
-            Choice::NoDaemon { reason } => bail!(CmdError::failed(reason)),
-            Choice::Shell => bail!(become_shell()),
+            Choice::NoDaemon { reason } => Err(CmdError::failed(reason).into()),
+            Choice::Shell => Err(become_shell().into()),
             Choice::Open(session) => {
                 self.remember(PickerRecent::Worktree(session.directory));
                 self.open_session(session.id).await
@@ -125,31 +146,48 @@ impl Picking {
             }
             Choice::OpenTmux(name) => {
                 self.remember(PickerRecent::Tmux(name.clone()));
-                if !in_tmux() {
-                    return attach(&name);
-                }
-                let name = TerminalName::new(name)
-                    .or_raise(|| CmdError::failed("tmux has no session of that name"))?;
-                self.show(TerminalOf::Terminal { name }).await
+                self.open_terminal(name).await
             }
             Choice::Create { cwd, prompt } => {
-                let start = StartSessionInWorktree {
-                    directory: cwd,
-                    prompt: Some(prompt),
-                    branch: None,
-                };
-                let sessions = self.daemon.patient_sessions();
-                let started = sessions
-                    .start_session_in_worktree(start)
-                    .await
-                    .map_err(|error| self.daemon.unsent(&error))?;
-                let session = match started {
-                    Ok(session) => session,
-                    Err(refused) => bail!(CmdError::failed(refused.to_string())),
-                };
-                self.remember(PickerRecent::Worktree(session.directory));
-                self.open_session(session.id).await
+                let session = self.start(cwd, prompt).await.map_err(NotDone::failed)?;
+                let opened = self.open_session(session.id.clone()).await;
+                return opened.map_err(|error| NotDone::NotOpened {
+                    session: Box::new(session),
+                    reason: error.to_string(),
+                });
             }
+        };
+        done.map_err(NotDone::failed)
+    }
+
+    /// Shows the tmux session `name`, which is no session of komrade's, where I am.
+    async fn open_terminal(&self, name: String) -> Result<(), CmdError> {
+        if !in_tmux() {
+            return attach(&name);
+        }
+        let name = TerminalName::new(name)
+            .or_raise(|| CmdError::failed("tmux has no session of that name"))?;
+        self.show(TerminalOf::Terminal { name }).await
+    }
+
+    /// Starts a session described by `prompt`, in a worktree next to the one at `cwd`.
+    async fn start(&self, cwd: PathBuf, prompt: String) -> Result<Session, CmdError> {
+        let start = StartSessionInWorktree {
+            directory: cwd,
+            prompt: Some(prompt),
+            branch: None,
+        };
+        let sessions = self.daemon.patient_sessions();
+        let started = sessions
+            .start_session_in_worktree(start)
+            .await
+            .map_err(|error| self.daemon.unsent(&error))?;
+        match started {
+            Ok(session) => {
+                self.remember(PickerRecent::Worktree(session.directory.clone()));
+                Ok(session)
+            }
+            Err(refused) => bail!(CmdError::failed(refused.to_string())),
         }
     }
 

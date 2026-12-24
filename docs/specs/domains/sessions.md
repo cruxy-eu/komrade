@@ -147,14 +147,17 @@ It reads no directory, no record and no tmux session itself.
 - **It opens at once, and stays current.**
   Its rows are what the daemon knows at that moment, and rows come, move and go after that: its title says that worktrees are looked for, or looked for again, until [that search](workspaces.md#how-a-worktree-is-found) ends.
   The pull requests and the sizes of the build directories come in after them.
-- **The cursor stays on its row when rows move.**
-  Until I press a key in the list it is on the first session or worktree.
+- **The cursor and the marks stay on their rows when rows move.**
+  When the daemon starts again and does not list them yet, no row is selected and nothing happens to the marked ones, until they are there or the search ended without them.
+  Until I press a key in the list the cursor is on the first session or worktree.
 - **What I type goes where I began to type it.**
   A dialog, a question and the search stay open whatever comes in.
-  When the worktree that a new session was to start next to is gone, the dialog keeps my text and says so.
+  When the worktree that a new session was to start next to is gone, it starts next to another one of its group, and without one the dialog keeps my text and says so.
   A question that comes by itself is answered by `Y` or `esc`, and by nothing that I may be typing.
 - **When what I chose fails, the picker is there again**, as it was, with the reason.
   So it is for a worktree that was still listed and is gone.
+  A session that was made and did not open is opened by the next `enter`, and not made twice.
+  What I typed while no picker was there is dropped.
 - **What the daemon does not say within two seconds is said to be missing**, and the picker goes on waiting for it.
 - **What it has stays when a stream breaks.**
   Its title then says that it may be old, and a line above the keys why, until the daemon is back.
