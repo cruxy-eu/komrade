@@ -172,6 +172,12 @@ fn a_forge_that_is_on_again_is_asked_at_once_and_goes_on_resting_when_nobody_fol
     let at_rest = review.handle(switched(ForgeSwitch::On), scene.at(7));
     let host = Scene::host();
     assert!(!at_rest.contains(&Output::FeedWorks { host: host.clone() }));
-    let asks = Output::AskNow { host };
+    let asks = Output::AskNow { host: host.clone() };
     assert_eq!(at_rest.iter().filter(|it| **it == asks).count(), 1);
+
+    let off = review.handle(switched(ForgeSwitch::Off), scene.at(8));
+    assert!(
+        off.contains(&Output::FeedRests { host }),
+        "what it was asked once goes no further: {off:?}"
+    );
 }

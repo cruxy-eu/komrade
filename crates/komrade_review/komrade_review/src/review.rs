@@ -754,9 +754,8 @@ impl Review {
         }
         match switch {
             ForgeSwitch::Off if !self.is_off(&host) => {
-                if self.followers > 0 {
-                    outputs.push(Output::FeedRests { host: host.clone() });
-                }
+                // At rest too: a round that was asked for once may still have questions to ask.
+                outputs.push(Output::FeedRests { host: host.clone() });
                 self.switched_off.insert(host, now);
             }
             ForgeSwitch::On if self.switched_off.remove(&host).is_some() => {
