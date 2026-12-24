@@ -273,12 +273,14 @@ enum KeptFeedError {
     NotSignedIn,
     AskedToWait { until: DateTime<Utc> },
     Unreachable { reason: String },
+    SwitchedOff,
 }
 
 impl KeptFeedError {
     fn of(error: &FeedError) -> Self {
         match error {
             FeedError::NotSignedIn => Self::NotSignedIn,
+            FeedError::SwitchedOff => Self::SwitchedOff,
             FeedError::AskedToWait { until } => Self::AskedToWait { until: *until },
             FeedError::Unreachable { reason } => Self::Unreachable {
                 reason: reason.clone(),
@@ -289,6 +291,7 @@ impl KeptFeedError {
     fn into_error(self) -> FeedError {
         match self {
             Self::NotSignedIn => FeedError::NotSignedIn,
+            Self::SwitchedOff => FeedError::SwitchedOff,
             Self::AskedToWait { until } => FeedError::AskedToWait { until },
             Self::Unreachable { reason } => FeedError::Unreachable { reason },
         }

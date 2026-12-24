@@ -353,7 +353,9 @@ fn feeds_work_while_someone_follows() {
 
     assert_eq!(
         review.handle(Input::FollowersChanged { followers: 1 }, scene.at(0)),
-        [Output::FeedsWork]
+        [Output::FeedWorks {
+            host: Scene::host()
+        }]
     );
     assert_eq!(
         review.handle(Input::FollowersChanged { followers: 2 }, scene.at(1)),
@@ -361,7 +363,9 @@ fn feeds_work_while_someone_follows() {
     );
     assert_eq!(
         review.handle(Input::FollowersChanged { followers: 0 }, scene.at(2)),
-        [Output::FeedsRest]
+        [Output::FeedRests {
+            host: Scene::host()
+        }]
     );
 }
 

@@ -103,8 +103,16 @@ pub enum Input {
     MergesFound(MergesFound),
     /// The feed of the forge of `host` could not ask it.
     FeedFailed { host: ForgeHost, error: FeedError },
-    /// How many follow the live stream of review now.
+    /// For how many the feeds work now: those who follow the live stream of review, and the edge itself while it keeps
+    /// review current with nobody looking.
     FollowersChanged { followers: u32 },
+    /// Someone began to look while the feeds worked already, or they are to be brought up to date with nobody looking.
+    BringUpToDate,
+    /// I switched the forge of `host` on or off. It is on until this says otherwise.
+    ForgeSwitched {
+        host: ForgeHost,
+        switch: ForgeSwitch,
+    },
     /// How many follow the stream of one change now, with `unread` as the head that counts: the clients that look
     /// at it.
     ChangeFollowersChanged {
@@ -145,15 +153,32 @@ pub enum Input {
     Requested { id: RequestId, request: Request },
 }
 
+/// Whether review asks a forge anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForgeSwitch {
+    On,
+    /// Nothing is asked of it and nothing is fetched from it, whoever looks or asks. What it last said stays.
+    Off,
+}
+
+/// Where the commits of a head may come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FetchFrom {
+    /// The clone, and otherwise where the head is.
+    Anywhere,
+    /// The clone alone: its forge is switched off.
+    TheCloneAlone,
+}
+
 /// What the edge does, in order, after an input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Output {
     /// Ask the feed of the forge of `host` to bring itself up to date at once.
     AskNow { host: ForgeHost },
-    /// Someone follows review: every feed works.
-    FeedsWork,
-    /// Nobody follows review: every feed rests.
-    FeedsRest,
+    /// The feed of the forge of `host` works: someone follows review, and that forge is on.
+    FeedWorks { host: ForgeHost },
+    /// The feed of the forge of `host` rests: nobody follows review, or that forge is off.
+    FeedRests { host: ForgeHost },
     /// Hand the feed of the forge of `host` the pull requests of that forge that someone looks at:
     /// the whole set, which replaces the one it was handed before.
     LookAt {
@@ -182,6 +207,7 @@ pub enum Output {
     Fetch {
         change: ChangeId,
         head: HeadToFetch,
+        from: FetchFrom,
         count_from: Option<CommitId>,
     },
     /// Keep this root in place of the one that is kept of its forge: what the forge last said, whole,
@@ -232,6 +258,8 @@ pub struct Review {
     known: BTreeMap<ForgeHost, KnownPullRequests>,
     /// How current each forge is, as the last event about it said.
     statuses: BTreeMap<ForgeHost, SourceStatus>,
+    /// The forges that I switched off, each since when.
+    switched_off: BTreeMap<ForgeHost, Timestamp>,
     followers: u32,
     /// How many follow each change that anyone follows, by the head that counts for them.
     change_followers: BTreeMap<(ChangeId, ChangeHead), u32>,
@@ -374,6 +402,7 @@ impl Review {
                 .collect(),
             known,
             config,
+            switched_off: BTreeMap::new(),
             followers: 0,
             change_followers: BTreeMap::new(),
             told: BTreeMap::new(),
@@ -455,13 +484,22 @@ impl Review {
             }
             Input::FollowersChanged { followers } => {
                 if (self.followers > 0) != (followers > 0) {
-                    outputs.push(if followers > 0 {
-                        Output::FeedsWork
-                    } else {
-                        Output::FeedsRest
-                    });
+                    outputs.extend(self.asked_forges().cloned().map(|host| {
+                        if followers > 0 {
+                            Output::FeedWorks { host }
+                        } else {
+                            Output::FeedRests { host }
+                        }
+                    }));
                 }
                 self.followers = followers;
+            }
+            Input::BringUpToDate => {
+                let hosts = self.asked_forges().cloned();
+                outputs.extend(hosts.map(|host| Output::AskNow { host }));
+            }
+            Input::ForgeSwitched { host, switch } => {
+                self.switched(host, switch, now, &mut outputs);
             }
             Input::ChangeFollowersChanged {
                 change,
@@ -517,7 +555,11 @@ impl Review {
                         Request::Refresh { repository } => {
                             let refreshed = self.refresh(repository.clone(), &mut outputs);
                             if refreshed.is_ok() {
-                                self.ask_again_for_missing_files(repository.as_ref());
+                                self.ask_again_for_missing_files(|change| {
+                                    repository
+                                        .as_ref()
+                                        .is_none_or(|repository| change.repository == *repository)
+                                });
                             }
                             Some(Answer::Refreshed(refreshed))
                         }
@@ -688,7 +730,63 @@ impl Review {
         }
     }
 
-    /// The forge of the repository, or every forge, is asked now.
+    /// Every forge that is not switched off.
+    fn asked_forges(&self) -> impl Iterator<Item = &ForgeHost> {
+        let hosts = self.known.keys();
+        hosts.filter(|host| !self.is_off(host))
+    }
+
+    fn is_off(&self, host: &ForgeHost) -> bool {
+        self.switched_off.contains_key(host)
+    }
+
+    /// The forge of `host` is on or off now. One that is on again is asked at once while someone follows review, and
+    /// the commits that were not there of its changes are asked for again.
+    fn switched(
+        &mut self,
+        host: ForgeHost,
+        switch: ForgeSwitch,
+        now: Timestamp,
+        outputs: &mut Vec<Output>,
+    ) {
+        if !self.known.contains_key(&host) {
+            return;
+        }
+        match switch {
+            ForgeSwitch::Off if !self.is_off(&host) => {
+                if self.followers > 0 {
+                    outputs.push(Output::FeedRests { host: host.clone() });
+                }
+                self.switched_off.insert(host, now);
+            }
+            ForgeSwitch::On if self.switched_off.remove(&host).is_some() => {
+                if self.followers > 0 {
+                    outputs.push(Output::FeedWorks { host: host.clone() });
+                }
+                self.ask_again_for_missing_files(|change| {
+                    ForgeHost::of(&change.repository) == host
+                });
+            }
+            ForgeSwitch::On | ForgeSwitch::Off => {}
+        }
+    }
+
+    /// How current what the forge of `host` said is. One that is off is as old as what it last said.
+    fn status(&self, host: &ForgeHost, known: &KnownPullRequests) -> SourceStatus {
+        let Some(switched_off) = self.switched_off.get(host) else {
+            return known.status().clone();
+        };
+        SourceStatus::Old {
+            since: match known.status() {
+                SourceStatus::Waiting => *switched_off,
+                SourceStatus::Current { at } => *at,
+                SourceStatus::Old { since, .. } => *since,
+            },
+            error: FeedError::SwitchedOff,
+        }
+    }
+
+    /// The forge of the repository, or every forge, is asked now, unless it is switched off.
     /// A repository is known while review knows a change of it, and one whose host has no forge asks nobody.
     fn refresh(
         &self,
@@ -705,25 +803,19 @@ impl Review {
                     return Err(RefreshError::UnknownRepository { repository });
                 }
                 let host = ForgeHost::of(&repository);
-                self.known
-                    .contains_key(&host)
-                    .then_some(host)
-                    .into_iter()
-                    .collect()
+                let of_it = self.asked_forges().filter(|asked| **asked == host);
+                of_it.cloned().collect()
             }
-            None => self.known.keys().cloned().collect(),
+            None => self.asked_forges().cloned().collect(),
         };
         outputs.extend(hosts.into_iter().map(|host| Output::AskNow { host }));
         Ok(())
     }
 
-    /// The files that are not there of the followed changes of `repository`, or of every one, are asked for again.
-    fn ask_again_for_missing_files(&mut self, repository: Option<&Repository>) {
+    /// The files that are not there of the followed changes that `are_meant` are asked for again.
+    fn ask_again_for_missing_files(&mut self, are_meant: impl Fn(&ChangeId) -> bool) {
         let followed = self.followed();
-        let asked = |change: &ChangeId| {
-            followed.contains(change)
-                && repository.is_none_or(|repository| change.repository == *repository)
-        };
+        let asked = |change: &ChangeId| followed.contains(change) && are_meant(change);
         self.files.retain(|change, files| {
             !(asked(change) && matches!(files, ChangeFiles::Unavailable { .. }))
         });
@@ -799,11 +891,12 @@ impl Review {
     fn forge_status_events(&mut self) -> Vec<ReviewEvent> {
         let mut events = Vec::new();
         for (host, known) in &self.known {
-            if self.statuses.get(host) != Some(known.status()) {
-                self.statuses.insert(host.clone(), known.status().clone());
+            let status = self.status(host, known);
+            if self.statuses.get(host) != Some(&status) {
+                self.statuses.insert(host.clone(), status.clone());
                 events.push(ReviewEvent::ForgeStatusChanged {
                     host: host.clone(),
-                    status: known.status().clone(),
+                    status,
                 });
             }
         }
@@ -893,6 +986,11 @@ impl Review {
         outputs.push(Output::Fetch {
             change: change.clone(),
             head: wanted,
+            from: if self.is_off(&ForgeHost::of(&change.repository)) {
+                FetchFrom::TheCloneAlone
+            } else {
+                FetchFrom::Anywhere
+            },
             count_from,
         });
     }
@@ -934,6 +1032,8 @@ impl Review {
                 head: local.commit,
                 base,
             },
+            // From the checkout on this machine, whatever its forge is.
+            from: FetchFrom::Anywhere,
             count_from: Some(count_from),
         });
     }
@@ -962,8 +1062,11 @@ impl Review {
     fn follow_up_looks(&mut self, outputs: &mut Vec<Output>) {
         let followed = self.followed();
         for host in self.known.keys() {
+            // One that is off is handed nothing, so that it is asked for them once it is on again.
+            let is_off = self.switched_off.contains_key(host);
             let looked_at: BTreeSet<PullRequestId> = followed
                 .iter()
+                .filter(|_| !is_off)
                 .filter(|change| ForgeHost::of(&change.repository) == *host)
                 .filter_map(|change| self.contents.get(change)?.summary.pull_request.as_ref())
                 .map(PullRequestSummary::id)
@@ -1033,12 +1136,9 @@ impl Review {
             let answer = MergedAt::Merged(merged.clone());
             outputs.push(Output::AnswerMergedAt { id, answer });
         } else if self.known.contains_key(&ForgeHost::of(&change.repository)) {
+            let host = ForgeHost::of(&change.repository);
             self.ask_merged.insert(id, (change.clone(), commit));
-            outputs.push(Output::AskMergedFrom {
-                id,
-                host: ForgeHost::of(&change.repository),
-                branches: vec![change],
-            });
+            self.ask_merged_from(id, host, vec![change], outputs);
         } else {
             let answer = MergedAt::NoForge;
             outputs.push(Output::AnswerMergedAt { id, answer });
@@ -1071,14 +1171,27 @@ impl Review {
         for (host, branches) in by_forge {
             let branches: Vec<ChangeId> = branches.into_iter().collect();
             for asked in branches.chunks(ReviewConfig::CHECKED_AT_ONCE) {
-                outputs.push(Output::AskMergedFrom {
-                    id,
-                    host: host.clone(),
-                    branches: asked.to_vec(),
-                });
+                self.ask_merged_from(id, host.clone(), asked.to_vec(), outputs);
             }
         }
         self.answer_check(id, outputs);
+    }
+
+    /// Asks the forge of `host` what was merged from `branches`, for the one who asked under the number `id`.
+    /// One that is switched off gives no answer.
+    fn ask_merged_from(
+        &mut self,
+        id: RequestId,
+        host: ForgeHost,
+        branches: Vec<ChangeId>,
+        outputs: &mut Vec<Output>,
+    ) {
+        if self.is_off(&host) {
+            let answer = Err(FeedError::SwitchedOff);
+            self.merged_from_answered(id, &host, branches, answer, outputs);
+            return;
+        }
+        outputs.push(Output::AskMergedFrom { id, host, branches });
     }
 
     /// Answers the check of the number `id` once no branch is waited for any more.
@@ -1322,7 +1435,7 @@ impl Review {
         Source {
             id: SourceId::new(host.as_str()),
             title: self.config.forges.get(host).cloned().unwrap_or_default(),
-            status: known.status().clone(),
+            status: self.status(host, known),
         }
     }
 }

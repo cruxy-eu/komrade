@@ -300,6 +300,7 @@ fn the_files_of_a_change_say_how_they_stand_by_their_state_key() {
         (FetchFailure::NotConfigured, "not-configured"),
         (FetchFailure::NoMergeBase, "no-merge-base"),
         (FetchFailure::Failed, "failed"),
+        (FetchFailure::SwitchedOff, "switched-off"),
     ];
     for (reason, word) in reasons {
         assert_eq!(

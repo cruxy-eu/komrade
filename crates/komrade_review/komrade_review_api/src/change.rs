@@ -113,6 +113,8 @@ pub enum FetchFailure {
     NoMergeBase,
     /// Review's clone could not be made, written or read.
     Failed,
+    /// Review's clone does not hold them, and I switched off the forge that does.
+    SwitchedOff,
 }
 
 /// The commits and the files of a change at one head.

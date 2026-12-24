@@ -182,6 +182,7 @@ fn files(files: &ChangeFiles) -> api::ChangeFiles {
                 FetchError::NotConfigured => api::FetchFailure::NotConfigured,
                 FetchError::NoMergeBase => api::FetchFailure::NoMergeBase,
                 FetchError::Failed => api::FetchFailure::Failed,
+                FetchError::SwitchedOff => api::FetchFailure::SwitchedOff,
             },
         },
     }
@@ -263,6 +264,7 @@ fn status(status: &SourceStatus) -> api::SourceStatus {
 fn forge_error(error: &FeedError) -> api::ForgeError {
     match error {
         FeedError::NotSignedIn => api::ForgeError::NotSignedIn,
+        FeedError::SwitchedOff => api::ForgeError::SwitchedOff,
         FeedError::AskedToWait { until } => api::ForgeError::AskedToWait { until: *until },
         FeedError::Unreachable { reason } => api::ForgeError::Unreachable {
             reason: reason.clone(),

@@ -1341,6 +1341,7 @@ fn standing(
         }
         CheckedPullRequest::NotAnswered { error } => MergeStanding::NotKnown(match error {
             ForgeError::NotSignedIn => "komrade is not signed in to its forge".to_string(),
+            ForgeError::SwitchedOff => "asking its forge is switched off".to_string(),
             ForgeError::AskedToWait { until } => {
                 format!("its forge asks to wait until {} UTC", until.format("%H:%M"))
             }

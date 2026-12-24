@@ -23,6 +23,7 @@ pub fn source(source: &Source, now: Timestamp, zone: FixedOffset) -> String {
             let since = at(since);
             match error {
                 ForgeError::NotSignedIn => format!("{title} · not signed in since {since}"),
+                ForgeError::SwitchedOff => format!("{title} · switched off, as of {since}"),
                 ForgeError::AskedToWait { until } => {
                     format!("{title} · asked to wait until {}", at(until))
                 }
@@ -228,6 +229,13 @@ mod tests {
                 },
             }),
             "A forge · unreachable since 09:00: timed out"
+        );
+        assert_eq!(
+            line(SourceStatus::Old {
+                since: nine,
+                error: ForgeError::SwitchedOff,
+            }),
+            "A forge · switched off, as of 09:00"
         );
     }
 

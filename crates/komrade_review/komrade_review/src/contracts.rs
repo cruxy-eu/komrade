@@ -60,6 +60,9 @@ pub enum FeedError {
     AskedToWait { until: Timestamp },
     #[error("the forge cannot be reached: {reason}")]
     Unreachable { reason: String },
+    /// I switched the forge off. No feed says this: review does, which asks it nothing then.
+    #[error("asking the forge is switched off")]
+    SwitchedOff,
 }
 
 /// Review's own clones: one for each repository, which review alone writes, and in which every diff is read.
@@ -74,6 +77,13 @@ pub trait Clones: Send + Sync {
     /// Otherwise the head and its base branch are fetched from the address and the ref that `head` names,
     /// and the head is kept, so it stays readable when its forge moves on.
     fn fetch(
+        &self,
+        head: &HeadToFetch,
+    ) -> impl Future<Output = Result<CommitRange, Exn<FetchError>>> + Send;
+
+    /// Which commits make the change of a head that the clone of its repository holds, compared with its base branch as
+    /// it was last fetched. It reaches no network: with either missing it is [`FetchError::SwitchedOff`].
+    fn held(
         &self,
         head: &HeadToFetch,
     ) -> impl Future<Output = Result<CommitRange, Exn<FetchError>>> + Send;
@@ -119,6 +129,9 @@ pub enum FetchError {
     /// The clone could not be made, written or read.
     #[error("review's clone of the repository could not be used")]
     Failed,
+    /// The clone does not hold the head or its base branch, and I switched off the forge that has them.
+    #[error("the forge to fetch from is switched off")]
+    SwitchedOff,
 }
 
 /// Why the commits and the diff of a range could not be read in review's clone.

@@ -86,6 +86,8 @@ pub enum ForgeError {
     Unreachable {
         reason: String,
     },
+    /// I switched it off, so it is asked nothing. What it said last is as of the moment that it is old since.
+    SwitchedOff,
 }
 
 /// Rows that are listed together, as the ones of one project.

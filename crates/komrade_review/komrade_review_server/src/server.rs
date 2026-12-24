@@ -14,16 +14,16 @@ use komrade_control_server::{
 use komrade_kernel::{Repository, RepositoryCode};
 use komrade_review::{
     Answer, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, FeedError, FeedNews,
-    FetchError, ForgeHost, HeadToFetch, Input, KnownPullRequestsStore, MarkError, MergedAt,
-    MergedBranch, Output, PullRequestFeed, Request, RequestId, Review, ReviewConfig, ReviewEvent,
-    ReviewStores, SinceMark, SourceId,
+    FetchError, FetchFrom, ForgeHost, ForgeSwitch, HeadToFetch, Input, KnownPullRequestsStore,
+    MarkError, MergedAt, MergedBranch, Output, PullRequestFeed, Request, RequestId, Review,
+    ReviewConfig, ReviewEvent, ReviewStores, SinceMark, SourceId,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
     MarkRead, MarkUnread, Refresh, ReviewOperation,
 };
 use komrade_review_inbox::{InboxProjection, RowSource, RowsStated};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::ReviewContext;
 use crate::wire;
@@ -37,6 +37,7 @@ use crate::wire;
 pub struct ReviewServer {
     messages: mpsc::UnboundedSender<Message>,
     live: Arc<Live>,
+    looks: watch::Receiver<Looks>,
 }
 
 /// What review tells without being asked, in the order in which it happened.
@@ -61,6 +62,10 @@ enum Message {
     /// The code of each repository that has one now, for the inbox.
     Codes(BTreeMap<Repository, RepositoryCode>),
     Request(Request, oneshot::Sender<Reply>),
+    /// Whether review is kept current with nobody following it.
+    Upkeep(Upkeep),
+    /// Bring every forge up to date now, for nobody who follows review.
+    BringUpToDate,
     /// How many follow the live state of review now.
     Followers(u32),
     /// How many follow the inbox for one head that counts now.
@@ -78,6 +83,26 @@ enum Message {
     Merges(oneshot::Sender<Vec<MergedBranch>>),
     /// Whether a change was merged at a commit.
     MergedAt(ChangeId, CommitId, oneshot::Sender<MergedAt>),
+}
+
+/// When review keeps itself current: its feeds and its sources of rows work, or rest.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Upkeep {
+    /// Also with nobody following it.
+    Always,
+    /// While somebody follows it.
+    #[default]
+    WhileFollowed,
+    /// Not even then, until somebody [looks](Looks) again: from then on it is as `WhileFollowed`.
+    UntilLookedAt,
+}
+
+/// Who looks at review: those who follow the live state or the inbox for a head.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Looks {
+    pub followers: u32,
+    /// How often somebody began to follow, or asked for a refresh, which a client does when it comes to the front.
+    pub times: u64,
 }
 
 /// The live state of review as it travels, under its revision, and where its changes are published.
@@ -180,11 +205,19 @@ impl ReviewServer {
             counted: BTreeMap::new(),
             followers: 0,
             inbox_followers: BTreeMap::new(),
-            rows_followed_by: 0,
+            works: false,
+            upkeep: Upkeep::default(),
+            looks: watch::Sender::new(Looks::default()),
             messages: messages.downgrade(),
         };
+        let looks = task.looks.subscribe();
         tokio::spawn(task.run(inbox));
-        (Self { messages, live }, ReviewEvents { events })
+        let review = Self {
+            messages,
+            live,
+            looks,
+        };
+        (review, ReviewEvents { events })
     }
 
     /// The inbox for each head that counts, as a kind of subject that the control server mounts.
@@ -225,6 +258,26 @@ impl ReviewServer {
     /// of its repository. It holds none until it is told.
     pub fn state_codes(&self, codes: BTreeMap<Repository, RepositoryCode>) {
         self.send(Message::Codes(codes));
+    }
+
+    /// Has review keep itself current as `upkeep` says from now on.
+    pub fn keep_up(&self, upkeep: Upkeep) {
+        self.send(Message::Upkeep(upkeep));
+    }
+
+    /// Asks every forge that is not switched off now, for nobody in particular.
+    pub fn bring_up_to_date(&self) {
+        self.send(Message::BringUpToDate);
+    }
+
+    /// Switches the forge of `host` on or off. What it last said stays.
+    pub fn switch_forge(&self, host: ForgeHost, switch: ForgeSwitch) {
+        self.send(Message::Input(Input::ForgeSwitched { host, switch }));
+    }
+
+    /// Who looks at review, each time that is another one. It ends with review.
+    pub fn looks(&self) -> watch::Receiver<Looks> {
+        self.looks.clone()
     }
 
     fn send(&self, message: Message) {
@@ -387,8 +440,10 @@ struct Task<C> {
     followers: u32,
     /// How many follow the inbox for each head that counts.
     inbox_followers: BTreeMap<ChangeHead, u32>,
-    /// How many followed either when the sources of rows were last told that someone looks, or that nobody does.
-    rows_followed_by: u32,
+    /// Whether the sources of rows were last told that someone looks.
+    works: bool,
+    upkeep: Upkeep,
+    looks: watch::Sender<Looks>,
     /// Where what the clones answer comes back to this task. The task holds no handle of its own,
     /// so it ends when the last handle of review is gone.
     messages: mpsc::WeakUnboundedSender<Message>,
@@ -424,11 +479,18 @@ impl<C: ReviewContext> Task<C> {
                         for rows in self.context.row_sources().values() {
                             rows.source.read_again().await;
                         }
+                        self.looked_at_again().await;
                     }
                     let id = self.next_request_id();
                     self.pending.insert(id, answer);
                     Input::Requested { id, request }
                 }
+                Message::Upkeep(upkeep) => {
+                    self.upkeep = upkeep;
+                    self.work_or_rest().await;
+                    continue;
+                }
+                Message::BringUpToDate => Input::BringUpToDate,
                 Message::Followers(followers) => {
                     self.followers = followers;
                     self.feeds_followed().await;
@@ -502,7 +564,7 @@ impl<C: ReviewContext> Task<C> {
         }
     }
 
-    /// Tells review whether anyone follows it: the live state, or the inbox for either head.
+    /// Counts who follows review: the live state, or the inbox for either head. Whoever begins to finds it current.
     async fn feeds_followed(&mut self) {
         let followers = self
             .inbox_followers
@@ -510,14 +572,50 @@ impl<C: ReviewContext> Task<C> {
             .fold(self.followers, |all, followers| {
                 all.saturating_add(*followers)
             });
-        let followed_before = std::mem::replace(&mut self.rows_followed_by, followers);
-        for rows in self.context.row_sources().values() {
-            match (followed_before, followers) {
-                (0, 1..) => rows.source.work().await,
-                (1.., 0) => rows.source.rest().await,
-                _ => {}
+        let before = self.looks.borrow().followers;
+        if followers == before {
+            return;
+        }
+        let worked = self.works;
+        self.looks.send_modify(|looks| looks.followers = followers);
+        if followers > before {
+            self.looked_at_again().await;
+        }
+        self.work_or_rest().await;
+        if before == 0 && worked {
+            // The feeds were not told to begin, which has them ask.
+            self.handle(Input::BringUpToDate).await;
+        }
+    }
+
+    /// Somebody looks who did not before: review that was to rest until then works for them.
+    async fn looked_at_again(&mut self) {
+        self.looks.send_modify(|looks| looks.times += 1);
+        if self.upkeep == Upkeep::UntilLookedAt {
+            self.upkeep = Upkeep::WhileFollowed;
+            self.work_or_rest().await;
+        }
+    }
+
+    /// Tells the feeds and the sources of rows to work or to rest, when they do the other.
+    async fn work_or_rest(&mut self) {
+        let followers = self.looks.borrow().followers;
+        let works_for = match self.upkeep {
+            Upkeep::Always => followers.max(1),
+            Upkeep::WhileFollowed => followers,
+            Upkeep::UntilLookedAt => 0,
+        };
+        let works = works_for > 0;
+        if works != std::mem::replace(&mut self.works, works) {
+            for rows in self.context.row_sources().values() {
+                if works {
+                    rows.source.work().await;
+                } else {
+                    rows.source.rest().await;
+                }
             }
         }
+        let followers = works_for;
         self.handle(Input::FollowersChanged { followers }).await;
     }
 
@@ -597,13 +695,13 @@ impl<C: ReviewContext> Task<C> {
                     forge.source.ask_now().await;
                 }
             }
-            Output::FeedsWork => {
-                for forge in context.forges().values() {
+            Output::FeedWorks { host } => {
+                if let Some(forge) = context.forges().get(&host) {
                     forge.source.work().await;
                 }
             }
-            Output::FeedsRest => {
-                for forge in context.forges().values() {
+            Output::FeedRests { host } => {
+                if let Some(forge) = context.forges().get(&host) {
                     forge.source.rest().await;
                 }
             }
@@ -636,6 +734,7 @@ impl<C: ReviewContext> Task<C> {
             Output::Fetch {
                 change,
                 head,
+                from,
                 count_from,
             } => {
                 // The clones fetch and read for as long as it takes, on a task of their own: review goes on.
@@ -643,6 +742,7 @@ impl<C: ReviewContext> Task<C> {
                     let asked = Fetch {
                         change,
                         head,
+                        from,
                         count_from,
                     };
                     tokio::spawn(fetch(Arc::clone(&self.context), asked, messages));
@@ -756,6 +856,7 @@ fn reply(answer: Answer) -> Reply {
 struct Fetch {
     change: ChangeId,
     head: HeadToFetch,
+    from: FetchFrom,
     count_from: Option<CommitId>,
 }
 
@@ -771,6 +872,7 @@ async fn fetch<C: ReviewContext>(
     let Fetch {
         change,
         head,
+        from,
         count_from,
     } = asked;
     let clones = context.clones();
@@ -779,7 +881,11 @@ async fn fetch<C: ReviewContext>(
         head: head.head.clone(),
         error,
     };
-    let input = match clones.fetch(&head).await {
+    let range = match from {
+        FetchFrom::Anywhere => clones.fetch(&head).await,
+        FetchFrom::TheCloneAlone => clones.held(&head).await,
+    };
+    let input = match range {
         Ok(range) => match clones.read(&head.repository, &range).await {
             Ok(diff) => {
                 let counted = match count_from {
@@ -935,7 +1041,13 @@ mod tests {
             changes: SubjectPublisher::new(),
             inboxes: SubjectPublisher::new(),
         });
-        (ReviewServer { messages, live }, task)
+        let (_, looks) = watch::channel(Looks::default());
+        let review = ReviewServer {
+            messages,
+            live,
+            looks,
+        };
+        (review, task)
     }
 
     #[tokio::test]
