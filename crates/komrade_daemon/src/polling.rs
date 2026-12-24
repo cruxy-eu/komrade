@@ -9,8 +9,9 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
+use tokio::time::Instant;
 
-use crate::activity::{Activity, Attention, Before};
+use crate::activity::{Activity, Attention};
 
 /// What the file keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,8 +79,8 @@ impl Polling {
         self.changed.notify_waiters();
     }
 
-    fn became_active(&self, before: Before) {
-        if before.was_stopped {
+    fn became_active(&self, before: Attention) {
+        if before == Attention::Stopped {
             self.keep();
         }
         self.changed.notify_waiters();
@@ -94,6 +95,11 @@ impl Polling {
 
     pub(crate) fn attention(&self) -> Attention {
         self.activity.attention()
+    }
+
+    /// When it was last told to start, unless it was told to stop since.
+    pub(crate) fn started(&self) -> Option<Instant> {
+        self.activity.started()
     }
 
     pub(crate) fn is_idle(&self) -> bool {

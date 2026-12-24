@@ -6,14 +6,6 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-/// What the daemon was when something made it active.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Before {
-    pub(crate) was_idle: bool,
-    /// It had been told to stop.
-    pub(crate) was_stopped: bool,
-}
-
 /// Why the daemon is active, or that it is not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Attention {
@@ -56,20 +48,22 @@ impl Activity {
         }
     }
 
-    /// Be active from now on, because somebody asks for it.
-    pub(crate) fn start(&self) -> Before {
+    /// Be active from now on, because somebody asks for it. What it was before.
+    pub(crate) fn start(&self) -> Attention {
         let before = self.wake();
         self.state().started = Some(Instant::now());
         before
     }
 
-    fn wake(&self) -> Before {
-        let attention = self.attention();
+    fn wake(&self) -> Attention {
+        let before = self.attention();
         self.state().last = Some(Instant::now());
-        Before {
-            was_idle: matches!(attention, Attention::Idle | Attention::Stopped),
-            was_stopped: attention == Attention::Stopped,
-        }
+        before
+    }
+
+    /// When somebody last started it, unless it was stopped since.
+    pub(crate) fn started(&self) -> Option<Instant> {
+        self.state().started
     }
 
     /// Go idle now, also while somebody looks.
@@ -79,8 +73,8 @@ impl Activity {
         state.started = None;
     }
 
-    /// Somebody looks from now on, which makes it active.
-    pub(crate) fn looked_at(&self) -> Before {
+    /// Somebody looks from now on, which makes it active. What it was before.
+    pub(crate) fn looked_at(&self) -> Attention {
         let before = self.wake();
         self.state().is_looked_at = true;
         before
@@ -135,14 +129,14 @@ mod tests {
     async fn idle_once_the_configured_time_has_passed_since_it_started() {
         let activity = Activity::new(IDLE_AFTER, false);
         tokio::time::advance(IDLE_AFTER / 2).await;
-        assert!(!activity.start().was_idle);
+        assert_eq!(activity.start(), Attention::Lingering);
 
         tokio::time::advance(IDLE_AFTER / 2).await;
         assert_eq!(activity.attention(), Attention::Started);
 
         tokio::time::advance(IDLE_AFTER / 2).await;
         assert_eq!(activity.attention(), Attention::Idle);
-        assert!(activity.start().was_idle);
+        assert_eq!(activity.start(), Attention::Idle);
         assert_eq!(activity.attention(), Attention::Started);
     }
 
@@ -195,12 +189,11 @@ mod tests {
         activity.left();
         assert_eq!(activity.attention(), Attention::Stopped);
 
-        let before = activity.looked_at();
-        assert!(before.was_idle && before.was_stopped);
+        assert_eq!(activity.looked_at(), Attention::Stopped);
         assert_eq!(activity.attention(), Attention::LookedAt);
 
         activity.stop();
-        assert!(activity.start().was_stopped);
+        assert_eq!(activity.start(), Attention::Stopped);
         assert_eq!(activity.attention(), Attention::LookedAt);
         assert_eq!(
             Activity::new(IDLE_AFTER, true).attention(),

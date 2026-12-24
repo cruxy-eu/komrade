@@ -522,7 +522,7 @@ Nowhere in review, and in one place of the daemon: after I chose Start polling.
 |---|---|
 | The workspaces and the sessions, as sources of rows | When a workspace or a session changed, and once when it is first followed. Review adds no timer. |
 | GitHub's adapter | On an event that says that I look. It has no timer, and what it holds is as of the last event. |
-| The daemon, after I chose Start polling in the menu bar | It has the forges asked every five minutes, for [`idle_after`](fleet.md#active-and-idle) from then, and only while neither HQ nor the picker is open. |
+| The daemon, after I chose Start polling in the menu bar | It has the forges asked at once and every five minutes, for [`idle_after`](fleet.md#active-and-idle) from then, and only while neither HQ nor the picker is open. |
 | Forgejo's adapter | When its forge tells it, and once when it starts to work. |
 | Review's clones | When a review screen opens on a head they do not have, and ahead of time for a few unread ones, on a delivery. For a branch with no pull request: when its review screen opens, and when I refresh while it is open. |
 | The control plane's pings | As today. They are about the connection, and carry no question. |

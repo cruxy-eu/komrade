@@ -24,6 +24,8 @@ const ASK_FORGES_EVERY: Duration = Duration::from_secs(5 * 60);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Said {
     attention: Attention,
+    /// When it was told to start: each time has the forges asked at once.
+    started: Option<Instant>,
     github: bool,
 }
 
@@ -31,8 +33,13 @@ impl Said {
     fn by(polling: &Polling) -> Self {
         Self {
             attention: polling.attention(),
+            started: polling.started(),
             github: polling.github(),
         }
+    }
+
+    fn is_active(&self) -> bool {
+        !matches!(self.attention, Attention::Idle | Attention::Stopped)
     }
 }
 
@@ -70,12 +77,24 @@ pub(crate) async fn keep_up(polling: Arc<Polling>, mounted: Weak<Mounted>) {
     looks.mark_changed();
     let mut seen_times = 0;
     let mut ask_at = None;
+    let mut before: Option<Said> = None;
     loop {
         let said = Said::by(&polling);
-        match review(&mounted) {
-            Some(review) => carry_out(&review, said),
-            None => return,
+        let Some(told) = review(&mounted) else {
+            return;
+        };
+        carry_out(&told, said);
+        let last_start = before.and_then(|before| before.started);
+        if said.started.is_some() && said.started != last_start {
+            ask_at = None;
+            if before.is_some_and(|before| before.is_active()) {
+                // Feeds that rested ask as they begin to work, and these did not rest.
+                told.bring_up_to_date();
+            }
         }
+        // Nothing of review is held while this waits: it may end.
+        drop(told);
+        before = Some(said);
         // Counted from when it was started, or the last one left after that.
         ask_at = match said.attention {
             Attention::Started => ask_at.or_else(|| Some(Instant::now() + ASK_FORGES_EVERY)),
@@ -142,10 +161,15 @@ mod tests {
     impl Daemon {
         /// One that starts as `told` left the polling.
         fn start(told: impl FnOnce(&Polling)) -> Self {
+            Self::idle_after(IDLE_AFTER, told)
+        }
+
+        /// The same, which goes idle after `idle_after`.
+        fn idle_after(idle_after: Duration, told: impl FnOnce(&Polling)) -> Self {
             let dir = tempfile::tempdir().unwrap();
             let file = dir.path().join("polling.toml");
-            told(&Polling::restore(IDLE_AFTER, file.clone()));
-            let polling = Arc::new(Polling::restore(IDLE_AFTER, file));
+            told(&Polling::restore(idle_after, file.clone()));
+            let polling = Arc::new(Polling::restore(idle_after, file));
             let host = ForgeHost::new(GITHUB).unwrap();
             let rows = MemoryRows::silent();
             let github = MemoryFeed::silent(host.clone());
@@ -285,6 +309,31 @@ mod tests {
             tokio::time::sleep(IDLE_AFTER).await;
             assert_eq!(daemon.github.rounds(), 1);
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn each_start_asks_the_forges_once_at_once_also_when_it_goes_idle_before_the_clock() {
+        let daemon = Daemon::idle_after(ASK_FORGES_EVERY / 2, |_| {});
+        let after = async |time| {
+            tokio::time::sleep(time).await;
+            daemon.github.rounds()
+        };
+        let a_little = Duration::from_secs(1);
+        assert_eq!(after(a_little).await, 1, "as the daemon starts");
+
+        daemon.polling.start();
+        assert_eq!(after(a_little).await, 2, "while it is active");
+        assert_eq!(after(ASK_FORGES_EVERY * 2).await, 2, "idle by then");
+        daemon.polling.start();
+        assert_eq!(after(a_little).await, 3, "from idle");
+        daemon.polling.stop();
+        assert_eq!(after(a_little).await, 3);
+        daemon.polling.start();
+        assert_eq!(after(a_little).await, 4, "after a stop");
+        daemon.opened_by(1);
+        let looked = after(a_little).await;
+        daemon.polling.start();
+        assert_eq!(after(a_little).await, looked + 1, "while somebody looks");
     }
 
     #[tokio::test(start_paused = true)]
