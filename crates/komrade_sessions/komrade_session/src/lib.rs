@@ -23,7 +23,7 @@ mod terminal;
 pub use contracts::{
     AnnounceError, EndTerminalError, ListTerminalsError, LiveTerminal, ReadTerminalError,
     RenameTerminalError, Runs, SendClientsError, SessionStore, SessionStoreError, Show,
-    ShowTerminalError, StartTerminal, StartTerminalError, TerminalWindow, Terminals,
+    ShowTerminalError, StartTerminal, StartTerminalError, StartedBy, TerminalWindow, Terminals,
 };
 pub use komrade_kernel::{SessionId, SessionName, WorkspaceAddress};
 pub use lobby::{Bulletin, Lobby, Shift};
@@ -34,10 +34,10 @@ pub use owner::Owner;
 pub use place::Place;
 pub use session::{Session, SessionBuilder};
 pub use sessions::{
-    Answer, Called, Caller, EndAllError, EndSessionError, EnterLobby, FindSessionError,
-    ForgetSessionsError, FoundTerminal, Input, KeepPlacesError, LiveTerminals, OpenSessionError,
-    OpenShellError, OpenTerminalError, Opened, OpenedShell, OrphanSessionError, Output,
-    PlaceNotKept, RefusedRequest, RenameSessionError, Request, Sessions, SessionsEvent, Sight,
-    StartSession, StartSessionError, TerminalState, Ticket,
+    Answer, Called, Caller, EndAllError, EndSessionError, EndShellsError, EnterLobby,
+    FindSessionError, ForgetSessionsError, FoundTerminal, Input, KeepPlacesError, LiveTerminals,
+    OpenSessionError, OpenShellError, OpenTerminalError, Opened, OpenedShell, OrphanSessionError,
+    Output, PlaceNotKept, RefusedRequest, RenameSessionError, Request, Sessions, SessionsEvent,
+    Sight, StartSession, StartSessionError, TerminalState, Ticket,
 };
 pub use terminal::{ClientName, TerminalName};

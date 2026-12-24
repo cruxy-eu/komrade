@@ -10,8 +10,8 @@ use komrade_kernel::{FactoryName, SessionId, WorkspaceAddress};
 use super::claimed::HeldBack;
 use super::{
     Answer, Consent, Factory, FactoryUnavailable, ForgetWorkspaceError, Kept, Looked, NotReady,
-    Output, RequestId, Step, ToGiveUp, Unknown, Workspaces, WorktreeToRemove, not_removed,
-    take_out_merged, to_ask,
+    Output, RequestId, Step, ToGiveUp, Unknown, Workspaces, WorkspacesEvent, WorktreeToRemove,
+    not_removed, take_out_merged, to_ask,
 };
 use crate::contracts::{
     IfWorkIsLost, LeftBehind, MergedAt, Occupant, ReadOccupantsError, ReadWorktreeError,
@@ -569,14 +569,19 @@ impl Workspaces {
         if let Some(factory) = self.factories.get_mut(&removing.factory) {
             factory.is_cleared = true;
         }
-        let mut outputs = vec![Output::Answer {
-            id,
-            answer: Answer::Removed(Ok(Removed {
-                path: removing.path,
-                merged: removing.merged.map(|(_, pull_request)| pull_request),
-                left,
-            })),
-        }];
+        let mut outputs = vec![
+            Output::Emit(WorkspacesEvent::CheckoutRemoved {
+                path: removing.path.clone(),
+            }),
+            Output::Answer {
+                id,
+                answer: Answer::Removed(Ok(Removed {
+                    path: removing.path,
+                    merged: removing.merged.map(|(_, pull_request)| pull_request),
+                    left,
+                })),
+            },
+        ];
         if removing.what == WhatToRemove::Clone {
             // Its worktrees elsewhere cannot be read any more.
             outputs.extend(self.search_all());

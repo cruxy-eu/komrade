@@ -105,12 +105,22 @@ pub struct AlivePty {
     pub directory: PathBuf,
     /// Whether it says itself that it belongs to that directory, as one does that komrade started.
     pub is_marked: bool,
+    pub started_by: StartedBy,
     /// Whether a terminal client shows it.
     pub attached: bool,
     /// When something last happened in it, in seconds.
     pub last_active: u64,
     /// Its windows, in order.
     pub windows: Vec<AliveWindow>,
+}
+
+/// Who started a PTY session.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StartedBy {
+    Komrade,
+    /// Nothing says that komrade did: I started it by hand, or a komrade did that did not say so yet.
+    #[default]
+    NotKnown,
 }
 
 /// A window of a PTY session that is alive.

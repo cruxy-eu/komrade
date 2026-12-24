@@ -584,7 +584,9 @@ A worktree of a workspace goes with its workspace, and only so.
   The answer then says which sessions ended, and whether some of the files may be gone.
 - **A clone that is gone may leave files behind**, when the disk does not let komrade delete them.
   The answer says what is left and where: a hidden directory next to where the clone was.
+- **A shell that komrade started there ends once the worktree is gone**, and holds nothing back.
 - **A tmux session that I started there by hand goes on**, and holds nothing back.
+  So does a shell that does not say that komrade started it, such as one from before komrade had them say so.
 - **Nothing with a workspace in it is removed**, nor is a clone of which a workspace has a worktree, or one that holds the directory of a factory.
   What counts is where each really is, with every symbolic link followed.
   While the workspaces of a factory with a directory on the machine are not known, nothing is removed.

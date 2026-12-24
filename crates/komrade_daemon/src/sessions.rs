@@ -122,6 +122,14 @@ fn resolved(directory: &Path) -> PathBuf {
         .unwrap_or_else(|_| directory.to_path_buf())
 }
 
+/// `directory`, which is gone, as it was called with the symbolic links above it followed.
+fn resolved_when_gone(directory: &Path) -> PathBuf {
+    match (directory.parent(), directory.file_name()) {
+        (Some(above), Some(name)) => resolved(above).join(name),
+        _ => directory.to_path_buf(),
+    }
+}
+
 impl<C: Context, K: Checkouts> MachineSessions<C, K> {
     /// Next to no workspaces yet, so it removes no worktree.
     pub(crate) fn new(client: Arc<Client<C>>, client_in: ClientIn<C>, checkouts: K) -> Self {
@@ -494,6 +502,16 @@ where
                 })
                 .map_err(shell_not_shown),
         }
+    }
+
+    async fn end_shells(&self, directory: PathBuf) -> Result<(), EndAllError> {
+        let directory = resolved_when_gone(&directory);
+        self.change(move |client| async move { client.end_shells(directory).await })
+            .await
+            .map_err(|reason| EndAllError { reason })?
+            .map_err(|error| EndAllError {
+                reason: error.to_string(),
+            })
     }
 
     async fn read_terminal(
@@ -1187,6 +1205,26 @@ pub(crate) mod tests {
             switched[..2],
             [TMUX, "notes"].map(|name| (PtyName::from(name), CLIENT.to_owned()))
         );
+    }
+
+    #[tokio::test]
+    async fn a_shell_ends_once_its_own_directory_is_gone() {
+        use komrade_machine::PtyBackend;
+
+        let dir = tempfile::tempdir().unwrap();
+        let one = dir.path().canonicalize().unwrap().join("one");
+        let sessions = machine(&dir, MockPtyBackend::new()).await;
+        let started = sessions.start_shell(one.clone()).await.unwrap();
+        let pty = sessions.client.pty().unwrap();
+        std::fs::remove_dir_all(&one).unwrap();
+
+        sessions.end_shells(dir.path().join("other")).await.unwrap();
+        let after_another = pty.alive().unwrap();
+        sessions.end_shells(dir.path().join("one")).await.unwrap();
+
+        let shell = PtyName::from(started.terminal.as_str());
+        assert!(after_another.iter().any(|it| it.name == shell));
+        assert!(pty.alive().unwrap().iter().all(|it| it.name != shell));
     }
 
     #[tokio::test]

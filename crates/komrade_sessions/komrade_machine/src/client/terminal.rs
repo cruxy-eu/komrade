@@ -3,8 +3,9 @@
 use std::path::PathBuf;
 
 use komrade_session::{
-    Answer, ClientName, OpenShellError as ShellRefusal, OpenTerminalError as Refusal, Opened,
-    OpenedShell, ReadTerminalError, Request, SessionId, Sessions, Show, TerminalName, Terminals,
+    Answer, ClientName, EndShellsError as ShellsLeft, OpenShellError as ShellRefusal,
+    OpenTerminalError as Refusal, Opened, OpenedShell, ReadTerminalError, Request, SessionId,
+    Sessions, Show, TerminalName, Terminals,
 };
 
 use crate::client::Context;
@@ -118,6 +119,38 @@ async fn open_shell<C: Context>(
             reason: NotAnswered::other(&answer).reason,
         }),
         Err(error) => Err(OpenShellError::NotAnswered {
+            reason: error.reason,
+        }),
+    }
+}
+
+#[derive(thiserror::Error, Debug)]
+pub enum EndShellsError {
+    #[error("the sessions could not be read: {reason}")]
+    NotLoaded { reason: String },
+    #[error("a shell may still run: {error}")]
+    Refused { error: ShellsLeft },
+    #[error("a shell may still run: {reason}")]
+    NotAnswered { reason: String },
+}
+
+#[tracing::instrument(skip_all)]
+pub(in crate::client) async fn end_shells<C: Context>(
+    ctx: &C,
+    directory: PathBuf,
+) -> Result<(), EndShellsError> {
+    let mut run = Run::load(ctx)
+        .await
+        .map_err(|error| EndShellsError::NotLoaded {
+            reason: error.reason,
+        })?;
+    match run.ask(Request::EndShells { directory }).await {
+        Ok(Answer::ShellsEnded(Ok(()))) => Ok(()),
+        Ok(Answer::ShellsEnded(Err(error))) => Err(EndShellsError::Refused { error }),
+        Ok(answer) => Err(EndShellsError::NotAnswered {
+            reason: NotAnswered::other(&answer).reason,
+        }),
+        Err(error) => Err(EndShellsError::NotAnswered {
             reason: error.reason,
         }),
     }

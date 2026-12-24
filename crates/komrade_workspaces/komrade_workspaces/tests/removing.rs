@@ -255,14 +255,19 @@ fn a_discovered_worktree_goes_once_nothing_would_be_lost_and_nothing_runs_there(
     );
     assert_eq!(
         done,
-        [Output::Answer {
-            id: ID,
-            answer: Answer::Removed(Ok(Removed {
+        [
+            Output::Emit(WorkspacesEvent::CheckoutRemoved {
                 path: "/git/kp/authz".into(),
-                merged: None,
-                left: None,
-            })),
-        }]
+            }),
+            Output::Answer {
+                id: ID,
+                answer: Answer::Removed(Ok(Removed {
+                    path: "/git/kp/authz".into(),
+                    merged: None,
+                    left: None,
+                })),
+            },
+        ]
     );
     let left: Vec<_> = hub.discovered().map(|it| it.worktree.path).collect();
     assert_eq!(left, [PathBuf::from("/git/kp/main")]);
@@ -386,7 +391,7 @@ fn a_whole_clone_goes_only_with_everything_named_that_goes_with_it() {
     );
     assert!(matches!(answered(&done), Answer::Removed(Ok(_))));
     assert!(
-        matches!(done[1..], [Output::Search { .. }]),
+        matches!(done.last(), Some(Output::Search { .. })),
         "its worktree elsewhere is another one now: {done:?}"
     );
 }

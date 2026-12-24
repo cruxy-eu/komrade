@@ -39,7 +39,7 @@ mod open;
 pub use open::{OpenMode, OpenSessionError, OpenSessionOpts, OpenSessionOutput};
 
 mod terminal;
-pub use terminal::{OpenShellError, OpenTerminalError, RunningSession, ShowIn};
+pub use terminal::{EndShellsError, OpenShellError, OpenTerminalError, RunningSession, ShowIn};
 
 mod list;
 pub use list::{ListSessionsError, ListSessionsOpts, ListSessionsOutput, SessionEntry};
@@ -404,6 +404,12 @@ impl<C: Context> Client<C> {
         directory: PathBuf,
     ) -> std::result::Result<komrade_session::OpenedShell, OpenShellError> {
         terminal::start_shell(&self.context, directory).await
+    }
+
+    /// End the shells that komrade started in `directory`, which is gone, and that are no session. One that I started
+    /// there by hand goes on.
+    pub async fn end_shells(&self, directory: PathBuf) -> std::result::Result<(), EndShellsError> {
+        terminal::end_shells(&self.context, directory).await
     }
 
     /// Show my shell in `directory` that is no session, starting one first when there is none.

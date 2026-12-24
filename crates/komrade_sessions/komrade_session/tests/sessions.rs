@@ -1,15 +1,16 @@
 //! The sessions as a state machine, driven by plain calls.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use chrono::{DateTime, FixedOffset, Utc};
 use komrade_session::{
-    Answer, Bulletin, Called, Caller, ClientName, EndSessionError, EnterLobby, FindSessionError,
-    ForgetSessionsError, Input, LiveTerminal, LiveTerminals, Lobby, OpenSessionError,
-    OpenShellError, OpenTerminalError, Opened, OpenedShell, Output, RefusedRequest, Request, Runs,
-    Session, SessionStoreError, Sessions, SessionsEvent, Show, ShowTerminalError, Sight,
-    StartSession, StartSessionError, StartTerminal, StartTerminalError, TerminalName,
-    TerminalState, Ticket,
+    Answer, Bulletin, Called, Caller, ClientName, EndSessionError, EndShellsError, EnterLobby,
+    FindSessionError, ForgetSessionsError, Input, LiveTerminal, LiveTerminals, Lobby,
+    OpenSessionError, OpenShellError, OpenTerminalError, Opened, OpenedShell, Output,
+    RefusedRequest, Request, Runs, Session, SessionStoreError, Sessions, SessionsEvent, Show,
+    ShowTerminalError, Sight, StartSession, StartSessionError, StartTerminal, StartTerminalError,
+    StartedBy, TerminalName, TerminalState, Ticket,
 };
 
 const TICKET: Ticket = Ticket(1);
@@ -1341,6 +1342,69 @@ fn a_shell_that_is_marked_as_the_directory_s_goes_before_one_i_started_there_by_
         [answer(Answer::ShellOpened(Ok(OpenedShell::Ran {
             terminal: name("late"),
         })))]
+    );
+}
+
+#[test]
+fn of_a_directory_that_is_gone_only_the_shells_that_komrade_started_end() {
+    let of_a_session = session("abc123", "main");
+    let terminals = [
+        ("elsewhere", "/work"),
+        ("komrade-lobby", "/work/main"),
+        ("main", "/work/main"),
+        ("one", "/work/main"),
+        ("two", "/work/main"),
+    ];
+    let mut sessions = sessions(&[of_a_session], &[], &[]);
+    let mut live: BTreeMap<_, _> = terminals
+        .map(|(called, directory)| (name(called), LiveTerminal::started_in(directory)))
+        .into();
+    let by_hand = LiveTerminal {
+        started_by: StartedBy::NotKnown,
+        ..LiveTerminal::started_in("/work/main")
+    };
+    live.insert(name("by-hand"), by_hand);
+    let sight = Sight {
+        live: LiveTerminals::Listed(live),
+        ..Sight::default()
+    };
+    sessions.handle(Input::Seen { sight }, now());
+    let ended = Input::Ended {
+        ticket: TICKET,
+        result: Ok(()),
+    };
+
+    let first = ask(
+        &mut sessions,
+        Request::EndShells {
+            directory: "/work/main".into(),
+        },
+    );
+    let second = sessions.handle(ended.clone(), now());
+    let done = sessions.handle(ended, now());
+
+    let ends = |called| Output::End {
+        ticket: TICKET,
+        name: name(called),
+    };
+    assert_eq!(first, [ends("one")]);
+    assert_eq!(second, [ends("two")]);
+    assert_eq!(done, [answer(Answer::ShellsEnded(Ok(())))]);
+}
+
+#[test]
+fn no_shell_ends_while_the_terminals_cannot_be_listed() {
+    let request = Request::EndShells {
+        directory: "/work/main".into(),
+    };
+
+    assert_eq!(
+        ask(&mut not_listed(&[]), request),
+        [answer(Answer::ShellsEnded(Err(
+            EndShellsError::TerminalsNotListed {
+                reason: "tmux crashed".to_owned(),
+            }
+        )))]
     );
 }
 

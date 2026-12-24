@@ -13,7 +13,7 @@ use komrade_kernel::{SessionId, SessionName, WorkspaceAddress};
 
 use crate::contracts::{
     EndTerminalError, LiveTerminal, RenameTerminalError, Runs, SessionStoreError, Show,
-    ShowTerminalError, StartTerminal, StartTerminalError, TerminalWindow,
+    ShowTerminalError, StartTerminal, StartTerminalError, StartedBy, TerminalWindow,
 };
 use crate::lobby::{Bulletin, Lobby};
 use crate::matcher::SessionMatch;
@@ -146,6 +146,12 @@ pub enum Request {
         names: Vec<TerminalName>,
         show: Option<Show>,
     },
+    /// End the shells that komrade started in `directory`, which is gone, and that are no session.
+    /// One that I started there by hand goes on.
+    EndShells {
+        /// Without a symbolic link in it.
+        directory: PathBuf,
+    },
     /// Start a session in a directory.
     Start(Box<StartSession>),
     /// Give a session another name in its place, and its terminal the name that follows.
@@ -277,6 +283,7 @@ pub enum Answer {
     Opened(Result<Opened, OpenSessionError>),
     TerminalOpened(Result<(), OpenTerminalError>),
     ShellOpened(Result<OpenedShell, OpenShellError>),
+    ShellsEnded(Result<(), EndShellsError>),
     Started(Result<Session, StartSessionError>),
     Renamed(Result<Session, RenameSessionError>),
     Ended(Result<Session, EndSessionError>),
@@ -429,6 +436,15 @@ pub enum OpenShellError {
     NotStarted { name: TerminalName, reason: String },
     #[error("the terminal `{name}` could not be shown: {reason}")]
     NotShown { name: TerminalName, reason: String },
+}
+
+/// Why the shells in a directory may still run.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EndShellsError {
+    #[error("the terminals could not be listed to find the shells: {reason}")]
+    TerminalsNotListed { reason: String },
+    #[error("the terminal `{name}` did not end: {reason}")]
+    NotEnded { name: TerminalName, reason: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -600,6 +616,7 @@ enum About {
     OpenShell {
         opened: OpenedShell,
     },
+    EndShells,
     Start {
         session: Session,
     },
@@ -931,6 +948,7 @@ impl Sessions {
                 names,
                 show,
             } => self.open_shell(directory, &names, show),
+            Request::EndShells { directory } => self.end_shells(&directory),
             Request::Start(start) => self.start(*start, now),
             Request::Rename { id, name } => self.rename(&id, name),
             Request::End { id, caller } => self.end(&id, &caller),
@@ -1054,6 +1072,21 @@ impl Sessions {
             About::OpenShell { opened },
             steps.chain(show.map(|how| Step::Show(name, how))),
         ))
+    }
+
+    fn end_shells(&self, directory: &Path) -> Plan {
+        let LiveTerminals::Listed(live) = &self.live else {
+            let reason = self.not_listed().unwrap_or_default();
+            return Plan::answer(Answer::ShellsEnded(Err(
+                EndShellsError::TerminalsNotListed { reason },
+            )));
+        };
+        let shells = live
+            .iter()
+            .filter(|(name, terminal)| terminal.directory == directory && self.is_no_session(name))
+            .filter(|(_, terminal)| terminal.started_by == StartedBy::Komrade);
+        let steps = shells.map(|(name, _)| Step::End(name.clone()));
+        Plan::steps(Pending::of(About::EndShells, steps))
     }
 
     /// The first of `names` that no terminal has, nor a session whose terminal is down: that one would take the new
@@ -1616,6 +1649,7 @@ impl About {
             About::Open { opened } => vec![answer(Answer::Opened(Ok(opened)))],
             About::OpenTerminal { .. } => vec![answer(Answer::TerminalOpened(Ok(())))],
             About::OpenShell { opened } => vec![answer(Answer::ShellOpened(Ok(opened)))],
+            About::EndShells => vec![answer(Answer::ShellsEnded(Ok(())))],
             About::Start { session } => vec![
                 Output::Event(SessionsEvent::SessionStarted {
                     session: session.clone(),
@@ -1686,6 +1720,16 @@ impl About {
                     _ => OpenShellError::NotStarted { name, reason },
                 };
                 vec![answer(Answer::ShellOpened(Err(error)))]
+            }
+            (About::EndShells, step) => {
+                let Step::End(name) = step else {
+                    unreachable!("shells only end");
+                };
+                let name = name.clone();
+                vec![answer(Answer::ShellsEnded(Err(EndShellsError::NotEnded {
+                    name,
+                    reason,
+                })))]
             }
             (About::Open { opened }, Step::Save(_)) => {
                 vec![answer(Answer::Opened(Err(

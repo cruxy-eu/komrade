@@ -8,7 +8,7 @@ use komrade_pty::{AlivePty, ConnectError, Pty, PtyBackend, PtyName};
 use komrade_session::{
     AnnounceError, EndTerminalError, ListTerminalsError, LiveTerminal, ReadTerminalError,
     RenameTerminalError, Runs, SendClientsError, Show, ShowTerminalError, StartTerminal,
-    StartTerminalError, TerminalName, TerminalWindow, Terminals,
+    StartTerminalError, StartedBy, TerminalName, TerminalWindow, Terminals,
 };
 
 /// The terminals of a PTY backend, or none when the machine has no backend.
@@ -48,6 +48,10 @@ fn live_terminal(pty: AlivePty) -> LiveTerminal {
     LiveTerminal {
         directory: pty.directory,
         is_marked: pty.is_marked,
+        started_by: match pty.started_by {
+            komrade_pty::StartedBy::Komrade => StartedBy::Komrade,
+            komrade_pty::StartedBy::NotKnown => StartedBy::NotKnown,
+        },
         attached: pty.attached,
         last_active: pty.last_active,
         windows: pty

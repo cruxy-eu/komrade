@@ -1,6 +1,7 @@
 use crate::{
     AliveError, AlivePty, AliveWindow, AnnounceError, AttachError, ConnectError, KillError, Pty,
-    PtyBackend, PtyName, PtyWindow, RenameError, ScreenError, SpawnError, WindowError, WindowState,
+    PtyBackend, PtyName, PtyWindow, RenameError, ScreenError, SpawnError, StartedBy, WindowError,
+    WindowState,
 };
 use exn::{Result, bail};
 use std::collections::{HashMap, HashSet};
@@ -75,6 +76,8 @@ struct Inner {
     alive: HashSet<PtyName>,
     /// The session of each directory one was started in.
     dirs: HashMap<PathBuf, PtyName>,
+    /// Those that were started through this backend.
+    started: HashSet<PtyName>,
     spawn_errors: HashSet<PtyName>,
     kill_errors: HashSet<PtyName>,
     /// Why the sessions cannot be listed, when they cannot.
@@ -304,6 +307,7 @@ impl PtyBackend for MockPtyBackend {
         }
         inner.alive.insert(name.clone());
         inner.dirs.insert(cwd.to_path_buf(), name.clone());
+        inner.started.insert(name.clone());
         drop(inner);
         Ok(self.handle(name))
     }
@@ -319,6 +323,7 @@ impl PtyBackend for MockPtyBackend {
         }
         inner.alive.insert(name.clone());
         inner.dirs.insert(cwd.to_path_buf(), name.clone());
+        inner.started.insert(name.clone());
         drop(inner);
         Ok(self.handle(name))
     }
@@ -353,6 +358,11 @@ impl PtyBackend for MockPtyBackend {
                     .map(|(directory, _)| directory.clone())
                     .unwrap_or_default(),
                 is_marked: inner.dirs.values().any(|of| of == name),
+                started_by: if inner.started.contains(name) {
+                    StartedBy::Komrade
+                } else {
+                    StartedBy::NotKnown
+                },
                 attached: false,
                 last_active: 0,
                 windows: (0..)
@@ -455,6 +465,9 @@ impl Pty for MockPty {
             if *name == self.name {
                 *name = to.clone();
             }
+        }
+        if inner.started.remove(&self.name) {
+            inner.started.insert(to.clone());
         }
         if let Some(windows) = inner.windows.remove(&self.name) {
             inner.windows.insert(to.clone(), windows);
@@ -604,6 +617,7 @@ mod tests {
                 name: PtyName::new("komrade/fix/claude"),
                 directory: PathBuf::from("/work/fix"),
                 is_marked: true,
+                started_by: StartedBy::NotKnown,
                 attached: false,
                 last_active: 0,
                 windows: Vec::new(),

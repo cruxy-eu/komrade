@@ -385,6 +385,7 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
                 | WorkspacesEvent::WorkspaceRemoved { workspace } => {
                     sessions.workspace_ended(workspace.address);
                 }
+                WorkspacesEvent::CheckoutRemoved { path } => sessions.directory_gone(path),
                 // For whoever tells me of it: its directory is in the tree, and nothing runs there yet.
                 WorkspacesEvent::WorkspacePlaced { .. } => {}
             }

@@ -852,6 +852,8 @@ pub enum WorkspacesEvent {
     WorkspaceArchived { workspace: Workspace },
     /// It is gone, and its name is never used again.
     WorkspaceRemoved { workspace: Workspace },
+    /// A worktree or a whole clone that was no workspace is gone from `path`.
+    CheckoutRemoved { path: PathBuf },
     /// What is known of every factory is `tree` now. It comes before what else followed from the same input.
     ///
     /// It is whole, so one that is missed is made up for by the next. Each has a later `as_of` than the one before.

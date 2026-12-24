@@ -9,7 +9,8 @@ use komrade_session::{
     Answer, Called, Caller, EndAllError, EndTerminalError, FoundTerminal, Input, KeepPlacesError,
     LiveTerminal, LiveTerminals, Lobby, Output, Place, PlaceNotKept, RenameSessionError,
     RenameTerminalError, Request, Runs, Session, SessionName, SessionStoreError, Sessions, Show,
-    Sight, StartSession, StartTerminal, TerminalName, TerminalState, TerminalWindow, Ticket,
+    Sight, StartSession, StartTerminal, StartedBy, TerminalName, TerminalState, TerminalWindow,
+    Ticket,
 };
 
 const TICKET: Ticket = Ticket(1);
@@ -439,6 +440,7 @@ fn a_terminal_that_i_started_says_whether_a_client_shows_it_and_which_windows_it
     let notes = LiveTerminal {
         directory: PathBuf::from("/home/me"),
         is_marked: false,
+        started_by: StartedBy::NotKnown,
         last_active: 0,
         attached: true,
         windows: vec![vim.clone()],

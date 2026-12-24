@@ -245,6 +245,8 @@ Those that are built are described in [the control plane](../architecture/contro
   `open-terminal` and `start-shell` take the one that is there, and start one when none is.
   Of several the daemon takes one that komrade started for that directory, which says so itself, before one that I started there by hand, and of those the one that was active last. So no client needs to know when one was, and the live state does not say it.
   A session that lives in the directory is none of them.
+- **A tmux session that komrade starts says so itself**, for as long as it lives, and one that I started by hand never does.
+  That is what lets komrade end the shell of a [worktree that was removed](workspaces.md), and leave mine alone.
 - **`end-session` sends me to the lobby when I end the session I am in.**
   Whoever asks says which tmux session they are in and how the lobby starts, because the daemon does not know it.
   From anywhere else, nobody is sent there.

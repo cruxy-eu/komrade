@@ -38,6 +38,7 @@ impl<C: Context> TmuxPtyBackend<C> {
             name: name.as_str().to_owned(),
             ..TmuxSession::default()
         };
+        self.say(name, &started.target(), TmuxSession::STARTED, "1");
         self.belongs_to(name, &started.target(), dir);
         TmuxPty::of(&started, ctx)
     }
@@ -47,14 +48,24 @@ impl<C: Context> TmuxPtyBackend<C> {
     /// A session that could not be made to say so is still found by where
     /// it was started, so failing here is not failing to start it.
     fn belongs_to(&self, name: &PtyName, target: &str, dir: &Path) {
+        self.say(
+            name,
+            target,
+            TmuxSession::BELONGS_TO,
+            &dir.to_string_lossy(),
+        );
+    }
+
+    /// Set `option` of the session called `name`, which is at `target`.
+    fn say(&self, name: &PtyName, target: &str, option: &str, value: &str) {
         let said = self
             .client()
-            .set_option(TmuxSession::BELONGS_TO)
+            .set_option(option)
             .target(target)
-            .value(&dir.to_string_lossy())
+            .value(value)
             .execute();
         if let Err(error) = said {
-            tracing::debug!(%name, %error, "could not mark a tmux session with its directory");
+            tracing::debug!(%name, option, %error, "could not mark a tmux session");
         }
     }
 }
@@ -124,6 +135,7 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
                 .map(|session| AlivePty {
                     name: PtyName::new(session.name),
                     is_marked: session.belongs_to.is_some(),
+                    started_by: session.started_by,
                     directory: session.belongs_to.unwrap_or(session.path),
                     attached: session.attached,
                     last_active: session.activity,
@@ -182,6 +194,7 @@ mod tests {
     use super::*;
     use crate::MockContext;
     use crate::client::test_helpers::MockBackend;
+    use komrade_pty::StartedBy;
 
     fn mock_backend(backend: MockBackend) -> TmuxPtyBackend<MockContext> {
         let ctx = Arc::new(MockContext::new(backend));
@@ -194,7 +207,7 @@ mod tests {
     #[test]
     fn every_session_on_the_server_is_alive_in_the_directory_it_belongs_to_with_its_windows() {
         let backend = mock_backend(MockBackend::new().with_stdout(
-            "$1\tfix-login\t1\t/work\t/work/fix-login\t10\t0\tzsh\t1\n\
+            "$1\tfix-login\t1\t/work\t/work/fix-login\t10\t0\tzsh\t1\t1\n\
              $2\tnotes\t0\t/work/notes\t\t5\t0\tzsh\t0\n\
              $2\tnotes\t0\t/work/notes\t\t5\t2\tvim\t1\n",
         ));
@@ -211,6 +224,7 @@ mod tests {
                     name: PtyName::new("fix-login"),
                     directory: "/work/fix-login".into(),
                     is_marked: true,
+                    started_by: StartedBy::Komrade,
                     attached: true,
                     last_active: 10,
                     windows: vec![window(0, "zsh", true)],
@@ -219,6 +233,7 @@ mod tests {
                     name: PtyName::new("notes"),
                     directory: "/work/notes".into(),
                     is_marked: false,
+                    started_by: StartedBy::NotKnown,
                     attached: false,
                     last_active: 5,
                     windows: vec![window(0, "zsh", false), window(2, "vim", true)],
@@ -306,13 +321,17 @@ mod tests {
     }
 
     #[test]
-    fn a_started_session_says_which_directory_it_belongs_to() {
+    fn a_started_session_says_that_komrade_started_it_and_which_directory_it_belongs_to() {
         // tmux takes `$1` for the session with that ID, which is another one.
-        let pty_backend = mock_backend(MockBackend::new().with_responses(vec!["$7\n", ""]));
+        let pty_backend = mock_backend(MockBackend::new().with_responses(vec!["$7\n", "", ""]));
         pty_backend
             .spawn_shell(&PtyName::new("$1"), Path::new("/git/komrade/main"))
             .unwrap();
 
+        assert_eq!(
+            pty_backend.ctx.backend().all_args()[1],
+            ["set-option", "-t", "$7:", "@komrade_started", "1"]
+        );
         assert_eq!(
             pty_backend.ctx.backend().last_args(),
             vec![
@@ -359,6 +378,11 @@ mod tests {
             .unwrap();
 
         assert_eq!(found.name(), &PtyName::new("notes"));
+        assert_eq!(
+            pty_backend.ctx.backend().all_args().len(),
+            2,
+            "nothing says that komrade started it"
+        );
         assert_eq!(
             pty_backend.ctx.backend().last_args(),
             vec![

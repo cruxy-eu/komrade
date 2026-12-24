@@ -29,6 +29,7 @@ enum Told {
     Places(BTreeMap<PathBuf, Place>),
     Start(StartSession),
     Ended(WorkspaceAddress),
+    DirectoryGone(PathBuf),
     Enroll {
         workspace: WorkspaceAddress,
         directory: PathBuf,
@@ -63,6 +64,12 @@ impl SessionsHandle {
     /// `workspace` is no more, or was archived: ends what was started in it since it was vacated.
     pub fn workspace_ended(&self, workspace: WorkspaceAddress) {
         self.tell(Told::Ended(workspace));
+    }
+
+    /// `directory` was removed, and was no workspace's: ends the shells that komrade started there, see
+    /// [`SessionsContext::end_shells`].
+    pub fn directory_gone(&self, directory: PathBuf) {
+        self.tell(Told::DirectoryGone(directory));
     }
 
     /// `directory` is `workspace` from now on, and so are the sessions there: says when that is kept, see
@@ -164,6 +171,12 @@ async fn take<C: SessionsContext>(
                     .await
                 {
                     tracing::warn!(%workspace, %error, "a session of an ended workspace may still run");
+                }
+            }
+            Told::DirectoryGone(directory) => {
+                if let Err(error) = context.end_shells(directory.clone()).await {
+                    let directory = directory.display();
+                    tracing::warn!(%directory, %error, "a shell in a directory that is gone may still run");
                 }
             }
             Told::Vacate {
