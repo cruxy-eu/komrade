@@ -62,7 +62,8 @@ deploy host="":
     services='
         komrade daemon install
         if [ "$(uname)" = Darwin ]; then
-            cargo install --path komrade_menubar
+            # Cargo does not replace the binary of a package with another name: this one was `komrade-menubar`.
+            cargo install --path komrade_menubar --force
             komrade menubar install
         fi
     '
