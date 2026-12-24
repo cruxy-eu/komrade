@@ -1232,6 +1232,24 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn the_shell_of_a_worktree_that_was_made_again_meanwhile_runs_on() {
+        use komrade_machine::PtyBackend;
+
+        let dir = tempfile::tempdir().unwrap();
+        let one = dir.path().canonicalize().unwrap().join("one");
+        let sessions = machine(&dir, MockPtyBackend::new()).await;
+        std::fs::remove_dir_all(&one).unwrap();
+        std::fs::create_dir(&one).unwrap();
+        let started = sessions.start_shell(one.clone()).await.unwrap();
+
+        sessions.end_shells(one).await.unwrap();
+
+        let shell = PtyName::from(started.terminal.as_str());
+        let alive = sessions.client.pty().unwrap().alive().unwrap();
+        assert!(alive.iter().any(|it| it.name == shell));
+    }
+
+    #[tokio::test]
     async fn a_shell_in_a_directory_is_started_once_shown_where_i_say_and_is_no_session() {
         let dir = tempfile::tempdir().unwrap();
         let pty = MockPtyBackend::new().with_client(CLIENT);

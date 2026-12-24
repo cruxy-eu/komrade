@@ -144,6 +144,10 @@ pub(in crate::client) async fn end_shells<C: Context>(
         .map_err(|error| EndShellsError::NotLoaded {
             reason: error.reason,
         })?;
+    // Somebody may have made a worktree there again since, and works in its shell.
+    if directory.symlink_metadata().is_ok() {
+        return Ok(());
+    }
     match run.ask(Request::EndShells { directory }).await {
         Ok(Answer::ShellsEnded(Ok(()))) => Ok(()),
         Ok(Answer::ShellsEnded(Err(error))) => Err(EndShellsError::Refused { error }),
