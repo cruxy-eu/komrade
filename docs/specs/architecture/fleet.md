@@ -88,7 +88,8 @@ What counts is who follows review, whoever opens a change of it, and a refresh, 
 - **An idle daemon rests**, and asks no forge anything by itself.
   It searches the directories of the factories every five minutes all the same, on its own disk: `komrade workspace list` reads that.
 - **Told to stop, it rests at once**, also while HQ is open, until a client is opened, I open another change, I refresh or I start it.
-  That outlives a restart of the daemon.
+  That outlives a restart of the daemon while no client is open.
+  HQ that is open when the daemon starts again opens its streams again by itself, which counts as opening a client and ends the stop.
 - **GitHub can be switched off on its own**: see [a forge that is switched off](../domains/changes.md#a-forge-that-is-switched-off).
 
 It still reconciles, delivers mail and wakes Komrades: those are not reads, and a factory runs by itself while I am away.
