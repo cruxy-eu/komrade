@@ -1251,9 +1251,8 @@ fn one_in_no_factory_that_is_not_known_is_looked_for_once() {
     assert_eq!(hub.outside().collect::<Vec<_>>(), [outside()], "as known");
 }
 
-#[test]
-fn what_a_factory_got_around_it_is_in_no_factory_no_more() {
-    let mut hub = hub_that_looks_outside();
+/// The factories of [`stated`], and `notes` around [`outside`].
+fn stated_with_notes() -> Input {
     let Input::FactoriesStated { mut factories } = stated() else {
         panic!("not the factories");
     };
@@ -1262,8 +1261,48 @@ fn what_a_factory_got_around_it_is_in_no_factory_no_more() {
         directory: Some("/git/notes".into()),
         ..factories[0].clone()
     });
+    Input::FactoriesStated { factories }
+}
 
-    hears(&mut hub, Input::FactoriesStated { factories });
+#[test]
+fn what_a_factory_got_around_it_is_listed_in_none_until_that_one_lists_it() {
+    let path = Path::new("/git/notes/authz");
+    let is_in_none = |hub: &Workspaces| hub.outside().any(|it| it.worktree.path == path);
+    let is_discovered = |hub: &Workspaces| hub.discovered().any(|it| it.worktree.path == path);
+    let loads = || Input::Loaded {
+        factory: "notes".parse().expect("a factory name"),
+        loaded: Ok(KeptWorkspaces::default()),
+    };
+    let finds = || Input::Found {
+        directory: "/git/notes".into(),
+        checkouts: FoundCheckouts {
+            worktrees: vec![outside().worktree],
+            ..FoundCheckouts::default()
+        },
+    };
+    for answers in [[loads(), finds()], [finds(), loads()]] {
+        let mut hub = hub_that_looks_outside();
+
+        hears(&mut hub, stated_with_notes());
+        assert!(is_in_none(&hub), "nothing says yet what is in the factory");
+        hears(&mut hub, stated_with_notes());
+        let [first, second] = answers;
+        hears(&mut hub, first);
+        assert!(is_in_none(&hub) && !is_discovered(&hub));
+        assert_eq!(hub.outside().count(), 1, "once");
+        hears(&mut hub, second);
+
+        assert!(!is_in_none(&hub) && is_discovered(&hub));
+    }
+}
+
+#[test]
+fn what_was_in_a_factory_from_the_start_is_never_listed_in_none() {
+    let mut hub = Workspaces::new(laptop(), BranchNaming::default()).looking_outside();
+    hears(&mut hub, stated_with_notes());
+
+    let found = Ok(vec![outside()]);
+    hears(&mut hub, Input::OutsideFound { found });
 
     assert_eq!(hub.outside().count(), 0);
 }

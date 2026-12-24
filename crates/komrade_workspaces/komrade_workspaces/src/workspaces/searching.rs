@@ -33,6 +33,8 @@ pub(super) enum Outside {
         found: Vec<OutsideWorktree>,
         search: Option<Search>,
         was_searched: bool,
+        /// Those that a factory got around it, which list as in none until that one says what is in it.
+        held: BTreeSet<PathBuf>,
     },
 }
 
@@ -42,7 +44,12 @@ impl Outside {
             found: Vec::new(),
             search: None,
             was_searched: false,
+            held: BTreeSet::new(),
         }
+    }
+
+    pub(super) fn is_held(&self, path: &Path) -> bool {
+        matches!(self, Self::LookedFor { held, .. } if held.contains(path))
     }
 
     pub(super) fn found(&self) -> &[OutsideWorktree] {
@@ -139,6 +146,7 @@ impl Factory {
 impl Workspaces {
     /// Takes `factories` in place of those there were.
     pub(super) fn factories_stated(&mut self, factories: Vec<HubFactory>) -> Vec<Output> {
+        let listed: BTreeSet<_> = self.outside().map(|it| it.worktree.path).collect();
         let names: BTreeSet<_> = factories.iter().map(|it| it.name.clone()).collect();
         self.factories.retain(|name, _| names.contains(name));
         let mut outputs: Vec<_> = factories
@@ -146,6 +154,9 @@ impl Workspaces {
             .filter_map(|factory| self.factory_stated(factory))
             .collect();
 
+        if let Outside::LookedFor { held, .. } = &mut self.outside {
+            *held = listed;
+        }
         let searched = self.searched();
         let is_searched = |path: &Path| searched.iter().any(|it| path.starts_with(it));
         self.found.retain(is_searched);

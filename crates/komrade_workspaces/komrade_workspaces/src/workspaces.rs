@@ -935,17 +935,22 @@ impl Workspaces {
         self
     }
 
-    /// The worktrees below the directory of no factory: they cannot be adopted.
+    /// The worktrees below the directory of no factory: they cannot be adopted. One that a factory got around it since
+    /// is among them until that was searched and what it keeps is known, so that it is always listed somewhere.
     pub fn outside(&self) -> impl Iterator<Item = OutsideWorktree> {
         let searched = self.found.worktrees.iter().map(|worktree| OutsideWorktree {
             worktree: worktree.clone(),
             project: None,
         });
-        let outside = self.outside.found().iter().cloned();
-        outside.chain(searched).filter(|it| {
-            it.worktree.kind != WorktreeKind::HalfMade
-                && self.factory_at(&it.worktree.path).is_none()
-        })
+        let is_in_none = |it: &OutsideWorktree| self.factory_at(&it.worktree.path).is_none();
+        let outside = self.outside.found().iter().filter(move |it| {
+            is_in_none(it)
+                || self.outside.is_held(&it.worktree.path) && !self.is_listed_in(&it.worktree.path)
+        });
+        outside
+            .cloned()
+            .chain(searched.filter(is_in_none))
+            .filter(|it| it.worktree.kind != WorktreeKind::HalfMade)
     }
 
     /// Takes one input, at the moment `now`, and returns everything that follows from it.
@@ -1926,6 +1931,13 @@ impl Workspaces {
                 Some((name, factory, below))
             })
             .min_by_key(|(_, _, below)| below.as_path().components().count())
+    }
+
+    /// Whether the factory around `path` says which worktrees are in it.
+    fn is_listed_in(&self, path: &Path) -> bool {
+        self.factory_at(path).is_some_and(|(_, factory, _)| {
+            factory.searched != Searched::NotYet && factory.loaded().is_some()
+        })
     }
 
     /// The name of the workspace that has the worktree at `path`, also when its record cannot be read: what is in the
