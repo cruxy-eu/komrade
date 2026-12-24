@@ -1,7 +1,7 @@
-//! Whether the daemon was last told to poll at all, and to poll GitHub. Kept in a file, so a daemon that starts again
-//! says the same.
+//! Whether the daemon works, and whether it asks GitHub, as it was last told. Kept in a file, so a daemon that starts
+//! again does the same.
 //!
-//! What was polled left with the overview: this is only what the menu bar item shows and sets.
+//! [`upkeep`](crate::upkeep) has the features do as it says.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,12 +10,12 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
-use crate::activity::Activity;
+use crate::activity::{Activity, Attention, Before};
 
 /// What the file keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 struct Kept {
-    /// Told to stop, and not to start since.
+    /// Told to stop, and not to start since, and nobody began to look.
     #[serde(default)]
     stopped: bool,
     #[serde(default = "Kept::default_github")]
@@ -40,7 +40,7 @@ impl Default for Kept {
 pub(crate) struct Polling {
     activity: Activity,
     github: AtomicBool,
-    /// Told when the daemon stopped or started being idle otherwise than by
+    /// Told when it is active for another reason or idle, otherwise than by
     /// the time that passed, and when GitHub is polled or no longer is.
     changed: Notify,
     file: PathBuf,
@@ -64,24 +64,40 @@ impl Polling {
 
     /// Be active from now on.
     pub(crate) fn start(&self) {
-        let before = self.activity.start();
+        self.became_active(self.activity.start());
+    }
+
+    /// Somebody begins to look, which starts it, and looks until they [`left`](Self::left).
+    pub(crate) fn looked_at(&self) {
+        self.became_active(self.activity.looked_at());
+    }
+
+    /// Nobody looks any more.
+    pub(crate) fn left(&self) {
+        self.activity.left();
+        self.changed.notify_waiters();
+    }
+
+    fn became_active(&self, before: Before) {
         if before.was_stopped {
             self.keep();
         }
-        if before.was_idle {
-            self.changed.notify_waiters();
-        }
+        self.changed.notify_waiters();
     }
 
-    /// Be idle from now on, until it is told to start.
+    /// Be idle from now on, until it is told to start or somebody begins to look.
     pub(crate) fn stop(&self) {
         self.activity.stop();
         self.changed.notify_waiters();
         self.keep();
     }
 
+    pub(crate) fn attention(&self) -> Attention {
+        self.activity.attention()
+    }
+
     pub(crate) fn is_idle(&self) -> bool {
-        self.activity.is_idle()
+        matches!(self.attention(), Attention::Idle | Attention::Stopped)
     }
 
     pub(crate) fn github(&self) -> bool {
@@ -103,7 +119,7 @@ impl Polling {
             // Registered before the check, so a change in between is not missed.
             changed.as_mut().enable();
             // Also before it, so a daemon that goes idle in between is asked again.
-            let idle_at = self.activity.idle_at().filter(|_| !self.is_idle());
+            let idle_at = self.activity.idle_at();
             let now = ask(self);
             if now != seen {
                 return now;
@@ -119,7 +135,7 @@ impl Polling {
 
     fn keep(&self) {
         let kept = Kept {
-            stopped: self.activity.is_stopped(),
+            stopped: self.attention() == Attention::Stopped,
             github: self.github(),
         };
         let written = toml::to_string(&kept)

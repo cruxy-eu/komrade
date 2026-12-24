@@ -825,7 +825,7 @@ A feature of its own would hold two fields.
 - **Its change is the whole health again**, also when the daemon goes idle by itself.
 - **`change-polling` changes one thing of what is polled**, and answers the health after that.
   Its `change` is `start`, `stop`, `enable-github` or `disable-github`: `{ "operation": "change-polling", "change": "stop" }`.
-  What was polled left with the overview, so today it changes what the menu bar item shows and nothing else.
+  `start` and `stop` make the daemon [active or idle](fleet.md#active-and-idle), and the other two switch GitHub [on or off](../domains/changes.md#a-forge-that-is-switched-off).
 
 ## The features
 

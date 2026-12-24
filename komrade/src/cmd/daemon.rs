@@ -229,6 +229,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         bus.clone(),
     )
     .await?
+    .with_upkeep(&ops.health())
     .with_workspace_rows(workspace_rows)
     .with_repo_codes(RepoCodesFile::start(dirs.repo_codes(), projects.codes()))
     .with_projects(projects)

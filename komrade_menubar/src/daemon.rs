@@ -53,8 +53,7 @@ impl From<Activity> for DaemonState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DaemonStatus {
     pub state: DaemonState,
-    /// Whether it asks GitHub for pull requests on its own. `true` when no
-    /// daemon answers.
+    /// Whether it asks GitHub anything. `true` when no daemon answers.
     pub github_polling: bool,
 }
 
@@ -95,13 +94,12 @@ impl From<Health> for DaemonStatus {
 /// What the menu can tell the daemon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
-    /// Be active from now on.
+    /// Keep everything current from now on, with nothing open.
     Start,
-    /// Be idle until it is told to start.
+    /// Rest until it is told to start or HQ or the picker is opened.
     Stop,
-    /// Keep that GitHub is polled. Nothing polls it any more.
     EnableGithub,
-    /// Keep that GitHub is not polled.
+    /// Ask GitHub nothing, also while HQ or the picker is open.
     DisableGithub,
 }
 

@@ -434,7 +434,7 @@ stateDiagram-v2
   - Offline, what the forge [last said](changes.md#known-pull-requests) counts.
     A merge that komrade never heard of refuses.
   - Before it refuses, it asks the forge once, for that branch alone and with a short limit.
-    I caused that question, so it is asked also when polling the forge is switched off.
+    A forge that is [switched off](changes.md#a-forge-that-is-switched-off) is not asked, and gives no answer.
     With no answer it refuses, and says that it could not ask.
     It asks for every worktree side by side, so an end waits five seconds for it at most, and every other start, adoption and end waits behind it.
   - It asks only for a worktree whose own commits are on no remote, and that I did not agree to lose.

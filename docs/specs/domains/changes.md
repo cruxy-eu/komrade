@@ -721,6 +721,19 @@ The app does not know it.
 
 Two things can replace this adapter later, behind the same contract, and nothing in review would change: one that asks at an interval while someone looks, and a bot that listens to GitHub's webhooks.
 
+### A forge that is switched off
+
+I switch GitHub off and on in the menu bar item, and the daemon keeps that over a restart.
+
+- **Review asks a forge that is off nothing at all**, whoever looks: no round, no question about a branch, and no fetch of a head.
+- **What it last said stays**, and the inbox says so: `GitHub · switched off, as of 14:02`.
+- **A change shows its files when review's clone holds its head already**, and says why it has none otherwise.
+- **A refresh reads the worktrees again**, and leaves the forge alone.
+- **Whoever needs to know hears at once that it is off**, as when it gives no answer.
+  Before `M` removes worktrees the session picker says so and asks me.
+  The end of a workspace refuses when only the forge could say that its commits were merged; a merge that review knows of counts.
+- **Switched on, it is asked at once** while the daemon is [active](../architecture/fleet.md#active-and-idle).
+
 ### Forgejo's feed
 
 A Forgejo on the home network reaches the daemon, so it tells.

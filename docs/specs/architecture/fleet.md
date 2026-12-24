@@ -79,12 +79,21 @@ What it does depends on what the [fleet directory](../domains/fleet.md#the-fleet
 
 ### Active and idle
 
-The daemon is active while someone reads it, and idle once nobody has for `[daemon] idle_after`, 15 minutes by default.
-Today nothing counts as reading it since the overview left, so it goes idle that long after it started, or was told to start.
-An idle daemon asks no forge anything.
+The daemon is active while HQ or the picker is open, and for `[daemon] idle_after` after that, 15 minutes by default.
+It is active that long too after it started, or was told to start.
+What counts is who follows review, and a refresh, which HQ also asks for when its window comes to the front.
+
+- **An active daemon keeps everything current, also with nothing open**: it watches git in the worktrees, looks for the ones in no factory, and asks the forges.
+- **An idle daemon rests**, and asks no forge anything by itself.
+  It searches the directories of the factories every five minutes all the same, on its own disk: `komrade workspace list` reads that.
+- **Told to stop, it rests at once**, also while HQ is open, until a client is opened, I refresh or I start it.
+  That outlives a restart of the daemon.
+- **GitHub can be switched off on its own**: see [a forge that is switched off](../domains/changes.md#a-forge-that-is-switched-off).
+
 It still reconciles, delivers mail and wakes Komrades: those are not reads, and a factory runs by itself while I am away.
 The feature `fleet` says whether it is active or idle, and whether it polls GitHub, as [the health of the daemon](control-plane.md#the-health-of-the-daemon), and following that is no read.
-The menu bar item follows the health, and its menu starts and stops the polling.
+The menu bar item follows the health, and its menu starts and stops the polling and switches GitHub off and on.
+The daemon carries that to review, whose rows and forges then work or rest: neither feature names the other.
 In the target it also shows what needs me.
 
 ## tmux

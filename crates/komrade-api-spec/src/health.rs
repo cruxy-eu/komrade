@@ -5,8 +5,7 @@ use serde::{Deserialize, Serialize};
 pub struct HealthResponse {
     pub status: String,
     pub activity: DaemonActivity,
-    /// Whether the daemon was last told to poll GitHub. One that does not
-    /// say was.
+    /// Whether the daemon asks GitHub anything. One that does not say does.
     #[serde(default = "HealthResponse::default_github_polling")]
     pub github_polling: bool,
 }
@@ -17,13 +16,13 @@ impl HealthResponse {
     }
 }
 
-/// What the daemon was last told to be. It does the same in both.
+/// Whether the daemon keeps the worktrees and the pull requests current.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DaemonActivity {
-    /// It started, or was told to start, lately.
+    /// It does: somebody looks, or did or started it lately.
     Active,
-    /// That was a while ago, or it was told to stop.
+    /// It rests: that was a while ago, or it was told to stop.
     Idle,
 }
 

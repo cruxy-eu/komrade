@@ -1,13 +1,12 @@
-//! Whether the daemon counts as active or as idle.
-//!
-//! The daemon looks at nothing by the clock any more, so this is only what the menu bar item shows and sets.
+//! Whether the daemon is active or idle: active while somebody looks and for some time after that or after it was
+//! started, and idle after that and once it is told to stop.
 
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tokio::time::Instant;
 
-/// What the daemon was when it was told to be active.
+/// What the daemon was when something made it active.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Before {
     pub(crate) was_idle: bool,
@@ -15,50 +14,93 @@ pub(crate) struct Before {
     pub(crate) was_stopped: bool,
 }
 
-/// When the daemon was last told to be active.
+/// Why the daemon is active, or that it is not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Attention {
+    /// Somebody looks.
+    LookedAt,
+    /// Nobody does: somebody did, or started it, lately.
+    Started,
+    /// That was a while ago.
+    Idle,
+    /// It was told to stop, and nobody began to look since. Somebody who looked already may still do.
+    Stopped,
+}
+
 pub(crate) struct Activity {
-    /// `None` once told to stop, until it is told to start.
-    started: Mutex<Option<Instant>>,
-    /// How long after that the daemon goes idle.
+    state: Mutex<State>,
+    /// How long the daemon stays active with nobody looking.
     idle_after: Duration,
 }
 
+struct State {
+    is_looked_at: bool,
+    /// When somebody last looked or started it. `None` once told to stop.
+    last: Option<Instant>,
+}
+
 impl Activity {
-    /// Active as of now, unless `stopped`. Idle once `idle_after` has passed.
+    /// Active as of now, unless `stopped`, with nobody looking.
     pub(crate) fn new(idle_after: Duration, stopped: bool) -> Self {
         Self {
-            started: Mutex::new((!stopped).then(Instant::now)),
+            state: Mutex::new(State {
+                is_looked_at: false,
+                last: (!stopped).then(Instant::now),
+            }),
             idle_after,
         }
     }
 
     /// Be active from now on.
     pub(crate) fn start(&self) -> Before {
-        let previous = self.started.lock().unwrap().replace(Instant::now());
+        let attention = self.attention();
+        self.state().last = Some(Instant::now());
         Before {
-            was_idle: previous.is_none_or(|started| started.elapsed() >= self.idle_after),
-            was_stopped: previous.is_none(),
+            was_idle: matches!(attention, Attention::Idle | Attention::Stopped),
+            was_stopped: attention == Attention::Stopped,
         }
     }
 
-    /// Go idle now, until it is started.
+    /// Go idle now, also while somebody looks.
     pub(crate) fn stop(&self) {
-        *self.started.lock().unwrap() = None;
+        self.state().last = None;
     }
 
-    /// Whether it was told to stop and not started since.
-    pub(crate) fn is_stopped(&self) -> bool {
-        self.started.lock().unwrap().is_none()
+    /// Somebody looks from now on, which starts it.
+    pub(crate) fn looked_at(&self) -> Before {
+        let before = self.start();
+        self.state().is_looked_at = true;
+        before
     }
 
-    pub(crate) fn is_idle(&self) -> bool {
-        let started = *self.started.lock().unwrap();
-        started.is_none_or(|started| started.elapsed() >= self.idle_after)
+    /// Nobody looks any more.
+    pub(crate) fn left(&self) {
+        let mut state = self.state();
+        state.is_looked_at = false;
+        // One that was stopped stays so.
+        state.last = state.last.map(|_| Instant::now());
     }
 
-    /// When the daemon goes idle, unless it is started again before that. `None` while it is told to stop.
+    pub(crate) fn attention(&self) -> Attention {
+        let state = self.state();
+        match state.last {
+            None => Attention::Stopped,
+            Some(_) if state.is_looked_at => Attention::LookedAt,
+            Some(last) if last.elapsed() < self.idle_after => Attention::Started,
+            Some(_) => Attention::Idle,
+        }
+    }
+
+    /// When the daemon goes idle by itself, while nothing else happens. `None` when it does not.
     pub(crate) fn idle_at(&self) -> Option<Instant> {
-        (*self.started.lock().unwrap()).map(|started| started + self.idle_after)
+        if self.attention() != Attention::Started {
+            return None;
+        }
+        self.state().last.map(|last| last + self.idle_after)
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -66,34 +108,58 @@ impl Activity {
 mod tests {
     use super::*;
 
+    const IDLE_AFTER: Duration = Duration::from_secs(60);
+
     #[tokio::test(start_paused = true)]
     async fn idle_once_the_configured_time_has_passed_since_it_started() {
-        let activity = Activity::new(Duration::from_secs(60), false);
-        assert!(!activity.is_idle());
-
-        tokio::time::advance(Duration::from_secs(59)).await;
+        let activity = Activity::new(IDLE_AFTER, false);
+        tokio::time::advance(IDLE_AFTER / 2).await;
         assert!(!activity.start().was_idle);
 
-        tokio::time::advance(Duration::from_secs(59)).await;
-        assert!(!activity.is_idle());
+        tokio::time::advance(IDLE_AFTER / 2).await;
+        assert_eq!(activity.attention(), Attention::Started);
 
-        tokio::time::advance(Duration::from_secs(1)).await;
-        assert!(activity.is_idle());
+        tokio::time::advance(IDLE_AFTER / 2).await;
+        assert_eq!(activity.attention(), Attention::Idle);
         assert!(activity.start().was_idle);
-        assert!(!activity.is_idle());
+        assert_eq!(activity.attention(), Attention::Started);
     }
 
     #[tokio::test(start_paused = true)]
-    async fn stopped_is_idle_until_it_is_started() {
-        let activity = Activity::new(Duration::from_secs(60), false);
+    async fn active_for_as_long_as_somebody_looks_and_for_a_while_after() {
+        let activity = Activity::new(IDLE_AFTER, false);
+        activity.looked_at();
+
+        tokio::time::advance(IDLE_AFTER * 5).await;
+        assert_eq!(activity.attention(), Attention::LookedAt);
+        assert_eq!(activity.idle_at(), None);
+
+        activity.left();
+        assert_eq!(activity.attention(), Attention::Started);
+        tokio::time::advance(IDLE_AFTER).await;
+        assert_eq!(activity.attention(), Attention::Idle);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stopped_until_it_is_started_or_somebody_begins_to_look() {
+        let activity = Activity::new(IDLE_AFTER, false);
+        activity.looked_at();
+
         activity.stop();
-        assert!(activity.is_idle());
+        assert_eq!(activity.attention(), Attention::Stopped);
+        activity.left();
+        assert_eq!(activity.attention(), Attention::Stopped);
 
-        let before = activity.start();
+        let before = activity.looked_at();
         assert!(before.was_idle && before.was_stopped);
-        assert!(!activity.is_idle());
-        assert!(!activity.start().was_stopped);
+        assert_eq!(activity.attention(), Attention::LookedAt);
 
-        assert!(Activity::new(Duration::from_secs(60), true).is_idle());
+        activity.stop();
+        assert!(activity.start().was_stopped);
+        assert_eq!(activity.attention(), Attention::LookedAt);
+        assert_eq!(
+            Activity::new(IDLE_AFTER, true).attention(),
+            Attention::Stopped
+        );
     }
 }

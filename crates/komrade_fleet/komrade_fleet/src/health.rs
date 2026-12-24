@@ -4,25 +4,25 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Health {
     pub activity: Activity,
-    /// Whether it was last told to poll GitHub. It polls nothing since the overview left.
+    /// Whether it asks GitHub anything.
     pub github_polling: bool,
 }
 
-/// What the daemon was last told to be. It does the same in both.
+/// Whether the daemon keeps the worktrees and the pull requests current.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Activity {
-    /// It started, or was told to start, lately.
+    /// It does: somebody looks, or did or started it lately.
     Active,
-    /// That was a while ago, or it was told to stop.
+    /// It rests: that was a while ago, or it was told to stop.
     Idle,
 }
 
 /// What to change of the polling of the daemon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PollingChange {
-    /// Be active from now on.
+    /// Be active from now on, also with nobody looking.
     Start,
-    /// Be idle until it is told to start.
+    /// Be idle until it is told to start or somebody opens a client.
     Stop,
     EnableGithub,
     DisableGithub,

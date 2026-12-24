@@ -30,6 +30,7 @@ mod rows;
 mod serve;
 mod service;
 mod sessions;
+mod upkeep;
 mod workspaces;
 
 pub use agents::AgentDirs;

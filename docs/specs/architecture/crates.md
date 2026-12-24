@@ -472,7 +472,7 @@ None is rewritten: `komrade_session` and `komrade_machine`, which [step A4b](../
 |---|---|---|
 | `komrade` | The binary `komrade`: the CLI, and `komrade daemon`, which builds the real parts and runs the daemon. Its `komrade factory` and `komrade machine` are each a call of the client of the fleet, its `komrade workspace` one of the client of the workspaces, its session commands go through the client of the sessions, it runs the picker of `komrade_picker` over those clients and review's, and `komrade daemon` mounts both over the archive, the workspaces with `komrade_workspaces_git`. In the target its commands are [the CLI](../cli.md), each a call of a feature's client, `komrade daemon` builds every adapter and hands them to `komrade_daemon`, and `komrade hook` is what an agent's hook runs. This crate does IO. | `komrade_daemon`, `komrade-api-client`, `komrade-net`, `komrade_picker`, `komrade-store-sqlite`, `komrade_control_api`, `komrade_control_server`, `komrade_control_client`, `komrade_events`, `komrade_fleet`, `komrade_fleet_server`, `komrade_fleet_client`, `komrade_workspaces`, `komrade_workspaces_server`, `komrade_workspaces_client`, `komrade_workspaces_git`, `komrade_sessions_client`, `komrade_review`, `komrade_review_client`, `komrade_review_server`, `komrade_review_git`, `komrade_review_github`, `komrade_archive_sqlite`, `komrade_machine`, `komrade_session`, `komrade_git`, `komrade_github`, `komrade_pty`, `komrade_tmux`, `komrade_dirs`, `komrade_kernel`, `komrade_logging` |
 | `komrade_dev` | The binary `komrade-dev`, the development daemon: the same daemon over seeded parts in memory. It seeds factories, workspaces and worktrees that nobody adopted. In the target it seeds sessions in them, mail and a board too. This crate does IO. | `komrade_daemon`, `komrade-api-server`, `komrade-api-spec`, `komrade-store-sqlite`, `komrade_control_server`, `komrade_events`, `komrade_review`, `komrade_review_inbox`, `komrade_review_memory`, `komrade_review_server`, `komrade_sessions_api`, `komrade_sessions_server`, `komrade_archive`, `komrade_fleet`, `komrade_fleet_server`, `komrade_workspaces`, `komrade_workspaces_server`, `komrade_dirs`, `komrade_kernel`, `komrade_logging` |
-| `komrade_menubar` | The binary `komrade-menubar`, the macOS menu bar item. It follows the health of the daemon through the control plane, and its menu changes what the daemon polls. In the target it also shows what needs me, and its switch for polling GitHub goes: nothing polls. This crate does IO. | `komrade_control_api`, `komrade_control_client`, `komrade_fleet_client`, `komrade_dirs` |
+| `komrade_menubar` | The binary `komrade-menubar`, the macOS menu bar item. It follows the health of the daemon through the control plane, and its menu changes what the daemon polls. In the target it also shows what needs me. This crate does IO. | `komrade_control_api`, `komrade_control_client`, `komrade_fleet_client`, `komrade_dirs` |
 
 ## Leaves
 
@@ -519,7 +519,8 @@ The sketch shows the shape of the interface, not its final names.
 | `MergesFound` | The feed of a forge: what was merged from the branches that it was asked to look for. |
 | `MergedAtAsked` | Another feature, through the host: whether a change was merged at the commit that is checked out. |
 | `MergedFromAnswered` | The feed of a forge: what was merged from the branches that review asked after because someone waits, or that it gave no answer in time. |
-| `FollowersChanged` | The control server: how many follow the inbox, with any choice of head. |
+| `FollowersChanged` | The control server: how many follow the inbox, with any choice of head. While the daemon keeps review current with nothing open, that counts as one. |
+| `BringUpToDate`, `ForgeSwitched` | The daemon: ask every forge now, or ask one nothing from now on, or again. |
 | `ChangeFollowersChanged` | The control server: how many follow one change. |
 | `Fetched`, `FetchFailed` | Review's clones: the commits and the patches of one head, or why they are not there. |
 | `MarksLoaded`, `KnownPullRequestsLoaded`, `DiffLoaded`, later `ReviewLogLoaded` | The stores: every root once at the start, and a diff or a review log when it is asked for. |
@@ -529,7 +530,7 @@ The sketch shows the shape of the interface, not its final names.
 
 | Output | The edge does |
 |---|---|
-| `FeedsWork`, `FeedsRest` | Tells every feed that someone follows the inbox, or that nobody does. |
+| `FeedWorks`, `FeedRests` | Tells the feed of one forge, by its host, to work or to rest: someone follows the inbox or nobody does, or I switched the forge on or off. |
 | `LookAt` | Hands each feed the pull requests of its forge that someone has open. |
 | `LookForMerges` | Hands the feed of a forge the branches that checkouts have at a commit that review knows no merge of. |
 | `AskMergedFrom` | Asks the feed of one forge what was merged from some branches, and hands the answer back, or that there was none within a short time. |

@@ -1,0 +1,213 @@
+//! Has review work while the daemon is active and rest while it is idle, and ask GitHub or not, as [`Polling`] says.
+//!
+//! Review says who looks at it, which keeps the daemon active. The rows of the inbox work and rest with it, and the
+//! workspaces look for what is in no factory for as long as the rows work.
+
+use std::sync::{Arc, Weak};
+
+use komrade_review::{ForgeHost, ForgeSwitch};
+use komrade_review_server::{ReviewServer, Upkeep};
+
+use crate::activity::Attention;
+use crate::control::Mounted;
+use crate::polling::Polling;
+
+const GITHUB: &str = "github.com";
+
+/// What the daemon was last told, and who looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Said {
+    attention: Attention,
+    github: bool,
+}
+
+impl Said {
+    fn by(polling: &Polling) -> Self {
+        Self {
+            attention: polling.attention(),
+            github: polling.github(),
+        }
+    }
+}
+
+/// Has `review` do as `polling` says now.
+pub(crate) fn tell(review: &ReviewServer, polling: &Polling) {
+    carry_out(review, Said::by(polling));
+}
+
+fn carry_out(review: &ReviewServer, said: Said) {
+    if let Ok(github) = ForgeHost::new(GITHUB) {
+        // Before review works: a GitHub that is switched off is not asked first.
+        review.switch_forge(
+            github,
+            match said.github {
+                true => ForgeSwitch::On,
+                false => ForgeSwitch::Off,
+            },
+        );
+    }
+    review.keep_up(match said.attention {
+        Attention::LookedAt | Attention::Started => Upkeep::Always,
+        Attention::Idle => Upkeep::WhileFollowed,
+        Attention::Stopped => Upkeep::UntilLookedAt,
+    });
+}
+
+/// Has the mounted review do as `polling` says each time that is something else, and tells `polling` who looks at
+/// review, until review is gone.
+pub(crate) async fn keep_up(polling: Arc<Polling>, mounted: Weak<Mounted>) {
+    let review = |mounted: &Weak<Mounted>| mounted.upgrade()?.review.get().cloned();
+    let Some(mut looks) = review(&mounted).map(|review| review.looks()) else {
+        return;
+    };
+    // Whoever looks already is told of at once.
+    looks.mark_changed();
+    let mut seen_times = 0;
+    loop {
+        let said = Said::by(&polling);
+        match review(&mounted) {
+            Some(review) => carry_out(&review, said),
+            None => return,
+        }
+        tokio::select! {
+            changed = looks.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                let now = *looks.borrow_and_update();
+                let began = std::mem::replace(&mut seen_times, now.times) != now.times;
+                match (now.followers, began) {
+                    (0, true) => {
+                        polling.left();
+                        polling.start();
+                    }
+                    (0, false) => polling.left(),
+                    (_, true) => polling.looked_at(),
+                    // One of several left.
+                    (_, false) => {}
+                }
+            }
+            _ = polling.once_other(said, Said::by) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use komrade_control_server::FeatureServer;
+    use komrade_review_memory::{MemoryFeed, MemoryRows};
+
+    use super::*;
+    use crate::control::tests::review_of;
+
+    const IDLE_AFTER: Duration = Duration::from_secs(900);
+
+    /// A daemon with review over GitHub in memory, whose clock stands still but for what a test waits.
+    struct Daemon {
+        polling: Arc<Polling>,
+        rows: MemoryRows,
+        github: MemoryFeed,
+        mounted: Arc<Mounted>,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Daemon {
+        /// One that starts as `told` left the polling.
+        fn start(told: impl FnOnce(&Polling)) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("polling.toml");
+            told(&Polling::restore(IDLE_AFTER, file.clone()));
+            let polling = Arc::new(Polling::restore(IDLE_AFTER, file));
+            let host = ForgeHost::new(GITHUB).unwrap();
+            let rows = MemoryRows::silent();
+            let github = MemoryFeed::silent(host.clone());
+            let mounted = Arc::new(Mounted::default());
+            let review = mounted
+                .review
+                .get_or_init(|| review_of(&rows, host, &github));
+            tell(review, &polling);
+            tokio::spawn(keep_up(Arc::clone(&polling), Arc::downgrade(&mounted)));
+            Self {
+                polling,
+                rows,
+                github,
+                mounted,
+                _dir: dir,
+            }
+        }
+
+        /// So many have HQ or the picker open.
+        fn opened_by(&self, followers: usize) {
+            FeatureServer::followers_changed(self.mounted.review.get().unwrap(), followers);
+        }
+
+        /// Whether it works, once every task did what there was to do.
+        async fn works(&self) -> bool {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            assert_eq!(self.rows.is_working(), !self.polling.is_idle());
+            self.rows.is_working()
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_daemon_works_with_nothing_open_until_it_goes_idle_and_again_once_it_is_started() {
+        let daemon = Daemon::start(|_| {});
+        assert!(daemon.works().await && daemon.github.is_working());
+
+        tokio::time::sleep(IDLE_AFTER).await;
+        assert!(!daemon.works().await && !daemon.github.is_working());
+
+        daemon.polling.start();
+        assert!(daemon.works().await && daemon.github.is_working());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn it_works_for_as_long_as_somebody_looks_and_goes_idle_a_while_after() {
+        let daemon = Daemon::start(|_| {});
+        daemon.opened_by(1);
+        tokio::time::sleep(IDLE_AFTER * 4).await;
+        assert!(daemon.works().await);
+
+        daemon.opened_by(0);
+        tokio::time::sleep(IDLE_AFTER / 2).await;
+        assert!(daemon.works().await);
+        tokio::time::sleep(IDLE_AFTER / 2).await;
+        assert!(!daemon.works().await);
+
+        daemon.opened_by(1);
+        assert!(daemon.works().await);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_daemon_that_was_stopped_rests_over_a_restart_until_somebody_opens_a_client() {
+        let daemon = Daemon::start(Polling::stop);
+        assert!(!daemon.works().await);
+        assert_eq!(daemon.github.rounds(), 0);
+
+        daemon.opened_by(1);
+        assert!(daemon.works().await);
+
+        daemon.polling.stop();
+        assert!(!daemon.works().await, "also while a client is open");
+        daemon.opened_by(2);
+        assert!(daemon.works().await);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn github_that_is_switched_off_is_not_asked_also_after_a_restart_and_at_once_when_on() {
+        let daemon = Daemon::start(|polling| polling.set_github(false));
+        daemon.opened_by(1);
+        assert!(daemon.works().await, "the worktrees are looked at");
+        assert!(!daemon.github.is_working());
+        assert_eq!(daemon.github.rounds(), 0);
+
+        daemon.polling.set_github(true);
+        assert!(daemon.works().await && daemon.github.is_working());
+        assert_eq!(daemon.github.rounds(), 1);
+
+        daemon.polling.set_github(false);
+        assert!(daemon.works().await && !daemon.github.is_working());
+    }
+}

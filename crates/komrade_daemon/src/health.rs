@@ -7,6 +7,7 @@ use komrade_fleet::{Activity, DaemonHealth, Health, PollingChange};
 use crate::polling::Polling;
 
 /// The health of the daemon, from what it was told to poll. Asking for it does not keep the daemon active.
+#[derive(Clone)]
 pub struct PollingHealth {
     polling: Arc<Polling>,
 }
@@ -14,6 +15,10 @@ pub struct PollingHealth {
 impl PollingHealth {
     pub(crate) fn new(polling: Arc<Polling>) -> Self {
         Self { polling }
+    }
+
+    pub(crate) fn polling(&self) -> &Arc<Polling> {
+        &self.polling
     }
 }
 
