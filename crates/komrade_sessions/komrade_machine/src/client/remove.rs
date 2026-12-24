@@ -1,7 +1,5 @@
-use std::path::Path;
-
 use komrade_git::GitBackend;
-use komrade_session::{Answer, Caller, FindSessionError, Request, Session, SessionStoreError};
+use komrade_session::{Answer, Caller, FindSessionError, Request, Session};
 
 use crate::client::Context;
 use crate::client::handed::Places;
@@ -99,24 +97,6 @@ pub(in crate::client) async fn remove_session<C: Context>(
     refuse_with_guests(&run, &session)?;
     let if_work_is_lost = IfWorkIsLost::forced(opts.force);
     remove(ctx, &mut run, session, if_work_is_lost, opts.caller).await
-}
-
-/// The sessions that lose their directory when `directory` is removed.
-pub(in crate::client) async fn guests_in<C: Context>(
-    ctx: &C,
-    places: Places,
-    directory: &Path,
-) -> Result<Vec<Session>, SessionStoreError> {
-    let run = Run::load_in(ctx, places).await?;
-    let resolved = directory
-        .canonicalize()
-        .unwrap_or_else(|_| directory.to_owned());
-    Ok(run
-        .sessions
-        .guests_in(&resolved)
-        .into_iter()
-        .cloned()
-        .collect())
 }
 
 async fn load<C: Context>(ctx: &C, places: Places) -> Result<Run<'_, C>, RemoveSessionError> {

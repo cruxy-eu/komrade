@@ -56,60 +56,6 @@ pub struct PullRequest {
     pub url: String,
 }
 
-/// How a pull request is merged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MergeMethod {
-    Squash,
-    Merge,
-    Rebase,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AllowedMergeMethods {
-    squash_merge_allowed: bool,
-    merge_commit_allowed: bool,
-    rebase_merge_allowed: bool,
-}
-
-impl MergeMethod {
-    /// The flag `gh pr merge` takes for it.
-    fn flag(self) -> &'static str {
-        match self {
-            Self::Squash => "--squash",
-            Self::Merge => "--merge",
-            Self::Rebase => "--rebase",
-        }
-    }
-
-    /// What it is called in a sentence.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Squash => "squash",
-            Self::Merge => "merge commit",
-            Self::Rebase => "rebase",
-        }
-    }
-
-    /// The method a repository merges with, from what it allows: squash
-    /// when allowed, else a merge commit, else a rebase.
-    fn preferred(json: &[u8]) -> Result<Self, GitHubError> {
-        let allowed: AllowedMergeMethods =
-            serde_json::from_slice(json).map_err(GitHubError::Parse)?;
-        if allowed.squash_merge_allowed {
-            Ok(Self::Squash)
-        } else if allowed.merge_commit_allowed {
-            Ok(Self::Merge)
-        } else if allowed.rebase_merge_allowed {
-            Ok(Self::Rebase)
-        } else {
-            Err(GitHubError::Command(
-                "the repository allows no merge method".to_string(),
-            ))
-        }
-    }
-}
-
 /// Where pull requests come from.
 pub trait PullRequestSource {
     /// The pull requests of the repository that has a worktree at
@@ -142,27 +88,6 @@ impl GhCli {
             ));
         }
         Ok(output.stdout)
-    }
-
-    /// Merge pull request `number` of the repository that has a worktree
-    /// at `worktree`, with the method the repository prefers. Returns that
-    /// method. The branches, local and remote, stay.
-    pub fn merge(&self, worktree: &Path, number: u64) -> Result<MergeMethod, GitHubError> {
-        let allowed = Self::run(
-            worktree,
-            &[
-                "repo",
-                "view",
-                "--json",
-                "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed",
-            ],
-        )?;
-        let method = MergeMethod::preferred(&allowed)?;
-        Self::run(
-            worktree,
-            &["pr", "merge", &number.to_string(), method.flag()],
-        )?;
-        Ok(method)
     }
 }
 
@@ -289,23 +214,6 @@ mod tests {
         );
         assert_eq!(pull_requests[1].state, PullRequestState::Merged);
         assert_eq!(pull_requests[1].base, "release/1");
-    }
-
-    #[test]
-    fn a_repository_merges_with_squash_when_it_allows_it() {
-        let method = |squash: bool, merge: bool, rebase: bool| {
-            MergeMethod::preferred(
-                format!(
-                    r#"{{"mergeCommitAllowed":{merge},"rebaseMergeAllowed":{rebase},"squashMergeAllowed":{squash}}}"#
-                )
-                .as_bytes(),
-            )
-        };
-
-        assert_eq!(method(true, true, true).unwrap(), MergeMethod::Squash);
-        assert_eq!(method(false, true, true).unwrap(), MergeMethod::Merge);
-        assert_eq!(method(false, false, true).unwrap(), MergeMethod::Rebase);
-        assert!(method(false, false, false).is_err());
     }
 
     #[test]
