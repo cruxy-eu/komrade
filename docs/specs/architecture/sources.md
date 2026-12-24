@@ -516,15 +516,21 @@ The step that read the diff of a worktree on another machine is gone, and so is 
 
 ## Where a clock is involved
 
-Nowhere in review.
+Nowhere in review, and in one place of the daemon: after I chose Start polling.
 
 | Part | When it works |
 |---|---|
 | The workspaces and the sessions, as sources of rows | When a workspace or a session changed, and once when it is first followed. Review adds no timer. |
 | GitHub's adapter | On an event that says that I look. It has no timer, and what it holds is as of the last event. |
+| The daemon, after I chose Start polling in the menu bar | It has the forges asked every five minutes, for [`idle_after`](fleet.md#active-and-idle) from then, and only while neither HQ nor the picker is open. |
 | Forgejo's adapter | When its forge tells it, and once when it starts to work. |
 | Review's clones | When a review screen opens on a head they do not have, and ahead of time for a few unread ones, on a delivery. For a branch with no pull request: when its review screen opens, and when I refresh while it is open. |
 | The control plane's pings | As today. They are about the connection, and carry no question. |
+
+- **The forges are asked on events alone**, also in the time that the daemon stays active after I looked at HQ or the picker, or after it began.
+  A look that ended asks for nothing new, and the next one has them asked at once.
+- **Start polling is the one exception**, because I ask for it: it says to keep everything current while nothing is open, and then no event says that I look.
+  It ends by itself, and Stop polling ends it at once.
 
 ## Questions for Tom
 

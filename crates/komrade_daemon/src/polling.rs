@@ -62,12 +62,12 @@ impl Polling {
         }
     }
 
-    /// Be active from now on.
+    /// Be active from now on, because somebody asks for it.
     pub(crate) fn start(&self) {
         self.became_active(self.activity.start());
     }
 
-    /// Somebody begins to look, which starts it, and looks until they [`left`](Self::left).
+    /// Somebody begins to look, which makes it active, and looks until they [`left`](Self::left).
     pub(crate) fn looked_at(&self) {
         self.became_active(self.activity.looked_at());
     }
@@ -119,14 +119,14 @@ impl Polling {
             // Registered before the check, so a change in between is not missed.
             changed.as_mut().enable();
             // Also before it, so a daemon that goes idle in between is asked again.
-            let idle_at = self.activity.idle_at();
+            let other_at = self.activity.other_at();
             let now = ask(self);
             if now != seen {
                 return now;
             }
-            match idle_at {
-                Some(idle_at) => {
-                    let _ = tokio::time::timeout_at(idle_at, changed).await;
+            match other_at {
+                Some(other_at) => {
+                    let _ = tokio::time::timeout_at(other_at, changed).await;
                 }
                 None => changed.await,
             }

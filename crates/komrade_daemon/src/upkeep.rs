@@ -4,15 +4,21 @@
 //! workspaces look for what is in no factory for as long as the rows work.
 
 use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 use komrade_review::{ForgeHost, ForgeSwitch};
 use komrade_review_server::{ReviewServer, Upkeep};
+use tokio::time::Instant;
 
 use crate::activity::Attention;
 use crate::control::Mounted;
 use crate::polling::Polling;
 
 const GITHUB: &str = "github.com";
+
+/// How often the forges are asked after somebody started the daemon, while nobody looks: nothing else would have them
+/// asked then. Whoever looks has them asked by what they do, and a look that ended asks for nothing.
+const ASK_FORGES_EVERY: Duration = Duration::from_secs(5 * 60);
 
 /// What the daemon was last told, and who looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,7 +53,7 @@ fn carry_out(review: &ReviewServer, said: Said) {
         );
     }
     review.keep_up(match said.attention {
-        Attention::LookedAt | Attention::Started => Upkeep::Always,
+        Attention::LookedAt | Attention::Started | Attention::Lingering => Upkeep::Always,
         Attention::Idle => Upkeep::WhileFollowed,
         Attention::Stopped => Upkeep::UntilLookedAt,
     });
@@ -63,12 +69,26 @@ pub(crate) async fn keep_up(polling: Arc<Polling>, mounted: Weak<Mounted>) {
     // Whoever looks already is told of at once.
     looks.mark_changed();
     let mut seen_times = 0;
+    let mut ask_at = None;
     loop {
         let said = Said::by(&polling);
         match review(&mounted) {
             Some(review) => carry_out(&review, said),
             None => return,
         }
+        // Counted from when it was started, or the last one left after that.
+        ask_at = match said.attention {
+            Attention::Started => ask_at.or_else(|| Some(Instant::now() + ASK_FORGES_EVERY)),
+            Attention::LookedAt | Attention::Lingering | Attention::Idle | Attention::Stopped => {
+                None
+            }
+        };
+        let is_time_to_ask = async {
+            match ask_at {
+                Some(at) => tokio::time::sleep_until(at).await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             changed = looks.changed() => {
                 if changed.is_err() {
@@ -78,8 +98,8 @@ pub(crate) async fn keep_up(polling: Arc<Polling>, mounted: Weak<Mounted>) {
                 let began = std::mem::replace(&mut seen_times, now.times) != now.times;
                 match (now.followers, began) {
                     (0, true) => {
+                        polling.looked_at();
                         polling.left();
-                        polling.start();
                     }
                     (0, false) => polling.left(),
                     (_, true) => polling.looked_at(),
@@ -88,6 +108,12 @@ pub(crate) async fn keep_up(polling: Arc<Polling>, mounted: Weak<Mounted>) {
                 }
             }
             _ = polling.once_other(said, Said::by) => {}
+            () = is_time_to_ask => {
+                ask_at = None;
+                if let Some(review) = review(&mounted) {
+                    review.bring_up_to_date();
+                }
+            }
         }
     }
 }
@@ -209,5 +235,31 @@ mod tests {
 
         daemon.polling.set_github(false);
         assert!(daemon.works().await && !daemon.github.is_working());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_forges_are_asked_by_the_clock_only_after_it_was_started_and_while_nobody_looks() {
+        let daemon = Daemon::start(|_| {});
+        let after = async |time| {
+            tokio::time::sleep(time).await;
+            daemon.github.rounds()
+        };
+        let a_little = Duration::from_secs(1);
+        assert_eq!(after(a_little).await, 1, "as it starts");
+        assert_eq!(after(IDLE_AFTER * 2).await, 1, "nobody asked for more");
+
+        daemon.opened_by(1);
+        let looked = after(a_little).await;
+        assert_eq!(looked, 2, "somebody opened it");
+        assert_eq!(after(ASK_FORGES_EVERY * 4).await, looked);
+        daemon.opened_by(0);
+        assert_eq!(after(IDLE_AFTER * 2).await, looked, "a look that ended");
+
+        daemon.polling.start();
+        let started = after(a_little).await;
+        assert_eq!(after(ASK_FORGES_EVERY).await, started + 1);
+        assert_eq!(after(ASK_FORGES_EVERY).await, started + 2);
+        let when_idle = after(IDLE_AFTER).await;
+        assert_eq!(after(IDLE_AFTER * 4).await, when_idle);
     }
 }
