@@ -174,7 +174,7 @@ flowchart LR
   The app listens to no event of the daemon: it follows streams.
 
 Today what review shows does not come over the bus: a source of rows and the feed of a forge are contracts, streams that the edge follows.
-`komrade_daemon` fills the first as its `CheckoutReporter`, with the workspaces and worktrees of the tree it is told, the sessions, and what only its overview knows: one statement, which review's server reads twice, as the branches for review and as the rows for the inbox.
+`komrade_daemon` fills the first as its `CheckoutReporter`, with the workspaces and worktrees of the tree it is told and the sessions: one statement, which review's server reads twice, as the branches for review and as the rows for the inbox.
 In the target, `workspaces` states the tree of each factory as its events, and `sessions` the sessions of each machine, and the host's `match` maps them into the inputs of review and of the inbox, so no feature names another: see [the routes](#the-routes).
 
 Whatever states something states the whole of it, with its moment.

@@ -7,12 +7,12 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use komrade_kernel::{BranchName, FactoryName, RemoteUrl, WorkspaceAddress};
 
 use crate::contracts::{
-    BuildDirectoriesError, Checkouts, Cleaned, HeadAt, KeptWorkspaces, LeftBehind, MakeCloneError,
-    MakeWorktreeError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken,
-    UnreadableWorkspace, WorkAt, WorkToLose, WorkspaceStore, WorkspaceStoreError, WorkspaceStores,
-    WorktreeToMake,
+    BuildDirectoriesError, BuildDirectory, Checkouts, Cleaned, FindOutsideError, HeadAt,
+    KeptWorkspaces, LeftBehind, MakeCloneError, MakeWorktreeError, OutsideFactories,
+    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, UnreadableWorkspace, WorkAt,
+    WorkToLose, WorkspaceStore, WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
 };
-use crate::discovered::{FoundCheckouts, FoundWorktree, WorktreeKind};
+use crate::discovered::{FoundCheckouts, FoundWorktree, OutsideWorktree, WorktreeKind};
 use crate::workspace::Workspace;
 use crate::workspaces::{CloneToRemove, WorktreeToRemove};
 
@@ -182,7 +182,7 @@ impl MemoryCheckouts {
         heads.insert(path.into(), head);
     }
 
-    /// Somebody builds in the worktree at `path`, which takes `bytes`.
+    /// Somebody builds in the worktree at `path`, whose `target` takes `bytes` then.
     pub fn build_in(&self, path: impl Into<PathBuf>, bytes: u64) {
         self.built().insert(path.into(), bytes);
     }
@@ -334,8 +334,16 @@ impl Checkouts for MemoryCheckouts {
         each.collect()
     }
 
-    async fn measure_build_directories(&self, path: &Path) -> Result<u64, BuildDirectoriesError> {
-        Ok(self.built().get(path).copied().unwrap_or_default())
+    async fn measure_build_directories(
+        &self,
+        path: &Path,
+    ) -> Result<Vec<BuildDirectory>, BuildDirectoriesError> {
+        let built = self.built().get(path).copied();
+        let target = built.map(|bytes| BuildDirectory {
+            path: "target".into(),
+            bytes,
+        });
+        Ok(target.into_iter().collect())
     }
 
     async fn clean_build_directories(&self, path: &Path) -> Result<Cleaned, BuildDirectoriesError> {
@@ -346,4 +354,24 @@ impl Checkouts for MemoryCheckouts {
     }
 
     async fn remove_if_empty(&self, _: &Path) {}
+}
+
+/// The worktrees in no factory, in memory: none before some are told.
+#[derive(Debug, Default)]
+pub struct MemoryOutside {
+    found: Mutex<Vec<OutsideWorktree>>,
+}
+
+impl MemoryOutside {
+    /// `found` is what is in no factory now.
+    pub fn hold(&self, found: Vec<OutsideWorktree>) {
+        *self.found.lock().unwrap_or_else(PoisonError::into_inner) = found;
+    }
+}
+
+impl OutsideFactories for MemoryOutside {
+    async fn find(&self) -> Result<Vec<OutsideWorktree>, FindOutsideError> {
+        let found = self.found.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(found.clone())
+    }
 }

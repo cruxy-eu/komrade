@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use komrade_kernel::{BranchName, FactoryName, RemoteUrl, Repository, SessionId, WorkspaceAddress};
 
-use crate::discovered::FoundCheckouts;
+use crate::discovered::{FoundCheckouts, OutsideWorktree};
 use crate::workspace::{Workspace, WorkspaceDir};
 use crate::workspaces::{CloneToRemove, WorktreeToRemove};
 
@@ -178,12 +178,12 @@ pub trait Checkouts: Send + Sync {
         paths: &BTreeSet<PathBuf>,
     ) -> impl Future<Output = BTreeMap<PathBuf, PathBuf>> + Send;
 
-    /// How many bytes the build directories of the worktree at `path` take: every `target` and `node_modules` in it
+    /// How many bytes each of the build directories of the worktree at `path` takes, by path: every `target` and `node_modules` in it
     /// that git ignores, at any depth, but for those in another repository, or with one in them. It walks each of them.
     fn measure_build_directories(
         &self,
         path: &Path,
-    ) -> impl Future<Output = Result<u64, BuildDirectoriesError>> + Send;
+    ) -> impl Future<Output = Result<Vec<BuildDirectory>, BuildDirectoriesError>> + Send;
 
     /// Removes those build directories. No symbolic link is followed.
     fn clean_build_directories(
@@ -194,6 +194,30 @@ pub trait Checkouts: Send + Sync {
     /// Removes `directory`, which held the worktrees of a workspace of several repositories, when nothing is left in
     /// it. One that holds something else stays.
     fn remove_if_empty(&self, directory: &Path) -> impl Future<Output = ()> + Send;
+}
+
+/// The worktrees of this machine that are in no factory: those of the projects of the user's config, and those of the
+/// repositories that sessions live in.
+///
+/// It leaves with `[projects]`.
+pub trait OutsideFactories: Send + Sync {
+    /// Every one that is there now. It may name one that is in a factory too.
+    fn find(&self) -> impl Future<Output = Result<Vec<OutsideWorktree>, FindOutsideError>> + Send;
+}
+
+/// Why it is not known which worktrees are in no factory. What was known of them stands.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the worktrees in no factory are not known: {reason}")]
+pub struct FindOutsideError {
+    pub reason: String,
+}
+
+/// One build directory of a worktree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildDirectory {
+    /// Below the worktree: `api/target`.
+    pub path: PathBuf,
+    pub bytes: u64,
 }
 
 /// Where a workspace is on this machine, and what is its own there.

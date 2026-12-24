@@ -16,6 +16,7 @@
 //! | [`WorkspaceStore`], [`WorkspaceStores`] | Where workspaces are kept: the contract, and every store of the feature as one trait. |
 //! | [`UnreadableWorkspace`] | One whose record cannot be read: its name is taken, and nothing of it is touched. |
 //! | [`Checkouts`] | The worktrees of this machine: the contract, which finds, makes and removes them, makes and removes the clones they share, and cleans their build directories. |
+//! | [`OutsideFactories`] | The worktrees of this machine that are in no factory: the contract. It leaves with `[projects]`. |
 //! | [`Occupants`] | What runs in a workspace: the contract, which has it join a workspace that was adopted, and ends it before the worktrees go. It says what runs in any other directory. |
 //!
 //! Nothing is adopted by itself: a discovered worktree becomes a workspace when I ask for it.
@@ -39,15 +40,19 @@ mod workspaces;
 pub use kibernetika_apimachinery::{Finalizer, ObjectMeta};
 
 pub use contracts::{
-    AtPath, BranchAt, BranchStart, BuildDirectoriesError, Caller, Checkouts, Cleaned, EnrollError,
-    HeadAt, IfWorkIsLost, KeptWorkspaces, LeftBehind, Lobby, MakeCloneError, MakeWorktreeError,
-    MergedAt, Merges, Nested, Occupant, Occupants, Premises, ReadOccupantsError, ReadTakenError,
-    ReadWorktreeError, RemoveWorktreeError, Taken, UnreadableWorkspace, VacateError, WorkAt,
-    WorkToLose, WorkspaceStore, WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
+    AtPath, BranchAt, BranchStart, BuildDirectoriesError, BuildDirectory, Caller, Checkouts,
+    Cleaned, EnrollError, FindOutsideError, HeadAt, IfWorkIsLost, KeptWorkspaces, LeftBehind,
+    Lobby, MakeCloneError, MakeWorktreeError, MergedAt, Merges, Nested, Occupant, Occupants,
+    OutsideFactories, Premises, ReadOccupantsError, ReadTakenError, ReadWorktreeError,
+    RemoveWorktreeError, Taken, UnreadableWorkspace, VacateError, WorkAt, WorkToLose,
+    WorkspaceStore, WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
 };
-pub use discovered::{Discovered, FoundBareClone, FoundCheckouts, FoundWorktree, WorktreeKind};
+pub use discovered::{
+    Discovered, FoundBareClone, FoundCheckouts, FoundWorktree, InProject, OutsideWorktree,
+    WorktreeKind,
+};
 #[cfg(feature = "memory")]
-pub use memory::{MemoryCheckouts, MemoryWorkspaceStore, MemoryWorkspaceStores};
+pub use memory::{MemoryCheckouts, MemoryOutside, MemoryWorkspaceStore, MemoryWorkspaceStores};
 pub use naming::{BranchNaming, PromptWords};
 pub use tree::{
     Contents, FactoryStatus, FactoryTree, Folder, ListedUnreadable, ListedWorkspace, Tree,

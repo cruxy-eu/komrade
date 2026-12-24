@@ -697,7 +697,8 @@ The live state is the tree of every factory that the daemon is the hub of.
           "repositories": [{ "repository": "github.com/cymo-eu/kp", "branches": ["authz"] }],
           "worktrees": [{ "path": "/git/kp/0.19/authz", "kind": "linked", "repository": "github.com/cymo-eu/kp", "branch": "authz" }],
           "unfinished": { "work": "removing", "reason": "…" } }] }] }],
-  "outside": [] }
+  "outside": [{ "path": "/git/cruxy/hq/main", "kind": "clone", "repository": "github.com/cruxy-eu/hq", "branch": "main",
+    "project": { "name": "cruxy/hq", "aliases": ["cx/hq"], "directory": "/git/cruxy/hq" } }] }
 ```
 
 | Message | Says |
@@ -713,20 +714,24 @@ The live state is the tree of every factory that the daemon is the hub of.
 - **`unfinished` says what is being done to the worktrees**: `making`, `archiving` or `removing`, with a `reason` once a try failed.
 - **`unreadable` lists the records that cannot be read**, each with its `address`, its `directory` when that is known, and the `reason`.
   It is missing when there is none.
+- **`outside` lists [the worktrees in no factory](../domains/workspaces.md#the-worktrees-in-no-factory)**, each with its `project`, which is missing when it is in none.
+  Both leave with `[projects]`.
 - **What a factory is, its aliases, its hub and its directory, `fleet` says**, and not this.
 
 ### The live state of build directories
 
 `build-directories` is a subject of `workspaces`, named by a factory: `GET /api/workspaces/subjects/build-directories/stream?factory=kp`.
-Its state is what the build directories of each worktree in the factory take, as far as it was measured.
+Without a `factory` it is those of the worktrees in no factory.
+Its state is what the build directories of each worktree take, together and each by itself, as far as it was measured.
 
 ```json
-{ "worktrees": [{ "path": "/git/kp/0.19/authz", "bytes": 7516192768 }] }
+{ "worktrees": [{ "path": "/git/kp/0.19/authz", "bytes": 7516192768,
+    "directories": [{ "path": "target", "bytes": 7516192768 }] }] }
 ```
 
 | Message | Says |
 |---|---|
-| `measured` | What those of one worktree take now, by its `path`, in `bytes`. |
+| `measured` | What those of one worktree take now, by its `path`, in `bytes`, and what each of its `directories` takes, by its path in the worktree. |
 | `gone` | Nothing is known of the worktree at `path` any more: it went, or it could not be measured. |
 
 - **They are measured only while somebody follows**, so a client follows while I can see the sizes, and stops after.

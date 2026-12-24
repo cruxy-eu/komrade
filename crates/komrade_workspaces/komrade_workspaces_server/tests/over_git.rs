@@ -13,8 +13,8 @@ use komrade_control_client::{ControlClient, ControlClientConfiguration};
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
 use komrade_kernel::{MachineName, SessionId, WorkspaceAddress};
 use komrade_workspaces::{
-    self as core, BranchNaming, EnrollError, HubFactory, MemoryWorkspaceStores, Occupants,
-    Premises, VacateError, WorkspaceDir, WorkspaceStore, WorkspaceStores,
+    self as core, BranchNaming, EnrollError, HubFactory, MemoryOutside, MemoryWorkspaceStores,
+    Occupants, Premises, VacateError, WorkspaceDir, WorkspaceStore, WorkspaceStores,
 };
 use komrade_workspaces_client::{
     Consent, EndWorkspaceError, Ended, FactoryStatus, RemoveWorkspace, WorkspacesClient,
@@ -202,8 +202,15 @@ impl Served {
             default_repositories: BTreeSet::new(),
         };
         let run = RunId::from_random_bits(7);
-        let (workspaces, events) =
-            WorkspacesServer::start(Parts(stores), Nobody, Nobody, laptop(), vec![hub], run);
+        let (workspaces, events) = WorkspacesServer::start(
+            Parts(stores),
+            Nobody,
+            Nobody,
+            MemoryOutside::default(),
+            laptop(),
+            vec![hub],
+            run,
+        );
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
         plane.mount(workspaces).expect("mounted");
         let socket = root.join("daemon.sock");

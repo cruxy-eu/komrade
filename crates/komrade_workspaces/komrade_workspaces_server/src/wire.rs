@@ -132,7 +132,7 @@ pub(crate) fn tree(tree: &core::Tree) -> api::Tree {
                 contents: contents(&factory.contents),
             })
             .collect(),
-        outside: worktrees(&tree.outside),
+        outside: tree.outside.iter().filter_map(outside).collect(),
     }
 }
 
@@ -215,6 +215,21 @@ fn worktrees(found: &[core::FoundWorktree]) -> Vec<api::Worktree> {
     found.iter().filter_map(worktree).collect()
 }
 
+/// None for a path that is no text, as in [`worktree`]. A project whose directory has such a path is left out.
+fn outside(found: &core::OutsideWorktree) -> Option<api::OutsideWorktree> {
+    let project = found.project.as_ref();
+    Some(api::OutsideWorktree {
+        worktree: worktree(&found.worktree)?,
+        project: project
+            .filter(|project| project.directory.to_str().is_some())
+            .map(|project| api::InProject {
+                name: project.name.clone(),
+                aliases: project.aliases.clone(),
+                directory: project.directory.clone(),
+            }),
+    })
+}
+
 /// None for a path that is no text: JSON has no form for it, and one that is changed would name something else.
 fn worktree(found: &core::FoundWorktree) -> Option<api::Worktree> {
     found.path.to_str()?;
@@ -236,6 +251,15 @@ fn unavailable(error: core::FactoryUnavailable) -> String {
         error @ (core::FactoryUnavailable::NotSearched { .. }
         | core::FactoryUnavailable::Emptied { .. }) => error.to_string(),
     }
+}
+
+/// Each build directory that was measured. git was asked about each, so its path is text.
+pub(crate) fn directories(measured: Vec<core::BuildDirectory>) -> Vec<api::BuildDirectory> {
+    let each = measured.into_iter().map(|it| api::BuildDirectory {
+        path: it.path,
+        bytes: it.bytes,
+    });
+    each.collect()
 }
 
 /// `path` for somebody to read, with a mark for what is no text in it.

@@ -8,9 +8,9 @@ use komrade_kernel::{Repository, WorkspaceAddress};
 use komrade_workspaces::{
     AdoptError, Answer, BranchNaming, Consent, Contents, End, EndWorkspaceError, FactoryStatus,
     FactoryUnavailable, FoundCheckouts, FoundWorktree, HubFactory, Input, KeptWorkspaces, Output,
-    Placement, Premises, RemoveWorktreeError, Request, RequestId, Tree, Unfinished, WorkAt,
-    WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces,
-    WorkspacesEvent, WorktreeKind,
+    OutsideWorktree, Placement, Premises, RemoveWorktreeError, Request, RequestId, Tree,
+    Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
+    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
 };
 
 const AUTHZ: &str = "/git/kp/0.19/authz";
@@ -213,7 +213,13 @@ fn everything_in_a_factory_is_in_the_folder_that_its_directories_are() {
     assert_eq!(listed.workspace, authz());
     assert_eq!(listed.directory.as_deref(), Some(Path::new(AUTHZ)));
     assert_eq!(listed.worktrees, [worktree(AUTHZ, "other")]);
-    assert_eq!(tree.outside, [worktree("/git/notes", "main")]);
+    assert_eq!(
+        tree.outside,
+        [OutsideWorktree {
+            worktree: worktree("/git/notes", "main"),
+            project: None,
+        }]
+    );
 }
 
 #[test]

@@ -37,7 +37,9 @@ mod tree;
 
 use komrade_control_api::Feature;
 
-pub use build::{BuildDirectories, BuildSize, BuildSizeChange, BuildSizes, InFactory};
+pub use build::{
+    BuildDirectories, BuildDirectoriesIn, BuildDirectory, BuildSize, BuildSizeChange, BuildSizes,
+};
 /// The names that workspaces speak of, which their types carry.
 pub use komrade_kernel::{
     BranchName, FactoryName, FolderName, MachineName, Repository, WorkspaceAddress, WorkspaceName,
@@ -51,9 +53,9 @@ pub use operation::{
     StartWorkspaceError, ToGiveUp, Unknown, WorkToLose, WorkspacesOperation,
 };
 pub use tree::{
-    Contents, Discovered, FactoryStatus, FactoryTree, Folder, Timestamp, Tree, TreeChange,
-    Unfinished, UnfinishedWork, UnreadableWorkspace, Workspace, WorkspaceRepository, Worktree,
-    WorktreeKind,
+    Contents, Discovered, FactoryStatus, FactoryTree, Folder, InProject, OutsideWorktree,
+    Timestamp, Tree, TreeChange, Unfinished, UnfinishedWork, UnreadableWorkspace, Workspace,
+    WorkspaceRepository, Worktree, WorktreeKind,
 };
 
 /// Workspaces, as a feature of the control plane: `/api/workspaces/operations` and `/api/workspaces/stream`.

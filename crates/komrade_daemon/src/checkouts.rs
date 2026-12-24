@@ -2,8 +2,7 @@
 //!
 //! [`CheckoutReporter`] states a row for every workspace of the factories, and for every checkout in one that is none:
 //! see [`rows`](crate::rows). It is told the tree of the workspaces, and reads the sessions as the sessions feature does.
-//! The checkouts that the tree does not have, and only the overview knows, are listed after them, as the session picker
-//! lists them: see [`outside`](crate::outside), which leaves with the overview.
+//! The checkouts in no factory are listed after them: see [`projects`](crate::projects), which leaves with `[projects]`.
 //!
 //! It searches nothing itself. What a checkout has checked out, and the commit and the date of each branch, it reads with
 //! gitoxide in the git directory of its clone: it reads no working tree. When a branch moved, it reads the clone of that
@@ -16,8 +15,7 @@ use std::time::Duration;
 
 use backon::{ExponentialBuilder, Retryable};
 use komrade_git::{GitBackend, GitoxideBackend, HeadWatch, HeadsChange};
-use komrade_kernel::{RemoteUrlError, Repository, SessionId, WorkspaceAddress};
-use komrade_machine::workspace::WorkspaceCache;
+use komrade_kernel::{Repository, SessionId, WorkspaceAddress};
 use komrade_machine::{Client, DefaultContext};
 use komrade_review::{BranchName, ChangeId, CommitId, FetchSource, LocalHead, Timestamp};
 use komrade_review_inbox::{Attachment, RowId, RowSource, RowsStated, StatedRow};
@@ -28,13 +26,12 @@ use thiserror::Error;
 use tokio::sync::{Mutex, watch};
 use tokio::time::Instant;
 
-use crate::events::EventBus;
-use crate::outside::{Outside, OutsideNews};
+use crate::projects::outside_rows;
 use crate::rows::{Known, has_one_that_is_gone, known_directories, with_workspaces};
 
 /// The checkouts and sessions of this machine, as rows that review follows.
 ///
-/// It states them when the workspaces are others, and when the overview says that what it knows changed.
+/// It states them when the workspaces are others.
 /// While someone looks, it also states them when a branch moves or another one is checked out, which the system tells
 /// by the files that git writes, and when a session changed through this daemon. While nobody does it watches
 /// nothing, and the first who looks gets what changed meanwhile. It has no timer.
@@ -133,8 +130,6 @@ struct Watch {
     asked: watch::Receiver<()>,
     /// Before then nobody who asks is heard.
     asked_from: Instant,
-    outside: Outside,
-    outside_news: OutsideNews,
     /// The branches of the clones, while someone looks.
     heads: Option<HeadWatch>,
     /// Why a set is to be read, while one is: the first one, and one whose read was broken off.
@@ -157,7 +152,7 @@ enum ReadError {
 /// Why the rows are read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Woken {
-    /// What another feature or the overview said, or someone who looks now: the set is stated whatever it is.
+    /// What another feature said, or someone who looks now: the set is stated whatever it is.
     Told,
     /// What git wrote in a clone.
     Git(HeadsChange),
@@ -211,12 +206,7 @@ impl Checkout {
 }
 
 impl CheckoutReporter {
-    /// A reporter that hears every change of the overview that `events` carries from now on.
-    pub(crate) fn new(
-        read_sessions: ReadSessions,
-        cache: Arc<WorkspaceCache>,
-        events: &EventBus,
-    ) -> Self {
+    pub(crate) fn new(read_sessions: ReadSessions) -> Self {
         let (tree, tree_stated) = watch::channel(Arc::default());
         let (sessions, sessions_changed) = watch::channel(());
         let (searches, searches_due) = watch::channel(());
@@ -238,8 +228,6 @@ impl CheckoutReporter {
                 attention: looks,
                 asked: asks,
                 asked_from: Instant::now(),
-                outside: Outside::new(cache),
-                outside_news: OutsideNews::of(events),
                 heads: None,
                 due: Some(Woken::Told),
                 on_disk: None,
@@ -272,11 +260,10 @@ impl CheckoutReporter {
         };
         // What else changed meanwhile wakes the rows by itself, so nothing is taken from it here.
         if let Some((mut on_disk, clones)) = moved {
-            let outside = watch.outside.clone();
             let read = tokio::task::spawn_blocking(move || {
                 let rows = sessions().map(|(sessions, tmux)| {
                     on_disk.renew(&clones);
-                    on_disk.rows(&outside, &sessions, &tmux)
+                    on_disk.rows(&sessions, &tmux)
                 });
                 (on_disk, rows)
             });
@@ -293,7 +280,6 @@ impl CheckoutReporter {
             Attention::Nobody => None,
             Attention::Someone => watch.heads.take().or_else(watch_over_heads),
         };
-        let mut outside = watch.outside.clone();
         let may_miss = match woken {
             Woken::Told | Woken::Git(HeadsChange::Heads(_)) => |_: &Tree| false,
             Woken::Git(HeadsChange::Worktrees) => misses_a_worktree,
@@ -303,15 +289,13 @@ impl CheckoutReporter {
             let rows = sessions().map(|(sessions, tmux)| {
                 let tree = with_real_paths(Tree::clone(&tree));
                 let may_miss = may_miss(&tree);
-                outside.look();
-                let on_disk = OnDisk::read(tree, &outside, heads.as_mut());
-                let rows = on_disk.rows(&outside, &sessions, &tmux);
+                let on_disk = OnDisk::read(tree, heads.as_mut());
+                let rows = on_disk.rows(&sessions, &tmux);
                 (rows, on_disk, may_miss)
             });
-            (outside, heads, rows)
+            (heads, rows)
         });
-        let (outside, heads, rows) = read.await.map_err(broke_off)?;
-        watch.outside = outside;
+        let (heads, rows) = read.await.map_err(broke_off)?;
         watch.heads = heads;
         let (rows, on_disk, may_miss) = rows.map_err(|reason| ReadError::Sessions { reason })?;
         watch.on_disk = Some(on_disk);
@@ -378,7 +362,6 @@ impl Watch {
         loop {
             let attention = *self.attention.borrow();
             tokio::select! {
-                () = self.outside_news.changed() => return Woken::Told,
                 // The reporter holds the senders, so none of them is ever gone.
                 _ = self.tree.changed() => return Woken::Told,
                 () = asked(&mut self.asked, self.asked_from) => return Woken::Asked,
@@ -417,7 +400,7 @@ fn watch_over_heads() -> Option<HeadWatch> {
         .ok()
 }
 
-/// What was read of the checkouts of the workspaces, and of those that only the overview knows.
+/// What was read of the checkouts in the factories, and of those in none.
 struct OnDisk {
     /// With no link in any path.
     tree: Tree,
@@ -432,24 +415,20 @@ struct OnDisk {
 impl OnDisk {
     /// Reads all of it. The clones are watched by `heads` before their branches are read, so whatever moves after that
     /// is told.
-    fn read(tree: Tree, outside: &Outside, heads: Option<&mut HeadWatch>) -> Self {
-        let mut repositories = outside.repositories().clone();
-        let in_factories: Vec<&FoundWorktree> = in_factories(&tree)
+    fn read(tree: Tree, heads: Option<&mut HeadWatch>) -> Self {
+        let there: Vec<&FoundWorktree> = every_checkout(&tree)
             .filter(|found| found.path.exists())
             .collect();
-        for found in &in_factories {
-            repositories.extend(clone_of(found));
-        }
+        let repositories: HashMap<_, _> =
+            there.iter().filter_map(|found| clone_of(found)).collect();
         if let Some(heads) = heads {
             heads.follow(&repositories.keys().cloned().collect());
         }
-        let of_the_tree = in_factories.iter().map(|found| {
+        let checkouts = there.iter().map(|found| {
             let last = found.branch.as_ref().map(ToString::to_string);
-            Checkout::at(&found.path, last)
+            (found.path.clone(), Checkout::at(&found.path, last))
         });
-        // What the tree has counts over what the overview has at the same path.
-        let checkouts = outside.checkouts().into_iter().chain(of_the_tree);
-        let checkouts = checkouts.map(|it| (it.path.clone(), it)).collect();
+        let checkouts = checkouts.collect();
         let heads = repositories
             .keys()
             .filter_map(|clone| Some((clone.clone(), heads_of(clone)?)))
@@ -489,12 +468,7 @@ impl OnDisk {
     }
 
     /// The rows of all of it, with `sessions`.
-    fn rows(
-        &self,
-        outside: &Outside,
-        sessions: &[Session],
-        tmux: &[TmuxSession],
-    ) -> Vec<StatedRow> {
+    fn rows(&self, sessions: &[Session], tmux: &[TmuxSession]) -> Vec<StatedRow> {
         let sessions: Vec<LivingSession> = sessions.iter().filter_map(living).collect();
         let known = Known {
             checkouts: &self.checkouts,
@@ -503,15 +477,15 @@ impl OnDisk {
             repositories: &self.repositories,
             tmux,
         };
-        with_workspaces(outside.rows(&known), &known, &self.tree)
+        with_workspaces(outside_rows(&self.tree, &known), &known, &self.tree)
     }
 }
 
-/// Whether git has a worktree in a clone of the factories of `tree` that `tree` does not know, or `tree` has one that is
+/// Whether git has a worktree in a clone of `tree` that `tree` does not know, or `tree` has one that is
 /// gone. One that komrade makes or removes itself is known from the workspace that it is for.
 fn misses_a_worktree(tree: &Tree) -> bool {
     let known = known_directories(tree);
-    let clones: BTreeSet<PathBuf> = in_factories(tree)
+    let clones: BTreeSet<PathBuf> = every_checkout(tree)
         .filter_map(|found| Some(clone_of(found)?.0))
         .collect();
     let linked = clones.iter().flat_map(|clone| {
@@ -523,10 +497,11 @@ fn misses_a_worktree(tree: &Tree) -> bool {
     linked.any(|path| path.exists() && !known.contains(&path)) || has_one_that_is_gone(tree)
 }
 
-/// Every checkout that the last search found in a factory: those of its workspaces, and those that are none.
-fn in_factories(tree: &Tree) -> impl Iterator<Item = &FoundWorktree> {
+/// Every checkout that the last search found: those of the workspaces, those in a factory that are none, and those in no
+/// factory.
+fn every_checkout(tree: &Tree) -> impl Iterator<Item = &FoundWorktree> {
     let mut pending: Vec<&Contents> = tree.factories.iter().map(|it| &it.contents).collect();
-    let mut found = Vec::new();
+    let mut found: Vec<_> = tree.outside.iter().map(|it| &it.worktree).collect();
     while let Some(contents) = pending.pop() {
         found.extend(contents.workspaces.iter().flat_map(|it| &it.worktrees));
         found.extend(contents.discovered.iter().map(|it| &it.worktree));
@@ -569,7 +544,10 @@ fn with_real_paths(mut tree: Tree) -> Tree {
         pending.extend(contents.folders.iter_mut().map(|it| &mut it.contents));
     }
     for outside in &mut tree.outside {
-        real(&mut outside.path);
+        real(&mut outside.worktree.path);
+        if let Some(project) = &mut outside.project {
+            real(&mut project.directory);
+        }
     }
     tree
 }
@@ -629,14 +607,9 @@ fn branch_heads(git: &impl GitBackend) -> HashMap<String, BranchHead> {
 
 /// The repository that the `origin` of the clone with the git directory `clone` names.
 pub(crate) fn repository_of(clone: &Path) -> Option<Repository> {
-    origin_of(clone)?.ok()
-}
-
-/// What the `origin` of the clone with the git directory `clone` names, when it has one.
-pub(crate) fn origin_of(clone: &Path) -> Option<Result<Repository, RemoteUrlError>> {
     let url =
         komrade_git::command::run_git_at(clone, &["config", "--get", "remote.origin.url"]).ok()?;
-    Some(Repository::from_remote_url(&url))
+    Repository::from_remote_url(&url).ok()
 }
 
 /// The name of the row of the worktree at `path`.
@@ -776,14 +749,13 @@ mod tests {
         );
     }
 
-    /// A reporter on a machine with no session, whose overview knows nothing.
+    /// A reporter on a machine with no session, which knows of no worktree.
     fn reporter() -> CheckoutReporter {
         reporter_of(Arc::new(|| Ok((Vec::new(), Vec::new()))))
     }
 
     fn reporter_of(no_sessions: ReadSessions) -> CheckoutReporter {
-        let cache = Arc::new(WorkspaceCache::new(&komrade_machine::Config::default()));
-        CheckoutReporter::new(no_sessions, cache, &EventBus::new())
+        CheckoutReporter::new(no_sessions)
     }
 
     /// The next set, which comes long before the limit.
@@ -923,9 +895,7 @@ mod tests {
         let (one, two) = (root.join("one"), root.join("two"));
         clone_at(&one);
         clone_at(&two);
-        let cache = Arc::new(WorkspaceCache::new(&komrade_machine::Config::default()));
-        let outside = Outside::new(cache);
-        let mut on_disk = OnDisk::read(found_at(&[&one, &two]), &outside, None);
+        let mut on_disk = OnDisk::read(found_at(&[&one, &two]), None);
         let before = on("main", &two);
         git(&one, &["switch", "--quiet", "--create", "login"]);
         commit(&one);
@@ -935,7 +905,7 @@ mod tests {
 
         let stated = RowsStated {
             as_of: chrono::Utc::now(),
-            rows: on_disk.rows(&outside, &[], &[]),
+            rows: on_disk.rows(&[], &[]),
         };
         assert_eq!(
             heads_in(&stated),

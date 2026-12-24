@@ -12,12 +12,12 @@ use komrade_kernel::{
 };
 
 use crate::contracts::{
-    BranchAt, Caller, EnrollError, IfWorkIsLost, KeptWorkspaces, LeftBehind, MakeCloneError,
-    MakeWorktreeError, MergedAt, Nested, Occupant, Premises, ReadOccupantsError, ReadTakenError,
-    ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt, WorkToLose,
+    BranchAt, Caller, EnrollError, FindOutsideError, IfWorkIsLost, KeptWorkspaces, LeftBehind,
+    MakeCloneError, MakeWorktreeError, MergedAt, Nested, Occupant, Premises, ReadOccupantsError,
+    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt, WorkToLose,
     WorkspaceStoreError, WorktreeToMake,
 };
-use crate::discovered::{self, Discovered, FoundCheckouts, FoundWorktree, WorktreeKind};
+use crate::discovered::{self, Discovered, FoundCheckouts, OutsideWorktree, WorktreeKind};
 use crate::naming::BranchNaming;
 use crate::tree::Tree;
 use crate::workspace::{
@@ -37,7 +37,7 @@ use finishing::Resuming;
 pub use leaving::LeftInError;
 use removing::Removing;
 pub use removing::{CloneToRemove, FilesLeft, RemoveCheckoutError, Removed, WhatToRemove};
-use searching::{LookedFor, Search, Searched};
+use searching::{LookedFor, Outside, Search, Searched};
 use starting::{Held, Making, Starting};
 pub use starting::{StartWorkspace, StartWorkspaceError};
 
@@ -81,6 +81,7 @@ pub struct Workspaces {
     factories: BTreeMap<FactoryName, Factory>,
     /// What the last search of each directory found.
     found: FoundCheckouts,
+    outside: Outside,
     /// The searches that run, by their directories.
     searches: BTreeMap<PathBuf, Search>,
     /// What waits for one of them to find it.
@@ -645,6 +646,14 @@ pub enum Input {
         directory: PathBuf,
         checkouts: FoundCheckouts,
     },
+    /// The worktrees that are in no factory, or why they are not known.
+    OutsideFound {
+        found: Result<Vec<OutsideWorktree>, FindOutsideError>,
+    },
+    /// Some time went by since the worktrees that are in no factory were looked for.
+    OutsideDue,
+    /// A worktree that is in no factory may have come or gone. A search that runs may have passed it.
+    OutsideNow,
     /// Some time went by since the directories were searched.
     SearchDue,
     /// Something in the directories may be another one than a search found, also one that runs now.
@@ -741,6 +750,9 @@ pub enum Output {
         directory: PathBuf,
         factories: Vec<PathBuf>,
     },
+    /// Find every worktree that is in no factory while everything else goes on, and answer with
+    /// [`Input::OutsideFound`].
+    SearchOutside,
     /// Keep `workspace`, and answer with [`Input::Saved`].
     Save { id: RequestId, workspace: Workspace },
     /// Clone `url` to `path` while everything else goes on, and answer with [`Input::Cloned`].
@@ -869,6 +881,7 @@ impl Workspaces {
             naming,
             factories: BTreeMap::new(),
             found: FoundCheckouts::default(),
+            outside: Outside::NotLookedFor,
             searches: BTreeMap::new(),
             looked_for: Vec::new(),
             was_looked_for: BTreeSet::new(),
@@ -913,10 +926,25 @@ impl Workspaces {
         })
     }
 
+    /// The same workspaces, which also look for the worktrees that are in no factory ([`Output::SearchOutside`]).
+    ///
+    /// It leaves with `[projects]` of the user's config.
+    #[must_use]
+    pub fn looking_outside(mut self) -> Self {
+        self.outside = Outside::before();
+        self
+    }
+
     /// The worktrees below the directory of no factory: they cannot be adopted.
-    pub fn outside(&self) -> impl Iterator<Item = &FoundWorktree> {
-        self.found.worktrees.iter().filter(|worktree| {
-            worktree.kind != WorktreeKind::HalfMade && self.factory_at(&worktree.path).is_none()
+    pub fn outside(&self) -> impl Iterator<Item = OutsideWorktree> {
+        let searched = self.found.worktrees.iter().map(|worktree| OutsideWorktree {
+            worktree: worktree.clone(),
+            project: None,
+        });
+        let outside = self.outside.found().iter().cloned();
+        outside.chain(searched).filter(|it| {
+            it.worktree.kind != WorktreeKind::HalfMade
+                && self.factory_at(&it.worktree.path).is_none()
         })
     }
 
@@ -943,6 +971,12 @@ impl Workspaces {
                 directory,
                 checkouts,
             } => self.found(&directory, checkouts),
+            Input::OutsideFound { found } => self.outside_found(found).into_iter().collect(),
+            Input::OutsideDue => self.search_outside().into_iter().collect(),
+            Input::OutsideNow => {
+                self.outside.outdate();
+                self.search_outside().into_iter().collect()
+            }
             Input::SearchDue => self.search_all(),
             Input::SearchNow => {
                 self.outdate_all();

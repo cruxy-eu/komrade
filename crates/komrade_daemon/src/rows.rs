@@ -79,8 +79,8 @@ struct Drawn<'a> {
     repositories: Vec<StatedRow>,
 }
 
-/// The rows of the workspaces in `tree`, then the ones of the checkouts in its factories that are none, and then the
-/// ones of `outside` whose checkout the tree does not have.
+/// The rows of the workspaces in `tree`, then the ones of the checkouts in its factories that are none, and then
+/// `outside`, the ones of the checkouts that are in no factory.
 ///
 /// - A workspace has one row, whether its machine knows its checkout or not. It has the name that the row of its
 ///   checkout had, so what is selected and folded stays when a worktree is adopted. Where somebody else's checkout is
@@ -93,8 +93,7 @@ struct Drawn<'a> {
 ///   its sessions. What is not listed has nothing under it: an archived workspace has no row.
 /// - A checkout below the directory of a factory is listed in that factory, in its folders, also before it is adopted, and
 ///   its row says so while it is not.
-/// - One that `outside` states too is listed once, as the tree has it. One that the tree does not have yet is listed as
-///   `outside` states it, until a search of its factory finds it.
+/// - One that `outside` states too is listed once, as its factory has it.
 /// - One that is not there any more has no row, and one that an archived workspace left where it was has none either,
 ///   unless the tree says that it was discovered there since: that one is somebody's.
 ///
@@ -255,7 +254,11 @@ fn own_paths(listed: &ListedWorkspace) -> impl Iterator<Item = PathBuf> {
 
 /// Every directory in which `tree` knows of a worktree, or of a workspace that may be about to have one there.
 pub(crate) fn known_directories(tree: &Tree) -> BTreeSet<PathBuf> {
-    let mut known: BTreeSet<PathBuf> = tree.outside.iter().map(|it| it.path.clone()).collect();
+    let mut known: BTreeSet<PathBuf> = tree
+        .outside
+        .iter()
+        .map(|it| it.worktree.path.clone())
+        .collect();
     for within in in_folders(tree) {
         let workspaces = within.contents.workspaces.iter();
         for listed in workspaces.filter(|it| it.workspace.may_have_worktrees()) {
@@ -271,13 +274,15 @@ pub(crate) fn known_directories(tree: &Tree) -> BTreeSet<PathBuf> {
 
 /// Whether a worktree that the last search found is not there, and no workspace is about to make or remove it.
 pub(crate) fn has_one_that_is_gone(tree: &Tree) -> bool {
-    in_folders(tree).iter().any(|within| {
-        let settled = within.contents.workspaces.iter();
-        let settled = settled.filter(|it| it.workspace.unfinished.is_none());
-        let of_workspaces = settled.flat_map(|it| &it.worktrees);
-        let discovered = within.contents.discovered.iter().map(|it| &it.worktree);
-        of_workspaces.chain(discovered).any(|it| !it.path.exists())
-    })
+    let mut outside = tree.outside.iter();
+    outside.any(|it| !it.worktree.path.exists())
+        || in_folders(tree).iter().any(|within| {
+            let settled = within.contents.workspaces.iter();
+            let settled = settled.filter(|it| it.workspace.unfinished.is_none());
+            let of_workspaces = settled.flat_map(|it| &it.worktrees);
+            let discovered = within.contents.discovered.iter().map(|it| &it.worktree);
+            of_workspaces.chain(discovered).any(|it| !it.path.exists())
+        })
 }
 
 fn path_of(row: &StatedRow) -> Option<PathBuf> {

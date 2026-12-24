@@ -17,8 +17,9 @@ pub type Timestamp = chrono::DateTime<chrono::Utc>;
 pub struct Tree {
     /// By name.
     pub factories: Vec<FactoryTree>,
-    /// The worktrees below the directory of no factory, by path. They cannot be adopted.
-    pub outside: Vec<Worktree>,
+    /// The worktrees below the directory of no factory, by path. They cannot be adopted. They are looked for in the
+    /// directories of `[projects]` and in the repositories that sessions live in, and leave with `[projects]`.
+    pub outside: Vec<OutsideWorktree>,
 }
 
 /// One factory, with everything in it. What a factory is, its aliases and its directory, the feature `fleet` says.
@@ -166,6 +167,26 @@ pub struct Worktree {
     pub branch: Option<BranchName>,
 }
 
+/// A worktree in no factory. With `serde`, its keys are those of the worktree, and `project` when it is in one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutsideWorktree {
+    #[serde(flatten)]
+    pub worktree: Worktree,
+    /// Missing when it is in none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<InProject>,
+}
+
+/// The directory of a project of `[projects]` that a worktree is in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InProject {
+    /// What the directory is called: `gmq`, or `cruxy/komrade` where a `*` matched `komrade`.
+    pub name: String,
+    /// What it is called under each alias of the project: `cx/komrade`.
+    pub aliases: Vec<String>,
+    pub directory: PathBuf,
+}
+
 /// What a worktree is to its clone. With `serde`: `"clone"` or `"linked"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -199,7 +220,7 @@ pub enum TreeChange {
     /// The factory `name` is not in the tree any more.
     FactoryRemoved { name: FactoryName },
     /// The worktrees that are in no factory are now `worktrees`.
-    OutsideChanged { worktrees: Vec<Worktree> },
+    OutsideChanged { worktrees: Vec<OutsideWorktree> },
 }
 
 impl Tree {

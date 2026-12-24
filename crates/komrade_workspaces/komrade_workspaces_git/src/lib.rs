@@ -31,10 +31,10 @@ use komrade_git::{
 };
 use komrade_kernel::{BranchName, RemoteUrl};
 use komrade_workspaces::{
-    AtPath, BranchStart, BuildDirectoriesError, Checkouts, Cleaned, CloneToRemove, FoundBareClone,
-    FoundCheckouts, FoundWorktree, HeadAt, IfWorkIsLost, LeftBehind, MakeCloneError,
-    MakeWorktreeError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, WorkAt,
-    WorkToLose, WorktreeKind, WorktreeToMake, WorktreeToRemove,
+    AtPath, BranchStart, BuildDirectoriesError, BuildDirectory, Checkouts, Cleaned, CloneToRemove,
+    FoundBareClone, FoundCheckouts, FoundWorktree, HeadAt, IfWorkIsLost, LeftBehind,
+    MakeCloneError, MakeWorktreeError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError,
+    Taken, WorkAt, WorkToLose, WorktreeKind, WorktreeToMake, WorktreeToRemove,
 };
 
 use crate::cut_off::{AtWork, Begun, CutOff, Gone, real, remove_all_but_its_link};
@@ -163,7 +163,10 @@ impl Checkouts for GitCheckouts {
         })
     }
 
-    async fn measure_build_directories(&self, path: &Path) -> Result<u64, BuildDirectoriesError> {
+    async fn measure_build_directories(
+        &self,
+        path: &Path,
+    ) -> Result<Vec<BuildDirectory>, BuildDirectoriesError> {
         of_build_directories(path, build_directories::measure).await
     }
 

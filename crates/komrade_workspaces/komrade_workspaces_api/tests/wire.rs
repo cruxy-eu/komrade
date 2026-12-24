@@ -2,14 +2,15 @@
 
 use komrade_control_api::{AnyOperation, OperationRequest};
 use komrade_workspaces_api::{
-    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BuildSize, BuildSizeChange, BuildSizes,
-    Caller, CleanBuildDirectories, Cleaned, Consent, Contents, Discovered, EndWorkspaceError,
-    Ended, FactoryStatus, FactoryTree, FilesLeft, FirstSession, Folder, ForgetWorkspace,
-    ForgetWorkspaceError, InFactory, LeftBehind, Lobby, MergedAt, MergedWorktree, NestedRepository,
-    NestedWork, Placement, RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError,
-    Removed, SessionThere, StartWorkspace, StartWorkspaceError, ToGiveUp, Tree, TreeChange,
-    Unfinished, UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose, Workspace,
-    WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
+    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BuildDirectoriesIn, BuildDirectory,
+    BuildSize, BuildSizeChange, BuildSizes, Caller, CleanBuildDirectories, Cleaned, Consent,
+    Contents, Discovered, EndWorkspaceError, Ended, FactoryStatus, FactoryTree, FilesLeft,
+    FirstSession, Folder, ForgetWorkspace, ForgetWorkspaceError, InProject, LeftBehind, Lobby,
+    MergedAt, MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Placement,
+    RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed, SessionThere,
+    StartWorkspace, StartWorkspaceError, ToGiveUp, Tree, TreeChange, Unfinished, UnfinishedWork,
+    Unknown, UnreadableWorkspace, WorkToLose, Workspace, WorkspaceRepository, WorkspacesOperation,
+    Worktree, WorktreeKind,
 };
 use serde_json::json;
 
@@ -55,8 +56,21 @@ fn authz() -> Workspace {
     }
 }
 
+/// A clone at `path`, on `main`, in no factory.
+fn outside(path: &str, project: Option<InProject>) -> OutsideWorktree {
+    OutsideWorktree {
+        worktree: worktree(path, WorktreeKind::Clone, "main"),
+        project,
+    }
+}
+
 #[test]
 fn the_tree_is_its_factories_with_their_folders_and_what_is_outside() {
+    let hq = InProject {
+        name: "cruxy/hq".into(),
+        aliases: vec!["cx/hq".into()],
+        directory: "/git/cruxy/hq".into(),
+    };
     let tree = Tree {
         factories: vec![
             factory(
@@ -86,12 +100,18 @@ fn the_tree_is_its_factories_with_their_folders_and_what_is_outside() {
                 },
             ),
         ],
-        outside: vec![Worktree {
-            path: "/git/notes".into(),
-            kind: WorktreeKind::Clone,
-            repository: None,
-            branch: None,
-        }],
+        outside: vec![
+            outside("/git/cruxy/hq/main", Some(hq)),
+            OutsideWorktree {
+                worktree: Worktree {
+                    path: "/git/notes".into(),
+                    kind: WorktreeKind::Clone,
+                    repository: None,
+                    branch: None,
+                },
+                project: None,
+            },
+        ],
     };
 
     let written = serde_json::to_value(&tree).expect("written");
@@ -147,7 +167,20 @@ fn the_tree_is_its_factories_with_their_folders_and_what_is_outside() {
                     }],
                 },
             ],
-            "outside": [{ "path": "/git/notes", "kind": "clone" }],
+            "outside": [
+                {
+                    "path": "/git/cruxy/hq/main",
+                    "kind": "clone",
+                    "repository": "github.com/cymo-eu/kp",
+                    "branch": "main",
+                    "project": {
+                        "name": "cruxy/hq",
+                        "aliases": ["cx/hq"],
+                        "directory": "/git/cruxy/hq",
+                    },
+                },
+                { "path": "/git/notes", "kind": "clone" },
+            ],
         })
     );
     assert_eq!(serde_json::from_value::<Tree>(written).expect("read"), tree);
@@ -249,7 +282,7 @@ fn the_changes_to_a_later_tree_make_it() {
             factory("kp", FactoryStatus::Ready, Contents::default()),
             factory("robin", FactoryStatus::Ready, Contents::default()),
         ],
-        outside: vec![worktree("/git/notes", WorktreeKind::Clone, "main")],
+        outside: vec![outside("/git/notes", None)],
     };
 
     let changes = earlier.changes_to(&later);
@@ -847,18 +880,33 @@ fn the_sizes_of_build_directories_are_kept_by_worktree() {
         BuildSizeChange::Measured(BuildSize {
             path: path.into(),
             bytes,
+            directories: vec![BuildDirectory {
+                path: "api/target".into(),
+                bytes,
+            }],
         })
     };
+    let of_kp = BuildDirectoriesIn {
+        factory: Some("kp".parse().expect("a factory name")),
+    };
     assert_eq!(
-        serde_json::to_value(InFactory {
-            factory: "kp".parse().expect("a factory name"),
-        })
-        .expect("written"),
+        serde_json::to_value(of_kp).expect("written"),
         json!({ "factory": "kp" })
+    );
+    let of_none = BuildDirectoriesIn::default();
+    assert_eq!(serde_json::to_value(&of_none).expect("written"), json!({}));
+    assert_eq!(
+        serde_json::from_value::<BuildDirectoriesIn>(json!({})).expect("read"),
+        of_none
     );
     assert_eq!(
         serde_json::to_value(measured("/git/kp/main", 4096)).expect("written"),
-        json!({ "change": "measured", "path": "/git/kp/main", "bytes": 4096 })
+        json!({
+            "change": "measured",
+            "path": "/git/kp/main",
+            "bytes": 4096,
+            "directories": [{ "path": "api/target", "bytes": 4096 }],
+        })
     );
     let gone = BuildSizeChange::Gone {
         path: "/git/kp/main".into(),
@@ -879,6 +927,10 @@ fn the_sizes_of_build_directories_are_kept_by_worktree() {
     }
     assert_eq!(
         serde_json::to_value(sizes).expect("written"),
-        json!({ "worktrees": [{ "path": "/git/kp/authz", "bytes": 3 }] })
+        json!({ "worktrees": [{
+            "path": "/git/kp/authz",
+            "bytes": 3,
+            "directories": [{ "path": "api/target", "bytes": 3 }],
+        }] })
     );
 }

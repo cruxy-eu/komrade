@@ -256,7 +256,7 @@ Delivers:
 - `komrade-daemon` is renamed `komrade_daemon`, as the other crates that stay were, and grows: it mounts fleet, workspaces, sessions and review, runs the reconcile loop of this machine on `kibernetika_controller_runtime`, and routes their events: a workspace that was made asks `sessions` for its first session.
   It carries the old factory until [step D6](#d6-the-old-factory-leaves).
 - Review's rows are the workspaces, and the sessions are listed under them, each stated by its feature through the routing. The inbox groups by factory.
-  They take the place of the rows that `CheckoutReporter` reads from the cache of worktrees of `komrade_machine`, which stay for what is in no factory, until `[projects]` leaves in [A6](#a6-the-clients).
+  They take the place of the rows that `CheckoutReporter` read from the cache of worktrees of `komrade_machine`.
 - `komrade_machine` starts a session in a directory it is handed, next to making a worktree for one as today: the worktrees of a workspace come from `komrade_workspaces_git`.
 - `komrade-dev` seeds factories, workspaces and sessions.
 
@@ -313,7 +313,9 @@ Built so far, in the feature `workspaces`:
 - [Removing a worktree](domains/workspaces.md#removing-a-worktree) that nobody adopted, and a whole clone, with the sessions there that the request names.
 - `komrade factory rm` is not held back by [an adopted clone](domains/workspaces.md#removing-a-factory).
 - [A record that cannot be read](domains/workspaces.md#a-record-that-cannot-be-read) holds up no other workspace, and can be dropped.
-- The [build directories](domains/workspaces.md#build-directories): how much they take, while a client looks, and cleaning them.
+- The [build directories](domains/workspaces.md#build-directories): how much each takes, while a client looks, and cleaning them.
+- [The worktrees in no factory](domains/workspaces.md#the-worktrees-in-no-factory), with their project, so that the picker shows and removes the same as before while I declared no factory.
+  In `komrade_daemon` they are one module, `projects`, which goes with `[projects]`.
 
 Built so far, in the feature `sessions`, which the CLI uses and the picker does not yet:
 
@@ -334,8 +336,7 @@ Built so far, in the feature `fleet`:
 
 Built so far, of the inbox:
 
-- Every row of a worktree in a factory comes from the tree of the workspaces, and none from the overview.
-  The rows of what is in no factory still do, in one module of `komrade_daemon`, `outside`, which goes with the overview and `[projects]`.
+- Every row of a worktree comes from the tree of the workspaces, and none from the overview.
 - [What wakes the rows](domains/changes.md#what-wakes-the-rows): while someone follows the inbox, the machine watches the branches of its clones.
 - A row whose branch was merged [names the merged pull request](domains/changes.md#what-the-workspaces-state), which the picker needs to show, find and mark it.
 

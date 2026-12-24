@@ -7,12 +7,12 @@ use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, FactoryName, MachineName, SessionId, WorkspaceAddress};
 use komrade_workspaces::{
     AdoptError, Answer, BranchNaming, CloneToRemove, Consent, End, EndWorkspaceError, FilesLeft,
-    ForgetWorkspaceError, FoundCheckouts, FoundWorktree, HeadAt, HeldBack, HubFactory,
-    IfWorkIsLost, Input, KeptWorkspaces, LeftInError, MergedAt, Nested, Occupant, Output,
-    Placement, ReadOccupantsError, ReadWorktreeError, RemoveCheckoutError, RemoveWorktreeError,
-    Removed, Request, RequestId, UnreadableWorkspace, VacateError, WhatToRemove, WorkAt,
-    WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces,
-    WorkspacesEvent, WorktreeKind, WorktreeToRemove,
+    FindOutsideError, ForgetWorkspaceError, FoundCheckouts, FoundWorktree, HeadAt, HeldBack,
+    HubFactory, IfWorkIsLost, InProject, Input, KeptWorkspaces, LeftInError, MergedAt, Nested,
+    Occupant, Output, OutsideWorktree, Placement, ReadOccupantsError, ReadWorktreeError,
+    RemoveCheckoutError, RemoveWorktreeError, Removed, Request, RequestId, UnreadableWorkspace,
+    VacateError, WhatToRemove, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
+    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToRemove,
 };
 
 const ID: RequestId = RequestId::new(1);
@@ -1152,4 +1152,118 @@ fn while_the_workspaces_of_a_factory_are_not_known_only_what_is_elsewhere_goes_b
         may_go(&hub, "/git", &[]),
         Err(HeldBack::HoldsFactory { factory: kp() })
     );
+}
+
+/// `authz` of the repository `notes`, which is in the project `notes`, at `/git/notes`.
+fn outside() -> OutsideWorktree {
+    OutsideWorktree {
+        worktree: found("/git/notes/authz", WorktreeKind::Linked),
+        project: Some(InProject {
+            name: "notes".into(),
+            aliases: vec![],
+            directory: "/git/notes".into(),
+        }),
+    }
+}
+
+/// The hub of [`hub`], which also looks for what is in no factory, and found [`outside`] there.
+fn hub_that_looks_outside() -> Workspaces {
+    let mut hub = Workspaces::new(laptop(), BranchNaming::default()).looking_outside();
+    let started = hears(&mut hub, stated());
+    assert!(started.contains(&Output::SearchOutside));
+    let loaded = Ok(KeptWorkspaces::default());
+    let factory = kp();
+    hears(&mut hub, Input::Loaded { factory, loaded });
+    hears(&mut hub, search_found());
+    let found = Ok(vec![outside()]);
+    hears(&mut hub, Input::OutsideFound { found });
+    hub
+}
+
+#[test]
+fn a_worktree_in_no_factory_goes_after_the_same_checks_within_its_project() {
+    let mut hub = hub_that_looks_outside();
+    let path = "/git/notes/authz";
+    let asks = || remove(path, WhatToRemove::Worktree, &[]);
+    let read = |uncommitted| Input::WorkRead {
+        id: ID,
+        work: vec![Ok(work_at(path, uncommitted))],
+    };
+
+    let reads = hears(&mut hub, asks());
+    let would_lose = looks(&mut hub, read(1));
+    hears(&mut hub, asks());
+    looks(&mut hub, read(0));
+    let removes = hears(&mut hub, nobody());
+    let failed = vec![];
+    let done = hears(&mut hub, Input::WorktreesRemoved { id: ID, failed });
+
+    assert_eq!(
+        reads,
+        [Output::ReadWork {
+            id: ID,
+            worktrees: vec![path.into()],
+            within: "/git/notes".into(),
+        }]
+    );
+    assert!(matches!(
+        refused(&would_lose),
+        RemoveCheckoutError::ConsentNeeded { .. }
+    ));
+    assert!(matches!(
+        removes.as_slice(),
+        [Output::RemoveWorktrees { within, .. }] if within == Path::new("/git/notes")
+    ));
+    assert!(matches!(answered(&done[1..]), Answer::Removed(Ok(_))));
+    assert_eq!(hub.outside().count(), 0);
+}
+
+#[test]
+fn one_in_no_factory_that_is_not_known_is_looked_for_once() {
+    let mut hub = hub_that_looks_outside();
+    let ask = || remove("/git/notes/new", WhatToRemove::Worktree, &[]);
+
+    let looks_for_it = hears(&mut hub, ask());
+    let new = OutsideWorktree {
+        worktree: found("/git/notes/new", WorktreeKind::Linked),
+        ..outside()
+    };
+    let found = Ok(vec![outside(), new]);
+    let reads = hears(&mut hub, Input::OutsideFound { found });
+
+    assert_eq!(looks_for_it, [Output::SearchOutside]);
+    assert!(matches!(reads.as_slice(), [Output::ReadWork { .. }]));
+
+    let mut hub = hub_that_looks_outside();
+    hears(&mut hub, ask());
+    let failed = FindOutsideError {
+        reason: "the sessions could not be listed".into(),
+    };
+    let found = Err(failed);
+    let not_there = hears(&mut hub, Input::OutsideFound { found });
+
+    assert_eq!(
+        *refused(&not_there),
+        RemoveCheckoutError::NoFactory {
+            path: "/git/notes/new".into()
+        }
+    );
+    assert_eq!(hub.outside().collect::<Vec<_>>(), [outside()], "as known");
+}
+
+#[test]
+fn what_a_factory_got_around_it_is_in_no_factory_no_more() {
+    let mut hub = hub_that_looks_outside();
+    let Input::FactoriesStated { mut factories } = stated() else {
+        panic!("not the factories");
+    };
+    factories.push(HubFactory {
+        name: "notes".parse().expect("a factory name"),
+        directory: Some("/git/notes".into()),
+        ..factories[0].clone()
+    });
+
+    hears(&mut hub, Input::FactoriesStated { factories });
+
+    assert_eq!(hub.outside().count(), 0);
 }

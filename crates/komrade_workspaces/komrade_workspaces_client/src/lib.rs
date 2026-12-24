@@ -30,15 +30,15 @@ use komrade_control_client::{
 
 pub use komrade_control_api::StreamMessage;
 pub use komrade_workspaces_api::{
-    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BuildDirectories, BuildSize,
-    BuildSizeChange, BuildSizes, Caller, CleanBuildDirectories, CleanBuildDirectoriesError,
-    Cleaned, Consent, Contents, Discovered, EndWorkspaceError, Ended, FactoryStatus, FactoryTree,
-    FirstSession, Folder, ForgetWorkspace, ForgetWorkspaceError, Forgotten, InFactory, Lobby,
-    MergedAt, MergedWorktree, NestedRepository, NestedWork, Placement, RemoveClone,
-    RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed, SessionThere, StartWorkspace,
-    StartWorkspaceError, Timestamp, ToGiveUp, Tree, TreeChange, Unfinished, UnfinishedWork,
-    Unknown, UnreadableWorkspace, WorkToLose, Workspace, WorkspaceRepository, Workspaces, Worktree,
-    WorktreeKind,
+    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BuildDirectories, BuildDirectoriesIn,
+    BuildDirectory, BuildSize, BuildSizeChange, BuildSizes, Caller, CleanBuildDirectories,
+    CleanBuildDirectoriesError, Cleaned, Consent, Contents, Discovered, EndWorkspaceError, Ended,
+    FactoryStatus, FactoryTree, FirstSession, Folder, ForgetWorkspace, ForgetWorkspaceError,
+    Forgotten, InProject, Lobby, MergedAt, MergedWorktree, NestedRepository, NestedWork,
+    OutsideWorktree, Placement, RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError,
+    Removed, SessionThere, StartWorkspace, StartWorkspaceError, Timestamp, ToGiveUp, Tree,
+    TreeChange, Unfinished, UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose, Workspace,
+    WorkspaceRepository, Workspaces, Worktree, WorktreeKind,
 };
 pub use komrade_workspaces_api::{
     BranchName, FactoryName, FolderName, MachineName, Repository, WorkspaceAddress, WorkspaceName,
@@ -207,7 +207,7 @@ impl WorkspacesClient {
             .map_err(|error| (*error).clone())
     }
 
-    /// Opens the stream of what the build directories of the worktrees in `factory` take. They are measured for as long
+    /// Opens the stream of what the build directories that `name` names take. They are measured for as long
     /// as somebody follows them, so look at them only while I see them.
     ///
     /// # Errors
@@ -216,10 +216,10 @@ impl WorkspacesClient {
     /// ends with `SubjectStreamError::NotKnown`.
     pub async fn follow_build_directories(
         &self,
-        factory: &InFactory,
+        name: &BuildDirectoriesIn,
     ) -> Result<BuildDirectoriesStream, SubjectStreamError> {
         self.control
-            .follow_subject::<BuildDirectories>(factory)
+            .follow_subject::<BuildDirectories>(name)
             .await
             .map_err(|error| (*error).clone())
     }

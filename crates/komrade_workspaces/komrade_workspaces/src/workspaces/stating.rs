@@ -50,8 +50,8 @@ impl Workspaces {
                 listed.contents.within(&folders).discovered.push(found);
             }
         }
-        let mut outside: Vec<_> = self.outside().cloned().collect();
-        outside.sort_by(|one, other| one.path.cmp(&other.path));
+        let mut outside: Vec<_> = self.outside().collect();
+        outside.sort_by(|one, other| one.worktree.path.cmp(&other.worktree.path));
         Tree { factories, outside }
     }
 

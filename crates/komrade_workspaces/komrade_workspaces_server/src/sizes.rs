@@ -1,6 +1,6 @@
 //! How much disk the build directories of the worktrees take, and which are to be measured next. Sans-IO.
 //!
-//! Measuring walks every build directory, so it is done only for a factory that somebody follows, one worktree after
+//! Measuring walks every build directory, so it is done only for what somebody follows, one worktree after
 //! another. What was measured is kept after that: who follows next sees it at once, and what is there now soon after.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -8,12 +8,14 @@ use std::path::{Path, PathBuf};
 
 use komrade_control_api::{Revision, RunId, Snapshot};
 use komrade_kernel::FactoryName;
-use komrade_workspaces_api::{BuildSize, BuildSizeChange, BuildSizes, Contents, Tree};
+use komrade_workspaces_api::{
+    BuildDirectory, BuildSize, BuildSizeChange, BuildSizes, Contents, Tree,
+};
 
-/// What is known of the build directories in every factory.
+/// What is known of the build directories in every factory, and, under no name, of those in none.
 #[derive(Debug, Default)]
 pub(crate) struct Sizes {
-    factories: BTreeMap<FactoryName, OfFactory>,
+    factories: BTreeMap<Option<FactoryName>, OfFactory>,
     /// The worktrees that are still to be measured.
     due: BTreeSet<PathBuf>,
     /// The one that is being measured, and whether that began before it was cleaned.
@@ -55,18 +57,20 @@ struct OfFactory {
 }
 
 /// A change to publish: the factory it is of, its revision, and what it is.
-pub(crate) type Published = (FactoryName, Revision, BuildSizeChange);
+pub(crate) type Published = (Option<FactoryName>, Revision, BuildSizeChange);
 
 impl OfFactory {
-    fn publish(&mut self, factory: &FactoryName, change: BuildSizeChange) -> Published {
+    fn publish(&mut self, factory: &Option<FactoryName>, change: BuildSizeChange) -> Published {
         self.sizes.apply(change.clone());
         self.revision = self.revision.next();
         (factory.clone(), self.revision, change)
     }
 
-    fn known(&self, path: &Path) -> Option<u64> {
+    fn known(&self, path: &Path) -> Option<&[BuildDirectory]> {
         let mut known = self.sizes.worktrees.iter();
-        known.find(|it| it.path == path).map(|it| it.bytes)
+        known
+            .find(|it| it.path == path)
+            .map(|it| it.directories.as_slice())
     }
 }
 
@@ -74,11 +78,12 @@ impl Sizes {
     /// Takes the worktrees that are in `tree` now. What went is published, and what came is measured when its factory
     /// is followed.
     pub(crate) fn listed(&mut self, tree: &Tree) -> Vec<Published> {
-        let mut now: BTreeMap<_, _> = tree
-            .factories
-            .iter()
-            .map(|factory| (factory.name.clone(), worktrees_in(&factory.contents)))
+        let factories = tree.factories.iter();
+        let mut now: BTreeMap<_, _> = factories
+            .map(|factory| (Some(factory.name.clone()), worktrees_in(&factory.contents)))
             .collect();
+        let outside = tree.outside.iter().map(|it| it.worktree.path.clone());
+        now.insert(None, outside.collect());
         for name in now.keys() {
             self.factories.entry(name.clone()).or_default();
         }
@@ -105,7 +110,7 @@ impl Sizes {
     }
 
     /// Takes who follows the build directories of `factory` now. The first who does has all of them measured.
-    pub(crate) fn followed(&mut self, factory: &FactoryName, followed: Followed) {
+    pub(crate) fn followed(&mut self, factory: &Option<FactoryName>, followed: Followed) {
         let Some(known) = self.factories.get_mut(factory) else {
             return;
         };
@@ -139,12 +144,16 @@ impl Sizes {
     }
 
     /// Takes what the build directories of the worktree at `path` take, or none when that could not be measured.
-    pub(crate) fn measured(&mut self, path: &Path, bytes: Option<u64>) -> Vec<Published> {
+    pub(crate) fn measured(
+        &mut self,
+        path: &Path,
+        directories: Option<Vec<BuildDirectory>>,
+    ) -> Vec<Published> {
         let was = self.measuring.take().map(|(_, how)| how);
         if was == Some(Measuring::Outdated) {
             return Vec::new();
         }
-        self.take(path, bytes)
+        self.take(path, directories.as_deref())
     }
 
     /// The build directories of the worktree at `path` were cleaned, all or some: it is measured again when somebody
@@ -166,15 +175,19 @@ impl Sizes {
         self.take(path, None)
     }
 
-    fn take(&mut self, path: &Path, bytes: Option<u64>) -> Vec<Published> {
+    fn take(&mut self, path: &Path, directories: Option<&[BuildDirectory]>) -> Vec<Published> {
         let mut published = Vec::new();
         for (name, known) in &mut self.factories {
-            if !known.worktrees.contains(path) || known.known(path) == bytes {
+            if !known.worktrees.contains(path) || known.known(path) == directories {
                 continue;
             }
             let path = path.to_path_buf();
-            let change = match bytes {
-                Some(bytes) => BuildSizeChange::Measured(BuildSize { path, bytes }),
+            let change = match directories {
+                Some(directories) => BuildSizeChange::Measured(BuildSize {
+                    path,
+                    bytes: directories.iter().map(|it| it.bytes).sum(),
+                    directories: directories.to_vec(),
+                }),
                 None => BuildSizeChange::Gone { path },
             };
             published.push(known.publish(name, change));
@@ -185,7 +198,7 @@ impl Sizes {
     /// The build directories of `factory` as they are known now. None when the tree has no such factory.
     pub(crate) fn snapshot(
         &self,
-        factory: &FactoryName,
+        factory: &Option<FactoryName>,
         run: RunId,
     ) -> Option<Snapshot<BuildSizes>> {
         let known = self.factories.get(factory).filter(|it| it.is_in_tree)?;
@@ -219,8 +232,13 @@ mod tests {
     const MAIN: &str = "/git/kp/main";
     const AUTHZ: &str = "/git/kp/authz";
 
-    fn kp() -> FactoryName {
-        FactoryName::new("kp").expect("a factory name")
+    fn kp() -> Option<FactoryName> {
+        Some(FactoryName::new("kp").expect("a factory name"))
+    }
+
+    fn target(bytes: u64) -> Option<Vec<BuildDirectory>> {
+        let path = "target".into();
+        Some(vec![BuildDirectory { path, bytes }])
     }
 
     fn tree(paths: &[&str]) -> Tree {
@@ -235,7 +253,7 @@ mod tests {
         });
         Tree {
             factories: vec![FactoryTree {
-                name: kp(),
+                name: kp().expect("a name"),
                 status: FactoryStatus::Ready,
                 contents: Contents {
                     discovered: discovered.collect(),
@@ -264,7 +282,7 @@ mod tests {
         known.followed(&kp(), Followed::BySomebody);
         let first = known.next().expect("one is measured");
         assert_eq!(known.next(), None, "one after another");
-        assert_eq!(known.measured(&first, Some(5)).len(), 1);
+        assert_eq!(known.measured(&first, target(5)).len(), 1);
         known.followed(&kp(), Followed::ByNobody);
 
         assert_eq!(known.next(), None);
@@ -278,10 +296,10 @@ mod tests {
         known.followed(&kp(), Followed::BySomebody);
         let main = known.next().expect("one is measured");
         known.cleaned(&main);
-        let before_it_was_cleaned = known.measured(&main, Some(5));
+        let before_it_was_cleaned = known.measured(&main, target(5));
         let again = known.next();
-        known.measured(&main, Some(0));
-        let the_same = known.measured(&main, Some(0));
+        known.measured(&main, target(0));
+        let the_same = known.measured(&main, target(0));
 
         assert_eq!(before_it_was_cleaned, []);
         assert_eq!(again, Some(main.clone()));

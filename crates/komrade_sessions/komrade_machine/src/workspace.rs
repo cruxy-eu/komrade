@@ -91,7 +91,7 @@ impl ProjectDir {
 
     /// This directory under `name`, its project's name or one of its
     /// aliases: `cx/komrade`.
-    fn called(&self, name: &str) -> String {
+    pub fn called(&self, name: &str) -> String {
         if self.below.as_os_str().is_empty() {
             name.to_string()
         } else {
@@ -224,7 +224,7 @@ pub fn pattern_base(pattern: &str) -> PathBuf {
         .collect()
 }
 
-fn child_dirs(dir: &Path) -> Vec<PathBuf> {
+pub fn child_dirs(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };

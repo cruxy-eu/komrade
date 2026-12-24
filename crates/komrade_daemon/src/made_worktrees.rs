@@ -329,7 +329,7 @@ mod tests {
     use komrade_session_files::SessionFiles;
     use komrade_sessions_server::SessionsContext;
     use komrade_workspaces::{
-        BranchNaming, MemoryCheckouts, MemoryWorkspaceStores, WorkToLose as Work,
+        BranchNaming, MemoryCheckouts, MemoryOutside, MemoryWorkspaceStores, WorkToLose as Work,
     };
     use komrade_workspaces_git::GitCheckouts;
     use komrade_workspaces_server::{WorkspacesContext, WorkspacesServer};
@@ -429,6 +429,7 @@ mod tests {
             NoWorkspaces::default(),
             SessionsInWorkspaces(Arc::clone(&mounted)),
             MergesInReview(None),
+            MemoryOutside::default(),
             "laptop".parse().unwrap(),
             Vec::new(),
             RunId::from_random_bits(1),

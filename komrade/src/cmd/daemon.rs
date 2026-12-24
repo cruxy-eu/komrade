@@ -153,7 +153,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     let dirs = KomradeDirs::from_env().or_raise(|| CmdError::failed("No home directory"))?;
     let config = ConfigResolver::load(None, &dirs, &current_repo())
         .or_raise(|| CmdError::failed("Failed to load config"))?;
-    let project_codes = config.projects.codes();
+    let projects = config.projects.clone();
     let daemon_config = config.daemon.clone();
     let branch_config = config.branch.clone();
     let client = Client::from_config(config, &dirs)
@@ -231,7 +231,8 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     )
     .await?
     .with_workspace_rows(workspace_rows)
-    .with_repo_codes(RepoCodesFile::start(dirs.repo_codes(), project_codes))
+    .with_repo_codes(RepoCodesFile::start(dirs.repo_codes(), projects.codes()))
+    .with_projects(projects)
     .with_fleet(fleet, bus.clone())
     .await
     .or_raise(|| CmdError::failed("Failed to mount the fleet"))?

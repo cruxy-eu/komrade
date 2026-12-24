@@ -371,9 +371,7 @@ gmq
 Today the daemon's `CheckoutReporter` states the rows: it is told the tree of the workspaces, and reads the sessions and the heads itself.
 Every worktree that the tree has is stated from the tree alone, whether it is adopted or not.
 A worktree that is in no factory is a row as before the factories: in the group of its project of `[projects.*]`, or of its directory.
-Those rows still come from the daemon's overview, and are as current as it is, until `[projects]` and the overview [leave](../plan.md#a6-the-clients).
-The two meet by the directory of a worktree: one that the tree has is listed once, as the tree has it, and one in a factory that no search found yet stays where the overview has it.
-Without a factory every row is one of the overview's.
+The tree has those too, [until `[projects]` leaves](workspaces.md#the-worktrees-in-no-factory).
 When the daemon starts, its first statement may come before it knows the factories: a row then moves once from the group of its project to its factory.
 It reads what happens in a session from tmux itself, and what happens there wakes nothing.
 A session is an attachment of its workspace and no row for now, one in a plain directory is not listed, and the row of a workspace attaches the branch that is checked out alone.
@@ -413,8 +411,7 @@ So the machine watches the files that git writes for them, **while someone follo
   A refresh within those ten seconds is carried out when they are over, and several of them are one.
   The watch goes on meanwhile, so a commit shows as soon as ever, and the forges are asked at once.
 - **A clone that I make by hand is not heard of**: nobody watches the directories of a factory for one, so it shows with a refresh or the next search.
-- **Following the inbox does not wake the overview**, on which no local head hangs any more.
-  Until it leaves, a worktree outside every factory that I make by hand shows with its next refresh.
+- **Following the inbox does not wake the overview**, on which nothing in it hangs any more.
 
 ### What the sessions state
 
@@ -555,7 +552,6 @@ Each source has a **status**:
 - **A source of rows is current as of the moment its rows were stated for.**
   For the workspaces that is as current as what the hub of each factory last said.
   A factory whose hub does not answer keeps its rows as they last were, and says since when.
-  Today a worktree outside every factory is as current as the overview of the daemon, which rests while nothing reads it: one made while it rests shows with its next read.
 - **A forge that never answered still says why**: `GitHub · not signed in` stands over an inbox whose items have no pull request.
 
 ## Forges

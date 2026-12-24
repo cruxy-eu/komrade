@@ -63,7 +63,7 @@ pub enum RemoveCheckoutError {
     /// It may be there: `path` is it, or a directory around it.
     #[error("`{}` cannot be read: {reason}", path.display())]
     NotRead { path: PathBuf, reason: String },
-    #[error("`{}` is below the directory of no factory", path.display())]
+    #[error("`{}` is below the directory of no factory, and no worktree was found there", path.display())]
     NoFactory { path: PathBuf },
     #[error("the workspaces of the factory `{factory}` are still being read")]
     NotLoaded { factory: FactoryName },
@@ -140,8 +140,9 @@ fn names_of(occupants: &BTreeSet<Occupant>) -> String {
 pub(super) struct Removing {
     path: PathBuf,
     pub(super) what: WhatToRemove,
-    factory: FactoryName,
-    /// The directory of that factory.
+    /// None when it is in none.
+    factory: Option<FactoryName>,
+    /// The directory of that factory, or of its project.
     within: PathBuf,
     lose_work: BTreeSet<PathBuf>,
     /// What may end.
@@ -194,22 +195,27 @@ impl Workspaces {
         lose_work: BTreeSet<PathBuf>,
         end: BTreeSet<SessionId>,
     ) -> Result<Removing, RemoveCheckoutError> {
-        let Some((name, factory, _)) = self.factory_at(&path) else {
-            return Err(RemoveCheckoutError::NoFactory { path });
+        let (factory, within, kind) = match self.factory_at(&path) {
+            Some((name, factory, _)) => {
+                let contents = factory.contents();
+                contents.map_err(|not_ready| not_ready_to_remove(name, not_ready))?;
+                let mut found = self.found.worktrees.iter();
+                let within = factory.stated.directory.clone().unwrap_or_default();
+                let kind = found.find(|it| it.path == path).map(|it| it.kind);
+                (Some(name.clone()), within, kind)
+            }
+            None => {
+                let Some(outside) = self.outside().find(|it| it.worktree.path == path) else {
+                    return Err(RemoveCheckoutError::NoFactory { path });
+                };
+                (None, outside.within(), Some(outside.worktree.kind))
+            }
         };
-        let contents = factory.contents();
-        contents.map_err(|not_ready| not_ready_to_remove(name, not_ready))?;
         self.every_factory_is_loaded()?;
         if let Some(workspace) = self.owner_at(&path) {
             let workspace = workspace.clone();
             return Err(RemoveCheckoutError::IsWorkspace { path, workspace });
         }
-        let kind = self
-            .found
-            .worktrees
-            .iter()
-            .find(|it| it.path == path)
-            .map(|it| it.kind);
         match (kind, what) {
             (Some(WorktreeKind::Clone), WhatToRemove::Clone)
             | (Some(WorktreeKind::Linked), WhatToRemove::Worktree) => {}
@@ -232,8 +238,8 @@ impl Workspaces {
         Ok(Removing {
             path,
             what,
-            factory: name.clone(),
-            within: factory.stated.directory.clone().unwrap_or_default(),
+            factory,
+            within,
             lose_work,
             end,
             ended: BTreeSet::new(),
@@ -566,7 +572,9 @@ impl Workspaces {
         };
         let is_gone = |path: &Path| path.starts_with(&removing.path);
         self.found.retain(|path| !is_gone(path));
-        if let Some(factory) = self.factories.get_mut(&removing.factory) {
+        self.outside.is_gone(&removing.path);
+        let factory = removing.factory.as_ref();
+        if let Some(factory) = factory.and_then(|name| self.factories.get_mut(name)) {
             factory.is_cleared = true;
         }
         let mut outputs = vec![

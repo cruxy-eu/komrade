@@ -25,6 +25,38 @@ impl FoundWorktree {
     }
 }
 
+/// A worktree below the directory of no factory. It is listed, removed and cleaned as one in a factory, and is never a
+/// workspace.
+///
+/// It leaves with `[projects]` of the user's config, which is where such worktrees are looked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutsideWorktree {
+    pub worktree: FoundWorktree,
+    /// The project it is in, when it is in one.
+    pub project: Option<InProject>,
+}
+
+impl OutsideWorktree {
+    /// The directory that holds it: that of its project, or else the one it is in.
+    pub(crate) fn within(&self) -> PathBuf {
+        let of_the_project = self.project.as_ref().map(|it| it.directory.as_path());
+        of_the_project
+            .or(self.worktree.path.parent())
+            .unwrap_or(&self.worktree.path)
+            .to_path_buf()
+    }
+}
+
+/// The directory of a project of `[projects]` that a worktree is in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InProject {
+    /// What the directory is called: `gmq`, or `cruxy/komrade` where a `*` matched `komrade`.
+    pub name: String,
+    /// What it is called under each alias of the project.
+    pub aliases: Vec<String>,
+    pub directory: PathBuf,
+}
+
 /// What a search of this machine found.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FoundCheckouts {

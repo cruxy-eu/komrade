@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use komrade_kernel::MachineName;
 
 use super::{Factory, HubFactory, Kept, Output, Request, RequestId, Workspaces};
-use crate::discovered::{FoundCheckouts, WorktreeKind};
+use crate::contracts::FindOutsideError;
+use crate::discovered::{FoundCheckouts, OutsideWorktree, WorktreeKind};
 use crate::workspace::Workspace;
 
 /// The search of one directory.
@@ -20,6 +21,53 @@ pub(super) enum Search {
     /// What it finds may be wrong already, because a worktree came or went, or one was asked for that it may have
     /// passed. It is done again.
     Outdated,
+}
+
+/// The worktrees in no factory, as they were last found. A search of them is not one of a directory: the edge knows
+/// where they are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Outside {
+    /// Nobody knows of any here.
+    NotLookedFor,
+    LookedFor {
+        found: Vec<OutsideWorktree>,
+        search: Option<Search>,
+        was_searched: bool,
+    },
+}
+
+impl Outside {
+    pub(super) fn before() -> Self {
+        Self::LookedFor {
+            found: Vec::new(),
+            search: None,
+            was_searched: false,
+        }
+    }
+
+    pub(super) fn found(&self) -> &[OutsideWorktree] {
+        match self {
+            Self::NotLookedFor => &[],
+            Self::LookedFor { found, .. } => found,
+        }
+    }
+
+    /// Lets go of what is at `path`, or below it.
+    pub(super) fn is_gone(&mut self, path: &Path) {
+        if let Self::LookedFor { found, .. } = self {
+            found.retain(|it| !it.worktree.path.starts_with(path));
+        }
+    }
+
+    pub(super) fn outdate(&mut self) {
+        if let Self::LookedFor {
+            search: Some(search),
+            ..
+        } = self
+        {
+            *search = Search::Outdated;
+        }
+    }
 }
 
 /// Whether the directory of a factory was searched.
@@ -110,6 +158,13 @@ impl Workspaces {
                 outputs.extend(self.search(directory.clone()));
             }
         }
+        if let Outside::LookedFor {
+            was_searched: false,
+            ..
+        } = &self.outside
+        {
+            outputs.extend(self.search_outside());
+        }
         // The directory that one waited for may be none any more.
         let (waits, asked_anew): (Vec<_>, Vec<_>) =
             mem::take(&mut self.looked_for).into_iter().partition(|it| {
@@ -125,10 +180,56 @@ impl Workspaces {
 
     /// Searches every directory that is not being searched.
     pub(super) fn search_all(&mut self) -> Vec<Output> {
-        self.searched()
-            .into_iter()
+        let directories = self.searched().into_iter();
+        let mut outputs: Vec<_> = directories
             .filter_map(|directory| self.search(directory))
-            .collect()
+            .collect();
+        outputs.extend(self.search_outside());
+        outputs
+    }
+
+    /// Looks for the worktrees in no factory, unless that is being done.
+    pub(super) fn search_outside(&mut self) -> Option<Output> {
+        match &mut self.outside {
+            Outside::LookedFor {
+                search: search @ None,
+                was_searched,
+                ..
+            } => {
+                *search = Some(Search::Running);
+                *was_searched = true;
+                Some(Output::SearchOutside)
+            }
+            _ => None,
+        }
+    }
+
+    /// Takes the worktrees in no factory in place of those that were known.
+    pub(super) fn outside_found(
+        &mut self,
+        now: Result<Vec<OutsideWorktree>, FindOutsideError>,
+    ) -> Option<Output> {
+        let Outside::LookedFor { found, search, .. } = &mut self.outside else {
+            return None;
+        };
+        if search.take() == Some(Search::Outdated) {
+            return self.search_outside();
+        }
+        // What could not be looked for stays as it was known.
+        if let Ok(now) = now {
+            *found = now;
+        }
+        let searched = self.searched();
+        let is_searched = |path: &Path| searched.iter().any(|it| path.starts_with(it));
+        let (waits, outside): (Vec<_>, Vec<_>) = mem::take(&mut self.looked_for)
+            .into_iter()
+            .partition(|it| is_searched(&it.path));
+        self.looked_for = waits;
+        for looked_for in outside {
+            self.was_looked_for.insert(looked_for.id);
+            self.waiting.push_back(looked_for.asked());
+        }
+        None
     }
 
     /// Says of each factory whose directory is empty whether something was in it, once what was kept of it is known.
@@ -196,6 +297,7 @@ impl Workspaces {
                 *search = Search::Outdated;
             }
         }
+        self.outside.outdate();
     }
 
     /// A search that runs may have passed what is another one now.
@@ -203,6 +305,7 @@ impl Workspaces {
         for search in self.searches.values_mut() {
             *search = Search::Outdated;
         }
+        self.outside.outdate();
     }
 
     /// Has `request`, which is `id`, wait until the worktree at `path`, which no search found, was looked for, and until its
@@ -224,7 +327,31 @@ impl Workspaces {
         if self.was_looked_for.remove(&id) || is_known {
             return None;
         }
+        if matches!(request, Request::Remove { .. }) && self.factory_at(path).is_none() {
+            return self.look_outside(id, path, request);
+        }
         self.look_at(id, path, request.clone())
+    }
+
+    /// Has `request` wait until the worktrees in no factory were looked for, when none is known at `path`.
+    fn look_outside(
+        &mut self,
+        id: RequestId,
+        path: &Path,
+        request: &Request,
+    ) -> Option<Vec<Output>> {
+        let is_known = self.outside().any(|it| it.worktree.path == path);
+        if is_known || self.outside == Outside::NotLookedFor {
+            return None;
+        }
+        self.looked_for.push(LookedFor {
+            id,
+            path: path.into(),
+            request: request.clone(),
+        });
+        // One that runs may have passed it already.
+        self.outside.outdate();
+        Some(self.search_outside().into_iter().collect())
     }
 
     /// Has `request` wait until a search that begins after this looked at `path`. None when that is in no directory

@@ -306,7 +306,7 @@ A machine searches the directories of its factories for worktrees, and tells the
 - **It searches also while nobody looks**, because it costs little: some twenty checkouts take about ten milliseconds, and a hundred and fifty about a second.
   It reads directories and git's own files, starts no process, and asks no forge.
 - **A search that finds the same says nothing**: nothing is stated, published or written.
-- **Without a factory there is no search**, and none in a factory without a directory on this machine.
+- **Without a factory only [what is in none](#the-worktrees-in-no-factory) is searched for**, and nothing in a factory without a directory on this machine.
 - **Each directory is searched by itself**, and never twice at once.
   One that is slow, or on a disk that is gone, holds up only the factories in it.
   The directory of a factory below that of another is searched with the outer one.
@@ -321,6 +321,21 @@ A machine searches the directories of its factories for worktrees, and tells the
   A search that ran while a clone or a worktree came or went is done again, and what it found is left out.
   So is one that ran when I refreshed the inbox, or when git had a worktree that is not known: it may have passed that one.
 - **Five minutes is no setting.**
+
+### The worktrees in no factory
+
+Until `[projects]` of the user's config leaves, a machine also looks for worktrees that are in no factory.
+So nothing disappears from a client before I declared a factory for it.
+
+- **It looks in the directories of `[projects]`, one level deep, and in the repositories that sessions live in.**
+  Every worktree of a repository that it finds is one, wherever it is.
+- **Each says its project**: what its directory is called, also under each alias of the project.
+- **Each is measured, cleaned and [removed](#removing-a-worktree) like one in a factory**, with the same checks.
+  It cannot be adopted.
+- **It looks with each search, when a session starts or ends, and every ten seconds while a client follows the tree.**
+  When the sessions cannot be listed, what was known stays.
+
+All of this leaves with `[projects]`, in the step after I declared my factories.
 
 ### The primary workspace
 
@@ -590,13 +605,15 @@ A worktree of a workspace goes with its workspace, and only so.
 - **Nothing with a workspace in it is removed**, nor is a clone of which a workspace has a worktree, or one that holds the directory of a factory.
   What counts is where each really is, with every symbolic link followed.
   While the workspaces of a factory with a directory on the machine are not known, nothing is removed.
-- **It works in the directory of a factory alone.**
+- **It works for [a worktree in no factory](#the-worktrees-in-no-factory) too**, as long as those are looked for.
+  One that komrade does not know is looked for once more, and then refused.
 
 ### Build directories
 
 A build leaves directories such as `target` and `node_modules` in a worktree, often of many gigabytes.
 
-- **komrade measures them only while a client looks at them**, for the factory that it looks at, one worktree after another.
+- **komrade measures them only while a client looks at them**, for the factory that it looks at, or for what is in none, one worktree after another.
+  It says what each directory takes.
   It measures again with each [search](#how-a-worktree-is-found), and once they were cleaned.
   Who looks later sees what was measured last at once.
 - **Cleaning removes those of one worktree**, of a workspace or discovered.
@@ -637,6 +654,7 @@ Its identity is its machine and its path.
 - **A worktree belongs to one workspace.**
   A [discovered](#made-by-komrade-or-adopted) one belongs to none until I adopt it.
 - **A worktree outside the directory of every factory is listed apart, under the factories.**
+  Those are the ones [it looks for](#the-worktrees-in-no-factory).
   It cannot be adopted, and a session in it is a [free session](sessions.md#the-free-session).
 
 ## A stack in a workspace

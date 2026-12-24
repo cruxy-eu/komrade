@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use komrade_kernel::{FactoryName, FolderName, WorkspaceAddress};
 
-use crate::discovered::{Discovered, FoundWorktree};
+use crate::discovered::{Discovered, FoundWorktree, OutsideWorktree};
 use crate::workspace::Workspace;
 use crate::workspaces::FactoryUnavailable;
 
@@ -16,7 +16,7 @@ pub struct Tree {
     /// By name.
     pub factories: Vec<FactoryTree>,
     /// The worktrees below the directory of no factory, by path.
-    pub outside: Vec<FoundWorktree>,
+    pub outside: Vec<OutsideWorktree>,
 }
 
 /// One factory, with everything in it.

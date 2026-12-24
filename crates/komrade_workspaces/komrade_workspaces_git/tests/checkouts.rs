@@ -9,9 +9,10 @@ use std::process::Command;
 use std::time::Duration;
 
 use komrade_workspaces::{
-    AtPath, BranchStart, Checkouts, Cleaned, CloneToRemove, FoundBareClone, FoundWorktree, HeadAt,
-    IfWorkIsLost, MakeCloneError, MakeWorktreeError, Nested, ReadWorktreeError,
-    RemoveWorktreeError, Taken, WorkAt, WorkToLose, WorktreeKind, WorktreeToMake, WorktreeToRemove,
+    AtPath, BranchStart, BuildDirectory, Checkouts, Cleaned, CloneToRemove, FoundBareClone,
+    FoundWorktree, HeadAt, IfWorkIsLost, MakeCloneError, MakeWorktreeError, Nested,
+    ReadWorktreeError, RemoveWorktreeError, Taken, WorkAt, WorkToLose, WorktreeKind,
+    WorktreeToMake, WorktreeToRemove,
 };
 use komrade_workspaces_git::GitCheckouts;
 use rustix::process::{Pid, Signal, kill_process_group};
@@ -1815,7 +1816,14 @@ async fn only_build_directories_that_git_ignores_and_has_no_file_of_are_measured
     let after = GitCheckouts.measure_build_directories(&main).await;
     let nowhere = GitCheckouts.clean_build_directories(&machine.factory).await;
 
-    assert_eq!(measured, Ok(10));
+    let built = |path: &str| BuildDirectory {
+        path: path.into(),
+        bytes: 5,
+    };
+    assert_eq!(
+        measured,
+        Ok(vec![built("target"), built("web/node_modules")])
+    );
     assert_eq!(
         cleaned,
         Ok(Cleaned {
@@ -1823,7 +1831,7 @@ async fn only_build_directories_that_git_ignores_and_has_no_file_of_are_measured
             kept: BTreeSet::new(),
         })
     );
-    assert_eq!(after, Ok(0));
+    assert_eq!(after, Ok(vec![]));
     assert!(nowhere.is_err());
     assert!(!main.join("target").exists());
     assert!(!main.join("web/node_modules").exists());
@@ -1881,7 +1889,13 @@ async fn a_build_directory_with_a_repository_in_it_stays_and_is_told() {
         &unsearched,
         &itself_one,
     ];
-    assert_eq!(measured, Ok(5));
+    assert_eq!(
+        measured,
+        Ok(vec![BuildDirectory {
+            path: "f/target".into(),
+            bytes: 5,
+        }])
+    );
     assert_eq!(
         cleaned,
         Ok(Cleaned {
