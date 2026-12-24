@@ -228,6 +228,7 @@ fn listed_in(project: Option<&InProject>, path: &Path) -> (StatedGroup, String) 
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::process::Command;
 
     use chrono::TimeZone;
@@ -235,6 +236,8 @@ mod tests {
     use komrade_machine::config::ProjectConfig;
     use komrade_review::{ChangeId, Timestamp};
     use komrade_review_inbox::{Attachment, RowId};
+    use komrade_workspaces::{Checkouts, IfWorkIsLost, WorktreeToRemove};
+    use komrade_workspaces_git::GitCheckouts;
 
     use super::*;
     use crate::checkouts::{Checkout, LivingSession};
@@ -486,5 +489,54 @@ mod tests {
         assert_eq!(named(2), None);
         let clones: Vec<_> = refused.into_keys().collect();
         assert_eq!(clones, [root.join("notes/.git")]);
+    }
+    #[tokio::test]
+    async fn a_worktree_next_to_a_bare_clone_goes_and_one_without_its_git_link_is_listed_and_stays()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        repository(&root.join("origin"));
+        let hq = root.join("cruxy/hq");
+        std::fs::create_dir_all(&hq).unwrap();
+        git(
+            &hq,
+            &["clone", "--quiet", "--bare", "../../origin", ".bare"],
+        );
+        std::fs::write(hq.join(".git"), "gitdir: ./.bare\n").unwrap();
+        for name in ["login", "left"] {
+            git(&hq, &["worktree", "add", "--quiet", "-b", name, name]);
+        }
+        std::fs::remove_file(hq.join("left/.git")).unwrap();
+        std::fs::write(hq.join("left/mine"), "text").unwrap();
+        let projects = ProjectsConfig(BTreeMap::from([(
+            "hq".to_owned(),
+            ProjectConfig {
+                paths: vec![hq.display().to_string()],
+                ..ProjectConfig::default()
+            },
+        )]));
+        let listed = || {
+            let (found, _) = find(&projects, &[]);
+            let paths = found.into_iter().map(|it| it.worktree.path);
+            let is_made = |path: &PathBuf| path.parent() == Some(&hq) && !path.ends_with(".bare");
+            paths.filter(is_made).collect()
+        };
+        let before: Vec<PathBuf> = listed();
+
+        let mut removed = Vec::new();
+        for path in &before {
+            let worktree = WorktreeToRemove {
+                path: path.clone(),
+                if_work_is_lost: IfWorkIsLost::Refuse,
+                named: BTreeSet::new(),
+                merged_at: None,
+            };
+            removed.push(GitCheckouts.remove(&worktree, &hq).await.is_ok());
+        }
+
+        assert_eq!(before, [hq.join("left"), hq.join("login")]);
+        assert_eq!(removed, [false, true]);
+        assert_eq!(listed(), [hq.join("left")]);
+        assert!(hq.join("left/mine").exists());
     }
 }
