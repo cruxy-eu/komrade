@@ -241,7 +241,17 @@ pub(crate) struct NewSessionPlace {
     pub(crate) label: String,
     /// The worktree next to which the session gets its own.
     from: Option<PathBuf>,
+    chosen_by: ChosenBy,
     pub(crate) standing: Standing,
+}
+
+/// Who said in which project the session starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChosenBy {
+    /// I did, by the row, the directory or the worktree that I was in, or by agreeing to what the picker proposed.
+    Me,
+    /// Nothing was listed that I could choose, so it is the first project.
+    Picker,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -255,6 +265,8 @@ enum OpenedFor {
 pub(crate) enum Standing {
     /// A session can start there.
     There,
+    /// A session can start there, and I did not choose it: enter names it first.
+    Proposed,
     /// It is not listed yet, and may be there.
     LookedFor,
     /// The worktree that was there is gone.
@@ -485,10 +497,15 @@ impl App {
             Some(OpenedFor::Directory(dir)) => self.here.tilde_path(dir),
             Some(OpenedFor::FirstProject) | None => "a project".to_string(),
         };
+        let chosen_by = match &opened_for {
+            Some(OpenedFor::FirstProject) => ChosenBy::Picker,
+            Some(OpenedFor::Directory(_)) | None => ChosenBy::Me,
+        };
         self.placed(NewSessionPlace {
             label,
             opened_for,
             from: None,
+            chosen_by,
             standing: Standing::LookedFor,
         })
     }
@@ -526,7 +543,10 @@ impl App {
                 .or(place.from);
         }
         place.standing = match &place.from {
-            Some(from) if !is_whole || self.is_there(from) => Standing::There,
+            Some(from) if !is_whole || self.is_there(from) => match place.chosen_by {
+                ChosenBy::Me => Standing::There,
+                ChosenBy::Picker => Standing::Proposed,
+            },
             Some(_) => Standing::Gone,
             None if is_whole => Standing::InNone,
             None => Standing::LookedFor,
@@ -534,7 +554,7 @@ impl App {
         let group = place
             .from
             .as_ref()
-            .filter(|_| place.standing == Standing::There);
+            .filter(|_| matches!(place.standing, Standing::There | Standing::Proposed));
         if let Some(group) = group.and_then(|from| self.rows.group_of(from)) {
             place.label = group.label.clone();
         }
@@ -1244,6 +1264,7 @@ impl App {
                 opened_for: None,
                 label: group.label.clone(),
                 from: Some(from.clone()),
+                chosen_by: ChosenBy::Me,
                 standing: Standing::There,
             },
             None => self.place_for(group.directory().map(OpenedFor::Directory)),
@@ -1298,6 +1319,15 @@ impl App {
                 }
                 let cwd = match place.standing {
                     Standing::There => place.from.clone()?,
+                    Standing::Proposed => {
+                        place.chosen_by = ChosenBy::Me;
+                        place.standing = Standing::There;
+                        self.status = Some(format!(
+                            "enter again starts it in {}; esc goes to the list, for another project",
+                            place.label
+                        ));
+                        return None;
+                    }
                     Standing::LookedFor => {
                         self.status = Some("its worktrees are still looked for".to_string());
                         return None;

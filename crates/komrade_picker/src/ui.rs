@@ -643,6 +643,10 @@ impl App {
                 " becomes the branch name and the worktree directory",
                 Self::dim(),
             ),
+            Standing::Proposed => (
+                " the first project of the list; enter asks before it starts",
+                Self::dim(),
+            ),
             Standing::LookedFor => (" its worktrees are still looked for…", Self::dim()),
             Standing::Gone => (
                 " the worktree that it would start next to is gone",

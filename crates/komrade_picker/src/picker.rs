@@ -791,7 +791,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_session_is_described_before_anything_is_listed_and_goes_in_the_first_project() {
+    fn a_new_session_in_no_chosen_place_starts_in_the_first_project_once_i_agree() {
         for is_empty_list_there in [false, true] {
             let mut picker = picker(RunsIn::Lobby);
             if is_empty_list_there {
@@ -809,6 +809,10 @@ mod tests {
             let said = picker.app.status.clone().unwrap_or_default();
             assert!(said.contains("still looked for"), "{said}");
             after(&mut picker, outside(&[LOGIN]));
+            assert!(picker.handle(Input::Key(Key::Enter)).is_empty());
+            let said = picker.app.status.clone().unwrap_or_default();
+            assert!(said.contains("in gmq;"), "{said}");
+            after(&mut picker, outside(&[LOGIN]));
             let created = picker.handle(Input::Key(Key::Enter));
 
             let [Effect::Close(Choice::Create { cwd, prompt })] = &created[..] else {
@@ -816,6 +820,36 @@ mod tests {
             };
             assert_eq!(cwd, std::path::Path::new(LOGIN));
             assert_eq!(prompt, "fix dy");
+        }
+    }
+
+    #[test]
+    fn a_new_session_from_a_search_without_matches_asks_only_when_i_am_in_no_worktree() {
+        for (current_worktree, asks) in [(None, true), (Some(LOGIN.into()), false)] {
+            let mut picker = Picker::new(PickerConfiguration {
+                current_worktree,
+                home: None,
+                recent: Vec::new(),
+                recent_count: 0,
+                new_session_in: None,
+                runs_in: RunsIn::Command,
+            });
+            refuse(&mut picker);
+            lists(&mut picker, Vec::new());
+            after(&mut picker, outside(&[LOGIN]));
+            press(&mut picker, "/zzz");
+            picker.handle(Input::Key(Key::Enter));
+
+            press(&mut picker, "nfix inbox");
+            if asks {
+                assert!(picker.handle(Input::Key(Key::Enter)).is_empty());
+            }
+            let created = picker.handle(Input::Key(Key::Enter));
+
+            assert!(
+                matches!(&created[..], [Effect::Close(Choice::Create { cwd, .. })] if cwd == std::path::Path::new(LOGIN)),
+                "{created:?}"
+            );
         }
     }
 
