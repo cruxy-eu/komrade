@@ -266,6 +266,28 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn github_that_is_switched_on_is_asked_once_at_rest_and_wakes_nothing() {
+        let stopped = Daemon::start(|polling| {
+            polling.set_github(false);
+            polling.stop();
+        });
+        let idle = Daemon::start(|polling| polling.set_github(false));
+        tokio::time::sleep(IDLE_AFTER).await;
+
+        for daemon in [stopped, idle] {
+            assert!(!daemon.works().await);
+            assert_eq!(daemon.github.rounds(), 0);
+
+            daemon.polling.set_github(true);
+
+            assert!(!daemon.works().await && !daemon.github.is_working());
+            assert_eq!(daemon.github.rounds(), 1);
+            tokio::time::sleep(IDLE_AFTER).await;
+            assert_eq!(daemon.github.rounds(), 1);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn the_forges_are_asked_by_the_clock_only_after_it_was_started_and_while_nobody_looks() {
         let daemon = Daemon::start(|_| {});
         let after = async |time| {

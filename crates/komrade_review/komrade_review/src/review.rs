@@ -740,8 +740,8 @@ impl Review {
         self.switched_off.contains_key(host)
     }
 
-    /// The forge of `host` is on or off now. One that is on again is asked at once while someone follows review, and
-    /// the commits that were not there of its changes are asked for again.
+    /// The forge of `host` is on or off now. One that is on again is asked at once, by its feed that works again while
+    /// someone follows review, and once otherwise: its feed goes on resting. The commits that were not there of its changes are asked for again.
     fn switched(
         &mut self,
         host: ForgeHost,
@@ -760,9 +760,10 @@ impl Review {
                 self.switched_off.insert(host, now);
             }
             ForgeSwitch::On if self.switched_off.remove(&host).is_some() => {
-                if self.followers > 0 {
-                    outputs.push(Output::FeedWorks { host: host.clone() });
-                }
+                outputs.push(match self.followers {
+                    0 => Output::AskNow { host: host.clone() },
+                    _ => Output::FeedWorks { host: host.clone() },
+                });
                 self.ask_again_for_missing_files(|change| {
                     ForgeHost::of(&change.repository) == host
                 });

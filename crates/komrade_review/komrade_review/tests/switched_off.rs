@@ -132,7 +132,7 @@ fn whoever_needs_to_know_hears_at_once_that_the_forge_is_off() {
 }
 
 #[test]
-fn a_forge_that_is_on_again_is_asked_at_once_for_what_is_followed_and_not_at_rest() {
+fn a_forge_that_is_on_again_is_asked_at_once_and_goes_on_resting_when_nobody_follows() {
     let scene = Scene::new();
     let (mut review, change) = followed(&scene);
     review.handle(switched(ForgeSwitch::Off), scene.at(2));
@@ -171,5 +171,7 @@ fn a_forge_that_is_on_again_is_asked_at_once_for_what_is_followed_and_not_at_res
     review.handle(switched(ForgeSwitch::Off), scene.at(6));
     let at_rest = review.handle(switched(ForgeSwitch::On), scene.at(7));
     let host = Scene::host();
-    assert!(!at_rest.contains(&Output::FeedWorks { host }));
+    assert!(!at_rest.contains(&Output::FeedWorks { host: host.clone() }));
+    let asks = Output::AskNow { host };
+    assert_eq!(at_rest.iter().filter(|it| **it == asks).count(), 1);
 }
