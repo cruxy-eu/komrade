@@ -2284,3 +2284,52 @@ async fn a_stash_a_detached_commit_and_a_locked_worktree_hold_a_clone_back() {
     assert_eq!(removed, Ok(None));
     assert!(!main.exists());
 }
+
+#[tokio::test]
+async fn what_git_lists_without_its_git_link_stays_while_files_are_left_there() {
+    let machine = Machine::new();
+    let around = machine.at("around");
+    fs::create_dir_all(&around).expect("a directory");
+    git(
+        &around,
+        &["clone", "--quiet", "--bare", "../../origin", ".bare"],
+    );
+    fs::write(around.join(".git"), "gitdir: ./.bare\n").expect("written");
+    let make = async |name: &str| {
+        let worktree = WorktreeToMake {
+            clone: around.clone(),
+            path: around.join(name),
+            ..machine.worktree(name, name, BranchStart::DefaultBranch)
+        };
+        GitCheckouts.make(&worktree).await.expect("made");
+        worktree.path
+    };
+    let (whole, left, empty) = (make("whole").await, make("left").await, make("empty").await);
+    fs::remove_file(left.join(".git")).expect("removed");
+    fs::write(left.join("mine"), "text").expect("written");
+    fs::remove_dir_all(&empty).expect("removed");
+    fs::create_dir(&empty).expect("a directory");
+
+    // Within the directory of its project, and within one from which its clone is not found.
+    let elsewhere = machine.at("main");
+    for within in [&around, &elsewhere] {
+        let work = GitCheckouts.work_in(&left, within).await;
+        let removed = GitCheckouts
+            .remove(&to_remove(&left, IfWorkIsLost::LoseIt), within)
+            .await;
+        assert!(
+            matches!(&work, Err(ReadWorktreeError::Stays { reason, .. }) if reason.contains("files are left")),
+            "{work:?}"
+        );
+        assert!(
+            matches!(removed, Err(RemoveWorktreeError::NotRemoved { .. })),
+            "{removed:?}"
+        );
+    }
+    let refuse = |path: &Path| to_remove(path, IfWorkIsLost::Refuse);
+    assert_eq!(GitCheckouts.remove(&refuse(&empty), &around).await, Ok(()));
+    assert_eq!(GitCheckouts.remove(&refuse(&whole), &around).await, Ok(()));
+
+    assert!(left.join("mine").exists());
+    assert!(!empty.exists() && !whole.exists());
+}

@@ -400,6 +400,11 @@ impl Gone {
         self.lock.as_deref().map(str::trim) == Some(MAKING)
     }
 
+    /// Whether somebody locked it, or something that was cut off left it locked.
+    pub(crate) fn is_locked(&self) -> bool {
+        self.lock.is_some()
+    }
+
     /// Whether it was gone before komrade had removed it.
     pub(crate) fn was_being_removed(&self) -> bool {
         self.lock.as_deref().map(str::trim) == Some(REMOVING)
