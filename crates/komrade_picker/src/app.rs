@@ -277,6 +277,19 @@ enum RowKey {
     Tmux(String),
 }
 
+/// The row that the cursor is on, as it is found again.
+#[derive(Debug, Clone)]
+struct Selected {
+    key: RowKey,
+    /// Whether it is the one among what was opened last.
+    is_recent: bool,
+    /// Where a session that is started from it goes. `None` for a row that none is started from.
+    directory: Option<PathBuf>,
+}
+
+/// Said to a key that would work on the row of the cursor.
+const STILL_LOOKED_FOR: &str = "the row you were on is still looked for";
+
 #[derive(Debug)]
 pub(crate) struct App {
     pub(crate) sessions: Vec<PickerSession>,
@@ -289,9 +302,8 @@ pub(crate) struct App {
     pub(crate) rows: Rows,
     pub(crate) visible: Vec<usize>,
     pub(crate) cursor: usize,
-    /// The row that the cursor was on, and whether among what was opened last, while it is not listed and may come
-    /// back: until then no row is selected.
-    awaited: Option<(RowKey, bool)>,
+    /// The row that the cursor was on, while it is not listed and may come back: until then no row is selected.
+    awaited: Option<Selected>,
     was_current_listed: bool,
     /// The first row the list showed when it was last drawn, so the list
     /// only scrolls when the cursor leaves what is on screen.
@@ -360,15 +372,8 @@ impl App {
     /// Open the dialog starting a session in the group of `dir`, which may
     /// not be listed yet. What is typed meanwhile goes into it.
     pub(crate) fn new_session_in(mut self, dir: PathBuf) -> Self {
-        // The worktree that the picker was opened in is known before anything is listed.
-        let place = self.placed(NewSessionPlace {
-            label: self.here.tilde_path(&dir),
-            opened_for: Some(dir),
-            from: None,
-            standing: Standing::LookedFor,
-        });
         self.mode = Mode::Create {
-            place,
+            place: self.place_for(dir),
             input: String::new(),
             quit_on_esc: true,
             made: None,
@@ -397,7 +402,7 @@ impl App {
     pub(crate) fn set_data(&mut self, data: PickerData) {
         let selected = self.awaited.take().or_else(|| {
             let row = self.selected_row()?;
-            Some((self.key_of(row), self.is_recent(row)))
+            Some(self.selected_as(row))
         });
 
         self.sessions = data.sessions;
@@ -429,15 +434,15 @@ impl App {
             self.marked_as_merged.retain(|key| keys.contains(key));
         }
 
-        let found = selected.as_ref().and_then(|(key, recent)| {
+        let found = selected.as_ref().and_then(|selected| {
             self.visible.iter().position(|&index| {
                 let row = self.rows.rows[index];
-                self.is_recent(row) == *recent && self.key_of(row) == *key
+                self.is_recent(row) == selected.is_recent && self.key_of(row) == selected.key
             })
         });
         let was_on_work = matches!(
-            &selected,
-            Some((RowKey::Session(_) | RowKey::Worktree(_), _))
+            selected.as_ref().map(|selected| &selected.key),
+            Some(RowKey::Session(_) | RowKey::Worktree(_))
         );
         let is_on_work = found.is_some_and(|cursor| {
             let row = self.rows.rows[self.visible[cursor]];
@@ -466,13 +471,24 @@ impl App {
         self.loaded = true;
     }
 
+    /// Where a session for `dir` goes, which may not be listed yet. The worktree that the picker was opened in is known
+    /// before anything is listed.
+    fn place_for(&self, dir: PathBuf) -> NewSessionPlace {
+        self.placed(NewSessionPlace {
+            label: self.here.tilde_path(&dir),
+            opened_for: Some(dir),
+            from: None,
+            standing: Standing::LookedFor,
+        })
+    }
+
     /// `place` as what is listed now says it is.
     fn placed(&self, mut place: NewSessionPlace) -> NewSessionPlace {
         let is_whole = self.listing == Listing::Whole;
         if let Some(dir) = &place.opened_for {
-            let is_current = self.here.current_worktree.as_ref() == Some(dir);
+            let is_known = self.here.current_worktree.as_ref() == Some(dir) || self.is_listed(dir);
             // The directory above may be that of another project, as long as its own may still come in.
-            let around = || (is_whole || is_current).then(|| self.rows.group_of(dir));
+            let around = || (is_whole || is_known).then(|| self.rows.group_of(dir));
             let group = self.rows.group_at(dir).or_else(|| around().flatten());
             let from = group.and_then(|group| group.create_from.clone());
             place.from = from.or(place.from);
@@ -522,6 +538,23 @@ impl App {
 
     fn listed_keys(&self) -> Vec<RowKey> {
         self.rows.rows.iter().map(|row| self.key_of(*row)).collect()
+    }
+
+    fn selected_as(&self, row: Row) -> Selected {
+        let directory = match row {
+            Row::Group(group) => {
+                let group = &self.rows.groups[group];
+                (!group.is_recent && !group.is_tmux).then(|| group.path.clone())
+            }
+            Row::Session { session, .. } => Some(self.sessions[session].session.directory.clone()),
+            Row::Worktree { worktree, .. } => Some(self.worktrees[worktree].path.clone()),
+            Row::Tmux { .. } => None,
+        };
+        Selected {
+            key: self.key_of(row),
+            is_recent: self.is_recent(row),
+            directory,
+        }
     }
 
     fn key_of(&self, row: Row) -> RowKey {
@@ -782,15 +815,18 @@ impl App {
             Key::Char('G') => self.move_cursor(isize::MAX),
             Key::Char('/') => self.mode = Mode::Search,
             Key::Char('n') | Key::Char('i') => self.open_create(),
+            Key::Char(' ' | 'm') if self.awaited.is_some() => self.say_still_looked_for(),
+            Key::Char('x' | 'd' | 'D') if self.awaited.is_some() && self.marked.is_empty() => {
+                self.say_still_looked_for();
+            }
             Key::Char(' ') => self.toggle_mark(),
             Key::Char('M') => self.mark_merged(),
             Key::Char('x') => self.open_action(Self::clean_action),
             Key::Char('d') => self.open_action(Self::delete_action),
             Key::Char('D') => self.open_action(Self::force_delete_action),
             Key::Char('m') => self.say_no_merging(),
-            Key::Enter if self.awaited.is_some() => {
-                self.status = Some("the row you were on is still looked for".to_string());
-            }
+            Key::Enter if self.is_awaiting_work() => self.say_still_looked_for(),
+            Key::Enter if self.awaited.is_some() => self.open_create(),
             Key::Enter => return self.activate(),
             Key::Esc if !self.marked.is_empty() => self.unmark_all(),
             Key::Char('q') | Key::Esc => return Some(Choice::Quit),
@@ -1151,8 +1187,35 @@ impl App {
         }
     }
 
+    fn say_still_looked_for(&mut self) {
+        self.status = Some(STILL_LOOKED_FOR.to_string());
+    }
+
+    /// Whether the row that may come back is one that enter opens, and no header.
+    fn is_awaiting_work(&self) -> bool {
+        self.awaited
+            .as_ref()
+            .is_some_and(|awaited| !matches!(awaited.key, RowKey::Group(_)))
+    }
+
     fn open_create(&mut self) {
+        if let Some(awaited) = &self.awaited {
+            // What is typed next is what the session is for, and no command.
+            match awaited.directory.clone() {
+                Some(directory) => {
+                    self.mode = Mode::Create {
+                        place: self.place_for(directory),
+                        input: String::new(),
+                        quit_on_esc: false,
+                        made: None,
+                    };
+                }
+                None => self.say_still_looked_for(),
+            }
+            return;
+        }
         let Some(row) = self.selected_row() else {
+            self.status = Some("nothing is listed yet to start a session from".to_string());
             return;
         };
         let group = self.home_group(row);

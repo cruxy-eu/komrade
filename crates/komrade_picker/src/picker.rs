@@ -759,6 +759,57 @@ mod tests {
     }
 
     #[test]
+    fn a_new_session_is_described_while_the_row_i_am_on_is_missing() {
+        let all = &["/git/gmq/a", "/git/gmq/b"];
+        // On the first worktree, on a session, and on the header of the group.
+        for (sessions, keys) in [(vec![], ""), (vec![session_at(all[0])], ""), (vec![], "g")] {
+            for opens in [Key::Char('n'), Key::Enter] {
+                if opens == Key::Enter && keys != "g" {
+                    continue;
+                }
+                let mut picker = picker(RunsIn::Lobby);
+                refuse(&mut picker);
+                lists(&mut picker, sessions.clone());
+                after(&mut picker, outside(all));
+                press(&mut picker, keys);
+                after(&mut picker, searched(TreeSearch::First, &[]));
+                lists(&mut picker, Vec::new());
+
+                assert!(picker.handle(Input::Key(opens)).is_empty());
+                assert!(press(&mut picker, "fix session dy").is_empty());
+                assert!(picker.handle(Input::Key(Key::Enter)).is_empty());
+                after(&mut picker, outside(all));
+                let created = picker.handle(Input::Key(Key::Enter));
+
+                let [Effect::Close(Choice::Create { cwd, prompt })] = &created[..] else {
+                    panic!("a session starts: {created:?}");
+                };
+                assert!(cwd.starts_with("/git/gmq"), "{cwd:?}");
+                assert_eq!(prompt, "fix session dy");
+            }
+        }
+    }
+
+    #[test]
+    fn a_key_for_the_row_that_is_missing_says_why_nothing_happens() {
+        let mut picker = picker(RunsIn::Command);
+        refuse(&mut picker);
+        lists(&mut picker, Vec::new());
+        after(&mut picker, outside(&[LOGIN]));
+        after(&mut picker, searched(TreeSearch::First, &[]));
+
+        for key in ["d", "D", "x", " ", "m"] {
+            assert!(press(&mut picker, key).is_empty(), "{key}");
+            let said = picker.app.status.clone().unwrap_or_default();
+            assert!(said.contains("still looked for"), "{key}: {said}");
+            assert_eq!(picker.app.mode, Mode::Normal, "{key}");
+        }
+        after(&mut picker, outside(&[LOGIN]));
+        press(&mut picker, "d");
+        assert!(matches!(picker.app.mode, Mode::Confirm(_)));
+    }
+
+    #[test]
     fn a_session_that_was_made_and_did_not_open_is_opened_and_not_made_again() {
         let mut picker = with_a_session();
         press(&mut picker, "nfix inbox");

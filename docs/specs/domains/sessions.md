@@ -149,6 +149,7 @@ It reads no directory, no record and no tmux session itself.
   The pull requests and the sizes of the build directories come in after them.
 - **The cursor and the marks stay on their rows when rows move.**
   When the daemon starts again and does not list them yet, no row is selected and nothing happens to the marked ones, until they are there or the search ended without them.
+  A key that would work on the row says so, and `n` opens the dialog, which waits for the place of the session.
   Until I press a key in the list the cursor is on the first session or worktree.
 - **What I type goes where I began to type it.**
   A dialog, a question and the search stay open whatever comes in.
