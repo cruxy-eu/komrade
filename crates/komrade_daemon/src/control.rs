@@ -22,9 +22,11 @@ use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesS
 use tokio::sync::watch;
 
 use crate::checkouts::{Attention, WorkspaceRows};
+use crate::health::PollingHealth;
 use crate::projects::InProjectsAndSessions;
 use crate::repo_codes::RepoCodesFile;
 use crate::sessions::MachineSessions;
+use crate::upkeep;
 use crate::workspaces::{
     MergesInReview, ServedSessions, SessionsInWorkspaces, WorkspacesInFactories, first_session,
     hub_factories, places,
@@ -296,6 +298,19 @@ impl Control {
     {
         let mounted = Arc::clone(&self.mounted);
         self.with_sessions(sessions.next_to(mounted))
+    }
+
+    /// The same control plane, whose features work while the daemon is active and rest while it is idle, as `health`
+    /// says and the menu of the menu bar item sets. Without it they work while somebody looks. It is said once review
+    /// is mounted.
+    #[must_use]
+    pub fn with_upkeep(self, health: &PollingHealth) -> Self {
+        if let Some(review) = self.mounted.review.get() {
+            upkeep::tell(review, health.polling());
+            let mounted = Arc::downgrade(&self.mounted);
+            tokio::spawn(upkeep::keep_up(Arc::clone(health.polling()), mounted));
+        }
+        self
     }
 
     /// The same control plane, which also tells `rows`, a source of rows of review, of the workspaces, each time they
@@ -598,6 +613,18 @@ pub(crate) mod tests {
                 stores,
             }
         }
+    }
+
+    /// Review over `rows` and the forge of `host` alone.
+    pub(crate) fn review_of(rows: &MemoryRows, host: ForgeHost, feed: &MemoryFeed) -> ReviewServer {
+        let rows = Titled::new("Sessions", rows.clone());
+        let context = Memory {
+            row_sources: BTreeMap::from([(SourceId::new("sessions"), rows)]),
+            forges: BTreeMap::from([(host, Titled::new("GitHub", feed.clone()))]),
+            clones: MemoryClones::default(),
+            stores: MemoryStores::new(),
+        };
+        ReviewServer::start(context, RunId::from_random_bits(1)).0
     }
 
     /// Review over what is in memory, with this forge.

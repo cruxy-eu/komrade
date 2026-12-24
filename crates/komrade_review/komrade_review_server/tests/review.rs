@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 use chrono::{TimeDelta, TimeZone};
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError};
-use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
+use komrade_control_server::{
+    ControlPlane, ControlServer, ControlServerConfiguration, SubjectServer,
+};
 use komrade_kernel::{Repository, SessionId};
 use komrade_review::{
     BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FeedError,
@@ -16,7 +18,7 @@ use komrade_review::{
 use komrade_review_client::{self as wire, InboxStream, ReviewClient};
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
 use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows, MemoryStores};
-use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer, Titled};
+use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer, Titled, Upkeep};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
 
@@ -321,6 +323,69 @@ async fn the_sources_of_rows_work_while_someone_follows_the_inbox_and_rest_after
     until(&rows, true).await;
     drop(second);
     until(&rows, false).await;
+
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn review_is_kept_current_with_nobody_following_and_rests_until_somebody_looks_again() {
+    async fn until(what: &str, holds: impl Fn() -> bool) {
+        let becomes = async {
+            while !holds() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(20), becomes)
+            .await
+            .unwrap_or_else(|_| panic!("{what}"));
+    }
+    let rows = MemoryRows::silent();
+    let feed = MemoryFeed::silent(forge());
+    let served = Served::start(Memory::of(&rows, &feed)).await;
+    let works = || rows.is_working() && feed.is_working();
+    let rests = || !rows.is_working() && !feed.is_working();
+
+    served.review.keep_up(Upkeep::Always);
+    until("it works for nobody", works).await;
+    assert_eq!(feed.rounds(), 1);
+    let follower = Follower::follow(&served.client).await;
+    until("whoever comes has the forge asked", || feed.rounds() == 2).await;
+    assert_eq!(served.review.looks().borrow().followers, 1);
+
+    served.review.keep_up(Upkeep::UntilLookedAt);
+    until("it rests although it is followed", rests).await;
+    let another = Follower::follow(&served.client).await;
+    until("somebody began to look", works).await;
+
+    served.review.keep_up(Upkeep::UntilLookedAt);
+    until("it rests again", rests).await;
+    let refreshed = served.client.refresh(wire::Refresh::default()).await;
+    refreshed.unwrap().unwrap();
+    until("a refresh is a look", works).await;
+
+    let named = |branch: &str| wire::ChangeName {
+        repository: widgets(),
+        branch: branch.into(),
+        unread: wire::Unread::Pushed,
+    };
+    let looks_at = |branch: &str, followers| {
+        SubjectServer::followers_changed(&served.review, &named(branch), followers);
+    };
+    looks_at(BRANCH, 1);
+    served.review.keep_up(Upkeep::UntilLookedAt);
+    until("it rests although a change is followed", rests).await;
+    let times = served.review.looks().borrow().times;
+    looks_at(BRANCH, 1);
+    looks_at(BRANCH, 0);
+    // Review takes one thing after the other, so once it answers it took what it was told before.
+    let answered = SubjectServer::snapshot(&served.review, &named(BRANCH)).await;
+    assert!(answered.is_err(), "it knows no such change");
+    assert!(rests(), "nobody began to look");
+    assert_eq!(served.review.looks().borrow().times, times);
+    looks_at("feature/two", 1);
+    until("whoever opens a change looks", works).await;
+    drop((follower, another));
+    until("nobody looks any more", rests).await;
 
     served.server.stop().await;
 }

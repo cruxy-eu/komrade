@@ -46,7 +46,7 @@ There is one per machine and per user, so two users on one machine run two daemo
 
 - **Only the socket and the mesh prove who asks.**
   No feature is mounted on the TCP port.
-  Today's API is still served there, next to health, until the picker and the CLI read through features; then only health is left.
+  Today the issues and the sessions of the old API are still served there, next to health, until [the old factory leaves](../plan.md#d6-the-old-factory-leaves).
 - **`GET /api/health` is for whoever watches the daemon from outside**, such as a script or a monitor, and the socket serves it too.
   It only reads, and asking it is no activity.
   Komrade's own clients take the health from [the control plane](control-plane.md#the-health-of-the-daemon).
@@ -79,11 +79,23 @@ What it does depends on what the [fleet directory](../domains/fleet.md#the-fleet
 
 ### Active and idle
 
-The daemon is active while someone reads it, and idle once nobody has for `[daemon] idle_after`, 15 minutes by default.
-An idle daemon asks no forge anything.
+The daemon is active while HQ or the picker is open, and for `[daemon] idle_after` after that, 15 minutes by default.
+It is active that long too after it started, or was told to start.
+What counts is who follows review, whoever opens a change of it, and a refresh, which HQ also asks for when its window comes to the front.
+
+- **An active daemon keeps everything current, also with nothing open**: it watches git in the worktrees, looks for the ones in no factory, and asks the forges when something [says that I look](sources.md#where-a-clock-is-involved).
+- **Told to start, it asks them at once, and every five minutes too**, for `idle_after` from then and while nothing is open.
+- **An idle daemon rests**, and asks no forge anything by itself.
+  It searches the directories of the factories every five minutes all the same, on its own disk: `komrade workspace list` reads that.
+- **Told to stop, it rests at once**, also while HQ is open, until a client is opened, I open another change, I refresh or I start it.
+  That outlives a restart of the daemon while no client is open.
+  HQ that is open when the daemon starts again opens its streams again by itself, which counts as opening a client and ends the stop.
+- **GitHub can be switched off on its own**: see [a forge that is switched off](../domains/changes.md#a-forge-that-is-switched-off).
+
 It still reconciles, delivers mail and wakes Komrades: those are not reads, and a factory runs by itself while I am away.
 The feature `fleet` says whether it is active or idle, and whether it polls GitHub, as [the health of the daemon](control-plane.md#the-health-of-the-daemon), and following that is no read.
-The menu bar item follows the health, and its menu starts and stops the polling.
+The menu bar item follows the health, and its menu starts and stops the polling and switches GitHub off and on.
+The daemon carries that to review, whose rows and forges then work or rest: neither feature names the other.
 In the target it also shows what needs me.
 
 ## tmux

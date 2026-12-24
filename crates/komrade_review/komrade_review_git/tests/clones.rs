@@ -264,8 +264,23 @@ async fn a_head_that_was_fetched_is_read_again_with_its_forge_gone() {
     let again = kept.clones.fetch(&wanted).await.expect("held already");
 
     assert_eq!(again, first);
+    assert_eq!(kept.clones.held(&wanted).await.expect("held"), first);
     assert_eq!(read(&kept.clones, &again).await, before);
     assert_eq!(before.0, ["add one"]);
+}
+
+#[tokio::test]
+async fn a_head_that_only_a_forge_that_is_switched_off_has_is_not_fetched() {
+    let forge = Forge::new();
+    forge.branch("feature/one", "main");
+    let head = forge.commit("one.txt", "one\n", "add one");
+    forge.pull_request(7);
+    let kept = Kept::new();
+
+    let not_held = kept.clones.held(&forge.wanted(7, &head, "main")).await;
+
+    assert_eq!(*not_held.expect_err("not held"), FetchError::SwitchedOff);
+    assert!(!kept.clone_path().exists(), "nothing was made for it");
 }
 
 #[tokio::test]

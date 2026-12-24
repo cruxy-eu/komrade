@@ -65,6 +65,9 @@ fn unavailable(why: FetchFailure) -> &'static str {
         FetchFailure::Failed => {
             "Its commits cannot be read: review's clone of its repository failed."
         }
+        FetchFailure::SwitchedOff => {
+            "Its commits are not on this machine, and asking its forge is switched off in the menu bar."
+        }
     }
 }
 
@@ -296,6 +299,7 @@ mod tests {
             FetchFailure::NotConfigured,
             FetchFailure::NoMergeBase,
             FetchFailure::Failed,
+            FetchFailure::SwitchedOff,
         ];
 
         let said: std::collections::BTreeSet<&str> = reasons.into_iter().map(unavailable).collect();

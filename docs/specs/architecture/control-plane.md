@@ -217,7 +217,7 @@ The control server gives the daemon its routes as one router, which the daemon m
 Each mounted feature is routed by its name, so its paths win over a path of `komrade-api-server` with a parameter in the same place, such as `/api/sessions/{id}`.
 A feature that is not mounted is answered with `501` by a route with a parameter, unless such a path of `komrade-api-server` takes the request first.
 Today `sessions` is mounted next to `/api/sessions`, `/api/sessions/{id}` and `/api/sessions/{id}/open` of `komrade-api-server`: a session ID is never `operations` or `stream`, so the two never take each other's requests.
-The session picker and the CLI go on using them until they read through features, and then they [leave](#the-features).
+The picker and the CLI use the features instead, and the routes [leave](#the-features).
 
 ### Operations over HTTP
 
@@ -822,10 +822,10 @@ A feature of its own would hold two fields.
   A daemon that is not running answers nothing, which is how a client knows.
 - **Following it does not count as activity.**
   It keeps no daemon active and starts no polling, however long the stream is open: the menu bar item holds it open all day.
-- **Its change is the whole health again**, also when the daemon goes idle because nobody reads the overview.
+- **Its change is the whole health again**, also when the daemon goes idle by itself.
 - **`change-polling` changes one thing of what is polled**, and answers the health after that.
   Its `change` is `start`, `stop`, `enable-github` or `disable-github`: `{ "operation": "change-polling", "change": "stop" }`.
-  It leaves with the polling itself, once the overview does.
+  `start` and `stop` make the daemon [active or idle](fleet.md#active-and-idle), and the other two switch GitHub [on or off](../domains/changes.md#a-forge-that-is-switched-off).
 
 ## The features
 
@@ -850,9 +850,8 @@ Each has the same parts: a sans-IO core, its `api`, its `server` and its `client
   Review's rows come from `workspaces` that way: a row of the inbox is a workspace.
   The sessions under a row come from `sessions` the same way.
 - **Today's API leaves.**
-  `komrade-api-spec`, `komrade-api-server` and `komrade-api-client`, with `GET /api/overview` and the rest, leave once the picker and the CLI read through features.
-  That is step A6 of [the plan](../plan.md).
-  The menu bar item and `komrade machine` go through `fleet` already, so the polling, the machines and the pairing are gone from it.
+  `GET /api/overview`, the polling, the machines and the pairing are gone from it: every client goes through the features.
+  What is left of `komrade-api-spec`, `komrade-api-server` and `komrade-api-client`, the issues of the old factory among it, leaves in [step D6](../plan.md#d6-the-old-factory-leaves).
   `GET /api/health` stays, for [whoever watches the daemon from outside](fleet.md#the-daemon).
 - **The names of operations are not final.**
   The documents of each domain hold its operations: [workspaces](../domains/workspaces.md), [sessions](../domains/sessions.md#what-the-feature-serves), [the fleet](../domains/fleet.md), [the Walkie Talkie](../domains/walkie-talkie.md), [orchestration](../domains/orchestration.md), [Komrades](../domains/komrades.md) and [the journal](../domains/journal.md).

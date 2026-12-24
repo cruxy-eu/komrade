@@ -1,10 +1,9 @@
 use std::future::Future;
 use std::sync::Mutex;
 
-use komrade_api_server::{IssuesOps, OverviewOps, ServerError, ServerOps, SessionsOps};
+use komrade_api_server::{IssuesOps, ServerError, ServerOps, SessionsOps};
 use komrade_api_spec::{
-    CreateIssueRequest, DaemonActivity, Event, Overview, OverviewSession, OverviewWorktree,
-    PhaseId, SessionId, SessionSummary,
+    CreateIssueRequest, DaemonActivity, Event, PhaseId, SessionId, SessionSummary,
 };
 use tokio::sync::broadcast;
 
@@ -18,7 +17,6 @@ pub struct DevServer {
     sessions: DevSessions,
     issues: CoreIssues,
     workflow: CoreWorkflow,
-    overview: DevOverview,
     events: EventBus,
 }
 
@@ -32,7 +30,6 @@ impl DevServer {
             },
             issues,
             workflow: CoreWorkflow,
-            overview: DevOverview,
             events,
         }
     }
@@ -42,14 +39,9 @@ impl ServerOps for DevServer {
     type Sessions = DevSessions;
     type Issues = CoreIssues;
     type Workflow = CoreWorkflow;
-    type Overview = DevOverview;
 
     fn sessions(&self) -> &DevSessions {
         &self.sessions
-    }
-
-    fn overview(&self) -> &DevOverview {
-        &self.overview
     }
 
     fn issues(&self) -> &CoreIssues {
@@ -71,48 +63,6 @@ impl ServerOps for DevServer {
 
     fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.events.subscribe()
-    }
-}
-
-/// The seeded sessions as an overview, each in its own ungrouped worktree.
-/// Dev has no real worktrees.
-pub struct DevOverview;
-
-impl OverviewOps for DevOverview {
-    #[allow(clippy::manual_async_fn)]
-    fn get(&self) -> impl Future<Output = Result<Overview, ServerError>> + Send {
-        async move {
-            let ungrouped = seed()
-                .into_iter()
-                .map(|summary| OverviewWorktree {
-                    path: format!("/dev/{}", summary.id),
-                    branch: Some(summary.branch.clone()),
-                    shell_live: false,
-                    build_dirs: None,
-                    pull_request: None,
-                    sessions: vec![OverviewSession {
-                        live: !summary.is_stale,
-                        id: summary.id,
-                        branch: summary.branch,
-                        prompt: summary.prompt,
-                        created_at: summary.created_at,
-                        is_stale: summary.is_stale,
-                    }],
-                })
-                .collect();
-            Ok(Overview {
-                projects: Vec::new(),
-                ungrouped,
-                tmux_sessions: Vec::new(),
-            })
-        }
-    }
-
-    fn refresh(
-        &self,
-        _request: komrade_api_spec::RefreshOverviewRequest,
-    ) -> impl Future<Output = Result<Overview, ServerError>> + Send {
-        self.get()
     }
 }
 

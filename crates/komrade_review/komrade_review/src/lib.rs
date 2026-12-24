@@ -51,7 +51,7 @@ pub use pull_request::{
     PullRequestId, PullRequestSummary, Unmerged, UnmergedState,
 };
 pub use request::{Answer, MarkError, RefreshError, Request, RequestId};
-pub use review::{Changes, Input, Output, Review, ReviewConfig};
+pub use review::{Changes, FetchFrom, ForgeSwitch, Input, Output, Review, ReviewConfig};
 pub use source::{Source, SourceStatus};
 pub use stores::{
     ChangeMarksStore, ChangeMarksStoreError, KnownPullRequestsStore, KnownPullRequestsStoreError,

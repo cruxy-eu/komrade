@@ -29,18 +29,17 @@ pub struct ThisDaemon {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Health {
     pub activity: Activity,
-    /// Whether it asks GitHub for pull requests on its own while it is active.
-    /// When not, it asks once each time someone starts reading the overview.
+    /// Whether it asks GitHub anything.
     pub github_polling: bool,
 }
 
-/// Whether the daemon keeps what it knows of its machine fresh.
+/// Whether the daemon keeps the worktrees and the pull requests current.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Activity {
-    /// Someone read the overview lately.
+    /// It does: somebody looks, or did or started it lately.
     Active,
-    /// Nobody did, or the daemon was told to stop, so it refreshes nothing.
+    /// It rests: that was a while ago, or it was told to stop.
     Idle,
 }
 
@@ -55,9 +54,9 @@ pub struct ChangePolling {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PollingChange {
-    /// Poll from now on, as a read of the overview would make it.
+    /// Be active from now on, also with nobody looking.
     Start,
-    /// Poll nothing until the overview is read again.
+    /// Be idle until it is told to start or somebody opens a client.
     Stop,
     EnableGithub,
     DisableGithub,

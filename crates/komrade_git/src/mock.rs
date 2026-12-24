@@ -18,7 +18,6 @@ pub struct MockGitBackend {
     unpushed_commits: Mutex<HashSet<PathBuf>>,
     removed_worktrees: Mutex<Vec<PathBuf>>,
     remove_error_paths: Mutex<HashSet<PathBuf>>,
-    ignored: Mutex<HashSet<PathBuf>>,
     clones: Arc<Mutex<MockClones>>,
     branch_heads: Mutex<Vec<BranchHead>>,
 }
@@ -40,7 +39,6 @@ impl MockGitBackend {
             unpushed_commits: Mutex::new(HashSet::new()),
             removed_worktrees: Mutex::new(Vec::new()),
             remove_error_paths: Mutex::new(HashSet::new()),
-            ignored: Mutex::new(HashSet::new()),
             clones: Arc::default(),
             branch_heads: Mutex::default(),
         }
@@ -115,11 +113,6 @@ impl MockGitBackend {
 
     pub fn with_unpushed_commits(self, path: impl Into<PathBuf>) -> Self {
         locked(&self.unpushed_commits).insert(path.into());
-        self
-    }
-
-    pub fn with_ignored(self, path: impl Into<PathBuf>) -> Self {
-        locked(&self.ignored).insert(path.into());
         self
     }
 
@@ -218,15 +211,6 @@ impl GitBackend for MockGitBackend {
 
     fn prune_worktrees(&self) -> Result<(), GitError> {
         Ok(())
-    }
-
-    fn ignored(&self, _worktree_path: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, GitError> {
-        let ignored = locked(&self.ignored);
-        Ok(paths
-            .iter()
-            .filter(|path| ignored.contains(*path))
-            .cloned()
-            .collect())
     }
 
     fn branch_heads(&self) -> exn::Result<Vec<BranchHead>, BranchHeadsError> {

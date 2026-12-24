@@ -316,5 +316,5 @@ Where a factory is on a machine is in the [fleet directory](../domains/fleet.md#
 | The control plane on one machine, and `komrade-protocol` between machines | Proposed: [the control plane over the mesh](../open-questions.md#the-control-plane-over-the-mesh). |
 | An event bus that keeps nothing | The same routing, and the [journal](../domains/journal.md) that keeps what it carried. |
 | Handing a review to a session as typed text | A message of the [Walkie Talkie](../domains/walkie-talkie.md), delivered through the agent's hooks. |
-| `komrade-api-*`, the overview, and the session picker's own sources | The control plane, for every client. |
+| `komrade-api-*`, and the overview and the sources of the session picker, which are gone | The control plane, for every client. |
 | `docs/target.md`, with seats and agent definitions | Removed. A workspace is the seat, and there are no agent definitions. |

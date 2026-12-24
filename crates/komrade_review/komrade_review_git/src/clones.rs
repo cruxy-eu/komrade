@@ -93,6 +93,13 @@ impl<G: GitBackend + Send + Sync + 'static> Clones for GitClones<G> {
             .or_raise(|| FetchError::Failed)?
     }
 
+    async fn held(&self, head: &HeadToFetch) -> exn::Result<CommitRange, FetchError> {
+        let (shared, head) = (Arc::clone(&self.shared), head.clone());
+        tokio::task::spawn_blocking(move || shared.held(&head))
+            .await
+            .or_raise(|| FetchError::Failed)?
+    }
+
     async fn read(
         &self,
         repository: &Repository,
@@ -178,14 +185,28 @@ impl<G: GitBackend> Shared<G> {
             }
         };
 
-        let merge_base = clone
-            .merge_base(wanted.head.as_str(), &base)
+        range(&clone, wanted, &base)
+    }
+
+    /// The range of a head that the clone holds with its base branch. Opening a clone writes nothing.
+    fn held(&self, wanted: &HeadToFetch) -> exn::Result<CommitRange, FetchError> {
+        let failed = || FetchError::Failed;
+        let not_held = || FetchError::SwitchedOff;
+        let path = layout::clone_path(&self.configuration.directory, &wanted.repository)
+            .ok_or_raise(failed)?;
+        let clone = self
+            .git
+            .open_clone(&path, Access::default())
+            .or_raise(failed)?;
+        let head = clone
+            .commit(&layout::head_ref(&wanted.head))
+            .or_raise(failed)?;
+        head.ok_or_raise(not_held)?;
+        let base = clone
+            .commit(&layout::base_ref(&wanted.base))
             .or_raise(failed)?
-            .ok_or_raise(|| FetchError::NoMergeBase)?;
-        Ok(CommitRange {
-            base: CommitId::new(&merge_base).or_raise(failed)?,
-            head: wanted.head.clone(),
-        })
+            .ok_or_raise(not_held)?;
+        range(&clone, wanted, &base)
     }
 
     fn read(
@@ -265,6 +286,23 @@ impl<G: GitBackend> Shared<G> {
                 .or_default(),
         )
     }
+}
+
+/// The head `wanted` with the commit where its history left `base`, both of which `clone` holds.
+fn range(
+    clone: &impl GitClone,
+    wanted: &HeadToFetch,
+    base: &str,
+) -> exn::Result<CommitRange, FetchError> {
+    let failed = || FetchError::Failed;
+    let merge_base = clone
+        .merge_base(wanted.head.as_str(), base)
+        .or_raise(failed)?
+        .ok_or_raise(|| FetchError::NoMergeBase)?;
+    Ok(CommitRange {
+        base: CommitId::new(&merge_base).or_raise(failed)?,
+        head: wanted.head.clone(),
+    })
 }
 
 /// A commit as git told of it, in review's words.

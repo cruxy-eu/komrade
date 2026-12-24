@@ -6267,7 +6267,6 @@ dependencies = [
  "komrade_fleet_client",
  "komrade_fleet_server",
  "komrade_git",
- "komrade_github",
  "komrade_kernel",
  "komrade_machine",
  "komrade_pty",

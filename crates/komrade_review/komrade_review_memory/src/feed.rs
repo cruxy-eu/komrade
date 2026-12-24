@@ -54,6 +54,8 @@ struct Forge {
     looked_for: BTreeSet<ChangeId>,
     /// The branches that it was asked after because someone waits, in that order.
     asked_after: Vec<ChangeId>,
+    /// How often it was asked for its open pull requests.
+    rounds: u32,
 }
 
 impl Forge {
@@ -94,6 +96,7 @@ impl MemoryFeed {
                     unmerged: BTreeMap::new(),
                     looked_for: BTreeSet::new(),
                     asked_after: Vec::new(),
+                    rounds: 0,
                 }),
                 delivered: Queue::new(),
                 answers: watch::Sender::new(Answers::AtOnce),
@@ -151,6 +154,21 @@ impl MemoryFeed {
         self.shared.delivered.push(Err(error));
     }
 
+    /// Whether review last told it to work.
+    pub fn is_working(&self) -> bool {
+        self.forge().working
+    }
+
+    /// How often it was asked for its open pull requests.
+    pub fn rounds(&self) -> u32 {
+        self.forge().rounds
+    }
+
+    fn asked(&self, forge: &mut Forge) {
+        forge.rounds += 1;
+        self.deliver(forge);
+    }
+
     fn deliver(&self, forge: &Forge) {
         if forge.silent {
             return;
@@ -190,7 +208,7 @@ impl PullRequestFeed for MemoryFeed {
     async fn work(&self) {
         let mut forge = self.forge();
         if !std::mem::replace(&mut forge.working, true) {
-            self.deliver(&forge);
+            self.asked(&mut forge);
         }
     }
 
@@ -204,7 +222,7 @@ impl PullRequestFeed for MemoryFeed {
         let joined = !looked_at.is_subset(&forge.looked_at);
         forge.looked_at = looked_at;
         if joined {
-            self.deliver(&forge);
+            self.asked(&mut forge);
         }
     }
 
@@ -243,7 +261,7 @@ impl PullRequestFeed for MemoryFeed {
     }
 
     async fn ask_now(&self) {
-        self.deliver(&self.forge());
+        self.asked(&mut self.forge());
     }
 
     async fn next(&self) -> exn::Result<FeedNews, FeedError> {

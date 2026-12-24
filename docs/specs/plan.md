@@ -301,8 +301,8 @@ Delivers:
 - `komrade hq`, which opens the app, and `komrade_hq` in the release: a binary of its own, next to `komrade` in the archives for macOS.
 - The menu bar item reads health through the control plane.
 - The overview leaves.
-  With them go the git parts of `komrade_machine` that only they and the CLI use: its module `workspace`, with the projects and the cache of worktrees, removing a worktree or a clone that has no session, bringing a branch up to its remote after a merge, and what `komrade stop` and the list of sessions ask git.
-  Its `BuildDirs` leaves with them: the workspaces [measure and clean the build directories](domains/workspaces.md#build-directories).
+  With it go the git parts of `komrade_machine` that only it and the picker used: the cache of worktrees, removing a worktree or a clone that has no session, and bringing a branch up to its remote after a merge.
+  Its `BuildDirs` leaves too: the workspaces [measure and clean the build directories](domains/workspaces.md#build-directories).
   Once `[projects]` goes, a worktree outside every factory may disappear from the clients.
   `komrade-api-spec`, `komrade-api-server` and `komrade-api-client` keep `GET /api/health` and the issues and the workflow of the old factory, until [step D6](#d6-the-old-factory-leaves).
   `komrade start` starts a workspace from here on, and an issue is started over `POST /api/issues/start`.
@@ -341,6 +341,7 @@ Built so far, of the picker, in place of `komrade-session-picker`:
 - `d` and `D` over `end-session-with-worktree`, `remove-worktree` and `remove-clone`.
 - `m` says that merging is not there, until [step 26](#26-merging-through-a-forge).
 - Adopting a worktree from the picker is not built yet.
+- The overview is gone, with its routes, the cache of pull requests over `gh`, and what only it and the picker used in `komrade_machine`.
 
 Built so far, of the inbox:
 

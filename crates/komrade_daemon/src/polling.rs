@@ -1,6 +1,7 @@
-//! What the daemon polls, as it was last told: whether it polls at all,
-//! and whether it polls GitHub. Kept in a file, so a daemon that starts
-//! again polls as before.
+//! Whether the daemon works, and whether it asks GitHub, as it was last told. Kept in a file, so a daemon that starts
+//! again does the same.
+//!
+//! [`upkeep`](crate::upkeep) has the features do as it says.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -8,13 +9,14 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
+use tokio::time::Instant;
 
-use crate::activity::{Activity, Read};
+use crate::activity::{Activity, Attention};
 
 /// What the file keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 struct Kept {
-    /// Told to stop, and the overview was not read since.
+    /// Told to stop, and not to start since, and nobody began to look.
     #[serde(default)]
     stopped: bool,
     #[serde(default = "Kept::default_github")]
@@ -38,11 +40,8 @@ impl Default for Kept {
 
 pub(crate) struct Polling {
     activity: Activity,
-    /// Whether GitHub is asked for pull requests on a schedule. When not,
-    /// it is asked once each time someone starts reading the overview.
     github: AtomicBool,
-    github_enabled: Notify,
-    /// Told when the daemon stopped or started being idle otherwise than by
+    /// Told when it is active for another reason or idle, otherwise than by
     /// the time that passed, and when GitHub is polled or no longer is.
     changed: Notify,
     file: PathBuf,
@@ -50,7 +49,7 @@ pub(crate) struct Polling {
 
 impl Polling {
     /// Polling as `file` says it was last told, or everything when there is
-    /// no such file. Idle once the overview was not read for `idle_after`.
+    /// no such file. Idle once `idle_after` has passed since it started.
     pub(crate) fn restore(idle_after: Duration, file: PathBuf) -> Self {
         let kept = std::fs::read_to_string(&file)
             .ok()
@@ -59,33 +58,52 @@ impl Polling {
         Self {
             activity: Activity::new(idle_after, kept.stopped),
             github: AtomicBool::new(kept.github),
-            github_enabled: Notify::new(),
             changed: Notify::new(),
             file,
         }
     }
 
-    /// Record a read of the overview, which starts the polling.
-    pub(crate) fn read(&self) -> Read {
-        let read = self.activity.touch();
-        if read.was_stopped {
-            self.keep();
-        }
-        if read.was_idle {
-            self.changed.notify_waiters();
-        }
-        read
+    /// Be active from now on, because somebody asks for it.
+    pub(crate) fn start(&self) {
+        self.became_active(self.activity.start());
     }
 
-    /// Stop polling now, until the overview is read again.
+    /// Somebody begins to look, which makes it active, and looks until they [`left`](Self::left).
+    pub(crate) fn looked_at(&self) {
+        self.became_active(self.activity.looked_at());
+    }
+
+    /// Nobody looks any more.
+    pub(crate) fn left(&self) {
+        self.activity.left();
+        self.changed.notify_waiters();
+    }
+
+    fn became_active(&self, before: Attention) {
+        if before == Attention::Stopped {
+            self.keep();
+        }
+        self.changed.notify_waiters();
+    }
+
+    /// Be idle from now on, until it is told to start or somebody begins to look.
     pub(crate) fn stop(&self) {
         self.activity.stop();
         self.changed.notify_waiters();
         self.keep();
     }
 
+    pub(crate) fn attention(&self) -> Attention {
+        self.activity.attention()
+    }
+
+    /// When it was last told to start, unless it was told to stop since.
+    pub(crate) fn started(&self) -> Option<Instant> {
+        self.activity.started()
+    }
+
     pub(crate) fn is_idle(&self) -> bool {
-        self.activity.is_idle()
+        matches!(self.attention(), Attention::Idle | Attention::Stopped)
     }
 
     pub(crate) fn github(&self) -> bool {
@@ -94,13 +112,12 @@ impl Polling {
 
     pub(crate) fn set_github(&self, github: bool) {
         self.github.store(github, Ordering::Relaxed);
-        self.github_enabled.notify_waiters();
         self.changed.notify_waiters();
         self.keep();
     }
 
     /// What `ask` says of this once that is something else than `seen`,
-    /// also when the daemon goes idle because nobody reads it.
+    /// also when the daemon goes idle because of the time that passed.
     pub(crate) async fn once_other<T: PartialEq>(&self, seen: T, ask: impl Fn(&Self) -> T) -> T {
         loop {
             let changed = self.changed.notified();
@@ -108,43 +125,23 @@ impl Polling {
             // Registered before the check, so a change in between is not missed.
             changed.as_mut().enable();
             // Also before it, so a daemon that goes idle in between is asked again.
-            let idle_at = self.activity.idle_at().filter(|_| !self.is_idle());
+            let other_at = self.activity.other_at();
             let now = ask(self);
             if now != seen {
                 return now;
             }
-            match idle_at {
-                Some(idle_at) => {
-                    let _ = tokio::time::timeout_at(idle_at, changed).await;
+            match other_at {
+                Some(other_at) => {
+                    let _ = tokio::time::timeout_at(other_at, changed).await;
                 }
                 None => changed.await,
             }
         }
     }
 
-    /// Return at once while active; while idle, wait for the next read.
-    pub(crate) async fn wait_until_active(&self) {
-        self.activity.wait_until_active().await;
-    }
-
-    /// Return once the daemon is active and polls GitHub.
-    pub(crate) async fn wait_until_github(&self) {
-        loop {
-            self.activity.wait_until_active().await;
-            let enabled = self.github_enabled.notified();
-            tokio::pin!(enabled);
-            // Registered before the check, so a change in between is not missed.
-            enabled.as_mut().enable();
-            if self.github() {
-                return;
-            }
-            enabled.await;
-        }
-    }
-
     fn keep(&self) {
         let kept = Kept {
-            stopped: self.activity.is_stopped(),
+            stopped: self.attention() == Attention::Stopped,
             github: self.github(),
         };
         let written = toml::to_string(&kept)
@@ -164,7 +161,6 @@ impl Polling {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
 
     const IDLE_AFTER: Duration = Duration::from_secs(60);
 
@@ -189,33 +185,10 @@ mod tests {
         assert!(restarted.is_idle());
         assert!(!restarted.github());
 
-        assert!(restarted.read().was_stopped);
+        restarted.start();
         restarted.set_github(true);
         let restarted = Polling::restore(IDLE_AFTER, file);
         assert!(!restarted.is_idle());
         assert!(restarted.github());
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn github_waits_for_polling_to_be_enabled_and_the_daemon_active() {
-        let dir = tempfile::tempdir().unwrap();
-        let polling = Arc::new(Polling::restore(
-            IDLE_AFTER,
-            dir.path().join("polling.toml"),
-        ));
-        polling.wait_until_github().await;
-
-        polling.set_github(false);
-        let waiting = tokio::spawn({
-            let polling = Arc::clone(&polling);
-            async move { polling.wait_until_github().await }
-        });
-        tokio::task::yield_now().await;
-        polling.read();
-        tokio::task::yield_now().await;
-        assert!(!waiting.is_finished());
-
-        polling.set_github(true);
-        waiting.await.unwrap();
     }
 }

@@ -2,8 +2,8 @@
 //! `komrade_session` over `komrade_pty` and `komrade_tmux`, and [`Client`](client::Client) carries out what the
 //! sessions decide, for the CLI and the daemon.
 //!
-//! Its git parts, the worktrees, the projects and what removing a worktree would lose, stay until steps A5, A6 and D6
-//! of the plan replace or delete them.
+//! Its git parts, the worktrees of sessions and what removing one would lose, and the projects, stay until step D6 of
+//! the plan replaces or deletes them.
 
 pub mod client;
 pub mod config;

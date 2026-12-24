@@ -4,7 +4,6 @@ pub mod health;
 pub mod issue;
 mod issue_number;
 mod issue_title;
-pub mod overview;
 mod phase_id;
 pub mod session;
 pub mod workflow;
@@ -19,11 +18,6 @@ pub use issue::{
 pub use issue_number::IssueNumber;
 pub use issue_title::{IssueTitle, IssueTitleError};
 pub use komrade_kernel::SessionId;
-pub use overview::{
-    Overview, OverviewBuildDir, OverviewProject, OverviewPullRequest, OverviewPullRequestState,
-    OverviewSession, OverviewTmuxSession, OverviewTmuxWindow, OverviewWorktree,
-    RefreshOverviewRequest,
-};
 pub use phase_id::PhaseId;
 pub use session::SessionSummary;
 pub use workflow::{Phase, PhaseAction, Workflow};

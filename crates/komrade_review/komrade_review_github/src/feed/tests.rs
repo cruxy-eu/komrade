@@ -914,3 +914,54 @@ fn no_branch_is_asked_after_while_github_asked_to_wait_and_the_next_round_asks_a
     let (_, branches) = asks_after(&next_round).unwrap();
     assert_eq!(branches.len(), BRANCHES_PER_QUESTION);
 }
+
+#[test]
+fn a_feed_that_is_told_to_rest_while_it_is_asked_once_at_rest_asks_for_no_further_page() {
+    let github = GitHub::new();
+    let widgets = github.widgets();
+    let mut feed = Feed::new(GitHubFeedConfig::new(github.host()));
+
+    assert_eq!(
+        feed.handle(Event::AskNow, github.at(0)),
+        [first_question(1)]
+    );
+    let page = |question| Event::Answered {
+        question,
+        answer: Ok(FoundPullRequests {
+            opened: Some(ListPage {
+                pull_requests: vec![github.pull_request(&widgets, question)],
+                next: Some(Cursor::new(MORE_OPENED)),
+            }),
+            asking_review: None,
+        }),
+    };
+    let goes_on = feed.handle(page(1), github.at(0));
+    assert!(
+        matches!(&goes_on[..], [Effect::Ask(question)] if question.number == 2),
+        "{goes_on:?}"
+    );
+
+    assert_eq!(feed.handle(Event::Rest, github.at(1)), []);
+    assert_eq!(feed.handle(page(2), github.at(1)), []);
+}
+
+#[test]
+fn a_feed_that_is_told_to_rest_while_it_is_asked_once_at_rest_asks_after_no_further_branch() {
+    let github = GitHub::new();
+    let mut feed = Feed::new(GitHubFeedConfig::new(github.host()));
+    let many = (0..=BRANCHES_PER_QUESTION)
+        .map(|number| change(&format!("b{number:02}")))
+        .collect();
+    feed.handle(Event::LookForMerges(many), github.at(0));
+    feed.handle(Event::AskNow, github.at(0));
+    let delivered = feed.handle(lists(1, Vec::new()), github.at(0));
+    let (question, branches) = asks_after(&delivered).unwrap();
+    assert_eq!(branches.len(), BRANCHES_PER_QUESTION);
+
+    assert_eq!(feed.handle(Event::Rest, github.at(1)), []);
+    let answered = Event::MergesAnswered {
+        question,
+        answer: Ok(Vec::new()),
+    };
+    assert_eq!(feed.handle(answered, github.at(1)), []);
+}

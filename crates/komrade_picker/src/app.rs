@@ -234,20 +234,39 @@ impl Mode {
 /// goes into the dialog, to the place that it was opened for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NewSessionPlace {
-    /// The directory that the picker was opened for, until everything is listed: its project may turn out to be
-    /// another one.
-    opened_for: Option<PathBuf>,
+    /// What the dialog was opened for, until everything is listed: its project may turn out to be another one.
+    /// `None` without `from` is a row that is in no project, such as a tmux session.
+    opened_for: Option<OpenedFor>,
     /// What its group is called.
     pub(crate) label: String,
     /// The worktree next to which the session gets its own.
     from: Option<PathBuf>,
+    chosen_by: ChosenBy,
     pub(crate) standing: Standing,
+}
+
+/// Who said in which project the session starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChosenBy {
+    /// I did, by the row, the directory or the worktree that I was in, or by agreeing to what the picker proposed.
+    Me,
+    /// Nothing was listed that I could choose, so it is the first project.
+    Picker,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum OpenedFor {
+    Directory(PathBuf),
+    /// Nothing was listed to start from: the first project that a session can start in, once everything is listed.
+    FirstProject,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Standing {
     /// A session can start there.
     There,
+    /// A session can start there, and I did not choose it: enter names it first.
+    Proposed,
     /// It is not listed yet, and may be there.
     LookedFor,
     /// The worktree that was there is gone.
@@ -277,6 +296,19 @@ enum RowKey {
     Tmux(String),
 }
 
+/// The row that the cursor is on, as it is found again.
+#[derive(Debug, Clone)]
+struct Selected {
+    key: RowKey,
+    /// Whether it is the one among what was opened last.
+    is_recent: bool,
+    /// Where a session that is started from it goes. `None` for a row that none is started from.
+    directory: Option<PathBuf>,
+}
+
+/// Said to a key that would work on the row of the cursor.
+const STILL_LOOKED_FOR: &str = "the row you were on is still looked for";
+
 #[derive(Debug)]
 pub(crate) struct App {
     pub(crate) sessions: Vec<PickerSession>,
@@ -289,9 +321,8 @@ pub(crate) struct App {
     pub(crate) rows: Rows,
     pub(crate) visible: Vec<usize>,
     pub(crate) cursor: usize,
-    /// The row that the cursor was on, and whether among what was opened last, while it is not listed and may come
-    /// back: until then no row is selected.
-    awaited: Option<(RowKey, bool)>,
+    /// The row that the cursor was on, while it is not listed and may come back: until then no row is selected.
+    awaited: Option<Selected>,
     was_current_listed: bool,
     /// The first row the list showed when it was last drawn, so the list
     /// only scrolls when the cursor leaves what is on screen.
@@ -360,15 +391,8 @@ impl App {
     /// Open the dialog starting a session in the group of `dir`, which may
     /// not be listed yet. What is typed meanwhile goes into it.
     pub(crate) fn new_session_in(mut self, dir: PathBuf) -> Self {
-        // The worktree that the picker was opened in is known before anything is listed.
-        let place = self.placed(NewSessionPlace {
-            label: self.here.tilde_path(&dir),
-            opened_for: Some(dir),
-            from: None,
-            standing: Standing::LookedFor,
-        });
         self.mode = Mode::Create {
-            place,
+            place: self.place_for(Some(OpenedFor::Directory(dir))),
             input: String::new(),
             quit_on_esc: true,
             made: None,
@@ -397,7 +421,7 @@ impl App {
     pub(crate) fn set_data(&mut self, data: PickerData) {
         let selected = self.awaited.take().or_else(|| {
             let row = self.selected_row()?;
-            Some((self.key_of(row), self.is_recent(row)))
+            Some(self.selected_as(row))
         });
 
         self.sessions = data.sessions;
@@ -429,15 +453,15 @@ impl App {
             self.marked_as_merged.retain(|key| keys.contains(key));
         }
 
-        let found = selected.as_ref().and_then(|(key, recent)| {
+        let found = selected.as_ref().and_then(|selected| {
             self.visible.iter().position(|&index| {
                 let row = self.rows.rows[index];
-                self.is_recent(row) == *recent && self.key_of(row) == *key
+                self.is_recent(row) == selected.is_recent && self.key_of(row) == selected.key
             })
         });
         let was_on_work = matches!(
-            &selected,
-            Some((RowKey::Session(_) | RowKey::Worktree(_), _))
+            selected.as_ref().map(|selected| &selected.key),
+            Some(RowKey::Session(_) | RowKey::Worktree(_))
         );
         let is_on_work = found.is_some_and(|cursor| {
             let row = self.rows.rows[self.visible[cursor]];
@@ -466,16 +490,44 @@ impl App {
         self.loaded = true;
     }
 
+    /// Where a session for `opened_for` goes, which may not be listed yet. The worktree that the picker was opened in
+    /// is known before anything is listed.
+    fn place_for(&self, opened_for: Option<OpenedFor>) -> NewSessionPlace {
+        let label = match &opened_for {
+            Some(OpenedFor::Directory(dir)) => self.here.tilde_path(dir),
+            Some(OpenedFor::FirstProject) | None => "a project".to_string(),
+        };
+        let chosen_by = match &opened_for {
+            Some(OpenedFor::FirstProject) => ChosenBy::Picker,
+            Some(OpenedFor::Directory(_)) | None => ChosenBy::Me,
+        };
+        self.placed(NewSessionPlace {
+            label,
+            opened_for,
+            from: None,
+            chosen_by,
+            standing: Standing::LookedFor,
+        })
+    }
+
     /// `place` as what is listed now says it is.
     fn placed(&self, mut place: NewSessionPlace) -> NewSessionPlace {
         let is_whole = self.listing == Listing::Whole;
-        if let Some(dir) = &place.opened_for {
-            let is_current = self.here.current_worktree.as_ref() == Some(dir);
-            // The directory above may be that of another project, as long as its own may still come in.
-            let around = || (is_whole || is_current).then(|| self.rows.group_of(dir));
-            let group = self.rows.group_at(dir).or_else(|| around().flatten());
-            let from = group.and_then(|group| group.create_from.clone());
-            place.from = from.or(place.from);
+        match &place.opened_for {
+            Some(OpenedFor::Directory(dir)) => {
+                let is_known =
+                    self.here.current_worktree.as_ref() == Some(dir) || self.is_listed(dir);
+                // The directory above may be that of another project, as long as its own may still come in.
+                let around = || (is_whole || is_known).then(|| self.rows.group_of(dir));
+                let group = self.rows.group_at(dir).or_else(|| around().flatten());
+                let from = group.and_then(|group| group.create_from.clone());
+                place.from = from.or(place.from);
+            }
+            Some(OpenedFor::FirstProject) if is_whole => {
+                let mut groups = self.rows.rows.iter().map(|row| self.home_group(*row));
+                place.from = groups.find_map(|group| self.rows.groups[group].create_from.clone());
+            }
+            Some(OpenedFor::FirstProject) | None => {}
         }
         if is_whole && place.from.is_some() {
             place.opened_for = None;
@@ -491,7 +543,10 @@ impl App {
                 .or(place.from);
         }
         place.standing = match &place.from {
-            Some(from) if !is_whole || self.is_there(from) => Standing::There,
+            Some(from) if !is_whole || self.is_there(from) => match place.chosen_by {
+                ChosenBy::Me => Standing::There,
+                ChosenBy::Picker => Standing::Proposed,
+            },
             Some(_) => Standing::Gone,
             None if is_whole => Standing::InNone,
             None => Standing::LookedFor,
@@ -499,7 +554,7 @@ impl App {
         let group = place
             .from
             .as_ref()
-            .filter(|_| place.standing == Standing::There);
+            .filter(|_| matches!(place.standing, Standing::There | Standing::Proposed));
         if let Some(group) = group.and_then(|from| self.rows.group_of(from)) {
             place.label = group.label.clone();
         }
@@ -522,6 +577,20 @@ impl App {
 
     fn listed_keys(&self) -> Vec<RowKey> {
         self.rows.rows.iter().map(|row| self.key_of(*row)).collect()
+    }
+
+    fn selected_as(&self, row: Row) -> Selected {
+        let directory = match row {
+            Row::Group(group) => self.rows.groups[group].directory(),
+            Row::Session { session, .. } => Some(self.sessions[session].session.directory.clone()),
+            Row::Worktree { worktree, .. } => Some(self.worktrees[worktree].path.clone()),
+            Row::Tmux { .. } => None,
+        };
+        Selected {
+            key: self.key_of(row),
+            is_recent: self.is_recent(row),
+            directory,
+        }
     }
 
     fn key_of(&self, row: Row) -> RowKey {
@@ -782,15 +851,18 @@ impl App {
             Key::Char('G') => self.move_cursor(isize::MAX),
             Key::Char('/') => self.mode = Mode::Search,
             Key::Char('n') | Key::Char('i') => self.open_create(),
+            Key::Char(' ' | 'm') if self.awaited.is_some() => self.say_still_looked_for(),
+            Key::Char('x' | 'd' | 'D') if self.awaited.is_some() && self.marked.is_empty() => {
+                self.say_still_looked_for();
+            }
             Key::Char(' ') => self.toggle_mark(),
             Key::Char('M') => self.mark_merged(),
             Key::Char('x') => self.open_action(Self::clean_action),
             Key::Char('d') => self.open_action(Self::delete_action),
             Key::Char('D') => self.open_action(Self::force_delete_action),
             Key::Char('m') => self.say_no_merging(),
-            Key::Enter if self.awaited.is_some() => {
-                self.status = Some("the row you were on is still looked for".to_string());
-            }
+            Key::Enter if self.is_awaiting_work() => self.say_still_looked_for(),
+            Key::Enter if self.awaited.is_some() => self.open_create(),
             Key::Enter => return self.activate(),
             Key::Esc if !self.marked.is_empty() => self.unmark_all(),
             Key::Char('q') | Key::Esc => return Some(Choice::Quit),
@@ -1151,26 +1223,51 @@ impl App {
         }
     }
 
+    fn say_still_looked_for(&mut self) {
+        self.status = Some(STILL_LOOKED_FOR.to_string());
+    }
+
+    /// Whether the row that may come back is one that enter opens, and no header.
+    fn is_awaiting_work(&self) -> bool {
+        self.awaited
+            .as_ref()
+            .is_some_and(|awaited| !matches!(awaited.key, RowKey::Group(_)))
+    }
+
+    /// Opens the dialog, whatever is listed: what is typed next is what the session is for, and no command.
     fn open_create(&mut self) {
-        let Some(row) = self.selected_row() else {
-            return;
+        let place = match (&self.awaited, self.selected_row()) {
+            (Some(awaited), _) => {
+                self.place_for(awaited.directory.clone().map(OpenedFor::Directory))
+            }
+            (None, Some(row)) => self.place_next_to(row),
+            (None, None) => {
+                let current = self.here.current_worktree.clone();
+                self.place_for(Some(
+                    current.map_or(OpenedFor::FirstProject, OpenedFor::Directory),
+                ))
+            }
         };
-        let group = self.home_group(row);
-        let group = &self.rows.groups[group];
-        if let Some(from) = &group.create_from {
-            self.mode = Mode::Create {
-                place: NewSessionPlace {
-                    opened_for: None,
-                    label: group.label.clone(),
-                    from: Some(from.clone()),
-                    standing: Standing::There,
-                },
-                input: String::new(),
-                quit_on_esc: false,
-                made: None,
-            };
-        } else {
-            self.status = Some("no usable worktree in this group to start from".to_string());
+        self.mode = Mode::Create {
+            place,
+            input: String::new(),
+            quit_on_esc: false,
+            made: None,
+        };
+    }
+
+    /// Where a session goes that is started from `row`.
+    fn place_next_to(&self, row: Row) -> NewSessionPlace {
+        let group = &self.rows.groups[self.home_group(row)];
+        match &group.create_from {
+            Some(from) => NewSessionPlace {
+                opened_for: None,
+                label: group.label.clone(),
+                from: Some(from.clone()),
+                chosen_by: ChosenBy::Me,
+                standing: Standing::There,
+            },
+            None => self.place_for(group.directory().map(OpenedFor::Directory)),
         }
     }
 
@@ -1222,6 +1319,15 @@ impl App {
                 }
                 let cwd = match place.standing {
                     Standing::There => place.from.clone()?,
+                    Standing::Proposed => {
+                        place.chosen_by = ChosenBy::Me;
+                        place.standing = Standing::There;
+                        self.status = Some(format!(
+                            "enter again starts it in {}; esc goes to the list, for another project",
+                            place.label
+                        ));
+                        return None;
+                    }
                     Standing::LookedFor => {
                         self.status = Some("its worktrees are still looked for".to_string());
                         return None;
@@ -1341,6 +1447,7 @@ fn standing(
         }
         CheckedPullRequest::NotAnswered { error } => MergeStanding::NotKnown(match error {
             ForgeError::NotSignedIn => "komrade is not signed in to its forge".to_string(),
+            ForgeError::SwitchedOff => "asking its forge is switched off".to_string(),
             ForgeError::AskedToWait { until } => {
                 format!("its forge asks to wait until {} UTC", until.format("%H:%M"))
             }

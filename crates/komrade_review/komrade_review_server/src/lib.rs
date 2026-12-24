@@ -37,4 +37,4 @@ mod server;
 mod wire;
 
 pub use context::{ReviewContext, Titled};
-pub use server::{ReviewEvents, ReviewInboxes, ReviewServer};
+pub use server::{Looks, ReviewEvents, ReviewInboxes, ReviewServer, Upkeep};

@@ -13,7 +13,7 @@ use crate::client::handed::{Places, UnusableDirectory, usable};
 use crate::client::open::OpenSessionError;
 use crate::client::run::{NotAnswered, Run};
 use crate::terminals::{PtyTerminals, terminal_name};
-use crate::workspace::WorkspaceWorktree;
+use crate::workspace::shell_names;
 
 /// Which terminal client shows a terminal.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,7 +106,7 @@ async fn open_shell<C: Context>(
         })?;
     let in_project = ctx.config().projects.name_of(&directory);
     let home = dirs::home_dir();
-    let names = WorkspaceWorktree::pty_names(home.as_deref(), &directory, in_project.as_deref());
+    let names = shell_names(home.as_deref(), &directory, in_project.as_deref());
     let request = Request::OpenShell {
         names: names.iter().map(terminal_name).collect(),
         directory,

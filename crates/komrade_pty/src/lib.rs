@@ -148,12 +148,6 @@ pub trait PtyBackend: Debug + Send + Sync {
 
     /// The PTY sessions that are alive, whoever started them.
     fn alive(&self) -> Result<Vec<AlivePty>, ConnectError>;
-
-    /// Reconnect to the PTY session that belongs to the directory `dir`,
-    /// whatever it is called: the one started for it, or else one that was
-    /// started in it. A name says nothing about that: two directories may
-    /// be called the same.
-    fn connect_at(&self, dir: &Path) -> Result<Self::Pty, ConnectError>;
 }
 
 /// Handle to a running PTY session.

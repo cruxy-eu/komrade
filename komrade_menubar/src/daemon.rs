@@ -13,9 +13,9 @@ use tokio::sync::watch;
 /// What the menu bar item shows about the daemon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DaemonState {
-    /// The daemon keeps its overview fresh.
+    /// The daemon runs, and started or was told to start lately.
     Active,
-    /// The daemon runs, and refreshes nothing until the overview is read.
+    /// The daemon runs, and that was a while ago or it was told to stop.
     Idle,
     /// No daemon answers.
     Stopped,
@@ -53,8 +53,7 @@ impl From<Activity> for DaemonState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DaemonStatus {
     pub state: DaemonState,
-    /// Whether it asks GitHub for pull requests on its own. `true` when no
-    /// daemon answers.
+    /// Whether it asks GitHub anything. `true` when no daemon answers.
     pub github_polling: bool,
 }
 
@@ -95,13 +94,12 @@ impl From<Health> for DaemonStatus {
 /// What the menu can tell the daemon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
-    /// Refresh the overview from now on, as a read of it would.
+    /// Keep everything current from now on, with nothing open.
     Start,
-    /// Refresh nothing until the overview is read again.
+    /// Rest until it is told to start or HQ or the picker is opened.
     Stop,
-    /// Ask GitHub for pull requests every so often.
     EnableGithub,
-    /// Ask GitHub only when someone starts reading the overview.
+    /// Ask GitHub nothing, also while HQ or the picker is open.
     DisableGithub,
 }
 

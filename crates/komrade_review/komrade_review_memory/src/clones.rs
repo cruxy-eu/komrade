@@ -64,6 +64,12 @@ impl Clones for MemoryClones {
         Ok(held.range)
     }
 
+    async fn held(&self, head: &HeadToFetch) -> exn::Result<CommitRange, FetchError> {
+        self.held(&head.repository, &head.head)
+            .map(|held| held.range)
+            .ok_or_raise(|| FetchError::SwitchedOff)
+    }
+
     async fn read(
         &self,
         repository: &Repository,
