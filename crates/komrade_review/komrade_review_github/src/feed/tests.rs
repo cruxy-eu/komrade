@@ -1,9 +1,12 @@
 //! Scenarios that hand the feed what it is told and what GitHub answers, and compare what it asks and delivers.
 
 use chrono::{TimeDelta, TimeZone};
-use komrade_github::{CommitChecks, Cursor, ListPage, MergedPullRequest, RepositoryName};
+use komrade_github::{
+    CommitChecks, Cursor, ListPage, MergedPullRequest, RepositoryName, UnmergedPullRequest,
+};
 use komrade_review::{
     BranchName, Checks, CommitId, FetchSource, PullRequestNumber, PullRequestSummary, Unmerged,
+    UnmergedState,
 };
 
 use super::*;
@@ -655,6 +658,13 @@ fn a_round_ends_with_one_question_about_the_branches_that_have_no_open_pull_requ
 
     assert!(matches!(delivered[0], Effect::Deliver(_)));
     assert_eq!(asks_after(&delivered), Some((2, vec!["feature/5".into()])));
+    let closed = |number: u64| UnmergedPullRequest {
+        number,
+        draft: false,
+        title: "try another login".into(),
+        base: "main".into(),
+        url: format!("https://github.com/acme/widgets/pull/{number}"),
+    };
 
     let answered = feed.handle(
         Event::MergesAnswered {
@@ -674,7 +684,7 @@ fn a_round_ends_with_one_question_about_the_branches_that_have_no_open_pull_requ
                     url: "https://github.com/acme/widgets/pull/5".into(),
                 }],
                 open: Vec::new(),
-                closed: vec![2, 3],
+                closed: vec![closed(2), closed(3)],
             }]),
         },
         github.at(0),
@@ -696,7 +706,13 @@ fn a_round_ends_with_one_question_about_the_branches_that_have_no_open_pull_requ
                         url: "https://github.com/acme/widgets/pull/5".into(),
                     }),
                 }],
-                unmerged: Some(Unmerged::Closed(PullRequestNumber::new(3).unwrap())),
+                unmerged: Some(Unmerged {
+                    number: PullRequestNumber::new(3).unwrap(),
+                    state: UnmergedState::Closed,
+                    title: "try another login".into(),
+                    base: BranchName::new("main").unwrap(),
+                    url: "https://github.com/acme/widgets/pull/3".into(),
+                }),
             }],
         })]
     );

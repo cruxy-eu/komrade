@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use exn::Exn;
 use komrade_review::{
     ChangeId, Delivery, FeedError, FeedNews, ForgeHost, MergedBranch, MergedPullRequest,
-    MergesFound, PullRequestFeed, PullRequestId, PullRequestSummary,
+    MergesFound, PullRequestFeed, PullRequestId, PullRequestSummary, Unmerged,
 };
 
 use tokio::sync::watch;
@@ -34,7 +34,7 @@ struct Shared {
     answers: watch::Sender<Answers>,
 }
 
-/// When the forge answers a question about one branch.
+/// When the forge answers a question that someone waits for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Answers {
     AtOnce,
@@ -49,10 +49,22 @@ struct Forge {
     /// The pull requests that review last said someone looks at.
     looked_at: BTreeSet<PullRequestId>,
     merged: BTreeMap<ChangeId, Vec<MergedPullRequest>>,
+    unmerged: BTreeMap<ChangeId, Unmerged>,
     /// The branches that review last said to look for merges of.
     looked_for: BTreeSet<ChangeId>,
-    /// The branches that it was asked after one by one, in that order.
+    /// The branches that it was asked after because someone waits, in that order.
     asked_after: Vec<ChangeId>,
+}
+
+impl Forge {
+    /// What it says of the branch of `change`.
+    fn merged_from(&self, change: &ChangeId) -> MergedBranch {
+        MergedBranch {
+            change: change.clone(),
+            pull_requests: self.merged.get(change).cloned().unwrap_or_default(),
+            unmerged: self.unmerged.get(change).cloned(),
+        }
+    }
 }
 
 impl MemoryFeed {
@@ -79,6 +91,7 @@ impl MemoryFeed {
                     silent,
                     looked_at: BTreeSet::new(),
                     merged: BTreeMap::new(),
+                    unmerged: BTreeMap::new(),
                     looked_for: BTreeSet::new(),
                     asked_after: Vec::new(),
                 }),
@@ -107,7 +120,13 @@ impl MemoryFeed {
         self.forge().looked_for.iter().cloned().collect()
     }
 
-    /// The branches that review asked after one by one, because someone waits for the answer, in that order.
+    /// The pull request of the branch of `change` that was not merged, from now on. It is said when the feed next
+    /// answers.
+    pub fn hold_unmerged(&self, change: ChangeId, unmerged: Unmerged) {
+        self.forge().unmerged.insert(change, unmerged);
+    }
+
+    /// The branches that review asked after because someone waits for the answer, in that order.
     pub fn asked_after(&self) -> Vec<ChangeId> {
         self.forge().asked_after.clone()
     }
@@ -151,11 +170,7 @@ impl MemoryFeed {
         }
         let branches = branches
             .iter()
-            .map(|change| MergedBranch {
-                change: change.clone(),
-                pull_requests: forge.merged.get(change).cloned().unwrap_or_default(),
-                unmerged: None,
-            })
+            .map(|change| forge.merged_from(change))
             .collect();
         self.shared.delivered.push(Ok(FeedNews::Merges(MergesFound {
             host: self.shared.host.clone(),
@@ -203,8 +218,11 @@ impl PullRequestFeed for MemoryFeed {
         }
     }
 
-    async fn merged_from(&self, change: ChangeId) -> exn::Result<MergedBranch, FeedError> {
-        self.forge().asked_after.push(change.clone());
+    async fn merged_from(
+        &self,
+        branches: Vec<ChangeId>,
+    ) -> exn::Result<Vec<MergedBranch>, FeedError> {
+        self.forge().asked_after.extend(branches.iter().cloned());
         // The feed holds its own sender, so the channel is open.
         let _ = self
             .shared
@@ -218,12 +236,10 @@ impl PullRequestFeed for MemoryFeed {
                 reason: "the forge is silent".into(),
             }));
         }
-        let pull_requests = forge.merged.get(&change).cloned().unwrap_or_default();
-        Ok(MergedBranch {
-            change,
-            pull_requests,
-            unmerged: None,
-        })
+        Ok(branches
+            .iter()
+            .map(|change| forge.merged_from(change))
+            .collect())
     }
 
     async fn ask_now(&self) {

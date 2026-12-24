@@ -104,6 +104,7 @@ Review holds a **summary** of every open pull request that concerns me:
   Review names no repository to it, and keeps no list of repositories.
   GitHub's feed brings no pull request of someone else that asks nothing of me.
   So a workspace of mine on such a branch is a change with no pull request.
+  What review learns next to its merges of [such a pull request](#githubs-feed) is attached to the row of the branch, for the session picker alone.
 - **A pull request belongs to the change of its head branch.**
   When two open pull requests come from one branch, into two bases, the one with the lowest number is the change's.
 - **Review holds open pull requests only.**
@@ -653,14 +654,15 @@ A round starts with one query, which asks for two lists, and for each pull reque
   So one whose merge was kept from before is asked after once, and gets its title then when that was kept without it, unless its forge does not name it any more: review says `MergeDescribed` when it does.
   Once I had a pull request open from it again, it is asked after again.
   One that somebody else opens later from a branch that is left out is not heard of until the daemon starts again, or the checkout is at another commit.
-  They are asked by their names, 50 in one query, and the newest ten merged pull requests of each are read, with the numbers of ten open ones and of the newest ten that were closed and not merged.
-  Review says `UnmergedChanged` when that makes another one count.
+  They are asked by their names, 50 in one query, and the newest ten merged pull requests of each are read, with ten open ones and the newest ten that were closed and not merged, whoever opened them.
+  Of those that were not merged, the newest open one is kept, or else the newest closed one, with its title, its base and its page, also of a branch that nothing was merged from.
+  Review says `UnmergedChanged` when that is another one, or stands otherwise.
   So a merge is found that happened while the daemon was off, or before komrade knew the branch.
   A merge that is older than those is not known, and nothing is ever taken for merged that was not found.
   A repository that is not there, or that my login cannot see, has no answer, and the other branches have theirs.
   The default branch of a repository is not asked after, once an answer said which it is.
   With no such branch there is no such query.
-  A feed that rests asks after one branch alone, when something I do needs to know it.
+  A feed that rests asks too when something I do needs to know it, after the branches that it is about alone.
   Without an answer the delivery stands, and the next round asks again.
 - **When GitHub asks to wait, nothing is asked until that moment**, whichever question it said it to: no next page, no next branches, and no branch that something I do needs.
   A round that still has pages to read is given up, and the branches that are left wait for the next round.
@@ -782,7 +784,7 @@ What a forge last said about the pull requests that concern me.
 | **Root** | `KnownPullRequests` |
 | **Identifier** | A `ForgeHost`: the host of the forge, in lowercase. |
 | **Entities** | None. |
-| **Value objects** | `PullRequestSummary` for every open pull request, the instant of the delivery, and how the last question ended. `KnownMerges` for each branch that a pull request was merged from: the merged ones, whether one is open or was closed next to them, and since when no checkout has the branch. |
+| **Value objects** | `PullRequestSummary` for every open pull request, the instant of the delivery, and how the last question ended. `KnownMerges` for each branch that a forge named a pull request of: the merged ones, the one that is open or was closed without a merge, and since when no checkout has the branch. |
 | **Store** | `KnownPullRequestsStore`: load every root, save one root, remove one root. |
 
 Invariants:

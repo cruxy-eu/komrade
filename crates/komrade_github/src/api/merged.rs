@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::{HeadBranch, MergedBranch, MergedPullRequest};
+use super::{HeadBranch, MergedBranch, MergedPullRequest, UnmergedPullRequest};
 
 /// The question for `branches`: a query with one field for each, and the variables that name them.
 pub(super) fn question(branches: &[HeadBranch]) -> Value {
@@ -71,6 +71,10 @@ const OTHER: &str = "fragment other on PullRequestConnection {
   nodes {
     number
     isCrossRepository
+    isDraft
+    title
+    baseRefName
+    url
   }
 }";
 
@@ -102,13 +106,24 @@ struct Nodes<T> {
 struct Other {
     number: u64,
     is_cross_repository: bool,
+    is_draft: bool,
+    title: String,
+    base_ref_name: String,
+    url: String,
 }
 
-/// The numbers of `others` whose branch is in the repository itself.
-fn numbers(others: Nodes<Other>) -> Option<Vec<u64>> {
+/// The ones of `others` whose branch is in the repository itself.
+fn unmerged(others: Nodes<Other>) -> Option<Vec<UnmergedPullRequest>> {
     let others = others.nodes?.into_iter().flatten();
     let own = others.filter(|other| !other.is_cross_repository);
-    Some(own.map(|other| other.number).collect())
+    let read = own.map(|other| UnmergedPullRequest {
+        number: other.number,
+        draft: other.is_draft,
+        title: other.title,
+        base: other.base_ref_name,
+        url: other.url,
+    });
+    Some(read.collect())
 }
 
 #[derive(Deserialize)]
@@ -156,8 +171,8 @@ pub(super) fn merged(branches: &[HeadBranch], mut data: Data) -> Vec<MergedBranc
                 branch: branch.clone(),
                 default_branch: found.default_branch_ref.map(|found| found.name),
                 pull_requests,
-                open: numbers(found.open)?,
-                closed: numbers(found.closed)?,
+                open: unmerged(found.open)?,
+                closed: unmerged(found.closed)?,
             })
         })
         .collect()
@@ -215,7 +230,23 @@ mod tests {
                 "url": "https://example.com/acme/widgets/pull/7",
             })
         };
-        let other = |number: u64, from_fork: bool| json!({ "number": number, "isCrossRepository": from_fork });
+        let other = |number: u64, from_fork: bool| {
+            json!({
+                "number": number,
+                "isCrossRepository": from_fork,
+                "isDraft": number == 8,
+                "title": "try another login",
+                "baseRefName": "main",
+                "url": format!("https://example.com/acme/widgets/pull/{number}"),
+            })
+        };
+        let read = |number: u64, draft: bool| UnmergedPullRequest {
+            number,
+            draft,
+            title: "try another login".into(),
+            base: "main".into(),
+            url: format!("https://example.com/acme/widgets/pull/{number}"),
+        };
         let body = json!({
             "data": {
                 "branch0": { "defaultBranchRef": { "name": "main" }, "pullRequests": { "nodes": [
@@ -258,8 +289,8 @@ mod tests {
                         base: "main".into(),
                         url: "https://example.com/acme/widgets/pull/7".into(),
                     }],
-                    open: vec![8],
-                    closed: vec![5],
+                    open: vec![read(8, true)],
+                    closed: vec![read(5, false)],
                 },
                 MergedBranch {
                     branch: branch("two"),

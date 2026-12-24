@@ -415,29 +415,34 @@ impl Arranged<'_, '_> {
             .collect();
         if let Some((change, _)) = stated.branch() {
             attachments.extend(self.hung_on(change));
-            attachments.extend(self.merged(stated, change));
+            attachments.extend(self.not_open_for_me(stated, change));
         }
         attachments
     }
 
-    /// The merged pull request of `change`, unless another one says more: see [`MergedBranch::current`]. With it whether
-    /// the checkout of `stated` is at a commit that was merged, by that one or another.
+    /// The pull request of `change` when none is open that concerns me: the merged one, unless another one says more,
+    /// as [`MergedBranch::current`] says, and else that other one. With a merged one, whether the checkout of `stated`
+    /// is at a commit that was merged, by that one or another.
     ///
     /// [`MergedBranch::current`]: komrade_review::MergedBranch::current
-    fn merged(&self, stated: &StatedRow, change: &ChangeId) -> Option<Attachment> {
+    fn not_open_for_me(&self, stated: &StatedRow, change: &ChangeId) -> Option<Attachment> {
         if self.pull_request(change).is_some() {
             return None;
         }
-        let head = stated.head.as_ref()?;
         let of_branch = self.changes.merged(change)?;
-        let merged = of_branch.current()?;
+        let code = self.codes.get(&change.repository).cloned();
+        let Some(merged) = of_branch.current() else {
+            let unmerged = of_branch.unmerged.clone()?;
+            return Some(Attachment::UnmergedPullRequest { unmerged, code });
+        };
+        let head = stated.head.as_ref()?;
         let checkout = match of_branch.at(&head.commit) {
             Some(_) => CheckoutAt::MergedCommit,
             None => CheckoutAt::AnotherCommit,
         };
         Some(Attachment::MergedPullRequest {
             number: merged.number,
-            code: self.codes.get(&change.repository).cloned(),
+            code,
             checkout,
             details: merged.details.clone(),
         })

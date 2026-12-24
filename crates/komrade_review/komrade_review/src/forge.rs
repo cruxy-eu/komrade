@@ -27,7 +27,7 @@ pub struct KnownPullRequests {
     merges: BTreeMap<ChangeId, KnownMerges>,
 }
 
-/// What was merged from one branch, and since when no checkout has the branch, while none does.
+/// What a forge said of the pull requests of one branch, and since when no checkout has the branch, while none does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnownMerges {
     pub branch: MergedBranch,
@@ -40,8 +40,8 @@ pub(crate) struct Learned {
     pub(crate) merged: Vec<MergedPullRequest>,
     /// The ones that were held, and have their details now.
     pub(crate) described: Vec<PullRequestNumber>,
-    /// Another one that was not merged is next to those that were held.
-    pub(crate) is_next_to_another: bool,
+    /// The one that was not merged is another one than was held, or stands otherwise.
+    pub(crate) unmerged_changed: bool,
 }
 
 impl KnownPullRequests {
@@ -75,12 +75,12 @@ impl KnownPullRequests {
         self
     }
 
-    /// What was merged from each branch that anything was merged from, by repository and then by branch.
+    /// What the forge said of each branch that it named a pull request of, by repository and then by branch.
     pub fn merges(&self) -> impl Iterator<Item = &KnownMerges> {
         self.merges.values()
     }
 
-    /// What was merged from the branch of `change`, when anything was.
+    /// What the forge said of the branch of `change`, when it named a pull request of it.
     pub(crate) fn merged_from(&self, change: &ChangeId) -> Option<&MergedBranch> {
         self.merges.get(change).map(|known| &known.branch)
     }
@@ -89,8 +89,8 @@ impl KnownPullRequests {
     /// waits to hear of.
     pub const KEPT_MERGES: usize = 20;
 
-    /// The forge named pull requests that were merged from `branch`. What was held of it stays: a forge names the
-    /// newest ones alone, and a merge is never taken back.
+    /// The forge named pull requests of `branch`. The merges that were held of it stay: a forge names the newest ones
+    /// alone, and a merge is never taken back. The one that was not merged is what the forge says it is now.
     ///
     /// The last [`KEPT_MERGES`](Self::KEPT_MERGES) to merge are kept, and every one that was merged at one of
     /// `checked_out`, the commits that checkouts of the branch are at and the ones that someone asks about now.
@@ -105,9 +105,8 @@ impl KnownPullRequests {
             return Learned::default();
         }
         let before = self.merges.remove(&branch.change).map(|it| it.branch);
-        let is_next_to_another = before
-            .as_ref()
-            .is_some_and(|it| it.unmerged != branch.unmerged);
+        let unmerged_before = before.as_ref().and_then(|it| it.unmerged.as_ref());
+        let unmerged_changed = unmerged_before != branch.unmerged.as_ref();
         let mut held = before.map(|it| it.pull_requests).unwrap_or_default();
         let mut described = Vec::new();
         for merged in held.iter_mut().filter(|it| it.details.is_none()) {
@@ -134,7 +133,7 @@ impl KnownPullRequests {
         });
         described.retain(|number| kept.iter().any(|it| it.number == *number));
         let merged = kept.iter().filter(|it| !is_held(it)).cloned().collect();
-        if !kept.is_empty() {
+        if !kept.is_empty() || branch.unmerged.is_some() {
             self.merges.insert(
                 branch.change.clone(),
                 KnownMerges {
@@ -150,7 +149,7 @@ impl KnownPullRequests {
         Learned {
             merged,
             described,
-            is_next_to_another,
+            unmerged_changed,
         }
     }
 

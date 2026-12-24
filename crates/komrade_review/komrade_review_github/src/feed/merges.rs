@@ -1,9 +1,9 @@
 //! The branches that review looks for merges of, and what GitHub says of them, in the words of each.
 
-use komrade_github::{HeadBranch, RepositoryName};
+use komrade_github::{HeadBranch, RepositoryName, UnmergedPullRequest};
 use komrade_review::{
     BranchName, ChangeId, CommitId, ForgeHost, MergedBranch, MergedDetails, MergedPullRequest,
-    PullRequestNumber, Unmerged,
+    PullRequestNumber, Unmerged, UnmergedState,
 };
 
 /// The branch of `change`, as GitHub names it.
@@ -50,11 +50,12 @@ pub(crate) fn merged_branch(
             })
         })
         .collect::<Option<_>>()?;
-    let newest_closed = found.closed.iter().max();
-    let unmerged = match newest_closed {
-        _ if !found.open.is_empty() => Some(Unmerged::Open),
-        Some(number) => Some(Unmerged::Closed(PullRequestNumber::new(*number).ok()?)),
-        None => None,
+    let newest = |of: &[UnmergedPullRequest]| of.iter().max_by_key(|it| it.number).cloned();
+    let unmerged = match (newest(&found.open), newest(&found.closed)) {
+        (Some(open), _) if open.draft => Some(unmerged(&open, UnmergedState::Draft)?),
+        (Some(open), _) => Some(unmerged(&open, UnmergedState::Open)?),
+        (None, Some(closed)) => Some(unmerged(&closed, UnmergedState::Closed)?),
+        (None, None) => None,
     };
     Some(MergedBranch {
         change: ChangeId {
@@ -63,5 +64,16 @@ pub(crate) fn merged_branch(
         },
         pull_requests,
         unmerged,
+    })
+}
+
+/// `found` in the words of review, or `None` when GitHub names something that review has no word for.
+fn unmerged(found: &UnmergedPullRequest, state: UnmergedState) -> Option<Unmerged> {
+    Some(Unmerged {
+        number: PullRequestNumber::new(found.number).ok()?,
+        state,
+        title: found.title.clone(),
+        base: BranchName::new(&found.base).ok()?,
+        url: found.url.clone(),
     })
 }

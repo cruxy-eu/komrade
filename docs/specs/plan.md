@@ -339,6 +339,8 @@ Built so far, of the inbox:
 - Every row of a worktree comes from the tree of the workspaces, and none from the overview.
 - [What wakes the rows](domains/changes.md#what-wakes-the-rows): while someone follows the inbox, the machine watches the branches of its clones.
 - A row whose branch was merged [names the merged pull request](domains/changes.md#what-the-workspaces-state), which the picker needs to show, find and mark it.
+- For the picker alone, such a row names a pull request that was closed, or an open one that does not concern me, too.
+- [`check-pull-requests`](architecture/control-plane.md#the-operations-of-review) asks the forges again before the picker removes what was merged.
 
 Depends on: A5.
 

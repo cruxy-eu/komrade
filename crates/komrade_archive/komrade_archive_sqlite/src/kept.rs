@@ -10,7 +10,7 @@ use komrade_kernel::Repository;
 use komrade_review::{
     BranchName, ChangeId, Checks, CommitId, Concern, FeedError, FetchSource, ForgeHost, ForgeStack,
     KnownMerges, KnownPullRequests, MergedBranch, MergedDetails, MergedPullRequest,
-    PullRequestNumber, PullRequestSummary, SourceStatus, Unmerged,
+    PullRequestNumber, PullRequestSummary, SourceStatus, Unmerged, UnmergedState,
 };
 use serde::{Deserialize, Serialize};
 
@@ -77,37 +77,60 @@ struct KeptMerges {
     repository: String,
     branch: String,
     pull_requests: Vec<KeptMerge>,
-    /// No key when there is none, and in what a build before it kept.
+    /// No key when there is none. What a build before it kept has the key `unmerged`, which said too little of it and is
+    /// not read: the forge says it again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    unmerged: Option<KeptUnmerged>,
+    not_merged: Option<KeptUnmerged>,
     gone_since: Option<DateTime<Utc>>,
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-enum KeptUnmerged {
+struct KeptUnmerged {
+    number: u64,
+    state: KeptUnmergedState,
+    title: String,
+    base: String,
+    url: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptUnmergedState {
     Open,
-    Closed { number: u64 },
+    Draft,
+    Closed,
 }
 
 impl KeptUnmerged {
-    fn of(unmerged: Unmerged) -> Self {
-        match unmerged {
-            Unmerged::Open => Self::Open,
-            Unmerged::Closed(number) => Self::Closed {
-                number: number.get(),
+    fn of(unmerged: &Unmerged) -> Self {
+        Self {
+            number: unmerged.number.get(),
+            state: match unmerged.state {
+                UnmergedState::Open => KeptUnmergedState::Open,
+                UnmergedState::Draft => KeptUnmergedState::Draft,
+                UnmergedState::Closed => KeptUnmergedState::Closed,
             },
+            title: unmerged.title.clone(),
+            base: unmerged.base.as_str().to_owned(),
+            url: unmerged.url.clone(),
         }
     }
 
     fn into_unmerged(self) -> Result<Unmerged, KeptPartError> {
-        Ok(match self {
-            Self::Open => Unmerged::Open,
-            Self::Closed { number } => {
-                Unmerged::Closed(PullRequestNumber::new(number).or_raise(|| KeptPartError {
-                    part: "number of the closed one",
-                })?)
-            }
+        Ok(Unmerged {
+            number: PullRequestNumber::new(self.number).or_raise(|| KeptPartError {
+                part: "number of the one that was not merged",
+            })?,
+            state: match self.state {
+                KeptUnmergedState::Open => UnmergedState::Open,
+                KeptUnmergedState::Draft => UnmergedState::Draft,
+                KeptUnmergedState::Closed => UnmergedState::Closed,
+            },
+            title: self.title,
+            base: BranchName::new(&self.base).or_raise(|| KeptPartError {
+                part: "base of the one that was not merged",
+            })?,
+            url: self.url,
         })
     }
 }
@@ -165,7 +188,7 @@ impl KeptMerges {
                     details: merged.details.as_ref().map(KeptMergeDetails::of),
                 })
                 .collect(),
-            unmerged: known.branch.unmerged.map(KeptUnmerged::of),
+            not_merged: known.branch.unmerged.as_ref().map(KeptUnmerged::of),
             gone_since: known.gone_since,
         }
     }
@@ -197,7 +220,10 @@ impl KeptMerges {
                     branch: BranchName::new(&self.branch).or_raise(not_valid("merged branch"))?,
                 },
                 pull_requests,
-                unmerged: self.unmerged.map(KeptUnmerged::into_unmerged).transpose()?,
+                unmerged: self
+                    .not_merged
+                    .map(KeptUnmerged::into_unmerged)
+                    .transpose()?,
             },
             gone_since: self.gone_since,
         })
@@ -521,9 +547,13 @@ mod tests {
                         details: None,
                     },
                 ],
-                unmerged: Some(Unmerged::Closed(
-                    PullRequestNumber::new(102).expect("a pull request number"),
-                )),
+                unmerged: Some(Unmerged {
+                    number: PullRequestNumber::new(102).expect("a pull request number"),
+                    state: UnmergedState::Closed,
+                    title: "try another login".into(),
+                    base: BranchName::new("main").expect("a branch name"),
+                    url: "https://example.com/acme/widgets/pull/102".into(),
+                }),
             },
             gone_since: Some(at(9, 0)),
         }]);
@@ -551,7 +581,13 @@ mod tests {
                         },
                         { "number": 103, "head": HEAD, "at": "2026-11-30T08:40:00Z" },
                     ],
-                    "unmerged": { "kind": "closed", "number": 102 },
+                    "not_merged": {
+                        "number": 102,
+                        "state": "closed",
+                        "title": "try another login",
+                        "base": "main",
+                        "url": "https://example.com/acme/widgets/pull/102",
+                    },
                     "gone_since": "2026-11-30T09:00:00Z",
                 }],
             })
@@ -560,6 +596,9 @@ mod tests {
             read(FORGE, &document.to_string()).expect("the document reads"),
             known
         );
+        let mut of_a_build_before = document;
+        of_a_build_before["merges"][0]["unmerged"] = json!({ "kind": "open" });
+        assert!(read(FORGE, &of_a_build_before.to_string()).is_ok());
     }
 
     #[test]

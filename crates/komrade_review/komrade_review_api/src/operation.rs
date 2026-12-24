@@ -4,7 +4,7 @@ use komrade_control_api::{AnyOperation, Feature, Operation};
 use komrade_kernel::Repository;
 use serde::{Deserialize, Serialize};
 
-use crate::{Inbox, InboxChange};
+use crate::{ForgeError, Inbox, InboxChange};
 
 /// Review, as a feature of the control plane: `/api/review/operations` and `/api/review/stream`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,10 +24,16 @@ pub enum ReviewOperation {
     Refresh(Refresh),
     MarkRead(MarkRead),
     MarkUnread(MarkUnread),
+    CheckPullRequests(CheckPullRequests),
 }
 
 impl AnyOperation for ReviewOperation {
-    const NAMES: &'static [&'static str] = &[Refresh::NAME, MarkRead::NAME, MarkUnread::NAME];
+    const NAMES: &'static [&'static str] = &[
+        Refresh::NAME,
+        MarkRead::NAME,
+        MarkUnread::NAME,
+        CheckPullRequests::NAME,
+    ];
 }
 
 /// `refresh`: ask the forge of `repository` now.
@@ -111,4 +117,78 @@ pub enum MarkError {
         repository: Repository,
         branch: String,
     },
+}
+
+/// `check-pull-requests`: ask the forges now how the pull request of each of these branches stands, before something is
+/// done that only a merge makes safe.
+///
+/// `{ "operation": "check-pull-requests", "branches": [{ "repository": "github.com/acme/widgets", "branch": "one" }] }`
+///
+/// It answers with each branch, in the order it was asked in. A forge that gives no answer within a few seconds is told
+/// of with its branches, and the others are answered all the same: it is no error.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckPullRequests {
+    pub branches: Vec<BranchToCheck>,
+}
+
+/// A branch of a repository. Review need not know it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchToCheck {
+    pub repository: Repository,
+    pub branch: String,
+}
+
+impl Operation for CheckPullRequests {
+    type Feature = Review;
+    const NAME: &'static str = "check-pull-requests";
+    type Answer = Vec<CheckedBranch>;
+    type Error = CheckPullRequestsError;
+}
+
+/// How the pull request of one branch stands:
+/// `{ "repository": "github.com/acme/widgets", "branch": "one", "pull_request": { "state": "merged", "number": 7 } }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckedBranch {
+    pub repository: Repository,
+    pub branch: String,
+    pub pull_request: CheckedPullRequest,
+}
+
+/// The pull request of a branch, as its forge has it now: an open one is before any other, whoever opened it, and else
+/// it is the newest one.
+///
+/// With `serde`, its `state` key names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum CheckedPullRequest {
+    /// It was merged, and none is open.
+    Merged {
+        number: u64,
+    },
+    Open {
+        number: u64,
+    },
+    /// It was closed and not merged.
+    Closed {
+        number: u64,
+    },
+    /// The forge names no pull request of the branch.
+    None,
+    /// The forge gave no answer now, and why.
+    NotAnswered {
+        error: ForgeError,
+    },
+    /// The repository is on a host that the daemon has no forge for.
+    NoForge,
+}
+
+/// Why review checked no pull request.
+///
+/// With `serde`: `{ "error": "invalid-branch", "branch": "one two" }`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum CheckPullRequestsError {
+    /// It is no name that git has for a branch.
+    #[error("`{branch}` is no name of a branch")]
+    InvalidBranch { branch: String },
 }

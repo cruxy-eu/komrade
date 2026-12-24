@@ -52,8 +52,8 @@ pub enum ReviewEvent {
         change: ChangeId,
         pull_request: PullRequestNumber,
     },
-    /// Something else is known of the pull requests of the change that were not merged, next to the merged ones: one
-    /// was opened, or closed. So a merged one may say what the change is now, or not any more.
+    /// Something else is known of the pull request of the change that was not merged, whoever opened it: one was opened
+    /// or closed, or is called otherwise. So a merged one may say what the change is now, or not any more.
     UnmergedChanged { change: ChangeId },
     /// The change is compared with another branch now, or with none that anyone knows, so a stack may have moved.
     BaseChanged {

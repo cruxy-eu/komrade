@@ -363,6 +363,7 @@ For looking at changes, in the first milestone:
 | `refresh` | Asks the forge of one repository, or every forge, now. A followed change has its local head fetched again, and every source of rows [reads its rows again](../domains/changes.md#what-wakes-the-rows). | Nothing. | The repository is not known. |
 | `mark-read` | Sets the [read mark](../domains/reviewing.md#read-mark) of a change to a commit: the head I had on the screen. | The read mark it replaced. | The change is not known. |
 | `mark-unread` | Removes the read mark. | The read mark it removed. | The change is not known. |
+| `check-pull-requests` | Asks the forges now how the pull request of each of some branches stands, before something is done that only a merge makes safe. | Each branch, with its pull request: `merged`, `open` or `closed` and its number, `none`, `not-answered` and why, or `no-forge`. | One is no name of a branch. |
 | `mark-seen` | Sets the [seen mark](../domains/reviewing.md#seen-mark) to the head that was on the screen, and the commit it was compared with. | The seen mark it replaced. | The change is not known. Review's clone does not have that head. |
 | `unmark-seen` | Removes the seen mark. | The seen mark it removed. | The change is not known. |
 | `mark-viewed`, `unmark-viewed` | Sets or removes the [viewed mark](../domains/reviewing.md#viewed-mark) of a file. | Whether the file was viewed before. | The change or the file is not known. |
@@ -382,7 +383,13 @@ Every operation names a change by its repository and its branch.
 "Not known" means that review holds no such change: no checkout has its branch, and no forge has an open pull request of it.
 None names a forge: review finds it from the repository.
 None names a row, a group or an item either: those are words of the inbox, and review has no type for them.
-Only `merge` needs a forge to answer, and no operation of a review reaches one.
+Only `merge` and `check-pull-requests` ask a forge and wait, and no operation of a review reaches one.
+
+`check-pull-requests` names a set of branches, which review need not know, and asks each forge once for all of its own.
+An open pull request of a branch comes before any other, whoever opened it, and else the newest one counts.
+A forge has five seconds.
+One that gives no answer by then is an answer for its branches, and no error: the client says so, and I choose.
+What a forge says is kept, so the inbox shows it too.
 
 An operation arrives with the step of [the plan](../plan.md) that builds what it needs.
 
@@ -424,6 +431,9 @@ An attachment is a thing: a worktree, a session, a branch, a pull request, the p
 The pull request that merged the branch is one too, only on a row with no open pull request: `{ "kind": "merged-pull-request", "number": 12, "code": "wd", "checkout": "merged-commit", "details": { "title": "add login", "base": "main", "url": "https://…" } }`.
 Its `checkout` is `merged-commit` when the worktree is at exactly the commit that was merged, and `another-commit` otherwise.
 It has no `code` when its repository has none, and no `details` until its forge said them.
+The pull request that was not merged is the last kind, on a row with a worktree that has neither of those two: `{ "kind": "unmerged-pull-request", "number": 13, "state": "open", "title": "try again", "base": "main", "url": "https://…" }`.
+Its `state` is `open` or `draft` for one that does not concern me, and `closed`.
+It is there for the session picker, and the app shows nothing of it.
 A session says its ID, and its `name`: what its tmux session is called, as tmux and the session picker show it, `gmq/main`.
 A daemon that names none sends no `name`, or `null`, and the app shows the ID.
 A message holds a whole group, because a stack is only right as a whole: a row that moves under another changes two trees at once.

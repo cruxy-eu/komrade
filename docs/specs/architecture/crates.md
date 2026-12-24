@@ -519,7 +519,7 @@ The sketch shows the shape of the interface, not its final names.
 | `Delivered`, `FeedFailed` | The feed of a forge: every pull request that concerns me there, or why the forge could not be asked. |
 | `MergesFound` | The feed of a forge: what was merged from the branches that it was asked to look for. |
 | `MergedAtAsked` | Another feature, through the host: whether a change was merged at the commit that is checked out. |
-| `MergedFromAnswered` | The feed of a forge: what was merged from the one branch that review asked after, or that it gave no answer in time. |
+| `MergedFromAnswered` | The feed of a forge: what was merged from the branches that review asked after because someone waits, or that it gave no answer in time. |
 | `FollowersChanged` | The control server: how many follow the inbox, with any choice of head. |
 | `ChangeFollowersChanged` | The control server: how many follow one change. |
 | `Fetched`, `FetchFailed` | Review's clones: the commits and the patches of one head, or why they are not there. |
@@ -533,7 +533,7 @@ The sketch shows the shape of the interface, not its final names.
 | `FeedsWork`, `FeedsRest` | Tells every feed that someone follows the inbox, or that nobody does. |
 | `LookAt` | Hands each feed the pull requests of its forge that someone has open. |
 | `LookForMerges` | Hands the feed of a forge the branches that checkouts have at a commit that review knows no merge of. |
-| `AskMergedFrom` | Asks the feed of the forge of one change what was merged from its branch, and hands the answer back, or that there was none within a short time. |
+| `AskMergedFrom` | Asks the feed of one forge what was merged from some branches, and hands the answer back, or that there was none within a short time. |
 | `AnswerMergedAt` | Answers the one who asked whether a commit was merged. |
 | `AskNow` | Asks the feed of one forge, by its host, at once. |
 | `ReadContent` | Asks the forge of a pull request for its part of the content. |

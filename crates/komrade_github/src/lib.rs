@@ -13,6 +13,7 @@ pub use api::{
     AskError, BRANCHES_PER_QUESTION, CommitChecks, Cursor, FoundPullRequests, GitHubApi,
     GitHubClient, GitHubClientConfig, GitHubClientError, HeadBranch, ListPage, MergedBranch,
     MergedPullRequest, OpenPullRequest, PAGE_SIZE, Page, Pages, RepositoryName, StackPlace,
+    UnmergedPullRequest,
 };
 
 use serde::Deserialize;

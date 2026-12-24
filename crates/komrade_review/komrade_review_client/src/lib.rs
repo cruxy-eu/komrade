@@ -24,11 +24,12 @@ use komrade_control_client::{
 };
 
 pub use komrade_review_api::{
-    Attachment, Change, ChangeContent, ChangeFiles, ChangeName, ChangeSummary, ChangedFile,
+    Attachment, BranchToCheck, Change, ChangeContent, ChangeFiles, ChangeName, ChangeSummary,
+    ChangedFile, CheckPullRequests, CheckPullRequestsError, CheckedBranch, CheckedPullRequest,
     CheckoutAt, Checks, Commit, Concern, ContentChange, CountedInbox, FetchFailure, FileStatus,
     FilesAtHead, ForgeError, Group, HeadAt, Heads, HeadsNow, Inbox, InboxChange, InboxName,
     MarkError, MarkRead, MarkUnread, MergedDetails, PullRequest, ReadState, Refresh, RefreshError,
-    Review, Row, Source, SourceStatus, StackPlace, Timestamp, Unread,
+    Review, Row, Source, SourceStatus, StackPlace, Timestamp, UnmergedState, Unread,
 };
 
 /// The live stream of review: a snapshot of the inbox, then what its sources and each of its groups are now.
@@ -93,6 +94,18 @@ impl ReviewClient {
         mark: MarkUnread,
     ) -> exn::Result<Result<Option<String>, MarkError>, SendError> {
         self.control.send(mark).await
+    }
+
+    /// Has the forges asked now how the pull request of each of some branches stands.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn check_pull_requests(
+        &self,
+        check: CheckPullRequests,
+    ) -> exn::Result<Result<Vec<CheckedBranch>, CheckPullRequestsError>, SendError> {
+        self.control.send(check).await
     }
 
     /// Opens the stream of the inbox for the head that counts as unread, which starts with a snapshot.

@@ -2,9 +2,9 @@
 
 use komrade_review::{
     BranchName, ChangeContent, ChangeFiles, ChangeHead, ChangeHeads, ChangeId, ChangeSummary,
-    ChangeUpdate, ChangedFile, Commit, CommitId, Concern, FeedError, FetchError, FileStatus,
-    FilesAtHead, HeadAt, MarkError, PullRequestSummary, ReadState, RefreshError, Source,
-    SourceStatus, StackPlace,
+    ChangeUpdate, ChangedFile, CheckedBranch, CheckedPullRequest, Commit, CommitId, Concern,
+    FeedError, FetchError, FileStatus, FilesAtHead, HeadAt, MarkError, PullRequestSummary,
+    ReadState, RefreshError, Source, SourceStatus, StackPlace, UnmergedState,
 };
 use komrade_review_api as api;
 use komrade_review_inbox::{Adoption, Attachment, CheckoutAt, Group, Inbox, Row};
@@ -59,6 +59,48 @@ pub(crate) fn marked_unread(mark: &api::MarkUnread) -> Option<ChangeId> {
         repository: mark.repository.clone(),
         branch: BranchName::new(&mark.branch).ok()?,
     })
+}
+
+/// The branches that `check-pull-requests` names.
+pub(crate) fn branches_to_check(
+    check: api::CheckPullRequests,
+) -> Result<Vec<ChangeId>, api::CheckPullRequestsError> {
+    check
+        .branches
+        .into_iter()
+        .map(|asked| match BranchName::new(&asked.branch) {
+            Ok(branch) => Ok(ChangeId {
+                repository: asked.repository,
+                branch,
+            }),
+            Err(_) => Err(api::CheckPullRequestsError::InvalidBranch {
+                branch: asked.branch,
+            }),
+        })
+        .collect()
+}
+
+pub(crate) fn checked_branch(checked: &CheckedBranch) -> api::CheckedBranch {
+    api::CheckedBranch {
+        repository: checked.change.repository.clone(),
+        branch: checked.change.branch.to_string(),
+        pull_request: match &checked.pull_request {
+            CheckedPullRequest::Merged { number } => api::CheckedPullRequest::Merged {
+                number: number.get(),
+            },
+            CheckedPullRequest::Open { number } => api::CheckedPullRequest::Open {
+                number: number.get(),
+            },
+            CheckedPullRequest::Closed { number } => api::CheckedPullRequest::Closed {
+                number: number.get(),
+            },
+            CheckedPullRequest::NoPullRequest => api::CheckedPullRequest::None,
+            CheckedPullRequest::NotAnswered { error } => api::CheckedPullRequest::NotAnswered {
+                error: forge_error(error),
+            },
+            CheckedPullRequest::NoForge => api::CheckedPullRequest::NoForge,
+        },
+    }
 }
 
 pub(crate) fn head(unread: api::Unread) -> ChangeHead {
@@ -291,6 +333,20 @@ fn attachment(attachment: &Attachment) -> api::Attachment {
                 url: details.url.clone(),
             }),
         },
+        Attachment::UnmergedPullRequest { unmerged, code } => {
+            api::Attachment::UnmergedPullRequest {
+                number: unmerged.number.get(),
+                code: code.clone(),
+                state: match unmerged.state {
+                    UnmergedState::Open => api::UnmergedState::Open,
+                    UnmergedState::Draft => api::UnmergedState::Draft,
+                    UnmergedState::Closed => api::UnmergedState::Closed,
+                },
+                title: unmerged.title.clone(),
+                base: unmerged.base.to_string(),
+                url: unmerged.url.clone(),
+            }
+        }
         Attachment::Stack(place) => api::Attachment::Stack {
             position: place.position,
             size: place.size,

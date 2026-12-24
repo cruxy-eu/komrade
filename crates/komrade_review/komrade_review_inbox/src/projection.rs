@@ -109,7 +109,7 @@ impl InboxProjection {
             ReviewEvent::HeadFetched { .. }
             | ReviewEvent::ChangeRead { .. }
             | ReviewEvent::ChangeMarkedUnread { .. } => self.stale = true,
-            // A row whose branch was merged names the pull request.
+            // A row names the pull request that merged its branch, or the one that was not merged.
             ReviewEvent::PullRequestMerged { .. }
             | ReviewEvent::MergeDescribed { .. }
             | ReviewEvent::UnmergedChanged { .. } => {

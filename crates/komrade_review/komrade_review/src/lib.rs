@@ -46,8 +46,9 @@ pub use forge::{KnownMerges, KnownPullRequests};
 pub use komrade_review_diff::FileStatus;
 pub use marks::{ChangeMarks, CommitsSince, ReadState, SinceMark};
 pub use pull_request::{
-    Checks, Concern, Delivery, FeedNews, FetchSource, ForgeStack, MergedAt, MergedBranch,
-    MergedDetails, MergedPullRequest, MergesFound, PullRequestId, PullRequestSummary, Unmerged,
+    CheckedBranch, CheckedPullRequest, Checks, Concern, Delivery, FeedNews, FetchSource,
+    ForgeStack, MergedAt, MergedBranch, MergedDetails, MergedPullRequest, MergesFound,
+    PullRequestId, PullRequestSummary, Unmerged, UnmergedState,
 };
 pub use request::{Answer, MarkError, RefreshError, Request, RequestId};
 pub use review::{Changes, Input, Output, Review, ReviewConfig};

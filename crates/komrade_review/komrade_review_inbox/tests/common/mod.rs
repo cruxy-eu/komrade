@@ -310,6 +310,13 @@ fn write_row(f: &mut fmt::Formatter<'_>, row: &Row, depth: usize) -> fmt::Result
                 }
                 write!(f, "{number}")?;
             }
+            Attachment::UnmergedPullRequest { unmerged, code } => {
+                f.write_str(" | not merged ")?;
+                if let Some(code) = code {
+                    write!(f, "{code}")?;
+                }
+                write!(f, "{}", unmerged.number)?;
+            }
             Attachment::Stack(place) => {
                 write!(f, " | stack {}/{}", place.position, place.size)?;
                 if let Some(id) = &place.id {

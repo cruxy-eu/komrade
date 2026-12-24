@@ -206,6 +206,16 @@ pub struct MergedDetails {
     pub url: String,
 }
 
+/// How a pull request that was not merged stands. With `serde`: `"open"`, `"draft"` or `"closed"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UnmergedState {
+    Open,
+    /// Open, and not ready for a review.
+    Draft,
+    Closed,
+}
+
 /// Something a row is about. A row needs none, and may have several, of any kind.
 ///
 /// With `serde`, its `kind` key names it: `{ "kind": "worktree", "path": "/work/widgets/one" }`.
@@ -242,6 +252,19 @@ pub enum Attachment {
         /// No key while its forge has not said it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         details: Option<MergedDetails>,
+    },
+    /// The pull request of the row's branch that was not merged: a closed one, or an open one that does not concern me.
+    /// Only on a row with a worktree, and with neither of the two above.
+    UnmergedPullRequest {
+        number: u64,
+        /// The code of its repository, when a factory gives it one. No key when there is none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<RepositoryCode>,
+        state: UnmergedState,
+        title: String,
+        /// The branch it is to merge into.
+        base: String,
+        url: String,
     },
     /// The place of the row's branch in its stack: `1` of `4` is the branch nearest to the trunk.
     /// A branch that is in no stack has none.

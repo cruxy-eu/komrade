@@ -3,6 +3,7 @@
 use komrade_kernel::Repository;
 
 use crate::change::ChangeId;
+use crate::pull_request::CheckedBranch;
 use crate::vocabulary::CommitId;
 
 /// One request of a client, as the edge numbers it: the [`Answer`](crate::Output::Answer) that ends it names the same.
@@ -30,6 +31,8 @@ pub enum Request {
     MarkRead { change: ChangeId, head: CommitId },
     /// Remove the read mark of `change`.
     MarkUnread { change: ChangeId },
+    /// Ask the forges now how the pull request of each of `branches` stands, also of one that review does not know.
+    CheckPullRequests { branches: Vec<ChangeId> },
 }
 
 /// What review answers a [`Request`] with.
@@ -40,6 +43,8 @@ pub enum Answer {
     MarkedRead(Result<Option<CommitId>, MarkError>),
     /// The read mark that `mark-unread` removed, which there may not have been.
     MarkedUnread(Result<Option<CommitId>, MarkError>),
+    /// Each branch that was asked about, in the order it was asked in.
+    PullRequestsChecked(Vec<CheckedBranch>),
 }
 
 /// Why review set no mark.
