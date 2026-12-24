@@ -2295,6 +2295,9 @@ async fn what_git_lists_without_its_git_link_stays_while_files_are_left_there() 
         &["clone", "--quiet", "--bare", "../../origin", ".bare"],
     );
     fs::write(around.join(".git"), "gitdir: ./.bare\n").expect("written");
+    let all = "+refs/heads/*:refs/remotes/origin/*";
+    git(&around, &["config", "remote.origin.fetch", all]);
+    git(&around, &["fetch", "--quiet"]);
     let make = async |name: &str| {
         let worktree = WorktreeToMake {
             clone: around.clone(),

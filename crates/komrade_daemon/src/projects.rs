@@ -503,6 +503,9 @@ mod tests {
             &["clone", "--quiet", "--bare", "../../origin", ".bare"],
         );
         std::fs::write(hq.join(".git"), "gitdir: ./.bare\n").unwrap();
+        let all = "+refs/heads/*:refs/remotes/origin/*";
+        git(&hq, &["config", "remote.origin.fetch", all]);
+        git(&hq, &["fetch", "--quiet"]);
         for name in ["login", "left"] {
             git(&hq, &["worktree", "add", "--quiet", "-b", name, name]);
         }
