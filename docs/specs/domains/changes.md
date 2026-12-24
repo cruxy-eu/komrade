@@ -655,12 +655,13 @@ A round starts with one query, which asks for two lists, and for each pull reque
   Once I had a pull request open from it again, it is asked after again.
   One that somebody else opens later from a branch that is left out is not heard of until the daemon starts again, or the checkout is at another commit.
   They are asked by their names, 50 in one query, and the newest ten merged pull requests of each are read, with ten open ones and the newest ten that were closed and not merged, whoever opened them.
+  One of a fork, whose branch is only called the same, counts when it was not merged and the branch has none of its own: that is how a pull request of a fork shows that I checked out.
   Of those that were not merged, the newest open one is kept, or else the newest closed one, with its title, its base and its page, also of a branch that nothing was merged from.
   Review says `UnmergedChanged` when that is another one, or stands otherwise.
   So a merge is found that happened while the daemon was off, or before komrade knew the branch.
   A merge that is older than those is not known, and nothing is ever taken for merged that was not found.
   A repository that is not there, or that my login cannot see, has no answer, and the other branches have theirs.
-  The default branch of a repository is not asked after, once an answer said which it is.
+  The default branch of a repository is asked after like any other: `main` can be the head of a pull request too.
   With no such branch there is no such query.
   A feed that rests asks too when something I do needs to know it, after the branches that it is about alone.
   Without an answer the delivery stands, and the next round asks again.

@@ -24,7 +24,7 @@ pub(super) fn question(branches: &[HeadBranch]) -> Value {
         );
         let _ = writeln!(
             fields,
-            "  {}: repository(owner: $o{at}, name: $n{at}) {{ defaultBranchRef {{ name }} \
+            "  {}: repository(owner: $o{at}, name: $n{at}) {{ \
              pullRequests(headRefName: $b{at}, {NEWEST}) {{ ...merged }} \
              open: pullRequests(headRefName: $b{at}, {OPEN}) {{ ...other }} \
              closed: pullRequests(headRefName: $b{at}, {CLOSED}) {{ ...other }} }}",
@@ -48,7 +48,7 @@ fn alias(at: usize) -> String {
 const NEWEST: &str = "states: MERGED, first: 10, orderBy: { field: UPDATED_AT, direction: DESC }";
 
 /// Which others of a branch are read, to know whether one of them says more of the branch than a merged one.
-/// Several, because those of a fork are left out.
+/// Several, because those of a fork count for less.
 const OPEN: &str = "states: OPEN, first: 10";
 const CLOSED: &str = "states: CLOSED, first: 10, orderBy: { field: CREATED_AT, direction: DESC }";
 
@@ -85,15 +85,9 @@ pub(super) type Data = BTreeMap<String, Option<Repository>>;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Repository {
-    default_branch_ref: Option<Ref>,
     pull_requests: Nodes<Node>,
     open: Nodes<Other>,
     closed: Nodes<Other>,
-}
-
-#[derive(Deserialize)]
-struct Ref {
-    name: String,
 }
 
 #[derive(Deserialize)]
@@ -112,18 +106,37 @@ struct Other {
     url: String,
 }
 
-/// The ones of `others` whose branch is in the repository itself.
-fn unmerged(others: Nodes<Other>) -> Option<Vec<UnmergedPullRequest>> {
-    let others = others.nodes?.into_iter().flatten();
-    let own = others.filter(|other| !other.is_cross_repository);
-    let read = own.map(|other| UnmergedPullRequest {
-        number: other.number,
-        draft: other.is_draft,
-        title: other.title,
-        base: other.base_ref_name,
-        url: other.url,
+impl From<Other> for UnmergedPullRequest {
+    fn from(other: Other) -> Self {
+        Self {
+            number: other.number,
+            draft: other.is_draft,
+            title: other.title,
+            base: other.base_ref_name,
+            url: other.url,
+        }
+    }
+}
+
+/// Of the open and the closed ones of a branch, those that are of the repository itself. Those of a fork count when
+/// there is none, nor one that `was_merged`: a pull request of a fork that I checked out is of a branch of that name.
+fn unmerged(
+    open: Nodes<Other>,
+    closed: Nodes<Other>,
+    was_merged: bool,
+) -> Option<[Vec<UnmergedPullRequest>; 2]> {
+    let of_a_fork = |other: &Other| other.is_cross_repository;
+    let [open, closed] = [open, closed].map(|others| {
+        let others = others.nodes?.into_iter().flatten();
+        Some(others.partition::<Vec<_>, _>(of_a_fork))
     });
-    Some(read.collect())
+    let ((open_of_forks, open), (closed_of_forks, closed)) = (open?, closed?);
+    let counted = if was_merged || !open.is_empty() || !closed.is_empty() {
+        [open, closed]
+    } else {
+        [open_of_forks, closed_of_forks]
+    };
+    Some(counted.map(|others| others.into_iter().map(UnmergedPullRequest::from).collect()))
 }
 
 #[derive(Deserialize)]
@@ -141,7 +154,8 @@ struct Node {
 
 /// What `data` says of each of `branches` that it answers.
 ///
-/// A pull request from a fork has its branch in another repository, one of the same name, and is left out.
+/// A pull request from a fork has its branch in another repository, one of the same name. A merged one is left out, and
+/// so is any other when the branch has one of its own.
 pub(super) fn merged(branches: &[HeadBranch], mut data: Data) -> Vec<MergedBranch> {
     const MERGED: &str = "MERGED";
 
@@ -150,7 +164,7 @@ pub(super) fn merged(branches: &[HeadBranch], mut data: Data) -> Vec<MergedBranc
         .enumerate()
         .filter_map(|(at, branch)| {
             let found = data.remove(&alias(at))??;
-            let pull_requests = found
+            let pull_requests: Vec<_> = found
                 .pull_requests
                 .nodes?
                 .into_iter()
@@ -167,12 +181,12 @@ pub(super) fn merged(branches: &[HeadBranch], mut data: Data) -> Vec<MergedBranc
                     })
                 })
                 .collect();
+            let [open, closed] = unmerged(found.open, found.closed, !pull_requests.is_empty())?;
             Some(MergedBranch {
                 branch: branch.clone(),
-                default_branch: found.default_branch_ref.map(|found| found.name),
                 pull_requests,
-                open: unmerged(found.open)?,
-                closed: unmerged(found.closed)?,
+                open,
+                closed,
             })
         })
         .collect()
@@ -249,14 +263,14 @@ mod tests {
         };
         let body = json!({
             "data": {
-                "branch0": { "defaultBranchRef": { "name": "main" }, "pullRequests": { "nodes": [
+                "branch0": { "pullRequests": { "nodes": [
                     node(7, "MERGED", false), node(6, "MERGED", true), node(5, "CLOSED", false), null,
                 ] }, "open": { "nodes": [other(9, true), other(8, false)] }, "closed": { "nodes": [
                     other(5, false), null,
                 ] } },
                 "branch1": null,
-                "branch2": { "defaultBranchRef": null, "pullRequests": { "nodes": [] },
-                    "open": { "nodes": [] }, "closed": { "nodes": [] } },
+                "branch2": { "pullRequests": { "nodes": [] },
+                    "open": { "nodes": [other(9, true)] }, "closed": { "nodes": [other(4, true)] } },
             },
             "errors": [{
                 "type": "NOT_FOUND",
@@ -280,7 +294,6 @@ mod tests {
             [
                 MergedBranch {
                     branch: branch("one"),
-                    default_branch: Some("main".into()),
                     pull_requests: vec![MergedPullRequest {
                         number: 7,
                         head_commit: "1".repeat(40),
@@ -294,10 +307,9 @@ mod tests {
                 },
                 MergedBranch {
                     branch: branch("two"),
-                    default_branch: None,
                     pull_requests: Vec::new(),
-                    open: Vec::new(),
-                    closed: Vec::new(),
+                    open: vec![read(9, false)],
+                    closed: vec![read(4, false)],
                 },
             ]
         );

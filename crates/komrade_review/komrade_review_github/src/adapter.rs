@@ -432,7 +432,6 @@ mod tests {
         let merged_at = chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap();
         let (feed, _) = Merges::feed(Ok(vec![komrade_github::MergedBranch {
             branch: merges::head_branch(&login_form()),
-            default_branch: Some("main".into()),
             pull_requests: vec![komrade_github::MergedPullRequest {
                 number: NUMBER,
                 head_commit: "1".repeat(40),

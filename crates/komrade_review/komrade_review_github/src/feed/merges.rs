@@ -17,17 +17,6 @@ pub(crate) fn head_branch(change: &ChangeId) -> HeadBranch {
     }
 }
 
-/// The default branch of the repository that `found` is about, as review names it, when GitHub said which it is.
-pub(crate) fn default_branch(
-    host: &ForgeHost,
-    found: &komrade_github::MergedBranch,
-) -> Option<ChangeId> {
-    Some(ChangeId {
-        repository: format!("{host}/{}", found.branch.repository).parse().ok()?,
-        branch: BranchName::new(found.default_branch.as_deref()?).ok()?,
-    })
-}
-
 /// What was merged from a branch on the forge of `host`.
 /// It is `None` when GitHub names something that review has no word for.
 pub(crate) fn merged_branch(

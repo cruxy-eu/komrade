@@ -674,7 +674,6 @@ fn a_round_ends_with_one_question_about_the_branches_that_have_no_open_pull_requ
                     repository: widgets,
                     branch: "feature/5".into(),
                 },
-                default_branch: None,
                 pull_requests: vec![MergedPullRequest {
                     number: 5,
                     head_commit: HEAD.into(),
@@ -813,41 +812,25 @@ fn looking_at_a_pull_request_asks_nothing_about_merges_unless_a_refresh_joins_it
 }
 
 #[test]
-fn the_default_branch_is_not_asked_after_once_github_named_it() {
+fn every_round_asks_after_a_branch_that_others_merge_into_too() {
     let github = GitHub::new();
     let mut feed = Feed::new(GitHubFeedConfig::new(github.host()));
-    feed.handle(
-        Event::LookForMerges(BTreeSet::from([change("a"), change("main")])),
-        github.at(0),
-    );
+    let branches = BTreeSet::from([change("a"), change("main")]);
+    feed.handle(Event::LookForMerges(branches), github.at(0));
     feed.handle(Event::Work, github.at(0));
     let first = feed.handle(lists(1, Vec::new()), github.at(0));
-    let answer = Ok(vec![MergedBranch {
-        branch: HeadBranch {
-            repository: github.widgets(),
-            branch: "a".into(),
-        },
-        default_branch: Some("main".into()),
-        pull_requests: Vec::new(),
-        open: Vec::new(),
-        closed: Vec::new(),
-    }]);
-    feed.handle(
-        Event::MergesAnswered {
-            question: 2,
-            answer,
-        },
-        github.at(0),
-    );
+    let answered = Event::MergesAnswered {
+        question: 2,
+        answer: Ok(Vec::new()),
+    };
+    feed.handle(answered, github.at(0));
 
     feed.handle(Event::AskNow, github.at(1));
     let second = feed.handle(lists(3, Vec::new()), github.at(1));
 
-    assert_eq!(
-        asks_after(&first),
-        Some((2, vec!["a".into(), "main".into()]))
-    );
-    assert_eq!(asks_after(&second), Some((4, vec!["a".into()])));
+    let both = vec!["a".into(), "main".into()];
+    assert_eq!(asks_after(&first), Some((2, both.clone())));
+    assert_eq!(asks_after(&second), Some((4, both)));
 }
 
 /// GitHub asked to wait until `until` after another question than the one that is being answered.
