@@ -97,11 +97,12 @@ pub enum Upkeep {
     UntilLookedAt,
 }
 
-/// Who looks at review: those who follow the live state or the inbox for a head.
+/// Who looks at review: those who follow the live state or the inbox for a head. Whoever begins to follow a change looks
+/// once more, and is not counted among the followers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Looks {
     pub followers: u32,
-    /// How often somebody began to follow, or asked for a refresh, which a client does when it comes to the front.
+    /// How often somebody began to follow review or a change of it, or asked for a refresh, which a client does when it comes to the front.
     pub times: u64,
 }
 
@@ -205,6 +206,7 @@ impl ReviewServer {
             counted: BTreeMap::new(),
             followers: 0,
             inbox_followers: BTreeMap::new(),
+            change_followers: BTreeMap::new(),
             works: false,
             upkeep: Upkeep::default(),
             looks: watch::Sender::new(Looks::default()),
@@ -440,6 +442,8 @@ struct Task<C> {
     followers: u32,
     /// How many follow the inbox for each head that counts.
     inbox_followers: BTreeMap<ChangeHead, u32>,
+    /// How many follow each change, for each head that counts.
+    change_followers: BTreeMap<(ChangeId, ChangeHead), u32>,
     /// Whether the sources of rows were last told that someone looks.
     works: bool,
     upkeep: Upkeep,
@@ -455,7 +459,19 @@ impl<C: ReviewContext> Task<C> {
         self.start_from_what_was_kept().await;
         while let Some(message) = messages.recv().await {
             let input = match message {
-                Message::Input(input) => input,
+                Message::Input(input) => {
+                    if let Input::ChangeFollowersChanged {
+                        change,
+                        unread,
+                        followers,
+                    } = &input
+                        && self.change_followed((change.clone(), *unread), *followers)
+                    {
+                        // Before review asks the forge for what is looked at: a feed that rested works again.
+                        self.looked_at_again().await;
+                    }
+                    input
+                }
                 Message::Stated(source, stated) => {
                     // The inbox is published once, when it has the rows too: with the branches alone it would
                     // show a pull request of one of them as a change that no checkout has.
@@ -586,6 +602,15 @@ impl<C: ReviewContext> Task<C> {
             // The feeds were not told to begin, which has them ask.
             self.handle(Input::BringUpToDate).await;
         }
+    }
+
+    /// `followers` follow the change now, for that head. Whether somebody began to.
+    fn change_followed(&mut self, change: (ChangeId, ChangeHead), followers: u32) -> bool {
+        let before = match followers {
+            0 => self.change_followers.remove(&change),
+            _ => self.change_followers.insert(change, followers),
+        };
+        followers > before.unwrap_or(0)
     }
 
     /// Somebody looks who did not before: review that was to rest until then works for them.

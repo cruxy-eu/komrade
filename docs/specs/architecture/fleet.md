@@ -81,13 +81,13 @@ What it does depends on what the [fleet directory](../domains/fleet.md#the-fleet
 
 The daemon is active while HQ or the picker is open, and for `[daemon] idle_after` after that, 15 minutes by default.
 It is active that long too after it started, or was told to start.
-What counts is who follows review, and a refresh, which HQ also asks for when its window comes to the front.
+What counts is who follows review, whoever opens a change of it, and a refresh, which HQ also asks for when its window comes to the front.
 
 - **An active daemon keeps everything current, also with nothing open**: it watches git in the worktrees, looks for the ones in no factory, and asks the forges when something [says that I look](sources.md#where-a-clock-is-involved).
 - **Told to start, it asks them every five minutes too**, for `idle_after` from then and while nothing is open.
 - **An idle daemon rests**, and asks no forge anything by itself.
   It searches the directories of the factories every five minutes all the same, on its own disk: `komrade workspace list` reads that.
-- **Told to stop, it rests at once**, also while HQ is open, until a client is opened, I refresh or I start it.
+- **Told to stop, it rests at once**, also while HQ is open, until a client is opened, I open another change, I refresh or I start it.
   That outlives a restart of the daemon.
 - **GitHub can be switched off on its own**: see [a forge that is switched off](../domains/changes.md#a-forge-that-is-switched-off).
 

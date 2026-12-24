@@ -122,7 +122,7 @@ pub(crate) async fn keep_up(polling: Arc<Polling>, mounted: Weak<Mounted>) {
 mod tests {
     use std::time::Duration;
 
-    use komrade_control_server::FeatureServer;
+    use komrade_control_server::{FeatureServer, SubjectServer};
     use komrade_review_memory::{MemoryFeed, MemoryRows};
 
     use super::*;
@@ -167,6 +167,17 @@ mod tests {
         /// So many have HQ or the picker open.
         fn opened_by(&self, followers: usize) {
             FeatureServer::followers_changed(self.mounted.review.get().unwrap(), followers);
+        }
+
+        /// So many have the change of `branch` open.
+        fn change_opened_by(&self, branch: &str, followers: usize) {
+            let change = komrade_review_client::ChangeName {
+                repository: "github.com/acme/widgets".parse().unwrap(),
+                branch: branch.into(),
+                unread: komrade_review_client::Unread::Pushed,
+            };
+            let review = self.mounted.review.get().unwrap();
+            SubjectServer::followers_changed(review, &change, followers);
         }
 
         /// Whether it works, once every task did what there was to do.
@@ -219,6 +230,23 @@ mod tests {
         assert!(!daemon.works().await, "also while a client is open");
         daemon.opened_by(2);
         assert!(daemon.works().await);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_daemon_that_was_stopped_is_active_again_once_another_change_is_opened() {
+        let daemon = Daemon::start(|_| {});
+        daemon.opened_by(1);
+        daemon.change_opened_by("feature/one", 1);
+        assert!(daemon.works().await);
+
+        daemon.polling.stop();
+        assert!(!daemon.works().await, "it was open already");
+        daemon.change_opened_by("feature/one", 0);
+        assert!(!daemon.works().await);
+
+        daemon.change_opened_by("feature/two", 1);
+        assert!(daemon.works().await && daemon.github.is_working());
+        assert!(!daemon.polling.is_idle(), "and says so");
     }
 
     #[tokio::test(start_paused = true)]
