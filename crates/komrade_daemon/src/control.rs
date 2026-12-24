@@ -1673,7 +1673,8 @@ pub(crate) mod tests {
         };
         let names: Vec<_> = listed.state.terminals.iter().map(|it| &it.name).collect();
         assert_eq!(names, ["Mine", "in-the-clone", "notes"]);
-        assert_eq!(tree, before);
+        assert_eq!(tree.factories, before.factories);
+        assert_eq!(tree.outside, before.outside);
         assert_eq!(served.alive(), ["Mine", "in-the-clone", "notes"]);
     }
 

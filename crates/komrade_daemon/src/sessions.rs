@@ -1595,7 +1595,7 @@ pub(crate) mod tests {
                 place: api::Place::Free,
                 directory: "/home/me/notes".into(),
                 started_by: api::StartedBy::NotKnown,
-                is_shell: false,
+                is_shell: true,
                 attached: false,
                 windows: Vec::new(),
             }])
