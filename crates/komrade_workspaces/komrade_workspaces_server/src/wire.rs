@@ -133,6 +133,11 @@ pub(crate) fn tree(tree: &core::Tree) -> api::Tree {
             })
             .collect(),
         outside: tree.outside.iter().filter_map(outside).collect(),
+        search: match tree.search {
+            core::TreeSearch::First => api::TreeSearch::First,
+            core::TreeSearch::Again => api::TreeSearch::Again,
+            core::TreeSearch::Done => api::TreeSearch::Done,
+        },
     }
 }
 

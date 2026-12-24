@@ -707,6 +707,7 @@ The live state is the tree of every factory that the daemon is the hub of.
           "repositories": [{ "repository": "github.com/cymo-eu/kp", "branches": ["authz"] }],
           "worktrees": [{ "path": "/git/kp/0.19/authz", "kind": "linked", "repository": "github.com/cymo-eu/kp", "branch": "authz" }],
           "unfinished": { "work": "removing", "reason": "…" } }] }] }],
+  "search": "again",
   "outside": [{ "path": "/git/cruxy/hq/main", "kind": "clone", "repository": "github.com/cruxy-eu/hq", "branch": "main",
     "project": { "name": "cruxy/hq", "aliases": ["cx/hq"], "directory": "/git/cruxy/hq" } }] }
 ```
@@ -716,7 +717,10 @@ The live state is the tree of every factory that the daemon is the hub of.
 | `factory-changed` | What one factory is now, whole: its status, its workspaces, its discovered worktrees and its folders. |
 | `factory-removed` | The factory is not in the tree any more. |
 | `outside-changed` | The worktrees below the directory of no factory, every one. |
+| `search-changed` | How far the `search` is now, after everything that it found. |
 
+- **`search` is `first` until everything was searched once, and `again` while it is searched because somebody [began to follow](../domains/workspaces.md#how-a-worktree-is-found).**
+  It is missing when the tree is what was found last.
 - **The `status` of a factory is `reading`, `ready` or `unavailable`**, the last with why: what was kept of it could not be read, or its directory cannot be, or is empty and had something.
 - **`repositories` is what was kept, and `worktrees` what was found.**
   A worktree that I deleted by hand is not in it.
@@ -903,7 +907,7 @@ The `name` of a session with no name of its own is what its tmux session is call
 The `branch` is that of the worktree that was made for the session, and is left out when the session was handed its directory.
 The `prompt` is left out when the session was started without one.
 The `terminals` are the tmux sessions that are no session's: those I started by hand, and the shells that komrade opened in a directory, which say `"started_by": "komrade"`.
-A terminal is `attached` when a tmux client shows it.
+A terminal is `attached` when a tmux client shows it, and has `is_shell` when it is the one that opening the shell of its directory shows.
 
 | Change | Says |
 |---|---|

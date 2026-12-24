@@ -60,10 +60,18 @@ pub struct Terminal {
     /// Missing when it is not known, as of one that I started by hand.
     #[serde(default, skip_serializing_if = "StartedBy::is_not_known")]
     pub started_by: StartedBy,
+    /// Whether [`StartShell`](crate::StartShell) in its directory finds this one: of several, one alone. Missing when it
+    /// does not.
+    #[serde(default, skip_serializing_if = "is_not")]
+    pub is_shell: bool,
     /// Whether a terminal client shows it.
     pub attached: bool,
     /// Its windows, in order.
     pub windows: Vec<Window>,
+}
+
+fn is_not(held: &bool) -> bool {
+    !held
 }
 
 /// Who started a tmux session. With `serde`: `"komrade"` or `"not-known"`.

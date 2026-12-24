@@ -26,6 +26,7 @@ use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::open::attach;
 use crate::cmd::tmux;
 use recent::RecentlyOpened;
+use screen::Screen;
 
 #[derive(Args, Clone)]
 pub struct PickArgs {
@@ -43,21 +44,28 @@ pub struct PickArgs {
 
 /// Opens the picker, and what I choose in it.
 pub async fn pick(args: PickArgs) -> Result<(), CmdError> {
-    let picking = Picking::new(args)?;
-    let choice = picking.choose(RunsIn::Command, None)?;
-    picking.carry_out(choice).await
+    pick_in(args, RunsIn::Command).await
 }
 
-/// Opens the picker in the lobby. When what I chose fails, it is there again and says why: the lobby may be the last
-/// tmux session in my terminal.
+/// Opens the picker in the lobby, which may be the last tmux session in my terminal.
 pub async fn pick_in_lobby(args: PickArgs) -> Result<(), CmdError> {
+    pick_in(args, RunsIn::Lobby).await
+}
+
+/// When what I chose fails, the picker is there again as it was, and says why: a worktree that it listed may be gone.
+async fn pick_in(args: PickArgs, runs_in: RunsIn) -> Result<(), CmdError> {
     let picking = Picking::new(args)?;
-    let mut failed = None;
+    let mut screen = Screen::new(picking.picker(runs_in), Arc::clone(&picking.daemon));
     loop {
-        let choice = picking.choose(RunsIn::Lobby, failed.take())?;
+        let choice = screen
+            .choose()
+            .or_raise(|| CmdError::failed("The picker lost its terminal"))?;
+        if let Choice::NoDaemon { reason } = choice {
+            bail!(CmdError::failed(reason));
+        }
         match picking.carry_out(choice).await {
             Ok(()) => return Ok(()),
-            Err(error) => failed = Some(error.to_string()),
+            Err(error) => screen.failed(error.to_string()),
         }
     }
 }
@@ -91,24 +99,15 @@ impl Picking {
         })
     }
 
-    /// Has me choose. `failed` is why what I chose before did not work.
-    fn choose(&self, runs_in: RunsIn, failed: Option<String>) -> Result<Choice, CmdError> {
-        let new_session_in = match failed {
-            // It was opened on the dialog once.
-            Some(_) => None,
-            None => self.new_session_in.clone(),
-        };
-        let picker = Picker::new(PickerConfiguration {
+    fn picker(&self, runs_in: RunsIn) -> Picker {
+        Picker::new(PickerConfiguration {
             current_worktree: self.current_worktree.clone(),
             home: std::env::home_dir(),
             recent: self.recent.list(),
             recent_count: self.recent_count,
-            new_session_in,
+            new_session_in: self.new_session_in.clone(),
             runs_in,
-            failed,
-        });
-        screen::run(picker, Arc::clone(&self.daemon))
-            .or_raise(|| CmdError::failed("The picker lost its terminal"))
+        })
     }
 
     async fn carry_out(&self, choice: Choice) -> Result<(), CmdError> {
@@ -214,10 +213,10 @@ fn in_tmux() -> bool {
     std::env::var_os("TMUX").is_some()
 }
 
-/// The checkout that `directory` is in. A bare clone is none.
+/// The checkout that `directory` is in. A bare clone is none, and neither is the directory around one.
 fn checkout_around(directory: &Path) -> Option<PathBuf> {
     let around = komrade_git::repository_around(directory)?;
-    around.join(".git").exists().then(|| around.to_path_buf())
+    komrade_git::is_checkout(around).then(|| around.to_path_buf())
 }
 
 /// Becomes my shell, in my home. It returns only why that failed.

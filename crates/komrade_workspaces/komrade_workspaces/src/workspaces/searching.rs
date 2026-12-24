@@ -33,6 +33,10 @@ pub(super) enum Outside {
         found: Vec<OutsideWorktree>,
         search: Option<Search>,
         was_searched: bool,
+        /// Whether a search of them ended.
+        is_known: bool,
+        /// Whether they are searched for somebody who began to look.
+        is_renewed: bool,
         /// Those that a factory got around it, which list as in none until that one says what is in it.
         held: BTreeSet<PathBuf>,
     },
@@ -44,8 +48,28 @@ impl Outside {
             found: Vec::new(),
             search: None,
             was_searched: false,
+            is_known: false,
+            is_renewed: false,
             held: BTreeSet::new(),
         }
+    }
+
+    /// Whether every one that there is may be expected among the [found](Self::found).
+    pub(super) fn is_known(&self) -> bool {
+        match self {
+            Self::NotLookedFor => true,
+            Self::LookedFor { is_known, .. } => *is_known,
+        }
+    }
+
+    pub(super) fn is_renewed(&self) -> bool {
+        matches!(
+            self,
+            Self::LookedFor {
+                is_renewed: true,
+                ..
+            }
+        )
     }
 
     pub(super) fn is_held(&self, path: &Path) -> bool {
@@ -160,6 +184,8 @@ impl Workspaces {
         let searched = self.searched();
         let is_searched = |path: &Path| searched.iter().any(|it| path.starts_with(it));
         self.found.retain(is_searched);
+        self.renewed
+            .retain(|directory| searched.contains(directory));
         for directory in &searched {
             let is_new = self
                 .factories
@@ -204,6 +230,16 @@ impl Workspaces {
         outputs
     }
 
+    /// Somebody began to look: everything is searched for them, and the tree says so until that ended.
+    pub(super) fn looked_at(&mut self) -> Vec<Output> {
+        let outputs = self.search_all();
+        self.renewed = self.searched();
+        if let Outside::LookedFor { is_renewed, .. } = &mut self.outside {
+            *is_renewed = true;
+        }
+        outputs
+    }
+
     /// Looks for the worktrees in no factory, unless that is being done.
     pub(super) fn search_outside(&mut self) -> Option<Output> {
         match &mut self.outside {
@@ -225,12 +261,21 @@ impl Workspaces {
         &mut self,
         now: Result<Vec<OutsideWorktree>, FindOutsideError>,
     ) -> Option<Output> {
-        let Outside::LookedFor { found, search, .. } = &mut self.outside else {
+        let Outside::LookedFor {
+            found,
+            search,
+            is_known,
+            is_renewed,
+            ..
+        } = &mut self.outside
+        else {
             return None;
         };
         if search.take() == Some(Search::Outdated) {
             return self.search_outside();
         }
+        *is_known = true;
+        *is_renewed = false;
         // What could not be looked for stays as it was known.
         if let Ok(now) = now {
             *found = now;
@@ -274,6 +319,7 @@ impl Workspaces {
         if search == Some(Search::Outdated) {
             return self.search(directory.into()).into_iter().collect();
         }
+        self.renewed.remove(directory);
         self.found.renew(directory, checkouts);
         for factory in self.factories.values_mut() {
             let Some(own) = &factory.stated.directory else {

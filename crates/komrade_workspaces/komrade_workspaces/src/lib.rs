@@ -56,6 +56,7 @@ pub use memory::{MemoryCheckouts, MemoryOutside, MemoryWorkspaceStore, MemoryWor
 pub use naming::{BranchNaming, PromptWords};
 pub use tree::{
     Contents, FactoryStatus, FactoryTree, Folder, ListedUnreadable, ListedWorkspace, Tree,
+    TreeSearch,
 };
 pub use workspace::{
     FirstSession, Placement, Unfinished, WORKTREES, Workspace, WorkspaceDir, WorkspaceDirError,

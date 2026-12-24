@@ -698,7 +698,7 @@ mod tests {
                 status: FactoryStatus::Ready,
                 contents,
             }],
-            outside: vec![],
+            ..Tree::default()
         }
     }
 

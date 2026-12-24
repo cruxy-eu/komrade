@@ -16,18 +16,21 @@ pub async fn carry_out(daemon: &ControlPlane, request: Request) -> Answer {
     };
     match request {
         Request::Clean(clean) => {
-            let sent = daemon.workspaces().clean_build_directories(clean).await;
+            let sent = daemon
+                .patient_workspaces()
+                .clean_build_directories(clean)
+                .await;
             sent.map_or_else(
                 |error| not_given(&error),
                 |answer| Answer::Cleaned(in_words(answer)),
             )
         }
         Request::RemoveWorktree(remove) => {
-            let sent = daemon.workspaces().remove_worktree(remove).await;
+            let sent = daemon.patient_workspaces().remove_worktree(remove).await;
             sent.map_or_else(|error| not_given(&error), Answer::Removed)
         }
         Request::RemoveClone(remove) => {
-            let sent = daemon.workspaces().remove_clone(remove).await;
+            let sent = daemon.patient_workspaces().remove_clone(remove).await;
             sent.map_or_else(|error| not_given(&error), Answer::Removed)
         }
         Request::EndSession(end) => {

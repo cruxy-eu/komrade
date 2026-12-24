@@ -13,7 +13,7 @@ use komrade_workspaces_api::{
     RemoveWorktree, RemoveWorktreeError, Removed, Tree, TreeChange,
 };
 
-use crate::app::{Action, App, Choice, Done, ToCheck};
+use crate::app::{Action, App, Choice, Done, Mode, ToCheck};
 use crate::key::Key;
 use crate::live::{Followed, Live};
 use crate::recent::PickerRecent;
@@ -35,8 +35,6 @@ pub struct PickerConfiguration {
     /// listed in. Esc then quits.
     pub new_session_in: Option<PathBuf>,
     pub runs_in: RunsIn,
-    /// Why the picker is there again, when what I chose in it failed.
-    pub failed: Option<String>,
 }
 
 /// What closing the picker closes.
@@ -138,14 +136,9 @@ impl Removing {
         self.removal.answered(&self.asked, answer)
     }
 
-    /// Whether what was asked last is likely answered with a question, as `D` on a session with work in its worktree.
+    /// Whether the answer to what was asked last may be a question. Ending a session alone is the last step.
     fn may_ask_again(&self) -> bool {
-        match &self.asked {
-            Request::EndSessionWithWorktree(asked) => {
-                asked.lose.is_none() && self.removal.action.is_forced()
-            }
-            _ => false,
-        }
+        !matches!(self.asked, Request::EndSession(_))
     }
 }
 
@@ -174,14 +167,13 @@ impl Picker {
             recent_count,
             new_session_in,
             runs_in,
-            failed,
         } = configuration;
         let here = Here {
             current_worktree,
             home,
         };
         let mut app = App::new(here, recent_count);
-        app.status = failed;
+        app.runs_in = runs_in;
         if let Some(directory) = new_session_in {
             app = app.new_session_in(directory);
         }
@@ -202,8 +194,17 @@ impl Picker {
         self.app.selected_tmux()
     }
 
-    /// Why there is nothing to list, once that is known, and what closing the picker closes then.
+    /// What I chose failed, for this reason: the picker is there again, as it was.
+    pub fn failed(&mut self, reason: String) {
+        self.app.failed(reason);
+    }
+
+    /// Why there is nothing to list, once that is known, and what closing the picker closes then. An open dialog stays,
+    /// with that reason below it: what I am typing does not close anything.
     pub(crate) fn no_daemon(&self) -> Option<(&str, RunsIn)> {
+        if matches!(self.app.mode, Mode::Create { .. }) {
+            return None;
+        }
         self.live.no_daemon().map(|reason| (reason, self.runs_in))
     }
 
@@ -216,8 +217,9 @@ impl Picker {
     pub fn handle(&mut self, input: Input) -> Vec<Effect> {
         match input {
             Input::Key(key) => {
-                let choice = match self.live.no_daemon() {
-                    Some(reason) => without_daemon(key, reason, self.runs_in),
+                let choice = match self.no_daemon() {
+                    Some((reason, runs_in)) => without_daemon(key, reason, runs_in),
+                    None if self.is_way_out(key) => Some(Choice::Shell),
                     None => self.app.handle_key(key),
                 };
                 if let Some(choice) = choice {
@@ -248,6 +250,11 @@ impl Picker {
             .collect();
         self.measured.extend(new.iter().cloned());
         new.into_iter().map(Effect::Measure).collect()
+    }
+
+    /// Whether `key` gives me my shell in place of the lobby, which it does whatever the daemon says.
+    fn is_way_out(&self, key: Key) -> bool {
+        self.runs_in == RunsIn::Lobby && key == Key::Char('s') && self.app.mode == Mode::Normal
     }
 
     /// Closes the picker, unless a deletion has yet to ask the daemon for its last step: nobody would, once the picker
@@ -392,6 +399,7 @@ mod tests {
 
     use super::*;
     use crate::live::tests::{outside, session_at, snapshot, terminal};
+    use komrade_workspaces_api::TreeSearch;
 
     const LOGIN: &str = "/git/gmq/login";
 
@@ -403,7 +411,6 @@ mod tests {
             recent_count: 0,
             new_session_in: None,
             runs_in,
-            failed: None,
         })
     }
 
@@ -467,7 +474,8 @@ mod tests {
 
         picker.handle(Input::Sessions(snapshot(SessionList::default())));
         assert!(picker.no_daemon().is_none());
-        assert!(press(&mut picker, "s").is_empty());
+        assert_eq!(press(&mut picker, "s"), [Effect::Close(Choice::Shell)]);
+        assert!(press(&mut picker, "/s").is_empty());
     }
 
     #[test]
@@ -529,5 +537,231 @@ mod tests {
 
         let said = picker.app.status.clone().unwrap();
         assert!(said.contains("the daemon stopped"), "{said}");
+    }
+
+    fn after(picker: &mut Picker, tree: Tree) {
+        let effects = picker.handle(Input::Tree(snapshot(tree)));
+        let asks = |effect: &Effect| !matches!(effect, Effect::Measure(_));
+        assert!(!effects.iter().any(asks), "{effects:?}");
+    }
+
+    fn searched(search: TreeSearch, paths: &[&str]) -> Tree {
+        Tree {
+            search,
+            ..outside(paths)
+        }
+    }
+
+    #[test]
+    fn a_prompt_that_is_typed_while_the_worktrees_come_in_stays_in_the_dialog() {
+        for current in [Some("/git/gmq/0.19/main"), None] {
+            let mut picker = Picker::new(PickerConfiguration {
+                current_worktree: current.map(Into::into),
+                home: None,
+                recent: Vec::new(),
+                recent_count: 0,
+                new_session_in: Some("/git/gmq/0.19/main".into()),
+                runs_in: RunsIn::Command,
+            });
+            let list = || SessionList {
+                sessions: vec![session_at(LOGIN)],
+                terminals: Vec::new(),
+            };
+            let mut typed = "make it ready dy".split_inclusive(' ');
+            let mut types = |picker: &mut Picker| {
+                let effects = press(picker, typed.next().unwrap());
+                assert!(effects.is_empty(), "{effects:?}");
+            };
+
+            types(&mut picker);
+            refuse(&mut picker);
+            picker.handle(Input::Sessions(snapshot(list())));
+            after(&mut picker, searched(TreeSearch::First, &[]));
+            types(&mut picker);
+            let whole = searched(TreeSearch::Done, &[LOGIN, "/git/gmq/0.19/main"]);
+            after(&mut picker, whole);
+            types(&mut picker);
+            // The daemon starts again, and knows nothing yet.
+            after(&mut picker, searched(TreeSearch::First, &[]));
+            types(&mut picker);
+
+            let created = picker.handle(Input::Key(Key::Enter));
+            let [Effect::Close(Choice::Create { cwd, prompt })] = &created[..] else {
+                panic!("a session starts: {created:?}");
+            };
+            assert_eq!(cwd, std::path::Path::new("/git/gmq/0.19/main"));
+            assert_eq!(prompt, "make it ready dy");
+        }
+    }
+
+    #[test]
+    fn a_search_that_is_typed_while_the_worktrees_come_in_stays_a_search() {
+        let mut picker = with_a_session();
+
+        press(&mut picker, "/lo");
+        after(&mut picker, searched(TreeSearch::First, &[]));
+        let effects = press(&mut picker, "gin dy");
+
+        assert!(effects.is_empty());
+        assert_eq!(picker.app.query, "login dy");
+        assert_eq!(picker.app.mode, Mode::Search);
+    }
+
+    #[test]
+    fn a_question_that_is_open_is_about_the_same_row_when_the_list_changes() {
+        let mut picker = with_a_session();
+
+        press(&mut picker, "d");
+        after(&mut picker, searched(TreeSearch::Done, &["/git/gmq/a"]));
+        let (_, request) = asked(press(&mut picker, "y"));
+
+        assert!(matches!(
+            request,
+            Request::EndSessionWithWorktree(end) if end.id.as_str() == LOGIN
+        ));
+    }
+
+    #[test]
+    fn every_deletion_that_may_take_another_step_is_asked_about_before_the_picker_closes() {
+        let two = &[LOGIN, "/git/gmq/main"];
+        for keys in ["dy", "Dy"] {
+            let mut picker = picker(RunsIn::Command);
+            refuse(&mut picker);
+            picker.handle(Input::Sessions(snapshot(SessionList::default())));
+            picker.handle(Input::Tree(snapshot(outside(two))));
+            let effects = press(&mut picker, &format!("  {keys}"));
+            assert_eq!(effects.len(), 2);
+
+            assert!(press(&mut picker, "q").is_empty(), "{keys}");
+            let said = picker.app.status.clone().unwrap();
+            assert!(said.contains("login") && said.contains("main"), "{said}");
+            assert_eq!(press(&mut picker, "q"), [Effect::Close(Choice::Quit)]);
+        }
+    }
+
+    #[cfg(feature = "ui")]
+    mod drawn {
+        use super::*;
+
+        /// What is drawn, line by line.
+        fn drawn(picker: &Picker) -> String {
+            let backend = ratatui::backend::TestBackend::new(160, 24);
+            let mut terminal = ratatui::Terminal::new(backend).unwrap();
+            let draws = terminal.draw(|frame| crate::ui::render(picker, frame));
+            draws.unwrap();
+            let buffer = terminal.backend().buffer();
+            let line = |y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            };
+            let lines: Vec<String> = (0..buffer.area.height).map(line).collect();
+            lines.join("\n")
+        }
+
+        #[test]
+        fn the_first_list_after_a_rest_is_there_at_once_and_says_that_it_is_looked_at_again() {
+            let mut picker = picker(RunsIn::Command);
+            refuse(&mut picker);
+            picker.handle(Input::Fleet(snapshot(Directory {
+                this_machine: "laptop".parse().unwrap(),
+                machines: Vec::new(),
+                factories: Vec::new(),
+                mesh: komrade_fleet_api::Mesh::Local,
+            })));
+            picker.handle(Input::Inbox(snapshot(Inbox::default())));
+            picker.handle(Input::Sessions(snapshot(SessionList::default())));
+
+            after(&mut picker, searched(TreeSearch::Again, &[LOGIN]));
+            let known = drawn(&picker);
+            let chosen = picker.handle(Input::Key(Key::Enter));
+            picker.failed("`/git/gmq/login`: it is gone".to_owned());
+            let failed = drawn(&picker);
+            after(&mut picker, searched(TreeSearch::Done, &["/git/gmq/main"]));
+            let whole = drawn(&picker);
+
+            assert!(known.contains("looking again"), "{known}");
+            assert!(known.contains("login"), "{known}");
+            assert_eq!(chosen, [Effect::Close(Choice::OpenWorktree(LOGIN.into()))]);
+            assert!(failed.contains("it is gone"), "{failed}");
+            assert!(failed.contains("login  "), "it is there again: {failed}");
+            assert!(!whole.contains("looking"), "{whole}");
+            assert!(whole.contains("main  "), "{whole}");
+        }
+
+        #[test]
+        fn while_the_daemon_says_nothing_the_lobby_has_its_way_to_a_shell() {
+            let mut picker = picker(RunsIn::Lobby);
+
+            assert!(drawn(&picker).contains("a shell"));
+            assert_eq!(press(&mut picker, "s"), [Effect::Close(Choice::Shell)]);
+
+            let mut command = super::picker(RunsIn::Command);
+            assert!(press(&mut command, "s").is_empty());
+        }
+
+        #[test]
+        fn what_i_type_in_the_dialog_closes_nothing_when_there_is_no_daemon() {
+            let mut picker = with_a_session();
+            press(&mut picker, "n");
+            let mut fresh = Picker::new(PickerConfiguration {
+                current_worktree: None,
+                home: None,
+                recent: Vec::new(),
+                recent_count: 0,
+                new_session_in: Some(LOGIN.into()),
+                runs_in: RunsIn::Command,
+            });
+
+            for picker in [&mut picker, &mut fresh] {
+                refuse(picker);
+                assert!(press(picker, "make it").is_empty());
+                assert!(drawn(picker).contains("no daemon"));
+            }
+            let quits = fresh.handle(Input::Key(Key::Esc));
+            assert_eq!(quits, [Effect::Close(Choice::Quit)]);
+        }
+
+        #[test]
+        fn why_something_is_missing_is_said_next_to_the_hints_and_the_search() {
+            let mut picker = with_a_session();
+            press(&mut picker, "/log");
+            picker.handle(Input::Key(Key::Enter));
+
+            let drawn = drawn(&picker);
+
+            for said in ["no daemon", "/log", "may be old", "force delete"] {
+                assert!(drawn.contains(said), "{said}: {drawn}");
+            }
+        }
+
+        #[test]
+        fn the_question_says_which_tmux_session_ends_with_a_worktree_and_which_runs_on() {
+            let asks_with = |terminals| {
+                let mut picker = picker(RunsIn::Command);
+                refuse(&mut picker);
+                let sessions = Vec::new();
+                let list = SessionList {
+                    sessions,
+                    terminals,
+                };
+                picker.handle(Input::Sessions(snapshot(list)));
+                picker.handle(Input::Tree(snapshot(outside(&[LOGIN]))));
+                press(&mut picker, "d");
+                drawn(&picker)
+            };
+
+            let nothing = asks_with(vec![]);
+            let shell = asks_with(vec![terminal("gmq/login", LOGIN, StartedBy::Komrade)]);
+            let mine = asks_with(vec![terminal("notes", LOGIN, StartedBy::NotKnown)]);
+
+            assert!(nothing.contains("the worktree goes "), "{nothing}");
+            assert!(!nothing.contains("and the tmux session"), "{nothing}");
+            let ends = "the worktree and the tmux session gmq/login go";
+            assert!(shell.contains(ends), "{shell}");
+            let runs_on = "runs on in tmux: notes";
+            assert!(mine.contains(runs_on), "{mine}");
+            assert!(mine.contains("the worktree goes "), "{mine}");
+        }
     }
 }

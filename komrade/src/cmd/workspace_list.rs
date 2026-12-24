@@ -304,7 +304,7 @@ pub mod tests {
                     ..Contents::default()
                 },
             }],
-            outside: vec![],
+            ..Tree::default()
         }
     }
 

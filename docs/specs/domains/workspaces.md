@@ -300,6 +300,7 @@ A machine searches the directories of its factories for worktrees, and tells the
 | The daemon starts, a factory is declared, or its directory is another one. | Nothing is known of it yet. |
 | Every five minutes. | I make and remove worktrees by hand. |
 | Git has a worktree that is not known, or one that is known is gone, while someone follows the inbox. | The machine [hears it from git's own files](changes.md#what-wakes-the-rows) then. |
+| Somebody begins to follow the tree, as the picker does. | What was known may be five minutes old, and of [what is in no factory](#the-worktrees-in-no-factory) hours. |
 | I refresh the inbox. | What was heard may not be all. |
 | I adopt a worktree that is not known. | I made it since the last search, so the request waits for one that began after I asked. |
 
@@ -307,6 +308,8 @@ A machine searches the directories of its factories for worktrees, and tells the
   It reads directories and git's own files, starts no process, and asks no forge.
 - **A search that finds the same says nothing**: nothing is stated, published or written.
 - **Without a factory only [what is in none](#the-worktrees-in-no-factory) is searched for**, and nothing in a factory without a directory on this machine.
+- **The tree says how far it is**: that it was not all searched yet since the daemon started, or that it is searched again because somebody began to look.
+  So a client shows what is known at once, and takes nothing for gone before the first search ended.
 - **Each directory is searched by itself**, and never twice at once.
   One that is slow, or on a disk that is gone, holds up only the factories in it.
   The directory of a factory below that of another is searched with the outer one.

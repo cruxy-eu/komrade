@@ -579,6 +579,7 @@ async fn what_cannot_be_read_takes_nothing_off_the_list() {
         place: Place::Free,
         directory: "/work".into(),
         started_by: StartedBy::NotKnown,
+        is_shell: false,
         attached: false,
         windows: Vec::new(),
     };
@@ -626,6 +627,7 @@ async fn a_terminal_that_a_client_shows_now_or_that_has_another_window_is_publis
             place: Place::Free,
             directory: "/work".into(),
             started_by: StartedBy::NotKnown,
+            is_shell: false,
             attached,
             windows,
         }],

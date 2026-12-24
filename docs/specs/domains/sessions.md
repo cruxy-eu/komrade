@@ -145,17 +145,26 @@ Removing the session I am in drops me there, so my terminal stays open: see [rem
 It reads no directory, no record and no tmux session itself.
 
 - **It opens at once, and stays current.**
-  Its rows come together, once the daemon said which factories, worktrees and sessions there are, so that none moves under my hand.
+  Its rows are what the daemon knows at that moment, and rows come, move and go after that: its title says that worktrees are looked for, or looked for again, until [that search](workspaces.md#how-a-worktree-is-found) ends.
   The pull requests and the sizes of the build directories come in after them.
+- **The cursor stays on its row when rows move.**
+  Until I press a key in the list it is on the first session or worktree.
+- **What I type goes where I began to type it.**
+  A dialog, a question and the search stay open whatever comes in.
+  When the worktree that a new session was to start next to is gone, the dialog keeps my text and says so.
+  A question that comes by itself is answered by `Y` or `esc`, and by nothing that I may be typing.
+- **When what I chose fails, the picker is there again**, as it was, with the reason.
+  So it is for a worktree that was still listed and is gone.
+- **What the daemon does not say within two seconds is said to be missing**, and the picker goes on waiting for it.
 - **What it has stays when a stream breaks.**
-  Its title then says that it may be old, and its last line why, until the daemon is back.
+  Its title then says that it may be old, and a line above the keys why, until the daemon is back.
 - **Without a daemon it says so, and does nothing else.**
   As a command it closes at any key and fails with the reason.
-  In the lobby it goes on trying, because closing it may close the last tmux session in my terminal, and `s` gives me my shell instead.
-  There it is also back, with the reason, when what I chose did not open.
+  In the lobby it goes on trying, because closing it may close the last tmux session in my terminal.
+- **In the lobby `s` gives me my shell**, whatever the daemon says.
 - **A worktree with no session opens as a plain shell**, and no session comes of it.
-  Such a row stands for the shell too: the one that komrade started there, or the only tmux session there.
-  Another one that I started there is listed with the tmux sessions.
+  Such a row stands for the shell that it opens: the one that komrade started there, or else the one that was used last.
+  Every other tmux session there is listed with the tmux sessions.
 - **`d` on a session takes the worktree that was made for it, and no other.**
   A workspace, and a directory that the session was handed, stay, and the question says so.
 - **`d` on a worktree removes it when nobody adopted it.**
@@ -163,14 +172,15 @@ It reads no directory, no record and no tmux session itself.
   `D` on a clone removes the clone, once I typed its name.
 - **`d` loses nothing, and `D` whatever is there.**
   What the daemon reports and is no loss, as another repository in the worktree whose work is all on its remote, `d` agrees to without a word.
-- **A tmux session that I started goes on when its worktree goes**, and the picker says which runs on in a directory that is gone.
+- **A tmux session that I started goes on when its worktree goes**, and the question says which ends and which runs on.
 - **What `M` marked is checked again before its worktree goes.**
   `M` marks every row whose branch was merged, as far as the daemon knows, and a colleague may have opened another pull request since.
   So the picker sends `check-pull-requests` after I agreed.
   A row whose branch has an open pull request stays, and so does one whose last was closed.
   When a forge gives no answer, the picker says why and asks whether these rows go all the same.
   A row that I marked by hand is not checked.
-- **Closing it between two steps of a removal is asked about once**, since nobody would send the second.
+- **Closing it while something is removed is asked about once**, since the daemon may answer with a question, and nobody would send the next step.
+  Only the end of a session whose directory stays needs no such step.
 
 ## Agent
 

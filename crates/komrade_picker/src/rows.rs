@@ -1,6 +1,6 @@
 use crate::recent::PickerRecent;
 use komrade_review_api::BranchToCheck;
-use komrade_sessions_api::{Place, Session, TerminalState};
+use komrade_sessions_api::{Place, Session, StartedBy, Terminal, TerminalState};
 use komrade_workspaces_api::WorkspaceAddress;
 use std::path::{Path, PathBuf};
 
@@ -212,6 +212,40 @@ pub(crate) struct PickerData {
     /// What was opened before, most recent first. Those still there are
     /// listed once more on top, as many as the picker was told to.
     pub recent: Vec<PickerRecent>,
+    /// Every tmux session that is no session of komrade's, the shells of worktrees among them.
+    pub terminals: Vec<Terminal>,
+    pub listing: Listing,
+}
+
+/// Whether what is listed is everything, as far as the daemon knows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Listing {
+    /// The worktrees were not all looked for yet: one that is missing may be there.
+    First,
+    /// They are looked for again, because the picker was opened: one that is listed may be gone.
+    Again,
+    #[default]
+    Whole,
+}
+
+/// The tmux sessions among `terminals` that go on when the directory `gone` goes: komrade ends the shell that it
+/// started there, and none that it did not start.
+pub(crate) fn left_running(terminals: &[Terminal], gone: &Path) -> Vec<String> {
+    terminals
+        .iter()
+        .filter(|terminal| terminal.directory.starts_with(gone))
+        .filter(|terminal| terminal.started_by != StartedBy::Komrade || terminal.directory != gone)
+        .map(|terminal| terminal.name.clone())
+        .collect()
+}
+
+/// The shells among `terminals` that komrade ends with the directory `gone`.
+pub(crate) fn ended_with(terminals: &[Terminal], gone: &Path) -> Vec<String> {
+    terminals
+        .iter()
+        .filter(|terminal| terminal.started_by == StartedBy::Komrade && terminal.directory == gone)
+        .map(|terminal| terminal.name.clone())
+        .collect()
 }
 
 /// Worktrees listed together: those in one project, or, outside every
@@ -535,6 +569,14 @@ impl Rows {
                 .position(|group| !group.is_recent && !group.is_tmux && group.path == path)
         };
         listed(dir).or_else(|| listed(&Self::group_path(dir, &self.projects)))
+    }
+
+    /// The group that the worktree at `path` is, or would be, listed in.
+    pub(crate) fn group_of(&self, path: &Path) -> Option<&Group> {
+        let of = Self::group_path(path, &self.projects);
+        self.groups
+            .iter()
+            .find(|group| !group.is_recent && !group.is_tmux && group.path == of)
     }
 
     /// What `path` is called under each name of the project containing

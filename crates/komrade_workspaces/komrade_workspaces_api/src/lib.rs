@@ -54,8 +54,8 @@ pub use operation::{
 };
 pub use tree::{
     Contents, Discovered, FactoryStatus, FactoryTree, Folder, InProject, OutsideWorktree,
-    Timestamp, Tree, TreeChange, Unfinished, UnfinishedWork, UnreadableWorkspace, Workspace,
-    WorkspaceRepository, Worktree, WorktreeKind,
+    Timestamp, Tree, TreeChange, TreeSearch, Unfinished, UnfinishedWork, UnreadableWorkspace,
+    Workspace, WorkspaceRepository, Worktree, WorktreeKind,
 };
 
 /// Workspaces, as a feature of the control plane: `/api/workspaces/operations` and `/api/workspaces/stream`.

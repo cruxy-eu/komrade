@@ -431,7 +431,7 @@ mod tests {
                     }],
                 },
             }],
-            outside: vec![],
+            ..Tree::default()
         };
 
         let workspace = "kp/0.19/main".parse().unwrap();

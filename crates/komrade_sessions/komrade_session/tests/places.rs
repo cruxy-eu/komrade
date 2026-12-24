@@ -407,6 +407,7 @@ fn a_terminal_that_i_started_is_found_with_whose_directory_it_is_in_and_the_lobb
         directory: PathBuf::from(directory),
         place,
         started_by: StartedBy::Komrade,
+        is_shell: true,
         attached: false,
         windows: Vec::new(),
     };

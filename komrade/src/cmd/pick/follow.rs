@@ -17,6 +17,13 @@ use crate::cmd::local_daemon::ControlPlane;
 /// The longest that the picker waits before it tries the daemon again.
 const RETRY_AT_MOST: Duration = Duration::from_secs(5);
 
+/// How long the daemon may take to say something of a live state before the picker says that it does not. It goes on
+/// waiting all the same: a daemon that is slow has its say.
+const SAID_WITHIN: Duration = Duration::from_secs(2);
+
+/// How long after that it is asked anew.
+const GIVEN_UP_AFTER: Duration = Duration::from_secs(30);
+
 /// The streams that are followed. They end when it is let go.
 pub struct Following {
     daemon: Arc<ControlPlane>,
@@ -141,9 +148,18 @@ async fn follow<F, Opening>(
     loop {
         // A daemon that takes the stream and says nothing has not opened it.
         let opened = (|| async {
-            let mut stream = open().await?;
-            let first = stream.next().await.map_err(|error| (*error).clone())?;
-            Ok((stream, first))
+            let opening = async {
+                let mut stream = open().await?;
+                let first = stream.next().await.map_err(|error| (*error).clone())?;
+                Ok((stream, first))
+            };
+            tokio::pin!(opening);
+            if let Ok(opened) = tokio::time::timeout(SAID_WITHIN, &mut opening).await {
+                return opened;
+            }
+            said.refused(&StreamError::Unanswered);
+            let opened = tokio::time::timeout(GIVEN_UP_AFTER, opening).await;
+            opened.unwrap_or(Err(StreamError::Unanswered))
         })
         .retry(waits())
         .notify(|error: &StreamError, _| said.refused(error))
@@ -189,7 +205,6 @@ mod tests {
             recent_count: 0,
             new_session_in: None,
             runs_in: RunsIn::Command,
-            failed: None,
         });
         let started = Instant::now();
         while started.elapsed() < LIMIT {
@@ -221,6 +236,31 @@ mod tests {
             ),
             "{effects:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_daemon_that_hangs_is_said_to_within_seconds() {
+        let directory = tempfile::tempdir().unwrap();
+        let socket = directory.path().join("daemon.sock");
+        // It takes every connection, and answers none.
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let hanging = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok(connection) = listener.accept().await {
+                held.push(connection);
+            }
+        });
+        let plane = Arc::new(ControlPlane::at(at(&socket)).unwrap());
+        let (sender, inputs) = channel();
+        let _following = Following::start(plane, sender);
+
+        let effects = until_it_answers(&inputs, komrade_picker::Key::Other).await;
+
+        let [Effect::Close(komrade_picker::Choice::NoDaemon { reason })] = &effects[..] else {
+            panic!("the daemon answers: {effects:?}");
+        };
+        assert!(reason.contains("does not answer"), "{reason}");
+        hanging.abort();
     }
 
     #[tokio::test]

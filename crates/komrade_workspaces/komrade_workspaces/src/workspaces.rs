@@ -84,6 +84,8 @@ pub struct Workspaces {
     outside: Outside,
     /// The searches that run, by their directories.
     searches: BTreeMap<PathBuf, Search>,
+    /// The directories that are searched for somebody who began to look, until that ended.
+    renewed: BTreeSet<PathBuf>,
     /// What waits for one of them to find it.
     looked_for: Vec<LookedFor>,
     /// Those of them that a search came back for, until they are carried out.
@@ -654,6 +656,9 @@ pub enum Input {
     OutsideDue,
     /// A worktree that is in no factory may have come or gone. A search that runs may have passed it.
     OutsideNow,
+    /// Somebody began to look at the tree. What a search found before may be hours old, so all of it is searched, and the
+    /// tree says that it is until then.
+    LookedAt,
     /// Some time went by since the directories were searched.
     SearchDue,
     /// Something in the directories may be another one than a search found, also one that runs now.
@@ -883,6 +888,7 @@ impl Workspaces {
             found: FoundCheckouts::default(),
             outside: Outside::NotLookedFor,
             searches: BTreeMap::new(),
+            renewed: BTreeSet::new(),
             looked_for: Vec::new(),
             was_looked_for: BTreeSet::new(),
             pending: None,
@@ -982,6 +988,7 @@ impl Workspaces {
                 self.outside.outdate();
                 self.search_outside().into_iter().collect()
             }
+            Input::LookedAt => self.looked_at(),
             Input::SearchDue => self.search_factories(),
             Input::SearchNow => {
                 self.outdate_all();

@@ -1,12 +1,13 @@
 use crate::key::Key;
+use crate::picker::RunsIn;
 use crate::rows::{
-    Directory, Group, Here, PickerBuildDir, PickerData, PickerPullRequest, PickerPullRequestState,
-    PickerSession, PickerTmuxSession, PickerWorktree, PickerWorktreeKind, Row, Rows, dir_name,
-    owns_worktree,
+    Directory, Group, Here, Listing, PickerBuildDir, PickerData, PickerPullRequest,
+    PickerPullRequestState, PickerSession, PickerTmuxSession, PickerWorktree, PickerWorktreeKind,
+    Row, Rows, dir_name, owns_worktree,
 };
 use crate::search::Query;
 use komrade_review_api::{BranchToCheck, CheckedBranch, CheckedPullRequest, ForgeError};
-use komrade_sessions_api::{Place, Session, SessionId};
+use komrade_sessions_api::{Place, Session, SessionId, Terminal};
 use komrade_workspaces_api::Cleaned;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -29,7 +30,7 @@ pub enum Choice {
     NoDaemon {
         reason: String,
     },
-    /// A shell instead of the picker, while no daemon answers.
+    /// A shell instead of the lobby.
     Shell,
 }
 
@@ -80,15 +81,6 @@ impl Action {
         matches!(self, Action::DeleteClone { .. })
     }
 
-    /// Whether work may be lost with it.
-    pub(crate) fn is_forced(&self) -> bool {
-        match self {
-            Action::Clean { .. } => false,
-            Action::DeleteSession { force, .. } | Action::DeleteWorktree { force, .. } => *force,
-            Action::DeleteClone { .. } => true,
-        }
-    }
-
     /// Whether a worktree goes with it.
     pub(crate) fn takes_worktree(&self) -> bool {
         match self {
@@ -112,7 +104,7 @@ impl Action {
     }
 
     /// The directory that it works on.
-    fn directory(&self) -> &Path {
+    pub(crate) fn directory(&self) -> &Path {
         match self {
             Action::Clean { worktree, .. } => worktree,
             Action::DeleteSession { session, .. } => &session.directory,
@@ -200,7 +192,7 @@ pub(crate) enum Mode {
     Normal,
     Search,
     Create {
-        group: usize,
+        place: NewSessionPlace,
         input: String,
         /// Whether esc quits the picker instead of closing the dialog:
         /// when the picker was opened for the dialog.
@@ -218,6 +210,32 @@ pub(crate) enum Mode {
         action: Action,
         typed: String,
     },
+}
+
+/// Where a new session goes. It belongs to the dialog: what is listed may change under it, and what is typed then still
+/// goes into the dialog, to the place that it was opened for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NewSessionPlace {
+    /// The directory that the picker was opened for, until everything is listed: its project may turn out to be
+    /// another one.
+    opened_for: Option<PathBuf>,
+    /// What its group is called.
+    pub(crate) label: String,
+    /// The worktree next to which the session gets its own.
+    from: Option<PathBuf>,
+    pub(crate) standing: Standing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Standing {
+    /// A session can start there.
+    There,
+    /// It is not listed yet, and may be there.
+    LookedFor,
+    /// The worktree that was there is gone.
+    Gone,
+    /// The directory is in no project and next to no worktree.
+    InNone,
 }
 
 /// Why a row gets no action.
@@ -274,9 +292,12 @@ pub(crate) struct App {
     not_checked: Vec<NotChecked>,
     /// Whether the first read has arrived.
     pub(crate) loaded: bool,
-    /// The directory to start a session in: the dialog opens in its group
-    /// once that is listed, unless a key was pressed first.
-    new_in: Option<PathBuf>,
+    pub(crate) listing: Listing,
+    /// Every tmux session that is no session of komrade's.
+    pub(crate) terminals: Vec<Terminal>,
+    /// Whether I pressed a key in the list, so that the cursor is where I left it.
+    is_used: bool,
+    pub(crate) runs_in: RunsIn,
     pub(crate) here: Here,
 }
 
@@ -304,16 +325,37 @@ impl App {
             checks: Vec::new(),
             not_checked: Vec::new(),
             loaded: false,
-            new_in: None,
+            listing: Listing::First,
+            terminals: Vec::new(),
+            is_used: false,
+            runs_in: RunsIn::Command,
             here,
         }
     }
 
-    /// Open the dialog starting a session in the group of `dir` as soon as
-    /// it is listed.
+    /// Open the dialog starting a session in the group of `dir`, which may
+    /// not be listed yet. What is typed meanwhile goes into it.
     pub(crate) fn new_session_in(mut self, dir: PathBuf) -> Self {
-        self.new_in = Some(dir);
+        // The worktree that the picker was opened in is known before anything is listed.
+        let place = self.placed(NewSessionPlace {
+            label: self.here.tilde_path(&dir),
+            opened_for: Some(dir),
+            from: None,
+            standing: Standing::LookedFor,
+        });
+        self.mode = Mode::Create {
+            place,
+            input: String::new(),
+            quit_on_esc: true,
+        };
         self
+    }
+
+    /// The picker is there again after what I chose failed, for this
+    /// reason.
+    pub(crate) fn failed(&mut self, reason: String) {
+        self.notice = None;
+        self.status = Some(reason);
     }
 
     /// Show `data`, keeping the selection, the search and an open dialog
@@ -322,14 +364,12 @@ impl App {
         let selected = self
             .selected_row()
             .map(|row| (self.key_of(row), self.is_recent(row)));
-        let create_in = match &self.mode {
-            Mode::Create { group, .. } => Some(self.rows.groups[*group].path.clone()),
-            _ => None,
-        };
 
         self.sessions = data.sessions;
         self.worktrees = data.worktrees;
         self.tmux_sessions = data.tmux_sessions;
+        self.terminals = data.terminals;
+        self.listing = data.listing;
         self.rows = Rows::build(
             &self.sessions,
             &self.worktrees,
@@ -350,48 +390,67 @@ impl App {
                 self.is_recent(row) == recent && self.key_of(row) == key
             })
         });
-        if let Some(cursor) = found {
-            self.cursor = cursor;
-        } else if !self.loaded {
-            self.cursor = self
-                .visible
-                .iter()
-                .position(|&index| !matches!(self.rows.rows[index], Row::Group(_)))
-                .unwrap_or(0);
+        let is_on_work = found.is_some_and(|cursor| {
+            let row = self.rows.rows[self.visible[cursor]];
+            matches!(row, Row::Session { .. } | Row::Worktree { .. })
+        });
+        match found {
+            Some(cursor) if self.is_used || is_on_work => self.cursor = cursor,
+            // Worktrees come in after the first read too.
+            _ if !self.is_used => {
+                self.cursor = self
+                    .visible
+                    .iter()
+                    .position(|&index| !matches!(self.rows.rows[index], Row::Group(_)))
+                    .unwrap_or(0);
+            }
+            _ => {}
         }
 
-        if let Some(path) = create_in {
-            let still_there = self
-                .rows
-                .groups
-                .iter()
-                .position(|group| group.path == path && group.create_from.is_some());
-            match (still_there, &mut self.mode) {
-                (Some(index), Mode::Create { group, .. }) => *group = index,
-                _ => self.mode = Mode::Normal,
-            }
-        }
-        if let Some(dir) = &self.new_in {
-            match self.rows.group_at(dir) {
-                Some(group) if self.rows.groups[group].create_from.is_some() => {
-                    self.mode = Mode::Create {
-                        group,
-                        input: String::new(),
-                        quit_on_esc: true,
-                    };
-                    self.status = None;
-                    self.new_in = None;
-                }
-                _ if !self.loaded => {
-                    self.status = Some(format!(
-                        "no project to start a session in at {}",
-                        self.here.tilde_path(dir)
-                    ));
-                }
-                _ => {}
+        if let Mode::Create { place, .. } = &self.mode {
+            let place = self.placed(place.clone());
+            if let Mode::Create { place: held, .. } = &mut self.mode {
+                *held = place;
             }
         }
         self.loaded = true;
+    }
+
+    /// `place` as what is listed now says it is.
+    fn placed(&self, mut place: NewSessionPlace) -> NewSessionPlace {
+        if let Some(dir) = &place.opened_for {
+            let group = self.rows.group_at(dir);
+            let from = group.and_then(|group| self.rows.groups[group].create_from.clone());
+            place.from = from.or(place.from);
+        }
+        let is_whole = self.listing == Listing::Whole;
+        if is_whole && place.from.is_some() {
+            place.opened_for = None;
+        }
+        place.standing = match &place.from {
+            Some(from) if !is_whole || self.is_there(from) => Standing::There,
+            Some(_) => Standing::Gone,
+            None if is_whole => Standing::InNone,
+            None => Standing::LookedFor,
+        };
+        let group = place
+            .from
+            .as_ref()
+            .filter(|_| place.standing == Standing::There);
+        if let Some(group) = group.and_then(|from| self.rows.group_of(from)) {
+            place.label = group.label.clone();
+        }
+        place
+    }
+
+    /// Whether a session can start next to the worktree at `path`.
+    fn is_there(&self, path: &Path) -> bool {
+        let session = |entry: &PickerSession| {
+            entry.session.directory == path && entry.directory == Directory::Present
+        };
+        self.here.current_worktree.as_deref() == Some(path)
+            || self.worktree_at(path).is_some()
+            || self.sessions.iter().any(session)
     }
 
     fn key_of(&self, row: Row) -> RowKey {
@@ -560,9 +619,9 @@ impl App {
         for (action, branch) in check.actions {
             let name = action.name().to_owned();
             match standing(branch.as_ref(), &answer) {
-                Standing::Merged => self.actions.push(action),
-                Standing::NotMerged(why) => kept.push(format!("{name}: {why}")),
-                Standing::NotKnown(reason) => {
+                MergeStanding::Merged => self.actions.push(action),
+                MergeStanding::NotMerged(why) => kept.push(format!("{name}: {why}")),
+                MergeStanding::NotKnown(reason) => {
                     match not_checked.iter_mut().find(|held| held.reason == reason) {
                         Some(held) => held.actions.push(action),
                         None => not_checked.push(NotChecked {
@@ -617,7 +676,8 @@ impl App {
     }
 
     pub(crate) fn handle_key(&mut self, key: Key) -> Option<Choice> {
-        self.new_in = None;
+        // A key before there is a list, or in the dialog, puts the cursor nowhere.
+        self.is_used |= self.loaded && !matches!(self.mode, Mode::Create { .. });
         self.status = None;
         self.notice = None;
         if key == Key::Interrupt {
@@ -943,11 +1003,16 @@ impl App {
             _ => return,
         };
         let is_checked = !matches!(self.mode, Mode::ConfirmAll(_));
-        // That question comes by itself: an Enter was meant for a row.
+        // That question comes by itself, while I may be about to type a search or what a new session is for: no letter
+        // of that answers it, or goes on to the rows.
         let comes_by_itself = matches!(self.mode, Mode::ConfirmNotChecked(_));
+        let is_yes = match key {
+            Key::Char('Y') => comes_by_itself,
+            Key::Char('y') | Key::Enter => !comes_by_itself,
+            _ => false,
+        };
         match key {
-            Key::Enter if comes_by_itself => {}
-            Key::Char('y') | Key::Enter => {
+            _ if is_yes => {
                 self.notice = Some(match actions.as_slice() {
                     [action] => format!("{} {}…", action.doing(), action.name()),
                     actions => format!("{} {} rows…", actions[0].doing(), actions.len()),
@@ -972,7 +1037,8 @@ impl App {
                 }
                 self.mode = Mode::Normal;
             }
-            Key::Char('n') | Key::Esc => self.mode = Mode::Normal,
+            Key::Char('n') if !comes_by_itself => self.mode = Mode::Normal,
+            Key::Esc => self.mode = Mode::Normal,
             _ => {}
         }
     }
@@ -1007,9 +1073,15 @@ impl App {
             return;
         };
         let group = self.home_group(row);
-        if self.rows.groups[group].create_from.is_some() {
+        let group = &self.rows.groups[group];
+        if let Some(from) = &group.create_from {
             self.mode = Mode::Create {
-                group,
+                place: NewSessionPlace {
+                    opened_for: None,
+                    label: group.label.clone(),
+                    from: Some(from.clone()),
+                    standing: Standing::There,
+                },
                 input: String::new(),
                 quit_on_esc: false,
             };
@@ -1040,7 +1112,7 @@ impl App {
 
     fn handle_create(&mut self, key: Key) -> Option<Choice> {
         let Mode::Create {
-            group,
+            place,
             input,
             quit_on_esc,
         } = &mut self.mode
@@ -1048,7 +1120,8 @@ impl App {
             return None;
         };
         match key {
-            Key::Esc if *quit_on_esc => Some(Choice::Quit),
+            // Without a place for it, what is left is the list.
+            Key::Esc if *quit_on_esc && place.standing != Standing::InNone => Some(Choice::Quit),
             Key::Esc => {
                 self.mode = Mode::Normal;
                 None
@@ -1058,7 +1131,17 @@ impl App {
                 if prompt.is_empty() {
                     return None;
                 }
-                let cwd = self.rows.groups[*group].create_from.clone()?;
+                let cwd = match place.standing {
+                    Standing::There => place.from.clone()?,
+                    Standing::LookedFor => {
+                        self.status = Some("its worktrees are still looked for".to_string());
+                        return None;
+                    }
+                    Standing::Gone | Standing::InNone => {
+                        self.status = Some("there is no place to start it in".to_string());
+                        return None;
+                    }
+                };
                 Some(Choice::Create { cwd, prompt })
             }
             Key::Backspace => {
@@ -1111,17 +1194,17 @@ impl App {
             .map(|&index| self.rows.rows[index])
     }
 
+    #[cfg(test)]
     pub(crate) fn create_target(&self) -> Option<(&str, &Path)> {
-        let Mode::Create { group, .. } = &self.mode else {
+        let Mode::Create { place, .. } = &self.mode else {
             return None;
         };
-        let group = &self.rows.groups[*group];
-        Some((group.label.as_str(), group.create_from.as_deref()?))
+        Some((place.label.as_str(), place.from.as_deref()?))
     }
 }
 
 /// How a branch that was merged stands now.
-enum Standing {
+enum MergeStanding {
     Merged,
     /// Its row stays, for this reason.
     NotMerged(String),
@@ -1132,10 +1215,10 @@ enum Standing {
 fn standing(
     branch: Option<&BranchToCheck>,
     answer: &Result<Vec<CheckedBranch>, String>,
-) -> Standing {
+) -> MergeStanding {
     let checked = match answer {
         Ok(checked) => checked,
-        Err(reason) => return Standing::NotKnown(reason.clone()),
+        Err(reason) => return MergeStanding::NotKnown(reason.clone()),
     };
     let found = branch.and_then(|branch| {
         checked
@@ -1143,21 +1226,23 @@ fn standing(
             .find(|it| it.repository == branch.repository && it.branch == branch.branch)
     });
     let Some(found) = found else {
-        return Standing::NotKnown("the daemon does not know its branch".to_string());
+        return MergeStanding::NotKnown("the daemon does not know its branch".to_string());
     };
     match &found.pull_request {
-        CheckedPullRequest::Merged { .. } => Standing::Merged,
-        CheckedPullRequest::Open { number } => Standing::NotMerged(format!("#{number} is open")),
+        CheckedPullRequest::Merged { .. } => MergeStanding::Merged,
+        CheckedPullRequest::Open { number } => {
+            MergeStanding::NotMerged(format!("#{number} is open"))
+        }
         CheckedPullRequest::Closed { number } => {
-            Standing::NotMerged(format!("#{number} was closed and not merged"))
+            MergeStanding::NotMerged(format!("#{number} was closed and not merged"))
         }
         CheckedPullRequest::None => {
-            Standing::NotMerged("no pull request of its branch is merged".to_string())
+            MergeStanding::NotMerged("no pull request of its branch is merged".to_string())
         }
         CheckedPullRequest::NoForge => {
-            Standing::NotKnown("its repository is on no forge that komrade asks".to_string())
+            MergeStanding::NotKnown("its repository is on no forge that komrade asks".to_string())
         }
-        CheckedPullRequest::NotAnswered { error } => Standing::NotKnown(match error {
+        CheckedPullRequest::NotAnswered { error } => MergeStanding::NotKnown(match error {
             ForgeError::NotSignedIn => "komrade is not signed in to its forge".to_string(),
             ForgeError::AskedToWait { until } => {
                 format!("its forge asks to wait until {} UTC", until.format("%H:%M"))
@@ -1235,8 +1320,7 @@ mod tests {
             ],
             worktrees: vec![worktree("/repos/alpha/main")],
             projects: Vec::new(),
-            tmux_sessions: Vec::new(),
-            recent: Vec::new(),
+            ..PickerData::default()
         }
     }
 
@@ -1495,30 +1579,36 @@ mod tests {
     }
 
     #[test]
-    fn a_new_session_waits_for_its_project_until_a_key_is_pressed() {
+    fn a_new_session_waits_for_its_project_and_keeps_what_is_typed() {
         let mut app =
             App::new(Here::default(), 5).new_session_in(PathBuf::from("/repos/beta/main"));
+        assert_eq!(standing_of(&app), Some(Standing::LookedFor));
+        type_text(&mut app, "make it ready");
         app.set_data(data());
-        assert_eq!(app.mode, Mode::Normal);
-        assert!(app.status.is_some());
+        assert_eq!(standing_of(&app), Some(Standing::InNone));
+        assert_eq!(app.handle_key(Key::Enter), None);
 
         let mut later = data();
         later.worktrees.push(worktree("/repos/beta/main"));
-        app.set_data(later.clone());
-        assert!(matches!(
-            app.mode,
-            Mode::Create {
-                quit_on_esc: true,
-                ..
-            }
-        ));
+        app.set_data(later);
+        let created = app.handle_key(Key::Enter);
+        assert!(
+            matches!(&created, Some(Choice::Create { cwd, prompt }) if cwd == Path::new("/repos/beta/main") && prompt == "make it ready"),
+            "{created:?}"
+        );
 
         let mut app =
             App::new(Here::default(), 5).new_session_in(PathBuf::from("/repos/beta/main"));
         app.set_data(data());
-        app.handle_key(Key::Char('j'));
-        app.set_data(later);
+        assert_eq!(app.handle_key(Key::Esc), None, "the list is what is left");
         assert_eq!(app.mode, Mode::Normal);
+    }
+
+    fn standing_of(app: &App) -> Option<Standing> {
+        match &app.mode {
+            Mode::Create { place, .. } => Some(place.standing),
+            _ => None,
+        }
     }
 
     #[test]
@@ -1595,7 +1685,7 @@ mod tests {
     }
 
     #[test]
-    fn the_dialog_closes_when_its_group_is_gone() {
+    fn the_dialog_stays_when_its_group_is_gone_and_says_so() {
         let mut app = App::new(Here::default(), 5);
         app.set_data(data());
         app.handle_key(Key::Char('n'));
@@ -1604,12 +1694,39 @@ mod tests {
         app.set_data(PickerData {
             sessions: Vec::new(),
             worktrees: vec![worktree("/repos/beta/main")],
-            projects: Vec::new(),
-            tmux_sessions: Vec::new(),
-            recent: Vec::new(),
+            ..PickerData::default()
         });
+        type_text(&mut app, "dy");
 
-        assert_eq!(app.mode, Mode::Normal);
+        assert_eq!(standing_of(&app), Some(Standing::Gone));
+        assert!(matches!(&app.mode, Mode::Create { input, .. } if input == "dy"));
+        assert_eq!(app.handle_key(Key::Enter), None);
+        assert!(app.take_actions().is_empty());
+    }
+
+    #[test]
+    fn the_cursor_goes_to_the_first_worktree_that_comes_in_and_stays_where_i_put_it() {
+        let empty = || PickerData {
+            listing: Listing::First,
+            ..PickerData::default()
+        };
+        let mut app = App::new(here(), 5);
+        app.set_data(empty());
+        assert_eq!(app.selected_row(), Some(Row::Group(0)));
+
+        app.set_data(data());
+        assert_eq!(selected_dir(&app), Some("feat-login"));
+
+        let mut app = App::new(here(), 5);
+        app.handle_key(Key::Enter);
+        app.set_data(data());
+        assert_eq!(selected_dir(&app), Some("feat-login"));
+
+        let mut app = App::new(here(), 5);
+        app.set_data(empty());
+        app.handle_key(Key::Char('g'));
+        app.set_data(data());
+        assert_eq!(app.selected_row(), Some(Row::Group(0)));
     }
 
     fn measured(path: &str, build_dirs: Vec<(&str, u64)>) -> PickerWorktree {
@@ -1736,8 +1853,7 @@ mod tests {
                 worktree("/git/kannika/dave/octocrab"),
             ],
             projects: vec![project("/git/kannika", "kannika", &[])],
-            tmux_sessions: Vec::new(),
-            recent: Vec::new(),
+            ..PickerData::default()
         });
 
         let labels: Vec<String> = app
@@ -1957,15 +2073,17 @@ mod tests {
         };
         assert_eq!(asked.reason, "its forge did not answer: timed out");
         app.handle_key(Key::Enter);
+        type_text(&mut app, "/my inbox");
         assert!(app.take_actions().is_empty());
-        app.handle_key(Key::Char('y'));
+        assert!(matches!(app.mode, Mode::ConfirmNotChecked(_)));
+        app.handle_key(Key::Char('Y'));
         assert_eq!(app.take_actions().len(), 1);
         assert!(app.take_checks().is_empty());
 
         let mut app = deleting_what_was_merged();
         let check = app.take_checks().remove(0);
         app.checked(check, not_answered());
-        app.handle_key(Key::Char('n'));
+        app.handle_key(Key::Esc);
         assert_eq!(app.mode, Mode::Normal);
         assert!(app.take_actions().is_empty());
     }

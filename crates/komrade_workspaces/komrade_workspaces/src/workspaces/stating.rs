@@ -3,12 +3,15 @@
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{FactoryName, WorkspaceAddress};
 
+use super::searching::Searched;
 use super::{
     Answer, Factory, Kept, NotReady, Output, Request, StartWorkspaceError, Workspaces,
     WorkspacesEvent,
 };
 use crate::discovered::{self, WorktreeKind};
-use crate::tree::{Contents, FactoryStatus, FactoryTree, ListedUnreadable, ListedWorkspace, Tree};
+use crate::tree::{
+    Contents, FactoryStatus, FactoryTree, ListedUnreadable, ListedWorkspace, Tree, TreeSearch,
+};
 use crate::workspace::{Unfinished, Workspace};
 
 impl Workspaces {
@@ -52,7 +55,24 @@ impl Workspaces {
         }
         let mut outside: Vec<_> = self.outside().collect();
         outside.sort_by(|one, other| one.worktree.path.cmp(&other.worktree.path));
-        Tree { factories, outside }
+        Tree {
+            factories,
+            outside,
+            search: self.tree_search(),
+        }
+    }
+
+    fn tree_search(&self) -> TreeSearch {
+        let is_first = |factory: &Factory| {
+            matches!(factory.kept, Kept::Loading) || factory.searched == Searched::NotYet
+        };
+        if !self.outside.is_known() || self.factories.values().any(is_first) {
+            TreeSearch::First
+        } else if self.outside.is_renewed() || !self.renewed.is_empty() {
+            TreeSearch::Again
+        } else {
+            TreeSearch::Done
+        }
     }
 
     /// The workspaces of `factory` whose records cannot be read, by their addresses.

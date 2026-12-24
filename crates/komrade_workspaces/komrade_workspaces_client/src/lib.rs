@@ -37,8 +37,8 @@ pub use komrade_workspaces_api::{
     Forgotten, InProject, Lobby, MergedAt, MergedWorktree, NestedRepository, NestedWork,
     OutsideWorktree, Placement, RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError,
     Removed, SessionThere, StartWorkspace, StartWorkspaceError, Timestamp, ToGiveUp, Tree,
-    TreeChange, Unfinished, UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose, Workspace,
-    WorkspaceRepository, Workspaces, Worktree, WorktreeKind,
+    TreeChange, TreeSearch, Unfinished, UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose,
+    Workspace, WorkspaceRepository, Workspaces, Worktree, WorktreeKind,
 };
 pub use komrade_workspaces_api::{
     BranchName, FactoryName, FolderName, MachineName, Repository, WorkspaceAddress, WorkspaceName,

@@ -6,16 +6,17 @@ use std::path::{Path, PathBuf};
 use komrade_control_api::StreamMessage;
 use komrade_fleet_api::{Directory, DirectoryChange};
 use komrade_review_api::{Attachment, BranchToCheck, Inbox, InboxChange, Row, UnmergedState};
-use komrade_sessions_api::{SessionList, SessionListChange, StartedBy, Terminal};
+use komrade_sessions_api::{SessionList, SessionListChange, Terminal};
 use komrade_workspaces_api::{
-    BuildDirectoriesIn, BuildSizeChange, BuildSizes, Contents, Tree, TreeChange, WorkspaceAddress,
-    Worktree, WorktreeKind,
+    BuildDirectoriesIn, BuildSizeChange, BuildSizes, Contents, Tree, TreeChange, TreeSearch,
+    WorkspaceAddress, Worktree, WorktreeKind,
 };
 
 use crate::recent::PickerRecent;
 use crate::rows::{
-    PickerBuildDir, PickerData, PickerProject, PickerPullRequest, PickerPullRequestState,
+    Listing, PickerBuildDir, PickerData, PickerProject, PickerPullRequest, PickerPullRequestState,
     PickerSession, PickerTmuxSession, PickerTmuxWindow, PickerWorktree, PickerWorktreeKind,
+    left_running,
 };
 
 /// A live state of the daemon that the picker follows.
@@ -169,18 +170,21 @@ impl Live {
 
     /// The tmux sessions that run on in the directory `gone`, which komrade does not end.
     pub(crate) fn left_running_in(&self, gone: &Path) -> Vec<String> {
-        let terminals = self.sessions.state.iter().flat_map(|list| &list.terminals);
-        terminals
-            .filter(|terminal| terminal.directory.starts_with(gone))
-            .filter(|terminal| {
-                terminal.started_by != StartedBy::Komrade || terminal.directory != gone
-            })
-            .map(|terminal| terminal.name.clone())
-            .collect()
+        let list = self.sessions.state.as_ref();
+        list.map_or_else(Vec::new, |list| left_running(&list.terminals, gone))
     }
 
-    /// What there is to list, or nothing while the first answers are not there: the rows come at once, so that none
-    /// moves under the cursor.
+    /// Whether the worktrees that are known are all there are.
+    fn listing(&self) -> Listing {
+        match self.tree.state.as_ref().map(|tree| tree.search) {
+            None | Some(TreeSearch::First) => Listing::First,
+            Some(TreeSearch::Again) => Listing::Again,
+            Some(TreeSearch::Done) => Listing::Whole,
+        }
+    }
+
+    /// What there is to list, or nothing while the first answers are not there. The rows of the worktrees may be those
+    /// that were known before, or not all: its [`Listing`] says so.
     pub(crate) fn data(&self, recent: &[PickerRecent]) -> Option<PickerData> {
         let answered =
             self.fleet.is_answered() && self.tree.is_answered() && self.sessions.is_answered();
@@ -240,6 +244,8 @@ impl Live {
             projects,
             tmux_sessions,
             recent: recent.to_vec(),
+            terminals: list.terminals,
+            listing: self.listing(),
         })
     }
 
@@ -393,7 +399,7 @@ fn pull_request_of(attachment: &Attachment, base: Option<String>) -> Option<Pick
 }
 
 /// The tmux sessions to list on their own. The shell of a worktree that is listed without a session is that row, which
-/// opens it: the only tmux session there, or the one that komrade started when there are more.
+/// opens it.
 fn other_terminals(
     terminals: &[Terminal],
     sessions: &[PickerSession],
@@ -401,10 +407,9 @@ fn other_terminals(
 ) -> Vec<PickerTmuxSession> {
     let is_a_row = |terminal: &Terminal| {
         let directory = &terminal.directory;
-        let listed = worktrees.iter().any(|it| it.path == *directory)
-            && !sessions.iter().any(|it| it.session.directory == *directory);
-        let there = terminals.iter().filter(|it| it.directory == *directory);
-        listed && (terminal.started_by == StartedBy::Komrade || there.count() == 1)
+        terminal.is_shell
+            && worktrees.iter().any(|it| it.path == *directory)
+            && !sessions.iter().any(|it| it.session.directory == *directory)
     };
     terminals
         .iter()
@@ -429,7 +434,7 @@ fn other_terminals(
 pub(crate) mod tests {
     use komrade_control_api::{Revision, RunId, Snapshot};
     use komrade_review_api::{CheckoutAt, Group};
-    use komrade_sessions_api::{Place, Session, TerminalState, Window};
+    use komrade_sessions_api::{Place, Session, StartedBy, TerminalState, Window};
     use komrade_workspaces_api::{
         BuildDirectory, BuildSize, Discovered, FactoryStatus, FactoryTree, InProject,
         OutsideWorktree,
@@ -475,6 +480,7 @@ pub(crate) mod tests {
             place: Place::Free,
             directory: directory.into(),
             started_by,
+            is_shell: false,
             attached: false,
             windows: vec![Window {
                 index: 0,
@@ -499,6 +505,7 @@ pub(crate) mod tests {
                     }),
                 })
                 .collect(),
+            ..Tree::default()
         }
     }
 
@@ -627,7 +634,7 @@ pub(crate) mod tests {
                 status: FactoryStatus::Ready,
                 contents,
             }],
-            outside: Vec::new(),
+            ..Tree::default()
         };
         let live = live(tree, SessionList::default());
 
@@ -652,7 +659,11 @@ pub(crate) mod tests {
     #[test]
     fn the_shell_of_a_worktree_is_its_row_and_what_i_started_next_to_it_is_listed() {
         let mine = |name| terminal(name, "/git/gmq/login", StartedBy::NotKnown);
-        let shell = terminal("gmq/login", "/git/gmq/login", StartedBy::Komrade);
+        let is_its_shell = |terminal| Terminal {
+            is_shell: true,
+            ..terminal
+        };
+        let shell = is_its_shell(terminal("gmq/login", "/git/gmq/login", StartedBy::Komrade));
         let listed = |terminals: Vec<Terminal>| {
             let list = SessionList {
                 sessions: Vec::new(),
@@ -664,9 +675,13 @@ pub(crate) mod tests {
             names.collect::<Vec<_>>()
         };
 
-        assert!(listed(vec![mine("notes")]).is_empty());
+        assert!(listed(vec![is_its_shell(mine("notes"))]).is_empty());
         assert_eq!(listed(vec![shell, mine("notes")]), ["notes"]);
-        assert_eq!(listed(vec![mine("notes"), mine("more")]), ["notes", "more"]);
+        assert_eq!(
+            listed(vec![mine("notes"), is_its_shell(mine("more"))]),
+            ["notes"],
+            "the row is the one that it opens"
+        );
     }
 
     #[test]

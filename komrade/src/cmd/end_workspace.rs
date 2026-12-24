@@ -183,7 +183,7 @@ async fn send(
     consent: Consent,
 ) -> Result<Said, CmdError> {
     let of = workspace.clone();
-    let workspaces = daemon.workspaces();
+    let workspaces = daemon.patient_workspaces();
     let sent = match how {
         How::Archive { caller } => {
             let archive = ArchiveWorkspace {

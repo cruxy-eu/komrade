@@ -36,9 +36,12 @@ pub struct MachineSessions<C: Context, K> {
     /// Held while a session is started, opened, renamed, ended or given its place, so that two requests never hand out
     /// one name. Never while a worktree is made or removed: that takes as long as the disk does, and everyone waits.
     changing: Arc<Mutex<()>>,
-    /// Held while a worktree is made for a session or goes with one, so that no two requests are at the same one.
-    /// Whoever takes both takes this one first.
-    at_worktrees: Arc<Mutex<()>>,
+    /// Held while the worktree of a session goes with it, so that no two requests are at the same one. Whoever takes
+    /// [`changing`](Self::changing) too takes this one first.
+    removing: Arc<Mutex<()>>,
+    /// Held while a worktree is made for a session, so that no two get one name. It is taken before
+    /// [`changing`](Self::changing) too. It does not wait for a removal, which may take minutes.
+    making: Arc<Mutex<()>>,
     going: Going,
     made: Arc<MadeWorktrees<C, K>>,
     /// The features next to the sessions.
@@ -136,7 +139,8 @@ impl<C: Context, K: Checkouts> MachineSessions<C, K> {
         Self {
             client,
             changing: Arc::default(),
-            at_worktrees: Arc::default(),
+            removing: Arc::default(),
+            making: Arc::default(),
             going: Going::default(),
             made: Arc::new(MadeWorktrees {
                 client_in,
@@ -294,12 +298,19 @@ where
         start: api::StartSessionInWorktree,
     ) -> Result<api::Session, api::StartSessionError> {
         let not_started = |reason| api::StartSessionError::NotStarted { reason };
-        let at_worktrees = Arc::clone(&self.at_worktrees).lock_owned().await;
+        let making = Arc::clone(&self.making).lock_owned().await;
         let (made, changing) = (Arc::clone(&self.made), Arc::clone(&self.changing));
+        let going = self.going.clone();
         let tells = TellsTheRows(Arc::clone(&self.mounted));
         self.carry_out(move |client| async move {
             let _tells = tells;
-            let _at_worktrees = at_worktrees;
+            let _making = making;
+            if going.holds(&start.directory) {
+                return Err(api::StartSessionError::DirectoryUnusable {
+                    directory: start.directory,
+                    reason: IS_GOING.to_owned(),
+                });
+            }
             // No worktree is made for a session that cannot be kept.
             let readable = client.sessions_now().await;
             readable.map_err(|error| not_started(error.reason))?;
@@ -330,13 +341,13 @@ where
     ) -> Result<api::Session, api::EndSessionError> {
         let api::EndSessionWithWorktree { id, caller, lose } = end;
         let caller = caller_from(caller);
-        let at_worktrees = Arc::clone(&self.at_worktrees).lock_owned().await;
+        let removing = Arc::clone(&self.removing).lock_owned().await;
         let (made, mounted) = (Arc::clone(&self.made), Arc::clone(&self.mounted));
         let (changing, going) = (Arc::clone(&self.changing), self.going.clone());
         let tells = TellsTheRows(Arc::clone(&self.mounted));
         self.carry_out(move |client| async move {
             let _tells = tells;
-            let _at_worktrees = at_worktrees;
+            let _removing = removing;
             let (before, _going) = {
                 let _changing = changing.lock().await;
                 let before = client
@@ -618,6 +629,7 @@ fn seen(sessions: &Sessions) -> SessionsSeen {
                         StartedBy::Komrade => api::StartedBy::Komrade,
                         StartedBy::NotKnown => api::StartedBy::NotKnown,
                     },
+                    is_shell: found.is_shell,
                     attached: found.attached,
                     windows: found
                         .windows
@@ -954,6 +966,38 @@ pub(crate) mod tests {
             assert_eq!(seen.sessions.len(), 1);
             assert_eq!(seen.sessions[0].state, api::TerminalState::Live);
         });
+    }
+
+    #[tokio::test]
+    async fn a_worktree_is_made_for_a_session_while_another_is_removed_and_not_from_the_one_that_goes()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new()).await;
+        let worktree = dir.path().join("one");
+        let start = |directory: &Path| api::StartSessionInWorktree {
+            directory: directory.into(),
+            prompt: Some("fix inbox".to_owned()),
+            branch: None,
+        };
+        let _removing = sessions.removing.lock().await;
+        let _going = sessions.going.begin(&worktree);
+
+        let limit = std::time::Duration::from_secs(10);
+        let next_to_it = sessions.start_in_worktree(start(dir.path()));
+        let next_to_it = tokio::time::timeout(limit, next_to_it).await;
+        let from_it = sessions.start_in_worktree(start(&worktree)).await;
+
+        assert!(
+            matches!(
+                next_to_it,
+                Ok(Err(api::StartSessionError::WorktreeNotMade { .. }))
+            ),
+            "it got as far as looking for a repository: {next_to_it:?}"
+        );
+        assert!(matches!(
+            from_it,
+            Err(api::StartSessionError::DirectoryUnusable { .. })
+        ));
     }
 
     #[tokio::test]
@@ -1551,6 +1595,7 @@ pub(crate) mod tests {
                 place: api::Place::Free,
                 directory: "/home/me/notes".into(),
                 started_by: api::StartedBy::NotKnown,
+                is_shell: false,
                 attached: false,
                 windows: Vec::new(),
             }])

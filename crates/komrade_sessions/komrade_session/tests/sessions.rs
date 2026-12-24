@@ -1312,6 +1312,13 @@ fn of_several_shells_in_a_directory_the_one_that_was_active_last_is_shown() {
     })));
     assert_eq!(answered, std::slice::from_ref(&ran));
     assert_eq!(not_shown, [ran]);
+    let found = sessions.found().unwrap();
+    let shells: Vec<_> = found
+        .iter()
+        .filter(|found| found.is_shell)
+        .map(|found| found.terminal.as_str())
+        .collect();
+    assert_eq!(shells, ["elsewhere", "late"], "each in its own directory");
 }
 
 #[test]

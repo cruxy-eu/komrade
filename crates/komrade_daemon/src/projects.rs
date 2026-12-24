@@ -323,7 +323,14 @@ mod tests {
             tmux: &[],
         };
         let factories = Vec::new();
-        outside_rows(&Tree { factories, outside }, &known)
+        outside_rows(
+            &Tree {
+                factories,
+                outside,
+                ..Tree::default()
+            },
+            &known,
+        )
     }
 
     #[test]

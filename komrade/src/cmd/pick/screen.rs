@@ -20,25 +20,10 @@ const KEY_WAIT: Duration = Duration::from_millis(100);
 /// How long the screen of a tmux session is shown before it is read again.
 const PREVIEW_INTERVAL: Duration = Duration::from_secs(1);
 
-/// Takes over the terminal until I pick something or quit.
-pub fn run(picker: Picker, daemon: Arc<ControlPlane>) -> io::Result<Choice> {
-    let (sender, inputs) = mpsc::channel();
-    let mut open = Open {
-        picker,
-        following: Following::start(Arc::clone(&daemon), sender.clone()),
-        daemon,
-        sender,
-        previewed: None,
-    };
-    let mut terminal = ratatui::init();
-    let choice = open.until_closed(&mut terminal, &inputs);
-    ratatui::restore();
-    choice
-}
-
-/// An open picker.
-struct Open {
+/// An open picker. It follows the daemon for as long as it is held, also while what I chose is carried out.
+pub struct Screen {
     picker: Picker,
+    inputs: Receiver<Input>,
     following: Following,
     daemon: Arc<ControlPlane>,
     sender: Sender<Input>,
@@ -46,14 +31,35 @@ struct Open {
     previewed: Option<(String, Instant)>,
 }
 
-impl Open {
-    fn until_closed(
-        &mut self,
-        terminal: &mut DefaultTerminal,
-        inputs: &Receiver<Input>,
-    ) -> io::Result<Choice> {
+impl Screen {
+    pub fn new(picker: Picker, daemon: Arc<ControlPlane>) -> Self {
+        let (sender, inputs) = mpsc::channel();
+        Self {
+            picker,
+            inputs,
+            following: Following::start(Arc::clone(&daemon), sender.clone()),
+            daemon,
+            sender,
+            previewed: None,
+        }
+    }
+
+    /// Takes over the terminal until I pick something or quit.
+    pub fn choose(&mut self) -> io::Result<Choice> {
+        let mut terminal = ratatui::init();
+        let choice = self.until_closed(&mut terminal);
+        ratatui::restore();
+        choice
+    }
+
+    /// What I chose failed, for this reason, which it says when it is there [again](Self::choose).
+    pub fn failed(&mut self, reason: String) {
+        self.picker.failed(reason);
+    }
+
+    fn until_closed(&mut self, terminal: &mut DefaultTerminal) -> io::Result<Choice> {
         loop {
-            while let Ok(input) = inputs.try_recv() {
+            while let Ok(input) = self.inputs.try_recv() {
                 if let Some(choice) = self.take(input) {
                     return Ok(choice);
                 }

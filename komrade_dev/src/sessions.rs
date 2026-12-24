@@ -48,6 +48,7 @@ impl DevSessions {
             place: Place::Free,
             directory: "/dev/null/notes".into(),
             started_by: StartedBy::NotKnown,
+            is_shell: true,
             attached: true,
             windows: vec![Window {
                 index: 0,

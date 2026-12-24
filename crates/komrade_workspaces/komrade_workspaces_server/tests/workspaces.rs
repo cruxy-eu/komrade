@@ -10,7 +10,9 @@ use komrade_control_api::{RunId, StreamMessage};
 use komrade_control_client::{
     ControlClient, ControlClientConfiguration, SendError, SubjectStreamError,
 };
-use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
+use komrade_control_server::{
+    ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer,
+};
 use komrade_kernel::{BranchName, MachineName, RemoteUrl, SessionId, WorkspaceAddress};
 use komrade_workspaces::{
     self as core, BranchNaming, BuildDirectoriesError, Checkouts, CloneToRemove, EnrollError,
@@ -24,8 +26,8 @@ use komrade_workspaces_client::{
     BuildDirectoriesStream, BuildSizes, CleanBuildDirectories, CleanBuildDirectoriesError, Consent,
     EndWorkspaceError, FactoryStatus, ForgetWorkspace, MergedAt, MergedWorktree, Placement,
     RemoveClone, RemoveWorkspace, RemoveWorktree, SessionThere, StartWorkspace,
-    StartWorkspaceError, ToGiveUp, Tree, UnfinishedWork, WorkToLose, Workspace, WorkspacesClient,
-    WorktreeKind,
+    StartWorkspaceError, ToGiveUp, Tree, TreeSearch, UnfinishedWork, WorkToLose, Workspace,
+    WorkspacesClient, WorktreeKind,
 };
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 use tempfile::TempDir;
@@ -1485,4 +1487,59 @@ async fn what_is_in_no_factory_is_looked_for_once_until_somebody_looks() {
 
     daemon.workspaces.followed_elsewhere(1);
     looked_more_than(2).await;
+}
+
+/// What a follower is told first, and the tree once the search that this begins has ended.
+async fn first_and_then(daemon: &Daemon) -> (Tree, Tree) {
+    let mut stream = daemon.client.follow().await.expect("followed");
+    let StreamMessage::Snapshot(first) = stream.next().await.expect("a snapshot") else {
+        panic!("a stream begins with a snapshot");
+    };
+    let mut tree = first.state.clone();
+    let ends = async {
+        while tree.search != TreeSearch::Done {
+            let message = stream.next().await.expect("the stream goes on");
+            if let StreamMessage::Change(change) = message {
+                tree.apply(change.change);
+            }
+        }
+    };
+    let ended = tokio::time::timeout(LONG_ENOUGH, ends).await;
+    ended.expect("the search ends");
+    (first.state, tree)
+}
+
+#[tokio::test]
+async fn the_first_list_after_a_rest_says_that_it_is_searched_again_and_then_what_was_found() {
+    let in_none = |path: &str| core::OutsideWorktree {
+        worktree: of_the_platform(path, "notes", core::WorktreeKind::Clone),
+        project: None,
+    };
+    let machine = Machine::default();
+    machine.outside.hold(vec![in_none("/git/old")]);
+    let daemon = Daemon::on(Arc::new(machine), vec![]);
+    // Nobody follows: whoever does begins a search.
+    let searched = async {
+        while daemon
+            .workspaces
+            .snapshot()
+            .await
+            .expect("a tree")
+            .state
+            .search
+            != TreeSearch::Done
+        {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    let searched = tokio::time::timeout(LONG_ENOUGH, searched).await;
+    searched.expect("the first search ends");
+    daemon.machine.outside.hold(vec![in_none("/git/new")]);
+
+    let (first, then) = first_and_then(&daemon).await;
+
+    assert_eq!(first.search, TreeSearch::Again);
+    assert_eq!(first.outside[0].worktree.path, Path::new("/git/old"));
+    assert_eq!(then.outside.len(), 1);
+    assert_eq!(then.outside[0].worktree.path, Path::new("/git/new"));
 }

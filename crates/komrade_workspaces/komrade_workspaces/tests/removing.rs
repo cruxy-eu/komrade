@@ -10,9 +10,10 @@ use komrade_workspaces::{
     FindOutsideError, ForgetWorkspaceError, FoundCheckouts, FoundWorktree, HeadAt, HeldBack,
     HubFactory, IfWorkIsLost, InProject, Input, KeptWorkspaces, LeftInError, MergedAt, Nested,
     Occupant, Output, OutsideWorktree, Placement, ReadOccupantsError, ReadWorktreeError,
-    RemoveCheckoutError, RemoveWorktreeError, Removed, Request, RequestId, UnreadableWorkspace,
-    VacateError, WhatToRemove, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
-    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToRemove,
+    RemoveCheckoutError, RemoveWorktreeError, Removed, Request, RequestId, TreeSearch,
+    UnreadableWorkspace, VacateError, WhatToRemove, WorkAt, WorkToLose, Workspace, WorkspaceDir,
+    WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
+    WorktreeToRemove,
 };
 
 const ID: RequestId = RequestId::new(1);
@@ -1305,4 +1306,51 @@ fn what_was_in_a_factory_from_the_start_is_never_listed_in_none() {
     hears(&mut hub, Input::OutsideFound { found });
 
     assert_eq!(hub.outside().count(), 0);
+}
+
+#[test]
+fn a_tree_says_that_it_is_not_whole_until_the_first_search_of_everything_ended() {
+    let mut hub = Workspaces::new(laptop(), BranchNaming::default()).looking_outside();
+    assert_eq!(hub.tree().search, TreeSearch::First);
+
+    hears(&mut hub, stated());
+    let loaded = Ok(KeptWorkspaces::default());
+    let factory = kp();
+    hears(&mut hub, Input::Loaded { factory, loaded });
+    let found = Ok(vec![outside()]);
+    hears(&mut hub, Input::OutsideFound { found });
+    assert_eq!(hub.tree().search, TreeSearch::First);
+    hears(&mut hub, search_found());
+
+    assert_eq!(hub.tree().search, TreeSearch::Done);
+    hears(&mut hub, stated_with_notes());
+    assert_eq!(hub.tree().search, TreeSearch::First, "nobody saw `notes`");
+}
+
+#[test]
+fn whoever_begins_to_look_has_everything_searched_and_the_tree_says_so_meanwhile() {
+    let mut hub = hub_that_looks_outside();
+
+    let looked = hears(&mut hub, Input::LookedAt);
+
+    assert!(looked.contains(&Output::SearchOutside));
+    assert!(
+        looked
+            .iter()
+            .any(|output| matches!(output, Output::Search { .. }))
+    );
+    assert_eq!(hub.tree().search, TreeSearch::Again);
+    assert_eq!(hub.outside().count(), 1, "what was known stays");
+    hears(&mut hub, search_found());
+    assert_eq!(hub.tree().search, TreeSearch::Again);
+    hears(&mut hub, Input::OutsideFound { found: Ok(vec![]) });
+    assert_eq!(hub.tree().search, TreeSearch::Done);
+
+    let due = hears(&mut hub, Input::OutsideDue);
+    assert_eq!(due, [Output::SearchOutside]);
+    assert_eq!(
+        hub.tree().search,
+        TreeSearch::Done,
+        "that one is for nobody"
+    );
 }

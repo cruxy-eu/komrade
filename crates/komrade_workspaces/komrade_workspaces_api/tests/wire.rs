@@ -8,9 +8,9 @@ use komrade_workspaces_api::{
     FirstSession, Folder, ForgetWorkspace, ForgetWorkspaceError, InProject, LeftBehind, Lobby,
     MergedAt, MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Placement,
     RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed, SessionThere,
-    StartWorkspace, StartWorkspaceError, ToGiveUp, Tree, TreeChange, Unfinished, UnfinishedWork,
-    Unknown, UnreadableWorkspace, WorkToLose, Workspace, WorkspaceRepository, WorkspacesOperation,
-    Worktree, WorktreeKind,
+    StartWorkspace, StartWorkspaceError, ToGiveUp, Tree, TreeChange, TreeSearch, Unfinished,
+    UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose, Workspace, WorkspaceRepository,
+    WorkspacesOperation, Worktree, WorktreeKind,
 };
 use serde_json::json;
 
@@ -112,6 +112,7 @@ fn the_tree_is_its_factories_with_their_folders_and_what_is_outside() {
                 project: None,
             },
         ],
+        search: TreeSearch::Done,
     };
 
     let written = serde_json::to_value(&tree).expect("written");
@@ -275,6 +276,7 @@ fn the_changes_to_a_later_tree_make_it() {
             factory("robin", FactoryStatus::Ready, Contents::default()),
         ],
         outside: vec![],
+        search: TreeSearch::First,
     };
     let later = Tree {
         factories: vec![
@@ -283,6 +285,7 @@ fn the_changes_to_a_later_tree_make_it() {
             factory("robin", FactoryStatus::Ready, Contents::default()),
         ],
         outside: vec![outside("/git/notes", None)],
+        search: TreeSearch::Done,
     };
 
     let changes = earlier.changes_to(&later);
@@ -291,7 +294,13 @@ fn the_changes_to_a_later_tree_make_it() {
         changed.apply(change);
     }
 
-    assert_eq!(changes.len(), 4);
+    assert_eq!(changes.len(), 5);
+    let done = TreeChange::SearchChanged {
+        search: TreeSearch::Done,
+    };
+    assert_eq!(changes.last(), Some(&done), "after everything found");
+    let written = json!({ "change": "search-changed", "search": "done" });
+    assert_eq!(serde_json::to_value(&done).expect("written"), written);
     assert_eq!(changed, later);
     assert_eq!(later.changes_to(&later), []);
 }

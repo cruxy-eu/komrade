@@ -374,6 +374,8 @@ pub struct FoundTerminal {
     /// Whose its directory is. One in no workspace and in no home of a Komrade is [`Place::Free`].
     pub place: Place,
     pub started_by: StartedBy,
+    /// Whether it is the shell that is opened in its directory ([`Request::OpenShell`]).
+    pub is_shell: bool,
     pub attached: bool,
     pub windows: Vec<TerminalWindow>,
 }
@@ -841,11 +843,25 @@ impl Sessions {
                 directory: terminal.directory.clone(),
                 place: self.place_at(&terminal.directory),
                 started_by: terminal.started_by,
+                is_shell: self
+                    .shell_in(live, &terminal.directory)
+                    .is_some_and(|(shell, _)| shell == name),
                 attached: terminal.attached,
                 windows: terminal.windows.clone(),
             })
             .collect();
         Some(found)
+    }
+
+    /// The shell of `directory`, when one runs there: the one that is marked as that, and else the one last used.
+    fn shell_in<'a>(
+        &self,
+        live: &'a BTreeMap<TerminalName, LiveTerminal>,
+        directory: &Path,
+    ) -> Option<(&'a TerminalName, &'a LiveTerminal)> {
+        live.iter()
+            .filter(|(name, terminal)| terminal.directory == directory && self.is_no_session(name))
+            .max_by_key(|(_, terminal)| (terminal.is_marked, terminal.last_active))
     }
 
     /// Whose `directory` is: that of the nearest directory above it, or itself, that was stated.
@@ -1050,11 +1066,7 @@ impl Sessions {
                 OpenShellError::TerminalsNotListed { reason },
             )));
         };
-        let running = live
-            .iter()
-            .filter(|(name, terminal)| terminal.directory == directory && self.is_no_session(name))
-            .max_by_key(|(_, terminal)| (terminal.is_marked, terminal.last_active));
-        let (opened, start) = match running {
+        let (opened, start) = match self.shell_in(live, &directory) {
             Some((name, _)) => {
                 let terminal = name.clone();
                 (OpenedShell::Ran { terminal }, None)

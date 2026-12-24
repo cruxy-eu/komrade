@@ -565,6 +565,7 @@ fn list() -> SessionList {
             },
             directory: "/home/tom/yuri".into(),
             started_by: StartedBy::NotKnown,
+            is_shell: false,
             attached: true,
             windows: vec![Window {
                 index: 1,
@@ -613,6 +614,7 @@ fn the_list_says_where_each_session_lives_what_it_is_called_and_how_its_terminal
     );
     let shell = Terminal {
         started_by: StartedBy::Komrade,
+        is_shell: false,
         windows: Vec::new(),
         ..list().terminals.remove(0)
     };

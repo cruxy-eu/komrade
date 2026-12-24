@@ -133,8 +133,6 @@ struct FollowedTree {
     is_followed: AtomicBool,
     /// Whether somebody follows the rows that another feature makes of it.
     is_followed_elsewhere: AtomicBool,
-    /// Says that somebody began to follow the tree.
-    began: Nudge,
 }
 
 impl FollowedTree {
@@ -164,6 +162,8 @@ enum Message {
     FactoriesStated(Vec<HubFactory>),
     FactoryRemoved(FactoryName),
     SearchDue,
+    /// Somebody began to follow the tree.
+    LookedAt,
     /// Somebody else says that a search is due, also when one runs. Nothing is measured for it.
     SearchNow,
     /// The same of the worktrees in no factory alone.
@@ -262,7 +262,7 @@ impl WorkspacesServer {
             followed: Arc::clone(&followed),
         };
         let every = context.search_outside_every();
-        background.spawn(run(searches, followed.began.clone(), every));
+        background.spawn(run(searches, Nudge::new(), every));
         let task = Task {
             workspaces: Workspaces::new(this_machine, context.branch_naming()).looking_outside(),
             context: Arc::new(context),
@@ -432,7 +432,8 @@ impl FeatureServer for WorkspacesServer {
             .is_followed
             .swap(followers > 0, Ordering::SeqCst);
         if followers > 0 && !was_followed {
-            self.followed.began.nudge();
+            // It is taken before the snapshot that this follower is given, which so says that it is searched again.
+            let _ = self.messages.send(Message::LookedAt);
         }
     }
 }
@@ -533,6 +534,7 @@ where
                 self.sizes.measure_again();
                 self.measure_next();
             }
+            Message::LookedAt => self.take(Input::LookedAt),
             Message::SearchNow => self.take(Input::SearchNow),
             Message::SearchOutsideDue => self.take(Input::OutsideDue),
             Message::SearchOutsideNow => self.take(Input::OutsideNow),

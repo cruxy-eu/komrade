@@ -85,7 +85,7 @@ pub async fn workspace_adopt(args: WorkspaceAdoptArgs) -> Result<(), CmdError> {
     let path = worktree_around(&args.path)?;
     let daemon = ControlPlane::at(args.daemon)?;
     let adopted = daemon
-        .workspaces()
+        .patient_workspaces()
         .adopt_worktree(AdoptWorktree { path, name })
         .await
         .map_err(|error| daemon.unsent(&error))?;
@@ -174,7 +174,7 @@ async fn end(
 pub async fn workspace_forget(args: WorkspaceForgetArgs) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(args.daemon)?;
     let forgotten = daemon
-        .workspaces()
+        .patient_workspaces()
         .forget_workspace(ForgetWorkspace {
             workspace: args.workspace,
         })
