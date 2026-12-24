@@ -189,12 +189,17 @@ impl Workspaces {
         outputs
     }
 
-    /// Searches every directory that is not being searched.
-    pub(super) fn search_all(&mut self) -> Vec<Output> {
+    /// Searches every directory of a factory that is not being searched.
+    pub(super) fn search_factories(&mut self) -> Vec<Output> {
         let directories = self.searched().into_iter();
-        let mut outputs: Vec<_> = directories
+        directories
             .filter_map(|directory| self.search(directory))
-            .collect();
+            .collect()
+    }
+
+    /// Searches those, and looks for the worktrees in no factory, unless that is being done.
+    pub(super) fn search_all(&mut self) -> Vec<Output> {
+        let mut outputs = self.search_factories();
         outputs.extend(self.search_outside());
         outputs
     }

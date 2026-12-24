@@ -21,7 +21,7 @@ use komrade_workspaces_api::Workspaces;
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 use tokio::sync::watch;
 
-use crate::checkouts::WorkspaceRows;
+use crate::checkouts::{Attention, WorkspaceRows};
 use crate::projects::InProjectsAndSessions;
 use crate::repo_codes::RepoCodesFile;
 use crate::sessions::MachineSessions;
@@ -221,11 +221,13 @@ impl Control {
                 self.run,
             );
             tokio::spawn(put_workspaces_on_bus(events, bus));
+            let workspaces = self.mounted.workspaces.get_or_init(|| workspaces).clone();
             if let Some(rows) = self.mounted.rows.get() {
                 let mounted = Arc::downgrade(&self.mounted);
-                tokio::spawn(search_when_asked(rows.searches(), mounted));
+                tokio::spawn(search_when_asked(rows.searches(), Weak::clone(&mounted)));
+                tokio::spawn(tell_who_looks(rows.attention(), mounted));
             }
-            self.mounted.workspaces.get_or_init(|| workspaces).clone()
+            workspaces
         } else {
             tracing::error!(
                 "the workspaces do not run: which factories there are is not known, because the fleet does not run"
@@ -447,6 +449,26 @@ async fn search_when_asked(mut searches: watch::Receiver<()>, mounted: Weak<Moun
         };
         if let Some(workspaces) = mounted.workspaces.get() {
             workspaces.search_now();
+        }
+    }
+}
+
+/// Tells the workspaces whether anybody looks at the rows, until either is gone.
+async fn tell_who_looks(mut attention: watch::Receiver<Attention>, mounted: Weak<Mounted>) {
+    loop {
+        let followers = match *attention.borrow_and_update() {
+            Attention::Someone => 1,
+            Attention::Nobody => 0,
+        };
+        let Some(mounted) = mounted.upgrade() else {
+            return;
+        };
+        if let Some(workspaces) = mounted.workspaces.get() {
+            workspaces.followed_elsewhere(followers);
+        }
+        drop(mounted);
+        if attention.changed().await.is_err() {
+            return;
         }
     }
 }

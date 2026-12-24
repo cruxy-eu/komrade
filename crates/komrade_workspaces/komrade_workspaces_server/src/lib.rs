@@ -126,12 +126,21 @@ pub struct WorkspacesServer {
     followed: Arc<FollowedTree>,
 }
 
-/// Whether somebody follows the tree, for as long as which the worktrees in no factory are looked for more often.
+/// Whether somebody follows the tree, or what is made of it. The worktrees in no factory are looked for only then, and
+/// more often for the tree itself.
 #[derive(Default)]
 struct FollowedTree {
     is_followed: AtomicBool,
-    /// Says that somebody began to.
+    /// Whether somebody follows the rows that another feature makes of it.
+    is_followed_elsewhere: AtomicBool,
+    /// Says that somebody began to follow the tree.
     began: Nudge,
+}
+
+impl FollowedTree {
+    fn is_looked_at(&self) -> bool {
+        self.is_followed.load(Ordering::SeqCst) || self.is_followed_elsewhere.load(Ordering::SeqCst)
+    }
 }
 
 /// What the workspaces tell without being asked, in the order in which it happened.
@@ -185,15 +194,20 @@ enum Done {
     ),
 }
 
-/// Tells the task that a search is due, for as long as somebody holds the workspaces.
+/// Tells the task that a search is due, for as long as somebody holds the workspaces: of the factories, and of what is in
+/// none while somebody looks.
 struct Searches {
     messages: mpsc::WeakUnboundedSender<Message>,
+    followed: Arc<FollowedTree>,
 }
 
 impl Controller for Searches {
     async fn reconcile_all(&self) {
         if let Some(messages) = self.messages.upgrade() {
             let _ = messages.send(Message::SearchDue);
+            if self.followed.is_looked_at() {
+                let _ = messages.send(Message::SearchOutsideDue);
+            }
         }
     }
 }
@@ -236,12 +250,13 @@ impl WorkspacesServer {
         let (emitted, events) = mpsc::unbounded_channel();
         let publisher = Arc::new(Publisher::new());
         let sizes = Arc::new(SubjectPublisher::new());
+        let followed = Arc::new(FollowedTree::default());
         let searches = Searches {
             messages: messages.downgrade(),
+            followed: Arc::clone(&followed),
         };
         let mut background = JoinSet::new();
         background.spawn(run(searches, Nudge::new(), context.search_every()));
-        let followed = Arc::new(FollowedTree::default());
         let searches = SearchesOutside {
             messages: messages.downgrade(),
             followed: Arc::clone(&followed),
@@ -328,9 +343,22 @@ impl WorkspacesServer {
         let _ = self.messages.send(Message::SearchNow);
     }
 
-    /// Looks for the worktrees in no factory now, as [`search_now`](Self::search_now) does for the others.
+    /// Looks for the worktrees in no factory now, as [`search_now`](Self::search_now) does for the others, while somebody
+    /// looks at them. Whoever begins to has them looked for anyway.
     pub fn search_outside_now(&self) {
-        let _ = self.messages.send(Message::SearchOutsideNow);
+        if self.followed.is_looked_at() {
+            let _ = self.messages.send(Message::SearchOutsideNow);
+        }
+    }
+
+    /// So many follow the rows that are made of the tree, who do not follow the tree itself. The worktrees in no factory
+    /// are looked for as the first of them begins.
+    pub fn followed_elsewhere(&self, followers: usize) {
+        let is_followed = &self.followed.is_followed_elsewhere;
+        let was_followed = is_followed.swap(followers > 0, Ordering::SeqCst);
+        if followers > 0 && !was_followed {
+            let _ = self.messages.send(Message::SearchOutsideNow);
+        }
     }
 }
 

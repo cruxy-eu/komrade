@@ -982,7 +982,7 @@ impl Workspaces {
                 self.outside.outdate();
                 self.search_outside().into_iter().collect()
             }
-            Input::SearchDue => self.search_all(),
+            Input::SearchDue => self.search_factories(),
             Input::SearchNow => {
                 self.outdate_all();
                 self.search_all()

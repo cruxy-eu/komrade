@@ -79,7 +79,7 @@ const TRY_AGAIN: ExponentialBuilder = ExponentialBuilder::new()
 
 /// Whether anybody looks at the rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Attention {
+pub(crate) enum Attention {
     Nobody,
     Someone,
 }
@@ -90,6 +90,7 @@ pub struct WorkspaceRows {
     tree: watch::Sender<Arc<Tree>>,
     sessions: watch::Sender<()>,
     searches: watch::Receiver<()>,
+    attention: watch::Receiver<Attention>,
 }
 
 impl WorkspaceRows {
@@ -107,16 +108,23 @@ impl WorkspaceRows {
         self.searches.clone()
     }
 
+    /// Hears whether anybody looks at the rows.
+    pub(crate) fn attention(&self) -> watch::Receiver<Attention> {
+        self.attention.clone()
+    }
+
     /// One that no source of rows reads, with what it was last told of the workspaces and of the sessions.
     #[cfg(test)]
     pub(crate) fn told() -> (Self, watch::Receiver<Arc<Tree>>, watch::Receiver<()>) {
         let (tree, told) = watch::channel(Arc::default());
         let (sessions, changed) = watch::channel(());
         let (_, searches) = watch::channel(());
+        let (_, attention) = watch::channel(Attention::Nobody);
         let rows = Self {
             tree,
             sessions,
             searches,
+            attention,
         };
         (rows, told, changed)
     }
@@ -218,6 +226,7 @@ impl CheckoutReporter {
                 tree,
                 sessions,
                 searches: searches_due,
+                attention: looks.clone(),
             },
             attention,
             asked,

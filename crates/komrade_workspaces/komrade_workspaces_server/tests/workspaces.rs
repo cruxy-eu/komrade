@@ -202,6 +202,8 @@ struct Machine {
     asked: Mutex<Vec<core::BranchAt>>,
     /// How long that may take, when not as long as it may in any daemon.
     occupants_within: Option<Duration>,
+    /// How often it was looked for what is in no factory.
+    looked_outside: Mutex<usize>,
     /// How often its daemon looks for what is in no factory, while the tree is followed.
     search_outside_every: Option<Duration>,
     /// How often its daemon searches, when not as often as any does.
@@ -287,6 +289,7 @@ struct Outside(Arc<Machine>);
 
 impl core::OutsideFactories for Outside {
     async fn find(&self) -> Result<Vec<core::OutsideWorktree>, core::FindOutsideError> {
+        *held(&self.0.looked_outside) += 1;
         self.0.outside.find().await
     }
 }
@@ -1455,4 +1458,31 @@ async fn what_somebody_made_in_no_factory_is_seen_while_the_tree_is_followed() {
 
     made.await.expect("it was made");
     assert_eq!(tree.outside[0].project, None);
+}
+
+#[tokio::test]
+async fn what_is_in_no_factory_is_looked_for_once_until_somebody_looks() {
+    let machine = Machine {
+        search_every: Some(Duration::from_millis(5)),
+        ..Machine::default()
+    };
+    let daemon = Daemon::on(Arc::new(machine), vec![]);
+    let looked = || *held(&daemon.machine.looked_outside);
+    let looked_more_than = async |times: usize| {
+        let looking = async {
+            while looked() <= times {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        let looking = tokio::time::timeout(Duration::from_secs(10), looking).await;
+        looking.expect("it is looked for");
+    };
+
+    looked_more_than(0).await;
+    daemon.workspaces.search_outside_now();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(looked(), 1, "only as the daemon starts");
+
+    daemon.workspaces.followed_elsewhere(1);
+    looked_more_than(2).await;
 }
