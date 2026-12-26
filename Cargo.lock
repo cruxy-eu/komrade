@@ -6843,6 +6843,7 @@ dependencies = [
 name = "komrade_workspaces_git"
 version = "0.1.0"
 dependencies = [
+ "backon",
  "komrade_git",
  "komrade_kernel",
  "komrade_workspaces",

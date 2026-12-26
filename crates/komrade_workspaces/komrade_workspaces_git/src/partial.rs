@@ -130,6 +130,10 @@ fn remove(directory: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use backon::{BlockingRetryable, ConstantBuilder};
+
     use super::*;
 
     #[test]
@@ -186,9 +190,21 @@ mod tests {
         remove_leftovers(factory.path());
         let while_it_runs = directory.exists();
         orphan.kill().await.expect("it ends");
-        remove_leftovers(factory.path());
+        // A process that another test started before the lock was dropped here has a copy of it too, until it runs its
+        // program. Unlocking would take the lock from the orphan as well, so the cleanup is tried until that one let go.
+        let cleaned_up = || {
+            remove_leftovers(factory.path());
+            if directory.exists() {
+                Err("it is still there")
+            } else {
+                Ok(())
+            }
+        };
+        let until_let_go = ConstantBuilder::new()
+            .with_delay(Duration::from_millis(10))
+            .with_max_times(500);
 
         assert!(while_it_runs);
-        assert!(!directory.exists());
+        assert_eq!(cleaned_up.retry(until_let_go).call(), Ok(()));
     }
 }

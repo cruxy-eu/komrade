@@ -17,4 +17,5 @@ tokio = { workspace = true, features = ["fs", "process", "rt", "time"] }
 tracing.workspace = true
 
 [dev-dependencies]
+backon.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
