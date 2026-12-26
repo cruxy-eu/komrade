@@ -4,9 +4,9 @@ use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq::hq::{Command, Effect, Event, Hq, Input, Routed, fixtures, route};
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeOptions, ChangeView, DiffScope, FileTree,
-    Subject,
+    Subject, TreeRow,
 };
-use komrade_hq_inbox::{DisplayOptions, Filter, InboxCommand, InboxEvent, SelectedRow};
+use komrade_hq_inbox::{DisplayOptions, InboxCommand, InboxEvent, SelectedRow};
 use komrade_hq_shell::{
     ChangeRef, Connection, FilePath, Focus, Refreshing, Refusal, RowId, SelectedBy, ShellCommand,
     ShellInput, Timestamp, ToastCommand, UnreadCounts,
@@ -20,19 +20,9 @@ fn noon() -> Timestamp {
     "2026-01-01T12:00:00Z".parse().unwrap()
 }
 
-/// A window that lists `All`: the scenarios are about rows whatever I read of them.
-fn listing_all() -> Hq {
-    let mut hq = Hq::new();
-    let all = InboxCommand::Show {
-        filter: Filter::All,
-    };
-    hq.handle(Input::Command(Command::Inbox(all)), morning());
-    hq
-}
-
-/// A window over the fixtures, listing `All`: their inbox, and what the changes of its rows hold.
+/// A window over the fixtures: their inbox, and what the changes of its rows hold.
 fn over_the_fixtures() -> Hq {
-    let mut hq = listing_all();
+    let mut hq = Hq::new();
     hq.handle(Input::Review(fixtures::snapshot()), morning());
     for said in fixtures::changes() {
         hq.handle(said, morning());
@@ -71,6 +61,19 @@ fn at(hq: &Hq) -> String {
         }
         other => panic!("the files of the selected row, and not {other:?}"),
     }
+}
+
+/// The path of the last file of the selected row.
+fn last_file(hq: &Hq) -> FilePath {
+    let ChangeView::Files(files) = hq.view().change else {
+        panic!("the files of the selected row");
+    };
+    let mut rows = files.tree.rows.iter().rev();
+    let last = rows.find_map(|row| match row {
+        TreeRow::File(file) => Some(file.path.clone()),
+        TreeRow::Folder(_) => None,
+    });
+    last.expect("the change has a file")
 }
 
 fn caps(hq: &Hq) -> Vec<&'static str> {
@@ -237,14 +240,18 @@ fn command_1_hides_and_shows_the_file_tree_and_option_f_does_nothing() {
 }
 
 #[test]
-fn a_window_that_opens_follows_review_and_refreshes_when_it_comes_to_the_front_while_live() {
+fn a_window_that_opens_follows_review_and_the_sessions_and_refreshes_when_it_comes_to_the_front_while_live()
+ {
     let mut hq = Hq::new();
 
     assert_eq!(
         hq.handle(Input::WindowOpened, morning()),
-        [Effect::Follow {
-            unread: UnreadCounts::Pushed
-        }]
+        [
+            Effect::Follow {
+                unread: UnreadCounts::Pushed
+            },
+            Effect::FollowSessions,
+        ]
     );
     assert_eq!(hq.handle(Input::WindowActivated, morning()), []);
     assert_eq!(hq.view().connection, Connection::Connecting);
@@ -311,7 +318,7 @@ fn every_pull_request_of_the_fixtures_has_files_that_read_and_no_other_row_has()
 
 #[test]
 fn the_tasks_look_at_the_change_of_the_selected_row_and_at_none_when_no_row_is_selected() {
-    let mut hq = listing_all();
+    let mut hq = Hq::new();
     let changes = komrade_hq_inbox::fixtures::changes();
     let named = |branch: &str| {
         changes
@@ -419,7 +426,8 @@ fn another_row_opens_on_its_own_first_file_and_so_does_the_first_one_again() {
     let mut hq = over_the_fixtures();
     in_the_inbox(&mut hq, InboxCommand::NextRow);
     let first_file = at(&hq);
-    in_the_change(&mut hq, ChangeCommand::NextFile);
+    let path = last_file(&hq);
+    in_the_change(&mut hq, ChangeCommand::SelectFile { path });
     assert_ne!(at(&hq), first_file);
 
     in_the_inbox(&mut hq, InboxCommand::NextRow);
@@ -435,10 +443,6 @@ fn a_key_runs_the_command_of_the_feature_that_binds_it_and_is_text_in_the_search
     assert_eq!(
         hq.command_for("j"),
         Some(Command::Inbox(InboxCommand::NextRow))
-    );
-    assert_eq!(
-        hq.command_for("n"),
-        Some(Command::Change(ChangeCommand::NextFile))
     );
     assert_eq!(
         hq.command_for("x"),
@@ -460,6 +464,40 @@ fn a_key_runs_the_command_of_the_feature_that_binds_it_and_is_text_in_the_search
 }
 
 #[test]
+fn the_sessions_say_what_each_session_of_the_list_is_and_their_stream_is_followed_again() {
+    let mut hq = over_the_fixtures();
+    let said = Input::Sessions(fixtures::sessions_at(morning()));
+
+    assert_eq!(hq.handle(said, morning()), []);
+
+    let tiles = hq.view().inbox.groups.iter().flat_map(|it| it.tiles());
+    let sessions: Vec<_> = tiles.flat_map(|tile| &tile.sessions).collect();
+    assert!(!sessions.is_empty());
+    for session in sessions {
+        assert!(session.terminal.is_some(), "`{}` is known", session.name);
+    }
+    let refused = Input::SessionsRefused(Refusal::NotServed);
+    assert_eq!(hq.handle(refused, noon()), []);
+    assert_eq!(
+        hq.view().connection,
+        Connection::Live,
+        "review is as it was"
+    );
+    assert_eq!(
+        hq.handle(Input::SessionsEnded, noon()),
+        [Effect::FollowSessions]
+    );
+    let view = hq.view();
+    assert_eq!(view.sessions_connection, Connection::Connecting);
+    assert_eq!(view.sessions_as_of, Some(morning()));
+    let mut tiles = view.inbox.groups.iter().flat_map(|it| it.tiles());
+    assert!(
+        tiles.all(|tile| tile.sessions.is_empty()),
+        "nobody says how they stand"
+    );
+}
+
+#[test]
 fn choosing_the_session_of_a_row_asks_the_tasks_to_open_it() {
     let session = komrade_kernel::SessionId::from("a1b2c3d4");
 
@@ -472,14 +510,16 @@ fn choosing_the_session_of_a_row_asks_the_tasks_to_open_it() {
 #[test]
 fn t_on_a_row_with_a_session_opens_that_session() {
     let mut hq = over_the_fixtures();
+    let sessions = Input::Sessions(fixtures::sessions_at(morning()));
+    hq.handle(sessions, morning());
     let in_session = hq
         .view()
         .inbox
         .groups
         .iter()
         .flat_map(|group| group.tiles())
-        .find(|row| row.session.is_some())
-        .map(|row| (row.id.clone(), row.session.as_ref().map(|it| it.id.clone())))
+        .find(|row| !row.sessions.is_empty())
+        .map(|row| (row.id.clone(), row.sessions.first().map(|it| it.id.clone())))
         .expect("a row of the fixtures has a session");
     let (row, session) = in_session;
     hq.handle(
@@ -530,7 +570,7 @@ fn the_hints_name_the_keys_that_move_before_the_keys_that_act() {
     in_the_inbox(&mut hq, InboxCommand::NextRow);
     assert_eq!(
         caps(&hq),
-        ["J", "K", "N", "P", "/", "X", "⌘1", "⌥A", "⌘+", "⌘−", "⌘R"]
+        ["J", "K", "/", "X", "⌘1", "⌥A", "⌘+", "⌘−", "⌘R"]
     );
 
     in_the_inbox(&mut hq, InboxCommand::OpenSearch);
@@ -546,7 +586,7 @@ fn the_hints_name_the_keys_that_move_before_the_keys_that_act() {
     assert_eq!(
         caps(&hq),
         [
-            "J", "K", "N", "P", "/", "esc", "X", "⇧X", "⌘1", "⌥A", "⌘+", "⌘−", "⌘R"
+            "J", "K", "/", "esc", "X", "⇧X", "⌘1", "⌥A", "⌘+", "⌘−", "⌘R"
         ]
     );
 }

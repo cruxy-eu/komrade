@@ -12,6 +12,8 @@ pub enum Icon {
     Check,
     Failed,
     Running,
+    /// A pull request that has no checks.
+    NoChecks,
     Session,
     Branch,
     Stack,
@@ -28,7 +30,7 @@ pub enum Icon {
 }
 
 /// Every icon, with the path it is asked for by and what it draws.
-const ICONS: [(Icon, &str, &[u8]); 15] = [
+const ICONS: [(Icon, &str, &[u8]); 16] = [
     (
         Icon::PullRequest,
         "icons/pull-request.svg",
@@ -53,6 +55,11 @@ const ICONS: [(Icon, &str, &[u8]); 15] = [
         Icon::Running,
         "icons/running.svg",
         include_bytes!("../assets/icons/running.svg"),
+    ),
+    (
+        Icon::NoChecks,
+        "icons/no-checks.svg",
+        include_bytes!("../assets/icons/no-checks.svg"),
     ),
     (
         Icon::Session,

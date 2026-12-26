@@ -56,15 +56,15 @@ mod mac {
         #[arg(long, value_name = "LAYOUT", requires = "screenshot", value_parser = style)]
         diff: Option<komrade_hq_change::DiffStyle>,
 
-        /// Which items the inbox lists before the window is drawn: `unread` or `all`
+        /// Which workspaces the list has before the window is drawn: `inbox`, the ones that need me, or `all`
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "ITEMS", requires = "screenshot", value_parser = filter)]
         inbox: Option<komrade_hq_inbox::Filter>,
 
-        /// Collapse this folder of the inbox before the window is drawn: `platform/0.19`, the factory and its path
+        /// Collapse this heading of the list before the window is drawn: `platform`, or `platform/0.19` with folders
         #[cfg(feature = "screenshot")]
-        #[arg(long, value_name = "FOLDER", requires = "screenshot", value_parser = folder)]
-        collapse: Option<komrade_hq_inbox::FolderId>,
+        #[arg(long, value_name = "HEADING", requires = "screenshot", value_parser = heading)]
+        collapse: Option<komrade_hq_inbox::HeadingId>,
 
         /// Open the menu of Display options before the window is drawn
         #[cfg(feature = "screenshot")]
@@ -108,9 +108,9 @@ mod mac {
     #[cfg(feature = "screenshot")]
     fn filter(written: &str) -> Result<komrade_hq_inbox::Filter, String> {
         match written {
-            "unread" => Ok(komrade_hq_inbox::Filter::Unread),
+            "inbox" => Ok(komrade_hq_inbox::Filter::Inbox),
             "all" => Ok(komrade_hq_inbox::Filter::All),
-            _ => Err(format!("`{written}` is no view, as `unread` and `all` are")),
+            _ => Err(format!("`{written}` is no view, as `inbox` and `all` are")),
         }
     }
 
@@ -127,16 +127,13 @@ mod mac {
     }
 
     #[cfg(feature = "screenshot")]
-    fn folder(written: &str) -> Result<komrade_hq_inbox::FolderId, String> {
+    fn heading(written: &str) -> Result<komrade_hq_inbox::HeadingId, String> {
         let mut names = written.split('/').map(str::to_owned);
-        let factory = names.next().unwrap_or_default();
-        let path: Vec<String> = names.collect();
-        if path.is_empty() {
-            return Err(format!("`{written}` is no folder, as `platform/0.19` is"));
-        }
-        Ok(komrade_hq_inbox::FolderId {
+        let factory = names.next().filter(|factory| !factory.is_empty());
+        let factory = factory.ok_or_else(|| format!("`{written}` is no heading"))?;
+        Ok(komrade_hq_inbox::HeadingId {
             group: format!("factory:{factory}"),
-            path,
+            path: names.collect(),
         })
     }
 
@@ -220,7 +217,7 @@ mod mac {
                 .then_some(Command::Inbox(InboxCommand::ToggleDisplayOptions));
             let collapsed = args
                 .collapse
-                .map(|folder| Command::Inbox(InboxCommand::ToggleFolder { folder }));
+                .map(|heading| Command::Inbox(InboxCommand::ToggleHeading { heading }));
             let commands = shown
                 .into_iter()
                 .chain(collapsed)

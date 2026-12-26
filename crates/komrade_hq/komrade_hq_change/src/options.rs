@@ -22,11 +22,11 @@ impl FileTree {
 /// Which files the code shows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DiffScope {
-    /// The diff of the file I am at, alone: `N` and `P` go to another.
+    /// The diff of the file I am at, alone: a click in the file tree goes to another.
     #[default]
     OneFile,
     /// The diff of every file, one after the other in one scroll, each under its own head, as a forge shows a
-    /// pull request: `N` and `P` scroll to another.
+    /// pull request: a click in the file tree scrolls to another.
     AllFiles,
 }
 

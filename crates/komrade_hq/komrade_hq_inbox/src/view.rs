@@ -2,29 +2,32 @@
 
 use std::collections::BTreeMap;
 
-use komrade_hq_shell::RowId;
+use komrade_hq_shell::{RowId, Timestamp};
 use komrade_kernel::SessionId;
 use komrade_review_api::{Adoption, Checks, Concern, Group, ReadState, Row, Source};
+use komrade_sessions_api::{Session, TerminalState};
 
 use crate::adopting::Adoptions;
 use crate::apart::Apart;
 use crate::arrange::{
-    self, Attached, ChangedIn, DisplayOptions, Filter, FolderId, Folding, Line, Listing, Show,
+    self, Arranged, Attached, ChangedIn, DisplayOptions, Filter, Folding, HeadingId, Listing,
+    Section, Sessions, Show,
 };
 use crate::state::{InboxState, LEFT_OUT, Menu, SelectedRow};
 use crate::tiles::{self, Tile, Under};
 
-/// The inbox as the window shows it: the list, and the selected row above the code.
+/// The list as the window shows it, and the selected row above the code.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InboxView {
-    /// Where the selection is, from the inbox down: `Inbox`, the title of its group, the folders it is in, and what
-    /// its tile is called.
+    /// Where the selection is, from the list down: `Workspaces`, the title of its group, the folders it is in, and
+    /// what its tile is called.
     pub crumbs: Vec<String>,
     /// The selected row on one line, or nothing while no row is selected.
     pub strip: Option<Strip>,
     pub filter: Filter,
-    /// How many items `Unread` lists, with the search and Display options as they are.
-    pub unread: usize,
+    /// How many items need me, with the search and Display options as they are. `Inbox` lists them, and the selected
+    /// one.
+    pub need_me: usize,
     /// How many items `All` lists, with the search and Display options as they are.
     pub all: usize,
     /// The button of Display options, and its menu while it is open.
@@ -33,14 +36,18 @@ pub struct InboxView {
     pub left_out: Option<LeftOut>,
     /// The search, while there is one.
     pub search: Option<SearchView>,
-    /// The groups that have a row to list, in the order of review.
+    /// The groups that have something to list: the factories, then the projects, then the rest, each by its name.
     pub groups: Vec<GroupView>,
     /// The menu of the worktrees that are not adopted, while it is open.
     pub not_adopted: Option<NotAdoptedMenu>,
-    /// Why no group is listed, when none is.
+    /// Why no group is listed, when none is. That nothing needs me is also said over the selected item, which `Inbox`
+    /// lists all the same.
     pub empty: Option<Empty>,
     /// Where the inbox was learned from, each with how current it is.
     pub sources: Vec<Source>,
+    /// The sessions of the machine that no row names, by their terminals. They are said below the list, so none of
+    /// its tiles moves when one starts.
+    pub sessions_in_no_row: Vec<String>,
 }
 
 /// The button of Display options at the right of the header of the list, and the menu it opens.
@@ -82,17 +89,17 @@ pub struct SearchView {
 pub enum Empty {
     /// The inbox has no row. Its sources say why.
     NoRows,
-    /// The inbox has rows, and the search and the filter keep none.
+    /// There are rows, and the search or Display options keep none.
     NoneKept,
+    /// There are rows, and none of them needs me: `Inbox` lists the selected item, or nothing.
+    NothingNeedsMe,
 }
 
 /// One group of the list, with its lines in the order they are drawn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroupView {
     pub id: String,
-    pub title: Option<String>,
-    /// How many workspaces it lists, also the ones in a collapsed folder. A pull request with no workspace is none.
-    pub count: usize,
+    /// Its headings, each before the tiles under it.
     pub lines: Vec<LineView>,
     /// The line at its end, which the worktrees are behind that nobody adopted and in which nothing goes on.
     pub not_adopted: Option<NotAdoptedView>,
@@ -140,34 +147,47 @@ pub struct WorktreeLine {
 }
 
 impl GroupView {
-    /// Its tiles, without the lines of its folders.
+    /// Its headings, in their order.
+    pub fn headings(&self) -> impl Iterator<Item = &HeadingView> {
+        self.lines.iter().filter_map(|line| match line {
+            LineView::Heading(heading) => Some(heading),
+            LineView::Tile(_) => None,
+        })
+    }
+
+    /// Its tiles that are drawn, without the headings.
     pub fn tiles(&self) -> impl Iterator<Item = &TileView> {
         self.lines.iter().filter_map(|line| match line {
             LineView::Tile(tile) => Some(tile),
-            LineView::Folder(_) => None,
+            LineView::Heading(_) => None,
         })
     }
 }
 
-/// One thing under the title of a group: the line of a folder, or a tile.
+/// One line of a group: a heading, or a tile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LineView {
-    Folder(FolderView),
+    Heading(HeadingView),
     Tile(TileView),
 }
 
-/// A folder, above what is in it. It is no row: it is never selected, and has nothing to read or to open of its own.
+/// A heading: the title of a group with the folders below it as one path, over the tiles that are directly in there.
+/// It is selected as a tile is, and has nothing to read or to open of its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FolderView {
-    pub id: FolderId,
-    /// Its own name, without the folders it is in.
-    pub name: String,
-    /// How many folders it is in.
-    pub depth: usize,
-    pub folding: Folding,
-    /// How many of the listed items are in it, at any depth.
-    pub items: usize,
-    /// The dot of a collapsed folder with an unread row in it. An expanded one has none: the rows show their own.
+pub struct HeadingView {
+    pub id: HeadingId,
+    /// Its path, name by name, the title of the group first.
+    pub path: Vec<String>,
+    /// The letter that marks the first heading of a group.
+    pub mark: Option<char>,
+    /// Whether the keys are at it. The tile that was selected before stays so.
+    pub selected: bool,
+    /// Whether what is under it is drawn, or none when there is nothing to collapse: nothing is under it, or a search
+    /// lists what it finds under every heading.
+    pub folding: Option<Folding>,
+    /// How many workspaces are under it, also while it is collapsed. A pull request with no workspace is none.
+    pub count: usize,
+    /// The dot of a collapsed heading with something under it that needs me. Under an expanded one the tiles show their own.
     pub dot: Option<Dot>,
 }
 
@@ -178,8 +198,6 @@ pub struct TileView {
     pub id: RowId,
     pub selected: bool,
     pub kind: TileKind,
-    /// How many folders it is in.
-    pub depth: usize,
     /// Where it hangs, when it is under another tile. It is drawn one step in, however deep it is.
     pub hangs: Option<Hangs>,
     /// How it came to be under the other, and what that one is called.
@@ -192,7 +210,8 @@ pub struct TileView {
     pub lines: Vec<ChangeLine>,
     /// The branch it has checked out, when no pull request and not its title says it.
     pub branch: Option<String>,
-    pub session: Option<TileSession>,
+    /// Its sessions, one line each, or none while the sessions of the machine are not followed.
+    pub sessions: Vec<TileSession>,
     pub badges: Vec<String>,
     /// Whether a search found it outside the window of time, which lists it all the same.
     pub outside: bool,
@@ -238,18 +257,27 @@ pub struct ChangeLine {
     pub number: Option<String>,
     pub title: String,
     pub unread: bool,
-    /// How the checks of its pull request stand, when it has checks.
+    /// How the checks of its pull request stand, when it has one.
     pub checks: Option<ChecksMark>,
 }
 
-/// The first session of a tile.
+/// One session of a tile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TileSession {
     pub id: SessionId,
-    /// The name of its terminal, without the address of its workspace.
+    /// What it is called in its workspace: `claude`.
     pub name: String,
-    /// How many more sessions the tile has.
-    pub more: usize,
+    /// What it was started for, on one line, when somebody said so.
+    pub about: Option<String>,
+    /// How it stands, or none when the sessions of the machine do not name it, as when it is only just started.
+    pub terminal: Option<TerminalView>,
+}
+
+/// How the terminal of a session stands, and since when the session is there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalView {
+    pub state: TerminalState,
+    pub started_at: Timestamp,
 }
 
 /// What a row is, as its icon says it.
@@ -277,6 +305,8 @@ pub enum ChecksMark {
     Running,
     /// At least one failed.
     Failed,
+    /// It has no check.
+    NoChecks,
 }
 
 /// The checks of a pull request, counted.
@@ -355,51 +385,22 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
     let arranged = arrange::arranged(&apart.inbox, listing);
     let listed = &arranged.listed;
     let (items_left_out, unread_left_out) = arranged.left_out;
-    let mut lines: BTreeMap<&str, NotAdoptedView> = apart
-        .inbox
-        .groups
-        .iter()
-        .filter_map(|group| {
-            let line = not_adopted(apart, group, listing, inbox.adoptions())?;
-            Some((group.id.as_str(), line))
-        })
-        .collect();
-    let mut groups: Vec<GroupView> = listed
-        .iter()
-        .map(|(group, items)| GroupView {
-            not_adopted: lines.remove(group.id.as_str()),
-            ..group_view(group, items, listing)
-        })
-        .collect();
-    // A factory with no tile to list is there for its line, unless only what is unread is listed and nothing behind it is.
-    for group in &apart.inbox.groups {
-        let line = lines.remove(group.id.as_str()).filter(|line| {
-            inbox.filter() == Filter::All || !words.is_empty() || line.dot.is_some()
-        });
-        groups.extend(line.map(|line| GroupView {
-            not_adopted: Some(line),
-            ..group_view(group, &[], listing)
-        }));
-    }
-    let by_key = group_of_the_menu(&groups).map(|group| group.id.clone());
-    for group in &mut groups {
-        if let Some(line) = &mut group.not_adopted {
-            line.by_key = by_key.as_ref() == Some(&group.id);
-        }
-        for line in &mut group.lines {
-            if let LineView::Tile(tile) = line
-                && tile.kind == TileKind::NotAdopted
-                && inbox.adoptions().is_running(tile.id.as_str())
-            {
-                tile.kind = TileKind::Adopting;
-            }
-        }
-    }
+    let groups = groups(inbox, &arranged, listing);
     let rows_in_the_inbox = arrange::every_row(inbox.inbox()).count();
-    let empty = match (rows_in_the_inbox, groups.is_empty()) {
-        (0, _) => Some(Empty::NoRows),
-        (_, true) => Some(Empty::NoneKept),
-        (_, false) => None,
+    let is_behind_a_line = |group: &Group| apart.count(&group.id) > 0;
+    let some_are_behind = apart.inbox.groups.iter().any(is_behind_a_line);
+    // The search and Display options keep something, or a line would, and they leave out nothing that needs me.
+    let nothing_needs_me = inbox.filter() == Filter::Inbox
+        && arranged.need_me == 0
+        && items_left_out == 0
+        && (arranged.all > 0 || some_are_behind);
+    let empty = match rows_in_the_inbox {
+        0 => Some(Empty::NoRows),
+        _ if nothing_needs_me && (groups.is_empty() || words.is_empty()) => {
+            Some(Empty::NothingNeedsMe)
+        }
+        _ if groups.is_empty() => Some(Empty::NoneKept),
+        _ => None,
     };
     let selected = inbox.selected().and_then(|selected| {
         listed.iter().find_map(|(group, items)| {
@@ -420,7 +421,7 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
         crumbs: crumbs(selected.as_ref()),
         strip: selected.as_ref().map(strip),
         filter: inbox.filter(),
-        unread: arranged.unread,
+        need_me: arranged.need_me,
         all: arranged.all,
         display: DisplayView {
             options: display,
@@ -458,6 +459,7 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
         }),
         empty,
         sources: inbox.inbox().sources.clone(),
+        sessions_in_no_row: inbox.sessions_in_no_row(),
     };
     let selected = selected.map(|Selected { row, .. }| SelectedRow {
         row: RowId::new(&row.id),
@@ -467,17 +469,84 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
     (view, selected)
 }
 
-/// The line of `group` that its worktrees are behind that are not adopted. A search counts the ones it finds, and none
-/// has a pull request.
+/// The groups that are listed, with their headings and the tiles that are drawn.
+pub(crate) fn groups(
+    inbox: &InboxState,
+    arranged: &Arranged<'_>,
+    listing: Listing<'_>,
+) -> Vec<GroupView> {
+    let apart = inbox.apart();
+    let listed = &arranged.listed;
+    let mut lines: BTreeMap<&str, NotAdoptedView> = apart
+        .inbox
+        .groups
+        .iter()
+        .filter_map(|group| {
+            let line = not_adopted(apart, group, listing, inbox.adoptions())?;
+            Some((group.id.as_str(), line))
+        })
+        .collect();
+    let mut groups: Vec<(&Group, GroupView)> = listed
+        .iter()
+        .map(|(group, items)| {
+            let group_view = GroupView {
+                not_adopted: lines.remove(group.id.as_str()),
+                ..group_view(group, items, listing)
+            };
+            (*group, group_view)
+        })
+        .collect();
+    // A factory with no tile to list is there for its line.
+    for group in &apart.inbox.groups {
+        let line = lines.remove(group.id.as_str());
+        groups.extend(line.map(|line| {
+            let group_view = GroupView {
+                not_adopted: Some(line),
+                ..group_view(group, &[], listing)
+            };
+            (group, group_view)
+        }));
+    }
+    groups.sort_by(|(one, _), (other, _)| arrange::by_name(one, other));
+    let mut groups: Vec<GroupView> = groups.into_iter().map(|(_, view)| view).collect();
+    // The keys are at a heading that I selected, or at the one that hides the tile I selected.
+    let chosen = inbox.heading();
+    for heading in groups.iter_mut().flat_map(|group| &mut group.lines) {
+        if let LineView::Heading(heading) = heading {
+            heading.selected = match chosen {
+                Some(chosen) => heading.id == *chosen,
+                None => heading.selected,
+            };
+        }
+    }
+    let by_key = group_of_the_menu(&groups).map(|group| group.id.clone());
+    for group in &mut groups {
+        if let Some(line) = &mut group.not_adopted {
+            line.by_key = by_key.as_ref() == Some(&group.id);
+        }
+        for line in &mut group.lines {
+            if let LineView::Tile(tile) = line
+                && tile.kind == TileKind::NotAdopted
+                && inbox.adoptions().is_running(tile.id.as_str())
+            {
+                tile.kind = TileKind::Adopting;
+            }
+        }
+    }
+    groups
+}
+
+/// The line of `group` that its worktrees are behind that are not adopted. A search counts the ones it finds. None
+/// has a pull request, and `Inbox` leaves the line out.
 fn not_adopted(
     apart: &Apart,
     group: &Group,
     listing: Listing<'_>,
     adoptions: &Adoptions,
 ) -> Option<NotAdoptedView> {
-    let worktrees = match listing.show {
-        Show::Everything => apart.behind(&group.id, listing.words),
-        Show::WithPullRequest => Vec::new(),
+    let worktrees = match (listing.show, listing.filter) {
+        (Show::Everything, Filter::All) => apart.behind(&group.id, listing.words),
+        (Show::WithPullRequest, _) | (_, Filter::Inbox) => Vec::new(),
     };
     let is_unread = worktrees.iter().any(|worktree| worktree.line.unread);
     (!worktrees.is_empty()).then(|| NotAdoptedView {
@@ -492,12 +561,18 @@ fn not_adopted(
     })
 }
 
-/// The group whose menu the key opens: the one of the selected tile when it has a line, and the first with one otherwise.
+/// The group whose menu the key opens: the one that the keys are in when it has a line, and the first with one
+/// otherwise.
 pub(crate) fn group_of_the_menu(groups: &[GroupView]) -> Option<&GroupView> {
     let mut with_a_line = groups.iter().filter(|group| group.not_adopted.is_some());
     with_a_line
         .clone()
-        .find(|group| group.tiles().any(|tile| tile.selected))
+        .find(|group| group.headings().any(|heading| heading.selected))
+        .or_else(|| {
+            with_a_line
+                .clone()
+                .find(|group| group.tiles().any(|tile| tile.selected))
+        })
         .or_else(|| with_a_line.next())
 }
 
@@ -513,50 +588,73 @@ struct Selected<'a> {
 
 fn crumbs(selected: Option<&Selected<'_>>) -> Vec<String> {
     let place = selected.map(|it| tiles::place_of(it.group, it.item, &it.tile));
-    let inbox = "Inbox".to_owned();
-    std::iter::once(inbox)
+    std::iter::once("Workspaces".to_owned())
         .chain(place.unwrap_or_default())
         .collect()
 }
 
 fn group_view(group: &Group, items: &[&Row], listing: Listing<'_>) -> GroupView {
+    let mut sections = arrange::sections(group, items, listing);
+    if sections.is_empty() {
+        // Nothing is under it but the line at its end.
+        sections.push(Section {
+            heading: HeadingId {
+                group: group.id.clone(),
+                path: Vec::new(),
+            },
+            folding: Folding::Expanded,
+            items: Vec::new(),
+        });
+    }
     let mut lines = Vec::new();
-    for line in arrange::lines(group, items, listing) {
-        match line {
-            Line::Folder {
-                id,
-                depth,
-                folding,
-                items,
-            } => lines.push(LineView::Folder(FolderView {
-                name: id.path.last().cloned().unwrap_or_default(),
-                id,
-                depth,
-                folding,
-                items: items.len(),
-                dot: (folding == Folding::Collapsed && rows_of(&items).any(arrange::is_unread))
-                    .then_some(Dot { new: None }),
-            })),
-            Line::Item { item, depth } => {
-                lines.extend(
-                    tiles_of(item, depth, listing)
-                        .into_iter()
-                        .map(LineView::Tile),
-                );
-            }
+    for (at, section) in sections.iter().enumerate() {
+        let heading = heading_view(group, section, listing);
+        lines.extend(heading.map(|heading| {
+            LineView::Heading(HeadingView {
+                mark: heading.mark.filter(|_| at == 0),
+                ..heading
+            })
+        }));
+        if section.folding == Folding::Expanded {
+            let tiles = section
+                .items
+                .iter()
+                .flat_map(|item| tiles_of(item, listing));
+            lines.extend(tiles.map(LineView::Tile));
         }
     }
     GroupView {
         id: group.id.clone(),
-        title: group.title.clone(),
-        count: items
-            .iter()
-            .flat_map(|item| tiles::of_item(item))
-            .filter(|tile| !tiles::has_no_workspace(tile.row))
-            .count(),
         lines,
         not_adopted: None,
     }
+}
+
+/// The heading of `section`, or none for the rows of a group that says no title and that are in no folder.
+fn heading_view(group: &Group, section: &Section<'_>, listing: Listing<'_>) -> Option<HeadingView> {
+    let title = group.title.iter().flat_map(|title| title.split('/'));
+    let folders = section.heading.path.iter().map(String::as_str);
+    let path: Vec<String> = title.chain(folders).map(str::to_owned).collect();
+    let mark = path
+        .iter()
+        .flat_map(|name| name.chars())
+        .find(|letter| letter.is_alphanumeric());
+    let tiles = section.items.iter().flat_map(|item| tiles::of_item(item));
+    let is_collapsed = section.folding == Folding::Collapsed;
+    let can_collapse = !section.items.is_empty() && listing.words.is_empty();
+    (!path.is_empty()).then(|| HeadingView {
+        id: section.heading.clone(),
+        mark: mark.map(|letter| letter.to_ascii_uppercase()),
+        selected: is_collapsed
+            && rows_of(&section.items).any(|row| Some(row.id.as_str()) == listing.selected),
+        folding: can_collapse.then_some(section.folding),
+        count: tiles
+            .filter(|tile| !tiles::has_no_workspace(tile.row))
+            .count(),
+        dot: (is_collapsed && section.items.iter().any(|item| arrange::needs_me(item)))
+            .then_some(Dot { new: None }),
+        path,
+    })
 }
 
 /// Each of `items` with every row under it.
@@ -564,8 +662,8 @@ fn rows_of<'a>(items: &[&'a Row]) -> impl Iterator<Item = &'a Row> {
     items.iter().flat_map(|item| arrange::with_rows_under(item))
 }
 
-/// The tiles of `item`, which is in `depth` folders.
-fn tiles_of(item: &Row, depth: usize, listing: Listing<'_>) -> Vec<TileView> {
+/// The tiles of `item`.
+fn tiles_of(item: &Row, listing: Listing<'_>) -> Vec<TileView> {
     let tiles = tiles::of_item(item);
     let last = tiles.len() - 1;
     let outside = listing.found_outside(item);
@@ -578,11 +676,10 @@ fn tiles_of(item: &Row, depth: usize, listing: Listing<'_>) -> Vec<TileView> {
         .iter()
         .enumerate()
         .map(|(at, tile)| TileView {
-            depth,
             hangs: hangs(at),
             under: tile.parent.and_then(|parent| under(tile, parent, &tiles)),
             outside: outside && at == 0,
-            ..tile_view(tile, listing.selected)
+            ..tile_view(tile, listing)
         })
         .collect()
 }
@@ -596,9 +693,9 @@ fn under(tile: &Tile<'_>, parent: &Row, tiles: &[Tile<'_>]) -> Option<UnderView>
 }
 
 /// `tile` where nothing is said of its place.
-fn tile_view(tile: &Tile<'_>, selected: Option<&str>) -> TileView {
+fn tile_view(tile: &Tile<'_>, listing: Listing<'_>) -> TileView {
     let row = tile.row;
-    let opened = selected.and_then(|selected| tile.opened(selected));
+    let opened = listing.selected.and_then(|selected| tile.opened(selected));
     let has_no_workspace = tiles::has_no_workspace(row);
     let has_a_line = |it: &&&Row| !tile.repositories.is_empty() || it.pull_request().is_some();
     let lines: Vec<ChangeLine> = tile
@@ -621,7 +718,6 @@ fn tile_view(tile: &Tile<'_>, selected: Option<&str>) -> TileView {
             (false, Some(Adoption::NotAdopted)) => TileKind::NotAdopted,
             (false, None) => TileKind::Workspace,
         },
-        depth: 0,
         hangs: None,
         under: None,
         icon: match icon(row) {
@@ -640,7 +736,10 @@ fn tile_view(tile: &Tile<'_>, selected: Option<&str>) -> TileView {
             .filter(|branch| lines.is_empty() && !has_no_workspace && *branch != row.title)
             .map(str::to_owned),
         lines,
-        session: tile_session(row),
+        sessions: listing
+            .said_sessions
+            .map(|said| tile_sessions(row, said))
+            .unwrap_or_default(),
         badges: row.badges.clone(),
         outside: false,
     }
@@ -658,22 +757,43 @@ fn change_line(row: &Row, opened: Option<&Row>) -> ChangeLine {
         number: pull_request.map(arrange::reference),
         title: pull_request.map_or_else(|| row.title.clone(), |it| it.title.clone()),
         unread: arrange::is_unread(row),
-        checks: pull_request.and_then(|it| checks(it.checks).map(|checks| checks.mark)),
+        checks: pull_request.map(|it| mark(it.checks)),
     }
 }
 
-fn tile_session(row: &Row) -> Option<TileSession> {
-    let (id, name) = row.session()?;
-    let name = name.map_or_else(|| id.to_string(), str::to_owned);
-    let below_the_workspace = row
-        .full_title
-        .as_deref()
-        .and_then(|address| name.strip_prefix(address)?.strip_prefix('/'));
-    Some(TileSession {
+/// The lines of the sessions of `row`, with what `said` says of each.
+fn tile_sessions(row: &Row, said: &Sessions) -> Vec<TileSession> {
+    let line = |(id, name): (&SessionId, Option<&str>)| tile_session(row, id, name, said.get(id));
+    row.sessions().map(line).collect()
+}
+
+/// The session `id` of `row`, whose terminal its source calls `terminal`, with what the sessions of the machine say of it.
+fn tile_session(
+    row: &Row,
+    id: &SessionId,
+    terminal: Option<&str>,
+    said: Option<&Session>,
+) -> TileSession {
+    let below_the_workspace = || {
+        let address = row.full_title.as_deref()?;
+        terminal?.strip_prefix(address)?.strip_prefix('/')
+    };
+    let name = said
+        .map(|session| session.name.as_str())
+        .or_else(below_the_workspace)
+        .or(terminal);
+    let prompt = said.and_then(|session| session.prompt.as_deref());
+    TileSession {
         id: id.clone(),
-        name: below_the_workspace.map_or_else(|| name.clone(), str::to_owned),
-        more: row.sessions() - 1,
-    })
+        name: name.map_or_else(|| id.to_string(), str::to_owned),
+        about: prompt
+            .and_then(|prompt| prompt.lines().map(str::trim).find(|line| !line.is_empty()))
+            .map(str::to_owned),
+        terminal: said.map(|session| TerminalView {
+            state: session.state,
+            started_at: session.started_at,
+        }),
+    }
 }
 
 fn icon(row: &Row) -> RowIcon {
@@ -687,17 +807,21 @@ fn icon(row: &Row) -> RowIcon {
     }
 }
 
+/// How `checks` stand as one mark.
+fn mark(checks: Checks) -> ChecksMark {
+    match checks {
+        Checks { failed: 1.., .. } => ChecksMark::Failed,
+        Checks { running: 1.., .. } => ChecksMark::Running,
+        Checks { passed: 1.., .. } => ChecksMark::Passed,
+        _ => ChecksMark::NoChecks,
+    }
+}
+
 /// The checks as one mark and a count, or nothing for a pull request that has no check.
 fn checks(checks: Checks) -> Option<ChecksView> {
     let total = checks.passed + checks.failed + checks.running;
-    let mark = match checks {
-        _ if total == 0 => return None,
-        Checks { failed: 1.., .. } => ChecksMark::Failed,
-        Checks { running: 1.., .. } => ChecksMark::Running,
-        _ => ChecksMark::Passed,
-    };
-    Some(ChecksView {
-        mark,
+    (total > 0).then(|| ChecksView {
+        mark: mark(checks),
         passed: checks.passed,
         total,
     })

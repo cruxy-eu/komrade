@@ -4,7 +4,7 @@
 
 use komrade_review_api::{Group, Row};
 
-use crate::arrange::{self, Attached, Line, Listing, is_unread};
+use crate::arrange::{self, Attached, is_unread};
 
 /// A row that is drawn as a tile, with the rows of its repositories when it has several.
 #[derive(Debug, Clone)]
@@ -78,22 +78,6 @@ fn is_repository_of(child: &Row, row: &Row) -> bool {
         .strip_prefix(address.as_str())
         .and_then(|below| below.strip_prefix('/'));
     row.branch().is_none() && below == Some(child.title.as_str())
-}
-
-/// The tiles that are drawn of the `listed` groups, in the order of the list. What is in a collapsed folder is not.
-pub(crate) fn drawn<'a>(
-    listed: &[arrange::ListedGroup<'a>],
-    listing: Listing<'_>,
-) -> Vec<Tile<'a>> {
-    listed
-        .iter()
-        .flat_map(|(group, items)| arrange::lines(group, items, listing))
-        .filter_map(|line| match line {
-            Line::Item { item, .. } => Some(item),
-            Line::Folder { .. } => None,
-        })
-        .flat_map(of_item)
-        .collect()
 }
 
 /// Where a tile is, from its group down, its own name last: the lines above it and its name, or its address when that

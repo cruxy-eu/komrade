@@ -47,25 +47,6 @@ pub enum Choice {
     Offered,
 }
 
-/// A view of the list that I choose, drawn as the one that is shown while it is in effect.
-pub fn chip(label: String, choice: Choice, theme: &Theme) -> Div {
-    let chip = div()
-        .flex_none()
-        .px(px(8.))
-        .py(px(2.))
-        .rounded(px(12.))
-        .border_1()
-        .text_size(theme.small_size);
-    let chip = if choice == Choice::InEffect {
-        chip.border_color(theme.accent)
-            .bg(theme.accent_soft)
-            .text_color(theme.text)
-    } else {
-        chip.border_color(theme.line_2).text_color(theme.text_2)
-    };
-    chip.child(label)
-}
-
 /// A dot on the soft tone of its colour, as the one before `Live`.
 pub fn status_dot(colour: Hsla, soft: Hsla) -> Div {
     div()

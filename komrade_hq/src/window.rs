@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
 use chrono::{FixedOffset, Local, Offset, Utc};
 use futures::StreamExt;
@@ -101,6 +102,8 @@ impl KeptIn {
     }
 }
 
+const MINUTE: Duration = Duration::from_mins(1);
+
 /// The one window of the app.
 pub struct HqWindow {
     hq: Hq,
@@ -121,6 +124,8 @@ pub struct HqWindow {
     column: Pixels,
     _subscriptions: Vec<Subscription>,
     _inputs: Option<Task<()>>,
+    /// What draws the window again each minute, so that the ages in the list go on.
+    _minutes: Task<()>,
     /// What tells the state that time passed, and the moment it waits for.
     wakes: Option<(Timestamp, Task<()>)>,
 }
@@ -160,6 +165,14 @@ impl HqWindow {
             column: px(0.),
             _subscriptions: subscriptions,
             _inputs: None,
+            _minutes: cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(MINUTE).await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        return;
+                    }
+                }
+            }),
             wakes: None,
         };
         match feed {
@@ -173,6 +186,8 @@ impl HqWindow {
                     _ => fixtures::snapshot_at(now),
                 };
                 this.arrive(Input::Review(inbox), now, window, cx);
+                let sessions = Input::Sessions(fixtures::sessions_at(now));
+                this.arrive(sessions, now, window, cx);
                 let changes = match feed {
                     Feed::LargeFixtures => fixtures::large_changes(),
                     _ => fixtures::changes(),
@@ -298,11 +313,13 @@ impl HqWindow {
         cx: &mut Context<Self>,
     ) {
         let now = Utc::now();
+        let before = self.inbox.before_a_command(self.hq.view().inbox);
         let effects = self.hq.handle(Input::Command(command), now);
         self.run_effects(effects, now, cx);
         // The code is as wide as the window is, less the file tree when that is shown, in its font at its zoom.
         self.measure(window, cx);
         let view = self.hq.view();
+        self.inbox.scroll_after(&before, view.inbox);
         self.inbox.show(view.inbox, window, cx);
         self.change.show(view.change);
         self.place_the_keys(window, cx);
@@ -432,6 +449,8 @@ impl Render for HqWindow {
         let around = Around {
             connection: view.connection,
             as_of: view.as_of,
+            sessions: view.sessions_connection,
+            sessions_as_of: view.sessions_as_of,
             socket: self.socket.as_deref(),
             focus: view.focus,
             now: Utc::now(),
@@ -512,8 +531,8 @@ mod tests {
         size,
     };
     use gpui_component::Root;
-    use komrade_hq_inbox::{AdoptionOutcome, Filter, InboxCommand, InboxMessage};
-    use komrade_hq_shell::WARNING_SHOWN_FOR;
+    use komrade_hq_inbox::{AdoptionOutcome, Filter, InboxCommand, InboxMessage, LineView};
+    use komrade_hq_shell::{RowId, WARNING_SHOWN_FOR};
     use komrade_hq_theme::theme;
 
     use super::*;
@@ -533,14 +552,6 @@ mod tests {
         let cx = VisualTestContext::from_window(root.into(), cx);
         cx.run_until_parked();
         (opened.expect("the window opened"), cx)
-    }
-
-    fn selected(hq: &HqWindow) -> Option<String> {
-        let groups = &hq.hq.view().inbox.groups;
-        let mut tiles = groups.iter().flat_map(|group| group.tiles());
-        tiles
-            .find(|tile| tile.selected)
-            .map(|tile| tile.id.to_string())
     }
 
     #[gpui::test]
@@ -564,9 +575,10 @@ mod tests {
         });
         cx.run_until_parked();
 
-        let before = cx.update(|_, cx| selected(hq.read(cx)));
+        let list = |hq: &HqWindow| hq.hq.view().inbox.clone();
+        let before = cx.update(|_, cx| list(hq.read(cx)));
         cx.simulate_keystrokes("j");
-        let after = cx.update(|_, cx| selected(hq.read(cx)));
+        let after = cx.update(|_, cx| list(hq.read(cx)));
         assert_ne!(before, after, "a key is a command again");
     }
 
@@ -613,6 +625,7 @@ mod tests {
         let mut new = rows[0].clone();
         new.id = "worktree:/work/new".to_owned();
         new.children.clear();
+        new.folders.clear();
         new.changed_at = Some(now);
         rows.insert(0, new);
         Input::Review(InboxMessage::Snapshot(snapshot))
@@ -662,5 +675,53 @@ mod tests {
         assert_ne!(before[0].0, at_the_top[0].0, "it is scrolled");
         assert_eq!(before[0].0, after[0].0);
         assert!((before[0].1 - after[0].1).abs() < 0.01);
+    }
+
+    #[gpui::test]
+    fn folding_a_heading_leaves_the_list_where_it_is_scrolled(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        cx.simulate_resize(size(px(1200.), px(500.)));
+        cx.run_until_parked();
+        cx.simulate_event(ScrollEvent {
+            position: point(px(100.), px(300.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-250.))),
+            ..ScrollEvent::default()
+        });
+        cx.run_until_parked();
+
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                let in_sight =
+                    |hq: &HqWindow| hq.inbox.in_sight(hq.hq.view().inbox).tiles().to_vec();
+                let before = in_sight(hq);
+                let is_selected = |id: &RowId| {
+                    let mut tiles = hq.hq.view().inbox.groups.iter().flat_map(|it| it.tiles());
+                    tiles.any(|tile| tile.selected && tile.id == *id)
+                };
+                assert!(!before.iter().any(|(id, _)| is_selected(id)));
+
+                // A heading over a tile in sight that is not the first is in sight too.
+                let below: Vec<_> = before[1..].iter().map(|(id, _)| id).collect();
+                let lines = hq.hq.view().inbox.groups.iter().map(|it| &it.lines);
+                let heading =
+                    lines
+                        .flat_map(|lines| lines.windows(2))
+                        .find_map(|pair| match pair {
+                            [LineView::Heading(heading), LineView::Tile(tile)] => {
+                                below.contains(&&tile.id).then(|| heading.id.clone())
+                            }
+                            _ => None,
+                        });
+                let heading = heading.expect("a heading is in sight");
+                let toggle = InboxCommand::ToggleHeading { heading };
+                hq.command(Command::Inbox(toggle.clone()), window, cx);
+                assert_eq!(in_sight(hq)[0], before[0]);
+                hq.command(Command::Inbox(toggle), window, cx);
+                assert_eq!(in_sight(hq), before);
+
+                hq.command(Command::Inbox(InboxCommand::NextRow), window, cx);
+                assert_ne!(in_sight(hq), before, "a tile that I select is in sight");
+            });
+        });
     }
 }

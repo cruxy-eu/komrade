@@ -293,12 +293,6 @@ const ALL_FILES: Hint = Hint {
     kind: HintKind::Acts,
 };
 
-const NEXT_AND_PREVIOUS_FILE: Hint = Hint {
-    keys: &["N", "P"],
-    does: "next/prev file",
-    kind: HintKind::Moves,
-};
-
 #[test]
 fn a_window_with_no_row_selected_shows_no_change() {
     let change = ChangeState::new();
@@ -387,7 +381,7 @@ fn a_change_that_left_holds_nothing_until_its_stream_says_it_again() {
 #[test]
 fn the_files_of_a_head_that_is_held_are_not_read_again_when_its_stream_opens_again() {
     let mut change = at_the_greeting();
-    command(&mut change, ChangeCommand::NextFile);
+    go_to(&mut change, GREETING);
     let before = diff(&change);
 
     // The window looked elsewhere and came back: the stream of the change starts over, with the same head.
@@ -544,42 +538,8 @@ fn a_row_opens_on_its_first_file() {
 }
 
 #[test]
-fn n_and_p_go_through_the_files_in_the_order_they_are_listed_and_stop_at_the_ends() {
-    let mut change = at_the_greeting();
-
-    command(&mut change, ChangeCommand::PreviousFile);
-    assert_eq!(at(&change), README, "nothing comes before the first file");
-
-    let mut went_to = Vec::new();
-    for _ in [GREETING, FAREWELL, GREETING_TEST] {
-        command(&mut change, ChangeCommand::NextFile);
-        went_to.push(at(&change));
-    }
-    assert_eq!(went_to, [GREETING, FAREWELL, GREETING_TEST]);
-
-    command(&mut change, ChangeCommand::NextFile);
-    assert_eq!(
-        at(&change),
-        GREETING_TEST,
-        "nothing comes after the last file"
-    );
-
-    command(&mut change, ChangeCommand::PreviousFile);
-    assert_eq!(at(&change), FAREWELL);
-}
-
-#[test]
-fn the_keys_n_and_p_run_next_and_previous_file_in_the_window_and_are_text_in_a_field() {
-    let key = |key: &str, focus: Focus| command_for(&KEYMAP, key, focus);
-
-    assert_eq!(key("n", Focus::Commands), Some(ChangeCommand::NextFile));
-    assert_eq!(key("p", Focus::Commands), Some(ChangeCommand::PreviousFile));
-    assert_eq!(key("n", Focus::Text), None);
-    assert_eq!(key("p", Focus::Text), None);
-}
-
-#[test]
-fn the_hints_name_n_and_p_while_the_shown_row_has_files_and_the_keys_are_in_the_window() {
+fn the_hints_say_what_the_files_offer_while_the_shown_row_has_some_and_the_keys_are_in_the_window()
+{
     let mut change = showing(naming_a_change(GREETING_ROW));
     assert_eq!(change.hints(Focus::Commands), []);
 
@@ -587,7 +547,7 @@ fn the_hints_name_n_and_p_while_the_shown_row_has_files_and_the_keys_are_in_the_
 
     assert_eq!(
         change.hints(Focus::Commands),
-        [NEXT_AND_PREVIOUS_FILE, COLLAPSE, HIDE_TREE, ALL_FILES, ZOOM]
+        [COLLAPSE, HIDE_TREE, ALL_FILES, ZOOM]
     );
     assert_eq!(change.hints(Focus::Text), []);
 }
@@ -606,9 +566,12 @@ fn coming_to_a_file_is_said_once_with_its_row() {
         "a row opens on its first file"
     );
     assert_eq!(said(&mut change, FAREWELL_ROW, changed(FAREWELL_PATCH)), []);
-    assert_eq!(command(&mut change, ChangeCommand::PreviousFile), []);
+    let select = |path: &str| ChangeCommand::SelectFile {
+        path: FilePath::new(path),
+    };
+    assert_eq!(command(&mut change, select(README)), []);
     assert_eq!(
-        command(&mut change, ChangeCommand::NextFile),
+        command(&mut change, select(GREETING)),
         [opened(GREETING_ROW, GREETING)]
     );
     assert_eq!(
@@ -627,7 +590,7 @@ fn the_tree_of_a_change_is_worked_out_when_its_files_arrive_and_not_when_i_move(
     let mut change = at_the_greeting();
     let arrived = files(&change).tree.rows;
 
-    command(&mut change, ChangeCommand::NextFile);
+    go_to(&mut change, GREETING);
     command(
         &mut change,
         ChangeCommand::LayOut {
@@ -658,7 +621,6 @@ fn a_diff_keeps_its_key_until_it_is_laid_out_again() {
     let mut change = at_the_greeting();
     let first = key(&change);
 
-    command(&mut change, ChangeCommand::PreviousFile);
     resized(&mut change, NARROW);
     command(
         &mut change,
@@ -670,7 +632,7 @@ fn a_diff_keeps_its_key_until_it_is_laid_out_again() {
     said(&mut change, FAREWELL_ROW, changed(FAREWELL_PATCH));
     assert_eq!(key(&change), first, "nothing of this changes the diff");
 
-    command(&mut change, ChangeCommand::NextFile);
+    go_to(&mut change, GREETING);
     let second = key(&change);
     assert_ne!(second, first, "another file");
 
@@ -678,7 +640,7 @@ fn a_diff_keeps_its_key_until_it_is_laid_out_again() {
     let third = key(&change);
     assert!(third != second && third != first, "another layout");
 
-    command(&mut change, ChangeCommand::PreviousFile);
+    go_to(&mut change, README);
     assert!(
         ![first, second, third].contains(&key(&change)),
         "a key is given once"
@@ -705,7 +667,7 @@ fn a_file_that_is_listed_can_be_gone_to_by_its_path() {
 #[test]
 fn going_to_a_file_that_the_change_does_not_have_changes_nothing() {
     let mut change = at_the_greeting();
-    command(&mut change, ChangeCommand::NextFile);
+    go_to(&mut change, GREETING);
 
     command(
         &mut change,
@@ -720,7 +682,7 @@ fn going_to_a_file_that_the_change_does_not_have_changes_nothing() {
 #[test]
 fn another_row_opens_on_its_own_first_file_and_so_does_the_first_one_again() {
     let mut change = at_the_greeting();
-    command(&mut change, ChangeCommand::NextFile);
+    go_to(&mut change, GREETING);
     assert_eq!(at(&change), GREETING);
 
     show(&mut change, naming_a_change(FAREWELL_ROW));
@@ -789,7 +751,7 @@ fn a_diff_that_i_lay_out_in_one_column_stays_so_in_wide_code() {
 #[test]
 fn the_diff_of_a_file_in_one_column_has_every_line_on_a_row_of_its_own() {
     let mut change = at_the_greeting();
-    command(&mut change, ChangeCommand::NextFile);
+    go_to(&mut change, GREETING);
 
     let diff = files(&change).code.file().cloned().expect("a file I am at");
 
@@ -827,7 +789,7 @@ fn the_diff_of_a_file_in_one_column_has_every_line_on_a_row_of_its_own() {
 #[test]
 fn the_diff_of_a_file_in_two_columns_has_a_removed_line_next_to_the_line_that_replaced_it() {
     let mut change = at_the_greeting();
-    command(&mut change, ChangeCommand::NextFile);
+    go_to(&mut change, GREETING);
     command(
         &mut change,
         ChangeCommand::LayOut {
@@ -869,7 +831,7 @@ fn the_lines_that_are_new_since_my_last_look_are_marked_and_so_is_their_file() {
             }],
         },
     );
-    command(&mut change, ChangeCommand::NextFile);
+    go_to(&mut change, GREETING);
 
     let files = files(&change);
 
@@ -918,7 +880,12 @@ fn every_line_that_the_fixtures_call_new_is_a_line_that_its_change_adds() {
         let mut change = showing_the_fixture(fixture);
 
         let mut marked = 0;
-        for _ in 0..files(&change).count {
+        let paths: Vec<FilePath> = file_rows(&files(&change))
+            .into_iter()
+            .map(|file| file.path.clone())
+            .collect();
+        for path in paths {
+            command(&mut change, ChangeCommand::SelectFile { path });
             let diff = files(&change).code.file().cloned().expect("a file I am at");
             let cells = diff
                 .hunks
@@ -930,7 +897,6 @@ fn every_line_that_the_fixtures_call_new_is_a_line_that_its_change_adds() {
                 assert_eq!(cell.kind, LineKind::Added);
                 marked += 1;
             }
-            command(&mut change, ChangeCommand::NextFile);
         }
 
         assert_eq!(marked, told, "the new lines of `{row}`");
@@ -1002,7 +968,7 @@ fn a_lockfile_starts_collapsed_with_its_header_and_its_counts_and_no_lines() {
 fn a_file_that_nobody_generated_starts_expanded() {
     let mut change = at_the_lockfile();
 
-    command(&mut change, ChangeCommand::NextFile);
+    go_to(&mut change, MANIFEST);
 
     let diff = diff(&change);
     assert_eq!(diff.head.path.as_str(), MANIFEST);
@@ -1035,7 +1001,7 @@ fn x_shows_the_lines_of_a_collapsed_file_and_hides_them_again() {
 #[test]
 fn any_file_can_be_collapsed() {
     let mut change = at_the_lockfile();
-    command(&mut change, ChangeCommand::NextFile);
+    go_to(&mut change, MANIFEST);
 
     command(&mut change, ChangeCommand::ToggleFold);
 
@@ -1051,8 +1017,8 @@ fn a_file_stays_as_i_folded_it_while_i_am_elsewhere_and_when_its_change_is_said_
     said(&mut change, FAREWELL_ROW, changed(FAREWELL_PATCH));
     command(&mut change, ChangeCommand::ToggleFold);
 
-    command(&mut change, ChangeCommand::NextFile);
-    command(&mut change, ChangeCommand::PreviousFile);
+    go_to(&mut change, MANIFEST);
+    go_to(&mut change, LOCKFILE);
     assert_eq!(
         diff(&change).head.fold,
         Fold::Expanded,
@@ -1084,20 +1050,20 @@ fn the_hints_name_x_by_what_it_does_to_the_file_i_am_at() {
     let mut change = at_the_lockfile();
     assert_eq!(
         change.hints(Focus::Commands),
-        [NEXT_AND_PREVIOUS_FILE, EXPAND, HIDE_TREE, ALL_FILES, ZOOM]
+        [EXPAND, HIDE_TREE, ALL_FILES, ZOOM]
     );
 
     command(&mut change, ChangeCommand::ToggleFold);
     assert_eq!(
         change.hints(Focus::Commands),
-        [NEXT_AND_PREVIOUS_FILE, COLLAPSE, HIDE_TREE, ALL_FILES, ZOOM]
+        [COLLAPSE, HIDE_TREE, ALL_FILES, ZOOM]
     );
     assert_eq!(change.hints(Focus::Text), []);
 
     said(&mut change, GREETING_ROW, changed(""));
     assert_eq!(
         change.hints(Focus::Commands),
-        [NEXT_AND_PREVIOUS_FILE, HIDE_TREE, ALL_FILES, ZOOM],
+        [HIDE_TREE, ALL_FILES, ZOOM],
         "a change with no file has none to fold"
     );
 }
@@ -1263,7 +1229,7 @@ fn coming_to_a_file_expands_the_folders_that_hold_it() {
     toggle_folder(&mut change, "src");
     toggle_folder(&mut change, "tests");
 
-    command(&mut change, ChangeCommand::NextFile);
+    go_to(&mut change, GREETING);
 
     assert_eq!(
         tree(&change),
@@ -1338,27 +1304,13 @@ fn the_hints_name_shift_x_by_what_it_does_to_the_folder_of_the_file_i_am_at() {
     go_to(&mut change, GREETING);
     assert_eq!(
         change.hints(Focus::Commands),
-        [
-            NEXT_AND_PREVIOUS_FILE,
-            COLLAPSE,
-            COLLAPSE_FOLDER,
-            HIDE_TREE,
-            ALL_FILES,
-            ZOOM
-        ]
+        [COLLAPSE, COLLAPSE_FOLDER, HIDE_TREE, ALL_FILES, ZOOM]
     );
 
     command(&mut change, ChangeCommand::ToggleFolderOfFile);
     assert_eq!(
         change.hints(Focus::Commands),
-        [
-            NEXT_AND_PREVIOUS_FILE,
-            COLLAPSE,
-            EXPAND_FOLDER,
-            HIDE_TREE,
-            ALL_FILES,
-            ZOOM
-        ]
+        [COLLAPSE, EXPAND_FOLDER, HIDE_TREE, ALL_FILES, ZOOM]
     );
 }
 

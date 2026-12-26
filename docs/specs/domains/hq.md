@@ -58,12 +58,14 @@ A heading is a factory, or a [folder](workspaces.md#folders) of one, as one path
 - **The factory and the folder are one line**, and not two levels of a tree.
   The last part is the bold one, and the first heading of a factory has its initial in front.
 - **A path that is too long is cut in its middle**, so the factory and the last folder stay readable.
+  When that is not enough the factory is cut, and the last folder only when nothing else is left to cut.
 - **The heading of a factory's root comes first, and its folders after it**, by their names, numbers as numbers: `0.9` before `0.10`.
 - **Nothing is drawn between two factories, and no line runs from a heading to its cards.**
 - **Every heading has a "+" at its right end**, always there and quiet, also when it is collapsed and when its path is cut.
   It opens [the dialog that starts a workspace](#starting-a-workspace-and-a-session) with that factory and that folder filled in, and its tooltip says so: "New workspace in platform/0.19".
 - **A factory with no workspace has its heading too**, so that I can start one there.
   It is left out under `Inbox` and while I search.
+  Today such a factory has one only when it has worktrees that are not adopted: the inbox does not name the others yet.
 - **A heading can be selected**, so that `N` makes a workspace there.
   It is marked as the selected card is, but quieter, and the main area keeps showing the workspace that is open.
 - **It collapses and expands**: with a click on its arrow, with `⏎` or space, and with `←` and `→`.
@@ -89,14 +91,18 @@ Each workspace is a card, always drawn as one, with a border.
   It is called by the code of its repository, `kp#13`, and `#13` when its factory gives that none.
   A workspace whose branch has none shows the branch, when that is not called as the workspace is.
 - **Checks are a sign at the end of that line**: a green check, a red cross, a yellow dashed ring that turns while they run, and a dash when there are none.
+  Today the ring stands still.
 - **In a card with several pull requests, a line is a shortcut**: it selects the same card, at that repository.
   Only the repository that I open is marked read.
 - **A session is a line**: its name, its title, its [status](sessions.md#status) and its age.
   A session with no agent is a plain shell, and has no status.
+  Until [B1](../plan.md#b1-hooks-and-status) the line says how its terminal stands, `runs` or `stopped`, and its age is the time since it started.
+- **The lines of the sessions come from the [stream of the sessions](#connection)**, joined to the card by the ID of each.
+  While nobody says them, because the daemon does not serve them or the stream ended, the cards stand without them, and a line below the list says why.
 - **A card under another is one step to the right, on a line that comes down from the first**, and says how it came there: `on fail-fetch` when its branch is stacked on the one of the other, and `from fail-fetch` when it was started from a session of it.
   A card deeper in the tree is not further to the right: its words name the one it belongs to.
   A child workspace from another folder than its parent is under its parent.
-- **A pull request with no workspace is a card too**, under `Inbox`, and says "no workspace".
+- **A pull request with no workspace is a card too**, under `Workspaces` and `Inbox` alike, and says "no workspace".
 - **A worktree that nobody adopted is a card only when something goes on in it**: a session of komrade, or a pull request that the inbox lists.
   It says "not adopted" in grey.
   The others are [behind one line](#worktrees-that-are-not-adopted).
@@ -126,7 +132,7 @@ Statuses come with [step B1](../plan.md#b1-hooks-and-status), and until then a c
 
   | From | It keeps a card with |
   |---|---|
-  | [H1](../plan.md#h1-the-list) | An unread change, or a check that failed. Also a pull request that has no workspace here. |
+  | [H1](../plan.md#h1-the-list) | An unread change, or a check that failed. Also a pull request that has no workspace here, by itself or under a workspace. |
   | [B1](../plan.md#b1-hooks-and-status) | A session that is blocked or waits for me. |
   | [B4](../plan.md#b4-the-walkie-talkie-in-hq) | A question to me from one of its sessions. |
   | [D4](../plan.md#d4-the-board-in-hq) | A [gate](orchestration.md#gate) that waits for me. |
@@ -135,7 +141,8 @@ Statuses come with [step B1](../plan.md#b1-hooks-and-status), and until then a c
 - **It keeps the headings, the cards and their keys.**
   A heading with nothing in it is left out, and so is the line of the worktrees that are not adopted.
 - **The card I am on stays while it is selected**, also when nothing in it needs me any more.
-- **It says so when it is empty**: "Nothing needs you, Komrade."
+- **It says so when nothing needs me**: "Nothing needs you, Komrade."
+  The card I am on stays below that sentence.
 - **It takes the place of `Unread` and `All`.**
 
 ### Worktrees that are not adopted
@@ -190,20 +197,23 @@ The app arranges what review's inbox hands it: it orders the items, and leaves o
 An item is a row of a group, a workspace of a factory, with everything under it, and it is judged whole.
 
 - *Assumed*: **headings do not move by themselves.**
-  Factories come by their name, and the headings of one as [above](#headings), so the "+" of a folder is always where it was.
+  Factories come first, then the projects, and then the directories of the worktrees that are in neither, each by their name.
+  The headings of a factory come as [above](#headings), so the "+" of a folder is always where it was.
   This takes the place of "the factory with the newest item is first" and "a folder stands where its newest item would".
 - **Under a heading, what needs me comes first**, then what is done and unread, then what works, then the rest.
   That is the order of the [roll-up](sessions.md#status), which the inbox writes on each item.
+  It comes with [B1](../plan.md#b1-hooks-and-status), and until then the newest comes first.
 - **Among the same, the newest comes first.**
   The item that moved last is on top: the one with the newest [`changed_at`](changes.md#the-last-activity-of-an-item).
   Two that moved at the same moment are listed by their title, and an item with no moment comes last.
 - **Under an item nothing is ordered by time.**
   A stack is in the order of its branches, as the inbox hands it over.
 - **The list moves when a message arrives, and never under a key.**
-  The selection stays on its item.
+  The selection stays on its item, also when that goes to another heading, as when I declare its factory.
 - **What I look at stays where it is when cards above it come, go or move.**
   The first card in sight that did not move up itself keeps its place in the window.
   At the top of the list nothing is held, so new work shows there at once.
+- **Folding a heading does not move it**: the list scrolls only to what a key or a click selected, or when a search or a filter made it another one.
 - **My reading moves nothing.**
   Opening an item is no activity, so the list does not move while I go through it.
 - **A dot marks an unread item**, with the number of `new` beside it when the item has one.
@@ -216,10 +226,12 @@ An item is a row of a group, a workspace of a factory, with everything under it,
 - *Assumed*: **the list says how current its sources are only when one is not**: one quiet line at its end, `GitHub · as of 14:02`, or why it cannot be asked.
   An empty list says why it is empty.
   See [the sources of the inbox](changes.md#the-sources-of-the-inbox).
+  Today each source always has its line below the list.
 - **The worktrees outside every factory's directory are listed apart, under the factories**, for as long as [`[projects]`](../plan.md#projects-leaves) is there: see [worktree](workspaces.md#worktree).
 - **Free sessions are listed apart, under the factories**, each by its name, with its agent and its status when it has one, next to the tmux sessions that komrade did not start.
   A free session belongs to no workspace: see [the free session](sessions.md#the-free-session).
   The lobby is not listed.
+  Today a line below the list counts and names every session of komrade that is on no card, one whose row is not there yet among them, so no card moves when one starts.
 
 ## Display options
 
@@ -784,17 +796,20 @@ Settings are the app's own.
 Review knows none of them: the app turns "opening marks it read" into the operation that [sets a read mark](reviewing.md#read-mark).
 Changed in, Unread counts and Show are the lines of [Display options](#display-options).
 The files at the side, Files and the code size, which are lines of Display options too, are kept under `[change]` in `hq.toml`, as `file_tree = "shown" | "hidden"`, `files = "one-file" | "all-files"` and `zoom = 110`, a percentage of the sizes `⌘+` and `⌘−` go through, each time a key or a click changes them.
+The file says its `version`.
+In one that says none, `changed_in = "last-week"` counts as not chosen: the builds that wrote it started on the last week, and wrote every line when I changed one.
 Review keeps none of them either: it hears which head counts with each follow, and never hears of the window of time.
 
 ## Connection
 
 The app follows the live streams of its [home](fleet.md#home) daemon, which reaches the hubs for it.
-Review's are two kinds:
+Review's are the first two kinds:
 
 | Stream | Followed | Says to review |
 |---|---|---|
 | [The inbox](../architecture/control-plane.md#the-live-state-of-the-inbox), for the head that "Unread counts" names | While the app has a window on the screen. | Someone looks: the feeds work. This head counts as unread. |
 | [One change](../architecture/control-plane.md#the-live-state-of-a-change), with the same choice of head | While its workspace is open: its card, the files at the side and Changes are about it. | I look at this change: read its content, fetch its head, keep its pull request current. |
+| [The sessions](../architecture/control-plane.md#sessions) of its machine | While the app has a window on the screen. | Nothing: it is no stream of review. |
 
 - **Selecting a row that names a branch is following its change, and leaving the row ends the stream.**
   The app sends no operation for either.
@@ -841,7 +856,7 @@ Where the files of the selected row would be, the window says why there are none
 | Names a change whose commits are on their way | That they are being fetched. |
 | Names a change whose commits cannot be fetched | Why: its forge cannot be reached, its ref or its head is gone, komrade has no access of its own, it shares no history with its base, or review's clone failed. |
 
-- **The other features have streams of their own**, followed while what they are about is in sight: the terminal of each session whose tab is in front, the sessions of the machine for their tabs, a safehouse, the board of a factory, the journal from a number.
+- **The other features have streams of their own**, followed while what they are about is in sight: the terminal of each session whose tab is in front, a safehouse, the board of a factory, the journal from a number.
 
 - **The app never shows an empty inbox for a broken connection.**
   It keeps what it held and says how old that is.

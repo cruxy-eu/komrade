@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use komrade_hq_shell::RowId;
 use komrade_review_api::{Adoption, Group, Inbox, Row};
 
-use crate::arrange::{self, Attached, is_unread};
+use crate::arrange::{self, Attached, Sessions, is_unread};
 use crate::tiles;
 use crate::view::WorktreeLine;
 
@@ -73,9 +73,11 @@ impl Apart {
         let Some((group, rows)) = self.inbox.group(group).zip(self.behind.get(group)) else {
             return Vec::new();
         };
+        // Nothing goes on in them, so there is no session to read.
+        let sessions = Sessions::default();
         let mut worktrees: Vec<Worktree> = rows
             .iter()
-            .filter(|row| arrange::has_words(group, row, row, words))
+            .filter(|row| arrange::has_words(group, row, row, &sessions, words))
             .filter_map(|row| worktree(group, row))
             .collect();
         worktrees.sort_by(|one, other| one.line.name.cmp(&other.line.name));

@@ -5,12 +5,15 @@
 
 use chrono::FixedOffset;
 use komrade_hq_shell::words::moment;
-use komrade_hq_shell::{CopyButton, Timestamp, Toast, ToastSubject, ToastTone, UnreadCounts};
+use komrade_hq_shell::{
+    Connection, CopyButton, Timestamp, Toast, ToastSubject, ToastTone, UnreadCounts,
+};
 use komrade_review_api::{Concern, ForgeError, Source, SourceStatus};
+use komrade_sessions_api::TerminalState;
 
 use crate::arrange::{ChangedIn, Show};
 use crate::tiles::Under;
-use crate::view::{ChecksView, LeftOut, NotAdoptedView, StackView, UnderView};
+use crate::view::{ChecksView, Empty, LeftOut, NotAdoptedView, SearchView, StackView, UnderView};
 
 /// One source of the inbox with how current it is: `GitHub · as of 14:02`.
 pub fn source(source: &Source, now: Timestamp, zone: FixedOffset) -> String {
@@ -32,6 +35,63 @@ pub fn source(source: &Source, now: Timestamp, zone: FixedOffset) -> String {
                 }
             }
         }
+    }
+}
+
+/// Why no tile has a line of a session, or nothing while the stream of the sessions is live. `heard_at` is when it last
+/// said something.
+pub fn sessions_missing(
+    connection: Connection,
+    heard_at: Option<Timestamp>,
+    now: Timestamp,
+    zone: FixedOffset,
+) -> Option<String> {
+    let why = match (connection, heard_at) {
+        (Connection::Live, _) => return None,
+        (Connection::NotServed | Connection::NotKnown, _) => {
+            "this daemon does not serve them".to_owned()
+        }
+        (Connection::Connecting | Connection::NoDaemon, Some(at)) => {
+            format!("not heard since {}", moment(at, now, zone))
+        }
+        (Connection::Connecting, None) => "not heard yet".to_owned(),
+        (Connection::NoDaemon, None) => "no daemon answers".to_owned(),
+    };
+    Some(format!("No sessions shown: {why}"))
+}
+
+/// The sessions that no row names: `2 sessions in no workspace: notes, scratch`.
+pub fn sessions_in_no_row(terminals: &[String]) -> Option<String> {
+    let sessions = match terminals.len() {
+        0 => return None,
+        1 => "1 session".to_owned(),
+        several => format!("{several} sessions"),
+    };
+    Some(format!(
+        "{sessions} in no workspace: {}",
+        terminals.join(", ")
+    ))
+}
+
+/// How the terminal of a session stands. Nothing says yet whether an agent in it works or waits.
+pub fn terminal(state: TerminalState) -> &'static str {
+    match state {
+        TerminalState::Live => "runs",
+        TerminalState::Down => "stopped",
+        TerminalState::Gone => "directory gone",
+        TerminalState::Unreachable => "out of reach",
+        TerminalState::Unknown => "not known",
+    }
+}
+
+/// How long ago `then` was, in one short word: `now`, `2m`, `1h`, `3d`.
+pub fn age(then: Timestamp, now: Timestamp) -> String {
+    let since = now - then;
+    match (since.num_days(), since.num_hours(), since.num_minutes()) {
+        (days @ 1.., _, _) => format!("{days}d"),
+        (_, hours @ 1.., _) => format!("{hours}h"),
+        (_, _, minutes @ 1..) => format!("{minutes}m"),
+        _ => "now".to_owned(),
     }
 }
 
@@ -160,6 +220,17 @@ pub fn changed_in(changed_in: ChangedIn) -> &'static str {
     }
 }
 
+/// Why nothing is listed, while there is `search` or none.
+pub fn empty(empty: Empty, search: Option<&SearchView>) -> &'static str {
+    let is_searching = search.is_some_and(|search| !search.query.trim().is_empty());
+    match empty {
+        _ if is_searching => "Nothing has these words.",
+        Empty::NoRows => "No workspace is known.",
+        Empty::NoneKept => "Display options leave everything out.",
+        Empty::NothingNeedsMe => "Nothing needs you, Komrade.",
+    }
+}
+
 /// The last line of the list: `17 not shown: no change in the last week · 4 unread`.
 pub fn left_out(left_out: LeftOut) -> String {
     let window = changed_in(left_out.changed_in).to_lowercase();
@@ -237,6 +308,61 @@ mod tests {
             }),
             "A forge · switched off, as of 09:00"
         );
+    }
+
+    #[test]
+    fn the_sessions_say_why_they_are_missing_and_nothing_while_they_are_live() {
+        let now = at("2026-01-02T12:00:00Z");
+        let nine = Some(at("2026-01-02T09:00:00Z"));
+        let line = |connection, heard_at| sessions_missing(connection, heard_at, now, utc());
+
+        assert_eq!(line(Connection::Live, nine), None);
+        assert_eq!(
+            line(Connection::Connecting, None).as_deref(),
+            Some("No sessions shown: not heard yet")
+        );
+        assert_eq!(
+            line(Connection::Connecting, nine).as_deref(),
+            Some("No sessions shown: not heard since 09:00")
+        );
+        assert_eq!(
+            line(Connection::NoDaemon, None).as_deref(),
+            Some("No sessions shown: no daemon answers")
+        );
+        assert_eq!(
+            line(Connection::NotServed, nine).as_deref(),
+            Some("No sessions shown: this daemon does not serve them")
+        );
+    }
+
+    #[test]
+    fn the_sessions_in_no_workspace_are_counted_and_named() {
+        let line = |names: &[&str]| {
+            let names: Vec<String> = names.iter().map(ToString::to_string).collect();
+            sessions_in_no_row(&names)
+        };
+
+        assert_eq!(line(&[]), None);
+        assert_eq!(
+            line(&["notes"]).as_deref(),
+            Some("1 session in no workspace: notes")
+        );
+        assert_eq!(
+            line(&["notes", "scratch"]).as_deref(),
+            Some("2 sessions in no workspace: notes, scratch")
+        );
+    }
+
+    #[test]
+    fn an_age_is_the_largest_unit_that_fits_and_a_clock_that_is_ahead_says_now() {
+        let now = at("2026-01-10T12:00:00Z");
+        let since = |then: &str| age(at(then), now);
+
+        assert_eq!(since("2026-01-10T11:59:01Z"), "now");
+        assert_eq!(since("2026-01-10T11:58:00Z"), "2m");
+        assert_eq!(since("2026-01-10T10:30:00Z"), "1h");
+        assert_eq!(since("2026-01-07T09:00:00Z"), "3d");
+        assert_eq!(since("2026-01-10T12:05:00Z"), "now");
     }
 
     #[test]

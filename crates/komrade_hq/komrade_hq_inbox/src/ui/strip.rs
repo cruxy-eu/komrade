@@ -163,6 +163,7 @@ fn checks_prop(checks: ChecksView, theme: &Theme) -> Div {
         ChecksMark::Passed => (theme.green, theme.green_soft),
         ChecksMark::Running => (theme.orange, theme.orange_soft),
         ChecksMark::Failed => (theme.red, theme.red_soft),
+        ChecksMark::NoChecks => (theme.muted, theme.raised),
     };
     toned_prop(colour, soft, theme)
         .child(checks_icon(checks.mark, colour))

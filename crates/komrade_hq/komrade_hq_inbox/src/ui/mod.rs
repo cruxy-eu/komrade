@@ -9,7 +9,6 @@ mod not_adopted;
 mod strip;
 mod tiles;
 
-use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -27,7 +26,7 @@ use crate::view::InboxView;
 
 pub use list::WIDTH;
 pub use strip::strip;
-pub use tiles::InSight;
+pub use tiles::{BeforeACommand, InSight};
 
 /// What a click or a key of the view does: it runs a command of the inbox.
 pub type Run = Rc<dyn Fn(InboxCommand, &mut Window, &mut App)>;
@@ -39,6 +38,9 @@ pub struct Around<'a> {
     pub connection: Connection,
     /// When the stream last said something.
     pub as_of: Option<Timestamp>,
+    /// How the stream of the sessions stands, and when it last said something.
+    pub sessions: Connection,
+    pub sessions_as_of: Option<Timestamp>,
     /// Where the daemon listens whose review the window follows, or none over fixtures.
     pub socket: Option<&'a Path>,
     pub focus: Focus,
@@ -55,17 +57,14 @@ pub struct InboxPane {
     search: Entity<InputState>,
     rows: ScrollHandle,
     menu: SearchMenu,
-    /// Whether the menu was open when the pane was last told what to show.
-    menu_was_open: Cell<bool>,
 }
 
 impl InboxPane {
     pub fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
-            search: cx.new(|cx| InputState::new(window, cx).placeholder("Search the inbox")),
+            search: cx.new(|cx| InputState::new(window, cx).placeholder("Search")),
             rows: ScrollHandle::new(),
             menu: SearchMenu::new("Search the worktrees", window, cx),
-            menu_was_open: Cell::new(false),
         }
     }
 
@@ -123,8 +122,20 @@ impl InboxPane {
         }
     }
 
-    /// Puts the text of the search field and the list where `view` has them: the words of the search in the
-    /// field, and the selected tile in sight, or the line of the menu that is open.
+    /// What decides how the list is scrolled after a command, while it shows `view`.
+    pub fn before_a_command(&self, view: &InboxView) -> BeforeACommand {
+        BeforeACommand::of(&self.rows, view)
+    }
+
+    /// Scrolls the list to the line that the keys are at when a command moved them there or made the list another one.
+    /// It stays where it is otherwise, so what I fold does not move.
+    pub fn scroll_after(&self, before: &BeforeACommand, view: &InboxView) {
+        if view.not_adopted.is_none() {
+            tiles::scroll_after(&self.rows, before, view);
+        }
+    }
+
+    /// Puts the words of the search of `view` in its field, and the line of the menu that is open in sight.
     pub fn show(&self, view: &InboxView, window: &mut Window, cx: &mut App) {
         let query = view.search.as_ref().map(|search| search.query.as_str());
         let query = query.unwrap_or_default();
@@ -138,15 +149,8 @@ impl InboxPane {
                 self.menu.show(&menu.query, menu.at, window, cx);
                 tiles::show_the_line(&self.rows, view, &menu.group);
             }
-            None => {
-                self.menu.show("", None, window, cx);
-                // The list stays where it was under a menu that closes.
-                if !self.menu_was_open.get() {
-                    tiles::show_the_selected(&self.rows, view);
-                }
-            }
+            None => self.menu.show("", None, window, cx),
         }
-        self.menu_was_open.set(view.not_adopted.is_some());
     }
 
     /// What is in sight of the list, which shows `view`.

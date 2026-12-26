@@ -8,17 +8,7 @@ use crate::tree::TreeRow;
 use crate::view::{ChangeView, Fold};
 
 /// Every key of a change. The bindings are fixed.
-pub const KEYMAP: [Binding<ChangeCommand>; 13] = [
-    Binding {
-        key: "n",
-        focus: Focus::Commands,
-        command: ChangeCommand::NextFile,
-    },
-    Binding {
-        key: "p",
-        focus: Focus::Commands,
-        command: ChangeCommand::PreviousFile,
-    },
+pub const KEYMAP: [Binding<ChangeCommand>; 11] = [
     Binding {
         key: "x",
         focus: Focus::Commands,
@@ -76,12 +66,6 @@ pub const KEYMAP: [Binding<ChangeCommand>; 13] = [
         command: ChangeCommand::SelectAll,
     },
 ];
-
-const NEXT_AND_PREVIOUS_FILE: Hint = Hint {
-    keys: &["N", "P"],
-    does: "next/prev file",
-    kind: HintKind::Moves,
-};
 
 const EXPAND: Hint = Hint {
     keys: &["X"],
@@ -174,9 +158,7 @@ pub(crate) fn hints(focus: Focus, view: &ChangeView) -> Vec<Hint> {
         .selection
         .filter(|selection| !selection.is_empty())
         .map(|_| COPY);
-    [NEXT_AND_PREVIOUS_FILE]
-        .into_iter()
-        .chain(fold)
+    fold.into_iter()
         .chain(folder)
         .chain([tree, scope, ZOOM])
         .chain(copy)

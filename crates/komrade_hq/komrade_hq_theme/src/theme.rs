@@ -41,6 +41,8 @@ pub struct Theme {
     pub muted: Hsla,
     pub faint: Hsla,
     pub accent: Hsla,
+    /// Words in the accent: how much is new.
+    pub accent_text: Hsla,
     pub accent_soft: Hsla,
     pub green: Hsla,
     pub green_soft: Hsla,
@@ -109,6 +111,7 @@ impl Theme {
             muted: solid(0x7d7f87),
             faint: solid(0x55575e),
             accent: solid(0x6e79d6),
+            accent_text: solid(0x929bea),
             accent_soft: see_through(0x6e79d629),
             green: solid(0x4cb782),
             green_soft: see_through(0x4cb78224),
@@ -140,22 +143,6 @@ impl Theme {
     /// The look of the window.
     pub fn of(cx: &App) -> &Self {
         cx.global::<Self>()
-    }
-
-    /// The colour that marks the group `id`, which stays the same for one group.
-    pub fn group_mark(&self, id: &str) -> Hsla {
-        let marks = [
-            self.accent,
-            self.green,
-            self.orange,
-            self.purple,
-            self.yellow,
-            self.red,
-        ];
-        let mixed = id.bytes().fold(0_usize, |mixed, byte| {
-            mixed.wrapping_mul(31).wrapping_add(usize::from(byte))
-        });
-        marks[mixed % marks.len()]
     }
 }
 

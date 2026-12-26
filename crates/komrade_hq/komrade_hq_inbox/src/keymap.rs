@@ -9,7 +9,7 @@ use crate::view::InboxView;
 ///
 /// The one text field of the app is the search of the inbox, so the keys that leave a field are its own, and the one menu
 /// that is searched is the one of the worktrees that are not adopted.
-pub const KEYMAP: [Binding<InboxCommand>; 15] = [
+pub const KEYMAP: [Binding<InboxCommand>; 20] = [
     Binding {
         key: "j",
         focus: Focus::Commands,
@@ -19,6 +19,31 @@ pub const KEYMAP: [Binding<InboxCommand>; 15] = [
         key: "k",
         focus: Focus::Commands,
         command: InboxCommand::PreviousRow,
+    },
+    Binding {
+        key: "down",
+        focus: Focus::Commands,
+        command: InboxCommand::NextRow,
+    },
+    Binding {
+        key: "up",
+        focus: Focus::Commands,
+        command: InboxCommand::PreviousRow,
+    },
+    Binding {
+        key: "left",
+        focus: Focus::Commands,
+        command: InboxCommand::CollapseOrLeave,
+    },
+    Binding {
+        key: "right",
+        focus: Focus::Commands,
+        command: InboxCommand::Expand,
+    },
+    Binding {
+        key: "space",
+        focus: Focus::Commands,
+        command: InboxCommand::ToggleSelectedHeading,
     },
     Binding {
         key: "e",

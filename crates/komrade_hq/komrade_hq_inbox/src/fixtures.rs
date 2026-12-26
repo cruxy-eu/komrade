@@ -18,9 +18,10 @@ use komrade_review_api::{
     Adoption, Attachment, Checks, Concern, Group, Inbox, PullRequest, ReadState, Row, Source,
     SourceStatus, Timestamp,
 };
+use komrade_sessions_api::{Place, Session, SessionList, TerminalState};
 
-use crate::InboxMessage;
 use crate::arrange::{self, Attached};
+use crate::{InboxMessage, SessionsMessage};
 
 const GADGETS: &str = "example.com/acme/gadgets";
 const GIZMOS: &str = "example.com/acme/gizmos";
@@ -72,12 +73,104 @@ pub fn snapshot_at(now: Timestamp) -> InboxMessage {
     })
 }
 
+/// The sessions of that machine as the first message of a stream, started so long before `now`.
+pub fn sessions_at(now: Timestamp) -> SessionsMessage {
+    let minutes = |minutes: i64| now - chrono::TimeDelta::minutes(minutes);
+    let in_the_factory = |id, workspace: &str, state, started_at, prompt: Option<&str>| {
+        let address = format!("{PLATFORM}/{workspace}");
+        Session {
+            place: address
+                .parse()
+                .map_or(Place::Free, |workspace| Place::Workspace { workspace }),
+            terminal: format!("{address}/claude"),
+            directory: format!("/work/{address}").into(),
+            ..free(id, "claude", state, started_at, prompt)
+        }
+    };
+    let mut sessions = vec![
+        free(
+            "a1b2c3d4",
+            "gadgets/operations",
+            TerminalState::Live,
+            minutes(2 * HOUR),
+            Some("A revision for every change"),
+        ),
+        free(
+            "c3d4e5f6",
+            "gadgets/keep-selection",
+            TerminalState::Down,
+            minutes(DAY),
+            None,
+        ),
+        in_the_factory(
+            "e5f6a7b8",
+            "0.19/fail-fetch",
+            TerminalState::Live,
+            minutes(20),
+            Some("Let a fetch fail after N records, to test a restart"),
+        ),
+        in_the_factory(
+            "f7a8b9c0",
+            "0.19/spike",
+            TerminalState::Live,
+            minutes(4),
+            Some("Several partitions in one go"),
+        ),
+        in_the_factory(
+            "d4e5f6a7",
+            "0.19/fix_offsets",
+            TerminalState::Down,
+            minutes(6 * HOUR),
+            Some("Offsets overflow"),
+        ),
+        in_the_factory(
+            "0099aabb",
+            "backup-resume",
+            TerminalState::Live,
+            minutes(3 * DAY),
+            Some("Why the check fails"),
+        ),
+    ];
+    sessions.sort_by(|one, other| one.id.as_str().cmp(other.id.as_str()));
+    StreamMessage::Snapshot(Snapshot {
+        run: RunId::from_random_bits(0),
+        revision: Revision::new(1),
+        state: SessionList {
+            sessions,
+            terminals: Vec::new(),
+        },
+    })
+}
+
+/// A session in a plain directory, whose terminal is called as it is.
+fn free(
+    id: &str,
+    name: &str,
+    state: TerminalState,
+    started_at: Timestamp,
+    prompt: Option<&str>,
+) -> Session {
+    Session {
+        id: SessionId::from(id),
+        place: Place::Free,
+        name: name.to_owned(),
+        terminal: name.to_owned(),
+        state,
+        directory: format!("/work/{name}").into(),
+        branch: None,
+        prompt: prompt.map(str::to_owned),
+        started_at,
+    }
+}
+
 /// The same, on a machine with no factory: the worktrees of a project alone.
 pub fn snapshot_without_factory_at(now: Timestamp) -> InboxMessage {
     let mut inbox = inbox_at(now);
-    inbox
-        .groups
-        .retain(|group| !group.id.starts_with("factory:"));
+    inbox.groups.truncate(1);
+    // The same worktrees, under their project.
+    let project = gadgets();
+    inbox.groups[0].id = project.id;
+    inbox.groups[0].title = project.title;
     StreamMessage::Snapshot(Snapshot {
         run: RunId::from_random_bits(0),
         revision: Revision::new(1),
@@ -87,7 +180,7 @@ pub fn snapshot_without_factory_at(now: Timestamp) -> InboxMessage {
 
 /// How long ago each item last changed, by its title, in minutes. An item that is not here has no moment.
 /// Two are older than a week, and both are read.
-const AGES: [(&str, i64); 11] = [
+const AGES: [(&str, i64); 12] = [
     ("main", 3 * DAY),
     ("operations", 3),
     ("keep-selection", 2 * HOUR),
@@ -99,6 +192,7 @@ const AGES: [(&str, i64); 11] = [
     ("backup-resume", DAY + 2 * HOUR),
     ("release-notes", 5 * DAY),
     ("fix_offsets", 6 * HOUR),
+    ("slow-start", 7 * DAY),
 ];
 
 const HOUR: i64 = 60;
@@ -129,7 +223,7 @@ fn url(repository: &str, number: u64) -> String {
     format!("https://{repository}/pull/{number}")
 }
 
-/// The inbox: a project and a factory, their worktrees, workspaces and sessions, and the stacks under them, as of
+/// The inbox: two factories, their worktrees, workspaces and sessions, and the stacks under them, as of
 /// [`as_of`].
 pub fn inbox() -> Inbox {
     inbox_at(as_of())
@@ -150,7 +244,14 @@ pub fn inbox_at(now: Timestamp) -> Inbox {
                 status: SourceStatus::Current { at: as_of() },
             },
         ],
-        groups: vec![platform(), gadgets()],
+        groups: vec![
+            Group {
+                id: "factory:gadgets".to_owned(),
+                title: Some("gadgets".to_owned()),
+                ..gadgets()
+            },
+            platform(),
+        ],
     };
     for item in inbox.groups.iter_mut().flat_map(|group| &mut group.rows) {
         item.changed_at = AGES
@@ -343,6 +444,13 @@ fn platform() -> Group {
             in_0_19(fail_fetch),
             in_0_19(links),
             in_0_19(worktree(WIDGETS, "main", "release/0.19")),
+            Row {
+                folders: vec!["0.20".to_owned(), "fixes".to_owned()],
+                ..workspace(
+                    "0.20/fixes/slow-start",
+                    worktree(GIZMOS, "slow-start", "fix/slow-start"),
+                )
+            },
             offsets,
         ],
     };

@@ -1,5 +1,5 @@
-//! The tasks that do what the state asks of the daemon: they follow the inbox for the head that counts and the
-//! stream of the change that the window looks at, send the operations of review, ask the sessions to open one, and ask
+//! The tasks that do what the state asks of the daemon: they follow the inbox for the head that counts, the sessions
+//! and the stream of the change that the window looks at, send the operations of review, ask the sessions to open one, and ask
 //! the workspaces to adopt a worktree.
 //!
 //! They run on a Tokio runtime of their own thread, because the control plane's client speaks on Tokio and the
@@ -12,16 +12,17 @@ use backon::{ExponentialBuilder, Retryable};
 use exn::{Exn, ResultExt};
 use futures::channel::mpsc as to_the_window;
 use komrade_control_client::{
-    ControlClient, ControlClientConfiguration, ControlClientError, SendError, SubjectStreamError,
+    ControlClient, ControlClientConfiguration, ControlClientError, LiveStream, SendError,
+    StreamError, SubjectStreamError,
 };
 use komrade_hq_change::ChangeMessage;
-use komrade_hq_inbox::{AdoptionOutcome, InboxMessage};
+use komrade_hq_inbox::{AdoptionOutcome, InboxMessage, SessionsMessage};
 use komrade_hq_shell::{ChangeRef, Refusal, UnreadCounts};
 use komrade_review_client::{
     ChangeName, ChangeStream, CountedInboxStream, MarkRead, Refresh, ReviewClient, Timestamp,
     Unread,
 };
-use komrade_sessions_client::{OpenTerminal, SessionsClient, TerminalOf};
+use komrade_sessions_client::{OpenTerminal, Sessions, SessionsClient, TerminalOf};
 use komrade_workspaces_client::{AdoptWorktree, AdoptWorktreeError, WorkspacesClient};
 use tokio::sync::mpsc as from_the_window;
 use tokio::task::JoinHandle;
@@ -129,7 +130,7 @@ fn clients(configuration: &FollowConfiguration) -> exn::Result<Clients, ControlC
 }
 
 /// Does every effect that comes in, until the window lets go of its end.
-/// The inbox is followed by one stream at a time, and so is the change that the window looks at.
+/// The inbox is followed by one stream at a time, and so are the sessions and the change that the window looks at.
 async fn serve(
     Clients {
         review,
@@ -141,6 +142,7 @@ async fn serve(
     arrived: to_the_window::UnboundedSender<Arrived>,
 ) {
     let mut following: Option<JoinHandle<()>> = None;
+    let mut following_sessions: Option<JoinHandle<()>> = None;
     let mut looking: Option<JoinHandle<()>> = None;
     while let Some(effect) = asked.recv().await {
         match effect {
@@ -166,6 +168,16 @@ async fn serve(
                     review.clone(),
                     configuration.clone(),
                     unread,
+                    arrived.clone(),
+                )));
+            }
+            Effect::FollowSessions => {
+                if let Some(stream) = following_sessions.take() {
+                    stream.abort();
+                }
+                following_sessions = Some(tokio::spawn(follow_sessions(
+                    sessions.clone(),
+                    configuration.clone(),
                     arrived.clone(),
                 )));
             }
@@ -258,7 +270,10 @@ async fn serve(
             }
         }
     }
-    for stream in following.into_iter().chain(looking) {
+    for stream in [following, following_sessions, looking]
+        .into_iter()
+        .flatten()
+    {
         stream.abort();
     }
 }
@@ -459,6 +474,65 @@ fn refusal(error: &SubjectStreamError) -> Refusal {
     match change_refusal(error) {
         Refusal::NotKnown => Refusal::NotServed,
         refusal @ (Refusal::Unreachable | Refusal::NotServed) => refusal,
+    }
+}
+
+/// Opens the stream of the sessions, trying until it brings its first message, and hands on every message until it
+/// ends.
+async fn follow_sessions(
+    sessions: SessionsClient,
+    configuration: FollowConfiguration,
+    arrived: to_the_window::UnboundedSender<Arrived>,
+) {
+    let say = |input: Input| {
+        // A window that is gone needs no input.
+        let _ = arrived.unbounded_send((input, chrono::Utc::now()));
+    };
+    let waits = ExponentialBuilder::default()
+        .with_min_delay(configuration.first_wait)
+        .with_max_delay(configuration.longest_wait)
+        .without_max_times();
+    let opened = (|| open_sessions(&sessions))
+        .retry(waits)
+        .notify(|error: &Exn<StreamError>, _| {
+            tracing::debug!("the stream of the sessions did not open: {error:?}");
+            say(Input::SessionsRefused(sessions_refusal(error)));
+        })
+        .await;
+    let Ok((mut stream, first)) = opened else {
+        return;
+    };
+    say(Input::Sessions(first));
+    loop {
+        match stream.next().await {
+            Ok(message) => say(Input::Sessions(message)),
+            Err(error) => {
+                tracing::info!("the stream of the sessions ended: {error:?}");
+                say(Input::SessionsEnded);
+                return;
+            }
+        }
+    }
+}
+
+/// The stream of the sessions that is open, with its first message.
+async fn open_sessions(
+    sessions: &SessionsClient,
+) -> exn::Result<(LiveStream<Sessions>, SessionsMessage), StreamError> {
+    let mut stream = sessions.follow().await?;
+    let first = stream.next().await?;
+    Ok((stream, first))
+}
+
+/// Why the stream of the sessions did not open, as the state reads it.
+fn sessions_refusal(error: &StreamError) -> Refusal {
+    match error {
+        StreamError::Unreachable | StreamError::Unanswered | StreamError::Stopped => {
+            Refusal::Unreachable
+        }
+        StreamError::NotServed { .. } | StreamError::Closed { .. } | StreamError::Unreadable => {
+            Refusal::NotServed
+        }
     }
 }
 

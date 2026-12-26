@@ -16,7 +16,7 @@ use komrade_control_server::{
 use komrade_hq::follow::{self, Arrived, Effects, FollowConfiguration};
 use komrade_hq::hq::{Command, Hq, Input, View};
 use komrade_hq_change::{ChangeView, FetchFailure};
-use komrade_hq_inbox::{ChangedIn, Filter, InboxCommand};
+use komrade_hq_inbox::InboxCommand;
 use komrade_hq_shell::{Connection, Toast, ToastTone};
 use komrade_kernel::Repository;
 use komrade_review::{
@@ -215,15 +215,6 @@ impl App {
             inputs,
         };
         app.take(Input::WindowOpened, nine());
-        // The scenarios are about rows whatever I read of them, and however old they are.
-        let all = Command::Inbox(InboxCommand::Show {
-            filter: Filter::All,
-        });
-        app.take(Input::Command(all), nine());
-        let any_time = Command::Inbox(InboxCommand::ChangeIn {
-            changed_in: ChangedIn::AnyTime,
-        });
-        app.take(Input::Command(any_time), nine());
         app
     }
 
@@ -471,6 +462,7 @@ async fn the_app_says_why_the_selected_row_has_no_files_to_show() {
 /// Sessions that open each one they are asked to, and tell the test which.
 struct Opening {
     opened: tokio::sync::mpsc::UnboundedSender<OpenTerminal>,
+    seen: komrade_sessions_server::SessionsSeen,
 }
 
 impl SessionsContext for Opening {
@@ -478,7 +470,7 @@ impl SessionsContext for Opening {
         &self,
     ) -> Result<komrade_sessions_server::SessionsSeen, komrade_sessions_server::ListSessionsError>
     {
-        Ok(komrade_sessions_server::SessionsSeen::default())
+        Ok(self.seen.clone())
     }
 
     async fn start(
@@ -574,7 +566,7 @@ impl SessionsContext for Opening {
 }
 
 #[tokio::test]
-async fn t_on_a_row_with_a_session_asks_the_daemon_to_open_it() {
+async fn a_row_says_what_its_session_is_about_and_t_asks_the_daemon_to_open_it() {
     let dir = TempDir::new().unwrap();
     let socket = dir.path().join("daemon.sock");
     let in_session = StatedRow {
@@ -596,11 +588,25 @@ async fn t_on_a_row_with_a_session_asks_the_daemon_to_open_it() {
     let run = RunId::from_random_bits(FIRST_RUN);
     let (review, _events) = ReviewServer::start(memory, run);
     let (opened, mut asked) = tokio::sync::mpsc::unbounded_channel();
+    let seen = komrade_sessions_server::SessionsSeen {
+        sessions: vec![komrade_sessions_client::Session {
+            id: SessionId::from("a1b2c3d4"),
+            place: komrade_sessions_client::Place::Free,
+            name: "widgets/one".to_owned(),
+            terminal: "widgets/one".to_owned(),
+            state: komrade_sessions_client::TerminalState::Live,
+            directory: "/work/one".into(),
+            branch: None,
+            prompt: Some("Why the form fails".to_owned()),
+            started_at: nine(),
+        }],
+        ..komrade_sessions_server::SessionsSeen::default()
+    };
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());
     plane.mount(review.clone()).unwrap();
     plane.mount_subject(review.inboxes()).unwrap();
     plane
-        .mount(SessionsServer::new(Opening { opened }, run))
+        .mount(SessionsServer::new(Opening { opened, seen }, run))
         .unwrap();
     let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
     let mut app = App::open(&socket);
@@ -613,6 +619,15 @@ async fn t_on_a_row_with_a_session_asks_the_daemon_to_open_it() {
     };
     let view = app.until(|view| named(view).is_some()).await;
     assert_eq!(named(&view).as_deref(), Some("widgets/one"));
+    // What the session is about comes from the stream of the sessions.
+    let is_said = |view: &View| {
+        let mut tiles = view.inbox.groups.iter().flat_map(|it| it.tiles());
+        tiles.any(|tile| {
+            let about = tile.sessions.first().and_then(|it| it.about.as_deref());
+            about == Some("Why the form fails")
+        })
+    };
+    app.until(is_said).await;
 
     let command = app.hq.command_for("t").expect("T runs a command");
     app.take(Input::Command(command), nine());

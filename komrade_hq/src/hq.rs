@@ -11,6 +11,7 @@ use komrade_hq_change::{
 };
 use komrade_hq_inbox::{
     AdoptionOutcome, InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView,
+    SessionsMessage,
 };
 use komrade_hq_shell::{
     ChangeRef, Connection, Focus, Hint, Refreshing, Refusal, RowId, SelectedBy, Shell,
@@ -37,6 +38,12 @@ pub enum Input {
     StreamRefused(Refusal),
     /// The stream of review ended after it was open.
     StreamEnded,
+    /// The stream of the sessions brought a message.
+    Sessions(SessionsMessage),
+    /// The stream of the sessions did not open. The tasks try again, and say so each time.
+    SessionsRefused(Refusal),
+    /// The stream of the sessions ended after it was open.
+    SessionsEnded,
     /// The stream of `change` brought a message. A message is far larger than any other input, so it is kept
     /// apart.
     Change {
@@ -78,6 +85,9 @@ pub enum Effect {
     /// Open the stream of the inbox for the head `unread`, in the place of the one that is followed, and try until
     /// it opens. Each try that fails comes back as [`Input::StreamRefused`], and each message as [`Input::Review`].
     Follow { unread: UnreadCounts },
+    /// Open the stream of the sessions, in the place of the one that is followed, and try until it opens. Each try
+    /// that fails comes back as [`Input::SessionsRefused`], and each message as [`Input::Sessions`].
+    FollowSessions,
     /// Ask review to ask its forges now.
     Refresh,
     /// Follow the stream of this change, with the head `unread`, in the place of the one that is followed, or
@@ -191,6 +201,9 @@ pub struct View<'a> {
     pub connection: Connection,
     /// When review last said something. While the stream is not live, the inbox is as of this moment.
     pub as_of: Option<Timestamp>,
+    /// How the stream of the sessions stands, and when it last said something.
+    pub sessions_connection: Connection,
+    pub sessions_as_of: Option<Timestamp>,
     /// Where the keys go.
     pub focus: Focus,
     pub inbox: &'a InboxView,
@@ -253,6 +266,18 @@ impl Hq {
                 refusal,
             })],
             Input::StreamEnded => vec![Routed::Shell(ShellInput::Ended(Stream::Inbox))],
+            Input::Sessions(message) => vec![
+                Routed::Shell(ShellInput::Heard(Stream::Sessions)),
+                Routed::Inbox(InboxInput::Sessions(message)),
+            ],
+            Input::SessionsRefused(refusal) => vec![Routed::Shell(ShellInput::Refused {
+                stream: Stream::Sessions,
+                refusal,
+            })],
+            Input::SessionsEnded => vec![
+                Routed::Shell(ShellInput::Ended(Stream::Sessions)),
+                Routed::Inbox(InboxInput::SessionsEnded),
+            ],
             Input::Change { change, message } => {
                 // The change holds what every change said. The stream that stands is the one of the change that
                 // the window looks at: a message of one it looked at before says nothing of that.
@@ -309,12 +334,13 @@ impl Hq {
                 let unread = self.shell.unread_counts();
                 effects.extend(asked.into_iter().map(|effect| match effect {
                     ShellEffect::Follow(Stream::Inbox) => Effect::Follow { unread },
+                    ShellEffect::Follow(Stream::Sessions) => Effect::FollowSessions,
                     ShellEffect::Follow(Stream::Change) => Effect::LookAt {
                         change: self.shell.looking().cloned(),
                         unread,
                     },
                     // Review asks its forges for the inbox and for every followed change with one operation.
-                    ShellEffect::Refresh(Stream::Inbox | Stream::Change) => Effect::Refresh,
+                    ShellEffect::Refresh(_) => Effect::Refresh,
                     ShellEffect::LookAt(change) => Effect::LookAt { change, unread },
                     ShellEffect::Copy { text } => Effect::Copy { text },
                 }));
@@ -349,6 +375,8 @@ impl Hq {
         View {
             connection: self.shell.connection(Stream::Inbox),
             as_of: self.shell.heard_at(Stream::Inbox),
+            sessions_connection: self.shell.connection(Stream::Sessions),
+            sessions_as_of: self.shell.heard_at(Stream::Sessions),
             focus: self.shell.focus(),
             inbox: self.inbox.view(),
             change: self.change.view(),
@@ -406,7 +434,7 @@ impl Hq {
 /// What the app shows without a daemon: the inbox that the inbox holds itself, and what the changes that its
 /// rows name hold, as the change holds it.
 pub mod fixtures {
-    use komrade_hq_inbox::{AdoptionOutcome, InboxMessage};
+    use komrade_hq_inbox::{AdoptionOutcome, InboxMessage, SessionsMessage};
 
     use super::Input;
 
@@ -450,6 +478,11 @@ pub mod fixtures {
     /// The same, on a machine with no factory.
     pub fn snapshot_without_factory_at(now: komrade_hq_shell::Timestamp) -> InboxMessage {
         komrade_hq_inbox::fixtures::snapshot_without_factory_at(now)
+    }
+
+    /// The sessions of the inbox as the first message of a stream, started so long before `now`.
+    pub fn sessions_at(now: komrade_hq_shell::Timestamp) -> SessionsMessage {
+        komrade_hq_inbox::fixtures::sessions_at(now)
     }
 
     /// What the changes of the inbox hold, as the streams of those changes would bring it: both features name a

@@ -115,6 +115,12 @@ fn command(change: &mut ChangeState, command: ChangeCommand) -> Vec<ChangeEvent>
     change.handle(ChangeInput::Command(command))
 }
 
+/// Goes to the file at `path`, as a click in the file tree does.
+fn go_to(change: &mut ChangeState, path: &str) -> Vec<ChangeEvent> {
+    let path = FilePath::new(path);
+    command(change, ChangeCommand::SelectFile { path })
+}
+
 fn files(change: &ChangeState) -> FilesView {
     match change.view() {
         ChangeView::Files(files) => (**files).clone(),
@@ -212,12 +218,12 @@ fn a_file_among_every_file_is_laid_out_as_it_is_alone() {
 }
 
 #[test]
-fn n_and_p_and_a_click_in_the_tree_jump_to_the_head_of_a_file_and_lay_nothing_out() {
+fn a_click_in_the_tree_jumps_to_the_head_of_a_file_and_lay_nothing_out() {
     let mut change = showing_every_file(small());
     let before = whole(&change);
     assert_eq!(before.jump().row, 0, "a change opens at its first file");
 
-    let events = command(&mut change, ChangeCommand::NextFile);
+    let events = go_to(&mut change, LOCKFILE);
 
     let after = whole(&change);
     assert_eq!(at(&change), LOCKFILE);
@@ -249,8 +255,7 @@ fn n_and_p_and_a_click_in_the_tree_jump_to_the_head_of_a_file_and_lay_nothing_ou
     // The rows of the tree are the readme, the lockfile, the folder `src` and the greeting in it.
     assert_eq!(files(&change).at, Some(3), "the tree shows where I am");
 
-    command(&mut change, ChangeCommand::PreviousFile);
-    command(&mut change, ChangeCommand::PreviousFile);
+    go_to(&mut change, README);
     assert_eq!(at(&change), README);
     assert_eq!(whole(&change).jump().row, 0);
 }
@@ -277,8 +282,9 @@ fn scrolling_to_a_file_brings_me_to_it_and_the_code_stays_where_i_scrolled() {
         }]
     );
 
-    command(&mut change, ChangeCommand::PreviousFile);
-    assert_eq!(at(&change), LOCKFILE, "N and P go on from the file in view");
+    go_to(&mut change, LOCKFILE);
+    assert_eq!(at(&change), LOCKFILE);
+    assert_ne!(whole(&change).jump(), before.jump(), "a click jumps");
 }
 
 #[test]
@@ -446,8 +452,9 @@ fn jumping_through_the_large_change_works_out_nothing_of_it_again() {
     let opened = whole(&change);
     let tree = files(&change).tree.rows;
 
-    for _ in 1..fixtures::LARGE_FILES {
-        command(&mut change, ChangeCommand::NextFile);
+    for file in 1..fixtures::LARGE_FILES {
+        let path = opened.lay_out(file).expect("a file").head.path.clone();
+        command(&mut change, ChangeCommand::SelectFile { path });
     }
 
     let at_the_end = whole(&change);
@@ -564,7 +571,7 @@ fn the_code_scrolls_sideways_up_to_the_end_of_its_longest_line_and_a_file_alone_
     assert_eq!(files(&change).sideways, 0);
 
     command(&mut change, ChangeCommand::Sideways { by: 7 });
-    command(&mut change, ChangeCommand::PreviousFile);
+    go_to(&mut change, "removed.rs");
     assert_eq!(
         files(&change).sideways,
         0,
@@ -573,7 +580,7 @@ fn the_code_scrolls_sideways_up_to_the_end_of_its_longest_line_and_a_file_alone_
 
     command(&mut change, ChangeCommand::ToggleScope);
     command(&mut change, ChangeCommand::Sideways { by: 7 });
-    command(&mut change, ChangeCommand::NextFile);
+    go_to(&mut change, "long.rs");
     assert_eq!(
         files(&change).sideways,
         7,
