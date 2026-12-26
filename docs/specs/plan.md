@@ -12,7 +12,7 @@ The review track holds what is left of the first plan, which built the inbox and
 
 | Phase | komrade can | Steps | Released as |
 |---|---|---|---|
-| **A. The model** | Hold factories, workspaces and sessions on one machine. Show them as one tree in HQ, the picker and the CLI. Show every session of a workspace as a terminal in HQ. | A0 to A7, with A1b and A4b | `v0.2.0` |
+| **A. The model** | Hold factories, workspaces and sessions on one machine. Show them as one tree in HQ, the picker and the CLI. Show every session of a workspace as a terminal in HQ. | A0 to A7, with A1b and A4b, and [H1 to H8](#the-main-screen) | `v0.2.0` |
 | **B. Status and the Walkie Talkie** | Say what each agent is doing, from its hooks. Carry mail between sessions and me. | B1 to B4 | `v0.3.0` |
 | **C. The journal** | Keep what happened, with who did it, and show it live. | C1 to C4 | `v0.4.0` |
 | **D. Orchestration** | Hold missions, tasks and dispatches, supervise workers, and show a factory's board. Later, take tasks from Linear or GitHub. | D1 to D7 | `v0.5.0` |
@@ -51,6 +51,15 @@ flowchart LR
     A4b --> A5
     A5 --> A6["A6 clients"]
     A5 --> A7["A7 terminal<br/>in HQ"]
+    A6 --> H1["H1 the list"]
+    H1 --> H2["H2 palette<br/>and keys"]
+    H1 --> H3["H3 files<br/>at the side"]
+    H1 --> H4["H4 the dialog"]
+    H4 --> H5["H5 smart input"]
+    H3 --> A7
+    A7 --> H6["H6 panes"]
+    H3 --> H7["H7 every file"]
+    H4 --> H8["H8 projects<br/>leaves"]
   end
   subgraph B["B · Status and the Walkie Talkie"]
     B1["B1 hooks<br/>and status"] --> B3["B3 delivery"]
@@ -87,6 +96,8 @@ flowchart LR
   A5 --> B2
   A5 --> C1
   A7 --> B3
+  H4 --> B1
+  A7 --> B1
   B3 --> D1
   B1 --> D3
   C2 --> E2
@@ -283,8 +294,9 @@ Depends on: A4 and A4b.
 
 Delivers:
 
-- HQ's sidebar: factory, folder, workspace with its stack, sessions. Its view setting for machines, hidden or grouped. Panels, focus mode and `⌘K`, which the first plan had as step 4, but for `⌘1`, which is built. The dialog that starts a workspace.
-- The discovered worktrees in HQ's sidebar and in the picker, each with Adopt, which asks for its name.
+- HQ's sidebar with factories, folders and workspaces as tiles, which is built.
+  What HQ becomes from there is [the main screen](#the-main-screen), in steps of its own.
+- The discovered worktrees in HQ's sidebar and in the picker, each with Adopt.
   The worktrees outside every factory's directory, listed apart.
 - The CLI of [workspaces and sessions](cli.md#workspaces): `komrade workspace`, `komrade session`, `komrade start`, `komrade attach`.
 - Starting a workspace gets a command of its own, `komrade workspace start`, with `komrade start` for short.
@@ -303,7 +315,7 @@ Delivers:
 - The overview leaves.
   With it go the git parts of `komrade_machine` that only it and the picker used: the cache of worktrees, removing a worktree or a clone that has no session, and bringing a branch up to its remote after a merge.
   Its `BuildDirs` leaves too: the workspaces [measure and clean the build directories](domains/workspaces.md#build-directories).
-  Once `[projects]` goes, a worktree outside every factory may disappear from the clients.
+  Once [`[projects]` goes](#projects-leaves), a worktree outside every factory may disappear from the clients.
   `komrade-api-spec`, `komrade-api-server` and `komrade-api-client` keep `GET /api/health` and the issues and the workflow of the old factory, until [step D6](#d6-the-old-factory-leaves).
   `komrade start` starts a workspace from here on, and an issue is started over `POST /api/issues/start`.
   `komrade_machine` and `komrade_session` stay.
@@ -363,16 +375,162 @@ Two pieces of work follow A6, in this order, and both come before [B1](#b1-hooks
 
 Until the first is there, `archive.db` gets new tables or optional fields only.
 
+### The main screen
+
+The [main screen of HQ](domains/hq.md), as [`hq-main-screen.html`](hq-main-screen.html) shows it, comes in steps that are each useful by themselves.
+What each needs from the daemon that is not there yet is named, and a step whose daemon part is missing draws nothing in its place.
+
+| Step | HQ can | Waits for |
+|---|---|---|
+| [H1](#h1-the-list) | Show headings and cards, collapse and select them. | Nothing. |
+| [H2](#h2-the-palette-and-the-keys) | Do everything from `⌘K`, and name every key behind `?`. | H1 |
+| [H3](#h3-the-files-at-the-side) | Show the changed files at the right side, and the code at its full width. | H1 |
+| [H4](#h4-the-dialog) | Start a workspace from a name or a branch, in a folder. | H1 |
+| [H5](#h5-the-smart-input) | Start one from a number, a title or a link. | H4 |
+| [A7](#a7-the-terminal-in-hq) | Show sessions as tabs, next to Changes. | H1, H3 |
+| [H6](#h6-panes) | Drag tabs into panes, and keep the layout. | A7 |
+| [H7](#h7-every-file-at-the-side) | List every file of a workspace. | H3 |
+| [H8](#projects-leaves) | Know factories alone: `[projects]` leaves. | H1, H4, and my factories |
+| [B1](#b1-hooks-and-status) | Start an agent with a brief, show every status, and keep in `Inbox` what waits for me. | H4, A7 |
+
+H1 to H5 need no terminal in HQ.
+Until A7, `T` and a click on a session open it in my terminal, as today, and the main area is Changes alone, with no row of tabs.
+The tabs, the panes, the menu of a session and "a new session" wait for A7, and agents wait for B1.
+
+#### H1. The list
+
+It is being built.
+
+Delivers:
+
+- [Headings](domains/hq.md#headings), one for each factory and folder, in one order that stays, and [cards](domains/hq.md#cards).
+- A heading that is selected and collapsed, with the mouse and with the keys: `J`, `K`, the arrows, `⏎` and space.
+- [`Workspaces` and `Inbox`](domains/hq.md#the-inbox-is-a-filter) in place of `All` and `Unread`. `Inbox` keeps what is unread and what has a failed check, until B1 adds the sessions that wait for me.
+- Every workspace is in the list: "Changed in" starts on "Any time".
+- `N` and `P` for the next and the previous file go, with their hints.
+
+Not in this step:
+
+- The "+" of a heading, and `N` and `⌘N`.
+  They come with [H4](#h4-the-dialog), whose dialog they open, and until then none is drawn and the keys do nothing.
+- Reading only [once Changes is in sight](domains/hq.md#changes).
+  A selected card still shows its change at the right, so selecting it reads the change, as today.
+
+Needs of the daemon, and is drawn without until it is there:
+
+- The title and the age of a session, on its attachment in the inbox: today that has its ID and its tmux name.
+- A group for a factory that has no workspace: today a group is there for its rows.
+
+Depends on: A6, whose rows it draws.
+
+#### H2. The palette and the keys
+
+Delivers:
+
+- The [command palette](domains/hq.md#command-palette), over one table of commands that also makes `?`, with "Open in my terminal" and Display options in it.
+- The worktrees that nobody adopted open in it, in place of the menu at their line.
+- `⌘[`, `⌘]`, `\` and the rest of [the keys](domains/hq.md#the-keys) that are about what is there.
+- The line of hints goes.
+
+Needs of the daemon: nothing.
+Depends on: H1.
+
+#### H3. The files at the side
+
+Delivers:
+
+- The [files that changed](domains/hq.md#the-files-at-the-side), at the right side of the window, with `⌥F` in place of `⌘1`.
+- [Changes](domains/hq.md#changes) in the whole main area, with a head for each repository, and no strip.
+- Opening a workspace marks its change read only while Changes is in sight, which it always is until A7.
+
+Needs of the daemon: nothing.
+Depends on: H1.
+
+#### H4. The dialog
+
+Delivers:
+
+- `komrade_hq_start`: [the dialog](domains/hq.md#starting-a-workspace-and-a-session), with factory, folder, base branch, and a name or a branch to start from, a plain shell or no session, and what it will make.
+- The first session starts, and opens in my terminal until [A7](#a7-the-terminal-in-hq), as opening one does today.
+- The "+" of every heading and the one above the list, `N` and `⌘N`, all of them new with this step.
+- "Runs on" is drawn once there is a second machine, with [F3](#f3-machines-report-and-reconcile).
+
+Needs of the daemon, which `start-workspace` does not have:
+
+- A branch that I name myself, and a branch that exists, checked out as it is.
+- The branches of the repositories of a factory, to search and to choose a base from.
+- A command that the first session runs before it is my shell.
+
+The first version can do without all three: a name, in the default set, from a base that I type.
+Depends on: H1.
+
+#### H5. The smart input
+
+Delivers:
+
+- [The input](domains/hq.md#the-smart-input) reads a number, words of a title, and a link, with every case of it.
+- An issue gets its branch in its own repository, and the others are one click away.
+
+Needs of the daemon:
+
+- To look up a pull request or an issue by its number or by words, in the repositories of a factory, from what is known first and from the forge after that, with as of when.
+  komrade knows open pull requests that concern me, and [reads no issue yet](open-questions.md#issues-of-a-forge).
+- To look up one while the forge is switched off, when I say so.
+
+Pull requests that review knows already can be read from the inbox, so they work first.
+Depends on: H4.
+
+#### H6. Panes
+
+Delivers:
+
+- Tabs dragged into [panes](domains/hq.md#terminal-panes), the line between two of them, and their keys.
+- "Move its tab" in the menu of a session.
+- The [layout](domains/hq.md#aggregates) of each workspace, kept by the app: its panes, and which tabs are open.
+
+Needs of the daemon: nothing more than A7.
+Depends on: A7.
+
+#### H7. Every file at the side
+
+Delivers:
+
+- `Files` next to `Changed`: every file of the worktrees of the open workspace.
+
+Needs of the daemon: the files of a workspace, as git tracks them, as a subject of the feature `workspaces` that is worked out while a client looks.
+Depends on: H3.
+
+#### `[projects]` leaves
+
+This is step H8.
+
+Delivers:
+
+- `[projects.<name>]` is no longer read, and the module `projects` of `komrade_daemon` goes, with `outside` of the live state of `workspaces`, and the codes that came from it.
+- HQ, the picker and the CLI know factories alone.
+  A worktree outside every factory disappears from them.
+
+It waits for me: it lands after I declared my factories with `komrade factory add` and adopted what I work in, because until then the list is made from `[projects]`.
+The old agent factory is something else, and leaves in [step D6](#d6-the-old-factory-leaves).
+Depends on: H1 and H4.
+
 ### A7. The terminal in HQ
 
 Delivers:
 
 - The terminal of a session as a subject stream of the feature `sessions`: bytes out, keys and the size in.
-- `komrade_hq_terminal`: the sessions of the selected workspace as panes, side by side, with a terminal emulator behind each.
-- The tabs of a workspace in HQ: Terminals and Changes.
+  It is what this step needs of the daemon.
+- `komrade_hq_terminal`: a terminal emulator for each session in sight.
+- [The tabs of a workspace](domains/hq.md#the-tabs-of-a-workspace) in one pane: a tab for each session, and Changes next to them, with their keys, and the "+" with a plain shell.
+  Nothing keeps which tabs I closed until [H6](#h6-panes): after a restart of HQ every session has its tab again.
+- The menu of a session: open it in my terminal, close its tab, and [end it](domains/hq.md#ending-a-session), which asks first and has no key.
+  Ending is `end-session`, which is there.
+- `T` goes to a tab, and a session has [every key without `⌘`](domains/hq.md#who-gets-the-keys).
 
-Depends on: A5.
-Which emulator is [open](open-questions.md#the-terminal-emulator).
+Depends on: A5 and [H3](#h3-the-files-at-the-side), after which the main area is free for tabs.
+Its daemon part and the emulator wait for A5 alone, so they can be built next to H1 to H5.
+Open before it starts: [the emulator and its licence](open-questions.md#the-terminal-emulator).
+`alacritty_terminal`, under Apache-2.0, is recommended.
 
 ## Phase B: status and the Walkie Talkie
 
@@ -381,11 +539,11 @@ Which emulator is [open](open-questions.md#the-terminal-emulator).
 Delivers:
 
 - `komrade_agents`: Claude Code and Codex as data, used by `komrade_sessions_server`.
-- A first session with an agent, a model and a brief, which is started also when the event that a workspace was made [is lost](architecture/events.md#the-routes).
+- A first session with an agent, a model and a brief, chosen in [the dialog](domains/hq.md#the-first-session) and in the "+" after the tabs of HQ, which is started also when the event that a workspace was made [is lost](architecture/events.md#the-routes).
 - `komrade agent <cli>` and `komrade hook`: an agent started by komrade has its hooks, komrade's skill and the address of its session when it has one, for that session alone.
-- The [status](domains/sessions.md#status) of a session in the live state of `sessions`, and the roll-up of its workspace, which the inbox works out: the glyphs in HQ's sidebar and in the picker, and the default order by what needs me.
+- The [status](domains/sessions.md#status) of a session in the live state of `sessions`, and the roll-up of its workspace, which the inbox works out: the signs on HQ's cards and in the picker, the default order by what needs me, and [`Inbox`](domains/hq.md#the-inbox-is-a-filter) with the sessions that wait for me.
 
-Depends on: A5, and on [the archive before phase B](#the-archive-before-phase-b).
+Depends on: A5, on [H4](#h4-the-dialog) and [A7](#a7-the-terminal-in-hq) for its part in HQ, and on [the archive before phase B](#the-archive-before-phase-b).
 
 ### B2. Mail
 
@@ -412,7 +570,8 @@ Depends on: B1 and B2, and on A7 for the typed line.
 Delivers:
 
 - `komrade_hq_mail`: safehouses, the one that is open, what waits for me, and my answer.
-- The tab Walkie Talkie of a workspace, and "Needs me".
+- The tab Walkie Talkie of a workspace, and the questions to me in `Inbox`.
+- [How a place is reached](open-questions.md#how-a-place-is-reached), because this is the first one.
 
 Depends on: B2.
 
@@ -691,7 +850,7 @@ Delivers:
 - [Undo and redo](domains/hq.md#undo-and-redo) in `komrade_hq_shell`: the history in memory, a step as an operation and its inverse, and `⌘Z` and `⇧⌘Z`.
 - `komrade_hq` sends the inverse that a step names, one at a time, and takes what the answer says was there before.
 - It works for the marks.
-  The settings join it with the later of this step and [step A6](#a6-the-clients).
+  The settings join it as they come.
 
 Depends on: 18.
 
@@ -709,7 +868,7 @@ Delivers:
 
 A change with no pull request has an overview with its stack, and says that no forge knows it.
 
-Depends on: 15 and 16, and on A6 for its panel.
+Depends on: 15 and 16, and on [H3](#h3-the-files-at-the-side) for its panel.
 
 ### 22. A branch with no pull request
 

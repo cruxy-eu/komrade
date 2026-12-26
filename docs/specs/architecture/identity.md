@@ -273,7 +273,7 @@ Every piece of state has one writer, and lives on its writer's machine.
 | The fleet view | Live. The merge of what every hub and machine last said, each with since when. | My home. |
 | Revisions, the run, followers | Live. | Each daemon. |
 | What I look at: the selection, the panels, the undo history | Live. | The app. |
-| Recently opened | Kept. | The app. |
+| Recently opened, and the layout of each workspace | Kept. | The app. |
 
 - **A definition holds what a person declares, and nothing else.**
   No file of configuration holds an ID that komrade made.

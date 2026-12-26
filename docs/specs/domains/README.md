@@ -13,7 +13,7 @@ Each document in this directory describes one district from the [town plan](../t
 | [The journal](journal.md) | Entry, Actor, Kind, Fact, Traffic |
 | [Changes, stacks and the inbox](changes.md) | Change, Head, Pull request, Summary, Draft, Stack, Position, Inbox, Row, Item, Read state, Last activity, Group, Old, Forge adapter, Feed, Delivery, Review's clone |
 | [Reviewing](reviewing.md) | Mark, Read mark, Seen mark, Viewed mark, Content, Diff, New, Review, Verdict, Thread, Anchor, Suggestion, Outdated, Review log, Kept diff, Archive, Store |
-| [HQ](hq.md) | Sidebar, Pane, Place, Selection, Panel, Focus mode, Command palette, Keymap, Undo history, Setting, Display options |
+| [HQ](hq.md) | Sidebar, Heading, Card, Tab, Pane, Place, Selection, Panel, Focus mode, Command palette, Keymap, Undo history, Setting, Display options |
 
 The last three documents describe what is built, and the others describe the target.
 Each document ends with the aggregates of its district: the root, its identifier, its entities and value objects, its invariants and the store that keeps it.
@@ -37,8 +37,9 @@ The host, its roles and the mount belong to the [architecture](../architecture/R
 | **Attachment** | Something a row of the inbox is about: a session, a worktree, a branch, a pull request, the position of a branch in its stack. |
 | **Board** | The tasks of one factory, in columns: backlog, ready, working, review, done, failed. |
 | **Brief** | What an agent is started with, or a worker is handed: the task, its rules, and who to report to. |
+| **Card** | How HQ draws a workspace in its list: its name, its pull requests and its sessions, one line each. |
 | **Change** | The work on one branch of one repository. Review knows it while a worktree of a workspace has its branch, or a forge has an open pull request of it. A pull request, a diff, a mark and a review hang off it. A workspace has one for each branch of its stack, in each repository. |
-| **Command palette** | The search field over actions, workspaces and places to go, opened with `⌘K`. |
+| **Command palette** | The search field over commands, workspaces, sessions and pull requests, opened with `⌘K`. |
 | **Coordinator** | Whoever holds a mission and hands out its tasks: me, a session or a Komrade. |
 | **Daemon** | The komrade process of one machine. `komrade_daemon` builds it. |
 | **Delivery** | For mail: how a kept message reaches its recipient, given what the recipient is doing. For a forge: what a feed hands review, the summary of every open pull request that concerns me there. |
@@ -59,11 +60,12 @@ The host, its roles and the mount belong to the [architecture](../architecture/R
 | **Folder** | A directory between the directory of a factory and a worktree. It groups workspaces, and is part of their address: `0.19` in `kp/0.19/main`. |
 | **Group** | The part of the inbox that belongs to one factory. |
 | **Head** | The commit a change is at. A change has a local head, the commit a worktree on this machine has its branch at, a pushed head, the head of its pull request, or both. |
+| **Heading** | A factory, or a folder of one, as one path over its cards in HQ's list, with a "+" that starts a workspace there: `platform/0.19`. |
 | **Home** | Of a client: the daemon of the machine it runs on, which it talks to alone. Of a Komrade: the machine and the directory it lives in, with its memory. |
 | **Hook** | What an agent CLI runs at a moment of its own: a tool starts, its turn ends. komrade installs its hooks for the sessions it starts. They report the status and carry the mail. |
 | **HQ** | The desktop app, `komrade_hq`. |
 | **Hub** | The machine a factory's state lives on, and the one writer of that state. There is one for each factory. |
-| **Inbox** | The tree that HQ's sidebar and the picker list: factory, workspace, its stack, its sessions. It maps the rows that workspaces and sessions state and the changes that review knows to items. |
+| **Inbox** | Review's live state, which HQ's sidebar lists: factory, workspace, its stack, its sessions. It maps the rows that workspaces and sessions state and the changes that review knows to items. On the screen of HQ, `Inbox` is a filter on that list: what needs me. |
 | **Item** | A row of a group of the inbox, with everything under it: a workspace, its stack and its sessions. It has one read state and one moment of its last activity. |
 | **Journal** | A kept, numbered stream of facts, one for each daemon. |
 | **Komrade** | A persona that persists: a name, a home with its memory, an agent CLI and model, and triggers that wake it. It belongs to the fleet. |
@@ -80,9 +82,9 @@ The host, its roles and the mount belong to the [architecture](../architecture/R
 | **Mission** | An objective that groups tasks, with a coordinator. The name is proposed. |
 | **Old** | What a forge, a hub or a machine said before it stopped answering. It is kept and shown, with since when. |
 | **Operation** | One request to a feature, with one answer or one error. |
-| **Pane** | One terminal in HQ, showing one session. |
+| **Pane** | A part of HQ's main area, with tabs of its own, which shows one of them. |
 | **Picker** | `komrade pick`: the inbox in the terminal. |
-| **Place** | A screen of HQ that is no workspace: Needs me, Walkie Talkie, Board, Komrades, Journal, Fleet. |
+| **Place** | A screen of HQ that is no workspace: Walkie Talkie, Board, Komrades, Journal, Fleet. |
 | **Placement** | Where a workspace runs: anywhere, a machine by name, or a label. Its hub binds it to one machine, once. |
 | **Position** | Where a change sits in its stack: `2/3`. |
 | **Pull request** | What a forge knows about a change: its number, its title, its state, its checks, its description. |
@@ -106,6 +108,7 @@ The host, its roles and the mount belong to the [architecture](../architecture/R
 | **Status** | What the agent of a session is doing: working, blocked, waiting, done, idle. A session with no agent has none. The feature `sessions` states it. |
 | **Store** | Something that keeps the roots of one aggregate for a feature, behind a contract of that feature. |
 | **Subject** | One thing of a feature that a client looks at closely, with a live stream of its own: a change, the terminal of a session, a safehouse, the board of a factory. |
+| **Tab** | What a pane of HQ shows of the open workspace: one of its sessions, or Changes. |
 | **Task** | A brief with dependencies and a status. komrade's own, and it may link to an issue of a tracker. |
 | **Terminal** | What the UI calls a session with no agent in it. Also what a pane of HQ is, and the stream of bytes of one session, a subject of the feature `sessions`. |
 | **Thread** | In review: a conversation on a line, a range of lines or the change as a whole. In mail the word is safehouse. |

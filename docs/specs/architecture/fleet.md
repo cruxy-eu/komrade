@@ -145,7 +145,7 @@ Opening is one operation, wherever it is asked from:
 
 - inside tmux: `switch-client -t <name>`;
 - outside tmux: `tmux attach -t <name>`;
-- in HQ: a [terminal pane](#a-terminal-in-hq);
+- in HQ: a [tab](#a-terminal-in-hq);
 - when the workspace has no session: start a terminal session in it, then open that;
 - when the tmux session is gone and its directory is there: start it again in that directory, then open it.
 
@@ -198,11 +198,11 @@ Another runtime would be another backend behind the same contract.
 *Target.*
 
 HQ is one more tmux client.
-A pane of HQ shows one session: the session's machine runs an attach to it, and HQ draws the bytes with a terminal emulator.
+A tab of HQ shows one session: the session's machine runs an attach to it, and HQ draws the bytes with a terminal emulator.
 
 ```mermaid
 sequenceDiagram
-  participant HQ as HQ, terminal pane
+  participant HQ as HQ, tab of a session
   participant Home as my daemon
   participant M as the session's machine
   participant T as tmux

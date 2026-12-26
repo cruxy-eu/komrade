@@ -104,13 +104,55 @@ Among them, the one with the most room, and the hub itself when it is one of the
 Nothing moves afterwards: a workspace stays where it was bound.
 This is one sans-IO function, so it is cheap to change once it is used.
 
+#### What is assumed of the main screen
+
+Tom approved the [main screen](domains/hq.md) on 2026-12-26, from a page that he clicked through.
+These parts of it he did not decide.
+komrade is built on them until he says otherwise, and each is marked *Assumed* where it is specified.
+
+| Assumed | Spec |
+|---|---|
+| The keys, as one table. `⌘L` leaves a session, and every key without `⌘` is typed into it. | [The keys](domains/hq.md#the-keys) |
+| An issue gets a branch in its own repository alone. The other repositories of the factory are one click away. | [The smart input](domains/hq.md#the-smart-input) |
+| An agent gets the text of the issue or the pull request as its first message, and I can switch that off. | [The first session](domains/hq.md#the-first-session) |
+| A change is read only once Changes is in sight, and not while I work in a session of its workspace. | [Changes](domains/hq.md#changes) |
+| Closing a tab leaves its session running. | [The tabs](domains/hq.md#the-tabs-of-a-workspace) |
+| The tabs and the panes are kept for each workspace, by each HQ. | [The tabs](domains/hq.md#the-tabs-of-a-workspace) |
+| Headings stay in one order, by name. Under a heading the order stays: what needs me, then the newest. | [The inbox list](domains/hq.md#the-inbox-list) |
+| A folder that begins with a version starts from the branch `release/<version>`. | [The dialog](domains/hq.md#starting-a-workspace-and-a-session) |
+| Display options has no button, and opens from the palette. So does a refresh. | [Display options](domains/hq.md#display-options) |
+| The sources of the list are named only when one of them is not current. | [The inbox list](domains/hq.md#the-inbox-list) |
+| The workspaces I opened last are first in the palette while nothing is typed, then the commands. They are not on top of the list. | [The palette](domains/hq.md#command-palette) |
+| A question or a gate that is of no workspace has a card of its own at the top of `Inbox`. | [The inbox is a filter](domains/hq.md#the-inbox-is-a-filter) |
+| In the files at the side, folders come first and then files, each by name. | [Files](domains/hq.md#files) |
+
+#### How a place is reached
+
+The main screen shows workspaces, and has no rows for the Walkie Talkie, the board, the Komrades, the journal and the fleet, which stood on top of the sidebar before.
+
+**Recommendation: from the palette, and with a key of its own once one is used daily.**
+The list stays what it is, and what waits for me from any of them is in `Inbox`.
+It is due with [step B4](plan.md#b4-the-walkie-talkie-in-hq), which builds the first place.
+
+#### Issues of a forge
+
+The dialog that starts a workspace takes the number, the title or the link of an issue.
+komrade reads no issue today, and [tasks from a tracker](plan.md#d7-tasks-from-a-tracker) come much later.
+
+**Recommendation: review looks it up, as one operation over the adapters of its forges, and keeps nothing of an issue.**
+Review is what speaks to the forges already, with their hosts, their access and whether they are switched off.
+An issue is then looked up when I type it, and is not known without its forge.
+A task that is linked to an issue stays the matter of orchestration.
+It is due with [step H5](plan.md#h5-the-smart-input).
+
 #### The terminal emulator
 
-A pane of HQ needs a terminal emulator: bytes in, a grid out.
+A tab of HQ that shows a session needs a terminal emulator: bytes in, a grid out.
 
 **Recommendation: `alacritty_terminal`, with a gpui element of komrade's own that draws its grid.**
 It is the emulator of Alacritty as a library, it is what Zed's terminal is built on, and its core is a state machine that fits a sans-IO crate.
-Its licence and its fit with the version of gpui that HQ uses are to be checked before [step A7](plan.md#a7-the-terminal-in-hq).
+Its licence is Apache-2.0, which `deny.toml` allows, as of version 0.26.0.
+The choice, the licences of what it brings along, and its fit with the version of gpui that HQ uses are open, and settled before [step A7](plan.md#a7-the-terminal-in-hq) starts.
 
 #### The name of a workspace across hubs
 
@@ -141,7 +183,7 @@ These are from the first plan, and belong to [the review track](plan.md#the-revi
 Does a stack also list the changes below a session's own, down to the default branch, when I have no session for them?
 
 **Recommendation: yes, the ones on the path down to the root, and no others.**
-The strip says `2/4`, and that only means something when the stack is whole.
+A position such as `2/4` only means something when the stack is whole.
 What a change builds on is what I need to judge it.
 They are listed with the reason [below](domains/changes.md#inbox), drawn dimmer, and never unread, so they add no work.
 The other children of a change below mine are not listed: they are someone else's branch of the tree.
@@ -251,6 +293,24 @@ It is due with [step 28](plan.md#28-forgejo).
 
 ## Settled
 
+### By Tom, on 2026-12-26
+
+These were decided over the page of [the main screen](hq-main-screen.html), and what Tom did not decide of it is [assumed](#what-is-assumed-of-the-main-screen).
+Where one differs from a row of the tables below, it holds.
+
+| Decision | Reason | Spec |
+|---|---|---|
+| HQ is one main screen: the list of workspaces, the open workspace as tabs, and its files at the side. | Tom: "great. you save this design somewhere and start implementing it". | [HQ](domains/hq.md) |
+| A workspace is a card that is always drawn as one, with its pull requests and their checks, and a line for each session. Factory and folder are one heading, and no line runs from it to its cards. | Tom decided, over several versions of the list. | [Cards](domains/hq.md#cards), [headings](domains/hq.md#headings) |
+| `Inbox` is a filter on the list, and no screen. | Tom approved it with the page. | [The inbox is a filter](domains/hq.md#the-inbox-is-a-filter) |
+| Every heading has a "+" that starts a workspace there. | Tom: "There should be a + in every section (project/folder". | [Headings](domains/hq.md#headings) |
+| A heading can be selected, and `N` starts a workspace in it. | Tom: "i should also be able to select headings (so that i can press `n` and do new workspace in there)". | [Selection](domains/hq.md#selection) |
+| No key goes to the next or the previous file. | Tom: "you can get rid of the next file previous file thing i don't use it". | [The keys](domains/hq.md#the-keys) |
+| Sessions and Changes are tabs, and tabs can be dragged into panes. | Tom decided. | [Tabs](domains/hq.md#the-tabs-of-a-workspace), [panes](domains/hq.md#terminal-panes) |
+| The palette and the hotkeys stay, and keys are not named all over the screen. | Tom decided. | [The palette](domains/hq.md#command-palette) |
+| "Changed in" starts on "Any time", so every workspace is in the list. It revises the last week of 2026-12-07. | Tom wants every workspace visible. | [Display options](domains/hq.md#display-options) |
+| The dialog that starts a workspace takes GitHub alone for now, and no other tracker. | Tom decided. | [The smart input](domains/hq.md#the-smart-input) |
+
 ### By Tom, on 2026-12-11
 
 These were decided while the target architecture was drawn.
@@ -330,7 +390,10 @@ Where one differs from a row of the older tables below, it holds, and [what they
 | The fleet model is a sketch, and the work now is the control plane with reviews. | The fleet is designed: [the fleet](domains/fleet.md). |
 | One workspace context, `WorkspaceContext` in `komrade_workspace`, defines all stores, over `workspace.db`. | One archive context, `ArchiveContext` in `komrade_archive`, over `archive.db`. |
 | Reviews live in the workspace of the daemon I review on, as these specs recommended for several factories. | Proposed: at [the hub of the factory](#where-reviews-live), as Tom first said. |
-| The app has no terminal, and `T` switches my tmux client. | HQ has terminal panes. |
+| The app has no terminal, and `T` switches my tmux client. | HQ shows sessions as tabs, and `T` goes to one. |
+| The sidebar has places on top, and `Unread` and `All`. | The list has headings and cards alone, and `Workspaces` and `Inbox`. |
+| The factory with the newest item comes first, and a folder stands where its newest item would. | Assumed: headings stay in one order, by name. |
+| A strip above the tabs, a file tree beside the code, and a line of hints. | The card says what the strip said, the files are at the side of the window, and keys are in the palette and behind `?`. |
 | The sessions feature stands next to today's API, and `workspaces` replaces it. | `sessions` is a [feature of its own](domains/sessions.md), next to `workspaces`: its crates grow, and do not leave. It owns sessions, their agents, their status and their terminals. |
 | A review is handed to a session as text typed into its terminal. | It is mail, delivered through the agent's hooks. |
 | Where the declared state lives, events across machines, the machine protocol: open. | A hub for each factory and a fleet directory on every machine. No event crosses machines: state, mail and the journal do. The protocol is [open in a new form](#the-control-plane-over-the-mesh). |

@@ -23,7 +23,7 @@ The conventions for code are in [`AGENTS.md`](../../AGENTS.md).
 | [`plan.md`](plan.md) | The build plan: six phases and the review track, in steps that each land as one pull request. |
 | [`open-questions.md`](open-questions.md) | What is still open, each with a recommendation, and what was settled. |
 | [`architecture/diagram.html`](architecture/diagram.html) | The target on one page: the model, where state lives, the components, six interactions, the crates and the build order. Open it in a browser. |
-| [`hq-v3.html`](hq-v3.html) | The mockup of HQ. Open it in a browser. |
+| [`hq-main-screen.html`](hq-main-screen.html) | The design of HQ's main screen, to click through. Open it in a browser. |
 
 ## The idea in one paragraph
 
@@ -111,8 +111,9 @@ This design widens it to where I work with agents.
 
 ## Related material
 
-- [`pr-review-v2.html`](pr-review-v2.html): the mockup of the review screens, which the changes tab of [`hq-v3.html`](hq-v3.html) keeps.
-- [`hq-tiles.html`](hq-tiles.html): the mockup of the inbox in the sidebar, where each workspace is a tile.
+- [`hq-v3.html`](hq-v3.html): the mockup before the main screen, which still shows the places of HQ: the board, the Komrades, the journal, the mail and the fleet.
+- [`pr-review-v2.html`](pr-review-v2.html): the mockup of the review screens, for what is inside the tab Changes.
+- [`hq-tiles.html`](hq-tiles.html): the first mockup of a workspace as a card in the sidebar.
 - [`review-data-flow.html`](review-data-flow.html): how the review screen gets its data, moment by moment.
 - [`changes-and-items.html`](changes-and-items.html): review and the inbox taken apart, the heads of a change, read and unread, every event of review, and the order of the list, with the choices I made on 2026-12-07.
 - [`../session-pick.md`](../session-pick.md): the session picker as it is today, whose grouping, keys and search the inbox follows.

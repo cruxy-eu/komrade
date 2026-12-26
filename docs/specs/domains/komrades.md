@@ -174,7 +174,7 @@ A Komrade's memory is what it keeps for itself between wakes, in files in its ho
 | Write its own memory. | Pausing, resuming and removing it, and changing its home. |
 
 - **What its agent may do on the machine is its permission mode.**
-  A Komrade with a narrow mode asks more often, and every ask waits in Needs me.
+  A Komrade with a narrow mode asks more often, and every ask waits in [`Inbox`](hq.md#the-inbox-is-a-filter) of HQ.
 - **A Komrade acts on the access of the machine it runs on**, and of my account there.
   It has no access of its own.
 

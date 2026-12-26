@@ -1,201 +1,176 @@
 # HQ
 
 HQ is the desktop app: where I oversee the fleet, work in its sessions and look at what they changed.
-Its crates are `komrade_hq`, its features `komrade_hq_inbox`, `komrade_hq_terminal`, `komrade_hq_change`, `komrade_hq_mail`, `komrade_hq_board`, `komrade_hq_komrades`, `komrade_hq_journal` and `komrade_hq_fleet`, and what those share: `komrade_hq_shell` and `komrade_hq_theme`.
+Its crates are `komrade_hq`, its features `komrade_hq_inbox`, `komrade_hq_terminal`, `komrade_hq_change`, `komrade_hq_start`, `komrade_hq_mail`, `komrade_hq_board`, `komrade_hq_komrades`, `komrade_hq_journal` and `komrade_hq_fleet`, and what those share: `komrade_hq_shell` and `komrade_hq_theme`.
 It is where I work in my sessions, with no terminal window of their own, and how I look at review.
-It is a native window, in the dark and dense look of Linear, and every part of it answers to a key.
-The chosen design is the mockup [`hq-v3.html`](../hq-v3.html).
-Version 2, [`pr-review-v2.html`](../pr-review-v2.html), stays the reference for the review screens.
-The inbox in the sidebar is drawn as [`hq-tiles.html`](../hq-tiles.html) shows it: each workspace is a tile.
+It is a native window, dark and quiet, and every part of it answers to a key.
+
+The design is the main screen, [`hq-main-screen.html`](../hq-main-screen.html), which Tom approved on 2026-12-26: open it in a browser and click.
+Older mockups stay the reference for what it does not draw: [`pr-review-v2.html`](../pr-review-v2.html) for reviewing inside [Changes](#changes), and [`hq-v3.html`](../hq-v3.html) for what the [places](#places) hold.
+Where one of them differs from the main screen, the main screen holds.
 
 The app holds no state of review, or of any other feature.
 It holds what I look at, and this document describes that: the concepts of the app as state, before anything is drawn.
 
+A line that starts with *Assumed* is not decided by Tom.
+komrade is built on it until he says otherwise, and [the open questions](../open-questions.md#what-is-assumed-of-the-main-screen) list them all.
+[The plan](../plan.md#the-main-screen) says which part is built when.
+
 ## The window
 
 ```text
-┌ sidebar ───────────────────┬ strip: komrade/fix-inbox · fix/inbox-selection · #131 · 9/9 · 2/3 · 3 sessions ┐
-│ Needs me                3  ├ Terminals 3 · Changes 6 · Walkie Talkie 1 · Tasks 1 ───────────────────────────┤
-│ Walkie Talkie           2  │ claude@komrade/fix-inbox · working 2m  │ shell@komrade/fix-inbox · zsh 2h      │
-│ Board             2 ready  │ > Keep the selection on its row …      │ ❯ cargo check -p komrade_hq_inbox     │
-│ Komrades · Journal · Fleet │ ⏺ I'll look at how InboxState …        │   Finished `dev` profile …            │
-│ komrade  kp             5  │                                        │                                       │
-│ ◐ fix-inbox  #131          │                                        │                                       │
-│   ◐ Keep the selection …   │                                        │                                       │
-│   ○ Write the regression … │                                        │                                       │
-│     >_ shell               │                                        │                                       │
-│ gmq                     2  │                                        │                                       │
-└────────────────────────────┴ hints: ⌘T new session · ⌘1..9 session · ⌃` leave the terminal ─────────────────┘
+┌ list ──────────────────────┬ main area ──────────────────────────────┬ files ───────────┐
+│ ⌕ Search                   │ ✳ claude ×   ⬡ codex   >_ shell   +   … │ Files  Changed 4 │
+│ Workspaces   Inbox 5     + ├─────────────────────────────────────────┤ ▸ docs           │
+│ G gadgets ⌄              + │ > Give every change of the stream a     │ ▾ gadgets_api    │
+│ ╭────────────────────────╮ │   revision …                            │   ▾ src          │
+│ │ ◐ live-stream  ● 2 new │ │                                         │       errors.rs M│
+│ │ ⑂ #104 feat(api): …  ✓ │ │ • Changed gadgets_api/src/revision.rs   │       lib.rs     │
+│ │ >_ claude  works    2m │ │                                         │   Cargo.toml     │
+│ ╰────────────────────────╯ │ >                                       │                  │
+│ platform/0.19 ⌄          + │                                         │                  │
+└────────────────────────────┴─────────────────────────────────────────┴──────────────────┘
 ```
 
 | Part | Shows |
 |---|---|
-| **Title bar** | Where the selection is, the [refresh](#connection) button, and how the stream of review stands. |
-| **Sidebar** | The [places](#places), and under them the [inbox](changes.md#inbox) of review as a tree: factory, workspace, its stack and its sessions. See [the sidebar](#the-sidebar). There is no other navigation. |
-| **Strip** | Everything about the selected workspace that is not its content, on one line: its name, the branch it has checked out and its base, the number, the title and the state of its pull request, whether it is a draft, its checks and whether that is old, its position in its stack, and how many sessions it has. Today it names the [session of the selected row](#the-session-of-a-change) by the name of its tmux session. Later, my last verdict. With machines hidden, it names no machine. |
-| **Tabs** | What I see of the selected workspace: [its terminals, its changes, its Walkie Talkie and its tasks](#the-tabs-of-a-workspace), each with a count. |
-| **Terminal panes** | Under Terminals: the sessions of the selected workspace, side by side. See [terminal panes](#terminal-panes). |
-| **File tree** | Under Changes: the files of the change, new ones first, with what is viewed. |
-| **Code** | Under Changes: the [diff](reviewing.md#diff) of one file, or of [every file](#every-file) one after the other. It gets all the room that is left. |
-| **Overview** | The description, the stack and the timeline. It slides over the code and goes away again. |
-| **Hints** | The keys that work right now. |
+| **List** | Every workspace as a [card](#cards), under the [heading](#headings) of its factory and folder. See [the sidebar](#the-sidebar). |
+| **Main area** | The open workspace, as [tabs](#the-tabs-of-a-workspace): its sessions, and its changes. Tabs can stand in [panes](#terminal-panes) next to each other. |
+| **Files** | The [files](#the-files-at-the-side) of the open workspace. |
 
-A place in front takes the room of the strip, the tabs and what is under them, and the sidebar stays.
+- **There is no strip, no title bar with text and no line of hints.**
+  What the strip said is on the card, and the number, the title and the checks of a pull request are at the top of Changes.
+- **Keys are named in the palette, in menus, in tooltips and behind `?`**, and nowhere else on the screen.
+- **The list and the files hide**, each with a key and a button, and the main area takes their room.
+- **The list is as wide as I drag it.**
+  Text in it is cut off when it is narrow, and never wrapped.
 
 ## The sidebar
 
-The sidebar is the inbox, as a tree, under the places.
-It is the same on every screen, and it replaces the inbox list of version 2.
+The sidebar is the list of the workspaces, and the only navigation there is.
+It is drawn from the live state that review calls [the inbox](changes.md#inbox).
+What I call `Inbox` on the screen is a [filter](#the-inbox-is-a-filter) on it, and no screen of its own.
+
+### Headings
+
+A heading is a factory, or a [folder](workspaces.md#folders) of one, as one path: `platform`, `platform/0.19`, `platform/0.20/fixes`.
+
+- **The factory and the folder are one line**, and not two levels of a tree.
+  The last part is the bold one, and the first heading of a factory has its initial in front.
+- **A path that is too long is cut in its middle**, so the factory and the last folder stay readable.
+- **The heading of a factory's root comes first, and its folders after it**, by their names, numbers as numbers: `0.9` before `0.10`.
+- **Nothing is drawn between two factories, and no line runs from a heading to its cards.**
+- **Every heading has a "+" at its right end**, always there and quiet, also when it is collapsed and when its path is cut.
+  It opens [the dialog that starts a workspace](#starting-a-workspace-and-a-session) with that factory and that folder filled in, and its tooltip says so: "New workspace in platform/0.19".
+- **A factory with no workspace has its heading too**, so that I can start one there.
+  It is left out under `Inbox` and while I search.
+- **A heading can be selected**, so that `N` makes a workspace there.
+  It is marked as the selected card is, but quieter, and the main area keeps showing the workspace that is open.
+- **It collapses and expands**: with a click on its arrow, with `⏎` or space, and with `←` and `→`.
+  A click on its name selects it.
+  Collapsed, it says how many workspaces it holds, with a dot when one of them needs me.
+  What I collapsed is not kept when the app quits, and a search looks into it.
+- **A folder has no read state of its own.**
+
+### Cards
+
+Each workspace is a card, always drawn as one, with a border.
 
 ```text
-komrade  kp                                     5     a factory, its alias, and how many workspaces
-  ◐ fix-inbox  #131                                   a workspace: the roll-up of its sessions, and its pull request
-    fix/inbox-selection                               the branch it has checked out
-    ◐ ✳ Keep the selection on resync   opus-5.5  12m  a session: status, agent, title, model and age
-    ○ ⌘ Write the regression test      gpt-6      1h
-      >_ shell                                    2h  a terminal: a session with no agent
-  ◐ journal-first-slice  3 repos  #128  2/3           a workspace with a stack, in three repositories
-      #127 feat(journal): the entry          1/3      its stack, as a tree
-      #129 feat(journal): read from a number 3/3
-    ◐ journal-core                                    a child workspace, dispatched from it
-  main  primary                                       a workspace with no session
-```
-
-- **A factory is a group, and a workspace is a row.**
-  A factory shows its name, its aliases, and how many workspaces it has.
-  A workspace shows the roll-up of its sessions, its name, its pull request, and the branch it has checked out.
-- **Its stack is a tree under it**: each branch of its stack with its pull request and its position, as [review hangs it on the row](changes.md#what-review-hangs-on-a-row).
-  A workspace of several repositories says how many it touches.
-- **Its sessions are listed under it, one line each**: the glyph of its status, the icon of its agent CLI, its title, its model and its age.
-- **A session with no agent is a terminal**: `>_`, the name of its shell and its age, and no glyph.
-- **A workspace with no session is a row with nothing under it but its stack.**
-  `⏎` on it starts a terminal session in it, as the session picker does.
-  Selecting it starts nothing.
-- **A child workspace is listed under its parent**: it was stacked on it, or dispatched from it.
-  The workers of a mission are listed under the workspace of its coordinator.
-- **A draft pull request is marked as a draft**, and is a row like any other.
-  An agent's work is in the sidebar from the draft it opens when it starts.
-- **A workspace whose machine does not answer is greyed**, with since when, and shows what it last was.
-- **The discovered worktrees of a factory are behind one line at its end**, "96 not adopted", which opens [a menu](#worktrees-that-are-not-adopted) of them.
-  One in which something goes on is a row like any other.
-- **A [folder](workspaces.md#folders) of a factory is a line of its own**, with its workspaces under it, and collapses with a click.
-  It is named once: a row below it says only the rest of its name, `authz` under `0.19`.
-  It is never selected and has no read state of its own, and what is in it is filtered, ordered and selected as if it were not there.
-  The keys that move the selection pass over it.
-  A folder in which a filter or a search leaves nothing is not drawn, and a collapsed one says how many items it holds, with a dot when one of them is unread.
-  The number of a factory counts what is in a collapsed folder too.
-  What I collapsed is not kept when the app quits, and a search looks into it: when the search ends, the folders around the selected row are expanded.
-  A child workspace from another folder than its parent is under its parent, as `0.20/spike`.
-- **The breadcrumb has the whole address of what is selected**: `Inbox > platform > 0.19 > authz`.
-  So the strip leaves it out next to the title of a pull request, which needs the room, and says it where there is no pull request.
-
-```text
-platform
-  0.19                                                a folder
-    main
-    authz                        #12
-      authz-api                  #13                  a child workspace, stacked on authz
-      spike                                           a child workspace, started from a session in authz
-    links                                             a workspace with two repositories
-      gizmos                     #20
-      widgets                    #21
-```
-
-- **The worktrees outside every factory's directory are listed apart, under the factories**: see [worktree](workspaces.md#worktree).
-- **Free sessions are listed apart, under the factories**, each by its name, with its agent and its status when it has one, next to the tmux sessions that komrade did not start.
-  A free session belongs to no workspace: see [the free session](sessions.md#the-free-session).
-  The lobby is not listed.
-
-| [Status](sessions.md#status) | Glyph |
-|---|---|
-| Working | An orange ring that turns. |
-| Blocked | A red dot. |
-| Waiting | A blue dot in a blue ring. |
-| Done | A green check. |
-| Idle | A grey ring. |
-| None | Nothing: no agent runs. |
-
-The glyph of a workspace is its roll-up: the status of the session that needs me most.
-
-### Tiles
-
-Each workspace is drawn as a tile, and [`hq-tiles.html`](../hq-tiles.html) is its picture.
-
-```text
-╭ ⎇ links                             ● 1 new ╮    its name, and what is new in all of its repositories
-│ ⑂ #20  docs: links name the version       ✓ │    a line for each repository, with its pull request
-│ ⑂ #21  fix(ui): links name the version  ● ✓ │    the dot is on the one that is unread
-│ ▣ claude                                    │    its session
+╭ ◐ live-stream                       ● 2 new ╮    its status, its name, and what is new
+│ ⑂ #104  feat(api): operations, errors…    ✓ │    a line for each pull request, with its checks
+│ >_ claude  A revision for every…  works  2m │    a line for each session: what it is about, its status and its age
+│ >_ shell                                 1h │
 ╰─────────────────────────────────────────────╯
 ```
 
-- **The tile is what I select, and it opens the workspace**: at its first pull request with something unread, and otherwise at its first pull request.
-- **The line of a pull request is a shortcut** in a tile with several: it selects the same tile, at that repository.
-- **A workspace with several repositories has a switch in the strip**, in the place of the number, and `E` goes to the next one.
-  `J` and `K` go from tile to tile, and never from line to line.
-- **Only the repository that I open is marked read.**
-  Its neighbours in the tile stay unread, and so does the tile while one of them is.
-- **A workspace under another is a tile of its own**, one step to the right, on a line that comes down from the first.
-  It says how it came there: `on authz` when its branch is stacked on the one of the other, `under authz` when it is the other way around, and `from authz` when it was started from it.
-  A tile deeper in the tree is not further to the right: its words name the one it belongs to.
-- **A pull request with no workspace is a tile too**, called by its title, and says "no workspace" next to its number.
-  The number of a factory does not count it.
-- **A worktree that nobody adopted is a tile only when something goes on in it**: a session of komrade, or a pull request that the inbox lists.
-  It says "not adopted" in grey, and is a tile like any other, which the number of the factory counts.
+- **The card is what I select, and selecting it opens the workspace** in the main area, with the tabs as I left them.
+- **A pull request has a line of its own**: its number, its title and its checks.
+  It is called by the code of its repository, `kp#13`, and `#13` when its factory gives that none.
+  A workspace whose branch has none shows the branch, when that is not called as the workspace is.
+- **Checks are a sign at the end of that line**: a green check, a red cross, a yellow dashed ring that turns while they run, and a dash when there are none.
+- **In a card with several pull requests, a line is a shortcut**: it selects the same card, at that repository.
+  Only the repository that I open is marked read.
+- **A session is a line**: its name, its title, its [status](sessions.md#status) and its age.
+  A session with no agent is a plain shell, and has no status.
+- **A card under another is one step to the right, on a line that comes down from the first**, and says how it came there: `on fail-fetch` when its branch is stacked on the one of the other, and `from fail-fetch` when it was started from a session of it.
+  A card deeper in the tree is not further to the right: its words name the one it belongs to.
+  A child workspace from another folder than its parent is under its parent.
+- **A pull request with no workspace is a card too**, under `Inbox`, and says "no workspace".
+- **A worktree that nobody adopted is a card only when something goes on in it**: a session of komrade, or a pull request that the inbox lists.
+  It says "not adopted" in grey.
   The others are [behind one line](#worktrees-that-are-not-adopted).
-- **A pull request is called by the code of its repository**, `kp#13`, and `#13` when its factory gives that none.
-- **The line of a session names it, and leaves room for what it does.**
-  Its status and its age come with step B1 of the [plan](../plan.md).
+- **A draft pull request is marked as a draft**, and is a line like any other.
+- **A workspace whose machine does not answer is greyed**, with since when, and shows what it last was.
 - **Text is cut off, and never wrapped.**
-- **Without a factory the same tiles stand under the projects**, one for each worktree.
+- **Until I declared a factory, the same cards stand under the projects**, one for each worktree.
+  That goes with [`[projects]`](../plan.md#projects-leaves).
+
+| [Status](sessions.md#status) | On the card |
+|---|---|
+| Working | A yellow ring that turns. |
+| Blocked | A red dot. |
+| Waiting | A blue dot in a blue ring. |
+| Done | A green check. |
+| Idle, or none | The sign of a branch. |
+
+The sign of a workspace is its roll-up: the status of the session that needs me most.
+Statuses come with [step B1](../plan.md#b1-hooks-and-status), and until then a card has the sign of a branch.
+
+### The inbox is a filter
+
+`Workspaces` and `Inbox` above the list are two views of the same list, and `G` `I` goes from one to the other.
+
+- **`Inbox` keeps what needs me**, and its number counts it.
+  What that is grows with what komrade knows:
+
+  | From | It keeps a card with |
+  |---|---|
+  | [H1](../plan.md#h1-the-list) | An unread change, or a check that failed. Also a pull request that has no workspace here. |
+  | [B1](../plan.md#b1-hooks-and-status) | A session that is blocked or waits for me. |
+  | [B4](../plan.md#b4-the-walkie-talkie-in-hq) | A question to me from one of its sessions. |
+  | [D4](../plan.md#d4-the-board-in-hq) | A [gate](orchestration.md#gate) that waits for me. |
+
+  *Assumed*: a question or a gate that is of no workspace, such as one of a Komrade, has a card of its own at the top of `Inbox`.
+- **It keeps the headings, the cards and their keys.**
+  A heading with nothing in it is left out, and so is the line of the worktrees that are not adopted.
+- **The card I am on stays while it is selected**, also when nothing in it needs me any more.
+- **It says so when it is empty**: "Nothing needs you, Komrade."
+- **It takes the place of `Unread` and `All`.**
 
 ### Worktrees that are not adopted
 
 A factory may have a hundred worktrees that nobody [adopted](workspaces.md#made-by-komrade-or-adopted) and in which nothing goes on.
-They are behind one line at the end of the factory, whatever folders they are in, and no tile and no button is drawn for each.
+They are behind one line at the end of the factory, "96 not adopted", whatever folders they are in, and no card and no button is drawn for each.
 
-```text
-96 not adopted ⌄ ●                             U     the dot: something behind it is unread
-┌──────────────────────────────────────────────┐
-│ ⌕ fix 0.19                                   │
-├──────────────────────────────────────────────┤
-│ 0.19/fix_backoff  fix/backoff                │     its folder and its name, and its branch
-│ 0.19/fix_retry    fix/retry                ● │
-└──────────────────────────────────────────────┘
-```
-
-- **A click on the line, or `U`, opens a menu at it that I search by typing.**
-  Its field has the keys at once.
-  `U` opens the one of the factory I am in, and otherwise the first.
+- **A click on the line, or `U`, opens the [palette](#command-palette) with them alone**, each with its folder, its name and its branch.
+  Today it is a menu at the line, with the same rules, until [the palette](../plan.md#h2-the-palette-and-the-keys) is there.
+  `U` opens the ones of the factory I am in, and otherwise the first.
 - **When the worktree I am at goes, I am at none until I move or type**, so `⏎` never adopts another one than I saw.
-- **The menu goes with its line**, and the keys go back.
-- **Typing keeps the worktrees that have every word, in any order**, as the search of the inbox does, and the menu says so when there is none.
+- **Typing keeps the worktrees that have every word, in any order.**
   `↑` and `↓` move, `⏎` chooses, and `esc` or a click beside it closes it and gives the keys back to where they were.
 - **It has a largest height and scrolls**, and draws only what is in sight.
 - **Nothing is marked read or selected by opening it or moving through it.**
 - **Choosing a worktree adopts it**, under the name that komrade proposes, as `komrade workspace adopt` does without `--name`.
-  The line says so while it runs, "96 not adopted · adopting 0.19/fix_retry…", and so does the worktree in the menu.
-- **Once it is adopted, the tile of the workspace is there and selected**, unless I selected another one meanwhile.
+  The line says so while it runs, "96 not adopted · adopting 0.19/fix_retry…".
+- **Once it is adopted, the card of the workspace is there and selected**, unless I selected another one meanwhile.
   The inbox's own stream brings it, under the same row, so the app follows no workspaces for it.
-  Adopting is not reading: nothing is marked read until I open the tile myself.
-- **A refusal is said in a [toast](#toasts), in the words of the daemon**, and the worktree stays in the menu.
+  Adopting is not reading.
+- **A refusal is said in a [toast](#toasts), in the words of the daemon**, and the worktree stays in the list.
   It goes when I choose that worktree again, or when it was adopted after all, and stays when the worktree only left its factory.
   When its name is taken, the toast has a button that copies `komrade workspace adopt <path> --name `, for the name I write after it.
   When no daemon answers, or an older one that cannot adopt, it says that.
   An adoption whose sessions were not kept yet did happen, and its toast is a warning.
-- **The line counts all of them, whatever their age and whether they are read**, because it is one line.
-  Under `Unread`, a factory with nothing else to list is there only when one of them is unread.
+- **The line counts all of them, whatever their age.**
   "Only with a pull request" leaves the line out.
-- **A search of the inbox looks behind the line**: the line counts the ones it finds, and its menu opens with the same words.
-- **`J` and `K` pass over it**, and neither the number of the factory nor `Unread` and `All` count what is behind it.
-- **The tile I am on stays while I am on it**, also when its session ends, and goes behind the line when I leave it.
+- **A search of the list looks behind the line**: the line counts the ones it finds, and opens with the same words.
+- **`J` and `K` pass over it.**
+- **The card I am on stays while I am on it**, also when its session ends, and goes behind the line when I leave it.
 - **Without a factory nothing is behind a line.**
-
-The menu is a part of its own, for whatever else is chosen from many lines later.
 
 ### Toasts
 
-What goes wrong with something I did is said in a toast: a small card at the bottom right of the window, over everything, an open menu too, and above the hints.
+What goes wrong with something I did is said in a toast: a small card at the bottom right of the window, over everything, an open menu too.
 It takes no room, so nothing moves when it comes or goes, and it takes no keys.
 
 - **It says what happened in its title, and why below it**, wrapped at the width of the card, and may have one button that copies a text.
@@ -211,79 +186,55 @@ Today the adoption of a worktree alone does.
 
 ### The inbox list
 
-The sidebar is the list of the inbox.
-The app arranges what the inbox hands it: it orders the items, and leaves out the ones a filter does not keep.
+The app arranges what review's inbox hands it: it orders the items, and leaves out the ones a filter does not keep.
 An item is a row of a group, a workspace of a factory, with everything under it, and it is judged whole.
 
-```text
-Unread 3   All 4                                  ⌕  ≡     ≡ is Display options. It is lit while it leaves something out.
-
-komrade  kp                                                the factory with the newest item comes first
-  ◐ fix-inbox  #131                           ● 2    3 min   the agent just committed
-      #130 the branch below it                1/2            its stack moves with it, whole
-  ✓ journal-first-slice  #128 draft           ●      2 h
-  #137 asks for my review                     ●      yesterday   a change with no workspace
-
-gmq
-  scratch                                            4 days   read, so only under All
-
-17 not shown: no change in the last week · 4 unread        the last line. I can select it: Enter widens to the last month.
-```
-
-- **The default order is by what needs me.**
-  In a factory, the workspaces that need me come first, then the ones that are done and unread, then the ones that work, then the rest.
+- *Assumed*: **headings do not move by themselves.**
+  Factories come by their name, and the headings of one as [above](#headings), so the "+" of a folder is always where it was.
+  This takes the place of "the factory with the newest item is first" and "a folder stands where its newest item would".
+- **Under a heading, what needs me comes first**, then what is done and unread, then what works, then the rest.
   That is the order of the [roll-up](sessions.md#status), which the inbox writes on each item.
 - **Among the same, the newest comes first.**
   The item that moved last is on top: the one with the newest [`changed_at`](changes.md#the-last-activity-of-an-item).
   Two that moved at the same moment are listed by their title, and an item with no moment comes last.
-- **Factories come by their newest item.**
-  The factory with the newest item is first.
-  This takes the place of "factories come in the order I worked".
-- **A folder stands where its newest item would**, sorted among the folders and the items beside it.
-  All its items stand together under its one line, the newest first, so a folder is never drawn twice in a factory.
 - **Under an item nothing is ordered by time.**
   A stack is in the order of its branches, as the inbox hands it over.
 - **The list moves when a message arrives, and never under a key.**
   The selection stays on its item.
-- **What I look at stays where it is when tiles above it come, go or move.**
-  The first tile in sight that did not move up itself keeps its place in the window, so a tile or a factory that moves to the top does not take the list with it.
+- **What I look at stays where it is when cards above it come, go or move.**
+  The first card in sight that did not move up itself keeps its place in the window.
   At the top of the list nothing is held, so new work shows there at once.
 - **My reading moves nothing.**
   Opening an item is no activity, so the list does not move while I go through it.
-- **Recently opened comes on top.**
-  The workspaces I opened last are listed once more above the factories, as many as a setting says.
-  The app remembers them in a file of its own.
-- **`Unread` and `All` are two views of the same list.**
-  An item is unread when its [`state`](changes.md#read-state) is `unread`.
-  `Unread` keeps an item when it is unread, or a row under it is, so a stack stays whole.
-  The numbers on `Unread` and `All` count what is listed.
 - **A dot marks an unread item**, with the number of `new` beside it when the item has one.
+  An item is unread when its [`state`](changes.md#read-state) is `unread`.
   The app knows nothing of heads: it shows what the item says.
-- **Opening an item marks its change read**, when the [setting](#settings) says so and [I selected it](#selection).
-  The app sends `mark-read` with the commit of the head it follows the change with, or of the one head the change has.
-- **`/` searches by words in any order**, over the address of the workspace, its folders among it, its branches, the number, the title and the author of its pull requests, the titles of its sessions, and the name of the factory and its aliases.
-  Factories stay visible while one of their rows matches.
+- **`/` searches by words in any order**, over the address of the workspace, its folders among it, its branches, the number, the title and the author of its pull requests, the names and the titles of its sessions, and the name of the factory and its aliases.
+  A heading stays visible while one of its cards matches.
   It is the rule of the session picker.
   A search looks past the time filter of [Display options](#display-options), and marks what it found outside the window: I search for one thing by its name.
-- **A pull request with no workspace here is an item like any other**, in the factory of its repository.
-- **The sidebar says how current each of its sources is**: the workspaces, and each forge, `GitHub · as of 14:02`, or why it cannot be asked.
-  An empty sidebar says why it is empty there.
+- *Assumed*: **the list says how current its sources are only when one is not**: one quiet line at its end, `GitHub · as of 14:02`, or why it cannot be asked.
+  An empty list says why it is empty.
   See [the sources of the inbox](changes.md#the-sources-of-the-inbox).
+- **The worktrees outside every factory's directory are listed apart, under the factories**, for as long as [`[projects]`](../plan.md#projects-leaves) is there: see [worktree](workspaces.md#worktree).
+- **Free sessions are listed apart, under the factories**, each by its name, with its agent and its status when it has one, next to the tmux sessions that komrade did not start.
+  A free session belongs to no workspace: see [the free session](sessions.md#the-free-session).
+  The lobby is not listed.
 
 ## Display options
 
-Display options is one menu, opened from the header of the sidebar's list: a button at the right, next to the search button, with the filter icon.
-It is where version 1 of the mockup had its `Display` chip.
-Version 2 dropped the chip and still defines the icon, and neither draws the menu.
+Display options is one menu of what the list and the code show.
+*Assumed*: it opens from the [palette](#command-palette), because the main screen has no button for it.
+Until the palette is there it keeps the button it has, next to the search.
 
 Each line is a [setting](#settings) of the app, kept in `hq.toml`, so it is the same the next time I open the app.
 
 | In the menu | Values | Starts on | Means |
 |---|---|---|---|
-| Changed in | The last day, the last week, the last month, any time | The last week | An item is listed when its `changed_at` is that recent: 24 hours, 7 days or 30 days back from now. "Any time" leaves nothing out. |
+| Changed in | The last day, the last week, the last month, any time | Any time | An item is listed when its `changed_at` is that recent: 24 hours, 7 days or 30 days back from now. "Any time" leaves nothing out. |
 | Unread counts | What is pushed, what is here | What is pushed | Which [head](changes.md#heads) the read state of each item is worked out against. |
 | Show | Everything, only with a pull request | Everything | Whether an item with no pull request is listed. |
-| File tree | Beside the code, hidden | Beside the code | Whether the [file tree](#the-file-tree-hidden) is drawn; `⌥F` too, `⌘1` today. |
+| Files at the side | Shown, hidden | Shown | Whether the [files](#the-files-at-the-side) are drawn; `⌥F` too. Today it is the file tree beside the code, and `⌘1`. |
 | Files | One at a time, all one after the other | One at a time | Whether the code shows [every file](#every-file); `⌥A` too. |
 | Code size | Larger, smaller, actual size, with its size now in its title | 100% | How large the code is drawn; `⌘+`, `⌘−` and `⌘0` too. |
 
@@ -298,8 +249,7 @@ The menu is drawn by the inbox, and its last three lines are the change's: the a
   When I change the option, the app lets go of the inbox it follows and follows the one for the other choice, which starts with a snapshot.
   The stream of the change I look at is followed with the same choice, so the diff is of the head that the dot counted.
 - **Why it starts on what is pushed**: a checkout of mine that is behind its pull request would otherwise hide what was pushed, and a branch with no pull request uses its local head either way.
-- **Why a week to start on**: it is what I work on now, with a weekend in it.
-  A day empties the list every Monday, and a month keeps most of what I want gone.
+- **Why it starts on any time**: every workspace is in the list until I say otherwise.
 
 What the time filter leaves out, and how the list says so:
 
@@ -307,11 +257,11 @@ What the time filter leaves out, and how the list says so:
 |---|---|
 | What is left out | An item whose last activity is older than "Changed in" says, and an item with no moment. |
 | A stack | Listed whole or left out whole, by the newest moment of anything in it. |
-| A factory with nothing left | Not listed, as with every filter. |
-| Unread | The time filter narrows `Unread` as it narrows `All`: an unread item is left out like any other. |
+| A heading with nothing left | Not listed, as with every filter. A factory that has no workspace at all keeps its heading under `Workspaces`. |
+| Unread | The time filter narrows `Inbox` as it narrows `Workspaces`: an unread item is left out like any other. An item with a session that is blocked or waits for me is never left out. |
 | The item I am on | Never left out while it is selected. |
 | A search | Looks past the time filter, and marks what it found outside the window. |
-| How I see that items are left out | The button of Display options is lit, and the last line of the list says how many are not shown, why, and how many of them are unread: `17 not shown: no change in the last week · 4 unread`. |
+| How I see that items are left out | The last line of the list says how many are not shown, why, and how many of them are unread: `17 not shown: no change in the last week · 4 unread`. |
 | The last line | I can select it, and Enter on it widens the window one step: from the last day to the last week, to the last month, to any time. |
 
 One filter means one thing.
@@ -324,84 +274,190 @@ The sidebar has one view setting for machines, and the session picker has the sa
 
 | Setting | The sidebar shows |
 |---|---|
-| **Hidden**, the default | Factory, workspace, sessions. No machine is named on a workspace, on a factory or in the strip. |
+| **Hidden**, the default | Factory, folder, workspace, sessions. No machine is named on a workspace or on a factory. |
 | **Grouped by machine** | A group for each machine and under it the factories and the workspaces that run there. |
 
-- **A machine appears where it is the subject**: the Fleet [place](#places), the placement of [a new workspace](#starting-a-workspace-and-a-session), and the journal.
+- **A machine appears where it is the subject**: the Fleet [place](#places), "Runs on" of [a new workspace](#starting-a-workspace-and-a-session), and the journal.
 - **A workspace whose machine does not answer is greyed either way**, with since when.
 
 ## The tabs of a workspace
 
-| Tab | Shows | Its count |
-|---|---|---|
-| **Terminals** | Its sessions, as [terminal panes](#terminal-panes). | Its sessions. |
-| **Changes** | The review screen of version 2: the file tree and the code of one change, for each branch of its stack in each repository. | Its changed files. |
-| **Walkie Talkie** | The [safehouses](walkie-talkie.md) that its sessions take part in. | Its unread messages. |
-| **Tasks** | The [tasks](orchestration.md) whose dispatches run in it, or in its child workspaces. | Its open tasks. |
+The main area is the open workspace, as tabs.
 
-- **A workspace opens on its Terminals**, and a [setting](#settings) can open it on its Changes.
-- **Changes is the review screen that the rest of this document describes.**
-  Selecting a branch of the stack in the sidebar opens Changes on its change.
-  The change it shows is the one whose stream the app follows, as [the connection](#connection) says.
-- **Changes reads commits.**
-  An edit that is not committed is in no diff: see [where a diff comes from](changes.md#where-a-diff-comes-from).
+| Tab | Shows |
+|---|---|
+| **A session** | Its [terminal](#terminal-panes). One tab for each session, called by the name of the session, with the sign of its agent. |
+| **Changes** | [What the workspace changed](#changes). |
+| **Walkie Talkie**, with [step B4](../plan.md#b4-the-walkie-talkie-in-hq) | The [safehouses](walkie-talkie.md) that its sessions take part in. |
+| **Tasks**, with [step D4](../plan.md#d4-the-board-in-hq) | The [tasks](orchestration.md) whose dispatches run in it, or in its child workspaces. |
+
+- **Changes is a tab like the others**, opened when I want it, also next to a session.
+- **The "+" after the tabs, or `⌘T`, opens a menu** that I search by typing, in this order: the sessions that run without a tab, a new session with an agent or with a plain shell, and Changes.
+- *Assumed*: **closing a tab leaves its session running.**
+  The menu of the "+" brings it back.
+  [Ending a session](#ending-a-session) is a command of its own.
+- **A session has a menu**, behind the `…` at the right of the tabs or with a right click on its tab: open it in my terminal, move its tab, close its tab, and end it.
+- **A workspace with no tab says so**, and offers an agent, a plain shell, and Changes when it has any.
+  Opening a workspace starts nothing by itself.
+- *Assumed*: **the tabs and the panes are kept for each workspace, by each HQ**, in a file of the app.
+  A tab whose session is gone is dropped when the workspace is opened.
+  No daemon knows of them, so two HQs may show one workspace in two ways.
+- **A workspace that is opened for the first time has a tab for each of its sessions.**
+  A pull request with no workspace has Changes alone, and no session can start there.
+
+### Ending a session
+
+"End the session…" is the last line of its menu, and a command of the palette.
+It has no key.
+
+- **It asks first**, in the same menu: "End claude? What runs in it stops."
+  "Keep it running" is the choice I am on.
+- **Its tab goes with it**, and the workspace, its worktrees and its other sessions stay.
 
 ## Terminal panes
 
-Under Terminals, the sessions of the selected workspace run side by side, each in a pane.
-HQ is one more tmux client of each: see [a terminal in HQ](../architecture/fleet.md#a-terminal-in-hq).
-A pane follows the [terminal](sessions.md#the-terminal) of its session, a subject of the feature `sessions`.
-A free session that I select has one pane, its own, and no other tab.
+The main area is one pane, until I split it.
+A pane has tabs of its own, and shows one of them.
 
-- **A pane has a header**: the address of its session, its agent CLI and model, its status, its age, and the key that goes to it.
-- **One pane has the keys.**
-  `⌘1` to `⌘9` give them to a pane, and so does a click.
-  Every key I type then goes to its session, except the keys of HQ that hold `⌘`, and `` ⌃` ``.
-- **`` ⌃` `` leaves the terminal.**
-  The keys go back to the window, where a key is a command again.
-- **`⌘T` starts a session in the workspace**, with an agent or with my shell alone, and `⌘D` splits the pane that has the keys, for another session of the workspace.
-- **When an agent exits, its pane stays**, at the shell prompt of its session, and an agent can be started there again.
+- **Tabs can be dragged**: to another place in the row, to another pane, or to an edge of a pane, where they make a new pane.
+  While I drag, the place where the tab would land is drawn.
+- **A pane is at least 320 points wide and 170 high.**
+  An edge at which no pane fits offers none.
+  When the window gets too small for its panes they fold into one with all the tabs, and come back when there is room.
+- **The line between two panes can be dragged**, and a double click on it makes two halves.
+- **A pane whose last tab goes is gone.**
+- **A session is in one pane at most.**
+
+Each session is a terminal, and HQ is one more tmux client of it: see [a terminal in HQ](../architecture/fleet.md#a-terminal-in-hq).
+A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject of the feature `sessions`, while it is in sight.
+
+- **One pane has the keys**, and [who gets them](#who-gets-the-keys) is always in sight.
+- **When an agent exits, its tab stays**, at the shell prompt of its session, and an agent can be started there again.
+- **A free session that I select has one tab, its own.**
 - **A session on another machine is drawn the same way.**
   Its machine runs the attach, and the bytes travel over the mesh.
 - **Quitting HQ ends nothing.**
   Its clients detach, the sessions run on in tmux, and `tmux attach` from a shell still reaches each.
-- **A pane is drawn by a terminal emulator**, as a grid that gpui draws.
+- **A terminal is drawn by a terminal emulator**, as a grid that gpui draws.
   [Which emulator](../open-questions.md#the-terminal-emulator) is open.
+
+## Changes
+
+Changes is the diff of the open workspace, for each branch of its stack in each repository.
+Its head names the pull request, its number, its title and its checks, or the branch and what it is compared with, and has the switch between one column and two.
+
+- **A workspace of several repositories shows them one after the other**, each under a head of its own, and `E` goes to the next one.
+- **It reads commits.**
+  An edit that is not committed is in no diff: see [where a diff comes from](changes.md#where-a-diff-comes-from).
+- *Assumed*: **a change is marked read once Changes is in sight**: when I open its workspace with that tab in front, or open the tab, and the [setting](#settings) says so.
+  Working in a session of the workspace reads nothing.
+  Until [A7](../plan.md#a7-the-terminal-in-hq) Changes is always in sight, so selecting a card reads its change, as today.
+  The app sends `mark-read` with the commit of the head it follows the change with, or of the one head the change has.
+- **What is in the diff**, how it scrolls and how it is copied is in [files](#files).
+
+## The files at the side
+
+The files of the open workspace are at the right side of the window, as a tree.
+Every session and every tab has them next to it.
+
+- **`Files` shows every file of its worktrees, and `Changed` only the ones that changed**, with their number.
+  A file that changed has a mark, `M` or `A`, in both.
+- **It opens on `Changed` when Changes is in front**, and on `Files` otherwise.
+- **A workspace of several repositories has each as a folder at the top.**
+- **A click on a file that changed goes to it in Changes**, and opens that tab when it is not there.
+  A click on any other file selects it and opens nothing: HQ shows no file that did not change.
+- **It hides with `⌥F`** or with its button, and the choice is a [setting](#settings).
+- **It takes the place of the file tree beside the code.**
+  Until a daemon [lists every file](../plan.md#h7-every-file-at-the-side), it has the changed ones alone.
 
 ## Places
 
-A place is a screen of its own, which the sidebar lists above the factories, each with a count of what waits there.
+A place is a screen of its own that is about no workspace.
 
 | Place | Shows |
 |---|---|
-| **Needs me** | What waits for me: the sessions that are blocked or wait for me, the questions and the gates addressed to `tom`, and the changes that wait for my review. |
 | **Walkie Talkie** | Every [safehouse](walkie-talkie.md) I am in, the unread ones and the ones that wait for me first, each message with its type, and a question or a gate to answer. |
 | **Board** | The [board](orchestration.md) of one factory: its tasks in columns, by mission, the gates that wait for me, and who works it. |
 | **Komrades** | Each [Komrade](komrades.md) of the fleet: its home, its agent CLI and model, what wakes it, the boards it works, its missions with their workers, and what it last did. |
 | **Journal** | The [journal](journal.md) of every daemon, live, filtered by kind, actor, machine, factory and words. |
 | **Fleet** | Each [machine](fleet.md#machine): its labels, the factories it is the hub of, the Komrades that live there, its sessions against its capacity, and whether it answers. It is the one place organised by machine. |
 
-- **A place is in front, or the selected workspace is.**
-  Selecting a workspace in the sidebar brings it to the front, and `G` `W` goes from a place to the workspace it is about.
+- **A place is in front, or the open workspace is.**
+  A place takes the room of the main area and the files, and the list stays.
+  Selecting a workspace in the list brings it to the front, and `G` `W` goes from a place to the workspace it is about.
+- **The main screen draws none of them**, and the list has no rows for them.
+  [How I reach one](../open-questions.md#how-a-place-is-reached) is open until the first is built.
+- **What needs me is no place**: it is [`Inbox`](#the-inbox-is-a-filter).
 
 ## Starting a workspace and a session
 
-`N` opens a dialog over everything, from anywhere in HQ.
+One dialog starts a workspace.
+`N`, `⌘N` and every "+" of the list open it.
 
-| Field | Holds | Default |
+| Field | Holds | Starts on |
 |---|---|---|
-| Factory | The [factory](workspaces.md#factory) the workspace belongs to. | The factory of the selected workspace. |
-| Prompt | What the work is. It goes to the first session as its brief. | Empty. |
-| Repositories | The repositories of the factory it touches: one worktree each, all on one branch. | The default set of the factory. |
-| Name and branch | Its name in its factory, unique there, and its branch: `komrade/journal-github-budget`. | Both made from the prompt. |
-| Placement | `anywhere`, a machine, or a label. Each machine says whether it answers and how much room it has. | `anywhere` |
-| First session | An agent CLI with its model, my shell with no agent, or a Komrade. | The one I chose last. |
+| Factory | The [factory](workspaces.md#factory), and one of its repositories alone when I choose that. | The one of the heading or of the card I am on. |
+| Folder | A [folder](workspaces.md#folders) of the factory, none, or a new one that I type. | The same. |
+| Runs on | [Placement](workspaces.md#placement): anywhere, or a machine, each with whether it answers. | This machine, while it is the only one. |
+| Start from | One [input](#the-smart-input) for a name, a number, a branch or a link. | Empty, with the keys. |
+| Base branch | The branch that a new one starts from. | *Assumed*: in a folder that begins with a version, `release/<version>` when the repositories have that branch, and otherwise the default branch. |
+| First session | [Who starts in it](#the-first-session). | The one I chose last. |
+| Advanced | The name of the workspace, and its branch, when I want others than komrade proposes. | Closed. |
 
-- **`⏎` starts it.**
-  The hub of the factory names it and binds it to a machine, that machine makes it, and it appears in the sidebar, selected, on its Terminals.
-- **Placement names a machine only when I choose one.**
-  It is the one field of the dialog where machines are named.
-- **`⌘T` starts a session in the selected workspace**, with the same choice as the first session, and a prompt that may be empty.
+- **Factory, Folder, Runs on and Base branch are lists that I search by typing.**
+- **The dialog shows what it will make before I say so**: the address of the workspace, its branch, and in which repositories that is new.
+- **`⌘⏎` creates it.**
+  The dialog closes, the card is there and selected, its heading is expanded, and its first session is in front.
+  Until [A7](../plan.md#a7-the-terminal-in-hq) that session opens in my terminal, as opening one does today.
+  It takes minutes when a repository is cloned first, and the card says what is being done.
+- **What cannot be made is said in the dialog**, in the words of the daemon, and nothing I typed is lost.
+- **Runs on names a machine only when I choose one.**
+
+### The smart input
+
+The input is read as I type, and shows what it understood, three at most.
+`↑` and `↓` choose another one.
+
+| I type | It is | It makes |
+|---|---|---|
+| Nothing | — | A line that says what can be typed. |
+| `partition metrics` | A name. | A workspace `partition-metrics` with a new branch of that name, in the default set of the factory. |
+| Words of something that is there | A name, and under it the workspaces, the pull requests, the issues and the branches that have every word. | What I choose of them. |
+| `#1234`, `1234` or `gizmos#1234` | A pull request or an issue of a repository of the factory. | See the next two. |
+| A pull request | | A workspace named after its title, with **its branch checked out**, in its repository alone. The base cannot be chosen: it says what it goes into. |
+| An issue | | A workspace named after its title, with a new branch `1234-<name>`. *Assumed*: in **the repository of the issue alone**. Each other repository of the factory is one click away, "Also in gizmos". |
+| A branch that exists | A branch of a repository. | A workspace with that branch checked out, in its repository. |
+| `fix/offset-overflow`, with no such branch | A new branch. | A workspace named after its last part, with that branch. |
+| A link to a pull request or an issue on a forge | The same as its number. | The same. When its repository is one of another factory, the dialog goes to that factory. |
+
+The cases in which it is something else:
+
+| Case | The dialog says | I can |
+|---|---|---|
+| Two repositories of the factory have the number | "Two repositories have #88. Which one?", with both. | Choose one. Until I do, nothing is created. |
+| It has a workspace already | That it is in that workspace, by its address. | Open it: the button says "Open workspace", and nothing is made. |
+| No pull request and no issue has the number | "No #9999 in gizmos or widgets". | Use the number as the name. |
+| The forge does not answer, and komrade knows the number | What it knows, with as of when. | Go on. |
+| The forge does not answer, and komrade does not | That it cannot be looked up, and that names and branches still work. | Use the number as the name. |
+| GitHub is [switched off](changes.md#a-forge-that-is-switched-off) | That the number is not known here. | "Ask once", which asks for this one and leaves GitHub off. |
+| No factory has the repository of a link | "No factory has acme/gizmos". | Add the repository to a factory first. |
+
+- **A name is made from a title**: its first words that say something, without the type in front, as `feat(fetch):`.
+- **Nothing here needs the internet but a number or a link that komrade does not know.**
+
+### The first session
+
+| Choice | Is started with |
+|---|---|
+| An agent CLI, such as Claude or Codex | Its model: its default, the largest or the fastest. Its first message. |
+| Plain shell | A command that runs first, if I want one. |
+| No session | Nothing: only the workspace is made. |
+
+- *Assumed*: **an agent gets the text of the issue or the pull request as its first message**, and "Nothing" switches that off.
+  A workspace that starts from a name has no such text.
+- **Agents come with [step B1](../plan.md#b1-hooks-and-status).**
+  Until then there is a plain shell or no session.
+- **A session in a workspace that is there needs no dialog**: the ["+" after its tabs](#the-tabs-of-a-workspace) starts it.
 
 ## The window as an image
 
@@ -423,34 +479,38 @@ It is built with the cargo feature `screenshot`, which is no part of the app tha
 
 ## Selection
 
-The selection is the one row of the sidebar the window is about: a workspace, or a branch of its stack.
-Under Changes it is a change, and the file and the line I am at inside it.
+The selection is the one card of the list that the window is about: a workspace, or a pull request with no workspace.
+The main area shows it, and it is called the open workspace.
+Next to it a [heading](#headings) can be selected, for what I do in the list alone.
 
-- **Moving through the sidebar selects.**
-  `J` and `K` go to the next and the previous [tile](#tiles) while the window has the keys, `⌘[` and `⌘]` to the previous and the next workspace from anywhere, and the rest of the window follows at once.
+- **Moving through the list selects.**
+  `J` and `K`, or the arrows, go over the headings and the cards in the order of the list.
+  On a card the rest of the window follows at once.
+  On a heading it stays on the workspace that was open.
+- **`⌘[` and `⌘]` go from workspace to workspace**, from anywhere, and pass over the headings.
 - **A selection survives a change.**
-  When the inbox changes under it, the selection stays on the same row.
-  When that row leaves the inbox, or I collapse the folder it is in, the selection goes to the row that took its place.
-  A selected row that comes into a collapsed folder expands it.
+  When the list changes under it, the selection stays on the same card.
+  When that card leaves the list, the selection goes to the card that took its place.
+  When I collapse the heading it is under, that workspace stays open, and `J` and `K` go on from the heading.
 - **A selection that moves by itself marks nothing read.**
-  The row it comes to is shown, and only a key or a click of mine on the list opens it, also one that selects the row it is on already.
-  So the row that is selected when the app starts stays unread until I select it.
-- **A selected change opens on its files**, on the first file that is [new since my last look](reviewing.md#new-since-my-last-look).
+  The card it comes to is shown, and only a key or a click of mine on the list opens it, also one that selects the card it is on already.
+  So the card that is selected when the app starts stays unread until I select it.
+- **Changes opens on its files**, on the first file that is [new since my last look](reviewing.md#new-since-my-last-look).
   A [setting](#settings) can open it on all files, or on the overview.
-- **`N` and `P` go to the next and the previous file.**
-  `2 of 3 new` in the strip says where I am.
 
 ## Files
 
-The file tree lists the files of the selected change under their folders, and the code shows the diff of the file I am at.
+The [tree at the side](#the-files-at-the-side) lists files under their folders, and [Changes](#changes) shows the diff of the file I am at, or of every file.
+I come to a file by choosing it in the tree, or by scrolling to it.
 
 - **The folders nest**, each under the folder that holds it, as in an editor.
   A folder that holds one folder and no file is one row with it, as on a forge: `api/src` is one row while `api` holds nothing else, and two rows once it does.
-  Within a folder, its folders and files are in the order the patch first names each, and `N` and `P` go through the files in the order of the tree.
+  Within a folder, its folders and files are in the order the patch first names each.
+  *Assumed*: in the tree at the side, which also has files that no patch names, folders come first and then files, each by name.
 - **A folder collapses and expands** with a click on its row, and `⇧X` collapses the folder of the file I am at, or expands the collapsed folder that holds it.
   A collapsed folder stays as I left it while I look at other changes, and is not kept when the app quits.
   The file I am at in a collapsed folder marks that folder.
-- **The tree follows the file I am at**: `N`, `P` and scrolling through every file expand the folders that hold the file they come to, and the tree scrolls it into sight.
+- **The tree follows the file I am at**: scrolling through every file expands the folders that hold the file it comes to, and the tree scrolls it into sight.
   A folder row shows no counts, as in the mockup: its files have theirs.
 
 - **A lockfile or a generated file starts collapsed**, as on a forge.
@@ -501,8 +561,7 @@ The choice is a [setting](#settings), kept in `hq.toml`.
   A click on a head shows its lines or hides them.
 - **A file that shows no lines says why** in one line under its head: it is collapsed, it is no text, or no line of it changed.
   A lockfile or a generated file starts collapsed here too, and `X` or a click shows its lines.
-- **`N`, `P` and a click in the tree scroll to the head of a file.**
-  The tree follows the file at the top as I scroll, and `N` and `P` go on from there.
+- **A click in the tree scrolls to the head of a file**, and the tree follows the file at the top as I scroll.
   `X` shows or hides the lines of the file at the top, and the code scrolls to its head; a click on a head further down leaves the scroll where it is.
 - **Unified and split both work**, and so does split when the code is wide enough.
 - **It stays smooth on a pull request of 1,000 files and 100,000 changed lines.**
@@ -512,28 +571,19 @@ The choice is a [setting](#settings), kept in `hq.toml`.
   Going to a file moves where I am and nothing else; a layout or a fold works out where each file starts again, which costs one step for each file and nothing for each line.
   The syntax of each file is read up to `HIGHLIGHTED_UP_TO_LINES` lines, as for one file.
 
-### The file tree hidden
-
-Today `⌘1` hides the file tree, and the code takes its width; `⌘1` again shows it.
-In the target the key is `⌥F`, because `⌘1` … `⌘9` give the keys to a [terminal pane](#terminal-panes).
-The line File tree of [Display options](#display-options) does the same.
-The choice is a [setting](#settings), kept in `hq.toml`.
-`N`, `P` and the hints still work while it is hidden.
-The dropdown of a hidden file tree in the strip is not built yet.
-
 ## The session of a change
 
-Today the strip names the session of the selected row as tmux and the session picker name it, `widgets/one` or `gmq/main`, and never by its ID.
+Today the strip names the session of the selected card as tmux and the session picker name it, `widgets/one` or `gmq/main`, and never by its ID.
 A daemon that says no name has the ID shown instead.
 
 - **Today `T` or a click on it opens that session in my terminal.**
   The app asks the [sessions](../architecture/control-plane.md#sessions) of the daemon to open it, and the daemon opens it as `komrade session open` does: the terminal that shows tmux switches to it, and `[terminal] focus` of my config brings that terminal to the front.
   A session whose tmux session is gone is started again in its worktree first.
-- **A row without a session opens nothing**, and the hint `T` is shown only while the selected row has one.
+- **A card without a session opens nothing.**
 - **Opening is not undone**: it changes nothing that the app holds.
-- **In the target, a session runs in HQ.**
-  The strip says how many sessions the workspace has, and `T` goes to the [Terminals](#the-tabs-of-a-workspace) of the workspace, where each session is a [terminal pane](#terminal-panes).
-  Opening a session in my terminal stays an operation of the feature `sessions`, for the picker and the CLI.
+- **From [step A7](../plan.md#a7-the-terminal-in-hq), a session runs in HQ.**
+  `T` goes to its [tab](#the-tabs-of-a-workspace), and the strip is gone.
+  "Open in my terminal" does what `T` does today, from the palette and from the menu of a session.
 
 ## Panels
 
@@ -542,41 +592,47 @@ Each one toggles with a key.
 
 | Panel | Key |
 |---|---|
-| Sidebar | `\` |
-| File tree | `⌥F`. Today `⌘1`, which the target gives to the [terminal panes](#terminal-panes). |
-| Overview | `I` |
+| The list | `\` |
+| The files | `⌥F`. Today `⌘1` hides the file tree, and the target gives that key to a tab. |
+| Overview | `I`, with [step 21](../plan.md#21-the-overview-of-a-pull-request) |
 
 - **A setting decides the default, a key overrides it on the spot.**
-- **The overview remembers where I was.**
+- **The overview is a part of Changes, and remembers where I was.**
   `I` slides it over the code, and `I` again drops back into the diff at the same line.
-- **A hidden file tree becomes a dropdown** in the strip, and `⌘P` finds a file by name.
+- **`⌘P` finds a file by name**, also while the files are hidden.
 
 ## Focus mode
 
-Focus mode gives the code the whole width.
-`F` hides the sidebar and the file tree, and the diff becomes split when the window is wide enough.
+Focus mode gives the main area the whole width.
+`F` hides the list and the files, and the diff becomes split when it is wide enough.
 
-- **The sidebar still works while it is hidden.**
-  `J` and `K` move through it, and the strip shows `1 of 6 unread`.
+- **The list still works while it is hidden**: `J` and `K` move through it.
 - **`F` again brings back what was open before.**
 
 ## Command palette
 
-The command palette opens over everything, with `⌘K`.
-It is one search field over three kinds of entries, in this order:
+The command palette opens over everything, with `⌘K`, also from a session.
+It is one search field over everything there is.
+While nothing is typed, the workspaces I opened last come first, three at most and without the open one, and then all of it in this order:
 
 | Kind | Entries |
 |---|---|
-| **Actions** | What I can do with the selected change: mark it seen, mark it unread, open it on its forge, open its session. Later: review, approve, request changes, send the review to its session, and merge it. |
-| **Changes** | Every workspace and every change of the inbox, to go to. |
-| **Go to** | Places to go: a [place](#places), a view of the inbox such as *Needs my review*, a panel, the settings. |
+| **Commands** | Everything that can be done now, each with its key. Later: approve, request changes, send the review to its session, and merge it. |
+| **Workspaces** | Every workspace, by its name and its address. |
+| **Sessions** | Every session, with its workspace and its status. |
+| **Pull requests** | Every pull request that is known, with its repository, its number and its checks. |
 
-- **The selected change is its context.**
-  The palette says which one that is, and the actions are about it.
-- **It searches by words in any order**, like the inbox.
-- **Every entry shows its key**, so the palette teaches the keymap.
-- **An action that cannot be done now is not offered.**
-  Opening a change on its forge is not offered when no forge knows it, and merging is not offered when the forge cannot be asked.
+- **It searches by words in any order**, like the list.
+- **Choosing a workspace, a session or a pull request goes there**: its heading is expanded, its card is selected, and its tab is in front.
+- **Every command shows its key**, so the palette teaches the keymap.
+  A command without a key, such as "Open in my terminal" or [Display options](#display-options), is there too.
+- **A command that cannot be done now is not offered.**
+- **`esc`, or `⌘K` again, closes it** and gives the keys back to where they were.
+- *Assumed*: **the workspaces I opened last are first only while nothing is typed**, so `⌘K` `⏎` goes back to the one before.
+  They take the place of a list of the recently opened ones on top of the sidebar.
+- **[Display options](#display-options) open in it too**, one line for each, with its value.
+  `⏎` goes to the next value, and the palette stays open.
+- **The worktrees that nobody adopted open in it too**, [alone](#worktrees-that-are-not-adopted).
 
 ## Keymap
 
@@ -584,44 +640,84 @@ Every action of the app is a named command, and a key is bound to a command.
 A click, a key and an entry of the palette all run the same command.
 The bindings are fixed in the first version.
 
+### Who gets the keys
+
+| The keys are in | What a key does | It is seen by |
+|---|---|---|
+| The list | A key is a command. | The accent on the border of the selected card or heading. |
+| The main area, on Changes or with no tab | A key is a command. | The accent as a line under the tabs of the pane. |
+| The main area, on a session | Every key without `⌘` is typed into the session, `⌃` and `⌥` among them. The keys with `⌘` are HQ's. | The same line, and the filled cursor of the terminal. |
+| A text field, a menu, the palette or the dialog | It has them until it closes. `esc` closes it. | It is in front. |
+
+- **`⌘L` leaves a session**, and gives the keys to the list.
+  `T`, `⏎` or a click goes into one.
+- **Nothing takes the keys by itself.**
+  A session that starts to wait for me is seen in the list, and the keys stay where they are.
+- **A heading is selected only while the list has the keys.**
+  When they go to the main area, the selection is on the card of the open workspace again.
+
+### The keys
+
+*Assumed*: this table.
+`?` shows it in the app.
+
 | Key | Command |
 |---|---|
-| `J` / `K` | Next and previous tile of the sidebar |
-| `E` | Next repository of the selected workspace, when it has several |
-| `U` | Open the menu of the [worktrees that are not adopted](#worktrees-that-are-not-adopted) |
-| `⌘[` / `⌘]` | Previous and next workspace |
-| `N` / `P` | Next and previous file |
-| `X` | Expand or collapse the file I am at |
-| `⇧X` | Collapse the folder of the file I am at, or expand it |
-| `⌥A` | One file or every file |
-| `⌘+` / `⌘−` / `⌘0` | Zoom the code in, out, and back to its size |
-| `⌘C` | Copy what I selected of the code |
-| `⌘A` | Select every line of the code |
-| `⌘R` | [Refresh](#connection): ask review to ask its forges now, also from the search field |
-| `/` | Search the sidebar |
 | `⌘K` | Command palette |
+| `/` | Search the list |
+| `J` `↓` / `K` `↑` | Next and previous in the list, headings and cards alike |
+| `⌘]` / `⌘[` | Next and previous workspace, also from a session |
+| `⏎` | On a card, go into the open workspace. On a heading, collapse or expand it |
+| Space | On a heading, collapse or expand it |
+| `←` | On a heading, collapse it. On a card, go to its heading |
+| `→` | On a heading, expand it |
+| `T` | Go to the session of the open workspace |
+| `⌘L` | Leave the session, to the list |
+| `G` `I` | `Inbox`, and back |
+| `N` | New workspace: in the factory and the folder of the selected heading or card, and from Changes in those of the open workspace |
+| `⌘N` | New workspace in the factory and the folder of the open workspace, from anywhere |
+| `⌘T` | New session, or a tab for one that runs |
+| `U` | [The worktrees that are not adopted](#worktrees-that-are-not-adopted) |
+| `⌘R` | [Refresh](#connection): ask review to ask its forges now |
+| `⌘1` … `⌘9` | A tab of the pane |
+| `⇧⌘]` / `⇧⌘[` | Next and previous tab |
+| `⌘W` | Close the tab |
+| `⌘D` | A new shell in a pane on the right |
+| `⇧⌘` and an arrow | Move the tab that way, into a new pane when there is none |
+| `⌥⌘` and an arrow | Go to the pane that way |
+| `⇧⌘D` | Open Changes |
+| `E` | Next repository in Changes |
+| `X` | Collapse or expand the file I am at |
+| `⇧X` | Collapse or expand its folder |
+| `⌥A` | One file or every file |
+| `⌥F` | Hide or show the files |
+| `\` | Hide or show the list |
+| `⌘+` / `⌘−` / `⌘0` | Larger, smaller and actual size, of the tab I am in |
+| `⌘C` / `⌘A` | Copy the selection, select all of the tab |
+| `?` | Every key |
+
+- **`N` and `P` do not go to the next and the previous file any more.**
+  I choose a file in the tree, or scroll to it.
+  `P` is free.
+- **`T` does not open my terminal any more.**
+  "Open in my terminal" is a command of the palette and of the [menu of a session](#the-tabs-of-a-workspace), and has no key.
+
+These come with what they are about, and are not on the main screen yet:
+
+| Key | Command |
+|---|---|
 | `⌘P` | Go to a file |
-| `\` | Toggle the sidebar |
-| `⌥F` | Toggle the file tree. Today it is `⌘1` |
-| `I` | Toggle the overview |
-| `F` | Focus mode |
-| `V` | Mark the file as viewed |
-| `⌘Z` | [Undo](#undo-and-redo) |
-| `⇧⌘Z` | Redo |
-| `C` | Comment on the line, later |
-| `R` | I have seen this: set the seen mark. Later, finish the review |
-| `⇧A` | Approve, later |
-| `⇧R` | Request changes, later |
-| `T` | Go to the terminals of the workspace. Today: open the [session of the selected row](#the-session-of-a-change) in my terminal |
-| `⌘T` | Start a session in the workspace |
-| `⌘1` … `⌘9` | Give the keys to a terminal pane |
-| `⌘D` | Split the terminal pane |
-| `` ⌃` `` | Leave the terminal |
-| `N` | Start a workspace |
-| `M` | Write a message |
-| `G` `W` | Go to the workspace of what is selected |
-| `⇧T` | Send the review to its session, later |
+| `F` | [Focus mode](#focus-mode) |
+| `I` | Hide or show the overview |
 | `S` | Go to the stack, in the overview |
+| `V` | Mark the file as viewed |
+| `R` | I have seen this: set the seen mark. Later, finish the review |
+| `C` | Comment on the line |
+| `⇧A` / `⇧R` | Approve, request changes |
+| `⇧T` | Send the review to its session |
+| `⌘Z` / `⇧⌘Z` | [Undo and redo](#undo-and-redo) |
+| `M` | Write a message |
+| `G` `W` | Go from a place to the workspace it is about |
 
 ## Undo and redo
 
@@ -634,7 +730,7 @@ Undo reverses what I set, and never what happened.
 | Marking a change read or unread. | Finishing a review. | It tells others: an event goes out that an agent or orchestration may act on. I write another review instead. |
 | Marking a change seen. | Sending a review to a session. | The agent has it. |
 | Marking a file viewed, or not viewed. | Merging a pull request. | It happened on a forge. |
-| Changing a setting. | Moving through the inbox or the files, and showing or hiding a panel. | Each has a key that goes back, and undo that jumps the selection around would surprise. |
+| Changing a setting. | Moving through the list or the files, and showing or hiding a panel. | Each has a key that goes back, and undo that jumps the selection around would surprise. |
 | Later, in a draft: adding, changing or deleting a comment, resolving or reopening a thread. | A refresh, and anything komrade did by itself. | I did not set it. |
 
 - **The history is the window's, in memory.**
@@ -669,18 +765,16 @@ The app keeps the settings in a file of its own, `hq.toml`, in komrade's configu
 
 | Setting | Values | Default |
 |---|---|---|
-| Open a workspace on | Its terminals, its changes | Its terminals |
 | Open a change on | The files since my last look, all files, the overview | The files since my last look |
-| Sidebar while reading | Always shown, hidden when the code has focus, always hidden | Hidden when the code has focus |
+| List | Shown, hidden, and how wide | Shown |
 | Machines in the sidebar | Hidden, grouped by machine | Hidden |
-| File tree | Beside the code, hidden with a dropdown in the strip | Beside the code |
+| Files at the side | Shown, hidden | Shown |
 | Files | One file, every file | One file |
 | Code size | 70% to 200% of the mockup | 100% |
 | Diff | Unified, split, split when wide enough | Split when wide enough |
 | Overview | Slides over the code, replaces it | Slides over the code |
 | Opening a change marks it read | Yes, or only once every file is viewed or I marked it seen | Yes |
-| Recently opened | How many workspaces are listed on top | 5 |
-| Changed in | The last day, the last week, the last month, any time | The last week |
+| Changed in | The last day, the last week, the last month, any time | Any time |
 | Unread counts | What is pushed, what is here | What is pushed |
 | Show | Everything, only with a pull request | Everything |
 | `undo_depth` | How many steps the undo history holds | 100 |
@@ -689,7 +783,7 @@ The app keeps the settings in a file of its own, `hq.toml`, in komrade's configu
 Settings are the app's own.
 Review knows none of them: the app turns "opening marks it read" into the operation that [sets a read mark](reviewing.md#read-mark).
 Changed in, Unread counts and Show are the lines of [Display options](#display-options).
-File tree, Files and the code size, which are lines of Display options too, are kept under `[change]` in `hq.toml`, as `file_tree = "shown" | "hidden"`, `files = "one-file" | "all-files"` and `zoom = 110`, a percentage of the sizes `⌘+` and `⌘−` go through, each time a key or a click changes them.
+The files at the side, Files and the code size, which are lines of Display options too, are kept under `[change]` in `hq.toml`, as `file_tree = "shown" | "hidden"`, `files = "one-file" | "all-files"` and `zoom = 110`, a percentage of the sizes `⌘+` and `⌘−` go through, each time a key or a click changes them.
 Review keeps none of them either: it hears which head counts with each follow, and never hears of the window of time.
 
 ## Connection
@@ -700,11 +794,11 @@ Review's are two kinds:
 | Stream | Followed | Says to review |
 |---|---|---|
 | [The inbox](../architecture/control-plane.md#the-live-state-of-the-inbox), for the head that "Unread counts" names | While the app has a window on the screen. | Someone looks: the feeds work. This head counts as unread. |
-| [One change](../architecture/control-plane.md#the-live-state-of-a-change), with the same choice of head | While its row is selected: the review screen is about the selected row. | I look at this change: read its content, fetch its head, keep its pull request current. |
+| [One change](../architecture/control-plane.md#the-live-state-of-a-change), with the same choice of head | While its workspace is open: its card, the files at the side and Changes are about it. | I look at this change: read its content, fetch its head, keep its pull request current. |
 
 - **Selecting a row that names a branch is following its change, and leaving the row ends the stream.**
   The app sends no operation for either.
-  The screen is about the selected row, so the app follows the change that the selected row names, by the repository and the branch that are attached to it, and lets go of it when the selection leaves that row.
+  The window is about the selected row, so the app follows the change that the selected row names, by the repository and the branch that are attached to it, and lets go of it when the selection leaves that row.
   A row that names no branch has no change, and nothing is followed for it.
 - **Changing "Unread counts" is following another inbox.**
   The app lets go of the stream it has, and follows the one for the other head.
@@ -717,9 +811,13 @@ Review's are two kinds:
   The app holds what each change said, so a change that I come back to is there at once, while its stream opens again.
 - **A stream of a change that ends by itself is opened again**, as the stream of the inbox is.
   A change that review does not know is not asked for again until I select its row anew.
-- **The app sends `refresh` when its window comes to the front**, and when I press its key, `⌘R`, or click its button.
-  The button sits in the title bar, beside how the stream of review stands, where the mockup puts the buttons of the window: a refresh is about that stream, and belongs to no feature.
-  Its icon turns from when the app sends `refresh` until review says how current its sources are, and for 15 seconds at most: a forge that fails as it failed before changes nothing on the stream, so the app cannot tell that it answered.
+- **Following a change does not read it.**
+  The app sends `mark-read` only when [Changes is in sight](#changes).
+- **The app sends `refresh` when its window comes to the front**, and when I press its key, `⌘R`.
+  Today a button in the title bar does it too, beside how the stream of review stands.
+  The main screen has no such button, and the command is in the palette.
+  *Assumed*: the line of the [sources](#the-inbox-list) says that komrade is asking, in place of the icon that turns.
+  Today the icon turns from when the app sends `refresh` until review says how current its sources are, and for 15 seconds at most: a forge that fails as it failed before changes nothing on the stream, so the app cannot tell that it answered.
   Any change of the sources ends the wait, also one of a source of rows.
   While the stream is not live the icon is faint, and the app sends nothing: a stream that opens makes its daemon ask by itself.
   A forge that cannot tell komrade anything is asked then, and what it said before is shown with its age.
@@ -743,7 +841,7 @@ Where the files of the selected row would be, the window says why there are none
 | Names a change whose commits are on their way | That they are being fetched. |
 | Names a change whose commits cannot be fetched | Why: its forge cannot be reached, its ref or its head is gone, komrade has no access of its own, it shares no history with its base, or review's clone failed. |
 
-- **The other features have streams of their own**, followed while what they are about is in sight: the terminal of each session in a pane, a safehouse, the board of a factory, the journal from a number.
+- **The other features have streams of their own**, followed while what they are about is in sight: the terminal of each session whose tab is in front, the sessions of the machine for their tabs, a safehouse, the board of a factory, the journal from a number.
 
 - **The app never shows an empty inbox for a broken connection.**
   It keeps what it held and says how old that is.
@@ -756,9 +854,10 @@ The app holds it as features, each a crate of its own that has its state and the
 
 | Feature | Crate | Holds |
 |---|---|---|
-| **The inbox** | `komrade_hq_inbox` | The rows of review as the [tiles](#tiles) of the sidebar, in the order of what needs me and of their last activity, the selection, the search, `Unread` and `All`, the filters of Display options with what they leave out, the strip of the selected row, and the choice to open its session. |
-| **The change** | `komrade_hq_change` | What the selected row changes: its files as a tree, the file I am at, and the diff of that file in one column or two. |
-| **The terminal** | `komrade_hq_terminal` | The panes of the selected workspace, which of them has the keys, and the grid of each from a terminal emulator. |
+| **The inbox** | `komrade_hq_inbox` | The rows of review as the [cards](#cards) of the list under their [headings](#headings), in the order of what needs me and of their last activity, the selection of a card or a heading, what is collapsed, the search, `Workspaces` and `Inbox`, and the filters of Display options with what they leave out. |
+| **The change** | `komrade_hq_change` | What the open workspace changes: its files as the tree at the side, the file I am at, and the diff of that file or of every file, in one column or two. |
+| **The terminal** | `komrade_hq_terminal` | The grid of each session that is in sight, from a terminal emulator, and what is typed into it. |
+| **Starting work** | `komrade_hq_start` | The [dialog](#starting-a-workspace-and-a-session): its fields, what the smart input understood, and what will be made. |
 | **The Walkie Talkie** | `komrade_hq_mail` | The safehouses I am in, what waits for me, and what I answer. Also the Walkie Talkie of a workspace. |
 | **The board** | `komrade_hq_board` | The board of one factory, its gates, and who works it. Also the tasks of a workspace. |
 | **The Komrades** | `komrade_hq_komrades` | Each Komrade and what it is doing. |
@@ -766,7 +865,9 @@ The app holds it as features, each a crate of its own that has its state and the
 | **The fleet** | `komrade_hq_fleet` | Each machine, and what it last said. |
 
 What belongs to no feature is the shell, `komrade_hq_shell`: which place or workspace is in front, where the keys are, and the state of the connection of each stream.
-The panels, focus mode, the palette, the undo history and the settings join it as they are built.
+The tabs and the panes of each workspace, the panels, focus mode, the palette, the undo history and the settings join it as they are built.
+A tab is a name to the shell, so it knows neither what a session is nor what a change is.
+The palette is the shell's too, and the app hands it what every feature offers.
 
 - **A feature takes two kinds of input**: a command that I gave, and what a live stream or another feature brought.
   It returns its events, and what the window shows of it is a value that it holds and renews when an input changes it.
@@ -777,12 +878,12 @@ The panels, focus mode, the palette, the undo history and the settings join it a
   Both know the row by the name the inbox gives it, a `RowId`, and its change by its repository and its branch, a `ChangeRef`: the shell holds those names, and no event carries a bare text or number.
   The change keeps naming the row whose change it shows: it also shows a row that has no change, and it is the app's own state.
   The pull request of a change is no part of its name: it is what the stream of the change says, so a row that names a branch has a change whether a forge knows a pull request of it or not.
-- **A feature holds its own keys and its own hints**, in the words of the shell.
+- **A feature holds its own keys and the names of its commands**, in the words of the shell.
   The window asks each feature in turn what a key runs where the keys are, and no key is bound by two of them in one place.
-  The hints name the keys that move before the keys that act.
-- **The keys are in one place at a time**, and the shell knows where: in the window, where a key is a command, in a text field, where a key is text, or in a terminal pane, where a key goes to its session.
-  The text field today is the search of the inbox, which says when the keys go into it and when they leave, and the terminal says the same of its panes.
-- **Which screen is in front is the shell's**: a place, or the selected workspace with its tab.
+  The palette and `?` are made from the same table.
+- **The keys are in one place at a time**, and the shell knows where: in the list or on Changes, where a key is a command, in a text field, where a key is text, or in a session, where a key without `⌘` is typed.
+  The text field today is the search of the inbox, which says when the keys go into it and when they leave, and the terminal says the same of its sessions.
+- **Which screen is in front is the shell's**: a place, or the open workspace with its tabs.
   Where I was before, and where back and forward lead, is kept there.
 
 What the views share to look alike is no feature either: `komrade_hq_theme` holds every colour of the mockup as a named token, its fonts, its icons and its small elements.
@@ -798,14 +899,15 @@ The app holds one aggregate, and it is all in memory.
 | **Root** | `Hq`, in `komrade_hq`: the state of one window. It is the shell and every feature side by side: `Shell`, `InboxState`, `ChangeState` and the state of each other feature, each of its own crate. |
 | **Identifier** | The window. There is one. |
 | **Entities** | None. |
-| **Value objects** | In the shell: the screen in front, where the keys are, the state of the connection, and later the panels that are shown, focus mode, the state of the palette, the [undo history](#undo-and-redo). In the inbox: the selection, the search, `Unread` or `All`, the window of time, whether only items with a pull request are shown, and what the inbox last sent, as the wire types hold it. In the change: the row it shows, what each row changes, the file I am at and how I want a diff laid out. In the terminal: the panes of the selected workspace and which has the keys. In each place: what it shows, and what is selected in it. |
+| **Value objects** | In the shell: the screen in front, where the keys are, the state of the connection, and later the tabs and the panes of each workspace, the panels that are shown, focus mode, the state of the palette, the [undo history](#undo-and-redo). In the inbox: the selection, what is collapsed, the search, `Workspaces` or `Inbox`, the window of time, whether only items with a pull request are shown, and what the inbox last sent, as the wire types hold it. In the change: the row it shows, what each row changes, the file I am at and how I want a diff laid out. In the terminal: the grid of each session in sight. In the dialog: its fields and what the input was read as. In each place: what it shows, and what is selected in it. |
 | **Store** | None. It is live state, and a window that opens again starts from what the stream brings. |
 
-Two small things outlive the window, and each is a root of its own:
+Three small things outlive the window, and each is a root of its own:
 
 | Root | Holds | Kept by |
 |---|---|---|
 | `Settings` | The value of each setting, the lines of Display options among them. | `komrade_hq`, in `hq.toml`. It is read whole and written whole. |
+| `Layout` | Of one workspace, by its address: its panes, the tabs of each, and which is in front. | `komrade_hq`, in a file in the data directory, whole. |
 | `RecentlyOpened` | The workspaces I opened last, in order. | `komrade_hq`, in a file in the data directory, whole. |
 
 They are the app's own files, and no stores of the [archive](reviewing.md#the-archive): the archive belongs to a daemon, and the app reaches a daemon only through the control plane.
@@ -813,10 +915,12 @@ The archive was called the workspace, and [was renamed](../open-questions.md#by-
 
 Invariants:
 
-- The selection names a row of the inbox that is listed, or nothing.
+- The selection names a row of the inbox that is there, or nothing.
 - The change shows the row that the inbox has selected.
-- Recently opened holds a workspace once, and no more of them than its setting says.
-- One terminal pane has the keys at most, and only while the keys are in the terminal.
+- Recently opened holds a workspace once.
+- One pane has the keys at most.
+- A tab is in one pane of its workspace, and a pane has a tab, but for the one pane of a workspace with none.
+- A heading is selected only while the list has the keys.
 - A step of the undo history names an operation and its inverse, and both name the same change.
 
 ## Decided and open
@@ -824,22 +928,29 @@ Invariants:
 Decided:
 
 - The app is `komrade_hq`, on `gpui` and `gpui-component`, macOS first.
-- The design is version 3 of the mockups, `hq-v3.html`, and version 2 for the review screens, with its command palette.
-- The sidebar is the inbox, as a tree of factory, workspace and sessions, with the places above it.
+- The design of the main screen is [`hq-main-screen.html`](../hq-main-screen.html): the list, the open workspace as tabs and panes, and the files at the side.
+- The list is headings and cards: one heading for each factory and folder, each with a "+", and a card for each workspace.
+- `Inbox` is a filter on the list, and no screen.
 - Machines are hidden in the sidebar unless I group by them, and appear where they are the subject.
-- HQ has terminal panes, so I work in a session with no terminal window of its own.
-- A session with no agent is a terminal, and a workspace with no session is a row.
+- HQ has the terminals of my sessions, so I work in one with no terminal window of its own.
+- Changes is a tab next to them, and tabs can be dragged into panes.
+- One dialog starts a workspace, from a name, a number, a branch or a link.
+- The palette and the keys stay, and keys are named nowhere else on the screen.
+- `N` starts a workspace, and no key goes to the next or the previous file.
 - Selecting a row is looking at it: the app follows the change that the selected row names, and its content arrives on that stream.
 - Settings decide the defaults, and keys override them.
-- The sidebar is ordered by what needs me, and then by last activity, the newest first, and my reading is no activity.
+- Under a heading, the cards are ordered by what needs me, and then by last activity, the newest first, and my reading is no activity.
 - Display options holds a time filter, "Changed in", which the app applies itself, which head counts as unread, which travels with the follow of the inbox, and the filter on pull requests.
-- The time filter narrows `Unread` and `All` alike, the last line of the list says what it leaves out, and a search looks past it.
+- The time filter narrows `Workspaces` and `Inbox` alike, the last line of the list says what it leaves out, and a search looks past it.
 - Undo and redo work in memory, in the app, for what I set: marks and settings first, drafts later.
 - The first milestone is for looking: the inbox, the diff, the overview, the stacks and what is new since my last look.
   The keys of review feedback come with the second.
 
 Open:
 
+- [What is assumed of the main screen.](../open-questions.md#what-is-assumed-of-the-main-screen)
+- [How a place is reached.](../open-questions.md#how-a-place-is-reached)
+- [What the main screen needs of issues.](../open-questions.md#issues-of-a-forge)
 - [Which terminal emulator draws a pane.](../open-questions.md#the-terminal-emulator)
 - [Syntax highlighting.](../open-questions.md#syntax-highlighting)
 - [Whether keys can be rebound.](../open-questions.md#rebinding-keys)
