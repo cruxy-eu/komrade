@@ -128,6 +128,7 @@ Phase F waits for the clients of A6 alone, so it can start early, and its later 
 | `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client` with one operation, now `open-terminal`, which `komrade_daemon` carries out with `komrade_machine`. They grow into the feature `sessions` in phase A. In HQ, the strip names the session of a row by its tmux session, and `T` or a click opens it. | Ahead of steps 24 and 25 of the first plan, which phase A replaces. |
 | A lobby with the picker when I remove the session I am in, and `komrade stop`. | After the first plan, outside it. |
 | The checks `sans-io`, `dependencies`, `crate-names`, `workspace-rules` and `ci-parity`. | Step 2 of the first plan. |
+| The list of HQ: a card for each workspace under the heading of its factory and folder, with its pull requests and its sessions, headings that are selected and collapsed, `Workspaces` and `Inbox`, and every workspace from the start. | [Step H1](#h1-the-list). |
 
 ## Phase A: the model
 
@@ -399,9 +400,9 @@ The tabs, the panes, the menu of a session and "a new session" wait for A7, and 
 
 #### H1. The list
 
-It is being built.
+Built.
 
-Delivers:
+It delivers:
 
 - [Headings](domains/hq.md#headings), one for each factory and folder, in one order that stays, and [cards](domains/hq.md#cards).
 - A heading that is selected and collapsed, with the mouse and with the keys: `J`, `K`, the arrows, `⏎` and space.
@@ -416,9 +417,11 @@ Not in this step:
 - Reading only [once Changes is in sight](domains/hq.md#changes).
   A selected card still shows its change at the right, so selecting it reads the change, as today.
 
+The title and the start of a session come from the live state of the [sessions](architecture/control-plane.md#sessions), which the app joins to the cards.
+
 Needs of the daemon, and is drawn without until it is there:
 
-- The title and the age of a session, on its attachment in the inbox: today that has its ID and its tmux name.
+- The last activity of a session: until then its age is the time since it started.
 - A group for a factory that has no workspace: today a group is there for its rows.
 
 Depends on: A6, whose rows it draws.
