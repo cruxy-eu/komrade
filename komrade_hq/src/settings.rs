@@ -2,6 +2,8 @@
 //! changes. The file is the app's own: review knows none of it.
 //!
 //! ```toml
+//! version = 2
+//!
 //! [display]
 //! changed_in = "last-month"
 //! unread_counts = "here"
@@ -13,13 +15,17 @@
 //! zoom = 110
 //! ```
 //!
-//! A line that is missing has its default, so a file of an earlier build reads.
+//! A line that is missing has its default, so a file of an earlier build reads. A file with no version is of a build that
+//! wrote every line when I changed one, and in which "Changed in" started on the last week: that value was not chosen in it.
 
 use exn::ResultExt;
 use komrade_hq_change::{ChangeOptions, CodeZoom, DiffScope, FileTree};
 use komrade_hq_inbox::{ChangedIn, DisplayOptions, Show};
 use komrade_hq_shell::UnreadCounts;
 use serde::{Deserialize, Serialize};
+
+/// The version of the file that this build writes.
+const VERSION: u32 = 2;
 
 /// Every setting of the app that it keeps.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -48,7 +54,10 @@ impl Settings {
     ///
     /// [`SettingsError::Unreadable`] when the text is no TOML, or a line holds no value of its setting.
     pub fn read(text: &str) -> exn::Result<Self, SettingsError> {
-        let kept: Kept = toml::from_str(text).or_raise(|| SettingsError::Unreadable)?;
+        let mut kept: Kept = toml::from_str(text).or_raise(|| SettingsError::Unreadable)?;
+        if kept.version.is_none() && kept.display.changed_in == KeptChangedIn::LastWeek {
+            kept.display.changed_in = KeptChangedIn::default();
+        }
         Ok(Self {
             display: DisplayOptions {
                 changed_in: match kept.display.changed_in {
@@ -88,6 +97,7 @@ impl Settings {
     /// [`SettingsError::Unwritable`] when they cannot be written as TOML.
     pub fn write(&self) -> exn::Result<String, SettingsError> {
         let kept = Kept {
+            version: Some(VERSION),
             display: KeptDisplay {
                 changed_in: match self.display.changed_in {
                     ChangedIn::LastDay => KeptChangedIn::LastDay,
@@ -123,6 +133,9 @@ impl Settings {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Kept {
+    /// None in a file from before "Changed in" started on any time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<u32>,
     display: KeptDisplay,
     change: KeptChange,
 }
@@ -170,7 +183,7 @@ enum KeptFiles {
     AllFiles,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum KeptChangedIn {
     LastDay,
@@ -226,7 +239,7 @@ mod tests {
 
         assert_eq!(
             text,
-            "[display]\nchanged_in = \"last-month\"\nunread_counts = \"here\"\nshow = \"with-pull-request\"\n\n\
+            "version = 2\n\n[display]\nchanged_in = \"last-month\"\nunread_counts = \"here\"\nshow = \"with-pull-request\"\n\n\
              [change]\nfile_tree = \"hidden\"\nfiles = \"all-files\"\nzoom = 125\n"
         );
         assert_eq!(Settings::read(&text).unwrap(), settings);
@@ -249,16 +262,26 @@ mod tests {
             ChangeOptions::default(),
             "a file of an earlier build shows the files as they start"
         );
-        let today = "[display]\nchanged_in = \"last-week\"\nunread_counts = \"pushed\"\nshow = \"everything\"\n\n\
-             [change]\nfile_tree = \"shown\"\nfiles = \"one-file\"\nzoom = 100\n";
-        assert_eq!(
-            Settings::read(today).unwrap().display.changed_in,
-            ChangedIn::LastWeek,
-            "a window of time that was kept stays"
-        );
         let no_size = Settings::read("[change]\nzoom = 105\n");
         assert_eq!(no_size.err().as_deref(), Some(&SettingsError::Unreadable));
         let refused = Settings::read("[display]\nunread_counts = \"somewhere\"\n");
         assert_eq!(refused.err().as_deref(), Some(&SettingsError::Unreadable));
+    }
+
+    #[test]
+    fn the_last_week_in_a_file_with_no_version_was_not_chosen_and_in_a_later_one_it_was() {
+        let before = |changed_in: &str| {
+            let text =
+                format!("[display]\nchanged_in = \"{changed_in}\"\nunread_counts = \"here\"\n");
+            Settings::read(&text).unwrap().display
+        };
+        assert_eq!(before("last-week").changed_in, ChangedIn::AnyTime);
+        assert_eq!(before("last-week").unread_counts, UnreadCounts::Here);
+        assert_eq!(before("last-day").changed_in, ChangedIn::LastDay);
+
+        let mut chosen = Settings::default();
+        chosen.display.changed_in = ChangedIn::LastWeek;
+        let kept = chosen.write().unwrap();
+        assert_eq!(Settings::read(&kept).unwrap(), chosen);
     }
 }
