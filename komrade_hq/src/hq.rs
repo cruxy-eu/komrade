@@ -108,7 +108,7 @@ pub enum Effect {
     /// Ask the workspaces to adopt the worktree at `directory`, under the name that they give it. What comes of it
     /// comes back as [`Input::Adoption`] of `row`.
     AdoptWorktree { row: RowId, directory: String },
-    /// Scroll the inbox to the selected tile.
+    /// Scroll the inbox to the line that the keys are at.
     ShowSelected,
 }
 
@@ -170,7 +170,7 @@ pub fn route(event: Event) -> Vec<Routed> {
         }
         Event::Inbox(InboxEvent::Say(toast)) => vec![Routed::Shell(ShellInput::Say(toast))],
         Event::Inbox(InboxEvent::Unsay(about)) => vec![Routed::Shell(ShellInput::Unsay(about))],
-        Event::Inbox(InboxEvent::ChosenSelected) => vec![Routed::Task(Effect::ShowSelected)],
+        Event::Inbox(InboxEvent::ShowSelected) => vec![Routed::Task(Effect::ShowSelected)],
         Event::Inbox(InboxEvent::SourcesChanged) => {
             vec![Routed::Shell(ShellInput::SourcesChanged)]
         }

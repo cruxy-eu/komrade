@@ -796,6 +796,14 @@ fn next_and_previous_move_through_every_heading_and_tile_and_stop_at_the_ends() 
     );
     assert_eq!(step(previous.clone()), "acme/widgets");
     assert_eq!(step(previous), "under");
+
+    command(&mut inbox, InboxCommand::PreviousRow);
+    assert_eq!(command(&mut inbox, InboxCommand::PreviousRow), []);
+    assert_eq!(
+        command(&mut inbox, InboxCommand::PreviousRow),
+        [InboxEvent::ShowSelected],
+        "I may have scrolled away from the first line"
+    );
 }
 
 #[test]
@@ -978,6 +986,16 @@ fn the_selection_does_not_go_back_to_a_row_when_i_selected_another_one_or_a_minu
     let moved = InboxInput::Review(in_the_factory(THIRD_REVISION));
     inbox.handle(moved.clone(), morning());
     assert_eq!(selected(inbox.view()), Some("one"));
+
+    let mut inbox = on_a_row_that_moves();
+    inbox.handle(without_it(), morning());
+    let heading = HeadingId {
+        group: OUTSIDE_GROUP.to_owned(),
+        path: Vec::new(),
+    };
+    command(&mut inbox, InboxCommand::SelectHeading { heading });
+    inbox.handle(moved.clone(), morning());
+    assert_eq!(selected(inbox.view()), Some("three"));
 
     let mut inbox = on_a_row_that_moves();
     inbox.handle(without_it(), morning());
@@ -2916,7 +2934,7 @@ fn selected_as_adopted() -> [InboxEvent; 2] {
         by: SelectedBy::Itself,
     };
     [
-        InboxEvent::ChosenSelected,
+        InboxEvent::ShowSelected,
         InboxEvent::Selected(Some(selected)),
     ]
 }

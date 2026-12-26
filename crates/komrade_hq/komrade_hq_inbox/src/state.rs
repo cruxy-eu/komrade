@@ -140,8 +140,9 @@ pub enum InboxEvent {
     Say(Toast),
     /// What was said about this is over: take its toast away.
     Unsay(ToastSubject),
-    /// The selection came to the worktree that I chose, which may be out of sight.
-    ChosenSelected,
+    /// The line that the keys are at has to be in sight, where it may not be: the selection came to the worktree that I
+    /// chose, or a key asked for the line after the last one.
+    ShowSelected,
 }
 
 /// The selected row, as the rest of the app knows it.
@@ -600,8 +601,8 @@ impl InboxState {
 
     fn run(&mut self, command: InboxCommand, events: &mut Vec<InboxEvent>) {
         match command {
-            InboxCommand::NextRow => self.step(1),
-            InboxCommand::PreviousRow => self.step(-1),
+            InboxCommand::NextRow => self.step(1, events),
+            InboxCommand::PreviousRow => self.step(-1, events),
             InboxCommand::SelectRow { row } => self.select_the_tile_of(&row),
             InboxCommand::NextRepository => {
                 let selectable = self.selectable();
@@ -796,7 +797,7 @@ impl InboxState {
             self.expand_around_the_selection();
             self.left = None;
             self.heading = None;
-            events.push(InboxEvent::ChosenSelected);
+            events.push(InboxEvent::ShowSelected);
         }
     }
 
@@ -829,13 +830,20 @@ impl InboxState {
     }
 
     /// Goes `by` lines on in the list, and stops at its ends. With nothing selected, it selects the first tile.
-    fn step(&mut self, by: isize) {
+    fn step(&mut self, by: isize, events: &mut Vec<InboxEvent>) {
         let mut stops = self.stops();
         let Some(last) = stops.len().checked_sub(1) else {
             return;
         };
         let next = match stops.iter().position(|stop| stop.is_here) {
-            Some(at) => at.saturating_add_signed(by).min(last),
+            Some(at) => {
+                let next = at.saturating_add_signed(by).min(last);
+                if next == at {
+                    // Nothing moves, and I may have scrolled away from it.
+                    events.push(InboxEvent::ShowSelected);
+                }
+                next
+            }
             None => {
                 let is_a_row = |stop: &Stop| matches!(stop.at, At::Row(_));
                 stops.iter().position(is_a_row).unwrap_or(0)
@@ -852,6 +860,7 @@ impl InboxState {
         let is_it = |stop: &Stop| stop.at == At::Heading(heading.clone());
         if self.stops().iter().any(is_it) {
             self.adoptions.leave_the_selection();
+            self.left = None;
             self.heading = Some(heading);
         }
     }

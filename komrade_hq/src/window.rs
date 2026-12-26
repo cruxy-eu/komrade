@@ -315,11 +315,11 @@ impl HqWindow {
         let now = Utc::now();
         let before = self.inbox.before_a_command(self.hq.view().inbox);
         let effects = self.hq.handle(Input::Command(command), now);
+        self.inbox.scroll_after(&before, self.hq.view().inbox);
         self.run_effects(effects, now, cx);
         // The code is as wide as the window is, less the file tree when that is shown, in its font at its zoom.
         self.measure(window, cx);
         let view = self.hq.view();
-        self.inbox.scroll_after(&before, view.inbox);
         self.inbox.show(view.inbox, window, cx);
         self.change.show(view.change);
         self.place_the_keys(window, cx);
@@ -675,6 +675,33 @@ mod tests {
         assert_ne!(before[0].0, at_the_top[0].0, "it is scrolled");
         assert_eq!(before[0].0, after[0].0);
         assert!((before[0].1 - after[0].1).abs() < 0.01);
+    }
+
+    #[gpui::test]
+    fn a_key_that_goes_past_the_first_line_scrolls_back_to_it(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        cx.simulate_resize(size(px(1200.), px(500.)));
+        cx.run_until_parked();
+        let first_in_sight = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let hq = hq.read(cx);
+                hq.inbox.in_sight(hq.hq.view().inbox).tiles()[0].clone()
+            })
+        };
+        let at_the_top = first_in_sight(&mut cx);
+        // The first tile is selected, and its heading is the first line.
+        cx.simulate_keystrokes("k");
+        cx.simulate_event(ScrollEvent {
+            position: point(px(100.), px(300.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-250.))),
+            ..ScrollEvent::default()
+        });
+        cx.run_until_parked();
+        assert_ne!(first_in_sight(&mut cx), at_the_top, "it is scrolled");
+
+        cx.simulate_keystrokes("k");
+        cx.run_until_parked();
+        assert_eq!(first_in_sight(&mut cx), at_the_top);
     }
 
     #[gpui::test]
