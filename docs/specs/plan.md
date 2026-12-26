@@ -405,9 +405,16 @@ Delivers:
 
 - [Headings](domains/hq.md#headings), one for each factory and folder, in one order that stays, and [cards](domains/hq.md#cards).
 - A heading that is selected and collapsed, with the mouse and with the keys: `J`, `K`, the arrows, `⏎` and space.
-- [`Workspaces` and `Inbox`](domains/hq.md#the-inbox-is-a-filter) in place of `All` and `Unread`. `Inbox` goes by what is unread until B1.
+- [`Workspaces` and `Inbox`](domains/hq.md#the-inbox-is-a-filter) in place of `All` and `Unread`. `Inbox` keeps what is unread and what has a failed check, until B1 adds the sessions that wait for me.
+- Every workspace is in the list: "Changed in" starts on "Any time".
 - `N` and `P` for the next and the previous file go, with their hints.
-- The "+" of a heading and `N` come with [H4](#h4-the-dialog), because they open its dialog.
+
+Not in this step:
+
+- The "+" of a heading, and `N` and `⌘N`.
+  They come with [H4](#h4-the-dialog), whose dialog they open, and until then none is drawn and the keys do nothing.
+- Reading only [once Changes is in sight](domains/hq.md#changes).
+  A selected card still shows its change at the right, so selecting it reads the change, as today.
 
 Needs of the daemon, and is drawn without until it is there:
 
@@ -444,7 +451,8 @@ Depends on: H1.
 Delivers:
 
 - `komrade_hq_start`: [the dialog](domains/hq.md#starting-a-workspace-and-a-session), with factory, folder, base branch, and a name or a branch to start from, a plain shell or no session, and what it will make.
-- The "+" of every heading, `N` and `⌘N`.
+- The first session starts, and opens in my terminal until [A7](#a7-the-terminal-in-hq), as opening one does today.
+- The "+" of every heading and the one above the list, `N` and `⌘N`, all of them new with this step.
 - "Runs on" is drawn once there is a second machine, with [F3](#f3-machines-report-and-reconcile).
 
 Needs of the daemon, which `start-workspace` does not have:
@@ -477,7 +485,8 @@ Depends on: H4.
 Delivers:
 
 - Tabs dragged into [panes](domains/hq.md#terminal-panes), the line between two of them, and their keys.
-- The [layout](domains/hq.md#aggregates) of each workspace, kept by the app.
+- "Move its tab" in the menu of a session.
+- The [layout](domains/hq.md#aggregates) of each workspace, kept by the app: its panes, and which tabs are open.
 
 Needs of the daemon: nothing more than A7.
 Depends on: A7.
@@ -512,12 +521,16 @@ Delivers:
 - The terminal of a session as a subject stream of the feature `sessions`: bytes out, keys and the size in.
   It is what this step needs of the daemon.
 - `komrade_hq_terminal`: a terminal emulator for each session in sight.
-- [The tabs of a workspace](domains/hq.md#the-tabs-of-a-workspace) in one pane: a tab for each session, and Changes next to them, with their keys, the "+" with a plain shell, and the menu of a session.
+- [The tabs of a workspace](domains/hq.md#the-tabs-of-a-workspace) in one pane: a tab for each session, and Changes next to them, with their keys, and the "+" with a plain shell.
+  Nothing keeps which tabs I closed until [H6](#h6-panes): after a restart of HQ every session has its tab again.
+- The menu of a session: open it in my terminal, close its tab, and [end it](domains/hq.md#ending-a-session), which asks first and has no key.
+  Ending is `end-session`, which is there.
 - `T` goes to a tab, and a session has [every key without `⌘`](domains/hq.md#who-gets-the-keys).
 
 Depends on: A5 and [H3](#h3-the-files-at-the-side), after which the main area is free for tabs.
 Its daemon part and the emulator wait for A5 alone, so they can be built next to H1 to H5.
-Which emulator is [open](open-questions.md#the-terminal-emulator).
+Open before it starts: [the emulator and its licence](open-questions.md#the-terminal-emulator).
+`alacritty_terminal`, under Apache-2.0, is recommended.
 
 ## Phase B: status and the Walkie Talkie
 

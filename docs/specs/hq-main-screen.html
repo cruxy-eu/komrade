@@ -308,7 +308,7 @@ Shared is faster. With its own, no partition starves.</span>
 <i class="cursor"></i>`};
 const esc=x=>String(x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;'),icon=(n,c='')=>`<svg class="i ${c}"><use href="#i-${n}"/></svg>`;
 const has=(t,q)=>q.toLowerCase().split(/\s+/).every(w=>t.toLowerCase().includes(w)),$=q=>document.querySelector(q);
-const FACS=[{id:'gadgets',repos:['gadgets'],base:'main'},{id:'komrade',repos:['komrade'],base:'main'},{id:'platform',repos:['gizmos','widgets'],base:'release/0.19'},{id:'notes',repos:['notes'],base:'main'}];
+const FACS=[{id:'gadgets',repos:['gadgets'],base:'main'},{id:'komrade',repos:['komrade'],base:'main'},{id:'notes',repos:['notes'],base:'main'},{id:'platform',repos:['gizmos','widgets'],base:'release/0.19'}];
 const fac=id=>FACS.find(f=>f.id===id);
 const MACH=[['here','This Mac',''],['workshop','workshop','4 sessions free'],['attic','attic','does not answer']];
 const AG={claude:['Claude','spark'],codex:['Codex','hex'],shell:['Plain shell','term']};
@@ -339,7 +339,7 @@ const DATA=()=>[
  {id:'refactor(api): one revision counter',key:'pr409',only:1,un:1,fac:'platform',age:'5h',change:C('gizmos',409,'refactor(api): one revision counter','checks passed','refactor/api/counter','main','counter'),ses:[]},
 ].map(t=>({key:t.id,...t}));
 let items,s;
-const cur=()=>items.find(t=>t.key===s.sel),needs=t=>t.un||t.ses.some(x=>x.state==='waits'||x.state==='blocked');
+const cur=()=>items.find(t=>t.key===s.sel),needs=t=>t.un||allCh(t).some(c=>c.checks==='a check failed')||t.ses.some(x=>x.state==='waits'||x.state==='blocked');
 const ag=x=>`<span class="ag ${x.state}" title="${AG[x.agent][0]}${word[x.state]?', '+word[x.state]:''}">${icon(AG[x.agent][1])}</span>`;
 // ---- panes: a tree of splits, a leaf is a pane with its tabs
 let uid=1;const MINW=320,MINH=170;
@@ -390,10 +390,11 @@ const pathOf=t=>[t.fac,t.dir].filter(Boolean).join('/');
 function heading(p,m,first){const a=p.split('/'),f=a[0],last=a.length>1?a.at(-1):'',mid=a.slice(1,-1).join('/'),shut=s.fold[p];
   return `<div class="hd ${s.hd===p?'sel':''}" data-path="${esc(p)}" data-head="${esc(p)}"><button class="hdb" title="${esc(p)}">${first?`<span class="mk">${f[0].toUpperCase()}</span>`:''}<span class="path"><span class="cut ${last?'q1':'q2'}">${f}</span>${mid?`<span class="q1">/</span><span class="cut q1 md">${mid}</span>`:''}${last?`<span class="q1">/</span><span class="cut q2">${last}</span>`:''}</span></button><button class="fold" data-fold="${esc(p)}" aria-expanded="${!shut}" title="${shut?'Expand':'Collapse'} ${esc(p)}">${icon(shut?'chev':'chevd')}</button>${shut&&m.length?`<span class="n">${m.length}</span>${m.some(needs)?'<i class="udot"></i>':''}`:''}<button class="ib" data-new="${esc(p)}" title="New workspace in ${esc(p)}" aria-label="New workspace in ${esc(p)}">${icon('plus')}</button></div>`}
 function list(){
-  const vis=items.filter(t=>(s.lens==='inbox'?needs(t)||t.key===s.sel:!t.only)&&has([t.id,t.fac,t.dir,t.branch,t.change?.branch,...prs(t).flatMap(c=>[ref(c),c.title]),...t.ses.flatMap(x=>[x.name,x.title])].join(' '),s.q));
-  const h=['gadgets','platform','komrade','notes'].map(f=>{const m=vis.filter(t=>t.fac===f);if(!m.length)return s.lens==='all'&&!s.q&&!items.some(t=>t.fac===f)?heading(f,m,1):'';
+  const all=items.filter(t=>(s.lens==='inbox'?needs(t)||t.key===s.sel:!t.only)&&has([t.id,t.fac,t.dir,t.branch,t.change?.branch,...prs(t).flatMap(c=>[ref(c),c.title]),...t.ses.flatMap(x=>[x.name,x.title])].join(' '),s.q)),vis=all.filter(shown),out=all.length-vis.length;
+  const h=FACS.map(f=>f.id).map(f=>{const m=vis.filter(t=>t.fac===f);if(!m.length)return s.lens==='all'&&!s.q&&!items.some(t=>t.fac===f)?heading(f,m,1):'';
     return [...new Set(m.map(pathOf))].sort((a,b)=>a.localeCompare(b,'en',{numeric:true})).map((p,i)=>{const l=m.filter(t=>pathOf(t)===p);return heading(p,l,!i)+(s.fold[p]?'':`<div class="cards">${nodes(l)}</div>`)}).join('')
       +(f==='platform'&&s.lens==='all'&&!s.q?`<button class="quiet" data-do="apart" title="U">${s.apart.length} not adopted</button>`:'')}).join('');
+  if(out)return h+`<span class="quiet">${out} not shown: ${[DAYS[s.opt.win]?'no change in '+s.opt.win.toLowerCase():'',s.opt.prs?'no pull request':''].filter(Boolean).join(', or ')}</span>`;
   return h||`<span class="quiet" style="padding-top:18px">${s.q?'Nothing has these words.':'Nothing needs you, Komrade.'}</span>`;
 }
 const side=()=>`<div class="side" style="width:${s.w}px"><div class="top"><span class="lights"><i></i><i></i><i></i></span><button class="ib" style="margin-left:auto" data-do="side" title="Hide the sidebar  \\">${icon('left')}</button></div>
@@ -522,7 +523,7 @@ function draw(keep){const sc=$('.scroll')?.scrollTop||0,ds=$('.diff')?.scrollTop
   outer()}
 function newWs(f,dir){const t=cur();s.last=null;s.n={fac:'',repo:null,mach:'here',text:'',l:[],i:0,agent:'claude',model:'Its default',brief:true,cmd:'',adv:false,also:{},name:'',branch:'',dir:'',base:''};f=f||t?.fac||'gadgets';setFac(f);setDir(dir??(t&&t.fac===f&&!t.only?t.dir||'':s.n.dir));s.dd=null;s.plus=false}
 function selHead(p){s.hd=p;s.keys='list';draw(1)}
-function select(k){s.sel=k;s.hd=null;s.keys='list';const t=cur();s.at=null;s.only=seen(t,'changes');if(s.only)t.un=0;draw()}
+function select(k){if(s.sel&&s.sel!==k)s.recent=[s.sel,...s.recent.filter(x=>x!==s.sel&&x!==k)];s.sel=k;s.hd=null;s.keys='list';const t=cur();s.at=null;s.only=seen(t,'changes');if(s.only)t.un=0;draw()}
 function openTab(n){const t=cur();let l=holds(t,n);if(!l){l=panes(lay(t)).find(x=>x.id===s.plus)||focus(t);l.tabs.push(n)}l.on=n;s.foc[t.key]=l.id;s.only=seen(t,'changes');if(n==='changes')t.un=0;s.plus=false;s.keys=n==='changes'?'changes':'session';draw(1)}
 function closeTab(n){const t=cur(),l=holds(t,n);pull(l,n);s.lay[t.key]=prune(lay(t));s.only=seen(t,'changes');s.keys=active(t)?'pane':'list';draw(1)}
 // the pane next to the focused one, by where they stand on the screen
@@ -576,6 +577,7 @@ const yes=()=>true,CMDS=[
  ['Tabs and panes','Next tab','⇧⌘]','cmd-shift-]',()=>keyTab(1),()=>onSes(),'chev'],
  ['Tabs and panes','Previous tab','⇧⌘[','cmd-shift-[',()=>keyTab(-1),()=>onSes(),'chev'],
  ['Tabs and panes','Close the tab','⌘W','cmd-w',()=>closeTab(active(cur())),()=>!!cur()&&!!active(cur()),'close'],
+ ['Tabs and panes','End the session…','','',()=>askEnd(),()=>!!sesHere(),'alert'],
  ['Tabs and panes','Split: a new shell on the right','⌘D','cmd-d',()=>splitNew(),onSes,'rightb'],
  ...Object.keys(D).map(d=>['Tabs and panes',{left:'Split: move the tab left',right:'Split: move the tab right',top:'Split: move the tab up',bottom:'Split: move the tab down'}[d],'⇧⌘'+AR[d],'cmd-shift-'+ARK[d],()=>keyMove(d),()=>onSes()&&!!active(cur())&&(tabsOf(cur()).length>1),'rightb']),
  ...Object.keys(D).map(d=>['Tabs and panes','Go to the pane '+{left:'on the left',right:'on the right',top:'above',bottom:'below'}[d],'⌥⌘'+AR[d],'cmd-alt-'+ARK[d],()=>keyGo(d),many2,'rightb']),
@@ -588,6 +590,7 @@ const yes=()=>true,CMDS=[
  ['Changes','List only the changed files','','',()=>{s.files=true;s.only=!s.only;draw(1)},hasCh,'file'],
  ['Window','Hide or show the files','⌥F','alt-f',()=>run('files'),yes,'rightb'],
  ['Window','Hide or show the list','\\','\\',()=>run('side'),yes,'left'],
+ ['Window','Display options','','',()=>openPal('options'),yes,'text'],
  ['Window','Larger text','⌘+','cmd-+ cmd-= cmd-shift-= cmd-shift-+',()=>zoom(1),()=>!!cur(),'search'],
  ['Window','Smaller text','⌘−','cmd--',()=>zoom(-1),()=>!!cur(),'search'],
  ['Window','Actual size','⌘0','cmd-0',()=>zoom(0),()=>!!cur(),'search'],
@@ -595,29 +598,39 @@ const yes=()=>true,CMDS=[
  ['Window','Select all of the tab','⌘A','cmd-a',()=>{const e=$('.pane.mine .diff')||$('.pane.mine .tty');if(e)getSelection().selectAllChildren(e)},()=>!!cur(),'text'],
  ['Window','Every key','?','?',()=>{s.help=true;draw(1)},yes,'text'],
 ];
+// Display options: each a line whose value the next Enter changes
+const WIN=['Any time','The last month','The last week','The last day'],DAYS={'The last month':30,'The last week':7,'The last day':1};
+const days=t=>/d$/.test(t.age)?parseInt(t.age):0,shown=t=>t.key===s.sel||!!s.q||t.ses.some(x=>x.state==='waits'||x.state==='blocked')||(!DAYS[s.opt.win]||days(t)<DAYS[s.opt.win])&&(!s.opt.prs||prs(t).length>0);
+const next=(l,v)=>l[(l.indexOf(v)+1)%l.length];
+const optItems=()=>[['Changed in',s.opt.win,()=>s.opt.win=next(WIN,s.opt.win)],['Unread counts',s.opt.here?'What is here':'What is pushed',()=>s.opt.here=!s.opt.here],['Show',s.opt.prs?'Only with a pull request':'Everything',()=>s.opt.prs=!s.opt.prs],['Files at the side',s.files?'Shown':'Hidden',()=>s.files=!s.files],['Files in Changes',s.one?'One at a time':'All one after the other',()=>s.one=!s.one],['Code size',Math.round(s.zd*100)+'%',()=>s.zd=s.zd>=1.4?.8:Math.round(s.zd*10+1)/10]].map(([l,v,f])=>({g:'Display options',l,r:v,ic:'text',stay:1,run:f}));
 const sesHere=()=>cur()?.ses.find(x=>x.name===active(cur())),toTerm=()=>tell('Opened '+(sesHere()||cur().ses[0]).name+' in your terminal');
-const MENU=[['Open in my terminal','','term',toTerm],['Move the tab right','⇧⌘→','rightb',()=>keyMove('right')],['Close the tab','⌘W','close',()=>closeTab(active(cur()))]];
-const menu=()=>MENU.filter(m=>m[2]!=='rightb'||tabsOf(cur()).length>1);
-const menuHTML=()=>`<div class="pop" id="sm" style="width:240px">${menu().map((m,i)=>`<button class="o ${i===s.menu.i?'at':''}" data-menu="${i}">${icon(m[2])}${m[0]}<small>${m[1]}</small></button>`).join('')}</div>`;
+const MENU=[['Open in my terminal','','term',toTerm],['Move the tab right','⇧⌘→','rightb',()=>keyMove('right')],['Close the tab','⌘W','close',()=>closeTab(active(cur()))],['End the session…','','alert',()=>askEnd()]];
+function askEnd(){const b=$('.pane.mine [data-more]').getBoundingClientRect(),a=$('#app').getBoundingClientRect(),at=s.menu||{x:b.right-240-a.left,y:b.bottom+6-a.top};s.menu={...at,i:0,ask:1};draw(1)}
+function endSes(){const t=cur(),n=active(t);closeTab(n);t.ses=t.ses.filter(x=>x.name!==n);draw(1)}
+const menu=()=>s.menu?.ask?[['Keep it running','','tick',()=>{}],['End '+active(cur()),'','alert',endSes]]:MENU.filter(m=>m[2]!=='rightb'||tabsOf(cur()).length>1);
+const menuHTML=()=>`<div class="pop" id="sm" style="width:240px">${s.menu.ask?`<div class="cap">End ${active(cur())}? What runs in it stops.</div>`:''}${menu().map((m,i)=>`<button class="o ${i===s.menu.i?'at':''}" data-menu="${i}">${icon(m[2])}${m[0]}<small>${m[1]}</small></button>`).join('')}</div>`;
 function menuRun(i){const m=menu()[i];s.menu=null;draw(1);m[3]()}
 function openMenu(n,x,y){const a=$('#app').getBoundingClientRect();openTab(n);s.menu={i:0,x:x-a.left,y:y-a.top};draw(1)}
 document.addEventListener('contextmenu',e=>{const b=e.target.closest('.tab');if(b&&b.dataset.tab!=='changes'){e.preventDefault();openMenu(b.dataset.tab,e.clientX,e.clientY)}});
 function openPal(mode){s.menu=null;s.demo=null;s.pal={mode,q:'',i:0};s.plus=false;s.dd=null;draw(1)}
 function palItems(){const q=s.pal.q.trim();
+  if(s.pal.mode==='options')return optItems().filter(x=>has(x.l+' '+x.r,q));
   if(s.pal.mode==='apart')return s.apart.filter(a=>has(a.join(' '),q)).map(a=>({g:'',l:a[0],sub:'',r:a[1],ic:'branch',run:()=>{s.apart=s.apart.filter(b=>b!==a);const[d,n]=a[0].split('/');items.push({key:a[0],id:n,fac:'platform',dir:d==='0.19'?d:undefined,age:'now',branch:a[1],ses:[]});s.lens='all';select(a[0])}}));
   const out=CMDS.filter(c=>c[4]&&c[5]()&&c[1]!=='Command palette'&&(s.hd||c[2]!=='N')).map(c=>({g:'Commands',l:c[1],r:c[2],ic:c[6],w:c[0],run:c[4]}));
   out.sort((a,b)=>FIRST.indexOf(b.l)-FIRST.indexOf(a.l));
-  items.filter(t=>!t.only).forEach(t=>out.push({g:'Workspaces',l:t.id,sub:[t.fac,t.dir].filter(Boolean).join('/'),r:t.age,ic:'branch',w:(t.change?.title||'')+' '+(t.change?.branch||''),run:()=>{s.lens='all';s.fold={};select(t.key)}}));
+  const ws=(t,g)=>({g,l:t.id,sub:[t.fac,t.dir].filter(Boolean).join('/'),r:t.age,ic:'branch',w:(t.change?.title||'')+' '+(t.change?.branch||''),run:()=>{s.lens='all';s.fold={};select(t.key)}});
+  const rec=q?[]:s.recent.filter(k=>k!==s.sel).map(k=>items.find(t=>t.key===k&&!t.only)).filter(Boolean).slice(0,3);
+  items.filter(t=>!t.only&&!rec.includes(t)).forEach(t=>out.push(ws(t,'Workspaces')));out.unshift(...rec.map(t=>ws(t,'Opened last')));
   items.forEach(t=>t.ses.forEach(x=>out.push({g:'Sessions',l:x.name,sub:'in '+t.id,r:word[x.state],ic:AG[x.agent][1],w:t.fac,run:()=>{s.lens='all';s.fold={};select(t.key);openTab(x.name)}})));
   items.forEach(t=>allCh(t).filter(c=>c.num).forEach(c=>out.push({g:'Pull requests',l:c.title,sub:'',r:c.repo+' #'+c.num,m:c.checks,ic:'pr',w:'#'+c.num+' '+c.branch+' '+t.id,run:()=>{s.lens=t.only?'inbox':'all';s.fold={};select(t.key);openTab('changes');if(t.more)goAt(flist(t).find(y=>y.c===c).p)}})));
   return out.filter(x=>has([x.g,x.l,x.sub,x.r,x.w].join(' '),q))}
 const FIRST=['Filter: Inbox','Hide or show the files','Split: move the tab right','Open Changes','New session','New workspace'];
 const palList=()=>{let g='';const o=palItems();s.pal.i=Math.max(0,Math.min(s.pal.i,o.length-1));return o.map((x,i)=>`${x.g!==g?`<div class="cap">${g=x.g}</div>`:''}<button class="o ${i===s.pal.i?'at':''}" data-pal="${i}" tabindex="-1">${icon(x.ic)}<span class="cut">${esc(x.l)}</span>${x.sub?`<em class="cut">${esc(x.sub)}</em>`:''}<small>${esc(x.r)}</small>${x.m?mark(x.m):''}</button>`).join('')||'<div class="cap" style="padding-bottom:10px">Nothing has these words.</div>'};
-const palette=()=>`<div class="over" data-over><div class="pop pal"><label class="q">${icon('search')}<input id="kq" autocomplete="off" spellcheck="false" placeholder="${s.pal.mode==='apart'?'Adopt a worktree of platform':'Search workspaces, sessions, pull requests and commands'}" value="${esc(s.pal.q)}"></label><div class="list">${palList()}</div></div></div>`;
+const palette=()=>`<div class="over" data-over><div class="pop pal"><label class="q">${icon('search')}<input id="kq" autocomplete="off" spellcheck="false" placeholder="${s.pal.mode==='options'?'Display options':s.pal.mode==='apart'?'Adopt a worktree of platform':'Search workspaces, sessions, pull requests and commands'}" value="${esc(s.pal.q)}"></label><div class="list">${palList()}</div></div></div>`;
 const sheet=()=>{const g=[...new Set(CMDS.map(c=>c[0]))],col=n=>g.filter((_,i)=>n.includes(i)).map(x=>`<h3>${x}</h3>${CMDS.filter(c=>c[0]===x&&c[2]).filter(c=>!/^(Split: move|Go to the pane)/.test(c[1])).map(c=>`<div><span>${c[1]}</span><kbd>${esc(c[2])}</kbd></div>`).join('')}${x==='Tabs and panes'?'<div><span>Split: move the tab that way</span><kbd>⇧⌘ arrow</kbd></div><div><span>Go to the pane that way</span><kbd>⌥⌘ arrow</kbd></div>':''}`).join('');
   return `<div class="over" data-over><div class="pop sheet" tabindex="-1"><button class="ib" data-do="nohelp" title="Close  esc">${icon('close')}</button><h2>Keys</h2><p>In a session, only the keys with ⌘ are for HQ. ⌘L leaves it.</p><div class="cols"><div>${col([0,1])}</div><div>${col([2,3,4])}</div></div></div></div>`};
 function palMove(d){s.pal.i+=d;const n=palItems().length;if(s.pal.i<0)s.pal.i=n-1;if(s.pal.i>=n)s.pal.i=0;$('.pal .list').innerHTML=palList();const a=$('.pal .at');a?.scrollIntoView({block:'nearest'});if(!s.pal.i)$('.pal .list').scrollTop=0}
-function palRun(i){const x=palItems()[i];if(!x)return;s.pal=null;s.n=null;s.dd=null;draw(1);x.run()}
+function palRun(i){const x=palItems()[i];if(!x)return;if(x.stay){x.run();return draw(1)}s.pal=null;s.n=null;s.dd=null;draw(1);x.run()}
 // a key as HQ writes it: cmd-shift-], alt-a, g
 function combo(e){let k=e.key===' '?'space':e.key.toLowerCase();if(e.altKey&&/^Key/.test(e.code))k=e.code[3].toLowerCase();if(e.metaKey&&/^Digit/.test(e.code))k=e.code[5];
   if(e.shiftKey&&(k==='{'||e.code==='BracketLeft'))k='[';if(e.shiftKey&&(k==='}'||e.code==='BracketRight'))k=']';
@@ -662,14 +675,14 @@ const dlg=(text,o={})=>()=>{s.sel=o.sel||'fail-fetch';newWs();if(o.fac)setFac(o.
 const V=[
  ['Window',[['Files open',()=>{}],['Files hidden',()=>{s.files=false}],['Both hidden',()=>{s.files=s.side=false}],['No session yet',()=>{s.sel='pmain'}],['Many workspaces',()=>many()],['Narrow list, long names',()=>{s.w=220;s.sel='links';const o={'live-stream':'live-stream-with-operations-and-errors','fail-fetch':'fail-a-fetch-after-some-records','spike':'spike-several-partitions-at-once','links':'link-to-the-guide-of-backups'};items.find(t=>t.key==='backup-resume').dir='0.19/release-candidates/fixes';items.forEach(t=>t.id=o[t.id]||t.id)}]],'One session at full size. Yellow turns while a session works, the accent colour means: this needs you. A7 brings sessions into HQ, B1 their state.'],
  ['Panes',[['One pane',()=>{}],['Halfway a drag',()=>{lay3(pane(['claude','codex','shell','changes']));s.demo=['changes',.86,.5]}],['Next to each other',()=>{lay3(split('row',pane(['claude','codex','shell']),pane(['changes']),.46))}],['Under each other',()=>{lay3(split('col',pane(['claude','codex']),pane(['shell']),.62))}],['One left, two right',()=>{lay3(split('row',pane(['claude']),split('col',pane(['changes']),pane(['codex','shell']),.56),.46))}]],'Drag a tab to an edge or into another row, or press ⇧⌘ and an arrow.'],
- ['New tab',[['Menu open',()=>{s.plus=focus(cur()).id}],['Searching',()=>{s.plus=focus(cur()).id;s.pq='ch'}],['Menu of a session',()=>{s.keys='pane';s.menu={i:0,x:883,y:44}}],['A session without a tab',()=>{s.lay['live-stream']=pane(['claude','shell']);s.plus=focus(cur()).id}]],'Closing a tab leaves its session running, and the menu brings it back.'],
+ ['New tab',[['Menu open',()=>{s.plus=focus(cur()).id}],['Searching',()=>{s.plus=focus(cur()).id;s.pq='ch'}],['Menu of a session',()=>{s.keys='pane';s.menu={i:0,x:883,y:44}}],['Ending one',()=>{s.keys='pane';s.menu={i:0,x:883,y:44,ask:1}}],['A session without a tab',()=>{s.lay['live-stream']=pane(['claude','shell']);s.plus=focus(cur()).id}]],'Closing a tab leaves its session running, and the menu brings it back.'],
  ['Changes',[['Unified',()=>{openTab('changes')}],['Split',()=>{s.two=true;openTab('changes')}],['Files hidden',()=>{s.files=false;openTab('changes')}]],'A tab like the others, opened when you want it, also next to a session. The diff is built today; the files beside it are new.'],
- ['Inbox',[['What needs you',()=>{s.lens='inbox';s.sel='spike'}],['A pull request, no workspace',()=>{s.lens='inbox';s.sel='pr409';s.only=true}],['Empty',()=>{items=items.filter(t=>!t.only);items.forEach(t=>{t.un=0;t.ses=t.ses.map(x=>x.state==='waits'||x.state==='blocked'?{...x,state:''}:x)});s.lens='inbox';s.sel=null}]],'A filter on the same list: unread changes, and sessions that wait for you.'],
+ ['Inbox',[['What needs you',()=>{s.lens='inbox';s.sel='spike'}],['A pull request, no workspace',()=>{s.lens='inbox';s.sel='pr409';s.only=true}],['Empty',()=>{items=items.filter(t=>!t.only);items.forEach(t=>{t.un=0;t.ses=t.ses.map(x=>x.state==='waits'||x.state==='blocked'?{...x,state:''}:x)});s.lens='inbox';s.sel=null}]],'A filter on the same list: unread changes, failed checks, and sessions that wait for you.'],
  ['New workspace',[['Empty',dlg('')],['From a heading',()=>{s.sel='live-stream';newWs('platform','0.20/fixes')}],['Name',dlg('partition metrics')],['#1234',dlg('#1234')],['Branch',dlg('fix/offset-overflow')],['PR link',dlg('https://github.com/acme/gizmos/pull/431',{sel:'live-stream'})],['Issue link',dlg('https://github.com/acme/gadgets/issues/120')],['Not found',dlg('#9999')],['Two repositories',dlg('#88')],['Offline',dlg('#1234',{net:'offline'})],['GitHub off',dlg('#1234',{net:'off'})],['Exists',dlg('#412')]],'Type in it: it reads as you type.'],
- ['Keys',[['Palette',()=>openPal('all')],['Searching',()=>{openPal('all');s.pal.q='fetch'}],['A command',()=>{openPal('all');s.pal.q='split'}],['Not adopted',()=>openPal('apart')],['In a session',()=>{s.keys='session'}],['Every key',()=>{s.help=true}],['A heading selected',()=>{s.hd='platform/0.19'}],['In Changes',()=>{openTab('changes')}]],'⌘K opens the palette in every view. A click or T goes into a session, ⌘L goes back to the list.'],
- ['Dropdowns',[['Folder',dlg('',{s:{dd:'dir',dq:'',di:1}})],['Factory',dlg('',{s:{dd:'fac',dq:'',di:2}})],['Searching',dlg('',{s:{dd:'fac',dq:'gi',di:0}})],['Machine',dlg('',{s:{dd:'mach',dq:'',di:0}})],['Base branch',dlg('partition metrics',{s:{dd:'base',dq:'',di:0}})],['First session',dlg('#1234',{s:{dd:'agent'}})],['Plain shell',dlg('#1234',{s:{dd:'agent',ah:'shell'},n:{agent:'shell'}})],['Advanced',dlg('#1234',{n:{adv:true}})]],'Another machine than this one comes with the fleet, phase F. Agents come with B1.'],
+ ['Keys',[['Palette',()=>openPal('all')],['Searching',()=>{openPal('all');s.pal.q='fetch'}],['A command',()=>{openPal('all');s.pal.q='split'}],['Not adopted',()=>openPal('apart')],['In a session',()=>{s.keys='session'}],['Every key',()=>{s.help=true}],['A heading selected',()=>{s.hd='platform/0.19'}],['In Changes',()=>{openTab('changes')}],['Display options',()=>openPal('options')]],'⌘K opens the palette in every view. A click or T goes into a session, ⌘L goes back to the list.'],
+ ['Dropdowns',[['Folder',dlg('',{s:{dd:'dir',dq:'',di:1}})],['Factory',dlg('',{s:{dd:'fac',dq:'',di:3}})],['Searching',dlg('',{s:{dd:'fac',dq:'gi',di:0}})],['Machine',dlg('',{s:{dd:'mach',dq:'',di:0}})],['Base branch',dlg('partition metrics',{s:{dd:'base',dq:'',di:0}})],['First session',dlg('#1234',{s:{dd:'agent'}})],['Plain shell',dlg('#1234',{s:{dd:'agent',ah:'shell'},n:{agent:'shell'}})],['Advanced',dlg('#1234',{n:{adv:true}})]],'Another machine than this one comes with the fleet, phase F. Agents come with B1.'],
 ];
-function scene(v,i=0){items=DATA();s={v,i,sel:'live-stream',lens:'all',q:'',fold:{},side:true,files:true,only:false,two:false,plus:false,pq:'',pi:0,lay:{},foc:{},demo:null,w:330,keys:'list',shut:{},one:false,zd:1,zs:1,pal:null,help:false,menu:null,hd:null,say:'',last:null,apart:STRAY(),dirs:{},n:null,dd:null,dq:'',di:0,net:'on',at:null};V[v][1][i][1]();draw();if($('.scroll'))$('.scroll').scrollTop=0;$('.tile.sel')?.scrollIntoView({block:'nearest'})}
+function scene(v,i=0){items=DATA();s={v,i,sel:'live-stream',lens:'all',q:'',fold:{},side:true,files:true,only:false,two:false,plus:false,pq:'',pi:0,lay:{},foc:{},demo:null,w:330,keys:'list',shut:{},one:false,zd:1,zs:1,pal:null,help:false,menu:null,hd:null,opt:{win:'Any time',here:false,prs:false},recent:['fail-fetch','spike','backup-resume'],say:'',last:null,apart:STRAY(),dirs:{},n:null,dd:null,dq:'',di:0,net:'on',at:null};V[v][1][i][1]();draw();if($('.scroll'))$('.scroll').scrollTop=0;$('.tile.sel')?.scrollIntoView({block:'nearest'})}
 function outer(){$('#top').innerHTML=V.map((x,i)=>`<button data-v="${i}" class="${i===s.v?'on':''}">${x[0]}</button>`).join('');$('#foot').innerHTML=V[s.v][1].map((x,i)=>`<button data-vi="${i}" class="${i===s.i?'on':''}">${x[0]}</button>`).join('')+`<span class="say" title="${V[s.v][2]}">${V[s.v][2]}</span>`}
 document.addEventListener('click',e=>{const el=a=>e.target.closest(`[data-${a}]`),q=a=>el(a)?.dataset[a];let v;
   if((v=q('v'))!==undefined)return scene(+v);if((v=q('vi'))!==undefined)return scene(s.v,+v);

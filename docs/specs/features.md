@@ -90,7 +90,7 @@ Design: [status](domains/sessions.md#status), [agents, hooks and status](archite
 ## The inbox
 
 - One list in HQ's sidebar: a heading for each factory and folder, and a card for each workspace, with its stack and its sessions.
-- `Inbox` keeps what needs me: unread changes, and sessions that wait for me.
+- `Inbox` keeps what needs me: unread changes, failed checks, sessions that wait for me, and later questions and gates.
 - Each workspace shows its pull request, its checks, and whether it has something I have not read.
 - Machines are hidden, or I group by machine, as I choose.
 - I search it by words in any order.

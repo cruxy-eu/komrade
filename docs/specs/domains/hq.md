@@ -121,14 +121,22 @@ Statuses come with [step B1](../plan.md#b1-hooks-and-status), and until then a c
 
 `Workspaces` and `Inbox` above the list are two views of the same list, and `G` `I` goes from one to the other.
 
-- **`Inbox` keeps what needs me**: a workspace with an unread change, one with a session that is blocked or waits for me, and a pull request that is unread and has no workspace here.
-  Its number counts them.
+- **`Inbox` keeps what needs me**, and its number counts it.
+  What that is grows with what komrade knows:
+
+  | From | It keeps a card with |
+  |---|---|
+  | [H1](../plan.md#h1-the-list) | An unread change, or a check that failed. Also a pull request that has no workspace here. |
+  | [B1](../plan.md#b1-hooks-and-status) | A session that is blocked or waits for me. |
+  | [B4](../plan.md#b4-the-walkie-talkie-in-hq) | A question to me from one of its sessions. |
+  | [D4](../plan.md#d4-the-board-in-hq) | A [gate](orchestration.md#gate) that waits for me. |
+
+  *Assumed*: a question or a gate that is of no workspace, such as one of a Komrade, has a card of its own at the top of `Inbox`.
 - **It keeps the headings, the cards and their keys.**
   A heading with nothing in it is left out, and so is the line of the worktrees that are not adopted.
 - **The card I am on stays while it is selected**, also when nothing in it needs me any more.
 - **It says so when it is empty**: "Nothing needs you, Komrade."
 - **It takes the place of `Unread` and `All`.**
-  Until [step B1](../plan.md#b1-hooks-and-status) it goes by what is unread alone.
 
 ### Worktrees that are not adopted
 
@@ -223,7 +231,7 @@ Each line is a [setting](#settings) of the app, kept in `hq.toml`, so it is the 
 
 | In the menu | Values | Starts on | Means |
 |---|---|---|---|
-| Changed in | The last day, the last week, the last month, any time | The last week | An item is listed when its `changed_at` is that recent: 24 hours, 7 days or 30 days back from now. "Any time" leaves nothing out. |
+| Changed in | The last day, the last week, the last month, any time | Any time | An item is listed when its `changed_at` is that recent: 24 hours, 7 days or 30 days back from now. "Any time" leaves nothing out. |
 | Unread counts | What is pushed, what is here | What is pushed | Which [head](changes.md#heads) the read state of each item is worked out against. |
 | Show | Everything, only with a pull request | Everything | Whether an item with no pull request is listed. |
 | Files at the side | Shown, hidden | Shown | Whether the [files](#the-files-at-the-side) are drawn; `⌥F` too. Today it is the file tree beside the code, and `⌘1`. |
@@ -241,8 +249,7 @@ The menu is drawn by the inbox, and its last three lines are the change's: the a
   When I change the option, the app lets go of the inbox it follows and follows the one for the other choice, which starts with a snapshot.
   The stream of the change I look at is followed with the same choice, so the diff is of the head that the dot counted.
 - **Why it starts on what is pushed**: a checkout of mine that is behind its pull request would otherwise hide what was pushed, and a branch with no pull request uses its local head either way.
-- **Why a week to start on**: it is what I work on now, with a weekend in it.
-  A day empties the list every Monday, and a month keeps most of what I want gone.
+- **Why it starts on any time**: every workspace is in the list until I say otherwise.
 
 What the time filter leaves out, and how the list says so:
 
@@ -288,8 +295,8 @@ The main area is the open workspace, as tabs.
 - **The "+" after the tabs, or `⌘T`, opens a menu** that I search by typing, in this order: the sessions that run without a tab, a new session with an agent or with a plain shell, and Changes.
 - *Assumed*: **closing a tab leaves its session running.**
   The menu of the "+" brings it back.
-  Ending a session is a command of its own.
-- **A session has a menu**, behind the `…` at the right of the tabs or with a right click on its tab: open it in my terminal, move its tab, and close its tab.
+  [Ending a session](#ending-a-session) is a command of its own.
+- **A session has a menu**, behind the `…` at the right of the tabs or with a right click on its tab: open it in my terminal, move its tab, close its tab, and end it.
 - **A workspace with no tab says so**, and offers an agent, a plain shell, and Changes when it has any.
   Opening a workspace starts nothing by itself.
 - *Assumed*: **the tabs and the panes are kept for each workspace, by each HQ**, in a file of the app.
@@ -297,6 +304,15 @@ The main area is the open workspace, as tabs.
   No daemon knows of them, so two HQs may show one workspace in two ways.
 - **A workspace that is opened for the first time has a tab for each of its sessions.**
   A pull request with no workspace has Changes alone, and no session can start there.
+
+### Ending a session
+
+"End the session…" is the last line of its menu, and a command of the palette.
+It has no key.
+
+- **It asks first**, in the same menu: "End claude? What runs in it stops."
+  "Keep it running" is the choice I am on.
+- **Its tab goes with it**, and the workspace, its worktrees and its other sessions stay.
 
 ## Terminal panes
 
@@ -333,8 +349,9 @@ Its head names the pull request, its number, its title and its checks, or the br
 - **A workspace of several repositories shows them one after the other**, each under a head of its own, and `E` goes to the next one.
 - **It reads commits.**
   An edit that is not committed is in no diff: see [where a diff comes from](changes.md#where-a-diff-comes-from).
-- **A change is marked read when I open its workspace with Changes in sight**, or open Changes, when the [setting](#settings) says so.
+- *Assumed*: **a change is marked read once Changes is in sight**: when I open its workspace with that tab in front, or open the tab, and the [setting](#settings) says so.
   Working in a session of the workspace reads nothing.
+  Until [A7](../plan.md#a7-the-terminal-in-hq) Changes is always in sight, so selecting a card reads its change, as today.
   The app sends `mark-read` with the commit of the head it follows the change with, or of the one head the change has.
 - **What is in the diff**, how it scrolls and how it is copied is in [files](#files).
 
@@ -391,6 +408,7 @@ One dialog starts a workspace.
 - **The dialog shows what it will make before I say so**: the address of the workspace, its branch, and in which repositories that is new.
 - **`⌘⏎` creates it.**
   The dialog closes, the card is there and selected, its heading is expanded, and its first session is in front.
+  Until [A7](../plan.md#a7-the-terminal-in-hq) that session opens in my terminal, as opening one does today.
   It takes minutes when a repository is cloned first, and the card says what is being done.
 - **What cannot be made is said in the dialog**, in the words of the daemon, and nothing I typed is lost.
 - **Runs on names a machine only when I choose one.**
@@ -594,7 +612,8 @@ Focus mode gives the main area the whole width.
 ## Command palette
 
 The command palette opens over everything, with `⌘K`, also from a session.
-It is one search field over everything there is, in this order:
+It is one search field over everything there is.
+While nothing is typed, the workspaces I opened last come first, three at most and without the open one, and then all of it in this order:
 
 | Kind | Entries |
 |---|---|
@@ -609,7 +628,10 @@ It is one search field over everything there is, in this order:
   A command without a key, such as "Open in my terminal" or [Display options](#display-options), is there too.
 - **A command that cannot be done now is not offered.**
 - **`esc`, or `⌘K` again, closes it** and gives the keys back to where they were.
-- *Assumed*: **with nothing typed, workspaces are listed as I opened them last**, which takes the place of a list of the recently opened ones on top of the sidebar.
+- *Assumed*: **the workspaces I opened last are first only while nothing is typed**, so `⌘K` `⏎` goes back to the one before.
+  They take the place of a list of the recently opened ones on top of the sidebar.
+- **[Display options](#display-options) open in it too**, one line for each, with its value.
+  `⏎` goes to the next value, and the palette stays open.
 - **The worktrees that nobody adopted open in it too**, [alone](#worktrees-that-are-not-adopted).
 
 ## Keymap
@@ -752,7 +774,7 @@ The app keeps the settings in a file of its own, `hq.toml`, in komrade's configu
 | Diff | Unified, split, split when wide enough | Split when wide enough |
 | Overview | Slides over the code, replaces it | Slides over the code |
 | Opening a change marks it read | Yes, or only once every file is viewed or I marked it seen | Yes |
-| Changed in | The last day, the last week, the last month, any time | The last week |
+| Changed in | The last day, the last week, the last month, any time | Any time |
 | Unread counts | What is pushed, what is here | What is pushed |
 | Show | Everything, only with a pull request | Everything |
 | `undo_depth` | How many steps the undo history holds | 100 |

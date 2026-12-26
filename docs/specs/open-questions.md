@@ -115,13 +115,15 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | The keys, as one table. `⌘L` leaves a session, and every key without `⌘` is typed into it. | [The keys](domains/hq.md#the-keys) |
 | An issue gets a branch in its own repository alone. The other repositories of the factory are one click away. | [The smart input](domains/hq.md#the-smart-input) |
 | An agent gets the text of the issue or the pull request as its first message, and I can switch that off. | [The first session](domains/hq.md#the-first-session) |
+| A change is read only once Changes is in sight, and not while I work in a session of its workspace. | [Changes](domains/hq.md#changes) |
 | Closing a tab leaves its session running. | [The tabs](domains/hq.md#the-tabs-of-a-workspace) |
 | The tabs and the panes are kept for each workspace, by each HQ. | [The tabs](domains/hq.md#the-tabs-of-a-workspace) |
 | Headings stay in one order, by name. Under a heading the order stays: what needs me, then the newest. | [The inbox list](domains/hq.md#the-inbox-list) |
 | A folder that begins with a version starts from the branch `release/<version>`. | [The dialog](domains/hq.md#starting-a-workspace-and-a-session) |
 | Display options has no button, and opens from the palette. So does a refresh. | [Display options](domains/hq.md#display-options) |
 | The sources of the list are named only when one of them is not current. | [The inbox list](domains/hq.md#the-inbox-list) |
-| Recently opened workspaces are first in the palette, and not on top of the list. | [The palette](domains/hq.md#command-palette) |
+| The workspaces I opened last are first in the palette while nothing is typed, then the commands. They are not on top of the list. | [The palette](domains/hq.md#command-palette) |
+| A question or a gate that is of no workspace has a card of its own at the top of `Inbox`. | [The inbox is a filter](domains/hq.md#the-inbox-is-a-filter) |
 | In the files at the side, folders come first and then files, each by name. | [Files](domains/hq.md#files) |
 
 #### How a place is reached
@@ -149,7 +151,8 @@ A tab of HQ that shows a session needs a terminal emulator: bytes in, a grid out
 
 **Recommendation: `alacritty_terminal`, with a gpui element of komrade's own that draws its grid.**
 It is the emulator of Alacritty as a library, it is what Zed's terminal is built on, and its core is a state machine that fits a sans-IO crate.
-Its licence and its fit with the version of gpui that HQ uses are to be checked before [step A7](plan.md#a7-the-terminal-in-hq).
+Its licence is Apache-2.0, which `deny.toml` allows, as of version 0.26.0.
+The choice, the licences of what it brings along, and its fit with the version of gpui that HQ uses are open, and settled before [step A7](plan.md#a7-the-terminal-in-hq) starts.
 
 #### The name of a workspace across hubs
 
@@ -305,6 +308,7 @@ Where one differs from a row of the tables below, it holds.
 | No key goes to the next or the previous file. | Tom: "you can get rid of the next file previous file thing i don't use it". | [The keys](domains/hq.md#the-keys) |
 | Sessions and Changes are tabs, and tabs can be dragged into panes. | Tom decided. | [Tabs](domains/hq.md#the-tabs-of-a-workspace), [panes](domains/hq.md#terminal-panes) |
 | The palette and the hotkeys stay, and keys are not named all over the screen. | Tom decided. | [The palette](domains/hq.md#command-palette) |
+| "Changed in" starts on "Any time", so every workspace is in the list. It revises the last week of 2026-12-07. | Tom wants every workspace visible. | [Display options](domains/hq.md#display-options) |
 | The dialog that starts a workspace takes GitHub alone for now, and no other tracker. | Tom decided. | [The smart input](domains/hq.md#the-smart-input) |
 
 ### By Tom, on 2026-12-11
