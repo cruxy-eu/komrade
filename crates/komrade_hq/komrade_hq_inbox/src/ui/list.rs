@@ -65,12 +65,15 @@ pub(super) fn list(
                 nothing("No workspace is known", "The sources below say why.", theme)
                     .into_any_element()
             }
+            // The selected tile is under it, when there is one.
             Some(empty @ (Empty::NoneKept | Empty::NothingNeedsMe)) => div()
                 .flex_1()
+                .min_h_0()
                 .flex()
                 .flex_col()
                 .child(
                     div()
+                        .flex_none()
                         .pt(px(18.))
                         .px(px(18.))
                         .pb(px(8.))
@@ -78,11 +81,7 @@ pub(super) fn list(
                         .text_color(theme.faint)
                         .child(words::empty(empty, inbox.search.as_ref())),
                 )
-                .children(
-                    inbox
-                        .left_out
-                        .map(|left_out| last_line(left_out, theme, run)),
-                )
+                .child(rows)
                 .into_any_element(),
         })
         .child(sources(inbox, around, theme))

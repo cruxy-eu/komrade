@@ -313,11 +313,13 @@ impl HqWindow {
         cx: &mut Context<Self>,
     ) {
         let now = Utc::now();
+        let before = self.inbox.before_a_command(self.hq.view().inbox);
         let effects = self.hq.handle(Input::Command(command), now);
         self.run_effects(effects, now, cx);
         // The code is as wide as the window is, less the file tree when that is shown, in its font at its zoom.
         self.measure(window, cx);
         let view = self.hq.view();
+        self.inbox.scroll_after(&before, view.inbox);
         self.inbox.show(view.inbox, window, cx);
         self.change.show(view.change);
         self.place_the_keys(window, cx);
@@ -529,8 +531,8 @@ mod tests {
         size,
     };
     use gpui_component::Root;
-    use komrade_hq_inbox::{AdoptionOutcome, Filter, InboxCommand, InboxMessage};
-    use komrade_hq_shell::WARNING_SHOWN_FOR;
+    use komrade_hq_inbox::{AdoptionOutcome, Filter, InboxCommand, InboxMessage, LineView};
+    use komrade_hq_shell::{RowId, WARNING_SHOWN_FOR};
     use komrade_hq_theme::theme;
 
     use super::*;
@@ -673,5 +675,53 @@ mod tests {
         assert_ne!(before[0].0, at_the_top[0].0, "it is scrolled");
         assert_eq!(before[0].0, after[0].0);
         assert!((before[0].1 - after[0].1).abs() < 0.01);
+    }
+
+    #[gpui::test]
+    fn folding_a_heading_leaves_the_list_where_it_is_scrolled(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        cx.simulate_resize(size(px(1200.), px(500.)));
+        cx.run_until_parked();
+        cx.simulate_event(ScrollEvent {
+            position: point(px(100.), px(300.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-250.))),
+            ..ScrollEvent::default()
+        });
+        cx.run_until_parked();
+
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                let in_sight =
+                    |hq: &HqWindow| hq.inbox.in_sight(hq.hq.view().inbox).tiles().to_vec();
+                let before = in_sight(hq);
+                let is_selected = |id: &RowId| {
+                    let mut tiles = hq.hq.view().inbox.groups.iter().flat_map(|it| it.tiles());
+                    tiles.any(|tile| tile.selected && tile.id == *id)
+                };
+                assert!(!before.iter().any(|(id, _)| is_selected(id)));
+
+                // A heading over a tile in sight that is not the first is in sight too.
+                let below: Vec<_> = before[1..].iter().map(|(id, _)| id).collect();
+                let lines = hq.hq.view().inbox.groups.iter().map(|it| &it.lines);
+                let heading =
+                    lines
+                        .flat_map(|lines| lines.windows(2))
+                        .find_map(|pair| match pair {
+                            [LineView::Heading(heading), LineView::Tile(tile)] => {
+                                below.contains(&&tile.id).then(|| heading.id.clone())
+                            }
+                            _ => None,
+                        });
+                let heading = heading.expect("a heading is in sight");
+                let toggle = InboxCommand::ToggleHeading { heading };
+                hq.command(Command::Inbox(toggle.clone()), window, cx);
+                assert_eq!(in_sight(hq)[0], before[0]);
+                hq.command(Command::Inbox(toggle), window, cx);
+                assert_eq!(in_sight(hq), before);
+
+                hq.command(Command::Inbox(InboxCommand::NextRow), window, cx);
+                assert_ne!(in_sight(hq), before, "a tile that I select is in sight");
+            });
+        });
     }
 }

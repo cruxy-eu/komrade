@@ -3,7 +3,7 @@
 //! Tiles have different heights, and each follows from what the tile holds. So where everything is, is worked out
 //! before anything is drawn, and only what is in sight is.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use gpui::{
@@ -23,7 +23,7 @@ use crate::view::{
     ChangeLine, ChecksMark, Dot, Hangs, HeadingView, InboxView, LeftOut, LineView, NotAdoptedView,
     TileKind, TileSession, TileView, UnderView,
 };
-use crate::{Folding, HeadingId, words};
+use crate::{ChangedIn, Filter, Folding, HeadingId, Show, words};
 
 /// The room at both sides of the list, and between its last line and the end.
 pub(super) const ROOM: f32 = 8.;
@@ -174,6 +174,142 @@ fn slot_of_the_keys<'a, 'v>(slots: &'a [Slot<'v>]) -> Option<&'a Slot<'v>> {
             What::Heading(_) | What::NotAdopted(..) => false,
         })
     })
+}
+
+/// What was listed, and where the keys were, before a command.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BeforeACommand {
+    keys: Option<KeysAt>,
+    listed: ListedBy,
+    headings: Vec<Foldable>,
+    in_sight: InSight,
+}
+
+/// The line that the keys are at, a tile by the row it is at.
+#[derive(Debug, Clone, PartialEq)]
+enum KeysAt {
+    Heading(HeadingId),
+    Row(RowId),
+    LeftOut,
+}
+
+/// What decides which tiles the list has.
+#[derive(Debug, Clone, PartialEq)]
+struct ListedBy {
+    query: String,
+    filter: Filter,
+    show: Show,
+    changed_in: ChangedIn,
+}
+
+/// A heading that can be folded.
+#[derive(Debug, Clone, PartialEq)]
+struct Foldable {
+    heading: HeadingId,
+    folding: Folding,
+    place: Place,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Place {
+    InSight,
+    OutOfSight,
+}
+
+/// How the list is scrolled after a command.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Scrolling {
+    /// To the line that the keys are at.
+    ToTheKeys,
+    /// Not at all: a heading was folded, and what is above it did not move.
+    Stays,
+    /// As far as it takes to keep what was in sight where it was.
+    KeepsInSight,
+}
+
+impl BeforeACommand {
+    pub(super) fn of(scroll: &ScrollHandle, inbox: &InboxView) -> Self {
+        let room = f32::from(scroll.bounds().size.height);
+        Self::seen(inbox, -f32::from(scroll.offset().y), room)
+    }
+
+    fn seen(inbox: &InboxView, scrolled: f32, room: f32) -> Self {
+        let slots = slots(inbox);
+        let foldable = |slot: &Slot<'_>| {
+            let What::Heading(heading) = slot.what else {
+                return None;
+            };
+            let top = slot.top + slot.above;
+            let is_in_sight = top < scrolled + room && top + slot.height > scrolled;
+            Some(Foldable {
+                heading: heading.id.clone(),
+                folding: heading.folding?,
+                place: match is_in_sight {
+                    true => Place::InSight,
+                    false => Place::OutOfSight,
+                },
+            })
+        };
+        Self {
+            keys: keys_at(&slots),
+            listed: listed_by(inbox),
+            headings: slots.iter().filter_map(foldable).collect(),
+            in_sight: seen(inbox, scrolled, room),
+        }
+    }
+
+    /// How the list is scrolled now that it is `inbox`.
+    fn scrolling(&self, inbox: &InboxView) -> Scrolling {
+        if self.listed != listed_by(inbox) {
+            return Scrolling::ToTheKeys;
+        }
+        let headings = inbox.groups.iter().flat_map(|group| group.headings());
+        let folding: BTreeMap<&HeadingId, Option<Folding>> =
+            headings.map(|it| (&it.id, it.folding)).collect();
+        let is_folded = |it: &&Foldable| {
+            let now = folding.get(&it.heading).copied().flatten();
+            now.is_some_and(|now| now != it.folding)
+        };
+        match self.headings.iter().find(is_folded).map(|it| it.place) {
+            Some(Place::InSight) => Scrolling::Stays,
+            Some(Place::OutOfSight) => Scrolling::ToTheKeys,
+            None if self.keys != keys_at(&slots(inbox)) => Scrolling::ToTheKeys,
+            None => Scrolling::KeepsInSight,
+        }
+    }
+}
+
+fn keys_at(slots: &[Slot<'_>]) -> Option<KeysAt> {
+    match slot_of_the_keys(slots)?.what {
+        What::Heading(heading) => Some(KeysAt::Heading(heading.id.clone())),
+        What::Tile(tile) => {
+            let opened = tile.lines.iter().find(|line| line.opened);
+            Some(KeysAt::Row(
+                opened.map_or(&tile.id, |line| &line.id).clone(),
+            ))
+        }
+        What::LeftOut(_) => Some(KeysAt::LeftOut),
+        What::NotAdopted(..) => None,
+    }
+}
+
+fn listed_by(inbox: &InboxView) -> ListedBy {
+    let query = inbox.search.as_ref().map(|search| search.query.clone());
+    ListedBy {
+        query: query.unwrap_or_default(),
+        filter: inbox.filter,
+        show: inbox.display.options.show,
+        changed_in: inbox.display.options.changed_in,
+    }
+}
+
+/// Scrolls `scroll` as the command asks for that made the list `inbox`.
+pub(super) fn scroll_after(scroll: &ScrollHandle, before: &BeforeACommand, inbox: &InboxView) {
+    match before.scrolling(inbox) {
+        Scrolling::ToTheKeys => show_the_selected(scroll, inbox),
+        Scrolling::Stays => {}
+        Scrolling::KeepsInSight => keep_in_sight(scroll, &before.in_sight, inbox),
+    }
 }
 
 /// Scrolls `scroll` as little as it takes to have the line in sight that the worktrees of `group` are behind.
@@ -491,35 +627,67 @@ fn heading(heading: &HeadingView, theme: &Theme, run: &Run) -> Stateful<Div> {
         .children(heading.dot.map(|_| unread_dot(theme)))
 }
 
-/// The names of a path on one line, the last one bright. A path that is too long gives up its middle first.
+/// The names of a path on one line, the last one bright, each cut where there is no room for it.
 fn path(names: &[String], theme: &Theme) -> Div {
-    let Some((last, before)) = names.split_last() else {
-        return div();
-    };
-    let quiet = |name: String| div().text_color(theme.muted).child(name);
-    let (first, middle) = match before.split_first() {
-        Some((first, middle)) => (Some(format!("{first}/")), middle),
-        None => (None, before),
-    };
-    let middle: String = middle.iter().map(|name| format!("{name}/")).collect();
-    div()
-        .min_w_0()
-        .flex()
-        .whitespace_nowrap()
-        .children(first.map(|first| quiet(first).flex_none()))
-        .children((!middle.is_empty()).then(|| quiet(middle).min_w(px(12.)).truncate()))
-        .child(
-            div()
-                .flex_none()
-                .max_w(px(LONGEST_NAME))
-                .truncate()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(last.clone()),
-        )
+    let named = parts_of(names).into_iter().map(|part| {
+        let name = div()
+            .flex_shrink(part.gives_way)
+            .min_w(px(part.at_least))
+            .truncate()
+            .child(part.name);
+        if part.is_last {
+            name.font_weight(FontWeight::SEMIBOLD)
+        } else {
+            name.text_color(theme.muted)
+        }
+    });
+    let slash = || div().flex_none().text_color(theme.muted).child("/");
+    let line = named.enumerate().flat_map(|(at, name)| {
+        let before = (at > 0).then(slash);
+        before.into_iter().chain([name])
+    });
+    div().min_w_0().flex().whitespace_nowrap().children(line)
 }
 
-/// How wide the last name of a heading may be, so that a long one leaves room for its chevron.
-const LONGEST_NAME: f32 = 200.;
+/// A part of the path of a heading: its first name, its last one, or all between them.
+#[derive(Debug, PartialEq)]
+struct PathPart {
+    name: String,
+    is_last: bool,
+    /// How much of what there is no room for it gives up, next to the others.
+    gives_way: f32,
+    /// The width it keeps.
+    at_least: f32,
+}
+
+/// The parts of the path `names`. What is in the middle is cut first, then the first name, and the last one when
+/// nothing else is left to cut.
+fn parts_of(names: &[String]) -> Vec<PathPart> {
+    let part = |names: &[String], gives_way, at_least| PathPart {
+        name: names.join("/"),
+        is_last: false,
+        gives_way,
+        at_least,
+    };
+    let Some((last, before)) = names.split_last() else {
+        return Vec::new();
+    };
+    let mut parts = Vec::new();
+    if !before.is_empty() {
+        let (first, middle) = before.split_at(1);
+        // The root of a path has no name, and is the slash after it.
+        let kept = if first[0].is_empty() { 0. } else { 12. };
+        parts.push(part(first, 1e4, kept));
+        if !middle.is_empty() {
+            parts.push(part(middle, 1e8, 12.));
+        }
+    }
+    parts.push(PathPart {
+        is_last: true,
+        ..part(std::slice::from_ref(last), 1., 0.)
+    });
+    parts
+}
 
 /// The chevron of the heading `name`.
 fn chevron(
@@ -817,7 +985,7 @@ fn session_line(session: &TileSession, now: Timestamp, theme: &Theme) -> Div {
         .child(
             div()
                 .max_w(px(LONGEST_SESSION))
-                .flex_none()
+                .min_w_0()
                 .truncate()
                 .text_color(theme.text_2)
                 .child(session.name.clone()),
@@ -825,7 +993,7 @@ fn session_line(session: &TileSession, now: Timestamp, theme: &Theme) -> Div {
         .child(
             div()
                 .flex_1()
-                .min_w_0()
+                .min_w(px(if session.about.is_some() { ABOUT } else { 0. }))
                 .truncate()
                 .children(session.about.clone()),
         )
@@ -845,6 +1013,9 @@ fn session_line(session: &TileSession, now: Timestamp, theme: &Theme) -> Div {
 
 /// How wide the name of a session may be, so that a long one leaves room for what is said of it.
 const LONGEST_SESSION: f32 = 170.;
+
+/// The room that what a session is about keeps next to a long name: a few letters say more than a dot.
+const ABOUT: f32 = 48.;
 
 #[cfg(test)]
 mod tests {
@@ -892,6 +1063,91 @@ mod tests {
         inbox.handle(InboxInput::Command(select), fixtures::as_of());
 
         assert_eq!(at_the_keys(&inbox), Some(heading));
+    }
+
+    /// How the list is scrolled when `inbox`, scrolled by `scrolled`, runs `command`.
+    fn scrolling_after(inbox: &mut InboxState, scrolled: f32, command: InboxCommand) -> Scrolling {
+        let before = BeforeACommand::seen(inbox.view(), scrolled, ROOM_OF_THE_LIST);
+        inbox.handle(InboxInput::Command(command), fixtures::as_of());
+        before.scrolling(inbox.view())
+    }
+
+    #[test]
+    fn a_heading_that_i_fold_stays_where_it_is_and_the_list_goes_to_what_a_key_selects() {
+        let mut inbox = over_the_fixtures();
+        let whole = height(&slots(inbox.view()));
+        let headings = inbox.view().groups.iter().flat_map(|it| it.headings());
+        let foldable = headings.filter(|heading| heading.folding.is_some());
+        let heading = foldable.last().expect("a heading").id.clone();
+        let slots = slots(inbox.view());
+        let is_it = |slot: &&Slot<'_>| matches!(slot.what, What::Heading(it) if it.id == heading);
+        let top = slots.iter().find(is_it).expect("it is drawn").top;
+        assert!(top > ROOM_OF_THE_LIST && top < whole);
+        let scrolled = top - 100.;
+
+        let fold = || InboxCommand::ToggleHeading {
+            heading: heading.clone(),
+        };
+        for _ in [Folding::Collapsed, Folding::Expanded] {
+            let after = scrolling_after(&mut inbox, scrolled, fold());
+            assert_eq!(after, Scrolling::Stays);
+        }
+
+        let after = scrolling_after(&mut inbox, scrolled, InboxCommand::ToggleDisplayOptions);
+        assert_eq!(after, Scrolling::KeepsInSight, "nothing was selected");
+        let after = scrolling_after(&mut inbox, scrolled, InboxCommand::NextRow);
+        assert_eq!(after, Scrolling::ToTheKeys);
+        let select = InboxCommand::SelectHeading {
+            heading: heading.clone(),
+        };
+        let after = scrolling_after(&mut inbox, scrolled, select);
+        assert_eq!(after, Scrolling::ToTheKeys);
+        let after = scrolling_after(&mut inbox, 0., InboxCommand::ToggleSelectedHeading);
+        assert_eq!(after, Scrolling::ToTheKeys, "a key folds one out of sight");
+        let filter = Filter::Inbox;
+        let after = scrolling_after(&mut inbox, scrolled, InboxCommand::Show { filter });
+        assert_eq!(after, Scrolling::ToTheKeys, "the list is another one");
+    }
+
+    #[test]
+    fn folding_the_heading_over_the_selected_tile_moves_nothing_either() {
+        let mut inbox = over_the_fixtures();
+        let first = inbox.view().groups[0].headings().next();
+        let heading = first.expect("a heading").id.clone();
+        let fold = InboxCommand::ToggleHeading { heading };
+
+        for _ in [Folding::Collapsed, Folding::Expanded] {
+            let after = scrolling_after(&mut inbox, 0., fold.clone());
+            assert_eq!(after, Scrolling::Stays);
+        }
+    }
+
+    #[test]
+    fn the_last_name_of_a_path_is_the_last_one_to_be_cut() {
+        let parts = |path: &str| {
+            let names: Vec<String> = path.split('/').map(str::to_owned).collect();
+            parts_of(&names)
+        };
+        let of_a_folder = parts("platform/releases/0.19/fixes");
+        let names: Vec<&str> = of_a_folder.iter().map(|it| it.name.as_str()).collect();
+        assert_eq!(names, ["platform", "releases/0.19", "fixes"]);
+        let [first, middle, last] = &of_a_folder[..] else {
+            panic!("three parts: {of_a_folder:?}");
+        };
+        assert!(middle.gives_way > 1000. * first.gives_way);
+        assert!(first.gives_way > 1000. * last.gives_way);
+        assert!(
+            last.gives_way > 0.,
+            "a long one leaves room for the chevron"
+        );
+        assert!(last.is_last && !first.is_last && !middle.is_last);
+
+        let alone = parts("platform");
+        assert_eq!(alone.len(), 1);
+        assert!(alone[0].is_last);
+        let below_the_root = parts("/work");
+        let names: Vec<&str> = below_the_root.iter().map(|it| it.name.as_str()).collect();
+        assert_eq!(names, ["", "work"], "the slash is drawn between them");
     }
 
     #[test]
