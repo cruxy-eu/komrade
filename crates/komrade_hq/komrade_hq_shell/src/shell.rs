@@ -1,7 +1,9 @@
 //! The state of one window that no feature owns.
 
-use crate::keymap::{Binding, Focus, Hint, HintKind};
+use crate::commands::{Group, Named, command_for};
+use crate::keymap::Focus;
 use crate::names::ChangeRef;
+use crate::palette::{Done, Offer, Page, Palette, PaletteCommand, PaletteView, Then};
 use crate::toasts::{ShownToast, Toast, ToastCommand, ToastId, ToastSubject, Toasts};
 
 /// A moment. Review writes its moments as the same type.
@@ -81,12 +83,36 @@ pub enum SelectedBy {
 }
 
 /// Something I did that no feature runs, by a key or a click.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShellCommand {
     /// Ask review to ask its forges now, as when the window comes to the front.
     Refresh,
+    /// Open the palette on this page.
+    Open(Page),
+    /// Open the list of every key, or close it.
+    ToggleKeys,
+    /// Hide the list at the left, or show it.
+    ToggleList,
     /// Do something with a toast that is shown.
     Toast { id: ToastId, command: ToastCommand },
+}
+
+/// Whether a part of the window that a key hides is drawn.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Panel {
+    #[default]
+    Shown,
+    Hidden,
+}
+
+/// What is open over the window, and has the keys until it closes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Over {
+    #[default]
+    Nothing,
+    Palette(Palette),
+    /// The list of every key.
+    Keys,
 }
 
 /// Whether review is asking its sources because the window asked it to.
@@ -98,26 +124,47 @@ pub enum Refreshing {
     Asking,
 }
 
-/// Every key that no feature binds. The bindings are fixed.
+/// Every named command that no feature runs.
 /// `R` alone is the seen mark, so a refresh is `⌘R`, which a text field has no use for.
-pub const KEYMAP: [Binding<ShellCommand>; 2] = [
-    Binding {
-        key: "cmd-r",
-        focus: Focus::Commands,
-        command: ShellCommand::Refresh,
-    },
-    Binding {
-        key: "cmd-r",
-        focus: Focus::Text,
-        command: ShellCommand::Refresh,
-    },
+pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
+    // The palette does not offer itself.
+    Named::new(
+        "Command palette",
+        Group::GoTo,
+        ShellCommand::Open(Page::EVERYTHING),
+        |_| false,
+    )
+    .with_keys("⌘K", &["cmd-k"])
+    .in_fields_too(),
+    Named::new(
+        "Refresh",
+        Group::Workspace,
+        ShellCommand::Refresh,
+        |shell: &Shell| shell.connection(Stream::Inbox) == Connection::Live,
+    )
+    .with_keys("⌘R", &["cmd-r"])
+    .in_fields_too(),
+    Named::new(
+        "Hide or show the list",
+        Group::Window,
+        ShellCommand::ToggleList,
+        |_| true,
+    )
+    .with_keys("\\", &["\\"]),
+    Named::new(
+        "Display options",
+        Group::Window,
+        ShellCommand::Open(Page::DISPLAY_OPTIONS),
+        |_| true,
+    ),
+    Named::new("Every key", Group::Window, ShellCommand::ToggleKeys, |_| {
+        true
+    })
+    .with_keys("?", &["?", "shift-/"]),
 ];
 
-const REFRESH: Hint = Hint {
-    keys: &["⌘R"],
-    does: "refresh",
-    kind: HintKind::Acts,
-};
+/// How long after the first of two keys the second one counts as pressed after it.
+pub const NEXT_KEY_WITHIN: chrono::TimeDelta = chrono::TimeDelta::milliseconds(1200);
 
 /// How long a refresh shows as asking when the sources say nothing.
 /// A forge that fails as it failed before changes nothing on the stream, so the window cannot tell it answered.
@@ -148,8 +195,8 @@ pub enum ShellInput {
     Ended(Stream),
     /// The keys went to `focus`.
     Focused(Focus),
-    /// The menu that had the keys closed: they go back to where they were when it opened.
-    MenuLeft,
+    /// Open the palette on `page`, with `query` typed in it.
+    Open { page: Page, query: String },
     /// The window looks at this change now, or at none: the selection came to a row that names it, or left it.
     Looked(Option<ChangeRef>),
     /// This head counts as unread from now on. The inbox and the change I look at are followed again with it.
@@ -184,8 +231,13 @@ struct Followed {
 pub struct Shell {
     front: Screen,
     focus: Focus,
-    /// Where the keys go back to when the menu that has them closes.
+    /// What is open over the window.
+    over: Over,
+    /// Where the keys go back to when that closes.
     beneath: Focus,
+    list: Panel,
+    /// The key I pressed last, while it waits for the one after it.
+    first_key: Option<FirstKey>,
     inbox: Followed,
     sessions: Followed,
     /// The change that the window looks at, and how its stream stands.
@@ -196,6 +248,13 @@ pub struct Shell {
     /// When a refresh was asked that the sources did not answer yet.
     refresh_asked: Option<Timestamp>,
     toasts: Toasts,
+}
+
+/// The first of two keys that are pressed one after the other.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FirstKey {
+    key: String,
+    at: Timestamp,
 }
 
 /// A stream that is being opened, and brought nothing yet.
@@ -216,7 +275,10 @@ impl Shell {
         Self {
             front: Screen::default(),
             focus: Focus::Commands,
+            over: Over::Nothing,
             beneath: Focus::Commands,
+            list: Panel::Shown,
+            first_key: None,
             inbox: OPENING,
             sessions: OPENING,
             looking: None,
@@ -238,6 +300,8 @@ impl Shell {
     /// Takes in one input at the moment `now`, and returns what the app has to do.
     pub fn handle(&mut self, input: ShellInput, now: Timestamp) -> Vec<ShellEffect> {
         self.toasts.pass(now);
+        self.refresh_asked
+            .take_if(|asked| now - *asked >= REFRESH_SHOWN_FOR);
         match input {
             ShellInput::TimePassed => Vec::new(),
             ShellInput::Say(toast) => {
@@ -254,6 +318,32 @@ impl Shell {
                     .map(|text| ShellEffect::Copy { text })
                     .into_iter()
                     .collect()
+            }
+            ShellInput::Command(ShellCommand::Open(page)) => {
+                self.open(Over::Palette(Palette::on(page, String::new())));
+                Vec::new()
+            }
+            ShellInput::Open { page, query } => {
+                self.open(Over::Palette(Palette::on(page, query)));
+                Vec::new()
+            }
+            ShellInput::Command(ShellCommand::ToggleKeys) => {
+                match self.over {
+                    Over::Keys => self.close(),
+                    Over::Nothing | Over::Palette(_) => self.open(Over::Keys),
+                }
+                Vec::new()
+            }
+            ShellInput::Command(ShellCommand::ToggleList) => {
+                self.list = match self.list {
+                    Panel::Shown => Panel::Hidden,
+                    Panel::Hidden => Panel::Shown,
+                };
+                // The field that they are in is in the list.
+                if self.list == Panel::Hidden && self.focus == Focus::Text {
+                    self.focus = Focus::Commands;
+                }
+                Vec::new()
             }
             ShellInput::WindowOpened => vec![
                 ShellEffect::Follow(Stream::Inbox),
@@ -302,14 +392,15 @@ impl Shell {
                 vec![ShellEffect::LookAt(self.looking.clone())]
             }
             ShellInput::Focused(focus) => {
-                if focus == Focus::Menu && self.focus != Focus::Menu {
-                    self.beneath = self.focus;
+                // The field that they go to is in the list.
+                if focus == Focus::Text {
+                    self.list = Panel::Shown;
                 }
-                self.focus = focus;
-                Vec::new()
-            }
-            ShellInput::MenuLeft => {
-                self.focus = self.beneath;
+                match self.over {
+                    Over::Nothing => self.focus = focus,
+                    // What is open keeps them until it closes.
+                    Over::Palette(_) | Over::Keys => self.beneath = focus,
+                }
                 Vec::new()
             }
             ShellInput::Looked(change) => {
@@ -335,6 +426,85 @@ impl Shell {
                 effects
             }
         }
+    }
+
+    /// Opens `over`, which takes the keys. When something is open already, it takes its place.
+    fn open(&mut self, over: Over) {
+        if self.over == Over::Nothing {
+            self.beneath = self.focus;
+        }
+        self.over = over;
+        self.focus = Focus::Menu;
+    }
+
+    /// Closes what is open, and gives the keys back to where they were.
+    fn close(&mut self) {
+        if self.over != Over::Nothing {
+            self.over = Over::Nothing;
+            self.focus = self.beneath;
+        }
+    }
+
+    /// What the window shows of the palette over `offers`, everything that its page has now. A page with nothing left
+    /// in it closes.
+    pub fn palette_over<C>(&mut self, offers: Vec<Offer<C>>) -> Option<PaletteView<C>> {
+        let Over::Palette(palette) = &mut self.over else {
+            return None;
+        };
+        if offers.is_empty() {
+            self.close();
+            return None;
+        }
+        Some(palette.over(offers))
+    }
+
+    /// Does `command` in the palette, while the window shows `shown` of it. Returns the command of the line that I
+    /// chose, which the app runs once the palette is closed, when that line closes it.
+    pub fn in_the_palette<C: Clone>(
+        &mut self,
+        command: PaletteCommand,
+        shown: &PaletteView<C>,
+    ) -> Option<C> {
+        let Over::Palette(palette) = &mut self.over else {
+            return None;
+        };
+        match palette.run(command, shown) {
+            Done::Stays => None,
+            Done::Closes => {
+                self.close();
+                None
+            }
+            Done::Chose { command, then } => {
+                if then == Then::Closes {
+                    self.close();
+                }
+                Some(command)
+            }
+        }
+    }
+
+    /// What is open over the window.
+    pub fn over(&self) -> &Over {
+        &self.over
+    }
+
+    /// Whether the list at the left is drawn.
+    pub fn list(&self) -> Panel {
+        self.list
+    }
+
+    /// The key that waits for the one I press at `now`. It waits no longer.
+    pub fn first_key(&mut self, now: Timestamp) -> Option<String> {
+        let first = self.first_key.take()?;
+        (now - first.at <= NEXT_KEY_WITHIN).then_some(first.key)
+    }
+
+    /// `key`, which I pressed at `now`, waits for the one after it.
+    pub fn wait_after(&mut self, key: &str, now: Timestamp) {
+        self.first_key = Some(FirstKey {
+            key: key.to_owned(),
+            at: now,
+        });
     }
 
     /// Asks review to refresh while the inbox is live.
@@ -368,7 +538,8 @@ impl Shell {
 
     /// When the shell has to be told that [time passed](ShellInput::TimePassed), if it has to.
     pub fn wakes_at(&self) -> Option<Timestamp> {
-        self.toasts.next_goes_at()
+        let refresh = self.refresh_asked.map(|asked| asked + REFRESH_SHOWN_FOR);
+        self.toasts.next_goes_at().into_iter().chain(refresh).min()
     }
 
     /// What `key` does with the toasts when nothing else wants it: `escape` dismisses the newest, while the keys are
@@ -381,11 +552,17 @@ impl Shell {
         })
     }
 
-    /// The keys that no feature binds and that work now.
-    pub fn hints(&self) -> Vec<Hint> {
-        match self.focus {
-            Focus::Commands => vec![REFRESH],
-            Focus::Text | Focus::Menu => Vec::new(),
+    /// The command that `key` runs that no feature has: in the list of every key, the ones that close it, and those of
+    /// [`COMMANDS`] elsewhere.
+    pub fn command_for(&self, key: &str) -> Option<ShellCommand> {
+        let named = |focus| command_for(COMMANDS, key, focus);
+        match &self.over {
+            Over::Nothing => named(self.focus),
+            Over::Palette(_) => None,
+            Over::Keys if key == "escape" => Some(ShellCommand::ToggleKeys),
+            Over::Keys => named(Focus::Commands).filter(|command| {
+                matches!(command, ShellCommand::ToggleKeys | ShellCommand::Open(_))
+            }),
         }
     }
 

@@ -87,9 +87,9 @@ pub fn scope(scope: DiffScope) -> &'static str {
     }
 }
 
-/// The title of the line of Display options that sizes the code, with its size now: `Code size · 110%`.
+/// A value of the line Code size of Display options: `110%`.
 pub fn code_size(zoom: CodeZoom) -> String {
-    format!("Code size · {}%", zoom.percent())
+    format!("{}%", zoom.percent())
 }
 
 /// How many files a change has: `1 file`, `14 files`.

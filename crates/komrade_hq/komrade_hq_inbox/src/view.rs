@@ -13,7 +13,7 @@ use crate::arrange::{
     self, Arranged, Attached, ChangedIn, DisplayOptions, Filter, Folding, HeadingId, Listing,
     Section, Sessions, Show,
 };
-use crate::state::{InboxState, LEFT_OUT, Menu, SelectedRow};
+use crate::state::{InboxState, LEFT_OUT, SelectedRow};
 use crate::tiles::{self, Tile, Under};
 
 /// The list as the window shows it, and the selected row above the code.
@@ -30,16 +30,16 @@ pub struct InboxView {
     pub need_me: usize,
     /// How many items `All` lists, with the search and Display options as they are.
     pub all: usize,
-    /// The button of Display options, and its menu while it is open.
-    pub display: DisplayView,
+    /// Display options, as they are now.
+    pub display: DisplayOptions,
+    /// The row of the workspace that the window shows, when the selected tile is one.
+    pub open: Option<RowId>,
     /// The last line of the list, while the time filter leaves an item out.
     pub left_out: Option<LeftOut>,
     /// The search, while there is one.
     pub search: Option<SearchView>,
     /// The groups that have something to list: the factories, then the projects, then the rest, each by its name.
     pub groups: Vec<GroupView>,
-    /// The menu of the worktrees that are not adopted, while it is open.
-    pub not_adopted: Option<NotAdoptedMenu>,
     /// Why no group is listed, when none is. That nothing needs me is also said over the selected item, which `Inbox`
     /// lists all the same.
     pub empty: Option<Empty>,
@@ -48,16 +48,6 @@ pub struct InboxView {
     /// The sessions of the machine that no row names, by their terminals. They are said below the list, so none of
     /// its tiles moves when one starts.
     pub sessions_in_no_row: Vec<String>,
-}
-
-/// The button of Display options at the right of the header of the list, and the menu it opens.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct DisplayView {
-    pub options: DisplayOptions,
-    /// Whether the menu is open.
-    pub open: bool,
-    /// Whether the button is lit: Display options leave an item out.
-    pub lit: bool,
 }
 
 /// The last line of the list: what the time filter leaves out, which Enter on it widens one step.
@@ -114,36 +104,8 @@ pub struct NotAdoptedView {
     pub dot: Option<Dot>,
     /// The worktrees behind it that are being adopted, by their names.
     pub adopting: Vec<String>,
-    /// Whether its menu is the one that the key opens.
+    /// Whether its worktrees are the ones that the key opens the palette on.
     pub by_key: bool,
-}
-
-/// The menu of the worktrees of one factory that are not adopted.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NotAdoptedMenu {
-    /// The group whose line it is at.
-    pub group: String,
-    /// What I typed in its field.
-    pub query: String,
-    /// The worktrees that have every word of it, by their names.
-    pub worktrees: Vec<WorktreeLine>,
-    /// How many there are without a search.
-    pub all: usize,
-    /// The place among them of the one I am at.
-    pub at: Option<usize>,
-}
-
-/// One worktree in the menu.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorktreeLine {
-    pub row: RowId,
-    /// Its name with the folders it is in: `0.19/fix_retry`.
-    pub name: String,
-    /// The branch it has checked out, when its name does not say it.
-    pub branch: Option<String>,
-    pub unread: bool,
-    /// Whether it is being adopted.
-    pub adopting: bool,
 }
 
 impl GroupView {
@@ -417,17 +379,16 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
             })
         })
     });
+    let open = selected.as_ref().map(|it| &it.tile);
+    let open = open.filter(|tile| !tiles::has_no_workspace(tile.row));
     let view = InboxView {
         crumbs: crumbs(selected.as_ref()),
         strip: selected.as_ref().map(strip),
         filter: inbox.filter(),
         need_me: arranged.need_me,
         all: arranged.all,
-        display: DisplayView {
-            options: display,
-            open: inbox.menu() == Menu::Open,
-            lit: display.show != Show::Everything || items_left_out > 0,
-        },
+        display,
+        open: open.map(|tile| RowId::new(&tile.row.id)),
         left_out: (items_left_out > 0).then(|| LeftOut {
             items: items_left_out,
             unread: unread_left_out,
@@ -438,25 +399,6 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
             query: query.to_owned(),
         }),
         groups,
-        not_adopted: inbox.not_adopted().map(|open| {
-            let words = arrange::words(open.menu.query());
-            let worktrees = apart.behind(&open.group, &words);
-            let worktrees: Vec<WorktreeLine> = worktrees
-                .into_iter()
-                .map(|it| WorktreeLine {
-                    adopting: inbox.adoptions().is_running(it.line.row.as_str()),
-                    ..it.line
-                })
-                .collect();
-            let names: Vec<&str> = worktrees.iter().map(|it| it.row.as_str()).collect();
-            NotAdoptedMenu {
-                group: open.group.clone(),
-                all: apart.count(&open.group),
-                query: open.menu.query().to_owned(),
-                at: open.menu.at(&names),
-                worktrees,
-            }
-        }),
         empty,
         sources: inbox.inbox().sources.clone(),
         sessions_in_no_row: inbox.sessions_in_no_row(),
@@ -519,7 +461,7 @@ pub(crate) fn groups(
             };
         }
     }
-    let by_key = group_of_the_menu(&groups).map(|group| group.id.clone());
+    let by_key = group_of_the_key(&groups).map(|group| group.id.clone());
     for group in &mut groups {
         if let Some(line) = &mut group.not_adopted {
             line.by_key = by_key.as_ref() == Some(&group.id);
@@ -561,9 +503,9 @@ fn not_adopted(
     })
 }
 
-/// The group whose menu the key opens: the one that the keys are in when it has a line, and the first with one
+/// The group whose worktrees the key opens the palette on: the one that the keys are in when it has a line, and the first with one
 /// otherwise.
-pub(crate) fn group_of_the_menu(groups: &[GroupView]) -> Option<&GroupView> {
+pub(crate) fn group_of_the_key(groups: &[GroupView]) -> Option<&GroupView> {
     let mut with_a_line = groups.iter().filter(|group| group.not_adopted.is_some());
     with_a_line
         .clone()
@@ -768,7 +710,7 @@ fn tile_sessions(row: &Row, said: &Sessions) -> Vec<TileSession> {
 }
 
 /// The session `id` of `row`, whose terminal its source calls `terminal`, with what the sessions of the machine say of it.
-fn tile_session(
+pub(crate) fn tile_session(
     row: &Row,
     id: &SessionId,
     terminal: Option<&str>,
@@ -808,7 +750,7 @@ fn icon(row: &Row) -> RowIcon {
 }
 
 /// How `checks` stand as one mark.
-fn mark(checks: Checks) -> ChecksMark {
+pub(crate) fn mark(checks: Checks) -> ChecksMark {
     match checks {
         Checks { failed: 1.., .. } => ChecksMark::Failed,
         Checks { running: 1.., .. } => ChecksMark::Running,

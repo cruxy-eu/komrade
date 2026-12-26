@@ -1,0 +1,157 @@
+//! The commands of the inbox by their names, with their keys, and the keys of its search field.
+
+use komrade_hq_shell::{Binding, Focus, Group, Named, bound_to, command_for};
+
+use crate::state::{InboxCommand, InboxState};
+use crate::view::InboxView;
+
+/// Every named command of the inbox. The keys are fixed.
+pub const COMMANDS: &[Named<InboxCommand, InboxState>] = &[
+    Named::new(
+        "Search the list",
+        Group::GoTo,
+        InboxCommand::OpenSearch,
+        |_| true,
+    )
+    .with_keys("/", &["/"]),
+    Named::new(
+        "End the search",
+        Group::GoTo,
+        InboxCommand::CloseSearch,
+        |inbox: &InboxState| inbox.view().search.is_some(),
+    )
+    .with_keys("esc", &["escape"]),
+    Named::new(
+        "Next in the list",
+        Group::GoTo,
+        InboxCommand::NextRow,
+        lists_something,
+    )
+    .with_keys("J ↓", &["j", "down"]),
+    Named::new(
+        "Previous in the list",
+        Group::GoTo,
+        InboxCommand::PreviousRow,
+        lists_something,
+    )
+    .with_keys("K ↑", &["k", "up"]),
+    Named::new(
+        "Next workspace",
+        Group::GoTo,
+        InboxCommand::NextWorkspace,
+        lists_something,
+    )
+    .with_keys("⌘]", &["cmd-]"]),
+    Named::new(
+        "Previous workspace",
+        Group::GoTo,
+        InboxCommand::PreviousWorkspace,
+        lists_something,
+    )
+    .with_keys("⌘[", &["cmd-["]),
+    Named::new(
+        "Fold the heading, or list what is left out",
+        Group::GoTo,
+        InboxCommand::OpenSelected,
+        |inbox: &InboxState| {
+            let left_out = inbox.view().left_out;
+            is_at_a_heading(inbox) || left_out.is_some_and(|line| line.selected)
+        },
+    )
+    .with_keys("↵", &["enter"]),
+    Named::new(
+        "Collapse the heading, or go to it",
+        Group::GoTo,
+        InboxCommand::CollapseOrLeave,
+        lists_something,
+    )
+    .with_keys("←", &["left"]),
+    Named::new(
+        "Expand the heading",
+        Group::GoTo,
+        InboxCommand::Expand,
+        is_at_a_heading,
+    )
+    .with_keys("→", &["right"]),
+    Named::new(
+        "Open in my terminal",
+        Group::GoTo,
+        InboxCommand::OpenSession,
+        |inbox: &InboxState| {
+            let strip = inbox.view().strip.as_ref();
+            strip.is_some_and(|strip| strip.session.is_some())
+        },
+    )
+    .with_keys("T", &["t"]),
+    Named::new(
+        "Filter: Inbox",
+        Group::GoTo,
+        InboxCommand::ToggleInbox,
+        |_| true,
+    )
+    .with_keys("G I", &["g i"]),
+    Named::new(
+        "Adopt a worktree",
+        Group::Workspace,
+        InboxCommand::OpenNotAdoptedHere,
+        |inbox: &InboxState| {
+            let mut groups = inbox.view().groups.iter();
+            groups.any(|group| group.not_adopted.is_some())
+        },
+    )
+    .with_keys("U", &["u"]),
+    Named::new(
+        "Collapse or expand the heading",
+        Group::Workspace,
+        InboxCommand::ToggleSelectedHeading,
+        is_at_a_heading,
+    )
+    .with_keys("Space", &["space"]),
+    Named::new(
+        "Next repository",
+        Group::Changes,
+        InboxCommand::NextRepository,
+        |inbox: &InboxState| {
+            let strip = inbox.view().strip.as_ref();
+            strip.is_some_and(|strip| !strip.switch.is_empty())
+        },
+    )
+    .with_keys("E", &["e"]),
+];
+
+/// The keys that leave the search field of the inbox, the one text field of the list.
+pub const FIELD_KEYS: [Binding<InboxCommand>; 3] = [
+    Binding {
+        key: "enter",
+        focus: Focus::Text,
+        command: InboxCommand::KeepSearch,
+    },
+    Binding {
+        key: "down",
+        focus: Focus::Text,
+        command: InboxCommand::KeepSearch,
+    },
+    Binding {
+        key: "escape",
+        focus: Focus::Text,
+        command: InboxCommand::CloseSearch,
+    },
+];
+
+fn lists_something(inbox: &InboxState) -> bool {
+    !inbox.view().groups.is_empty()
+}
+
+fn is_at_a_heading(inbox: &InboxState) -> bool {
+    let mut headings = inbox.view().groups.iter().flat_map(|it| it.headings());
+    headings.any(|heading| heading.selected)
+}
+
+/// The command that `key` runs in the inbox as `view` shows it, while the keys are at `focus`. Escape runs none when
+/// there is no search to end, so something else may want it.
+pub(crate) fn command_in(view: &InboxView, key: &str, focus: Focus) -> Option<InboxCommand> {
+    let command =
+        command_for(COMMANDS, key, focus).or_else(|| bound_to(&FIELD_KEYS, key, focus))?;
+    let ends_no_search = command == InboxCommand::CloseSearch && view.search.is_none();
+    (!ends_no_search).then_some(command)
+}

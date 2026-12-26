@@ -5,7 +5,6 @@
 //! the [`Run`] that the app hands in.
 
 mod list;
-mod not_adopted;
 mod strip;
 mod tiles;
 
@@ -13,13 +12,10 @@ use std::path::Path;
 use std::rc::Rc;
 
 use chrono::FixedOffset;
-use gpui::{
-    AnyElement, App, AppContext, Entity, Focusable, IntoElement, Pixels, ScrollHandle, Size, Window,
-};
+use gpui::{App, AppContext, Entity, Focusable, IntoElement, ScrollHandle, Window};
 use gpui_component::input::{InputEvent, InputState};
-use komrade_hq_shell::{Connection, Focus, Timestamp};
+use komrade_hq_shell::{Connection, Focus, Refreshing, Timestamp};
 use komrade_hq_theme::Theme;
-use komrade_hq_theme::search_menu::SearchMenu;
 
 use crate::state::InboxCommand;
 use crate::view::InboxView;
@@ -47,16 +43,14 @@ pub struct Around<'a> {
     pub now: Timestamp,
     /// The zone in which the window writes a moment.
     pub zone: FixedOffset,
-    /// How large the window is.
-    pub window: Size<Pixels>,
+    /// Whether review was asked to ask its sources, and they said nothing since.
+    pub refreshing: Refreshing,
 }
 
-/// What the view of the inbox holds between two frames: its search field, how far its list is scrolled, and the
-/// menu of the worktrees that are not adopted.
+/// What the view of the inbox holds between two frames: its search field, and how far its list is scrolled.
 pub struct InboxPane {
     search: Entity<InputState>,
     rows: ScrollHandle,
-    menu: SearchMenu,
 }
 
 impl InboxPane {
@@ -64,32 +58,24 @@ impl InboxPane {
         Self {
             search: cx.new(|cx| InputState::new(window, cx).placeholder("Search")),
             rows: ScrollHandle::new(),
-            menu: SearchMenu::new("Search the worktrees", window, cx),
         }
     }
 
-    /// The search field, and the field of the menu. What happens to one is told to whoever subscribes, and
-    /// [`InboxPane::command_of`] says what that means.
-    pub fn fields(&self) -> [&Entity<InputState>; 2] {
-        [&self.search, self.menu.field()]
+    /// The search field. What happens to it is told to whoever subscribes, and [`InboxPane::command_of`] says what that
+    /// means.
+    pub fn field(&self) -> &Entity<InputState> {
+        &self.search
     }
 
-    /// The command that something that happened to `field` runs, while the inbox shows `view` and the
-    /// keys are at `focus`.
+    /// The command that something that happened to the search field runs, while the inbox shows `view` and the keys are
+    /// at `focus`.
     pub fn command_of(
         &self,
-        field: &Entity<InputState>,
         event: &InputEvent,
         view: &InboxView,
         focus: Focus,
         cx: &App,
     ) -> Option<InboxCommand> {
-        if field == self.menu.field() {
-            let open = view.not_adopted.as_ref()?;
-            let query = field.read(cx).value().to_string();
-            let is_typed = matches!(event, InputEvent::Change) && open.query != query;
-            return is_typed.then_some(InboxCommand::SearchNotAdopted { query });
-        }
         match (event, focus) {
             (InputEvent::Change, _) => {
                 let query = self.search.read(cx).value().to_string();
@@ -102,24 +88,15 @@ impl InboxPane {
         }
     }
 
-    /// Which field of the inbox has the keys, as the focus that means it. None has them when they are elsewhere.
-    pub fn has_the_keys(&self, window: &Window, cx: &App) -> Option<Focus> {
-        if self.search.focus_handle(cx).is_focused(window) {
-            Some(Focus::Text)
-        } else {
-            self.menu.has_the_keys(window, cx).then_some(Focus::Menu)
-        }
+    /// Whether the search field has the keys.
+    pub fn has_the_keys(&self, window: &Window, cx: &App) -> bool {
+        self.search.focus_handle(cx).is_focused(window)
     }
 
-    /// Puts the keys in the field that `focus` means.
-    pub fn take_the_keys(&self, focus: Focus, window: &mut Window, cx: &mut App) {
-        match focus {
-            Focus::Text => self
-                .search
-                .update(cx, |search, cx| search.focus(window, cx)),
-            Focus::Menu => self.menu.take_the_keys(window, cx),
-            Focus::Commands => {}
-        }
+    /// Puts the keys in the search field.
+    pub fn take_the_keys(&self, window: &mut Window, cx: &mut App) {
+        self.search
+            .update(cx, |search, cx| search.focus(window, cx));
     }
 
     /// What decides how the list is scrolled after a command, while it shows `view`.
@@ -130,12 +107,10 @@ impl InboxPane {
     /// Scrolls the list to the line that the keys are at when a command moved them there or made the list another one.
     /// It stays where it is otherwise, so what I fold does not move.
     pub fn scroll_after(&self, before: &BeforeACommand, view: &InboxView) {
-        if view.not_adopted.is_none() {
-            tiles::scroll_after(&self.rows, before, view);
-        }
+        tiles::scroll_after(&self.rows, before, view);
     }
 
-    /// Puts the words of the search of `view` in its field, and the line of the menu that is open in sight.
+    /// Puts the words of the search of `view` in its field.
     pub fn show(&self, view: &InboxView, window: &mut Window, cx: &mut App) {
         let query = view.search.as_ref().map(|search| search.query.as_str());
         let query = query.unwrap_or_default();
@@ -143,13 +118,6 @@ impl InboxPane {
             let query = query.to_owned();
             self.search
                 .update(cx, |search, cx| search.set_value(query, window, cx));
-        }
-        match &view.not_adopted {
-            Some(menu) => {
-                self.menu.show(&menu.query, menu.at, window, cx);
-                tiles::show_the_line(&self.rows, view, &menu.group);
-            }
-            None => self.menu.show("", None, window, cx),
         }
     }
 
@@ -164,23 +132,19 @@ impl InboxPane {
         tiles::keep_in_sight(&self.rows, before, view);
     }
 
-    /// Scrolls the list to the selected tile. The one under a menu that is open stays where it is.
+    /// Scrolls the list to the line that the keys are at.
     pub fn show_the_selected(&self, view: &InboxView) {
-        if view.not_adopted.is_none() {
-            tiles::show_the_selected(&self.rows, view);
-        }
+        tiles::show_the_selected(&self.rows, view);
     }
 
-    /// The list. `more_options` are the lines of Display options that the other features add, which the app
-    /// hands in: they are drawn after the inbox's own while the menu is open.
+    /// The list.
     pub fn list(
         &self,
         view: &InboxView,
         around: Around<'_>,
-        more_options: Vec<AnyElement>,
         theme: &Theme,
         run: &Run,
     ) -> impl IntoElement + use<> {
-        list::list(self, view, around, more_options, theme, run)
+        list::list(self, view, around, theme, run)
     }
 }

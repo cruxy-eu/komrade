@@ -1,4 +1,4 @@
-//! The adoptions that I asked for in the menu of the worktrees that are not adopted, until each is answered and the
+//! The adoptions that I asked for on the page of the worktrees that are not adopted, until each is answered and the
 //! inbox lists its worktree as the workspace it became.
 
 use std::collections::{BTreeMap, BTreeSet};

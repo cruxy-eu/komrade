@@ -349,12 +349,6 @@ fn the_tree_and_every_file_are_options_that_are_said_when_i_choose_them_and_a_wi
 
     let hidden = command(&mut change, ChangeCommand::ToggleFileTree);
     let every = command(&mut change, ChangeCommand::ToggleScope);
-    let again = command(
-        &mut change,
-        ChangeCommand::Scope {
-            scope: DiffScope::AllFiles,
-        },
-    );
 
     let chosen = ChangeOptions {
         file_tree: FileTree::Hidden,
@@ -367,7 +361,6 @@ fn the_tree_and_every_file_are_options_that_are_said_when_i_choose_them_and_a_wi
     };
     assert_eq!(hidden, [ChangeEvent::OptionsChanged(only_the_tree)]);
     assert_eq!(every, [ChangeEvent::OptionsChanged(chosen)]);
-    assert_eq!(again, [], "it shows every file already");
     assert_eq!(change.options(), chosen);
     assert_eq!(files(&change).options, chosen);
     assert!(matches!(files(&change).code, Code::Whole(_)));

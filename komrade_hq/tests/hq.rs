@@ -1,15 +1,17 @@
 //! The app as one state: what one feature says reaches the others, as the window drives it.
 
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
-use komrade_hq::hq::{Command, Effect, Event, Hq, Input, Routed, fixtures, route};
+use komrade_hq::hq::{Command, Effect, Event, Hq, Input, Pressed, Routed, fixtures, route};
+use komrade_hq::recent::RecentlyOpened;
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeOptions, ChangeView, DiffScope, FileTree,
     Subject, TreeRow,
 };
 use komrade_hq_inbox::{DisplayOptions, InboxCommand, InboxEvent, SelectedRow};
 use komrade_hq_shell::{
-    ChangeRef, Connection, FilePath, Focus, Refreshing, Refusal, RowId, SelectedBy, ShellCommand,
-    ShellInput, Timestamp, ToastCommand, UnreadCounts,
+    ChangeRef, Connection, FilePath, Focus, NEXT_KEY_WITHIN, Named, Page, PaletteCommand,
+    PaletteView, Panel, Refreshing, Refusal, RowId, SelectedBy, ShellCommand, ShellInput,
+    Timestamp, ToastCommand, UnreadCounts,
 };
 
 fn morning() -> Timestamp {
@@ -76,14 +78,6 @@ fn last_file(hq: &Hq) -> FilePath {
     last.expect("the change has a file")
 }
 
-fn caps(hq: &Hq) -> Vec<&'static str> {
-    let hints = hq.view().hints;
-    hints
-        .iter()
-        .flat_map(|hint| hint.keys.iter().copied())
-        .collect()
-}
-
 /// A row of a worktree of `acme/widgets`.
 fn login() -> RowId {
     RowId::new("worktree:/work/acme/widgets/login")
@@ -145,13 +139,16 @@ fn the_search_field_of_the_inbox_takes_the_keys_and_gives_them_back() {
         route(Event::Inbox(InboxEvent::SearchLeft)),
         [Routed::Shell(ShellInput::Focused(Focus::Commands))]
     );
+    let asked = InboxEvent::PageAsked {
+        page: Page::DISPLAY_OPTIONS,
+        query: "retry".to_owned(),
+    };
     assert_eq!(
-        route(Event::Inbox(InboxEvent::MenuEntered)),
-        [Routed::Shell(ShellInput::Focused(Focus::Menu))]
-    );
-    assert_eq!(
-        route(Event::Inbox(InboxEvent::MenuLeft)),
-        [Routed::Shell(ShellInput::MenuLeft)]
+        route(Event::Inbox(asked)),
+        [Routed::Shell(ShellInput::Open {
+            page: Page::DISPLAY_OPTIONS,
+            query: "retry".to_owned(),
+        })]
     );
 }
 
@@ -164,16 +161,14 @@ fn sources_that_say_how_current_they_are_answer_the_refresh_of_the_shell() {
 }
 
 #[test]
-fn command_r_and_the_button_refresh_review_and_wait_for_its_sources() {
+fn command_r_refreshes_review_and_wait_for_its_sources() {
     let mut hq = Hq::new();
     hq.handle(Input::Review(fixtures::snapshot()), morning());
 
     let command = hq.command_for("cmd-r").expect("⌘R runs a command");
     assert_eq!(command, Command::Shell(ShellCommand::Refresh));
     assert_eq!(hq.command_for("r"), None, "R alone is the seen mark");
-    assert!(hq.view().hints.iter().any(|hint| hint.keys == ["⌘R"]));
 
-    // The button runs the same command as the key.
     assert_eq!(
         hq.handle(Input::Command(command), noon()),
         [Effect::Refresh]
@@ -538,57 +533,265 @@ fn t_on_a_row_with_a_session_opens_that_session() {
     );
 }
 
-#[test]
-fn no_key_is_bound_twice_where_the_keys_are() {
-    let of_the_shell = komrade_hq_shell::KEYMAP.iter().map(|b| (b.key, b.focus));
-    let of_the_inbox = komrade_hq_inbox::KEYMAP.iter().map(|b| (b.key, b.focus));
-    let of_the_change = komrade_hq_change::KEYMAP.iter().map(|b| (b.key, b.focus));
-    let bound: Vec<_> = of_the_shell
-        .chain(of_the_inbox)
-        .chain(of_the_change)
-        .collect();
-    for (at, key) in bound.iter().enumerate() {
-        assert!(!bound[at + 1..].contains(key), "`{}` is bound twice", key.0);
+/// The name of every command, with its keys and with whether these work in a text field too.
+fn every_command() -> Vec<(&'static str, &'static [&'static str], bool)> {
+    fn of<C, S>(
+        commands: &'static [Named<C, S>],
+    ) -> impl Iterator<Item = (&'static str, &'static [&'static str], bool)> {
+        let commands = commands.iter();
+        commands.map(|it| {
+            assert_eq!(it.keys.is_empty(), it.caps.is_empty(), "{}", it.name);
+            (it.name, it.keys, it.works_at(Focus::Text))
+        })
     }
+    of(komrade_hq_shell::COMMANDS)
+        .chain(of(komrade_hq_inbox::COMMANDS))
+        .chain(of(komrade_hq_change::COMMANDS))
+        .collect()
 }
 
 #[test]
-fn the_hints_name_the_keys_that_move_before_the_keys_that_act() {
+fn no_key_is_bound_twice_and_no_two_commands_have_one_name() {
+    let commands = every_command();
+    let keys: Vec<&str> = commands.iter().flat_map(|it| it.1).copied().collect();
+    for (at, key) in keys.iter().enumerate() {
+        assert!(!keys[at + 1..].contains(key), "`{key}` is bound twice");
+        if let Some((first, _)) = key.split_once(' ') {
+            assert!(!keys.contains(&first), "`{first}` does something alone");
+        }
+    }
+    let names: Vec<&str> = commands.iter().map(|it| it.0).collect();
+    for (at, name) in names.iter().enumerate() {
+        assert!(!names[at + 1..].contains(name), "two are called `{name}`");
+    }
+    let in_a_field = commands.iter().filter(|it| it.2).flat_map(|it| it.1);
+    for key in in_a_field {
+        let mut taken = komrade_hq_inbox::FIELD_KEYS.iter();
+        assert!(!taken.any(|binding| binding.key == *key), "{key}");
+    }
+}
+
+/// The palette as the window shows it.
+fn palette(hq: &Hq) -> &PaletteView<Command> {
+    hq.view().palette.expect("the palette is open")
+}
+
+/// The titles of the lines under the caption `under`.
+fn under<'a>(hq: &'a Hq, under: &str) -> Vec<&'a str> {
+    let lines = palette(hq).lines.iter();
+    let lines = lines.filter(|line| line.under == under);
+    lines.map(|line| line.title.as_str()).collect()
+}
+
+fn typed(hq: &mut Hq, query: &str) {
+    let query = query.to_owned();
+    let search = Command::Palette(PaletteCommand::Search { query });
+    assert_eq!(hq.handle(Input::Command(search), morning()), []);
+}
+
+/// The workspace that the window shows.
+fn open(hq: &Hq) -> RowId {
+    let open = hq.view().inbox.open.clone();
+    open.expect("a workspace is open")
+}
+
+#[test]
+fn the_palette_has_what_every_feature_can_do_now_and_every_place() {
     let mut hq = over_the_fixtures();
-    let main = komrade_hq_inbox::fixtures::changes()
+    let sessions = Input::Sessions(fixtures::sessions_at(morning()));
+    hq.handle(sessions, morning());
+    press(&mut hq, "cmd-k");
+    assert_eq!(hq.focus(), Focus::Menu);
+
+    let commands = under(&hq, "Commands");
+    for of_each in ["Search the list", "One file or every file", "Every key"] {
+        assert!(commands.contains(&of_each), "{of_each}: {commands:?}");
+    }
+    assert!(!commands.contains(&"Command palette"));
+    assert!(!commands.contains(&"Copy the selection"), "there is none");
+    for places in ["Workspaces", "Sessions", "Pull requests"] {
+        assert!(!under(&hq, places).is_empty(), "{places}");
+    }
+
+    typed(&mut hq, "every file");
+    assert_eq!(under(&hq, "Commands"), ["One file or every file"]);
+    let effects = press(&mut hq, "enter");
+    assert_eq!(effects, [Effect::Keep(hq.settings())]);
+    assert_eq!(hq.settings().change.scope, DiffScope::AllFiles);
+    assert_eq!(hq.view().palette, None);
+    assert_eq!(hq.focus(), Focus::Commands);
+}
+
+#[test]
+fn the_palette_opens_in_the_search_field_and_gives_the_keys_back_to_it() {
+    let mut hq = over_the_fixtures();
+    press(&mut hq, "/");
+    press(&mut hq, "cmd-k");
+    assert_eq!(hq.command_for("cmd-r"), None, "it has the keys");
+    press(&mut hq, "cmd-k");
+    assert_eq!(hq.view().palette, None);
+    assert_eq!(hq.focus(), Focus::Text);
+}
+
+#[test]
+fn the_palette_and_enter_go_back_to_the_workspace_before_this_one() {
+    let mut hq = over_the_fixtures();
+    let first = open(&hq);
+    let at = hq.wakes_at().expect("the workspace will count as opened");
+    let kept = hq.handle(Input::TimePassed, at);
+    assert!(
+        matches!(kept.as_slice(), [Effect::KeepRecentlyOpened(_)]),
+        "{kept:?}"
+    );
+
+    press(&mut hq, "cmd-k");
+    assert_eq!(under(&hq, "Opened last"), Vec::<&str>::new(), "it is open");
+    let places = palette(&hq).lines.iter();
+    let mut places = places.filter(|line| line.under == "Workspaces");
+    let other = places.find(|line| line.id != first.as_str());
+    let id = other.expect("another workspace").id.clone();
+    let choose = Command::Palette(PaletteCommand::ChooseLine { id: id.clone() });
+    let effects = hq.handle(Input::Command(choose), at);
+    let keeps = |it: &Effect| matches!(it, Effect::KeepRecentlyOpened(_));
+    assert!(effects.iter().any(keeps), "{effects:?}");
+    assert_eq!(open(&hq).as_str(), id);
+
+    for back in [first.as_str(), id.as_str()] {
+        press(&mut hq, "cmd-k");
+        assert_eq!(under(&hq, "Opened last").len(), 1);
+        press(&mut hq, "enter");
+        assert_eq!(open(&hq).as_str(), back);
+    }
+
+    press(&mut hq, "cmd-k");
+    let all = |hq: &Hq| {
+        let lines = palette(hq).lines.iter();
+        lines.filter(|line| line.id == first.as_str()).count()
+    };
+    assert_eq!(all(&hq), 1, "it is not listed twice");
+}
+
+#[test]
+fn a_window_starts_with_the_workspaces_that_were_opened_before_it() {
+    let known = komrade_hq_inbox::fixtures::changes()
         .into_iter()
         .find(|named| named.change.branch == "main")
-        .expect("a row of the fixtures is on main")
+        .expect("a workspace of the fixtures is on main")
         .row;
-    in_the_inbox(&mut hq, InboxCommand::SelectRow { row: main });
+    let text = format!("workspaces = [\"it is gone\", \"{known}\"]");
+    let recently = RecentlyOpened::read(&text).unwrap();
+    let mut hq = Hq::new().after(recently);
+    hq.handle(Input::Review(fixtures::snapshot()), morning());
+    press(&mut hq, "cmd-k");
+    let lines = &palette(&hq).lines;
+    assert_eq!(lines[0].under, "Opened last");
+    assert_eq!(lines[0].id, known.as_str());
     assert_eq!(
-        caps(&hq),
-        ["J", "K", "/", "⌘R"],
-        "its row has no pull request"
+        lines[1].under, "Commands",
+        "the one that is gone is not listed"
     );
+}
 
-    in_the_inbox(&mut hq, InboxCommand::NextRow);
+#[test]
+fn display_options_open_in_the_palette_which_stays_open_while_i_change_them() {
+    let mut hq = over_the_fixtures();
+    press(&mut hq, "cmd-k");
+    typed(&mut hq, "display options");
+    press(&mut hq, "enter");
+    let titles: Vec<&str> = palette(&hq)
+        .lines
+        .iter()
+        .map(|it| it.title.as_str())
+        .collect();
     assert_eq!(
-        caps(&hq),
-        ["J", "K", "/", "X", "⌘1", "⌥A", "⌘+", "⌘−", "⌘R"]
-    );
-
-    in_the_inbox(&mut hq, InboxCommand::OpenSearch);
-    assert_eq!(caps(&hq), ["↵", "esc"]);
-
-    in_the_inbox(
-        &mut hq,
-        InboxCommand::Search {
-            query: "operations".to_owned(),
-        },
-    );
-    in_the_inbox(&mut hq, InboxCommand::KeepSearch);
-    assert_eq!(
-        caps(&hq),
+        titles,
         [
-            "J", "K", "/", "esc", "X", "⇧X", "⌘1", "⌥A", "⌘+", "⌘−", "⌘R"
+            "Changed in",
+            "Unread counts",
+            "Show",
+            "File tree",
+            "Files",
+            "Code size"
         ]
     );
+
+    for _ in 0..3 {
+        press(&mut hq, "down");
+    }
+    let kept = press(&mut hq, "enter");
+    assert_eq!(kept, [Effect::Keep(hq.settings())]);
+    assert_eq!(hq.settings().change.file_tree, FileTree::Hidden);
+    let shown = palette(&hq);
+    assert_eq!(
+        (shown.at, shown.lines[3].right.as_str()),
+        (Some(3), "Hidden")
+    );
+    press(&mut hq, "escape");
+    assert_eq!(hq.focus(), Focus::Commands);
+}
+
+#[test]
+fn the_page_of_the_worktrees_closes_when_none_is_left() {
+    let mut hq = over_the_fixtures();
+    press(&mut hq, "u");
+    assert_eq!(hq.focus(), Focus::Menu);
+    let none = Input::Review(fixtures::snapshot_without_factory_at(morning()));
+    hq.handle(none, morning());
+    assert_eq!(hq.view().palette, None);
+    assert_eq!(hq.focus(), Focus::Commands);
+}
+
+#[test]
+fn every_key_is_listed_by_what_it_is_about_and_only_while_that_is_open() {
+    let mut hq = over_the_fixtures();
+    assert_eq!(hq.view().keys, None);
+    press(&mut hq, "?");
+    let keys = hq.view().keys.expect("the list of every key");
+    let with_a_key = every_command().iter().filter(|it| !it.1.is_empty()).count();
+    assert_eq!(keys.len(), with_a_key);
+    assert!(keys.windows(2).all(|pair| pair[0].group <= pair[1].group));
+    assert_eq!(hq.command_for("j"), None, "it has the keys");
+    press(&mut hq, "escape");
+    assert_eq!(hq.view().keys, None);
+}
+
+#[test]
+fn g_and_then_i_filters_the_list_when_they_follow_each_other_closely() {
+    let filter = Pressed::Runs(Command::Inbox(InboxCommand::ToggleInbox));
+    let mut hq = over_the_fixtures();
+    assert_eq!(hq.key("i", morning()), Pressed::Nothing);
+    assert_eq!(hq.key("g", morning()), Pressed::Waits);
+    assert_eq!(hq.key("i", morning() + NEXT_KEY_WITHIN), filter);
+    assert_eq!(hq.key("i", morning()), Pressed::Nothing, "G is used up");
+
+    assert_eq!(hq.key("g", morning()), Pressed::Waits);
+    let next = Pressed::Runs(Command::Inbox(InboxCommand::NextRow));
+    assert_eq!(hq.key("j", morning()), next, "a key that G does not begin");
+
+    assert_eq!(hq.key("g", morning()), Pressed::Waits);
+    assert_eq!(hq.key("i", noon()), Pressed::Nothing, "it is long ago");
+
+    press(&mut hq, "/");
+    assert_eq!(hq.key("g", morning()), Pressed::Nothing, "it is text");
+}
+
+#[test]
+fn the_list_can_be_hidden_and_still_be_gone_through() {
+    let mut hq = over_the_fixtures();
+    let before = open(&hq);
+    press(&mut hq, "\\");
+    assert_eq!(hq.view().list, Panel::Hidden);
+    hq.handle(
+        Input::Command(Command::Inbox(InboxCommand::NextWorkspace)),
+        morning(),
+    );
+    let at = |hq: &Hq| {
+        let mut tiles = hq.view().inbox.groups.iter().flat_map(|it| it.tiles());
+        tiles.find(|tile| tile.selected).map(|tile| tile.id.clone())
+    };
+    assert_ne!(at(&hq), Some(before));
+    press(&mut hq, "/");
+    assert_eq!(hq.view().list, Panel::Shown);
 }
 
 /// The first message of the stream of `change`, unread, with its pull request at `pushed` and a checkout at `local`.
@@ -697,7 +900,7 @@ fn counting_what_is_here_follows_both_streams_again_with_it_and_keeps_the_settin
         change: ChangeOptions::default(),
     };
     let started = Hq::with_settings(settings);
-    assert_eq!(started.view().inbox.display.options, settings.display);
+    assert_eq!(started.view().inbox.display, settings.display);
 }
 
 #[test]
@@ -849,19 +1052,18 @@ fn press(hq: &mut Hq, key: &str) -> Vec<Effect> {
 }
 
 #[test]
-fn escape_closes_a_menu_and_the_search_before_it_dismisses_a_toast() {
+fn escape_closes_what_is_open_and_the_search_before_it_dismisses_a_toast() {
     let (mut hq, _) = with_a_refusal();
     assert_eq!(hq.focus(), Focus::Commands, "a toast takes no keys");
 
     press(&mut hq, "u");
     press(&mut hq, "escape");
-    assert_eq!(hq.view().inbox.not_adopted, None);
+    assert_eq!(hq.view().palette, None);
     assert_eq!(hq.view().toasts.len(), 1);
 
-    let options = Command::Inbox(InboxCommand::ToggleDisplayOptions);
-    hq.handle(Input::Command(options), morning());
+    press(&mut hq, "?");
     press(&mut hq, "escape");
-    assert!(!hq.view().inbox.display.open);
+    assert_eq!(hq.view().keys, None);
     assert_eq!(hq.view().toasts.len(), 1);
 
     press(&mut hq, "/");
@@ -889,7 +1091,6 @@ fn the_button_of_a_refusal_copies_its_command_and_a_second_refusal_takes_its_pla
     );
 
     let again = InboxCommand::ChooseWorktree { row: row.clone() };
-    press(&mut hq, "u");
     hq.handle(Input::Command(Command::Inbox(again)), morning());
     assert_eq!(hq.view().toasts, [], "it is tried again");
     refuse(&mut hq, &row);

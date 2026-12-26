@@ -8,7 +8,6 @@ use komrade_review_api::{Adoption, Group, Inbox, Row};
 
 use crate::arrange::{self, Attached, Sessions, is_unread};
 use crate::tiles;
-use crate::view::WorktreeLine;
 
 /// The inbox without the worktrees that are behind a line, and those by their group.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -17,6 +16,17 @@ pub(crate) struct Apart {
     behind: BTreeMap<String, Vec<Row>>,
     /// The row that stays only because it is selected.
     kept: Option<String>,
+}
+
+/// What a worktree behind a line is called.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WorktreeLine {
+    pub(crate) row: RowId,
+    /// Its name with the folders it is in: `0.19/fix_retry`.
+    pub(crate) name: String,
+    /// The branch it has checked out, when its name does not say it.
+    pub(crate) branch: Option<String>,
+    pub(crate) unread: bool,
 }
 
 /// A worktree behind the line of its factory.
@@ -65,6 +75,15 @@ impl Apart {
     /// How many worktrees are behind the line of `group`.
     pub(crate) fn count(&self, group: &str) -> usize {
         self.behind.get(group).map_or(0, Vec::len)
+    }
+
+    /// The worktree of `row`, when it is behind a line.
+    pub(crate) fn worktree(&self, row: &str) -> Option<Worktree> {
+        let mut behind = self.behind.iter();
+        behind.find_map(|(group, rows)| {
+            let row = rows.iter().find(|it| it.id == row)?;
+            worktree(self.inbox.group(group)?, row)
+        })
     }
 
     /// The worktrees behind the line of `group` that have every one of `words`, as a search of the inbox reads a row,
@@ -123,7 +142,6 @@ fn worktree(group: &Group, row: &Row) -> Option<Worktree> {
                 .filter(|branch| *branch != row.title)
                 .map(str::to_owned),
             unread: is_unread(row),
-            adopting: false,
         },
         directory: row.worktree()?.to_owned(),
     })

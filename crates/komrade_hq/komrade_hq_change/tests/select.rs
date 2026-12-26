@@ -9,7 +9,7 @@ use komrade_hq_change::{
     Code, CodePoint, CodeZoom, DiffScope, DiffStyle, FilesView, Gesture, Part, Press, Side,
     Subject, fixtures,
 };
-use komrade_hq_shell::{ChangeRef, FilePath, Focus, RowId, SelectedBy};
+use komrade_hq_shell::{ChangeRef, FilePath, RowId, SelectedBy};
 
 const ROW: &str = "worktree:/work/acme/widgets/greeting";
 
@@ -309,10 +309,8 @@ fn a_press_alone_selects_nothing_and_nothing_is_copied() {
 fn copying_is_offered_while_something_is_selected() {
     let mut change = the_greeting(DiffStyle::Unified);
     let offers_copy = |change: &ChangeState| {
-        change
-            .hints(Focus::Commands)
-            .iter()
-            .any(|hint| hint.keys == ["⌘C"])
+        let mut commands = change.commands().into_iter();
+        commands.any(|offer| offer.right == "⌘C")
     };
 
     assert!(!offers_copy(&change));

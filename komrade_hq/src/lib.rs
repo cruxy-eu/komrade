@@ -12,18 +12,20 @@
 //! | [`hq`] | The app as one state: the shell and every feature, and the one place that routes their events. |
 //! | [`follow`] | The tasks that follow the live stream of review and send its operations. |
 //! | [`settings`] | The settings of the app, as it keeps them in `hq.toml`. |
-//! | `window`, `parts` | The window, its title bar and its hints, on macOS. |
+//! | [`recent`] | The workspaces that I opened last, as the app keeps them. |
+//! | `window`, `parts` | The window, its title bar, the command palette and the list of every key, on macOS. |
 //! | `draw` | The window drawn into an image with nothing on the screen, on macOS, behind the feature `screenshot`. |
 //!
 //! # IO
 //!
 //! This crate is part of the IO edge: it opens a window, and reaches the daemon's Unix socket on a Tokio runtime
-//! of its own thread. [`hq`] and [`settings`] are sans-IO.
+//! of its own thread. [`hq`], [`recent`] and [`settings`] are sans-IO.
 
 #[cfg(all(target_os = "macos", feature = "screenshot"))]
 mod draw;
 pub mod follow;
 pub mod hq;
+pub mod recent;
 pub mod settings;
 
 #[cfg(target_os = "macos")]
@@ -75,7 +77,7 @@ mod app {
     const SMALLEST_WIDTH: f32 = 720.;
     const SMALLEST_HEIGHT: f32 = 400.;
 
-    /// Opens the window over `source`, with its settings kept in `kept`, and returns when the app quits.
+    /// Opens the window over `source`, with what it keeps in `kept`, and returns when the app quits.
     ///
     /// # Errors
     ///

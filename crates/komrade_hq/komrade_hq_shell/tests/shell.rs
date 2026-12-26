@@ -1,8 +1,9 @@
 //! The shell, driven as the app drives it: what happens to the window and its streams in, effects out.
 
 use komrade_hq_shell::{
-    ChangeRef, Connection, Focus, KEYMAP, REFRESH_SHOWN_FOR, Refreshing, Refusal, Screen, Shell,
-    ShellCommand, ShellEffect, ShellInput, Stream, Timestamp, UnreadCounts, command_for,
+    COMMANDS, ChangeRef, Connection, Focus, NEXT_KEY_WITHIN, Offer, Over, Page, PaletteCommand,
+    Panel, REFRESH_SHOWN_FOR, Refreshing, Refusal, Screen, Shell, ShellCommand, ShellEffect,
+    ShellInput, Stream, Symbol, Then, Timestamp, UnreadCounts, command_for,
 };
 
 fn morning() -> Timestamp {
@@ -121,15 +122,15 @@ const REFRESH: ShellInput = ShellInput::Command(ShellCommand::Refresh);
 #[test]
 fn command_r_refreshes_in_the_window_and_in_a_text_field() {
     assert_eq!(
-        command_for(&KEYMAP, "cmd-r", Focus::Commands),
+        command_for(COMMANDS, "cmd-r", Focus::Commands),
         Some(ShellCommand::Refresh)
     );
     assert_eq!(
-        command_for(&KEYMAP, "cmd-r", Focus::Text),
+        command_for(COMMANDS, "cmd-r", Focus::Text),
         Some(ShellCommand::Refresh)
     );
     assert_eq!(
-        command_for(&KEYMAP, "r", Focus::Commands),
+        command_for(COMMANDS, "r", Focus::Commands),
         None,
         "R alone is the seen mark"
     );
@@ -195,16 +196,6 @@ fn a_refresh_is_not_waited_for_once_the_inbox_stream_ends() {
     shell.handle(ShellInput::Ended(Stream::Inbox), morning());
 
     assert_eq!(shell.refreshing(morning()), Refreshing::Idle);
-}
-
-#[test]
-fn the_refresh_key_is_hinted_while_the_keys_are_in_the_window() {
-    let mut shell = Shell::new();
-    let keys: Vec<_> = shell.hints().iter().map(|hint| hint.keys).collect();
-    assert_eq!(keys, [&["⌘R"]]);
-
-    shell.handle(ShellInput::Focused(Focus::Text), morning());
-    assert_eq!(shell.hints(), []);
 }
 
 #[test]
@@ -333,16 +324,137 @@ fn a_window_starts_on_the_head_its_settings_count() {
     );
 }
 
+/// What a feature offers, one line for each title.
+fn offers(titles: &[&str]) -> Vec<Offer<String>> {
+    let offer = |title: &&str| Offer {
+        id: (*title).to_owned(),
+        under: "Places",
+        symbol: Symbol::Workspace,
+        title: (*title).to_owned(),
+        beside: String::new(),
+        right: String::new(),
+        mark: None,
+        words: String::new(),
+        command: (*title).to_owned(),
+        then: if *title == "setting" {
+            Then::Stays
+        } else {
+            Then::Closes
+        },
+    };
+    titles.iter().map(offer).collect()
+}
+
+const OPEN: ShellInput = ShellInput::Command(ShellCommand::Open(Page::EVERYTHING));
+
 #[test]
-fn a_menu_that_closes_gives_the_keys_back_to_where_they_were() {
+fn the_palette_takes_the_keys_and_gives_them_back_to_where_they_were() {
     for beneath in [Focus::Commands, Focus::Text] {
         let mut shell = Shell::new();
         shell.handle(ShellInput::Focused(beneath), morning());
-        shell.handle(ShellInput::Focused(Focus::Menu), morning());
+        assert_eq!(
+            shell.command_for("cmd-k"),
+            Some(ShellCommand::Open(Page::EVERYTHING))
+        );
+        shell.handle(OPEN, morning());
         assert_eq!(shell.focus(), Focus::Menu);
-        assert_eq!(shell.hints(), []);
 
-        shell.handle(ShellInput::MenuLeft, morning());
+        let shown = shell.palette_over(offers(&["one"])).expect("it is open");
+        assert_eq!(shell.in_the_palette(PaletteCommand::Close, &shown), None);
         assert_eq!(shell.focus(), beneath);
+        assert_eq!(shell.palette_over(offers(&["one"])), None);
     }
+}
+
+#[test]
+fn a_line_that_i_choose_closes_the_palette_and_a_setting_leaves_it_open() {
+    let mut shell = Shell::new();
+    shell.handle(OPEN, morning());
+
+    let shown = shell.palette_over(offers(&["setting", "one"])).unwrap();
+    let chosen = shell.in_the_palette(PaletteCommand::Choose, &shown);
+    assert_eq!(chosen.as_deref(), Some("setting"));
+    assert_eq!(shell.focus(), Focus::Menu);
+
+    shell.in_the_palette(PaletteCommand::Next, &shown);
+    let shown = shell.palette_over(offers(&["setting", "one"])).unwrap();
+    let chosen = shell.in_the_palette(PaletteCommand::Choose, &shown);
+    assert_eq!(chosen.as_deref(), Some("one"));
+    assert_eq!(shell.over(), &Over::Nothing);
+}
+
+#[test]
+fn a_page_with_nothing_left_in_it_closes_and_one_whose_search_finds_nothing_does_not() {
+    let mut shell = Shell::new();
+    let open = ShellInput::Open {
+        page: Page::DISPLAY_OPTIONS,
+        query: "nothing like it".to_owned(),
+    };
+    shell.handle(open, morning());
+    let shown = shell.palette_over(offers(&["one"])).expect("it is open");
+    assert_eq!(shown.lines, []);
+    assert_eq!(shown.query, "nothing like it");
+
+    assert_eq!(shell.palette_over::<String>(Vec::new()), None);
+    assert_eq!(shell.focus(), Focus::Commands);
+}
+
+#[test]
+fn the_list_of_every_key_closes_by_its_key_and_by_escape_and_the_palette_takes_its_place() {
+    for key in ["?", "escape"] {
+        let mut shell = Shell::new();
+        shell.handle(ShellInput::Command(ShellCommand::ToggleKeys), morning());
+        assert_eq!(shell.over(), &Over::Keys);
+        assert_eq!(shell.command_for("cmd-r"), None, "it has the keys");
+        let command = shell.command_for(key).expect("a key that closes it");
+        shell.handle(ShellInput::Command(command), morning());
+        assert_eq!(shell.over(), &Over::Nothing);
+        assert_eq!(shell.focus(), Focus::Commands);
+    }
+
+    let mut shell = Shell::new();
+    shell.handle(ShellInput::Command(ShellCommand::ToggleKeys), morning());
+    let palette = shell.command_for("cmd-k").expect("it opens the palette");
+    shell.handle(ShellInput::Command(palette), morning());
+    let shown = shell.palette_over(offers(&["one"])).expect("it is open");
+    shell.in_the_palette(PaletteCommand::Close, &shown);
+    assert_eq!(shell.focus(), Focus::Commands);
+}
+
+#[test]
+fn the_list_is_hidden_and_shown_by_its_key_and_a_search_shows_it_again() {
+    let mut shell = Shell::new();
+    assert_eq!(shell.list(), Panel::Shown);
+    let toggle = shell.command_for("\\").expect("a key of the list");
+    shell.handle(ShellInput::Command(toggle), morning());
+    assert_eq!(shell.list(), Panel::Hidden);
+
+    shell.handle(ShellInput::Focused(Focus::Text), morning());
+    assert_eq!(shell.list(), Panel::Shown);
+}
+
+#[test]
+fn a_first_key_waits_a_moment_for_the_next_one_and_is_told_once() {
+    let mut shell = Shell::new();
+    shell.wait_after("g", morning());
+    let in_time = morning() + NEXT_KEY_WITHIN;
+    assert_eq!(shell.first_key(in_time).as_deref(), Some("g"));
+    assert_eq!(shell.first_key(in_time), None);
+
+    shell.wait_after("g", morning());
+    let too_late = in_time + chrono::TimeDelta::milliseconds(1);
+    assert_eq!(shell.first_key(too_late), None);
+}
+
+#[test]
+fn a_refresh_that_nobody_answers_wakes_the_window_when_it_is_over() {
+    let mut shell = live();
+    assert_eq!(shell.wakes_at(), None);
+    shell.handle(REFRESH, morning());
+    let over = morning() + REFRESH_SHOWN_FOR;
+    assert_eq!(shell.wakes_at(), Some(over));
+
+    shell.handle(ShellInput::TimePassed, over);
+    assert_eq!(shell.wakes_at(), None);
+    assert_eq!(shell.refreshing(over), Refreshing::Idle);
 }
