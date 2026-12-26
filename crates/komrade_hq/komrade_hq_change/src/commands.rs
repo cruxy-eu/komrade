@@ -19,7 +19,6 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
     )
     .with_symbol(Symbol::File)
     .with_keys("⌘1", &["cmd-1"]),
-    // ⌘+ is ⌘= on a keyboard that has + over =, and reaches the app as either, with or without its shift.
     Named::new(
         "Collapse or expand the file",
         Group::Changes,
@@ -53,6 +52,7 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
         |change: &ChangeState| files(change).is_some(),
     )
     .with_symbol(Symbol::Columns),
+    // ⌘+ is ⌘= on a keyboard that has + over =, and reaches the app as either, with or without its shift.
     Named::new(
         "Larger text",
         Group::Window,

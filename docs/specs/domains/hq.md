@@ -722,6 +722,8 @@ The bindings are fixed in the first version.
   `P` is free.
 - **A key is the character that it types**, wherever a keyboard has it: `\` is behind `⌥` on a French and a German one, and so are `⌘[` and `⌘]`.
   A digit with `⌘` is the key at its place in the row of digits, also where that row types the digits with `⇧`.
+- **A key that I hold goes on only when its command goes one further**, as `J`, `⌘]` and `↓` do.
+  Any other command runs once, and the key does nothing more until I press it again.
 - *Assumed*: **`G` waits a little more than a second for the `I` after it.**
 - **`T` does not open my terminal any more**, from [step A7](../plan.md#a7-the-terminal-in-hq) on.
   "Open in my terminal" is a command of the palette and of the [menu of a session](#the-tabs-of-a-workspace), and has no key then.

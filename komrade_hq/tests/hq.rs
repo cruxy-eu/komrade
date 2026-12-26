@@ -800,6 +800,54 @@ fn g_and_then_i_filters_the_list_when_they_follow_each_other_closely() {
 }
 
 #[test]
+fn a_key_that_i_hold_runs_its_command_again_only_when_that_goes_one_further() {
+    let mut hq = over_the_fixtures();
+    for key in ["j", "up", "cmd-]", "cmd-["] {
+        let pressed = hq.key(key, morning());
+        assert!(matches!(pressed, Pressed::Runs(_)), "{key}");
+        assert_eq!(hq.held(key), pressed);
+    }
+    for key in ["space", "x", "\\", "cmd-r", "alt-a", "cmd-+", "?", "cmd-k"] {
+        assert!(matches!(hq.key(key, morning()), Pressed::Runs(_)), "{key}");
+        assert_eq!(hq.held(key), Pressed::Done, "{key}");
+    }
+    assert_eq!(hq.key("g", morning()), Pressed::Waits);
+    assert_eq!(hq.held("g"), Pressed::Done);
+
+    // What the key brought up does not get it: a field would have it as text.
+    press_and_hold(&mut hq, "/");
+    assert_eq!(hq.focus(), Focus::Text);
+    assert_eq!(hq.held("/"), Pressed::Done);
+    assert_eq!(hq.key("a", morning()), Pressed::Nothing, "it is text");
+    assert_eq!(hq.held("a"), Pressed::Nothing, "and more of it");
+
+    press_and_hold(&mut hq, "cmd-k");
+    let at = |hq: &Hq| hq.view().palette.map(|palette| palette.at);
+    assert_eq!(at(&hq), Some(Some(0)));
+    let down = hq.key("down", morning());
+    assert_eq!(hq.held("down"), down);
+    assert!(matches!(hq.key("enter", morning()), Pressed::Runs(_)));
+    assert_eq!(hq.held("enter"), Pressed::Done);
+    press_and_hold(&mut hq, "escape");
+    assert_eq!(at(&hq), None);
+    assert!(hq.view().inbox.search.is_some(), "it is behind the palette");
+}
+
+/// Presses `key` as the window does, and holds it down until it came once more.
+fn press_and_hold(hq: &mut Hq, key: &str) {
+    let pressed = hq.key(key, morning());
+    run(hq, pressed);
+    let held = hq.held(key);
+    run(hq, held);
+}
+
+fn run(hq: &mut Hq, pressed: Pressed) {
+    if let Pressed::Runs(command) = pressed {
+        hq.handle(Input::Command(command), morning());
+    }
+}
+
+#[test]
 fn the_list_can_be_hidden_and_still_be_gone_through() {
     let mut hq = over_the_fixtures();
     let before = open(&hq);

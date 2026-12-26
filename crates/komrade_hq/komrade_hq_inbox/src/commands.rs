@@ -31,7 +31,8 @@ pub const COMMANDS: &[Named<InboxCommand, InboxState>] = &[
         InboxCommand::NextRow,
         lists_something,
     )
-    .with_keys("J ↓", &["j", "down"]),
+    .with_keys("J ↓", &["j", "down"])
+    .repeating(),
     Named::new(
         "Previous in the list",
         Group::GoTo,
@@ -39,7 +40,8 @@ pub const COMMANDS: &[Named<InboxCommand, InboxState>] = &[
         InboxCommand::PreviousRow,
         lists_something,
     )
-    .with_keys("K ↑", &["k", "up"]),
+    .with_keys("K ↑", &["k", "up"])
+    .repeating(),
     Named::new(
         "Next workspace",
         Group::GoTo,
@@ -47,7 +49,8 @@ pub const COMMANDS: &[Named<InboxCommand, InboxState>] = &[
         InboxCommand::NextWorkspace,
         lists_something,
     )
-    .with_keys("⌘]", &["cmd-]"]),
+    .with_keys("⌘]", &["cmd-]"])
+    .repeating(),
     Named::new(
         "Previous workspace",
         Group::GoTo,
@@ -55,7 +58,8 @@ pub const COMMANDS: &[Named<InboxCommand, InboxState>] = &[
         InboxCommand::PreviousWorkspace,
         lists_something,
     )
-    .with_keys("⌘[", &["cmd-["]),
+    .with_keys("⌘[", &["cmd-["])
+    .repeating(),
     Named::new(
         "Fold the heading, or list what is left out",
         Group::GoTo,

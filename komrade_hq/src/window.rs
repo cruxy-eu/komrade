@@ -454,20 +454,21 @@ impl HqWindow {
     /// Does what `key` does now. A key that nobody wants goes on to whoever is around the window.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let now = Utc::now();
-        let mut pressed = self
-            .hq
-            .key(&event.keystroke.unparse(OperatingSystem::Mac), now);
-        if matches!(pressed, Pressed::Nothing) {
-            for name in other_names(&event.keystroke) {
-                pressed = self.hq.key(&name, now);
-                if !matches!(pressed, Pressed::Nothing) {
-                    break;
-                }
+        let mut pressed = Pressed::Nothing;
+        let name = event.keystroke.unparse(OperatingSystem::Mac);
+        for name in std::iter::once(name).chain(other_names(&event.keystroke)) {
+            pressed = if event.is_held {
+                self.hq.held(&name)
+            } else {
+                self.hq.key(&name, now)
+            };
+            if matches!(pressed, Pressed::Runs(_) | Pressed::Waits) {
+                break;
             }
         }
         match pressed {
             Pressed::Runs(command) => self.command(command, window, cx),
-            Pressed::Waits => {}
+            Pressed::Waits | Pressed::Done => {}
             Pressed::Nothing => return,
         }
         cx.stop_propagation();
@@ -813,6 +814,51 @@ mod tests {
             let palette = hq.hq.view().palette.expect("it is open");
             assert_eq!(palette.query, "el");
         });
+    }
+
+    /// Presses `key`, and holds it down until it came twice more.
+    fn hold(key: &'static str, cx: &mut VisualTestContext) {
+        cx.simulate_keystrokes(key);
+        for _ in 0..2 {
+            cx.simulate_event(KeyDownEvent {
+                keystroke: Keystroke::parse(key).expect("it is a keystroke"),
+                is_held: true,
+                prefer_character_input: false,
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn a_key_that_is_held_goes_on_only_when_it_moves(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        let open = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| hq.read(cx).hq.view().inbox.open.clone())
+        };
+        let palette = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let shown = hq.read(cx).hq.view().palette?;
+                Some((shown.query.clone(), shown.at))
+            })
+        };
+        let search = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| hq.read(cx).hq.view().inbox.search.clone())
+        };
+        cx.simulate_keystrokes("j j j");
+        let after_three = open(&mut cx);
+        cx.simulate_keystrokes("k k k");
+        hold("j", &mut cx);
+        assert_eq!(open(&mut cx), after_three);
+
+        cx.simulate_keystrokes("/");
+        let searching = search(&mut cx);
+        assert!(searching.is_some());
+        hold("cmd-k", &mut cx);
+        assert_eq!(palette(&mut cx), Some((String::new(), Some(0))));
+        hold("down", &mut cx);
+        assert_eq!(palette(&mut cx), Some((String::new(), Some(3))));
+        hold("escape", &mut cx);
+        assert_eq!(palette(&mut cx), None);
+        assert_eq!(search(&mut cx), searching, "the search behind it goes on");
     }
 
     #[gpui::test]

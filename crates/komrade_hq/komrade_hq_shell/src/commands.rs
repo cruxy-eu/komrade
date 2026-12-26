@@ -45,6 +45,14 @@ enum Reach {
     Fields,
 }
 
+/// What a key does while I hold it down, after it ran its command once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WhenHeld {
+    Nothing,
+    /// It runs the command again and again.
+    Repeats,
+}
+
 /// A command `C` of a feature whose state is `S`, with its name and its keys.
 #[derive(Debug, Clone, Copy)]
 pub struct Named<C, S> {
@@ -60,6 +68,7 @@ pub struct Named<C, S> {
     /// `g i`.
     pub keys: &'static [&'static str],
     reach: Reach,
+    when_held: WhenHeld,
     pub command: C,
     /// Whether it can be done now. The palette offers it only then.
     pub when: fn(&S) -> bool,
@@ -82,6 +91,7 @@ impl<C, S> Named<C, S> {
             caps: "",
             keys: &[],
             reach: Reach::Window,
+            when_held: WhenHeld::Nothing,
             command,
             when,
         }
@@ -106,6 +116,12 @@ impl<C, S> Named<C, S> {
         self
     }
 
+    /// The same, going on for as long as I hold its key: a command that goes one further each time.
+    pub const fn repeating(mut self) -> Self {
+        self.when_held = WhenHeld::Repeats;
+        self
+    }
+
     /// Whether its keys work while the keys are at `focus`.
     pub fn works_at(&self, focus: Focus) -> bool {
         match focus {
@@ -122,6 +138,13 @@ pub fn command_for<C: Clone, S>(commands: &[Named<C, S>], key: &str, focus: Focu
         .iter()
         .find(|named| named.works_at(focus) && named.keys.contains(&key))
         .map(|named| named.command.clone())
+}
+
+/// Whether `command` is one of `commands` that goes on while I hold its key.
+pub fn repeats<C: PartialEq, S>(commands: &[Named<C, S>], command: &C) -> bool {
+    commands
+        .iter()
+        .any(|named| named.when_held == WhenHeld::Repeats && named.command == *command)
 }
 
 /// Whether `key` is the first of two that run one of `commands` when they are pressed one after the other.
@@ -183,7 +206,8 @@ mod tests {
         Named::new("Next", Group::GoTo, Kind::Moves, "next", |things| {
             *things > 0
         })
-        .with_keys("J ↓", &["j", "down"]),
+        .with_keys("J ↓", &["j", "down"])
+        .repeating(),
         Named::new("Filter", Group::GoTo, Kind::Often, "filter", |_| true)
             .with_keys("G I", &["g i"]),
         Named::new("Refresh", Group::Window, Kind::Acts, "refresh", |_| true)
@@ -205,6 +229,13 @@ mod tests {
         );
         assert_eq!(command_for(&COMMANDS, "cmd-r", Focus::Menu), None);
         assert_eq!(command_for(&COMMANDS, "q", Focus::Commands), None);
+    }
+
+    #[test]
+    fn only_a_command_that_says_so_goes_on_while_its_key_is_held() {
+        assert!(repeats(&COMMANDS, &"next"));
+        assert!(!repeats(&COMMANDS, &"filter"));
+        assert!(!repeats(&COMMANDS, &"no command"));
     }
 
     #[test]

@@ -17,7 +17,7 @@ use komrade_hq_shell::{
     ChangeRef, Connection, Focus, KeyLine, Offer, Over, PALETTE_KEYS, Page, PaletteCommand,
     PaletteView, Panel, Refreshing, Refusal, RowId, SelectedBy, Shell, ShellCommand, ShellEffect,
     ShellInput, ShownToast, Stream, Timestamp, UnreadCounts, bound_to, command_for, is_a_first_key,
-    key_lines, offered,
+    key_lines, offered, repeats,
 };
 use komrade_kernel::SessionId;
 
@@ -88,7 +88,19 @@ pub enum Pressed {
     Runs(Command),
     /// It is the first of two, and does something with the next one.
     Waits,
+    /// I hold it down, and it did what it does when I pressed it.
+    Done,
     Nothing,
+}
+
+/// Who took the key that I pressed last. While I hold it down, it is theirs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum LastKey {
+    /// The app: it ran a command, or waits for the next key.
+    Taken,
+    /// Nobody here: it is text, or a key of whoever is around the window.
+    #[default]
+    Left,
 }
 
 /// The caption of the workspaces that I opened last, in the palette.
@@ -250,6 +262,7 @@ pub struct Hq {
     opening: Opening,
     /// What the window shows of the palette, while it is open.
     palette: Option<PaletteView<Command>>,
+    last_key: LastKey,
 }
 
 impl Hq {
@@ -269,6 +282,7 @@ impl Hq {
             change,
             opening: Opening::default(),
             palette: None,
+            last_key: LastKey::default(),
         }
     }
 
@@ -522,6 +536,28 @@ impl Hq {
 
     /// What `key` does when I press it at `now`: alone, or after the one I pressed just before it.
     pub fn key(&mut self, key: &str, now: Timestamp) -> Pressed {
+        let pressed = self.pressed(key, now);
+        self.last_key = match pressed {
+            Pressed::Nothing => LastKey::Left,
+            Pressed::Runs(_) | Pressed::Waits | Pressed::Done => LastKey::Taken,
+        };
+        pressed
+    }
+
+    /// What `key` does each time that it comes again because I hold it down. A command that goes one further goes on.
+    /// Any other was done when I pressed the key, which does nothing more: it types nothing, and reaches nothing that
+    /// its own command brought up.
+    pub fn held(&self, key: &str) -> Pressed {
+        if self.last_key == LastKey::Left {
+            return Pressed::Nothing;
+        }
+        match self.command_for(key) {
+            Some(command) if repeats_when_held(&command) => Pressed::Runs(command),
+            Some(_) | None => Pressed::Done,
+        }
+    }
+
+    fn pressed(&mut self, key: &str, now: Timestamp) -> Pressed {
         let both = self
             .shell
             .first_key(now)
@@ -562,6 +598,16 @@ impl Hq {
     /// Where the keys go now.
     pub fn focus(&self) -> Focus {
         self.shell.focus()
+    }
+}
+
+/// Whether `command` goes on while I hold its key.
+fn repeats_when_held(command: &Command) -> bool {
+    match command {
+        Command::Shell(command) => repeats(komrade_hq_shell::COMMANDS, command),
+        Command::Inbox(command) => repeats(komrade_hq_inbox::COMMANDS, command),
+        Command::Change(command) => repeats(komrade_hq_change::COMMANDS, command),
+        Command::Palette(command) => command.repeats(),
     }
 }
 

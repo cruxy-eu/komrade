@@ -145,6 +145,13 @@ pub enum PaletteCommand {
     Close,
 }
 
+impl PaletteCommand {
+    /// Whether it goes on while I hold its key.
+    pub fn repeats(&self) -> bool {
+        matches!(self, Self::Next | Self::Previous)
+    }
+}
+
 /// Every key of the palette.
 pub const PALETTE_KEYS: [Binding<PaletteCommand>; 5] = [
     Binding {

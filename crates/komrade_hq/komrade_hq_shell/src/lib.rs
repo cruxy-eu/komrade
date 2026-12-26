@@ -45,7 +45,9 @@ mod shell;
 mod toasts;
 pub mod words;
 
-pub use commands::{Group, KeyLine, Kind, Named, command_for, is_a_first_key, key_lines, offered};
+pub use commands::{
+    Group, KeyLine, Kind, Named, command_for, is_a_first_key, key_lines, offered, repeats,
+};
 pub use keymap::{Binding, Focus, bound_to};
 pub use names::{ChangeRef, FilePath, PullRequestRef, RowId};
 pub use palette::{
