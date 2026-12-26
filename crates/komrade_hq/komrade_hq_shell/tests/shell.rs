@@ -21,16 +21,44 @@ fn live() -> Shell {
 }
 
 #[test]
-fn a_window_that_opens_follows_the_inbox_and_heard_nothing_yet() {
+fn a_window_that_opens_follows_the_inbox_and_the_sessions_and_heard_nothing_yet() {
     let mut shell = Shell::new();
 
     let effects = shell.handle(ShellInput::WindowOpened, morning());
 
-    assert_eq!(effects, [ShellEffect::Follow(Stream::Inbox)]);
+    let streams = [Stream::Inbox, Stream::Sessions];
+    assert_eq!(effects, streams.map(ShellEffect::Follow));
     assert_eq!(shell.connection(Stream::Inbox), Connection::Connecting);
     assert_eq!(shell.heard_at(Stream::Inbox), None);
     assert_eq!(shell.front(), Screen::Review);
     assert_eq!(shell.focus(), Focus::Commands);
+}
+
+#[test]
+fn the_stream_of_the_sessions_stands_by_itself_and_is_followed_again_when_it_ends() {
+    let mut shell = live();
+    shell.handle(REFRESH, morning());
+
+    let not_served = ShellInput::Refused {
+        stream: Stream::Sessions,
+        refusal: Refusal::NotServed,
+    };
+    assert_eq!(shell.handle(not_served, morning()), []);
+    assert_eq!(shell.connection(Stream::Sessions), Connection::NotServed);
+    assert_eq!(shell.connection(Stream::Inbox), Connection::Live);
+    assert_eq!(
+        shell.refreshing(morning()),
+        Refreshing::Asking,
+        "review was asked, and not the sessions"
+    );
+
+    shell.handle(ShellInput::Heard(Stream::Sessions), noon());
+    assert_eq!(shell.connection(Stream::Sessions), Connection::Live);
+    assert_eq!(shell.heard_at(Stream::Inbox), Some(morning()));
+
+    let ended = shell.handle(ShellInput::Ended(Stream::Sessions), noon());
+    assert_eq!(ended, [ShellEffect::Follow(Stream::Sessions)]);
+    assert_eq!(shell.connection(Stream::Sessions), Connection::Connecting);
 }
 
 #[test]

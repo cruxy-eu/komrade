@@ -23,6 +23,8 @@ pub enum Screen {
 pub enum Stream {
     /// The inbox of review.
     Inbox,
+    /// The sessions of the machine.
+    Sessions,
     /// The change that the window looks at: the one that the selected row names.
     /// It is followed for as long as the window looks at that change, and another one after it.
     Change,
@@ -185,6 +187,7 @@ pub struct Shell {
     /// Where the keys go back to when the menu that has them closes.
     beneath: Focus,
     inbox: Followed,
+    sessions: Followed,
     /// The change that the window looks at, and how its stream stands.
     looking: Option<ChangeRef>,
     change: Followed,
@@ -215,6 +218,7 @@ impl Shell {
             focus: Focus::Commands,
             beneath: Focus::Commands,
             inbox: OPENING,
+            sessions: OPENING,
             looking: None,
             change: OPENING,
             counting: UnreadCounts::default(),
@@ -251,7 +255,10 @@ impl Shell {
                     .into_iter()
                     .collect()
             }
-            ShellInput::WindowOpened => vec![ShellEffect::Follow(Stream::Inbox)],
+            ShellInput::WindowOpened => vec![
+                ShellEffect::Follow(Stream::Inbox),
+                ShellEffect::Follow(Stream::Sessions),
+            ],
             ShellInput::WindowActivated | ShellInput::Command(ShellCommand::Refresh) => {
                 self.refresh(now)
             }
@@ -280,6 +287,10 @@ impl Shell {
                 self.refresh_asked = None;
                 self.inbox.connection = Connection::Connecting;
                 vec![ShellEffect::Follow(Stream::Inbox)]
+            }
+            ShellInput::Ended(Stream::Sessions) => {
+                self.sessions.connection = Connection::Connecting;
+                vec![ShellEffect::Follow(Stream::Sessions)]
             }
             ShellInput::Ended(Stream::Change) => {
                 // A stream that ended while the window looks at its change is opened again.
@@ -411,6 +422,7 @@ impl Shell {
     fn followed(&self, stream: Stream) -> &Followed {
         match stream {
             Stream::Inbox => &self.inbox,
+            Stream::Sessions => &self.sessions,
             Stream::Change => &self.change,
         }
     }
@@ -418,6 +430,7 @@ impl Shell {
     fn followed_mut(&mut self, stream: Stream) -> &mut Followed {
         match stream {
             Stream::Inbox => &mut self.inbox,
+            Stream::Sessions => &mut self.sessions,
             Stream::Change => &mut self.change,
         }
     }

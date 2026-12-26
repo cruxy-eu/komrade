@@ -12,9 +12,9 @@
 //! | [`ShellCommand`], [`KEYMAP`] | What I do that no feature runs, a refresh, and the keys of it. |
 //! | [`Refreshing`], [`REFRESH_SHOWN_FOR`] | Whether a refresh that was asked waits for the sources, and how long it shows so at most. |
 //! | [`Screen`] | A screen of the app. There is one. |
-//! | [`UnreadCounts`] | Which head of a change counts as unread, which both streams are followed with. |
+//! | [`UnreadCounts`] | Which head of a change counts as unread, which the streams of review are followed with. |
 //! | [`SelectedBy`] | Whether I selected a row or the selection came to it by itself. |
-//! | [`Stream`], [`Connection`], [`Refusal`] | A live stream that the app follows, the inbox or the change that the window looks at, how it stands, and why it did not open. |
+//! | [`Stream`], [`Connection`], [`Refusal`] | A live stream that the app follows, the inbox, the sessions or the change that the window looks at, how it stands, and why it did not open. |
 //! | [`RowId`], [`ChangeRef`], [`PullRequestRef`], [`FilePath`] | What names a row, a change, a pull request and a file of a change, for whatever one feature tells another. |
 //! | [`Focus`] | Where the keys go. |
 //! | [`Binding`], [`command_for`] | One key of a feature's keymap, and the command a key runs in one. |
@@ -30,7 +30,8 @@
 //! let mut shell = Shell::new();
 //! let effects = shell.handle(ShellInput::WindowOpened, now);
 //!
-//! assert_eq!(effects, [ShellEffect::Follow(Stream::Inbox)]);
+//! let streams = [Stream::Inbox, Stream::Sessions];
+//! assert_eq!(effects, streams.map(ShellEffect::Follow));
 //! assert_eq!(shell.connection(Stream::Inbox), Connection::Connecting);
 //! ```
 
