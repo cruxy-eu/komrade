@@ -66,7 +66,7 @@ mod mac {
         #[arg(long, value_name = "HEADING", requires = "screenshot", value_parser = heading)]
         collapse: Option<komrade_hq_inbox::HeadingId>,
 
-        /// Open the menu of Display options before the window is drawn
+        /// Open Display options in the palette before the window is drawn
         #[cfg(feature = "screenshot")]
         #[arg(long, requires = "screenshot")]
         display_options: bool,
@@ -206,15 +206,16 @@ mod mac {
             use komrade_hq::hq::Command;
             use komrade_hq_change::ChangeCommand;
             use komrade_hq_inbox::InboxCommand;
+            use komrade_hq_shell::{Page, ShellCommand};
             let shown = args
                 .inbox
                 .map(|filter| Command::Inbox(InboxCommand::Show { filter }));
             let laid_out = args
                 .diff
                 .map(|style| Command::Change(ChangeCommand::LayOut { style }));
-            let menu = args
+            let options = args
                 .display_options
-                .then_some(Command::Inbox(InboxCommand::ToggleDisplayOptions));
+                .then_some(Command::Shell(ShellCommand::Open(Page::DISPLAY_OPTIONS)));
             let collapsed = args
                 .collapse
                 .map(|heading| Command::Inbox(InboxCommand::ToggleHeading { heading }));
@@ -222,7 +223,7 @@ mod mac {
                 .into_iter()
                 .chain(collapsed)
                 .chain(laid_out)
-                .chain(menu)
+                .chain(options)
                 .collect();
             let selected = args.select.into_iter().flat_map(|(from, to)| {
                 [
@@ -249,7 +250,11 @@ mod mac {
                 }
             };
         }
-        match komrade_hq::run(source, KeptIn::File(dirs.hq_settings())) {
+        let kept = KeptIn::Files {
+            settings: dirs.hq_settings(),
+            recently_opened: dirs.hq_recently_opened(),
+        };
+        match komrade_hq::run(source, kept) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("komrade_hq: {error:?}");

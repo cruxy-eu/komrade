@@ -9,7 +9,7 @@ description = "komrade HQ: the desktop app that shows what my sessions changed"
 
 # The modules that hold values and decide, and never wait: `cargo xtask sans-io` holds them to that.
 [package.metadata.komrade]
-sans_io_modules = ["hq", "settings"]
+sans_io_modules = ["hq", "recent", "settings", "typed"]
 
 [features]
 # `komrade_hq --screenshot <file>` draws the window into an image and quits, to compare it with the mockup,
@@ -62,6 +62,14 @@ komrade_hq_inbox = { workspace = true, features = ["ui"] }
 komrade_hq_theme.workspace = true
 komrade_dirs.workspace = true
 komrade_logging.workspace = true
+objc2.workspace = true
+objc2-app-kit = { workspace = true, features = [
+    "std",
+    "NSApplication",
+    "NSEvent",
+    "NSResponder",
+] }
+objc2-foundation = { workspace = true, features = ["std", "NSString"] }
 
 # The window is tested on the platform that gpui has for tests: in memory, with nothing on the screen.
 [target.'cfg(target_os = "macos")'.dev-dependencies]

@@ -1,7 +1,7 @@
 //! The window: it holds the state and the view of every feature, hands the state what happens, and draws what it
 //! shows.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -10,22 +10,25 @@ use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{
     App, ClipboardItem, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent,
-    OperatingSystem, Pixels, Render, Subscription, Task, Window, div, font, prelude::*, px,
-    relative,
+    Keystroke, OperatingSystem, Pixels, Render, Subscription, Task, Window, div, font, prelude::*,
+    px, relative,
 };
 use gpui_component::input::{InputEvent, InputState};
 use komrade_hq_change::FileTree;
 use komrade_hq_change::ui::ChangePane;
 use komrade_hq_inbox::ui::{Around, InboxPane};
-use komrade_hq_shell::{Focus, ShellCommand, ShownToast, ToastCommand, ToastTone};
+use komrade_hq_shell::{Focus, Panel, ShellCommand, ShownToast, ToastCommand, ToastTone};
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::toast::{self, Card, CardInput, OnCardInput, Tone};
 use komrade_review_client::Timestamp;
 
 use crate::follow::{Arrived, Effects};
-use crate::hq::{Command, Effect, Hq, Input, fixtures};
-use crate::parts;
+use crate::hq::{Command, Effect, Hq, Input, Pressed, fixtures};
+use crate::native_key;
+use crate::parts::{self, PalettePane};
+use crate::recent::RecentlyOpened;
 use crate::settings::Settings;
+use crate::typed::{Held, TypedKey};
 
 /// What the view of a feature runs its commands `C` through.
 type Run<C> = Rc<dyn Fn(C, &mut Window, &mut App)>;
@@ -48,11 +51,16 @@ pub(crate) enum Feed {
     FixturesAdopting(fixtures::Adopting),
 }
 
-/// Where the window keeps its settings.
+/// Where the window keeps its settings, and the workspaces that I opened last.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeptIn {
-    /// In this file, `hq.toml`: read when the window opens, and written when a setting changes.
-    File(PathBuf),
+    /// In these files: read when the window opens, and written when what they hold changes.
+    Files {
+        /// `hq.toml`, of the config directory.
+        settings: PathBuf,
+        /// The workspaces that I opened last, in the data directory.
+        recently_opened: PathBuf,
+    },
     /// Nowhere: the window starts on the defaults, and forgets what changes, as a window that is drawn into an
     /// image does.
     Nowhere,
@@ -60,45 +68,68 @@ pub enum KeptIn {
 
 impl KeptIn {
     /// The settings that are kept: the defaults when there are none, or when they cannot be read.
-    fn read(&self) -> Settings {
-        let KeptIn::File(file) = self else {
+    fn settings(&self) -> Settings {
+        let KeptIn::Files { settings, .. } = self else {
             return Settings::default();
         };
-        let text = match std::fs::read_to_string(file) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Settings::default();
-            }
-            Err(error) => {
-                tracing::warn!(file = %file.display(), "the settings cannot be read: {error}");
-                return Settings::default();
-            }
+        let read = |text: String| Settings::read(&text).map_err(|error| format!("{error:?}"));
+        read_from(settings, read)
+    }
+
+    /// The workspaces that I opened last: none when none are kept, or when they cannot be read.
+    fn recently_opened(&self) -> RecentlyOpened {
+        let KeptIn::Files {
+            recently_opened, ..
+        } = self
+        else {
+            return RecentlyOpened::default();
         };
-        Settings::read(&text).unwrap_or_else(|error| {
-            tracing::warn!(file = %file.display(), "the settings are left as they start: {error:?}");
-            Settings::default()
-        })
+        let read = |text: String| RecentlyOpened::read(&text).map_err(|error| error.to_string());
+        read_from(recently_opened, read)
     }
 
     /// Keeps `settings`, in the place of the ones that were kept.
     fn keep(&self, settings: Settings) {
-        let KeptIn::File(file) = self else {
-            return;
-        };
-        let text = match settings.write() {
-            Ok(text) => text,
-            Err(error) => {
-                tracing::warn!("the settings cannot be written: {error:?}");
-                return;
-            }
-        };
-        let written = file
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(file, text));
-        if let Err(error) = written {
-            tracing::warn!(file = %file.display(), "the settings are not kept: {error}");
+        if let KeptIn::Files { settings: file, .. } = self {
+            write_to(file, settings.write().map_err(|error| format!("{error:?}")));
         }
+    }
+
+    /// Keeps `recently`, in the place of the ones that were kept.
+    fn keep_recently_opened(&self, recently: &RecentlyOpened) {
+        if let KeptIn::Files {
+            recently_opened, ..
+        } = self
+        {
+            let text = recently.write().map_err(|error| error.to_string());
+            write_to(recently_opened, text);
+        }
+    }
+}
+
+/// What `read` makes of the text of `file`, and what the app starts with when there is no such file or it cannot be read.
+fn read_from<T: Default>(file: &Path, read: impl FnOnce(String) -> Result<T, String>) -> T {
+    let read = match std::fs::read_to_string(file) {
+        Ok(text) => read(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return T::default(),
+        Err(error) => Err(error.to_string()),
+    };
+    read.unwrap_or_else(|reason| {
+        tracing::warn!(file = %file.display(), "what is kept there is left out: {reason}");
+        T::default()
+    })
+}
+
+/// Puts `text` in `file`, and makes its directory when that is not there.
+fn write_to(file: &Path, text: Result<String, String>) {
+    let written = text.and_then(|text| {
+        file.parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(file, text))
+            .map_err(|error| error.to_string())
+    });
+    if let Err(reason) = written {
+        tracing::warn!(file = %file.display(), "nothing is kept there: {reason}");
     }
 }
 
@@ -107,7 +138,7 @@ const MINUTE: Duration = Duration::from_mins(1);
 /// The one window of the app.
 pub struct HqWindow {
     hq: Hq,
-    /// Where its settings are kept.
+    /// Where its settings and the workspaces that I opened last are kept.
     kept: KeptIn,
     /// The socket of the daemon whose review the window follows, or none over fixtures.
     socket: Option<PathBuf>,
@@ -117,6 +148,7 @@ pub struct HqWindow {
     adopting: fixtures::Adopting,
     inbox: InboxPane,
     change: ChangePane,
+    palette: PalettePane,
     focus: FocusHandle,
     /// How many columns of its font the code has room for, as the state was last told.
     columns: Option<u32>,
@@ -137,20 +169,36 @@ impl HqWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        // What I do over fixtures is made up too: it is kept nowhere.
+        let kept = match feed {
+            Feed::Review { .. } => kept,
+            _ => KeptIn::Nowhere,
+        };
         let inbox = InboxPane::new(window, cx);
-        let [search, menu] = inbox.fields();
+        let palette = PalettePane::new(window, cx);
+        let this = cx.weak_entity();
+        let holds_back = move |keystroke: &Keystroke, window: &mut Window, cx: &mut App| {
+            // A window that is gone holds nothing back.
+            this.update(cx, |this, cx| this.holds_back(keystroke, window, cx))
+                .unwrap_or(false)
+        };
         let subscriptions = vec![
-            cx.subscribe_in(search, window, Self::field_changed),
-            cx.subscribe_in(menu, window, Self::field_changed),
+            cx.subscribe_in(inbox.field(), window, Self::search_changed),
+            cx.subscribe_in(palette.field(), window, Self::palette_changed),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     this.arrive(Input::WindowActivated, Utc::now(), window, cx);
                 }
             }),
             cx.observe_window_bounds(window, Self::measure),
+            cx.intercept_keystrokes(move |event, window, cx| {
+                if holds_back(&event.keystroke, window, cx) {
+                    cx.stop_propagation();
+                }
+            }),
         ];
         let mut this = Self {
-            hq: Hq::with_settings(kept.read()),
+            hq: Hq::with_settings(kept.settings()).after(kept.recently_opened()),
             kept,
             socket: None,
             effects: None,
@@ -160,6 +208,7 @@ impl HqWindow {
             },
             inbox,
             change: ChangePane::new(),
+            palette,
             focus: cx.focus_handle(),
             columns: None,
             column: px(0.),
@@ -236,7 +285,11 @@ impl HqWindow {
             FileTree::Shown => komrade_hq_change::ui::FILES_WIDTH,
             FileTree::Hidden => 0.,
         };
-        let beside = px(komrade_hq_inbox::ui::WIDTH + tree);
+        let list = match self.hq.view().list {
+            Panel::Shown => komrade_hq_inbox::ui::WIDTH,
+            Panel::Hidden => 0.,
+        };
+        let beside = px(list + tree);
         let room = (window.viewport_size().width - beside).max(px(0.));
         // A part of a column shows no character, and a window is nowhere near `u32::MAX` columns wide.
         let columns = (room / column).floor() as u32;
@@ -252,13 +305,19 @@ impl HqWindow {
     fn arrive(&mut self, input: Input, at: Timestamp, window: &mut Window, cx: &mut Context<Self>) {
         let focus = self.hq.focus();
         let in_sight = self.inbox.in_sight(self.hq.view().inbox);
+        let row = self.hq.view().palette.map(parts::selected_row);
         let effects = self.hq.handle(input, at);
         self.inbox.keep_in_sight(&in_sight, self.hq.view().inbox);
+        // The lines above the one I am at came or went.
+        if let Some(palette) = self.hq.view().palette
+            && row != Some(parts::selected_row(palette))
+        {
+            self.palette.show_the_selected(palette);
+        }
         self.run_effects(effects, at, cx);
         // A click may have put the keys in a field that the state hears of next, so they are left alone otherwise.
         if self.hq.focus() != focus {
-            self.inbox.show(self.hq.view().inbox, window, cx);
-            self.place_the_keys(window, cx);
+            self.show(window, cx);
         }
         self.wake_in_time(window, cx);
     }
@@ -287,6 +346,7 @@ impl HqWindow {
         for effect in effects {
             match effect {
                 Effect::Keep(settings) => self.kept.keep(settings),
+                Effect::KeepRecentlyOpened(recently) => self.kept.keep_recently_opened(&recently),
                 Effect::Copy { text } => cx.write_to_clipboard(ClipboardItem::new_string(text)),
                 Effect::ShowSelected => self.inbox.show_the_selected(self.hq.view().inbox),
                 Effect::AdoptWorktree { row, .. } if self.effects.is_none() => {
@@ -315,26 +375,39 @@ impl HqWindow {
         let now = Utc::now();
         let before = self.inbox.before_a_command(self.hq.view().inbox);
         let effects = self.hq.handle(Input::Command(command), now);
+        self.inbox.scroll_after(&before, self.hq.view().inbox);
         self.run_effects(effects, now, cx);
-        // The code is as wide as the window is, less the file tree when that is shown, in its font at its zoom.
+        // The code is as wide as the window is, less the list and the file tree when they are shown, in its font at
+        // its zoom.
         self.measure(window, cx);
-        let view = self.hq.view();
-        self.inbox.scroll_after(&before, view.inbox);
-        self.inbox.show(view.inbox, window, cx);
-        self.change.show(view.change);
-        self.place_the_keys(window, cx);
+        self.change.show(self.hq.view().change);
+        self.show(window, cx);
         self.wake_in_time(window, cx);
+    }
+
+    /// Puts in the fields what the state has in them, and the keys where it has them.
+    fn show(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = self.hq.view();
+        self.inbox.show(view.inbox, window, cx);
+        if let Some(palette) = view.palette {
+            self.palette.show(palette, window, cx);
+        }
+        self.place_the_keys(window, cx);
     }
 
     /// Puts the keys where the state has them.
     fn place_the_keys(&self, window: &mut Window, cx: &mut Context<Self>) {
         let view = self.hq.view();
-        let has_the_keys = self.inbox.has_the_keys(window, cx);
         match view.focus {
-            Focus::Text | Focus::Menu if has_the_keys != Some(view.focus) => {
-                self.inbox.take_the_keys(view.focus, window, cx);
+            Focus::Text if !self.inbox.has_the_keys(window, cx) => {
+                self.inbox.take_the_keys(window, cx);
             }
-            Focus::Commands if has_the_keys.is_some() || !self.focus.is_focused(window) => {
+            Focus::Menu if view.palette.is_some() => {
+                if !self.palette.has_the_keys(window, cx) {
+                    self.palette.take_the_keys(window, cx);
+                }
+            }
+            Focus::Menu | Focus::Commands if !self.focus.is_focused(window) => {
                 window.focus(&self.focus, cx);
             }
             Focus::Text | Focus::Menu | Focus::Commands => {}
@@ -357,35 +430,80 @@ impl HqWindow {
         self.arrive(Input::Command(command), Utc::now(), window, cx);
     }
 
-    /// Runs the command of `key`, when it has one now. Returns whether it had one.
-    fn key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(command) = self.hq.command_for(key) else {
-            return false;
-        };
-        self.command(command, window, cx);
-        true
-    }
-
-    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let key = event.keystroke.unparse(OperatingSystem::Mac);
-        if self.key(&key, window, cx) {
-            cx.stop_propagation();
-        }
-    }
-
-    fn field_changed(
+    /// Whether `keystroke` goes no further, because something is open over the window: ⇥ would take the keys to what is
+    /// behind it, and a key that is pressed while they are elsewhere brings them back, and does nothing there.
+    fn holds_back(
         &mut self,
-        field: &Entity<InputState>,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.hq.focus() != Focus::Menu {
+            return false;
+        }
+        let has_the_keys = match self.hq.view().palette {
+            Some(_) => self.palette.has_the_keys(window, cx),
+            None => self.focus.is_focused(window),
+        };
+        if !has_the_keys {
+            self.place_the_keys(window, cx);
+        }
+        !has_the_keys || keystroke.key == "tab"
+    }
+
+    /// Does what `key` does now. A key that nobody wants goes on to whoever is around the window.
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let now = Utc::now();
+        let mut pressed = self
+            .hq
+            .key(&event.keystroke.unparse(OperatingSystem::Mac), now);
+        if matches!(pressed, Pressed::Nothing) {
+            for name in other_names(&event.keystroke) {
+                pressed = self.hq.key(&name, now);
+                if !matches!(pressed, Pressed::Nothing) {
+                    break;
+                }
+            }
+        }
+        match pressed {
+            Pressed::Runs(command) => self.command(command, window, cx),
+            Pressed::Waits => {}
+            Pressed::Nothing => return,
+        }
+        cx.stop_propagation();
+    }
+
+    /// The search field of the list changed, or the keys came to it or left it.
+    fn search_changed(
+        &mut self,
+        _: &Entity<InputState>,
         event: &InputEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let view = self.hq.view();
-        let command = self
-            .inbox
-            .command_of(field, event, view.inbox, view.focus, cx);
+        // Something is open over it, so I did not go there.
+        if view.focus == Focus::Menu {
+            return;
+        }
+        let command = self.inbox.command_of(event, view.inbox, view.focus, cx);
         if let Some(command) = command {
             self.command(Command::Inbox(command), window, cx);
+        }
+    }
+
+    /// The search field of the palette changed.
+    fn palette_changed(
+        &mut self,
+        _: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = self.hq.view().palette;
+        let command = shown.and_then(|shown| self.palette.command_of(event, shown, cx));
+        if let Some(command) = command {
+            self.command(Command::Palette(command), window, cx);
         }
     }
 
@@ -405,6 +523,30 @@ impl Focusable for HqWindow {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
     }
+}
+
+/// What else a command may call the key of `keystroke`, on whichever keyboard I pressed it.
+fn other_names(keystroke: &Keystroke) -> Vec<String> {
+    let modifiers = keystroke.modifiers;
+    let held = if modifiers.control || modifiers.function {
+        Held::Control
+    } else if !modifiers.platform {
+        Held::NoCommand
+    } else if modifiers.shift || modifiers.alt {
+        Held::CommandAndMore
+    } else {
+        Held::Command
+    };
+    // gpui says what a key types, but not while ⌘ is held.
+    let typed = match &keystroke.key_char {
+        Some(character) => Some(TypedKey {
+            character: Some(character.clone()),
+            digit: None,
+        }),
+        None if modifiers.platform => native_key::pressed_now(),
+        None => None,
+    };
+    typed.unwrap_or_default().names(held)
 }
 
 /// The zone of this machine now, in which the window writes a moment.
@@ -432,13 +574,8 @@ impl Render for HqWindow {
         let theme = Theme::of(cx).clone();
         let run_in_the_inbox = Self::run(Command::Inbox, cx);
         let run_in_the_change = Self::run(Command::Change, cx);
-        let this = cx.weak_entity();
-        let refresh: parts::Refresh = Rc::new(move |window, cx| {
-            // A window that is gone refreshes nothing.
-            let _ = this.update(cx, |this, cx| {
-                this.command(Command::Shell(ShellCommand::Refresh), window, cx);
-            });
-        });
+        let run_in_the_palette = Self::run(Command::Palette, cx);
+        let run_in_the_shell = Self::run(Command::Shell, cx);
         let this = cx.weak_entity();
         let on_toast: OnCardInput = Rc::new(move |id, input, window, cx| {
             // A window that is gone has no toasts.
@@ -455,7 +592,6 @@ impl Render for HqWindow {
             focus: view.focus,
             now: Utc::now(),
             zone: zone(),
-            window: window.viewport_size(),
         };
         div()
             .id("hq")
@@ -473,9 +609,8 @@ impl Render for HqWindow {
             .child(parts::titlebar(
                 &view.inbox.crumbs,
                 view.connection,
-                self.socket.as_deref(),
                 refreshing,
-                refresh,
+                self.socket.as_deref(),
                 &theme,
             ))
             .child(
@@ -483,17 +618,10 @@ impl Render for HqWindow {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(self.inbox.list(
-                        view.inbox,
-                        around,
-                        komrade_hq_change::ui::display_options(
-                            self.hq.settings().change,
-                            &theme,
-                            &run_in_the_change,
-                        ),
-                        &theme,
-                        &run_in_the_inbox,
-                    ))
+                    .children(matches!(view.list, Panel::Shown).then(|| {
+                        self.inbox
+                            .list(view.inbox, around, &theme, &run_in_the_inbox)
+                    }))
                     .child(
                         div()
                             .flex_1()
@@ -511,13 +639,21 @@ impl Render for HqWindow {
                                 self.column,
                                 &theme,
                                 &run_in_the_change,
-                            ))
-                            .child(parts::hints(&view.hints, &theme)),
+                            )),
                     ),
             )
+            .children(view.palette.map(|palette| {
+                self.palette
+                    .draw(palette, window, &theme, &run_in_the_palette)
+            }))
+            .children(view.keys.map(|keys| {
+                let close = Rc::new(move |window: &mut Window, cx: &mut App| {
+                    run_in_the_shell(ShellCommand::ToggleKeys, window, cx);
+                });
+                parts::keys(&keys, window, &theme, &(close as _))
+            }))
             .child(toast::toasts(
                 view.toasts.iter().map(card).collect(),
-                parts::HINTS_HEIGHT,
                 &theme,
                 &on_toast,
             ))
@@ -539,13 +675,21 @@ mod tests {
 
     /// A window over the fixtures, in memory.
     fn window(cx: &mut TestAppContext) -> (Entity<HqWindow>, VisualTestContext) {
+        window_that_keeps(KeptIn::Nowhere, cx)
+    }
+
+    /// The same, with `kept` as where it is told to keep things.
+    fn window_that_keeps(
+        kept: KeptIn,
+        cx: &mut TestAppContext,
+    ) -> (Entity<HqWindow>, VisualTestContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
             theme::init(cx);
         });
         let mut opened = None;
         let root = cx.add_window(|window, cx| {
-            let view = cx.new(|cx| HqWindow::new(Feed::Fixtures, KeptIn::Nowhere, window, cx));
+            let view = cx.new(|cx| HqWindow::new(Feed::Fixtures, kept, window, cx));
             opened = Some(view.clone());
             Root::new(view, window, cx)
         });
@@ -555,13 +699,13 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_menu_that_a_message_closes_gives_the_keys_back_to_the_window(cx: &mut TestAppContext) {
+    fn a_palette_that_a_message_closes_gives_the_keys_back_to_the_window(cx: &mut TestAppContext) {
         let (hq, mut cx) = window(cx);
         cx.simulate_keystrokes("u");
         cx.update(|window, cx| {
             let hq = hq.read(cx);
             assert_eq!(hq.hq.focus(), Focus::Menu);
-            assert_eq!(hq.inbox.has_the_keys(window, cx), Some(Focus::Menu));
+            assert!(hq.palette.has_the_keys(window, cx));
         });
 
         cx.update(|window, cx| {
@@ -580,6 +724,166 @@ mod tests {
         cx.simulate_keystrokes("j");
         let after = cx.update(|_, cx| list(hq.read(cx)));
         assert_ne!(before, after, "a key is a command again");
+    }
+
+    #[gpui::test]
+    fn what_i_type_in_the_palette_searches_it_and_its_keys_go_through_it(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        cx.simulate_keystrokes("/ cmd-k");
+        cx.simulate_input("list");
+        cx.run_until_parked();
+        let shown = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let shown = hq.read(cx).hq.view().palette?;
+                Some((shown.query.clone(), shown.at))
+            })
+        };
+        assert_eq!(shown(&mut cx), Some(("list".to_owned(), Some(0))));
+        cx.simulate_keystrokes("down");
+        assert_eq!(shown(&mut cx), Some(("list".to_owned(), Some(1))));
+
+        cx.simulate_keystrokes("cmd-k");
+        assert_eq!(shown(&mut cx), None);
+        cx.update(|window, cx| {
+            let hq = hq.read(cx);
+            assert_eq!(hq.hq.focus(), Focus::Text);
+            assert!(hq.inbox.has_the_keys(window, cx));
+        });
+
+        cx.simulate_keystrokes("cmd-k");
+        assert_eq!(shown(&mut cx), Some((String::new(), Some(0))));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(shown(&mut cx), None);
+    }
+
+    #[gpui::test]
+    fn no_key_reaches_what_is_behind_the_palette_or_the_list_of_every_key(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        let inbox =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| hq.read(cx).hq.view().inbox.clone());
+        let behind = inbox(&mut cx);
+        for tab in ["tab", "shift-tab", "ctrl-tab"] {
+            cx.simulate_keystrokes("cmd-k");
+            cx.simulate_keystrokes(tab);
+            cx.simulate_input("rel");
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                let hq = hq.read(cx);
+                assert!(hq.palette.has_the_keys(window, cx), "{tab}");
+                let palette = hq.hq.view().palette.expect("it is open");
+                assert_eq!(palette.query, "rel", "{tab}");
+            });
+            cx.simulate_keystrokes("escape");
+            assert_eq!(inbox(&mut cx), behind, "{tab}");
+
+            // The worktrees of a factory, a page of its own.
+            cx.simulate_keystrokes("u");
+            cx.simulate_keystrokes(tab);
+            cx.simulate_keystrokes("j escape");
+            assert_eq!(inbox(&mut cx), behind, "{tab}");
+
+            cx.simulate_keystrokes("?");
+            cx.simulate_keystrokes(tab);
+            cx.simulate_keystrokes("j / \\ g i t cmd-] x");
+            assert_eq!(inbox(&mut cx), behind, "{tab}");
+            cx.update(|_, cx| {
+                let view = hq.read(cx).hq.view();
+                assert!(view.keys.is_some(), "{tab}");
+                assert_eq!(view.list, Panel::Shown, "{tab}");
+            });
+            cx.simulate_keystrokes("escape");
+        }
+    }
+
+    #[gpui::test]
+    fn a_key_that_comes_while_the_keys_are_behind_the_palette_brings_them_back(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = window(cx);
+        cx.simulate_keystrokes("cmd-k");
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| hq.inbox.take_the_keys(window, cx));
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("r e l");
+        cx.update(|window, cx| {
+            let hq = hq.read(cx);
+            assert!(hq.palette.has_the_keys(window, cx));
+            assert_eq!(hq.hq.view().inbox.search, None);
+            let palette = hq.hq.view().palette.expect("it is open");
+            assert_eq!(palette.query, "el");
+        });
+    }
+
+    #[gpui::test]
+    fn a_key_is_found_by_what_it_types_on_another_keyboard(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        let list = |cx: &mut VisualTestContext| cx.update(|_, cx| hq.read(cx).hq.view().list);
+        // `\` as gpui has it on a French keyboard, and on a German one.
+        cx.simulate_keystrokes("alt-/->\\");
+        assert_eq!(list(&mut cx), Panel::Hidden);
+        cx.simulate_keystrokes("alt-/->\\");
+        assert_eq!(list(&mut cx), Panel::Shown);
+
+        // `⌘]` and `⌘[` on a German one.
+        let open = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| hq.read(cx).hq.view().inbox.open.clone())
+        };
+        let first = open(&mut cx);
+        cx.simulate_keystrokes("alt-cmd-6->]");
+        assert_ne!(open(&mut cx), first);
+        cx.simulate_keystrokes("alt-cmd-5->[");
+        assert_eq!(open(&mut cx), first);
+    }
+
+    #[gpui::test]
+    fn nothing_that_i_do_over_fixtures_is_kept(cx: &mut TestAppContext) {
+        let directory = tempfile::tempdir().expect("a directory");
+        let kept = KeptIn::Files {
+            settings: directory.path().join("hq.toml"),
+            recently_opened: directory.path().join("recently.toml"),
+        };
+        let (hq, mut cx) = window_that_keeps(kept, cx);
+        cx.simulate_keystrokes("cmd-k");
+        cx.simulate_input("links");
+        cx.simulate_keystrokes("enter alt-a");
+        let scope = cx.update(|_, cx| hq.read(cx).hq.settings().change.scope);
+        assert_eq!(scope, komrade_hq_change::DiffScope::AllFiles);
+        let written = std::fs::read_dir(directory.path()).expect("it is read");
+        assert_eq!(written.count(), 0);
+    }
+
+    #[gpui::test]
+    fn the_code_gets_the_room_of_a_list_that_is_hidden(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        let columns = |cx: &mut VisualTestContext| cx.update(|_, cx| hq.read(cx).columns);
+        let before = columns(&mut cx);
+        cx.simulate_keystrokes("\\");
+        assert!(columns(&mut cx) > before);
+        cx.simulate_keystrokes("\\");
+        assert_eq!(columns(&mut cx), before);
+    }
+
+    #[test]
+    fn what_is_kept_is_read_back_and_a_file_that_cannot_be_read_is_left_out() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let kept = KeptIn::Files {
+            settings: directory.path().join("config/hq.toml"),
+            recently_opened: directory.path().join("data/recently.toml"),
+        };
+        assert_eq!(kept.recently_opened(), RecentlyOpened::default());
+        let recently = RecentlyOpened::read("workspaces = [\"main\"]").expect("it reads");
+        kept.keep_recently_opened(&recently);
+        assert_eq!(kept.recently_opened(), recently);
+
+        let mut settings = Settings::default();
+        settings.change.file_tree = FileTree::Hidden;
+        kept.keep(settings);
+        assert_eq!(kept.settings(), settings);
+
+        let file = directory.path().join("data/recently.toml");
+        std::fs::write(file, "workspaces = 3").expect("it is written");
+        assert_eq!(kept.recently_opened(), RecentlyOpened::default());
     }
 
     #[gpui::test]
@@ -602,13 +906,16 @@ mod tests {
                 let outcome = AdoptionOutcome::AdoptedWithWarning { warning };
                 hq.arrive(Input::Adoption { row, outcome }, now, window, cx);
                 assert_eq!(hq.hq.view().toasts.len(), 1);
-                assert_eq!(hq.inbox.has_the_keys(window, cx), Some(Focus::Text));
+                assert!(hq.inbox.has_the_keys(window, cx));
             });
         });
 
         let wait = WARNING_SHOWN_FOR.to_std().expect("a duration");
-        cx.executor().advance_clock(wait);
-        cx.run_until_parked();
+        // The window wakes for the workspace that counts as opened first, and waits for the warning again after that.
+        for _ in 0..2 {
+            cx.executor().advance_clock(wait);
+            cx.run_until_parked();
+        }
         cx.update(|_, cx| assert_eq!(hq.read(cx).hq.view().toasts, []));
     }
 
@@ -675,6 +982,62 @@ mod tests {
         assert_ne!(before[0].0, at_the_top[0].0, "it is scrolled");
         assert_eq!(before[0].0, after[0].0);
         assert!((before[0].1 - after[0].1).abs() < 0.01);
+    }
+
+    #[gpui::test]
+    fn the_line_i_am_at_in_the_palette_stays_in_sight_when_one_comes_above_it(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = window(cx);
+        cx.simulate_keystrokes("cmd-k");
+        let at = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let hq = hq.read(cx);
+                let palette = hq.hq.view().palette.expect("it is open");
+                assert!(hq.palette.has_the_selected_in_sight(palette));
+                (palette.at.expect("a line"), palette.lines.len())
+            })
+        };
+        let (_, lines) = at(&mut cx);
+        cx.simulate_keystrokes(&vec!["down"; lines].join(" "));
+        let (last, _) = at(&mut cx);
+        assert_eq!(last, lines - 1);
+
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                let now = Utc::now();
+                hq.arrive(with_a_new_tile(now), now, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert!(at(&mut cx).0 > last);
+    }
+
+    #[gpui::test]
+    fn a_key_that_goes_past_the_first_line_scrolls_back_to_it(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        cx.simulate_resize(size(px(1200.), px(500.)));
+        cx.run_until_parked();
+        let first_in_sight = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let hq = hq.read(cx);
+                hq.inbox.in_sight(hq.hq.view().inbox).tiles()[0].clone()
+            })
+        };
+        let at_the_top = first_in_sight(&mut cx);
+        // The first tile is selected, and its heading is the first line.
+        cx.simulate_keystrokes("k");
+        cx.simulate_event(ScrollEvent {
+            position: point(px(100.), px(300.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-250.))),
+            ..ScrollEvent::default()
+        });
+        cx.run_until_parked();
+        assert_ne!(first_in_sight(&mut cx), at_the_top, "it is scrolled");
+
+        cx.simulate_keystrokes("k");
+        cx.run_until_parked();
+        assert_eq!(first_in_sight(&mut cx), at_the_top);
     }
 
     #[gpui::test]

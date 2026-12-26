@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Div, FontWeight, IntoElement, MouseButton, Pixels, ScrollHandle, SharedString,
-    Stateful, Svg, div, point, prelude::*, px,
+    AnyElement, Div, FontWeight, IntoElement, MouseButton, ScrollHandle, SharedString, Stateful,
+    Svg, div, point, prelude::*, px,
 };
 use komrade_hq_shell::{RowId, Timestamp};
 use komrade_hq_theme::bits::kbd;
@@ -66,12 +66,6 @@ enum What<'a> {
     Tile(&'a TileView),
     NotAdopted(&'a str, &'a NotAdoptedView),
     LeftOut(LeftOut),
-}
-
-impl Slot<'_> {
-    fn is_line_of(&self, group: &str) -> bool {
-        matches!(self.what, What::NotAdopted(of, _) if of == group)
-    }
 }
 
 impl What<'_> {
@@ -298,8 +292,8 @@ fn listed_by(inbox: &InboxView) -> ListedBy {
     ListedBy {
         query: query.unwrap_or_default(),
         filter: inbox.filter,
-        show: inbox.display.options.show,
-        changed_in: inbox.display.options.changed_in,
+        show: inbox.display.show,
+        changed_in: inbox.display.changed_in,
     }
 }
 
@@ -310,25 +304,6 @@ pub(super) fn scroll_after(scroll: &ScrollHandle, before: &BeforeACommand, inbox
         Scrolling::Stays => {}
         Scrolling::KeepsInSight => keep_in_sight(scroll, &before.in_sight, inbox),
     }
-}
-
-/// Scrolls `scroll` as little as it takes to have the line in sight that the worktrees of `group` are behind.
-pub(super) fn show_the_line(scroll: &ScrollHandle, inbox: &InboxView, group: &str) {
-    if let Some(slot) = slots(inbox).iter().find(|slot| slot.is_line_of(group)) {
-        bring_in_sight(scroll, slot);
-    }
-}
-
-/// Where the line is in the window that the worktrees of `group` are behind: its top and its bottom.
-pub(super) fn line_of(
-    scroll: &ScrollHandle,
-    inbox: &InboxView,
-    group: &str,
-) -> Option<(Pixels, Pixels)> {
-    let slots = slots(inbox);
-    let slot = slots.iter().find(|slot| slot.is_line_of(group))?;
-    let top = scroll.bounds().top() + scroll.offset().y + px(slot.top + slot.above);
-    Some((top, top + px(slot.height)))
 }
 
 fn bring_in_sight(scroll: &ScrollHandle, slot: &Slot<'_>) {
@@ -721,7 +696,7 @@ fn chevron(
         })
 }
 
-/// The line that the worktrees of `group` are behind that are not adopted. A click on it opens their menu.
+/// The line that the worktrees of `group` are behind that are not adopted. A click on it opens the palette on them.
 fn not_adopted(group: &str, line: &NotAdoptedView, theme: &Theme, run: &Run) -> Stateful<Div> {
     let bright = theme.text;
     let run = Rc::clone(run);
@@ -738,7 +713,7 @@ fn not_adopted(group: &str, line: &NotAdoptedView, theme: &Theme, run: &Run) -> 
         .text_color(theme.faint)
         .cursor_pointer()
         .hover(move |style| style.text_color(bright))
-        // The keys stay where they are, so the menu can give them back.
+        // The keys stay where they are, so the palette can give them back.
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .on_click(move |_, window, cx| run(command.clone(), window, cx))
         .child(div().min_w_0().truncate().child(words::not_adopted(line)))
@@ -1093,7 +1068,7 @@ mod tests {
             assert_eq!(after, Scrolling::Stays);
         }
 
-        let after = scrolling_after(&mut inbox, scrolled, InboxCommand::ToggleDisplayOptions);
+        let after = scrolling_after(&mut inbox, scrolled, InboxCommand::OpenNotAdoptedHere);
         assert_eq!(after, Scrolling::KeepsInSight, "nothing was selected");
         let after = scrolling_after(&mut inbox, scrolled, InboxCommand::NextRow);
         assert_eq!(after, Scrolling::ToTheKeys);

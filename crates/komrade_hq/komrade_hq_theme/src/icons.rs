@@ -21,16 +21,20 @@ pub enum Icon {
     Chevron,
     ChevronDown,
     Search,
-    /// Display options: the filter of the mockup.
     Filter,
-    /// Ask review to ask its forges now.
     Refresh,
+    /// How things are shown, as Display options.
+    Options,
+    /// The list at the side of the window.
+    Sidebar,
+    /// The code in two columns.
+    Columns,
     /// Dismiss what is said.
     Cross,
 }
 
 /// Every icon, with the path it is asked for by and what it draws.
-const ICONS: [(Icon, &str, &[u8]); 16] = [
+const ICONS: [(Icon, &str, &[u8]); 19] = [
     (
         Icon::PullRequest,
         "icons/pull-request.svg",
@@ -97,6 +101,11 @@ const ICONS: [(Icon, &str, &[u8]); 16] = [
         include_bytes!("../assets/icons/search.svg"),
     ),
     (
+        Icon::Options,
+        "icons/options.svg",
+        include_bytes!("../assets/icons/options.svg"),
+    ),
+    (
         Icon::Filter,
         "icons/filter.svg",
         include_bytes!("../assets/icons/filter.svg"),
@@ -105,6 +114,16 @@ const ICONS: [(Icon, &str, &[u8]); 16] = [
         Icon::Refresh,
         "icons/refresh.svg",
         include_bytes!("../assets/icons/refresh.svg"),
+    ),
+    (
+        Icon::Sidebar,
+        "icons/sidebar.svg",
+        include_bytes!("../assets/icons/sidebar.svg"),
+    ),
+    (
+        Icon::Columns,
+        "icons/columns.svg",
+        include_bytes!("../assets/icons/columns.svg"),
     ),
     (
         Icon::Cross,

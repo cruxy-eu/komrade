@@ -121,6 +121,11 @@ impl KomradeDirs {
         self.config.join("hq.toml")
     }
 
+    /// The workspaces that I opened last in komrade HQ, which its command palette lists first.
+    pub fn hq_recently_opened(&self) -> PathBuf {
+        self.data.join("hq-recently-opened.toml")
+    }
+
     /// The archive of the daemon: the database in which komrade keeps what it must not lose.
     pub fn archive_database(&self) -> PathBuf {
         self.data.join("archive.db")
@@ -195,6 +200,10 @@ mod tests {
             Path::new("/k/data/workspace.db")
         );
         assert_eq!(dirs.hq_settings(), Path::new("/k/config/hq.toml"));
+        assert_eq!(
+            dirs.hq_recently_opened(),
+            Path::new("/k/data/hq-recently-opened.toml")
+        );
     }
 
     #[test]

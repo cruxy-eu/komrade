@@ -14,13 +14,14 @@ use komrade_hq_inbox::{
     SessionsMessage,
 };
 use komrade_hq_shell::{
-    ChangeRef, Connection, Focus, Hint, Refreshing, Refusal, RowId, SelectedBy, Shell,
-    ShellCommand, ShellEffect, ShellInput, ShownToast, Stream, Timestamp, UnreadCounts,
-    command_for, in_order,
+    ChangeRef, Connection, Focus, KeyLine, Offer, Over, PALETTE_KEYS, Page, PaletteCommand,
+    PaletteView, Panel, Refreshing, Refusal, RowId, SelectedBy, Shell, ShellCommand, ShellEffect,
+    ShellInput, ShownToast, Stream, Timestamp, UnreadCounts, bound_to, command_for, is_a_first_key,
+    key_lines, offered,
 };
-
 use komrade_kernel::SessionId;
 
+use crate::recent::{Opening, RecentlyOpened};
 use crate::settings::Settings;
 
 /// What reaches the app.
@@ -77,7 +78,24 @@ pub enum Command {
     Shell(ShellCommand),
     Inbox(InboxCommand),
     Change(ChangeCommand),
+    /// Something I did in the command palette.
+    Palette(PaletteCommand),
 }
+
+/// What a key that I pressed does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pressed {
+    Runs(Command),
+    /// It is the first of two, and does something with the next one.
+    Waits,
+    Nothing,
+}
+
+/// The caption of the workspaces that I opened last, in the palette.
+const OPENED_LAST: &str = "Opened last";
+
+/// How many of those the palette lists.
+const OPENED_LAST_LISTED: usize = 3;
 
 /// What the tasks of the app do for its state.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,6 +119,8 @@ pub enum Effect {
     MarkRead { change: ChangeRef, head: String },
     /// Keep these settings in `hq.toml`, in the place of the ones that are kept.
     Keep(Settings),
+    /// Keep the workspaces that I opened last, in the place of the ones that are kept.
+    KeepRecentlyOpened(RecentlyOpened),
     /// Put `text` on the clipboard, in the place of what is there.
     Copy { text: String },
     /// Show `session` in my terminal, and bring the terminal to the front.
@@ -108,7 +128,7 @@ pub enum Effect {
     /// Ask the workspaces to adopt the worktree at `directory`, under the name that they give it. What comes of it
     /// comes back as [`Input::Adoption`] of `row`.
     AdoptWorktree { row: RowId, directory: String },
-    /// Scroll the inbox to the selected tile.
+    /// Scroll the inbox to the line that the keys are at.
     ShowSelected,
 }
 
@@ -161,16 +181,15 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Inbox(InboxEvent::SearchLeft) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::Commands))]
         }
-        Event::Inbox(InboxEvent::MenuEntered) => {
-            vec![Routed::Shell(ShellInput::Focused(Focus::Menu))]
+        Event::Inbox(InboxEvent::PageAsked { page, query }) => {
+            vec![Routed::Shell(ShellInput::Open { page, query })]
         }
-        Event::Inbox(InboxEvent::MenuLeft) => vec![Routed::Shell(ShellInput::MenuLeft)],
         Event::Inbox(InboxEvent::WorktreeChosen { row, directory }) => {
             vec![Routed::Task(Effect::AdoptWorktree { row, directory })]
         }
         Event::Inbox(InboxEvent::Say(toast)) => vec![Routed::Shell(ShellInput::Say(toast))],
         Event::Inbox(InboxEvent::Unsay(about)) => vec![Routed::Shell(ShellInput::Unsay(about))],
-        Event::Inbox(InboxEvent::ChosenSelected) => vec![Routed::Task(Effect::ShowSelected)],
+        Event::Inbox(InboxEvent::ShowSelected) => vec![Routed::Task(Effect::ShowSelected)],
         Event::Inbox(InboxEvent::SourcesChanged) => {
             vec![Routed::Shell(ShellInput::SourcesChanged)]
         }
@@ -213,8 +232,12 @@ pub struct View<'a> {
     pub change_connection: Connection,
     /// The toasts in sight, the newest last.
     pub toasts: &'a [ShownToast],
-    /// The keys that work now.
-    pub hints: Vec<Hint>,
+    /// Whether the list at the left is drawn.
+    pub list: Panel,
+    /// The command palette, while it is open.
+    pub palette: Option<&'a PaletteView<Command>>,
+    /// Every key of the app, while their list is open: the ones of one group are together.
+    pub keys: Option<Vec<KeyLine>>,
 }
 
 /// The state of one window of komrade HQ: the shell, and every feature.
@@ -223,6 +246,10 @@ pub struct Hq {
     shell: Shell,
     inbox: InboxState,
     change: ChangeState,
+    /// The workspaces that I opened last.
+    opening: Opening,
+    /// What the window shows of the palette, while it is open.
+    palette: Option<PaletteView<Command>>,
 }
 
 impl Hq {
@@ -240,12 +267,41 @@ impl Hq {
             shell: Shell::counting(counting),
             inbox: InboxState::with_display(settings.display),
             change,
+            opening: Opening::default(),
+            palette: None,
+        }
+    }
+
+    /// The same window, with the workspaces that I opened last before it.
+    pub fn after(self, recently: RecentlyOpened) -> Self {
+        Self {
+            opening: Opening::after(recently),
+            ..self
         }
     }
 
     /// Takes in one input at the moment `now`, and returns what the tasks of the app have to do.
     pub fn handle(&mut self, input: Input, now: Timestamp) -> Vec<Effect> {
-        let routed = match input {
+        let time_passed = input == Input::TimePassed;
+        let mut effects = Vec::new();
+        // What an input sets off is taken in before the next input: an event becomes inputs, which come first.
+        let mut waiting: Vec<Routed> = self.routed(input).into_iter().rev().collect();
+        while let Some(next) = waiting.pop() {
+            let events = self.take(next, now, &mut effects);
+            let set_off = events.into_iter().flat_map(route);
+            waiting.extend(set_off.collect::<Vec<_>>().into_iter().rev());
+        }
+        self.opening.shows(self.inbox.view().open.as_ref(), now);
+        if time_passed && let Some(recently) = self.opening.time_passed(now) {
+            effects.push(Effect::KeepRecentlyOpened(recently));
+        }
+        self.show_the_palette();
+        effects
+    }
+
+    /// Whom `input` concerns.
+    fn routed(&mut self, input: Input) -> Vec<Routed> {
+        match input {
             Input::WindowOpened => vec![Routed::Shell(ShellInput::WindowOpened)],
             Input::WindowActivated => vec![Routed::Shell(ShellInput::WindowActivated)],
             Input::Command(Command::Shell(command)) => {
@@ -253,6 +309,11 @@ impl Hq {
             }
             Input::Command(Command::Inbox(command)) => {
                 vec![Routed::Inbox(InboxInput::Command(command))]
+            }
+            Input::Command(Command::Palette(command)) => {
+                let shown = self.palette.take();
+                let chosen = shown.and_then(|shown| self.shell.in_the_palette(command, &shown));
+                chosen.map_or_else(Vec::new, |chosen| self.routed(Input::Command(chosen)))
             }
             Input::Command(Command::Change(command)) => {
                 vec![Routed::Change(ChangeInput::Command(command))]
@@ -314,16 +375,66 @@ impl Hq {
             Input::CodeResized { columns } => {
                 vec![Routed::Change(ChangeInput::CodeResized { columns })]
             }
-        };
-        let mut effects = Vec::new();
-        // What an input sets off is taken in before the next input: an event becomes inputs, which come first.
-        let mut waiting: Vec<Routed> = routed.into_iter().rev().collect();
-        while let Some(next) = waiting.pop() {
-            let events = self.take(next, now, &mut effects);
-            let set_off = events.into_iter().flat_map(route);
-            waiting.extend(set_off.collect::<Vec<_>>().into_iter().rev());
         }
-        effects
+    }
+
+    /// Works out what the window shows of the palette, over everything that its page has now.
+    fn show_the_palette(&mut self) {
+        let offers = match self.shell.over() {
+            Over::Palette(palette) => self.offers(palette.page(), palette.query()),
+            Over::Nothing | Over::Keys => {
+                self.palette = None;
+                return;
+            }
+        };
+        self.palette = self.shell.palette_over(offers);
+    }
+
+    /// What the shell and every feature offer on `page`, with the places that I opened last on top while I typed
+    /// nothing.
+    fn offers(&self, page: &Page, query: &str) -> Vec<Offer<Command>> {
+        let of_the_inbox = self.inbox.offers(page).into_iter();
+        let of_the_change = self.change.offers(page).into_iter();
+        let mut places: Vec<Offer<Command>> = of_the_inbox
+            .map(|offer| offer.map(Command::Inbox))
+            .chain(of_the_change.map(|offer| offer.map(Command::Change)))
+            .collect();
+        if *page != Page::EVERYTHING {
+            return places;
+        }
+        let of_the_inbox = self.inbox.commands().into_iter();
+        let of_the_shell = offered(komrade_hq_shell::COMMANDS, &self.shell).into_iter();
+        let of_the_change = self.change.commands().into_iter();
+        let mut commands: Vec<Offer<Command>> = of_the_inbox
+            .map(|offer| offer.map(Command::Inbox))
+            .chain(of_the_shell.map(|offer| offer.map(Command::Shell)))
+            .chain(of_the_change.map(|offer| offer.map(Command::Change)))
+            .collect();
+        commands.sort_by_key(|offer| offer.kind);
+        let mut offers = match query.trim().is_empty() {
+            true => self.opened_last(&mut places),
+            false => Vec::new(),
+        };
+        offers.extend(commands);
+        offers.extend(places);
+        offers
+    }
+
+    /// Takes the workspaces that I opened last out of `places`, without the one that is open.
+    fn opened_last(&self, places: &mut Vec<Offer<Command>>) -> Vec<Offer<Command>> {
+        let open = self.inbox.view().open.as_ref().map(RowId::as_str);
+        let recently = self.opening.recently().rows();
+        recently
+            .filter(|row| Some(*row) != open)
+            .filter_map(|row| {
+                let at = places.iter().position(|offer| offer.id == row)?;
+                Some(Offer {
+                    under: OPENED_LAST,
+                    ..places.remove(at)
+                })
+            })
+            .take(OPENED_LAST_LISTED)
+            .collect()
     }
 
     /// Hands one input to whom it is for, and returns what that one said happened.
@@ -355,7 +466,12 @@ impl Hq {
                 Vec::new()
             }
             Routed::Inbox(input) => {
+                let is_chosen = matches!(input, InboxInput::Command(InboxCommand::GoTo { .. }));
                 let events = self.inbox.handle(input, now);
+                self.opening.shows(self.inbox.view().open.as_ref(), now);
+                if is_chosen && let Some(recently) = self.opening.chosen() {
+                    effects.push(Effect::KeepRecentlyOpened(recently));
+                }
                 events.into_iter().map(Event::Inbox).collect()
             }
             Routed::Change(input) => {
@@ -382,7 +498,9 @@ impl Hq {
             change: self.change.view(),
             change_connection: self.shell.connection(Stream::Change),
             toasts: self.shell.toasts(),
-            hints: self.hints(),
+            list: self.shell.list(),
+            palette: self.palette.as_ref(),
+            keys: matches!(self.shell.over(), Over::Keys).then(every_key),
         }
     }
 
@@ -391,16 +509,41 @@ impl Hq {
     /// first. A toast is dismissed by a key that nobody else wants.
     pub fn command_for(&self, key: &str) -> Option<Command> {
         let focus = self.shell.focus();
-        command_for(&komrade_hq_shell::KEYMAP, key, focus)
+        if self.palette.is_some() {
+            return bound_to(&PALETTE_KEYS, key, focus).map(Command::Palette);
+        }
+        self.shell
+            .command_for(key)
             .map(Command::Shell)
             .or_else(|| self.inbox.command_for(key, focus).map(Command::Inbox))
-            .or_else(|| command_for(&komrade_hq_change::KEYMAP, key, focus).map(Command::Change))
+            .or_else(|| command_for(komrade_hq_change::COMMANDS, key, focus).map(Command::Change))
             .or_else(|| self.shell.dismissed_by(key).map(Command::Shell))
+    }
+
+    /// What `key` does when I press it at `now`: alone, or after the one I pressed just before it.
+    pub fn key(&mut self, key: &str, now: Timestamp) -> Pressed {
+        let both = self
+            .shell
+            .first_key(now)
+            .and_then(|first| self.command_for(&format!("{first} {key}")));
+        if let Some(command) = both.or_else(|| self.command_for(key)) {
+            return Pressed::Runs(command);
+        }
+        let focus = self.shell.focus();
+        let waits = is_a_first_key(komrade_hq_shell::COMMANDS, key, focus)
+            || is_a_first_key(komrade_hq_inbox::COMMANDS, key, focus)
+            || is_a_first_key(komrade_hq_change::COMMANDS, key, focus);
+        if waits {
+            self.shell.wait_after(key, now);
+            return Pressed::Waits;
+        }
+        Pressed::Nothing
     }
 
     /// When the app has to be told that [time passed](Input::TimePassed), if it has to.
     pub fn wakes_at(&self) -> Option<Timestamp> {
-        self.shell.wakes_at()
+        let wakes = [self.shell.wakes_at(), self.opening.wakes_at()];
+        wakes.into_iter().flatten().min()
     }
 
     /// Whether a refresh that the window asked for waits for the sources at `now`.
@@ -420,15 +563,16 @@ impl Hq {
     pub fn focus(&self) -> Focus {
         self.shell.focus()
     }
+}
 
-    /// The keys that work now, as the bar at the foot of the window names them.
-    fn hints(&self) -> Vec<Hint> {
-        let focus = self.shell.focus();
-        let mut hints = self.inbox.hints(focus);
-        hints.extend(self.change.hints(focus));
-        hints.extend(self.shell.hints());
-        in_order(hints)
-    }
+/// The keys of the shell and of every feature, by what they are about.
+fn every_key() -> Vec<KeyLine> {
+    let mut keys: Vec<KeyLine> = key_lines(komrade_hq_shell::COMMANDS)
+        .chain(key_lines(komrade_hq_inbox::COMMANDS))
+        .chain(key_lines(komrade_hq_change::COMMANDS))
+        .collect();
+    keys.sort_by_key(|line| line.group);
+    keys
 }
 
 /// What the app shows without a daemon: the inbox that the inbox holds itself, and what the changes that its

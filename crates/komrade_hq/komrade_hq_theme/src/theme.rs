@@ -16,7 +16,7 @@ const MONO: [&str; 3] = ["JetBrains Mono", "SF Mono", "Menlo"];
 pub struct Theme {
     /// Behind the code.
     pub bg: Hsla,
-    /// The inbox, the title bar, the strip and the hints.
+    /// The inbox, the title bar and the strip.
     pub panel: Hsla,
     /// The header of a group, and a key cap.
     pub panel_2: Hsla,
@@ -103,7 +103,7 @@ impl Theme {
             select: solid(0x24252b),
             overlay: solid(0x19191d),
             slide_over: solid(0x151518),
-            scrim: see_through(0x0505078c),
+            scrim: see_through(0x05050759),
             line: solid(0x232428),
             line_2: solid(0x2c2d33),
             text: solid(0xe6e6e9),

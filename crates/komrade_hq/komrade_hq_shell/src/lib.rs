@@ -2,14 +2,15 @@
 //!
 //! `docs/specs/domains/hq.md` describes the app. A feature of it, such as the inbox, is a crate that holds its own
 //! state and its own view. This crate is what stands between them: it knows no feature.
-//! A feature names the words of this crate to say where its keys work and what its hints are, and the app,
+//! A feature names the words of this crate to state its commands with their keys and what the palette offers of it, and the app,
 //! `komrade_hq`, hands the [`Shell`] what happens to the window and to its streams.
 //!
 //! | Type | Is |
 //! |---|---|
 //! | [`Shell`] | The state of one window that no feature owns: which screen is in front, where the keys are, and how each stream stands. |
 //! | [`ShellInput`], [`ShellEffect`] | What reaches that state, and what the app does for it. |
-//! | [`ShellCommand`], [`KEYMAP`] | What I do that no feature runs, a refresh, and the keys of it. |
+//! | [`ShellCommand`], [`COMMANDS`] | What I do that no feature runs, such as a refresh, with its names and its keys. |
+//! | [`Over`], [`Panel`] | What is open over the window, the palette or the list of every key, and whether a part of the window is drawn. |
 //! | [`Refreshing`], [`REFRESH_SHOWN_FOR`] | Whether a refresh that was asked waits for the sources, and how long it shows so at most. |
 //! | [`Screen`] | A screen of the app. There is one. |
 //! | [`UnreadCounts`] | Which head of a change counts as unread, which the streams of review are followed with. |
@@ -17,9 +18,10 @@
 //! | [`Stream`], [`Connection`], [`Refusal`] | A live stream that the app follows, the inbox, the sessions or the change that the window looks at, how it stands, and why it did not open. |
 //! | [`RowId`], [`ChangeRef`], [`PullRequestRef`], [`FilePath`] | What names a row, a change, a pull request and a file of a change, for whatever one feature tells another. |
 //! | [`Focus`] | Where the keys go. |
-//! | [`Binding`], [`command_for`] | One key of a feature's keymap, and the command a key runs in one. |
-//! | [`Hint`], [`HintKind`], [`in_order`] | Keys that work right now, and the order the window names them in. |
-//! | [`SearchMenu`] | The state of a menu that I search by typing. |
+//! | [`Named`], [`Group`] | A command of a feature with its name, its keys and when it can be done: the table that its keys, the palette and the list of every key are made of. |
+//! | [`command_for`], [`offered`], [`key_lines`] | What a key runs in such a table, what the palette offers of it, and its lines in the list of every key. |
+//! | [`Binding`], [`bound_to`] | One key that works in a field alone, and the command a key runs there. |
+//! | [`Palette`], [`Page`], [`Offer`], [`PaletteView`] | The command palette, what it is open on, one line that a feature offers, and what the window shows of it. |
 //! | [`Toast`], [`ShownToast`] | What the window says for a while in a card over it, and one that is shown. |
 //! | [`words`] | What the window says of a stream, and how it writes a moment. |
 //!
@@ -35,19 +37,24 @@
 //! assert_eq!(shell.connection(Stream::Inbox), Connection::Connecting);
 //! ```
 
+mod commands;
 mod keymap;
-mod menu;
 mod names;
+mod palette;
 mod shell;
 mod toasts;
 pub mod words;
 
-pub use keymap::{Binding, Focus, Hint, HintKind, command_for, in_order};
-pub use menu::SearchMenu;
+pub use commands::{Group, KeyLine, Kind, Named, command_for, is_a_first_key, key_lines, offered};
+pub use keymap::{Binding, Focus, bound_to};
 pub use names::{ChangeRef, FilePath, PullRequestRef, RowId};
+pub use palette::{
+    Mark, Offer, PALETTE_KEYS, Page, Palette, PaletteCommand, PaletteView, Symbol, Then,
+};
 pub use shell::{
-    Connection, KEYMAP, REFRESH_SHOWN_FOR, Refreshing, Refusal, Screen, SelectedBy, Shell,
-    ShellCommand, ShellEffect, ShellInput, Stream, Timestamp, UnreadCounts,
+    COMMANDS, Connection, NEXT_KEY_WITHIN, Over, Panel, REFRESH_SHOWN_FOR, Refreshing, Refusal,
+    Screen, SelectedBy, Shell, ShellCommand, ShellEffect, ShellInput, Stream, Timestamp,
+    UnreadCounts,
 };
 pub use toasts::{
     CopyButton, ShownToast, TOASTS_IN_SIGHT, Toast, ToastCommand, ToastId, ToastSubject, ToastTone,

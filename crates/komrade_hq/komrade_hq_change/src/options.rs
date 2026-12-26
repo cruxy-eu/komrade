@@ -73,6 +73,14 @@ impl CodeZoom {
         Self(next.copied().unwrap_or(self.0))
     }
 
+    /// The next size up, and after the largest the smallest.
+    pub(crate) fn next_round(self) -> Self {
+        match self.larger() {
+            larger if larger == self => Self(Self::STEPS[0]),
+            larger => larger,
+        }
+    }
+
     /// The next size down, or this one when it is the smallest.
     pub(crate) fn smaller(self) -> Self {
         let next = Self::STEPS.iter().rev().find(|step| **step < self.0);

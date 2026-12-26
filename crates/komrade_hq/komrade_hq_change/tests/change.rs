@@ -5,14 +5,12 @@ use std::sync::Arc;
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_change::{
-    ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, ChangeView, Code,
-    CodeCell, CodeRow, DiffScope, DiffStyle, DiffView, FetchFailure, FileStatus, FileView,
-    FilesView, Fold, FolderPath, HIGHLIGHTED_UP_TO_LINES, KEYMAP, Layout, LineKind, LineRange,
+    COMMANDS, ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, ChangeView,
+    Code, CodeCell, CodeRow, CodeZoom, DiffStyle, DiffView, FetchFailure, FileStatus, FileView,
+    FilesView, Fold, FolderPath, HIGHLIGHTED_UP_TO_LINES, Layout, LineKind, LineRange,
     SPLIT_FROM_COLUMNS, Subject, Syntax, TreeRow, UnseenLines, fixtures,
 };
-use komrade_hq_shell::{
-    ChangeRef, FilePath, Focus, Hint, HintKind, RowId, SelectedBy, command_for,
-};
+use komrade_hq_shell::{ChangeRef, FilePath, Focus, Page, RowId, SelectedBy, Then, command_for};
 use komrade_review_api::{ChangeContent, ChangeFiles, ChangedFile, ContentChange, FilesAtHead};
 
 const GREETING_ROW: &str = "worktree:/work/acme/widgets/greeting";
@@ -275,24 +273,6 @@ fn unchanged(old: u32, new: u32, text: &str) -> CodeRow {
     }
 }
 
-const HIDE_TREE: Hint = Hint {
-    keys: &["⌘1"],
-    does: "hide tree",
-    kind: HintKind::Acts,
-};
-
-const ZOOM: Hint = Hint {
-    keys: &["⌘+", "⌘−"],
-    does: "zoom",
-    kind: HintKind::Acts,
-};
-
-const ALL_FILES: Hint = Hint {
-    keys: &["⌥A"],
-    does: "all files",
-    kind: HintKind::Acts,
-};
-
 #[test]
 fn a_window_with_no_row_selected_shows_no_change() {
     let change = ChangeState::new();
@@ -537,19 +517,85 @@ fn a_row_opens_on_its_first_file() {
     assert_eq!(at(&change), README);
 }
 
+/// The caps of the keys of what can be done now, in the order of the table.
+fn caps(change: &ChangeState) -> Vec<String> {
+    let commands = change.commands().into_iter();
+    commands.map(|offer| offer.right).collect()
+}
+
+/// What can be done with a file at the root whose code is at its size and has nothing selected.
+const AT_THE_ROOT: [&str; 7] = ["⌘1", "X", "⌥A", "", "⌘+", "⌘−", "⌘A"];
+
 #[test]
-fn the_hints_say_what_the_files_offer_while_the_shown_row_has_some_and_the_keys_are_in_the_window()
-{
+fn the_commands_are_offered_while_the_shown_row_has_files() {
     let mut change = showing(naming_a_change(GREETING_ROW));
-    assert_eq!(change.hints(Focus::Commands), []);
+    assert_eq!(change.commands(), []);
 
     said(&mut change, GREETING_ROW, changed(GREETING_PATCH));
+    assert_eq!(caps(&change), AT_THE_ROOT);
 
-    assert_eq!(
-        change.hints(Focus::Commands),
-        [COLLAPSE, HIDE_TREE, ALL_FILES, ZOOM]
+    command(&mut change, ChangeCommand::ZoomIn);
+    assert!(caps(&change).contains(&"⌘0".to_owned()));
+
+    said(&mut change, GREETING_ROW, changed(""));
+    assert!(
+        !caps(&change).contains(&"X".to_owned()),
+        "a change with no file has none to fold"
     );
-    assert_eq!(change.hints(Focus::Text), []);
+}
+
+#[test]
+fn display_options_have_a_line_for_each_of_the_files_and_choosing_one_goes_to_its_next_value() {
+    let mut change = at_the_greeting();
+    let lines = |change: &ChangeState| -> Vec<(String, String)> {
+        let lines = change.offers(&Page::DISPLAY_OPTIONS).into_iter();
+        lines.map(|line| (line.title, line.right)).collect()
+    };
+    let line = |title: &str, value: &str| (title.to_owned(), value.to_owned());
+    assert_eq!(
+        lines(&change),
+        [
+            line("File tree", "Beside the code"),
+            line("Files", "One at a time"),
+            line("Code size", "100%"),
+        ]
+    );
+    assert_eq!(change.offers(&Page::EVERYTHING), []);
+
+    for offer in change.offers(&Page::DISPLAY_OPTIONS) {
+        assert_eq!(offer.then, Then::Stays);
+        command(&mut change, offer.command);
+    }
+    assert_eq!(
+        lines(&change),
+        [
+            line("File tree", "Hidden"),
+            line("Files", "All, one after the other"),
+            line("Code size", "110%"),
+        ]
+    );
+}
+
+#[test]
+fn the_size_of_the_code_goes_round() {
+    let mut change = at_the_greeting();
+    let mut sizes = Vec::new();
+    for _ in CodeZoom::STEPS {
+        command(&mut change, ChangeCommand::ZoomRound);
+        sizes.push(change.options().zoom.percent());
+    }
+    assert_eq!(sizes, [110, 125, 150, 175, 200, 70, 80, 90, 100]);
+}
+
+#[test]
+fn the_layout_of_the_diff_is_the_other_one_each_time() {
+    let mut change = at_the_greeting();
+    let layout = |change: &ChangeState| diff(change).layout;
+    assert_eq!(layout(&change), Layout::Unified);
+    command(&mut change, ChangeCommand::ToggleLayout);
+    assert_eq!(layout(&change), Layout::Split);
+    command(&mut change, ChangeCommand::ToggleLayout);
+    assert_eq!(layout(&change), Layout::Unified);
 }
 
 #[test]
@@ -923,18 +969,6 @@ diff --git a/Cargo.toml b/Cargo.toml
 const LOCKFILE: &str = "Cargo.lock";
 const MANIFEST: &str = "Cargo.toml";
 
-const EXPAND: Hint = Hint {
-    keys: &["X"],
-    does: "expand",
-    kind: HintKind::Acts,
-};
-
-const COLLAPSE: Hint = Hint {
-    keys: &["X"],
-    does: "collapse",
-    kind: HintKind::Acts,
-};
-
 /// A window that shows the greeting row, whose change is the one of a lockfile and its manifest.
 fn at_the_lockfile() -> ChangeState {
     let mut change = showing(naming_a_change(GREETING_ROW));
@@ -981,10 +1015,10 @@ fn a_file_that_nobody_generated_starts_expanded() {
 fn x_shows_the_lines_of_a_collapsed_file_and_hides_them_again() {
     let mut change = at_the_lockfile();
     assert_eq!(
-        command_for(&KEYMAP, "x", Focus::Commands),
+        command_for(COMMANDS, "x", Focus::Commands),
         Some(ChangeCommand::ToggleFold)
     );
-    assert_eq!(command_for(&KEYMAP, "x", Focus::Text), None);
+    assert_eq!(command_for(COMMANDS, "x", Focus::Text), None);
     let collapsed = diff(&change).key;
 
     command(&mut change, ChangeCommand::ToggleFold);
@@ -1042,29 +1076,6 @@ fn a_file_stays_as_i_folded_it_while_i_am_elsewhere_and_when_its_change_is_said_
         diff(&change).head.fold,
         Fold::Collapsed,
         "the lockfile of another row is as its path says"
-    );
-}
-
-#[test]
-fn the_hints_name_x_by_what_it_does_to_the_file_i_am_at() {
-    let mut change = at_the_lockfile();
-    assert_eq!(
-        change.hints(Focus::Commands),
-        [EXPAND, HIDE_TREE, ALL_FILES, ZOOM]
-    );
-
-    command(&mut change, ChangeCommand::ToggleFold);
-    assert_eq!(
-        change.hints(Focus::Commands),
-        [COLLAPSE, HIDE_TREE, ALL_FILES, ZOOM]
-    );
-    assert_eq!(change.hints(Focus::Text), []);
-
-    said(&mut change, GREETING_ROW, changed(""));
-    assert_eq!(
-        change.hints(Focus::Commands),
-        [HIDE_TREE, ALL_FILES, ZOOM],
-        "a change with no file has none to fold"
     );
 }
 
@@ -1155,18 +1166,6 @@ fn go_to(change: &mut ChangeState, path: &str) {
     );
 }
 
-const COLLAPSE_FOLDER: Hint = Hint {
-    keys: &["⇧X"],
-    does: "collapse folder",
-    kind: HintKind::Acts,
-};
-
-const EXPAND_FOLDER: Hint = Hint {
-    keys: &["⇧X"],
-    does: "expand folder",
-    kind: HintKind::Acts,
-};
-
 #[test]
 fn every_folder_starts_expanded() {
     let change = at_the_greeting();
@@ -1246,12 +1245,7 @@ fn coming_to_a_file_expands_the_folders_that_hold_it() {
 #[test]
 fn scrolling_every_file_to_a_file_expands_the_folders_that_hold_it() {
     let mut change = at_the_greeting();
-    command(
-        &mut change,
-        ChangeCommand::Scope {
-            scope: DiffScope::AllFiles,
-        },
-    );
+    command(&mut change, ChangeCommand::ToggleScope);
     toggle_folder(&mut change, "tests");
 
     command(
@@ -1270,10 +1264,10 @@ fn scrolling_every_file_to_a_file_expands_the_folders_that_hold_it() {
 #[test]
 fn shift_x_collapses_the_folder_of_the_file_i_am_at_and_expands_it_again() {
     assert_eq!(
-        command_for(&KEYMAP, "shift-x", Focus::Commands),
+        command_for(COMMANDS, "shift-x", Focus::Commands),
         Some(ChangeCommand::ToggleFolderOfFile)
     );
-    assert_eq!(command_for(&KEYMAP, "shift-x", Focus::Text), None);
+    assert_eq!(command_for(COMMANDS, "shift-x", Focus::Text), None);
     let mut change = at_the_greeting();
     go_to(&mut change, GREETING);
 
@@ -1299,19 +1293,17 @@ fn shift_x_does_nothing_to_a_file_at_the_root() {
 }
 
 #[test]
-fn the_hints_name_shift_x_by_what_it_does_to_the_folder_of_the_file_i_am_at() {
+fn the_folder_of_the_file_i_am_at_can_be_folded_while_the_tree_is_drawn() {
     let mut change = at_the_greeting();
-    go_to(&mut change, GREETING);
-    assert_eq!(
-        change.hints(Focus::Commands),
-        [COLLAPSE, COLLAPSE_FOLDER, HIDE_TREE, ALL_FILES, ZOOM]
-    );
+    let is_offered = |change: &ChangeState| caps(change).contains(&"⇧X".to_owned());
+    assert!(!is_offered(&change), "a file at the root is in no folder");
 
+    go_to(&mut change, GREETING);
+    assert!(is_offered(&change));
     command(&mut change, ChangeCommand::ToggleFolderOfFile);
-    assert_eq!(
-        change.hints(Focus::Commands),
-        [COLLAPSE, EXPAND_FOLDER, HIDE_TREE, ALL_FILES, ZOOM]
-    );
+    assert!(is_offered(&change), "it is collapsed, and can be expanded");
+    command(&mut change, ChangeCommand::ToggleFileTree);
+    assert!(!is_offered(&change));
 }
 
 #[test]

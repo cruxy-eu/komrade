@@ -22,7 +22,7 @@
 //! | [`HIGHLIGHTED_UP_TO_LINES`] | How long a diff may be and still get the colours of its syntax. |
 //! | [`Selection`], [`CodePoint`], [`Side`], [`Press`], [`Gesture`] | What I selected of the code: from one row and column to another, on one side, and the text it holds, which [`ChangeEvent::Copied`] carries. [`bytes`] and [`column`] go between the columns of a line and its bytes. |
 //! | [`UnseenLines`], [`DiffStyle`] | The lines of a file that are new since my last look, and how I want a diff laid out. |
-//! | [`KEYMAP`] | Which key runs which command of the change, and where. |
+//! | [`COMMANDS`] | The commands of the change by their names, with their keys and when each can be done. |
 //! | [`words`] | What the view says in words. |
 //! | [`fixtures`] | What changes hold, to show without a daemon. |
 //! | `ui` | The view, drawn with gpui, behind the feature `ui`. |
@@ -59,10 +59,10 @@
 //!
 //! Without the feature `ui` this crate is sans-IO. The feature adds the module `ui`, which draws with gpui.
 
+mod commands;
 mod files;
 pub mod fixtures;
 mod generated;
-mod keymap;
 mod options;
 mod selection;
 mod state;
@@ -74,9 +74,9 @@ pub mod words;
 #[cfg(all(feature = "ui", target_os = "macos"))]
 pub mod ui;
 
+pub use commands::COMMANDS;
 pub use files::{DiffStyle, SPLIT_FROM_COLUMNS, UnseenLines};
 pub use generated::{GENERATED, GeneratedPath, is_generated};
-pub use keymap::KEYMAP;
 pub use options::{ChangeOptions, CodeZoom, CodeZoomError, DiffScope, FileTree};
 pub use selection::{CodePoint, Gesture, Press, Selection, Side, bytes, column};
 pub use state::{ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, Subject};

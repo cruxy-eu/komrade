@@ -2,14 +2,15 @@
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_inbox::{
-    AdoptionOutcome, BranchView, ChangedIn, ChecksMark, ChecksView, DisplayOptions, Dot, Empty,
-    Filter, Folding, Hangs, HeadingId, HeadingView, InboxCommand, InboxEvent, InboxInput,
-    InboxMessage, InboxState, InboxView, KEYMAP, LEFT_OUT, LeftOut, LineView, RowIcon, SearchView,
-    SelectedRow, SessionView, SessionsMessage, Show, StackView, TerminalView, TileKind, TileView,
-    fixtures,
+    AdoptionOutcome, BranchView, COMMANDS, ChangedIn, ChecksMark, ChecksView, DisplayOptions, Dot,
+    Empty, FIELD_KEYS, Filter, Folding, Hangs, HeadingId, HeadingView, InboxCommand, InboxEvent,
+    InboxInput, InboxMessage, InboxState, InboxView, LEFT_OUT, LeftOut, LineView, RowIcon,
+    SearchView, SelectedRow, SessionView, SessionsMessage, Show, StackView, TerminalView, TileKind,
+    TileView, fixtures,
 };
 use komrade_hq_shell::{
-    ChangeRef, Focus, RowId, SelectedBy, Toast, ToastTone, UnreadCounts, command_for,
+    ChangeRef, Focus, Mark, Offer, Page, RowId, SelectedBy, Symbol, Then, Toast, ToastTone,
+    UnreadCounts, bound_to, command_for,
 };
 use komrade_kernel::SessionId;
 use komrade_review_api::{
@@ -423,7 +424,7 @@ fn collapsing_the_heading_over_the_selected_tile_keeps_it_selected_and_takes_the
 
 #[test]
 fn the_arrows_and_space_fold_the_heading_and_left_goes_from_a_tile_to_its_heading() {
-    let key = |key: &str| command_for(&KEYMAP, key, Focus::Commands).expect("a command");
+    let key = |key: &str| command_for(COMMANDS, key, Focus::Commands).expect("a command");
     let mut inbox = with_folders();
     command(&mut inbox, select("main"));
     let folding = |inbox: &InboxState| {
@@ -796,6 +797,14 @@ fn next_and_previous_move_through_every_heading_and_tile_and_stop_at_the_ends() 
     );
     assert_eq!(step(previous.clone()), "acme/widgets");
     assert_eq!(step(previous), "under");
+
+    command(&mut inbox, InboxCommand::PreviousRow);
+    assert_eq!(command(&mut inbox, InboxCommand::PreviousRow), []);
+    assert_eq!(
+        command(&mut inbox, InboxCommand::PreviousRow),
+        [InboxEvent::ShowSelected],
+        "I may have scrolled away from the first line"
+    );
 }
 
 #[test]
@@ -978,6 +987,16 @@ fn the_selection_does_not_go_back_to_a_row_when_i_selected_another_one_or_a_minu
     let moved = InboxInput::Review(in_the_factory(THIRD_REVISION));
     inbox.handle(moved.clone(), morning());
     assert_eq!(selected(inbox.view()), Some("one"));
+
+    let mut inbox = on_a_row_that_moves();
+    inbox.handle(without_it(), morning());
+    let heading = HeadingId {
+        group: OUTSIDE_GROUP.to_owned(),
+        path: Vec::new(),
+    };
+    command(&mut inbox, InboxCommand::SelectHeading { heading });
+    inbox.handle(moved.clone(), morning());
+    assert_eq!(selected(inbox.view()), Some("three"));
 
     let mut inbox = on_a_row_that_moves();
     inbox.handle(without_it(), morning());
@@ -1224,7 +1243,9 @@ fn the_selection_follows_the_search_and_stays_when_the_search_ends() {
 
 #[test]
 fn the_keys_are_text_while_they_are_in_the_search_field() {
-    let key = |key: &str, focus: Focus| command_for(&KEYMAP, key, focus);
+    let key = |key: &str, focus: Focus| {
+        command_for(COMMANDS, key, focus).or_else(|| bound_to(&FIELD_KEYS, key, focus))
+    };
 
     assert_eq!(key("j", Focus::Commands), Some(InboxCommand::NextRow));
     assert_eq!(key("k", Focus::Commands), Some(InboxCommand::PreviousRow));
@@ -1613,9 +1634,7 @@ fn display_options_show_only_the_items_with_a_pull_request_and_say_what_changed(
         "acme/widgets",
         vec![row("has none"), item],
     )]);
-    assert!(!inbox.view().display.lit);
 
-    let opened = command(&mut inbox, InboxCommand::ToggleDisplayOptions);
     let shown = command(
         &mut inbox,
         InboxCommand::ShowItems {
@@ -1636,8 +1655,7 @@ fn display_options_show_only_the_items_with_a_pull_request_and_say_what_changed(
     );
 
     let view = inbox.view();
-    assert_eq!(opened, []);
-    assert!(view.display.open && view.display.lit);
+    assert_eq!(view.display, inbox.display());
     assert_eq!(listed(view), ["has one under it", "has one"]);
     assert_eq!(view.all, 1);
     let with_pull_requests = DisplayOptions {
@@ -1946,35 +1964,38 @@ fn opening_the_session_of_the_selected_row_chooses_it_and_a_row_without_one_open
     assert_eq!(command(&mut inbox, InboxCommand::OpenSession), []);
 }
 
+/// The names of the commands that can be done now.
+fn offered(inbox: &InboxState) -> Vec<String> {
+    let commands = inbox.commands().into_iter();
+    commands.map(|offer| offer.title).collect()
+}
+
+fn is_offered(inbox: &InboxState, name: &str) -> bool {
+    assert!(COMMANDS.iter().any(|it| it.name == name), "{name} is one");
+    offered(inbox).iter().any(|title| title == name)
+}
+
 #[test]
-fn t_opens_the_session_and_its_hint_shows_while_the_selected_row_has_one() {
-    let caps = |inbox: &InboxState| -> Vec<&'static str> {
-        inbox
-            .hints(Focus::Commands)
-            .iter()
-            .flat_map(|hint| hint.keys.iter().copied())
-            .collect()
-    };
+fn t_opens_the_session_and_is_offered_while_the_selected_row_has_one() {
     let mut inbox = holding(login_in_session(Attachment::Session {
         id: SessionId::from("a1b2c3d4"),
         name: None,
     }));
 
     assert_eq!(
-        command_for(&KEYMAP, "t", Focus::Commands),
+        command_for(COMMANDS, "t", Focus::Commands),
         Some(InboxCommand::OpenSession)
     );
     assert_eq!(
-        command_for(&KEYMAP, "t", Focus::Text),
+        command_for(COMMANDS, "t", Focus::Text),
         None,
         "T is a letter of a search"
     );
-    assert_eq!(caps(&inbox), ["J", "K", "/", "T"]);
+    assert!(is_offered(&inbox, "Open in my terminal"));
 
     command(&mut inbox, InboxCommand::NextRow);
-    assert_eq!(
-        caps(&inbox),
-        ["J", "K", "/"],
+    assert!(
+        !is_offered(&inbox, "Open in my terminal"),
         "the selected row has no session"
     );
 }
@@ -2055,28 +2076,219 @@ fn the_inbox_says_when_its_sources_are_other_than_they_were_and_not_when_they_ar
 }
 
 #[test]
-fn the_hints_name_the_keys_that_work_where_the_keys_are() {
-    let caps = |inbox: &InboxState, focus: Focus| -> Vec<&'static str> {
-        inbox
-            .hints(focus)
-            .iter()
-            .flat_map(|hint| hint.keys.iter().copied())
-            .collect()
-    };
-    let mut inbox = holding(login_and_scratch());
-    assert_eq!(caps(&inbox, Focus::Commands), ["J", "K", "/"]);
+fn only_what_can_be_done_now_is_offered() {
+    let nothing = listing_all();
+    assert_eq!(offered(&nothing), ["Search the list", "Filter: Inbox"]);
 
-    command(&mut inbox, InboxCommand::OpenSearch);
-    assert_eq!(caps(&inbox, Focus::Text), ["↵", "esc"]);
+    let mut inbox = with_folders();
+    let at_a_tile = offered(&inbox);
+    assert!(at_a_tile.contains(&"Next workspace".to_owned()));
+    for of_a_heading in ["Expand the heading", "Collapse or expand the heading"] {
+        assert!(!is_offered(&inbox, of_a_heading), "{of_a_heading}");
+    }
+    command(&mut inbox, InboxCommand::CollapseOrLeave);
+    assert!(is_offered(&inbox, "Expand the heading"));
 
-    command(
-        &mut inbox,
-        InboxCommand::Search {
-            query: SCRATCH.to_owned(),
-        },
+    assert!(!is_offered(&inbox, "End the search"));
+    let query = "main".to_owned();
+    command(&mut inbox, InboxCommand::Search { query });
+    assert!(is_offered(&inbox, "End the search"));
+
+    assert!(!is_offered(&inbox, "Adopt a worktree"));
+    assert!(is_offered(&with_not_adopted(), "Adopt a worktree"));
+}
+
+#[test]
+fn next_and_previous_workspace_pass_over_the_headings_and_stop_at_the_ends() {
+    let mut inbox = with_folders();
+    let tiles: Vec<RowId> = tiles(inbox.view()).map(|tile| tile.id.clone()).collect();
+    assert!(tiles.len() > 3, "tiles below several headings: {tiles:?}");
+    command(&mut inbox, select(tiles[0].as_str()));
+    for tile in &tiles[1..] {
+        command(&mut inbox, InboxCommand::NextWorkspace);
+        assert_eq!(selected(inbox.view()), Some(tile.as_str()));
+        assert_eq!(at_heading(inbox.view()), None);
+    }
+    assert_eq!(
+        command(&mut inbox, InboxCommand::NextWorkspace),
+        [InboxEvent::ShowSelected]
     );
-    command(&mut inbox, InboxCommand::KeepSearch);
-    assert_eq!(caps(&inbox, Focus::Commands), ["J", "K", "/", "esc"]);
+    for tile in tiles.iter().rev().skip(1) {
+        command(&mut inbox, InboxCommand::PreviousWorkspace);
+        assert_eq!(selected(inbox.view()), Some(tile.as_str()));
+    }
+    assert_eq!(
+        command(&mut inbox, InboxCommand::PreviousWorkspace),
+        [InboxEvent::ShowSelected]
+    );
+}
+
+#[test]
+fn the_filter_of_the_inbox_goes_on_and_off_by_one_command() {
+    let mut inbox = holding(login_and_scratch());
+    assert_eq!(
+        command_for(COMMANDS, "g i", Focus::Commands),
+        Some(InboxCommand::ToggleInbox)
+    );
+    assert_eq!(inbox.view().filter, Filter::All);
+    command(&mut inbox, InboxCommand::ToggleInbox);
+    assert_eq!(inbox.view().filter, Filter::Inbox);
+    command(&mut inbox, InboxCommand::ToggleInbox);
+    assert_eq!(inbox.view().filter, Filter::All);
+}
+
+/// What the palette offers on the page of everything, under the caption `under`.
+fn places(inbox: &InboxState, under: &str) -> Vec<Offer<InboxCommand>> {
+    let mut offers = inbox.offers(&Page::EVERYTHING);
+    offers.retain(|offer| offer.under == under);
+    offers
+}
+
+fn titles(offers: &[Offer<InboxCommand>]) -> Vec<&str> {
+    offers.iter().map(|offer| offer.title.as_str()).collect()
+}
+
+#[test]
+fn every_workspace_is_offered_whatever_the_list_leaves_out() {
+    let mut inbox = with_folders();
+    let all = places(&inbox, "Workspaces");
+    assert_eq!(all.len(), tiles(inbox.view()).count());
+    let main = all.iter().find(|offer| offer.title == "main");
+    let main = main.expect("a workspace in a folder");
+    assert_eq!(
+        (main.id.as_str(), main.beside.as_str()),
+        ("main", "widgets/0.19")
+    );
+    assert_eq!(main.then, Then::Closes);
+
+    let heading = heading(&["0.19"]);
+    command(&mut inbox, InboxCommand::ToggleHeading { heading });
+    command(&mut inbox, InboxCommand::ToggleInbox);
+    let query = "no such thing".to_owned();
+    command(&mut inbox, InboxCommand::Search { query });
+    assert_eq!(places(&inbox, "Workspaces").len(), all.len());
+}
+
+#[test]
+fn sessions_and_pull_requests_are_offered_with_where_they_are() {
+    let checks = Checks {
+        passed: 1,
+        failed: 0,
+        running: 2,
+    };
+    let change = PullRequest {
+        checks,
+        ..pull_request(LOGIN_PULL_REQUEST, "Add the form", "robin")
+    };
+    let login = Row {
+        attachments: vec![
+            a_session(),
+            branch("feat/login", None),
+            Attachment::PullRequest(change),
+        ],
+        ..row(LOGIN)
+    };
+    let inbox = holding(vec![group(WIDGETS_GROUP, "acme/widgets", vec![login])]);
+    let go = InboxCommand::GoTo {
+        row: RowId::new(LOGIN),
+    };
+
+    let sessions = places(&inbox, "Sessions");
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].symbol, Some(Symbol::Session));
+    assert_eq!(sessions[0].beside, "in login");
+    assert_eq!(sessions[0].command, go);
+
+    let pull_requests = places(&inbox, "Pull requests");
+    assert_eq!(titles(&pull_requests), ["Add the form"]);
+    assert_eq!(pull_requests[0].right, "widgets #12");
+    assert_eq!(pull_requests[0].mark, Some(Mark::Running));
+    assert!(pull_requests[0].words.contains("feat/login"));
+    assert_eq!(pull_requests[0].command, go);
+}
+
+#[test]
+fn no_two_lines_of_the_palette_have_one_name() {
+    let mut inbox = listing_all();
+    inbox.handle(InboxInput::Review(fixtures::snapshot()), morning());
+    inbox.handle(fixtures_sessions(), morning());
+    for page in [Page::EVERYTHING, Page::DISPLAY_OPTIONS] {
+        let offers = inbox.offers(&page);
+        let mut ids: Vec<&str> = offers.iter().map(|offer| offer.id.as_str()).collect();
+        let lines = ids.len();
+        assert!(lines > 2);
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), lines);
+    }
+}
+
+fn fixtures_sessions() -> InboxInput {
+    InboxInput::Sessions(fixtures::sessions_at(morning()))
+}
+
+#[test]
+fn going_to_a_workspace_makes_what_hides_it_give_way() {
+    let go = |row: &str| InboxCommand::GoTo {
+        row: RowId::new(row),
+    };
+    let mut folded = with_folders();
+    command(&mut folded, select("docs"));
+    let in_a_folder = heading(&["0.19"]);
+    let fold = InboxCommand::ToggleHeading {
+        heading: in_a_folder.clone(),
+    };
+    command(&mut folded, fold);
+    let events = command(&mut folded, go("main"));
+    assert_eq!(events[0], InboxEvent::ShowSelected);
+    assert_eq!(selected(folded.view()), Some("main"));
+    let is_expanded = headings(folded.view())
+        .any(|it| it.id == in_a_folder && it.folding == Some(Folding::Expanded));
+    assert!(is_expanded);
+
+    let mut searched = holding(login_and_scratch());
+    command(&mut searched, InboxCommand::OpenSearch);
+    let query = LOGIN.to_owned();
+    command(&mut searched, InboxCommand::Search { query });
+    let events = command(&mut searched, go(SCRATCH));
+    assert!(events.contains(&InboxEvent::SearchLeft), "{events:?}");
+    assert_eq!(selected(searched.view()), Some(SCRATCH));
+    assert_eq!(searched.view().search, None);
+
+    let before = searched.view().clone();
+    assert_eq!(command(&mut searched, go("it is gone")), []);
+    assert_eq!(searched.view(), &before);
+}
+
+#[test]
+fn a_search_that_has_the_workspace_i_go_to_stays() {
+    let mut inbox = holding(login_and_scratch());
+    let query = SCRATCH.to_owned();
+    command(&mut inbox, InboxCommand::Search { query });
+    let row = RowId::new(SCRATCH);
+    command(&mut inbox, InboxCommand::GoTo { row });
+    assert!(inbox.view().search.is_some());
+}
+
+#[test]
+fn display_options_are_lines_that_go_to_their_next_value() {
+    let mut inbox = holding(login_and_scratch());
+    let values = |inbox: &InboxState| -> Vec<String> {
+        let lines = inbox.offers(&Page::DISPLAY_OPTIONS).into_iter();
+        lines.map(|line| line.right).collect()
+    };
+    let start = values(&inbox);
+    let options = inbox.display();
+    assert_eq!(start.len(), 3);
+    for (at, round) in [(0, 4), (1, 2), (2, 2)] {
+        for turn in 1..=round {
+            let line = inbox.offers(&Page::DISPLAY_OPTIONS).swap_remove(at);
+            assert_eq!(line.then, Then::Stays);
+            command(&mut inbox, line.command);
+            assert_eq!(values(&inbox)[at] == start[at], turn == round);
+        }
+    }
+    assert_eq!(inbox.display(), options);
 }
 
 #[test]
@@ -2260,7 +2472,6 @@ fn the_window_of_time_leaves_old_items_out_and_the_last_line_says_how_many_and_h
             selected: false,
         })
     );
-    assert!(view.display.lit, "Display options leave something out");
     assert_eq!(view.all, 3, "the numbers count what is listed");
 }
 
@@ -2500,21 +2711,18 @@ fn a_line_and_the_switch_select_the_tile_at_one_repository_and_name_no_other() {
     );
 
     assert_eq!(
-        command_for(&KEYMAP, "e", Focus::Commands),
+        command_for(COMMANDS, "e", Focus::Commands),
         Some(InboxCommand::NextRepository)
     );
     let round = command(&mut inbox, InboxCommand::NextRepository);
     assert_eq!(came_to(&round), Some((GIZMOS_OF_LINKS, SelectedBy::Me)));
-    let caps = |inbox: &InboxState| {
-        inbox
-            .hints(Focus::Commands)
-            .iter()
-            .any(|hint| hint.keys == ["E"])
-    };
-    assert!(caps(&inbox));
+    assert!(is_offered(&inbox, "Next repository"));
 
     command(&mut inbox, select("then"));
-    assert!(!caps(&inbox), "it has one repository");
+    assert!(
+        !is_offered(&inbox, "Next repository"),
+        "it has one repository"
+    );
     assert_eq!(command(&mut inbox, InboxCommand::NextRepository), []);
 }
 
@@ -2658,17 +2866,17 @@ fn line(inbox: &InboxState) -> Option<(usize, bool)> {
     Some((line.worktrees, line.dot.is_some()))
 }
 
-/// The names in the menu, and the one I am at.
-fn in_the_menu(inbox: &InboxState) -> (Vec<&str>, Option<&str>) {
-    let menu = inbox.view().not_adopted.as_ref().expect("an open menu");
-    let names: Vec<&str> = menu.worktrees.iter().map(|it| it.name.as_str()).collect();
-    let at = menu.at.map(|at| names[at]);
-    (names, at)
+/// The page of the palette that `events` ask for, and what is typed in it.
+fn asked(events: Vec<InboxEvent>) -> (Page, String) {
+    match <[InboxEvent; 1]>::try_from(events) {
+        Ok([InboxEvent::PageAsked { page, query }]) => (page, query),
+        other => panic!("one page: {other:?}"),
+    }
 }
 
-fn typed(inbox: &mut InboxState, query: &str) {
-    let query = query.to_owned();
-    command(inbox, InboxCommand::SearchNotAdopted { query });
+/// The page of the worktrees of the first factory that nobody adopted, opened by its key.
+fn page_of_the_key(inbox: &mut InboxState) -> Page {
+    asked(command(inbox, InboxCommand::OpenNotAdoptedHere)).0
 }
 
 #[test]
@@ -2747,7 +2955,7 @@ fn a_tile_whose_session_ends_goes_behind_the_line_when_i_leave_it() {
 }
 
 #[test]
-fn a_search_of_the_inbox_looks_behind_the_line_and_goes_on_in_its_menu() {
+fn a_search_of_the_inbox_looks_behind_the_line_and_goes_on_in_the_palette() {
     let mut inbox = with_not_adopted();
     let query = "retry 0.19".to_owned();
     command(&mut inbox, InboxCommand::Search { query });
@@ -2756,85 +2964,58 @@ fn a_search_of_the_inbox_looks_behind_the_line_and_goes_on_in_its_menu() {
     assert_eq!(line(&inbox), Some((1, true)));
     assert_eq!(inbox.view().empty, None);
 
-    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
-    assert_eq!(
-        in_the_menu(&inbox),
-        (vec!["0.19/fix_retry"], Some("0.19/fix_retry"))
-    );
+    let (_, query) = asked(command(&mut inbox, InboxCommand::OpenNotAdoptedHere));
+    assert_eq!(query, "retry 0.19");
 }
 
 #[test]
-fn the_menu_is_searched_and_gone_through_and_reads_and_selects_nothing() {
+fn the_worktrees_to_adopt_have_a_page_of_their_own_which_selects_nothing() {
     let mut inbox = with_not_adopted();
     assert_eq!(
-        command_for(&KEYMAP, "u", Focus::Commands),
+        command_for(COMMANDS, "u", Focus::Commands),
         Some(InboxCommand::OpenNotAdoptedHere)
     );
 
+    let (page, query) = asked(command(&mut inbox, InboxCommand::OpenNotAdoptedHere));
+    assert_eq!(page.asks, "Adopt a worktree of platform");
+    assert_eq!(query, "");
+    let worktrees = inbox.offers(&page);
     assert_eq!(
-        command(&mut inbox, InboxCommand::OpenNotAdoptedHere),
-        [InboxEvent::MenuEntered]
+        titles(&worktrees),
+        ["0.19/fix_retry", "0.20/spike", "notes"]
     );
-    let all = vec!["0.19/fix_retry", "0.20/spike", "notes"];
-    assert_eq!(in_the_menu(&inbox), (all.clone(), Some("0.19/fix_retry")));
-    assert_eq!(command(&mut inbox, InboxCommand::NextNotAdopted), []);
-    assert_eq!(in_the_menu(&inbox), (all, Some("0.20/spike")));
-
-    typed(&mut inbox, "RETRY fix/");
-    assert_eq!(
-        in_the_menu(&inbox),
-        (vec!["0.19/fix_retry"], Some("0.19/fix_retry"))
-    );
-    typed(&mut inbox, "nothing like it");
-    assert_eq!(in_the_menu(&inbox), (vec![], None));
-    assert_eq!(command(&mut inbox, InboxCommand::ChooseNotAdopted), []);
-
-    assert_eq!(
-        command(&mut inbox, InboxCommand::CloseNotAdopted),
-        [InboxEvent::MenuLeft]
-    );
-    assert_eq!(inbox.view().not_adopted, None);
+    assert_eq!(worktrees[0].right, "fix/retry");
+    assert_eq!(worktrees[0].mark, Some(Mark::Unread));
+    assert_eq!(worktrees[1].mark, None);
     assert_eq!(selected(inbox.view()), Some("main"));
 }
 
 #[test]
-fn choosing_a_worktree_closes_the_menu_and_says_its_directory() {
-    let chosen = |name: &str| {
-        let chosen = InboxEvent::WorktreeChosen {
-            row: RowId::new(format!("worktree:/work/{name}")),
-            directory: format!("/work/{name}"),
-        };
-        [InboxEvent::MenuLeft, chosen]
-    };
+fn choosing_a_worktree_says_its_directory() {
     let mut inbox = with_not_adopted();
-    let group = "factory:platform".to_owned();
-    command(&mut inbox, InboxCommand::OpenNotAdopted { group });
-    command(&mut inbox, InboxCommand::NextNotAdopted);
+    let page = page_of_the_key(&mut inbox);
+    let spike = inbox.offers(&page).swap_remove(1);
+    assert_eq!(spike.then, Then::Closes);
     assert_eq!(
-        command(&mut inbox, InboxCommand::ChooseNotAdopted),
-        chosen("0.20/spike")
-    );
-    assert_eq!(inbox.view().not_adopted, None);
-
-    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
-    let row = RowId::new("worktree:/work/notes");
-    assert_eq!(
-        command(&mut inbox, InboxCommand::ChooseWorktree { row }),
-        chosen("notes")
+        command(&mut inbox, spike.command),
+        [InboxEvent::WorktreeChosen {
+            row: RowId::new("worktree:/work/0.20/spike"),
+            directory: "/work/0.20/spike".to_owned(),
+        }]
     );
 }
 
 #[test]
-fn a_menu_closes_when_the_last_worktree_behind_its_line_leaves() {
+fn a_page_is_empty_when_the_last_worktree_behind_its_line_leaves() {
     let mut inbox = with_not_adopted();
-    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
+    let page = page_of_the_key(&mut inbox);
 
     let adopted = group("factory:platform", "platform", vec![aged("main", 1, READ)]);
-    let events = inbox.handle(
+    inbox.handle(
         InboxInput::Review(group_changed(SECOND_REVISION, adopted)),
         morning(),
     );
-    assert_eq!(events, [InboxEvent::MenuLeft]);
+    assert_eq!(inbox.offers(&page), []);
     assert_eq!(line(&inbox), None);
 }
 
@@ -2872,10 +3053,9 @@ fn a_pull_request_is_called_with_the_code_of_its_repository_and_found_by_it() {
 
 const FIX_RETRY: &str = "worktree:/work/0.19/fix_retry";
 
-/// An inbox in which I chose `0.19/fix_retry` in the menu, which nobody answered yet.
+/// An inbox in which I chose to adopt `0.19/fix_retry`, which nobody answered yet.
 fn adopting() -> InboxState {
     let mut inbox = with_not_adopted();
-    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
     let row = RowId::new(FIX_RETRY);
     command(&mut inbox, InboxCommand::ChooseWorktree { row });
     inbox
@@ -2916,7 +3096,7 @@ fn selected_as_adopted() -> [InboxEvent; 2] {
         by: SelectedBy::Itself,
     };
     [
-        InboxEvent::ChosenSelected,
+        InboxEvent::ShowSelected,
         InboxEvent::Selected(Some(selected)),
     ]
 }
@@ -2927,19 +3107,19 @@ fn adopting_on_the_line(inbox: &InboxState) -> Vec<String> {
 }
 
 #[test]
-fn the_line_and_the_menu_say_which_worktree_is_being_adopted_and_it_is_asked_once() {
+fn the_line_and_the_page_say_which_worktree_is_being_adopted_and_it_is_asked_once() {
     let mut inbox = adopting();
     assert_eq!(adopting_on_the_line(&inbox), ["0.19/fix_retry"]);
     assert_eq!(selected(inbox.view()), Some("main"));
 
-    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
-    let menu = inbox.view().not_adopted.as_ref().expect("an open menu");
-    let marked: Vec<bool> = menu.worktrees.iter().map(|it| it.adopting).collect();
-    assert_eq!(marked, [true, false, false]);
+    let page = page_of_the_key(&mut inbox);
+    let worktrees = inbox.offers(&page).into_iter();
+    let marked: Vec<String> = worktrees.map(|it| it.right).collect();
+    assert_eq!(marked, ["adopting…", "", ""]);
     let row = RowId::new(FIX_RETRY);
     assert_eq!(
         command(&mut inbox, InboxCommand::ChooseWorktree { row }),
-        [InboxEvent::MenuLeft]
+        []
     );
 }
 
@@ -2988,7 +3168,7 @@ fn refused(inbox: &mut InboxState, reason: &str) -> Toast {
 }
 
 #[test]
-fn a_refusal_is_said_in_the_words_of_the_daemon_and_the_worktree_stays_in_the_menu() {
+fn a_refusal_is_said_in_the_words_of_the_daemon_and_the_worktree_stays_on_the_page() {
     let mut inbox = adopting();
     let toast = refused(&mut inbox, "its directory is gone");
     assert_eq!(toast.tone, ToastTone::Failed);
@@ -2998,8 +3178,12 @@ fn a_refusal_is_said_in_the_words_of_the_daemon_and_the_worktree_stays_in_the_me
     assert_eq!(adopting_on_the_line(&inbox), Vec::<String>::new());
     assert_eq!(selected(inbox.view()), Some("main"));
 
-    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
-    assert_eq!(in_the_menu(&inbox).0[0], "0.19/fix_retry");
+    let page = page_of_the_key(&mut inbox);
+    let refused = inbox.offers(&page).swap_remove(0);
+    assert_eq!(
+        (refused.title.as_str(), refused.right.as_str()),
+        ("0.19/fix_retry", "fix/retry")
+    );
 }
 
 #[test]
@@ -3028,7 +3212,6 @@ fn the_copied_command_quotes_a_path_with_a_space() {
     let rows = vec![aged("main", 1, READ), spaced];
     let platform = group("factory:platform", "platform", rows);
     inbox.handle(InboxInput::Review(snapshot(vec![platform])), morning());
-    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
     command(
         &mut inbox,
         InboxCommand::ChooseWorktree { row: row.clone() },
@@ -3048,7 +3231,6 @@ fn the_copied_command_quotes_a_path_with_a_space() {
 fn a_refusal_is_over_when_i_choose_the_worktree_again() {
     let mut inbox = adopting();
     let toast = refused(&mut inbox, "no daemon answers");
-    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
     let row = RowId::new(FIX_RETRY);
     let again = command(&mut inbox, InboxCommand::ChooseWorktree { row });
     assert!(again.contains(&InboxEvent::Unsay(toast.about.clone())));
@@ -3104,48 +3286,6 @@ fn a_worktree_that_nobody_was_asked_to_adopt_is_selected_as_it_is() {
 }
 
 #[test]
-fn a_menu_goes_with_its_line_when_the_only_worktree_that_the_search_finds_becomes_a_tile() {
-    let mut inbox = with_not_adopted();
-    let query = "retry".to_owned();
-    command(&mut inbox, InboxCommand::Search { query });
-    command(&mut inbox, InboxCommand::KeepSearch);
-    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
-    assert!(inbox.view().not_adopted.is_some());
-
-    let busy = with(
-        not_adopted("0.19/fix_retry", "fix/retry", UNREAD),
-        a_session(),
-    );
-    let rows = vec![
-        aged("main", 1, READ),
-        busy,
-        not_adopted("notes", "notes", READ),
-    ];
-    let platform = group("factory:platform", "platform", rows);
-    let events = inbox.handle(
-        InboxInput::Review(group_changed(SECOND_REVISION, platform)),
-        morning(),
-    );
-    assert!(events.contains(&InboxEvent::MenuLeft), "{events:?}");
-    assert_eq!(line(&inbox), None);
-    assert_eq!(inbox.view().not_adopted, None);
-}
-
-#[test]
-fn enter_chooses_nothing_when_the_worktree_i_was_at_is_gone() {
-    let mut inbox = with_not_adopted();
-    command(&mut inbox, InboxCommand::OpenNotAdoptedHere);
-    assert_eq!(in_the_menu(&inbox).1, Some("0.19/fix_retry"));
-
-    stated_as_adopted(&mut inbox);
-    assert_eq!(in_the_menu(&inbox), (vec!["notes"], None));
-    assert_eq!(command(&mut inbox, InboxCommand::ChooseNotAdopted), []);
-
-    command(&mut inbox, InboxCommand::NextNotAdopted);
-    assert_eq!(in_the_menu(&inbox).1, Some("notes"));
-}
-
-#[test]
 fn a_refusal_stays_when_its_factory_is_removed() {
     let mut inbox = adopting();
     let toast = refused(&mut inbox, "no daemon answers");
@@ -3163,23 +3303,5 @@ fn a_refusal_stays_when_its_factory_is_removed() {
     assert!(
         !events.contains(&InboxEvent::Unsay(toast.about)),
         "{events:?}"
-    );
-}
-
-#[test]
-fn escape_closes_display_options_before_the_search_wherever_the_keys_are() {
-    let mut inbox = with_not_adopted();
-    command(&mut inbox, InboxCommand::OpenSearch);
-    command(&mut inbox, InboxCommand::ToggleDisplayOptions);
-    for focus in [Focus::Commands, Focus::Text] {
-        assert_eq!(
-            inbox.command_for("escape", focus),
-            Some(InboxCommand::ToggleDisplayOptions)
-        );
-    }
-    command(&mut inbox, InboxCommand::ToggleDisplayOptions);
-    assert_eq!(
-        inbox.command_for("escape", Focus::Text),
-        Some(InboxCommand::CloseSearch)
     );
 }

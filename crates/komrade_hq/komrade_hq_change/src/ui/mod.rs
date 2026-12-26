@@ -7,7 +7,6 @@
 mod code;
 mod diff;
 mod files;
-mod options;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -26,8 +25,6 @@ use crate::view::{ChangeView, Code};
 use crate::words;
 use code::Painted;
 use diff::{Drawing, Sight};
-
-pub use options::display_options;
 
 pub use files::WIDTH as FILES_WIDTH;
 

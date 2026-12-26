@@ -11,11 +11,11 @@
 //! |---|---|
 //! | [`InboxState`] | The inbox of one window. |
 //! | [`InboxInput`], [`InboxCommand`] | What reaches it: a message of review or of the sessions, and what I did. |
-//! | [`InboxEvent`], [`SelectedRow`] | What happened in it: the selection came to another row, the keys went into the search field or left it, a line of Display options changed, I chose to open the session of the selected row, a worktree to adopt, or to make a workspace in a place. |
+//! | [`InboxEvent`], [`SelectedRow`] | What happened in it: the selection came to another row, the keys went into the search field or left it, a line of Display options changed, I chose to open the session of the selected row or a worktree to adopt, or I asked for the page of those in the palette. |
 //! | [`AdoptionOutcome`] | What came of adopting a worktree. |
 //! | [`Filter`], [`DisplayOptions`], [`Show`], [`ChangedIn`] | `All`, or `Inbox` for what needs me, and the lines of Display options, which the app keeps. |
 //! | [`InboxView`] | What the window shows: the groups with their headings and tiles, the strip of the selected row, where the selection is. |
-//! | [`KEYMAP`] | Which key runs which command of the inbox, and where. |
+//! | [`COMMANDS`], [`FIELD_KEYS`] | The commands of the inbox by their names, with their keys and when each can be done, and the keys that leave its search field. |
 //! | [`words`] | What the view says in words. |
 //! | [`fixtures`] | An inbox and its sessions to show without a daemon, as values of the wire types. |
 //! | `ui` | The view, drawn with gpui, behind the feature `ui`. |
@@ -46,8 +46,9 @@
 mod adopting;
 mod apart;
 mod arrange;
+mod commands;
 pub mod fixtures;
-mod keymap;
+mod offers;
 mod state;
 mod tiles;
 mod view;
@@ -58,15 +59,14 @@ pub mod ui;
 
 pub use adopting::AdoptionOutcome;
 pub use arrange::{ChangedIn, DisplayOptions, Filter, Folding, HeadingId, Show};
-pub use keymap::KEYMAP;
+pub use commands::{COMMANDS, FIELD_KEYS};
 pub use state::{
     InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, LEFT_OUT, SelectedRow,
     SessionsMessage,
 };
 pub use tiles::Under;
 pub use view::{
-    BranchView, ChangeLine, ChecksMark, ChecksView, DisplayView, Dot, Empty, GroupView, Hangs,
-    HeadingView, InboxView, LeftOut, LineView, NotAdoptedMenu, NotAdoptedView, RowIcon, SearchView,
-    SessionView, StackView, Strip, StripChoice, TerminalView, TileKind, TileSession, TileView,
-    UnderView, WorktreeLine,
+    BranchView, ChangeLine, ChecksMark, ChecksView, Dot, Empty, GroupView, Hangs, HeadingView,
+    InboxView, LeftOut, LineView, NotAdoptedView, RowIcon, SearchView, SessionView, StackView,
+    Strip, StripChoice, TerminalView, TileKind, TileSession, TileView, UnderView,
 };

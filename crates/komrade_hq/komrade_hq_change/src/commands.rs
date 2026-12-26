@@ -1,0 +1,173 @@
+//! The commands of a change by their names, with their keys, and what the palette offers of them.
+
+use komrade_hq_shell::{Group, Kind, Named, Offer, Page, Symbol, Then};
+
+use crate::options::{CodeZoom, FileTree};
+use crate::state::{ChangeCommand, ChangeState};
+use crate::tree::TreeRow;
+use crate::view::{ChangeView, Code, FilesView};
+use crate::words;
+
+/// Every named command of a change. The keys are fixed.
+pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
+    Named::new(
+        "Hide or show the files",
+        Group::Window,
+        Kind::Often,
+        ChangeCommand::ToggleFileTree,
+        |change: &ChangeState| files(change).is_some(),
+    )
+    .with_symbol(Symbol::File)
+    .with_keys("⌘1", &["cmd-1"]),
+    // ⌘+ is ⌘= on a keyboard that has + over =, and reaches the app as either, with or without its shift.
+    Named::new(
+        "Collapse or expand the file",
+        Group::Changes,
+        Kind::Moves,
+        ChangeCommand::ToggleFold,
+        |change: &ChangeState| files(change).is_some_and(|files| files.code.head().is_some()),
+    )
+    .with_keys("X", &["x"]),
+    Named::new(
+        "Collapse or expand its folder",
+        Group::Changes,
+        Kind::Moves,
+        ChangeCommand::ToggleFolderOfFile,
+        |change: &ChangeState| files(change).is_some_and(is_in_a_folder),
+    )
+    .with_keys("⇧X", &["shift-x"]),
+    Named::new(
+        "One file or every file",
+        Group::Changes,
+        Kind::Acts,
+        ChangeCommand::ToggleScope,
+        |change: &ChangeState| files(change).is_some(),
+    )
+    .with_symbol(Symbol::File)
+    .with_keys("⌥A", &["alt-a"]),
+    Named::new(
+        "Split or unified diff",
+        Group::Changes,
+        Kind::Often,
+        ChangeCommand::ToggleLayout,
+        |change: &ChangeState| files(change).is_some(),
+    )
+    .with_symbol(Symbol::Columns),
+    Named::new(
+        "Larger text",
+        Group::Window,
+        Kind::Acts,
+        ChangeCommand::ZoomIn,
+        |change: &ChangeState| can_zoom(change, CodeZoom::larger),
+    )
+    .with_keys("⌘+", &["cmd-+", "cmd-=", "cmd-shift-="]),
+    Named::new(
+        "Smaller text",
+        Group::Window,
+        Kind::Acts,
+        ChangeCommand::ZoomOut,
+        |change: &ChangeState| can_zoom(change, CodeZoom::smaller),
+    )
+    .with_keys("⌘−", &["cmd--"]),
+    Named::new(
+        "Actual size",
+        Group::Window,
+        Kind::Acts,
+        ChangeCommand::ZoomReset,
+        |change: &ChangeState| can_zoom(change, |_| CodeZoom::ACTUAL),
+    )
+    .with_keys("⌘0", &["cmd-0"]),
+    Named::new(
+        "Copy the selection",
+        Group::Window,
+        Kind::Acts,
+        ChangeCommand::Copy,
+        |change: &ChangeState| {
+            let selection = files(change).and_then(|files| files.selection);
+            selection.is_some_and(|selection| !selection.is_empty())
+        },
+    )
+    .with_keys("⌘C", &["cmd-c"]),
+    Named::new(
+        "Select all of the code",
+        Group::Window,
+        Kind::Acts,
+        ChangeCommand::SelectAll,
+        |change: &ChangeState| {
+            files(change).is_some_and(|files| !matches!(files.code, Code::NoFile))
+        },
+    )
+    .with_keys("⌘A", &["cmd-a"]),
+];
+
+/// What the window shows of the files of the change, while it shows some.
+fn files(change: &ChangeState) -> Option<&FilesView> {
+    match change.view() {
+        ChangeView::Files(files) => Some(files),
+        _ => None,
+    }
+}
+
+/// Whether the file I am at is in a folder of the file tree that is drawn.
+fn is_in_a_folder(files: &FilesView) -> bool {
+    let tree = &files.tree;
+    let in_sight = files
+        .at
+        .and_then(|at| tree.in_sight(tree.sight_of(at)?))
+        .map(|(row, _)| row);
+    files.options.file_tree == FileTree::Shown
+        && match in_sight {
+            // The folder is collapsed, and holds the file out of sight.
+            Some(TreeRow::Folder(_)) => true,
+            Some(TreeRow::File(file)) => file.depth > 0,
+            None => false,
+        }
+}
+
+/// Whether the code is drawn, and `other` is another size of it than it has.
+fn can_zoom(change: &ChangeState, other: impl Fn(CodeZoom) -> CodeZoom) -> bool {
+    let zoom = change.options().zoom;
+    files(change).is_some() && other(zoom) != zoom
+}
+
+/// What the palette offers of the change on `page`, next to its commands: its lines of Display options, each with the
+/// value it has. Choosing one goes to its next value.
+pub(crate) fn offers(change: &ChangeState, page: &Page) -> Vec<Offer<ChangeCommand>> {
+    if *page != Page::DISPLAY_OPTIONS {
+        return Vec::new();
+    }
+    let options = change.options();
+    let line = |id: &str, title: &str, value: String, command| Offer {
+        id: format!("option:{id}"),
+        under: "",
+        kind: None,
+        symbol: Some(Symbol::Options),
+        title: title.to_owned(),
+        beside: String::new(),
+        right: value,
+        mark: None,
+        words: String::new(),
+        command,
+        then: Then::Stays,
+    };
+    vec![
+        line(
+            "file-tree",
+            "File tree",
+            words::file_tree(options.file_tree).to_owned(),
+            ChangeCommand::ToggleFileTree,
+        ),
+        line(
+            "files",
+            "Files",
+            words::scope(options.scope).to_owned(),
+            ChangeCommand::ToggleScope,
+        ),
+        line(
+            "code-size",
+            "Code size",
+            words::code_size(options.zoom),
+            ChangeCommand::ZoomRound,
+        ),
+    ]
+}

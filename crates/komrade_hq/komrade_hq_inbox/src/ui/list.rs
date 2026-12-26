@@ -3,28 +3,26 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, FontWeight, Hsla, IntoElement, Stateful, Svg, Window, div,
-    prelude::*, px,
+    App, ClickEvent, Div, FontWeight, Hsla, IntoElement, Stateful, Svg, Window, div, prelude::*, px,
 };
 use gpui_component::input::{Enter, Escape, Input, MoveDown};
-use komrade_hq_shell::{Connection, Focus, Timestamp, UnreadCounts};
-use komrade_hq_theme::bits::{Choice, menu_choice, menu_title, nothing};
+use komrade_hq_shell::{Connection, Focus, Timestamp};
+use komrade_hq_theme::bits::nothing;
 use komrade_hq_theme::{Icon, Theme};
 
-use super::{Around, InboxPane, Run, not_adopted, tiles};
-use crate::keymap::command_in;
+use super::{Around, InboxPane, Run, tiles};
+use crate::Filter;
+use crate::commands::command_in;
 use crate::state::InboxCommand;
 use crate::state::LEFT_OUT;
 use crate::view::LeftOut;
-use crate::view::{ChecksMark, DisplayView, Empty, InboxView, RowIcon};
+use crate::view::{ChecksMark, Empty, InboxView, RowIcon};
 use crate::words;
-use crate::{ChangedIn, Filter, Show};
 
 /// The width of the list of the mockup.
 pub const WIDTH: f32 = 330.;
 
-/// The height of the search with the room above it, and of the line of the two views under it.
-const SEARCH_HEIGHT: f32 = 42.;
+/// The height of the line of the two views under the search.
 const VIEWS_HEIGHT: f32 = 37.;
 
 /// The height of the last line of the list.
@@ -34,7 +32,6 @@ pub(super) fn list(
     pane: &InboxPane,
     inbox: &InboxView,
     around: Around<'_>,
-    more_options: Vec<AnyElement>,
     theme: &Theme,
     run: &Run,
 ) -> impl IntoElement + use<> {
@@ -85,23 +82,9 @@ pub(super) fn list(
                 .into_any_element(),
         })
         .child(sources(inbox, around, theme))
-        .children(
-            inbox
-                .display
-                .open
-                .then(|| display_options(inbox.display, more_options, theme, run)),
-        )
-        .children(not_adopted::menu(
-            &pane.menu,
-            &pane.rows,
-            inbox,
-            around.window,
-            theme,
-            run,
-        ))
 }
 
-/// The two views of the list, every workspace and what needs me, and the button of Display options.
+/// The two views of the list, every workspace and what needs me.
 fn views(inbox: &InboxView, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
     let bright = theme.text;
     let view = |id: &'static str, name: &'static str, filter: Filter| {
@@ -137,19 +120,6 @@ fn views(inbox: &InboxView, theme: &Theme, run: &Run) -> impl IntoElement + use<
                     .child(waiting.to_string())
             })),
         )
-        .child(
-            header_button(
-                "display-options",
-                Icon::Filter,
-                inbox.display.open || inbox.display.lit,
-                theme,
-            )
-            .ml_auto()
-            .on_click({
-                let run = Rc::clone(run);
-                move |_, window, cx| run(InboxCommand::ToggleDisplayOptions, window, cx)
-            }),
-        )
 }
 
 /// The last line of the list: what the time filter leaves out. Selecting it and pressing Enter, or clicking it,
@@ -184,136 +154,6 @@ pub(super) fn last_line(left_out: LeftOut, theme: &Theme, run: &Run) -> Stateful
             run(InboxCommand::OpenSelected, window, cx);
         })
         .child(words::left_out(left_out))
-}
-
-/// A button of the header of the list, with its icon, lit while what it does is in effect.
-fn header_button(id: &'static str, icon: Icon, lit: bool, theme: &Theme) -> Stateful<Div> {
-    div()
-        .id(id)
-        .w(px(26.))
-        .h(px(24.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(5.))
-        .border_1()
-        .cursor_pointer()
-        .map(|button| {
-            if lit {
-                button.bg(theme.select).border_color(theme.line_2)
-            } else {
-                button.border_color(gpui::transparent_black())
-            }
-        })
-        .child(icon.in_colour(if lit { theme.text } else { theme.muted }))
-}
-
-/// Whether a value of a line of a menu is the one in effect.
-fn choice(in_effect: bool) -> Choice {
-    if in_effect {
-        Choice::InEffect
-    } else {
-        Choice::Offered
-    }
-}
-
-/// The menu of Display options, under the button that opens it: each line a setting of the app, with its values,
-/// and after them the lines that the app hands in from the other features.
-fn display_options(
-    display: DisplayView,
-    more: Vec<AnyElement>,
-    theme: &Theme,
-    run: &Run,
-) -> impl IntoElement + use<> {
-    let counts = |counts: UnreadCounts| {
-        let run = Rc::clone(run);
-        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-            run(InboxCommand::CountUnread { counts }, window, cx);
-        }
-    };
-    let show = |show: Show| {
-        let run = Rc::clone(run);
-        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-            run(InboxCommand::ShowItems { show }, window, cx);
-        }
-    };
-    let changed_in = |changed_in: ChangedIn| {
-        let run = Rc::clone(run);
-        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-            run(InboxCommand::ChangeIn { changed_in }, window, cx);
-        }
-    };
-    let options = display.options;
-    let window_choices = [
-        ("changed-in-last-day", ChangedIn::LastDay),
-        ("changed-in-last-week", ChangedIn::LastWeek),
-        ("changed-in-last-month", ChangedIn::LastMonth),
-        ("changed-in-any-time", ChangedIn::AnyTime),
-    ]
-    .map(|(id, value)| {
-        menu_choice(
-            id,
-            words::changed_in(value),
-            choice(options.changed_in == value),
-            theme,
-        )
-        .on_click(changed_in(value))
-    });
-    div()
-        .absolute()
-        .top(px(SEARCH_HEIGHT + VIEWS_HEIGHT))
-        .right(px(8.))
-        .w(px(250.))
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .p(px(8.))
-        .rounded(px(7.))
-        .border_1()
-        .border_color(theme.line_2)
-        .bg(theme.panel_2)
-        .text_size(theme.small_size)
-        .child(menu_title("Changed in", theme))
-        .children(window_choices)
-        .child(menu_title("Unread counts", theme))
-        .child(
-            menu_choice(
-                "unread-counts-pushed",
-                words::unread_counts(UnreadCounts::Pushed),
-                choice(options.unread_counts == UnreadCounts::Pushed),
-                theme,
-            )
-            .on_click(counts(UnreadCounts::Pushed)),
-        )
-        .child(
-            menu_choice(
-                "unread-counts-here",
-                words::unread_counts(UnreadCounts::Here),
-                choice(options.unread_counts == UnreadCounts::Here),
-                theme,
-            )
-            .on_click(counts(UnreadCounts::Here)),
-        )
-        .child(menu_title("Show", theme))
-        .child(
-            menu_choice(
-                "show-everything",
-                words::show(Show::Everything),
-                choice(options.show == Show::Everything),
-                theme,
-            )
-            .on_click(show(Show::Everything)),
-        )
-        .child(
-            menu_choice(
-                "show-with-pull-request",
-                words::show(Show::WithPullRequest),
-                choice(options.show == Show::WithPullRequest),
-                theme,
-            )
-            .on_click(show(Show::WithPullRequest)),
-        )
-        .children(more)
 }
 
 /// What a click on the view `filter` does.

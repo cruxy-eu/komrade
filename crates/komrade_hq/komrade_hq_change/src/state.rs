@@ -4,14 +4,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use komrade_control_api::{Revision, RunId, StreamMessage};
-use komrade_hq_shell::{ChangeRef, FilePath, Focus, Hint, RowId, SelectedBy, UnreadCounts};
+use komrade_hq_shell::{
+    ChangeRef, FilePath, Offer, Page, RowId, SelectedBy, UnreadCounts, offered,
+};
 use komrade_review_api::{
     ChangeContent, ChangeFiles, ContentChange, FetchFailure, Heads, HeadsNow, ReadState,
 };
 use komrade_review_diff::Layout;
 
+use crate::commands::{self, COMMANDS};
 use crate::files::{DiffStyle, Files, ReadFiles, UnseenLines};
-use crate::keymap;
 use crate::options::{ChangeOptions, CodeZoom, DiffScope, FileTree};
 use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side};
 use crate::tree::{FolderPath, TreeRow, TreeView};
@@ -84,6 +86,8 @@ pub enum ChangeCommand {
     SelectFile { path: FilePath },
     /// Lay the diff out in `style`.
     LayOut { style: DiffStyle },
+    /// Lay the diff out in two columns when it is in one, and in one when it is in two.
+    ToggleLayout,
     /// Show the lines of the file I am at, or leave its header alone when they are shown.
     ToggleFold,
     /// Show the lines of the file at `path`, or leave its header alone when they are shown.
@@ -94,10 +98,6 @@ pub enum ChangeCommand {
     ToggleFolderOfFile,
     /// Hide the file tree when it is shown, and show it when it is hidden.
     ToggleFileTree,
-    /// Show the file tree or hide it, as `file_tree` says.
-    Tree { file_tree: FileTree },
-    /// Show the files as `scope` says.
-    Scope { scope: DiffScope },
     /// Show every file when the code shows one, and one when it shows every file.
     ToggleScope,
     /// The file at `path` is the one at the top of the code, as I scrolled through every file: I am at it.
@@ -110,6 +110,8 @@ pub enum ChangeCommand {
     ZoomOut,
     /// Draw the code at the size of the mockup.
     ZoomReset,
+    /// Draw the code one size larger, and after the largest one at the smallest.
+    ZoomRound,
     /// I pressed the mouse on the code at `at`, as `press` says.
     Press { at: CodePoint, press: Press },
     /// I moved the mouse to `to` with its button down: the selection that follows the mouse runs there.
@@ -410,9 +412,14 @@ impl ChangeState {
         &self.view
     }
 
-    /// The keys of the change that work while the keys are at `focus`.
-    pub fn hints(&self, focus: Focus) -> Vec<Hint> {
-        keymap::hints(focus, &self.view)
+    /// The commands of the change that can be done now, as the palette offers them.
+    pub fn commands(&self) -> Vec<Offer<ChangeCommand>> {
+        offered(COMMANDS, self)
+    }
+
+    /// What the palette has of the change on `page` next to its commands.
+    pub fn offers(&self, page: &Page) -> Vec<Offer<ChangeCommand>> {
+        commands::offers(self, page)
     }
 
     /// How the files of the shown change stand, as far as review said.
@@ -663,6 +670,13 @@ impl ChangeState {
             ChangeCommand::LayOut { style } => {
                 self.keeping_the_layout(|change| change.diff_style = style);
             }
+            ChangeCommand::ToggleLayout => {
+                let style = match self.layout() {
+                    Layout::Unified => DiffStyle::Split,
+                    Layout::Split => DiffStyle::Unified,
+                };
+                self.keeping_the_layout(|change| change.diff_style = style);
+            }
             ChangeCommand::ToggleFold => {
                 if let Some((_, path)) = self.at() {
                     self.toggle_fold(path);
@@ -674,15 +688,14 @@ impl ChangeState {
             ChangeCommand::ToggleFileTree => {
                 return self.show_the_tree(self.options.file_tree.toggled());
             }
-            ChangeCommand::Tree { file_tree } => return self.show_the_tree(file_tree),
             ChangeCommand::Sideways { by } => {
                 self.sideways = self.sideways.saturating_add_signed(by);
             }
             ChangeCommand::ZoomIn => return self.zoom(self.options.zoom.larger()),
             ChangeCommand::ZoomOut => return self.zoom(self.options.zoom.smaller()),
+            ChangeCommand::ZoomRound => return self.zoom(self.options.zoom.next_round()),
             ChangeCommand::ZoomReset => return self.zoom(CodeZoom::ACTUAL),
             ChangeCommand::ToggleScope => return self.show_files(self.options.scope.toggled()),
-            ChangeCommand::Scope { scope } => return self.show_files(scope),
             ChangeCommand::Press { at, press } => self.press(at, press),
             ChangeCommand::Drag { to } => self.select(|selection| match selection.gesture() {
                 Gesture::Dragging => Some(selection.to(to)),

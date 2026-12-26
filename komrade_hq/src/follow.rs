@@ -208,6 +208,10 @@ async fn serve(
                 // The window keeps its settings itself: it hands this task nothing to keep.
                 tracing::error!("the tasks that reach review were handed settings to keep");
             }
+            Effect::KeepRecentlyOpened(_) => {
+                // The window keeps them itself.
+                tracing::error!("the tasks that reach review were handed workspaces to keep");
+            }
             Effect::ShowSelected => {
                 // The window scrolls itself.
                 tracing::error!("the tasks that reach review were asked to scroll the inbox");

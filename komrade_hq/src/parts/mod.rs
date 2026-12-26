@@ -1,7 +1,10 @@
-//! The parts of the window that belong to no feature: the title bar, and the bar of hints.
+//! The parts of the window that belong to no feature: the title bar, the command palette, and the list of every key.
 
-mod hints;
+mod keys;
+mod over;
+mod palette;
 mod titlebar;
 
-pub(crate) use hints::{HINTS_HEIGHT, hints};
-pub(crate) use titlebar::{Refresh, titlebar};
+pub(crate) use keys::keys;
+pub(crate) use palette::{PalettePane, selected_row};
+pub(crate) use titlebar::titlebar;

@@ -44,7 +44,7 @@ The host, its roles and the mount belong to the [architecture](../architecture/R
 | **Daemon** | The komrade process of one machine. `komrade_daemon` builds it. |
 | **Delivery** | For mail: how a kept message reaches its recipient, given what the recipient is doing. For a forge: what a feed hands review, the summary of every open pull request that concerns me there. |
 | **Dispatch** | One attempt at a task, by one worker session in a workspace. A task that failed gets another, three at most. |
-| **Display options** | The menu of the inbox in HQ: "Changed in", which head counts as unread, and whether only items with a pull request are shown. Kept in `hq.toml`. |
+| **Display options** | The lines in the command palette of HQ that say what the list and the code show: "Changed in", which head counts as unread, whether only items with a pull request are shown, and how the files are drawn. Kept in `hq.toml`. |
 | **Draft** | A pull request that is not ready yet. |
 | **Entry** | One fact in the journal: its number, its machine, when, who, what kind, about what. |
 | **Event** | A fact that a feature states: something that happened in it. The host routes it to the features that react, and to the journal. |

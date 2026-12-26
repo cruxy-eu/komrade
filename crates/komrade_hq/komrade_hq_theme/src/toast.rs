@@ -1,4 +1,4 @@
-//! The toasts: small cards over the window and its menus, at the bottom right, which take no room from anything and no
+//! The toasts: small cards over the window and its palette, at the bottom right, which take no room from anything and no
 //! keys.
 //!
 //! They are drawn from what their owner holds, and tell it what the mouse does with them.
@@ -47,23 +47,18 @@ pub enum CardInput {
 /// What an input of the card of this ID does.
 pub type OnCardInput = Rc<dyn Fn(u64, CardInput, &mut Window, &mut App)>;
 
-/// The cards above each other, the last one at the bottom, `above_the_foot` pixels over the end of what they are in.
-pub fn toasts(
-    cards: Vec<Card>,
-    above_the_foot: f32,
-    theme: &Theme,
-    on: &OnCardInput,
-) -> impl IntoElement + use<> {
+/// The cards above each other, the last one at the bottom, over the end of what they are in.
+pub fn toasts(cards: Vec<Card>, theme: &Theme, on: &OnCardInput) -> impl IntoElement + use<> {
     let cards = div()
         .absolute()
         .right(px(14.))
-        .bottom(px(above_the_foot + 14.))
+        .bottom(px(14.))
         .w(px(WIDTH))
         .flex()
         .flex_col()
         .gap(px(8.))
         .children(cards.into_iter().map(|it| card(it, theme, on)));
-    // After the menus, which are over the window too.
+    // After the palette, which is over the window too.
     deferred(cards).with_priority(2)
 }
 
