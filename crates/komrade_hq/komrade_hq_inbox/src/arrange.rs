@@ -5,12 +5,12 @@
 //! A filter and a search keep an item whole or leave it out whole, so a stack is never torn.
 
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use komrade_hq_shell::{ChangeRef, Timestamp, UnreadCounts};
 use komrade_kernel::SessionId;
 use komrade_review_api::{Attachment, Group, Inbox, PullRequest, ReadState, Row};
-use komrade_sessions_api::{Session, SessionList};
+use komrade_sessions_api::Session;
 
 use crate::tiles;
 
@@ -88,6 +88,9 @@ pub struct DisplayOptions {
     pub unread_counts: UnreadCounts,
     pub show: Show,
 }
+
+/// The sessions of the daemon's machine, by their IDs.
+pub(crate) type Sessions = BTreeMap<SessionId, Session>;
 
 /// What a row has attached, by kind. A row may have none of them.
 pub(crate) trait Attached {
@@ -176,13 +179,15 @@ pub(crate) fn reference(pull_request: &PullRequest) -> String {
     format!("{code}#{}", pull_request.number)
 }
 
-/// Whether `item` needs me: a row of it is unread or has a pull request with a failed check, or it is a pull request that
-/// no workspace has.
+/// Whether `item` needs me: a row of it is unread, or has a pull request with a failed check or one that no workspace has.
 pub(crate) fn needs_me(item: &Row) -> bool {
-    let has_failed = |pull_request: &PullRequest| pull_request.checks.failed > 0;
-    let waits = |row: &Row| is_unread(row) || row.pull_request().is_some_and(has_failed);
-    let is_a_pull_request_alone = item.pull_request().is_some() && tiles::has_no_workspace(item);
-    is_a_pull_request_alone || with_rows_under(item).into_iter().any(waits)
+    let waits = |row: &Row| {
+        let of_its_pull_request = |pull_request: &PullRequest| {
+            pull_request.checks.failed > 0 || tiles::has_no_workspace(row)
+        };
+        is_unread(row) || row.pull_request().is_some_and(of_its_pull_request)
+    };
+    with_rows_under(item).into_iter().any(waits)
 }
 
 /// Whether review says that the change of `row` is unread, for the head that counts.
@@ -207,10 +212,9 @@ pub(crate) fn words(query: &str) -> Vec<String> {
 /// What the sessions of the daemon's machine say of the ones that `row` names.
 pub(crate) fn sessions_of<'a>(
     row: &'a Row,
-    sessions: &'a SessionList,
+    sessions: &'a Sessions,
 ) -> impl Iterator<Item = &'a Session> {
-    row.sessions()
-        .filter_map(|(id, _)| sessions.sessions.iter().find(|session| session.id == *id))
+    row.sessions().filter_map(|(id, _)| sessions.get(id))
 }
 
 /// Whether one row has every word, in any order, in what a search reads of it:
@@ -221,7 +225,7 @@ pub(crate) fn has_words(
     group: &Group,
     item: &Row,
     row: &Row,
-    sessions: &SessionList,
+    sessions: &Sessions,
     words: &[String],
 ) -> bool {
     let mut read = vec![row.title.to_lowercase()];
@@ -251,9 +255,9 @@ pub(crate) struct Listing<'a> {
     pub(crate) changed_in: ChangedIn,
     pub(crate) words: &'a [String],
     /// The sessions as they were last said, which a search reads.
-    pub(crate) sessions: &'a SessionList,
+    pub(crate) sessions: &'a Sessions,
     /// The same while their stream is open: without it a tile has no line of a session.
-    pub(crate) said_sessions: Option<&'a SessionList>,
+    pub(crate) said_sessions: Option<&'a Sessions>,
     /// The selected row: `Inbox` and the time filter keep the item it is in, so the item I am on does not leave
     /// under me.
     pub(crate) selected: Option<&'a str>,
@@ -368,12 +372,17 @@ pub(crate) fn arranged<'a>(inbox: &'a Inbox, listing: Listing<'_>) -> Arranged<'
     arranged
 }
 
-/// The order of two groups: the factories first, and each by its name, in which a number counts as one.
+/// The order of two groups: the factories first, then the projects, then those of what is in neither, and each by its
+/// name, in which a number counts as one.
 pub(crate) fn by_name(one: &Group, other: &Group) -> Ordering {
-    let is_outside = |group: &Group| !group.id.starts_with("factory:");
+    let kind = |group: &Group| match group.id.split_once(':') {
+        Some(("factory", _)) => 0,
+        Some(("project", _)) => 1,
+        _ => 2,
+    };
     let name = |group: &Group| group.title.clone().unwrap_or_default();
-    is_outside(one)
-        .cmp(&is_outside(other))
+    kind(one)
+        .cmp(&kind(other))
         .then_with(|| by_number(&name(one), &name(other)))
         .then_with(|| one.id.cmp(&other.id))
 }

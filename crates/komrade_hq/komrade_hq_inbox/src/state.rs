@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
+use chrono::TimeDelta;
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_hq_shell::{
     ChangeRef, Focus, Hint, RowId, SearchMenu, SelectedBy, Timestamp, Toast, ToastSubject,
@@ -14,7 +15,7 @@ use komrade_sessions_api::{SessionList, SessionListChange};
 use crate::adopting::{AdoptionOutcome, Adoptions, Answered};
 use crate::apart::{Apart, Worktree};
 use crate::arrange::{
-    self, Attached, ChangedIn, DisplayOptions, Filter, Folding, HeadingId, Listing, Show,
+    self, Attached, ChangedIn, DisplayOptions, Filter, Folding, HeadingId, Listing, Sessions, Show,
 };
 use crate::keymap::{self, Repositories, Searching, Session};
 use crate::tiles;
@@ -153,6 +154,17 @@ pub struct SelectedRow {
     pub by: SelectedBy,
 }
 
+/// How long after the selected row left the inbox the selection goes back to it. Each group is a message of its own, so
+/// a row that goes to another one may be gone before it is there.
+const COMES_BACK_WITHIN: TimeDelta = TimeDelta::minutes(1);
+
+/// A row that left the inbox while it was selected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Left {
+    row: String,
+    at: Timestamp,
+}
+
 /// Which state of a stream the inbox holds: a revision means something in one run of the daemon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Held {
@@ -181,13 +193,15 @@ pub struct InboxState {
     inbox: Inbox,
     held: Option<Held>,
     /// The sessions as they were last said. A search reads them also after their stream ended, so what it lists stays.
-    sessions: SessionList,
+    sessions: Sessions,
     /// Which state of the sessions that is, while their stream is open.
     held_sessions: Option<Held>,
     /// The name of the selected row: the one that the selected tile opened, which is the tile itself or one of its
     /// repositories.
     selected: Option<String>,
     selected_by: SelectedBy,
+    /// The row that I was on when it left the inbox, until I select another one.
+    left: Option<Left>,
     /// The heading that I selected, while the keys are at one. The selected tile stays the one the window shows.
     heading: Option<HeadingId>,
     filter: Filter,
@@ -227,10 +241,11 @@ impl InboxState {
         let mut inbox = Self {
             inbox: Inbox::default(),
             held: None,
-            sessions: SessionList::default(),
+            sessions: Sessions::default(),
             held_sessions: None,
             selected: None,
             selected_by: SelectedBy::Itself,
+            left: None,
             heading: None,
             filter: Filter::default(),
             display,
@@ -261,10 +276,7 @@ impl InboxState {
         match input {
             InboxInput::Review(message) => {
                 let sources = self.inbox.sources.clone();
-                self.keeping_the_selection(|inbox| {
-                    inbox.now = now;
-                    inbox.take(message);
-                });
+                self.following_the_selected_row(now, |inbox| inbox.take(message));
                 if self.inbox.sources != sources {
                     events.push(InboxEvent::SourcesChanged);
                 }
@@ -392,7 +404,7 @@ impl InboxState {
     }
 
     /// The sessions of the machine, while somebody says them.
-    fn said_sessions(&self) -> Option<&SessionList> {
+    fn said_sessions(&self) -> Option<&Sessions> {
         self.held_sessions.is_some().then_some(&self.sessions)
     }
 
@@ -405,7 +417,7 @@ impl InboxState {
         let named: HashSet<&SessionId> = arrange::every_row(&self.inbox)
             .flat_map(|row| row.sessions().map(|(id, _)| id))
             .collect();
-        let in_no_row = said.sessions.iter().filter(|it| !named.contains(&it.id));
+        let in_no_row = said.values().filter(|it| !named.contains(&it.id));
         in_no_row.map(|it| it.terminal.clone()).collect()
     }
 
@@ -559,7 +571,8 @@ impl InboxState {
     fn take_sessions(&mut self, message: SessionsMessage) {
         match message {
             StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
-                self.sessions = snapshot.state;
+                let said = snapshot.state.sessions.into_iter();
+                self.sessions = said.map(|it| (it.id.clone(), it)).collect();
                 self.held_sessions = Some(Held {
                     run: snapshot.run,
                     revision: snapshot.revision,
@@ -570,8 +583,16 @@ impl InboxState {
                     return;
                 };
                 if change.revision > held.revision {
-                    self.sessions.apply(change.change);
                     held.revision = change.revision;
+                    match change.change {
+                        SessionListChange::SessionChanged { session } => {
+                            self.sessions.insert(session.id.clone(), *session);
+                        }
+                        SessionListChange::SessionRemoved { id } => {
+                            self.sessions.remove(&id);
+                        }
+                        SessionListChange::TerminalsChanged { .. } => {}
+                    }
                 }
             }
         }
@@ -771,23 +792,32 @@ impl InboxState {
     /// Selects the worktree that I chose, `row`, when the list has a tile for it. It reads nothing: choosing one to
     /// adopt is not looking at what changed in it.
     fn select_the_chosen(&mut self, row: String, events: &mut Vec<InboxEvent>) {
+        if self.goes_to(row) {
+            self.expand_around_the_selection();
+            self.left = None;
+            self.heading = None;
+            events.push(InboxEvent::ChosenSelected);
+        }
+    }
+
+    /// Puts the selection at the tile of `row` by itself, and says whether that is listed. It stays where it is
+    /// otherwise.
+    fn goes_to(&mut self, row: String) -> bool {
         let before = self.selected.clone();
         self.put_the_selection_at(Some(row.clone()));
-        self.expand_around_the_selection();
         let selectable = self.selectable();
         let tile = selectable
             .iter()
             .find(|it| it.id == row || it.opens.contains(&row));
         let Some(tile) = tile else {
             self.put_the_selection_at(before);
-            return;
+            return false;
         };
         if !tile.opens.contains(&row) {
             self.put_the_selection_at(Some(tile.opens_first.clone()));
         }
-        self.heading = None;
         self.selected_by = SelectedBy::Itself;
-        events.push(InboxEvent::ChosenSelected);
+        true
     }
 
     /// Lists the items that changed in `changed_in`, and says so when that is another window.
@@ -882,6 +912,7 @@ impl InboxState {
     /// Selects the listed row that I chose.
     fn select(&mut self, row: String) {
         self.adoptions.leave_the_selection();
+        self.left = None;
         self.put_the_selection_at(Some(row));
         self.expand_around_the_selection();
         self.heading = None;
@@ -907,6 +938,30 @@ impl InboxState {
         if let Some(heading) = heading {
             self.collapsed.remove(&heading);
         }
+    }
+
+    /// Changes the inbox at `now`, and keeps the selection on its row, also when that goes to another group. When it is
+    /// gone from the one before it is in the other, the selection goes back to it once it is there.
+    fn following_the_selected_row(&mut self, now: Timestamp, change: impl FnOnce(&mut Self)) {
+        let was = self.selected.clone().filter(|row| self.has(row));
+        self.keeping_the_selection(|inbox| {
+            inbox.now = now;
+            change(inbox);
+        });
+        self.left.take_if(|it| now - it.at > COMES_BACK_WITHIN);
+        if let Some(row) = was.filter(|row| !self.has(row)) {
+            // The one that took its place may be on its way too, and I was not on that one.
+            self.left.get_or_insert(Left { row, at: now });
+        }
+        let is_back = self.left.as_ref().is_some_and(|it| self.has(&it.row));
+        if is_back && let Some(left) = self.left.take() {
+            self.goes_to(left.row);
+        }
+    }
+
+    /// Whether the inbox has `row`, listed or not.
+    fn has(&self, row: &str) -> bool {
+        arrange::every_row(&self.inbox).any(|it| it.id == row)
     }
 
     /// Changes what is listed, and keeps the selection on its tile, at its repository.

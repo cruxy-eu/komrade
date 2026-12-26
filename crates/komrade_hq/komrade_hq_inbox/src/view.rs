@@ -5,13 +5,13 @@ use std::collections::BTreeMap;
 use komrade_hq_shell::{RowId, Timestamp};
 use komrade_kernel::SessionId;
 use komrade_review_api::{Adoption, Checks, Concern, Group, ReadState, Row, Source};
-use komrade_sessions_api::{Session, SessionList, TerminalState};
+use komrade_sessions_api::{Session, TerminalState};
 
 use crate::adopting::Adoptions;
 use crate::apart::Apart;
 use crate::arrange::{
     self, Arranged, Attached, ChangedIn, DisplayOptions, Filter, Folding, HeadingId, Listing,
-    Section, Show,
+    Section, Sessions, Show,
 };
 use crate::state::{InboxState, LEFT_OUT, Menu, SelectedRow};
 use crate::tiles::{self, Tile, Under};
@@ -36,11 +36,12 @@ pub struct InboxView {
     pub left_out: Option<LeftOut>,
     /// The search, while there is one.
     pub search: Option<SearchView>,
-    /// The groups that have something to list, the factories first, each by its name.
+    /// The groups that have something to list: the factories, then the projects, then the rest, each by its name.
     pub groups: Vec<GroupView>,
     /// The menu of the worktrees that are not adopted, while it is open.
     pub not_adopted: Option<NotAdoptedMenu>,
-    /// Why no group is listed, when none is.
+    /// Why no group is listed, when none is. That nothing needs me is also said over the selected item, which `Inbox`
+    /// lists all the same.
     pub empty: Option<Empty>,
     /// Where the inbox was learned from, each with how current it is.
     pub sources: Vec<Source>,
@@ -90,7 +91,7 @@ pub enum Empty {
     NoRows,
     /// There are rows, and the search or Display options keep none.
     NoneKept,
-    /// There are rows, and `Inbox` keeps none of them: nothing needs me.
+    /// There are rows, and none of them needs me: `Inbox` lists the selected item, or nothing.
     NothingNeedsMe,
 }
 
@@ -388,12 +389,18 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
     let rows_in_the_inbox = arrange::every_row(inbox.inbox()).count();
     let is_behind_a_line = |group: &Group| apart.count(&group.id) > 0;
     let some_are_behind = apart.inbox.groups.iter().any(is_behind_a_line);
-    let empty = match (rows_in_the_inbox, inbox.filter()) {
-        _ if !groups.is_empty() => None,
-        (0, _) => Some(Empty::NoRows),
-        // The search and Display options keep something, or a line would, so it is the filter that does not.
-        (_, Filter::Inbox) if arranged.all > 0 || some_are_behind => Some(Empty::NothingNeedsMe),
-        (_, _) => Some(Empty::NoneKept),
+    // The search and Display options keep something, or a line would, and they leave out nothing that needs me.
+    let nothing_needs_me = inbox.filter() == Filter::Inbox
+        && arranged.need_me == 0
+        && items_left_out == 0
+        && (arranged.all > 0 || some_are_behind);
+    let empty = match rows_in_the_inbox {
+        0 => Some(Empty::NoRows),
+        _ if nothing_needs_me && (groups.is_empty() || words.is_empty()) => {
+            Some(Empty::NothingNeedsMe)
+        }
+        _ if groups.is_empty() => Some(Empty::NoneKept),
+        _ => None,
     };
     let selected = inbox.selected().and_then(|selected| {
         listed.iter().find_map(|(group, items)| {
@@ -755,11 +762,8 @@ fn change_line(row: &Row, opened: Option<&Row>) -> ChangeLine {
 }
 
 /// The lines of the sessions of `row`, with what `said` says of each.
-fn tile_sessions(row: &Row, said: &SessionList) -> Vec<TileSession> {
-    let line = |(id, name): (&SessionId, Option<&str>)| {
-        let said = said.sessions.iter().find(|session| session.id == *id);
-        tile_session(row, id, name, said)
-    };
+fn tile_sessions(row: &Row, said: &Sessions) -> Vec<TileSession> {
+    let line = |(id, name): (&SessionId, Option<&str>)| tile_session(row, id, name, said.get(id));
     row.sessions().map(line).collect()
 }
 

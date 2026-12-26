@@ -905,6 +905,106 @@ fn the_selection_goes_to_the_last_row_when_the_last_one_left_and_to_nothing_when
     assert_eq!(view.empty, Some(Empty::NoRows));
 }
 
+const OUTSIDE_GROUP: &str = "directory:/work";
+const FACTORY_GROUP: &str = "factory:platform";
+
+/// The selection on `two` of the three rows of a group that comes before the one of the factory they go to.
+fn on_a_row_that_moves() -> InboxState {
+    let mut inbox = holding(vec![group(
+        OUTSIDE_GROUP,
+        "/work",
+        vec![row("one"), row("two"), row("three")],
+    )]);
+    command(&mut inbox, select("two"));
+    inbox
+}
+
+fn group_removed(revision: u64, group: &str) -> InboxMessage {
+    StreamMessage::Change(Change {
+        revision: Revision::new(revision),
+        change: InboxChange::GroupRemoved {
+            group: group.to_owned(),
+        },
+    })
+}
+
+fn in_the_factory(revision: u64) -> InboxMessage {
+    let rows = vec![row("one"), row("two"), row("three")];
+    group_changed(revision, group(FACTORY_GROUP, "platform", rows))
+}
+
+#[test]
+fn the_selection_follows_its_row_to_another_group_whichever_change_comes_first() {
+    let mut inbox = on_a_row_that_moves();
+    inbox.handle(
+        InboxInput::Review(in_the_factory(SECOND_REVISION)),
+        morning(),
+    );
+    let left = group_removed(THIRD_REVISION, OUTSIDE_GROUP);
+    inbox.handle(InboxInput::Review(left), morning());
+    assert_eq!(selected(inbox.view()), Some("two"));
+    assert_eq!(inbox.view().crumbs, ["Workspaces", "platform", "two"]);
+
+    let mut inbox = on_a_row_that_moves();
+    let rest = group(OUTSIDE_GROUP, "/work", vec![row("one"), row("three")]);
+    let left = inbox.handle(
+        InboxInput::Review(group_changed(SECOND_REVISION, rest)),
+        morning(),
+    );
+    assert_eq!(left, [selected_row("three", SelectedBy::Itself)]);
+    // The one that took its place leaves as well.
+    let gone = group_removed(THIRD_REVISION, OUTSIDE_GROUP);
+    inbox.handle(InboxInput::Review(gone), morning());
+    assert_eq!(selected(inbox.view()), None);
+    let back = inbox.handle(
+        InboxInput::Review(in_the_factory(FOURTH_REVISION)),
+        morning(),
+    );
+    assert_eq!(back, [selected_row("two", SelectedBy::Itself)]);
+    assert_eq!(selected(inbox.view()), Some("two"));
+    assert_eq!(inbox.view().crumbs, ["Workspaces", "platform", "two"]);
+}
+
+#[test]
+fn the_selection_does_not_go_back_to_a_row_when_i_selected_another_one_or_a_minute_later() {
+    let without_it = || {
+        let rest = group(OUTSIDE_GROUP, "/work", vec![row("one"), row("three")]);
+        InboxInput::Review(group_changed(SECOND_REVISION, rest))
+    };
+
+    let mut inbox = on_a_row_that_moves();
+    inbox.handle(without_it(), morning());
+    command(&mut inbox, select("one"));
+    let moved = InboxInput::Review(in_the_factory(THIRD_REVISION));
+    inbox.handle(moved.clone(), morning());
+    assert_eq!(selected(inbox.view()), Some("one"));
+
+    let mut inbox = on_a_row_that_moves();
+    inbox.handle(without_it(), morning());
+    let later = morning() + chrono::TimeDelta::seconds(61);
+    inbox.handle(moved, later);
+    assert_eq!(selected(inbox.view()), Some("three"));
+}
+
+#[test]
+fn the_selection_follows_a_worktree_that_nobody_adopted_into_its_factory() {
+    let outside = Row {
+        adoption: None,
+        full_title: None,
+        ..not_adopted("spike", "spike", READ)
+    };
+    let id = outside.id.clone();
+    let mut inbox = holding(vec![group(OUTSIDE_GROUP, "/work", vec![outside])]);
+    let left = group_removed(SECOND_REVISION, OUTSIDE_GROUP);
+    inbox.handle(InboxInput::Review(left), morning());
+    let rows = vec![row("main"), not_adopted("spike", "spike", READ)];
+    let moved = group_changed(THIRD_REVISION, group(FACTORY_GROUP, "platform", rows));
+    inbox.handle(InboxInput::Review(moved), morning());
+
+    assert_eq!(selected(inbox.view()), Some(id.as_str()));
+    assert_eq!(line(&inbox), None, "it is a tile while I am on it");
+}
+
 #[test]
 fn the_selection_survives_a_resync_and_the_snapshot_of_another_run() {
     let groups = || {
@@ -1463,6 +1563,39 @@ fn an_inbox_in_which_nothing_needs_me_says_so() {
 
     assert_eq!(inbox.view().empty, Some(Empty::NothingNeedsMe));
     assert_eq!(inbox.view().need_me, 0);
+
+    let everything = Filter::All;
+    command(&mut inbox, InboxCommand::Show { filter: everything });
+    assert_eq!(selected(inbox.view()), Some("one"));
+    command(&mut inbox, InboxCommand::Show { filter });
+    assert_eq!(listed(inbox.view()), ["one"], "the selected one stays");
+    assert_eq!(inbox.view().empty, Some(Empty::NothingNeedsMe));
+
+    let query = "one".to_owned();
+    command(&mut inbox, InboxCommand::Search { query });
+    assert_eq!(inbox.view().empty, None, "the search found it");
+    command(&mut inbox, InboxCommand::CloseSearch);
+    command(&mut inbox, InboxCommand::Show { filter: everything });
+    assert_eq!(inbox.view().empty, None);
+}
+
+#[test]
+fn an_inbox_does_not_say_that_nothing_needs_me_while_the_window_of_time_leaves_something_out() {
+    let old = aged("old", 40, UNREAD);
+    let read = aged("one", 1, READ);
+    let mut inbox = InboxState::new();
+    let changed_in = ChangedIn::LastWeek;
+    command(&mut inbox, InboxCommand::ChangeIn { changed_in });
+    let widgets = group(WIDGETS_GROUP, "acme/widgets", vec![old, read]);
+    inbox.handle(InboxInput::Review(snapshot(vec![widgets])), morning());
+
+    let filter = Filter::Inbox;
+    command(&mut inbox, InboxCommand::Show { filter });
+
+    assert_eq!(listed(inbox.view()), ["one"]);
+    assert_eq!(inbox.view().need_me, 0);
+    assert_eq!(inbox.view().left_out.map(|it| it.items), Some(1));
+    assert_eq!(inbox.view().empty, None);
 }
 
 #[test]
@@ -2024,12 +2157,16 @@ fn the_newest_item_comes_first_in_its_group_and_the_groups_are_in_the_order_of_t
 }
 
 #[test]
-fn the_factories_come_before_the_projects_and_one_with_only_its_line_stands_by_its_name() {
+fn the_factories_come_before_the_projects_and_what_is_in_neither_is_last() {
     let platform = |number: u32, rows| {
         let name = format!("platform-{number}");
         group(&format!("factory:{name}"), &name, rows)
     };
+    let in_no_project = "directory:/work/spikes";
+    let of_no_row = "repository:github.com/acme/gizmos";
     let mut inbox = holding(vec![
+        group(in_no_project, "/work/spikes", vec![row("spike")]),
+        group(of_no_row, "acme/gizmos", vec![row("change")]),
         group(WIDGETS_GROUP, "acme/widgets", vec![aged("today", 0, READ)]),
         platform(10, vec![aged("one day", 1, READ)]),
         platform(9, vec![not_adopted("notes", "notes", UNREAD)]),
@@ -2043,6 +2180,8 @@ fn the_factories_come_before_the_projects_and_one_with_only_its_line_stands_by_i
         "factory:platform-9",
         "factory:platform-10",
         WIDGETS_GROUP,
+        in_no_project,
+        of_no_row,
     ];
     assert_eq!(ids(&inbox), in_order);
 
@@ -2075,6 +2214,35 @@ fn a_pull_request_that_no_workspace_has_is_in_the_inbox_also_when_it_is_read() {
 
     assert_eq!(listed(inbox.view()), ["one", "Fix the form"]);
     assert_eq!(inbox.view().need_me, 1, "the first is only selected");
+}
+
+#[test]
+fn a_workspace_with_a_pull_request_under_it_that_no_workspace_has_is_in_the_inbox() {
+    let stacked = Row {
+        state: READ,
+        attachments: vec![
+            branch("form-2", Some("form")),
+            Attachment::PullRequest(pull_request(8, "Check the form", "robin")),
+        ],
+        ..row("Check the form")
+    };
+    let workspace = Row {
+        attachments: vec![Attachment::Worktree {
+            path: "/work/form".to_owned(),
+        }],
+        children: vec![stacked],
+        ..aged("form", 2, READ)
+    };
+    let mut inbox = holding(vec![group(
+        WIDGETS_GROUP,
+        "acme/widgets",
+        vec![aged("one", 1, READ), workspace],
+    )]);
+    let filter = Filter::Inbox;
+    command(&mut inbox, InboxCommand::Show { filter });
+
+    assert_eq!(listed(inbox.view()), ["one", "form", "Check the form"]);
+    assert_eq!(inbox.view().need_me, 1);
 }
 
 #[test]
