@@ -12,13 +12,16 @@ use komrade_kernel::SessionId;
 use komrade_review_api::{Attachment, Group, Inbox, PullRequest, ReadState, Row};
 use komrade_sessions_api::{Session, SessionList};
 
+use crate::tiles;
+
 /// Which items are listed: two views of the same list, "Workspaces" and "Inbox".
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Filter {
     /// Every item.
     #[default]
     All,
-    /// What needs me: the items that have a row, themselves or under them, that is unread or whose checks failed.
+    /// What needs me: the items that have a row, themselves or under them, that is unread or whose checks failed, and the
+    /// pull requests that have no workspace here.
     Inbox,
 }
 
@@ -173,10 +176,13 @@ pub(crate) fn reference(pull_request: &PullRequest) -> String {
     format!("{code}#{}", pull_request.number)
 }
 
-/// Whether `row` needs me: it is unread, or a check of its pull request failed.
-pub(crate) fn needs_me(row: &Row) -> bool {
+/// Whether `item` needs me: a row of it is unread or has a pull request with a failed check, or it is a pull request that
+/// no workspace has.
+pub(crate) fn needs_me(item: &Row) -> bool {
     let has_failed = |pull_request: &PullRequest| pull_request.checks.failed > 0;
-    is_unread(row) || row.pull_request().is_some_and(has_failed)
+    let waits = |row: &Row| is_unread(row) || row.pull_request().is_some_and(has_failed);
+    let is_a_pull_request_alone = item.pull_request().is_some() && tiles::has_no_workspace(item);
+    is_a_pull_request_alone || with_rows_under(item).into_iter().any(waits)
 }
 
 /// Whether review says that the change of `row` is unread, for the head that counts.
@@ -288,7 +294,7 @@ impl Listing<'_> {
             .any(|row| Some(row.id.as_str()) == self.selected);
         let searching = !self.words.is_empty();
         let recent = self.changed_in.keeps(item.changed_at, self.now);
-        let needs_me = rows.iter().any(|row| needs_me(row));
+        let needs_me = needs_me(item);
         Some(Kept {
             in_the_inbox: holds_the_selection || needs_me,
             needs_me,
@@ -309,9 +315,9 @@ pub(crate) type ListedGroup<'a> = (&'a Group, Vec<&'a Row>);
 #[derive(Debug)]
 pub(crate) struct Arranged<'a> {
     /// The groups that are listed, each with the items that the filter, Display options and the words of a search
-    /// keep, the newest first: in a group, the item that changed last is on top, and the group with the newest item
-    /// comes first. Two items or groups that changed at the same moment are listed by their title, and one with no
-    /// moment comes last. Under an item nothing is ordered by time. A group with no item left is not listed.
+    /// keep, in the order of [`by_name`], so no heading moves by itself. In a group, the item that changed last is on
+    /// top. Two that changed at the same moment are listed by their title, and one with no moment comes last. Under an
+    /// item nothing is ordered by time. A group with no item left is not listed.
     pub(crate) listed: Vec<ListedGroup<'a>>,
     /// How many items the time filter leaves out, that every other part of the listing keeps, and how many of them
     /// are unread.
@@ -356,11 +362,20 @@ pub(crate) fn arranged<'a>(inbox: &'a Inbox, listing: Listing<'_>) -> Arranged<'
             arranged.listed.push((group, items));
         }
     }
-    let newest = |items: &[&Row]| items.iter().filter_map(|item| item.changed_at).max();
-    arranged.listed.sort_by(|(one, its), (other, theirs)| {
-        newest_first(newest(its), newest(theirs)).then_with(|| one.title.cmp(&other.title))
-    });
     arranged
+        .listed
+        .sort_by(|(one, _), (other, _)| by_name(one, other));
+    arranged
+}
+
+/// The order of two groups: the factories first, and each by its name, in which a number counts as one.
+pub(crate) fn by_name(one: &Group, other: &Group) -> Ordering {
+    let is_outside = |group: &Group| !group.id.starts_with("factory:");
+    let name = |group: &Group| group.title.clone().unwrap_or_default();
+    is_outside(one)
+        .cmp(&is_outside(other))
+        .then_with(|| by_number(&name(one), &name(other)))
+        .then_with(|| one.id.cmp(&other.id))
 }
 
 /// What names a heading of the list: a group, and the folders below it as one path. The one of the group itself has no

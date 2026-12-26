@@ -1417,10 +1417,15 @@ fn inbox_keeps_an_item_that_is_unread_or_has_an_unread_row_under_it_and_all_keep
 fn an_item_whose_checks_failed_needs_me_and_the_selected_one_is_listed_and_not_counted() {
     let on = |id: &str, checks: Checks| Row {
         state: READ,
-        attachments: vec![Attachment::PullRequest(PullRequest {
-            checks,
-            ..pull_request(7, id, "robin")
-        })],
+        attachments: vec![
+            Attachment::Worktree {
+                path: format!("/work/{id}"),
+            },
+            Attachment::PullRequest(PullRequest {
+                checks,
+                ..pull_request(7, id, "robin")
+            }),
+        ],
         ..row(id)
     };
     let checks = |failed, running| Checks {
@@ -2009,13 +2014,67 @@ fn aged_inbox() -> InboxState {
 }
 
 #[test]
-fn the_newest_item_comes_first_and_so_does_the_group_with_the_newest_item() {
+fn the_newest_item_comes_first_in_its_group_and_the_groups_are_in_the_order_of_their_names() {
     let inbox = aged_inbox();
 
     let view = inbox.view();
     let groups: Vec<&str> = view.groups.iter().map(|group| group.id.as_str()).collect();
-    assert_eq!(groups, [WIDGETS_GROUP, GADGETS_GROUP]);
-    assert_eq!(listed(view), ["today", "one day", "two days"]);
+    assert_eq!(groups, [GADGETS_GROUP, WIDGETS_GROUP]);
+    assert_eq!(listed(view), ["two days", "today", "one day"]);
+}
+
+#[test]
+fn the_factories_come_before_the_projects_and_one_with_only_its_line_stands_by_its_name() {
+    let platform = |number: u32, rows| {
+        let name = format!("platform-{number}");
+        group(&format!("factory:{name}"), &name, rows)
+    };
+    let mut inbox = holding(vec![
+        group(WIDGETS_GROUP, "acme/widgets", vec![aged("today", 0, READ)]),
+        platform(10, vec![aged("one day", 1, READ)]),
+        platform(9, vec![not_adopted("notes", "notes", UNREAD)]),
+        platform(2, vec![aged("two days", 2, READ)]),
+    ]);
+    let ids = |inbox: &InboxState| -> Vec<String> {
+        inbox.view().groups.iter().map(|it| it.id.clone()).collect()
+    };
+    let in_order = [
+        "factory:platform-2",
+        "factory:platform-9",
+        "factory:platform-10",
+        WIDGETS_GROUP,
+    ];
+    assert_eq!(ids(&inbox), in_order);
+
+    let filter = Filter::Inbox;
+    command(&mut inbox, InboxCommand::Show { filter });
+    assert_eq!(
+        ids(&inbox),
+        ["factory:platform-2"],
+        "the selected item stays, and the line of the worktrees goes"
+    );
+}
+
+#[test]
+fn a_pull_request_that_no_workspace_has_is_in_the_inbox_also_when_it_is_read() {
+    let alone = Row {
+        state: READ,
+        attachments: vec![
+            branch("fix/form", None),
+            Attachment::PullRequest(pull_request(7, "Fix the form", "robin")),
+        ],
+        ..row("Fix the form")
+    };
+    let mut inbox = holding(vec![group(
+        WIDGETS_GROUP,
+        "acme/widgets",
+        vec![aged("one", 1, READ), alone],
+    )]);
+    let filter = Filter::Inbox;
+    command(&mut inbox, InboxCommand::Show { filter });
+
+    assert_eq!(listed(inbox.view()), ["one", "Fix the form"]);
+    assert_eq!(inbox.view().need_me, 1, "the first is only selected");
 }
 
 #[test]
@@ -2059,8 +2118,7 @@ fn enter_on_the_last_line_widens_the_window_one_step_and_a_row_widens_nothing() 
         }))
     );
     let view = inbox.view();
-    // The group that holds the newest item comes first.
-    assert_eq!(listed(view), ["today", "one day", "ten days", "two days"]);
+    assert_eq!(listed(view), ["two days", "today", "one day", "ten days"]);
     assert_eq!(view.left_out.map(|left_out| left_out.items), Some(2));
 }
 

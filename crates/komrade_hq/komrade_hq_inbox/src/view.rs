@@ -36,7 +36,7 @@ pub struct InboxView {
     pub left_out: Option<LeftOut>,
     /// The search, while there is one.
     pub search: Option<SearchView>,
-    /// The groups that have something to list, the one with the newest item first.
+    /// The groups that have something to list, the factories first, each by its name.
     pub groups: Vec<GroupView>,
     /// The menu of the worktrees that are not adopted, while it is open.
     pub not_adopted: Option<NotAdoptedMenu>,
@@ -386,11 +386,13 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
     let (items_left_out, unread_left_out) = arranged.left_out;
     let groups = groups(inbox, &arranged, listing);
     let rows_in_the_inbox = arrange::every_row(inbox.inbox()).count();
+    let is_behind_a_line = |group: &Group| apart.count(&group.id) > 0;
+    let some_are_behind = apart.inbox.groups.iter().any(is_behind_a_line);
     let empty = match (rows_in_the_inbox, inbox.filter()) {
         _ if !groups.is_empty() => None,
         (0, _) => Some(Empty::NoRows),
-        // The search and Display options keep something, so it is the filter that does not.
-        (_, Filter::Inbox) if arranged.all > 0 => Some(Empty::NothingNeedsMe),
+        // The search and Display options keep something, or a line would, so it is the filter that does not.
+        (_, Filter::Inbox) if arranged.all > 0 || some_are_behind => Some(Empty::NothingNeedsMe),
         (_, _) => Some(Empty::NoneKept),
     };
     let selected = inbox.selected().and_then(|selected| {
@@ -477,23 +479,29 @@ pub(crate) fn groups(
             Some((group.id.as_str(), line))
         })
         .collect();
-    let mut groups: Vec<GroupView> = listed
+    let mut groups: Vec<(&Group, GroupView)> = listed
         .iter()
-        .map(|(group, items)| GroupView {
-            not_adopted: lines.remove(group.id.as_str()),
-            ..group_view(group, items, listing)
+        .map(|(group, items)| {
+            let group_view = GroupView {
+                not_adopted: lines.remove(group.id.as_str()),
+                ..group_view(group, items, listing)
+            };
+            (*group, group_view)
         })
         .collect();
-    // A factory with no tile to list is there for its line, unless only what needs me is listed and nothing behind it does.
+    // A factory with no tile to list is there for its line.
     for group in &apart.inbox.groups {
-        let line = lines.remove(group.id.as_str()).filter(|line| {
-            listing.filter == Filter::All || !listing.words.is_empty() || line.dot.is_some()
-        });
-        groups.extend(line.map(|line| GroupView {
-            not_adopted: Some(line),
-            ..group_view(group, &[], listing)
+        let line = lines.remove(group.id.as_str());
+        groups.extend(line.map(|line| {
+            let group_view = GroupView {
+                not_adopted: Some(line),
+                ..group_view(group, &[], listing)
+            };
+            (group, group_view)
         }));
     }
+    groups.sort_by(|(one, _), (other, _)| arrange::by_name(one, other));
+    let mut groups: Vec<GroupView> = groups.into_iter().map(|(_, view)| view).collect();
     // The keys are at a heading that I selected, or at the one that hides the tile I selected.
     let chosen = inbox.heading();
     for heading in groups.iter_mut().flat_map(|group| &mut group.lines) {
@@ -521,17 +529,17 @@ pub(crate) fn groups(
     groups
 }
 
-/// The line of `group` that its worktrees are behind that are not adopted. A search counts the ones it finds, and none
-/// has a pull request.
+/// The line of `group` that its worktrees are behind that are not adopted. A search counts the ones it finds. None
+/// has a pull request, and `Inbox` leaves the line out.
 fn not_adopted(
     apart: &Apart,
     group: &Group,
     listing: Listing<'_>,
     adoptions: &Adoptions,
 ) -> Option<NotAdoptedView> {
-    let worktrees = match listing.show {
-        Show::Everything => apart.behind(&group.id, listing.words),
-        Show::WithPullRequest => Vec::new(),
+    let worktrees = match (listing.show, listing.filter) {
+        (Show::Everything, Filter::All) => apart.behind(&group.id, listing.words),
+        (Show::WithPullRequest, _) | (_, Filter::Inbox) => Vec::new(),
     };
     let is_unread = worktrees.iter().any(|worktree| worktree.line.unread);
     (!worktrees.is_empty()).then(|| NotAdoptedView {
@@ -636,7 +644,7 @@ fn heading_view(group: &Group, section: &Section<'_>, listing: Listing<'_>) -> O
         count: tiles
             .filter(|tile| !tiles::has_no_workspace(tile.row))
             .count(),
-        dot: (is_collapsed && rows_of(&section.items).any(arrange::needs_me))
+        dot: (is_collapsed && section.items.iter().any(|item| arrange::needs_me(item)))
             .then_some(Dot { new: None }),
         path,
     })

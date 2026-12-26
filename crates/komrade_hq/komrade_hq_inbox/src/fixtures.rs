@@ -166,9 +166,11 @@ fn free(
 /// The same, on a machine with no factory: the worktrees of a project alone.
 pub fn snapshot_without_factory_at(now: Timestamp) -> InboxMessage {
     let mut inbox = inbox_at(now);
-    inbox
-        .groups
-        .retain(|group| !group.id.starts_with("factory:"));
+    inbox.groups.truncate(1);
+    // The same worktrees, under their project.
+    let project = gadgets();
+    inbox.groups[0].id = project.id;
+    inbox.groups[0].title = project.title;
     StreamMessage::Snapshot(Snapshot {
         run: RunId::from_random_bits(0),
         revision: Revision::new(1),
@@ -221,7 +223,7 @@ fn url(repository: &str, number: u64) -> String {
     format!("https://{repository}/pull/{number}")
 }
 
-/// The inbox: a project and a factory, their worktrees, workspaces and sessions, and the stacks under them, as of
+/// The inbox: two factories, their worktrees, workspaces and sessions, and the stacks under them, as of
 /// [`as_of`].
 pub fn inbox() -> Inbox {
     inbox_at(as_of())
@@ -242,7 +244,14 @@ pub fn inbox_at(now: Timestamp) -> Inbox {
                 status: SourceStatus::Current { at: as_of() },
             },
         ],
-        groups: vec![platform(), gadgets()],
+        groups: vec![
+            Group {
+                id: "factory:gadgets".to_owned(),
+                title: Some("gadgets".to_owned()),
+                ..gadgets()
+            },
+            platform(),
+        ],
     };
     for item in inbox.groups.iter_mut().flat_map(|group| &mut group.rows) {
         item.changed_at = AGES
