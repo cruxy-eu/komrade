@@ -762,10 +762,12 @@ flowchart BT
   impl InboxState {
       pub fn handle(&mut self, input: InboxInput) -> Vec<InboxEvent>;
       pub fn view(&self) -> &InboxView;
-      pub fn hints(&self, focus: Focus) -> Vec<Hint>;
+      pub fn commands(&self) -> Vec<Offer<InboxCommand>>;
+      pub fn offers(&self, page: &Page) -> Vec<Offer<InboxCommand>>;
   }
   ```
 
+  `commands` is what can be done now, from the table `COMMANDS` that also holds its keys, and `offers` is what else the palette lists of it.
   A feature that decides by the time takes the time as an argument too, as the shell does.
 - **The view of a feature is behind its cargo feature `ui`.**
   Without it the crate is sans-IO, builds on any system and tests in a moment, and [the `sans-io` check](#sans-io-code) holds it to that.
@@ -787,7 +789,8 @@ flowchart BT
   A row that the inbox selects becomes the row that the change shows and the change that the shell looks at, and the search field that takes the keys becomes the focus of the shell.
 - **The shell knows no feature.**
   `komrade_hq_shell` holds what belongs to none of them: which screen is in front, where the keys are, and how each stream stands.
-  It also holds the words that every feature writes its keys in, so a feature holds its own keymap, and the root asks each in turn what a key runs where the keys are.
+  It also holds the words that every feature writes its keys in, so a feature holds its own table of commands, and the root asks each in turn what a key runs where the keys are.
+  The palette is there too, over offers that it does not know the makers of: the root joins them, and runs the command that the palette hands back.
 - **The look is shared, and it is no feature.**
   `komrade_hq_theme` holds the tokens, the icons and the small elements of the mockup, so no view names another to look the same.
 
@@ -809,7 +812,7 @@ flowchart BT
 | Follow the stream | Opens the stream of the inbox for the head that "Unread counts" names, with a wait between two tries until it opens, and says each try that failed. The shell asks again when an open stream ends, and when that option changes: the app then lets go of the stream it has. |
 | Look at a change, or at none | Lets go of the stream of the change it followed, which ends it, and follows the one of this change through `komrade_review_client`, with the same choice of head, trying as for the inbox. A change that review does not know is not tried again. |
 | Mark a change read | Sends `mark-read` with the commit of the head it follows the change with, or of the one head the change has. |
-| Store the settings or the recently opened, later | Writes the file. |
+| Store the settings or the recently opened | Writes the file. |
 | Open a page, later | Opens a pull request on its forge in the browser. |
 
 - **A key becomes a command in the window, and a command becomes a change in a feature.**

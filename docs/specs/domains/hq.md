@@ -151,7 +151,6 @@ A factory may have a hundred worktrees that nobody [adopted](workspaces.md#made-
 They are behind one line at the end of the factory, "96 not adopted", whatever folders they are in, and no card and no button is drawn for each.
 
 - **A click on the line, or `U`, opens the [palette](#command-palette) with them alone**, each with its folder, its name and its branch.
-  Today it is a menu at the line, with the same rules, until [the palette](../plan.md#h2-the-palette-and-the-keys) is there.
   `U` opens the ones of the factory I am in, and otherwise the first.
 - **When the worktree I am at goes, I am at none until I move or type**, so `⏎` never adopts another one than I saw.
 - **Typing keeps the worktrees that have every word, in any order.**
@@ -177,11 +176,11 @@ They are behind one line at the end of the factory, "96 not adopted", whatever f
 
 ### Toasts
 
-What goes wrong with something I did is said in a toast: a small card at the bottom right of the window, over everything, an open menu too.
+What goes wrong with something I did is said in a toast: a small card at the bottom right of the window, over everything, the palette too.
 It takes no room, so nothing moves when it comes or goes, and it takes no keys.
 
 - **It says what happened in its title, and why below it**, wrapped at the width of the card, and may have one button that copies a text.
-- **A failure stays until I dismiss it**, with its cross or with `esc`, which closes an open menu first, Display options among them, and then the search.
+- **A failure stays until I dismiss it**, with its cross or with `esc`, which closes the palette or the list of every key first, and then the search.
 - **A warning goes by itself after ten seconds**, but not while the mouse is on it, and the ten seconds start again when the mouse leaves.
 - **Three are in sight at most, the newest at the bottom.**
   An older failure waits, and comes back when there is room.
@@ -235,22 +234,21 @@ An item is a row of a group, a workspace of a factory, with everything under it,
 
 ## Display options
 
-Display options is one menu of what the list and the code show.
-*Assumed*: it opens from the [palette](#command-palette), because the main screen has no button for it.
-Until the palette is there it keeps the button it has, next to the search.
+Display options is one page of what the list and the code show.
+*Assumed*: it opens in the [palette](#command-palette), because the main screen has no button for it.
 
 Each line is a [setting](#settings) of the app, kept in `hq.toml`, so it is the same the next time I open the app.
 
-| In the menu | Values | Starts on | Means |
+| Line | Values | Starts on | Means |
 |---|---|---|---|
 | Changed in | The last day, the last week, the last month, any time | Any time | An item is listed when its `changed_at` is that recent: 24 hours, 7 days or 30 days back from now. "Any time" leaves nothing out. |
 | Unread counts | What is pushed, what is here | What is pushed | Which [head](changes.md#heads) the read state of each item is worked out against. |
 | Show | Everything, only with a pull request | Everything | Whether an item with no pull request is listed. |
 | Files at the side | Shown, hidden | Shown | Whether the [files](#the-files-at-the-side) are drawn; `⌥F` too. Today it is the file tree beside the code, and `⌘1`. |
 | Files | One at a time, all one after the other | One at a time | Whether the code shows [every file](#every-file); `⌥A` too. |
-| Code size | Larger, smaller, actual size, with its size now in its title | 100% | How large the code is drawn; `⌘+`, `⌘−` and `⌘0` too. |
+| Code size | 70% to 200%, in nine steps | 100% | How large the code is drawn. After the largest size comes the smallest; `⌘+`, `⌘−` and `⌘0` too. |
 
-The menu is drawn by the inbox, and its last three lines are the change's: the app hands them in, so neither feature names the other.
+The first three lines are what the inbox offers, and the last three what the change offers: the app joins them, so neither feature names the other.
 
 - **"Changed in" stays in the app.**
   The back end sends every item with its moment, and the app leaves out what is older than the window.
@@ -625,7 +623,7 @@ Focus mode gives the main area the whole width.
 
 The command palette opens over everything, with `⌘K`, also from a session.
 It is one search field over everything there is.
-While nothing is typed, the workspaces I opened last come first, three at most and without the open one, and then all of it in this order:
+While nothing is typed, the workspaces I [opened last](#aggregates) come first, three at most and without the open one, and then all of it in this order:
 
 | Kind | Entries |
 |---|---|
@@ -634,17 +632,22 @@ While nothing is typed, the workspaces I opened last come first, three at most a
 | **Sessions** | Every session, with its workspace and its status. |
 | **Pull requests** | Every pull request that is known, with its repository, its number and its checks. |
 
-- **It searches by words in any order**, like the list.
+- **It searches by words in any order**, like the list, over what an entry says and what it is about: a workspace is found by its branch, too.
+- **`↑` and `↓` stop at its ends**, and a search starts at the first line again.
 - **Choosing a workspace, a session or a pull request goes there**: its heading is expanded, its card is selected, and its tab is in front.
+  What keeps its card out of the list gives way, as little as it takes: a search ends, the list goes back to `Workspaces`, and "Show" to everything.
+  Until [step A7](../plan.md#a7-the-terminal-in-hq) there are no tabs, and a session goes to the card of its workspace.
 - **Every command shows its key**, so the palette teaches the keymap.
-  A command without a key, such as "Open in my terminal" or [Display options](#display-options), is there too.
+  A command without a key, such as [Display options](#display-options), is there too.
 - **A command that cannot be done now is not offered.**
 - **`esc`, or `⌘K` again, closes it** and gives the keys back to where they were.
 - *Assumed*: **the workspaces I opened last are first only while nothing is typed**, so `⌘K` `⏎` goes back to the one before.
   They take the place of a list of the recently opened ones on top of the sidebar.
+- *Assumed*: **a workspace counts as opened when it is on the screen for two seconds**, and at once when I chose it in the palette, so one that I pass with `J` does not count.
 - **[Display options](#display-options) open in it too**, one line for each, with its value.
   `⏎` goes to the next value, and the palette stays open.
 - **The worktrees that nobody adopted open in it too**, [alone](#worktrees-that-are-not-adopted).
+- **A page with nothing left in it closes**, as the one of those worktrees does when the last one goes.
 
 ## Keymap
 
@@ -680,6 +683,7 @@ The bindings are fixed in the first version.
 | `J` `↓` / `K` `↑` | Next and previous in the list, headings and cards alike |
 | `⌘]` / `⌘[` | Next and previous workspace, also from a session |
 | `⏎` | On a card, go into the open workspace. On a heading, collapse or expand it |
+| `esc` | End the search. Without one, dismiss the newest toast |
 | Space | On a heading, collapse or expand it |
 | `←` | On a heading, collapse it. On a card, go to its heading |
 | `→` | On a heading, expand it |
@@ -711,8 +715,13 @@ The bindings are fixed in the first version.
 - **`N` and `P` do not go to the next and the previous file any more.**
   I choose a file in the tree, or scroll to it.
   `P` is free.
-- **`T` does not open my terminal any more.**
-  "Open in my terminal" is a command of the palette and of the [menu of a session](#the-tabs-of-a-workspace), and has no key.
+- *Assumed*: **`G` waits a little more than a second for the `I` after it.**
+- **`T` does not open my terminal any more**, from [step A7](../plan.md#a7-the-terminal-in-hq) on.
+  "Open in my terminal" is a command of the palette and of the [menu of a session](#the-tabs-of-a-workspace), and has no key then.
+  Until A7 it has `T`.
+- **A key comes with what it is about.**
+  Until there are tabs, `⌘1` hides and shows the files, and the keys of tabs, panes and the dialog do nothing.
+  `?` and the palette list only what the app can do.
 
 These come with what they are about, and are not on the main screen yet:
 
@@ -829,12 +838,10 @@ Review's are the first two kinds:
 - **Following a change does not read it.**
   The app sends `mark-read` only when [Changes is in sight](#changes).
 - **The app sends `refresh` when its window comes to the front**, and when I press its key, `⌘R`.
-  Today a button in the title bar does it too, beside how the stream of review stands.
-  The main screen has no such button, and the command is in the palette.
-  *Assumed*: the line of the [sources](#the-inbox-list) says that komrade is asking, in place of the icon that turns.
-  Today the icon turns from when the app sends `refresh` until review says how current its sources are, and for 15 seconds at most: a forge that fails as it failed before changes nothing on the stream, so the app cannot tell that it answered.
+  The command is in the palette, and there is no button.
+  *Assumed*: the first line of the [sources](#the-inbox-list) says "asking…" at its end, from when the app sends `refresh` until review says how current its sources are, and for 15 seconds at most: a forge that fails as it failed before changes nothing on the stream, so the app cannot tell that it answered.
   Any change of the sources ends the wait, also one of a source of rows.
-  While the stream is not live the icon is faint, and the app sends nothing: a stream that opens makes its daemon ask by itself.
+  While the stream is not live the command is not offered, and the app sends nothing: a stream that opens makes its daemon ask by itself.
   A forge that cannot tell komrade anything is asked then, and what it said before is shown with its age.
 - **The app asks for nothing by the clock.**
 
@@ -880,9 +887,10 @@ The app holds it as features, each a crate of its own that has its state and the
 | **The fleet** | `komrade_hq_fleet` | Each machine, and what it last said. |
 
 What belongs to no feature is the shell, `komrade_hq_shell`: which place or workspace is in front, where the keys are, and the state of the connection of each stream.
-The tabs and the panes of each workspace, the panels, focus mode, the palette, the undo history and the settings join it as they are built.
+It also holds whether the list is shown, and the palette or the list of every key while one is open.
+The tabs and the panes of each workspace, the other panels, focus mode, the undo history and the settings join it as they are built.
 A tab is a name to the shell, so it knows neither what a session is nor what a change is.
-The palette is the shell's too, and the app hands it what every feature offers.
+The palette knows no feature: the app hands it what every feature offers.
 
 - **A feature takes two kinds of input**: a command that I gave, and what a live stream or another feature brought.
   It returns its events, and what the window shows of it is a value that it holds and renews when an input changes it.
@@ -893,9 +901,10 @@ The palette is the shell's too, and the app hands it what every feature offers.
   Both know the row by the name the inbox gives it, a `RowId`, and its change by its repository and its branch, a `ChangeRef`: the shell holds those names, and no event carries a bare text or number.
   The change keeps naming the row whose change it shows: it also shows a row that has no change, and it is the app's own state.
   The pull request of a change is no part of its name: it is what the stream of the change says, so a row that names a branch has a change whether a forge knows a pull request of it or not.
-- **A feature holds its own keys and the names of its commands**, in the words of the shell.
+- **A feature states its commands as one table**, in the words of the shell: the name of each, what it is about, its keys, and when it can be done.
   The window asks each feature in turn what a key runs where the keys are, and no key is bound by two of them in one place.
-  The palette and `?` are made from the same table.
+  The palette and `?` are made from the same table, so a new command is in both by itself.
+  What a feature has to go to, such as a workspace or a line of Display options, it offers in the same words, each with the command that choosing it runs.
 - **The keys are in one place at a time**, and the shell knows where: in the list or on Changes, where a key is a command, in a text field, where a key is text, or in a session, where a key without `⌘` is typed.
   The text field today is the search of the inbox, which says when the keys go into it and when they leave, and the terminal says the same of its sessions.
 - **Which screen is in front is the shell's**: a place, or the open workspace with its tabs.
