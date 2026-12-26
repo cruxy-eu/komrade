@@ -1,6 +1,6 @@
 //! The commands of a change by their names, with their keys, and what the palette offers of them.
 
-use komrade_hq_shell::{Group, Named, Offer, Page, Symbol, Then};
+use komrade_hq_shell::{Group, Kind, Named, Offer, Page, Symbol, Then};
 
 use crate::options::{CodeZoom, FileTree};
 use crate::state::{ChangeCommand, ChangeState};
@@ -11,8 +11,19 @@ use crate::words;
 /// Every named command of a change. The keys are fixed.
 pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
     Named::new(
+        "Hide or show the files",
+        Group::Window,
+        Kind::Often,
+        ChangeCommand::ToggleFileTree,
+        |change: &ChangeState| files(change).is_some(),
+    )
+    .with_symbol(Symbol::File)
+    .with_keys("⌘1", &["cmd-1"]),
+    // ⌘+ is ⌘= on a keyboard that has + over =, and reaches the app as either, with or without its shift.
+    Named::new(
         "Collapse or expand the file",
         Group::Changes,
+        Kind::Moves,
         ChangeCommand::ToggleFold,
         |change: &ChangeState| files(change).is_some_and(|files| files.code.head().is_some()),
     )
@@ -20,6 +31,7 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
     Named::new(
         "Collapse or expand its folder",
         Group::Changes,
+        Kind::Moves,
         ChangeCommand::ToggleFolderOfFile,
         |change: &ChangeState| files(change).is_some_and(is_in_a_folder),
     )
@@ -27,27 +39,24 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
     Named::new(
         "One file or every file",
         Group::Changes,
+        Kind::Acts,
         ChangeCommand::ToggleScope,
         |change: &ChangeState| files(change).is_some(),
     )
+    .with_symbol(Symbol::File)
     .with_keys("⌥A", &["alt-a"]),
     Named::new(
         "Split or unified diff",
         Group::Changes,
+        Kind::Often,
         ChangeCommand::ToggleLayout,
         |change: &ChangeState| files(change).is_some(),
-    ),
-    Named::new(
-        "Hide or show the files",
-        Group::Window,
-        ChangeCommand::ToggleFileTree,
-        |change: &ChangeState| files(change).is_some(),
     )
-    .with_keys("⌘1", &["cmd-1"]),
-    // ⌘+ is ⌘= on a keyboard that has + over =, and reaches the app as either, with or without its shift.
+    .with_symbol(Symbol::Columns),
     Named::new(
         "Larger text",
         Group::Window,
+        Kind::Acts,
         ChangeCommand::ZoomIn,
         |change: &ChangeState| can_zoom(change, CodeZoom::larger),
     )
@@ -55,6 +64,7 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
     Named::new(
         "Smaller text",
         Group::Window,
+        Kind::Acts,
         ChangeCommand::ZoomOut,
         |change: &ChangeState| can_zoom(change, CodeZoom::smaller),
     )
@@ -62,6 +72,7 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
     Named::new(
         "Actual size",
         Group::Window,
+        Kind::Acts,
         ChangeCommand::ZoomReset,
         |change: &ChangeState| can_zoom(change, |_| CodeZoom::ACTUAL),
     )
@@ -69,6 +80,7 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
     Named::new(
         "Copy the selection",
         Group::Window,
+        Kind::Acts,
         ChangeCommand::Copy,
         |change: &ChangeState| {
             let selection = files(change).and_then(|files| files.selection);
@@ -79,6 +91,7 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
     Named::new(
         "Select all of the code",
         Group::Window,
+        Kind::Acts,
         ChangeCommand::SelectAll,
         |change: &ChangeState| {
             files(change).is_some_and(|files| !matches!(files.code, Code::NoFile))
@@ -127,7 +140,8 @@ pub(crate) fn offers(change: &ChangeState, page: &Page) -> Vec<Offer<ChangeComma
     let line = |id: &str, title: &str, value: String, command| Offer {
         id: format!("option:{id}"),
         under: "",
-        symbol: Symbol::Window,
+        kind: None,
+        symbol: Some(Symbol::Options),
         title: title.to_owned(),
         beside: String::new(),
         right: value,

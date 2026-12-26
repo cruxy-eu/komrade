@@ -1,6 +1,6 @@
 //! The commands of the inbox by their names, with their keys, and the keys of its search field.
 
-use komrade_hq_shell::{Binding, Focus, Group, Named, bound_to, command_for};
+use komrade_hq_shell::{Binding, Focus, Group, Kind, Named, Symbol, bound_to, command_for};
 
 use crate::state::{InboxCommand, InboxState};
 use crate::view::InboxView;
@@ -10,13 +10,16 @@ pub const COMMANDS: &[Named<InboxCommand, InboxState>] = &[
     Named::new(
         "Search the list",
         Group::GoTo,
+        Kind::Moves,
         InboxCommand::OpenSearch,
         |_| true,
     )
+    .with_symbol(Symbol::Search)
     .with_keys("/", &["/"]),
     Named::new(
         "End the search",
         Group::GoTo,
+        Kind::Moves,
         InboxCommand::CloseSearch,
         |inbox: &InboxState| inbox.view().search.is_some(),
     )
@@ -24,6 +27,7 @@ pub const COMMANDS: &[Named<InboxCommand, InboxState>] = &[
     Named::new(
         "Next in the list",
         Group::GoTo,
+        Kind::Moves,
         InboxCommand::NextRow,
         lists_something,
     )
@@ -31,6 +35,7 @@ pub const COMMANDS: &[Named<InboxCommand, InboxState>] = &[
     Named::new(
         "Previous in the list",
         Group::GoTo,
+        Kind::Moves,
         InboxCommand::PreviousRow,
         lists_something,
     )
@@ -38,6 +43,7 @@ pub const COMMANDS: &[Named<InboxCommand, InboxState>] = &[
     Named::new(
         "Next workspace",
         Group::GoTo,
+        Kind::Moves,
         InboxCommand::NextWorkspace,
         lists_something,
     )
@@ -45,6 +51,7 @@ pub const COMMANDS: &[Named<InboxCommand, InboxState>] = &[
     Named::new(
         "Previous workspace",
         Group::GoTo,
+        Kind::Moves,
         InboxCommand::PreviousWorkspace,
         lists_something,
     )
@@ -52,6 +59,7 @@ pub const COMMANDS: &[Named<InboxCommand, InboxState>] = &[
     Named::new(
         "Fold the heading, or list what is left out",
         Group::GoTo,
+        Kind::Moves,
         InboxCommand::OpenSelected,
         |inbox: &InboxState| {
             let left_out = inbox.view().left_out;
@@ -62,6 +70,7 @@ pub const COMMANDS: &[Named<InboxCommand, InboxState>] = &[
     Named::new(
         "Collapse the heading, or go to it",
         Group::GoTo,
+        Kind::Moves,
         InboxCommand::CollapseOrLeave,
         lists_something,
     )
@@ -69,40 +78,48 @@ pub const COMMANDS: &[Named<InboxCommand, InboxState>] = &[
     Named::new(
         "Expand the heading",
         Group::GoTo,
+        Kind::Moves,
         InboxCommand::Expand,
         is_at_a_heading,
     )
     .with_keys("→", &["right"]),
     Named::new(
+        "Filter: Inbox",
+        Group::GoTo,
+        Kind::Often,
+        InboxCommand::ToggleInbox,
+        |_| true,
+    )
+    .with_symbol(Symbol::Filter)
+    .with_keys("G I", &["g i"]),
+    Named::new(
         "Open in my terminal",
         Group::GoTo,
+        Kind::Often,
         InboxCommand::OpenSession,
         |inbox: &InboxState| {
             let strip = inbox.view().strip.as_ref();
             strip.is_some_and(|strip| strip.session.is_some())
         },
     )
+    .with_symbol(Symbol::Session)
     .with_keys("T", &["t"]),
-    Named::new(
-        "Filter: Inbox",
-        Group::GoTo,
-        InboxCommand::ToggleInbox,
-        |_| true,
-    )
-    .with_keys("G I", &["g i"]),
     Named::new(
         "Adopt a worktree",
         Group::Workspace,
+        Kind::Acts,
         InboxCommand::OpenNotAdoptedHere,
         |inbox: &InboxState| {
             let mut groups = inbox.view().groups.iter();
             groups.any(|group| group.not_adopted.is_some())
         },
     )
+    .with_symbol(Symbol::Workspace)
     .with_keys("U", &["u"]),
     Named::new(
         "Collapse or expand the heading",
         Group::Workspace,
+        Kind::Moves,
         InboxCommand::ToggleSelectedHeading,
         is_at_a_heading,
     )
@@ -110,6 +127,7 @@ pub const COMMANDS: &[Named<InboxCommand, InboxState>] = &[
     Named::new(
         "Next repository",
         Group::Changes,
+        Kind::Moves,
         InboxCommand::NextRepository,
         |inbox: &InboxState| {
             let strip = inbox.view().strip.as_ref();

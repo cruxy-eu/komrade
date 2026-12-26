@@ -50,7 +50,7 @@ struct Line {
     /// What names it. A click is on a line by its name, so one that moves away under the mouse while I press it is not
     /// another one chosen.
     id: SharedString,
-    symbol: Symbol,
+    symbol: Option<Symbol>,
     title: SharedString,
     beside: SharedString,
     right: SharedString,
@@ -264,7 +264,13 @@ fn drawn(line: &Line, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
             let id = id.to_string();
             run(PaletteCommand::ChooseLine { id }, window, cx);
         })
-        .child(icon(line.symbol).in_colour(theme.muted))
+        // Without an icon its room stays, so every title starts at one edge.
+        .child(
+            div()
+                .flex_none()
+                .size(px(14.))
+                .children(line.symbol.map(|it| icon(it).in_colour(theme.muted))),
+        )
         .child(
             div()
                 .flex_shrink(1.)
@@ -289,13 +295,17 @@ fn drawn(line: &Line, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
 
 fn icon(symbol: Symbol) -> Icon {
     match symbol {
-        Symbol::GoTo => Icon::Search,
         Symbol::Workspace => Icon::Branch,
-        Symbol::Changes => Icon::File,
-        Symbol::Window => Icon::Options,
         Symbol::Session => Icon::Session,
         Symbol::PullRequest => Icon::PullRequest,
         Symbol::Draft => Icon::Draft,
+        Symbol::File => Icon::File,
+        Symbol::Search => Icon::Search,
+        Symbol::Filter => Icon::Filter,
+        Symbol::Refresh => Icon::Refresh,
+        Symbol::Options => Icon::Options,
+        Symbol::Sidebar => Icon::Sidebar,
+        Symbol::Columns => Icon::Columns,
     }
 }
 

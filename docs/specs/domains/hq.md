@@ -640,6 +640,10 @@ While nothing is typed, the workspaces I [opened last](#aggregates) come first, 
 - **Every command shows its key**, so the palette teaches the keymap.
   A command without a key, such as [Display options](#display-options), is there too.
 - **A command that cannot be done now is not offered.**
+- **What I want often comes first among the commands**: `Inbox`, my terminal, refresh, Display options, the files, and split or unified.
+- **A command that only moves me, or folds what is around me, is listed once I type**: next and previous, collapse and expand, the search of the list.
+  Those take a key, and `?` has them.
+- **A command has an icon only when one says what it does.**
 - **`esc`, or `⌘K` again, closes it** and gives the keys back to where they were.
 - *Assumed*: **the workspaces I opened last are first only while nothing is typed**, so `⌘K` `⏎` goes back to the one before.
   They take the place of a list of the recently opened ones on top of the sidebar.
@@ -901,7 +905,7 @@ The palette knows no feature: the app hands it what every feature offers.
   Both know the row by the name the inbox gives it, a `RowId`, and its change by its repository and its branch, a `ChangeRef`: the shell holds those names, and no event carries a bare text or number.
   The change keeps naming the row whose change it shows: it also shows a row that has no change, and it is the app's own state.
   The pull request of a change is no part of its name: it is what the stream of the change says, so a row that names a branch has a change whether a forge knows a pull request of it or not.
-- **A feature states its commands as one table**, in the words of the shell: the name of each, what it is about, its keys, and when it can be done.
+- **A feature states its commands as one table**, in the words of the shell: the name of each, what it is about, whether I want it often or it only moves me, its icon, its keys, and when it can be done.
   The window asks each feature in turn what a key runs where the keys are, and no key is bound by two of them in one place.
   The palette and `?` are made from the same table, so a new command is in both by itself.
   What a feature has to go to, such as a workspace or a line of Display options, it offers in the same words, each with the command that choosing it runs.

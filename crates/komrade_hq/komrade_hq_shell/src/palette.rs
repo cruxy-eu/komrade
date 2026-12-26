@@ -5,6 +5,7 @@
 
 use std::borrow::Cow;
 
+use crate::commands::Kind;
 use crate::keymap::{Binding, Focus};
 
 /// What the palette is open on: everything, or one thing alone, as Display options.
@@ -31,16 +32,24 @@ impl Page {
 }
 
 /// What a line of the palette is, as its icon says it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Symbol {
-    /// A command of each [group](crate::Group).
-    GoTo,
     Workspace,
-    Changes,
-    Window,
     Session,
     PullRequest,
     Draft,
+    File,
+    Search,
+    /// List fewer things.
+    Filter,
+    /// Ask the sources again.
+    Refresh,
+    /// A setting, or all of them.
+    Options,
+    /// The list at the side of the window.
+    Sidebar,
+    /// The code in two columns.
+    Columns,
 }
 
 /// What stands at the end of a line, after its words.
@@ -69,7 +78,9 @@ pub struct Offer<C> {
     pub id: String,
     /// The caption that it stands under. The lines under one caption are together.
     pub under: &'static str,
-    pub symbol: Symbol,
+    /// What kind of command it is, or none for a thing to go to or to set.
+    pub kind: Option<Kind>,
+    pub symbol: Option<Symbol>,
     pub title: String,
     /// What stands behind the title, fainter.
     pub beside: String,
@@ -88,6 +99,7 @@ impl<C> Offer<C> {
         Offer {
             id: self.id,
             under: self.under,
+            kind: self.kind,
             symbol: self.symbol,
             title: self.title,
             beside: self.beside,
@@ -223,14 +235,18 @@ impl Palette {
         &self.query
     }
 
-    /// What it shows of `offers`, everything that its page has now.
+    /// What it shows of `offers`, everything that its page has now. While nothing is typed, it leaves out the commands
+    /// that only move me.
     pub(crate) fn over<C>(&mut self, mut offers: Vec<Offer<C>>) -> PaletteView<C> {
         let words: Vec<String> = self
             .query
             .split_whitespace()
             .map(str::to_lowercase)
             .collect();
-        offers.retain(|offer| offer.has(&words));
+        offers.retain(|offer| match words.is_empty() {
+            true => offer.kind != Some(Kind::Moves),
+            false => offer.has(&words),
+        });
         if let (At::TheFirst, Some(first)) = (&self.at, offers.first()) {
             self.at = At::Line(first.id.clone());
         }
@@ -302,7 +318,8 @@ mod tests {
         Offer {
             id: title.to_owned(),
             under: "Places",
-            symbol: Symbol::Workspace,
+            kind: None,
+            symbol: Some(Symbol::Workspace),
             title: title.to_owned(),
             beside: "platform/0.19".to_owned(),
             right: "2h".to_owned(),
@@ -358,6 +375,25 @@ mod tests {
         assert_eq!(found("0.19 ONE"), 1);
         assert_eq!(found("one two"), 0);
         assert_eq!(found("places fix/retry 2h"), 2);
+    }
+
+    #[test]
+    fn a_command_that_only_moves_me_is_listed_once_i_type() {
+        let next = Offer {
+            kind: Some(Kind::Moves),
+            ..offer("next")
+        };
+        let all = vec![next, offer("one")];
+        for (query, titles) in [
+            ("", vec!["one"]),
+            ("  ", vec!["one"]),
+            ("next", vec!["next"]),
+        ] {
+            let view = Palette::on(Page::EVERYTHING, query.to_owned()).over(all.clone());
+            let lines: Vec<&str> = view.lines.iter().map(|it| it.title.as_str()).collect();
+            assert_eq!(lines, titles, "{query:?}");
+            assert_eq!(view.at, Some(0));
+        }
     }
 
     #[test]

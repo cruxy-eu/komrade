@@ -604,8 +604,30 @@ fn the_palette_has_what_every_feature_can_do_now_and_every_place() {
     assert_eq!(hq.focus(), Focus::Menu);
 
     let commands = under(&hq, "Commands");
-    for of_each in ["Search the list", "One file or every file", "Every key"] {
+    assert_eq!(
+        commands[..6],
+        [
+            "Filter: Inbox",
+            "Open in my terminal",
+            "Refresh",
+            "Display options",
+            "Hide or show the files",
+            "Split or unified diff",
+        ],
+        "what I want often comes first"
+    );
+    for of_each in ["Adopt a worktree", "One file or every file", "Every key"] {
         assert!(commands.contains(&of_each), "{of_each}: {commands:?}");
+    }
+    for moves in [
+        "Search the list",
+        "Next in the list",
+        "Collapse or expand the file",
+    ] {
+        assert!(
+            !commands.contains(&moves),
+            "{moves} is not listed until I type"
+        );
     }
     assert!(!commands.contains(&"Command palette"));
     assert!(!commands.contains(&"Copy the selection"), "there is none");
@@ -613,6 +635,8 @@ fn the_palette_has_what_every_feature_can_do_now_and_every_place() {
         assert!(!under(&hq, places).is_empty(), "{places}");
     }
 
+    typed(&mut hq, "next in the list");
+    assert_eq!(under(&hq, "Commands"), ["Next in the list"]);
     typed(&mut hq, "every file");
     assert_eq!(under(&hq, "Commands"), ["One file or every file"]);
     let effects = press(&mut hq, "enter");

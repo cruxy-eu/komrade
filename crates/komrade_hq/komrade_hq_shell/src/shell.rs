@@ -1,9 +1,9 @@
 //! The state of one window that no feature owns.
 
-use crate::commands::{Group, Named, command_for};
+use crate::commands::{Group, Kind, Named, command_for};
 use crate::keymap::Focus;
 use crate::names::ChangeRef;
-use crate::palette::{Done, Offer, Page, Palette, PaletteCommand, PaletteView, Then};
+use crate::palette::{Done, Offer, Page, Palette, PaletteCommand, PaletteView, Symbol, Then};
 use crate::toasts::{ShownToast, Toast, ToastCommand, ToastId, ToastSubject, Toasts};
 
 /// A moment. Review writes its moments as the same type.
@@ -131,6 +131,7 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
     Named::new(
         "Command palette",
         Group::GoTo,
+        Kind::Moves,
         ShellCommand::Open(Page::EVERYTHING),
         |_| false,
     )
@@ -139,27 +140,37 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
     Named::new(
         "Refresh",
         Group::Workspace,
+        Kind::Often,
         ShellCommand::Refresh,
         |shell: &Shell| shell.connection(Stream::Inbox) == Connection::Live,
     )
+    .with_symbol(Symbol::Refresh)
     .with_keys("⌘R", &["cmd-r"])
     .in_fields_too(),
     Named::new(
         "Hide or show the list",
         Group::Window,
+        Kind::Acts,
         ShellCommand::ToggleList,
         |_| true,
     )
+    .with_symbol(Symbol::Sidebar)
     .with_keys("\\", &["\\"]),
     Named::new(
         "Display options",
         Group::Window,
+        Kind::Often,
         ShellCommand::Open(Page::DISPLAY_OPTIONS),
         |_| true,
-    ),
-    Named::new("Every key", Group::Window, ShellCommand::ToggleKeys, |_| {
-        true
-    })
+    )
+    .with_symbol(Symbol::Options),
+    Named::new(
+        "Every key",
+        Group::Window,
+        Kind::Acts,
+        ShellCommand::ToggleKeys,
+        |_| true,
+    )
     .with_keys("?", &["?", "shift-/"]),
 ];
 

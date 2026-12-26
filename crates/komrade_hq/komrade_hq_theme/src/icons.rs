@@ -21,14 +21,20 @@ pub enum Icon {
     Chevron,
     ChevronDown,
     Search,
-    /// A command of the window, as Display options.
+    Filter,
+    Refresh,
+    /// How things are shown, as Display options.
     Options,
+    /// The list at the side of the window.
+    Sidebar,
+    /// The code in two columns.
+    Columns,
     /// Dismiss what is said.
     Cross,
 }
 
 /// Every icon, with the path it is asked for by and what it draws.
-const ICONS: [(Icon, &str, &[u8]); 15] = [
+const ICONS: [(Icon, &str, &[u8]); 19] = [
     (
         Icon::PullRequest,
         "icons/pull-request.svg",
@@ -98,6 +104,26 @@ const ICONS: [(Icon, &str, &[u8]); 15] = [
         Icon::Options,
         "icons/options.svg",
         include_bytes!("../assets/icons/options.svg"),
+    ),
+    (
+        Icon::Filter,
+        "icons/filter.svg",
+        include_bytes!("../assets/icons/filter.svg"),
+    ),
+    (
+        Icon::Refresh,
+        "icons/refresh.svg",
+        include_bytes!("../assets/icons/refresh.svg"),
+    ),
+    (
+        Icon::Sidebar,
+        "icons/sidebar.svg",
+        include_bytes!("../assets/icons/sidebar.svg"),
+    ),
+    (
+        Icon::Columns,
+        "icons/columns.svg",
+        include_bytes!("../assets/icons/columns.svg"),
     ),
     (
         Icon::Cross,

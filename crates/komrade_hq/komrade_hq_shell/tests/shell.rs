@@ -329,7 +329,8 @@ fn offers(titles: &[&str]) -> Vec<Offer<String>> {
     let offer = |title: &&str| Offer {
         id: (*title).to_owned(),
         under: "Places",
-        symbol: Symbol::Workspace,
+        kind: None,
+        symbol: Some(Symbol::Workspace),
         title: (*title).to_owned(),
         beside: String::new(),
         right: String::new(),

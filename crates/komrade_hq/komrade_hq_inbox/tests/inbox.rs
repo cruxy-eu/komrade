@@ -2195,7 +2195,7 @@ fn sessions_and_pull_requests_are_offered_with_where_they_are() {
 
     let sessions = places(&inbox, "Sessions");
     assert_eq!(sessions.len(), 1);
-    assert_eq!(sessions[0].symbol, Symbol::Session);
+    assert_eq!(sessions[0].symbol, Some(Symbol::Session));
     assert_eq!(sessions[0].beside, "in login");
     assert_eq!(sessions[0].command, go);
 

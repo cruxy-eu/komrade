@@ -403,14 +403,14 @@ impl Hq {
             return places;
         }
         let of_the_inbox = self.inbox.commands().into_iter();
-        let of_the_change = self.change.commands().into_iter();
         let of_the_shell = offered(komrade_hq_shell::COMMANDS, &self.shell).into_iter();
+        let of_the_change = self.change.commands().into_iter();
         let mut commands: Vec<Offer<Command>> = of_the_inbox
             .map(|offer| offer.map(Command::Inbox))
-            .chain(of_the_change.map(|offer| offer.map(Command::Change)))
             .chain(of_the_shell.map(|offer| offer.map(Command::Shell)))
+            .chain(of_the_change.map(|offer| offer.map(Command::Change)))
             .collect();
-        commands.sort_by_key(|offer| offer.symbol);
+        commands.sort_by_key(|offer| offer.kind);
         let mut offers = match query.trim().is_empty() {
             true => self.opened_last(&mut places),
             false => Vec::new(),

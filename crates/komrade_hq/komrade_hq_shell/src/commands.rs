@@ -3,7 +3,7 @@
 use crate::keymap::Focus;
 use crate::palette::{Mark, Offer, Symbol, Then};
 
-/// What a command is about. The palette and the list of every key have the commands in this order.
+/// What a command is about. The list of every key has the commands in this order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Group {
     GoTo,
@@ -23,15 +23,17 @@ impl Group {
             Self::Window => "Window",
         }
     }
+}
 
-    fn symbol(self) -> Symbol {
-        match self {
-            Self::GoTo => Symbol::GoTo,
-            Self::Workspace => Symbol::Workspace,
-            Self::Changes => Symbol::Changes,
-            Self::Window => Symbol::Window,
-        }
-    }
+/// What a command is to me, as its feature says it. The palette has the commands in this order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    /// It does something that I want often.
+    Often,
+    /// It does something.
+    Acts,
+    /// It only moves me, or folds what is around me. That takes a key: the palette lists it once I type.
+    Moves,
 }
 
 /// Where the keys of a command work.
@@ -49,6 +51,9 @@ pub struct Named<C, S> {
     /// What it is called. No two commands of the app have one name.
     pub name: &'static str,
     pub group: Group,
+    pub kind: Kind,
+    /// Its icon in the palette, or none when no icon says what it does.
+    pub symbol: Option<Symbol>,
     /// Its keys as their caps read, or nothing for a command without one: `J ↓`.
     pub caps: &'static str,
     /// Its keys, each as gpui writes a keystroke. Two that are pressed one after the other have a space between them:
@@ -61,17 +66,31 @@ pub struct Named<C, S> {
 }
 
 impl<C, S> Named<C, S> {
-    /// A command without a key.
-    pub const fn new(name: &'static str, group: Group, command: C, when: fn(&S) -> bool) -> Self {
+    /// A command without a key and without an icon.
+    pub const fn new(
+        name: &'static str,
+        group: Group,
+        kind: Kind,
+        command: C,
+        when: fn(&S) -> bool,
+    ) -> Self {
         Self {
             name,
             group,
+            kind,
+            symbol: None,
             caps: "",
             keys: &[],
             reach: Reach::Window,
             command,
             when,
         }
+    }
+
+    /// The same with `symbol` as its icon.
+    pub const fn with_symbol(mut self, symbol: Symbol) -> Self {
+        self.symbol = Some(symbol);
+        self
     }
 
     /// The same with `keys`, which read as `caps`.
@@ -122,7 +141,8 @@ pub fn offered<C: Clone, S>(commands: &[Named<C, S>], state: &S) -> Vec<Offer<C>
         .map(|named| Offer {
             id: format!("command:{}", named.name),
             under: "Commands",
-            symbol: named.group.symbol(),
+            kind: Some(named.kind),
+            symbol: named.symbol,
             title: named.name.to_owned(),
             beside: String::new(),
             right: named.caps.to_owned(),
@@ -160,10 +180,13 @@ mod tests {
 
     /// The commands of a feature whose state is how many things it has.
     const COMMANDS: [Named<&str, usize>; 3] = [
-        Named::new("Next", Group::GoTo, "next", |things| *things > 0)
-            .with_keys("J ↓", &["j", "down"]),
-        Named::new("Filter", Group::GoTo, "filter", |_| true).with_keys("G I", &["g i"]),
-        Named::new("Refresh", Group::Window, "refresh", |_| true)
+        Named::new("Next", Group::GoTo, Kind::Moves, "next", |things| {
+            *things > 0
+        })
+        .with_keys("J ↓", &["j", "down"]),
+        Named::new("Filter", Group::GoTo, Kind::Often, "filter", |_| true)
+            .with_keys("G I", &["g i"]),
+        Named::new("Refresh", Group::Window, Kind::Acts, "refresh", |_| true)
             .with_keys("⌘R", &["cmd-r"])
             .in_fields_too(),
     ];

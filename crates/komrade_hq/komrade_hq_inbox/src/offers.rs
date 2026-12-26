@@ -96,7 +96,8 @@ fn workspace(
     Offer {
         id: tile.row.id.clone(),
         under: "Workspaces",
-        symbol: Symbol::Workspace,
+        kind: None,
+        symbol: Some(Symbol::Workspace),
         title: name,
         beside: place.join("/"),
         right: changed_at.map_or_else(String::new, |at| words::age(at, inbox.now())),
@@ -122,7 +123,8 @@ fn sessions_of(
         Offer {
             id: format!("{}#session:{id}", row.id),
             under: "Sessions",
-            symbol: Symbol::Session,
+            kind: None,
+            symbol: Some(Symbol::Session),
             title: session.name,
             beside: format!("in {}", row.title),
             right: stands.unwrap_or_default().to_owned(),
@@ -142,9 +144,10 @@ fn pull_request(row: &Row, tile: &Tile<'_>) -> Option<Offer<InboxCommand>> {
     Some(Offer {
         id: format!("{}#pull-request", row.id),
         under: "Pull requests",
+        kind: None,
         symbol: match pull_request.draft {
-            true => Symbol::Draft,
-            false => Symbol::PullRequest,
+            true => Some(Symbol::Draft),
+            false => Some(Symbol::PullRequest),
         },
         title: pull_request.title.clone(),
         beside: String::new(),
@@ -179,7 +182,8 @@ fn display_options(inbox: &InboxState) -> Vec<Offer<InboxCommand>> {
     let line = |id: &str, title: &str, value: &str, command| Offer {
         id: format!("option:{id}"),
         under: "",
-        symbol: Symbol::Window,
+        kind: None,
+        symbol: Some(Symbol::Options),
         title: title.to_owned(),
         beside: String::new(),
         right: value.to_owned(),
@@ -239,7 +243,8 @@ fn not_adopted(inbox: &InboxState, group: &str) -> Vec<Offer<InboxCommand>> {
         Offer {
             id: line.row.as_str().to_owned(),
             under: "",
-            symbol: Symbol::Workspace,
+            kind: None,
+            symbol: Some(Symbol::Workspace),
             title: line.name,
             beside: String::new(),
             right: match is_running {
