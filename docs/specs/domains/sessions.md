@@ -1,7 +1,7 @@
 # Sessions
 
 A session is a tmux session with my shell, in a directory, on one machine.
-It is what I work in, what an agent runs in, and what a terminal pane of HQ shows.
+It is what I work in, what an agent runs in, and what a tab of HQ shows.
 It lives in a workspace, in the home of a Komrade, or in neither.
 
 This document describes the district "Sessions": sessions, their places, agents, their status and their terminals.
@@ -117,6 +117,9 @@ Removing the session I am in drops me there, so my terminal stays open: see [rem
 - **Its name is its own**, also while it does not run: no other session is called `komrade-lobby`.
 
 ### What the picker and HQ list
+
+What opening does is what the picker and the CLI do.
+HQ [opens the workspace](hq.md#the-tabs-of-a-workspace) with a tab for each session, and starts nothing by itself.
 
 | What there is | Is listed as | Opening it |
 |---|---|---|
@@ -242,13 +245,19 @@ A workspace has a **roll-up** of the statuses of its sessions, which is the dot 
 ## The terminal
 
 The terminal of a session is a stream of bytes: the subject `terminal` of the feature `sessions`.
-HQ follows it as it follows a change, and a terminal pane draws it: see [a terminal in HQ](../architecture/fleet.md#a-terminal-in-hq).
+HQ follows it as it follows a change, and a [tab](hq.md#the-tabs-of-a-workspace) draws it: see [a terminal in HQ](../architecture/fleet.md#a-terminal-in-hq).
 
 - **Bytes come out, and my keys and the size of the pane go in.**
 - **The machine of the session runs the attach**, for as long as someone follows its terminal, and ends it when the last follower leaves.
 - **A session on another machine is the same stream**, which my daemon follows on that machine over the mesh.
 - **Following a terminal ends nothing when it stops.**
   The session runs on in tmux.
+- *Assumed*: **closing its tab in HQ is only that**: HQ stops following, and the session runs on without a tab.
+  Ending a session is `end-session`, a command of its own.
+- **`open-terminal` still shows a session in my own terminal**, from the picker, from the CLI and as "Open in my terminal" in HQ.
+- **A session that starts with a command of mine runs it first**, and is my shell after that.
+- *Assumed*: **an agent that starts for an issue or a pull request gets its text as its first message**, unless I switch that off.
+  It is the brief of [`start-agent`](#what-the-feature-serves), and nothing is typed into a terminal for it.
 
 ## What the feature serves
 

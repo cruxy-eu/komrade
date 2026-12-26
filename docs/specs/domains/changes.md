@@ -1,5 +1,8 @@
 # Changes, stacks and the inbox
 
+The inbox of this document is review's live state, the data behind the whole list of HQ.
+What HQ calls `Inbox` on the screen is [a filter](hq.md#the-inbox-is-a-filter) on that list.
+
 The inbox shows groups of rows that its sources state.
 Its rows are my workspaces, under their factories, each with its sessions and its stack, as the features `workspaces` and `sessions` state them.
 Review itself is about changes: the work on one branch of one repository.
@@ -254,7 +257,7 @@ flowchart BT
   When the base of a change becomes another branch, review says `BaseChanged`, so the inbox hangs the stacks again.
 
 A change has a **position** in its stack: `2/4` is the second of four, counted from the root down, each change before its children.
-The strip above the code shows it.
+The head of [Changes](hq.md#changes) shows it.
 
 - **A forge that keeps stacks says the position itself.**
   GitHub keeps stacks of pull requests, and says of each pull request which stack it is in, its position there and the size of that stack.

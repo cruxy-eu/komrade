@@ -508,7 +508,7 @@ GitHub's feed brings none.
   Read and unread (17), new since my last look (18), fetching ahead (19), undo and redo (20), the overview of a pull request (21), a branch with no pull request (22), reviews (23), merging (26) and Forgejo (28).
 - **The rows come from the feature `workspaces` with phase A**, which replaces `CheckoutReporter`.
 - **Steps 24, 25 and 27, the sessions feature and the fleet in the inbox, are replaced by phases A and F.**
-- **Panels, focus mode and `⌘K` (step 4) come with phase A**, with the sidebar of HQ.
+- **Panels, focus mode and `⌘K` (step 4) come with phase A**, with [the main screen of HQ](../plan.md#the-main-screen).
 
 The steps were four, 11 to 14, when this document was written, and were written again as these twelve once the inbox was generic and the app was a crate for each feature.
 Forgejo is [step 28](../plan.md#28-forgejo), and can be built once steps 13 and 21 are.

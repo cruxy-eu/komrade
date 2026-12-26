@@ -982,7 +982,7 @@ The daemon looks again before it removes anything, and refuses when the worktree
 With a `client`, the tmux client of that name switches to it.
 Without one, the client that I used last does, and the command of `[terminal] focus` brings that terminal to the front.
 A session whose tmux session is gone is started again in its directory first, and a shell is started when none is there.
-In the target, HQ shows a session in a [terminal pane](../domains/hq.md#terminal-panes) of its own, through the subject `terminal` of `sessions`.
+In the target, HQ shows a session in a [tab](../domains/hq.md#the-tabs-of-a-workspace) of its own, through the subject `terminal` of `sessions`.
 
 ```json
 { "operation": "open-terminal", "of": { "kind": "session", "id": "a1b2c3d4" } }

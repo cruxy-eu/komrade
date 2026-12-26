@@ -151,6 +151,7 @@ They group its workspaces, and nobody declares them.
   Three workspaces of `kp` can be called `main`, each in a folder of its own.
 - **A workspace started in a folder gets its worktree there**, on whichever machine it is bound to.
 - **A workspace does not move to another folder**: that would change its address.
+- **HQ shows a factory and its folders as one path**, `kp/0.19`, over the workspaces of that folder, with a "+" that starts one there: see [headings](hq.md#headings).
 - **A folder is no factory.**
   The workspaces of every folder share the factory's hub, its mail and its board.
 - **It is named after its directory**, in the grammar of [addresses](../architecture/addresses.md#the-four-forms), which lets a folder start with a digit and hold a `.`.
@@ -218,7 +219,8 @@ Its identity is its factory and its name: `komrade/fix-inbox`.
 - **A workspace has one worktree for each repository it touches, and never two of one repository.**
   That worktree may carry a [stack](#a-stack-in-a-workspace) of branches.
 - **A workspace exists with or without sessions.**
-  Opening a workspace that has none starts a terminal session in it.
+  In the picker, opening a workspace that has none starts a terminal session in it.
+  HQ shows it and starts nothing, and offers an agent or a plain shell: see [its tabs](hq.md#the-tabs-of-a-workspace).
 - **A workspace is on one machine.**
   It is bound to that machine once, and never moves.
   Work moves between machines as branches, through their forge.
@@ -252,6 +254,25 @@ A name that I set myself is refused when it is taken, and only its branch gets a
 The name of an adopted workspace is mine to set.
 komrade proposes one from its directory, in the grammar of names: `api_v2` gives `api-v2`.
 A name that is taken, or was taken once, is refused, and I choose another.
+
+### What it starts from
+
+I start a workspace from a prompt, or from something that is there already.
+HQ asks for it in [one input](hq.md#the-smart-input).
+
+| It starts from | Its name | Its branch | Its repositories |
+|---|---|---|---|
+| A name or a prompt | Made from it. | A new one. | The ones I name, or the [default set](#the-default-set). |
+| An issue | Made from its title. | A new one, `1234-<name>`. | *Assumed*: the repository of the issue alone, and any other that I add. |
+| A pull request | Made from its title. | The branch of the pull request, checked out as it is. | Its repository. |
+| A branch that exists | Made from its last part. | That branch, checked out as it is. | The repository that has it. |
+
+- **A new branch starts from the base I name**, in each repository that has it, and from the default branch in the others.
+- **A branch that a worktree has checked out is not checked out twice.**
+  When a workspace has it, that workspace is opened instead, and when a worktree has it that nobody adopted, that one can be adopted.
+- **A name, and a branch, that I set myself come before what is made from the source.**
+
+Today `start-workspace` knows the first row alone: see [step H4](../plan.md#h4-the-dialog).
 
 ### Placement
 
@@ -363,7 +384,7 @@ A workspace may have a **parent** workspace, in the same factory.
 | It was stacked on its parent: its base branch is a branch of the parent's stack. | `komrade/inbox-search` on `komrade/fix-inbox` |
 | It was dispatched from its parent: a session there started it, for a [dispatch](orchestration.md#dispatch). | A worker's workspace under its coordinator's |
 
-- **A child is shown nested under its parent**, in HQ and in the picker.
+- **A child is shown nested under its parent**, in HQ and in the picker, and HQ says which of the two it is: `on fix-inbox` or `from fix-inbox`.
 - **A parent is never its own descendant.**
 - **Removing a parent leaves its children**, which then have none.
 

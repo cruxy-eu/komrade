@@ -2,7 +2,7 @@
 
 What komrade does, in the words of whoever uses it.
 Each feature says what I can do with it, where it stands, and where its design is.
-The [plan](plan.md) says in which order they are built, and [the mockup](hq-v3.html) shows them in HQ.
+The [plan](plan.md) says in which order they are built, and [the main screen](hq-main-screen.html) shows how HQ looks.
 
 | State | Means |
 |---|---|
@@ -17,9 +17,9 @@ The [plan](plan.md) says in which order they are built, and [the mockup](hq-v3.h
 | [Workspaces](#workspaces) | A directory for one piece of work, with the right branches checked out, on a machine I need not name. | Phase A |
 | [Several repositories](#several-repositories) | One workspace over every repository a factory has. | Phase A |
 | [Sessions and agents](#sessions-and-agents) | Terminals in a workspace or in any directory, kept alive by tmux, with or without an agent in them. | Built, reshaped in phase A |
-| [A terminal in HQ](#a-terminal-in-hq) | Every session as a pane of the app. | Phase A |
+| [A terminal in HQ](#a-terminal-in-hq) | Every session as a tab of the app, next to its changes. | Phase A |
 | [Status](#status) | What each agent is doing, and what needs me. | Phase B |
-| [The inbox](#the-inbox) | One tree of everything: factory, workspace, sessions. | Built, reshaped in phase A |
+| [The inbox](#the-inbox) | One list of everything: factory, workspace, sessions, and what of it needs me. | Built, reshaped in phase A |
 | [Changes and review](#changes-and-review) | What a workspace changed, from git, and what I say about it. | The diff is built. Reviews: review track |
 | [The Walkie Talkie](#the-walkie-talkie) | Mail between agents, Komrades and me. | Phase B |
 | [Orchestration and the board](#orchestration-and-the-board) | Tasks, workers for them, and a board of a factory's work. | Phase D |
@@ -33,7 +33,7 @@ The [plan](plan.md) says in which order they are built, and [the mockup](hq-v3.h
 
 A workspace is where one piece of work happens: `komrade/fix-inbox`.
 
-- I start one from a prompt in a factory, and get a directory with a branch checked out and a first session in it.
+- I start one from a name, an issue, a pull request or a branch in a factory, and get a directory with a branch checked out and a first session in it.
 - komrade names it, and never hands that name out again.
 - I say nothing about where it runs, or I name a machine.
 - A factory is a directory I select, or a new one, and the folders below it group its workspaces: `kp/0.19/main`.
@@ -70,9 +70,11 @@ Design: [sessions](domains/sessions.md), [agents, hooks and status](architecture
 
 ## A terminal in HQ
 
-- The sessions of the workspace I select show as terminal panes in HQ, side by side.
+- The sessions of the workspace I open are tabs in HQ, and its changes are a tab next to them.
+- I drag a tab to put two next to each other.
 - I type in them as in any terminal, and one key gives the keys back to the app.
-- A session on another machine is the same pane.
+- Closing a tab leaves its session running.
+- A session on another machine is the same tab.
 - Quitting HQ ends nothing.
 
 Design: [a terminal in HQ](architecture/fleet.md#a-terminal-in-hq), [HQ](domains/hq.md).
@@ -87,7 +89,8 @@ Design: [status](domains/sessions.md#status), [agents, hooks and status](archite
 
 ## The inbox
 
-- One tree in HQ's sidebar: factory, workspace, its stack, its sessions.
+- One list in HQ's sidebar: a heading for each factory and folder, and a card for each workspace, with its stack and its sessions.
+- `Inbox` keeps what needs me: unread changes, and sessions that wait for me.
 - Each workspace shows its pull request, its checks, and whether it has something I have not read.
 - Machines are hidden, or I group by machine, as I choose.
 - I search it by words in any order.

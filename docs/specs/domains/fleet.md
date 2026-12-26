@@ -176,7 +176,7 @@ The fleet view is what my home shows me: the merge of what every hub and every m
   A factory whose hub does not answer shows as it last was.
 - **Machines are hidden in the UI unless I group by them.**
   HQ's sidebar and the picker have one view setting: machines hidden, the default, or grouped by machine.
-  With machines hidden, no machine is named on a workspace, on a factory or in the strip.
+  With machines hidden, no machine is named on a workspace or on a factory.
 - **Machines appear where they are the subject**: the Fleet place of HQ, the placement choice when I start a workspace, and the [journal](journal.md).
 
 ## Forge
