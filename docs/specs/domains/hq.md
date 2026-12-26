@@ -58,6 +58,7 @@ A heading is a factory, or a [folder](workspaces.md#folders) of one, as one path
 - **The factory and the folder are one line**, and not two levels of a tree.
   The last part is the bold one, and the first heading of a factory has its initial in front.
 - **A path that is too long is cut in its middle**, so the factory and the last folder stay readable.
+  When that is not enough the factory is cut, and the last folder only when nothing else is left to cut.
 - **The heading of a factory's root comes first, and its folders after it**, by their names, numbers as numbers: `0.9` before `0.10`.
 - **Nothing is drawn between two factories, and no line runs from a heading to its cards.**
 - **Every heading has a "+" at its right end**, always there and quiet, also when it is collapsed and when its path is cut.
@@ -131,7 +132,7 @@ Statuses come with [step B1](../plan.md#b1-hooks-and-status), and until then a c
 
   | From | It keeps a card with |
   |---|---|
-  | [H1](../plan.md#h1-the-list) | An unread change, or a check that failed. Also a pull request that has no workspace here. |
+  | [H1](../plan.md#h1-the-list) | An unread change, or a check that failed. Also a pull request that has no workspace here, by itself or under a workspace. |
   | [B1](../plan.md#b1-hooks-and-status) | A session that is blocked or waits for me. |
   | [B4](../plan.md#b4-the-walkie-talkie-in-hq) | A question to me from one of its sessions. |
   | [D4](../plan.md#d4-the-board-in-hq) | A [gate](orchestration.md#gate) that waits for me. |
@@ -140,7 +141,8 @@ Statuses come with [step B1](../plan.md#b1-hooks-and-status), and until then a c
 - **It keeps the headings, the cards and their keys.**
   A heading with nothing in it is left out, and so is the line of the worktrees that are not adopted.
 - **The card I am on stays while it is selected**, also when nothing in it needs me any more.
-- **It says so when it is empty**: "Nothing needs you, Komrade."
+- **It says so when nothing needs me**: "Nothing needs you, Komrade."
+  The card I am on stays below that sentence.
 - **It takes the place of `Unread` and `All`.**
 
 ### Worktrees that are not adopted
@@ -195,7 +197,8 @@ The app arranges what review's inbox hands it: it orders the items, and leaves o
 An item is a row of a group, a workspace of a factory, with everything under it, and it is judged whole.
 
 - *Assumed*: **headings do not move by themselves.**
-  Factories come by their name, and the headings of one as [above](#headings), so the "+" of a folder is always where it was.
+  Factories come first, then the projects, and then the directories of the worktrees that are in neither, each by their name.
+  The headings of a factory come as [above](#headings), so the "+" of a folder is always where it was.
   This takes the place of "the factory with the newest item is first" and "a folder stands where its newest item would".
 - **Under a heading, what needs me comes first**, then what is done and unread, then what works, then the rest.
   That is the order of the [roll-up](sessions.md#status), which the inbox writes on each item.
@@ -206,10 +209,11 @@ An item is a row of a group, a workspace of a factory, with everything under it,
 - **Under an item nothing is ordered by time.**
   A stack is in the order of its branches, as the inbox hands it over.
 - **The list moves when a message arrives, and never under a key.**
-  The selection stays on its item.
+  The selection stays on its item, also when that goes to another heading, as when I declare its factory.
 - **What I look at stays where it is when cards above it come, go or move.**
   The first card in sight that did not move up itself keeps its place in the window.
   At the top of the list nothing is held, so new work shows there at once.
+- **Folding a heading does not move it**: the list scrolls only to what a key or a click selected, or when a search or a filter made it another one.
 - **My reading moves nothing.**
   Opening an item is no activity, so the list does not move while I go through it.
 - **A dot marks an unread item**, with the number of `new` beside it when the item has one.

@@ -135,7 +135,7 @@ button.quiet{width:100%}
 /* the accent is where the keys are: a card, a heading, or the main area */
 #app.athead .side .tile.sel,#app:not(.atlist) .side .tile.sel{border-color:var(--line-2)}
 #app:not(.atlist) .pane.mine>.tabs{border-bottom-color:var(--accent);box-shadow:inset 0 -1px var(--accent)}
-.path{display:flex;min-width:0;white-space:nowrap}.path .q1{color:var(--muted);flex:none}.path .q2{font-weight:600;flex:0 1 auto}.path .md{flex:0 100000 auto;min-width:12px}
+.path{display:flex;min-width:0;white-space:nowrap}.path .q1{color:var(--muted);flex:none}.path .q2{font-weight:600;flex:0 1 auto}.path .cut.q1{flex:0 10000 auto;min-width:12px}.path .cut.md{flex:0 100000000 auto}
 .cards .node{margin-bottom:4px}.cards .kids{margin:4px 0 0 7px}.kids>.node{position:relative;padding-left:8px}.kids>.node:last-child{margin-bottom:0}
 .kids>.node::before{content:"";position:absolute;left:0;top:-4px;bottom:-4px;border-left:1px solid var(--faint)}.kids>.node:last-child::before{display:none}
 .kids>.node::after{content:"";position:absolute;left:0;top:-4px;width:8px;height:21px;border-left:1px solid var(--faint);border-bottom:1px solid var(--faint);border-bottom-left-radius:5px;pointer-events:none}
@@ -339,7 +339,7 @@ const DATA=()=>[
  {id:'refactor(api): one revision counter',key:'pr409',only:1,un:1,fac:'platform',age:'5h',change:C('gizmos',409,'refactor(api): one revision counter','checks passed','refactor/api/counter','main','counter'),ses:[]},
 ].map(t=>({key:t.id,...t}));
 let items,s;
-const cur=()=>items.find(t=>t.key===s.sel),needs=t=>t.un||allCh(t).some(c=>c.checks==='a check failed')||t.ses.some(x=>x.state==='waits'||x.state==='blocked');
+const cur=()=>items.find(t=>t.key===s.sel),needs=t=>t.only||t.un||allCh(t).some(c=>c.checks==='a check failed')||t.ses.some(x=>x.state==='waits'||x.state==='blocked');
 const ag=x=>`<span class="ag ${x.state}" title="${AG[x.agent][0]}${word[x.state]?', '+word[x.state]:''}">${icon(AG[x.agent][1])}</span>`;
 // ---- panes: a tree of splits, a leaf is a pane with its tabs
 let uid=1;const MINW=320,MINH=170;
@@ -394,8 +394,9 @@ function list(){
   const h=FACS.map(f=>f.id).map(f=>{const m=vis.filter(t=>t.fac===f);if(!m.length)return s.lens==='all'&&!s.q&&!items.some(t=>t.fac===f)?heading(f,m,1):'';
     return [...new Set(m.map(pathOf))].sort((a,b)=>a.localeCompare(b,'en',{numeric:true})).map((p,i)=>{const l=m.filter(t=>pathOf(t)===p);return heading(p,l,!i)+(s.fold[p]?'':`<div class="cards">${nodes(l)}</div>`)}).join('')
       +(f==='platform'&&s.lens==='all'&&!s.q?`<button class="quiet" data-do="apart" title="U">${s.apart.length} not adopted</button>`:'')}).join('');
+  if(s.lens==='inbox'&&!s.q&&!out&&!vis.some(needs))return `<span class="quiet" style="padding-top:18px">Nothing needs you, Komrade.</span>`+h;
   if(out)return h+`<span class="quiet">${out} not shown: ${[DAYS[s.opt.win]?'no change in '+s.opt.win.toLowerCase():'',s.opt.prs?'no pull request':''].filter(Boolean).join(', or ')}</span>`;
-  return h||`<span class="quiet" style="padding-top:18px">${s.q?'Nothing has these words.':'Nothing needs you, Komrade.'}</span>`;
+  return h||`<span class="quiet" style="padding-top:18px">Nothing has these words.</span>`;
 }
 const side=()=>`<div class="side" style="width:${s.w}px"><div class="top"><span class="lights"><i></i><i></i><i></i></span><button class="ib" style="margin-left:auto" data-do="side" title="Hide the sidebar  \\">${icon('left')}</button></div>
  <label class="find">${icon('search')}<input id="find" title="/" placeholder="Search" value="${esc(s.q)}"></label>
