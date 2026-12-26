@@ -9,7 +9,7 @@ use komrade_hq_change::{
     Code, CodePoint, CodeZoom, DiffScope, DiffStyle, FilesView, Gesture, Part, Press, Side,
     Subject, fixtures,
 };
-use komrade_hq_shell::{ChangeRef, Focus, RowId, SelectedBy};
+use komrade_hq_shell::{ChangeRef, FilePath, Focus, RowId, SelectedBy};
 
 const ROW: &str = "worktree:/work/acme/widgets/greeting";
 
@@ -394,7 +394,12 @@ fn among_every_file_a_selection_runs_over_the_heads_of_files_and_a_collapsed_fil
         Some("Greetings\n# Greetings, and farewells\n    let name = \"world\";")
     );
 
-    command(&mut change, ChangeCommand::NextFile);
+    command(
+        &mut change,
+        ChangeCommand::SelectFile {
+            path: FilePath::new("Cargo.lock"),
+        },
+    );
     assert!(
         files(&change).selection.is_some(),
         "going to another file among every file moves no row"

@@ -80,10 +80,6 @@ pub enum ChangeInput {
 /// Something I did among the files of a change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChangeCommand {
-    /// Go to the file after the one I am at.
-    NextFile,
-    /// Go to the file before the one I am at.
-    PreviousFile,
     /// Go to the file at `path`.
     SelectFile { path: FilePath },
     /// Lay the diff out in `style`.
@@ -658,8 +654,6 @@ impl ChangeState {
 
     fn run(&mut self, command: ChangeCommand) -> Option<ChangeEvent> {
         match command {
-            ChangeCommand::NextFile => self.step_file(1),
-            ChangeCommand::PreviousFile => self.step_file(-1),
             ChangeCommand::SelectFile { path } => self.go_to(path, Jumping::ToTheFile),
             ChangeCommand::InView { path } => {
                 if self.options.scope == DiffScope::AllFiles {
@@ -853,22 +847,6 @@ impl ChangeState {
         self.options.scope = scope;
         self.renew_the_code(Jumping::ToTheFile);
         Some(ChangeEvent::OptionsChanged(self.options))
-    }
-
-    /// Moves to the file `by` files further in the shown row, and stops at its first and its last file.
-    fn step_file(&mut self, by: isize) {
-        let Some(read) = self.shown() else {
-            return;
-        };
-        let Some(at) = self.position_in(read) else {
-            return;
-        };
-        let next = at.saturating_add_signed(by).min(read.count() - 1);
-        let Some(file) = read.file(next).filter(|_| next != at) else {
-            return;
-        };
-        let path = file.view.path.clone();
-        self.go_to(path, Jumping::ToTheFile);
     }
 
     /// Goes to the file at `path` of the shown row, when it has one and I am elsewhere.
