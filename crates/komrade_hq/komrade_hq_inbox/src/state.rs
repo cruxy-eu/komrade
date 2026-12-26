@@ -919,12 +919,13 @@ impl InboxState {
         self.selected_by = SelectedBy::Me;
     }
 
-    /// Searches for `query`, or ends the search. A search looks under the headings I collapsed, so when it ends the one
-    /// over the tile it is on is expanded.
+    /// Searches for `query`, or ends the search. A search looks under the headings I collapsed, so when its last word
+    /// goes, also while the field stays open, the one over the tile it is on is expanded.
     fn search_for(&mut self, query: Option<String>) {
-        let ends = query.is_none();
+        let was_searching = !self.words().is_empty();
         self.keeping_the_selection(|inbox| inbox.search = query);
-        if ends && self.heading.is_none() {
+        let ended = was_searching && self.words().is_empty();
+        if ended && self.heading.is_none() {
             self.expand_around_the_selection();
         }
     }
