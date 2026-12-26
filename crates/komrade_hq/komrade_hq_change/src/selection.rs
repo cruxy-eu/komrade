@@ -13,7 +13,7 @@ use std::ops::Range;
 use komrade_review_diff::Layout;
 
 use crate::view::{Code, CodeCell, CodeRow, DiffView};
-use crate::whole::{Part, WholeDiff};
+use crate::whole::{Part, WholeDiff, WholeRow};
 
 /// The side of the code that a point is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -247,10 +247,14 @@ fn line_of_every_file(
     text: impl Fn(&DiffView, usize) -> Option<String>,
 ) -> Option<String> {
     let found = whole.row(row)?;
-    let Part::Line(at) = found.part else {
+    let WholeRow::File {
+        file,
+        part: Part::Line(at),
+    } = found
+    else {
         return None;
     };
-    text(&whole.lay_out(found.file)?, at)
+    text(&whole.lay_out(file)?, at)
 }
 
 /// The columns of the word at `column` of `line`: the run of characters of the same kind around it, where a kind

@@ -32,13 +32,13 @@ fn over_the_fixtures() -> Hq {
     hq
 }
 
-/// Runs a command of the inbox, and returns the change that the tasks were told to look at, when they were told.
-fn in_the_inbox(hq: &mut Hq, command: InboxCommand) -> Option<Option<ChangeRef>> {
+/// Runs a command of the inbox, and returns the changes that the tasks were told to look at, when they were told.
+fn in_the_inbox(hq: &mut Hq, command: InboxCommand) -> Option<Vec<ChangeRef>> {
     let effects = hq.handle(Input::Command(Command::Inbox(command)), morning());
     let mut looked = None;
     for effect in effects {
         match effect {
-            Effect::LookAt { change, .. } => looked = Some(change),
+            Effect::LookAt { changes, .. } => looked = Some(changes),
             other => panic!("a command of the inbox asks the tasks to look, and not {other:?}"),
         }
     }
@@ -52,6 +52,12 @@ fn in_the_change(hq: &mut Hq, command: ChangeCommand) {
         [],
         "a command of the change asks nothing of the tasks"
     );
+}
+
+/// How the stream of the first change of the selected row stands.
+fn stream(hq: &Hq) -> Option<Connection> {
+    let first = hq.view().streams.into_iter().next();
+    first.map(|(_, connection)| connection)
 }
 
 /// The path of the file I am at.
@@ -94,9 +100,11 @@ fn its_change() -> ChangeRef {
 #[test]
 fn the_selection_of_the_inbox_is_the_row_that_the_change_shows_and_the_change_that_the_window_looks_at()
  {
-    let selected = |change| {
+    let selected = |change: Option<ChangeRef>| {
         Event::Inbox(InboxEvent::Selected(Some(SelectedRow {
             row: login(),
+            tile: login(),
+            changes: change.iter().cloned().collect(),
             change,
             by: SelectedBy::Me,
         })))
@@ -111,21 +119,18 @@ fn the_selection_of_the_inbox_is_the_row_that_the_change_shows_and_the_change_th
     assert_eq!(
         route(selected(Some(its_change()))),
         shown(
-            Subject::Change {
-                row: login(),
-                change: its_change(),
-            },
+            Subject::one(login(), its_change()),
             SelectedBy::Me,
-            Some(its_change())
+            vec![its_change()]
         )
     );
     assert_eq!(
         route(selected(None)),
-        shown(Subject::Row { row: login() }, SelectedBy::Me, None)
+        shown(Subject::Row { row: login() }, SelectedBy::Me, Vec::new())
     );
     assert_eq!(
         route(Event::Inbox(InboxEvent::Selected(None))),
-        shown(Subject::Nothing, SelectedBy::Itself, None)
+        shown(Subject::Nothing, SelectedBy::Itself, Vec::new())
     );
 }
 
@@ -224,14 +229,14 @@ fn command_c_copies_and_command_a_selects_all_while_the_keys_are_at_the_window()
 }
 
 #[test]
-fn command_1_hides_and_shows_the_file_tree_and_option_f_does_nothing() {
+fn option_f_hides_and_shows_the_files_and_command_1_does_nothing() {
     let hq = over_the_fixtures();
 
     assert_eq!(
-        hq.command_for("cmd-1"),
+        hq.command_for("alt-f"),
         Some(Command::Change(ChangeCommand::ToggleFileTree))
     );
-    assert_eq!(hq.command_for("alt-f"), None);
+    assert_eq!(hq.command_for("cmd-1"), None);
 }
 
 #[test]
@@ -328,12 +333,12 @@ fn the_tasks_look_at_the_change_of_the_selected_row_and_at_none_when_no_row_is_s
     assert_eq!(
         arrived,
         [Effect::LookAt {
-            change: Some(first.change.clone()),
+            changes: vec![first.change.clone()],
             unread: UnreadCounts::Pushed,
         }]
     );
     assert_eq!(hq.view().change, &ChangeView::Waiting);
-    assert_eq!(hq.view().change_connection, Connection::Connecting);
+    assert_eq!(stream(&hq), Some(Connection::Connecting));
 
     let select =
         |hq: &mut Hq, row: &RowId| in_the_inbox(hq, InboxCommand::SelectRow { row: row.clone() });
@@ -344,7 +349,7 @@ fn the_tasks_look_at_the_change_of_the_selected_row_and_at_none_when_no_row_is_s
     );
     assert_eq!(
         select(&mut hq, &second.row),
-        Some(Some(second.change.clone()))
+        Some(vec![second.change.clone()])
     );
 
     // An inbox with no row has no selection, and the window looks at no change.
@@ -356,7 +361,7 @@ fn the_tasks_look_at_the_change_of_the_selected_row_and_at_none_when_no_row_is_s
     assert_eq!(
         hq.handle(Input::Review(empty), noon()),
         [Effect::LookAt {
-            change: None,
+            changes: Vec::new(),
             unread: UnreadCounts::Pushed,
         }]
     );
@@ -385,7 +390,7 @@ fn what_the_stream_of_the_looked_at_change_brings_is_shown_and_says_how_that_str
         },
         morning(),
     );
-    assert_eq!(hq.view().change_connection, Connection::Connecting);
+    assert_eq!(stream(&hq), Some(Connection::Connecting));
 
     let content = Input::Change {
         change: change.clone(),
@@ -393,8 +398,8 @@ fn what_the_stream_of_the_looked_at_change_brings_is_shown_and_says_how_that_str
     };
     assert_eq!(hq.handle(content, noon()), []);
     let view = hq.view();
-    assert_eq!(view.change_connection, Connection::Live);
     assert!(matches!(view.change, ChangeView::Files(_)));
+    assert_eq!(stream(&hq), Some(Connection::Live));
 
     // A stream that ends by itself is opened again, and one of a change that review does not know is not.
     let ended = Input::ChangeEnded {
@@ -403,17 +408,17 @@ fn what_the_stream_of_the_looked_at_change_brings_is_shown_and_says_how_that_str
     assert_eq!(
         hq.handle(ended, noon()),
         [Effect::LookAt {
-            change: Some(change.clone()),
+            changes: vec![change.clone()],
             unread: UnreadCounts::Pushed,
         }]
     );
-    assert_eq!(hq.view().change_connection, Connection::Connecting);
+    assert_eq!(stream(&hq), Some(Connection::Connecting));
     let not_known = Input::ChangeRefused {
         change,
         refusal: Refusal::NotKnown,
     };
     assert_eq!(hq.handle(not_known, noon()), []);
-    assert_eq!(hq.view().change_connection, Connection::NotKnown);
+    assert_eq!(stream(&hq), Some(Connection::NotKnown));
 }
 
 #[test]
@@ -733,7 +738,7 @@ fn display_options_open_in_the_palette_which_stays_open_while_i_change_them() {
             "Changed in",
             "Unread counts",
             "Show",
-            "File tree",
+            "Files at the side",
             "Files",
             "Code size"
         ]
@@ -946,7 +951,7 @@ fn an_unread_change_is_marked_read_once_at_the_head_that_counts_when_i_select_it
 fn counting_what_is_here_follows_both_streams_again_with_it_and_keeps_the_setting() {
     let mut hq = Hq::new();
     hq.handle(Input::Review(fixtures::snapshot()), morning());
-    assert!(hq.view().inbox.strip.is_some(), "a row is selected");
+    assert!(hq.view().inbox.open.is_some(), "a row is selected");
 
     let effects = hq.handle(
         Input::Command(Command::Inbox(InboxCommand::CountUnread {
@@ -960,9 +965,9 @@ fn counting_what_is_here_follows_both_streams_again_with_it_and_keeps_the_settin
         effects.as_slice(),
         [
             Effect::Follow { unread: UnreadCounts::Here },
-            Effect::LookAt { change: Some(_), unread: UnreadCounts::Here },
+            Effect::LookAt { changes, unread: UnreadCounts::Here },
             Effect::Keep(kept),
-        ] if kept.display == DisplayOptions { unread_counts: here, ..DisplayOptions::default() }
+        ] if changes.len() == 1 && kept.display == DisplayOptions { unread_counts: here, ..DisplayOptions::default() }
     ));
     let settings = komrade_hq::settings::Settings {
         display: DisplayOptions {
@@ -1097,6 +1102,36 @@ fn a_workspace_of_two_repositories_marks_the_one_read_that_it_is_at_and_the_othe
     assert_eq!(second.len(), 1, "{second:?}");
     assert_ne!(first, second);
     assert!(changes.contains(&first[0]) && changes.contains(&second[0]));
+}
+
+#[test]
+fn coming_to_the_other_repository_in_the_code_takes_the_list_there_and_the_streams_stay_open() {
+    let mut hq = over_the_fixtures();
+    let view = hq.view().inbox.clone();
+    let mut tiles = view.groups.iter().flat_map(|group| group.tiles());
+    let workspace = tiles
+        .find(|tile| tile.lines.len() == 2)
+        .expect("a workspace of two repositories");
+    let (first, second) = (workspace.lines[0].id.clone(), workspace.lines[1].id.clone());
+    let looked = in_the_inbox(&mut hq, InboxCommand::SelectRow { row: first.clone() });
+    assert_eq!(looked.map(|changes| changes.len()), Some(2));
+    let opened = |hq: &Hq| {
+        let view = hq.view();
+        let tiles = view.inbox.groups.iter().flat_map(|group| group.tiles());
+        let mut lines = tiles.flat_map(|tile| &tile.lines);
+        lines.find(|line| line.opened).map(|line| line.id.clone())
+    };
+    assert_eq!(opened(&hq), Some(first));
+
+    let path = last_file(&hq);
+    let effects = hq.handle(
+        Input::Command(Command::Change(ChangeCommand::SelectFile { path })),
+        morning(),
+    );
+
+    assert_eq!(opened(&hq), Some(second));
+    let follows = |effect: &Effect| matches!(effect, Effect::LookAt { .. });
+    assert!(!effects.iter().any(follows), "{effects:?}");
 }
 
 /// A window over the fixtures with the toast of a refused adoption, and the row that was refused.

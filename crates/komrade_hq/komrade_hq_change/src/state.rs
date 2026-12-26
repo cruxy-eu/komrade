@@ -8,7 +8,8 @@ use komrade_hq_shell::{
     ChangeRef, FilePath, Offer, Page, RowId, SelectedBy, UnreadCounts, offered,
 };
 use komrade_review_api::{
-    ChangeContent, ChangeFiles, ContentChange, FetchFailure, Heads, HeadsNow, ReadState,
+    ChangeContent, ChangeFiles, ChangeSummary, ContentChange, FetchFailure, Heads, HeadsNow,
+    ReadState,
 };
 use komrade_review_diff::Layout;
 
@@ -17,8 +18,10 @@ use crate::files::{DiffStyle, Files, ReadFiles, UnseenLines};
 use crate::options::{ChangeOptions, CodeZoom, DiffScope, FileTree};
 use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side};
 use crate::tree::{FolderPath, TreeRow, TreeView};
-use crate::view::{self, ChangeView, Code, DiffKey, FilesView, Fold};
-use crate::whole::WholeDiff;
+use crate::view::{
+    self, About, ChangeHead, ChangePart, ChangeView, Code, DiffKey, FilesView, Fold, Missing,
+};
+use crate::whole::{At, WholeDiff};
 
 /// A message of the stream of one change.
 pub type ChangeMessage = StreamMessage<ChangeContent, ContentChange>;
@@ -31,24 +34,47 @@ pub enum Subject {
     Nothing,
     /// A row that names no branch, so it names no change.
     Row { row: RowId },
-    /// A row that names a change. Whether that change has a pull request is what its stream says.
-    Change { row: RowId, change: ChangeRef },
+    /// A row that names a change, or a workspace of several repositories, which names one for each. Whether a change has
+    /// a pull request is what its stream says.
+    Changes {
+        row: RowId,
+        changes: Vec<ChangeRef>,
+        /// The one to go to.
+        at: ChangeRef,
+    },
 }
 
 impl Subject {
+    /// The row `row`, which names `change` alone.
+    pub fn one(row: RowId, change: ChangeRef) -> Self {
+        Self::Changes {
+            row,
+            changes: vec![change.clone()],
+            at: change,
+        }
+    }
+
     /// The row, when there is one.
     pub fn row(&self) -> Option<&RowId> {
         match self {
             Self::Nothing => None,
-            Self::Row { row } | Self::Change { row, .. } => Some(row),
+            Self::Row { row } | Self::Changes { row, .. } => Some(row),
         }
     }
 
-    /// The change that the row names, when it names one.
-    pub fn change(&self) -> Option<&ChangeRef> {
+    /// The changes that the row names.
+    pub fn changes(&self) -> &[ChangeRef] {
+        match self {
+            Self::Nothing | Self::Row { .. } => &[],
+            Self::Changes { changes, .. } => changes,
+        }
+    }
+
+    /// The change to go to, when the row names one.
+    pub fn at(&self) -> Option<&ChangeRef> {
         match self {
             Self::Nothing | Self::Row { .. } => None,
-            Self::Change { change, .. } => Some(change),
+            Self::Changes { at, .. } => Some(at),
         }
     }
 }
@@ -58,6 +84,7 @@ impl Subject {
 pub enum ChangeInput {
     /// Show what `subject` changes. Showing a change that I selected opens it, which reads it. One that the
     /// selection came to by itself is only shown.
+    /// The same changes at another one of them go to the first file of that one, unless I am in it already.
     Show { subject: Subject, by: SelectedBy },
     /// The stream of `change` brought a message. A message is far larger than any other input, so it is kept
     /// apart.
@@ -96,7 +123,7 @@ pub enum ChangeCommand {
     ToggleFolder { path: FolderPath },
     /// Collapse the folder of the file I am at in the file tree, or expand the collapsed folder that holds it.
     ToggleFolderOfFile,
-    /// Hide the file tree when it is shown, and show it when it is hidden.
+    /// Hide the files at the side when they are shown, and show them when they are hidden.
     ToggleFileTree,
     /// Show every file when the code shows one, and one when it shows every file.
     ToggleScope,
@@ -129,6 +156,8 @@ pub enum ChangeCommand {
 pub enum ChangeEvent {
     /// I came to the file at `path` of the row `row`: its diff is what the window shows.
     FileOpened { row: RowId, path: FilePath },
+    /// I came to the files of `change`, another one of the shown row, by scrolling or by choosing a file.
+    CameTo { change: ChangeRef },
     /// I opened `change`, which was unread, so I read it up to `head`: the commit of the head that counts, or of the
     /// one head it has.
     Read { change: ChangeRef, head: String },
@@ -143,6 +172,8 @@ pub enum ChangeEvent {
 struct Held {
     /// The run and the revision of what is held, once the stream of the change brought a snapshot.
     said: Option<(RunId, Revision)>,
+    /// Its pull request, or the branch it is compared with.
+    summary: ChangeSummary,
     files: HeldFiles,
     /// The lines that are new since my last look.
     unseen: Vec<UnseenLines>,
@@ -174,6 +205,7 @@ impl Held {
         match message {
             StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
                 self.said = Some((snapshot.run, snapshot.revision));
+                self.summary = snapshot.state.summary;
                 self.heads = HeadsNow {
                     heads: snapshot.state.heads,
                     state: snapshot.state.state,
@@ -190,8 +222,10 @@ impl Held {
                 *revision = change.revision;
                 match change.change {
                     ContentChange::FilesChanged(files) => self.take_files(files),
-                    // What the inbox says of the change is drawn from the inbox.
-                    ContentChange::PullRequestChanged(_) => false,
+                    ContentChange::PullRequestChanged(summary) => {
+                        self.summary = *summary;
+                        false
+                    }
                     ContentChange::HeadsChanged(heads) => {
                         self.heads = heads;
                         false
@@ -200,6 +234,7 @@ impl Held {
                     // of it again, so nothing is held of it until then.
                     ContentChange::Left => {
                         self.unseen.clear();
+                        self.summary = ChangeSummary::default();
                         self.heads = HeadsNow::default();
                         std::mem::take(&mut self.files) != HeldFiles::NotSaid
                     }
@@ -233,6 +268,20 @@ impl Held {
         changed
     }
 
+    /// What was read of its files, or why there are none to show.
+    fn read(&self) -> Result<&Arc<ReadFiles>, Missing> {
+        match &self.files {
+            HeldFiles::NotSaid => Err(Missing::NotSaid),
+            HeldFiles::NoPullRequest => Err(Missing::NoPullRequest),
+            HeldFiles::Fetching => Err(Missing::Fetching),
+            HeldFiles::Unavailable(why) => Err(Missing::Unavailable(*why)),
+            HeldFiles::At { files, .. } => match files {
+                Files::Read(read) => Ok(read),
+                Files::Unreadable => Err(Missing::Unreadable),
+            },
+        }
+    }
+
     /// Takes in the lines that are new since my last look.
     fn take_unseen(&mut self, lines: Vec<UnseenLines>) {
         self.unseen = lines;
@@ -252,7 +301,11 @@ pub struct ChangeState {
     /// What each change holds, by what names it, as far as its stream said it.
     /// It stays when the window looks elsewhere, so a change that is shown again is there at once.
     held: BTreeMap<ChangeRef, Held>,
-    /// The path of the file I am at in the shown row. With none, I am at its first file.
+    /// The change I am at, one of those that the shown row names.
+    on: Option<ChangeRef>,
+    /// What was read of the changes of the shown row, as one. None while there is nothing to show.
+    shown: Option<Arc<ReadFiles>>,
+    /// The path of the file I am at in the shown row. With none, I am at the first one of the change I am at.
     file: Option<FilePath>,
     diff_style: DiffStyle,
     /// The files whose lines I chose to show or not, by the name of their row and their path.
@@ -312,6 +365,8 @@ impl ChangeState {
             subject: Subject::Nothing,
             selected_by: SelectedBy::Itself,
             held: BTreeMap::new(),
+            on: None,
+            shown: None,
             file: None,
             diff_style: DiffStyle::default(),
             folds: BTreeMap::new(),
@@ -338,10 +393,11 @@ impl ChangeState {
         let mut events = Vec::new();
         match input {
             ChangeInput::Show { subject, by } => {
-                let is_another = subject.change() != self.subject.change();
+                let same_changes = subject.changes() == self.subject.changes();
+                let is_another = !same_changes || subject.at() != self.on.as_ref();
                 match by {
                     SelectedBy::Me if is_another || self.selected_by == SelectedBy::Itself => {
-                        self.opening = subject.change().cloned();
+                        self.opening = subject.at().cloned();
                         self.selected_by = by;
                     }
                     SelectedBy::Itself if is_another => {
@@ -351,24 +407,34 @@ impl ChangeState {
                     SelectedBy::Me | SelectedBy::Itself => {}
                 }
                 if subject != self.subject {
+                    let goes_to_another = subject.at() != self.on.as_ref();
+                    let same_row = subject.row() == self.subject.row();
                     // A row opens on its first file, at the start of its lines.
-                    if subject.row() != self.subject.row() {
-                        self.file = None;
+                    if !same_row {
                         self.sideways = 0;
                     }
+                    if !same_row || (goes_to_another && subject.changes().len() > 1) {
+                        self.file = None;
+                    }
+                    self.on = subject.at().cloned();
+                    let is_a_part = same_row && same_changes && subject.changes().len() > 1;
                     self.subject = subject;
-                    self.renew();
+                    if !is_a_part {
+                        self.renew();
+                    } else if goes_to_another {
+                        self.go_to_the_change();
+                    }
                 }
             }
             ChangeInput::Content { change, message } => {
-                let shown = self.subject.change() == Some(&change);
+                let shown = self.subject.changes().contains(&change);
                 let other_files = self.held.entry(change).or_default().take(*message);
                 if shown && other_files {
                     self.renew();
                 }
             }
             ChangeInput::Unseen { change, lines } => {
-                let shown = self.subject.change() == Some(&change);
+                let shown = self.subject.changes().contains(&change);
                 self.held.entry(change).or_default().take_unseen(lines);
                 if shown {
                     self.renew();
@@ -380,8 +446,10 @@ impl ChangeState {
             ChangeInput::Counted(counting) => self.counting = counting,
             ChangeInput::Command(command) => events.extend(self.run(command)),
         }
+        events.extend(self.came_to_another());
         events.extend(self.read_on_opening());
         self.keep_the_lines_in_sight();
+        self.head_the_parts();
         let at = self.at();
         if at != self.said {
             self.said.clone_from(&at);
@@ -407,6 +475,63 @@ impl ChangeState {
         })
     }
 
+    /// The change I am at now, when I came to it among the files. In a workspace that I selected that opens it.
+    fn came_to_another(&mut self) -> Option<ChangeEvent> {
+        let on = self.on.clone()?;
+        let Subject::Changes { at, .. } = &mut self.subject else {
+            return None;
+        };
+        if *at == on {
+            return None;
+        }
+        at.clone_from(&on);
+        if self.selected_by == SelectedBy::Me {
+            self.opening = Some(on.clone());
+        }
+        Some(ChangeEvent::CameTo { change: on })
+    }
+
+    /// The change I am at.
+    pub fn on(&self) -> Option<&ChangeRef> {
+        self.on.as_ref()
+    }
+
+    /// What heads the change I am at, when I am at one.
+    pub fn head(&self) -> Option<ChangeHead> {
+        let on = self.on.as_ref()?;
+        let changes = self.subject.changes();
+        let at = changes.iter().position(|change| change == on)?;
+        Some(self.head_of(on, names(changes).remove(at)))
+    }
+
+    /// What heads `change`, whose repository is called `name` in a workspace of several.
+    fn head_of(&self, change: &ChangeRef, name: String) -> ChangeHead {
+        let held = self.held.get(change).filter(|held| held.said.is_some());
+        ChangeHead {
+            change: change.clone(),
+            repository: (self.subject.changes().len() > 1).then_some(name),
+            about: held.map_or(About::NotSaid, |held| About::from(&held.summary)),
+        }
+    }
+
+    /// Puts what review says of each change of a workspace of several repositories where the window shows it.
+    fn head_the_parts(&mut self) {
+        let changes = self.subject.changes();
+        if changes.len() < 2 {
+            return;
+        }
+        let part = |(change, name): (&ChangeRef, String)| ChangePart {
+            head: self.head_of(change, name),
+            missing: self.read(change).err(),
+        };
+        let parts: Vec<ChangePart> = changes.iter().zip(names(changes)).map(part).collect();
+        if let ChangeView::Files(files) = &mut self.view
+            && *files.parts != *parts
+        {
+            files.parts = parts.into();
+        }
+    }
+
     /// What the window shows of the change now.
     pub fn view(&self) -> &ChangeView {
         &self.view
@@ -422,27 +547,48 @@ impl ChangeState {
         commands::offers(self, page)
     }
 
-    /// How the files of the shown change stand, as far as review said.
-    fn held_files(&self) -> Option<&HeldFiles> {
-        let held = self.held.get(self.subject.change()?)?;
-        Some(&held.files)
+    /// What was read of the files of `change`, or why there are none to show.
+    fn read(&self, change: &ChangeRef) -> Result<&Arc<ReadFiles>, Missing> {
+        let held = self.held.get(change).ok_or(Missing::NotSaid)?;
+        held.read()
     }
 
     /// What was read of what the shown row changes.
     fn shown(&self) -> Option<&Arc<ReadFiles>> {
-        match self.held_files()? {
-            HeldFiles::At {
-                files: Files::Read(read),
-                ..
-            } => Some(read),
-            _ => None,
+        self.shown.as_ref()
+    }
+
+    /// Reads what the shown row changes as one, or says why there is nothing to show. The repositories of a workspace of
+    /// several are shown also while there is nothing of one of them.
+    fn read_the_shown(&self) -> Result<Arc<ReadFiles>, Missing> {
+        match self.subject.changes() {
+            [change] => self.read(change).cloned(),
+            changes => {
+                let read = changes.iter().map(|change| self.read(change).ok().cloned());
+                let named: Vec<_> = names(changes).into_iter().zip(read).collect();
+                Ok(Arc::new(ReadFiles::of_several(&named)))
+            }
         }
     }
 
-    /// Where the file I am at is among the listed files of `read`: the one I went to, or the first one.
+    /// Where the file I went to is among the listed files of `read`.
+    fn went_to_in(&self, read: &ReadFiles) -> Option<usize> {
+        read.position_of(self.file.as_ref()?)
+    }
+
+    /// Where the change I am at is among those of the shown row.
+    fn change_here(&self) -> usize {
+        let mut changes = self.subject.changes().iter();
+        changes
+            .position(|change| Some(change) == self.on.as_ref())
+            .unwrap_or_default()
+    }
+
+    /// Where the file I am at is among the listed files of `read`: the one I went to, or the first one of the change I
+    /// am at.
     fn position_in(&self, read: &ReadFiles) -> Option<usize> {
-        let went_to = self.file.as_ref().and_then(|path| read.position_of(path));
-        went_to.or((read.count() > 0).then_some(0))
+        let first = || read.of_change(self.change_here()).next();
+        self.went_to_in(read).or_else(first)
     }
 
     /// How a diff is laid out now.
@@ -485,36 +631,40 @@ impl ChangeState {
 
     /// Works out the whole of what the window shows: the row is another one, or what it changes was said.
     fn renew(&mut self) {
-        let Some(row) = self.subject.row().cloned() else {
-            self.view = ChangeView::NoSelection;
-            return;
+        self.shown = None;
+        let row = match &self.subject {
+            Subject::Nothing => {
+                self.view = ChangeView::NoSelection;
+                return;
+            }
+            Subject::Row { .. } => {
+                self.view = ChangeView::NoBranch;
+                return;
+            }
+            Subject::Changes { row, .. } => row.clone(),
         };
+        let read = match self.read_the_shown() {
+            Ok(read) => read,
+            Err(missing) => {
+                self.view = missing.into();
+                return;
+            }
+        };
+        self.shown = Some(Arc::clone(&read));
         let (at, code) = self.lay_out();
-        let options = self.options;
-        let tree = self.shown().map(|read| self.tree_of(&row, read));
-        self.view = match (&self.subject, self.held_files()) {
-            (Subject::Nothing, _) => ChangeView::NoSelection,
-            (Subject::Row { .. }, _) => ChangeView::NoBranch,
-            (Subject::Change { .. }, None | Some(HeldFiles::NotSaid)) => ChangeView::Waiting,
-            (_, Some(HeldFiles::NoPullRequest)) => ChangeView::NoPullRequest,
-            (_, Some(HeldFiles::Fetching)) => ChangeView::Fetching,
-            (_, Some(HeldFiles::Unavailable(why))) => ChangeView::Unavailable(*why),
-            (_, Some(HeldFiles::At { files, .. })) => match files {
-                Files::Unreadable => ChangeView::Unreadable,
-                Files::Read(read) => ChangeView::Files(Box::new(FilesView {
-                    row,
-                    count: read.count(),
-                    added: read.added(),
-                    removed: read.removed(),
-                    tree: tree.unwrap_or_else(|| read.tree(&BTreeSet::new())),
-                    options,
-                    at,
-                    code,
-                    sideways: self.sideways,
-                    selection: None,
-                })),
-            },
-        };
+        self.view = ChangeView::Files(Box::new(FilesView {
+            parts: Arc::default(),
+            count: read.count(),
+            added: read.added(),
+            removed: read.removed(),
+            tree: self.tree_of(&row, &read),
+            options: self.options,
+            at,
+            code,
+            sideways: self.sideways,
+            selection: None,
+            row,
+        }));
     }
 
     /// Works out what the code shows, and leaves the rest of what the window shows as it is: the diff of the file
@@ -541,16 +691,18 @@ impl ChangeState {
         let (Some(read), Some(row)) = (self.shown().cloned(), self.subject.row().cloned()) else {
             return (None, Code::NoFile);
         };
-        let Some((position, file)) = self
+        let file = self
             .position_in(&read)
-            .and_then(|position| Some((position, read.file(position)?)))
-        else {
-            return (None, Code::NoFile);
-        };
+            .and_then(|position| read.file(position));
+        let at = file.map(|file| file.row);
         self.laid_out += 1;
         let key = DiffKey(self.laid_out);
         let code = match self.options.scope {
+            _ if read.count() == 0 && read.changes() < 2 => Code::NoFile,
             DiffScope::OneFile => {
+                let Some(file) = file else {
+                    return (None, Code::NoFile);
+                };
                 let fold = self.fold_of(&row, file.view);
                 let unseen = read.unseen_in(&file.view.path);
                 Code::File(Box::new(view::diff_view(
@@ -563,18 +715,21 @@ impl ChangeState {
             }
             DiffScope::AllFiles => {
                 self.jumps += 1;
+                let starts_at = self
+                    .went_to_in(&read)
+                    .map_or(At::Change(self.change_here()), At::File);
                 let folds = self.folds_in(&row, &read);
                 Code::Whole(WholeDiff::new(
                     Arc::clone(&read),
                     self.layout(),
                     folds,
-                    position,
+                    starts_at,
                     self.jumps,
                     key,
                 ))
             }
         };
-        (Some(file.row), code)
+        (at, code)
     }
 
     /// The file tree of `read` in the row `row`, with the folders I collapsed there collapsed.
@@ -873,6 +1028,10 @@ impl ChangeState {
             return;
         }
         self.file = Some(path);
+        let change = listed.map(|position| read.change_of(position));
+        self.on = change
+            .and_then(|change| self.subject.changes().get(change))
+            .cloned();
         let Some((position, file)) =
             listed.and_then(|position| Some((position, read.file(position)?)))
         else {
@@ -895,6 +1054,20 @@ impl ChangeState {
             whole.jump_to_at(jumps);
             self.jumps = jumps;
         }
+    }
+
+    /// Goes to the start of the change I am at, one of several of the shown row.
+    fn go_to_the_change(&mut self) {
+        self.file = None;
+        if self.options.scope == DiffScope::OneFile {
+            self.sideways = 0;
+        }
+        if let Some(read) = self.shown().cloned()
+            && let Some(file) = self.position_in(&read).and_then(|at| read.file(at))
+        {
+            self.reveal(&read, file.row);
+        }
+        self.renew_the_code(Jumping::ToTheFile);
     }
 
     /// Shows the lines of the file at `path` of the shown row, or hides them when they are shown.
@@ -920,6 +1093,28 @@ impl ChangeState {
             (false, DiffScope::OneFile) => {}
         }
     }
+}
+
+/// What the repository of each of `changes` is called among the others: by its name, with its owner when another has the
+/// same name, and with the branch too when that is of the same owner.
+fn names(changes: &[ChangeRef]) -> Vec<String> {
+    let short = |change: &ChangeRef| change.repository.name().to_owned();
+    let with_owner =
+        |change: &ChangeRef| format!("{}/{}", change.repository.owner(), change.repository.name());
+    let is_alone = |mine: &str, called: &dyn Fn(&ChangeRef) -> String| {
+        changes.iter().filter(|other| called(other) == mine).count() == 1
+    };
+    let name = |change: &ChangeRef| {
+        let ways: [&dyn Fn(&ChangeRef) -> String; 2] = [&short, &with_owner];
+        ways.into_iter()
+            .map(|called| (called(change), called))
+            .find(|(name, called)| is_alone(name, called))
+            .map_or_else(
+                || format!("{} {}", with_owner(change), change.branch),
+                |(name, _)| name,
+            )
+    };
+    changes.iter().map(name).collect()
 }
 
 /// The commit of the head that counts as unread when `counting` does, or of the other one when the change has only

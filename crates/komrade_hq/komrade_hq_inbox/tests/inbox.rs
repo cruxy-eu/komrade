@@ -2,11 +2,10 @@
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_inbox::{
-    AdoptionOutcome, BranchView, COMMANDS, ChangedIn, ChecksMark, ChecksView, DisplayOptions, Dot,
-    Empty, FIELD_KEYS, Filter, Folding, Hangs, HeadingId, HeadingView, InboxCommand, InboxEvent,
-    InboxInput, InboxMessage, InboxState, InboxView, LEFT_OUT, LeftOut, LineView, RowIcon,
-    SearchView, SelectedRow, SessionView, SessionsMessage, Show, StackView, TerminalView, TileKind,
-    TileView, fixtures,
+    AdoptionOutcome, COMMANDS, ChangedIn, ChecksMark, DisplayOptions, Dot, Empty, FIELD_KEYS,
+    Filter, Folding, Hangs, HeadingId, HeadingView, InboxCommand, InboxEvent, InboxInput,
+    InboxMessage, InboxState, InboxView, LEFT_OUT, LeftOut, LineView, RowIcon, SearchView,
+    SelectedRow, SessionsMessage, Show, TerminalView, TileKind, TileView, fixtures,
 };
 use komrade_hq_shell::{
     ChangeRef, Focus, Mark, Offer, Page, RowId, SelectedBy, Symbol, Then, Toast, ToastTone,
@@ -14,8 +13,8 @@ use komrade_hq_shell::{
 };
 use komrade_kernel::SessionId;
 use komrade_review_api::{
-    Adoption, Attachment, Checks, Concern, Group, Inbox, InboxChange, PullRequest, ReadState, Row,
-    Source, SourceStatus, Timestamp,
+    Adoption, Attachment, Checks, Group, Inbox, InboxChange, PullRequest, ReadState, Row, Source,
+    SourceStatus, Timestamp,
 };
 use komrade_sessions_api::{Place, Session, SessionList, SessionListChange, TerminalState};
 
@@ -141,6 +140,8 @@ fn command(inbox: &mut InboxState, command: InboxCommand) -> Vec<InboxEvent> {
 fn selected_row(row: &str, by: SelectedBy) -> InboxEvent {
     InboxEvent::Selected(Some(SelectedRow {
         row: RowId::new(row),
+        tile: RowId::new(row),
+        changes: Vec::new(),
         change: None,
         by,
     }))
@@ -181,7 +182,7 @@ fn an_inbox_that_heard_nothing_yet_has_no_row_and_no_selection() {
 
     let view = inbox.view();
     assert_eq!(view.empty, Some(Empty::NoRows));
-    assert_eq!(view.strip, None);
+    assert_eq!(selected(view), None);
     assert_eq!(view.crumbs, ["Workspaces"]);
 }
 
@@ -414,8 +415,8 @@ fn collapsing_the_heading_over_the_selected_tile_keeps_it_selected_and_takes_the
     );
     assert_eq!(view.all, 5, "what is collapsed is still listed");
     assert_eq!(at_heading(view).as_deref(), Some("widgets/0.19"));
-    let title = view.strip.as_ref().map(|strip| strip.title.as_str());
-    assert_eq!(title, Some("widgets/0.19/main"), "its change stays shown");
+    let at = view.crumbs.last().map(String::as_str);
+    assert_eq!(at, Some("main"), "its change stays shown");
 
     command(&mut inbox, InboxCommand::NextRow);
     let next = command(&mut inbox, InboxCommand::NextRow);
@@ -733,12 +734,9 @@ fn a_session_that_no_row_names_is_said_below_the_list_until_its_row_comes() {
 }
 
 #[test]
-fn the_strip_and_the_crumbs_say_the_whole_place_of_a_row_in_a_folder() {
+fn the_crumbs_say_the_whole_place_of_a_row_in_a_folder() {
     let mut inbox = with_folders();
     command(&mut inbox, select("login"));
-    let strip = inbox.view().strip.clone().expect("a row is selected");
-    assert_eq!(strip.title, "widgets/0.19/login");
-    assert_eq!(strip.full_title, None, "it is said once");
     assert_eq!(
         inbox.view().crumbs,
         ["Workspaces", "widgets", "0.19", "login"]
@@ -759,9 +757,6 @@ fn the_strip_and_the_crumbs_say_the_whole_place_of_a_row_in_a_folder() {
         )),
         morning(),
     );
-    let strip = inbox.view().strip.clone().expect("a row is selected");
-    assert_eq!(strip.title, "Add the form");
-    assert_eq!(strip.full_title, None, "the crumbs say where it is");
     assert_eq!(
         inbox.view().crumbs,
         ["Workspaces", "widgets", "0.19", "login"]
@@ -910,7 +905,6 @@ fn the_selection_goes_to_the_last_row_when_the_last_one_left_and_to_nothing_when
     );
     let view = inbox.view();
     assert_eq!(selected(view), None);
-    assert_eq!(view.strip, None);
     assert_eq!(view.empty, Some(Empty::NoRows));
 }
 
@@ -1215,7 +1209,7 @@ fn a_search_that_keeps_nothing_says_so_and_closing_it_lists_everything_again() {
     );
     let view = inbox.view();
     assert_eq!(view.empty, Some(Empty::NoneKept));
-    assert_eq!(view.strip, None);
+    assert_eq!(selected(view), None);
     assert_eq!(view.all, 0, "the numbers count what is listed");
 
     command(&mut inbox, InboxCommand::CloseSearch);
@@ -1359,6 +1353,8 @@ fn the_selection_that_moves_is_said_once_with_the_change_that_its_row_names() {
     let login = || {
         InboxEvent::Selected(Some(SelectedRow {
             row: RowId::new(LOGIN),
+            tile: RowId::new(LOGIN),
+            changes: vec![change_ref("feat/login")],
             change: Some(change_ref("feat/login")),
             by: SelectedBy::Me,
         }))
@@ -1408,6 +1404,8 @@ fn a_selected_row_that_comes_to_name_a_change_is_said_again_and_so_is_a_selectio
         events,
         [InboxEvent::Selected(Some(SelectedRow {
             row: RowId::new(SCRATCH),
+            tile: RowId::new(SCRATCH),
+            changes: vec![change_ref("feat/scratch")],
             change: Some(change_ref("feat/scratch")),
             by: SelectedBy::Itself,
         }))]
@@ -1453,12 +1451,9 @@ fn a_pull_request_on_a_row_that_names_no_branch_is_in_no_repository_that_the_row
     );
 
     assert_eq!(events, [selected_row(SCRATCH, SelectedBy::Itself)]);
+    let tile = tiles(inbox.view()).next().expect("a tile");
     assert_eq!(
-        inbox
-            .view()
-            .strip
-            .as_ref()
-            .and_then(|strip| strip.number.as_deref()),
+        tile.lines[0].number.as_deref(),
         Some("#7"),
         "the list still shows what the forge said"
     );
@@ -1669,6 +1664,8 @@ fn display_options_show_only_the_items_with_a_pull_request_and_say_what_changed(
             InboxEvent::DisplayOptionsChanged(with_pull_requests),
             InboxEvent::Selected(Some(SelectedRow {
                 row: RowId::new("has one under it"),
+                tile: RowId::new("has one under it"),
+                changes: Vec::new(),
                 change: None,
                 by: SelectedBy::Itself,
             })),
@@ -1810,106 +1807,6 @@ fn a_row_shows_what_it_has_attached_and_nothing_it_lacks() {
     assert_eq!(shown, expected);
 }
 
-#[test]
-fn the_strip_says_everything_about_the_selected_row_on_one_line() {
-    let session = SessionId::from("a1b2c3d4");
-    let asked = PullRequest {
-        draft: true,
-        checks: Checks {
-            passed: 3,
-            failed: 0,
-            running: 1,
-        },
-        concern: Some(Concern::AsksMyReview),
-        ..pull_request(LOGIN_PULL_REQUEST, "Add the form", "robin")
-    };
-    let login = Row {
-        badges: vec!["new".to_owned()],
-        attachments: vec![
-            Attachment::Worktree {
-                path: "/work/widgets/login".to_owned(),
-            },
-            Attachment::Session {
-                id: session.clone(),
-                name: Some("widgets/login".to_owned()),
-            },
-            branch("feat/login", Some("feat/auth")),
-            Attachment::PullRequest(asked),
-            Attachment::Stack {
-                position: 2,
-                size: 3,
-                id: None,
-            },
-        ],
-        ..row(LOGIN)
-    };
-    let mut inbox = holding(vec![group(
-        WIDGETS_GROUP,
-        "acme/widgets",
-        vec![login, row(SCRATCH)],
-    )]);
-
-    let view = inbox.view();
-    assert_eq!(view.crumbs, ["Workspaces", "acme/widgets", LOGIN]);
-    let strip = view.strip.as_ref().expect("a row is selected");
-    assert_eq!(strip.icon, RowIcon::Draft);
-    assert_eq!(strip.number.as_deref(), Some("#12"));
-    assert_eq!(strip.title, "Add the form");
-    assert_eq!(
-        strip.checks,
-        Some(ChecksView {
-            mark: ChecksMark::Running,
-            passed: 3,
-            total: 4,
-        })
-    );
-    assert!(strip.draft);
-    assert_eq!(strip.concern, Some(Concern::AsksMyReview));
-    assert_eq!(strip.author.as_deref(), Some("robin"));
-    assert_eq!(
-        strip.branch,
-        Some(BranchView {
-            branch: "feat/login".to_owned(),
-            base: Some("feat/auth".to_owned()),
-        })
-    );
-    assert_eq!(
-        strip.stack,
-        Some(StackView {
-            position: 2,
-            size: 3,
-        })
-    );
-    assert_eq!(
-        strip.session,
-        Some(SessionView {
-            id: session,
-            name: "widgets/login".to_owned(),
-        })
-    );
-    assert_eq!(strip.worktree.as_deref(), Some("/work/widgets/login"));
-    assert_eq!(strip.badges, ["new"]);
-
-    command(&mut inbox, InboxCommand::NextRow);
-    let strip = inbox.view().strip.clone().expect("a row is selected");
-    assert_eq!(strip.title, SCRATCH);
-    assert_eq!(
-        (
-            strip.number,
-            strip.checks,
-            strip.draft,
-            strip.concern,
-            strip.author,
-            strip.branch
-        ),
-        (None, None, false, None, None, None)
-    );
-    assert_eq!(
-        (strip.stack, strip.session, strip.worktree, strip.badges),
-        (None, None, None, Vec::new())
-    );
-}
-
 /// The group of [`LOGIN`], whose session is `session`, and [`SCRATCH`], which has none.
 fn login_in_session(session: Attachment) -> Vec<Group> {
     let login = Row {
@@ -1924,12 +1821,12 @@ fn login_in_session(session: Attachment) -> Vec<Group> {
 }
 
 #[test]
-fn the_strip_names_a_session_by_its_tmux_session_and_by_its_id_when_its_source_names_none() {
+fn a_session_is_named_by_its_tmux_session_and_by_its_id_when_its_source_names_none() {
     let id = SessionId::from("a1b2c3d4");
     let name = |session: Attachment| {
         let inbox = holding(login_in_session(session));
-        let strip = inbox.view().strip.clone().expect("a row is selected");
-        strip.session.map(|session| session.name)
+        let session = inbox.view().session.clone();
+        session.map(|session| session.name)
     };
 
     let named = name(Attachment::Session {
@@ -2672,7 +2569,7 @@ fn the_keys_go_from_tile_to_tile_and_a_tile_opens_at_what_is_unread_in_it() {
 }
 
 #[test]
-fn a_line_and_the_switch_select_the_tile_at_one_repository_and_name_no_other() {
+fn a_line_and_a_key_select_the_tile_at_one_repository_and_name_no_other() {
     let mut inbox = with_links(vec![
         repository_of_links("gizmos", Some(20), NEW),
         repository_of_links("widgets", Some(21), NEW),
@@ -2692,17 +2589,11 @@ fn a_line_and_the_switch_select_the_tile_at_one_repository_and_name_no_other() {
         came_to(&at_a_line),
         Some((WIDGETS_OF_LINKS, SelectedBy::Me))
     );
-    let switch = |inbox: &InboxState| -> Vec<(String, bool)> {
-        let strip = inbox.view().strip.as_ref().expect("a tile is selected");
-        strip
-            .switch
-            .iter()
-            .map(|it| (it.label.clone(), it.opened))
-            .collect()
-    };
+    assert_eq!(inbox.view().repositories, 2);
     assert_eq!(
-        switch(&inbox),
-        [("#20".to_owned(), false), ("#21".to_owned(), true)]
+        inbox.view().session.as_ref().map(|it| it.name.as_str()),
+        Some("platform/0.19/links/claude"),
+        "a repository has no session of its own"
     );
     assert_eq!(
         command(&mut inbox, select("links")),
@@ -2724,6 +2615,58 @@ fn a_line_and_the_switch_select_the_tile_at_one_repository_and_name_no_other() {
         "it has one repository"
     );
     assert_eq!(command(&mut inbox, InboxCommand::NextRepository), []);
+}
+
+/// What a repository of `links` changes.
+fn change_of_links(repository: &str) -> ChangeRef {
+    ChangeRef {
+        repository: format!("example.com/acme/{repository}").parse().unwrap(),
+        branch: "fix/links".to_owned(),
+    }
+}
+
+#[test]
+fn a_selected_repository_is_said_with_its_tile_and_every_change_of_it() {
+    let mut inbox = with_links(vec![
+        repository_of_links("gizmos", Some(20), NEW),
+        repository_of_links("widgets", Some(21), NEW),
+    ]);
+
+    let events = command(&mut inbox, select(WIDGETS_OF_LINKS));
+
+    let selected = SelectedRow {
+        row: RowId::new(WIDGETS_OF_LINKS),
+        tile: RowId::new("links"),
+        changes: vec![change_of_links("gizmos"), change_of_links("widgets")],
+        change: Some(change_of_links("widgets")),
+        by: SelectedBy::Me,
+    };
+    assert!(
+        events.contains(&InboxEvent::Selected(Some(selected))),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn coming_to_another_repository_of_the_tile_selects_it_and_coming_to_a_change_elsewhere_nothing() {
+    let mut inbox = with_links(vec![
+        repository_of_links("gizmos", Some(20), NEW),
+        repository_of_links("widgets", Some(21), NEW),
+    ]);
+    command(&mut inbox, select(WIDGETS_OF_LINKS));
+    let mut came = |change: ChangeRef| {
+        let events = inbox.handle(InboxInput::CameTo { change }, morning());
+        let row = came_to(&events).map(|(row, by)| (row.to_owned(), by));
+        (row, selected(inbox.view()).map(str::to_owned))
+    };
+
+    let (row, tile) = came(change_of_links("gizmos"));
+    assert_eq!(row, Some((GIZMOS_OF_LINKS.to_owned(), SelectedBy::Me)));
+    assert_eq!(tile.as_deref(), Some("links"));
+
+    let (row, tile) = came(change_ref("feat/login"));
+    assert_eq!(row, None, "no repository of the tile has that change");
+    assert_eq!(tile.as_deref(), Some("links"));
 }
 
 #[test]
@@ -3047,8 +2990,6 @@ fn a_pull_request_is_called_with_the_code_of_its_repository_and_found_by_it() {
     }
     let tile = tiles(inbox.view()).next().expect("a tile");
     assert_eq!(tile.lines[0].number.as_deref(), Some("kp#13"));
-    let strip = inbox.view().strip.as_ref().expect("a tile is selected");
-    assert_eq!(strip.number.as_deref(), Some("kp#13"));
 }
 
 const FIX_RETRY: &str = "worktree:/work/0.19/fix_retry";
@@ -3089,10 +3030,9 @@ fn stated_as_adopted(inbox: &mut InboxState) -> Vec<InboxEvent> {
 fn selected_as_adopted() -> [InboxEvent; 2] {
     let selected = SelectedRow {
         row: RowId::new(FIX_RETRY),
-        change: Some(ChangeRef {
-            repository: WIDGETS.parse().unwrap(),
-            branch: "fix/retry".to_owned(),
-        }),
+        tile: RowId::new(FIX_RETRY),
+        changes: vec![change_ref("fix/retry")],
+        change: Some(change_ref("fix/retry")),
         by: SelectedBy::Itself,
     };
     [

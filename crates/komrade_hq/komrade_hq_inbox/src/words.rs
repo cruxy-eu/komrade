@@ -8,12 +8,12 @@ use komrade_hq_shell::words::moment;
 use komrade_hq_shell::{
     Connection, CopyButton, Timestamp, Toast, ToastSubject, ToastTone, UnreadCounts,
 };
-use komrade_review_api::{Concern, ForgeError, Source, SourceStatus};
+use komrade_review_api::{ForgeError, Source, SourceStatus};
 use komrade_sessions_api::TerminalState;
 
 use crate::arrange::{ChangedIn, Show};
 use crate::tiles::Under;
-use crate::view::{ChecksView, Empty, LeftOut, NotAdoptedView, SearchView, StackView, UnderView};
+use crate::view::{Empty, LeftOut, NotAdoptedView, SearchView, UnderView};
 
 /// One source of the inbox with how current it is: `GitHub · as of 14:02`.
 pub fn source(source: &Source, now: Timestamp, zone: FixedOffset) -> String {
@@ -100,16 +100,6 @@ pub fn is_old(source: &Source) -> bool {
     matches!(source.status, SourceStatus::Old { .. })
 }
 
-/// The checks of a pull request, counted: `8/8`.
-pub fn checks(checks: ChecksView) -> String {
-    format!("{}/{}", checks.passed, checks.total)
-}
-
-/// The place of a branch in its stack: `1/4`.
-pub fn stack(stack: StackView) -> String {
-    format!("{}/{}", stack.position, stack.size)
-}
-
 /// How a tile came to be under another: `on login`, `from login`.
 pub fn under(under: &UnderView) -> String {
     let how = match under.how {
@@ -181,14 +171,6 @@ fn quoted(path: &str) -> String {
     }
 }
 
-/// Why a pull request concerns me.
-pub fn concern(concern: Concern) -> &'static str {
-    match concern {
-        Concern::OpenedByMe => "opened by me",
-        Concern::AsksMyReview => "asks my review",
-    }
-}
-
 /// A value of the line "Unread counts" of Display options.
 pub fn unread_counts(counts: UnreadCounts) -> &'static str {
     match counts {
@@ -247,7 +229,6 @@ pub fn left_out(left_out: LeftOut) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::view::ChecksMark;
 
     fn at(moment: &str) -> Timestamp {
         moment.parse().unwrap()
@@ -401,29 +382,6 @@ mod tests {
         assert_eq!(quoted("/work/0.19/fix_retry"), "/work/0.19/fix_retry");
         assert_eq!(quoted("/work/my notes"), "'/work/my notes'");
         assert_eq!(quoted("/work/it's $HOME"), r"'/work/it'\''s $HOME'");
-    }
-
-    #[test]
-    fn a_place_in_a_stack_is_written_as_its_position_of_the_size() {
-        let second_of_four = StackView {
-            position: 2,
-            size: 4,
-        };
-
-        assert_eq!(stack(second_of_four), "2/4");
-    }
-
-    #[test]
-    fn checks_are_counted_and_a_concern_is_named() {
-        let counted = ChecksView {
-            mark: ChecksMark::Running,
-            passed: 3,
-            total: 4,
-        };
-
-        assert_eq!(checks(counted), "3/4");
-        assert_eq!(concern(Concern::OpenedByMe), "opened by me");
-        assert_eq!(concern(Concern::AsksMyReview), "asks my review");
     }
 
     #[test]

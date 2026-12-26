@@ -48,6 +48,8 @@ pub enum Symbol {
     Options,
     /// The list at the side of the window.
     Sidebar,
+    /// The files at the other side.
+    Files,
     /// The code in two columns.
     Columns,
 }

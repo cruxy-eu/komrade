@@ -5,7 +5,10 @@ use komrade_review_api::FetchFailure;
 use komrade_review_diff::{FileStatus, LineRange};
 
 use crate::options::{CodeZoom, DiffScope, FileTree};
-use crate::view::{ChangeView, FileHead, Fold, HIGHLIGHTED_UP_TO_LINES, HunkView, Syntax};
+use crate::view::{
+    About, ChangeView, ChecksMark, FileHead, Fold, HIGHLIGHTED_UP_TO_LINES, HunkView, Missing,
+    Syntax,
+};
 
 /// What the window says where the files of the shown row would be, when it has none to show: a line, and a
 /// quieter one under it. Nothing while it shows files.
@@ -19,7 +22,21 @@ pub fn no_files(change: &ChangeView, stream: Connection) -> Option<(&'static str
             "No branch",
             "This row names no branch, so there is nothing to compare.",
         )),
-        ChangeView::Waiting => Some(match stream {
+        ChangeView::Waiting => Some(missing(Missing::NotSaid, stream)),
+        ChangeView::NoPullRequest => Some(missing(Missing::NoPullRequest, stream)),
+        ChangeView::Fetching => Some(missing(Missing::Fetching, stream)),
+        ChangeView::Unavailable(why) => Some(missing(Missing::Unavailable(*why), stream)),
+        ChangeView::Unreadable => Some(missing(Missing::Unreadable, stream)),
+    }
+}
+
+/// What stands in the place of the files of a change that has none.
+pub const NO_FILE: (&str, &str) = ("No files", "This change has no file.");
+
+/// Why a change shows no files: a line, and a quieter one under it. `stream` is how its stream stands.
+pub fn missing(why: Missing, stream: Connection) -> (&'static str, &'static str) {
+    match why {
+        Missing::NotSaid => match stream {
             Connection::Live | Connection::Connecting => (
                 "No diff yet",
                 "Waiting for review to say what this change does to its files.",
@@ -33,14 +50,43 @@ pub fn no_files(change: &ChangeView, stream: Connection) -> Option<(&'static str
                 "The daemon does not serve the files of a change as this app reads them.",
             ),
             Connection::NotKnown => ("Not known", "Review does not know a change of this branch."),
-        }),
-        ChangeView::NoPullRequest => Some((
+        },
+        Missing::NoPullRequest => (
             "No pull request",
             "No forge knows a pull request of this branch, so there is no head to compare.",
-        )),
-        ChangeView::Fetching => Some(("Fetching", "The commits of this change are on their way.")),
-        ChangeView::Unavailable(why) => Some(("No diff", unavailable(*why))),
-        ChangeView::Unreadable => Some(("No diff", "What review said of this change is no patch.")),
+        ),
+        Missing::Fetching => ("Fetching", "The commits of this change are on their way."),
+        Missing::Unavailable(why) => ("No diff", unavailable(why)),
+        Missing::Unreadable => ("No diff", "What review said of this change is no patch."),
+    }
+}
+
+/// What stands behind the branch of a change that has no pull request, or of which review said nothing yet.
+pub fn compared(about: &About) -> Option<String> {
+    match about {
+        About::NotSaid | About::PullRequest { .. } => None,
+        About::NoPullRequest { base: Some(base) } => {
+            Some(format!("against {base}, no pull request"))
+        }
+        About::NoPullRequest { base: None } => Some("no pull request".to_owned()),
+    }
+}
+
+/// How the checks of a pull request stand.
+pub fn checks(checks: ChecksMark) -> &'static str {
+    match checks {
+        ChecksMark::Passed => "passed",
+        ChecksMark::Running => "running",
+        ChecksMark::Failed => "failed",
+    }
+}
+
+/// The mark of a file that changed: `M`, `A` for one that is new, and `D` for one that is gone.
+pub fn file_mark(status: &FileStatus) -> &'static str {
+    match status {
+        FileStatus::Added | FileStatus::Copied { .. } => "A",
+        FileStatus::Deleted => "D",
+        FileStatus::Modified | FileStatus::Renamed { .. } => "M",
     }
 }
 
@@ -71,10 +117,10 @@ fn unavailable(why: FetchFailure) -> &'static str {
     }
 }
 
-/// A value of the line File tree of Display options.
+/// A value of the line Files at the side of Display options.
 pub fn file_tree(tree: FileTree) -> &'static str {
     match tree {
-        FileTree::Shown => "Beside the code",
+        FileTree::Shown => "Shown",
         FileTree::Hidden => "Hidden",
     }
 }

@@ -5,13 +5,16 @@ use std::sync::Arc;
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_change::{
-    COMMANDS, ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, ChangeView,
-    Code, CodeCell, CodeRow, CodeZoom, DiffStyle, DiffView, FetchFailure, FileStatus, FileView,
-    FilesView, Fold, FolderPath, HIGHLIGHTED_UP_TO_LINES, Layout, LineKind, LineRange,
-    SPLIT_FROM_COLUMNS, Subject, Syntax, TreeRow, UnseenLines, fixtures,
+    COMMANDS, ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeOptions, ChangeState,
+    ChangeView, Code, CodeCell, CodeRow, CodeZoom, DiffScope, DiffStyle, DiffView, FetchFailure,
+    FileStatus, FileView, FilesView, Fold, FolderPath, HIGHLIGHTED_UP_TO_LINES, Layout, LineKind,
+    LineRange, Missing, SPLIT_FROM_COLUMNS, Subject, Syntax, TreeRow, UnseenLines, WholeRow,
+    fixtures,
 };
 use komrade_hq_shell::{ChangeRef, FilePath, Focus, Page, RowId, SelectedBy, Then, command_for};
-use komrade_review_api::{ChangeContent, ChangeFiles, ChangedFile, ContentChange, FilesAtHead};
+use komrade_review_api::{
+    ChangeContent, ChangeFiles, ChangedFile, ContentChange, FilesAtHead, HeadAt, Heads, ReadState,
+};
 
 const GREETING_ROW: &str = "worktree:/work/acme/widgets/greeting";
 const FAREWELL_ROW: &str = "worktree:/work/acme/widgets/farewell";
@@ -85,10 +88,7 @@ fn change_of(row: &str) -> ChangeRef {
 
 /// A row that names a change, as the rest of the app names it.
 fn naming_a_change(row: &str) -> Subject {
-    Subject::Change {
-        row: RowId::new(row),
-        change: change_of(row),
-    }
+    Subject::one(RowId::new(row), change_of(row))
 }
 
 /// What a test says a change does to its files: its diff, and its lines that are new since my last look.
@@ -174,10 +174,10 @@ fn changed(patch: &str) -> ChangedFiles {
 
 /// A window that shows a row that names the change of `fixture`, with what the fixture says of it taken in.
 fn showing_the_fixture(fixture: fixtures::FixtureChange) -> ChangeState {
-    let mut change = showing(Subject::Change {
-        row: RowId::new(fixture.change.to_string()),
-        change: fixture.change.clone(),
-    });
+    let mut change = showing(Subject::one(
+        RowId::new(fixture.change.to_string()),
+        fixture.change.clone(),
+    ));
     change.handle(ChangeInput::Content {
         change: fixture.change.clone(),
         message: Box::new(fixture.message),
@@ -454,6 +454,7 @@ fn a_file_is_listed_with_its_name_its_status_and_the_lines_it_gains_and_loses() 
         [
             &FileView {
                 path: FilePath::new(README),
+                path_in_repository: FilePath::new(README),
                 name: "README.md".to_owned(),
                 depth: 0,
                 status: FileStatus::Modified,
@@ -464,6 +465,7 @@ fn a_file_is_listed_with_its_name_its_status_and_the_lines_it_gains_and_loses() 
             },
             &FileView {
                 path: FilePath::new(GREETING),
+                path_in_repository: FilePath::new(GREETING),
                 name: "greeting.rs".to_owned(),
                 depth: 1,
                 status: FileStatus::Modified,
@@ -474,6 +476,7 @@ fn a_file_is_listed_with_its_name_its_status_and_the_lines_it_gains_and_loses() 
             },
             &FileView {
                 path: FilePath::new(FAREWELL),
+                path_in_repository: FilePath::new(FAREWELL),
                 name: "farewell.rs".to_owned(),
                 depth: 1,
                 status: FileStatus::Added,
@@ -484,6 +487,7 @@ fn a_file_is_listed_with_its_name_its_status_and_the_lines_it_gains_and_loses() 
             },
             &FileView {
                 path: FilePath::new(GREETING_TEST),
+                path_in_repository: FilePath::new(GREETING_TEST),
                 name: "greeting.rs".to_owned(),
                 depth: 1,
                 status: FileStatus::Modified,
@@ -524,12 +528,12 @@ fn caps(change: &ChangeState) -> Vec<String> {
 }
 
 /// What can be done with a file at the root whose code is at its size and has nothing selected.
-const AT_THE_ROOT: [&str; 7] = ["⌘1", "X", "⌥A", "", "⌘+", "⌘−", "⌘A"];
+const AT_THE_ROOT: [&str; 7] = ["⌥F", "X", "⌥A", "", "⌘+", "⌘−", "⌘A"];
 
 #[test]
 fn the_commands_are_offered_while_the_shown_row_has_files() {
     let mut change = showing(naming_a_change(GREETING_ROW));
-    assert_eq!(change.commands(), []);
+    assert_eq!(caps(&change), ["⌥F"], "the files hide while there are none");
 
     said(&mut change, GREETING_ROW, changed(GREETING_PATCH));
     assert_eq!(caps(&change), AT_THE_ROOT);
@@ -555,7 +559,7 @@ fn display_options_have_a_line_for_each_of_the_files_and_choosing_one_goes_to_it
     assert_eq!(
         lines(&change),
         [
-            line("File tree", "Beside the code"),
+            line("Files at the side", "Shown"),
             line("Files", "One at a time"),
             line("Code size", "100%"),
         ]
@@ -569,7 +573,7 @@ fn display_options_have_a_line_for_each_of_the_files_and_choosing_one_goes_to_it
     assert_eq!(
         lines(&change),
         [
-            line("File tree", "Hidden"),
+            line("Files at the side", "Hidden"),
             line("Files", "All, one after the other"),
             line("Code size", "110%"),
         ]
@@ -1344,4 +1348,187 @@ fn the_tree_of_the_large_change_nests_its_folders_and_joins_a_folder_that_holds_
 
     toggle_folder(&mut change, "crates");
     assert_eq!(tree(&change), ["*0 > crates"]);
+}
+
+const WORKSPACE: &str = "workspace:widgets/farewell";
+
+/// A change of the branch `fix/links` in `repository`.
+fn change_in(repository: &str) -> ChangeRef {
+    ChangeRef {
+        repository: format!("example.com/acme/{repository}").parse().unwrap(),
+        branch: "fix/links".to_owned(),
+    }
+}
+
+/// A workspace of three repositories, at `repository`: the second one has no pull request.
+fn at_repository(repository: &str) -> Subject {
+    Subject::Changes {
+        row: RowId::new(WORKSPACE),
+        changes: ["gizmos", "gadgets", "widgets"].map(change_in).to_vec(),
+        at: change_in(repository),
+    }
+}
+
+/// A change of the diff `patch` whose pushed head is at `head`, which I did not read.
+fn unread_at(head: &str, patch: &str) -> ChangeContent {
+    ChangeContent {
+        files: ready(patch),
+        heads: Heads {
+            local: None,
+            pushed: Some(HeadAt {
+                commit: head.to_owned(),
+                at: "2026-01-01T09:00:00Z".parse().unwrap(),
+            }),
+        },
+        state: Some(ReadState::Unread { new: None }),
+        ..ChangeContent::default()
+    }
+}
+
+fn said_in(change: &mut ChangeState, repository: &str, content: ChangeContent) -> Vec<ChangeEvent> {
+    change.handle(ChangeInput::Content {
+        change: change_in(repository),
+        message: Box::new(StreamMessage::Snapshot(Snapshot {
+            run: run(),
+            revision: Revision::new(1),
+            state: content,
+        })),
+    })
+}
+
+/// A window at `repository` of the workspace, with everything of its changes said.
+fn showing_the_workspace(options: ChangeOptions, repository: &str) -> ChangeState {
+    let mut change = ChangeState::with_options(options);
+    for (repository, files) in [
+        ("gizmos", ready(GREETING_PATCH)),
+        ("gadgets", ChangeFiles::NoPullRequest),
+        ("widgets", ready(FAREWELL_PATCH)),
+    ] {
+        let content = ChangeContent {
+            files,
+            ..ChangeContent::default()
+        };
+        said_in(&mut change, repository, content);
+    }
+    show(&mut change, at_repository(repository));
+    change
+}
+
+fn every_file() -> ChangeOptions {
+    ChangeOptions {
+        scope: DiffScope::AllFiles,
+        ..ChangeOptions::default()
+    }
+}
+
+#[test]
+fn a_workspace_of_several_repositories_has_each_as_a_folder_with_the_paths_of_its_files_below_it() {
+    let change = showing_the_workspace(ChangeOptions::default(), "widgets");
+
+    let files = files(&change);
+
+    assert_eq!(files.count, 5);
+    let folders: Vec<&str> = tree_folders_at_the_root(&files);
+    assert_eq!(folders, ["gizmos", "widgets"]);
+    let code = files.code.file().expect("a file I am at");
+    assert_eq!(code.head.path.as_str(), "widgets/src/farewell.rs");
+    assert_eq!(code.head.path_in_repository.as_str(), FAREWELL);
+    let head = change.head().expect("a change I am at");
+    assert_eq!(head.change, change_in("widgets"));
+    assert_eq!(head.repository.as_deref(), Some("widgets"));
+}
+
+fn tree_folders_at_the_root(files: &FilesView) -> Vec<&str> {
+    let rows = files.tree.rows.iter();
+    rows.filter_map(|row| match row {
+        TreeRow::Folder(folder) if folder.depth == 0 => Some(folder.name.as_str()),
+        TreeRow::Folder(_) | TreeRow::File(_) => None,
+    })
+    .collect()
+}
+
+#[test]
+fn every_file_of_a_workspace_has_a_head_before_each_later_repository_and_says_which_has_no_files() {
+    let change = showing_the_workspace(every_file(), "gizmos");
+    let files = files(&change);
+    let whole = files.code.whole().expect("every file");
+    let rows: Vec<WholeRow> = (0..whole.rows()).filter_map(|row| whole.row(row)).collect();
+
+    assert!(
+        matches!(rows[0], WholeRow::File { file: 0, .. }),
+        "the head of the first one stands above the code"
+    );
+    let between: Vec<WholeRow> = rows
+        .iter()
+        .copied()
+        .filter(|row| row.file().is_none())
+        .collect();
+    assert_eq!(
+        between,
+        [
+            WholeRow::Change { change: 1 },
+            WholeRow::NoFiles { change: 1 },
+            WholeRow::Gap,
+            WholeRow::Change { change: 2 },
+        ]
+    );
+    let missing: Vec<Option<Missing>> = files.parts.iter().map(|part| part.missing).collect();
+    assert_eq!(missing, [None, Some(Missing::NoPullRequest), None]);
+    let named: Vec<Option<usize>> = (0..whole.rows()).map(|row| whole.change_at(row)).collect();
+    assert_eq!(named.first(), Some(&Some(0)));
+    assert_eq!(named.last(), Some(&Some(2)));
+    assert!(named.is_sorted());
+}
+
+#[test]
+fn going_to_a_repository_puts_what_it_changes_at_the_top_below_its_head() {
+    let mut change = showing_the_workspace(every_file(), "gizmos");
+
+    for (repository, place, expected) in [("gadgets", 1, None), ("widgets", 2, Some(4))] {
+        show(&mut change, at_repository(repository));
+
+        let files = files(&change);
+        let whole = files.code.whole().expect("every file");
+        let row = whole.jump().row;
+        assert_eq!(whole.at(), expected);
+        assert_eq!(
+            whole.row(row - 1),
+            Some(WholeRow::Change { change: place }),
+            "the head of {repository} is above it"
+        );
+        assert_eq!(whole.change_at(row), Some(place));
+        assert_eq!(change.on(), Some(&change_in(repository)));
+    }
+}
+
+#[test]
+fn scrolling_into_another_repository_says_so_once_and_reads_its_change() {
+    const HEAD: &str = "1111111111111111111111111111111111111111";
+    let mut change = ChangeState::with_options(every_file());
+    show(&mut change, at_repository("gizmos"));
+    for (repository, patch) in [("gizmos", GREETING_PATCH), ("widgets", FAREWELL_PATCH)] {
+        let content = unread_at(HEAD, patch);
+        let read = |event: &ChangeEvent| matches!(event, ChangeEvent::Read { .. });
+        let events = said_in(&mut change, repository, content);
+        assert_eq!(
+            events.iter().any(read),
+            repository == "gizmos",
+            "only the one I am at is read: {events:?}"
+        );
+    }
+    let path = FilePath::new("widgets/src/farewell.rs");
+    let scrolled = ChangeCommand::InView { path };
+
+    let events = command(&mut change, scrolled.clone());
+    let again = command(&mut change, scrolled);
+
+    let widgets = change_in("widgets");
+    assert!(events.contains(&ChangeEvent::CameTo {
+        change: widgets.clone()
+    }));
+    assert!(events.contains(&ChangeEvent::Read {
+        change: widgets,
+        head: HEAD.to_owned()
+    }));
+    assert_eq!(again, []);
 }

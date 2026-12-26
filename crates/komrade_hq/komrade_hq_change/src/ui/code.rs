@@ -433,6 +433,7 @@ mod tests {
             key: DiffKey(1),
             head: FileHead {
                 path: FilePath::new("src/greeting.rs"),
+                path_in_repository: FilePath::new("src/greeting.rs"),
                 status: FileStatus::Modified,
                 added: 1,
                 removed: 1,

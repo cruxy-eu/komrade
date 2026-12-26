@@ -315,10 +315,8 @@ async fn a_window_that_comes_to_the_front_makes_review_ask_its_forge_again() {
     let server = serve(&socket, FIRST_RUN, &rows, &feed);
     let mut app = App::open(&socket);
     let number = |view: &View| {
-        view.inbox
-            .strip
-            .as_ref()
-            .and_then(|strip| strip.number.clone())
+        let mut tiles = view.inbox.groups.iter().flat_map(|it| it.tiles());
+        tiles.find_map(|tile| tile.lines.first()?.number.clone())
     };
     let view = app
         .until(|view| number(view) == Some(format!("#{NUMBER}")) && forge_as_of(view).is_some())
@@ -417,7 +415,8 @@ async fn the_app_follows_the_change_of_the_selected_row_and_lets_go_of_it_when_t
         files.code.file().map(|diff| diff.head.path.as_str()),
         Some("NOTES.md")
     );
-    assert_eq!(view.change_connection, Connection::Live);
+    let streams: Vec<Connection> = view.streams.iter().map(|(_, it)| *it).collect();
+    assert_eq!(streams, [Connection::Live]);
     assert_eq!(selected(&view), Some("one"));
     until_the_forge_looks_at(&feed, 1).await;
 
@@ -612,9 +611,8 @@ async fn a_row_says_what_its_session_is_about_and_t_asks_the_daemon_to_open_it()
     let mut app = App::open(&socket);
     let named = |view: &View| {
         view.inbox
-            .strip
+            .session
             .as_ref()
-            .and_then(|strip| strip.session.as_ref())
             .map(|session| session.name.clone())
     };
     let view = app.until(|view| named(view).is_some()).await;

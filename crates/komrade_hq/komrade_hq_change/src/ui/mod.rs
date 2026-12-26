@@ -1,5 +1,5 @@
-//! The view of a change, drawn with gpui: the file tree, when it is shown, beside the diff of the file I am at or
-//! of every file, or why there is none to show.
+//! The view of what a workspace changes, drawn with gpui: Changes, which is the head of a change over the diff of the
+//! file I am at or of every file, or why there is none to show; and the files, which stand at the side of the window.
 //!
 //! It draws what [`ChangeView`] shows and decides nothing: a click runs a command of the change, through the
 //! [`Run`] that the app hands in.
@@ -7,6 +7,7 @@
 mod code;
 mod diff;
 mod files;
+mod head;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -14,14 +15,14 @@ use std::rc::Rc;
 use gpui::{
     App, IntoElement, Pixels, ScrollStrategy, UniformListScrollHandle, Window, div, prelude::*,
 };
-use komrade_hq_shell::{Connection, FilePath, RowId};
+use komrade_hq_shell::{ChangeRef, Connection, FilePath, RowId};
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::nothing;
 
 use crate::options::FileTree;
 use crate::selection::CodePoint;
 use crate::state::ChangeCommand;
-use crate::view::{ChangeView, Code};
+use crate::view::{ChangeHead, ChangePart, ChangeView, Code};
 use crate::words;
 use code::Painted;
 use diff::{Drawing, Sight};
@@ -30,6 +31,35 @@ pub use files::WIDTH as FILES_WIDTH;
 
 /// What a click of the view does: it runs a command of the change.
 pub type Run = Rc<dyn Fn(ChangeCommand, &mut Window, &mut App)>;
+
+/// How the stream of each change that the window looks at stands.
+#[derive(Clone)]
+pub struct Streams(Rc<[(ChangeRef, Connection)]>);
+
+impl Streams {
+    pub fn new(streams: impl IntoIterator<Item = (ChangeRef, Connection)>) -> Self {
+        Self(streams.into_iter().collect())
+    }
+
+    /// How the one of `change` stands. One that is not followed is not open.
+    fn of(&self, change: &ChangeRef) -> Connection {
+        let mut streams = self.0.iter();
+        streams
+            .find(|(it, _)| it == change)
+            .map_or(Connection::Connecting, |(_, connection)| *connection)
+    }
+}
+
+/// What Changes shows.
+#[derive(Clone, Copy)]
+pub struct Shown<'a> {
+    pub view: &'a ChangeView,
+    /// What heads the change I am at.
+    pub head: Option<&'a ChangeHead>,
+    pub streams: &'a Streams,
+    /// Whether the files stand at the side.
+    pub files: FileTree,
+}
 
 /// What the view of a change holds between two frames: how far its file tree and its code are scrolled, the diff
 /// it painted last, and what it painted of every file.
@@ -108,29 +138,45 @@ impl ChangePane {
         }
     }
 
-    /// What `view` shows: the files beside the diff, or a line that says why there are none.
-    /// `stream` is how the stream of the shown change stands, and `column` how wide a column of the font of the code
-    /// is, at the zoom I chose.
+    /// Changes: the head of the change I am at, and the diff under it, or a line that says why there is none.
+    /// `column` is how wide a column of the font of the code is, at the zoom I chose.
     pub fn change(
         &mut self,
-        view: &ChangeView,
-        stream: Connection,
+        shown: Shown<'_>,
         column: Pixels,
         theme: &Theme,
         run: &Run,
     ) -> impl IntoElement + use<> {
+        let Shown {
+            view,
+            head,
+            streams,
+            files,
+        } = shown;
         self.show(view);
         self.paint(view, theme);
-        let part = div().flex_1().min_h_0().flex();
-        match view {
+        // Over every file stands the head of the change at the top, wherever I am.
+        let above = match view {
+            ChangeView::Files(changed) if matches!(changed.code, Code::Whole(_)) => {
+                let top = self.sight.borrow().top();
+                top.and_then(|change| changed.parts.get(change))
+                    .map(|part| part.head.clone())
+            }
+            _ => None,
+        };
+        let stream = head.map_or(Connection::Connecting, |head| streams.of(&head.change));
+        let body = match view {
             ChangeView::Files(changed) => {
-                let tree = (changed.options.file_tree == FileTree::Shown)
-                    .then(|| files::files(&self.files, changed, theme, run));
-                let drawing = Rc::new(Drawing::of(changed, column, theme, &self.dragged_to));
-                let code = match &changed.code {
+                let drawing = Rc::new(Drawing::of(
+                    changed,
+                    streams,
+                    column,
+                    theme,
+                    &self.dragged_to,
+                ));
+                match &changed.code {
                     Code::Whole(whole) => diff::whole(
                         &self.code,
-                        changed,
                         whole,
                         &self.sight,
                         &drawing,
@@ -138,24 +184,41 @@ impl ChangePane {
                         run,
                     )
                     .into_any_element(),
-                    Code::File(_) | Code::NoFile => diff::diff(
+                    Code::File(diff) => diff::diff(
                         &self.code,
-                        changed,
-                        changed.code.file(),
+                        diff,
                         self.painted.as_ref(),
                         &drawing,
                         &self.left_over,
                         run,
                     )
                     .into_any_element(),
-                };
-                part.children(tree).child(code)
+                    Code::NoFile => {
+                        let here = |part: &&ChangePart| Some(&part.head) == head;
+                        let missing = changed.parts.iter().find(here).and_then(|it| it.missing);
+                        let (line, under) = missing
+                            .map_or(words::NO_FILE, |missing| words::missing(missing, stream));
+                        nothing(line, under, theme).into_any_element()
+                    }
+                }
             }
             other => {
                 let (line, under) = words::no_files(other, stream).unwrap_or_default();
-                part.child(nothing(line, under, theme))
+                nothing(line, under, theme).into_any_element()
             }
-        }
+        };
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(head::head(above.as_ref().or(head), view, files, theme, run))
+            .child(body)
+    }
+
+    /// The files at the side of what `view` shows.
+    pub fn files(&self, view: &ChangeView, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
+        files::files(&self.files, view, theme, run)
     }
 
     /// Paints the diff of one file that `view` shows. It is painted once for as long as the state shows it.

@@ -18,6 +18,7 @@ pub enum Icon {
     Branch,
     Stack,
     File,
+    Folder,
     Chevron,
     ChevronDown,
     Search,
@@ -27,6 +28,8 @@ pub enum Icon {
     Options,
     /// The list at the side of the window.
     Sidebar,
+    /// The files at the other side.
+    Files,
     /// The code in two columns.
     Columns,
     /// Dismiss what is said.
@@ -34,7 +37,7 @@ pub enum Icon {
 }
 
 /// Every icon, with the path it is asked for by and what it draws.
-const ICONS: [(Icon, &str, &[u8]); 19] = [
+const ICONS: [(Icon, &str, &[u8]); 21] = [
     (
         Icon::PullRequest,
         "icons/pull-request.svg",
@@ -119,6 +122,16 @@ const ICONS: [(Icon, &str, &[u8]); 19] = [
         Icon::Sidebar,
         "icons/sidebar.svg",
         include_bytes!("../assets/icons/sidebar.svg"),
+    ),
+    (
+        Icon::Files,
+        "icons/files.svg",
+        include_bytes!("../assets/icons/files.svg"),
+    ),
+    (
+        Icon::Folder,
+        "icons/folder.svg",
+        include_bytes!("../assets/icons/folder.svg"),
     ),
     (
         Icon::Columns,

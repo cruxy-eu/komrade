@@ -15,10 +15,10 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
         Group::Window,
         Kind::Often,
         ChangeCommand::ToggleFileTree,
-        |change: &ChangeState| files(change).is_some(),
+        |_| true,
     )
-    .with_symbol(Symbol::File)
-    .with_keys("⌘1", &["cmd-1"]),
+    .with_symbol(Symbol::Files)
+    .with_keys("⌥F", &["alt-f"]),
     Named::new(
         "Collapse or expand the file",
         Group::Changes,
@@ -153,7 +153,7 @@ pub(crate) fn offers(change: &ChangeState, page: &Page) -> Vec<Offer<ChangeComma
     vec![
         line(
             "file-tree",
-            "File tree",
+            "Files at the side",
             words::file_tree(options.file_tree).to_owned(),
             ChangeCommand::ToggleFileTree,
         ),

@@ -1,11 +1,9 @@
-//! The view of the inbox, drawn with gpui: the list with its search and its sources, and the strip of the
-//! selected row.
+//! The view of the inbox, drawn with gpui: the list with its search and its sources.
 //!
 //! It draws what [`InboxView`] shows and decides nothing: a click and a key run a command of the inbox, through
 //! the [`Run`] that the app hands in.
 
 mod list;
-mod strip;
 mod tiles;
 
 use std::path::Path;
@@ -21,7 +19,6 @@ use crate::state::InboxCommand;
 use crate::view::InboxView;
 
 pub use list::WIDTH;
-pub use strip::strip;
 pub use tiles::{BeforeACommand, InSight};
 
 /// What a click or a key of the view does: it runs a command of the inbox.

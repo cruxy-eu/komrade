@@ -19,26 +19,6 @@ pub fn kbd(cap: &str, theme: &Theme) -> Div {
         .child(cap.to_owned())
 }
 
-/// One property of the selected row, in the strip.
-pub fn prop(theme: &Theme) -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(6.))
-        .px(px(7.))
-        .py(px(2.))
-        .rounded(px(5.))
-        .bg(theme.raised)
-        .text_color(theme.text_2)
-        .text_size(theme.small_size)
-}
-
-/// A property in a colour of its own, on the soft tone of that colour.
-pub fn toned_prop(colour: Hsla, soft: Hsla, theme: &Theme) -> Div {
-    prop(theme).bg(soft).text_color(colour)
-}
-
 /// A dot on the soft tone of its colour, as the one before `Live`.
 pub fn status_dot(colour: Hsla, soft: Hsla) -> Div {
     div()

@@ -15,7 +15,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use komrade_hq_change::FileTree;
-use komrade_hq_change::ui::ChangePane;
+use komrade_hq_change::ui::{ChangePane, Shown, Streams};
 use komrade_hq_inbox::ui::{Around, InboxPane};
 use komrade_hq_shell::{Focus, Panel, ShellCommand, ShownToast, ToastCommand, ToastTone};
 use komrade_hq_theme::Theme;
@@ -623,24 +623,20 @@ impl Render for HqWindow {
                         self.inbox
                             .list(view.inbox, around, &theme, &run_in_the_inbox)
                     }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(komrade_hq_inbox::ui::strip(
-                                view.inbox.strip.as_ref(),
-                                &theme,
-                                &run_in_the_inbox,
-                            ))
-                            .child(self.change.change(
-                                view.change,
-                                view.change_connection,
-                                self.column,
-                                &theme,
-                                &run_in_the_change,
-                            )),
+                    .child(self.change.change(
+                        Shown {
+                            view: view.change,
+                            head: view.change_head.as_ref(),
+                            streams: &Streams::new(view.streams),
+                            files: view.files,
+                        },
+                        self.column,
+                        &theme,
+                        &run_in_the_change,
+                    ))
+                    .children(
+                        matches!(view.files, FileTree::Shown)
+                            .then(|| self.change.files(view.change, &theme, &run_in_the_change)),
                     ),
             )
             .children(view.palette.map(|palette| {

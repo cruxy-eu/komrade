@@ -29,8 +29,8 @@ fn a_window_that_opens_follows_the_inbox_and_the_sessions_and_heard_nothing_yet(
 
     let streams = [Stream::Inbox, Stream::Sessions];
     assert_eq!(effects, streams.map(ShellEffect::Follow));
-    assert_eq!(shell.connection(Stream::Inbox), Connection::Connecting);
-    assert_eq!(shell.heard_at(Stream::Inbox), None);
+    assert_eq!(shell.connection(&Stream::Inbox), Connection::Connecting);
+    assert_eq!(shell.heard_at(&Stream::Inbox), None);
     assert_eq!(shell.front(), Screen::Review);
     assert_eq!(shell.focus(), Focus::Commands);
 }
@@ -45,8 +45,8 @@ fn the_stream_of_the_sessions_stands_by_itself_and_is_followed_again_when_it_end
         refusal: Refusal::NotServed,
     };
     assert_eq!(shell.handle(not_served, morning()), []);
-    assert_eq!(shell.connection(Stream::Sessions), Connection::NotServed);
-    assert_eq!(shell.connection(Stream::Inbox), Connection::Live);
+    assert_eq!(shell.connection(&Stream::Sessions), Connection::NotServed);
+    assert_eq!(shell.connection(&Stream::Inbox), Connection::Live);
     assert_eq!(
         shell.refreshing(morning()),
         Refreshing::Asking,
@@ -54,24 +54,24 @@ fn the_stream_of_the_sessions_stands_by_itself_and_is_followed_again_when_it_end
     );
 
     shell.handle(ShellInput::Heard(Stream::Sessions), noon());
-    assert_eq!(shell.connection(Stream::Sessions), Connection::Live);
-    assert_eq!(shell.heard_at(Stream::Inbox), Some(morning()));
+    assert_eq!(shell.connection(&Stream::Sessions), Connection::Live);
+    assert_eq!(shell.heard_at(&Stream::Inbox), Some(morning()));
 
     let ended = shell.handle(ShellInput::Ended(Stream::Sessions), noon());
     assert_eq!(ended, [ShellEffect::Follow(Stream::Sessions)]);
-    assert_eq!(shell.connection(Stream::Sessions), Connection::Connecting);
+    assert_eq!(shell.connection(&Stream::Sessions), Connection::Connecting);
 }
 
 #[test]
 fn a_message_makes_its_stream_live_as_of_the_moment_it_came() {
     let mut shell = live();
-    assert_eq!(shell.connection(Stream::Inbox), Connection::Live);
-    assert_eq!(shell.heard_at(Stream::Inbox), Some(morning()));
+    assert_eq!(shell.connection(&Stream::Inbox), Connection::Live);
+    assert_eq!(shell.heard_at(&Stream::Inbox), Some(morning()));
 
     let effects = shell.handle(ShellInput::Heard(Stream::Inbox), noon());
 
     assert_eq!(effects, []);
-    assert_eq!(shell.heard_at(Stream::Inbox), Some(noon()));
+    assert_eq!(shell.heard_at(&Stream::Inbox), Some(noon()));
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn a_stream_that_does_not_open_says_why_and_is_as_old_as_its_last_message() {
 
     let ended = shell.handle(ShellInput::Ended(Stream::Inbox), noon());
     assert_eq!(ended, [ShellEffect::Follow(Stream::Inbox)]);
-    assert_eq!(shell.connection(Stream::Inbox), Connection::Connecting);
+    assert_eq!(shell.connection(&Stream::Inbox), Connection::Connecting);
 
     let unreachable = ShellInput::Refused {
         stream: Stream::Inbox,
@@ -91,15 +91,15 @@ fn a_stream_that_does_not_open_says_why_and_is_as_old_as_its_last_message() {
         [],
         "the app tries again by itself"
     );
-    assert_eq!(shell.connection(Stream::Inbox), Connection::NoDaemon);
+    assert_eq!(shell.connection(&Stream::Inbox), Connection::NoDaemon);
 
     let not_served = ShellInput::Refused {
         stream: Stream::Inbox,
         refusal: Refusal::NotServed,
     };
     shell.handle(not_served, noon());
-    assert_eq!(shell.connection(Stream::Inbox), Connection::NotServed);
-    assert_eq!(shell.heard_at(Stream::Inbox), Some(morning()));
+    assert_eq!(shell.connection(&Stream::Inbox), Connection::NotServed);
+    assert_eq!(shell.heard_at(&Stream::Inbox), Some(morning()));
 }
 
 #[test]
@@ -220,70 +220,120 @@ fn change(branch: &str) -> ChangeRef {
 #[test]
 fn a_window_follows_the_change_it_looks_at_and_another_one_when_it_looks_elsewhere() {
     let mut shell = Shell::new();
-    assert_eq!(shell.looking(), None);
+    assert_eq!(shell.looking().count(), 0);
 
-    let looked = shell.handle(ShellInput::Looked(Some(change("one"))), morning());
-    assert_eq!(looked, [ShellEffect::LookAt(Some(change("one")))]);
-    assert_eq!(shell.looking(), Some(&change("one")));
-    assert_eq!(shell.connection(Stream::Change), Connection::Connecting);
+    let looked = shell.handle(ShellInput::Looked(vec![change("one")]), morning());
+    assert_eq!(looked, [ShellEffect::LookAt(vec![change("one")])]);
+    assert!(shell.looking().eq([&change("one")]));
+    assert_eq!(
+        shell.connection(&Stream::Change(change("one"))),
+        Connection::Connecting
+    );
 
     // The same change again is the same look.
     assert_eq!(
-        shell.handle(ShellInput::Looked(Some(change("one"))), morning()),
+        shell.handle(ShellInput::Looked(vec![change("one")]), morning()),
         []
     );
-    shell.handle(ShellInput::Heard(Stream::Change), morning());
-    assert_eq!(shell.connection(Stream::Change), Connection::Live);
-    assert_eq!(shell.heard_at(Stream::Change), Some(morning()));
+    shell.handle(ShellInput::Heard(Stream::Change(change("one"))), morning());
+    assert_eq!(
+        shell.connection(&Stream::Change(change("one"))),
+        Connection::Live
+    );
+    assert_eq!(
+        shell.heard_at(&Stream::Change(change("one"))),
+        Some(morning())
+    );
 
-    let elsewhere = shell.handle(ShellInput::Looked(Some(change("two"))), noon());
-    assert_eq!(elsewhere, [ShellEffect::LookAt(Some(change("two")))]);
-    assert_eq!(shell.connection(Stream::Change), Connection::Connecting);
-    assert_eq!(shell.heard_at(Stream::Change), None);
+    let elsewhere = shell.handle(ShellInput::Looked(vec![change("two")]), noon());
+    assert_eq!(elsewhere, [ShellEffect::LookAt(vec![change("two")])]);
+    assert_eq!(
+        shell.connection(&Stream::Change(change("two"))),
+        Connection::Connecting
+    );
+    assert_eq!(shell.heard_at(&Stream::Change(change("two"))), None);
 
-    let away = shell.handle(ShellInput::Looked(None), noon());
-    assert_eq!(away, [ShellEffect::LookAt(None)]);
-    assert_eq!(shell.looking(), None);
+    let away = shell.handle(ShellInput::Looked(Vec::new()), noon());
+    assert_eq!(away, [ShellEffect::LookAt(Vec::new())]);
+    assert_eq!(shell.looking().count(), 0);
+}
+
+#[test]
+fn each_change_that_a_window_looks_at_stands_by_itself_and_one_that_stays_goes_on() {
+    let stream = |branch: &str| Stream::Change(change(branch));
+    let mut shell = Shell::new();
+    let both = vec![change("one"), change("two")];
+    assert_eq!(
+        shell.handle(ShellInput::Looked(both.clone()), morning()),
+        [ShellEffect::LookAt(both.clone())]
+    );
+    shell.handle(ShellInput::Heard(stream("one")), morning());
+    assert_eq!(shell.connection(&stream("one")), Connection::Live);
+    assert_eq!(shell.connection(&stream("two")), Connection::Connecting);
+
+    shell.handle(ShellInput::Heard(stream("two")), morning());
+    let ended = shell.handle(ShellInput::Ended(stream("two")), noon());
+    assert_eq!(ended, [ShellEffect::LookAt(both)]);
+    assert_eq!(shell.connection(&stream("one")), Connection::Live);
+    assert_eq!(shell.connection(&stream("two")), Connection::Connecting);
+
+    let with_another = vec![change("one"), change("three")];
+    shell.handle(ShellInput::Looked(with_another), noon());
+    assert_eq!(shell.connection(&stream("one")), Connection::Live);
+    assert_eq!(shell.handle(ShellInput::Heard(stream("two")), noon()), []);
+    assert_eq!(shell.heard_at(&stream("two")), None, "nobody looks at it");
 }
 
 #[test]
 fn the_stream_of_a_change_that_ends_by_itself_is_opened_again_while_the_window_looks_at_it() {
     let mut shell = Shell::new();
-    shell.handle(ShellInput::Looked(Some(change("one"))), morning());
-    shell.handle(ShellInput::Heard(Stream::Change), morning());
+    shell.handle(ShellInput::Looked(vec![change("one")]), morning());
+    shell.handle(ShellInput::Heard(Stream::Change(change("one"))), morning());
 
-    let ended = shell.handle(ShellInput::Ended(Stream::Change), noon());
+    let ended = shell.handle(ShellInput::Ended(Stream::Change(change("one"))), noon());
 
-    assert_eq!(ended, [ShellEffect::LookAt(Some(change("one")))]);
-    assert_eq!(shell.connection(Stream::Change), Connection::Connecting);
+    assert_eq!(ended, [ShellEffect::LookAt(vec![change("one")])]);
+    assert_eq!(
+        shell.connection(&Stream::Change(change("one"))),
+        Connection::Connecting
+    );
     // What it brought stays as old as it is.
-    assert_eq!(shell.heard_at(Stream::Change), Some(morning()));
+    assert_eq!(
+        shell.heard_at(&Stream::Change(change("one"))),
+        Some(morning())
+    );
 
-    shell.handle(ShellInput::Looked(None), noon());
-    assert_eq!(shell.handle(ShellInput::Ended(Stream::Change), noon()), []);
+    shell.handle(ShellInput::Looked(Vec::new()), noon());
+    assert_eq!(
+        shell.handle(ShellInput::Ended(Stream::Change(change("one"))), noon()),
+        []
+    );
 }
 
 #[test]
 fn a_change_that_the_daemon_does_not_know_says_so_and_is_not_tried_again() {
     let mut shell = Shell::new();
-    shell.handle(ShellInput::Looked(Some(change("one"))), morning());
+    shell.handle(ShellInput::Looked(vec![change("one")]), morning());
     let not_known = ShellInput::Refused {
-        stream: Stream::Change,
+        stream: Stream::Change(change("one")),
         refusal: Refusal::NotKnown,
     };
 
     assert_eq!(shell.handle(not_known, morning()), []);
 
-    assert_eq!(shell.connection(Stream::Change), Connection::NotKnown);
+    assert_eq!(
+        shell.connection(&Stream::Change(change("one"))),
+        Connection::NotKnown
+    );
     // The inbox is another stream, and stands as it did.
-    assert_eq!(shell.connection(Stream::Inbox), Connection::Connecting);
+    assert_eq!(shell.connection(&Stream::Inbox), Connection::Connecting);
 }
 
 #[test]
 fn coming_to_the_front_asks_once_whichever_streams_are_live() {
     let mut shell = live();
-    shell.handle(ShellInput::Looked(Some(change("one"))), morning());
-    shell.handle(ShellInput::Heard(Stream::Change), morning());
+    shell.handle(ShellInput::Looked(vec![change("one")]), morning());
+    shell.handle(ShellInput::Heard(Stream::Change(change("one"))), morning());
 
     assert_eq!(
         shell.handle(ShellInput::WindowActivated, noon()),
@@ -296,8 +346,11 @@ fn counting_another_head_follows_the_inbox_and_the_change_again_and_the_same_hea
 {
     let mut shell = live();
     let looked = change("feature/one");
-    shell.handle(ShellInput::Looked(Some(looked.clone())), morning());
-    shell.handle(ShellInput::Heard(Stream::Change), morning());
+    shell.handle(ShellInput::Looked(vec![looked.clone()]), morning());
+    shell.handle(
+        ShellInput::Heard(Stream::Change(change("feature/one"))),
+        morning(),
+    );
 
     let same = shell.handle(ShellInput::Counted(UnreadCounts::Pushed), noon());
     let here = shell.handle(ShellInput::Counted(UnreadCounts::Here), noon());
@@ -307,12 +360,15 @@ fn counting_another_head_follows_the_inbox_and_the_change_again_and_the_same_hea
         here,
         [
             ShellEffect::Follow(Stream::Inbox),
-            ShellEffect::LookAt(Some(looked)),
+            ShellEffect::LookAt(vec![looked]),
         ]
     );
     assert_eq!(shell.unread_counts(), UnreadCounts::Here);
-    assert_eq!(shell.connection(Stream::Inbox), Connection::Connecting);
-    assert_eq!(shell.connection(Stream::Change), Connection::Connecting);
+    assert_eq!(shell.connection(&Stream::Inbox), Connection::Connecting);
+    assert_eq!(
+        shell.connection(&Stream::Change(change("feature/one"))),
+        Connection::Connecting
+    );
 }
 
 #[test]

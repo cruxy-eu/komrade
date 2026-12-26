@@ -80,10 +80,7 @@ fn showing_every_file(message: ChangeMessage) -> ChangeState {
 fn showing(options: ChangeOptions, message: ChangeMessage) -> ChangeState {
     let mut change = ChangeState::with_options(options);
     change.handle(ChangeInput::Show {
-        subject: Subject::Change {
-            row: RowId::new(ROW),
-            change: change_of(),
-        },
+        subject: Subject::one(RowId::new(ROW), change_of()),
         by: SelectedBy::Me,
     });
     change.handle(ChangeInput::Content {
@@ -138,7 +135,10 @@ fn whole(change: &ChangeState) -> WholeDiff {
 /// The path of the file I am at.
 fn at(change: &ChangeState) -> String {
     let whole = whole(change);
-    let head = whole.head(whole.at()).expect("a file I am at");
+    let head = whole
+        .at()
+        .and_then(|at| whole.head(at))
+        .expect("a file I am at");
     head.path.to_string()
 }
 
@@ -146,7 +146,9 @@ fn at(change: &ChangeState) -> String {
 fn rows(whole: &WholeDiff) -> Vec<(String, Part)> {
     (0..whole.rows())
         .map(|row| {
-            let WholeRow { file, part } = whole.row(row).expect("a row");
+            let Some(WholeRow::File { file, part }) = whole.row(row) else {
+                panic!("a row of a file");
+            };
             let head = whole.head(file).expect("a file");
             (head.path.to_string(), part)
         })
@@ -421,7 +423,7 @@ fn a_frame_of_the_large_change_touches_only_the_files_in_sight() {
             "{ROWS_IN_SIGHT} rows show at most two files of {LARGE_FILE_UNIFIED} rows, and not {files:?}"
         );
         for row in in_sight {
-            let WholeRow { file, .. } = whole.row(row).expect("a row");
+            let file = whole.row(row).and_then(WholeRow::file).expect("a file");
             assert!(files.contains(&file));
         }
         let laid_out = whole.lay_out(files.start).expect("a file");
@@ -452,7 +454,7 @@ fn jumping_through_the_large_change_works_out_nothing_of_it_again() {
 
     let at_the_end = whole(&change);
     let last = fixtures::LARGE_FILES - 1;
-    assert_eq!(at_the_end.at(), last);
+    assert_eq!(at_the_end.at(), Some(last));
     assert_eq!(
         at_the_end.jump().row,
         opened.first_row(last).expect("the last file")

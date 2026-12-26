@@ -34,7 +34,7 @@
 //!
 //! let streams = [Stream::Inbox, Stream::Sessions];
 //! assert_eq!(effects, streams.map(ShellEffect::Follow));
-//! assert_eq!(shell.connection(Stream::Inbox), Connection::Connecting);
+//! assert_eq!(shell.connection(&Stream::Inbox), Connection::Connecting);
 //! ```
 
 mod commands;

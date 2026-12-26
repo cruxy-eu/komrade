@@ -86,10 +86,7 @@ fn showing(scope: DiffScope, style: DiffStyle, message: ChangeMessage) -> Change
         ..ChangeOptions::default()
     });
     change.handle(ChangeInput::Show {
-        subject: Subject::Change {
-            row: RowId::new(ROW),
-            change: change_of(),
-        },
+        subject: Subject::one(RowId::new(ROW), change_of()),
         by: SelectedBy::Me,
     });
     change.handle(ChangeInput::Content {
@@ -376,7 +373,7 @@ fn among_every_file_a_selection_runs_over_the_heads_of_files_and_a_collapsed_fil
     let readme_removed = whole.first_row(0).expect("the readme") + 2;
     let name = whole.first_row(2).expect("the greeting") + 2;
     assert_eq!(
-        whole.row(name).map(|row| row.part),
+        whole.row(name).and_then(|row| row.part()),
         Some(Part::Line(1)),
         "the line after the header of its first hunk"
     );

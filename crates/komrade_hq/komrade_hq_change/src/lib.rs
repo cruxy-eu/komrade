@@ -36,10 +36,7 @@
 //! let row = RowId::new("worktree:/work/acme/gadgets/operations");
 //! let mut change = ChangeState::new();
 //! change.handle(ChangeInput::Show {
-//!     subject: Subject::Change {
-//!         row,
-//!         change: said.change.clone(),
-//!     },
+//!     subject: Subject::one(row, said.change.clone()),
 //!     by: SelectedBy::Me,
 //! });
 //! assert_eq!(*change.view(), ChangeView::Waiting);
@@ -82,8 +79,9 @@ pub use selection::{CodePoint, Gesture, Press, Selection, Side, bytes, column};
 pub use state::{ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, Subject};
 pub use tree::{FolderPath, FolderView, TreeRow, TreeView};
 pub use view::{
-    ChangeView, Code, CodeCell, CodeRow, DiffKey, DiffView, FileHead, FileView, FilesView, Fold,
-    Gutter, HIGHLIGHTED_UP_TO_LINES, HunkView, Syntax,
+    About, ChangeHead, ChangePart, ChangeView, ChecksMark, Code, CodeCell, CodeRow, DiffKey,
+    DiffView, FileHead, FileView, FilesView, Fold, Gutter, HIGHLIGHTED_UP_TO_LINES, HunkView,
+    Missing, Syntax,
 };
 pub use whole::{Jump, Part, WholeDiff, WholeRow};
 

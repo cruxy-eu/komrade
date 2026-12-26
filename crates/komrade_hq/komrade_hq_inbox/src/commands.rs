@@ -101,10 +101,7 @@ pub const COMMANDS: &[Named<InboxCommand, InboxState>] = &[
         Group::GoTo,
         Kind::Often,
         InboxCommand::OpenSession,
-        |inbox: &InboxState| {
-            let strip = inbox.view().strip.as_ref();
-            strip.is_some_and(|strip| strip.session.is_some())
-        },
+        |inbox: &InboxState| inbox.view().session.is_some(),
     )
     .with_symbol(Symbol::Session)
     .with_keys("T", &["t"]),
@@ -133,10 +130,7 @@ pub const COMMANDS: &[Named<InboxCommand, InboxState>] = &[
         Group::Changes,
         Kind::Moves,
         InboxCommand::NextRepository,
-        |inbox: &InboxState| {
-            let strip = inbox.view().strip.as_ref();
-            strip.is_some_and(|strip| !strip.switch.is_empty())
-        },
+        |inbox: &InboxState| inbox.view().repositories > 0,
     )
     .with_keys("E", &["e"]),
 ];
