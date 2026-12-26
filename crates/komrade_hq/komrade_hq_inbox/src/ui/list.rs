@@ -1,15 +1,14 @@
-//! The inbox: the groups of review with their rows, as a narrow list, and where it was learned from.
+//! The list: the workspaces under their headings, with the search and the filter above, and where it was learned from.
 
 use std::rc::Rc;
 
-use chrono::FixedOffset;
 use gpui::{
     AnyElement, App, ClickEvent, Div, FontWeight, Hsla, IntoElement, Stateful, Svg, Window, div,
     prelude::*, px,
 };
 use gpui_component::input::{Enter, Escape, Input, MoveDown};
 use komrade_hq_shell::{Connection, Focus, Timestamp, UnreadCounts};
-use komrade_hq_theme::bits::{Choice, chip, menu_choice, menu_title, nothing};
+use komrade_hq_theme::bits::{Choice, menu_choice, menu_title, nothing};
 use komrade_hq_theme::{Icon, Theme};
 
 use super::{Around, InboxPane, Run, not_adopted, tiles};
@@ -21,13 +20,14 @@ use crate::view::{ChecksMark, DisplayView, Empty, InboxView, RowIcon};
 use crate::words;
 use crate::{ChangedIn, Filter, Show};
 
-/// The width of the inbox of the mockup.
+/// The width of the list of the mockup.
 pub const WIDTH: f32 = 330.;
 
-/// The height of the head of the list.
-const HEAD_HEIGHT: f32 = 44.;
+/// The height of the search with the room above it, and of the line of the two views under it.
+const SEARCH_HEIGHT: f32 = 42.;
+const VIEWS_HEIGHT: f32 = 37.;
 
-/// The height of the search and of the last line of the list.
+/// The height of the last line of the list.
 pub(super) const ROW_HEIGHT: f32 = 34.;
 
 pub(super) fn list(
@@ -46,7 +46,7 @@ pub(super) fn list(
             &socket.display().to_string(),
         )
     });
-    let rows = tiles::tiles(&pane.rows, inbox, theme, run);
+    let rows = tiles::tiles(&pane.rows, inbox, around.now, theme, run);
     div()
         .relative()
         .w(px(WIDTH))
@@ -56,28 +56,28 @@ pub(super) fn list(
         .bg(theme.panel)
         .border_r_1()
         .border_color(theme.line)
-        .child(head(inbox, theme, run))
-        .children(
-            inbox
-                .search
-                .is_some()
-                .then(|| search(pane, inbox, around.focus, theme, run)),
-        )
+        .child(search(pane, inbox, around.focus, theme, run))
+        .child(views(inbox, theme, run))
         .children(notice.map(|notice| self::notice(notice, around.connection, theme)))
         .child(match inbox.empty {
             None => rows.into_any_element(),
             Some(Empty::NoRows) => {
-                nothing("Nothing in the inbox", "Its sources say why.", theme).into_any_element()
+                nothing("No workspace is known", "The sources below say why.", theme)
+                    .into_any_element()
             }
-            Some(Empty::NoneKept) => div()
+            Some(empty @ (Empty::NoneKept | Empty::NothingNeedsMe)) => div()
                 .flex_1()
                 .flex()
                 .flex_col()
-                .child(nothing(
-                    "No row is listed",
-                    "The search and the view keep none.",
-                    theme,
-                ))
+                .child(
+                    div()
+                        .pt(px(18.))
+                        .px(px(18.))
+                        .pb(px(8.))
+                        .text_size(px(12.5))
+                        .text_color(theme.faint)
+                        .child(words::empty(empty, inbox.search.as_ref())),
+                )
                 .children(
                     inbox
                         .left_out
@@ -85,7 +85,7 @@ pub(super) fn list(
                 )
                 .into_any_element(),
         })
-        .child(sources(inbox, theme, around.now, around.zone))
+        .child(sources(inbox, around, theme))
         .children(
             inbox
                 .display
@@ -102,49 +102,41 @@ pub(super) fn list(
         ))
 }
 
-/// The head of the list: its name, its two views, and the search.
-fn head(inbox: &InboxView, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
-    let searching = inbox.search.is_some();
-    let choice = |filter: Filter| {
-        if inbox.filter == filter {
-            Choice::InEffect
-        } else {
-            Choice::Offered
-        }
+/// The two views of the list, every workspace and what needs me, and the button of Display options.
+fn views(inbox: &InboxView, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
+    let bright = theme.text;
+    let view = |id: &'static str, name: &'static str, filter: Filter| {
+        div()
+            .id(id)
+            .flex()
+            .gap(px(5.))
+            .cursor_pointer()
+            .hover(move |style| style.text_color(bright))
+            .when(inbox.filter == filter, |view| {
+                view.text_color(bright).font_weight(FontWeight::MEDIUM)
+            })
+            .on_click(show(filter, run))
+            .child(name)
     };
+    let waiting = inbox.need_me;
     div()
-        .h(px(HEAD_HEIGHT))
+        .h(px(VIEWS_HEIGHT))
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(10.))
-        .px(px(12.))
-        .border_b_1()
-        .border_color(theme.line)
-        .child(div().font_weight(FontWeight::SEMIBOLD).child("Inbox"))
+        .gap(px(16.))
+        .pt(px(9.))
+        .pl(px(18.))
+        .pr(px(12.))
+        .text_color(theme.muted)
+        .child(view("show-all", "Workspaces", Filter::All))
         .child(
-            chip(
-                format!("Unread {}", inbox.unread),
-                choice(Filter::Unread),
-                theme,
-            )
-            .id("show-unread")
-            .cursor_pointer()
-            .on_click(show(Filter::Unread, run)),
-        )
-        .child(
-            chip(format!("All {}", inbox.all), choice(Filter::All), theme)
-                .id("show-all")
-                .cursor_pointer()
-                .on_click(show(Filter::All, run)),
-        )
-        .child(
-            header_button("search-the-inbox", Icon::Search, searching, theme)
-                .ml_auto()
-                .on_click({
-                    let run = Rc::clone(run);
-                    move |_, window, cx| run(InboxCommand::OpenSearch, window, cx)
-                }),
+            view("show-inbox", "Inbox", Filter::Inbox).children((waiting > 0).then(|| {
+                div()
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(theme.accent_text)
+                    .child(waiting.to_string())
+            })),
         )
         .child(
             header_button(
@@ -153,6 +145,7 @@ fn head(inbox: &InboxView, theme: &Theme, run: &Run) -> impl IntoElement + use<>
                 inbox.display.open || inbox.display.lit,
                 theme,
             )
+            .ml_auto()
             .on_click({
                 let run = Rc::clone(run);
                 move |_, window, cx| run(InboxCommand::ToggleDisplayOptions, window, cx)
@@ -269,7 +262,7 @@ fn display_options(
     });
     div()
         .absolute()
-        .top(px(HEAD_HEIGHT))
+        .top(px(SEARCH_HEIGHT + VIEWS_HEIGHT))
         .right(px(8.))
         .w(px(250.))
         .flex()
@@ -350,14 +343,16 @@ fn search(
     };
     let (escape, enter, down) = (leave("escape"), leave("enter"), leave("down"));
     div()
-        .h(px(ROW_HEIGHT))
+        .h(px(34.))
+        .mt(px(8.))
+        .mx(px(8.))
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(7.))
-        .px(px(12.))
-        .border_b_1()
-        .border_color(theme.line)
+        .gap(px(4.))
+        .pl(px(11.))
+        .rounded(px(8.))
+        .bg(theme.raised)
         .capture_action(move |_: &Escape, window, cx| escape(window, cx))
         .capture_action(move |_: &Enter, window, cx| enter(window, cx))
         .capture_action(move |_: &MoveDown, window, cx| down(window, cx))
@@ -407,17 +402,22 @@ pub(super) fn checks_icon(mark: ChecksMark, colour: Hsla) -> Svg {
         ChecksMark::Passed => Icon::Check,
         ChecksMark::Running => Icon::Running,
         ChecksMark::Failed => Icon::Failed,
+        ChecksMark::NoChecks => Icon::NoChecks,
     };
     icon.in_colour(colour)
 }
 
-/// Where the inbox was learned from, each source with how current it is.
-fn sources(
-    inbox: &InboxView,
-    theme: &Theme,
-    now: Timestamp,
-    zone: FixedOffset,
-) -> impl IntoElement + use<> {
+/// Where the list was learned from, each source with how current it is, and the sessions that are on no tile.
+fn sources(inbox: &InboxView, around: Around<'_>, theme: &Theme) -> impl IntoElement + use<> {
+    let Around { now, zone, .. } = around;
+    let missing = words::sessions_missing(around.sessions, around.sessions_as_of, now, zone);
+    let is_waiting = around.sessions == Connection::Connecting && around.sessions_as_of.is_none();
+    let missing_colour = if is_waiting {
+        theme.faint
+    } else {
+        theme.orange
+    };
+    let in_no_row = words::sessions_in_no_row(&inbox.sessions_in_no_row);
     div()
         .flex_none()
         .flex()
@@ -438,4 +438,6 @@ fn sources(
                 })
                 .child(words::source(source, now, zone))
         }))
+        .children(missing.map(|missing| div().truncate().text_color(missing_colour).child(missing)))
+        .children(in_no_row.map(|line| div().truncate().text_color(theme.faint).child(line)))
 }

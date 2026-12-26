@@ -39,6 +39,9 @@ pub struct Around<'a> {
     pub connection: Connection,
     /// When the stream last said something.
     pub as_of: Option<Timestamp>,
+    /// How the stream of the sessions stands, and when it last said something.
+    pub sessions: Connection,
+    pub sessions_as_of: Option<Timestamp>,
     /// Where the daemon listens whose review the window follows, or none over fixtures.
     pub socket: Option<&'a Path>,
     pub focus: Focus,
@@ -62,7 +65,7 @@ pub struct InboxPane {
 impl InboxPane {
     pub fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
-            search: cx.new(|cx| InputState::new(window, cx).placeholder("Search the inbox")),
+            search: cx.new(|cx| InputState::new(window, cx).placeholder("Search")),
             rows: ScrollHandle::new(),
             menu: SearchMenu::new("Search the worktrees", window, cx),
             menu_was_open: Cell::new(false),

@@ -1,11 +1,12 @@
-//! The inbox as state, driven as the app drives it: inputs in, the view and the events out.
+//! The list as state, driven as the app drives it: inputs in, the view and the events out.
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_inbox::{
     AdoptionOutcome, BranchView, ChangedIn, ChecksMark, ChecksView, DisplayOptions, Dot, Empty,
-    Filter, FolderId, Folding, Hangs, InboxCommand, InboxEvent, InboxInput, InboxMessage,
-    InboxState, InboxView, KEYMAP, LEFT_OUT, LeftOut, LineView, RowIcon, SearchView, SelectedRow,
-    SessionView, Show, StackView, TileKind, TileView, fixtures,
+    Filter, Folding, Hangs, HeadingId, HeadingView, InboxCommand, InboxEvent, InboxInput,
+    InboxMessage, InboxState, InboxView, KEYMAP, LEFT_OUT, LeftOut, LineView, RowIcon, SearchView,
+    SelectedRow, SessionView, SessionsMessage, Show, StackView, TerminalView, TileKind, TileView,
+    fixtures,
 };
 use komrade_hq_shell::{
     ChangeRef, Focus, RowId, SelectedBy, Toast, ToastTone, UnreadCounts, command_for,
@@ -15,6 +16,7 @@ use komrade_review_api::{
     Adoption, Attachment, Checks, Concern, Group, Inbox, InboxChange, PullRequest, ReadState, Row,
     Source, SourceStatus, Timestamp,
 };
+use komrade_sessions_api::{Place, Session, SessionList, SessionListChange, TerminalState};
 
 const WIDGETS: &str = "github.com/acme/widgets";
 const WIDGETS_GROUP: &str = "project:acme/widgets";
@@ -34,6 +36,7 @@ const NEW_COMMITS: u32 = 2;
 const FIRST_REVISION: u64 = 1;
 const SECOND_REVISION: u64 = 2;
 const THIRD_REVISION: u64 = 3;
+const FOURTH_REVISION: u64 = 4;
 
 fn run() -> RunId {
     RunId::from_random_bits(1)
@@ -117,22 +120,12 @@ fn group_changed(revision: u64, group: Group) -> InboxMessage {
     })
 }
 
-/// An inbox that holds `groups`, as the first snapshot of a stream brought them.
-/// An inbox that holds nothing yet, listing `All`: most scenarios are about rows that have nothing to read.
+/// An inbox that holds nothing yet, and lists every item.
 fn listing_all() -> InboxState {
-    let mut inbox = InboxState::new();
-    let all = InboxCommand::Show {
-        filter: Filter::All,
-    };
-    let any_time = InboxCommand::ChangeIn {
-        changed_in: ChangedIn::AnyTime,
-    };
-    for command in [all, any_time] {
-        inbox.handle(InboxInput::Command(command), morning());
-    }
-    inbox
+    InboxState::new()
 }
 
+/// An inbox that holds `groups`, as the first snapshot of a stream brought them.
 fn holding(groups: Vec<Group>) -> InboxState {
     let mut inbox = listing_all();
     inbox.handle(InboxInput::Review(snapshot(groups)), morning());
@@ -188,7 +181,7 @@ fn an_inbox_that_heard_nothing_yet_has_no_row_and_no_selection() {
     let view = inbox.view();
     assert_eq!(view.empty, Some(Empty::NoRows));
     assert_eq!(view.strip, None);
-    assert_eq!(view.crumbs, ["Inbox"]);
+    assert_eq!(view.crumbs, ["Workspaces"]);
 }
 
 #[test]
@@ -207,7 +200,7 @@ fn a_snapshot_selects_its_first_row_and_says_so() {
     let view = inbox.view();
     assert_eq!(listed(view), ["one", "two"]);
     assert_eq!(selected(view), Some("one"));
-    assert_eq!(view.crumbs, ["Inbox", "acme/gadgets", "one"]);
+    assert_eq!(view.crumbs, ["Workspaces", "acme/gadgets", "one"]);
     assert_eq!(view.empty, None);
 }
 
@@ -239,24 +232,41 @@ fn the_tiles_under_a_tile_hang_one_step_in_however_deep_they_are() {
     );
 }
 
-/// The lines of the list as they are drawn, each after the columns before it: a folder by its name with `/`, `+` with
-/// how many items it holds while it is collapsed, and `*` when one of them is unread, and a row by its title.
+/// The headings of the list.
+fn headings(view: &InboxView) -> impl Iterator<Item = &HeadingView> {
+    view.groups.iter().flat_map(|group| group.headings())
+}
+
+/// The heading that the keys are at.
+fn at_heading(view: &InboxView) -> Option<String> {
+    let heading = headings(view).find(|heading| heading.selected)?;
+    Some(heading.path.join("/"))
+}
+
+/// How many workspaces are under each heading.
+fn counts(view: &InboxView) -> Vec<usize> {
+    headings(view).map(|heading| heading.count).collect()
+}
+
+/// The lines of the list as they are drawn: a heading by its path with `/` after it, and while it is collapsed `+`
+/// with how many workspaces are under it, and `*` when one of them needs me; and a tile by its title, one step in when
+/// it is under another.
 fn drawn(view: &InboxView) -> Vec<String> {
     let line = |line: &LineView| match line {
-        LineView::Folder(folder) => {
-            let hidden = match folder.folding {
-                Folding::Expanded => String::new(),
-                Folding::Collapsed => {
-                    let dot = folder.dot.map(|_| " *").unwrap_or_default();
-                    format!(" +{}{dot}", folder.items)
+        LineView::Heading(heading) => {
+            let hidden = match heading.folding {
+                Some(Folding::Expanded) | None => String::new(),
+                Some(Folding::Collapsed) => {
+                    let dot = heading.dot.map(|_| " *").unwrap_or_default();
+                    format!(" +{}{dot}", heading.count)
                 }
             };
-            format!("{}{}/{hidden}", "  ".repeat(folder.depth), folder.name)
+            format!("{}/{hidden}", heading.path.join("/"))
         }
-        LineView::Tile(tile) => {
-            let columns = tile.depth + usize::from(tile.hangs.is_some());
-            format!("{}{}", "  ".repeat(columns), tile.title)
-        }
+        LineView::Tile(tile) => match tile.hangs {
+            Some(_) => format!("  {}", tile.title),
+            None => tile.title.clone(),
+        },
     };
     let lines = view.groups.iter().flat_map(|group| &group.lines);
     lines.map(line).collect()
@@ -270,7 +280,8 @@ fn in_folders(folders: &[&str], row: Row) -> Row {
     }
 }
 
-/// A factory whose newest item is in the folder `0.19`, with a child from `0.20`, and with a folder in a folder.
+/// A group with an item in no folder, whose newest item is in the folder `0.19`, with a child from `0.20`, and with a
+/// folder in a folder.
 fn with_folders() -> InboxState {
     let login = Row {
         children: vec![Row {
@@ -292,116 +303,196 @@ fn with_folders() -> InboxState {
     )])
 }
 
-fn folder(path: &[&str]) -> InboxCommand {
-    InboxCommand::ToggleFolder {
-        folder: FolderId {
-            group: WIDGETS_GROUP.to_owned(),
-            path: path.iter().map(ToString::to_string).collect(),
-        },
+/// The heading of these folders in the group of [`with_folders`].
+fn heading(path: &[&str]) -> HeadingId {
+    HeadingId {
+        group: WIDGETS_GROUP.to_owned(),
+        path: path.iter().map(ToString::to_string).collect(),
+    }
+}
+
+fn toggle(path: &[&str]) -> InboxCommand {
+    InboxCommand::ToggleHeading {
+        heading: heading(path),
     }
 }
 
 #[test]
-fn a_folder_is_one_line_above_the_items_in_it_and_stands_where_its_newest_item_does() {
+fn workspaces_directly_in_a_factory_stand_under_its_name_first_and_each_folder_has_one_heading() {
     let mut inbox = with_folders();
 
     assert_eq!(
         drawn(inbox.view()),
         [
-            "0.19/",
-            "  login",
-            "    0.20/spike",
-            "  main",
+            "widgets/",
             "docs",
-            "releases/",
-            "  0.18/",
-            "    fix",
-            "  notes",
+            "widgets/0.19/",
+            "login",
+            "  0.20/spike",
+            "main",
+            "widgets/releases/",
+            "notes",
+            "widgets/releases/0.18/",
+            "fix",
         ]
     );
-    assert_eq!(inbox.view().all, 5, "a folder is no item");
-    assert_eq!(inbox.view().unread, 2);
+    assert_eq!(inbox.view().all, 5, "a heading is no item");
+    assert_eq!(inbox.view().need_me, 2);
+    let marks: Vec<Option<char>> = headings(inbox.view()).map(|it| it.mark).collect();
+    assert_eq!(marks, [Some('W'), None, None, None]);
 
-    let unread = InboxCommand::Show {
-        filter: Filter::Unread,
-    };
-    command(&mut inbox, unread);
+    command(&mut inbox, select("login"));
+    let filter = Filter::Inbox;
+    command(&mut inbox, InboxCommand::Show { filter });
     assert_eq!(
         drawn(inbox.view()),
         [
-            "0.19/",
-            "  login",
-            "    0.20/spike",
-            "releases/",
-            "  0.18/",
-            "    fix"
+            "widgets/0.19/",
+            "login",
+            "  0.20/spike",
+            "widgets/releases/0.18/",
+            "fix"
         ],
-        "each item is judged by itself, and a folder is there for what is listed in it"
+        "each item is judged by itself, and a heading is there for what is listed under it"
     );
 }
 
 #[test]
-fn a_folder_is_never_selected_and_what_it_collapses_is_passed_over() {
+fn a_heading_that_i_select_leaves_the_tile_selected_and_says_nothing() {
     let mut inbox = with_folders();
-    assert_eq!(selected(inbox.view()), Some("login"));
+    command(&mut inbox, select("docs"));
 
-    command(&mut inbox, folder(&["releases"]));
-    command(&mut inbox, folder(&["0.19"]));
-    assert_eq!(
-        drawn(inbox.view()),
-        ["0.19/ +2 *", "docs", "releases/ +2 *"],
-        "it says how many items it holds, at any depth, and that one of them is unread"
-    );
-    assert_eq!(
-        inbox.view().groups[0].count,
-        6,
-        "the group counts every workspace, drawn or not"
-    );
-    assert_eq!(
-        selected(inbox.view()),
-        Some("docs"),
-        "the row that took the place of the one that was collapsed"
-    );
-    assert_eq!(inbox.view().all, 5, "what is collapsed is still listed");
-    command(&mut inbox, InboxCommand::NextRow);
+    assert_eq!(command(&mut inbox, InboxCommand::NextRow), []);
+    assert_eq!(at_heading(inbox.view()).as_deref(), Some("widgets/0.19"));
     assert_eq!(selected(inbox.view()), Some("docs"));
 
-    command(&mut inbox, folder(&["0.19"]));
-    command(&mut inbox, InboxCommand::PreviousRow);
-    assert_eq!(selected(inbox.view()), Some("main"));
+    let first = command(&mut inbox, InboxCommand::NextRow);
+    assert_eq!(first, [selected_row("login", SelectedBy::Me)]);
+    assert_eq!(at_heading(inbox.view()), None);
 
-    command(&mut inbox, folder(&["releases"]));
-    command(&mut inbox, InboxCommand::NextRow);
-    command(&mut inbox, InboxCommand::NextRow);
+    let releases = InboxCommand::SelectHeading {
+        heading: heading(&["releases"]),
+    };
+    assert_eq!(command(&mut inbox, releases), [], "a click selects it too");
     assert_eq!(
-        selected(inbox.view()),
-        Some("fix"),
-        "the keys go from `docs` past the lines of two folders"
+        at_heading(inbox.view()).as_deref(),
+        Some("widgets/releases")
+    );
+    assert_eq!(selected(inbox.view()), Some("login"));
+
+    let nowhere = InboxCommand::SelectHeading {
+        heading: heading(&["nowhere"]),
+    };
+    command(&mut inbox, nowhere);
+    assert_eq!(
+        at_heading(inbox.view()).as_deref(),
+        Some("widgets/releases")
     );
 }
 
 #[test]
-fn a_search_finds_a_row_by_its_folder_and_looks_into_a_collapsed_one() {
+fn collapsing_the_heading_over_the_selected_tile_keeps_it_selected_and_takes_the_keys() {
     let mut inbox = with_folders();
-    command(&mut inbox, folder(&["0.19"]));
+    command(&mut inbox, select("main"));
+
+    assert_eq!(command(&mut inbox, toggle(&["0.19"])), []);
+
+    let view = inbox.view();
+    assert_eq!(
+        drawn(view),
+        [
+            "widgets/",
+            "docs",
+            "widgets/0.19/ +3 *",
+            "widgets/releases/",
+            "notes",
+            "widgets/releases/0.18/",
+            "fix",
+        ],
+        "it says how many workspaces it hides, and that one of them is unread"
+    );
+    assert_eq!(view.all, 5, "what is collapsed is still listed");
+    assert_eq!(at_heading(view).as_deref(), Some("widgets/0.19"));
+    let title = view.strip.as_ref().map(|strip| strip.title.as_str());
+    assert_eq!(title, Some("widgets/0.19/main"), "its change stays shown");
+
+    command(&mut inbox, InboxCommand::NextRow);
+    let next = command(&mut inbox, InboxCommand::NextRow);
+    assert_eq!(next, [selected_row("notes", SelectedBy::Me)]);
+}
+
+#[test]
+fn the_arrows_and_space_fold_the_heading_and_left_goes_from_a_tile_to_its_heading() {
+    let key = |key: &str| command_for(&KEYMAP, key, Focus::Commands).expect("a command");
+    let mut inbox = with_folders();
+    command(&mut inbox, select("main"));
+    let folding = |inbox: &InboxState| {
+        let mut headings = headings(inbox.view());
+        headings.find(|it| it.selected).and_then(|it| it.folding)
+    };
+
+    command(&mut inbox, key("space"));
+    command(&mut inbox, key("right"));
+    assert_eq!(at_heading(inbox.view()), None, "a tile does not fold");
+
+    command(&mut inbox, key("left"));
+    assert_eq!(at_heading(inbox.view()).as_deref(), Some("widgets/0.19"));
+    assert_eq!(folding(&inbox), Some(Folding::Expanded));
+    command(&mut inbox, key("left"));
+    assert_eq!(folding(&inbox), Some(Folding::Collapsed));
+    command(&mut inbox, key("left"));
+    assert_eq!(folding(&inbox), Some(Folding::Collapsed));
+    command(&mut inbox, key("right"));
+    assert_eq!(folding(&inbox), Some(Folding::Expanded));
+    command(&mut inbox, key("space"));
+    assert_eq!(folding(&inbox), Some(Folding::Collapsed));
+    command(&mut inbox, key("enter"));
+    assert_eq!(folding(&inbox), Some(Folding::Expanded));
+
+    command(&mut inbox, key("up"));
+    assert_eq!(selected(inbox.view()), Some("docs"));
+    command(&mut inbox, key("down"));
+    assert_eq!(at_heading(inbox.view()).as_deref(), Some("widgets/0.19"));
+}
+
+#[test]
+fn the_keys_go_back_to_the_tile_when_the_heading_they_are_at_is_gone() {
+    let mut inbox = with_folders();
+    let releases = InboxCommand::SelectHeading {
+        heading: heading(&["releases"]),
+    };
+    command(&mut inbox, releases);
+
+    let docs = group(WIDGETS_GROUP, "widgets", vec![aged("docs", 2, READ)]);
+    let events = inbox.handle(
+        InboxInput::Review(group_changed(SECOND_REVISION, docs)),
+        morning(),
+    );
+
+    assert_eq!(events, []);
+    assert_eq!(at_heading(inbox.view()), None);
+    assert_eq!(selected(inbox.view()), Some("docs"));
+}
+
+#[test]
+fn a_search_finds_a_row_by_its_folder_and_looks_under_a_collapsed_heading() {
+    let mut inbox = with_folders();
+    command(&mut inbox, toggle(&["0.19"]));
     let mut searched = |query: &str| {
         let query = query.to_owned();
         command(&mut inbox, InboxCommand::Search { query });
         drawn(inbox.view())
     };
 
-    let in_0_19 = ["0.19/", "  login", "    0.20/spike", "  main"];
+    let in_0_19 = ["widgets/0.19/", "login", "  0.20/spike", "main"];
     assert_eq!(searched("0.19"), in_0_19);
     assert_eq!(searched("widgets/0.19/login"), in_0_19[..3]);
     assert_eq!(searched("widgets/0.20/spike"), in_0_19[..3]);
-    assert_eq!(
-        searched("releases fix"),
-        ["releases/", "  0.18/", "    fix"]
-    );
+    assert_eq!(searched("releases fix"), ["widgets/releases/0.18/", "fix"]);
 }
 
 #[test]
-fn a_collapsed_folder_with_nothing_unread_in_it_has_no_dot() {
+fn a_collapsed_heading_with_nothing_that_needs_me_under_it_has_no_dot() {
     let mut inbox = holding(vec![group(
         WIDGETS_GROUP,
         "widgets",
@@ -411,21 +502,24 @@ fn a_collapsed_folder_with_nothing_unread_in_it_has_no_dot() {
         ],
     )]);
 
-    command(&mut inbox, folder(&["0.19"]));
+    command(&mut inbox, toggle(&["0.19"]));
 
-    assert_eq!(drawn(inbox.view()), ["docs", "0.19/ +1"]);
+    assert_eq!(
+        drawn(inbox.view()),
+        ["widgets/", "docs", "widgets/0.19/ +1"]
+    );
 }
 
 #[test]
-fn a_search_that_ends_expands_the_folders_around_the_row_it_is_on() {
+fn a_search_that_ends_expands_the_heading_over_the_row_it_is_on() {
     let cleared = InboxCommand::Search {
         query: String::new(),
     };
     for ending in [InboxCommand::CloseSearch, cleared] {
         let mut inbox = with_folders();
-        command(&mut inbox, folder(&["0.19"]));
-        command(&mut inbox, folder(&["releases", "0.18"]));
-        command(&mut inbox, folder(&["releases"]));
+        command(&mut inbox, toggle(&["0.19"]));
+        command(&mut inbox, toggle(&["releases", "0.18"]));
+        command(&mut inbox, toggle(&["releases"]));
         let query = "fix".to_owned();
         command(&mut inbox, InboxCommand::Search { query });
         assert_eq!(selected(inbox.view()), Some("fix"));
@@ -442,12 +536,12 @@ fn a_search_that_ends_expands_the_folders_around_the_row_it_is_on() {
         assert_eq!(
             drawn(inbox.view()),
             [
-                "0.19/ +2 *",
+                "widgets/",
                 "docs",
-                "releases/",
-                "  0.18/",
-                "    fix",
-                "  notes",
+                "widgets/0.19/ +3 *",
+                "widgets/releases/ +1",
+                "widgets/releases/0.18/",
+                "fix",
             ],
             "and what I collapsed elsewhere stays collapsed"
         );
@@ -455,7 +549,7 @@ fn a_search_that_ends_expands_the_folders_around_the_row_it_is_on() {
 }
 
 #[test]
-fn a_selected_row_that_comes_into_a_collapsed_folder_expands_it() {
+fn a_selected_row_that_comes_under_a_collapsed_heading_leaves_it_collapsed_and_stays_selected() {
     let scratch = || aged("scratch", 1, READ);
     let main = || in_folders(&["0.19"], aged("main", 2, READ));
     let mut inbox = holding(vec![group(
@@ -463,7 +557,7 @@ fn a_selected_row_that_comes_into_a_collapsed_folder_expands_it() {
         "widgets",
         vec![scratch(), main()],
     )]);
-    command(&mut inbox, folder(&["0.19"]));
+    command(&mut inbox, toggle(&["0.19"]));
     assert_eq!(selected(inbox.view()), Some("scratch"));
 
     let adopted = vec![in_folders(&["0.19"], scratch()), main()];
@@ -476,42 +570,178 @@ fn a_selected_row_that_comes_into_a_collapsed_folder_expands_it() {
     );
 
     assert_eq!(events, []);
+    assert_eq!(drawn(inbox.view()), ["widgets/0.19/ +2"]);
+    assert_eq!(at_heading(inbox.view()).as_deref(), Some("widgets/0.19"));
+    command(&mut inbox, InboxCommand::Expand);
     assert_eq!(selected(inbox.view()), Some("scratch"));
-    assert_eq!(drawn(inbox.view()), ["0.19/", "  scratch", "  main"]);
+}
+
+/// A session that runs since an hour before the morning.
+fn session(id: &str, name: &str, prompt: Option<&str>) -> Session {
+    Session {
+        id: SessionId::from(id),
+        place: Place::Free,
+        name: name.to_owned(),
+        terminal: name.to_owned(),
+        state: TerminalState::Live,
+        directory: "/work/one".into(),
+        branch: None,
+        prompt: prompt.map(str::to_owned),
+        started_at: an_hour_ago(),
+    }
+}
+
+fn an_hour_ago() -> Timestamp {
+    morning() - chrono::TimeDelta::hours(1)
+}
+
+fn sessions(run: RunId, revision: u64, sessions: Vec<Session>) -> SessionsMessage {
+    StreamMessage::Snapshot(Snapshot {
+        run,
+        revision: Revision::new(revision),
+        state: SessionList {
+            sessions,
+            terminals: Vec::new(),
+        },
+    })
+}
+
+/// The sessions of a machine that knows none, as when one is only just started.
+fn of_no_session() -> InboxInput {
+    InboxInput::Sessions(sessions(run(), FIRST_REVISION, Vec::new()))
 }
 
 #[test]
-fn a_selection_that_a_collapsed_folder_moves_is_not_mine_until_i_select_it() {
-    let mut inbox = with_folders();
-    let main = InboxCommand::SelectRow {
-        row: RowId::new("main"),
+fn a_tile_has_a_line_for_each_session_with_what_the_sessions_say_of_it() {
+    let attached = |id: &str, name: &str| Attachment::Session {
+        id: SessionId::from(id),
+        name: Some(name.to_owned()),
     };
+    let one = Row {
+        attachments: vec![attached("a1", "one/claude"), attached("b2", "one/shell")],
+        ..row("one")
+    };
+    let mut inbox = holding(vec![group(WIDGETS_GROUP, "acme/widgets", vec![one])]);
+    let said = |inbox: &InboxState| -> Vec<(Option<String>, Option<TerminalView>)> {
+        let tile = tiles(inbox.view()).next().expect("a tile");
+        let lines = tile.sessions.iter();
+        lines.map(|it| (it.about.clone(), it.terminal)).collect()
+    };
+    assert_eq!(said(&inbox), [], "nobody said how a session stands");
+
+    let about = session("a1", "claude", Some("Why the form fails"));
+    let events = inbox.handle(
+        InboxInput::Sessions(sessions(run(), SECOND_REVISION, vec![about])),
+        morning(),
+    );
+    assert_eq!(events, []);
+    let runs = Some(TerminalView {
+        state: TerminalState::Live,
+        started_at: an_hour_ago(),
+    });
+    let with_words = (Some("Why the form fails".to_owned()), runs);
+    assert_eq!(said(&inbox), [with_words.clone(), (None, None)]);
+
+    let query = "form fails".to_owned();
+    command(&mut inbox, InboxCommand::Search { query });
+    assert_eq!(listed(inbox.view()), ["one"], "a search reads it");
+
+    let changed = |revision: u64| {
+        InboxInput::Sessions(StreamMessage::Change(Change {
+            revision: Revision::new(revision),
+            change: SessionListChange::SessionChanged {
+                session: Box::new(session("b2", "shell", None)),
+            },
+        }))
+    };
+    inbox.handle(changed(FIRST_REVISION), morning());
+    assert_eq!(said(&inbox)[1], (None, None), "it is not later");
+    inbox.handle(changed(THIRD_REVISION), morning());
+    assert_eq!(said(&inbox), [with_words.clone(), (None, runs)]);
+
+    // The search found it by a session, and goes on to list it.
+    assert_eq!(inbox.handle(InboxInput::SessionsEnded, morning()), []);
+    assert_eq!(listed(inbox.view()), ["one"]);
+    assert_eq!(selected(inbox.view()), Some("one"));
+    assert_eq!(said(&inbox), [], "the tile stands without its sessions");
+    inbox.handle(changed(FOURTH_REVISION), morning());
+    assert_eq!(said(&inbox), [], "a change says nothing before a snapshot");
+
+    let about = session("a1", "claude", Some("Why the form fails"));
+    let again = sessions(another_run(), FIRST_REVISION, vec![about]);
+    inbox.handle(InboxInput::Sessions(again), morning());
+    assert_eq!(said(&inbox), [with_words, (None, None)]);
+}
+
+#[test]
+fn a_session_that_no_row_names_is_said_below_the_list_until_its_row_comes() {
+    let of_two = |name: Option<&str>| {
+        let attached = name.map(|id| Attachment::Session {
+            id: SessionId::from(id),
+            name: None,
+        });
+        let two = Row {
+            attachments: attached.into_iter().collect(),
+            ..row("two")
+        };
+        group(WIDGETS_GROUP, "acme/widgets", vec![row("one"), two])
+    };
+    let started = vec![session("a1", "claude", None), session("b2", "notes", None)];
+    let started = InboxInput::Sessions(sessions(run(), FIRST_REVISION, started));
+
+    let mut early = InboxState::new();
+    early.handle(started.clone(), morning());
     assert_eq!(
-        command(&mut inbox, main),
-        [selected_row("main", SelectedBy::Me)]
+        early.view().sessions_in_no_row,
+        [""; 0],
+        "review did not say yet which rows there are"
     );
 
-    assert_eq!(
-        command(&mut inbox, folder(&["0.19"])),
-        [selected_row("notes", SelectedBy::Itself)]
+    let mut inbox = holding(vec![of_two(None)]);
+    command(&mut inbox, select("two"));
+    let before = inbox.view().groups.clone();
+    assert_eq!(inbox.handle(started, morning()), []);
+    assert_eq!(inbox.view().sessions_in_no_row, ["claude", "notes"]);
+    assert_eq!(inbox.view().groups, before, "the list is as it was");
+
+    inbox.handle(
+        InboxInput::Review(group_changed(SECOND_REVISION, of_two(Some("a1")))),
+        morning(),
     );
-    let notes = || InboxCommand::SelectRow {
-        row: RowId::new("notes"),
-    };
+    assert_eq!(inbox.view().sessions_in_no_row, ["notes"]);
+    assert_eq!(selected(inbox.view()), Some("two"));
+    let tile = tiles(inbox.view()).nth(1).expect("the tile of the session");
     assert_eq!(
-        command(&mut inbox, notes()),
-        [selected_row("notes", SelectedBy::Me)]
+        tile.sessions.first().map(|it| it.name.as_str()),
+        Some("claude")
     );
-    assert_eq!(command(&mut inbox, notes()), [], "it is said once");
+
+    command(
+        &mut inbox,
+        InboxCommand::Search {
+            query: "one".to_owned(),
+        },
+    );
+    assert_eq!(
+        inbox.view().sessions_in_no_row,
+        ["notes"],
+        "a row that is not listed has its session all the same"
+    );
+    inbox.handle(InboxInput::SessionsEnded, morning());
+    assert_eq!(inbox.view().sessions_in_no_row, [""; 0]);
 }
 
 #[test]
 fn the_strip_and_the_crumbs_say_the_whole_place_of_a_row_in_a_folder() {
     let mut inbox = with_folders();
+    command(&mut inbox, select("login"));
     let strip = inbox.view().strip.clone().expect("a row is selected");
     assert_eq!(strip.title, "widgets/0.19/login");
     assert_eq!(strip.full_title, None, "it is said once");
-    assert_eq!(inbox.view().crumbs, ["Inbox", "widgets", "0.19", "login"]);
+    assert_eq!(
+        inbox.view().crumbs,
+        ["Workspaces", "widgets", "0.19", "login"]
+    );
 
     let with_pull_request = Row {
         attachments: vec![Attachment::PullRequest(pull_request(
@@ -531,11 +761,14 @@ fn the_strip_and_the_crumbs_say_the_whole_place_of_a_row_in_a_folder() {
     let strip = inbox.view().strip.clone().expect("a row is selected");
     assert_eq!(strip.title, "Add the form");
     assert_eq!(strip.full_title, None, "the crumbs say where it is");
-    assert_eq!(inbox.view().crumbs, ["Inbox", "widgets", "0.19", "login"]);
+    assert_eq!(
+        inbox.view().crumbs,
+        ["Workspaces", "widgets", "0.19", "login"]
+    );
 }
 
 #[test]
-fn next_and_previous_move_through_every_listed_row_and_stop_at_the_ends() {
+fn next_and_previous_move_through_every_heading_and_tile_and_stop_at_the_ends() {
     let item = Row {
         children: vec![row("under")],
         ..row("item")
@@ -545,26 +778,24 @@ fn next_and_previous_move_through_every_listed_row_and_stop_at_the_ends() {
         group(WIDGETS_GROUP, "acme/widgets", vec![row("other")]),
     ]);
 
-    command(&mut inbox, InboxCommand::PreviousRow);
-    assert_eq!(
-        selected(inbox.view()),
-        Some("item"),
-        "it stops at the first row"
-    );
+    let mut step = |step: InboxCommand| {
+        command(&mut inbox, step);
+        let view = inbox.view();
+        let selected = selected(view).map(str::to_owned);
+        at_heading(view).or(selected).expect("a line")
+    };
+    let [next, previous] = [InboxCommand::NextRow, InboxCommand::PreviousRow];
 
-    command(&mut inbox, InboxCommand::NextRow);
-    assert_eq!(selected(inbox.view()), Some("under"));
-    command(&mut inbox, InboxCommand::NextRow);
-    assert_eq!(selected(inbox.view()), Some("other"));
-    command(&mut inbox, InboxCommand::NextRow);
+    assert_eq!(step(previous.clone()), "acme/gadgets");
+    assert_eq!(step(previous.clone()), "acme/gadgets", "the first line");
+    let down: Vec<String> = (0..5).map(|_| step(next.clone())).collect();
     assert_eq!(
-        selected(inbox.view()),
-        Some("other"),
-        "it stops at the last row"
+        down,
+        ["item", "under", "acme/widgets", "other", "other"],
+        "it stops at the last line"
     );
-
-    command(&mut inbox, InboxCommand::PreviousRow);
-    assert_eq!(selected(inbox.view()), Some("under"));
+    assert_eq!(step(previous.clone()), "acme/widgets");
+    assert_eq!(step(previous), "under");
 }
 
 #[test]
@@ -648,7 +879,7 @@ fn the_selection_goes_to_the_last_row_when_the_last_one_left_and_to_nothing_when
         group(GADGETS_GROUP, "acme/gadgets", vec![row("one")]),
         group(WIDGETS_GROUP, "acme/widgets", vec![row("two")]),
     ]);
-    command(&mut inbox, InboxCommand::NextRow);
+    command(&mut inbox, select("two"));
 
     let removed = |revision: u64, group: &str| {
         StreamMessage::Change(Change {
@@ -1013,11 +1244,11 @@ fn the_selection_that_moves_is_said_once_with_the_change_that_its_row_names() {
     };
 
     assert_eq!(
-        command(&mut inbox, InboxCommand::PreviousRow),
+        command(&mut inbox, select(LOGIN)),
         [login()],
         "it was selected by itself, and now by me"
     );
-    assert_eq!(command(&mut inbox, InboxCommand::PreviousRow), []);
+    assert_eq!(command(&mut inbox, select(LOGIN)), []);
     assert_eq!(
         command(&mut inbox, InboxCommand::NextRow),
         [selected_row(STACKED_ON_LOGIN, SelectedBy::Me)]
@@ -1113,7 +1344,7 @@ fn a_pull_request_on_a_row_that_names_no_branch_is_in_no_repository_that_the_row
 }
 
 #[test]
-fn unread_keeps_an_item_that_is_unread_or_has_an_unread_row_under_it_and_all_keeps_every_one() {
+fn inbox_keeps_an_item_that_is_unread_or_has_an_unread_row_under_it_and_all_keeps_every_one() {
     let unread_under = Row {
         state: Some(ReadState::Unread { new: None }),
         ..row("unread under")
@@ -1130,10 +1361,9 @@ fn unread_keeps_an_item_that_is_unread_or_has_an_unread_row_under_it_and_all_kee
         ..row("unread")
     };
     let mut inbox = InboxState::new();
-    let any_time = InboxCommand::ChangeIn {
-        changed_in: ChangedIn::AnyTime,
-    };
-    inbox.handle(InboxInput::Command(any_time), morning());
+    assert_eq!(inbox.view().filter, Filter::All, "a window starts on it");
+    let filter = Filter::Inbox;
+    command(&mut inbox, InboxCommand::Show { filter });
     inbox.handle(
         InboxInput::Review(snapshot(vec![group(
             WIDGETS_GROUP,
@@ -1144,12 +1374,16 @@ fn unread_keeps_an_item_that_is_unread_or_has_an_unread_row_under_it_and_all_kee
     );
 
     let view = inbox.view();
-    assert_eq!(view.filter, Filter::Unread);
+    assert_eq!(view.filter, Filter::Inbox);
     assert_eq!(
         listed(view),
         ["read with an unread one under it", "unread under", "unread"]
     );
-    assert_eq!((view.unread, view.all), (2, 3), "the items each view lists");
+    assert_eq!(
+        (view.need_me, view.all),
+        (2, 3),
+        "the items each view lists"
+    );
     let dots: Vec<Option<Dot>> = tiles(view).map(|tile| tile.dot).collect();
     assert_eq!(
         dots,
@@ -1177,6 +1411,53 @@ fn unread_keeps_an_item_that_is_unread_or_has_an_unread_row_under_it_and_all_kee
             "unread"
         ]
     );
+}
+
+#[test]
+fn an_item_whose_checks_failed_needs_me_and_the_selected_one_is_listed_and_not_counted() {
+    let on = |id: &str, checks: Checks| Row {
+        state: READ,
+        attachments: vec![Attachment::PullRequest(PullRequest {
+            checks,
+            ..pull_request(7, id, "robin")
+        })],
+        ..row(id)
+    };
+    let checks = |failed, running| Checks {
+        passed: 1,
+        failed,
+        running,
+    };
+    let mut inbox = holding(vec![group(
+        WIDGETS_GROUP,
+        "acme/widgets",
+        vec![
+            on("failed", checks(1, 0)),
+            on("passed", checks(0, 0)),
+            on("running", checks(0, 1)),
+        ],
+    )]);
+    command(&mut inbox, select("passed"));
+
+    let filter = Filter::Inbox;
+    command(&mut inbox, InboxCommand::Show { filter });
+
+    assert_eq!(listed(inbox.view()), ["failed", "passed"]);
+    assert_eq!(inbox.view().need_me, 1);
+    command(&mut inbox, select("failed"));
+    assert_eq!(listed(inbox.view()), ["failed"]);
+}
+
+#[test]
+fn an_inbox_in_which_nothing_needs_me_says_so() {
+    let mut inbox = InboxState::new();
+    let filter = Filter::Inbox;
+    command(&mut inbox, InboxCommand::Show { filter });
+    let read = group(WIDGETS_GROUP, "acme/widgets", vec![aged("one", 1, READ)]);
+    inbox.handle(InboxInput::Review(snapshot(vec![read])), morning());
+
+    assert_eq!(inbox.view().empty, Some(Empty::NothingNeedsMe));
+    assert_eq!(inbox.view().need_me, 0);
 }
 
 #[test]
@@ -1277,7 +1558,7 @@ fn a_row_shows_what_it_has_attached_and_nothing_it_lacks() {
         checks: checks(2, 0, 0),
         ..pull_request(5, "Passed", "robin")
     };
-    let inbox = holding(vec![group(
+    let mut inbox = holding(vec![group(
         WIDGETS_GROUP,
         "acme/widgets",
         vec![
@@ -1310,6 +1591,7 @@ fn a_row_shows_what_it_has_attached_and_nothing_it_lacks() {
         ],
     )]);
 
+    inbox.handle(of_no_session(), morning());
     let view = inbox.view();
     let shown: Vec<_> = view.groups[0]
         .tiles()
@@ -1327,7 +1609,7 @@ fn a_row_shows_what_it_has_attached_and_nothing_it_lacks() {
                     )
                 }),
                 tile.branch.as_deref(),
-                tile.session.as_ref().map(|session| &session.id),
+                tile.sessions.first().map(|session| &session.id),
             )
         })
         .collect();
@@ -1412,7 +1694,7 @@ fn the_strip_says_everything_about_the_selected_row_on_one_line() {
     )]);
 
     let view = inbox.view();
-    assert_eq!(view.crumbs, ["Inbox", "acme/widgets", LOGIN]);
+    assert_eq!(view.crumbs, ["Workspaces", "acme/widgets", LOGIN]);
     let strip = view.strip.as_ref().expect("a row is selected");
     assert_eq!(strip.icon, RowIcon::Draft);
     assert_eq!(strip.number.as_deref(), Some("#12"));
@@ -1695,13 +1977,11 @@ fn aged(title: &str, days: i64, state: Option<ReadState>) -> Row {
 const UNREAD: Option<ReadState> = Some(ReadState::Unread { new: None });
 const READ: Option<ReadState> = Some(ReadState::Read);
 
-/// Two groups, listing `All` over the last week: an old group with one recent item, and a newer one.
+/// Two groups, listed over the last week: an old group with one recent item, and a newer one.
 fn aged_inbox() -> InboxState {
     let mut inbox = InboxState::new();
-    let all = InboxCommand::Show {
-        filter: Filter::All,
-    };
-    inbox.handle(InboxInput::Command(all), morning());
+    let changed_in = ChangedIn::LastWeek;
+    command(&mut inbox, InboxCommand::ChangeIn { changed_in });
     inbox.handle(
         InboxInput::Review(snapshot(vec![
             group(
@@ -1849,18 +2129,22 @@ fn links(repositories: Vec<Row>) -> Row {
     }
 }
 
-/// A factory with the workspace `links` between two others.
+/// A factory with the workspace `links` between two others, in one folder.
 fn with_links(repositories: Vec<Row>) -> InboxState {
+    let beside = |name: &str, days: i64| Row {
+        folders: vec!["0.19".to_owned()],
+        ..aged(name, days, READ)
+    };
     holding(vec![group(
         "factory:platform",
         "platform",
         vec![
-            aged("before", 1, READ),
+            beside("before", 1),
             Row {
                 changed_at: Some(morning() - chrono::TimeDelta::days(2)),
                 ..links(repositories)
             },
-            aged("then", 3, READ),
+            beside("then", 3),
         ],
     )])
 }
@@ -1884,15 +2168,16 @@ const WIDGETS_OF_LINKS: &str = "worktree:/work/links/widgets";
 
 #[test]
 fn a_workspace_with_several_repositories_is_one_tile_with_a_line_for_each() {
-    let inbox = with_links(vec![
+    let mut inbox = with_links(vec![
         repository_of_links("gizmos", Some(20), READ),
         repository_of_links("widgets", Some(21), NEW),
         repository_of_links("notes", None, READ),
     ]);
+    inbox.handle(of_no_session(), morning());
 
     let view = inbox.view();
     assert_eq!(listed(view), ["before", "links", "then"]);
-    assert_eq!(view.groups[0].count, 3);
+    assert_eq!(counts(view), [3]);
     let tile = tiles(view).nth(1).expect("the workspace");
     let lines: Vec<_> = tile
         .lines
@@ -1914,7 +2199,7 @@ fn a_workspace_with_several_repositories_is_one_tile_with_a_line_for_each() {
         })
     );
     assert_eq!(
-        tile.session.as_ref().map(|it| it.name.as_str()),
+        tile.sessions.first().map(|it| it.name.as_str()),
         Some("claude")
     );
 }
@@ -1929,7 +2214,10 @@ fn the_keys_go_from_tile_to_tile_and_a_tile_opens_at_what_is_unread_in_it() {
     let to_links = command(&mut inbox, InboxCommand::NextRow);
     assert_eq!(came_to(&to_links), Some((WIDGETS_OF_LINKS, SelectedBy::Me)));
     assert_eq!(selected(inbox.view()), Some("links"));
-    assert_eq!(inbox.view().crumbs, ["Inbox", "platform", "0.19", "links"]);
+    assert_eq!(
+        inbox.view().crumbs,
+        ["Workspaces", "platform", "0.19", "links"]
+    );
     let on = command(&mut inbox, InboxCommand::NextRow);
     assert_eq!(came_to(&on), Some(("then", SelectedBy::Me)));
 
@@ -2061,8 +2349,8 @@ fn a_tile_under_another_says_how_it_came_there() {
     };
     let inbox = holding(vec![group(WIDGETS_GROUP, "acme/widgets", vec![item])]);
     assert_eq!(
-        inbox.view().groups[0].count,
-        5,
+        counts(inbox.view()),
+        [5],
         "a pull request with no workspace is not counted as one"
     );
 
@@ -2161,9 +2449,9 @@ fn typed(inbox: &mut InboxState, query: &str) {
 fn worktrees_that_nobody_adopted_are_behind_one_line_of_their_factory() {
     let mut inbox = with_not_adopted();
 
-    assert_eq!(drawn(inbox.view()), ["main"]);
+    assert_eq!(drawn(inbox.view()), ["platform/", "main"]);
     assert_eq!(line(&inbox), Some((3, true)));
-    assert_eq!(inbox.view().groups[0].count, 1);
+    assert_eq!(counts(inbox.view()), [1]);
     assert_eq!(inbox.view().all, 1);
     assert_eq!(
         inbox.view().left_out,
@@ -2196,10 +2484,10 @@ fn a_worktree_in_which_something_goes_on_is_a_tile_in_its_folder() {
         recent.collect(),
     )]);
 
-    assert_eq!(drawn(inbox.view()), ["0.19/", "  busy", "  reviewed"]);
+    assert_eq!(drawn(inbox.view()), ["platform/0.19/", "busy", "reviewed"]);
     assert!(tiles(inbox.view()).all(|tile| tile.kind == TileKind::NotAdopted));
     assert_eq!(line(&inbox), Some((1, false)));
-    assert_eq!(inbox.view().groups[0].count, 2);
+    assert_eq!(counts(inbox.view()), [2]);
 }
 
 #[test]
@@ -2224,11 +2512,11 @@ fn a_tile_whose_session_ends_goes_behind_the_line_when_i_leave_it() {
         InboxInput::Review(group_changed(SECOND_REVISION, ended)),
         morning(),
     );
-    assert_eq!(drawn(inbox.view()), ["busy", "then"]);
+    assert_eq!(drawn(inbox.view()), ["platform/", "busy", "then"]);
     assert_eq!(line(&inbox), None);
 
     command(&mut inbox, InboxCommand::NextRow);
-    assert_eq!(drawn(inbox.view()), ["then"]);
+    assert_eq!(drawn(inbox.view()), ["platform/", "then"]);
     assert_eq!(line(&inbox), Some((1, false)));
 }
 
@@ -2238,7 +2526,7 @@ fn a_search_of_the_inbox_looks_behind_the_line_and_goes_on_in_its_menu() {
     let query = "retry 0.19".to_owned();
     command(&mut inbox, InboxCommand::Search { query });
 
-    assert_eq!(drawn(inbox.view()), Vec::<String>::new());
+    assert_eq!(drawn(inbox.view()), ["platform/"]);
     assert_eq!(line(&inbox), Some((1, true)));
     assert_eq!(inbox.view().empty, None);
 

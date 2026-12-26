@@ -1,4 +1,4 @@
-//! The tiles of the inbox under their groups and folders.
+//! The tiles of the list under their headings.
 //!
 //! Tiles have different heights, and each follows from what the tile holds. So where everything is, is worked out
 //! before anything is drawn, and only what is in sight is.
@@ -10,39 +10,36 @@ use gpui::{
     AnyElement, Div, FontWeight, IntoElement, MouseButton, Pixels, ScrollHandle, SharedString,
     Stateful, Svg, div, point, prelude::*, px,
 };
-use komrade_hq_shell::RowId;
+use komrade_hq_shell::{RowId, Timestamp};
 use komrade_hq_theme::bits::kbd;
 use komrade_hq_theme::{Icon, Theme};
+use komrade_sessions_api::TerminalState;
 
 use super::Run;
 use super::list::{ROW_HEIGHT, checks_icon, last_line, row_icon};
 use crate::state::InboxCommand;
 use crate::tiles::Under;
 use crate::view::{
-    ChangeLine, ChecksMark, Dot, FolderView, GroupView, Hangs, InboxView, LeftOut, LineView,
-    NotAdoptedView, TileKind, TileSession, TileView, UnderView,
+    ChangeLine, ChecksMark, Dot, Hangs, HeadingView, InboxView, LeftOut, LineView, NotAdoptedView,
+    TileKind, TileSession, TileView, UnderView,
 };
-use crate::{Folding, words};
+use crate::{Folding, HeadingId, words};
 
-/// The room at both sides of the list, and between a group and what is next to it.
-pub(super) const ROOM: f32 = 10.;
+/// The room at both sides of the list, and between its last line and the end.
+pub(super) const ROOM: f32 = 8.;
 
-/// The height of the title of a group.
-const GROUP_HEIGHT: f32 = 31.;
-
-/// The height of the line of a folder.
-const FOLDER_HEIGHT: f32 = 30.;
-
-/// How far what is in a folder is to the right of it, and where in that the line of the folder runs.
-const FOLDER_INDENT: f32 = 15.;
-const FOLDER_LINE: f32 = 6.;
+/// The height of a heading and of the line of a factory that its worktrees are behind, and the room above and below a
+/// heading.
+const HEADING_HEIGHT: f32 = 26.;
+const ABOVE_A_HEADING: f32 = 6.;
+const BELOW_A_HEADING: f32 = 2.;
 
 /// How far a tile that is under another is to the right of it, and where in that the line between them runs.
-const UNDER_INDENT: f32 = 16.;
-const UNDER_LINE: f32 = 6.;
+const UNDER_INDENT: f32 = 15.;
+const UNDER_LINE: f32 = 7.;
 
 /// The room between two tiles.
-const BETWEEN: f32 = 6.;
+const BETWEEN: f32 = 4.;
 
 /// What is around the lines of a tile: its border and its padding, on one side.
 const AROUND: f32 = 8.;
@@ -65,8 +62,7 @@ struct Slot<'a> {
 
 #[derive(Clone, Copy)]
 enum What<'a> {
-    Group(&'a GroupView, &'a str),
-    Folder(&'a FolderView),
+    Heading(&'a HeadingView),
     Tile(&'a TileView),
     NotAdopted(&'a str, &'a NotAdoptedView),
     LeftOut(LeftOut),
@@ -81,8 +77,7 @@ impl Slot<'_> {
 impl What<'_> {
     fn height(self) -> f32 {
         match self {
-            Self::Group(..) => GROUP_HEIGHT,
-            Self::Folder(_) | Self::NotAdopted(..) => FOLDER_HEIGHT,
+            Self::Heading(_) | Self::NotAdopted(..) => HEADING_HEIGHT,
             Self::Tile(tile) => height_of(tile),
             Self::LeftOut(_) => ROW_HEIGHT,
         }
@@ -93,12 +88,12 @@ impl What<'_> {
         match (before, self) {
             (None, Self::Tile(_)) => ROOM,
             (None, _) => 0.,
-            (Some(Self::Group(..)), Self::Tile(_)) => ROOM,
-            (Some(Self::Tile(one)), Self::Tile(other)) if other.depth < one.depth => ROOM,
-            (Some(Self::Tile(_)), Self::Tile(_)) => BETWEEN,
-            (Some(Self::Tile(_)), Self::Folder(_) | Self::NotAdopted(..)) => BETWEEN,
-            (Some(_), Self::Tile(_) | Self::Folder(_) | Self::NotAdopted(..)) => 0.,
-            (Some(_), Self::Group(..) | Self::LeftOut(_)) => ROOM,
+            (Some(Self::Heading(_)), Self::Heading(_)) => ABOVE_A_HEADING + BELOW_A_HEADING,
+            (Some(Self::Heading(_)), _) => BELOW_A_HEADING,
+            // The room under the last tile adds up with the one over the heading.
+            (Some(Self::Tile(_)), Self::Heading(_)) => BETWEEN + ABOVE_A_HEADING,
+            (Some(_), Self::Heading(_) | Self::LeftOut(_)) => ABOVE_A_HEADING,
+            (Some(_), Self::Tile(_) | Self::NotAdopted(..)) => BETWEEN,
         }
     }
 }
@@ -109,8 +104,7 @@ fn height_of(tile: &TileView) -> f32 {
         TileKind::NoWorkspace => 1,
         TileKind::Workspace | TileKind::NotAdopted | TileKind::Adopting => tile.lines.len(),
     };
-    let lines =
-        1 + of_changes + usize::from(tile.branch.is_some()) + usize::from(tile.session.is_some());
+    let lines = 1 + of_changes + usize::from(tile.branch.is_some()) + tile.sessions.len();
     // A tile has a few lines, which a float holds as they are.
     let lines = lines as f32;
     2. * AROUND + lines * LINE + (lines - 1.) * BETWEEN_LINES
@@ -119,17 +113,13 @@ fn height_of(tile: &TileView) -> f32 {
 /// Where everything of the list is, from its top down.
 fn slots(inbox: &InboxView) -> Vec<Slot<'_>> {
     let groups = inbox.groups.iter().flat_map(|group| {
-        let title = group
-            .title
-            .as_deref()
-            .map(|title| What::Group(group, title));
         let lines = group.lines.iter().map(|line| match line {
-            LineView::Folder(folder) => What::Folder(folder),
+            LineView::Heading(heading) => What::Heading(heading),
             LineView::Tile(tile) => What::Tile(tile),
         });
         let not_adopted = group.not_adopted.as_ref();
         let not_adopted = not_adopted.map(|line| What::NotAdopted(&group.id, line));
-        title.into_iter().chain(lines).chain(not_adopted)
+        lines.chain(not_adopted)
     });
     let left_out = inbox.left_out.map(What::LeftOut);
     let mut top = 0.;
@@ -164,17 +154,26 @@ fn in_sight<'a>(slots: &'a [Slot<'a>], from: f32, to: f32) -> &'a [Slot<'a>] {
     &slots[first..end.max(first)]
 }
 
-/// Scrolls `scroll` as little as it takes to have the selected tile of `inbox` in sight.
+/// Scrolls `scroll` as little as it takes to have the line in sight that the keys are at: a heading, or the selected
+/// tile.
 pub(super) fn show_the_selected(scroll: &ScrollHandle, inbox: &InboxView) {
-    let slots = slots(inbox);
-    let selected = slots.iter().find(|slot| match slot.what {
-        What::Tile(tile) => tile.selected,
-        What::LeftOut(left_out) => left_out.selected,
-        What::Group(..) | What::Folder(_) | What::NotAdopted(..) => false,
-    });
-    if let Some(slot) = selected {
+    if let Some(slot) = slot_of_the_keys(&slots(inbox)) {
         bring_in_sight(scroll, slot);
     }
+}
+
+/// The line that the keys are at.
+fn slot_of_the_keys<'a, 'v>(slots: &'a [Slot<'v>]) -> Option<&'a Slot<'v>> {
+    let heading = slots
+        .iter()
+        .find(|slot| matches!(slot.what, What::Heading(heading) if heading.selected));
+    heading.or_else(|| {
+        slots.iter().find(|slot| match slot.what {
+            What::Tile(tile) => tile.selected,
+            What::LeftOut(left_out) => left_out.selected,
+            What::Heading(_) | What::NotAdopted(..) => false,
+        })
+    })
 }
 
 /// Scrolls `scroll` as little as it takes to have the line in sight that the worktrees of `group` are behind.
@@ -202,8 +201,8 @@ fn bring_in_sight(scroll: &ScrollHandle, slot: &Slot<'_>) {
         return;
     }
     let offset = scroll.offset();
-    // The first tile of a group brings its title with it.
-    let top = if slot.top <= GROUP_HEIGHT {
+    // The first tile of the list brings its heading with it.
+    let top = if slot.top <= HEADING_HEIGHT {
         0.
     } else {
         slot.top
@@ -300,6 +299,7 @@ fn passed(id: &RowId, before: &[RowId], place_of: &HashMap<&RowId, usize>) -> Op
 pub(super) fn tiles(
     scroll: &ScrollHandle,
     inbox: &InboxView,
+    now: Timestamp,
     theme: &Theme,
     run: &Run,
 ) -> impl IntoElement + use<> {
@@ -310,6 +310,22 @@ pub(super) fn tiles(
     let from = (-f32::from(scroll.offset().y)).min((height - room).max(0.));
     let to = from + room.max(DRAWN_AT_LEAST);
     let in_sight = in_sight(&slots, from, to);
+    let keys = if inbox
+        .groups
+        .iter()
+        .flat_map(|group| group.headings())
+        .any(|heading| heading.selected)
+    {
+        Keys::AtAHeading
+    } else {
+        Keys::AtTheTile
+    };
+    let drawing = Drawing {
+        keys,
+        now,
+        theme,
+        run,
+    };
     div()
         .id("rows")
         .flex_1()
@@ -328,70 +344,62 @@ pub(super) fn tiles(
                         .right_0()
                         .top(px(slot.top))
                         .h(px(slot.above + slot.height))
-                        .child(drawn(slot, theme, run))
+                        .child(drawn(slot, drawing))
                 })),
         )
 }
 
-fn drawn(slot: &Slot<'_>, theme: &Theme, run: &Run) -> AnyElement {
+/// Where the keys are, which the selected tile shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Keys {
+    AtTheTile,
+    /// The tile stays selected, and the heading has the accent.
+    AtAHeading,
+}
+
+/// What every line is drawn with.
+#[derive(Clone, Copy)]
+struct Drawing<'a> {
+    keys: Keys,
+    now: Timestamp,
+    theme: &'a Theme,
+    run: &'a Run,
+}
+
+fn drawn(slot: &Slot<'_>, drawing: Drawing<'_>) -> AnyElement {
+    let Drawing { theme, run, .. } = drawing;
     let whole = div().size_full().relative().pt(px(slot.above));
     match slot.what {
-        What::Group(group, title) => whole
-            .child(group_title(group, title, theme))
+        What::Heading(heading) => whole
+            .px(px(ROOM - AROUND_A_HEADING))
+            .child(self::heading(heading, theme, run))
             .into_any_element(),
         What::LeftOut(left_out) => whole
             .child(last_line(left_out, theme, run))
             .into_any_element(),
         What::NotAdopted(group, line) => whole
-            .px(px(ROOM))
+            .pl(px(ROOM + 10.))
+            .pr(px(ROOM))
             .child(not_adopted(group, line, theme, run))
             .into_any_element(),
-        What::Folder(folder) => whole
-            .children(folder_lines(folder.depth, theme))
-            .pl(px(ROOM + indent(folder.depth)))
-            .pr(px(ROOM))
-            .child(self::folder(folder, theme, run))
-            .into_any_element(),
         What::Tile(tile) => {
-            let left = ROOM + indent(tile.depth);
             let own = if tile.hangs.is_some() {
                 UNDER_INDENT
             } else {
                 0.
             };
             whole
-                .children(folder_lines(tile.depth, theme))
                 .children(
                     tile.hangs
                         .into_iter()
-                        .flat_map(|hangs| connector(hangs, left + UNDER_LINE, slot, theme)),
+                        .flat_map(|hangs| connector(hangs, ROOM + UNDER_LINE, slot, theme)),
                 )
-                .pl(px(left + own))
+                .pl(px(ROOM + own))
                 .pr(px(ROOM))
-                .child(self::tile(tile, theme, run))
+                .child(self::tile(tile, drawing))
                 .into_any_element()
         }
     }
-}
-
-/// How far what is in `depth` folders is to the right.
-fn indent(depth: usize) -> f32 {
-    // A path has a few folders, which a float holds as they are.
-    depth as f32 * FOLDER_INDENT
-}
-
-/// The line of each folder that something in `depth` folders is in.
-fn folder_lines(depth: usize, theme: &Theme) -> impl Iterator<Item = Div> + use<> {
-    let colour = theme.line;
-    (0..depth).map(move |folder| {
-        div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left(px(ROOM + indent(folder) + FOLDER_LINE))
-            .w(px(1.))
-            .bg(colour)
-    })
 }
 
 /// The line that comes down at `left` from the first tile of an item, and turns to the tile of `slot`.
@@ -420,75 +428,129 @@ fn connector(hangs: Hangs, left: f32, slot: &Slot<'_>, theme: &Theme) -> Vec<Div
     }
 }
 
-fn group_title(group: &GroupView, title: &str, theme: &Theme) -> Div {
+/// How far a heading reaches out beside the tiles, so that what it says starts where they do.
+const AROUND_A_HEADING: f32 = 4.;
+
+/// A heading: its path with the last name bright, and a chevron that collapses it or expands it. While it is collapsed
+/// it says how many workspaces are under it, with a dot when one of them needs me. A click on it selects it.
+fn heading(heading: &HeadingView, theme: &Theme, run: &Run) -> Stateful<Div> {
+    let id = heading.id.clone();
+    let name = format!("{}:{}", id.group, id.path.join("/"));
+    let is_collapsed = heading.folding == Some(Folding::Collapsed);
+    let ring = theme.accent.opacity(0.6);
     div()
-        .h(px(GROUP_HEIGHT))
+        .id(SharedString::from(format!("heading:{name}")))
+        .h(px(HEADING_HEIGHT))
         .flex()
         .items_center()
-        .gap(px(8.))
-        .px(px(12.))
-        .bg(theme.panel_2)
-        .border_b_1()
-        .border_color(theme.line)
-        .text_size(px(12.5))
-        .text_color(theme.text_2)
-        .font_weight(FontWeight::MEDIUM)
-        .child(
+        .px(px(5.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .cursor_pointer()
+        .when(heading.selected, |this| {
+            this.bg(theme.panel_2).border_color(ring)
+        })
+        .on_click({
+            let run = Rc::clone(run);
+            let heading = id.clone();
+            move |_, window, cx| {
+                let heading = heading.clone();
+                run(InboxCommand::SelectHeading { heading }, window, cx);
+            }
+        })
+        .children(heading.mark.map(|letter| {
             div()
-                .size(px(8.))
+                .size(px(18.))
+                .mr(px(8.))
                 .flex_none()
-                .rounded(px(2.))
-                .bg(theme.group_mark(&group.id)),
-        )
-        .child(div().min_w_0().truncate().child(title.to_owned()))
-        .children((group.count > 0).then(|| {
-            div()
-                .flex_none()
-                .text_color(theme.muted)
-                .font_weight(FontWeight::NORMAL)
-                .child(format!("· {}", group.count))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(5.))
+                .bg(theme.select)
+                .text_size(px(10.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.text_2)
+                .child(letter.to_string())
         }))
+        .child(path(&heading.path, theme))
+        .children(
+            heading
+                .folding
+                .map(|folding| chevron(folding, name, id, theme, run)),
+        )
+        .children((is_collapsed && heading.count > 0).then(|| {
+            div()
+                .flex_none()
+                .mr(px(8.))
+                .text_size(theme.small_size)
+                .text_color(theme.muted)
+                .child(heading.count.to_string())
+        }))
+        .children(heading.dot.map(|_| unread_dot(theme)))
 }
 
-/// The line of a folder: its name, above what is in it, and how many items it holds while it is collapsed, with a dot
-/// when one of them is unread. A click on it collapses it or expands it.
-fn folder(folder: &FolderView, theme: &Theme, run: &Run) -> Stateful<Div> {
-    let chevron = match folder.folding {
+/// The names of a path on one line, the last one bright. A path that is too long gives up its middle first.
+fn path(names: &[String], theme: &Theme) -> Div {
+    let Some((last, before)) = names.split_last() else {
+        return div();
+    };
+    let quiet = |name: String| div().text_color(theme.muted).child(name);
+    let (first, middle) = match before.split_first() {
+        Some((first, middle)) => (Some(format!("{first}/")), middle),
+        None => (None, before),
+    };
+    let middle: String = middle.iter().map(|name| format!("{name}/")).collect();
+    div()
+        .min_w_0()
+        .flex()
+        .whitespace_nowrap()
+        .children(first.map(|first| quiet(first).flex_none()))
+        .children((!middle.is_empty()).then(|| quiet(middle).min_w(px(12.)).truncate()))
+        .child(
+            div()
+                .flex_none()
+                .max_w(px(LONGEST_NAME))
+                .truncate()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(last.clone()),
+        )
+}
+
+/// How wide the last name of a heading may be, so that a long one leaves room for its chevron.
+const LONGEST_NAME: f32 = 200.;
+
+/// The chevron of the heading `name`.
+fn chevron(
+    folding: Folding,
+    name: String,
+    heading: HeadingId,
+    theme: &Theme,
+    run: &Run,
+) -> Stateful<Div> {
+    let icon = match folding {
         Folding::Expanded => Icon::ChevronDown,
         Folding::Collapsed => Icon::Chevron,
     };
-    let bright = theme.text;
+    let lit = theme.raised;
+    let run = Rc::clone(run);
     div()
-        .id(SharedString::from(format!(
-            "folder:{}:{}",
-            folder.id.group,
-            folder.id.path.join("/")
-        )))
-        .h(px(FOLDER_HEIGHT))
+        .id(SharedString::from(format!("fold:{name}")))
+        .size(px(24.))
+        .flex_none()
         .flex()
         .items_center()
-        .gap(px(6.))
-        .text_size(px(12.5))
-        .text_color(theme.text_2)
-        .cursor_pointer()
-        .hover(move |style| style.text_color(bright))
-        .on_click({
-            let run = Rc::clone(run);
-            let folder = folder.id.clone();
-            move |_, window, cx| {
-                let folder = folder.clone();
-                run(InboxCommand::ToggleFolder { folder }, window, cx);
-            }
+        .justify_center()
+        .rounded(px(5.))
+        .hover(move |style| style.bg(lit))
+        .child(icon.in_colour(theme.faint).size(px(12.)))
+        .on_click(move |_, window, cx| {
+            // The heading takes a click as one on itself.
+            cx.stop_propagation();
+            let heading = heading.clone();
+            run(InboxCommand::ToggleHeading { heading }, window, cx);
         })
-        .child(slot_of(Some(chevron.in_colour(theme.muted))))
-        .child(div().min_w_0().truncate().child(folder.name.clone()))
-        .children((folder.folding == Folding::Collapsed).then(|| {
-            div()
-                .flex_none()
-                .text_color(theme.muted)
-                .child(format!("· {}", folder.items))
-        }))
-        .children(folder.dot.map(|_| unread_dot(theme)))
 }
 
 /// The line that the worktrees of `group` are behind that are not adopted. A click on it opens their menu.
@@ -500,12 +562,12 @@ fn not_adopted(group: &str, line: &NotAdoptedView, theme: &Theme, run: &Run) -> 
     };
     div()
         .id(SharedString::from(format!("not-adopted:{group}")))
-        .h(px(FOLDER_HEIGHT))
+        .h(px(HEADING_HEIGHT))
         .flex()
         .items_center()
         .gap(px(6.))
-        .text_size(theme.small_size)
-        .text_color(theme.muted)
+        .text_size(px(12.5))
+        .text_color(theme.faint)
         .cursor_pointer()
         .hover(move |style| style.text_color(bright))
         // The keys stay where they are, so the menu can give them back.
@@ -545,7 +607,13 @@ fn line(icon: Option<Svg>, theme: &Theme) -> Div {
         .child(slot_of(icon))
 }
 
-fn tile(tile: &TileView, theme: &Theme, run: &Run) -> Stateful<Div> {
+fn tile(tile: &TileView, drawing: Drawing<'_>) -> Stateful<Div> {
+    let Drawing {
+        keys,
+        now,
+        theme,
+        run,
+    } = drawing;
     let is_here = tile.kind != TileKind::NoWorkspace;
     let name = tile.id.clone();
     let run_here = Rc::clone(run);
@@ -566,13 +634,16 @@ fn tile(tile: &TileView, theme: &Theme, run: &Run) -> Stateful<Div> {
         .flex()
         .flex_col()
         .gap(px(BETWEEN_LINES))
-        .px(px(ROOM))
+        .px(px(10.))
         .py(px(AROUND - 1.))
         .rounded(px(8.))
         .border_1()
         .cursor_pointer()
         .map(|this| match (tile.selected, is_here) {
-            (true, _) => this.bg(theme.select).border_color(theme.accent),
+            (true, _) => this.bg(theme.select).border_color(match keys {
+                Keys::AtTheTile => theme.accent,
+                Keys::AtAHeading => theme.line_2,
+            }),
             (false, true) => this.bg(theme.panel_2).border_color(theme.line_2),
             (false, false) => this.border_color(theme.line_2),
         })
@@ -596,9 +667,9 @@ fn tile(tile: &TileView, theme: &Theme, run: &Run) -> Stateful<Div> {
             )
         }))
         .children(
-            tile.session
-                .as_ref()
-                .map(|session| session_line(session, theme)),
+            tile.sessions
+                .iter()
+                .map(|session| session_line(session, now, theme)),
         )
 }
 
@@ -648,7 +719,7 @@ fn new(dot: Dot, theme: &Theme) -> Div {
         .flex()
         .items_center()
         .gap(px(6.))
-        .text_color(theme.accent)
+        .text_color(theme.accent_text)
         .child(unread_dot(theme))
         .children(dot.new.map(words::new_commits))
 }
@@ -696,6 +767,7 @@ fn checks(mark: ChecksMark, theme: &Theme) -> Svg {
         ChecksMark::Passed => theme.green,
         ChecksMark::Running => theme.yellow,
         ChecksMark::Failed => theme.red,
+        ChecksMark::NoChecks => theme.faint,
     };
     checks_icon(mark, colour)
 }
@@ -737,40 +809,60 @@ fn change_line(change: &ChangeLine, tile: &TileView, theme: &Theme, run: &Run) -
         .into_any_element()
 }
 
-/// The session of a tile. What it does is not known yet, and its place is at the right of its name.
-fn session_line(session: &TileSession, theme: &Theme) -> Div {
+/// A session of a tile: its name, what it is about, how it stands, and since when it is there while it runs.
+fn session_line(session: &TileSession, now: Timestamp, theme: &Theme) -> Div {
+    let quiet = |text: String| div().flex_none().child(text);
+    let terminal = session.terminal;
     line(Some(Icon::Session.in_colour(theme.muted)), theme)
+        .child(
+            div()
+                .max_w(px(LONGEST_SESSION))
+                .flex_none()
+                .truncate()
+                .text_color(theme.text_2)
+                .child(session.name.clone()),
+        )
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .child(session.name.clone()),
+                .children(session.about.clone()),
         )
-        .children((session.more > 0).then(|| div().flex_none().child(format!("+{}", session.more))))
+        .children(terminal.map(|terminal| {
+            let colour = match terminal.state {
+                TerminalState::Live | TerminalState::Down | TerminalState::Unknown => theme.muted,
+                TerminalState::Gone | TerminalState::Unreachable => theme.red,
+            };
+            quiet(words::terminal(terminal.state).to_owned()).text_color(colour)
+        }))
+        .children(
+            terminal
+                .filter(|terminal| terminal.state == TerminalState::Live)
+                .map(|terminal| quiet(words::age(terminal.started_at, now))),
+        )
 }
+
+/// How wide the name of a session may be, so that a long one leaves room for what is said of it.
+const LONGEST_SESSION: f32 = 170.;
 
 #[cfg(test)]
 mod tests {
     use komrade_hq_shell::Timestamp;
 
     use super::*;
-    use crate::{Filter, InboxInput, InboxState, fixtures};
+    use crate::{InboxInput, InboxState, fixtures};
 
-    fn listing_all() -> InboxState {
+    fn over_the_fixtures() -> InboxState {
         let now: Timestamp = "2026-12-01T09:00:00Z".parse().unwrap();
         let mut inbox = InboxState::new();
         inbox.handle(InboxInput::Review(fixtures::snapshot_at(now)), now);
-        let all = InboxCommand::Show {
-            filter: Filter::All,
-        };
-        inbox.handle(InboxInput::Command(all), now);
         inbox
     }
 
     #[test]
     fn each_slot_starts_where_the_one_above_it_ends() {
-        let inbox = listing_all();
+        let inbox = over_the_fixtures();
         let slots = slots(inbox.view());
 
         assert!(slots.len() > 10);
@@ -781,8 +873,30 @@ mod tests {
     }
 
     #[test]
+    fn a_heading_that_i_select_is_the_line_in_sight_and_the_selected_tile_is_not() {
+        let mut inbox = over_the_fixtures();
+        let at_the_keys = |inbox: &InboxState| -> Option<HeadingId> {
+            let slots = slots(inbox.view());
+            match slot_of_the_keys(&slots).expect("a line").what {
+                What::Heading(heading) => Some(heading.id.clone()),
+                _ => None,
+            }
+        };
+        assert_eq!(at_the_keys(&inbox), None);
+
+        let headings = inbox.view().groups.iter().flat_map(|it| it.headings());
+        let heading = headings.last().expect("a heading").id.clone();
+        let select = InboxCommand::SelectHeading {
+            heading: heading.clone(),
+        };
+        inbox.handle(InboxInput::Command(select), fixtures::as_of());
+
+        assert_eq!(at_the_keys(&inbox), Some(heading));
+    }
+
+    #[test]
     fn only_what_is_in_sight_is_drawn() {
-        let inbox = listing_all();
+        let inbox = over_the_fixtures();
         let slots = slots(inbox.view());
         let (from, to) = (300., 500.);
 
@@ -821,24 +935,24 @@ mod tests {
         (inbox, taken.expect("the tile is listed"))
     }
 
+    /// `inbox` with `line` under its first heading.
     fn with_on_top(inbox: &InboxView, line: LineView) -> InboxView {
         let mut inbox = inbox.clone();
-        inbox.groups[0].lines.insert(0, line);
+        inbox.groups[0].lines.insert(1, line);
         inbox
     }
 
     /// `inbox` with a tile on top that it did not have.
     fn with_a_new_tile(inbox: &InboxView) -> InboxView {
-        let LineView::Tile(mut new) = inbox.groups[0].lines[0].clone() else {
-            panic!("the list starts with a tile");
-        };
+        let first = inbox.groups[0].tiles().next();
+        let mut new = first.expect("the list has a tile").clone();
         new.id = RowId::new("new");
         with_on_top(inbox, LineView::Tile(new))
     }
 
     #[test]
     fn the_first_tile_in_sight_stays_where_it_is_when_tiles_above_it_come_and_go() {
-        let inbox = listing_all();
+        let inbox = over_the_fixtures();
         let before = inbox.view();
         let first = tiles_seen(before, SCROLLED).remove(0);
         let top = seen(before, SCROLLED, ROOM_OF_THE_LIST).order.remove(0);
@@ -850,7 +964,7 @@ mod tests {
 
     #[test]
     fn the_next_tile_stays_when_the_first_in_sight_goes_or_moves_to_the_top() {
-        let inbox = listing_all();
+        let inbox = over_the_fixtures();
         let before = inbox.view();
         let in_sight = tiles_seen(before, SCROLLED);
         let (gone, first) = without(before, &in_sight[0].0);
@@ -860,7 +974,7 @@ mod tests {
 
     #[test]
     fn at_the_top_the_list_stays_at_the_top_and_shows_the_new_tile() {
-        let inbox = listing_all();
+        let inbox = over_the_fixtures();
         let before = seen(inbox.view(), 0., ROOM_OF_THE_LIST);
         let after = with_a_new_tile(inbox.view());
         assert_eq!(
@@ -871,7 +985,7 @@ mod tests {
 
     #[test]
     fn an_empty_list_keeps_nothing() {
-        let inbox = listing_all();
+        let inbox = over_the_fixtures();
         let before = seen(inbox.view(), SCROLLED, ROOM_OF_THE_LIST);
         let empty = InboxView::default();
         assert_eq!(
