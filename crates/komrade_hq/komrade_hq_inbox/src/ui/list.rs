@@ -6,7 +6,7 @@ use gpui::{
     App, ClickEvent, Div, FontWeight, Hsla, IntoElement, Stateful, Svg, Window, div, prelude::*, px,
 };
 use gpui_component::input::{Enter, Escape, Input, MoveDown};
-use komrade_hq_shell::{Connection, Focus, Refreshing, Timestamp};
+use komrade_hq_shell::{Connection, Focus, Timestamp};
 use komrade_hq_theme::bits::nothing;
 use komrade_hq_theme::{Icon, Theme};
 
@@ -256,11 +256,6 @@ fn sources(inbox: &InboxView, around: Around<'_>, theme: &Theme) -> impl IntoEle
     } else {
         theme.orange
     };
-    // It stands at the end of a line that is there, so nothing moves while komrade asks.
-    let asking = |at: usize| {
-        let is_asking = at == 0 && around.refreshing == Refreshing::Asking;
-        is_asking.then(|| div().flex_none().text_color(theme.muted).child("asking…"))
-    };
     let in_no_row = words::sessions_in_no_row(&inbox.sessions_in_no_row);
     div()
         .flex_none()
@@ -272,23 +267,15 @@ fn sources(inbox: &InboxView, around: Around<'_>, theme: &Theme) -> impl IntoEle
         .border_t_1()
         .border_color(theme.line)
         .text_size(theme.fine_size)
-        .children(inbox.sources.iter().enumerate().map(|(at, source)| {
+        .children(inbox.sources.iter().map(|source| {
             div()
-                .flex()
-                .gap(px(8.))
+                .truncate()
                 .text_color(if words::is_old(source) {
                     theme.orange
                 } else {
                     theme.faint
                 })
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(words::source(source, now, zone)),
-                )
-                .children(asking(at))
+                .child(words::source(source, now, zone))
         }))
         .children(missing.map(|missing| div().truncate().text_color(missing_colour).child(missing)))
         .children(in_no_row.map(|line| div().truncate().text_color(theme.faint).child(line)))

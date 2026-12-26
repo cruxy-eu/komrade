@@ -14,7 +14,7 @@ use std::rc::Rc;
 use chrono::FixedOffset;
 use gpui::{App, AppContext, Entity, Focusable, IntoElement, ScrollHandle, Window};
 use gpui_component::input::{InputEvent, InputState};
-use komrade_hq_shell::{Connection, Focus, Refreshing, Timestamp};
+use komrade_hq_shell::{Connection, Focus, Timestamp};
 use komrade_hq_theme::Theme;
 
 use crate::state::InboxCommand;
@@ -43,8 +43,6 @@ pub struct Around<'a> {
     pub now: Timestamp,
     /// The zone in which the window writes a moment.
     pub zone: FixedOffset,
-    /// Whether review was asked to ask its sources, and they said nothing since.
-    pub refreshing: Refreshing,
 }
 
 /// What the view of the inbox holds between two frames: its search field, and how far its list is scrolled.

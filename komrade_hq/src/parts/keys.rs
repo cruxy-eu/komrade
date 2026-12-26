@@ -4,7 +4,7 @@ use gpui::{Div, FontWeight, IntoElement, Window, div, prelude::*, px};
 use komrade_hq_shell::{Group, KeyLine};
 use komrade_hq_theme::{Icon, Theme};
 
-use super::over::{OnClick, over};
+use super::over::{OnClick, fitting, over};
 
 const WIDTH: f32 = 820.;
 const FREE_ABOVE: f32 = 0.06;
@@ -54,7 +54,7 @@ pub(crate) fn keys(
     });
     let panel = div()
         .id("keys")
-        .w(px(WIDTH))
+        .w(fitting(WIDTH, window))
         .max_h(window.viewport_size().height * OF_THE_WINDOW)
         .overflow_y_scroll()
         .px(px(26.))

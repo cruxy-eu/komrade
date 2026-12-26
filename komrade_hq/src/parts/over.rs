@@ -2,11 +2,19 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, IntoElement, Window, deferred, div, prelude::*, px};
+use gpui::{AnyElement, App, IntoElement, Pixels, Window, deferred, div, prelude::*, px};
 use komrade_hq_theme::Theme;
 
 /// What a click of a part does.
 pub(crate) type OnClick = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// The room that stays free at each side of a panel.
+const FREE_BESIDE: f32 = 16.;
+
+/// How wide a panel of `width` is in this window, which may be narrower.
+pub(crate) fn fitting(width: f32, window: &Window) -> Pixels {
+    px(width).min(window.viewport_size().width - px(2. * FREE_BESIDE))
+}
 
 /// `panel`, `below_the_top` of the height of the window under its top, over the dimmed window. A click beside it does
 /// `close`, and nothing else.

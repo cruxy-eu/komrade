@@ -6,5 +6,5 @@ mod palette;
 mod titlebar;
 
 pub(crate) use keys::keys;
-pub(crate) use palette::PalettePane;
+pub(crate) use palette::{PalettePane, selected_row};
 pub(crate) use titlebar::titlebar;

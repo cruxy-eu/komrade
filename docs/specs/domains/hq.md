@@ -644,6 +644,7 @@ While nothing is typed, the workspaces I [opened last](#aggregates) come first, 
 - **A command that only moves me, or folds what is around me, is listed once I type**: next and previous, collapse and expand, the search of the list.
   Those take a key, and `?` has them.
 - **A command has an icon only when one says what it does.**
+- **No key reaches what is behind it, `⇥` neither**, and the same goes for the list of every key.
 - **`esc`, or `⌘K` again, closes it** and gives the keys back to where they were.
 - *Assumed*: **the workspaces I opened last are first only while nothing is typed**, so `⌘K` `⏎` goes back to the one before.
   They take the place of a list of the recently opened ones on top of the sidebar.
@@ -719,6 +720,8 @@ The bindings are fixed in the first version.
 - **`N` and `P` do not go to the next and the previous file any more.**
   I choose a file in the tree, or scroll to it.
   `P` is free.
+- **A key is the character that it types**, wherever a keyboard has it: `\` is behind `⌥` on a French and a German one, and so are `⌘[` and `⌘]`.
+  A digit with `⌘` is the key at its place in the row of digits, also where that row types the digits with `⇧`.
 - *Assumed*: **`G` waits a little more than a second for the `I` after it.**
 - **`T` does not open my terminal any more**, from [step A7](../plan.md#a7-the-terminal-in-hq) on.
   "Open in my terminal" is a command of the palette and of the [menu of a session](#the-tabs-of-a-workspace), and has no key then.
@@ -843,7 +846,7 @@ Review's are the first two kinds:
   The app sends `mark-read` only when [Changes is in sight](#changes).
 - **The app sends `refresh` when its window comes to the front**, and when I press its key, `⌘R`.
   The command is in the palette, and there is no button.
-  *Assumed*: the first line of the [sources](#the-inbox-list) says "asking…" at its end, from when the app sends `refresh` until review says how current its sources are, and for 15 seconds at most: a forge that fails as it failed before changes nothing on the stream, so the app cannot tell that it answered.
+  *Assumed*: the title bar says "asking…" before how the stream stands, also while the list is hidden, from when the app sends `refresh` until review says how current its sources are, and for 15 seconds at most: a forge that fails as it failed before changes nothing on the stream, so the app cannot tell that it answered.
   Any change of the sources ends the wait, also one of a source of rows.
   While the stream is not live the command is not offered, and the app sends nothing: a stream that opens makes its daemon ask by itself.
   A forge that cannot tell komrade anything is asked then, and what it said before is shown with its age.

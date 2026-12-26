@@ -10,8 +10,8 @@ use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{
     App, ClipboardItem, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent,
-    OperatingSystem, Pixels, Render, Subscription, Task, Window, div, font, prelude::*, px,
-    relative,
+    Keystroke, OperatingSystem, Pixels, Render, Subscription, Task, Window, div, font, prelude::*,
+    px, relative,
 };
 use gpui_component::input::{InputEvent, InputState};
 use komrade_hq_change::FileTree;
@@ -24,9 +24,11 @@ use komrade_review_client::Timestamp;
 
 use crate::follow::{Arrived, Effects};
 use crate::hq::{Command, Effect, Hq, Input, Pressed, fixtures};
+use crate::native_key;
 use crate::parts::{self, PalettePane};
 use crate::recent::RecentlyOpened;
 use crate::settings::Settings;
+use crate::typed::{Held, TypedKey};
 
 /// What the view of a feature runs its commands `C` through.
 type Run<C> = Rc<dyn Fn(C, &mut Window, &mut App)>;
@@ -167,8 +169,19 @@ impl HqWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        // What I do over fixtures is made up too: it is kept nowhere.
+        let kept = match feed {
+            Feed::Review { .. } => kept,
+            _ => KeptIn::Nowhere,
+        };
         let inbox = InboxPane::new(window, cx);
         let palette = PalettePane::new(window, cx);
+        let this = cx.weak_entity();
+        let holds_back = move |keystroke: &Keystroke, window: &mut Window, cx: &mut App| {
+            // A window that is gone holds nothing back.
+            this.update(cx, |this, cx| this.holds_back(keystroke, window, cx))
+                .unwrap_or(false)
+        };
         let subscriptions = vec![
             cx.subscribe_in(inbox.field(), window, Self::search_changed),
             cx.subscribe_in(palette.field(), window, Self::palette_changed),
@@ -178,6 +191,11 @@ impl HqWindow {
                 }
             }),
             cx.observe_window_bounds(window, Self::measure),
+            cx.intercept_keystrokes(move |event, window, cx| {
+                if holds_back(&event.keystroke, window, cx) {
+                    cx.stop_propagation();
+                }
+            }),
         ];
         let mut this = Self {
             hq: Hq::with_settings(kept.settings()).after(kept.recently_opened()),
@@ -287,8 +305,15 @@ impl HqWindow {
     fn arrive(&mut self, input: Input, at: Timestamp, window: &mut Window, cx: &mut Context<Self>) {
         let focus = self.hq.focus();
         let in_sight = self.inbox.in_sight(self.hq.view().inbox);
+        let row = self.hq.view().palette.map(parts::selected_row);
         let effects = self.hq.handle(input, at);
         self.inbox.keep_in_sight(&in_sight, self.hq.view().inbox);
+        // The lines above the one I am at came or went.
+        if let Some(palette) = self.hq.view().palette
+            && row != Some(parts::selected_row(palette))
+        {
+            self.palette.show_the_selected(palette);
+        }
         self.run_effects(effects, at, cx);
         // A click may have put the keys in a field that the state hears of next, so they are left alone otherwise.
         if self.hq.focus() != focus {
@@ -405,10 +430,42 @@ impl HqWindow {
         self.arrive(Input::Command(command), Utc::now(), window, cx);
     }
 
+    /// Whether `keystroke` goes no further, because something is open over the window: ⇥ would take the keys to what is
+    /// behind it, and a key that is pressed while they are elsewhere brings them back, and does nothing there.
+    fn holds_back(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.hq.focus() != Focus::Menu {
+            return false;
+        }
+        let has_the_keys = match self.hq.view().palette {
+            Some(_) => self.palette.has_the_keys(window, cx),
+            None => self.focus.is_focused(window),
+        };
+        if !has_the_keys {
+            self.place_the_keys(window, cx);
+        }
+        !has_the_keys || keystroke.key == "tab"
+    }
+
     /// Does what `key` does now. A key that nobody wants goes on to whoever is around the window.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let key = event.keystroke.unparse(OperatingSystem::Mac);
-        match self.hq.key(&key, Utc::now()) {
+        let now = Utc::now();
+        let mut pressed = self
+            .hq
+            .key(&event.keystroke.unparse(OperatingSystem::Mac), now);
+        if matches!(pressed, Pressed::Nothing) {
+            for name in other_names(&event.keystroke) {
+                pressed = self.hq.key(&name, now);
+                if !matches!(pressed, Pressed::Nothing) {
+                    break;
+                }
+            }
+        }
+        match pressed {
             Pressed::Runs(command) => self.command(command, window, cx),
             Pressed::Waits => {}
             Pressed::Nothing => return,
@@ -425,6 +482,10 @@ impl HqWindow {
         cx: &mut Context<Self>,
     ) {
         let view = self.hq.view();
+        // Something is open over it, so I did not go there.
+        if view.focus == Focus::Menu {
+            return;
+        }
         let command = self.inbox.command_of(event, view.inbox, view.focus, cx);
         if let Some(command) = command {
             self.command(Command::Inbox(command), window, cx);
@@ -462,6 +523,30 @@ impl Focusable for HqWindow {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
     }
+}
+
+/// What else a command may call the key of `keystroke`, on whichever keyboard I pressed it.
+fn other_names(keystroke: &Keystroke) -> Vec<String> {
+    let modifiers = keystroke.modifiers;
+    let held = if modifiers.control || modifiers.function {
+        Held::Control
+    } else if !modifiers.platform {
+        Held::NoCommand
+    } else if modifiers.shift || modifiers.alt {
+        Held::CommandAndMore
+    } else {
+        Held::Command
+    };
+    // gpui says what a key types, but not while ⌘ is held.
+    let typed = match &keystroke.key_char {
+        Some(character) => Some(TypedKey {
+            character: Some(character.clone()),
+            digit: None,
+        }),
+        None if modifiers.platform => native_key::pressed_now(),
+        None => None,
+    };
+    typed.unwrap_or_default().names(held)
 }
 
 /// The zone of this machine now, in which the window writes a moment.
@@ -507,7 +592,6 @@ impl Render for HqWindow {
             focus: view.focus,
             now: Utc::now(),
             zone: zone(),
-            refreshing,
         };
         div()
             .id("hq")
@@ -525,6 +609,7 @@ impl Render for HqWindow {
             .child(parts::titlebar(
                 &view.inbox.crumbs,
                 view.connection,
+                refreshing,
                 self.socket.as_deref(),
                 &theme,
             ))
@@ -590,13 +675,21 @@ mod tests {
 
     /// A window over the fixtures, in memory.
     fn window(cx: &mut TestAppContext) -> (Entity<HqWindow>, VisualTestContext) {
+        window_that_keeps(KeptIn::Nowhere, cx)
+    }
+
+    /// The same, with `kept` as where it is told to keep things.
+    fn window_that_keeps(
+        kept: KeptIn,
+        cx: &mut TestAppContext,
+    ) -> (Entity<HqWindow>, VisualTestContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
             theme::init(cx);
         });
         let mut opened = None;
         let root = cx.add_window(|window, cx| {
-            let view = cx.new(|cx| HqWindow::new(Feed::Fixtures, KeptIn::Nowhere, window, cx));
+            let view = cx.new(|cx| HqWindow::new(Feed::Fixtures, kept, window, cx));
             opened = Some(view.clone());
             Root::new(view, window, cx)
         });
@@ -661,6 +754,103 @@ mod tests {
         assert_eq!(shown(&mut cx), Some((String::new(), Some(0))));
         cx.simulate_keystrokes("escape");
         assert_eq!(shown(&mut cx), None);
+    }
+
+    #[gpui::test]
+    fn no_key_reaches_what_is_behind_the_palette_or_the_list_of_every_key(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        let inbox =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| hq.read(cx).hq.view().inbox.clone());
+        let behind = inbox(&mut cx);
+        for tab in ["tab", "shift-tab", "ctrl-tab"] {
+            cx.simulate_keystrokes("cmd-k");
+            cx.simulate_keystrokes(tab);
+            cx.simulate_input("rel");
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                let hq = hq.read(cx);
+                assert!(hq.palette.has_the_keys(window, cx), "{tab}");
+                let palette = hq.hq.view().palette.expect("it is open");
+                assert_eq!(palette.query, "rel", "{tab}");
+            });
+            cx.simulate_keystrokes("escape");
+            assert_eq!(inbox(&mut cx), behind, "{tab}");
+
+            // The worktrees of a factory, a page of its own.
+            cx.simulate_keystrokes("u");
+            cx.simulate_keystrokes(tab);
+            cx.simulate_keystrokes("j escape");
+            assert_eq!(inbox(&mut cx), behind, "{tab}");
+
+            cx.simulate_keystrokes("?");
+            cx.simulate_keystrokes(tab);
+            cx.simulate_keystrokes("j / \\ g i t cmd-] x");
+            assert_eq!(inbox(&mut cx), behind, "{tab}");
+            cx.update(|_, cx| {
+                let view = hq.read(cx).hq.view();
+                assert!(view.keys.is_some(), "{tab}");
+                assert_eq!(view.list, Panel::Shown, "{tab}");
+            });
+            cx.simulate_keystrokes("escape");
+        }
+    }
+
+    #[gpui::test]
+    fn a_key_that_comes_while_the_keys_are_behind_the_palette_brings_them_back(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = window(cx);
+        cx.simulate_keystrokes("cmd-k");
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| hq.inbox.take_the_keys(window, cx));
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("r e l");
+        cx.update(|window, cx| {
+            let hq = hq.read(cx);
+            assert!(hq.palette.has_the_keys(window, cx));
+            assert_eq!(hq.hq.view().inbox.search, None);
+            let palette = hq.hq.view().palette.expect("it is open");
+            assert_eq!(palette.query, "el");
+        });
+    }
+
+    #[gpui::test]
+    fn a_key_is_found_by_what_it_types_on_another_keyboard(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        let list = |cx: &mut VisualTestContext| cx.update(|_, cx| hq.read(cx).hq.view().list);
+        // `\` as gpui has it on a French keyboard, and on a German one.
+        cx.simulate_keystrokes("alt-/->\\");
+        assert_eq!(list(&mut cx), Panel::Hidden);
+        cx.simulate_keystrokes("alt-/->\\");
+        assert_eq!(list(&mut cx), Panel::Shown);
+
+        // `⌘]` and `⌘[` on a German one.
+        let open = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| hq.read(cx).hq.view().inbox.open.clone())
+        };
+        let first = open(&mut cx);
+        cx.simulate_keystrokes("alt-cmd-6->]");
+        assert_ne!(open(&mut cx), first);
+        cx.simulate_keystrokes("alt-cmd-5->[");
+        assert_eq!(open(&mut cx), first);
+    }
+
+    #[gpui::test]
+    fn nothing_that_i_do_over_fixtures_is_kept(cx: &mut TestAppContext) {
+        let directory = tempfile::tempdir().expect("a directory");
+        let kept = KeptIn::Files {
+            settings: directory.path().join("hq.toml"),
+            recently_opened: directory.path().join("recently.toml"),
+        };
+        let (hq, mut cx) = window_that_keeps(kept, cx);
+        cx.simulate_keystrokes("cmd-k");
+        cx.simulate_input("links");
+        cx.simulate_keystrokes("enter alt-a");
+        let scope = cx.update(|_, cx| hq.read(cx).hq.settings().change.scope);
+        assert_eq!(scope, komrade_hq_change::DiffScope::AllFiles);
+        let written = std::fs::read_dir(directory.path()).expect("it is read");
+        assert_eq!(written.count(), 0);
     }
 
     #[gpui::test]
@@ -792,6 +982,35 @@ mod tests {
         assert_ne!(before[0].0, at_the_top[0].0, "it is scrolled");
         assert_eq!(before[0].0, after[0].0);
         assert!((before[0].1 - after[0].1).abs() < 0.01);
+    }
+
+    #[gpui::test]
+    fn the_line_i_am_at_in_the_palette_stays_in_sight_when_one_comes_above_it(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = window(cx);
+        cx.simulate_keystrokes("cmd-k");
+        let at = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let hq = hq.read(cx);
+                let palette = hq.hq.view().palette.expect("it is open");
+                assert!(hq.palette.has_the_selected_in_sight(palette));
+                (palette.at.expect("a line"), palette.lines.len())
+            })
+        };
+        let (_, lines) = at(&mut cx);
+        cx.simulate_keystrokes(&vec!["down"; lines].join(" "));
+        let (last, _) = at(&mut cx);
+        assert_eq!(last, lines - 1);
+
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                let now = Utc::now();
+                hq.arrive(with_a_new_tile(now), now, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert!(at(&mut cx).0 > last);
     }
 
     #[gpui::test]

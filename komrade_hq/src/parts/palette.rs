@@ -13,7 +13,7 @@ use gpui_component::input::{Enter, Escape, Input, InputEvent, InputState, MoveDo
 use komrade_hq_shell::{Mark, Offer, PaletteCommand, PaletteView, Symbol};
 use komrade_hq_theme::{Icon, Theme};
 
-use super::over::over;
+use super::over::{fitting, over};
 
 const WIDTH: f32 = 620.;
 const FIELD_HEIGHT: f32 = 42.;
@@ -102,12 +102,21 @@ impl PalettePane {
                 field.set_value(query, window, cx);
             }
         });
-        // The caption over the first line is seen with it.
-        let row = match view.at {
-            Some(0) | None => 0,
-            Some(at) => row_of(view, at),
-        };
-        self.rows.scroll_to_item(row, ScrollStrategy::Nearest);
+        self.show_the_selected(view);
+    }
+
+    /// Puts the line that I am at in sight.
+    pub(crate) fn show_the_selected<C>(&self, view: &PaletteView<C>) {
+        self.rows
+            .scroll_to_item(selected_row(view), ScrollStrategy::Nearest);
+    }
+
+    /// Whether the line that I am at is drawn whole.
+    #[cfg(test)]
+    pub(crate) fn has_the_selected_in_sight<C>(&self, view: &PaletteView<C>) -> bool {
+        let list = self.rows.0.borrow().base_handle.clone();
+        let top = px(selected_row(view) as f32 * LINE_HEIGHT) + list.offset().y;
+        top >= px(0.) && top + px(LINE_HEIGHT) <= list.bounds().size.height
     }
 
     /// The palette over the window, as `view` says it is.
@@ -148,7 +157,7 @@ impl PalettePane {
         let most = window.viewport_size().height * LINES_OF_THE_WINDOW;
         let height = px((rows.len().max(1) as f32 * LINE_HEIGHT).min(LINES_HEIGHT)).min(most);
         let panel = div()
-            .w(px(WIDTH))
+            .w(fitting(WIDTH, window))
             .flex()
             .flex_col()
             .text_color(theme.text_2)
@@ -203,6 +212,14 @@ fn starts_a_caption<C>(lines: &[Offer<C>], at: usize) -> bool {
 fn row_of<C>(view: &PaletteView<C>, at: usize) -> usize {
     let captions = (0..=at).filter(|at| starts_a_caption(&view.lines, *at));
     at + captions.count()
+}
+
+/// The row to have in sight for the line that I am at: the caption over the first line is seen with it.
+pub(crate) fn selected_row<C>(view: &PaletteView<C>) -> usize {
+    match view.at {
+        Some(0) | None => 0,
+        Some(at) => row_of(view, at),
+    }
 }
 
 fn rows<C>(view: &PaletteView<C>) -> Vec<Row> {

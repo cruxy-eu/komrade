@@ -13,13 +13,16 @@
 //! | [`follow`] | The tasks that follow the live stream of review and send its operations. |
 //! | [`settings`] | The settings of the app, as it keeps them in `hq.toml`. |
 //! | [`recent`] | The workspaces that I opened last, as the app keeps them. |
+//! | [`typed`] | The names of a key on a keyboard that has the characters elsewhere. |
 //! | `window`, `parts` | The window, its title bar, the command palette and the list of every key, on macOS. |
+//! | `native_key` | What macOS knows of a pressed key and gpui does not say. |
 //! | `draw` | The window drawn into an image with nothing on the screen, on macOS, behind the feature `screenshot`. |
 //!
 //! # IO
 //!
 //! This crate is part of the IO edge: it opens a window, and reaches the daemon's Unix socket on a Tokio runtime
-//! of its own thread. [`hq`], [`recent`] and [`settings`] are sans-IO.
+//! of its own thread. [`hq`], [`recent`], [`settings`] and
+//! [`typed`] are sans-IO.
 
 #[cfg(all(target_os = "macos", feature = "screenshot"))]
 mod draw;
@@ -27,7 +30,10 @@ pub mod follow;
 pub mod hq;
 pub mod recent;
 pub mod settings;
+pub mod typed;
 
+#[cfg(target_os = "macos")]
+mod native_key;
 #[cfg(target_os = "macos")]
 mod parts;
 #[cfg(target_os = "macos")]
