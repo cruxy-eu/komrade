@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
 use chrono::{FixedOffset, Local, Offset, Utc};
 use futures::StreamExt;
@@ -101,6 +102,8 @@ impl KeptIn {
     }
 }
 
+const MINUTE: Duration = Duration::from_mins(1);
+
 /// The one window of the app.
 pub struct HqWindow {
     hq: Hq,
@@ -121,6 +124,8 @@ pub struct HqWindow {
     column: Pixels,
     _subscriptions: Vec<Subscription>,
     _inputs: Option<Task<()>>,
+    /// What draws the window again each minute, so that the ages in the list go on.
+    _minutes: Task<()>,
     /// What tells the state that time passed, and the moment it waits for.
     wakes: Option<(Timestamp, Task<()>)>,
 }
@@ -160,6 +165,14 @@ impl HqWindow {
             column: px(0.),
             _subscriptions: subscriptions,
             _inputs: None,
+            _minutes: cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(MINUTE).await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        return;
+                    }
+                }
+            }),
             wakes: None,
         };
         match feed {
@@ -173,6 +186,8 @@ impl HqWindow {
                     _ => fixtures::snapshot_at(now),
                 };
                 this.arrive(Input::Review(inbox), now, window, cx);
+                let sessions = Input::Sessions(fixtures::sessions_at(now));
+                this.arrive(sessions, now, window, cx);
                 let changes = match feed {
                     Feed::LargeFixtures => fixtures::large_changes(),
                     _ => fixtures::changes(),
@@ -432,6 +447,8 @@ impl Render for HqWindow {
         let around = Around {
             connection: view.connection,
             as_of: view.as_of,
+            sessions: view.sessions_connection,
+            sessions_as_of: view.sessions_as_of,
             socket: self.socket.as_deref(),
             focus: view.focus,
             now: Utc::now(),
@@ -535,14 +552,6 @@ mod tests {
         (opened.expect("the window opened"), cx)
     }
 
-    fn selected(hq: &HqWindow) -> Option<String> {
-        let groups = &hq.hq.view().inbox.groups;
-        let mut tiles = groups.iter().flat_map(|group| group.tiles());
-        tiles
-            .find(|tile| tile.selected)
-            .map(|tile| tile.id.to_string())
-    }
-
     #[gpui::test]
     fn a_menu_that_a_message_closes_gives_the_keys_back_to_the_window(cx: &mut TestAppContext) {
         let (hq, mut cx) = window(cx);
@@ -564,9 +573,10 @@ mod tests {
         });
         cx.run_until_parked();
 
-        let before = cx.update(|_, cx| selected(hq.read(cx)));
+        let list = |hq: &HqWindow| hq.hq.view().inbox.clone();
+        let before = cx.update(|_, cx| list(hq.read(cx)));
         cx.simulate_keystrokes("j");
-        let after = cx.update(|_, cx| selected(hq.read(cx)));
+        let after = cx.update(|_, cx| list(hq.read(cx)));
         assert_ne!(before, after, "a key is a command again");
     }
 
@@ -613,6 +623,7 @@ mod tests {
         let mut new = rows[0].clone();
         new.id = "worktree:/work/new".to_owned();
         new.children.clear();
+        new.folders.clear();
         new.changed_at = Some(now);
         rows.insert(0, new);
         Input::Review(InboxMessage::Snapshot(snapshot))

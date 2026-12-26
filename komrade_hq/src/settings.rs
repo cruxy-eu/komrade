@@ -174,9 +174,9 @@ enum KeptFiles {
 #[serde(rename_all = "kebab-case")]
 enum KeptChangedIn {
     LastDay,
-    #[default]
     LastWeek,
     LastMonth,
+    #[default]
     AnyTime,
 }
 
@@ -248,6 +248,13 @@ mod tests {
                 .change,
             ChangeOptions::default(),
             "a file of an earlier build shows the files as they start"
+        );
+        let today = "[display]\nchanged_in = \"last-week\"\nunread_counts = \"pushed\"\nshow = \"everything\"\n\n\
+             [change]\nfile_tree = \"shown\"\nfiles = \"one-file\"\nzoom = 100\n";
+        assert_eq!(
+            Settings::read(today).unwrap().display.changed_in,
+            ChangedIn::LastWeek,
+            "a window of time that was kept stays"
         );
         let no_size = Settings::read("[change]\nzoom = 105\n");
         assert_eq!(no_size.err().as_deref(), Some(&SettingsError::Unreadable));
