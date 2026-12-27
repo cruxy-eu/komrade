@@ -437,17 +437,24 @@ All of this leaves with `[projects]`, in the step after I declared my projects.
 ### Adding a repository
 
 A workspace takes the default set, and the work may turn out to touch another repository of the project.
-I add it with "Add widgets" in [the "+" after its tabs](hq.md#the-tabs-of-a-workspace), and an agent with `komrade workspace add-repo . widgets`.
+I add it with "Add widgets" in [the palette](hq.md#command-palette), and later in [the "+" after its tabs](hq.md#the-tabs-of-a-workspace), and an agent with `komrade workspace add-repo . widgets`.
 Both are one operation, `add-repository`.
 
 - **The new worktree is next to the others, on the branch of the workspace**: the one it was started on.
-  When the repository has that branch it is checked out as it is, and otherwise it is made, from the base that a [new workspace](#what-it-starts-from) would take there.
+  When the repository has that branch it is checked out as it is, and otherwise it is made, from what the other repositories of the workspace started from.
+  In a stacked workspace that is the branch of its parent.
+  A repository that has no such branch starts from its default branch.
 - **Nothing else changes**: no worktree moves, no session ends, and an agent that works there sees one more directory.
 - **A repository that the machine has no clone of is [cloned](#cloning-one) first.**
 - **It is refused, and nothing is made,** when the repository is none of the project's, when the workspace has it already, when another worktree has that branch checked out, and when something is in the way.
 - *Assumed*: **it is refused in a workspace whose directory is the worktree itself**: one that I adopted, or that was made while its project had one repository.
   A second worktree has no place there, and komrade moves nothing on a disk by itself.
   The refusal says so, and what does work: start a workspace from its branch once that one is archived.
+- **When its worktree cannot be made, the workspace is as it was before.**
+  Something of the worktree may be left that is not certainly komrade's own to remove.
+  Then it stays, the workspace keeps the repository and says why it is not finished, and adding the same one again goes on with it.
+  No other can join until then.
+- **Several that are added at once join one after another**, and one that is added twice joins once.
 - **One that was cut off is [finished](#what-was-cut-off)** as the making of a workspace is.
 - **Taking a repository out of a workspace is not there.**
 
@@ -605,9 +612,10 @@ What it began is kept before it touches the first one, and the daemon that start
 
 | Cut off | What is finished |
 |---|---|
-| Making the worktrees, also the one of a repository that was [added](#adding-a-repository) | The ones that are missing are made, on the branch of the workspace: the one that is there, or a new one from the base that was kept. A clone that is gone is made first. |
+| Making the worktrees | The ones that are missing are made, on the branch of the workspace: the one that is there, or a new one from the base that was kept. A clone that is gone is made first. |
+| [Adding a repository](#adding-a-repository) | Its worktree is made in the same way. Another one that is missing stays away: I removed it by hand. |
 | Archiving or removing | The worktrees that are left are removed, and then the record of a removed workspace. |
-| A clone that a new workspace waited for | Nothing: the workspace was not kept yet, and I start it again. |
+| A clone that a new workspace, or a repository that joins one, waited for | Nothing: that was not kept yet, and I ask for it again. |
 
 - **Work that would be lost is looked at again.**
   It is lost only when I agreed to lose the work of every worktree of the workspace, none was forgotten, and the removal really was cut off, and only while every worktree that is left still has a branch of the workspace checked out, which is read again right before.
