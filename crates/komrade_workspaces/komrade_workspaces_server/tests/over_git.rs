@@ -12,19 +12,21 @@ use komrade_control_api::RunId;
 use komrade_control_client::{ControlClient, ControlClientConfiguration};
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
 use komrade_kernel::{
-    BranchName, MachineName, NamedRepository, RemoteUrl, Repository, SessionId, WorkspaceAddress,
+    BranchName, ItemNumber, MachineName, NamedRepository, RemoteUrl, Repository, SessionId,
+    WorkspaceAddress,
 };
 use komrade_workspaces::{
     self as core, BranchNaming, BuildDirectoriesError, BuildDirectory, Checkouts, Cleaned,
-    CloneToRemove, EnrollError, FoundCheckouts, HubProject, LeftBehind, MadeWorktree,
-    MakeCloneError, MakeWorktreeError, MemoryOutside, MemoryWorkspaceStores, Occupants, Premises,
-    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, TakeBackError, Taken, VacateError,
-    WorkAt, WorkspaceDir, WorkspaceStore, WorkspaceStores, WorktreeToMake, WorktreeToRemove,
+    CloneToRemove, EnrollError, FetchBranchError, FoundCheckouts, HubProject, LeftBehind,
+    MadeWorktree, MakeCloneError, MakeWorktreeError, MemoryOutside, MemoryWorkspaceStores,
+    Occupants, Premises, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, TakeBackError,
+    Taken, VacateError, WorkAt, WorkspaceDir, WorkspaceStore, WorkspaceStores, WorktreeToMake,
+    WorktreeToRemove,
 };
 use komrade_workspaces_client::{
-    AddRepository, AddRepositoryError, ArchiveWorkspace, Consent, EndWorkspaceError, Ended,
-    Placement, ProjectStatus, Proposal, ProposeWorkspace, RemoveWorkspace, StartOn, StartWorkspace,
-    StartWorkspaceError, Workspace, WorkspacesClient,
+    AddRepository, AddRepositoryError, ArchiveWorkspace, AskForge, Consent, EndWorkspaceError,
+    Ended, Placement, ProjectStatus, Proposal, ProposeWorkspace, RemoveWorkspace, StartOn,
+    StartWorkspace, StartWorkspaceError, Workspace, WorkspacesClient,
 };
 use komrade_workspaces_git::GitCheckouts;
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
@@ -70,6 +72,14 @@ impl Checkouts for Disk {
         git(path, &["remote", "set-url", "origin", url.as_str()]);
         // The clone that is there now is the one.
         GitCheckouts.make_clone(url, path).await
+    }
+
+    async fn fetch_branch(
+        &self,
+        clone: &Path,
+        branch: &BranchName,
+    ) -> Result<(), FetchBranchError> {
+        GitCheckouts.fetch_branch(clone, branch).await
     }
 
     async fn make(&self, worktree: &WorktreeToMake) -> Result<MadeWorktree, MakeWorktreeError> {
@@ -179,6 +189,18 @@ impl Occupants for Nobody {
 impl core::Merges for Nobody {
     async fn merged_at(&self, _: &core::BranchAt) -> core::MergedAt {
         core::MergedAt::NoForge
+    }
+}
+
+impl core::ForgeItems for Nobody {
+    async fn look_up(
+        &self,
+        _: ItemNumber,
+        repositories: &BTreeSet<Repository>,
+        _: komrade_workspaces::AskForge,
+    ) -> BTreeMap<Repository, core::LookedUp> {
+        let in_one = |repository: &Repository| (repository.clone(), core::LookedUp::NoForge);
+        repositories.iter().map(in_one).collect()
     }
 }
 
@@ -326,6 +348,7 @@ impl Served {
         let stores = MemoryWorkspaceStores::default();
         stores.workspaces().save(&kept).await.expect("kept");
         let hub = HubProject {
+            codes: BTreeMap::new(),
             name: "kp".parse().expect("a project name"),
             aliases: BTreeSet::new(),
             directory: Some(project.to_path_buf()),
@@ -722,6 +745,7 @@ async fn a_branch_that_is_checked_out_outside_the_project_is_proposed_as_that() 
         branch: None,
         repositories: vec![],
         base: None,
+        ask: AskForge::IfOn,
     });
     let proposed = proposed.await.expect("answered").expect("proposed");
     let on_it = links(StartOn::Existing(branch()));

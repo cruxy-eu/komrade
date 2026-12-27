@@ -86,6 +86,7 @@ pub(crate) fn asked(operation: WorkspacesOperation) -> Asked {
             branch,
             repositories,
             base,
+            ask,
         }) => Request::Propose(core::ProposeWorkspace {
             project,
             folders,
@@ -94,6 +95,10 @@ pub(crate) fn asked(operation: WorkspacesOperation) -> Asked {
             branch,
             repositories,
             base,
+            ask: match ask {
+                api::AskForge::IfOn => core::AskForge::IfOn,
+                api::AskForge::Once => core::AskForge::Once,
+            },
         }),
         WorkspacesOperation::ListBranches(ListBranches { project, folders }) => {
             Request::ListBranches(core::ListBranches { project, folders })
@@ -313,7 +318,13 @@ pub(crate) fn readable(path: &Path) -> PathBuf {
 }
 
 pub(crate) fn proposals(proposals: Vec<core::Proposal>) -> api::Proposals {
-    let proposals = proposals.into_iter().map(|proposal| match proposal {
+    api::Proposals {
+        proposals: proposals.into_iter().map(proposed).collect(),
+    }
+}
+
+fn proposed(proposal: core::Proposal) -> api::Proposal {
+    match proposal {
         core::Proposal::New {
             workspace,
             branch,
@@ -331,11 +342,13 @@ pub(crate) fn proposals(proposals: Vec<core::Proposal>) -> api::Proposals {
             workspace,
             branch,
             repositories,
+            to_clone,
             stands,
         } => api::Proposal::Checkout {
             workspace,
             branch,
             repositories,
+            to_clone,
             stands: branches_in(stands),
         },
         core::Proposal::Open { workspace, branch } => api::Proposal::Open { workspace, branch },
@@ -343,9 +356,51 @@ pub(crate) fn proposals(proposals: Vec<core::Proposal>) -> api::Proposals {
             branch,
             path: readable(&path),
         },
-    });
-    api::Proposals {
-        proposals: proposals.collect(),
+        core::Proposal::OfItem { item, makes } => api::Proposal::OfItem {
+            item: forge_item(item),
+            makes: Box::new(proposed(*makes)),
+        },
+        core::Proposal::Refused { item, error } => api::Proposal::Refused {
+            item: forge_item(item),
+            error: Box::new(start_error(*error)),
+        },
+        core::Proposal::NoneFound { error } => api::Proposal::NoneFound {
+            error: Box::new(start_error(*error)),
+        },
+    }
+}
+
+fn forge_item(item: core::ForgeItem) -> api::ForgeItem {
+    api::ForgeItem {
+        repository: item.repository,
+        number: item.number,
+        title: item.title,
+        author: item.author,
+        kind: match item.kind {
+            core::ItemKind::Issue { state } => api::ItemKind::Issue {
+                state: match state {
+                    core::IssueState::Open => api::IssueState::Open,
+                    core::IssueState::Closed => api::IssueState::Closed,
+                },
+            },
+            core::ItemKind::PullRequest {
+                state,
+                branch,
+                base,
+                from_fork,
+            } => api::ItemKind::PullRequest {
+                state: match state {
+                    core::PullRequestState::Open => api::PullRequestState::Open,
+                    core::PullRequestState::Draft => api::PullRequestState::Draft,
+                    core::PullRequestState::Merged => api::PullRequestState::Merged,
+                    core::PullRequestState::Closed => api::PullRequestState::Closed,
+                },
+                branch,
+                base,
+                from_fork,
+            },
+        },
+        as_of: item.as_of,
     }
 }
 
@@ -356,6 +411,7 @@ fn branches_in(branches: Vec<core::BranchIn>) -> Vec<api::BranchIn> {
         standing: match it.standing {
             core::Standing::NotOnOrigin => api::Standing::NotOnOrigin,
             core::Standing::OnOriginAlone => api::Standing::OnOriginAlone,
+            core::Standing::NotFetched => api::Standing::NotFetched,
             core::Standing::Both { ahead, behind } => api::Standing::Both { ahead, behind },
         },
     });
@@ -425,7 +481,36 @@ pub(crate) fn start_error(error: core::StartWorkspaceError) -> api::StartWorkspa
         },
         Core::NoBranch { branch } => Wire::UnknownBranch { branch },
         Core::BranchTaken { branch } => Wire::BranchTaken { branch },
-        Core::NumberOrLink => Wire::NumberOrLink,
+        Core::NotFetched { branch, error } => Wire::NotFetched {
+            branch,
+            reason: error.reason,
+        },
+        Core::NoReference { error } => Wire::NoReference {
+            reason: error.to_string(),
+        },
+        Core::NoRepositoryCalled { called, project } => {
+            Wire::NoRepositoryCalled { called, project }
+        }
+        Core::OfOtherProject {
+            repository,
+            project,
+        } => Wire::OfOtherProject {
+            repository,
+            project,
+        },
+        Core::OfNoProject { repository } => Wire::OfNoProject { repository },
+        Core::NoItem {
+            number,
+            repositories,
+        } => Wire::NoItem {
+            number,
+            repositories,
+        },
+        Core::NotLookedUp { number, reason } => Wire::NotLookedUp { number, reason },
+        Core::ForgeSwitchedOff { number, host } => Wire::ForgeSwitchedOff { number, host },
+        Core::NoForge { repository } => Wire::NoForge { repository },
+        Core::FromFork { number } => Wire::FromFork { number },
+        Core::HasItsBranch { number, branch } => Wire::HasItsBranch { number, branch },
         Core::NoBranchName { error } => Wire::NoBranchName {
             reason: error.to_string(),
         },

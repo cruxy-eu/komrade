@@ -85,6 +85,7 @@ fn stated(named: &[(&str, &str)]) -> Input {
     let projects = named
         .iter()
         .map(|(project, directory)| HubProject {
+            codes: BTreeMap::new(),
             name: name(project),
             aliases: BTreeSet::new(),
             directory: Some(directory.into()),

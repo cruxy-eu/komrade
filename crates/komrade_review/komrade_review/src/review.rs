@@ -14,7 +14,7 @@ use crate::contracts::{FeedError, FetchError};
 use crate::event::{ChangeHead, ReviewEvent};
 use crate::files::{ChangeFiles, FilesAtHead};
 use crate::forge::KnownPullRequests;
-use crate::item::{ForgeItem, LookUp, LookedUp};
+use crate::item::{AskForge, ForgeItem, LookUp, LookedUp};
 use crate::marks::{ChangeMarks, CommitsSince, ReadState, SinceMark};
 use crate::pull_request::{
     CheckedBranch, CheckedPullRequest, Delivery, MergedAt, MergedBranch, MergedPullRequest,
@@ -156,6 +156,7 @@ pub enum Input {
         id: RequestId,
         number: ItemNumber,
         repositories: BTreeSet<Repository>,
+        ask: AskForge,
     },
     /// The forge of `host` answered the [question](Output::AskItems) that was asked for the request `id`, or gave no
     /// answer in time.
@@ -516,7 +517,8 @@ impl Review {
                 id,
                 number,
                 repositories,
-            } => self.asked_to_look_up(id, number, repositories, &mut outputs),
+                ask,
+            } => self.asked_to_look_up(id, number, repositories, ask, &mut outputs),
             Input::ItemsAnswered {
                 id,
                 host,
@@ -1248,6 +1250,7 @@ impl Review {
         id: RequestId,
         number: ItemNumber,
         repositories: BTreeSet<Repository>,
+        ask: AskForge,
         outputs: &mut Vec<Output>,
     ) {
         let mut found = BTreeMap::new();
@@ -1256,7 +1259,7 @@ impl Review {
             let host = ForgeHost::of(&repository);
             if !self.known.contains_key(&host) {
                 found.insert(repository, LookedUp::NoForge);
-            } else if self.is_off(&host) {
+            } else if ask == AskForge::IfOn && self.is_off(&host) {
                 let known = self.known_item(&repository, number, FeedError::SwitchedOff);
                 found.insert(repository, known);
             } else {

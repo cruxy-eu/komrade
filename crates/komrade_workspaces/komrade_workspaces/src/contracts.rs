@@ -122,6 +122,14 @@ pub trait Checkouts: Send + Sync {
         path: &Path,
     ) -> impl Future<Output = Result<Option<BranchName>, MakeCloneError>> + Send;
 
+    /// Fetches `branch`, and nothing else, from the `origin` of `clone`, as the user's own git does but never asking for
+    /// anything. The branches of the clone itself do not change.
+    fn fetch_branch(
+        &self,
+        clone: &Path,
+        branch: &BranchName,
+    ) -> impl Future<Output = Result<(), FetchBranchError>> + Send;
+
     /// Makes `worktree`, with the directories above it. It fetches nothing.
     ///
     /// Nothing at its path is overwritten, but for a half-made worktree that is [expected](AtPath::HalfMade) there:
@@ -221,6 +229,13 @@ pub trait Checkouts: Send + Sync {
     /// Removes `directory`, which held the worktrees of a workspace, when nothing is left in it. One that holds
     /// something else stays as it is, and what is returned says so, and why.
     fn remove_if_empty(&self, directory: &Path) -> impl Future<Output = Option<LeftBehind>> + Send;
+}
+
+/// Why a branch was not fetched: what git said.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{reason}")]
+pub struct FetchBranchError {
+    pub reason: String,
 }
 
 /// The worktrees of this machine that are in no project: those of the projects configured in `[projects]`, and those of
@@ -432,6 +447,8 @@ pub enum Standing {
     NotOnOrigin,
     /// `origin` alone has it.
     OnOriginAlone,
+    /// Neither the clone nor its `origin`, as last fetched, has it. Its forge says that it is there.
+    NotFetched,
     /// `ahead` commits are on the one of the clone alone, and `behind` on the one of `origin` alone.
     Both { ahead: usize, behind: usize },
 }

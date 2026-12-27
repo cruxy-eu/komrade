@@ -46,10 +46,11 @@ pub use komrade_kernel::{
 };
 pub use operation::{
     AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace,
-    BranchIn, BranchesToStartFrom, Caller, CleanBuildDirectories, CleanBuildDirectoriesError,
-    Cleaned, Consent, EndWorkspaceError, Ended, FilesLeft, FirstSession, ForgetWorkspace,
-    ForgetWorkspaceError, Forgotten, LeftBehind, ListBranches, Lobby, MergedAt, MergedWorktree,
-    NestedRepository, NestedWork, Placement, Proposal, Proposals, ProposeWorkspace, RemoveClone,
+    AskForge, BranchIn, BranchesToStartFrom, Caller, CleanBuildDirectories,
+    CleanBuildDirectoriesError, Cleaned, Consent, EndWorkspaceError, Ended, FilesLeft,
+    FirstSession, ForgeItem, ForgetWorkspace, ForgetWorkspaceError, Forgotten, IssueState,
+    ItemKind, LeftBehind, ListBranches, Lobby, MergedAt, MergedWorktree, NestedRepository,
+    NestedWork, Placement, Proposal, Proposals, ProposeWorkspace, PullRequestState, RemoveClone,
     RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed, RepositoryBranches,
     SessionThere, Standing, StartOn, StartWorkspace, StartWorkspaceError, ToGiveUp, Unknown,
     WorkToLose, WorkspacesOperation,

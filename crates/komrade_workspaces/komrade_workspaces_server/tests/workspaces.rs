@@ -13,7 +13,9 @@ use komrade_control_client::{
 use komrade_control_server::{
     ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer,
 };
-use komrade_kernel::{BranchName, MachineName, RemoteUrl, SessionId, WorkspaceAddress};
+use komrade_kernel::{
+    BranchName, ItemNumber, MachineName, RemoteUrl, Repository, SessionId, WorkspaceAddress,
+};
 use komrade_workspaces::{
     self as core, BranchNaming, BuildDirectoriesError, Checkouts, CloneToRemove, EnrollError,
     FoundCheckouts, FoundWorktree, HubProject, LeftBehind, MadeWorktree, MakeCloneError,
@@ -23,12 +25,12 @@ use komrade_workspaces::{
     WorktreeToMake,
 };
 use komrade_workspaces_client::{
-    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BuildDirectoriesIn,
+    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, AskForge, BuildDirectoriesIn,
     BuildDirectoriesStream, BuildSizes, CleanBuildDirectories, CleanBuildDirectoriesError, Consent,
     EndWorkspaceError, ForgetWorkspace, MergedAt, MergedWorktree, Placement, ProjectStatus,
-    RemoveClone, RemoveWorkspace, RemoveWorktree, SessionThere, StartWorkspace,
-    StartWorkspaceError, ToGiveUp, Tree, TreeSearch, UnfinishedWork, WorkToLose, Workspace,
-    WorkspacesClient, WorktreeKind,
+    Proposal, ProposeWorkspace, RemoveClone, RemoveWorkspace, RemoveWorktree, SessionThere,
+    StartWorkspace, StartWorkspaceError, ToGiveUp, Tree, TreeSearch, UnfinishedWork, WorkToLose,
+    Workspace, WorkspacesClient, WorktreeKind,
 };
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 use tempfile::TempDir;
@@ -114,6 +116,14 @@ impl Checkouts for Disk {
         self.clone_asked.notify_one();
         let _until_let_go = self.cloning.lock().await;
         self.checkouts.make_clone(url, path).await
+    }
+
+    async fn fetch_branch(
+        &self,
+        clone: &Path,
+        branch: &BranchName,
+    ) -> Result<(), core::FetchBranchError> {
+        self.checkouts.fetch_branch(clone, branch).await
     }
 
     async fn take_back(
@@ -217,6 +227,9 @@ struct Machine {
     forge: Mutex<BTreeMap<String, core::MergedAt>>,
     /// Each branch that its forge was asked about.
     asked: Mutex<Vec<core::BranchAt>>,
+    /// Whoever holds it holds up what its forge says of a number.
+    looking_up: tokio::sync::Mutex<()>,
+    look_up_asked: tokio::sync::Notify,
     /// How long that may take, when not as long as it may in any daemon.
     occupants_within: Option<Duration>,
     /// How often it was looked for what is in no project.
@@ -298,6 +311,32 @@ impl Merges for Forge {
             Some(merged) => merged,
             None => std::future::pending().await,
         }
+    }
+}
+
+impl core::ForgeItems for Forge {
+    async fn look_up(
+        &self,
+        number: ItemNumber,
+        repositories: &BTreeSet<Repository>,
+        _: core::AskForge,
+    ) -> BTreeMap<Repository, core::LookedUp> {
+        self.0.look_up_asked.notify_one();
+        let _answers = self.0.looking_up.lock().await;
+        let in_one = |repository: &Repository| {
+            let item = core::ForgeItem {
+                repository: repository.clone(),
+                number,
+                title: "fix: retry the failed uploads".into(),
+                author: "ada".into(),
+                kind: core::ItemKind::Issue {
+                    state: core::IssueState::Open,
+                },
+                as_of: None,
+            };
+            (repository.clone(), core::LookedUp::Found(item))
+        };
+        repositories.iter().map(in_one).collect()
     }
 }
 
@@ -459,6 +498,7 @@ fn laptop() -> MachineName {
 /// The project `name`, in the directory of its name below `/git`, on the repositories `named`.
 fn project(name: &str, named: &[&str]) -> HubProject {
     HubProject {
+        codes: BTreeMap::new(),
         name: name.parse().expect("a project name"),
         aliases: BTreeSet::new(),
         directory: Some(Path::new("/git").join(name)),
@@ -969,6 +1009,65 @@ async fn a_clone_that_takes_long_holds_up_nobody_else() {
     assert_ne!(on_the_docs.address, on_the_platform.address);
     let tree = daemon.client.tree().await.expect("the tree");
     assert_eq!(in_0_19(&tree).len(), 2);
+}
+
+fn thinking_of(input: &str) -> ProposeWorkspace {
+    ProposeWorkspace {
+        project: "kp".parse().expect("a project name"),
+        folders: vec![],
+        input: input.into(),
+        name: None,
+        branch: None,
+        repositories: vec![],
+        base: None,
+        ask: AskForge::IfOn,
+    }
+}
+
+#[tokio::test]
+async fn a_forge_that_is_slow_with_a_number_holds_up_no_name_that_i_type_after_it() {
+    let daemon = Daemon::of_kp(Machine::default()).await;
+    let slow = daemon.machine.looking_up.lock().await;
+
+    let number = daemon.client.propose_workspace(thinking_of("#88"));
+    let (number, name) = tokio::join!(number, async {
+        daemon.machine.look_up_asked.notified().await;
+        let name = daemon.client.propose_workspace(thinking_of("login"));
+        let name = tokio::time::timeout(Duration::from_secs(5), name).await;
+        drop(slow);
+        name
+    });
+
+    let name = name.expect("while the forge is silent").expect("answered");
+    let name = name.expect("proposed").proposals;
+    assert!(
+        matches!(name.as_slice(), [Proposal::New { .. }, ..]),
+        "{name:?}"
+    );
+    number.expect("answered").expect("proposed");
+}
+
+#[tokio::test]
+async fn a_number_is_looked_up_and_answered_with_what_it_is_and_what_it_would_make() {
+    let daemon = Daemon::of_kp(Machine::default()).await;
+
+    let proposed = daemon.client.propose_workspace(thinking_of("#88"));
+    let proposed = proposed.await.expect("answered").expect("proposed");
+
+    let proposed = proposed.proposals.first().expect("one at least");
+    let Proposal::OfItem { item, makes } = proposed else {
+        panic!("of no item: {proposed:?}");
+    };
+    assert_eq!(item.title, "fix: retry the failed uploads");
+    assert_eq!(item.number.get(), 88);
+    let Proposal::New {
+        workspace, branch, ..
+    } = &**makes
+    else {
+        panic!("nothing new: {makes:?}");
+    };
+    assert_eq!(workspace.to_string(), "kp/retry-failed-uploads");
+    assert_eq!(branch.as_str(), "88-retry-failed-uploads");
 }
 
 #[tokio::test]

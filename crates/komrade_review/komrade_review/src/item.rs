@@ -14,6 +14,8 @@ pub struct ForgeItem {
     pub repository: Repository,
     pub number: ItemNumber,
     pub title: String,
+    /// The login of whoever opened it.
+    pub author: String,
     pub kind: ItemKind,
 }
 
@@ -48,6 +50,16 @@ pub enum PullRequestState {
     Closed,
 }
 
+/// Which forges a number is looked up on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AskForge {
+    /// Those that are switched on.
+    #[default]
+    IfOn,
+    /// Also those that are switched off, for this one question. They stay off.
+    Once,
+}
+
 /// What review knows of a number in one repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LookedUp {
@@ -78,6 +90,7 @@ impl ForgeItem {
             repository: summary.repository.clone(),
             number,
             title: summary.title.clone(),
+            author: summary.author.clone(),
             kind: ItemKind::PullRequest {
                 state: match summary.draft {
                     true => PullRequestState::Draft,

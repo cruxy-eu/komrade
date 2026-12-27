@@ -8,6 +8,7 @@ use std::fmt::Write;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use super::answer::Author;
 use super::{Item, ItemKind, ItemState, NumberIn, RepositoryName};
 
 /// What is read of either kind.
@@ -15,10 +16,16 @@ const ITEM: &str = "fragment item on IssueOrPullRequest {
   __typename
   ... on Issue {
     title
+    author {
+      login
+    }
     state
   }
   ... on PullRequest {
     title
+    author {
+      login
+    }
     state
     isDraft
     headRefName
@@ -69,11 +76,13 @@ pub(super) struct InRepository {
 enum Node {
     Issue {
         title: String,
+        author: Option<Author>,
         state: ItemState,
     },
     #[serde(rename_all = "camelCase")]
     PullRequest {
         title: String,
+        author: Option<Author>,
         state: ItemState,
         is_draft: bool,
         head_ref_name: String,
@@ -104,13 +113,19 @@ pub(super) fn found(repositories: &[RepositoryName], mut data: Data) -> Vec<Numb
 
 fn item(node: Node) -> Item {
     match node {
-        Node::Issue { title, state } => Item {
+        Node::Issue {
             title,
+            author,
+            state,
+        } => Item {
+            title,
+            author: Author::login_of(author),
             state,
             kind: ItemKind::Issue,
         },
         Node::PullRequest {
             title,
+            author,
             state,
             is_draft,
             head_ref_name,
@@ -118,6 +133,7 @@ fn item(node: Node) -> Item {
             is_cross_repository,
         } => Item {
             title,
+            author: Author::login_of(author),
             state,
             kind: ItemKind::PullRequest {
                 draft: is_draft,
@@ -163,10 +179,10 @@ mod tests {
         let repositories = ["widgets", "gizmos", "gadgets", "secrets"].map(repository);
         let data: Data = serde_json::from_value(json!({
             "repository0": { "issueOrPullRequest": {
-                "__typename": "Issue", "title": "metrics are off", "state": "OPEN",
+                "__typename": "Issue", "title": "metrics are off", "author": { "login": "ada" }, "state": "OPEN",
             } },
             "repository1": { "issueOrPullRequest": {
-                "__typename": "PullRequest", "title": "feat: metrics", "state": "MERGED", "isDraft": false,
+                "__typename": "PullRequest", "title": "feat: metrics", "author": null, "state": "MERGED", "isDraft": false,
                 "headRefName": "feat/metrics", "baseRefName": "main", "isCrossRepository": true,
             } },
             "repository2": { "issueOrPullRequest": null },
@@ -182,6 +198,7 @@ mod tests {
                     repository: widgets,
                     item: Item {
                         title: "metrics are off".into(),
+                        author: "ada".into(),
                         state: ItemState::Open,
                         kind: ItemKind::Issue,
                     },
@@ -190,6 +207,7 @@ mod tests {
                     repository: gizmos,
                     item: Item {
                         title: "feat: metrics".into(),
+                        author: "ghost".into(),
                         state: ItemState::Merged,
                         kind: ItemKind::PullRequest {
                             draft: false,

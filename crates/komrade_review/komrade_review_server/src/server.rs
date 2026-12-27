@@ -13,10 +13,10 @@ use komrade_control_server::{
 };
 use komrade_kernel::{ItemNumber, Repository, RepositoryCode};
 use komrade_review::{
-    Answer, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, FeedError, FeedNews,
-    FetchError, FetchFrom, ForgeHost, ForgeSwitch, HeadToFetch, Input, KnownPullRequestsStore,
-    LookedUp, MarkError, MergedAt, MergedBranch, Output, PullRequestFeed, Request, RequestId,
-    Review, ReviewConfig, ReviewEvent, ReviewStores, SinceMark, SourceId,
+    Answer, AskForge, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, FeedError,
+    FeedNews, FetchError, FetchFrom, ForgeHost, ForgeSwitch, HeadToFetch, Input,
+    KnownPullRequestsStore, LookedUp, MarkError, MergedAt, MergedBranch, Output, PullRequestFeed,
+    Request, RequestId, Review, ReviewConfig, ReviewEvent, ReviewStores, SinceMark, SourceId,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
@@ -87,6 +87,7 @@ enum Message {
     LookUp(
         ItemNumber,
         BTreeSet<Repository>,
+        AskForge,
         oneshot::Sender<BTreeMap<Repository, LookedUp>>,
     ),
 }
@@ -271,9 +272,10 @@ impl ReviewServer {
         &self,
         number: ItemNumber,
         repositories: BTreeSet<Repository>,
+        ask: AskForge,
     ) -> Option<BTreeMap<Repository, LookedUp>> {
         let (answer, answered) = oneshot::channel();
-        self.send(Message::LookUp(number, repositories, answer));
+        self.send(Message::LookUp(number, repositories, ask, answer));
         answered.await.ok()
     }
 
@@ -555,13 +557,14 @@ impl<C: ReviewContext> Task<C> {
                     self.merged_at_pending.insert(id, answer);
                     Input::MergedAtAsked { id, change, commit }
                 }
-                Message::LookUp(number, repositories, answer) => {
+                Message::LookUp(number, repositories, ask, answer) => {
                     let id = self.next_request_id();
                     self.look_ups_pending.insert(id, answer);
                     Input::LookUpAsked {
                         id,
                         number,
                         repositories,
+                        ask,
                     }
                 }
                 Message::InboxSnapshot(unread, answer) => {

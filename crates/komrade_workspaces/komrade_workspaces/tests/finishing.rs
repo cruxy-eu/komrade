@@ -129,6 +129,7 @@ fn starts(kept: &[Workspace]) -> Workspaces {
 /// `kp`, with its `directory` on this machine.
 fn kp_in(directory: Option<&str>) -> HubProject {
     HubProject {
+        codes: BTreeMap::new(),
         name: kp(),
         aliases: BTreeSet::new(),
         directory: directory.map(Into::into),
@@ -827,6 +828,7 @@ fn a_workspace_with_another_repository_in_it_stays_while_a_project_is_not_loaded
     let ends = |loaded: Option<Input>, at: WorkAt| {
         let mut hub = hub_of_links();
         let of_docs = HubProject {
+            codes: BTreeMap::new(),
             name: docs(),
             ..kp_in(Some("/work"))
         };
@@ -1480,6 +1482,7 @@ fn a_forced_removal_that_was_cut_off_is_not_my_word_that_what_is_missing_is_gone
 /// `kp` is asked for a workspace on the platform, which it names.
 fn start(hub: &mut Workspaces) -> Vec<Output> {
     let projects = vec![HubProject {
+        codes: BTreeMap::new(),
         repositories: BTreeSet::from([PLATFORM.parse().expect("a repository")]),
         ..kp_in(Some("/git/kp"))
     }];

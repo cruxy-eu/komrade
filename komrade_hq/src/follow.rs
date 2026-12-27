@@ -166,8 +166,9 @@ async fn serve(
         tokio::spawn(async move {
             let input = coming.await;
             let _ = arrived.unbounded_send((input, chrono::Utc::now()));
-        });
+        })
     };
+    let mut proposing: Option<JoinHandle<()>> = None;
     let mut following: Option<JoinHandle<()>> = None;
     let mut following_sessions: Option<JoinHandle<()>> = None;
     let mut following_fleet: Option<JoinHandle<()>> = None;
@@ -313,15 +314,19 @@ async fn serve(
                 propose,
                 after,
             } => {
+                // The dialog waits for the last one alone, and one that was not asked yet is not to reach a forge.
+                if let Some(before) = proposing.take() {
+                    before.abort();
+                }
                 let starting = starting.clone();
-                answer(
+                proposing = Some(answer(
                     async move {
                         tokio::time::sleep(after).await;
                         let answer = starting.proposals(propose).await;
                         Input::Proposals { question, answer }
                     }
                     .boxed(),
-                );
+                ));
             }
             Effect::StartWorkspace {
                 question,

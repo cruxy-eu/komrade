@@ -28,7 +28,7 @@ use crate::repo_codes::RepoCodesFile;
 use crate::sessions::MachineSessions;
 use crate::upkeep;
 use crate::workspaces::{
-    MergesInReview, ServedSessions, SessionsInWorkspaces, WorkspacesInProjects, first_session,
+    ForgesInReview, ServedSessions, SessionsInWorkspaces, WorkspacesInProjects, first_session,
     hub_projects, places,
 };
 
@@ -237,7 +237,7 @@ impl Control {
             let (workspaces, events) = WorkspacesServer::start(
                 context,
                 SessionsInWorkspaces(Arc::clone(&self.mounted)),
-                MergesInReview(self.mounted.review.get().cloned()),
+                ForgesInReview(self.mounted.review.get().cloned()),
                 outside,
                 directory.this_machine().clone(),
                 hub_projects(&directory),
@@ -2057,7 +2057,7 @@ pub(crate) mod tests {
             commit: HEAD.to_owned(),
         };
 
-        let merged = MergesInReview(None).merged_at(&branch).await;
+        let merged = ForgesInReview(None).merged_at(&branch).await;
 
         assert_eq!(merged, MergedAt::NoForge);
     }

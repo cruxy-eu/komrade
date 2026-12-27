@@ -3,10 +3,11 @@
 use gpui::{Div, ElementId, Entity, FontWeight, SharedString, Stateful, div, prelude::*, px};
 use gpui_component::input::{Input, InputState};
 use gpui_component::tooltip::Tooltip;
+use komrade_hq_shell::words;
 use komrade_hq_theme::bits::letter_mark;
 use komrade_hq_theme::{Icon, Theme};
 
-use super::{Run, StartPane, menu, runs};
+use super::{Around, Run, StartPane, menu, runs};
 use crate::menu::MenuOf;
 use crate::state::{Field, StartCommand};
 use crate::view::{
@@ -27,12 +28,21 @@ pub(super) fn icon(symbol: Symbol) -> Icon {
         Symbol::Name => Icon::Text,
         Symbol::Folder => Icon::Folder,
         Symbol::Branch | Symbol::Workspace => Icon::Branch,
+        Symbol::PullRequest => Icon::PullRequest,
+        Symbol::Issue => Icon::Issue,
+        Symbol::Alert => Icon::Alert,
         Symbol::Shell => Icon::Session,
         Symbol::Nothing => Icon::NoChecks,
     }
 }
 
-pub(super) fn form(pane: &StartPane, form: &FormView, theme: &Theme, run: &Run) -> Div {
+pub(super) fn form(
+    pane: &StartPane,
+    form: &FormView,
+    around: Around,
+    theme: &Theme,
+    run: &Run,
+) -> Div {
     let place = labelled("Project", theme)
         .child(project(form, theme, run))
         .children(menu::under_the_project(pane, form, theme, run));
@@ -48,7 +58,7 @@ pub(super) fn form(pane: &StartPane, form: &FormView, theme: &Theme, run: &Run) 
         .flex_col()
         .child(place)
         .child(start_from(pane, form, theme, run))
-        .child(results(form, theme, run))
+        .child(results(form, around, theme, run))
         .child(
             labelled("First session", theme)
                 .child(session(form, theme, run))
@@ -203,14 +213,8 @@ fn base(form: &FormView, theme: &Theme, run: &Run) -> Stateful<Div> {
     match &form.base {
         BaseView::Reading => line,
         BaseView::NotKnown => line.text_color(theme.faint).child("not known"),
-        BaseView::AsItIs => line
-            .text_color(theme.faint)
-            .font_family(theme.mono.clone())
-            .text_size(theme.small_size)
-            .tooltip(|window, cx| {
-                Tooltip::new("A branch that exists is checked out as it is").build(window, cx)
-            })
-            .child("as it is"),
+        BaseView::AsItIs => decided(line, "as it is".to_owned(), theme),
+        BaseView::GoesInto(base) => decided(line, format!("into {base}"), theme),
         BaseView::Chosen(base) => line
             .cursor_pointer()
             .text_color(theme.text_2)
@@ -224,7 +228,18 @@ fn base(form: &FormView, theme: &Theme, run: &Run) -> Stateful<Div> {
     }
 }
 
-fn results(form: &FormView, theme: &Theme, run: &Run) -> Div {
+/// What a branch that is there starts from, which I cannot choose.
+fn decided(line: Stateful<Div>, words: String, theme: &Theme) -> Stateful<Div> {
+    line.text_color(theme.faint)
+        .font_family(theme.mono.clone())
+        .text_size(theme.small_size)
+        .tooltip(|window, cx| {
+            Tooltip::new("A branch that exists is checked out as it is").build(window, cx)
+        })
+        .child(words)
+}
+
+fn results(form: &FormView, around: Around, theme: &Theme, run: &Run) -> Div {
     let quiet =
         |words: SharedString, colour| div().px(px(12.)).py(px(9.)).text_color(colour).child(words);
     let lines = form.results.lines.iter().enumerate();
@@ -234,20 +249,55 @@ fn results(form: &FormView, theme: &Theme, run: &Run) -> Div {
         .pb(px(18.))
         .children(
             form.results
-                .note
+                .which_one
                 .as_ref()
-                .map(|it| quiet(it.clone().into(), theme.muted)),
+                .map(|it| quiet(it.clone().into(), theme.faint).pb(px(2.))),
         )
         .children(
             form.results
                 .hint
                 .map(|it| quiet(it.into(), theme.faint).line_height(gpui::relative(1.7))),
         )
-        .children(lines.map(|(at, line)| result(at, line, theme, run)))
+        .children(lines.map(|(at, line)| result(at, line, around, theme, run)))
+        .children(
+            form.results
+                .note
+                .as_ref()
+                .map(|it| quiet(it.clone().into(), theme.muted)),
+        )
         .children(form.makes.as_ref().map(|it| makes(it, theme)))
 }
 
-fn result(at: usize, line: &ResultLine, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
+fn result(
+    at: usize,
+    line: &ResultLine,
+    around: Around,
+    theme: &Theme,
+    run: &Run,
+) -> impl IntoElement + use<> {
+    let under = match line.as_of {
+        Some(at) => {
+            let moment = words::moment(at, around.now, around.zone);
+            format!("{}, as of {moment}", line.under)
+        }
+        None => line.under.clone(),
+    };
+    let hover = theme.hover;
+    let ask_once = line.asks_once.map(|label| {
+        div()
+            .id("ask-once")
+            .flex_none()
+            .mr(px(-9.))
+            .px(px(9.))
+            .py(px(4.))
+            .rounded(px(6.))
+            .cursor_pointer()
+            .text_color(theme.accent_text)
+            .hover(move |style| style.bg(hover))
+            .on_click(runs(run, StartCommand::AskOnce))
+            .child(label)
+    });
+    let why = line.why.clone();
     div()
         .id(("result", at))
         .flex()
@@ -256,9 +306,14 @@ fn result(at: usize, line: &ResultLine, theme: &Theme, run: &Run) -> impl IntoEl
         .px(px(12.))
         .py(px(8.))
         .rounded(px(8.))
-        .cursor_pointer()
         .when(line.is_chosen, |this| this.bg(theme.accent_soft))
-        .on_click(runs(run, StartCommand::ChooseProposal { at }))
+        .when(!line.is_dull, |this| {
+            this.cursor_pointer()
+                .on_click(runs(run, StartCommand::ChooseProposal { at }))
+        })
+        .when_some(why, |this, why| {
+            this.tooltip(move |window, cx| Tooltip::new(why.clone()).build(window, cx))
+        })
         .child(icon(line.symbol).in_colour(theme.muted))
         .child(
             div()
@@ -270,9 +325,10 @@ fn result(at: usize, line: &ResultLine, theme: &Theme, run: &Run) -> impl IntoEl
                         .truncate()
                         .text_size(theme.small_size)
                         .text_color(theme.muted)
-                        .child(line.under.clone()),
+                        .child(under),
                 ),
         )
+        .children(ask_once)
 }
 
 fn makes(made: &MadeView, theme: &Theme) -> Div {

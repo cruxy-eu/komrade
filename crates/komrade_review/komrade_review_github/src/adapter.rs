@@ -549,6 +549,7 @@ mod tests {
                     repository: repository.clone(),
                     item: komrade_github::Item {
                         title: "the tail stops".into(),
+                        author: "ada".into(),
                         state: komrade_github::ItemState::Closed,
                         kind: komrade_github::ItemKind::Issue,
                     },
@@ -575,6 +576,7 @@ mod tests {
             repository: widgets.clone(),
             number,
             title: "the tail stops".into(),
+            author: "ada".into(),
             kind: komrade_review::ItemKind::Issue {
                 state: komrade_review::IssueState::Closed,
             },

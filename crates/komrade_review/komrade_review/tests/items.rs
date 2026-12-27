@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use common::{DEFAULT_BRANCH, Scene};
 use komrade_kernel::{ItemNumber, Repository};
 use komrade_review::{
-    FeedError, ForgeItem, ForgeSwitch, Input, IssueState, ItemKind, LookedUp, Output,
+    AskForge, FeedError, ForgeItem, ForgeSwitch, Input, IssueState, ItemKind, LookedUp, Output,
     PullRequestState, RequestId, Review,
 };
 
@@ -34,6 +34,7 @@ fn asked(asked: u64, repositories: &[Repository]) -> Input {
         id: ID,
         number: number(asked),
         repositories: repositories.iter().cloned().collect(),
+        ask: AskForge::IfOn,
     }
 }
 
@@ -61,6 +62,7 @@ fn issue(repository: Repository, of: u64) -> ForgeItem {
         repository,
         number: number(of),
         title: "the tail stops".into(),
+        author: "ada".into(),
         kind: ItemKind::Issue {
             state: IssueState::Open,
         },
@@ -75,6 +77,7 @@ fn known(scene: &Scene) -> LookedUp {
             repository: open.repository,
             number: number(1),
             title: open.title,
+            author: open.author,
             kind: ItemKind::PullRequest {
                 state: PullRequestState::Open,
                 head: open.head,
@@ -145,6 +148,21 @@ fn a_forge_that_is_off_is_asked_nothing_and_an_open_pull_request_is_said_as_it_w
     let error = FeedError::SwitchedOff;
     let not_answered = LookedUp::NotAnswered { error };
     assert_eq!(other, said([(scene.widgets(), not_answered)]));
+
+    let once = Input::LookUpAsked {
+        id: ID,
+        number: number(2),
+        repositories: [scene.widgets()].into(),
+        ask: AskForge::Once,
+    };
+    let question = review.handle(once, scene.at(4));
+    assert!(
+        matches!(question.as_slice(), [Output::AskItems { .. }]),
+        "{question:?}"
+    );
+    let after = review.handle(Input::BringUpToDate, scene.at(5));
+    let asks = |it: &Output| matches!(it, Output::AskNow { .. } | Output::FeedWorks { .. });
+    assert!(!after.iter().any(asks), "it stays off: {after:?}");
 }
 
 #[test]

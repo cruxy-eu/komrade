@@ -8,10 +8,10 @@ use komrade_kernel::{BranchName, ProjectName, RemoteUrl, WorkspaceAddress};
 
 use crate::contracts::{
     BranchOfMade, BranchStart, BuildDirectoriesError, BuildDirectory, Checkouts, Cleaned,
-    FindOutsideError, HeadAt, KeptWorkspaces, LeftBehind, MadeWorktree, MakeCloneError,
-    MakeWorktreeError, OutsideProjects, ReadTakenError, ReadWorktreeError, RemoveWorktreeError,
-    Standing, TakeBackError, Taken, UnreadableWorkspace, WorkAt, WorkToLose, WorkspaceStore,
-    WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
+    FetchBranchError, FindOutsideError, HeadAt, KeptWorkspaces, LeftBehind, MadeWorktree,
+    MakeCloneError, MakeWorktreeError, OutsideProjects, ReadTakenError, ReadWorktreeError,
+    RemoveWorktreeError, Standing, TakeBackError, Taken, UnreadableWorkspace, WorkAt, WorkToLose,
+    WorkspaceStore, WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
 };
 use crate::discovered::{FoundCheckouts, FoundWorktree, OutsideWorktree, WorktreeKind};
 use crate::workspace::Workspace;
@@ -271,6 +271,10 @@ impl Checkouts for MemoryCheckouts {
             kind: WorktreeKind::Clone,
         });
         Ok(branch)
+    }
+
+    async fn fetch_branch(&self, _: &Path, _: &BranchName) -> Result<(), FetchBranchError> {
+        Ok(())
     }
 
     async fn make(&self, worktree: &WorktreeToMake) -> Result<MadeWorktree, MakeWorktreeError> {

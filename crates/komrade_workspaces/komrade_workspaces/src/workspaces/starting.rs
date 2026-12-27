@@ -6,8 +6,8 @@ use std::mem;
 use std::path::{Path, PathBuf};
 
 use komrade_kernel::{
-    BranchName, BranchNameError, FolderName, MachineName, NamedRepository, ProjectName, RemoteUrl,
-    Repository, WorkspaceAddress, WorkspaceName,
+    BranchName, BranchNameError, FolderName, ItemNumber, ItemReferenceError, MachineName,
+    NamedRepository, ProjectName, RemoteUrl, Repository, WorkspaceAddress, WorkspaceName,
 };
 
 use super::adding::not_made;
@@ -16,8 +16,8 @@ use super::{
     WorkspacesEvent, not_started, owner_of,
 };
 use crate::contracts::{
-    AtPath, BranchStart, IfOneFails, MakeCloneError, MakeWorktreeError, ReadTakenError, Taken,
-    WorkspaceStoreError, WorktreeToMake, WorktreesNotMade,
+    AtPath, BranchStart, FetchBranchError, IfOneFails, MakeCloneError, MakeWorktreeError,
+    ReadTakenError, Taken, WorkspaceStoreError, WorktreeToMake, WorktreesNotMade,
 };
 use crate::discovered::{self, FoundWorktree, WorktreeKind};
 use crate::workspace::{
@@ -107,9 +107,50 @@ pub enum StartWorkspaceError {
     NoBranch { branch: BranchName },
     #[error("there is a branch `{branch}` already")]
     BranchTaken { branch: BranchName },
-    /// Only a proposal is refused so: a prompt may hold either.
-    #[error("numbers and links are not read yet: type a name or a branch")]
-    NumberOrLink,
+    /// The clones had no branch that was asked for, and it could not be fetched.
+    #[error("the branch `{branch}` is not on this machine, and could not be fetched: {error}")]
+    NotFetched {
+        branch: BranchName,
+        error: FetchBranchError,
+    },
+    /// Only a proposal is refused so, and so are the next ones: a prompt may hold anything.
+    #[error("{error}")]
+    NoReference { error: ItemReferenceError },
+    #[error(
+        "no repository of the project `{project}` is called `{called}`, and none has that code"
+    )]
+    NoRepositoryCalled {
+        called: String,
+        project: ProjectName,
+    },
+    #[error("`{repository}` is a repository of the project `{project}`")]
+    OfOtherProject {
+        repository: Repository,
+        project: ProjectName,
+    },
+    #[error("no project has {}/{}: add it to one first", repository.owner(), repository.name())]
+    OfNoProject { repository: Repository },
+    #[error("there is no #{number} in {}", one_of(repositories))]
+    NoItem {
+        number: ItemNumber,
+        repositories: Vec<Repository>,
+    },
+    #[error("#{number} could not be looked up: {reason}")]
+    NotLookedUp { number: ItemNumber, reason: String },
+    #[error("#{number} is not known here: {host} is switched off")]
+    ForgeSwitchedOff { number: ItemNumber, host: String },
+    #[error("komrade knows no forge that `{repository}` is on")]
+    NoForge { repository: Repository },
+    /// Its branch is in a repository that no project names.
+    #[error(
+        "#{number} comes from a fork: its branch is in another repository, and komrade does not check that out"
+    )]
+    FromFork { number: ItemNumber },
+    #[error("#{number} is on its own branch, `{branch}`, and on no other")]
+    HasItsBranch {
+        number: ItemNumber,
+        branch: BranchName,
+    },
     /// Only a proposal is refused so: a prompt is made into a branch.
     #[error("{error}")]
     NoBranchName { error: BranchNameError },
@@ -161,6 +202,16 @@ pub(super) struct Starting {
     folder: PathBuf,
     checkouts: Vec<Checkout>,
     parent: Option<WorkspaceAddress>,
+}
+
+/// `repositories` by their names: `gizmos, gadgets or widgets`.
+fn one_of(repositories: &[Repository]) -> String {
+    let names: Vec<&str> = repositories.iter().map(Repository::name).collect();
+    match names.split_last() {
+        Some((last, [])) => (*last).to_owned(),
+        Some((last, names)) => format!("{} or {last}", names.join(", ")),
+        None => "any repository".to_owned(),
+    }
 }
 
 /// What a new workspace is to be called, before it is known what is taken.
@@ -221,6 +272,21 @@ pub(super) struct Making {
     /// The `origin` of each worktree.
     pub(super) origins: Vec<RemoteUrl>,
     pub(super) if_one_fails: IfOneFails,
+}
+
+impl Starting {
+    /// The branch that is to be checked out, and the clones that lack it in the repositories that I named.
+    fn to_fetch(&self, taken: &Taken) -> Option<(BranchName, Vec<PathBuf>)> {
+        let branch = self.wanted.branch.existing()?;
+        let has = |clone: &PathBuf| {
+            let branches = taken.branches.get(clone);
+            branches.is_some_and(|branches| branches.contains(branch))
+        };
+        let clones = self.checkouts.iter().map(|checkout| &checkout.clone);
+        let lacking: Vec<PathBuf> = clones.filter(|clone| !has(clone)).cloned().collect();
+        let is_named = !self.asked.repositories.is_empty();
+        (is_named && !lacking.is_empty()).then(|| (branch.clone(), lacking))
+    }
 }
 
 impl WantedBranch {
@@ -374,9 +440,19 @@ impl Workspaces {
             return vec![self.proposed(id, proposing, taken)];
         }
         let making = match self.take_step(id) {
-            Some(Step::Naming(starting)) => taken
-                .map_err(|error| StartWorkspaceError::NotRead { error })
-                .and_then(|taken| self.placed_among(starting, &taken)),
+            Some(Step::Naming(starting)) => {
+                let was_fetched = self.was_fetched.remove(&id);
+                match taken {
+                    Ok(taken) => {
+                        if !was_fetched && let Some((branch, clones)) = starting.to_fetch(&taken) {
+                            self.fetching.insert(id, starting.asked);
+                            return vec![Output::FetchBranch { id, clones, branch }];
+                        }
+                        self.placed_among(starting, &taken)
+                    }
+                    Err(error) => Err(StartWorkspaceError::NotRead { error }),
+                }
+            }
             Some(Step::Joining(joining)) => return self.joined_among(id, *joining, taken),
             Some(Step::Resuming(resuming)) => {
                 let workspace = resuming.workspace.clone();
@@ -398,6 +474,29 @@ impl Workspaces {
             }
             Err(error) => not_started(id, error),
         }]
+    }
+
+    /// The branch that the request `id` checks out was fetched, or could not be.
+    pub(super) fn branch_fetched(
+        &mut self,
+        id: RequestId,
+        fetched: Result<(), FetchBranchError>,
+    ) -> Vec<Output> {
+        let Some(asked) = self.fetching.remove(&id) else {
+            return Vec::new();
+        };
+        if let Err(error) = fetched
+            && let Some(StartOn::New { branch } | StartOn::Existing { branch }) = asked.branch
+        {
+            return vec![not_started(
+                id,
+                StartWorkspaceError::NotFetched { branch, error },
+            )];
+        }
+        // Much may have changed since it was asked, so it is looked at anew.
+        self.was_fetched.insert(id);
+        self.waiting.push_back((id, Request::Start(asked)));
+        Vec::new()
     }
 
     /// The workspace of `making` was kept.

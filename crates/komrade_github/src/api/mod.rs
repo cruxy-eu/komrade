@@ -62,6 +62,8 @@ pub enum NumberIn {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
     pub title: String,
+    /// The login of whoever opened it.
+    pub author: String,
     pub state: ItemState,
     pub kind: ItemKind,
 }

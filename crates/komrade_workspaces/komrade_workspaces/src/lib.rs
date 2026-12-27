@@ -11,6 +11,7 @@
 //! | [`Request`], [`Answer`] | What a client asks, and what it is answered. |
 //! | [`StartWorkspace`], [`BranchNaming`] | A workspace that is asked for, and how its branch is named after its prompt. |
 //! | [`ProposeWorkspace`], [`Proposal`] | What a few words may be, before anything is made: a new workspace, or one, a worktree or a branch that is there. |
+//! | [`ForgeItem`], [`ForgeItems`] | A pull request or an issue that one may start from, and the contract that looks it up by its number. |
 //! | [`WorkspacesEvent`] | What happened to a workspace, for the composition root to route. |
 //! | [`Tree`] | Everything that is known of them, whole: stated each time it is another one. |
 //! | [`FoundWorktree`], [`Discovered`] | A worktree on this machine, and one below the directory of a project that no workspace has. |
@@ -30,6 +31,7 @@
 
 mod contracts;
 mod discovered;
+mod item;
 #[cfg(feature = "memory")]
 mod memory;
 mod naming;
@@ -42,17 +44,18 @@ pub use kibernetika_apimachinery::{Finalizer, ObjectMeta};
 
 pub use contracts::{
     AtPath, BranchAt, BranchOfMade, BranchStart, BuildDirectoriesError, BuildDirectory, Caller,
-    Checkouts, Cleaned, EnrollError, FindOutsideError, HeadAt, IfOneFails, IfWorkIsLost,
-    KeptWorkspaces, LeftBehind, Lobby, MadeWorktree, MakeCloneError, MakeWorktreeError, MergedAt,
-    Merges, Nested, Occupant, Occupants, OutsideProjects, Premises, ReadOccupantsError,
-    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Standing, TakeBackError, Taken,
-    UnreadableWorkspace, VacateError, WorkAt, WorkToLose, WorkspaceStore, WorkspaceStoreError,
-    WorkspaceStores, WorktreeToMake, WorktreesNotMade,
+    Checkouts, Cleaned, EnrollError, FetchBranchError, FindOutsideError, HeadAt, IfOneFails,
+    IfWorkIsLost, KeptWorkspaces, LeftBehind, Lobby, MadeWorktree, MakeCloneError,
+    MakeWorktreeError, MergedAt, Merges, Nested, Occupant, Occupants, OutsideProjects, Premises,
+    ReadOccupantsError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Standing,
+    TakeBackError, Taken, UnreadableWorkspace, VacateError, WorkAt, WorkToLose, WorkspaceStore,
+    WorkspaceStoreError, WorkspaceStores, WorktreeToMake, WorktreesNotMade,
 };
 pub use discovered::{
     Discovered, FoundBareClone, FoundCheckouts, FoundWorktree, InConfiguredProject,
     OutsideWorktree, WorktreeKind,
 };
+pub use item::{AskForge, ForgeItem, ForgeItems, IssueState, ItemKind, LookedUp, PullRequestState};
 #[cfg(feature = "memory")]
 pub use memory::{MemoryCheckouts, MemoryOutside, MemoryWorkspaceStore, MemoryWorkspaceStores};
 pub use naming::{BranchNaming, PromptWords};

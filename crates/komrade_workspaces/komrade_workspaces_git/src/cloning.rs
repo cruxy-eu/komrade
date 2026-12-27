@@ -1,4 +1,4 @@
-//! Making a clone: next to where it goes, and there only once it is whole.
+//! Making a clone, next to where it goes, and there only once it is whole, and fetching one branch into a clone.
 
 use std::io::ErrorKind;
 use std::path::Path;
@@ -7,7 +7,8 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use komrade_git::command::run_git_at;
-use komrade_workspaces::MakeCloneError;
+use komrade_kernel::BranchName;
+use komrade_workspaces::{FetchBranchError, MakeCloneError};
 use rustix::process::{Pid, Signal, kill_process_group};
 use tokio::process::Command;
 use tokio::time::timeout;
@@ -36,6 +37,33 @@ pub(crate) async fn clone(url: &str, path: &Path) -> Result<(), MakeCloneError> 
         tracing::warn!(%reason, path = %left.display(), "what is left of a clone could not be removed");
     }
     made
+}
+
+/// Fetches `branch` from the `origin` of the clone at `clone`, and changes nothing else in it.
+pub(crate) async fn fetch(clone: &Path, branch: &BranchName) -> Result<(), FetchBranchError> {
+    let not_fetched = |reason: &str| FetchBranchError {
+        reason: in_one_line(reason),
+    };
+    let at = clone.to_owned();
+    let configured = blocking(move || Configured::of(&at)).await;
+    let configured = configured.map_err(|reason| not_fetched(&reason))?;
+    let mut git = git_that_never_asks(Settings::of(configured).await);
+    git.arg("-C").arg(clone).args([
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--no-recurse-submodules",
+        "--no-auto-maintenance",
+        "origin",
+        &format!("+refs/heads/{branch}:refs/remotes/origin/{branch}"),
+    ]);
+    let output = git.output().await;
+    let output = output.map_err(|error| not_fetched(&error.to_string()))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(not_fetched(&String::from_utf8_lossy(&output.stderr)))
 }
 
 /// Clones `url` in `partial`, and moves that to `path`.
@@ -80,14 +108,20 @@ fn not_cloned(url: &str, reason: impl ToString) -> MakeCloneError {
 
 /// The command that clones `url` to `partial` and cannot ask for anything.
 fn git_clone(url: &str, partial: &Path, settings: Settings) -> Command {
+    let mut git = git_that_never_asks(settings);
+    // The user may have git call it otherwise, and the repository of a clone is read from its `origin`.
+    git.args(["clone", "--quiet", "--origin", "origin", "--", url])
+        .arg(partial);
+    git
+}
+
+/// Git with `settings`, before it is told what to do, which cannot ask for anything.
+fn git_that_never_asks(settings: Settings) -> Command {
     let mut git = Command::new("git");
     for setting in settings.git {
         git.args(["-c", &setting]);
     }
-    // The user may have git call it otherwise, and the repository of a clone is read from its `origin`.
-    git.args(["clone", "--quiet", "--origin", "origin", "--", url])
-        .arg(partial)
-        .stdin(Stdio::null())
+    git.stdin(Stdio::null())
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_ASKPASS", "")
         .env("GCM_INTERACTIVE", "never")
@@ -155,6 +189,11 @@ impl Settings {
     async fn read(directory: &Path, url: &str) -> Result<Self, String> {
         let (at, from) = (directory.to_owned(), url.to_owned());
         let configured = blocking(move || Configured::read(&at, &from)).await?;
+        Ok(Self::of(configured).await)
+    }
+
+    /// Those for a repository where the user's own configuration says what is `configured`.
+    async fn of(configured: Configured) -> Self {
         let ssh = match (configured.ssh, ssh_destination(&configured.reached)) {
             (Some(command), Some(destination)) => {
                 let settings = ssh_settings(&command, &destination, SETTINGS_WITHIN).await;
@@ -170,7 +209,7 @@ impl Settings {
                 format!("http.lowSpeedTime={SILENCE}"),
             ]
         };
-        Ok(Self { ssh, git })
+        Self { ssh, git }
     }
 }
 
@@ -181,6 +220,12 @@ impl Configured {
         std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
         git(&["init", "--quiet"])?;
         git(&["config", "remote.origin.url", url])?;
+        Self::of(directory)
+    }
+
+    /// What it says of the `origin` of the repository at `directory`.
+    fn of(directory: &Path) -> Result<Self, String> {
+        let git = |args: &[&str]| run_git_at(directory, args).map_err(|error| error.to_string());
         // It asks no host for this.
         let reached = git(&["ls-remote", "--get-url", "origin"])?;
 
@@ -356,6 +401,40 @@ mod tests {
         let head = |path: &Path| run_git_at(path, &["rev-parse", "HEAD"]).expect("a commit");
         assert_eq!(head(&project.join("docs")), head(Path::new(&origin)));
         assert_eq!(fs::read_dir(&project).expect("read").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn one_branch_is_fetched_and_the_branches_of_the_clone_stay() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let origin = origin(root.path());
+        let docs = root.path().join("docs");
+        clone(&origin, &docs).await.expect("cloned");
+        for branch in ["fix/uploads", "other"] {
+            run_git_at(Path::new(&origin), &["branch", branch]).expect("git runs");
+        }
+        let refs = || {
+            let format = "--format=%(refname)";
+            run_git_at(
+                &docs,
+                &["for-each-ref", format, "refs/heads", "refs/remotes"],
+            )
+            .expect("git runs")
+        };
+        let before = refs();
+        let branch = |text: &str| BranchName::new(text).expect("a branch");
+
+        let gone = fetch(&docs, &branch("gone")).await;
+        let after_gone = refs();
+        fetch(&docs, &branch("fix/uploads")).await.expect("fetched");
+
+        assert!(gone.is_err_and(|error| !error.reason.is_empty()));
+        assert_eq!(after_gone, before);
+        let new: Vec<_> = refs()
+            .lines()
+            .filter(|line| !before.lines().any(|known| known == *line))
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(new, ["refs/remotes/origin/fix/uploads"]);
     }
 
     #[tokio::test]

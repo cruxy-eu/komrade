@@ -53,6 +53,7 @@ pub(crate) fn item_in(
         repository: repository.clone(),
         number,
         title: item.title,
+        author: item.author,
         kind,
     };
     Some((repository, Some(item)))

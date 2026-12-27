@@ -6,14 +6,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use chrono::{DateTime, Utc};
 use komrade_kernel::{
-    BranchName, BranchNameError, FolderName, ProjectName, Repository, WorkspaceAddress,
-    WorkspaceName,
+    BranchName, BranchNameError, FolderName, ItemReference, ItemReferenceError, ProjectName,
+    Repository, WorkspaceAddress, WorkspaceName,
 };
 
 use super::starting::{Wanted, WantedBranch, WantedName, name_of_branch};
 use super::{Answer, Output, RequestId, StartWorkspace, StartWorkspaceError, Workspaces};
 use crate::contracts::{ReadTakenError, Standing, Taken};
+use crate::item::{AskForge, ForgeItem};
 use crate::naming::slugify;
 use crate::workspace::{Placement, Workspace};
 
@@ -26,7 +28,7 @@ pub struct ProposeWorkspace {
     pub project: ProjectName,
     /// The folder of the project that it would go in, from the top.
     pub folders: Vec<FolderName>,
-    /// What I typed: a name or a branch.
+    /// What I typed: a name, a branch, or the number of a pull request or an issue or a link to it.
     pub input: String,
     /// The name that I set myself.
     pub name: Option<WorkspaceName>,
@@ -35,11 +37,14 @@ pub struct ProposeWorkspace {
     /// The repositories it touches, as [`StartWorkspace::repositories`] says it.
     pub repositories: Vec<Repository>,
     pub base: Option<BranchName>,
+    /// Which forges a number or a link is looked up on.
+    pub ask: AskForge,
 }
 
 /// What a workspace that I think of is.
 ///
-/// The first two are what [`StartWorkspace`] makes when it is asked for just this name, branch and repositories.
+/// [`New`](Self::New) and [`Checkout`](Self::Checkout) are what [`StartWorkspace`] makes when it is asked for just this
+/// name, branch and repositories.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Proposal {
     /// A new workspace on a new branch.
@@ -57,6 +62,8 @@ pub enum Proposal {
         workspace: WorkspaceAddress,
         branch: BranchName,
         repositories: Vec<Repository>,
+        /// Those of them that this machine has to clone first.
+        to_clone: Vec<Repository>,
         /// How that branch stands in each of them.
         stands: Vec<BranchIn>,
     },
@@ -68,6 +75,20 @@ pub enum Proposal {
     },
     /// A worktree that is no workspace has the branch checked out: it may be adopted.
     CheckedOutAt { branch: BranchName, path: PathBuf },
+    /// What a pull request or an issue comes to, which I typed the number of. There is one of these for each repository
+    /// that has the number.
+    OfItem {
+        item: ForgeItem,
+        makes: Box<Proposal>,
+    },
+    /// A pull request or an issue that komrade starts no workspace from.
+    Refused {
+        item: ForgeItem,
+        error: Box<StartWorkspaceError>,
+    },
+    /// Why the number that I typed is no pull request and no issue, as far as is known. What follows it takes the number
+    /// as a name.
+    NoneFound { error: Box<StartWorkspaceError> },
 }
 
 /// A branch in one repository.
@@ -104,47 +125,71 @@ pub struct RepositoryBranches {
 /// What waits until it is known which names are taken.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Proposing {
-    /// With the branches that are compared with the ones of `origin`.
-    Workspace(ProposeWorkspace, Clones, BTreeSet<BranchName>),
+    /// With what it is about, and the branches that are compared with the ones of `origin`.
+    Workspace(Box<ProposeWorkspace>, About, Clones, BTreeSet<BranchName>),
     Branches(ListBranches, Clones),
 }
 
+/// What a workspace is proposed for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum About {
+    /// What I typed is a name or a branch.
+    Words,
+    /// I typed the number of these.
+    Items(Vec<ForgeItem>),
+    /// I typed a number that is nothing because of this, and that is taken as a name.
+    NoItem(StartWorkspaceError),
+}
+
 /// The clone of each repository of a project. None when this machine has none.
-type Clones = BTreeMap<Repository, Option<PathBuf>>;
+pub(super) type Clones = BTreeMap<Repository, Option<PathBuf>>;
 
 /// What I typed, as names.
-struct Read {
-    branch: BranchName,
-    name: Option<WorkspaceName>,
+pub(super) struct Read {
+    pub(super) branch: BranchName,
+    pub(super) name: Option<WorkspaceName>,
 }
 
 impl Workspaces {
-    pub(super) fn propose(&mut self, id: RequestId, asked: ProposeWorkspace) -> Output {
+    pub(super) fn propose(
+        &mut self,
+        id: RequestId,
+        asked: ProposeWorkspace,
+        now: DateTime<Utc>,
+    ) -> Output {
         let says_nothing =
             asked.input.trim().is_empty() && asked.name.is_none() && asked.branch.is_none();
         if says_nothing {
             return proposed(id, Ok(Vec::new()));
         }
-        if is_number_or_link(&asked.input) {
-            return proposed(id, Err(StartWorkspaceError::NumberOrLink));
+        match asked.input.parse::<ItemReference>() {
+            Ok(reference) => return self.propose_item(id, asked, reference, now),
+            Err(ItemReferenceError::NeitherNumberNorLink) => {}
+            Err(error) => {
+                return proposed(id, Err(StartWorkspaceError::NoReference { error }));
+            }
         }
         let typed = read(&asked).ok().map(|read| read.branch);
         let compare: BTreeSet<_> = typed.into_iter().chain(asked.base.clone()).collect();
-        self.read_for(id, asked, compare)
+        self.read_for(id, asked, About::Words, compare)
             .unwrap_or_else(|error| proposed(id, Err(error)))
     }
 
-    /// Asks for what is taken, and for how each branch of `compare` stands, to say what `asked` may mean.
-    fn read_for(
+    /// Asks for what is taken, and for how each branch of `compare` stands, to say what can be made of what `asked`
+    /// is `about`.
+    pub(super) fn read_for(
         &mut self,
         id: RequestId,
         asked: ProposeWorkspace,
+        about: About,
         compare: BTreeSet<BranchName>,
     ) -> Result<Output, StartWorkspaceError> {
         let (clones, output) =
             self.read_branches(id, &asked.project, &asked.folders, compare.clone())?;
-        self.proposing
-            .insert(id, Proposing::Workspace(asked, clones, compare));
+        self.proposing.insert(
+            id,
+            Proposing::Workspace(Box::new(asked), about, clones, compare),
+        );
         Ok(output)
     }
 
@@ -171,15 +216,25 @@ impl Workspaces {
     ) -> Output {
         let taken = taken.map_err(|error| StartWorkspaceError::NotRead { error });
         match proposing {
-            Proposing::Workspace(asked, clones, mut compared) => {
-                let proposals = taken.and_then(|taken| self.proposals(&asked, &clones, &taken));
+            Proposing::Workspace(asked, about, clones, mut compared) => {
+                let proposals = taken.and_then(|taken| match &about {
+                    About::Words => self.proposals(&asked, &clones, &taken),
+                    About::Items(items) => Ok(self.of_items(&asked, items, &clones, &taken)),
+                    About::NoItem(error) => {
+                        let error = Box::new(error.clone());
+                        let of_the_name = self.proposals(&asked, &clones, &taken);
+                        let of_the_name = of_the_name.unwrap_or_default();
+                        let why = [Proposal::NoneFound { error }];
+                        Ok(why.into_iter().chain(of_the_name).collect())
+                    }
+                });
                 let before = compared.len();
                 compared.extend(proposals.iter().flatten().filter_map(Proposal::checks_out));
                 if compared.len() == before {
                     return proposed(id, proposals);
                 }
                 // Which branches have my words in their names is known only now.
-                self.read_for(id, asked, compared)
+                self.read_for(id, *asked, about, compared)
                     .unwrap_or_else(|error| proposed(id, Err(error)))
             }
             Proposing::Branches(asked, clones) => Output::Answer {
@@ -243,7 +298,10 @@ impl Workspaces {
         });
         let on_branch = branches
             .get(&read.branch)
-            .map(|having| self.on_branch(asked, &read.branch, having, clones, taken))
+            .map(|having| {
+                let name = name_on(asked, &read.branch)?;
+                self.on_branch(asked, &read.branch, name, having, clones, taken)
+            })
             .transpose();
         let of_name = of_name
             .and_then(|address| workspaces.get(&address))
@@ -297,7 +355,9 @@ impl Workspaces {
             .iter()
             .filter(|(branch, _)| **branch != read.branch && is_meant(branch.as_str()))
             .filter_map(|(branch, having)| {
-                self.on_branch(asked, branch, having, clones, taken).ok()
+                let name = name_on(asked, branch).ok()?;
+                self.on_branch(asked, branch, name, having, clones, taken)
+                    .ok()
             });
         // With a name or a branch that I set, what else my words may mean is nothing I ask for.
         if asked.name.is_none() && asked.branch.is_none() {
@@ -316,11 +376,12 @@ impl Workspaces {
         }
     }
 
-    /// What there is to do with `branch`, which the repositories `having` have.
-    fn on_branch(
+    /// What there is to do with `branch`, which the repositories `having` have, in a workspace called `name`.
+    pub(super) fn on_branch(
         &self,
         asked: &ProposeWorkspace,
         branch: &BranchName,
+        name: WantedName,
         having: &[Repository],
         clones: &Clones,
         taken: &Taken,
@@ -340,26 +401,45 @@ impl Workspaces {
                 },
             });
         }
-        let name = asked.name.clone().map(WantedName::Chosen);
         let wanted = Wanted {
-            name: name
-                .or_else(|| name_of_branch(branch).map(WantedName::Proposed))
-                .ok_or(StartWorkspaceError::NoName)?,
+            name,
             branch: WantedBranch::Existing(branch.clone()),
         };
         let start = StartWorkspace {
             repositories: having.to_vec(),
             ..to_start(asked)
         };
-        let (starting, _) = self.prepared(&start, wanted)?;
-        let made = self.placed_among(starting, taken)?;
+        let (starting, missing) = self.prepared(&start, wanted)?;
+        let is_fetched = having.iter().all(|repository| {
+            let clone = clones.get(repository).and_then(Option::as_ref);
+            let branches = clone.and_then(|clone| taken.branches.get(clone));
+            branches.is_some_and(|branches| branches.contains(branch))
+        });
+        let made = if is_fetched {
+            self.placed_among(starting, taken)?
+        } else {
+            self.named(starting, taken)?
+        };
+        let to_clone: Vec<Repository> = missing
+            .values()
+            .map(|url| url.repository().clone())
+            .collect();
         let stands = made.worktrees.iter().zip(&made.workspace.repositories);
         let stands = stands
-            .filter_map(|(it, of)| branch_in(&of.repository, branch, &it.clone, taken))
+            .filter(|(_, of)| !to_clone.contains(&of.repository))
+            .filter_map(|(it, of)| match is_fetched {
+                true => branch_in(&of.repository, branch, &it.clone, taken),
+                false => Some(BranchIn {
+                    repository: of.repository.clone(),
+                    branch: branch.clone(),
+                    standing: Standing::NotFetched,
+                }),
+            })
             .collect();
         let made = made.workspace;
         Ok(Proposal::Checkout {
             stands,
+            to_clone,
             repositories: repositories_of(&made),
             workspace: made.address,
             branch: branch.clone(),
@@ -367,7 +447,7 @@ impl Workspaces {
     }
 
     /// The new workspace on a new branch that `asked` is.
-    fn new_on(
+    pub(super) fn new_on(
         &self,
         asked: &ProposeWorkspace,
         read: &Read,
@@ -414,7 +494,12 @@ impl Proposal {
     fn checks_out(&self) -> Option<BranchName> {
         match self {
             Self::Checkout { branch, .. } => Some(branch.clone()),
-            Self::New { .. } | Self::Open { .. } | Self::CheckedOutAt { .. } => None,
+            Self::OfItem { makes, .. } => makes.checks_out(),
+            Self::New { .. }
+            | Self::Open { .. }
+            | Self::CheckedOutAt { .. }
+            | Self::Refused { .. }
+            | Self::NoneFound { .. } => None,
         }
     }
 
@@ -427,7 +512,10 @@ impl Proposal {
     }
 }
 
-fn proposed(id: RequestId, proposals: Result<Vec<Proposal>, StartWorkspaceError>) -> Output {
+pub(super) fn proposed(
+    id: RequestId,
+    proposals: Result<Vec<Proposal>, StartWorkspaceError>,
+) -> Output {
     Output::Answer {
         id,
         answer: Answer::Proposed(proposals),
@@ -550,6 +638,16 @@ fn read(asked: &ProposeWorkspace) -> Result<Read, StartWorkspaceError> {
     })
 }
 
+/// What a workspace on `branch`, which is there, is called: as I set it, or after the branch.
+fn name_on(
+    asked: &ProposeWorkspace,
+    branch: &BranchName,
+) -> Result<WantedName, StartWorkspaceError> {
+    let set = asked.name.clone().map(WantedName::Chosen);
+    set.or_else(|| name_of_branch(branch).map(WantedName::Proposed))
+        .ok_or(StartWorkspaceError::NoName)
+}
+
 /// The branch that a few words give: `partition-metrics` for `Partition metrics`, `fix/the-offset` for `fix/The offset`.
 fn in_words(input: &str) -> Option<BranchName> {
     let parts = input.split('/').map(|part| {
@@ -563,37 +661,9 @@ fn in_words(input: &str) -> Option<BranchName> {
     BranchName::new(&parts.join("/")).ok()
 }
 
-/// Whether `input` is the number of an issue or a pull request, `#1234`, `w#1234` or `1234`, or has a link in it.
-fn is_number_or_link(input: &str) -> bool {
-    let is_link = |word: &str| word.starts_with("https://") || word.starts_with("http://");
-    let input = input.trim();
-    let (code, number) = input.split_once('#').unwrap_or(("", input));
-    let is_number = !number.is_empty()
-        && number.chars().all(|c| c.is_ascii_digit())
-        && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
-    is_number || input.split_whitespace().any(is_link)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn numbers_and_links_are_told_from_names() {
-        for input in ["#1234", "w#1234", " 1234 ", "see https://example.com/a"] {
-            assert!(is_number_or_link(input), "{input}");
-        }
-        for input in [
-            "",
-            "#",
-            "fix #12 again",
-            "0.19",
-            "fix/1234",
-            "partition metrics",
-        ] {
-            assert!(!is_number_or_link(input), "{input}");
-        }
-    }
 
     #[test]
     fn a_few_words_give_a_branch() {

@@ -97,6 +97,33 @@ impl BranchNaming {
     }
 }
 
+/// The first words of the `title` of a pull request or an issue that say something, without the type in front:
+/// `retry failed uploads` for `fix(upload): Retry the failed uploads`.
+pub(crate) fn words_of_title(title: &str) -> String {
+    let text = title
+        .split_once(':')
+        .filter(|(before, _)| is_type_of_work(before))
+        .map_or(title, |(_, text)| text);
+    let words = text.replace(['\'', '’'], "");
+    let words = words.split(|c: char| !c.is_alphanumeric());
+    words
+        .map(str::to_lowercase)
+        .filter(|word| !word.is_empty() && !FILLER_WORDS.contains(&word.as_str()))
+        .take(MAX_DESCRIPTION_WORDS)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Whether `text` is what a conventional title has in front of its colon: `feat`, `fix(upload)` or `refactor!`.
+fn is_type_of_work(text: &str) -> bool {
+    let text = text.strip_suffix('!').unwrap_or(text);
+    let word = match text.strip_suffix(')') {
+        Some(scoped) => scoped.split_once('(').map_or("", |(word, _)| word),
+        None => text,
+    };
+    word == "revert" || parse_type_keyword(word).is_some()
+}
+
 /// The short name of a link to an issue or pull request: the Linear key
 /// with the first words of its title, `issue-69` or `pr-69` on GitHub,
 /// and the last segment of its path for any other link.
@@ -263,6 +290,26 @@ mod tests {
             config.words_of("fix the flaky test in the picker that fails on every other run");
 
         assert_eq!(words.branch(), "fix/flaky-test-in-picker-fails");
+    }
+
+    #[test]
+    fn the_words_of_a_title_come_without_its_type() {
+        for (title, words) in [
+            (
+                "feat(fetch): Retry the failed uploads",
+                "retry failed uploads",
+            ),
+            ("fix!: don't lose offsets", "dont lose offsets"),
+            (
+                "Partition metrics are off by one",
+                "partition metrics off one",
+            ),
+            ("offsets: they overflow", "offsets they overflow"),
+            ("one two three four five six", "one two three four five"),
+            ("feat:", ""),
+        ] {
+            assert_eq!(words_of_title(title), words, "{title}");
+        }
     }
 
     #[test]
