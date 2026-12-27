@@ -160,6 +160,25 @@ acme/widgets (project:widgets)
 }
 
 #[test]
+fn a_row_says_which_repositories_can_join_its_workspace_as_its_source_does() {
+    let scene = Scene::new();
+    let mut desk = Scene::desk();
+    let workspace = StatedRow {
+        can_join: vec![scene.gadgets()],
+        ..scene.worktree(&scene.widgets(), "feature/one")
+    };
+
+    desk.state(
+        &Scene::sessions(),
+        scene.rows(0, vec![workspace]),
+        scene.at(0),
+    );
+
+    let rows = &desk.inbox().groups[0].rows;
+    assert_eq!(rows[0].can_join, [scene.gadgets()]);
+}
+
+#[test]
 fn a_pull_request_has_the_code_of_its_repository_wherever_it_is_listed_while_there_is_one() {
     let scene = Scene::new();
     let widgets = scene.widgets();

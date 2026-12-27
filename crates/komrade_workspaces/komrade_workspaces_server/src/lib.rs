@@ -56,7 +56,7 @@ use komrade_workspaces::{
     Workspaces, WorkspacesEvent, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
 };
 use komrade_workspaces_api::{
-    AdoptWorktree, BuildDirectories, BuildDirectoriesIn, BuildDirectory, BuildSizes,
+    AddRepository, AdoptWorktree, BuildDirectories, BuildDirectoriesIn, BuildDirectory, BuildSizes,
     CleanBuildDirectories, CleanBuildDirectoriesError, Ended, ForgetWorkspace, Forgotten,
     ListBranches, ProposeWorkspace, RemoveWorkspace, RemoveWorktree, StartWorkspace, Tree,
     TreeChange, WorkspacesOperation,
@@ -886,7 +886,12 @@ where
                 Answer::Ended(Err(error)) => {
                     tracing::warn!(%error, "a workspace that was cut off is not finished");
                 }
-                Answer::Started(Ok(workspace)) | Answer::Ended(Ok(workspace)) => {
+                Answer::RepositoryAdded(Err(error)) => {
+                    tracing::warn!(%error, "a repository that was being added is not there yet");
+                }
+                Answer::Started(Ok(workspace))
+                | Answer::RepositoryAdded(Ok(workspace))
+                | Answer::Ended(Ok(workspace)) => {
                     tracing::info!(workspace = %workspace.address, "the workspace is finished");
                 }
                 Answer::Adopted(_)
@@ -903,6 +908,9 @@ where
         let answered = match answer {
             Answer::Started(started) => {
                 Reply::of::<StartWorkspace>(started.map(listed).map_err(wire::start_error))
+            }
+            Answer::RepositoryAdded(added) => {
+                Reply::of::<AddRepository>(added.map(listed).map_err(wire::add_error))
             }
             Answer::Proposed(proposed) => Reply::of::<ProposeWorkspace>(
                 proposed.map(wire::proposals).map_err(wire::start_error),

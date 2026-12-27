@@ -117,6 +117,10 @@ pub struct Workspace {
     pub first_session: Option<FirstSession>,
     /// The repositories it touches. None when its clone names no repository.
     pub repositories: Vec<WorkspaceRepository>,
+    /// The other repositories of its project that `add-repository` can add to it now. Missing when there is none: also
+    /// when its directory is a worktree itself, once it was archived, and while its worktrees are being made or removed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub can_join: Vec<Repository>,
     /// What was found at the places of its worktrees. One that I deleted by hand is not here.
     pub worktrees: Vec<Worktree>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -168,7 +172,7 @@ pub struct Unfinished {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum UnfinishedWork {
-    /// They are made.
+    /// They are made, or the one of a repository that joins the workspace is.
     Making,
     /// They are removed, and the workspace stays, archived.
     Archiving,

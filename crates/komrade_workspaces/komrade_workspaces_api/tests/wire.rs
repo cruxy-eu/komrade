@@ -1,16 +1,18 @@
 //! The JSON of workspaces on the control plane, fixed.
 
 use komrade_control_api::{AnyOperation, OperationRequest};
+use komrade_kernel::{Repository, WorkspaceAddress};
 use komrade_workspaces_api::{
-    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BranchesToStartFrom, BuildDirectoriesIn,
-    BuildDirectory, BuildSize, BuildSizeChange, BuildSizes, Caller, CleanBuildDirectories, Cleaned,
-    Consent, Contents, Discovered, EndWorkspaceError, Ended, FilesLeft, FirstSession, Folder,
-    ForgetWorkspace, ForgetWorkspaceError, InConfiguredProject, LeftBehind, Lobby, MergedAt,
-    MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Placement, ProjectStatus,
-    ProjectTree, Proposals, RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError,
-    Removed, SessionThere, StartOn, StartWorkspace, StartWorkspaceError, ToGiveUp, Tree,
-    TreeChange, TreeSearch, Unfinished, UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose,
-    Workspace, WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
+    AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace,
+    BranchesToStartFrom, BuildDirectoriesIn, BuildDirectory, BuildSize, BuildSizeChange,
+    BuildSizes, Caller, CleanBuildDirectories, Cleaned, Consent, Contents, Discovered,
+    EndWorkspaceError, Ended, FilesLeft, FirstSession, Folder, ForgetWorkspace,
+    ForgetWorkspaceError, InConfiguredProject, LeftBehind, Lobby, MergedAt, MergedWorktree,
+    NestedRepository, NestedWork, OutsideWorktree, Placement, ProjectStatus, ProjectTree,
+    Proposals, RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed,
+    SessionThere, StartOn, StartWorkspace, StartWorkspaceError, ToGiveUp, Tree, TreeChange,
+    TreeSearch, Unfinished, UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose, Workspace,
+    WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
 };
 use serde_json::json;
 
@@ -46,6 +48,7 @@ fn authz() -> Workspace {
             branches: vec!["authz".parse().expect("a branch")],
             base: Some("main".parse().expect("a branch")),
         }],
+        can_join: vec![],
         worktrees: vec![worktree(
             "/git/kp/0.19/authz",
             WorktreeKind::Linked,
@@ -227,6 +230,97 @@ fn an_adopted_workspace_that_is_archived_and_unfinished_says_so() {
 }
 
 #[test]
+fn a_workspace_says_which_repositories_can_join_it_and_which_one_does() {
+    let docs: Repository = "github.com/cymo-eu/docs".parse().expect("a repository");
+    let nothing_can = serde_json::to_value(authz()).expect("written");
+    let can_join = Workspace {
+        can_join: vec![docs],
+        ..authz()
+    };
+
+    let written = serde_json::to_value(&can_join).expect("written");
+
+    assert!(nothing_can.get("can_join").is_none(), "{nothing_can}");
+    assert_eq!(written["can_join"], json!(["github.com/cymo-eu/docs"]));
+    assert_eq!(
+        serde_json::from_value::<Workspace>(written).expect("read"),
+        can_join
+    );
+}
+
+#[test]
+fn a_repository_is_added_by_name_and_a_refusal_says_its_case() {
+    let docs: Repository = "github.com/cymo-eu/docs".parse().expect("a repository");
+    let workspace: WorkspaceAddress = "kp/0.19/authz".parse().expect("an address");
+    let add = AddRepository {
+        workspace: workspace.clone(),
+        repository: docs.clone(),
+    };
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&add)).expect("written"),
+        json!({
+            "operation": "add-repository",
+            "workspace": "kp/0.19/authz",
+            "repository": "github.com/cymo-eu/docs",
+        })
+    );
+
+    let path = "/git/kp/0.19/authz/docs".into();
+    for (error, json, says) in [
+        (
+            AddRepositoryError::IsWorktree {
+                workspace: workspace.clone(),
+            },
+            json!({ "error": "is-worktree", "workspace": "kp/0.19/authz" }),
+            "the directory of the workspace `kp/0.19/authz` is a worktree itself, so another has no place there: \
+             archive it, and start a workspace from its branch",
+        ),
+        (
+            AddRepositoryError::HasRepository {
+                workspace: workspace.clone(),
+                repository: Box::new(docs),
+            },
+            json!({
+                "error": "has-repository",
+                "workspace": "kp/0.19/authz",
+                "repository": "github.com/cymo-eu/docs",
+            }),
+            "the workspace `kp/0.19/authz` has `github.com/cymo-eu/docs` already",
+        ),
+        (
+            AddRepositoryError::CheckedOutAt {
+                branch: "authz".parse().expect("a branch"),
+                path: "/git/kp/docs".into(),
+            },
+            json!({ "error": "checked-out-at", "branch": "authz", "path": "/git/kp/docs" }),
+            "the branch `authz` is checked out at `/git/kp/docs`",
+        ),
+        (
+            AddRepositoryError::PathTaken { path },
+            json!({ "error": "path-taken", "path": "/git/kp/0.19/authz/docs" }),
+            "there is something at `/git/kp/0.19/authz/docs` already, where the worktree goes",
+        ),
+        (
+            AddRepositoryError::NotFinished {
+                workspace,
+                reason: "the disk is full".into(),
+            },
+            json!({
+                "error": "not-finished",
+                "workspace": "kp/0.19/authz",
+                "reason": "the disk is full",
+            }),
+            "the workspace `kp/0.19/authz` has the repository, and that is not finished: the disk is full",
+        ),
+    ] {
+        assert_eq!(error.to_string(), says);
+        assert_eq!(serde_json::to_value(&error).expect("written"), json);
+        let read: AddRepositoryError = serde_json::from_value(json).expect("read");
+        assert_eq!(read, error);
+    }
+}
+
+#[test]
 fn a_change_of_the_tree_says_which_part_it_is_about() {
     let changed = TreeChange::ProjectChanged {
         project: project("kp", ProjectStatus::Reading, Contents::default()),
@@ -400,6 +494,7 @@ fn the_operations_are_read_by_their_name() {
             "start-workspace",
             "propose-workspace",
             "list-branches",
+            "add-repository",
             "adopt-worktree",
             "archive-workspace",
             "remove-workspace",

@@ -1,7 +1,7 @@
-//! Workspaces that end over worktrees that git made, in repositories in a temporary directory, asked for through their
+//! Workspaces that start, that a repository joins and that end over worktrees that git made, in repositories in a temporary directory, asked for through their
 //! client.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -11,15 +11,20 @@ use std::time::Duration;
 use komrade_control_api::RunId;
 use komrade_control_client::{ControlClient, ControlClientConfiguration};
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
-use komrade_kernel::{MachineName, SessionId, WorkspaceAddress};
+use komrade_kernel::{
+    BranchName, MachineName, NamedRepository, RemoteUrl, Repository, SessionId, WorkspaceAddress,
+};
 use komrade_workspaces::{
-    self as core, BranchNaming, EnrollError, HubProject, MemoryOutside, MemoryWorkspaceStores,
-    Occupants, Premises, VacateError, WorkspaceDir, WorkspaceStore, WorkspaceStores,
+    self as core, BranchNaming, BuildDirectoriesError, BuildDirectory, Checkouts, Cleaned,
+    CloneToRemove, EnrollError, FoundCheckouts, HubProject, LeftBehind, MadeWorktree,
+    MakeCloneError, MakeWorktreeError, MemoryOutside, MemoryWorkspaceStores, Occupants, Premises,
+    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, TakeBackError, Taken, VacateError,
+    WorkAt, WorkspaceDir, WorkspaceStore, WorkspaceStores, WorktreeToMake, WorktreeToRemove,
 };
 use komrade_workspaces_client::{
-    ArchiveWorkspace, Consent, EndWorkspaceError, Ended, Placement, ProjectStatus, Proposal,
-    ProposeWorkspace, RemoveWorkspace, StartOn, StartWorkspace, StartWorkspaceError,
-    WorkspacesClient,
+    AddRepository, AddRepositoryError, ArchiveWorkspace, Consent, EndWorkspaceError, Ended,
+    Placement, ProjectStatus, Proposal, ProposeWorkspace, RemoveWorkspace, StartOn, StartWorkspace,
+    StartWorkspaceError, Workspace, WorkspacesClient,
 };
 use komrade_workspaces_git::GitCheckouts;
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
@@ -29,18 +34,111 @@ use tokio::net::UnixListener;
 /// After this a test fails, instead of waiting for good.
 const LONG_ENOUGH: Duration = Duration::from_secs(30);
 
-struct Parts(MemoryWorkspaceStores);
+struct Parts {
+    stores: MemoryWorkspaceStores,
+    checkouts: Disk,
+}
+
+/// The disk, as git and komrade see it, but for the forge: a repository is cloned from the directory `forge` in place
+/// of its host.
+struct Disk {
+    forge: PathBuf,
+}
+
+impl Checkouts for Disk {
+    async fn find(&self, directory: &Path, projects: &[PathBuf]) -> FoundCheckouts {
+        GitCheckouts.find(directory, projects).await
+    }
+
+    async fn taken(
+        &self,
+        clones: &[PathBuf],
+        folder: &Path,
+        compare: &BTreeSet<BranchName>,
+    ) -> Result<Taken, ReadTakenError> {
+        GitCheckouts.taken(clones, folder, compare).await
+    }
+
+    async fn make_clone(
+        &self,
+        url: &RemoteUrl,
+        path: &Path,
+    ) -> Result<Option<BranchName>, MakeCloneError> {
+        let from = self.forge.join(url.repository().name());
+        let to = path.to_str().expect("text");
+        git(&from, &["clone", "--quiet", ".", to]);
+        git(path, &["remote", "set-url", "origin", url.as_str()]);
+        // The clone that is there now is the one.
+        GitCheckouts.make_clone(url, path).await
+    }
+
+    async fn make(&self, worktree: &WorktreeToMake) -> Result<MadeWorktree, MakeWorktreeError> {
+        GitCheckouts.make(worktree).await
+    }
+
+    async fn take_back(
+        &self,
+        worktree: &WorktreeToMake,
+        made: &MadeWorktree,
+        within: &Path,
+    ) -> Result<(), TakeBackError> {
+        GitCheckouts.take_back(worktree, made, within).await
+    }
+
+    async fn work_in(&self, path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
+        GitCheckouts.work_in(path, within).await
+    }
+
+    async fn remove(
+        &self,
+        worktree: &WorktreeToRemove,
+        within: &Path,
+    ) -> Result<(), RemoveWorktreeError> {
+        GitCheckouts.remove(worktree, within).await
+    }
+
+    async fn work_in_clone(&self, path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
+        GitCheckouts.work_in_clone(path, within).await
+    }
+
+    async fn remove_clone(
+        &self,
+        clone: &CloneToRemove,
+        within: &Path,
+    ) -> Result<Option<LeftBehind>, RemoveWorktreeError> {
+        GitCheckouts.remove_clone(clone, within).await
+    }
+
+    async fn resolve(&self, paths: &BTreeSet<PathBuf>) -> BTreeMap<PathBuf, PathBuf> {
+        GitCheckouts.resolve(paths).await
+    }
+
+    async fn measure_build_directories(
+        &self,
+        path: &Path,
+    ) -> Result<Vec<BuildDirectory>, BuildDirectoriesError> {
+        GitCheckouts.measure_build_directories(path).await
+    }
+
+    async fn clean_build_directories(&self, path: &Path) -> Result<Cleaned, BuildDirectoriesError> {
+        GitCheckouts.clean_build_directories(path).await
+    }
+
+    async fn remove_if_empty(&self, directory: &Path) {
+        GitCheckouts.remove_if_empty(directory).await;
+    }
+}
 
 impl WorkspacesContext for Parts {
     type Stores = MemoryWorkspaceStores;
-    type Checkouts = GitCheckouts;
+    type Checkouts = Disk;
 
     fn stores(&self) -> &MemoryWorkspaceStores {
-        &self.0
+        &self.stores
     }
 
-    fn checkouts(&self) -> &GitCheckouts {
-        &GitCheckouts
+    fn checkouts(&self) -> &Disk {
+        &self.checkouts
     }
 
     fn branch_naming(&self) -> BranchNaming {
@@ -105,10 +203,9 @@ fn git_says(directory: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-/// The clone of `github.com/acme/<name>` in `project`, with nothing that is on no remote, and its worktree on
-/// `feat/authz` in the directory of the workspace `authz`.
-fn clone_with_a_worktree(project: &Path, name: &str) -> PathBuf {
-    let (clone, worktree) = (project.join(name), project.join("authz").join(name));
+/// The clone of `github.com/acme/<name>` in `project`, with nothing that is on no remote.
+fn clone_in(project: &Path, name: &str) -> PathBuf {
+    let clone = project.join(name);
     fs::create_dir_all(&clone).expect("a directory");
     git(&clone, &["init", "--quiet", "--initial-branch", "main"]);
     git(
@@ -118,6 +215,12 @@ fn clone_with_a_worktree(project: &Path, name: &str) -> PathBuf {
     let origin = format!("git@github.com:acme/{name}.git");
     git(&clone, &["remote", "add", "origin", &origin]);
     git(&clone, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    clone
+}
+
+/// The same with its worktree on `feat/authz` in the directory of the workspace `authz`, which is returned.
+fn clone_with_a_worktree(project: &Path, name: &str) -> PathBuf {
+    let (clone, worktree) = (clone_in(project, name), project.join("authz").join(name));
     let path = worktree.to_str().expect("text");
     git(
         &clone,
@@ -132,7 +235,11 @@ fn laptop() -> MachineName {
 
 /// `kp/authz` on the platform and the docs.
 fn authz() -> core::Workspace {
-    let repositories = ["platform", "docs"].map(|name| core::WorkspaceRepository {
+    authz_on(&["platform", "docs"])
+}
+
+fn authz_on(repositories: &[&str]) -> core::Workspace {
+    let repositories = repositories.iter().map(|name| core::WorkspaceRepository {
         repository: format!("github.com/acme/{name}")
             .parse()
             .expect("a repository"),
@@ -150,7 +257,7 @@ fn authz() -> core::Workspace {
         placement: core::Placement::Anywhere,
         parent: None,
         first_session: None,
-        repositories: repositories.into(),
+        repositories: repositories.collect(),
         archived_at: None,
         unfinished: None,
     }
@@ -200,18 +307,39 @@ struct Served {
 impl Served {
     /// With the directory of the project at `project`, once that was searched.
     async fn over(root: &Path, project: &Path) -> Self {
+        Self::start(authz(), BTreeSet::new(), root, project).await
+    }
+
+    /// The same with `kept` as its workspace. The project has `github.com/acme/widgets` too, which is at `forge/widgets`
+    /// below `root`.
+    async fn with(kept: core::Workspace, root: &Path, project: &Path) -> Self {
+        let widgets = "github.com/acme/widgets".parse().expect("a repository");
+        Self::start(kept, BTreeSet::from([widgets]), root, project).await
+    }
+
+    async fn start(
+        kept: core::Workspace,
+        repositories: BTreeSet<NamedRepository>,
+        root: &Path,
+        project: &Path,
+    ) -> Self {
         let stores = MemoryWorkspaceStores::default();
-        stores.workspaces().save(&authz()).await.expect("kept");
+        stores.workspaces().save(&kept).await.expect("kept");
         let hub = HubProject {
             name: "kp".parse().expect("a project name"),
             aliases: BTreeSet::new(),
             directory: Some(project.to_path_buf()),
-            repositories: BTreeSet::new(),
+            repositories,
             default_repositories: BTreeSet::new(),
         };
         let run = RunId::from_random_bits(7);
         let (workspaces, events) = WorkspacesServer::start(
-            Parts(stores),
+            Parts {
+                stores,
+                checkouts: Disk {
+                    forge: root.join("forge"),
+                },
+            },
             Nobody,
             Nobody,
             MemoryOutside::default(),
@@ -350,6 +478,28 @@ fn links(branch: StartOn) -> StartWorkspace {
     }
 }
 
+/// Has every worktree of `clone` fail, once git made its branch and its files, for as long as the hook is there that is
+/// returned.
+fn fails_to_check_out(root: &Path, clone: &Path) -> PathBuf {
+    let hooks = root.join("hooks");
+    fs::create_dir_all(&hooks).expect("a directory");
+    git(
+        clone,
+        &["config", "core.hooksPath", hooks.to_str().expect("text")],
+    );
+    let hook = hooks.join("post-checkout");
+    // A process that another test starts would have a file that is open here for a moment, and Linux runs no program that
+    // is open for writing. So another process writes it.
+    let write = "printf '#!/bin/sh\\nexit 3\\n' > \"$1\" && chmod 755 \"$1\"";
+    let written = Command::new("sh")
+        .args(["-c", write, "sh"])
+        .arg(&hook)
+        .status()
+        .expect("sh runs");
+    assert!(written.success(), "the hook was not written");
+    hook
+}
+
 #[tokio::test]
 async fn a_workspace_of_which_one_worktree_fails_leaves_nothing_and_is_made_by_the_next_try() {
     let directory = TempDir::new().expect("a temporary directory");
@@ -363,24 +513,9 @@ async fn a_workspace_of_which_one_worktree_fails_leaves_nothing_and_is_made_by_t
             .each_ref()
             .map(|clone| git_says(clone, &["for-each-ref"]))
     };
-    let (before, hooks) = (refs(), root.join("hooks"));
-    fs::create_dir_all(&hooks).expect("a directory");
-    // The last one that is made fails, once git made its branch and its files.
-    let platform = &clones[1];
-    git(
-        platform,
-        &["config", "core.hooksPath", hooks.to_str().expect("text")],
-    );
-    let hook = hooks.join("post-checkout");
-    // A process that another test starts would have a file that is open here for a moment, and Linux runs no program that
-    // is open for writing. So another process writes it.
-    let write = "printf '#!/bin/sh\\nexit 3\\n' > \"$1\" && chmod 755 \"$1\"";
-    let written = Command::new("sh")
-        .args(["-c", write, "sh"])
-        .arg(&hook)
-        .status()
-        .expect("sh runs");
-    assert!(written.success(), "the hook was not written");
+    let before = refs();
+    // The last one that is made.
+    let hook = fails_to_check_out(&root, &clones[1]);
     let served = Served::over(&root, &project).await;
     let start = || {
         let branch = StartOn::New("fix/links".parse().expect("a branch"));
@@ -545,4 +680,311 @@ async fn a_branch_that_is_checked_out_outside_the_project_is_proposed_as_that() 
     };
     assert_eq!(started, Err(checked_out));
     assert!(!project.join("links").exists());
+}
+
+/// The project `kp` with `kp/authz` on the platform, in whose worktree is a file of mine, and with a clone of the docs.
+struct OnThePlatform {
+    root: PathBuf,
+    project: PathBuf,
+    docs: PathBuf,
+    mine: PathBuf,
+    _directory: TempDir,
+}
+
+impl OnThePlatform {
+    fn new() -> Self {
+        let directory = TempDir::new().expect("a temporary directory");
+        let root = directory.path().canonicalize().expect("a path");
+        let project = root.join("kp");
+        let mine = clone_with_a_worktree(&project, "platform").join("mine");
+        fs::write(&mine, "mine").expect("written");
+        Self {
+            docs: clone_in(&project, "docs"),
+            root,
+            project,
+            mine,
+            _directory: directory,
+        }
+    }
+
+    async fn served(&self) -> Served {
+        Served::with(authz_on(&["platform"]), &self.root, &self.project).await
+    }
+
+    /// Where the worktree of `name` goes.
+    fn joins_at(&self, name: &str) -> PathBuf {
+        self.project.join("authz").join(name)
+    }
+
+    /// That what was in the workspace is as it was.
+    fn is_untouched(&self) {
+        assert_eq!(fs::read_to_string(&self.mine).expect("mine"), "mine");
+        let platform = self.mine.parent().expect("a worktree");
+        assert_eq!(on_branch(platform), "feat/authz");
+    }
+}
+
+/// The branch that is checked out at `worktree`.
+fn on_branch(worktree: &Path) -> String {
+    let branch = git_says(worktree, &["symbolic-ref", "--short", "HEAD"]);
+    branch.trim().to_owned()
+}
+
+fn head(at: &Path, of: &str) -> String {
+    git_says(at, &["rev-parse", of])
+}
+
+async fn add(served: &Served, name: &str) -> Result<Workspace, AddRepositoryError> {
+    let added = served.client.add_repository(AddRepository {
+        workspace: authz().address,
+        repository: format!("github.com/acme/{name}")
+            .parse()
+            .expect("a repository"),
+    });
+    added.await.expect("answered")
+}
+
+/// The one workspace of the project.
+async fn workspace(served: &Served) -> Workspace {
+    let tree = served.client.tree().await.expect("the tree");
+    let mut workspaces = tree.projects[0].contents.workspaces.iter();
+    workspaces.next().cloned().expect("the workspace")
+}
+
+fn names(repositories: &[Repository]) -> Vec<&str> {
+    repositories.iter().map(|it| it.name()).collect()
+}
+
+#[tokio::test]
+async fn a_repository_that_joins_has_its_worktree_next_to_the_others_on_a_new_branch() {
+    let machine = OnThePlatform::new();
+    let served = machine.served().await;
+    let before = workspace(&served).await;
+
+    let added = add(&served, "docs").await.expect("added");
+
+    let docs = machine.joins_at("docs");
+    assert_eq!(names(&before.can_join), ["docs", "widgets"]);
+    assert_eq!(names(&added.can_join), ["widgets"]);
+    assert_eq!(added.worktrees.len(), 2);
+    assert_eq!(added.unfinished, None);
+    assert_eq!(on_branch(&docs), "feat/authz");
+    assert_eq!(head(&docs, "HEAD"), head(&machine.docs, "main"));
+    machine.is_untouched();
+}
+
+#[tokio::test]
+async fn a_branch_that_the_repository_has_is_checked_out_as_it_is() {
+    let machine = OnThePlatform::new();
+    git(&machine.docs, &["switch", "--quiet", "-c", "feat/authz"]);
+    git(
+        &machine.docs,
+        &["commit", "--quiet", "--allow-empty", "-m", "of the branch"],
+    );
+    git(&machine.docs, &["switch", "--quiet", "main"]);
+    let before = head(&machine.docs, "feat/authz");
+    let served = machine.served().await;
+
+    add(&served, "docs").await.expect("added");
+
+    let docs = machine.joins_at("docs");
+    assert_eq!(on_branch(&docs), "feat/authz");
+    assert_eq!(head(&docs, "HEAD"), before);
+    assert_ne!(before, head(&machine.docs, "main"));
+    machine.is_untouched();
+}
+
+#[tokio::test]
+async fn a_branch_that_is_checked_out_elsewhere_is_refused_and_nothing_is_made() {
+    let machine = OnThePlatform::new();
+    let away = machine.root.join("away");
+    let path = away.to_str().expect("text");
+    git(
+        &machine.docs,
+        &["worktree", "add", "--quiet", "-b", "feat/authz", path],
+    );
+    let served = machine.served().await;
+
+    let refused = add(&served, "docs").await;
+
+    let checked_out = AddRepositoryError::CheckedOutAt {
+        branch: "feat/authz".parse().expect("a branch"),
+        path: away.clone(),
+    };
+    assert_eq!(refused, Err(checked_out));
+    assert!(!machine.joins_at("docs").exists());
+    assert_eq!(on_branch(&away), "feat/authz");
+    assert_eq!(workspace(&served).await.repositories.len(), 1);
+    machine.is_untouched();
+}
+
+#[tokio::test]
+async fn what_is_in_the_place_of_the_new_worktree_stays_as_it_is() {
+    let machine = OnThePlatform::new();
+    let docs = machine.joins_at("docs");
+    fs::create_dir_all(&docs).expect("a directory");
+    fs::write(docs.join("notes"), "also mine").expect("written");
+    let refs = git_says(&machine.docs, &["for-each-ref"]);
+    let served = machine.served().await;
+
+    let refused = add(&served, "docs").await;
+
+    let taken = AddRepositoryError::PathTaken { path: docs.clone() };
+    assert_eq!(refused, Err(taken));
+    let notes = fs::read_to_string(docs.join("notes")).expect("the notes");
+    assert_eq!(notes, "also mine");
+    assert_eq!(git_says(&machine.docs, &["for-each-ref"]), refs);
+    assert_eq!(workspace(&served).await.repositories.len(), 1);
+    machine.is_untouched();
+}
+
+#[tokio::test]
+async fn a_repository_that_the_machine_lacks_is_cloned_first() {
+    let machine = OnThePlatform::new();
+    let on_the_forge = clone_in(&machine.root.join("forge"), "widgets");
+    let served = machine.served().await;
+
+    let added = add(&served, "widgets").await.expect("added");
+
+    let widgets = machine.joins_at("widgets");
+    assert!(machine.project.join("widgets/.git").is_dir(), "the clone");
+    assert_eq!(on_branch(&widgets), "feat/authz");
+    assert_eq!(head(&widgets, "HEAD"), head(&on_the_forge, "main"));
+    assert_eq!(names(&added.can_join), ["docs"]);
+    machine.is_untouched();
+}
+
+#[tokio::test]
+async fn two_that_are_added_at_once_both_join_and_one_that_is_added_twice_joins_once() {
+    let machine = OnThePlatform::new();
+    clone_in(&machine.root.join("forge"), "widgets");
+    let served = machine.served().await;
+
+    let (docs, first, second) = tokio::join!(
+        add(&served, "docs"),
+        add(&served, "widgets"),
+        add(&served, "widgets"),
+    );
+
+    assert!(docs.is_ok(), "{docs:?}");
+    let (joined, refused): (Vec<_>, Vec<_>) = [first, second].into_iter().partition(Result::is_ok);
+    assert_eq!(joined.len(), 1, "{refused:?}");
+    assert!(
+        matches!(
+            refused.as_slice(),
+            [Err(AddRepositoryError::HasRepository { .. })]
+        ),
+        "{refused:?}"
+    );
+    let workspace = workspace(&served).await;
+    assert_eq!(workspace.worktrees.len(), 3);
+    assert_eq!(workspace.unfinished, None);
+    for name in ["docs", "widgets"] {
+        assert_eq!(on_branch(&machine.joins_at(name)), "feat/authz");
+    }
+    machine.is_untouched();
+}
+
+#[tokio::test]
+async fn a_worktree_that_git_fails_to_make_leaves_nothing_and_the_next_try_makes_it() {
+    let machine = OnThePlatform::new();
+    let hook = fails_to_check_out(&machine.root, &machine.docs);
+    let refs = git_says(&machine.docs, &["for-each-ref"]);
+    let served = machine.served().await;
+
+    let failed = add(&served, "docs").await;
+    let after = git_says(&machine.docs, &["for-each-ref"]);
+    let is_there = machine.joins_at("docs").exists();
+    let kept = workspace(&served).await;
+    machine.is_untouched();
+    fs::remove_file(&hook).expect("removed");
+    let added = add(&served, "docs").await;
+
+    assert!(
+        matches!(failed, Err(AddRepositoryError::NotStarted { .. })),
+        "{failed:?}"
+    );
+    assert_eq!(after, refs);
+    assert!(!is_there);
+    assert_eq!((kept.repositories.len(), kept.unfinished), (1, None));
+    assert_eq!(added.expect("added").worktrees.len(), 2);
+}
+
+/// `kp/authz` as a daemon kept it that ended while the docs joined it.
+fn while_the_docs_join() -> core::Workspace {
+    core::Workspace {
+        unfinished: Some(core::Unfinished::Adding {
+            repository: "github.com/acme/docs".parse().expect("a repository"),
+        }),
+        ..authz()
+    }
+}
+
+/// The workspace once the daemon that started finished it, or said why it could not.
+async fn finished(served: &Served) -> Workspace {
+    let is_settled = async {
+        loop {
+            let workspace = workspace(served).await;
+            let unfinished = workspace.unfinished.as_ref();
+            if unfinished.is_none_or(|it| it.reason.is_some()) {
+                return workspace;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(LONG_ENOUGH, is_settled)
+        .await
+        .expect("it was not finished")
+}
+
+#[tokio::test]
+async fn the_next_daemon_goes_on_with_a_repository_whether_its_worktree_was_made_or_not() {
+    for made in [false, true] {
+        let machine = OnThePlatform::new();
+        let docs = machine.joins_at("docs");
+        if made {
+            let path = docs.to_str().expect("text");
+            git(
+                &machine.docs,
+                &["worktree", "add", "--quiet", "-b", "feat/authz", path],
+            );
+            fs::write(docs.join("notes"), "since then").expect("written");
+        }
+
+        let served = Served::with(while_the_docs_join(), &machine.root, &machine.project).await;
+        let workspace = finished(&served).await;
+
+        assert_eq!(workspace.unfinished, None);
+        assert_eq!(workspace.worktrees.len(), 2);
+        assert_eq!(on_branch(&docs), "feat/authz");
+        assert_eq!(docs.join("notes").exists(), made);
+        machine.is_untouched();
+    }
+}
+
+#[tokio::test]
+async fn what_came_in_the_place_of_a_repository_that_was_cut_off_stays_and_is_said() {
+    let machine = OnThePlatform::new();
+    let docs = machine.joins_at("docs");
+    fs::create_dir_all(&docs).expect("a directory");
+    fs::write(docs.join("notes"), "also mine").expect("written");
+
+    let served = Served::with(while_the_docs_join(), &machine.root, &machine.project).await;
+    let stays = finished(&served).await;
+    let again = add(&served, "docs").await;
+    let notes = fs::read_to_string(docs.join("notes")).expect("the notes");
+    fs::remove_dir_all(&docs).expect("removed");
+    let added = add(&served, "docs").await;
+
+    let reason = stays.unfinished.and_then(|it| it.reason);
+    assert!(
+        reason.is_some_and(|reason| reason.contains("there is something at")),
+        "it says why"
+    );
+    assert_eq!(names(&stays.can_join), ["docs"], "to go on with it");
+    let taken = AddRepositoryError::PathTaken { path: docs };
+    assert_eq!(again, Err(taken));
+    assert_eq!(notes, "also mine");
+    assert_eq!(added.expect("added").unfinished, None);
+    machine.is_untouched();
 }

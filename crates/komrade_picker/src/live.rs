@@ -536,6 +536,7 @@ pub(crate) mod tests {
             changed_at: None,
             state: None,
             adoption: None,
+            can_join: Vec::new(),
         }
     }
 

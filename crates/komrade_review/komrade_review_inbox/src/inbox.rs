@@ -30,6 +30,8 @@ pub struct Row {
     pub state: Option<ReadState>,
     /// There for a worktree that a project has and that is no workspace of it, and for no other row.
     pub adoption: Option<Adoption>,
+    /// There for a workspace: the other repositories of its project that I may add to it now.
+    pub can_join: Vec<Repository>,
     /// Short words that are shown next to the title.
     pub badges: Vec<String>,
     /// What the row is about. There may be nothing.
@@ -334,6 +336,7 @@ impl Arranged<'_, '_> {
             folders: Vec::new(),
             state: self.state_of(stated.branch().map(|(change, _)| change)),
             adoption: stated.adoption,
+            can_join: stated.can_join.clone(),
             badges: stated.badges.clone(),
             attachments: self.attachments(stated),
             children,
@@ -398,6 +401,7 @@ impl Arranged<'_, '_> {
             folders: Vec::new(),
             state: self.state_of(Some(change)),
             adoption: None,
+            can_join: Vec::new(),
             badges: Vec::new(),
             attachments: self.of_the_change(change),
             children,
@@ -560,6 +564,7 @@ impl Arranged<'_, '_> {
             folders: Vec::new(),
             state: self.state_of(Some(change)),
             adoption: None,
+            can_join: Vec::new(),
             badges: Vec::new(),
             attachments: self.of_the_change(change),
             children,

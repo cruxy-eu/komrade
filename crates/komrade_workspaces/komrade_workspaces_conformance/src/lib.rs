@@ -28,6 +28,7 @@ pub async fn check<T: StoreUnderTest>() {
     an_empty_store_holds_nothing::<T>().await;
     each_workspace_is_loaded_whole_with_its_project::<T>().await;
     saving_again_replaces_a_workspace::<T>().await;
+    a_repository_that_joins_is_kept::<T>().await;
     a_removed_workspace_leaves_its_address::<T>().await;
     a_forgotten_workspace_leaves_its_directory_too::<T>().await;
     a_withdrawn_workspace_leaves_nothing::<T>().await;
@@ -154,6 +155,26 @@ async fn saving_again_replaces_a_workspace<T: StoreUnderTest>() {
         load(store).await,
         kept(vec![later], &[]),
         "the later workspace replaces the one before"
+    );
+}
+
+async fn a_repository_that_joins_is_kept<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let joined_by_the_docs = Workspace {
+        layout: Layout::HoldsWorktrees,
+        unfinished: Some(Unfinished::Adding {
+            repository: "gitlab.com/acme/tools/docs".parse().expect("a repository"),
+        }),
+        ..workspace("kp/main", "main")
+    };
+
+    store.save(&joined_by_the_docs).await.expect("saved");
+
+    assert_eq!(
+        load(store).await,
+        kept(vec![joined_by_the_docs], &[]),
+        "which repository joins is kept"
     );
 }
 

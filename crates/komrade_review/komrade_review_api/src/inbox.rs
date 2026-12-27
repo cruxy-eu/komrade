@@ -130,6 +130,10 @@ pub struct Row {
         deserialize_with = "known_adoption"
     )]
     pub adoption: Option<Adoption>,
+    /// On a workspace: the other repositories of its project that `add-repository` can add to it now. Missing when there
+    /// is none, on every other row, and from an older daemon.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub can_join: Vec<Repository>,
     /// Short words that are shown next to the title.
     pub badges: Vec<String>,
     /// What the row is about. There may be nothing.

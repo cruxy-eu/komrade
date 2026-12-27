@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use komrade_kernel::{FolderName, ProjectName, WorkspaceAddress};
+use komrade_kernel::{FolderName, ProjectName, Repository, WorkspaceAddress};
 
 use crate::discovered::{Discovered, FoundWorktree, OutsideWorktree};
 use crate::workspace::Workspace;
@@ -82,6 +82,8 @@ pub struct ListedWorkspace {
     pub worktrees: Vec<FoundWorktree>,
     /// The checkouts where it is that are [somebody else's](crate::Premises::of_others).
     pub of_others: Vec<PathBuf>,
+    /// The repositories of its project that can [join](crate::AddRepository) it now, by their names.
+    pub can_join: Vec<Repository>,
     /// Why the last try did not finish what is [unfinished](Workspace::unfinished) of it. A daemon that starts knows of
     /// none.
     pub not_finished: Option<String>,

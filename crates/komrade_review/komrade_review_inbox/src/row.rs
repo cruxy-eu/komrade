@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use komrade_kernel::{RepositoryCode, SessionId};
+use komrade_kernel::{Repository, RepositoryCode, SessionId};
 use komrade_review::{
     BranchName, BranchesStated, ChangeId, LocalHead, MergedDetails, PullRequestNumber,
     PullRequestSummary, StackPlace, StatedBranch, Timestamp, Unmerged,
@@ -92,6 +92,8 @@ pub struct StatedRow {
     pub full_title: Option<String>,
     /// There for a worktree that a project has and that is no workspace of it, and for no other row.
     pub adoption: Option<Adoption>,
+    /// There for a workspace: the other repositories of its project that I may add to it now.
+    pub can_join: Vec<Repository>,
     /// Short words that are shown next to the title.
     pub badges: Vec<String>,
     pub attachments: Vec<Attachment>,
@@ -115,6 +117,7 @@ impl StatedRow {
             title: title.into(),
             full_title: None,
             adoption: None,
+            can_join: Vec::new(),
             badges: Vec::new(),
             attachments: Vec::new(),
             started_at: None,
@@ -206,7 +209,6 @@ mod tests {
     use std::str::FromStr;
 
     use chrono::TimeZone;
-    use komrade_kernel::Repository;
 
     use super::*;
 

@@ -10,6 +10,7 @@ use komrade_kernel::{
     Repository, WorkspaceAddress, WorkspaceName,
 };
 
+use super::adding::not_made;
 use super::{
     Kept, NotReady, Output, Project, ProjectUnavailable, Request, RequestId, Step, Workspaces,
     WorkspacesEvent, not_started, owner_of,
@@ -240,8 +241,13 @@ impl Checkout {
 impl Workspaces {
     pub(super) fn start(&mut self, id: RequestId, asked: StartWorkspace) -> Vec<Output> {
         let started = self.starting(&asked);
+        let in_doubt = match &started {
+            Ok(Start::Named(_)) => None,
+            Ok(Start::Cloned(_)) => self.may_be_missing(&asked.project, None),
+            Err(error) => self.may_be_missing(&asked.project, Some(error)),
+        };
         if !self.was_looked_for.remove(&id)
-            && let Some(directory) = self.may_be_missing(&asked.project, &started)
+            && let Some(directory) = in_doubt
             && let Some(searching) = self.look_at(id, &directory, Request::Start(asked.clone()))
         {
             return searching;
@@ -266,21 +272,23 @@ impl Workspaces {
         }
     }
 
-    /// The directory of `project`, when its disk may have gone or come back since the last search and nothing that
-    /// `started` does would notice: a clone is made in the empty directory where a disk was mounted as in any other.
+    /// The directory of `project`, when its disk may have gone or come back since the last search and nothing that a
+    /// request does would notice: a clone is made in the empty directory where a disk was mounted as in any other.
     /// A worktree is not, because the branches of its clone, which is in the same directory, are read first.
-    fn may_be_missing(
+    ///
+    /// The request takes a clone first when it is not `refused`.
+    pub(super) fn may_be_missing(
         &self,
         project: &ProjectName,
-        started: &Result<Start, StartWorkspaceError>,
+        refused: Option<&StartWorkspaceError>,
     ) -> Option<PathBuf> {
         let project = self.projects.get(project)?;
-        let is_in_doubt = match started {
-            Ok(Start::Cloned(_)) => project.had_something(&self.this_machine, &self.found),
-            Err(StartWorkspaceError::Unavailable { error, .. }) => {
+        let is_in_doubt = match refused {
+            None => project.had_something(&self.this_machine, &self.found),
+            Some(StartWorkspaceError::Unavailable { error, .. }) => {
                 matches!(error, ProjectUnavailable::Emptied { .. })
             }
-            Ok(Start::Named(_)) | Err(_) => false,
+            Some(_) => false,
         };
         project.stated.directory.clone().filter(|_| is_in_doubt)
     }
@@ -327,7 +335,8 @@ impl Workspaces {
                     .map(|held| {
                         let machine = self.this_machine.clone();
                         let error = error.clone();
-                        not_started(held.id, StartWorkspaceError::NotCloned { machine, error })
+                        let error = StartWorkspaceError::NotCloned { machine, error };
+                        self.not_cloned(held.id, &held.request, error)
                     })
                     .collect();
             }
@@ -368,13 +377,15 @@ impl Workspaces {
             Some(Step::Naming(starting)) => taken
                 .map_err(|error| StartWorkspaceError::NotRead { error })
                 .and_then(|taken| self.placed_among(starting, &taken)),
+            Some(Step::Joining(joining)) => return self.joined_among(id, *joining, taken),
             Some(Step::Resuming(resuming)) => {
+                let workspace = resuming.workspace.clone();
                 let making = taken
                     .map_err(|error| StartWorkspaceError::NotRead { error })
                     .and_then(|taken| self.made_again(resuming, &taken));
                 return vec![match making {
                     Ok(making) => self.make(id, making),
-                    Err(error) => not_started(id, error),
+                    Err(error) => not_made(id, &workspace, error),
                 }];
             }
             step => return self.not_now(id, step),
@@ -400,7 +411,7 @@ impl Workspaces {
     }
 
     /// Has the worktrees of `making` made.
-    fn make(&mut self, id: RequestId, making: Making) -> Output {
+    pub(super) fn make(&mut self, id: RequestId, making: Making) -> Output {
         let worktrees = making.worktrees.clone();
         let output = Output::MakeWorktrees {
             id,
@@ -417,7 +428,7 @@ impl Workspaces {
         mut workspace: Workspace,
         directory: PathBuf,
     ) -> Output {
-        workspace.unfinished = None;
+        let made = workspace.unfinished.take();
         let output = Output::Save {
             id,
             workspace: workspace.clone(),
@@ -425,6 +436,7 @@ impl Workspaces {
         let step = Step::Settling {
             workspace,
             directory,
+            made,
         };
         self.wait(id, step, output)
     }
@@ -451,6 +463,12 @@ impl Workspaces {
             let is_taken_back = matches!(if_one_fails, IfOneFails::TakeBack { .. })
                 && !matches!(error, MakeWorktreeError::HalfMade { .. })
                 && left.is_empty();
+            if let (true, Some(Unfinished::Adding { repository })) =
+                (is_taken_back, &workspace.unfinished)
+            {
+                let repository = repository.clone();
+                return vec![self.leave_out(id, workspace, repository, error)];
+            }
             if is_taken_back {
                 let output = Output::Withdraw {
                     id,
@@ -458,10 +476,11 @@ impl Workspaces {
                 };
                 return vec![self.wait(id, Step::TakingBack { workspace, error }, output)];
             }
-            let workspace = workspace.address;
-            let error = Box::new(WorktreesNotMade { error, left });
-            let error = StartWorkspaceError::NotMade { workspace, error };
-            return vec![not_started(id, error)];
+            let error = StartWorkspaceError::NotMade {
+                workspace: workspace.address.clone(),
+                error: Box::new(WorktreesNotMade { error, left }),
+            };
+            return vec![not_made(id, &workspace, error)];
         }
         // A search that ran meanwhile may have found them.
         self.found
@@ -1214,12 +1233,12 @@ fn with_bases(
 }
 
 /// Whether git may keep `one` and `other` in one file: the file system need not tell them apart by case.
-fn is_same(one: &BranchName, other: &BranchName) -> bool {
+pub(super) fn is_same(one: &BranchName, other: &BranchName) -> bool {
     one.as_str().eq_ignore_ascii_case(other.as_str())
 }
 
 /// Whether `branch` is below `other`, as `feat/login` is below `feat`: git cannot have both.
-fn is_below(branch: &BranchName, other: &BranchName) -> bool {
+pub(super) fn is_below(branch: &BranchName, other: &BranchName) -> bool {
     let (branch, other) = (branch.as_str(), other.as_str());
     branch
         .split_at_checked(other.len())

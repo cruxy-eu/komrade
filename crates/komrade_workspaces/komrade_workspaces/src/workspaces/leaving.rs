@@ -170,6 +170,7 @@ impl Workspaces {
             Request::Start(asked) => Some(&asked.project),
             Request::Propose(_)
             | Request::ListBranches(_)
+            | Request::AddRepository(_)
             | Request::End { .. }
             | Request::Finish { .. }
             | Request::Forget { .. }

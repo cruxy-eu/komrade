@@ -164,6 +164,7 @@ mod tests {
                 parent: None,
                 first_session: None,
                 repositories: Vec::new(),
+                can_join: Vec::new(),
                 worktrees: Vec::new(),
                 archived_at: None,
                 unfinished: None,
