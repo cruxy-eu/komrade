@@ -1,6 +1,6 @@
 # The daemon, tmux and the mesh
 
-komrade runs sessions in tmux, in the workspaces of my factories and in plain directories, on any number of machines.
+komrade runs sessions in tmux, in the workspaces of my projects and in plain directories, on any number of machines.
 This document describes how that runs: what a daemon is, how a session lives in tmux, how HQ shows its terminal, how a machine makes true what is bound to it, and how machines find and trust each other.
 
 Some of it exists today.
@@ -27,7 +27,7 @@ Built:
   Every daemon has a key, `komrade machine pair|add|list|rm` let one daemon reach another, and a machine that is reached can be asked whether it is there.
 
 Target: everything else in this document.
-The daemon gets its roles from the fleet directory, a workspace replaces a project and the half of a session that was its path, a machine reconciles what a hub binds to it, HQ draws the terminal of a session, and daemons speak the control plane to each other.
+The daemon gets its roles from the fleet directory, a workspace replaces the half of a session that was its path, a machine reconciles what a hub binds to it, HQ draws the terminal of a session, and daemons speak the control plane to each other.
 The order is in [the plan](../plan.md), phases A and F.
 
 ## The daemon
@@ -64,7 +64,7 @@ What it does depends on what the [fleet directory](../domains/fleet.md#the-fleet
 
 | Role | When | What it mounts |
 |---|---|---|
-| Hub of a factory | The directory names this machine as the factory's hub. | The factory's state, with one writer: its workspaces and their placement, its Walkie Talkie, its orchestration and its reviews, all kept in [the archive](../domains/reviewing.md#the-archive). |
+| Hub of a factory | The directory names this machine as the factory's hub. | The factory's state, with one writer: the workspaces of its projects and their placement, its Walkie Talkie, its orchestration and its reviews, all kept in [the archive](../domains/reviewing.md#the-archive). |
 | Machine | Always. | The reconcile loop for what the hubs bound to this machine: clones and worktrees. Its sessions, in tmux, with their agents, in every place. Its status and its sessions, reported to each hub whose workspaces it hosts. |
 | Home of a Komrade | The directory names this machine as the Komrade's home. | The Komrade: its home directory with its memory, its mailbox, its triggers and its home session. |
 
@@ -75,7 +75,7 @@ What it does depends on what the [fleet directory](../domains/fleet.md#the-fleet
   With one machine, which is where the plan starts, the laptop is the hub of every factory, the machine of every workspace and the home of every Komrade.
 - **A client's request goes to the role that answers it.**
   A client talks to the daemon of its own machine, its **home**.
-  An operation that concerns a factory whose hub is another machine is passed on to that hub; see [one protocol, two transports](#one-protocol-two-transports).
+  An operation that concerns a factory whose hub is another machine is passed on to that hub, and so is one that concerns a project of it; see [one protocol, two transports](#one-protocol-two-transports).
 
 ### Active and idle
 
@@ -83,10 +83,10 @@ The daemon is active while HQ or the picker is open, and for `[daemon] idle_afte
 It is active that long too after it started, or was told to start.
 What counts is who follows review, whoever opens a change of it, and a refresh, which HQ also asks for when its window comes to the front.
 
-- **An active daemon keeps everything current, also with nothing open**: it watches git in the worktrees, looks for the ones in no factory, and asks the forges when something [says that I look](sources.md#where-a-clock-is-involved).
+- **An active daemon keeps everything current, also with nothing open**: it watches git in the worktrees, looks for the ones in no project, and asks the forges when something [says that I look](sources.md#where-a-clock-is-involved).
 - **Told to start, it asks them at once, and every five minutes too**, for `idle_after` from then and while nothing is open.
 - **An idle daemon rests**, and asks no forge anything by itself.
-  It searches the directories of the factories every five minutes all the same, on its own disk: `komrade workspace list` reads that.
+  It searches the directories of the projects every five minutes all the same, on its own disk: `komrade workspace list` reads that.
 - **Told to stop, it rests at once**, also while HQ is open, until a client is opened, I open another change, I refresh or I start it.
   That outlives a restart of the daemon while no client is open.
   HQ that is open when the daemon starts again opens its streams again by itself, which counts as opening a client and ends the stop.
@@ -105,7 +105,7 @@ A session is a tmux session with my shell, in the directory of its [place](../do
 - **One tmux session for each session**, named after its address in an order that tmux lists well: `komrade/fix-inbox/claude` for `claude@komrade/fix-inbox`.
   Two panes of HQ then never fight over one tmux session's current window.
   Tom decided it on 2026-12-11: see [settled](../open-questions.md#by-tom-on-2026-12-11).
-- **A tmux session that komrade starts says what it is**, in its options: its place, the factory and the workspace or the Komrade, and the session's name.
+- **A tmux session that komrade starts says what it is**, in its options: its place, the project and the workspace or the Komrade, and the session's name.
   Today it says its directory alone.
   Its name is only what it is listed as.
   This replaces `@komrade_worktree`, which named a directory.
@@ -260,10 +260,11 @@ The model is Kubernetes', through the kibernetika crates, and none of its runtim
 |---|---|---|
 | A workspace whose worktrees were not all made yet | No clone of one of its repositories | Fetches a clone. |
 | A workspace whose worktrees were not all made yet | No directory, or not every worktree | Makes the directory, with one worktree for each repository, on the workspace's branch. |
+| A workspace that got [another repository](../domains/workspaces.md#adding-a-repository) | No worktree of that one | Makes it, next to the others, on the workspace's branch. |
 | A workspace that was made | No directory, or not every worktree | Makes nothing: I [deleted it by hand](../domains/workspaces.md#what-was-cut-off). Reports what is missing. |
 | A workspace | Its directory and worktrees | Nothing. Reports each worktree's branch and stack. |
 | A workspace, just made | Its directory and worktrees | Says so, with the first session it asks for: `sessions` starts it, with my shell, and the agent and its hooks when the spec names one. |
-| Nothing | A worktree below the directory of a factory | Reports it as discovered, and does nothing more. It is a workspace once I adopt it. |
+| Nothing | A worktree below the directory of a project | Reports it as discovered, and does nothing more. It is a workspace once I adopt it. |
 | A workspace being removed | Its worktrees | Refuses when work would be lost, or another git repository would go with one, except at the paths that the consent of the removal names. Then has `sessions` end its sessions, and only once they ended removes the worktrees, then its finalizer. |
 
 `sessions` finds the tmux sessions of the machine by itself: one in a workspace's directory that komrade did not start is listed with that workspace, and it reports each as live or down, with the status of its agent.
@@ -273,10 +274,10 @@ The model is Kubernetes', through the kibernetika crates, and none of its runtim
   `sessions` says the same of each session: whether it is live, and what its agent is doing.
   Nothing of it is kept: tmux, git and the file system are the truth, and the status is found again after a restart.
 - **A worktree is found, never kept.**
-  A worktree I made by hand, which the machine finds below the directory of a factory, is stated as discovered.
+  A worktree I made by hand, which the machine finds below the directory of a project, is stated as discovered.
   Once I adopt it, the hub keeps it as a workspace bound to this machine, under the name I set or the one komrade proposed.
   The worktrees per layer of a stack that exist today are discovered the same way, and those I adopt are linked as parent and child from their base branches.
-  The [directory of a factory](../domains/workspaces.md#its-directory) on a machine is where it looks, and nowhere else.
+  The [directory of a project](../domains/workspaces.md#its-directory) on a machine is where it looks, and nowhere else.
 - **A machine that is off is shown as it last was.**
   Its workspaces are greyed in HQ, with since when, and nothing new is placed on it.
   Its tmux sessions run on if the machine does; when it is back, the loop finds them and reports again.

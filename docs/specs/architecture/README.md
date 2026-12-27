@@ -85,7 +85,7 @@ flowchart LR
 | **Control plane** | Carry operations to a feature and its live state to whoever follows it, and say who asks. The same on the Unix socket and, proposed, over the mesh. |
 | **Event routing** | Turn what one feature says happened into inputs of the others, and into entries of the journal. One function of the host. |
 | **Fleet** | Hold the fleet directory, say which roles this daemon has, and pick the machine for a workspace. |
-| **Workspaces, as a hub** | Name the workspaces of its factories, and hold what each should be and what its machine says it is. |
+| **Workspaces, as a hub** | Name the workspaces of the projects of its factories, and hold what each should be and what its machine says it is. |
 | **Workspaces, as a machine** | Make true what is bound to this machine: a clone, and a worktree of each repository. Report what is there. |
 | **Sessions** | Run the sessions of this machine in tmux, in a workspace, in the home of a Komrade or in a plain directory. Start the agents in them, turn what their hooks report into a status, and serve the terminal of each. Know each agent CLI as data, through `komrade_agents`. |
 | **Walkie Talkie** | Keep mail, decide how each message reaches its recipient, and hand it to another machine until it has arrived. |
@@ -160,7 +160,7 @@ flowchart TB
 
 - **The binary builds the parts.**
   `komrade daemon` names the concrete ones.
-  `komrade-dev` builds others, in memory, with seeded factories, workspaces, mail and a board.
+  `komrade-dev` builds others, in memory, with seeded factories, projects, workspaces, mail and a board.
 - **The host assembles them.**
   It mounts the features and routes their events.
   It builds nothing itself, and holds no logic of a feature.
@@ -238,7 +238,7 @@ That is the whole list.
 | Fact | Lives | Written by |
 |---|---|---|
 | The fleet directory | On every machine, a copy each | Any machine. The later write of an entry wins. |
-| A factory's workspaces, mail, missions, tasks, reviews and marks | In the archive of its hub | The hub. |
+| The workspaces of a factory's projects, its mail, missions, tasks, reviews and marks | In the archive of its hub | The hub. |
 | A directory, a worktree, a tmux session, the status of an agent | On the machine that runs it. Never kept. | That machine. |
 | A Komrade's triggers, its mailbox, its home and its memory | On its home machine | That machine, and the Komrade for its memory. |
 | What happened | In the journal of each daemon | That daemon. |
@@ -275,23 +275,24 @@ No file on a machine says what the fleet should do.
 | In the fleet directory | Changed with |
 |---|---|
 | Machines, their labels and their capacity | `komrade machine` |
-| Factories: their repositories, aliases, hub, and who works the board | `komrade factory` |
-| Komrades: their home, their agent CLI and model, their triggers | `komrade roster` |
+| Factories: their aliases, hub, and who works the board | `komrade factory` |
+| Projects: their factory, repositories, default set, codes and aliases, and their directory on each machine | `komrade project` |
+| Komrades: their factory, their home, their agent CLI and model, their triggers | `komrade roster` |
 
 What is left in `~/.config/komrade/config.toml` is about this machine alone, and the binary hands each part its own.
 
 | Setting | Meaning |
 |---|---|
 | `[daemon] relay_url` | The relay of the mesh. Without it a daemon is local: a fleet of one. |
-| `[daemon] workspaces_root` | Where komrade makes the directory of a factory that I select none for. `factories` in the data directory when it is not set. |
+| `[daemon] workspaces_root` | Where komrade makes the directory of a project that I select none for. `projects` in the data directory when it is not set. |
 | `[review]` | As today: `pull_request_limit`, `keep_marks`, and the forges other than GitHub. |
 | `[journal]` | The tail, and how long facts and traffic are kept. |
 | `[agents.<cli>]` | Where an agent CLI is, and its default model. |
 
 Nothing tunable is a constant in the code.
-`[projects.<name>]` is gone: a factory replaced it.
-No project is turned into a factory: I declare each one, and it is kept in the archive, in SQLite.
-Where a factory is on a machine is in the [fleet directory](../domains/fleet.md#the-fleet-directory), and in no file I edit.
+`[projects.<name>]` is gone: a [project](../domains/workspaces.md#project) of the fleet replaced it.
+No entry of it is turned into one: I declare each project, and it is kept in the archive, in SQLite.
+Where a project is on a machine is in the [fleet directory](../domains/fleet.md#the-fleet-directory), and in no file I edit.
 
 ## Processes
 
@@ -309,7 +310,7 @@ Where a factory is on a machine is in the [fleet directory](../domains/fleet.md#
 | Before | Now |
 |---|---|
 | A session that was a worktree, a branch, a prompt and a tmux session in one | A [workspace](../domains/workspaces.md#workspace), and the [sessions](../domains/sessions.md#session) in it, or a free session in a plain directory. |
-| A project: directories in the configuration of one machine | A [factory](../domains/workspaces.md#factory), declared for the fleet. |
+| A project of `[projects.<name>]`: directories in the configuration of one machine | A [project](../domains/workspaces.md#project), declared for the fleet, in a [factory](../domains/workspaces.md#factory). |
 | A factory as a later district of issues, workflows and an orchestrator | [Orchestration](../domains/orchestration.md) and [Komrades](../domains/komrades.md). |
 | The sessions feature and the fleet view, as a sketch | The features `workspaces`, `sessions` and `fleet`: `sessions` is a feature of its own, next to `workspaces`. |
 | Trust that goes one way, pair by pair | Proposed: [one trust list](../open-questions.md#one-trust-list) for the fleet. |

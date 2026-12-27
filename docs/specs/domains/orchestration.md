@@ -48,7 +48,7 @@ A mission is an objective that groups tasks.
   A closed mission keeps its tasks as they were, and none of them is dispatched again.
 - **A mission belongs to one factory.**
   This is proposed: see [a mission belongs to one factory](../open-questions.md#a-mission-belongs-to-one-factory).
-  A coordinator that works across two factories holds one mission in each.
+  Its tasks may be in several projects of that factory.
 - **A task made on the board with no mission gets one of its own**, with the task's brief as its objective.
 - The name is proposed: see [the name of a mission](../open-questions.md#the-name-of-a-mission).
   The usual word for it, run, already names one life of a daemon in the [control plane](../architecture/control-plane.md).
@@ -61,6 +61,7 @@ A task is a brief with dependencies and a status.
 |---|---|
 | ID | A `TaskId`, from the hub. |
 | Mission | The mission it belongs to. |
+| Project | *Assumed*: the [project](workspaces.md#project) its work is in, one of its factory. A dispatch makes its workspace there. |
 | Brief | What the worker is to do: the target, the change, the limits, what it may edit, and what proves that it is done. |
 | Dependencies | The tasks of the same mission that must be done first. |
 | Status | See below. |
@@ -120,7 +121,8 @@ A task is local, or linked to an issue of a tracker, such as Linear or GitHub Is
   `Tracker` is a contract of orchestration, and an adapter fills it.
   Orchestration names no tracker in its own words.
 - **An adapter states the issues that concern a factory.**
-  The factory names what concerns it in the tracker: a team, a label, or a project.
+  The factory names what concerns it in the tracker: a team, a label, or a project of that tracker.
+  How such an issue finds its project of komrade is settled with [step D7](../plan.md#d7-tasks-from-a-tracker).
   Each issue becomes a task in the backlog, once.
 - **What flows back is small, and optional.**
   The state of the task (started, in review, done) and a link to its pull request reach the issue as its state or as a comment.
@@ -287,12 +289,12 @@ It is the live state of the feature `orchestration`, a [subject](../architecture
 | Failed | `failed` tasks. | The breaker trips, or it is given up. |
 
 - **A card is a task.**
-  It shows its brief's first line, its mission, its worker and that worker's status, its changes, and a gate that blocks it.
+  It shows its brief's first line, its mission, its project, its worker and that worker's status, its changes, and a gate that blocks it.
 - **A card moves by what happens, never by dragging.**
   The table above is every move.
   I act on a card instead: dispatch it, stop it, reopen it, give it up, resolve its gate, open its change.
-- **The board spans the missions of its factory.**
-  It can be filtered by mission.
+- **The board spans the missions and the projects of its factory.**
+  It can be filtered by mission and by project.
 
 ### Who works a board
 
@@ -301,7 +303,7 @@ A factory has one setting for it: who works its board.
 | The setting | What happens to a task that becomes ready |
 |---|---|
 | Nobody, the default | It waits in Ready, until I or a session dispatch it. |
-| A Komrade, `yuri` | `yuri` is woken with it, and dispatches it. |
+| A Komrade of the factory, `yuri` | `yuri` is woken with it, and dispatches it. |
 
 - **A factory orchestrates by itself only when it names a Komrade.**
   Not every factory orchestrates.
@@ -347,10 +349,11 @@ flowchart LR
 ## Where a worker runs
 
 - **A dispatch makes a workspace of its own, a child of the mission's workspace.**
-  Its name comes from the task, and is unique in its factory, as every [workspace's](workspaces.md#workspace) is.
+  It is in the project of the task.
+  Its name comes from the task, and is unique in its project, as every [workspace's](workspaces.md#workspace) is.
   The hub places it like any workspace: `anywhere`, unless the coordinator names a machine or a label.
 - **It is shown under the workspace of its mission**, or under the Komrade that coordinates, in HQ and in the picker.
-  A mission that I coordinate from HQ has no workspace, and its workers are shown at the top of the factory.
+  A mission that I coordinate from HQ has no workspace, and its workers are shown at the top of their project.
 - **A coordinator can name an existing workspace instead.**
   Its own, for a small task, or the workspace of a task whose changes I requested.
   Two workers that edit the same files never share one.
@@ -365,7 +368,7 @@ flowchart LR
 | The orchestrator, which moved an issue from phase to phase | A coordinator, woken by mail, and the setting of who works a board. |
 | Agent definitions, with a role and a list of skills | A worker: an agent CLI, a model and a brief. |
 | Counters that numbered issues | IDs that the hub hands out. |
-| The separate idea of a factory | The factory, which every workspace belongs to: see [workspaces](workspaces.md#factory). |
+| The separate idea of a factory | The [factory](workspaces.md#factory), which has projects and Komrades. |
 
 The crates of the old factory leave with the plan: see [phase D](../plan.md).
 
@@ -393,12 +396,13 @@ Both roots are kept at the hub of their factory, in its [archive](reviewing.md#t
 | **Root** | `Mission` |
 | **Identifier** | Its `MissionId`, within its factory. |
 | **Entities** | `Task`, by its `TaskId`, and each task's `Dispatch`es, by their `DispatchId`. |
-| **Value objects** | The objective, the coordinator's `Address`, a brief, the dependencies, a task's status, its source (local, or a tracker, an issue's key, title and URL), a dispatch's attempt, status and report, the outcome. |
+| **Value objects** | The objective, the coordinator's `Address`, a brief, a task's `ProjectName`, the dependencies, a task's status, its source (local, or a tracker, an issue's key, title and URL), a dispatch's attempt, status and report, the outcome. |
 | **Store** | `MissionStore`: load every open root of a factory, load one, save one, remove one. |
 
 Invariants:
 
 - The dependencies of a task are tasks of the same mission, and have no cycle.
+- The project of a task is one of its factory.
 - A task is `ready` only when every task it depends on is `done`.
 - A task has one open dispatch at most, and is `working` exactly while it has one.
 - Only the worker of a dispatch closes it with `done`, and a closed dispatch never opens again.
@@ -438,7 +442,7 @@ Decided:
 
 - Full orchestration: missions, tasks, dispatches and gates, with mail as the Walkie Talkie.
 - The board of a factory is its tasks, and replaces issues, workflows and the orchestrator.
-- A factory orchestrates by itself only when it says who works its board: nobody, or a Komrade.
+- A factory orchestrates by itself only when it names one of its Komrades to work its board.
 - A task whose worker is done waits in review until I give a verdict in komrade's own review.
   Approved completes it, and changes requested dispatches it again with my review as the brief.
 - A worker is an agent CLI, a model and a brief, and there are no agent definitions.

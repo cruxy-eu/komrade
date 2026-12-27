@@ -28,8 +28,9 @@ The conventions for code are in [`AGENTS.md`](../../AGENTS.md).
 ## The idea in one paragraph
 
 A **Fleet** is my machines, and a **Daemon** runs on each.
-A **Factory** is a name and one or more **Repositories**, and its state lives on one machine, its **Hub**.
-A **Workspace** is one directory on one machine for one piece of work, with a **Worktree** of each repository it touches.
+A **Factory** has **Projects** and the **Komrades** that work on them, and its state lives on one machine, its **Hub**.
+A **Project** has a directory and one or more **Repositories**.
+A **Workspace** is one directory on one machine for one piece of work, with a **Worktree** of each repository of its project that it touches.
 A **Session** is a terminal, kept alive by tmux, in a workspace, in the home of a Komrade or in a plain directory, and an **Agent** is what may run in it.
 An **Address** names a session, a workspace, a Komrade or me, and names no machine.
 The **Walkie Talkie** carries mail between addresses, and a **Safehouse** is a thread of it.
@@ -53,7 +54,7 @@ Each of these is a **Feature** on the **Control plane**, a state machine without
   I ask for work, not for a machine.
   No name, no address and no row of the inbox says where something runs, unless I ask to see it.
 - **Every piece of state has one writer.**
-  A factory's hub writes the factory's state.
+  A factory's hub writes the state of the factory and of its projects.
   A machine writes what runs on it.
   A Komrade's home writes the Komrade.
   Only the fleet directory is copied and settled, and it is small.
@@ -73,7 +74,7 @@ Each of these is a **Feature** on the **Control plane**, a state machine without
 - **Mail is kept before it is delivered.**
   A message, a task and a dispatch survive a busy agent and a machine that is off.
 - **A factory runs by itself only when I say so.**
-  Orchestration does nothing until someone uses it, and a board is worked by nobody or by a Komrade.
+  Orchestration does nothing until someone uses it, and a board is worked by nobody or by a Komrade of that factory.
 - **komrade owns reviews, and tasks.**
   Every review lives in komrade, anchored to commits, and none is posted to a forge.
   A task is komrade's own, and may link to an issue of a tracker.
@@ -101,7 +102,7 @@ This design widens it to where I work with agents.
 
 | Phase | What it brings |
 |---|---|
-| A. The model | Factories, workspaces and sessions, in HQ with a terminal, in the picker and in the CLI. |
+| A. The model | Factories with their projects, workspaces and sessions, in HQ with a terminal, in the picker and in the CLI. |
 | B. Status and the Walkie Talkie | What each agent is doing, and mail between agents and me. |
 | C. The journal | What happened, kept. |
 | D. Orchestration | Tasks, dispatches and the board. |

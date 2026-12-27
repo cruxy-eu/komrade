@@ -23,7 +23,7 @@ Tom approved it on 2026-12-04, so those choices are decided as this document rec
 | Decision | Means here |
 |---|---|
 | **The inbox is generic, and a source maps its data into it.** | The inbox is groups of rows, and the sources with their status. A row has a name, a title, badges, rows under it, and whatever is attached to it: a session, a worktree, a branch, a pull request. A row needs nothing attached. Tom: "The inbox screen should be able to be built without actual data, so the source maps it to inbox things." |
-| **It shows what the session picker shows, under factories.** | A factory, then its workspaces with their sessions, each with its pull request when it has one, then under each its stack. That is what the features `workspaces` and `sessions` state. Nothing new scans, watches a file system or installs a git hook: the machines know these workspaces already. |
+| **It shows what the session picker shows, under projects.** | A project, then its workspaces with their sessions, each with its pull request when it has one, then under each its stack. That is what the features `workspaces` and `sessions` state. Nothing new scans, watches a file system or installs a git hook: the machines know these workspaces already. |
 | **A pull request is attached, and makes no item by itself.** | The pull requests of GitHub and of a Forgejo come through a feed. Each is attached to the rows that name its repository and its head branch, and appears in the stack under them. Showing only the rows that have a pull request is a filter of the app, later. Since 2026-12-07 one with no worktree of mine that is in no stack of a row has [an item of its own](../domains/changes.md#a-change-with-no-checkout). |
 | **Things get into the inbox as a stream of events, and nothing is loaded ad hoc.** | A source is followed: each time it has something to say, it states the whole of what it has, with the moment that is as of. Taking a set twice changes nothing, and an older one that arrives after a newer one is left out. What makes a source speak can change later, and review and the inbox do not. |
 | **The inbox says where it has its data from.** | It lists its sources, each with how current it is: `Workspaces · as of 14:02`, `GitHub · not signed in`. An empty inbox says why. |
@@ -44,7 +44,7 @@ Tom approved it on 2026-12-04, so those choices are decided as this document rec
 
 | Question | Answer |
 |---|---|
-| [What the inbox is built from](#1-the-inbox-is-generic) | Rows that sources state. The feature `workspaces` states my workspaces, under their factories. The open pull requests that concern me are attached to the rows that name their branch. |
+| [What the inbox is built from](#1-the-inbox-is-generic) | Rows that sources state. The feature `workspaces` states my workspaces, under their projects. The open pull requests that concern me are attached to the rows that name their branch. |
 | [How pull requests arrive](#2-how-pull-requests-arrive) | Through one contract, the feed, which is a stream. GitHub's adapter fills it by asking GitHub when something says that I look, and at no other moment: no timer. Forgejo's adapter fills it from webhooks. Review cannot tell the two apart. |
 | [What runs when](#3-work-only-while-someone-looks) | Nothing while HQ is closed. The list of pull requests for the inbox, and the whole of one pull request for its review screen, which HQ says is open by following a stream of that change. |
 | [Where a diff comes from](#4-where-a-diff-comes-from) | Git, in a clone that review keeps itself: it fetches `pull/N/head` once for each new head, and every diff after that needs no network. |
@@ -112,14 +112,14 @@ The inbox is what the screen is built from, and it knows nothing of where a row 
 | Part | Is |
 |---|---|
 | A **source** | A name that stays, a title, and a status: `Workspaces · as of 14:02`. |
-| A **group** | A name that stays, a title, and its rows. A group is a factory. |
+| A **group** | A name that stays, a title, and its rows. A group is a project. |
 | A **row** | A name that stays, a title, badges, what is attached to it, and the rows under it. |
 | An **attachment** | Something a row is about: a workspace, a session, a worktree, a branch, a pull request, the position of its branch in its stack. The set is open. |
 
 - **A row needs a name and a title, and nothing else.**
   Every attachment is optional, so a source can state a row for anything.
 - **A source maps its own data into rows.**
-  The inbox has no word for a factory, for a workspace or for GitHub.
+  The inbox has no word for a project, for a workspace or for GitHub.
 - **The inbox can be filled without real data.**
   `komrade-dev` states seeded rows, some with nothing attached, and the whole inbox is built from them.
 - **A change stays what review works on.**
@@ -154,8 +154,8 @@ The daemon's own reporter, `CheckoutReporter`, which stated the worktrees and se
 
 | What the feature knows | Becomes |
 |---|---|
-| A [factory](../domains/workspaces.md#factory) | A group, with the factory's name. The per-machine `[projects.<name>]` of the configuration is gone. |
-| A workspace | A row, called by its name in its factory, with the workspace attached. |
+| A [project](../domains/workspaces.md#project) | A group, with the project's name. The per-machine `[projects.<name>]` of the configuration is gone. |
+| A workspace | A row, called by its name in its project, with the workspace attached. |
 | Its sessions | Listed under its row, as the feature `sessions` states them, with their status; the inbox works out the roll-up. One row for a workspace, however many sessions it has, and also with none. |
 | The branches of its stack, in each repository it touches | Attached, with their repository and their base, and which one is checked out. Each is a change. |
 | Its parent workspace | Its row is listed under that one's: it was stacked on it, or dispatched from it. |
@@ -167,7 +167,7 @@ The daemon's own reporter, `CheckoutReporter`, which stated the worktrees and se
 - **A repository is named by its remote.**
   A worktree of a clone whose `origin` names no repository attaches no branch.
 - **It is as current as what the hubs last said.**
-  A factory whose hub does not answer keeps its rows as they last were, and the inbox says `Workspaces · as of 14:02`.
+  A project whose hub does not answer keeps its rows as they last were, and the inbox says `Workspaces · as of 14:02`.
 
 ### What review hangs on a row
 
@@ -458,7 +458,7 @@ What goes is reading the git state of a worktree, and what changes is shape.
 | `komrade_review_api` | An entry has a reason, a local state and its checkouts. `refresh` reads the checkouts again. | The same generic inbox as review's, as wire types of its own. Its messages are `sources-changed`, `group-changed` and `group-removed`. An attachment of a kind that a client does not know reads as unknown. `refresh` asks the forges, and no source of rows. Later, the change as a subject with its live state. |
 | `komrade_review_server` | It splits the watched repositories by host. | Its context holds the sources of rows and the forges, each with its title. It follows each, and serves the stream of each followed change. |
 | `komrade_review_memory` | `MemoryFeed` delivers repositories. | It delivers the pull requests of a forge. `MemoryRows` states the rows it is told. |
-| `komrade_daemon` | It states checkouts on its bus, for `komrade-dev` alone. | `CheckoutReporter` is a `RowSource`: the workspaces and worktrees of the factories, their sessions, and what only the overview knows, as rows. |
+| `komrade_daemon` | It states checkouts on its bus, for `komrade-dev` alone. | `CheckoutReporter` is a `RowSource`: the workspaces and worktrees of the projects, their sessions, and what only the overview knows, as rows. |
 | `komrade_control_api`, `_server`, `_client` | One live stream for each feature. | Also a live stream for each subject of a feature: see [how HQ says which review is open](#how-hq-says-which-review-is-open). |
 | The specs | `review.checkout_interval`, `review.local_change_interval`, `review.poll_interval`. | All three are gone. Review has no interval. |
 

@@ -52,7 +52,7 @@ Its identity is its place and its name: `claude@komrade/fix-inbox`.
 - **It keeps running with nothing attached**, and with no daemon running: tmux holds it.
 
 How a session lives in tmux is in [the daemon, tmux and the mesh](../architecture/fleet.md#tmux).
-Each session is a tmux session of its own, named by its factory, the [folders](workspaces.md#folders) of its workspace, its workspace and its name, `komrade/fix-inbox/claude`: Tom decided it on 2026-12-11 (see [settled](../open-questions.md#by-tom-on-2026-12-11)).
+Each session is a tmux session of its own, named by its project, the [folders](workspaces.md#folders) of its workspace, its workspace and its name, `komrade/fix-inbox/claude`: Tom decided it on 2026-12-11 (see [settled](../open-questions.md#by-tom-on-2026-12-11)).
 
 | As a terminal, a session is | Means |
 |---|---|
@@ -67,7 +67,7 @@ A session lives in one of three places, and its place never changes, but for one
 
 | Place | Example | It starts in | Its address |
 |---|---|---|---|
-| A [workspace](workspaces.md#workspace) | `claude@komrade/fix-inbox` | The directory of the workspace. | `session@factory/workspace` |
+| A [workspace](workspaces.md#workspace) | `claude@komrade/fix-inbox` | The directory of the workspace. | `session@project/workspace` |
 | The home of a [Komrade](komrades.md#its-home-session) | `yuri` | The home directory of the Komrade. | The name of the Komrade. |
 | None: a free session | `notes`, on `laptop` | A plain directory, of no workspace and no home. | None. |
 
@@ -100,8 +100,8 @@ Tom: "free sessions will usually just be terminal sessions".
   Nobody can write to it, and it sends no mail.
 - **An agent can run in it, with a status.**
   komrade starts that agent with its hooks and a token, and no address: its hooks report its status, and carry no mail.
-- **It belongs to no factory**, so no hub keeps anything of it, and it has no change in the inbox.
-- **It is listed apart, under the factories**, in HQ and in the picker, next to the tmux sessions that komrade did not start.
+- **It belongs to no project and no factory**, so no hub keeps anything of it, and it has no change in the inbox.
+- **It is listed apart, under the projects**, in HQ and in the picker, next to the tmux sessions that komrade did not start.
 - **`komrade session start` in a plain directory starts one.**
   See [the CLI](../cli.md#sessions).
 
@@ -238,7 +238,7 @@ A workspace has a **roll-up** of the statuses of its sessions, which is the dot 
 | Quiet | Anything else, or it has no session. |
 
 - **The first that holds is the roll-up**, from the top of the table down.
-- **The roll-up is also the default order of the workspaces of a factory**: needs me first, then done, then working, then quiet, pinned ones above all.
+- **The roll-up is also the default order of the workspaces of a project**: needs me first, then done, then working, then quiet, pinned ones above all.
 - **The inbox works the roll-up out**, where it lists the sessions under the row of their workspace: see [what the sessions state](changes.md#what-the-sessions-state).
   Neither `sessions` nor `workspaces` knows the other, so neither can.
 
@@ -305,7 +305,7 @@ Those that are built are described in [the control plane](../architecture/contro
 - **The command is not kept**: a session that is started again gets a plain shell.
   [Step B1](../plan.md#b1-hooks-and-status) changes that for an agent, which goes on where it was.
 - **Until the old factory leaves, a session can have a worktree made for it, which goes with it.**
-  `komrade session start` asks for one in a repository, also below the directory of a factory: the worktree is listed there as discovered, and I may adopt it.
+  `komrade session start` asks for one in a repository, also below the directory of a project: the worktree is listed there as discovered, and I may adopt it.
   It is made next to the checkout around the directory I am in.
   `komrade stop` and `komrade session rm` ask that it goes with its session.
   Both are [operations of their own](../architecture/control-plane.md#the-worktree-of-a-session), which leave in [step D6](../plan.md#d6-the-old-factory-leaves).
@@ -313,7 +313,7 @@ Those that are built are described in [the control plane](../architecture/contro
   The daemon asks the workspaces right before it removes a worktree, and keeps it when it is one, holds one, or is the clone of one, and when that is not known.
 - **Nothing is lost with a made worktree that I did not agree to.**
   What it holds is looked at as for [a workspace](workspaces.md#removing-a-worktree), before anything ends: files that are not committed, commits on no remote, another repository in it, worktrees elsewhere that lose their clone, and what cannot be read.
-  Commits that a [merged pull request](workspaces.md#the-life-of-a-workspace) holds are not lost here either, also when no factory has the worktree: its forge is asked for five seconds at most, and without an answer they are work.
+  Commits that a [merged pull request](workspaces.md#the-life-of-a-workspace) holds are not lost here either, also when no project has the worktree: its forge is asked for five seconds at most, and without an answer they are work.
   The refusal says all of it, and I agree to exactly that.
   It is looked at again at the removal, and what came since is refused again.
   Changed files are only counted, so one that had changed already, and changed once more meanwhile, is not told apart.
@@ -380,7 +380,7 @@ Those that are built are described in [the control plane](../architecture/contro
 | | |
 |---|---|
 | **Root** | `Session`, in `komrade_session`. |
-| **Identifier** | Its `SessionName` in its place: a workspace, by its `FactoryName` and its `WorkspaceName`, or a Komrade, by its `KomradeName`. A free session is identified by its `MachineName` and its `SessionName`. |
+| **Identifier** | Its `SessionName` in its place: a workspace, by its `ProjectName`, its folders and its `WorkspaceName`, or a Komrade, by its `KomradeName`. A free session is identified by its `MachineName` and its `SessionName`. |
 | **Entities** | None. |
 | **Value objects** | Its place and its directory, what it was started with (an agent CLI, a model and a brief, or nothing), the agent CLI it last ran with the id of that agent's conversation, whether it is the main session of its workspace, and when it started. |
 | **Store** | `SessionStore`, a contract of `komrade_session`, on the machine of the session: load every root, save one, remove one. `komrade_session_files` fills it, one file for each session in the data directory, and reads today's registry as it is. |
@@ -410,7 +410,7 @@ Decided:
   Its three crates, which serve the sessions of a machine without agents today, grow, over a sans-IO core, `komrade_session`, a store on files, `komrade_session_files`, and the terminal runtime, `komrade_machine`.
 - A session can live without a workspace: in a workspace, in the home of a Komrade, or free, in a plain directory.
 - A free session has no address and gets no mail, and an agent can run in it, with a status.
-- Each session is a tmux session of its own, named after its address with the factory first: `komrade/fix-inbox/claude`.
+- Each session is a tmux session of its own, named after its address with the project first: `komrade/fix-inbox/claude`.
 
 Open:
 

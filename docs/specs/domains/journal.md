@@ -73,7 +73,7 @@ Each kind has its own fields, and the feature that states it is the one that did
 | `session-status-changed` | fact | The session, the status it left, the status it took | `komrade_session`, on the machine, only for changes that matter: into blocked, waiting, done or none |
 | `message-sent` | fact | The message's id, its sender, its recipients, its type, its safehouse | `komrade_walkie_talkie`, at the sender's side |
 | `message-handed-over` | traffic | The message's id, the machine it was handed to | `komrade_walkie_talkie` |
-| `task-ready` | fact | The task, its mission, its factory | `komrade_orchestration`, at the hub |
+| `task-ready` | fact | The task, its mission, its project and its factory | `komrade_orchestration`, at the hub |
 | `task-dispatched` | fact | The task, the dispatch, its attempt, the worker's session | `komrade_orchestration`, at the hub |
 | `dispatch-ended` | fact | The dispatch, its outcome: completed, failed, or broken after three attempts | `komrade_orchestration`, at the hub |
 | `gate-opened`, `gate-resolved` | fact | The gate, its question, the answer when resolved | `komrade_orchestration`, at the hub |
@@ -160,7 +160,7 @@ The feature `journal` serves this on the control plane: the operation `read` (ol
 ## Triggers
 
 A [Komrade's trigger](komrades.md) is a filter on the journal.
-"A task became ready in `komrade`" is `task-ready` with the factory `komrade`; "a pull request opened in `gmq`" is `pull-request-changed`, opened, in a repository of `gmq`.
+"A task became ready in `komrade`" is `task-ready` with the project `komrade`; "a pull request opened in `platform`" is `pull-request-changed`, opened, in a repository of the project `platform`.
 
 - **A Komrade's home reads the journals that its triggers need, from the number it holds.**
   A trigger that fired while its home was off is found when the home reads again, so nothing fires twice and nothing is missed.

@@ -8,7 +8,7 @@ An address names no machine and no path.
 It is the same from every machine of the fleet, and it stays the same for as long as what it names exists.
 A random handle that belongs to one process goes stale when that process restarts, and a name does not.
 
-The type is `Address`, in `komrade_kernel`, built from `FactoryName`, `FolderName`, `WorkspaceName`, `SessionName` and `KomradeName`.
+The type is `Address`, in `komrade_kernel`, built from `ProjectName`, `FolderName`, `WorkspaceName`, `SessionName` and `KomradeName`.
 The part of it that names a workspace is a `WorkspaceAddress`, which is also the workspace's identity.
 
 ## The four forms
@@ -17,29 +17,33 @@ The part of it that names a workspace is a `WorkspaceAddress`, which is also the
 |---|---|---|
 | A name | `tom` | Me: the one person the fleet belongs to. |
 | A name | `yuri` | A [Komrade](../domains/komrades.md), at home. |
-| `factory/workspace` | `komrade/fix-inbox`, `kp/0.19/main` | A [workspace](../domains/workspaces.md#workspace), with the [folders](../domains/workspaces.md#folders) it is in. |
-| `session@factory/workspace` | `claude@komrade/fix-inbox`, `claude@kp/0.19/main` | One [session](../domains/sessions.md#session) in a workspace. |
+| `project/workspace` | `komrade/fix-inbox`, `platform/0.19/main` | A [workspace](../domains/workspaces.md#workspace), with the [folders](../domains/workspaces.md#folders) it is in. |
+| `session@project/workspace` | `claude@komrade/fix-inbox`, `claude@platform/0.19/main` | One [session](../domains/sessions.md#session) in a workspace. |
 
 ```text
 address   = person | komrade | workspace | session
 person    = name
 komrade   = name
-workspace = factory "/" { folder "/" } name
+workspace = project "/" { folder "/" } name
 session   = name "@" workspace
-short     = name "@" name            ; typed only: a session in a workspace of the sender's factory
-factory   = name
+short     = name "@" name            ; typed only: a session in a workspace of the sender's project
+project   = name                      ; unique in the fleet
 folder    = a lowercase letter or a digit, then lowercase letters, digits, hyphens and dots
 name      = a lowercase letter, then lowercase letters, digits and hyphens
 ```
 
 - **A name with nothing else is me or a Komrade.**
   Both are entries of the [fleet directory](../domains/fleet.md#the-fleet-directory), in one namespace, so a Komrade cannot take my name.
-- **The factory is the namespace of everything that works in it.**
-  A workspace and a session are named inside their factory, so two factories can each have a `main`.
-- **What stands between the factory and the last name is folders.**
-  `kp/0.19/main` and `kp/0.20/main` are two workspaces of one factory.
-- **An alias of a factory works wherever its name does.**
-  `kp/fix-inbox` is `komrade/fix-inbox`.
+- **The project is the namespace of everything that works in it.**
+  A workspace and a session are named inside their project, so two projects can each have a `main`.
+- *Assumed*: **the name of a project is unique in the fleet, and an address does not name its factory.**
+  Two factories cannot each have a project `docs`, and I see `platform/0.19/main` wherever I look.
+  With the factory in front, every address and the name of every tmux session would get one more part, for the rare case of two projects with one name.
+  The [fleet directory](../domains/fleet.md#the-fleet-directory) knows the factory of each project.
+- **What stands between the project and the last name is folders.**
+  `platform/0.19/main` and `platform/0.20/main` are two workspaces of one project.
+- **An alias of a project works wherever its name does.**
+  `kom/fix-inbox` is `komrade/fix-inbox`.
   The name is what is kept and shown.
 - **A Komrade in a workspace is a session under its own name.**
   `yuri` is the Komrade at home, and `yuri@komrade/fix-inbox` is the session in which it sits in that workspace.
@@ -48,19 +52,19 @@ name      = a lowercase letter, then lowercase letters, digits and hyphens
 
 ## The short form
 
-A session can be written without its factory: `claude@fix-inbox`.
+A session can be written without its project: `claude@fix-inbox`.
 
 | Typed | By | Means |
 |---|---|---|
-| `claude@fix-inbox` | A session of the factory `komrade` | `claude@komrade/fix-inbox`: a workspace of the sender's own factory. |
-| `claude@fix-inbox` | Me, in a workspace | The same, in the factory of that workspace. |
-| `claude@fix-inbox` | Me, in no workspace: in HQ, or in a shell elsewhere | The one workspace of that name, when exactly one factory has one. Otherwise it is refused, and the candidates are listed. |
-| `claude@main` | A session of `kp/0.19/feat-authz` | `claude@kp/0.19/main`: the folder of the sender is looked in first, and then the whole factory, where one workspace alone may have that name. Otherwise it is refused, and the candidates are listed. |
+| `claude@fix-inbox` | A session of the project `komrade` | `claude@komrade/fix-inbox`: a workspace of the sender's own project. |
+| `claude@fix-inbox` | Me, in a workspace | The same, in the project of that workspace. |
+| `claude@fix-inbox` | Me, in no workspace: in HQ, or in a shell elsewhere | The one workspace of that name, when exactly one project has one. Otherwise it is refused, and the candidates are listed. |
+| `claude@main` | A session of `platform/0.19/feat-authz` | `claude@platform/0.19/main`: the folder of the sender is looked in first, and then the whole project, where one workspace alone may have that name. Otherwise it is refused, and the candidates are listed. |
 | `claude@.` | Anyone in a workspace | A session of this workspace. |
 
 - **The short form is what is typed, and never what is kept.**
   It is what I and an agent type most, so the skill teaches it.
-  The daemon that takes a message fills in the factory and the folders when the message is sent.
+  The daemon that takes a message fills in the project and the folders when the message is sent.
   The message, the journal and HQ carry the full address, so a message means the same wherever it is read.
 - **It is unambiguous.**
   `name@x` with no slash in `x` is a session in a workspace, and nothing else has an `@`.
@@ -74,14 +78,15 @@ A session can be written without its factory: `claude@fix-inbox`.
 | Name | Unique in | Handed out by | Reused |
 |---|---|---|---|
 | My name, a Komrade's name | The fleet | Whoever declares it, in the fleet directory. | A Komrade's name is free again once the Komrade is removed. |
-| A factory's name, and its aliases | The fleet | Whoever declares the factory. | No, while the factory exists. |
-| A workspace's name | Its folder of its factory | The hub of the factory, from the prompt or from what I asked for. | Never. A name that was used is retired, so old mail and an old directory never reach a newcomer. Only a clone that was [forgotten with its factory](../domains/workspaces.md#removing-a-factory) gets its own back, in the same directory. |
+| A factory's name, and its aliases | The factories of the fleet. It is in no address, so a project or a Komrade may have the same one. | Whoever declares the factory. | No, while the factory exists. |
+| A project's name, and its aliases | The projects of the fleet, of every factory. | Whoever declares the project. | No, while the project exists. |
+| A workspace's name | Its folder of its project | The hub of its factory, from the prompt or from what I asked for. | Never. A name that was used is retired, so old mail and an old directory never reach a newcomer. Only a clone that was [forgotten with its project](../domains/workspaces.md#removing-a-project) gets its own back, in the same directory. |
 | A session's name | Its workspace | The machine of the workspace, when the session starts: the name I gave, or the name of the agent CLI it was started with (`claude`, `codex`), or `terminal`. A second one of a kind gets a number: `claude-2`. | Not while its workspace lives. |
 
 One writer hands out each name, so no two machines can give the same name to two things.
-For a workspace that writer is the hub of its factory, which is why the factory is part of the address.
+For a workspace that writer is the hub of the factory of its project, which the fleet directory finds by the name of the project.
 For a session it is the machine of its workspace, which the feature `sessions` runs on: a workspace is on one machine, so that machine alone names its sessions.
-What happens when two hubs are asked for the same name of one factory cannot happen: a factory has one hub.
+What happens when two hubs are asked for the same name of one project cannot happen: a project has one factory, and a factory has one hub.
 What happens when a factory moves to another hub is [open](../open-questions.md#the-name-of-a-workspace-across-hubs).
 
 A session keeps its name when its agent changes.
@@ -112,7 +117,7 @@ Every address has one mailbox, on one machine, and the address says which.
 
 | Address | Its mailbox is kept by | Found through |
 |---|---|---|
-| A workspace, a session | The hub of its factory. | The fleet directory: factory to hub. |
+| A workspace, a session | The hub of the factory of its project. | The fleet directory: project to factory, and factory to hub. |
 | A Komrade | The Komrade's home machine. | The fleet directory: Komrade to home. |
 | Me | Nobody alone: a message to me is kept by the machine that keeps its sender's mailbox, and every HQ of mine sees it through the hubs and homes it follows. | My home follows them all. |
 
@@ -123,9 +128,9 @@ My answer is kept by the machine that kept the question.
 
 ```mermaid
 flowchart TD
-  A["An address"] --> Q{"Does it name a factory?"}
+  A["An address"] --> Q{"Does it name a project?"}
   Q -->|"no: tom, yuri"| D1["Fleet directory:<br/>me, or the Komrade's home"]
-  Q -->|"yes: komrade/fix-inbox"| D2["Fleet directory:<br/>the alias, then the hub of the factory"]
+  Q -->|"yes: komrade/fix-inbox"| D2["Fleet directory:<br/>the alias, the factory of the project, then its hub"]
   D1 --> H1["That machine's Walkie Talkie"]
   D2 --> H2["The hub's Walkie Talkie"]
   H2 --> W{"Workspace known?"}
@@ -141,7 +146,7 @@ flowchart TD
 4. That machine knows what the address names today: the session, its workspace, and the machine the workspace is bound to.
    Only this last step names a machine that runs something, and the sender never sees it.
 
-An address that names nothing is refused when the message is sent, with what is unknown: the factory, the workspace, the session, or the name.
+An address that names nothing is refused when the message is sent, with what is unknown: the project, the workspace, the session, or the name.
 A message to a workspace that was removed is refused too: its name is retired, and nothing will ever answer there.
 
 ## Who a sender is
@@ -168,7 +173,7 @@ An address is also who a request comes from, and nobody states their own.
 | Where | The address is |
 |---|---|
 | The CLI | Any argument that names a recipient or a session. `.` is the workspace of the directory I am in, so `terminal@.` works. See [the CLI](../cli.md#what-a-command-names). |
-| tmux | The name of the tmux session of a session: `komrade/fix-inbox/claude`, the same names in the order tmux sorts well. tmux takes no dot in a name, so a dot is written `_`, which no name of an address holds: `kp/0_19/main/claude`. |
+| tmux | The name of the tmux session of a session: `komrade/fix-inbox/claude`, the same names in the order tmux sorts well. tmux takes no dot in a name, so a dot is written `_`, which no name of an address holds: `platform/0_19/main/claude`. |
 | The journal | The actor of an entry, and its subject. |
 | Orchestration | The coordinator of a mission, and the worker of a dispatch. |
 | HQ | What a pane's header and a message show, in the mono font. |
@@ -179,8 +184,9 @@ An address is also who a request comes from, and nobody states their own.
 |---|---|
 | Groups and broadcasts | No use asks for them yet. |
 | An address of a machine | A machine runs things and is written to by nobody. |
-| An address of a free session | It belongs to no factory, and nobody writes to it. |
+| An address of a free session | It belongs to no project, and nobody writes to it. |
 | An address across fleets | There is one fleet, and one person. |
+| The factory | The name of a project is enough. |
 | Renaming a workspace | Its name is its identity. Its title can change. |
 
 ## Decided and open
@@ -188,10 +194,11 @@ An address is also who a request comes from, and nobody states their own.
 Decided:
 
 - An address is a stable name that names no machine.
-- A workspace is addressable, and the factory and its folders are its namespace.
-- A Komrade is addressed by its name alone, and belongs to no factory.
+- A workspace is addressable, and the project and its folders are its namespace.
+- A Komrade is addressed by its name alone, though it belongs to a factory.
 
 Open:
 
+- *Assumed*: [an address does not name the factory](../open-questions.md#what-is-assumed-of-projects), and project names are unique in the fleet.
 - [The name of a workspace across hubs.](../open-questions.md#the-name-of-a-workspace-across-hubs)
 - Whether a message to a workspace goes to its main session, as proposed here, or to every agent in it.

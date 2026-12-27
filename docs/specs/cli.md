@@ -12,14 +12,15 @@ Three kinds of user type them: me, a script, and an agent in a session.
 
 | It names | As | Examples |
 |---|---|---|
-| A factory | Its name or an alias. | `komrade`, `kp` |
-| A workspace | Its factory, its folders and its name. Inside a workspace: `.`. Loosely: words of its name, its branch or its prompt, as the picker matches them. | `komrade/fix-inbox`, `kp/0.19/main`, `.`, `inbox selection` |
-| A session | Its name in its workspace. The factory may be left out when it is the one I am in, or when one factory alone has that workspace. A free session: its name on this machine. Inside a session: nothing, it is this one. | `claude@komrade/fix-inbox`, `claude@fix-inbox`, `terminal@.`, `notes` |
+| A factory | Its name or an alias. No address names one. | `acme` |
+| A project | Its name or an alias. | `komrade`, `platform` |
+| A workspace | Its project, its folders and its name. Inside a workspace: `.`. Loosely: words of its name, its branch or its prompt, as the picker matches them. | `komrade/fix-inbox`, `platform/0.19/main`, `.`, `inbox selection` |
+| A session | Its name in its workspace. The project may be left out when it is the one I am in, or when one project alone has that workspace. A free session: its name on this machine. Inside a session: nothing, it is this one. | `claude@komrade/fix-inbox`, `claude@fix-inbox`, `terminal@.`, `notes` |
 | A Komrade | Its name. | `yuri` |
 | Me | My name. | `tom` |
 | A machine | Its name. Only where a machine is the subject. | `minipc` |
 
-An [address](domains/workspaces.md#address) is any of the first five, but a [free session](domains/sessions.md#the-free-session), which has none.
+An [address](domains/workspaces.md#address) is a workspace, a session, a Komrade or me, but a [free session](domains/sessions.md#the-free-session), which has none.
 No command needs a machine to find a workspace, a session or a Komrade.
 
 Every command takes `--json`, which prints what the operation answered.
@@ -39,7 +40,7 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 | Command | Does |
 |---|---|
 | `komrade stop [-f]` | Removes the workspace of this session, as `komrade workspace rm .` does, with every other session of komrade's in it. In an adopted clone it ends only this session. A free session goes with the worktree that was made for it, when there is one. It switches my terminal to the [lobby](architecture/fleet.md#removing-a-session-and-the-lobby), which runs the picker. When work would be lost it asks in a tmux popup over my client, so an agent can run it too. `-f` asks nothing. |
-| `komrade whoami` | Prints the address of this session, its workspace, its factory, and the dispatch it works on when it has one. |
+| `komrade whoami` | Prints the address of this session, its workspace, its project with its factory, and the dispatch it works on when it has one. |
 | `komrade agent <cli> [--model <m>] [--brief <text> \| --brief-file <f>] [--resume]` | Starts an agent in this session, with komrade's hooks and its skill, so that it has a status and gets its mail. `--resume` continues the conversation the last agent of this session had. |
 | `komrade agent list` | Lists the agent CLIs komrade knows, and which are installed here. |
 | `komrade hook <cli> <event>` | What a hook of an agent CLI runs. It reads the event of that CLI from its input, tells the daemon, and prints what the daemon answers for the hook. Nobody types it. |
@@ -48,21 +49,32 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 
 | Command | Does |
 |---|---|
-| `komrade factory list` | Lists the factories of the fleet, each with its repositories, its default set and its codes when it has any, and who works its board. |
-| `komrade factory show <factory>` | One factory: its repositories, its aliases, its hub, its workspaces. |
-| `komrade factory add <name> [--dir <path>] [--repo <url>]... [--default <repo>]... [--code <code>=<repo>]... [--alias <a>]... [--hub <machine>]` | Declares a factory, with its directory on this machine, which is made when it is not there. With no `--dir` it is below `[daemon] workspaces_root`. Its repositories are those of the clones in its directory, and those that `--repo` names, by the URL of a remote, which a machine with no clone [clones from](domains/workspaces.md#cloning-one), or as `github.com/owner/name`. `--default` names, in the same way, those that a new workspace takes when I name none, and each of them is the factory's too. `--code kp=github.com/owner/name` gives a repository its [code](domains/workspaces.md#a-code-for-a-repository). Its hub is this machine unless one is named. |
-| `komrade factory set <factory> [--dir <path>] [--repo <url>]... [--default <repo>]... [--no-default] [--code <code>=<repo>]... [--no-code <repo>]... [--alias <a>]... [--no-aliases] [--board nobody\|<komrade>]` | Changes its directory on this machine, its repositories, its [default set](domains/workspaces.md#the-default-set), the codes of its repositories, its aliases, or who works its board. What it names replaces what the factory had; `--no-aliases` takes every alias away, and with `--no-default` a new workspace takes every repository again. `--repo` leaves the default set alone. `--code` changes the [code](domains/workspaces.md#a-code-for-a-repository) of the repository it names and `--no-code` takes it away, and every other repository keeps its own. |
-| `komrade factory move <factory> --hub <machine>` | Moves its state to another machine. |
-| `komrade factory rm <factory>` | Removes a factory that has [no workspace left](domains/workspaces.md#removing-a-factory) but clones, which stay on their disk. It names those that are left. |
+| `komrade factory list` | Lists the factories of the fleet, each with its projects, its Komrades, its hub, and who works its board. |
+| `komrade factory show <factory>` | One factory: its aliases, its hub, its projects with their repositories, its Komrades. |
+| `komrade factory add <name> [--alias <a>]... [--hub <machine>]` | Declares a factory. It has no directory: its projects have. Its hub is this machine unless one is named. |
+| `komrade factory set <factory> [--alias <a>]... [--no-aliases] [--board nobody\|<komrade>]` | Changes its aliases, or which of its Komrades works its board. |
+| `komrade factory move <factory> --hub <machine>` | Moves its state to another machine, with that of all its projects. |
+| `komrade factory rm <factory>` | Removes a factory with no project and no Komrade left. It names those that are left. |
+
+## Projects
+
+| Command | Does |
+|---|---|
+| `komrade project list [--factory <f>]` | Lists the projects of the fleet under their factories, each with its repositories, its default set and its codes when it has any. |
+| `komrade project show <project>` | One project: its factory, its repositories, its aliases, its directory, its workspaces. |
+| `komrade project add <name> --factory <factory> [--dir <path>] [--repo <url>]... [--default <repo>]... [--code <code>=<repo>]... [--alias <a>]...` | Declares a project of a factory, with its directory on this machine, which is made when it is not there. With no `--dir` it is below `[daemon] workspaces_root`. Its repositories are those of the clones in its directory, and those that `--repo` names, by the URL of a remote, which a machine with no clone [clones from](domains/workspaces.md#cloning-one), or as `github.com/owner/name`. `--default` names, in the same way, those that a new workspace takes when I name none, and each of them is the project's too. `--code w=github.com/owner/name` gives a repository its [code](domains/workspaces.md#a-code-for-a-repository). *Assumed*: `--factory` may be left out when there is one factory. |
+| `komrade project set <project> [--factory <factory>] [--dir <path>] [--repo <url>]... [--default <repo>]... [--no-default] [--code <code>=<repo>]... [--no-code <repo>]... [--alias <a>]... [--no-aliases]` | Changes its factory, its directory on this machine, its repositories, its [default set](domains/workspaces.md#the-default-set), the codes of its repositories, or its aliases. *Assumed*: it goes to another factory only when both have the same hub. What it names replaces what the project had; `--no-aliases` takes every alias away, and with `--no-default` a new workspace takes every repository again. `--repo` leaves the default set alone. `--code` changes the [code](domains/workspaces.md#a-code-for-a-repository) of the repository it names and `--no-code` takes it away, and every other repository keeps its own. |
+| `komrade project rm <project>` | Removes a project that has [no workspace left](domains/workspaces.md#removing-a-project) but clones, which stay on their disk. It names those that are left. |
 
 ## Workspaces
 
 | Command | Does |
 |---|---|
-| `komrade workspace list [--factory <f>] [--archived] [--needs-me]` | Lists workspaces as a tree: factory, workspace, sessions with their status. The discovered worktrees of each factory follow its workspaces. `--archived` lists the archived ones too. |
+| `komrade workspace list [--factory <f>] [--project <p>] [--archived] [--needs-me]` | Lists workspaces as a tree: factory, project, workspace, sessions with their status. The discovered worktrees of each project follow its workspaces. `--archived` lists the archived ones too. |
 | `komrade workspace show <workspace>` | One workspace: its worktrees, its stack, its pull requests, its sessions, its parent. |
-| `komrade workspace start [<factory>[/<folder>]] <prompt>... [--name <n>] [--repo <r>]... [--base <branch>] [--parent <workspace>] [--on <machine> \| --label <l>] [--agent <cli> \| --terminal] [--model <m>]` | Makes a workspace from a prompt: a name, a branch, a worktree for each repository, and a first session. The factory and the folder are those of the directory I am in when none is named. It is placed anywhere unless `--on` or `--label` says otherwise. `--parent` stacks it on another workspace. |
-| `komrade workspace adopt [<path>] [--name <n>]` | Takes a worktree I made by hand, the one around the path, or around the directory I am in, as a workspace of the factory whose directory it is below. It prints the address, the directory and the branch of the workspace. Its name is made from its directory unless `--name` says one; a name that is taken is refused. |
+| `komrade workspace start [<project>[/<folder>]] <prompt>... [--name <n>] [--repo <r>]... [--base <branch>] [--parent <workspace>] [--on <machine> \| --label <l>] [--agent <cli> \| --terminal] [--model <m>]` | Makes a workspace from a prompt: a name, a branch, a worktree for each repository, and a first session. The repositories are the [default set](domains/workspaces.md#the-default-set) of the project unless `--repo` names others. The project and the folder are those of the directory I am in when none is named. It is placed anywhere unless `--on` or `--label` says otherwise. `--parent` stacks it on another workspace. |
+| `komrade workspace adopt [<path>] [--name <n>]` | Takes a worktree I made by hand, the one around the path, or around the directory I am in, as a workspace of the project whose directory it is below. It prints the address, the directory and the branch of the workspace. Its name is made from its directory unless `--name` says one; a name that is taken is refused. |
+| `komrade workspace add-repo <workspace> <repo>` | Adds [another repository](domains/workspaces.md#adding-a-repository) of its project to a workspace, on the branch of the workspace: `komrade workspace add-repo . widgets`. An agent uses it for its own workspace. It is refused when the directory of the workspace is a worktree itself. |
 | `komrade workspace open <workspace>` | Switches my terminal to its last session, and starts a terminal session when it has none. |
 | `komrade workspace rename <workspace> --title <t>` | Changes what it is shown as. Its name stays. |
 | `komrade workspace archive <workspace>` | Removes its directory and keeps its branches, so it can be restored. It ends all its sessions, busy or not. |
@@ -82,7 +94,7 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 - **They ask in my terminal, or in a tmux popup when they run in a tmux session without one**, as an agent runs them.
   When nobody can be asked, nothing goes, and `rm` names `--force`.
 - **A workspace that I name by words of it is asked about first**, unless I force it.
-- **No consent ends a workspace while the directory of its factory is missing or cannot be read**, and `--force` does not either.
+- **No consent ends a workspace while the directory of its project is missing or cannot be read**, and `--force` does not either.
 
 ## Sessions
 
@@ -117,7 +129,7 @@ The [skill](architecture/agents.md#the-skill) teaches an agent these.
 | `komrade mission create <factory> <objective>...` | Opens a mission, with whoever asks as its coordinator. |
 | `komrade mission list [<factory>]`, `komrade mission show <mission>` | Lists missions, or one with its tasks. |
 | `komrade mission close <mission>` | Closes a mission whose tasks are settled. |
-| `komrade task create [--mission <m>] [--title <t>] (--brief <text> \| --brief-file <f>) [--after <task>]...` | Adds a task. `--after` names the tasks it depends on. |
+| `komrade task create [--mission <m>] [--project <p>] [--title <t>] (--brief <text> \| --brief-file <f>) [--after <task>]...` | Adds a task. `--after` names the tasks it depends on, and `--project` the project its work is in: without it, the one I am in. |
 | `komrade task list [<factory>] [--mission <m>] [--ready] [--status <s>]` | Lists tasks. `--ready` lists what can be dispatched now. |
 | `komrade task show <task>` | One task: its brief, its dependencies, its dispatches, its changes. |
 | `komrade task note <task> <text>...` | Adds a note of progress. It wakes nobody. |
@@ -134,10 +146,10 @@ The [skill](architecture/agents.md#the-skill) teaches an agent these.
 
 | Command | Does |
 |---|---|
-| `komrade roster` | Lists the Komrades of the fleet: where each lives, what it is doing, what wakes it. |
-| `komrade roster show <komrade>` | One Komrade: its home, its triggers, its missions, when and why it last woke. |
-| `komrade roster add <name> --agent <cli> [--model <m>] [--home <machine>]` | Declares a Komrade. Its home is this machine unless one is named. |
-| `komrade roster trigger <komrade> --on mail \| --every <schedule> \| --when <kind> [--factory <f>]` | Adds a trigger. `--when` is a kind of journal entry, such as `task-ready` or `pull-request-opened`. |
+| `komrade roster` | Lists the Komrades of the fleet, under their factories: where each lives, what it is doing, what wakes it. |
+| `komrade roster show <komrade>` | One Komrade: its factory, its home, its triggers, its missions, when and why it last woke. |
+| `komrade roster add <name> --factory <factory> --agent <cli> [--model <m>] [--home <machine>]` | Declares a Komrade of a factory. Its home is this machine unless one is named. |
+| `komrade roster trigger <komrade> --on mail \| --every <schedule> \| --when <kind> [--project <p>]` | Adds a trigger. `--when` is a kind of journal entry, such as `task-ready` or `pull-request-opened`. |
 | `komrade roster untrigger <komrade> <trigger>` | Removes one. |
 | `komrade roster wake <komrade> [<brief>...]` | Wakes it now. |
 | `komrade roster pause <komrade>`, `komrade roster resume <komrade>` | Stops and restarts its triggers. Its mail is kept. |
@@ -149,7 +161,7 @@ The [skill](architecture/agents.md#the-skill) teaches an agent these.
 
 | Command | Does |
 |---|---|
-| `komrade journal [--follow] [--since <number>] [--kind <k>] [--actor <address>] [--factory <f>] [--machine <m>] [<words>...]` | Prints the journal, newest last. `--follow` keeps printing. `--since` reads from a number onward. |
+| `komrade journal [--follow] [--since <number>] [--kind <k>] [--actor <address>] [--factory <f>] [--project <p>] [--machine <m>] [<words>...]` | Prints the journal, newest last. `--follow` keeps printing. `--since` reads from a number onward. |
 | `komrade journal budget` | What each forge was asked this hour, what it cost, and what is left. |
 
 ## The fleet

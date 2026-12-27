@@ -14,7 +14,7 @@ flowchart TB
   end
 
   subgraph core["Core"]
-    WS["Workspaces<br/>factory · workspace · worktree · address"]
+    WS["Workspaces<br/>factory · project · workspace · worktree · address"]
     SE["Sessions<br/>session · agent · status · terminal"]
     WT["Walkie Talkie<br/>message · mailbox · safehouse"]
     OR["Orchestration<br/>mission · task · dispatch · gate · board"]
@@ -77,7 +77,7 @@ An arrow between two districts is an event that the host routes: the district at
 
 | District | Type | Owns | Responsibility |
 |---|---|---|---|
-| [Workspaces](../domains/workspaces.md) | Core | Factory, Repository, Workspace, Worktree, [Address](../architecture/addresses.md) | Holds what each factory's workspaces should be, and makes it true on the machine each is placed on: a directory, and a worktree of each repository. Tells, as events, which workspaces exist with their branches, and that a workspace wants a first session or goes. |
+| [Workspaces](../domains/workspaces.md) | Core | Factory, Project, Repository, Workspace, Worktree, [Address](../architecture/addresses.md) | Holds what each project's workspaces should be, and makes it true on the machine each is placed on: a directory, and a worktree of each repository. Tells, as events, which workspaces exist with their branches, and that a workspace wants a first session or goes. |
 | [Sessions](../domains/sessions.md) | Core | Session, Free session, Lobby, Agent, Status, Terminal | Runs the sessions of a machine in tmux, in a workspace, in the home of a Komrade or in a plain directory, starts the agents in them, and serves the terminal of each. Says what each agent is doing, from its hooks. Tells, as events, the sessions of its machine, a session that started or ended, and a status that changed. Hears that a workspace wants a first session, or goes. |
 | [Walkie Talkie](../domains/walkie-talkie.md) | Core | Message, Mailbox, Safehouse | Carries mail between addresses. Keeps it first, delivers it when its recipient can take it, and hands it to another machine until it has arrived. |
 | [Orchestration](../domains/orchestration.md) | Core | Mission, Task, Dispatch, Gate, Board | Holds the work of a factory as tasks that depend on each other, hands each to a worker, notices a worker that stopped, and shows it all as a board. Does nothing until someone uses it. |
@@ -96,7 +96,7 @@ The supporting districts serve them.
 The generic districts solve problems that are not specific to working with agents.
 
 The **shared kernel** is no district.
-It holds the identifiers that more than one district names: the [`Repository`](../domains/workspaces.md#repository), the `MachineName`, the names of a factory, a workspace, a session and a Komrade, and the [`Address`](../architecture/addresses.md) built from them.
+It holds the identifiers that more than one district names: the [`Repository`](../domains/workspaces.md#repository), the `MachineName`, the names of a factory, a project, a workspace, a session and a Komrade, and the [`Address`](../architecture/addresses.md) built from them.
 
 ## Relationships
 
@@ -113,7 +113,7 @@ Workspaces state what exists as events, and the host routes them.
 
 ### A factory's hub is the one writer of its state
 
-A factory's workspaces, its mail, its missions and its reviews are kept on one machine, its [hub](../domains/fleet.md#hub).
+The workspaces of a factory's projects, its mail, its missions and its reviews are kept on one machine, its [hub](../domains/fleet.md#hub).
 Every district that keeps something for a factory keeps it there, in the archive of that daemon.
 A machine that only runs work keeps nothing: tmux, git and the file system are its truth, and it reports them.
 
@@ -231,8 +231,10 @@ No type of a core district names what is behind an adapter.
 - **A Komrade is not an agent definition.**
   It is one persona with one memory.
   A worker is an agent CLI, a model and a brief, and has no definition.
-- **A factory is not a repository, and not a machine.**
-  It has one or more repositories, and its state lives on one machine.
+- **A factory is not a project.**
+  It has projects, and the Komrades that work on all of them.
+- **A project is not a repository, and a factory is not a machine.**
+  A project has one or more repositories, and the state of its factory lives on one machine.
   Its work runs on any.
 - **A task is not an issue.**
   A task is komrade's own, and may link to an issue of a tracker.

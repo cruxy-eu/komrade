@@ -1,8 +1,8 @@
 # Komrades
 
 A Komrade is a persistent persona: an agent with a name, a home with its memory, and triggers that wake it.
-I keep a few, and each takes work from mail, from the clock, or from something that happened in the fleet.
-One can coordinate a mission, or work the board of a factory by itself.
+Each works in one factory, as its employee, and takes work from mail, from the clock, or from something that happened there.
+One can coordinate a mission, or work the board of its factory by itself.
 
 This document says what a Komrade is, what wakes it, and what it may do without me.
 The mail it reads is the [Walkie Talkie's](walkie-talkie.md), and the work it hands out is [orchestration's](orchestration.md).
@@ -12,6 +12,7 @@ The mail it reads is the [Walkie Talkie's](walkie-talkie.md), and the work it ha
 | Field | Meaning | Example |
 |---|---|---|
 | Name | A `KomradeName`, unique in the fleet. It is the Komrade's [address](workspaces.md#address). | `yuri` |
+| Factory | The [factory](workspaces.md#factory) that it belongs to. | `komrade` |
 | Home machine | The machine it lives on. | `minipc` |
 | Home | A directory on its home machine, with its memory. | `~/.local/share/komrade/komrades/yuri/` |
 | Purpose | Who it is and what it does, in its own words: `PURPOSE.md` in its home. | `Works the board of komrade.` |
@@ -21,15 +22,17 @@ The mail it reads is the [Walkie Talkie's](walkie-talkie.md), and the work it ha
 | Paused | Whether anything may wake it. | No |
 | Triggers | What wakes it: see [triggers](#triggers). | |
 
-- **A Komrade belongs to the fleet, not to a factory.**
-  It can work for any factory, and a trigger or a mission says for which.
-- **Its name is its address, and names no machine.**
+- **A Komrade belongs to one factory, and can work on all of its projects.**
+  Tom: "Factory has Multi-repo Projects and Komrades (employees)".
+- **Its name is its address, and names no machine and no factory.**
+  So it is unique in the fleet, and anyone in any factory can write to it.
   Mail to `yuri` reaches it wherever it lives.
 - **It lives on one machine.**
   The [fleet directory](fleet.md#the-fleet-directory) says which, and that machine's daemon is the one writer of everything about it.
+  That need not be the hub of its factory.
   A Komrade works while its home machine is on, so its home is best a machine that stays on, such as the `minipc`.
 - **It is declared once, and changed by talking to it or in HQ.**
-  `komrade roster add yuri --agent claude --home minipc` declares it; its purpose and its triggers are set in its first wake, or in the place Komrades of HQ.
+  `komrade roster add yuri --factory komrade --agent claude --home minipc` declares it; its purpose and its triggers are set in its first wake, or in the place Komrades of HQ.
 
 ### Its home session
 
@@ -41,7 +44,7 @@ The home is one of the three [places](sessions.md#its-place) of a session, next 
 - **It is a tmux session with my shell, as every session is**, in the home directory.
   Its agent is the Komrade's agent CLI, started by komrade with its hooks and its address, `yuri`.
 - **The home is no workspace.**
-  It belongs to no factory and holds no worktree, and code work never happens in it.
+  It is in no project and holds no worktree, and code work never happens in it.
   Its session is a session like any other of the feature [`sessions`](sessions.md), named and kept by its home machine.
 - **I can open it**, in HQ or the picker, and talk to the Komrade there as in any session.
   What I type there is a wake of its own: the Komrade does not take a trigger while I am in a turn with it.
@@ -55,15 +58,16 @@ A Komrade has several.
 |---|---|---|
 | Mail | A question, an answer, a `done` or an `escalation` reaches its mailbox. | Always on. |
 | Schedule | A time comes round. | Every weekday at 09:00, Europe/Brussels. |
-| Journal | An entry of the [journal](journal.md) matches its filter. | A task became ready in `komrade`. A pull request opened in `gmq`. |
+| Journal | An entry of the [journal](journal.md) matches its filter. | A task became ready in `komrade`. A pull request opened in `platform`. |
 
 - **Mail always wakes it**, unless it is paused.
   A note waits for its next wake, as a note does for every agent.
-- **A trigger may name a factory.**
-  A journal trigger then matches only that factory's entries, and its wake is for that factory.
+- *Assumed*: **a journal trigger matches what is of its own factory**, and what is of none, such as a machine that stopped answering.
+- **A trigger may name a project of its factory.**
+  A journal trigger then matches only that project's entries.
   A schedule that names one says so in its brief.
 - **A journal trigger is a filter on the journals of the fleet.**
-  It names a kind of entry, and may name a factory, an actor or a subject.
+  It names a kind of entry, and may name a project, an actor or a subject.
   The home machine reads every journal it needs from the number it last read, so an entry that came while the home machine was off still fires.
 - **komrade adds no trigger by itself**, except mail.
   A daily look around, or tidying its memory at night, is a schedule I give it, with a brief that says so.
@@ -75,7 +79,7 @@ A Komrade has several.
 A Komrade sleeps until a trigger fires, and then wakes with a brief.
 
 - **A wake is a brief built from what triggered it.**
-  It says which trigger fired and when, and holds what came with it: the messages, the journal entries that matched, the factory.
+  It says which trigger fired and when, and holds what came with it: the messages, the journal entries that matched, the project when it names one.
   It never holds the text of a message twice: the Komrade reads its mail with `komrade mail check`.
 - **One wake at a time.**
   While a Komrade works, a trigger that fires waits, and the next wake holds everything that waited, in the order it came.
@@ -104,7 +108,7 @@ stateDiagram-v2
 
 ## A Komrade in a workspace
 
-A Komrade can work in a workspace of a factory, as a session there: `yuri@komrade/fix-inbox`.
+A Komrade can work in a workspace of any project of its factory, as a session there: `yuri@komrade/fix-inbox`.
 
 - **It is the same persona, in a session of its own.**
   Its agent CLI, its model and its purpose are the Komrade's, and its brief holds a copy of its memory.
@@ -124,19 +128,17 @@ A Komrade can be the coordinator of a [mission](orchestration.md#mission), as an
 - **Its workers are shown under it**, in the sidebar of HQ and in the picker: each in a workspace of its own, a child of no workspace of mine.
 - **It follows the [coordinator's rules](orchestration.md#the-coordinator).**
   It dispatches and ends its turn, never polls, and never steers through a worker's terminal.
-- **It coordinates in one factory per mission.**
-  A Komrade that works for two factories holds one mission in each: this is proposed, see [a mission belongs to one factory](../open-questions.md#a-mission-belongs-to-one-factory).
+- **Its missions are its factory's**, and may have tasks in several projects: this is proposed, see [a mission belongs to one factory](../open-questions.md#a-mission-belongs-to-one-factory).
 
 ## A Komrade that works a board
 
-A factory says who [works its board](orchestration.md#who-works-a-board): nobody, or one Komrade.
+A factory says who [works its board](orchestration.md#who-works-a-board): nobody, or one of its Komrades.
 
 - **When a task becomes ready, that Komrade is woken with it.**
-  It dispatches a worker for it, in a workspace of its own, unless the task's mission has a coordinator that does.
+  It dispatches a worker for it, in a workspace of its own in the project of the task, unless the task's mission has a coordinator that does.
 - **It answers its workers' questions** that follow from the task and from what I said, and asks me the rest.
 - **It retries a failed attempt**, under the breaker.
-- **A Komrade can work the boards of several factories.**
-  Each factory names it, and each of its wakes says for which.
+- **It works that one board**, which holds the tasks of every project of the factory.
 
 ## Memory
 
@@ -144,7 +146,7 @@ A Komrade's memory is what it keeps for itself between wakes, in files in its ho
 
 - **It is the Komrade's, and komrade never reads it.**
   komrade does not parse it, index it or show its meaning: HQ shows the files as files.
-- **It holds what the Komrade chose to write**: what it learned about the factories it works for, what I told it, what it does next.
+- **It holds what the Komrade chose to write**: what it learned about the projects it works on, what I told it, what it does next.
   `MEMORY.md` is where it starts, and it may write other files beside it.
 - **The brief of every wake names it**, and the skill tells the Komrade to read it first and keep it short.
 - **It is not in the archive.**
@@ -157,8 +159,6 @@ A Komrade's memory is what it keeps for itself between wakes, in files in its ho
 - **Its skills are not its own.**
   They come from the repositories it works in and from my own setup of its agent CLI, as for any agent.
   komrade adds its one skill, which teaches any agent its CLI: see [the skill](../architecture/agents.md#the-skill).
-- **It is no factory's.**
-  A factory names a Komrade to work its board, and the Komrade stays the fleet's.
 - **It is not me.**
   It acts as `yuri`, never as `tom`, and the journal says so.
 
@@ -167,7 +167,7 @@ A Komrade's memory is what it keeps for itself between wakes, in files in its ho
 | A Komrade may | It always comes to me |
 |---|---|
 | Read and send mail, as its own address. | A [gate](orchestration.md#gate): only a human resolves one. |
-| Make missions and tasks in the factories it works for, and dispatch them. | A verdict on a change: approve and request changes are mine, in [review](reviewing.md#reviews). |
+| Make missions and tasks in its factory, on any of its projects, and dispatch them. | A verdict on a change: approve and request changes are mine, in [review](reviewing.md#reviews). |
 | Answer a worker's question that its brief and its memory answer. | A question that they do not answer, as a question to `tom`. |
 | Retry a failed attempt, under the breaker. | A task that the breaker stopped: only I reopen it. |
 | Stop a worker it dispatched. | A permission that its permission mode does not grant: its session is blocked, and waits for me. |
@@ -191,17 +191,18 @@ A Komrade is declared in one place, and kept in another.
 | **Root** | `Komrade`, kept by its home machine. |
 | **Identifier** | Its `KomradeName`. |
 | **Entities** | `Trigger`, by its number within the Komrade. |
-| **Value objects** | `KomradeName`, the home machine's `MachineName`, its home directory, the agent CLI, the model, the permission mode, paused or not, a schedule, a journal filter, a factory, the wakes that wait, the number it last read of each journal. |
+| **Value objects** | `KomradeName`, the home machine's `MachineName`, its home directory, the agent CLI, the model, the permission mode, paused or not, a schedule, a journal filter, a project, the wakes that wait, the number it last read of each journal. |
 | **Store** | `KomradeStore`, in the archive of its home machine: load every root, save one, remove one. |
 
-Its declaration, its name and its home machine, is an entry of the [fleet directory](fleet.md#the-fleet-directory), and the directory is its own root.
+Its declaration, its name, its `FactoryName` and its home machine, is an entry of the [fleet directory](fleet.md#the-fleet-directory), and the directory is its own root.
 
 Invariants:
 
 - A name is there once in the fleet.
+- A Komrade belongs to one factory.
 - A Komrade has one home machine, and only that machine's daemon writes its root.
 - One wake runs at a time, and a wake that waits is kept until it ran.
-- A trigger names one factory at most.
+- A trigger names one project at most, of the Komrade's factory.
 - Its memory is not in its root.
 
 ### What is no aggregate
@@ -218,11 +219,12 @@ Invariants:
 Decided:
 
 - Komrades are persistent personas, and there are no agent definitions: skills matter more than agents.
-- A Komrade belongs to the fleet and is not tied to one factory.
+- A Komrade belongs to one factory and can work on all of its projects.
 - A Komrade's home machine keeps it, and is its one writer.
 - A factory orchestrates by itself only when it names a Komrade to work its board.
 - What always comes to me: gates, verdicts, and permissions a Komrade cannot grant.
 
 Open:
 
-- Proposed: [a mission belongs to one factory](../open-questions.md#a-mission-belongs-to-one-factory), so a Komrade that works for two holds one mission in each.
+- Proposed: [a mission belongs to one factory](../open-questions.md#a-mission-belongs-to-one-factory), so a Komrade may hold one mission over several projects.
+- [What is assumed of projects](../open-questions.md#what-is-assumed-of-projects), which holds what is assumed of a Komrade in its factory.

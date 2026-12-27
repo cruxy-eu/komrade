@@ -15,11 +15,11 @@ The [plan](plan.md) says in which order they are built, and [the main screen](hq
 | Feature | In one line | State |
 |---|---|---|
 | [Workspaces](#workspaces) | A directory for one piece of work, with the right branches checked out, on a machine I need not name. | Phase A |
-| [Several repositories](#several-repositories) | One workspace over every repository a factory has. | Phase A |
+| [Several repositories](#several-repositories) | One workspace over every repository a project has. | Phase A |
 | [Sessions and agents](#sessions-and-agents) | Terminals in a workspace or in any directory, kept alive by tmux, with or without an agent in them. | Built, reshaped in phase A |
 | [A terminal in HQ](#a-terminal-in-hq) | Every session as a tab of the app, next to its changes. | Phase A |
 | [Status](#status) | What each agent is doing, and what needs me. | Phase B |
-| [The inbox](#the-inbox) | One list of everything: factory, workspace, sessions, and what of it needs me. | Built, reshaped in phase A |
+| [The inbox](#the-inbox) | One list of everything, or of one factory: project, workspace, sessions, and what of it needs me. | Built, reshaped in phase A |
 | [Changes and review](#changes-and-review) | What a workspace changed, from git, and what I say about it. | The diff is built. Reviews: review track |
 | [The Walkie Talkie](#the-walkie-talkie) | Mail between agents, Komrades and me. | Phase B |
 | [Orchestration and the board](#orchestration-and-the-board) | Tasks, workers for them, and a board of a factory's work. | Phase D |
@@ -33,10 +33,10 @@ The [plan](plan.md) says in which order they are built, and [the main screen](hq
 
 A workspace is where one piece of work happens: `komrade/fix-inbox`.
 
-- I start one from a name, an issue, a pull request or a branch in a factory, and get a directory with a branch checked out and a first session in it.
+- I start one from a name, an issue, a pull request or a branch in a project, and get a directory with a branch checked out and a first session in it.
 - komrade names it, and never hands that name out again.
 - I say nothing about where it runs, or I name a machine.
-- A factory is a directory I select, or a new one, and the folders below it group its workspaces: `kp/0.19/main`.
+- A project is a directory I select, or a new one, and the folders below it group its workspaces: `platform/0.19/main`.
 - A worktree that I made by hand below it is found and listed as discovered, and I adopt it with one action, under a name I choose.
 - A workspace can be stacked on another one, and it can carry a stack of branches itself.
 - I archive one to free its directory and keep its branches, and I remove one when its work is merged or abandoned.
@@ -46,11 +46,11 @@ Design: [workspaces](domains/workspaces.md).
 
 ## Several repositories
 
-A factory has one repository or several.
+A project has one repository or several.
 
-- A workspace of a factory with several holds a worktree of each repository it touches, under one directory, on one branch name.
+- A workspace of a project with several holds a worktree of each repository it touches, under one directory, on one branch name.
 - An agent in it changes them together, and each repository gets its own pull request.
-- I pick the repositories when I start the workspace, and the factory says which are taken by default.
+- I select a project and no repository: the project says which ones a new workspace takes, and another one can join later, by me or by the agent in it.
 
 Design: [several repositories](domains/workspaces.md#several-repositories).
 
@@ -89,7 +89,7 @@ Design: [status](domains/sessions.md#status), [agents, hooks and status](archite
 
 ## The inbox
 
-- One list in HQ's sidebar: a heading for each factory and folder, and a card for each workspace, with its stack and its sessions.
+- One list in HQ's sidebar: a heading for each project and folder, and a card for each workspace, with its stack and its sessions.
 - `Inbox` keeps what needs me: unread changes, failed checks, sessions that wait for me, and later questions and gates.
 - Each workspace shows its pull request, its checks, and whether it has something I have not read.
 - Machines are hidden, or I group by machine, as I choose.
@@ -139,7 +139,7 @@ Design: [orchestration](domains/orchestration.md).
 ## Komrades
 
 - A Komrade is a named agent that persists: `yuri`.
-  It has a home with its memory, and belongs to the fleet, not to one factory.
+  It has a home with its memory, and belongs to one factory, on whose projects it works.
 - It wakes on mail, on a schedule, or when something happens: a task became ready, a pull request opened.
 - It coordinates missions, starts workers, and answers their questions.
 - I let one work the board of a factory, and that factory then runs by itself until something needs me.

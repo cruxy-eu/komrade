@@ -299,7 +299,7 @@ For review that is five kinds of thing, each an [aggregate](#aggregates) behind 
   Tests and `komrade-dev` pick stores in memory.
   Another kind of store is another implementation of the same contracts, and no feature changes.
 - **A daemon has one archive.**
-  The hub of a factory keeps that factory's state in its own: its mail, its missions, tasks and dispatches, and, as proposed below, its reviews and marks.
+  The hub of a factory keeps that factory's state in its own, over all of its projects: its mail, its missions, tasks and dispatches, and, as proposed below, its reviews and marks.
 
 ### Where reviews live
 
@@ -307,7 +307,7 @@ Proposed: my reviews and marks live in the archive of the [hub](fleet.md#hub) of
 [Where reviews live](../open-questions.md#where-reviews-live) is open.
 They were kept in the archive of the daemon I review on, the one the app talks to.
 
-- **The factory of a change is the factory of its workspace.**
+- **The factory of a change is the factory of the project of its workspace.**
   Its hub is the one writer of what review keeps about it, as it is of the rest of that factory's state.
 - **I review from any machine.**
   The app talks to its [home](fleet.md#home) daemon, which passes each operation of review on to the hub of the factory it concerns.

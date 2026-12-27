@@ -14,8 +14,8 @@ An event is a fact that a feature states: something that happened in it.
 
 | Feature | Events, for example |
 |---|---|
-| `fleet` | `FactoryDeclared`, `FactoryChanged` and `FactoryRemoved`, with the factory: `FleetEvent` in `komrade_fleet`, built in [step A3](../plan.md#a3-the-fleet-of-one). `DirectoryStated`: the fleet directory after one of them, whole. `FactoryRemoved` goes to `workspaces`, which forgets the clones that were workspaces of it; when it is lost, they are workspaces again once I declare the factory again. Later `MachineJoined`, and `MachineStoppedAnswering`, with since when. |
-| `workspaces` | `WorkspacePlaced`, with its machine. `WorkspaceMade`, on its machine, with its directory and what its first session is started with. `WorkspaceArchived`, `WorkspaceRemoved`. `CheckoutRemoved`: a worktree or a clone that was no workspace is gone, with its path. `TreeStated`: every factory with what is in it, [whole](#the-tree-is-stated-whole). |
+| `fleet` | `ProjectDeclared`, `ProjectChanged` and `ProjectRemoved`, with the project, and the same three of a factory: `FleetEvent` in `komrade_fleet`. Those of a project are built, and are called after a factory until [step P1](../plan.md#p1-a-project-is-called-a-project). `DirectoryStated`: the fleet directory after one of them, whole. `ProjectRemoved` goes to `workspaces`, which forgets the clones that were workspaces of it; when it is lost, they are workspaces again once I declare the project again. Later `MachineJoined`, and `MachineStoppedAnswering`, with since when. |
+| `workspaces` | `WorkspacePlaced`, with its machine. `WorkspaceMade`, on its machine, with its directory and what its first session is started with. `WorkspaceArchived`, `WorkspaceRemoved`. `CheckoutRemoved`: a worktree or a clone that was no workspace is gone, with its path. `TreeStated`: every project with what is in it, [whole](#the-tree-is-stated-whole). |
 | `sessions` | `SessionStarted`, with its place. `SessionEnded`. `SessionStatusChanged`, with the status it left and the one it has, where that matters: its agent stopped, or it waits for me. `SessionsStated`: the sessions of this machine, whole, each with its place and its status. |
 | `walkie-talkie` | `MessageSent`, with its sender, its recipient, its type and its safehouse, and never its text. `MessageArrived`, in a mailbox that this daemon keeps. `MessageDelivered`, to the agent of its recipient. |
 | `orchestration` | `TaskReady`. `DispatchEnded`, with its outcome. `GateOpened`. `GateResolved`. |
@@ -60,7 +60,7 @@ What asks and gets an answer stays a contract, and is no event:
 | The workspaces ask for the sessions of a worktree to become part of the workspace that it is adopted as, and for the sessions of a workspace to end before its worktrees go: `Occupants`, which the host fills with the sessions. | The adoption is answered once the sessions kept it, or with why they did not. The worktrees wait for the answer, and stay when a session does not end. An event may be lost, and nobody answers one. |
 | The workspaces ask which sessions are in a directory, before they remove a worktree or a clone that is no workspace: `Occupants` too. It has those end that the request names. | The removal waits for the answer, and is refused when there is a session that was not named, when one does not end, or when that is not known. |
 | The workspaces ask whether a branch was merged at the commit that is checked out: `Merges`, which the host fills with review. | The end of a workspace waits for the answer, for five seconds at most. |
-| The fleet asks which workspaces are left in a factory: `FactoryWorkspaces`, which the host fills with the workspaces. | A factory is removed only when none is, and not when that is not known. |
+| The fleet asks which workspaces are left in a project: `ProjectWorkspaces`, which the host fills with the workspaces. | A project is removed only when none is, and not when that is not known. |
 | The control server tells review how many follow: `FollowersChanged`, `ChangeFollowersChanged`. | It is a count of connections, and no fact of the domain. It is told already: nothing polls. |
 | Review orders a feed: `work`, `rest`, `look_at`, `look_for_merges`, `ask_now`. | They are outputs that the server carries out. `look_at` and `look_for_merges` hand over the whole set, so twice is harmless, and an event that is lost would not be. |
 | Review orders its clones: `Fetch`, answered by `Fetched` or `FetchFailed`. | An order and its answer. The fact that follows is an event: `HeadFetched`. |
@@ -152,8 +152,8 @@ flowchart LR
   WT["walkie-talkie"] -->|its events| BUS
   RV -->|its events, after the inbox heard them| BUS
   OR["orchestration"] -->|its events| BUS
-  ROUTE -->|the tree of a factory, as stated branches| RV
-  ROUTE -->|the tree of a factory, as items| IN
+  ROUTE -->|the tree of a project, as stated branches| RV
+  ROUTE -->|the tree of a project, as items| IN
   ROUTE -->|the sessions of a machine, as rows under their workspace| IN
   ROUTE -->|a workspace that wants a first session · one that goes| SE
   ROUTE -->|ChangeReviewed · a session that stopped| OR
@@ -175,7 +175,7 @@ flowchart LR
 
 Today what review shows does not come over the bus: a source of rows and the feed of a forge are contracts, streams that the edge follows.
 `komrade_daemon` fills the first as its `CheckoutReporter`, with the workspaces and worktrees of the tree it is told and the sessions: one statement, which review's server reads twice, as the branches for review and as the rows for the inbox.
-In the target, `workspaces` states the tree of each factory as its events, and `sessions` the sessions of each machine, and the host's `match` maps them into the inputs of review and of the inbox, so no feature names another: see [the routes](#the-routes).
+In the target, `workspaces` states the tree of each project as its events, and `sessions` the sessions of each machine, and the host's `match` maps them into the inputs of review and of the inbox, so no feature names another: see [the routes](#the-routes).
 
 Whatever states something states the whole of it, with its moment.
 Whoever takes it holds the newest: the same set twice changes nothing, and an older one that arrives after a newer one is left out.
@@ -183,15 +183,15 @@ So a stream or a bus may deliver twice, or late, and nothing is made twice.
 
 ### The tree is stated whole
 
-`TreeStated` holds every factory, its folders, its workspaces and its discovered worktrees, and the worktrees outside every factory, each time any of it is another one.
+`TreeStated` holds every project, its folders, its workspaces and its discovered worktrees, and the worktrees outside every project, each time any of it is another one.
 
 - **A later statement makes up for one that was missed.**
   It says everything that the one before it said, and what is gone is not in it.
   A listener therefore acts on what the tree is, and never on how it differs from the last one it heard.
 - **Each has a later moment than the one before**, also when the clock of the machine was set back, so a listener may leave out what is not later than what it has.
-- **Each factory says whether it is known**: it is still being read, it is there, or it cannot be read.
-  A workspace that is missing from a factory that is not known is not gone.
-- **It is stated when the daemon starts, with every factory in it**, also when there is none.
+- **Each project says whether it is known**: it is still being read, it is there, or it cannot be read.
+  A workspace that is missing from a project that is not known is not gone.
+- **It is stated when the daemon starts, with every project in it**, also when there is none.
 - **The last statement is never the one that is missed**: the bus drops the oldest for a listener that falls behind.
 
 ## The bus
@@ -227,10 +227,10 @@ Every other event goes to the journal, or to nobody.
 
 | Event | Of | Becomes an input of | So that |
 |---|---|---|---|
-| `DirectoryStated`: the fleet directory changed | `fleet` | `workspaces` | The workspaces know every factory that this machine is the hub of, with its directory. It is whole, so a later one makes up for one that was missed. As the daemon starts, the host reads the directory from the fleet, and hands it over before anything is served. Built. |
+| `DirectoryStated`: the fleet directory changed | `fleet` | `workspaces` | The workspaces know every project of the factories that this machine is the hub of, with its directory. It is whole, so a later one makes up for one that was missed. As the daemon starts, the host reads the directory from the fleet, and hands it over before anything is served. Built. |
 | `DirectoryStated`: the fleet directory changed | `fleet` | `review` | The inbox knows the [code](../domains/workspaces.md#a-code-for-a-repository) of each repository that has one, and shows its pull requests with it. As the daemon starts, the host hands over the codes of the directory that was kept. Built. |
-| `TreeStated`: the tree of the factories changed | `workspaces` | `sessions` | The sessions know which directory is which workspace, and keep the place of a session whose worktree was adopted. Built. |
-| `TreeStated`: the tree of the factories changed | `workspaces` | `review` | Review hears the branches of each workspace and their heads, as `BranchesStated`, and its inbox states a row for each workspace. Built through the daemon's own `CheckoutReporter`, which is told the tree, reads the heads, and states the rows and the branches in one statement. |
+| `TreeStated`: the tree of the projects changed | `workspaces` | `sessions` | The sessions know which directory is which workspace, and keep the place of a session whose worktree was adopted. Built. |
+| `TreeStated`: the tree of the projects changed | `workspaces` | `review` | Review hears the branches of each workspace and their heads, as `BranchesStated`, and its inbox states a row for each workspace. Built through the daemon's own `CheckoutReporter`, which is told the tree, reads the heads, and states the rows and the branches in one statement. |
 | `SessionsStated`: the sessions of this machine changed | `sessions` | `review` | Its inbox lists each session under the row of its workspace, with its agent and its status, and works out the [roll-up](../domains/sessions.md#status) of the workspace. A free session is listed apart. Review hears nothing of it: a session names no branch. |
 | `WorkspaceMade`, with a first session | `workspaces` | `sessions` | The machine of the workspace starts that session in its directory, with the agent, the model and the brief it names. Built for my shell. When the event is lost the workspace has no session, and opening it starts one. Before a first session has a brief, in [step B1](../plan.md#b1-hooks-and-status), it must not get lost. |
 | `WorkspaceArchived`, `WorkspaceRemoved` | `workspaces` | `sessions` | The sessions that were started in it meanwhile end. The others ended before its worktrees went, through [a contract](#six-ways-one-part-tells-another). Built. |
@@ -275,7 +275,7 @@ The [journal](../domains/journal.md) is where what happened is kept.
 - **The host says which entry an event becomes.**
   The same `match` that routes events between features maps each one to an entry of the journal, or to none.
 - **A feature never names the journal**, and the journal states nothing about itself.
-- **A trigger of a Komrade is a filter on the journal**, such as "a pull request opened in `gmq`".
+- **A trigger of a Komrade is a filter on the journal**, such as "a pull request opened in `platform`".
 - **The journal is no event sourcing.**
   No state is rebuilt from it.
 
@@ -286,11 +286,11 @@ A bus is inside one daemon, and a route joins two features of one daemon.
 
 | What travels between machines | How |
 |---|---|
-| State: the tree of a factory, the status of a session, a board | The live streams of the control plane, which is proposed to run [over the mesh](control-plane.md#over-the-mesh). |
+| State: the tree of a project, the status of a session, a board | The live streams of the control plane, which is proposed to run [over the mesh](control-plane.md#over-the-mesh). |
 | Mail | The [Walkie Talkie](../domains/walkie-talkie.md), which hands a message over until the other side has it. |
 | What happened | The journal of each daemon, read from a number. |
 
-The status of a session is stated on the machine that runs it, and reaches the hub of its factory as state: the hub follows the live state of `sessions` on each machine that runs one of its workspaces.
+The status of a session is stated on the machine that runs it, and reaches the hub of the factory of its workspace as state: the hub follows the live state of `sessions` on each machine that runs one of its workspaces.
 On the hub, `sessions` then states the event that its `orchestration` hears.
 A workspace is made at its hub and on its machine: the machine side of `workspaces` states `WorkspaceMade`, and the host of that machine hands it to its own `sessions`.
 

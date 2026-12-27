@@ -1,7 +1,7 @@
 # Fleet
 
 The fleet is my machines, under one trust list.
-Every machine runs a komrade daemon, and every machine holds a copy of the small fleet directory: which machines exist, which factory has its hub where, which Komrade lives where.
+Every machine runs a komrade daemon, and every machine holds a copy of the small fleet directory: which machines exist, which factories there are with their hub, their projects and their Komrades, and which Komrade lives where.
 
 This document describes the district "Fleet": machines, the mesh, trust, the fleet directory, hubs, placement, homes and forges.
 What runs on a machine is in [workspaces](workspaces.md) and [sessions](sessions.md).
@@ -49,7 +49,7 @@ A daemon has up to three roles, and the fleet directory says which:
 | Role | The daemon | Example |
 |---|---|---|
 | [Hub](#hub) of some factories | Keeps the state of each and is its one writer: its workspaces, its mail, its board, its reviews. | `minipc` is the hub of `gmq`. |
-| Machine for what is placed on it | Makes the workspaces bound to it true, runs its sessions, in its workspaces and in plain directories, and reports what it has. | `devbox` runs workspaces of any factory. |
+| Machine for what is placed on it | Makes the workspaces bound to it true, runs its sessions, in its workspaces and in plain directories, and reports what it has. | `devbox` runs workspaces of any project. |
 | Home of some [Komrades](komrades.md) | Keeps each Komrade's home directory, its memory and its mailbox, and wakes it. | `minipc` is the home of `yuri`. |
 
 Every daemon is a machine for what is placed on it.
@@ -90,12 +90,14 @@ The fleet directory says who is where.
 
 | It holds | For each |
 |---|---|
-| Machines | Name, key, labels, capacity, and the [directory](workspaces.md#its-directory) of each factory on it, which that machine alone writes. |
-| Factories | The factory's [declaration](workspaces.md#factory), with its hub, with its [default set](workspaces.md#the-default-set), whose repositories are the factory's too, and with the URL of each repository that I named by one, so that every machine [clones](workspaces.md#cloning-one) from it. |
-| Komrades | The Komrade's declaration, with its home machine. |
+| Machines | Name, key, labels, capacity, and the [directory](workspaces.md#its-directory) of each project on it, which that machine alone writes. |
+| Factories | The factory's [declaration](workspaces.md#factory): its name, its aliases, its hub, and who works its board. |
+| Projects | The project's [declaration](workspaces.md#project), with its factory, with its [default set](workspaces.md#the-default-set), whose repositories are the project's too, and with the URL of each repository that I named by one, so that every machine [clones](workspaces.md#cloning-one) from it. |
+| Komrades | The Komrade's declaration, with its factory and its home machine. |
 
 - **Every machine holds a copy.**
-  A daemon reads its own copy to know its roles, and whom to ask about a factory or a Komrade.
+  A daemon reads its own copy to know its roles, and whom to ask about a factory, a project or a Komrade.
+  Whoever asks about a project asks the hub of its factory.
 - **Any machine may write an entry, and the later write of an entry wins.**
   Copies are settled entry by entry, so two machines that wrote two different entries both keep theirs.
 - **It is small and changes rarely.**
@@ -110,12 +112,13 @@ A hub is the machine a factory's state lives on, and the one writer of that stat
 
 | A hub keeps, of its factory | See |
 |---|---|
-| The names, placement and specs of its workspaces | [Workspaces](workspaces.md#what-is-kept-and-what-is-found) |
+| The names, placement and specs of the workspaces of its projects | [Workspaces](workspaces.md#what-is-kept-and-what-is-found) |
 | Its missions, tasks, dispatches and gates | [Orchestration](orchestration.md) |
 | The mailboxes of its sessions, and its safehouses | [Walkie Talkie](walkie-talkie.md) |
 | Its reviews and marks, proposed | [Reviewing](reviewing.md#the-archive), and [the open question](../open-questions.md#where-reviews-live) |
 
 - **Every factory has one hub, and a fleet has several.**
+  All of its projects have that one, and none of its own.
   Two factories may share a hub, or each have its own.
 - **The hub keeps its factory in its [archive](reviewing.md#the-archive).**
 - **A hub that is off stops only its own factory's mail and orchestration.**
@@ -124,7 +127,7 @@ A hub is the machine a factory's state lives on, and the one writer of that stat
 |---|---|
 | The factory's sessions | Keep running in tmux, where they are. I attach to them as before. |
 | Its mail and its board | Wait. Mail to it stays with its sender. |
-| A new workspace of it | Cannot be named or placed until the hub is back. |
+| A new workspace in one of its projects | Cannot be named or placed until the hub is back. |
 | HQ | Shows the factory as it last was, with since when. |
 | Other factories | Go on, at their own hubs. |
 
@@ -157,7 +160,7 @@ The **home** of a client is the daemon of the machine the client runs on.
 - **A client talks to its home alone**, on the Unix socket of its machine.
   HQ, the picker, the CLI and the menu bar item are such clients.
 - **Its home reaches the hubs for it.**
-  An operation about a factory is passed on to that factory's hub, and the live state of every hub is followed for the client.
+  An operation about a factory, or about a project of it, is passed on to that factory's hub, and the live state of every hub is followed for the client.
   That is the [control plane over the mesh](../architecture/control-plane.md#over-the-mesh), which is proposed: see [the open question](../open-questions.md#the-control-plane-over-the-mesh).
 - **The terminal of a session is the exception.**
   Its bytes come from the machine that runs the session, through my home.
@@ -169,14 +172,14 @@ The home of a client is not the home of a [Komrade](komrades.md), which is the m
 The fleet view is what my home shows me: the merge of what every hub and every machine last said, each with since when.
 
 - **Every hub and every machine says its own part.**
-  A hub states its factories and their workspaces, and a machine states what runs on it: its worktrees, and its sessions through the feature `sessions`.
+  A hub states the projects of its factories and their workspaces, and a machine states what runs on it: its worktrees, and its sessions through the feature `sessions`.
   Nothing is copied between them but what each states.
 - **A part that stops answering keeps what it last said, marked as old.**
   A workspace whose machine does not answer is greyed, with since when.
   A factory whose hub does not answer shows as it last was.
 - **Machines are hidden in the UI unless I group by them.**
   HQ's sidebar and the picker have one view setting: machines hidden, the default, or grouped by machine.
-  With machines hidden, no machine is named on a workspace or on a factory.
+  With machines hidden, no machine is named on a workspace or on a project.
 - **Machines appear where they are the subject**: the Fleet place of HQ, the placement choice when I start a workspace, and the [journal](journal.md).
 
 ## Forge
@@ -247,14 +250,15 @@ komrade takes the model of Kubernetes, through the kibernetika crates, and none 
 |---|---|
 | **Root** | `FleetDirectory`, in `komrade_fleet`. |
 | **Identifier** | The daemon that holds the copy. There is one. |
-| **Entities** | A machine entry, by its `MachineName`. A factory entry, by its `FactoryName`: the [factory](workspaces.md#factory) that the workspaces district declares. A Komrade entry, by its `KomradeName`. |
-| **Value objects** | The key, labels and capacity of a machine, and the directory of each factory on it, the hub of a factory, the home of a Komrade, and when each entry was written. |
+| **Entities** | A machine entry, by its `MachineName`. A factory entry, by its `FactoryName`, and a project entry, by its `ProjectName`: the [factory](workspaces.md#factory) and the [project](workspaces.md#project) that the workspaces district declares. A Komrade entry, by its `KomradeName`. |
+| **Value objects** | The key, labels and capacity of a machine, and the directory of each project on it, the hub of a factory, the factory of a project and of a Komrade, the home of a Komrade, and when each entry was written. |
 | **Store** | `DirectoryStore`, in the [archive](reviewing.md#the-archive) of each daemon: one document, read and written whole. |
 
 Invariants:
 
 - A machine's name is there once, and so is its key.
 - Every factory names a hub that is a machine of the directory, and every Komrade names a home that is one.
+- Every project and every Komrade names a factory of the directory.
 - Of two copies of one entry, the later write is kept.
 - An entry that was removed stays removed when an older copy of it arrives.
 
@@ -273,7 +277,7 @@ Invariants:
 Decided:
 
 - Machines are abstracted away: placement is automatic, or on a named machine.
-- A factory runs on one machine, its hub, and its state lives there: a fleet has several hubs.
+- A factory runs on one machine, its hub, and its state lives there, with that of all its projects: a fleet has several hubs.
 - Every piece of state has one writer, and only the fleet directory is merged.
 - No machine labels in the UI: machines are hidden, or grouped by.
 - No Kubernetes: its model, through kibernetika, and none of its runtime.

@@ -45,12 +45,12 @@ impl WorkspaceName {
 }
 ```
 
-- **The error is named after its type**: `WorkspaceName` has `WorkspaceNameError`, and `FactoryName` has `FactoryNameError`, in the same module.
+- **The error is named after its type**: `WorkspaceName` has `WorkspaceNameError`, and `ProjectName` has `ProjectNameError`, in the same module.
 - **Every way to make the value returns that error**: the constructor, `TryFrom`, `FromStr` and its `serde` form.
 - **A variant says what is wrong with the value**, and not where the value came from.
-  The path of a value in a file comes from whoever read the file: `factories.gmq.name: a factory name is not empty`.
+  The path of a value in a file comes from whoever read the file: `projects.gmq.name: a project name is not empty`.
 - **A type made of parts says which part failed, and keeps the error of that part.**
-  An address of a session is a session name, a factory name and a workspace name:
+  An address of a session is a session name, a project name and a workspace name:
 
   ```rust
   #[derive(Debug, thiserror::Error)]
