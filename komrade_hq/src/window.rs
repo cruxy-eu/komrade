@@ -443,7 +443,8 @@ impl HqWindow {
         self.arrive(Input::Command(command), Utc::now(), window, cx);
     }
 
-    /// Whether `keystroke` goes no further. A held ↵ never does: what I chose is done once, and not to what comes after.
+    /// Whether `keystroke` goes no further. A held ↵ or esc never does: what I chose is done once, and not to what comes
+    /// after, and one press closes one thing. A field takes both before [`key_down`](Self::key_down) hears of them.
     /// Neither does a key while something is open over the window that has to stay there: ⇥ would take the keys to what
     /// is behind it, and a key that is pressed while they are elsewhere brings them back, and does nothing there.
     fn holds_back(
@@ -452,7 +453,7 @@ impl HqWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if keystroke.key == "enter" && (self.is_held)() {
+        if matches!(keystroke.key.as_str(), "enter" | "escape") && (self.is_held)() {
             return true;
         }
         if self.hq.focus() != Focus::Menu {
@@ -831,8 +832,14 @@ mod tests {
     }
 
     /// Presses `key`, and holds it down until it came twice more.
-    fn hold(key: &'static str, cx: &mut VisualTestContext) {
+    fn hold(hq: &Entity<HqWindow>, key: &'static str, cx: &mut VisualTestContext) {
         cx.simulate_keystrokes(key);
+        comes_again(hq, key, cx);
+    }
+
+    /// `key` comes twice more, because I hold it down.
+    fn comes_again(hq: &Entity<HqWindow>, key: &'static str, cx: &mut VisualTestContext) {
+        cx.update(|_, cx| hq.update(cx, |hq, _| hq.is_held = || true));
         for _ in 0..2 {
             cx.simulate_event(KeyDownEvent {
                 keystroke: Keystroke::parse(key).expect("it is a keystroke"),
@@ -840,6 +847,7 @@ mod tests {
                 prefer_character_input: false,
             });
         }
+        cx.update(|_, cx| hq.update(cx, |hq, _| hq.is_held = || false));
     }
 
     #[gpui::test]
@@ -860,19 +868,21 @@ mod tests {
         cx.simulate_keystrokes("j j j");
         let after_three = open(&mut cx);
         cx.simulate_keystrokes("k k k");
-        hold("j", &mut cx);
+        hold(&hq, "j", &mut cx);
         assert_eq!(open(&mut cx), after_three);
 
         cx.simulate_keystrokes("/");
         let searching = search(&mut cx);
         assert!(searching.is_some());
-        hold("cmd-k", &mut cx);
+        hold(&hq, "cmd-k", &mut cx);
         assert_eq!(palette(&mut cx), Some((String::new(), Some(0))));
-        hold("down", &mut cx);
+        hold(&hq, "down", &mut cx);
         assert_eq!(palette(&mut cx), Some((String::new(), Some(3))));
-        hold("escape", &mut cx);
+        hold(&hq, "escape", &mut cx);
         assert_eq!(palette(&mut cx), None);
         assert_eq!(search(&mut cx), searching, "the search behind it goes on");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(search(&mut cx), None, "a press of its own ends it");
     }
 
     #[gpui::test]
@@ -884,12 +894,10 @@ mod tests {
         let opened = palette(&mut cx);
         assert!(opened.is_some());
 
-        cx.update(|_, cx| hq.update(cx, |hq, _| hq.is_held = || true));
-        hold("enter", &mut cx);
+        comes_again(&hq, "enter", &mut cx);
         cx.run_until_parked();
         assert_eq!(palette(&mut cx), opened, "a held key chose nothing");
 
-        cx.update(|_, cx| hq.update(cx, |hq, _| hq.is_held = || false));
         cx.simulate_keystrokes("enter");
         assert_ne!(palette(&mut cx), opened);
     }
