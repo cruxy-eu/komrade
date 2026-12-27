@@ -218,9 +218,9 @@ pub trait Checkouts: Send + Sync {
         path: &Path,
     ) -> impl Future<Output = Result<Cleaned, BuildDirectoriesError>> + Send;
 
-    /// Removes `directory`, which held the worktrees of a workspace, when nothing is left in
-    /// it. One that holds something else stays.
-    fn remove_if_empty(&self, directory: &Path) -> impl Future<Output = ()> + Send;
+    /// Removes `directory`, which held the worktrees of a workspace, when nothing is left in it. One that holds
+    /// something else stays as it is, and what is returned says so, and why.
+    fn remove_if_empty(&self, directory: &Path) -> impl Future<Output = Option<LeftBehind>> + Send;
 }
 
 /// The worktrees of this machine that are in no project: those of the projects configured in `[projects]`, and those of
@@ -688,10 +688,11 @@ pub enum ReadWorktreeError {
     NothingFound { path: PathBuf, reason: String },
 }
 
-/// What is left of a clone that was removed, because it could not be deleted.
+/// What is left on the disk after something was removed: of a clone that could not be deleted, or the directory of a
+/// workspace, which holds something else than its worktrees.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeftBehind {
-    /// The hidden directory it is in.
+    /// The hidden directory that the rest of the clone is in, or the directory of the workspace.
     pub path: PathBuf,
     pub reason: String,
 }

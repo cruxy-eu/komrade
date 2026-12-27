@@ -124,8 +124,8 @@ impl Checkouts for Disk {
         GitCheckouts.clean_build_directories(path).await
     }
 
-    async fn remove_if_empty(&self, directory: &Path) {
-        GitCheckouts.remove_if_empty(directory).await;
+    async fn remove_if_empty(&self, directory: &Path) -> Option<LeftBehind> {
+        GitCheckouts.remove_if_empty(directory).await
     }
 }
 
@@ -478,9 +478,9 @@ fn links(branch: StartOn) -> StartWorkspace {
     }
 }
 
-/// Has every worktree of `clone` fail, once git made its branch and its files, for as long as the hook is there that is
-/// returned.
-fn fails_to_check_out(root: &Path, clone: &Path) -> PathBuf {
+/// Has every worktree of `clone` fail, once git made its branch and its files, and `also` ran in it, for as long as the
+/// hook is there that is returned.
+fn fails_to_check_out(root: &Path, clone: &Path, also: &str) -> PathBuf {
     let hooks = root.join("hooks");
     fs::create_dir_all(&hooks).expect("a directory");
     git(
@@ -490,10 +490,11 @@ fn fails_to_check_out(root: &Path, clone: &Path) -> PathBuf {
     let hook = hooks.join("post-checkout");
     // A process that another test starts would have a file that is open here for a moment, and Linux runs no program that
     // is open for writing. So another process writes it.
-    let write = "printf '#!/bin/sh\\nexit 3\\n' > \"$1\" && chmod 755 \"$1\"";
+    let write = "printf '#!/bin/sh\\n%s\\nexit 3\\n' \"$2\" > \"$1\" && chmod 755 \"$1\"";
     let written = Command::new("sh")
         .args(["-c", write, "sh"])
         .arg(&hook)
+        .arg(also)
         .status()
         .expect("sh runs");
     assert!(written.success(), "the hook was not written");
@@ -515,7 +516,7 @@ async fn a_workspace_of_which_one_worktree_fails_leaves_nothing_and_is_made_by_t
     };
     let before = refs();
     // The last one that is made.
-    let hook = fails_to_check_out(&root, &clones[1]);
+    let hook = fails_to_check_out(&root, &clones[1], ":");
     let served = Served::over(&root, &project).await;
     let start = || {
         let branch = StartOn::New("fix/links".parse().expect("a branch"));
@@ -611,9 +612,18 @@ async fn what_lies_next_to_the_worktrees_of_a_workspace_stays_when_it_is_archive
         .await
         .expect("answered");
     is_kept(&links);
+    let again = |name: Option<&str>| {
+        let other = StartOn::New("fix/other".parse().expect("a branch"));
+        client.start_workspace(StartWorkspace {
+            name: name.map(|it| it.parse().expect("a name")),
+            prompt: "links".into(),
+            ..self::links(other)
+        })
+    };
+    let under_its_name = again(Some("links")).await.expect("answered");
     let archived_goes = client
         .remove_workspace(RemoveWorkspace {
-            workspace: started.address,
+            workspace: started.address.clone(),
             consent: Consent::default(),
             caller: None,
         })
@@ -621,9 +631,21 @@ async fn what_lies_next_to_the_worktrees_of_a_workspace_stays_when_it_is_archive
         .expect("answered");
 
     assert_eq!(needed(refused), (vec![docs.clone()], vec![]));
-    assert!(removed.is_ok(), "{removed:?}");
-    assert!(archived.is_ok(), "{archived:?}");
-    assert!(archived_goes.is_ok(), "{archived_goes:?}");
+    let under_the_removed_one = again(Some("links")).await.expect("answered");
+    let stays = |ended: Result<Ended, EndWorkspaceError>| ended.expect("ended").left;
+    let with_both = |path: &Path| {
+        Some(komrade_workspaces_client::LeftBehind {
+            path: path.into(),
+            reason: "it holds `notes` and `spike`".into(),
+        })
+    };
+    assert_eq!(stays(removed), with_both(&authz));
+    assert_eq!(stays(archived), with_both(&links));
+    assert_eq!(stays(archived_goes), with_both(&links));
+    for refused in [under_its_name, under_the_removed_one] {
+        let workspace = started.address.clone();
+        assert_eq!(refused, Err(StartWorkspaceError::NameTaken { workspace }));
+    }
     assert!(!platform.exists() && !docs.exists());
     assert_eq!(started.worktrees.len(), 2);
     for worktree in &started.worktrees {
@@ -631,6 +653,48 @@ async fn what_lies_next_to_the_worktrees_of_a_workspace_stays_when_it_is_archive
     }
     is_kept(&authz);
     is_kept(&links);
+}
+
+#[tokio::test]
+async fn a_start_leaves_a_directory_alone_that_holds_something_else() {
+    let directory = TempDir::new().expect("a temporary directory");
+    let root = directory.path().canonicalize().expect("a path");
+    let project = root.join("kp");
+    let platform = project.join("platform");
+    clone_with_a_worktree(&project, "platform");
+    clone_with_a_worktree(&project, "docs");
+    // It comes while the last worktree is made, next to it.
+    let hook = fails_to_check_out(&root, &platform, "printf mine > ../notes");
+    let served = Served::over(&root, &project).await;
+    let start = |name: Option<&str>| {
+        served.client.start_workspace(StartWorkspace {
+            name: name.map(|it| it.parse().expect("a name")),
+            ..links(StartOn::New("fix/links".parse().expect("a branch")))
+        })
+    };
+    let there = || {
+        let entries = fs::read_dir(project.join("links")).expect("a directory");
+        let names = entries.map(|entry| entry.expect("read").file_name());
+        let notes = fs::read_to_string(project.join("links/notes")).expect("read");
+        (names.collect::<Vec<_>>(), notes)
+    };
+    let notes_alone = (vec!["notes".into()], "mine".to_owned());
+
+    let failed = start(None).await.expect("answered");
+    let after_the_failed_one = there();
+    fs::remove_file(&hook).expect("removed");
+    let refused = start(Some("links")).await.expect("answered");
+    let made = start(None).await.expect("answered").expect("made");
+
+    assert!(
+        matches!(failed, Err(StartWorkspaceError::NotStarted { .. })),
+        "{failed:?}"
+    );
+    assert_eq!(after_the_failed_one, notes_alone);
+    let path = project.join("links");
+    assert_eq!(refused, Err(StartWorkspaceError::PathTaken { path }));
+    assert_eq!(made.address.to_string(), "kp/links-2");
+    assert_eq!(there(), notes_alone);
 }
 
 #[tokio::test]
@@ -888,7 +952,7 @@ async fn two_that_are_added_at_once_both_join_and_one_that_is_added_twice_joins_
 #[tokio::test]
 async fn a_worktree_that_git_fails_to_make_leaves_nothing_and_the_next_try_makes_it() {
     let machine = OnThePlatform::new();
-    let hook = fails_to_check_out(&machine.root, &machine.docs);
+    let hook = fails_to_check_out(&machine.root, &machine.docs, ":");
     let refs = git_says(&machine.docs, &["for-each-ref"]);
     let served = machine.served().await;
 

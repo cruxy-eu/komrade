@@ -386,7 +386,9 @@ impl Checkouts for MemoryCheckouts {
         })
     }
 
-    async fn remove_if_empty(&self, _: &Path) {}
+    async fn remove_if_empty(&self, _: &Path) -> Option<LeftBehind> {
+        None
+    }
 }
 
 /// The worktrees in no project, in memory: none before some are told.

@@ -4,8 +4,8 @@ use komrade_control_client::SendError;
 use komrade_machine::prelude::*;
 use komrade_tmux::PopupAnswer;
 use komrade_workspaces_client::{
-    ArchiveWorkspace, Caller, Consent, EndWorkspaceError, Ended, NestedWork, RemoveWorkspace,
-    ToGiveUp, Unknown, WorkspaceAddress,
+    ArchiveWorkspace, Caller, Consent, EndWorkspaceError, Ended, LeftBehind, NestedWork,
+    RemoveWorkspace, ToGiveUp, Unknown, WorkspaceAddress,
 };
 
 use crate::cmd::CmdError;
@@ -13,6 +13,15 @@ use crate::cmd::local_daemon::ControlPlane;
 use crate::cmd::stop_ask::{WHAT_GOES, ask_in_popup};
 use crate::cmd::tmux::Here;
 use crate::prompt;
+
+/// That the directory of a workspace which ended stays, and why.
+pub fn directory_stays(left: &LeftBehind) -> String {
+    format!(
+        "The directory `{}` stays: {}.",
+        left.path.display(),
+        left.reason
+    )
+}
 
 /// What becomes of the workspace.
 #[derive(Debug, Clone)]
@@ -330,6 +339,18 @@ mod tests {
 
     use super::*;
     use crate::cmd::local_daemon::tests::{OlderDaemon, at, soon};
+
+    #[test]
+    fn a_directory_that_stays_is_named_with_what_is_in_it() {
+        let left = LeftBehind {
+            path: "/git/kp/links".into(),
+            reason: "it holds `notes` and `spike`".into(),
+        };
+        assert_eq!(
+            directory_stays(&left),
+            "The directory `/git/kp/links` stays: it holds `notes` and `spike`."
+        );
+    }
 
     fn holding(uncommitted: usize, unpushed: usize) -> ToGiveUp {
         ToGiveUp {

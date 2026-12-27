@@ -651,6 +651,7 @@ The stream carries review's state to its clients, and the bus carries what happe
 - **An operation on a workspace is answered with it**, as the live state says it, and a removed one as it was last.
   One that ended though a worktree was not found lists where, as `nothing_at`.
   One whose commits are on no remote but [were merged](../domains/workspaces.md#the-life-of-a-workspace) lists each such worktree with its pull request, as `merged`: `[{ "path": "/git/platform/0.19/fix-inbox/gizmos", "pull_request": 12 }]`.
+  One whose directory stays, because something else than its worktrees is in it, says which and why, as `left`: `{ "path": "/git/platform/0.19/fix-inbox", "reason": "it holds `notes`" }`.
 - **An alias of a project finds it** wherever an operation names a project or a workspace.
 - **Archiving and removing give up only what `consent` names**, by the path of each worktree and of each repository in one.
   `lose_work` covers what `work`, `nested`, `worktrees` and `not_read` list, and `forget` what `not_found` lists; either may be missing, and so may `consent`.

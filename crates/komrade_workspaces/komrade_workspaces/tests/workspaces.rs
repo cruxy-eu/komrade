@@ -646,6 +646,7 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
         },
         Input::WorktreesRemoved {
             id: END,
+            left: None,
             failed: vec![],
         },
         Input::Forgotten {
@@ -731,6 +732,7 @@ fn an_archived_workspace_loses_its_worktrees_and_stays_at_its_hub() {
     });
     hub.hears(Input::WorktreesRemoved {
         id: END,
+        left: None,
         failed: vec![],
     });
     let done = hub.hears(Input::Saved {
@@ -797,6 +799,7 @@ fn a_workspace_whose_worktree_stays_stays_too_and_asking_again_goes_on() {
     });
     hub.hears(Input::WorktreesRemoved {
         id: END,
+        left: None,
         failed: vec![error.clone()],
     });
     let left = hub.hears(Input::Saved {

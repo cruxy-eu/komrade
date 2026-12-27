@@ -451,12 +451,14 @@ pub struct Removed {
     pub left: Option<LeftBehind>,
 }
 
-/// What is left of a clone that was removed, because it could not be deleted.
+/// What is left on the disk after something was removed: of a clone that could not be deleted, or the directory of a
+/// workspace, which holds something else than its worktrees.
 ///
 /// With `serde`: `{ "path": "/git/kp/.main.cloning-x1Yz", "reason": "Permission denied" }`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeftBehind {
-    /// The hidden directory it is in. The next clone next to it tries to remove that too.
+    /// The hidden directory that the rest of the clone is in, which the next clone next to it tries to remove too, or the
+    /// directory of the workspace, which nothing removes.
     pub path: PathBuf,
     pub reason: String,
 }
@@ -502,6 +504,9 @@ pub struct Ended {
     /// Its worktrees with commits that are on no remote, and that were merged. Missing when there is none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub merged: Vec<MergedWorktree>,
+    /// The directory that held its worktrees, when it stays because something else is in it. Missing otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<LeftBehind>,
 }
 
 /// A worktree that went though its commits are on no remote: a pull request of its branch was merged at exactly the

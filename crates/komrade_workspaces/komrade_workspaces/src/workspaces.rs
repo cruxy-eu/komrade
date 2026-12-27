@@ -226,6 +226,8 @@ struct Ending {
     losing_clone: BTreeSet<PathBuf>,
     /// Its worktrees whose commits are on no remote, and were merged.
     merged: BTreeMap<PathBuf, Merge>,
+    /// The directory that held its worktrees, when it stays.
+    left: Option<LeftBehind>,
 }
 
 /// A merge of what a worktree had checked out when it was looked at.
@@ -443,13 +445,15 @@ pub enum Answer {
     RepositoryAdded(Result<Workspace, AddRepositoryError>),
     /// The workspace as it was last.
     Ended(Result<Workspace, EndWorkspaceError>),
-    /// The workspace as it was last, which ended, with what I may want to know of its worktrees.
+    /// The workspace as it was last, which ended, with what I may want to know of its worktrees and its directory.
     EndedNoting {
         workspace: Workspace,
         /// Where nothing was found, though it may be somewhere that cannot be read.
         nothing_at: BTreeSet<PathBuf>,
         /// Those whose commits were on no remote, each with the pull request that they were merged with.
         merged: BTreeMap<PathBuf, u64>,
+        /// The directory that held them, when it stays because something else is in it.
+        left: Option<LeftBehind>,
     },
     /// Nothing of the workspace was cut off, or it is not there any more.
     NothingToFinish {
@@ -778,6 +782,8 @@ pub enum Input {
     WorktreesRemoved {
         id: RequestId,
         failed: Vec<RemoveWorktreeError>,
+        /// The directory that held them, when it was to go and stays.
+        left: Option<LeftBehind>,
     },
     /// The record of the request `id` was removed or withdrawn, or was not.
     Forgotten {
@@ -1073,7 +1079,9 @@ impl Workspaces {
             Input::MergedTold { id, merged } => self.merged_told(id, merged, now),
             Input::Enrolled { id, enrolled } => self.enrolled(id, enrolled),
             Input::Vacated { id, vacated } => self.vacated(id, vacated),
-            Input::WorktreesRemoved { id, failed } => self.worktrees_removed(id, failed),
+            Input::WorktreesRemoved { id, failed, left } => {
+                self.worktrees_removed(id, failed, left)
+            }
             Input::Forgotten { id, forgotten } => self.forgotten(id, forgotten),
         };
         while self.pending.is_none() {
@@ -1684,6 +1692,7 @@ impl Workspaces {
         &mut self,
         id: RequestId,
         failed: Vec<RemoveWorktreeError>,
+        left: Option<LeftBehind>,
     ) -> Vec<Output> {
         let mut ending = match self.take_step(id) {
             Some(Step::Clearing(ending)) => ending,
@@ -1722,6 +1731,7 @@ impl Workspaces {
             return vec![self.give_up(id, &workspace, error)];
         }
         ending.forget(not_found);
+        ending.left = left;
         self.found.worktrees.retain(|worktree| {
             !ending.worktrees.contains(&worktree.path)
                 && !ending.nothing_at.contains(&worktree.path)
@@ -1881,13 +1891,13 @@ impl Workspaces {
             });
         }
         let above = workspace.directory.below(directory);
-        let has_above = workspace.may_have_worktrees() && workspace.has_directory_above();
         Ok(Ending {
             workspace: workspace.clone(),
             how,
             worktrees,
             within: directory.into(),
-            directory_above: has_above.then_some(above),
+            // Also when it was archived: nothing else gets its name, and what stayed then may be gone.
+            directory_above: workspace.has_directory_above().then_some(above),
             directory: own,
             of_others,
             consent,
@@ -1896,6 +1906,7 @@ impl Workspaces {
             nothing_at: BTreeSet::new(),
             losing_clone: BTreeSet::new(),
             merged: BTreeMap::new(),
+            left: None,
         })
     }
 
@@ -2396,7 +2407,8 @@ fn ended(id: RequestId, ending: Ending) -> Output {
     let workspace = ending.workspace;
     Output::Answer {
         id,
-        answer: if ending.nothing_at.is_empty() && ending.merged.is_empty() {
+        answer: if ending.nothing_at.is_empty() && ending.merged.is_empty() && ending.left.is_none()
+        {
             Answer::Ended(Ok(workspace))
         } else {
             let merged = ending.merged.into_iter();
@@ -2406,6 +2418,7 @@ fn ended(id: RequestId, ending: Ending) -> Output {
                 merged: merged
                     .map(|(path, merge)| (path, merge.pull_request))
                     .collect(),
+                left: ending.left,
             }
         },
     }

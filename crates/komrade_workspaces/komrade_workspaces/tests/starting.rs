@@ -11,11 +11,12 @@ use komrade_kernel::{
 use komrade_workspaces::{
     Answer, AtPath, BranchIn, BranchNaming, BranchStart, BranchesToStartFrom, Consent, End,
     FirstSession, FoundBareClone, FoundCheckouts, FoundWorktree, HubProject, IfOneFails,
-    IfWorkIsLost, Input, KeptWorkspaces, Layout, LeftInError, ListBranches, MakeCloneError,
-    MakeWorktreeError, Output, Placement, Proposal, ProposeWorkspace, Request, RequestId, Standing,
-    StartOn, StartWorkspace, StartWorkspaceError, TakeBackError, Taken, Unfinished, WorkAt,
-    WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces,
-    WorkspacesEvent, WorktreeKind, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
+    IfWorkIsLost, Input, KeptWorkspaces, Layout, LeftBehind, LeftInError, ListBranches,
+    MakeCloneError, MakeWorktreeError, Output, Placement, Proposal, ProposeWorkspace, Request,
+    RequestId, Standing, StartOn, StartWorkspace, StartWorkspaceError, TakeBackError, Taken,
+    Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
+    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToMake,
+    WorktreeToRemove, WorktreesNotMade,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -618,7 +619,25 @@ fn a_workspace_of_several_repositories_has_one_branch_and_ends_with_the_director
     );
     let vacated = Ok(());
     let removing = hears(&mut hub, Input::Vacated { id: ID, vacated });
+    let left = Some(LeftBehind {
+        path: "/git/kp/fix-links-2".into(),
+        reason: "it holds `notes`".into(),
+    });
+    hears(
+        &mut hub,
+        Input::WorktreesRemoved {
+            id: ID,
+            failed: Vec::new(),
+            left: left.clone(),
+        },
+    );
+    let forgotten = Ok(());
+    let ended = hears(&mut hub, Input::Forgotten { id: ID, forgotten });
 
+    assert!(
+        matches!(ended.last(), Some(Output::Answer { answer: Answer::EndedNoting { left: said, .. }, .. }) if *said == left),
+        "{ended:?}"
+    );
     assert!(matches!(saving.as_slice(), [Output::Save { .. }]));
     let worktree = |clone: &str, path: &str| WorktreeToMake {
         clone: clone.into(),
@@ -827,6 +846,7 @@ fn removing_a_parent_leaves_its_children_with_none() {
         },
         Input::WorktreesRemoved {
             id: ID,
+            left: None,
             failed: vec![],
         },
         Input::Forgotten {

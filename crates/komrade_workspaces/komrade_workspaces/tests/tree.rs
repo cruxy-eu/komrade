@@ -416,7 +416,14 @@ fn a_workspace_says_why_it_is_not_finished_until_it_is_tried_again() {
     let while_removing = reason(&hub);
     hub.handle(vacated(), now());
     let failed = vec![left];
-    hub.handle(Input::WorktreesRemoved { id: ID, failed }, now());
+    hub.handle(
+        Input::WorktreesRemoved {
+            id: ID,
+            failed,
+            left: None,
+        },
+        now(),
+    );
     // That the work may be lost is withdrawn, and then it is answered.
     let answered = hub.handle(saved(), now());
     let failed = reason(&hub);

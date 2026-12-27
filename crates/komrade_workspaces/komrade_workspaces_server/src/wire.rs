@@ -616,10 +616,14 @@ pub(crate) fn removed(removed: core::Removed) -> api::Removed {
     api::Removed {
         path: readable(&removed.path),
         pull_request: removed.merged,
-        left: removed.left.map(|left| api::LeftBehind {
-            path: readable(&left.path),
-            reason: left.reason,
-        }),
+        left: removed.left.map(left_behind),
+    }
+}
+
+pub(crate) fn left_behind(left: core::LeftBehind) -> api::LeftBehind {
+    api::LeftBehind {
+        path: readable(&left.path),
+        reason: left.reason,
     }
 }
 
