@@ -4,11 +4,14 @@
 //! and hands what they return to [`Review::handle`](crate::Review::handle) as an [`Input`](crate::Input).
 //! A failure reaches review as the error on top, a value; the edge logs the tree below it.
 
+use std::collections::BTreeMap;
+
 use exn::Exn;
-use komrade_kernel::Repository;
+use komrade_kernel::{ItemNumber, Repository};
 
 use crate::change::ChangeId;
 use crate::commits::{ChangeDiff, CommitRange, HeadToFetch};
+use crate::item::ForgeItem;
 use crate::marks::CommitsSince;
 use crate::pull_request::{FeedNews, MergedBranch, PullRequestId};
 use crate::vocabulary::{CommitId, Timestamp};
@@ -43,6 +46,15 @@ pub trait PullRequestFeed: Send + Sync {
         &self,
         branches: Vec<ChangeId>,
     ) -> impl Future<Output = Result<Vec<MergedBranch>, Exn<FeedError>>> + Send;
+
+    /// What has `number` in each of `repositories`, all of this forge, asked at once: a pull request, an issue, or
+    /// nothing. A feed that rests asks too, and what it answers is not in [`next`](Self::next). A repository that the
+    /// forge says nothing of, as one that I may not read, is not in the answer.
+    fn items(
+        &self,
+        number: ItemNumber,
+        repositories: Vec<Repository>,
+    ) -> impl Future<Output = Result<BTreeMap<Repository, Option<ForgeItem>>, Exn<FeedError>>> + Send;
 
     /// Bring the forge up to date at once: I asked for a refresh, or came back to the window.
     fn ask_now(&self) -> impl Future<Output = ()> + Send;

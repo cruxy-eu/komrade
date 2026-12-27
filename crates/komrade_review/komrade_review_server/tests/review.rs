@@ -9,11 +9,12 @@ use komrade_control_client::{ControlClient, ControlClientConfiguration, SendErro
 use komrade_control_server::{
     ControlPlane, ControlServer, ControlServerConfiguration, SubjectServer,
 };
-use komrade_kernel::{Repository, SessionId};
+use komrade_kernel::{ItemNumber, Repository, SessionId};
 use komrade_review::{
     BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FeedError,
-    FetchSource, ForgeHost, MergedAt, MergedBranch, MergedPullRequest, PullRequestNumber,
-    PullRequestSummary, ReviewEvent, SourceId, Timestamp,
+    FetchSource, ForgeHost, ForgeItem, ForgeSwitch, IssueState, ItemKind, LookedUp, MergedAt,
+    MergedBranch, MergedPullRequest, PullRequestNumber, PullRequestSummary, ReviewEvent, SourceId,
+    Timestamp,
 };
 use komrade_review_client::{self as wire, InboxStream, ReviewClient};
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
@@ -809,6 +810,60 @@ async fn a_forge_that_rests_is_asked_once_whether_a_commit_was_merged_and_the_ne
     let next_run = unfollowed(&down, &stores);
     assert_eq!(merged_at_head(&next_run).await, merged);
     assert_eq!(down.asked_after(), []);
+}
+
+/// What `review` says that has the number 12 in the widgets.
+async fn looked_up(review: &ReviewServer) -> LookedUp {
+    let number = ItemNumber::new(12).unwrap();
+    let answer = review.look_up(number, [widgets()].into()).await;
+    let mut answer = answer.expect("review runs");
+    answer.remove(&widgets()).expect("the widgets")
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_number_is_looked_up_on_a_forge_that_rests_and_never_on_one_that_is_off() {
+    let feed = MemoryFeed::new(forge(), []);
+    let item = ForgeItem {
+        repository: widgets(),
+        number: ItemNumber::new(12).unwrap(),
+        title: "the tail stops".into(),
+        kind: ItemKind::Issue {
+            state: IssueState::Open,
+        },
+    };
+    let review = unfollowed(&feed, &MemoryStores::new());
+
+    assert_eq!(looked_up(&review).await, LookedUp::Nothing);
+    feed.hold_item(item.clone());
+    assert_eq!(looked_up(&review).await, LookedUp::Item(item));
+    assert_eq!(feed.looked_up().len(), 2, "nothing of it is kept");
+
+    review.switch_forge(forge(), ForgeSwitch::Off);
+    let error = FeedError::SwitchedOff;
+    assert_eq!(looked_up(&review).await, LookedUp::NotAnswered { error });
+    assert_eq!(feed.looked_up().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_looks_a_number_up_waits_no_longer_than_the_limit() {
+    let feed = MemoryFeed::new(forge(), []);
+    feed.hold_answers();
+    let review = unfollowed(&feed, &MemoryStores::new());
+
+    let asked = tokio::time::Instant::now();
+    let answer = looked_up(&review).await;
+
+    let limit = ReviewServer::MERGED_AT_LIMIT;
+    assert!(asked.elapsed() < limit * 2, "{:?}", asked.elapsed());
+    assert!(
+        matches!(
+            answer,
+            LookedUp::NotAnswered {
+                error: FeedError::Unreachable { .. }
+            }
+        ),
+        "{answer:?}"
+    );
 }
 
 #[tokio::test(start_paused = true)]

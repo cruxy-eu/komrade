@@ -1,5 +1,5 @@
-//! GitHub's GraphQL API, asked two questions: which open pull requests concern the login, and which ones of some
-//! branches were merged.
+//! GitHub's GraphQL API, asked three questions: which open pull requests concern the login, which ones of some
+//! branches were merged, and what has one number.
 //!
 //! [`GitHubApi`] is the port; [`GitHubClient`] is the real thing: one HTTP client, with the token that `gh` hands out.
 //!
@@ -10,6 +10,7 @@
 
 mod answer;
 mod client;
+mod items;
 mod merged;
 
 use std::fmt;
@@ -35,6 +36,57 @@ pub trait GitHubApi: Send + Sync {
         &self,
         branches: &[HeadBranch],
     ) -> impl Future<Output = exn::Result<Vec<MergedBranch>, AskError>> + Send;
+
+    /// What has `number` in each of `repositories`, a pull request or an issue, in their order.
+    fn items(
+        &self,
+        number: u64,
+        repositories: &[RepositoryName],
+    ) -> impl Future<Output = exn::Result<Vec<NumberIn>, AskError>> + Send;
+}
+
+/// What has a number in one repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NumberIn {
+    Item {
+        repository: RepositoryName,
+        item: Item,
+    },
+    /// No pull request and no issue there has it.
+    Nothing { repository: RepositoryName },
+    /// The repository is not there, or the login may not read it.
+    NotReadable { repository: RepositoryName },
+}
+
+/// A pull request or an issue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub title: String,
+    pub state: ItemState,
+    pub kind: ItemKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ItemState {
+    Open,
+    Closed,
+    /// Of a pull request alone.
+    Merged,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ItemKind {
+    Issue,
+    PullRequest {
+        draft: bool,
+        /// The branch it comes from.
+        head: String,
+        /// The branch it merges into.
+        base: String,
+        /// Whether its head branch is in another repository.
+        from_fork: bool,
+    },
 }
 
 /// The most branches that are asked after in one question.

@@ -1,16 +1,20 @@
 //! GitHub's feed as review follows it: the task that asks GitHub what the feed says to ask.
 
+use std::collections::BTreeMap;
 use std::pin::Pin;
 use std::sync::Arc;
 
 use exn::Exn;
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
-use komrade_github::{AskError, BRANCHES_PER_QUESTION, GitHubApi, HeadBranch};
-use komrade_review::{ChangeId, FeedError, FeedNews, MergedBranch, PullRequestFeed, PullRequestId};
+use komrade_github::{AskError, BRANCHES_PER_QUESTION, GitHubApi, HeadBranch, NumberIn};
+use komrade_kernel::{ItemNumber, Repository};
+use komrade_review::{
+    ChangeId, FeedError, FeedNews, ForgeItem, MergedBranch, PullRequestFeed, PullRequestId,
+};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
-use crate::feed::{Effect, Event, Feed, GitHubFeedConfig, Question, merges};
+use crate::feed::{Effect, Event, Feed, GitHubFeedConfig, Question, items, merges};
 
 /// GitHub's feed: the open pull requests that I opened and the ones that ask for my review, as GitHub has them.
 ///
@@ -71,12 +75,18 @@ impl PullRequestFeed for GitHubFeed {
         let (answer, answered) = oneshot::channel();
         // The task runs while the feed lives, so it answers.
         let _ = self.told.send(Told::MergedFrom(branches, answer));
-        match answered.await {
-            Ok(answer) => answer.map_err(Exn::new),
-            Err(_) => Err(Exn::new(FeedError::Unreachable {
-                reason: "the feed of GitHub stopped".into(),
-            })),
-        }
+        answered_by_the_task(answered).await
+    }
+
+    async fn items(
+        &self,
+        number: ItemNumber,
+        repositories: Vec<Repository>,
+    ) -> exn::Result<BTreeMap<Repository, Option<ForgeItem>>, FeedError> {
+        let (answer, answered) = oneshot::channel();
+        // The task runs while the feed lives, so it answers.
+        let _ = self.told.send(Told::Items(number, repositories, answer));
+        answered_by_the_task(answered).await
     }
 
     async fn next(&self) -> exn::Result<FeedNews, FeedError> {
@@ -89,15 +99,32 @@ impl PullRequestFeed for GitHubFeed {
     }
 }
 
+/// What the task answers someone who waits, or that it is gone.
+async fn answered_by_the_task<T: Send + Sync>(
+    answered: oneshot::Receiver<Result<T, FeedError>>,
+) -> exn::Result<T, FeedError> {
+    match answered.await {
+        Ok(answer) => answer.map_err(Exn::new),
+        Err(_) => Err(Exn::new(FeedError::Unreachable {
+            reason: "the feed of GitHub stopped".into(),
+        })),
+    }
+}
+
 /// What the task of the feed is told.
 enum Told {
     Event(Event),
     /// Someone waits for what was merged from these branches.
     MergedFrom(Vec<ChangeId>, MergedReply),
+    /// Someone waits to hear what has this number in these repositories.
+    Items(ItemNumber, Vec<Repository>, ItemsReply),
 }
 
 /// Where the one who asked what was merged from some branches waits.
 type MergedReply = oneshot::Sender<Result<Vec<MergedBranch>, FeedError>>;
+
+/// Where the one who asked what has a number waits.
+type ItemsReply = oneshot::Sender<Result<BTreeMap<Repository, Option<ForgeItem>>, FeedError>>;
 
 /// What GitHub answered.
 enum Answered {
@@ -107,6 +134,12 @@ enum Answered {
     MergedFrom {
         answer: Result<Vec<komrade_github::MergedBranch>, AskError>,
         reply: MergedReply,
+    },
+    /// The answer to someone who asked what has a number.
+    Items {
+        number: ItemNumber,
+        answer: Result<Vec<NumberIn>, AskError>,
+        reply: ItemsReply,
     },
 }
 
@@ -139,6 +172,20 @@ async fn run<G: GitHubApi + 'static>(
                     }
                     continue;
                 }
+                Some(Told::Items(number, repositories, answer)) => {
+                    match feed.asked_to_wait(chrono::Utc::now()) {
+                        Some(error) => {
+                            let _ = answer.send(Err(error));
+                        }
+                        None => asked.push(Box::pin(ask_items(
+                            Arc::clone(&github),
+                            number,
+                            repositories,
+                            answer,
+                        ))),
+                    }
+                    continue;
+                }
                 None => return,
             },
             Some(answered) = asked.next() => match answered {
@@ -153,6 +200,17 @@ async fn run<G: GitHubApi + 'static>(
                         Err(error) => Err(feed.failed(error)),
                     };
                     let _ = reply.send(merged);
+                    continue;
+                }
+                Answered::Items { number, answer, reply } => {
+                    let items = match answer {
+                        Ok(found) => Ok(found
+                            .into_iter()
+                            .filter_map(|found| items::item_in(feed.host(), number, found))
+                            .collect()),
+                        Err(error) => Err(feed.failed(error)),
+                    };
+                    let _ = reply.send(items);
                     continue;
                 }
             },
@@ -236,6 +294,26 @@ async fn ask_merged_from<G: GitHubApi>(
     }
 }
 
+/// Asks GitHub what has `number` in `repositories`, for the one who waits for `reply`.
+async fn ask_items<G: GitHubApi>(
+    github: Arc<G>,
+    number: ItemNumber,
+    repositories: Vec<Repository>,
+    reply: ItemsReply,
+) -> Answered {
+    let repositories: Vec<_> = repositories.iter().map(items::name_of).collect();
+    let answer = github.items(number.get(), &repositories).await;
+    let answer = answer.map_err(|error| {
+        tracing::warn!(error = ?error, "GitHub did not say what has a number");
+        (*error).clone()
+    });
+    Answered::Items {
+        number,
+        answer,
+        reply,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -301,6 +379,14 @@ mod tests {
         ) -> exn::Result<Vec<komrade_github::MergedBranch>, AskError> {
             Ok(Vec::new())
         }
+
+        async fn items(
+            &self,
+            _number: u64,
+            _repositories: &[RepositoryName],
+        ) -> exn::Result<Vec<NumberIn>, AskError> {
+            Ok(Vec::new())
+        }
     }
 
     /// GitHub for a login that `gh` hands out no token for.
@@ -315,6 +401,14 @@ mod tests {
             &self,
             _branches: &[HeadBranch],
         ) -> exn::Result<Vec<komrade_github::MergedBranch>, AskError> {
+            Err(Exn::new(AskError::NotSignedIn))
+        }
+
+        async fn items(
+            &self,
+            _number: u64,
+            _repositories: &[RepositoryName],
+        ) -> exn::Result<Vec<NumberIn>, AskError> {
             Err(Exn::new(AskError::NotSignedIn))
         }
     }
@@ -418,6 +512,75 @@ mod tests {
             self.asked.fetch_add(1, Ordering::SeqCst);
             self.answer.clone().map_err(Exn::new)
         }
+
+        async fn items(
+            &self,
+            _number: u64,
+            _repositories: &[RepositoryName],
+        ) -> exn::Result<Vec<NumberIn>, AskError> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            self.answer.clone().map(|_| Vec::new()).map_err(Exn::new)
+        }
+    }
+
+    /// GitHub that has issue [`NUMBER`] in `acme/widgets`, and lets its login read no other repository.
+    struct OneIssue;
+
+    impl GitHubApi for OneIssue {
+        async fn pull_requests(&self, _pages: &Pages) -> exn::Result<FoundPullRequests, AskError> {
+            panic!("no list is asked for");
+        }
+
+        async fn merged_from(
+            &self,
+            _branches: &[HeadBranch],
+        ) -> exn::Result<Vec<komrade_github::MergedBranch>, AskError> {
+            panic!("no merge is asked for");
+        }
+
+        async fn items(
+            &self,
+            number: u64,
+            repositories: &[RepositoryName],
+        ) -> exn::Result<Vec<NumberIn>, AskError> {
+            assert_eq!(number, NUMBER);
+            let of = |repository: &RepositoryName| match repository.name.as_str() {
+                "widgets" => NumberIn::Item {
+                    repository: repository.clone(),
+                    item: komrade_github::Item {
+                        title: "the tail stops".into(),
+                        state: komrade_github::ItemState::Closed,
+                        kind: komrade_github::ItemKind::Issue,
+                    },
+                },
+                _ => NumberIn::NotReadable {
+                    repository: repository.clone(),
+                },
+            };
+            Ok(repositories.iter().map(of).collect())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_resting_feed_says_what_has_a_number_and_nothing_of_a_repository_it_cannot_read() {
+        let feed = GitHubFeed::start(OneIssue, config());
+        let widgets: Repository = "github.com/acme/widgets".parse().unwrap();
+        let gears: Repository = "github.com/acme/gears".parse().unwrap();
+        let number = ItemNumber::new(NUMBER).unwrap();
+
+        let asked = vec![widgets.clone(), gears.clone()];
+        let answer = feed.items(number, asked).await.unwrap();
+
+        let item = ForgeItem {
+            repository: widgets.clone(),
+            number,
+            title: "the tail stops".into(),
+            kind: komrade_review::ItemKind::Issue {
+                state: komrade_review::IssueState::Closed,
+            },
+        };
+        assert_eq!(answer.get(&widgets), Some(&Some(item)));
+        assert_eq!(answer.get(&gears), None);
     }
 
     fn login_form() -> ChangeId {
@@ -481,6 +644,9 @@ mod tests {
             *feed.merged_from(vec![login_form()]).await.unwrap_err(),
             wait
         );
+        let number = ItemNumber::new(NUMBER).unwrap();
+        let looked_up = feed.items(number, vec![login_form().repository]).await;
+        assert_eq!(*looked_up.unwrap_err(), wait);
         feed.work().await;
         assert_eq!(*feed.next().await.unwrap_err(), wait);
 

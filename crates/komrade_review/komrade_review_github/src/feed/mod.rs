@@ -7,6 +7,7 @@
 //! for merges of and that have no open pull request, many in one question.
 //! Nothing here waits or reads a clock: the adapter hands in what happened and when, and asks what it is told to.
 
+pub(crate) mod items;
 pub(crate) mod merges;
 mod summary;
 

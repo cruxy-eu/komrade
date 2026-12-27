@@ -4,8 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use exn::Exn;
+use komrade_kernel::{ItemNumber, Repository};
 use komrade_review::{
-    ChangeId, Delivery, FeedError, FeedNews, ForgeHost, MergedBranch, MergedPullRequest,
+    ChangeId, Delivery, FeedError, FeedNews, ForgeHost, ForgeItem, MergedBranch, MergedPullRequest,
     MergesFound, PullRequestFeed, PullRequestId, PullRequestSummary, Unmerged,
 };
 
@@ -54,6 +55,9 @@ struct Forge {
     looked_for: BTreeSet<ChangeId>,
     /// The branches that it was asked after because someone waits, in that order.
     asked_after: Vec<ChangeId>,
+    items: Vec<ForgeItem>,
+    /// The numbers that it was asked to look up, in that order.
+    looked_up: Vec<ItemNumber>,
     /// How often it was asked for its open pull requests.
     rounds: u32,
 }
@@ -96,6 +100,8 @@ impl MemoryFeed {
                     unmerged: BTreeMap::new(),
                     looked_for: BTreeSet::new(),
                     asked_after: Vec::new(),
+                    items: Vec::new(),
+                    looked_up: Vec::new(),
                     rounds: 0,
                 }),
                 delivered: Queue::new(),
@@ -132,6 +138,27 @@ impl MemoryFeed {
     /// The branches that review asked after because someone waits for the answer, in that order.
     pub fn asked_after(&self) -> Vec<ChangeId> {
         self.forge().asked_after.clone()
+    }
+
+    /// The forge has this pull request or issue, for whoever looks its number up.
+    pub fn hold_item(&self, item: ForgeItem) {
+        self.forge().items.push(item);
+    }
+
+    /// The numbers that review looked up because someone waits for the answer, in that order.
+    pub fn looked_up(&self) -> Vec<ItemNumber> {
+        self.forge().looked_up.clone()
+    }
+
+    /// Resolves once the forge answers those who wait.
+    async fn answers(&self) {
+        // The feed holds its own sender, so the channel is open.
+        let _ = self
+            .shared
+            .answers
+            .subscribe()
+            .wait_for(|answers| *answers == Answers::AtOnce)
+            .await;
     }
 
     /// Whoever asks after one branch waits from now on, until the forge [answers](Self::answer).
@@ -204,6 +231,12 @@ impl MemoryFeed {
     }
 }
 
+fn is_silent() -> FeedError {
+    FeedError::Unreachable {
+        reason: "the forge is silent".into(),
+    }
+}
+
 impl PullRequestFeed for MemoryFeed {
     async fn work(&self) {
         let mut forge = self.forge();
@@ -241,23 +274,35 @@ impl PullRequestFeed for MemoryFeed {
         branches: Vec<ChangeId>,
     ) -> exn::Result<Vec<MergedBranch>, FeedError> {
         self.forge().asked_after.extend(branches.iter().cloned());
-        // The feed holds its own sender, so the channel is open.
-        let _ = self
-            .shared
-            .answers
-            .subscribe()
-            .wait_for(|answers| *answers == Answers::AtOnce)
-            .await;
+        self.answers().await;
         let forge = self.forge();
         if forge.silent {
-            return Err(Exn::new(FeedError::Unreachable {
-                reason: "the forge is silent".into(),
-            }));
+            return Err(Exn::new(is_silent()));
         }
         Ok(branches
             .iter()
             .map(|change| forge.merged_from(change))
             .collect())
+    }
+
+    async fn items(
+        &self,
+        number: ItemNumber,
+        repositories: Vec<Repository>,
+    ) -> exn::Result<BTreeMap<Repository, Option<ForgeItem>>, FeedError> {
+        self.forge().looked_up.push(number);
+        self.answers().await;
+        let forge = self.forge();
+        if forge.silent {
+            return Err(Exn::new(is_silent()));
+        }
+        let in_each = repositories.into_iter().map(|repository| {
+            let mut items = forge.items.iter();
+            let item = items.find(|it| it.number == number && it.repository == repository);
+            let item = item.cloned();
+            (repository, item)
+        });
+        Ok(in_each.collect())
     }
 
     async fn ask_now(&self) {
