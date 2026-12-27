@@ -23,7 +23,7 @@ use komrade_hq_shell::{
     key_lines, offered, repeats,
 };
 use komrade_hq_start::{
-    FirstSession, Outcome, Places, Question, StartCommand, StartEvent, StartInput, StartState,
+    Outcome, Places, Question, SessionRuns, StartCommand, StartEvent, StartInput, StartState,
     StartView,
 };
 use komrade_kernel::{SessionId, WorkspaceAddress};
@@ -187,19 +187,20 @@ pub enum Effect {
         question: Question,
         propose: ProposeWorkspace,
     },
-    /// Make this workspace, start `session` in it, and show that one in my terminal. What comes of it all comes back as
-    /// one [`Input::WorkStarted`].
+    /// Make this workspace, start a session in it that runs `session`, or none, and show that one in my terminal. What
+    /// comes of it all comes back as one [`Input::WorkStarted`].
     StartWorkspace {
         question: Question,
         start: Box<StartWorkspace>,
-        session: FirstSession,
+        session: Option<SessionRuns>,
     },
-    /// Start a plain shell in `workspace`, which is at `directory`, and show it in my terminal. What comes of it comes
+    /// Start a session in `workspace`, which is at `directory`, and show it in my terminal. What comes of it comes
     /// back as [`Input::WorkStarted`].
     StartSession {
         question: Question,
         workspace: WorkspaceAddress,
         directory: PathBuf,
+        runs: SessionRuns,
     },
     /// Scroll the inbox to the line that the keys are at.
     ShowSelected,
@@ -311,16 +312,18 @@ pub fn route(event: Event) -> Vec<Routed> {
             question,
             workspace,
             directory,
+            runs,
         }) => vec![Routed::Task(Effect::StartSession {
             question,
             workspace,
             directory,
+            runs,
         })],
         // The list has its card when review says so, which may be later.
         Event::Start(StartEvent::WorkspaceChosen { workspace }) => {
             vec![Routed::Inbox(InboxInput::WorkspaceMade { workspace })]
         }
-        Event::Start(StartEvent::SessionPreferred(_)) => vec![Routed::Keep],
+        Event::Start(StartEvent::PreferencesChanged) => vec![Routed::Keep],
         Event::Start(StartEvent::Say(toast)) => vec![Routed::Shell(ShellInput::Say(toast))],
         Event::Start(StartEvent::Copied { text }) => vec![Routed::Task(Effect::Copy { text })],
         Event::Change(ChangeEvent::FileOpened { .. }) => Vec::new(),
@@ -398,7 +401,7 @@ impl Hq {
             shell: Shell::counting(counting),
             inbox: InboxState::with_display(settings.display),
             change,
-            start: StartState::preferring(settings.first_session),
+            start: StartState::preferring(settings.start),
             opening: Opening::default(),
             palette: None,
             last_key: LastKey::default(),
@@ -729,7 +732,7 @@ impl Hq {
         Settings {
             display: self.inbox.display(),
             change: self.change.options(),
-            first_session: self.start.preferred(),
+            start: self.start.preferences().clone(),
         }
     }
 
@@ -842,7 +845,7 @@ pub mod fixtures {
                     start,
                     session,
                 } => {
-                    let outcome = self.creating.outcome(&start, session)?;
+                    let outcome = self.creating.outcome(&start, session.as_ref())?;
                     Some(Input::WorkStarted { question, outcome })
                 }
                 _ => None,

@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 use komrade_kernel::{BranchName, FactoryName, FolderName, Repository};
 use komrade_workspaces_api::BranchesToStartFrom;
 
-use crate::places::{self, Places};
-use crate::state::{BaseChoice, FirstSession, Form};
+use crate::places::{self, FactoryPlace, Places};
+use crate::preferences::FirstSession;
+use crate::state::{BaseChoice, Form};
 use crate::view::{MenuLine, MenuView, Symbol};
 use crate::words;
 
@@ -33,7 +34,7 @@ pub(crate) struct Menu {
 /// What choosing a line comes to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Choice {
-    Factory(FactoryName, Option<Repository>),
+    Factory(FactoryName),
     Folder(Vec<FolderName>),
     Base(BaseChoice),
     Session(FirstSession),
@@ -58,7 +59,7 @@ pub(crate) fn lines(menu: &Menu, form: &Form, places: &Places) -> (Vec<Line>, Op
     };
     let mut note = None;
     let mut lines = match menu.of {
-        MenuOf::Factory => factories(form, places, !words.is_empty(), is_found),
+        MenuOf::Factory => factories(form, places, is_found),
         MenuOf::Folder => {
             let mut lines = folders(form, places, is_found);
             let typed = menu.query.trim().trim_matches('/');
@@ -106,50 +107,24 @@ pub(crate) fn lines(menu: &Menu, form: &Form, places: &Places) -> (Vec<Line>, Op
     (lines, note)
 }
 
-fn factories(
-    form: &Form,
-    places: &Places,
-    is_searching: bool,
-    is_found: impl Fn(&str) -> bool,
-) -> Vec<Line> {
-    let mut lines = Vec::new();
-    for factory in &places.factories {
-        let is_chosen = form.factory == factory.name;
-        let has_several = factory.repositories.len() > 1;
-        if is_found(factory.name.as_str()) {
-            lines.push(Line {
-                choice: Choice::Factory(factory.name.clone(), None),
-                shown: MenuLine {
-                    hint: if has_several {
-                        words::ALL_REPOSITORIES.to_owned()
-                    } else {
-                        String::new()
-                    },
-                    is_chosen: is_chosen && form.repository.is_none(),
-                    ..MenuLine::of(factory.name.to_string())
-                },
-            });
+/// The factories, each with its repositories, by whose names it is found too.
+fn factories(form: &Form, places: &Places, is_found: impl Fn(&str) -> bool) -> Vec<Line> {
+    let line = |factory: &FactoryPlace| {
+        let several = Some(&factory.repositories).filter(|it| it.len() > 1);
+        let hint = several.map(|it| words::repositories(it));
+        let shown = MenuLine {
+            hint: hint.unwrap_or_default(),
+            is_chosen: form.factory == factory.name,
+            ..MenuLine::of(factory.name.to_string())
+        };
+        Line {
+            choice: Choice::Factory(factory.name.clone()),
+            shown,
         }
-        for repository in factory.repositories.iter().filter(|_| has_several) {
-            if !is_found(&format!("{} {}", factory.name, repository.name())) {
-                continue;
-            }
-            lines.push(Line {
-                choice: Choice::Factory(factory.name.clone(), Some(repository.clone())),
-                shown: MenuLine {
-                    hint: if is_searching {
-                        words::in_factory(&factory.name)
-                    } else {
-                        String::new()
-                    },
-                    is_chosen: is_chosen && form.repository.as_ref() == Some(repository),
-                    is_under: true,
-                    ..MenuLine::of(repository.name().to_owned())
-                },
-            });
-        }
-    }
-    lines
+    };
+    let all = places.factories.iter().map(line);
+    all.filter(|line| is_found(&format!("{} {}", line.shown.label, line.shown.hint)))
+        .collect()
 }
 
 fn folders(form: &Form, places: &Places, is_found: impl Fn(&str) -> bool) -> Vec<Line> {
@@ -223,10 +198,10 @@ fn touched<'a>(
     form: &'a Form,
     known: &'a BranchesToStartFrom,
 ) -> impl Iterator<Item = (&'a Repository, &'a std::collections::BTreeSet<BranchName>)> {
-    let is_touched = |it: &&Repository| form.repository.as_ref().is_none_or(|one| one == *it);
+    let taken = form.repositories.taken();
     let all = known.repositories.iter();
     all.map(|it| (&it.repository, &it.branches))
-        .filter(move |(repository, _)| is_touched(repository))
+        .filter(move |(repository, _)| taken.is_empty() || taken.contains(repository))
 }
 
 /// What the window shows of `menu`.

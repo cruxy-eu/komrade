@@ -1021,7 +1021,7 @@ fn counting_what_is_here_follows_both_streams_again_with_it_and_keeps_the_settin
         change: ChangeOptions::default(),
         ..Default::default()
     };
-    let started = Hq::with_settings(settings);
+    let started = Hq::with_settings(settings.clone());
     assert_eq!(started.view().inbox.display, settings.display);
 }
 
@@ -1340,16 +1340,28 @@ fn a_refused_workspace_is_said_in_a_toast_once_its_dialog_is_closed() {
 }
 
 #[test]
-fn the_first_session_that_i_choose_is_kept() {
+fn what_the_next_dialog_starts_with_is_kept_once_a_workspace_is_made() {
     let mut hq = over_the_fixtures();
+    let made_up = fixtures::MadeUp::default();
     let effects = press(&mut hq, "n");
-    answered(&mut hq, effects, fixtures::MadeUp::default());
+    answered(&mut hq, effects, made_up);
     let open = Command::Start(StartCommand::ToggleMenu {
         of: MenuOf::Session,
     });
     hq.handle(Input::Command(open), morning());
     press(&mut hq, "down");
-    let effects = press(&mut hq, "enter");
-    assert_eq!(hq.settings().first_session, FirstSession::None);
-    assert_eq!(effects, [Effect::Keep(hq.settings())]);
+    press(&mut hq, "down");
+    assert_eq!(press(&mut hq, "enter"), []);
+    type_a_name(&mut hq, "login", made_up);
+
+    let effects = press(&mut hq, "cmd-enter");
+    assert_eq!(hq.settings().start.session, FirstSession::None);
+    assert!(
+        matches!(
+            effects.as_slice(),
+            [Effect::Keep(kept), Effect::StartWorkspace { session: None, .. }]
+                if *kept == hq.settings()
+        ),
+        "{effects:?}"
+    );
 }

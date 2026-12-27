@@ -10,6 +10,8 @@ use komrade_workspaces_api::{Contents, Tree};
 pub struct FactoryPlace {
     pub name: FactoryName,
     pub repositories: Vec<Repository>,
+    /// Those of them that a new workspace takes when I choose none. All of them when there are none here.
+    pub default_repositories: Vec<Repository>,
     /// The folders that hold something, each as its names from the top.
     pub folders: BTreeSet<Vec<FolderName>>,
 }
@@ -34,6 +36,7 @@ impl Places {
             folders: folders_of(&factory.name),
             name: factory.name,
             repositories: factory.repositories,
+            default_repositories: factory.default_repositories,
         });
         Self {
             factories: factories.collect(),

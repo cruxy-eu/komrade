@@ -3,9 +3,7 @@
 use std::path::PathBuf;
 
 use komrade_hq_shell::{Focus, Toast, bound_to};
-use komrade_kernel::{
-    BranchName, FactoryName, FolderName, Repository, WorkspaceAddress, WorkspaceName,
-};
+use komrade_kernel::{BranchName, FactoryName, FolderName, WorkspaceAddress, WorkspaceName};
 use komrade_workspaces_api::{
     BranchesToStartFrom, ListBranches, Placement, Proposal, ProposeWorkspace, StartOn,
     StartWorkspace,
@@ -14,6 +12,7 @@ use komrade_workspaces_api::{
 use crate::keys::KEYS;
 use crate::menu::{self, Choice, Menu, MenuOf};
 use crate::places::Places;
+use crate::preferences::{FirstSession, Repositories, SessionRuns, StartPreferences, WorkPlace};
 use crate::view::{self, StartView};
 use crate::words;
 
@@ -21,29 +20,21 @@ use crate::words;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Question(u64);
 
-/// Who starts in a new workspace.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum FirstSession {
-    /// A plain shell.
-    #[default]
-    Shell,
-    /// Nobody: only the workspace is made.
-    None,
-}
-
-impl FirstSession {
-    pub(crate) const ALL: [Self; 2] = [Self::Shell, Self::None];
-}
-
 /// Where the keys are in the dialog, while no list is open over it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {
     Factory,
     Folder,
+    /// One of the repositories of the factory, when it has several.
+    Repository {
+        at: usize,
+    },
     /// What the workspace starts from: a name, or a branch.
     StartFrom,
     Base,
     Session,
+    /// What the first session runs.
+    Command,
     /// The line that shows the name and the branch, or hides them.
     Advanced,
     Name,
@@ -58,7 +49,12 @@ impl Field {
             Self::Folder => Some(MenuOf::Folder),
             Self::Base => Some(MenuOf::Base),
             Self::Session => Some(MenuOf::Session),
-            Self::StartFrom | Self::Advanced | Self::Name | Self::Branch => None,
+            Self::Repository { .. }
+            | Self::StartFrom
+            | Self::Command
+            | Self::Advanced
+            | Self::Name
+            | Self::Branch => None,
         }
     }
 }
@@ -113,6 +109,10 @@ pub enum StartCommand {
     },
     /// Make this one of what my words were read as.
     ChooseProposal {
+        at: usize,
+    },
+    /// Take this repository of the factory, or leave it out.
+    ToggleRepository {
         at: usize,
     },
     ToggleAdvanced,
@@ -207,24 +207,25 @@ pub enum StartEvent {
         question: Question,
         propose: ProposeWorkspace,
     },
-    /// Make this workspace, and then start `session` in it.
+    /// Make this workspace, and then start a session in it that runs `session`, or none.
     WorkspaceAsked {
         question: Question,
         start: Box<StartWorkspace>,
-        session: FirstSession,
+        session: Option<SessionRuns>,
     },
-    /// Start a plain shell in a workspace that is there.
+    /// Start a session in a workspace that is there.
     SessionAsked {
         question: Question,
         workspace: WorkspaceAddress,
         directory: PathBuf,
+        runs: SessionRuns,
     },
     /// Go to this workspace, once the list has it.
     WorkspaceChosen {
         workspace: WorkspaceAddress,
     },
-    /// I chose another first session: the next dialog starts with it.
-    SessionPreferred(FirstSession),
+    /// The next dialog starts with something else than this one did: [`StartState::preferences`] says with what.
+    PreferencesChanged,
     Say(Toast),
     /// Put `text` on the clipboard.
     Copied {
@@ -244,8 +245,7 @@ pub(crate) enum BaseChoice {
 pub(crate) struct Form {
     pub(crate) factory: FactoryName,
     pub(crate) folders: Vec<FolderName>,
-    /// The one repository that I chose of the factory, or none for those that it takes by itself.
-    pub(crate) repository: Option<Repository>,
+    pub(crate) repositories: Repositories,
     pub(crate) input: String,
     pub(crate) name: String,
     pub(crate) branch: String,
@@ -254,21 +254,48 @@ pub(crate) struct Form {
     /// None until the daemon said them for this place.
     pub(crate) branches: Option<BranchesToStartFrom>,
     pub(crate) session: FirstSession,
+    /// What the first session runs, when that is a command.
+    pub(crate) command: String,
 }
 
 impl Form {
-    fn at(factory: FactoryName, folders: Vec<FolderName>, session: FirstSession) -> Self {
+    fn at(place: WorkPlace, preferences: &StartPreferences) -> Self {
+        let chosen = preferences.repositories.get(&place).cloned();
         Self {
-            factory,
-            folders,
-            repository: None,
+            factory: place.factory,
+            folders: place.folders,
+            repositories: Repositories::chosen_before(chosen),
             input: String::new(),
             name: String::new(),
             branch: String::new(),
             chosen_base: None,
             branches: None,
-            session,
+            session: preferences.session,
+            command: preferences.command.clone(),
         }
+    }
+
+    fn place(&self) -> WorkPlace {
+        WorkPlace {
+            factory: self.factory.clone(),
+            folders: self.folders.clone(),
+        }
+    }
+
+    /// What the first session runs, or none when nobody starts.
+    fn runs(&self) -> Option<SessionRuns> {
+        match self.session {
+            FirstSession::Shell => Some(SessionRuns::Shell),
+            FirstSession::Command => Some(SessionRuns::Command {
+                command: self.command.trim().to_owned(),
+            }),
+            FirstSession::None => None,
+        }
+    }
+
+    /// Whether the first session is to run a command, and it is not said which.
+    fn misses_its_command(&self) -> bool {
+        self.session == FirstSession::Command && self.command.trim().is_empty()
     }
 
     /// The branch that a new one starts from, or none for the default branch.
@@ -298,7 +325,7 @@ impl Form {
             input: self.input.trim().to_owned(),
             name,
             branch,
-            repositories: self.repository.iter().cloned().collect(),
+            repositories: self.repositories.taken().into_iter().collect(),
             base: self.base(),
         }))
     }
@@ -360,14 +387,17 @@ impl Dialog {
     }
 
     fn fields(&self) -> Vec<Field> {
-        let mut fields = vec![
-            Field::Factory,
-            Field::Folder,
-            Field::Base,
-            Field::StartFrom,
-            Field::Session,
-            Field::Advanced,
-        ];
+        let form = self.form.as_ref();
+        let repositories = form.map_or(0, |it| it.repositories.all().len());
+        let mut fields = vec![Field::Factory, Field::Folder];
+        if repositories > 1 {
+            fields.extend((0..repositories).map(|at| Field::Repository { at }));
+        }
+        fields.extend([Field::Base, Field::StartFrom, Field::Session]);
+        if form.is_some_and(|it| it.session == FirstSession::Command) {
+            fields.push(Field::Command);
+        }
+        fields.push(Field::Advanced);
         if self.shows_advanced {
             fields.extend([Field::Name, Field::Branch]);
         }
@@ -383,16 +413,16 @@ pub struct StartState {
     places: Option<Places>,
     /// The workspaces that are being made with no dialog about them any more.
     in_the_background: Vec<(Question, WorkspaceAddress)>,
-    session: FirstSession,
+    preferences: StartPreferences,
     asked: u64,
     view: Option<StartView>,
 }
 
 impl StartState {
-    /// No dialog, with `session` as the first session that I chose last.
-    pub fn preferring(session: FirstSession) -> Self {
+    /// No dialog, with what the next one starts with.
+    pub fn preferring(preferences: StartPreferences) -> Self {
         Self {
-            session,
+            preferences,
             ..Self::default()
         }
     }
@@ -438,9 +468,9 @@ impl StartState {
         bound_to(&KEYS, key, Focus::Menu)
     }
 
-    /// The first session that I chose last.
-    pub fn preferred(&self) -> FirstSession {
-        self.session
+    /// What the next dialog starts with: what I chose for the last workspace that I made.
+    pub fn preferences(&self) -> &StartPreferences {
+        &self.preferences
     }
 
     fn ask(&mut self) -> Question {
@@ -458,13 +488,13 @@ impl StartState {
             return;
         }
         let question = self.ask();
-        let session = self.session;
+        let place = factory.map(|factory| WorkPlace { factory, folders });
         self.dialog = Some(Dialog {
             asked_places: question,
             asked_branches: None,
             asked_proposals: None,
             no_places: None,
-            form: factory.map(|factory| Form::at(factory, folders, session)),
+            form: place.map(|place| Form::at(place, &self.preferences)),
             proposed: None,
             problem: None,
             stage: Stage::Filling,
@@ -498,16 +528,25 @@ impl StartState {
         let (Some(dialog), Some(places)) = (&mut self.dialog, &self.places) else {
             return;
         };
-        let is_there = |form: &Form| places.factory(&form.factory).is_some();
-        if dialog.form.as_ref().is_some_and(is_there) || dialog.stage != Stage::Filling {
+        if dialog.stage != Stage::Filling {
             return;
         }
-        let first = places.factories.first().map(|it| it.name.clone());
-        dialog.form = first.map(|factory| {
+        if let Some(form) = &mut dialog.form
+            && let Some(factory) = places.factory(&form.factory)
+        {
+            form.repositories.know(factory.clone());
+            return;
+        }
+        dialog.form = places.factories.first().map(|factory| {
             let before = dialog.form.take();
             dialog.asked_branches = None;
             // The folders were those of the other factory.
-            let form = Form::at(factory, Vec::new(), self.session);
+            let place = WorkPlace {
+                factory: factory.name.clone(),
+                folders: Vec::new(),
+            };
+            let mut form = Form::at(place, &self.preferences);
+            form.repositories.know(factory.clone());
             match before {
                 Some(before) => Form {
                     input: before.input,
@@ -603,13 +642,13 @@ impl StartState {
             command => {
                 // What is being made is what was filled in, and what is half done is not made again.
                 if dialog.stage == Stage::Filling && dialog.form.is_some() {
-                    self.fill_in(command, events);
+                    self.fill_in(command);
                 }
             }
         }
     }
 
-    fn fill_in(&mut self, command: StartCommand, events: &mut Vec<StartEvent>) {
+    fn fill_in(&mut self, command: StartCommand) {
         let Some(dialog) = &mut self.dialog else {
             return;
         };
@@ -617,12 +656,13 @@ impl StartState {
             StartCommand::Enter => match (&dialog.menu, dialog.field) {
                 (Some(menu), _) => {
                     let at = menu.at;
-                    self.choose_line(at, events);
+                    self.choose_line(at);
                 }
                 (None, Field::Advanced) => self.toggle_advanced(),
+                (None, Field::Repository { at }) => self.toggle_repository(at),
                 (None, field) => self.open_menu_of(field),
             },
-            StartCommand::ChooseLine { at } => self.choose_line(at, events),
+            StartCommand::ChooseLine { at } => self.choose_line(at),
             StartCommand::Next => self.step(1),
             StartCommand::Previous => self.step(-1),
             StartCommand::NextField => self.step_over_the_fields(1),
@@ -655,6 +695,7 @@ impl StartState {
                     let typed = match field {
                         Field::Name => &mut form.name,
                         Field::Branch => &mut form.branch,
+                        Field::Command => &mut form.command,
                         _ => &mut form.input,
                     };
                     if *typed != text {
@@ -663,12 +704,27 @@ impl StartState {
                     }
                 }
             }
+            StartCommand::ToggleRepository { at } => {
+                // After a click I go on where I type.
+                dialog.menu = None;
+                dialog.field = Field::StartFrom;
+                self.toggle_repository(at);
+            }
             StartCommand::ToggleAdvanced => self.toggle_advanced(),
             StartCommand::Leave
             | StartCommand::Close
             | StartCommand::Create
             | StartCommand::OpenWorkspace
             | StartCommand::CopyCommand => {}
+        }
+    }
+
+    fn toggle_repository(&mut self, at: usize) {
+        if let Some(dialog) = &mut self.dialog
+            && let Some(form) = &mut dialog.form
+        {
+            form.repositories.toggle(at);
+            dialog.problem = None;
         }
     }
 
@@ -755,7 +811,7 @@ impl StartState {
         dialog.field = fields[next as usize];
     }
 
-    fn choose_line(&mut self, at: usize, events: &mut Vec<StartEvent>) {
+    fn choose_line(&mut self, at: usize) {
         let places = self.places.clone().unwrap_or_default();
         let Some(dialog) = &mut self.dialog else {
             return;
@@ -770,24 +826,30 @@ impl StartState {
         // After a choice I go on where I type.
         dialog.menu = None;
         dialog.field = Field::StartFrom;
-        let place = (form.factory.clone(), form.folders.clone());
+        let place = form.place();
         match line.choice {
-            Choice::Factory(factory, repository) => {
+            Choice::Factory(factory) => {
                 if factory != form.factory {
                     form.folders.clear();
                     form.factory = factory;
                 }
-                form.repository = repository;
             }
             Choice::Folder(folders) => form.folders = folders,
             Choice::Base(base) => form.chosen_base = Some(base),
             Choice::Session(session) => {
                 form.session = session;
-                self.session = session;
-                events.push(StartEvent::SessionPreferred(session));
+                if session == FirstSession::Command {
+                    dialog.field = Field::Command;
+                }
             }
         }
-        if place != (form.factory.clone(), form.folders.clone()) {
+        let chosen = form.place();
+        if place != chosen {
+            let preferred = self.preferences.repositories.get(&chosen).cloned();
+            form.repositories = Repositories::chosen_before(preferred);
+            if let Some(factory) = places.factory(&chosen.factory) {
+                form.repositories.know(factory.clone());
+            }
             // Another place has other branches, and may start from another one.
             form.chosen_base = None;
             form.branches = None;
@@ -807,12 +869,14 @@ impl StartState {
                 ..
             }) => {
                 let (workspace, directory) = (workspace.clone(), directory.clone());
+                let runs = dialog.form.as_ref().and_then(Form::runs);
                 let question = self.ask();
                 self.make(question, workspace.clone());
                 events.push(StartEvent::SessionAsked {
                     question,
                     workspace,
                     directory,
+                    runs: runs.unwrap_or(SessionRuns::Shell),
                 });
             }
             Stage::HalfWay(_) => self.open_the_workspace(events),
@@ -835,6 +899,9 @@ impl StartState {
                     Proposal::Open { .. } => return self.open_the_workspace(events),
                     Proposal::CheckedOutAt { .. } => return,
                 };
+                if form.misses_its_command() {
+                    return self.ask_for_the_command();
+                }
                 let input = form.input.trim();
                 let prompt = match input.is_empty() {
                     true => workspace.name.to_string(),
@@ -853,7 +920,8 @@ impl StartState {
                     placement: Placement::default(),
                     first_session: None,
                 });
-                let session = form.session;
+                let session = form.runs();
+                self.prefer_what_is_filled_in(events);
                 let question = self.ask();
                 self.make(question, workspace);
                 events.push(StartEvent::WorkspaceAsked {
@@ -862,6 +930,35 @@ impl StartState {
                     session,
                 });
             }
+        }
+    }
+
+    /// Says that there is no command yet, and goes where I type it.
+    fn ask_for_the_command(&mut self) {
+        if let Some(dialog) = &mut self.dialog {
+            dialog.menu = None;
+            dialog.field = Field::Command;
+            dialog.problem = Some(words::NO_COMMAND.to_owned());
+        }
+    }
+
+    /// Has the next dialog start with what is filled in.
+    fn prefer_what_is_filled_in(&mut self, events: &mut Vec<StartEvent>) {
+        let Some(form) = self.dialog.as_ref().and_then(|it| it.form.as_ref()) else {
+            return;
+        };
+        let mut preferences = self.preferences.clone();
+        preferences.session = form.session;
+        if let Some(SessionRuns::Command { command }) = form.runs() {
+            preferences.command = command;
+        }
+        match form.repositories.preferred() {
+            Some(taken) => preferences.repositories.insert(form.place(), taken),
+            None => preferences.repositories.remove(&form.place()),
+        };
+        if preferences != self.preferences {
+            self.preferences = preferences;
+            events.push(StartEvent::PreferencesChanged);
         }
     }
 

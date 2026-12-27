@@ -456,17 +456,15 @@ Built.
 
 It delivers:
 
-- `komrade_hq_start`: [the dialog](domains/hq.md#starting-a-workspace-and-a-session), with factory, folder, base branch, and a name or a branch to start from, a plain shell or no session, and what it will make.
+- `komrade_hq_start`: [the dialog](domains/hq.md#starting-a-workspace-and-a-session), with factory, folder, repositories, base branch, and a name or a branch to start from, a plain shell, a command in it or no session, and what it will make.
 - The first session starts, and opens in my terminal until [A7](#a7-the-terminal-in-hq), as opening one does today.
 - The "+" of every heading and the one above the list, `N` and `⌘N`, all of them new with this step.
 - A factory with no workspace has its heading: the daemon states the group of every factory, also while it has no row.
 - "Runs on" is drawn once there is a second machine, with [F3](#f3-machines-report-and-reconcile).
 
-- In the daemon, `start-workspace` takes a branch that I name myself or one that exists, `propose-workspace` says what my words would make, and `list-branches` says what a workspace can start from.
+In the daemon, `start-workspace` takes a branch that I name myself or one that exists, `propose-workspace` says what my words would make, and `list-branches` says what a workspace can start from.
 
-Not in this step:
-
-- A command that the first session runs before it is my shell: the daemon starts a plain shell alone.
+`start-session` takes the command that the shell runs first.
 
 Depends on: H1.
 

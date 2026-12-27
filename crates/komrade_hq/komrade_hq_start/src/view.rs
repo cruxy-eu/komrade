@@ -4,7 +4,8 @@ use komrade_workspaces_api::Proposal;
 
 use crate::menu::{self, MenuOf};
 use crate::places::{self, Places};
-use crate::state::{Dialog, Field, FirstSession, Form, Outcome, Stage};
+use crate::preferences::{FirstSession, Repositories};
+use crate::state::{Dialog, Field, Form, Outcome, Stage};
 use crate::words;
 
 /// What the dialog shows.
@@ -33,8 +34,8 @@ pub struct NoFactoryView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FormView {
     pub factory: String,
-    /// The one repository of it that I chose.
-    pub repository: Option<String>,
+    /// Its repositories, when it has several.
+    pub repositories: Vec<RepositoryView>,
     /// None when it is in no folder.
     pub folder: Option<String>,
     pub base: BaseView,
@@ -45,6 +46,8 @@ pub struct FormView {
     /// What will be made, or none while nothing is chosen.
     pub makes: Option<MadeView>,
     pub session: MenuLine,
+    /// What the first session runs, when that is a command.
+    pub command: Option<CommandView>,
     pub advanced: Option<AdvancedView>,
     /// Why nothing was made.
     pub problem: Option<String>,
@@ -54,6 +57,23 @@ pub struct FormView {
     /// Where the keys are, while no list is open.
     pub field: Field,
     pub menu: Option<MenuView>,
+}
+
+/// A repository of the factory, which one click leaves out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepositoryView {
+    pub name: String,
+    /// Whether the new workspace touches it.
+    pub is_taken: bool,
+    /// Whether it is the only one that is taken, which stays.
+    pub is_last: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandView {
+    pub command: String,
+    /// What it is, while it is empty.
+    pub takes: &'static str,
 }
 
 /// The branch that a new one starts from.
@@ -144,8 +164,6 @@ pub struct MenuLine {
     pub is_chosen: bool,
     /// Whether the keys are at it.
     pub is_at: bool,
-    /// Whether it belongs to the line above it, and is drawn one step in.
-    pub is_under: bool,
     /// Whether it is a name out of git, which is drawn as code.
     pub is_name: bool,
 }
@@ -173,7 +191,7 @@ pub enum Symbol {
 impl Symbol {
     pub(crate) fn of(session: FirstSession) -> Self {
         match session {
-            FirstSession::Shell => Self::Shell,
+            FirstSession::Shell | FirstSession::Command => Self::Shell,
             FirstSession::None => Self::Nothing,
         }
     }
@@ -207,7 +225,7 @@ pub(crate) fn of(dialog: &Dialog, places: Option<&Places>) -> StartView {
         .filter(|it| results.note.as_ref() != Some(it));
     StartView::Form(Box::new(FormView {
         factory: form.factory.to_string(),
-        repository: form.repository.as_ref().map(|it| it.name().to_owned()),
+        repositories: repositories(&form.repositories),
         folder: (!form.folders.is_empty()).then(|| places::path(&form.folders)),
         base: base(dialog, form),
         input: form.input.clone(),
@@ -215,6 +233,10 @@ pub(crate) fn of(dialog: &Dialog, places: Option<&Places>) -> StartView {
         results,
         makes: dialog.chosen().and_then(makes),
         session,
+        command: (form.session == FirstSession::Command).then(|| CommandView {
+            command: form.command.clone(),
+            takes: words::A_COMMAND,
+        }),
         advanced: dialog.shows_advanced.then(|| advanced(dialog, form)),
         problem,
         half_way: match &dialog.stage {
@@ -228,6 +250,28 @@ pub(crate) fn of(dialog: &Dialog, places: Option<&Places>) -> StartView {
             .as_ref()
             .map(|it| menu::view(it, form, places.unwrap_or(&empty))),
     }))
+}
+
+fn repositories(repositories: &Repositories) -> Vec<RepositoryView> {
+    let all = repositories.all();
+    if all.len() < 2 {
+        return Vec::new();
+    }
+    let taken = repositories.taken();
+    let named = |name: &str| all.iter().filter(|it| it.name() == name).count();
+    all.iter()
+        .map(|repository| {
+            let is_taken = taken.contains(repository);
+            RepositoryView {
+                name: match named(repository.name()) {
+                    1 => repository.name().to_owned(),
+                    _ => repository.to_string(),
+                },
+                is_taken,
+                is_last: is_taken && taken.len() == 1,
+            }
+        })
+        .collect()
 }
 
 fn base(dialog: &Dialog, form: &Form) -> BaseView {

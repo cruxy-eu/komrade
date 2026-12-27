@@ -7,7 +7,8 @@ use komrade_workspaces_api::{
 };
 
 use crate::places::{FactoryPlace, Places};
-use crate::state::{FirstSession, Outcome};
+use crate::preferences::SessionRuns;
+use crate::state::Outcome;
 
 /// What comes of creating a workspace without a daemon.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -23,13 +24,13 @@ pub enum Creating {
 
 impl Creating {
     /// What is answered, or none while nothing is.
-    pub fn outcome(self, start: &StartWorkspace, session: FirstSession) -> Option<Outcome> {
+    pub fn outcome(self, start: &StartWorkspace, session: Option<&SessionRuns>) -> Option<Outcome> {
         let nothing = Outcome::NotMade {
             reason: "these are fixtures: no daemon is followed, and nothing is made".to_owned(),
         };
         match (self, session, &start.name) {
             (Self::Unanswered, _, _) => None,
-            (Self::SessionNotStarted, FirstSession::Shell, Some(name)) => {
+            (Self::SessionNotStarted, Some(_), Some(name)) => {
                 let workspace = WorkspaceAddress {
                     factory: start.factory.clone(),
                     folders: start.folders.clone(),
@@ -59,6 +60,7 @@ pub fn places() -> Places {
                 .iter()
                 .filter_map(|it| repository(it))
                 .collect(),
+            default_repositories: Vec::new(),
             folders: folders
                 .iter()
                 .filter_map(|it| crate::places::folders(it).ok())
@@ -149,9 +151,12 @@ pub fn proposals(asked: &ProposeWorkspace) -> Result<Vec<Proposal>, String> {
         factory: asked.factory.clone(),
         folders: asked.folders.clone(),
     });
+    let is_asked =
+        |it: &Repository| asked.repositories.is_empty() || asked.repositories.contains(it);
     let having: Vec<Repository> = known
         .repositories
         .iter()
+        .filter(|it| is_asked(&it.repository))
         .filter(|it| it.branches.contains(&branch))
         .map(|it| it.repository.clone())
         .collect();

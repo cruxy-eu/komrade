@@ -10,7 +10,7 @@ use std::time::Duration;
 use backon::{ExponentialBuilder, Retryable};
 use komrade_control_client::{SendError, StreamError};
 use komrade_fleet_client::FleetClient;
-use komrade_hq_start::{FirstSession, Outcome, Places};
+use komrade_hq_start::{Outcome, Places, SessionRuns};
 use komrade_sessions_client::{OpenTerminal, Place, SessionsClient, StartSession, TerminalOf};
 use komrade_workspaces_client::{
     BranchesToStartFrom, ListBranches, Proposal, ProposeWorkspace, StartWorkspace,
@@ -88,8 +88,12 @@ impl Starting {
         }
     }
 
-    /// Makes the workspace, starts `session` in it, and shows that one in my terminal.
-    pub(crate) async fn workspace(&self, start: StartWorkspace, session: FirstSession) -> Outcome {
+    /// Makes the workspace, starts a session in it that runs `session`, or none, and shows that one in my terminal.
+    pub(crate) async fn workspace(
+        &self,
+        start: StartWorkspace,
+        session: Option<SessionRuns>,
+    ) -> Outcome {
         let workspace = match self.making.start_workspace(start).await {
             Ok(Ok(workspace)) => workspace,
             Ok(Err(StartWorkspaceError::NotFinished { workspace, reason })) => {
@@ -109,13 +113,11 @@ impl Starting {
             }
         };
         match (session, workspace.directory) {
-            (FirstSession::None, _) => Outcome::Made {
+            (None, _) => Outcome::Made {
                 workspace: workspace.address,
             },
-            (FirstSession::Shell, Some(directory)) => {
-                self.session(workspace.address, directory).await
-            }
-            (FirstSession::Shell, None) => Outcome::SessionNotStarted {
+            (Some(runs), Some(directory)) => self.session(workspace.address, directory, runs).await,
+            (Some(_), None) => Outcome::SessionNotStarted {
                 workspace: workspace.address,
                 directory: None,
                 reason: "the daemon did not say in which directory it is".to_owned(),
@@ -123,8 +125,13 @@ impl Starting {
         }
     }
 
-    /// Starts a plain shell in `workspace`, which is at `directory`, and shows it in my terminal.
-    pub(crate) async fn session(&self, workspace: WorkspaceAddress, directory: PathBuf) -> Outcome {
+    /// Starts a session in `workspace`, which is at `directory`, and shows it in my terminal.
+    pub(crate) async fn session(
+        &self,
+        workspace: WorkspaceAddress,
+        directory: PathBuf,
+        runs: SessionRuns,
+    ) -> Outcome {
         let start = StartSession {
             directory: directory.clone(),
             place: Some(Place::Workspace {
@@ -132,7 +139,10 @@ impl Starting {
             }),
             name: None,
             prompt: None,
-            command: None,
+            command: match runs {
+                SessionRuns::Shell => None,
+                SessionRuns::Command { command } => Some(command),
+            },
         };
         let session = match self.sessions.start_session(start).await {
             Ok(Ok(session)) => session,

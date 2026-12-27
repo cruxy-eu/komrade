@@ -299,11 +299,12 @@ async fn serve(
                 question,
                 workspace,
                 directory,
+                runs,
             } => {
                 let starting = starting.clone();
                 answer(
                     async move {
-                        let outcome = starting.session(workspace, directory).await;
+                        let outcome = starting.session(workspace, directory, runs).await;
                         tracing::info!("starting a session: {outcome:?}");
                         Input::WorkStarted { question, outcome }
                     }

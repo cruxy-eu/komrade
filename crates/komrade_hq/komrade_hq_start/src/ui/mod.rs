@@ -6,11 +6,12 @@
 mod form;
 mod menu;
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext, Div, Entity, EntityId, FontWeight, Pixels, ScrollHandle,
-    SharedString, Window, div, prelude::*, px,
+    SharedString, Window, div, point, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use komrade_hq_theme::{Icon, Theme};
@@ -29,8 +30,13 @@ pub struct StartPane {
     start_from: Entity<InputState>,
     name: Entity<InputState>,
     branch: Entity<InputState>,
+    command: Entity<InputState>,
     search: Entity<InputState>,
     lines: ScrollHandle,
+    /// How far the dialog is scrolled, in a window that is too low for it.
+    scrolled: ScrollHandle,
+    /// The field that had the keys when it was last shown.
+    at: Cell<Option<Field>>,
 }
 
 impl StartPane {
@@ -40,15 +46,29 @@ impl StartPane {
             start_from: field(),
             name: field(),
             branch: field(),
+            command: field(),
             search: field(),
             lines: ScrollHandle::new(),
+            scrolled: ScrollHandle::new(),
+            at: Cell::new(None),
         }
+    }
+
+    /// What the app scrolls the dialog with. It follows the keys.
+    pub fn scrolled(&self) -> &ScrollHandle {
+        &self.scrolled
     }
 
     /// Its fields. What happens to one is told to whoever subscribes, and [`StartPane::command_of`] says what that
     /// means.
-    pub fn fields(&self) -> [&Entity<InputState>; 4] {
-        [&self.start_from, &self.name, &self.branch, &self.search]
+    pub fn fields(&self) -> [&Entity<InputState>; 5] {
+        [
+            &self.start_from,
+            &self.name,
+            &self.branch,
+            &self.command,
+            &self.search,
+        ]
     }
 
     /// The command that something that happened to the field `of` runs, while the dialog shows `view`.
@@ -70,6 +90,9 @@ impl StartPane {
         }
         let (field, input, held) = if of == self.start_from.entity_id() {
             (Field::StartFrom, &self.start_from, form.input.as_str())
+        } else if of == self.command.entity_id() {
+            let view = form.command.as_ref()?;
+            (Field::Command, &self.command, view.command.as_str())
         } else {
             let advanced = form.advanced.as_ref()?;
             if of == self.name.entity_id() {
@@ -105,7 +128,13 @@ impl StartPane {
             Field::StartFrom => Some(&self.start_from),
             Field::Name => Some(&self.name),
             Field::Branch => Some(&self.branch),
-            Field::Factory | Field::Folder | Field::Base | Field::Session | Field::Advanced => None,
+            Field::Command => Some(&self.command),
+            Field::Factory
+            | Field::Folder
+            | Field::Repository { .. }
+            | Field::Base
+            | Field::Session
+            | Field::Advanced => None,
         }
     }
 
@@ -114,6 +143,9 @@ impl StartPane {
         let StartView::Form(form) = view else {
             return;
         };
+        if self.at.replace(Some(form.field)) != Some(form.field) {
+            self.scroll_to(form.field);
+        }
         let mut put = |field: &Entity<InputState>, text: &str, asks: &str| {
             let (text, asks) = (text.to_owned(), SharedString::from(asks.to_owned()));
             field.update(cx, |field, cx| {
@@ -124,6 +156,9 @@ impl StartPane {
             });
         };
         put(&self.start_from, &form.input, form.takes);
+        if let Some(view) = &form.command {
+            put(&self.command, &view.command, view.takes);
+        }
         if let Some(advanced) = &form.advanced {
             put(&self.name, &advanced.name, &advanced.proposed_name);
             put(&self.branch, &advanced.branch, &advanced.proposed_branch);
@@ -132,6 +167,20 @@ impl StartPane {
             put(&self.search, &menu.query, menu.asks);
             if let Some(at) = menu.lines.iter().position(|line| line.is_at) {
                 self.lines.scroll_to_item(at);
+            }
+        }
+    }
+
+    /// Has the half of the dialog in sight that `field` is in.
+    fn scroll_to(&self, field: Field) {
+        match field {
+            Field::Factory
+            | Field::Folder
+            | Field::Repository { .. }
+            | Field::Base
+            | Field::StartFrom => self.scrolled.set_offset(point(px(0.), px(0.))),
+            Field::Session | Field::Command | Field::Advanced | Field::Name | Field::Branch => {
+                self.scrolled.scroll_to_bottom();
             }
         }
     }

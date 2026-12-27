@@ -3,7 +3,8 @@
 use komrade_hq_start::fixtures::{self, Creating};
 use komrade_hq_start::{
     BaseView, ButtonView, Field, FirstSession, FormView, MenuOf, Outcome, Places, Question,
-    StartCommand, StartEvent, StartInput, StartState, StartView, repeats,
+    SessionRuns, StartCommand, StartEvent, StartInput, StartPreferences, StartState, StartView,
+    repeats,
 };
 use komrade_kernel::{BranchName, FactoryName, FolderName, WorkspaceAddress};
 use komrade_workspaces_api::{ProposeWorkspace, StartOn, StartWorkspace};
@@ -99,23 +100,44 @@ impl Window {
     }
 
     /// Presses the button, and returns what is to be made.
-    fn create(&mut self) -> (Question, StartWorkspace, FirstSession) {
+    fn create(&mut self) -> (Question, StartWorkspace, Option<SessionRuns>) {
         self.said();
         self.run(StartCommand::Create);
-        match self.said().as_slice() {
+        let mut said = self.said();
+        said.retain(|it| *it != StartEvent::PreferencesChanged);
+        match said.as_slice() {
             [
                 StartEvent::WorkspaceAsked {
                     question,
                     start,
                     session,
                 },
-            ] => (*question, start.as_ref().clone(), *session),
+            ] => (*question, start.as_ref().clone(), session.clone()),
             other => panic!("one workspace is asked for, and not {other:?}"),
         }
     }
 
     fn end(&mut self, question: Question, outcome: Outcome) {
         self.take(StartInput::Ended { question, outcome });
+    }
+
+    /// The repositories in the dialog, `-` before one that is left out.
+    fn repositories(&self) -> Vec<String> {
+        let all = self.form().repositories.iter();
+        all.map(|it| match it.is_taken {
+            true => it.name.clone(),
+            false => format!("-{}", it.name),
+        })
+        .collect()
+    }
+
+    fn choose_session(&mut self, label: &str) {
+        self.run(StartCommand::ToggleMenu {
+            of: MenuOf::Session,
+        });
+        let at = self.lines().iter().position(|it| *it == label);
+        let at = at.expect("it is offered");
+        self.run(StartCommand::ChooseLine { at });
     }
 
     /// The labels of the lines of the open list.
@@ -174,7 +196,7 @@ fn it_sends_the_name_and_the_branch_that_i_saw_and_sends_them_once() {
         Some(StartOn::New(branch("partition-metrics")))
     );
     assert_eq!(start.base, Some(branch("release/0.19")));
-    assert_eq!(session, FirstSession::Shell);
+    assert_eq!(session, Some(SessionRuns::Shell));
     assert_eq!(window.form().button, ButtonView::Running("Creating…"));
 
     window.press("cmd-enter");
@@ -409,46 +431,185 @@ fn a_folder_that_is_not_there_is_made_by_typing_its_name() {
 }
 
 #[test]
-fn a_factory_is_found_by_its_repository_and_one_repository_can_be_chosen() {
+fn a_factory_is_found_by_the_name_of_a_repository_of_it() {
     let mut window = Window::default();
     window.open(Some("gadgets"), &[]);
-    window.type_in(Field::StartFrom, "login");
+    assert_eq!(window.repositories(), [""; 0], "there is one alone");
     window.run(StartCommand::ToggleMenu {
         of: MenuOf::Factory,
     });
     window.run(StartCommand::Search {
         query: "widg".to_owned(),
     });
-    assert_eq!(window.lines(), ["widgets"]);
+    assert_eq!(window.lines(), ["platform"]);
     window.press("enter");
-    let form = window.form();
-    assert_eq!(form.factory, "platform");
-    assert_eq!(form.repository.as_deref(), Some("widgets"));
+    assert_eq!(window.form().factory, "platform");
+    assert_eq!(window.repositories(), ["gizmos", "widgets"]);
+}
+
+#[test]
+fn one_click_leaves_a_repository_out_and_the_last_one_stays() {
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "login");
+    window.run(StartCommand::ToggleRepository { at: 0 });
+    assert_eq!(window.repositories(), ["-gizmos", "widgets"]);
+    assert_eq!(window.form().field, Field::StartFrom, "I go on typing");
+    let makes = window.form().makes.as_ref().expect("a workspace to make");
+    assert_eq!(makes.in_repositories, "new in widgets");
+
+    window.run(StartCommand::ToggleRepository { at: 1 });
+    assert_eq!(window.repositories(), ["-gizmos", "widgets"]);
+    assert!(window.form().repositories[1].is_last);
+
     let (_, start, _) = window.create();
     let repositories: Vec<&str> = start.repositories.iter().map(|it| it.name()).collect();
     assert_eq!(repositories, ["widgets"]);
 }
 
 #[test]
-fn the_first_session_that_i_choose_is_the_one_that_the_next_dialog_starts_with() {
+fn a_repository_is_left_out_with_the_keys_too_which_stay_there() {
     let mut window = Window::in_0_19();
-    window.said();
-    window.run(StartCommand::ToggleMenu {
-        of: MenuOf::Session,
-    });
-    window.press("down");
+    for _ in 0..2 {
+        window.press("shift-tab");
+    }
+    assert_eq!(window.form().field, Field::Repository { at: 1 });
     window.press("enter");
+    assert_eq!(window.repositories(), ["gizmos", "-widgets"]);
+    assert_eq!(window.form().field, Field::Repository { at: 1 });
+    window.press("enter");
+    assert_eq!(window.repositories(), ["gizmos", "widgets"]);
+}
+
+#[test]
+fn a_branch_is_checked_out_only_in_a_repository_that_i_took() {
+    let mut window = Window::in_0_19();
+    window.run(StartCommand::ToggleRepository { at: 0 });
+    window.type_in(Field::StartFrom, "feat/live-tail");
+    let makes = window.form().makes.as_ref().expect("a workspace to make");
     assert_eq!(
-        window.said(),
-        [StartEvent::SessionPreferred(FirstSession::None)]
+        makes.in_repositories, "new in widgets",
+        "only gizmos has that branch"
     );
-    assert_eq!(window.start.preferred(), FirstSession::None);
+}
+
+/// Makes a workspace in the folder that the dialog is at, and closes the dialog.
+fn make(window: &mut Window, name: &str) {
+    window.type_in(Field::StartFrom, name);
+    window.create();
+    window.press("escape");
+}
+
+#[test]
+fn the_repositories_that_i_took_are_remembered_for_that_folder_once_i_made_one_there() {
+    let mut window = Window::in_0_19();
+    window.run(StartCommand::ToggleRepository { at: 0 });
+    window.press("escape");
+    window.open(Some("platform"), &["0.19"]);
+    assert_eq!(
+        window.repositories(),
+        ["gizmos", "widgets"],
+        "none was made"
+    );
+
+    window.run(StartCommand::ToggleRepository { at: 0 });
+    make(&mut window, "login");
+    let kept = window.start.preferences().clone();
+    let mut window = Window {
+        start: StartState::preferring(kept),
+        ..Window::default()
+    };
+    window.open(Some("platform"), &["0.19"]);
+    assert_eq!(window.repositories(), ["-gizmos", "widgets"]);
+
+    window.run(StartCommand::ToggleMenu { of: MenuOf::Folder });
+    window.run(StartCommand::ChooseLine { at: 2 });
+    assert_eq!(window.form().folder.as_deref(), Some("0.20"));
+    assert_eq!(window.repositories(), ["gizmos", "widgets"]);
+    window.run(StartCommand::ToggleMenu { of: MenuOf::Folder });
+    window.run(StartCommand::ChooseLine { at: 1 });
+    assert_eq!(window.repositories(), ["-gizmos", "widgets"]);
+
+    window.run(StartCommand::ToggleRepository { at: 0 });
+    make(&mut window, "logout");
+    assert_eq!(
+        *window.start.preferences(),
+        StartPreferences::default(),
+        "what the factory takes by itself is no choice of mine"
+    );
+}
+
+#[test]
+fn it_starts_with_the_repositories_that_the_factory_takes_by_itself() {
+    let mut start = StartState::default();
+    let opened = start.handle(StartInput::Open {
+        factory: Some(factory("platform")),
+        folders: Vec::new(),
+    });
+    let question = opened.iter().find_map(|event| match event {
+        StartEvent::PlacesAsked { question } => Some(*question),
+        _ => None,
+    });
+    let mut places = fixtures::places();
+    for place in &mut places.factories {
+        place.default_repositories = place.repositories.iter().take(1).cloned().collect();
+    }
+    start.handle(StartInput::Places {
+        question: question.expect("it asks for the factories"),
+        answer: Ok(places),
+    });
+    let taken: Vec<bool> = form(&start)
+        .repositories
+        .iter()
+        .map(|it| it.is_taken)
+        .collect();
+    assert_eq!(taken, [true, false]);
+}
+
+#[test]
+fn the_next_dialog_starts_with_the_session_and_the_command_of_the_last_one() {
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "login");
+    window.choose_session("Command");
+    assert_eq!(window.form().field, Field::Command);
+    window.said();
+    window.press("cmd-enter");
+    assert_eq!(window.said(), [], "it is not said which command");
+    let problem = window.form().problem.as_deref();
+    assert!(problem.is_some_and(|it| it.contains("no command yet")));
+
+    window.type_in(Field::Command, " npm run dev ");
+    assert_eq!(window.form().problem, None);
+    window.press("cmd-enter");
+    let said = window.said();
+    assert_eq!(said.first(), Some(&StartEvent::PreferencesChanged));
+    let runs = SessionRuns::Command {
+        command: "npm run dev".to_owned(),
+    };
+    assert!(
+        matches!(&said[1..], [StartEvent::WorkspaceAsked { session, .. }] if *session == Some(runs.clone())),
+        "{said:?}"
+    );
     window.press("escape");
 
     window.open(Some("gadgets"), &[]);
-    window.type_in(Field::StartFrom, "login");
+    window.type_in(Field::StartFrom, "logout");
     let (.., session) = window.create();
-    assert_eq!(session, FirstSession::None);
+    assert_eq!(session, Some(runs));
+    window.press("escape");
+
+    window.open(Some("gadgets"), &[]);
+    window.choose_session("No session");
+    assert_eq!(window.form().command, None);
+    window.type_in(Field::StartFrom, "signup");
+    let (.., session) = window.create();
+    assert_eq!(session, None);
+    window.press("escape");
+    assert_eq!(window.start.preferences().session, FirstSession::None);
+
+    window.open(Some("gadgets"), &[]);
+    window.choose_session("Command");
+    let command = window.form().command.as_ref().expect("its field");
+    assert_eq!(command.command, "npm run dev", "the last one is filled in");
 }
 
 #[test]
@@ -517,8 +678,10 @@ fn everything_made_closes_the_dialog_and_goes_to_the_workspace() {
 fn a_session_that_did_not_start_is_started_again_and_the_workspace_is_not_made_twice() {
     let mut window = Window::in_0_19();
     window.type_in(Field::StartFrom, "login");
+    window.choose_session("Command");
+    window.type_in(Field::Command, "npm run dev");
     let (question, start, session) = window.create();
-    let outcome = Creating::SessionNotStarted.outcome(&start, session);
+    let outcome = Creating::SessionNotStarted.outcome(&start, session.as_ref());
     window.end(question, outcome.expect("it is answered"));
 
     let half_way = window.form().half_way.as_ref().expect("what is there");
@@ -537,12 +700,15 @@ fn a_session_that_did_not_start_is_started_again_and_the_workspace_is_not_made_t
             question,
             workspace,
             directory,
+            runs,
         },
     ] = said.as_slice()
     else {
         panic!("only its session is asked for: {said:?}");
     };
     assert_eq!(*workspace, address("platform/0.19/login"));
+    let command = "npm run dev".to_owned();
+    assert_eq!(*runs, SessionRuns::Command { command });
     assert_eq!(directory.to_str(), Some("/work/platform/0.19/login"));
 
     let made = Outcome::Made {
@@ -621,7 +787,7 @@ fn a_dialog_that_i_close_goes_on_making_and_a_toast_says_only_what_went_wrong() 
 fn tab_goes_round_the_fields_and_escape_closes_the_list_before_the_dialog() {
     let mut window = Window::in_0_19();
     let mut fields = Vec::new();
-    for _ in 0..6 {
+    for _ in 0..8 {
         window.press("tab");
         fields.push(window.form().field);
     }
@@ -632,6 +798,8 @@ fn tab_goes_round_the_fields_and_escape_closes_the_list_before_the_dialog() {
             Field::Advanced,
             Field::Factory,
             Field::Folder,
+            Field::Repository { at: 0 },
+            Field::Repository { at: 1 },
             Field::Base,
             Field::StartFrom,
         ]

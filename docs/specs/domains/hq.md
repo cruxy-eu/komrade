@@ -419,15 +419,21 @@ One dialog starts a workspace.
 
 | Field | Holds | Starts on |
 |---|---|---|
-| Factory | The [factory](workspaces.md#factory), and one of its repositories alone when I choose that. | The one of the heading or of the card I am on. |
+| Factory | The [factory](workspaces.md#factory), which I find by the names of its repositories too. | The one of the heading or of the card I am on. |
 | Folder | A [folder](workspaces.md#folders) of the factory, none, or a new one that I type. | The same. |
+| Repositories | Those of the factory, when it has several. One click leaves one out or takes it again. | The ones I took for the last workspace I made in that folder, and otherwise the [default set](workspaces.md#the-default-set) of the factory. |
 | Runs on | [Placement](workspaces.md#placement): anywhere, or a machine, each with whether it answers. | This machine, while it is the only one. |
 | Start from | One [input](#the-smart-input) for a name, a number, a branch or a link. | Empty, with the keys. |
 | Base branch | The branch that a new one starts from. | *Assumed*: in a folder that begins with a version, `release/<version>` when the repositories have that branch, and otherwise the default branch. |
-| First session | [Who starts in it](#the-first-session). | The one I chose last. |
+| First session | [Who starts in it](#the-first-session), and the command it runs when I want one. | What the last workspace I made started with, its command too. |
 | Advanced | The name of the workspace, and its branch, when I want others than komrade proposes. | Closed. |
 
 - **Factory, Folder, Runs on and Base branch are lists that I search by typing.**
+- **The repositories are in the dialog itself**, and not under Advanced: a name makes a branch in each of them.
+  At least one stays.
+  A branch that is there is looked for in the ones that are taken alone.
+- **What I chose is remembered once I create**: the first session, its command, and the repositories for that factory and that folder.
+  A dialog that I close leaves nothing behind.
 - **The dialog shows what it will make before I say so**: the address of the workspace, its branch, and in which repositories that is new.
   The [workspaces](workspaces.md#what-it-starts-from) say what that is, and not the dialog, so the CLI and the picker can say the same.
 - **`⌘⏎` creates it**, by exactly the name and the branch that the dialog showed.
@@ -488,13 +494,15 @@ The cases in which it is something else:
 | Choice | Is started with |
 |---|---|
 | An agent CLI, such as Claude or Codex | Its model: its default, the largest or the fastest. Its first message. |
-| Plain shell | A command that runs first, if I want one. The dialog asks for none yet. |
+| Plain shell | Nothing. |
+| Command | A command that my shell runs first, as if I typed it, so my `PATH` and my aliases apply. The shell stays when the command ends. |
 | No session | Nothing: only the workspace is made. |
 
 - *Assumed*: **an agent gets the text of the issue or the pull request as its first message**, and "Nothing" switches that off.
   A workspace that starts from a name has no such text.
 - **Agents come with [step B1](../plan.md#b1-hooks-and-status).**
-  Until then there is a plain shell or no session.
+  Until then a command starts one, and komrade knows nothing of what runs there.
+- **The command is not kept with the session**: one that is down starts again as a plain shell.
 - **A session in a workspace that is there needs no dialog**: the ["+" after its tabs](#the-tabs-of-a-workspace) starts it.
 
 ## The window as an image
@@ -841,7 +849,8 @@ The app keeps the settings in a file of its own, `hq.toml`, in komrade's configu
 | Changed in | The last day, the last week, the last month, any time | Any time |
 | Unread counts | What is pushed, what is here | What is pushed |
 | Show | Everything, only with a pull request | Everything |
-| First session | Plain shell, no session | Plain shell |
+| First session | Plain shell, a command, no session | Plain shell |
+| Repositories of a new workspace | Those I took last in each folder of a factory | The default set of the factory |
 | `undo_depth` | How many steps the undo history holds | 100 |
 | Colours of the syntax | Up to how many lines the diff of one file is read for them | 5000 |
 
@@ -849,7 +858,7 @@ Settings are the app's own.
 Review knows none of them: the app turns "opening marks it read" into the operation that [sets a read mark](reviewing.md#read-mark).
 Changed in, Unread counts and Show are the lines of [Display options](#display-options).
 The files at the side, Files and the code size, which are lines of Display options too, are kept under `[change]` in `hq.toml`, as `file_tree = "shown" | "hidden"`, `files = "one-file" | "all-files"` and `zoom = 110`, a percentage of the sizes `⌘+` and `⌘−` go through, each time a key or a click changes them.
-The first session is the one I chose last in [the dialog](#starting-a-workspace-and-a-session), under `[start]` as `first_session = "shell" | "none"`.
+What [the dialog](#starting-a-workspace-and-a-session) starts with is what I chose for the last workspace I made, under `[start]`: `first_session = "shell" | "command" | "none"`, the last `command`, and one entry of `[[start.repositories]]` for each folder, with its `factory`, its `folders` and the repositories to `take`.
 The file says its `version`.
 In one that says none, `changed_in = "last-week"` counts as not chosen: the builds that wrote it started on the last week, and wrote every line when I changed one.
 Review keeps none of them either: it hears which head counts with each follow, and never hears of the window of time.

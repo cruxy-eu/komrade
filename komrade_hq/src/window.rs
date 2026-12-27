@@ -745,6 +745,7 @@ impl Render for HqWindow {
                     .id("dialog")
                     .max_h(window.viewport_size().height * free - DIALOG_ABOVE_THE_BOTTOM)
                     .overflow_y_scroll()
+                    .track_scroll(self.start.scrolled())
                     .child(dialog)
                     .into_any_element();
                 parts::over(dialog, DIALOG_BELOW_THE_TOP, window, &theme, close as _)
@@ -1132,7 +1133,7 @@ mod tests {
 
         let mut settings = Settings::default();
         settings.change.file_tree = FileTree::Hidden;
-        kept.keep(settings);
+        kept.keep(settings.clone());
         assert_eq!(kept.settings(), settings);
 
         let file = directory.path().join("data/recently.toml");

@@ -3,12 +3,12 @@
 use std::path::Path;
 
 use komrade_hq_shell::{Toast, ToastSubject, ToastTone};
-use komrade_kernel::{BranchName, FactoryName, Repository, WorkspaceAddress, WorkspaceName};
+use komrade_kernel::{BranchName, Repository, WorkspaceAddress, WorkspaceName};
 
 use crate::menu::MenuOf;
-use crate::state::{FirstSession, Outcome};
+use crate::preferences::FirstSession;
+use crate::state::Outcome;
 
-pub(crate) const ALL_REPOSITORIES: &str = "all repositories";
 pub(crate) const NEW_FOLDER: &str = "new folder";
 pub(crate) const NO_FOLDER: &str = "No folder";
 pub(crate) const DEFAULT_BRANCH: &str = "default branch";
@@ -28,6 +28,11 @@ pub(crate) const START_AGAIN: &str = "Start the session again";
 /// What the input takes, while it is empty.
 pub(crate) const TAKES: &str = "A name, as partition metrics, or a branch, as fix/offset-overflow";
 
+/// What the command of the first session is, while there is none.
+pub(crate) const A_COMMAND: &str = "What your shell runs first, as npm run dev";
+pub(crate) const NO_COMMAND: &str =
+    "the first session has no command yet: type one, or start a plain shell";
+
 pub(crate) const FACTORY_IS: &str = "A factory is a directory on this machine for repositories \
      that belong together. komrade makes a workspace in it: a worktree of each repository, on a \
      branch of its own. No factory is declared yet, so there is nowhere to make one.";
@@ -39,6 +44,7 @@ pub(crate) const MAKE_A_FACTORY: &str =
 pub(crate) fn session(session: FirstSession) -> &'static str {
     match session {
         FirstSession::Shell => "Plain shell",
+        FirstSession::Command => "Command",
         FirstSession::None => "No session",
     }
 }
@@ -47,6 +53,7 @@ pub(crate) fn session(session: FirstSession) -> &'static str {
 pub(crate) fn session_does(session: FirstSession) -> &'static str {
     match session {
         FirstSession::Shell => "opens in your terminal",
+        FirstSession::Command => "runs in your shell, which stays",
         FirstSession::None => "only the workspace is made",
     }
 }
@@ -92,10 +99,6 @@ pub(crate) fn more_lines(count: usize) -> String {
     format!("{count} more. Type to find one.")
 }
 
-pub(crate) fn in_factory(factory: &FactoryName) -> String {
-    format!("in {factory}")
-}
-
 pub(crate) fn in_repositories<'a>(names: impl Iterator<Item = &'a str>) -> String {
     format!("in {}", listed(names))
 }
@@ -110,7 +113,7 @@ fn listed<'a>(names: impl Iterator<Item = &'a str>) -> String {
     }
 }
 
-fn repositories(repositories: &[Repository]) -> String {
+pub(crate) fn repositories(repositories: &[Repository]) -> String {
     listed(repositories.iter().map(Repository::name))
 }
 

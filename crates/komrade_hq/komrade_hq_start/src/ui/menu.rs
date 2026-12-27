@@ -141,7 +141,7 @@ fn line(at: usize, line: &MenuLine, of: MenuOf, theme: &Theme, run: &Run) -> Sta
             .flat_map(char::to_uppercase)
             .collect()
     };
-    let marks = of == MenuOf::Factory && !line.is_under;
+    let marks = of == MenuOf::Factory;
     div()
         .id(("line", at))
         .h(px(LINE_HEIGHT))
@@ -151,7 +151,6 @@ fn line(at: usize, line: &MenuLine, of: MenuOf, theme: &Theme, run: &Run) -> Sta
         .items_center()
         .gap(px(10.))
         .px(px(10.))
-        .when(line.is_under, |this| this.pl(px(38.)))
         .rounded(px(7.))
         .whitespace_nowrap()
         .cursor_pointer()
@@ -166,6 +165,8 @@ fn line(at: usize, line: &MenuLine, of: MenuOf, theme: &Theme, run: &Run) -> Sta
             div()
                 .min_w_0()
                 .truncate()
+                // The name of a factory stays whole, and of its repositories there is as much as fits.
+                .when(marks, |this| this.flex_none())
                 .when(line.is_name, |this| {
                     this.font_family(theme.mono.clone())
                         .text_size(theme.small_size)
@@ -175,14 +176,17 @@ fn line(at: usize, line: &MenuLine, of: MenuOf, theme: &Theme, run: &Run) -> Sta
         .child(
             div()
                 .ml_auto()
-                .flex_none()
+                .map(|this| match marks {
+                    true => this.flex_shrink(1.).min_w_0(),
+                    false => this.flex_none(),
+                })
                 .pl(px(14.))
                 .flex()
                 .items_center()
                 .gap(px(8.))
                 .text_size(theme.small_size)
                 .text_color(theme.faint)
-                .child(line.hint.clone())
+                .child(div().min_w_0().truncate().child(line.hint.clone()))
                 .children(line.is_chosen.then(|| Icon::Tick.in_colour(theme.text))),
         )
 }

@@ -8,7 +8,8 @@ use super::{Run, StartPane, menu, runs};
 use crate::menu::MenuOf;
 use crate::state::{Field, StartCommand};
 use crate::view::{
-    AdvancedView, BaseView, ButtonView, FormView, HalfWayView, MadeView, ResultLine, Symbol,
+    AdvancedView, BaseView, ButtonView, CommandView, FormView, HalfWayView, MadeView,
+    RepositoryView, ResultLine, Symbol,
 };
 
 /// The height of a control of the mockup, and of one under "Advanced".
@@ -58,12 +59,18 @@ pub(super) fn form(pane: &StartPane, form: &FormView, theme: &Theme, run: &Run) 
         .flex()
         .flex_col()
         .child(place)
+        .children((!form.repositories.is_empty()).then(|| repositories(form, theme, run)))
         .child(start_from(pane, form, theme, run))
         .child(results(form, theme, run))
         .child(
             labelled("First session", theme)
                 .child(session(form, theme, run))
                 .children(menu::above(pane, form, MenuOf::Session, theme, run)),
+        )
+        .children(
+            form.command
+                .as_ref()
+                .map(|it| command(pane, it, form, theme)),
         )
         .child(advanced_line(form, theme, run))
         .children(
@@ -150,14 +157,53 @@ fn factory(form: &FormView, theme: &Theme, run: &Run) -> impl IntoElement + use<
     opens("factory", MenuOf::Factory, is_here, theme, run)
         .child(menu::mark(letter, theme))
         .child(div().truncate().child(form.factory.clone()))
-        .children(form.repository.as_ref().map(|repository| {
-            div()
-                .truncate()
-                .text_size(px(12.5))
-                .text_color(theme.muted)
-                .child(repository.clone())
-        }))
         .child(chevron(theme))
+}
+
+/// The repositories of the factory, each of which one click takes or leaves out.
+fn repositories(form: &FormView, theme: &Theme, run: &Run) -> Div {
+    let all = form.repositories.iter().enumerate();
+    let all = all.map(|(at, view)| repository(at, view, form, theme, run));
+    labelled("Repositories", theme)
+        .mt(px(14.))
+        .child(div().flex().flex_wrap().gap(px(8.)).children(all))
+}
+
+fn repository(
+    at: usize,
+    view: &RepositoryView,
+    form: &FormView,
+    theme: &Theme,
+    run: &Run,
+) -> impl IntoElement + use<> {
+    let hover = theme.hover;
+    let is_here = has_the_keys(form, Field::Repository { at });
+    let (colour, tick) = if view.is_taken {
+        (theme.text, theme.accent)
+    } else {
+        (theme.faint, gpui::transparent_black())
+    };
+    div()
+        .id(("repository", at))
+        .h(px(30.))
+        .max_w_full()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .px(px(10.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(if is_here { theme.accent } else { theme.line_2 })
+        .when(view.is_taken, |this| this.bg(theme.raised))
+        .text_color(colour)
+        .whitespace_nowrap()
+        .when(!view.is_last, |this| {
+            this.cursor_pointer()
+                .hover(move |style| style.bg(hover))
+                .on_click(runs(run, StartCommand::ToggleRepository { at }))
+        })
+        .child(Icon::Tick.in_colour(tick))
+        .child(div().min_w_0().truncate().child(view.name.clone()))
 }
 
 fn folder(form: &FormView, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
@@ -355,6 +401,18 @@ fn session(form: &FormView, theme: &Theme, run: &Run) -> impl IntoElement + use<
                 .child(form.session.hint.clone()),
         )
         .child(chevron(theme))
+}
+
+fn command(pane: &StartPane, _: &CommandView, form: &FormView, theme: &Theme) -> Stateful<Div> {
+    control(
+        "command",
+        LOW_CONTROL_HEIGHT,
+        has_the_keys(form, Field::Command),
+        theme,
+    )
+    .mt(px(8.))
+    .font_family(theme.mono.clone())
+    .child(input(&pane.command, form))
 }
 
 fn advanced_line(form: &FormView, theme: &Theme, run: &Run) -> Div {
