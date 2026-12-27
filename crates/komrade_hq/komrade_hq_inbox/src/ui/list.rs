@@ -3,7 +3,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, Div, FontWeight, Hsla, IntoElement, Stateful, Svg, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Div, FontWeight, Hsla, IntoElement, Stateful, Svg, Window, div,
+    prelude::*, px,
 };
 use gpui_component::input::{Enter, Escape, Input, MoveDown};
 use komrade_hq_shell::{Connection, Focus, Timestamp};
@@ -30,6 +31,7 @@ pub(super) const ROW_HEIGHT: f32 = 34.;
 
 pub(super) fn list(
     pane: &InboxPane,
+    top: AnyElement,
     inbox: &InboxView,
     around: Around<'_>,
     width: f32,
@@ -54,6 +56,7 @@ pub(super) fn list(
         .bg(theme.panel)
         .border_r_1()
         .border_color(theme.line)
+        .child(top)
         .child(search(pane, inbox, around.focus, theme, run))
         .child(views(inbox, theme, run))
         .children(notice.map(|notice| self::notice(notice, around.connection, theme)))
@@ -82,7 +85,7 @@ pub(super) fn list(
                 .child(rows)
                 .into_any_element(),
         })
-        .child(sources(inbox, around, theme))
+        .children(last_lines(inbox, around, theme))
 }
 
 /// The two views of the list, every workspace and what needs me.
@@ -185,7 +188,7 @@ fn search(
     let (escape, enter, down) = (leave("escape"), leave("enter"), leave("down"));
     div()
         .h(px(34.))
-        .mt(px(8.))
+        .mt(px(4.))
         .mx(px(8.))
         .flex_none()
         .flex()
@@ -248,8 +251,13 @@ pub(super) fn checks_icon(mark: ChecksMark, colour: Hsla) -> Svg {
     icon.in_colour(colour)
 }
 
-/// Where the list was learned from, each source with how current it is, and the sessions that are on no tile.
-fn sources(inbox: &InboxView, around: Around<'_>, theme: &Theme) -> impl IntoElement + use<> {
+/// What stands below the list, or nothing: each source that is not current, why no session is shown, and the sessions
+/// that are on no tile.
+fn last_lines(
+    inbox: &InboxView,
+    around: Around<'_>,
+    theme: &Theme,
+) -> Option<impl IntoElement + use<>> {
     let Around { now, zone, .. } = around;
     let missing = words::sessions_missing(around.sessions, around.sessions_as_of, now, zone);
     let is_waiting = around.sessions == Connection::Connecting && around.sessions_as_of.is_none();
@@ -259,7 +267,10 @@ fn sources(inbox: &InboxView, around: Around<'_>, theme: &Theme) -> impl IntoEle
         theme.orange
     };
     let in_no_row = words::sessions_in_no_row(&inbox.sessions_in_no_row);
-    div()
+    if inbox.sources.is_empty() && missing.is_none() && in_no_row.is_none() {
+        return None;
+    }
+    let lines = div()
         .flex_none()
         .flex()
         .flex_col()
@@ -280,5 +291,6 @@ fn sources(inbox: &InboxView, around: Around<'_>, theme: &Theme) -> impl IntoEle
                 .child(words::source(source, now, zone))
         }))
         .children(missing.map(|missing| div().truncate().text_color(missing_colour).child(missing)))
-        .children(in_no_row.map(|line| div().truncate().text_color(theme.faint).child(line)))
+        .children(in_no_row.map(|line| div().truncate().text_color(theme.faint).child(line)));
+    Some(lines)
 }

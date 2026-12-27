@@ -13,8 +13,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
-    App, IntoElement, Pixels, ScrollStrategy, UniformListScrollHandle, Window, div, point,
-    prelude::*,
+    AnyElement, App, IntoElement, Pixels, ScrollStrategy, UniformListScrollHandle, Window, div,
+    point, prelude::*,
 };
 use komrade_hq_shell::{ChangeRef, Connection, FilePath, RowId};
 use komrade_hq_theme::Theme;
@@ -148,9 +148,11 @@ impl ChangePane {
     }
 
     /// Changes: the head of the change I am at, and the diff under it, or a line that says why there is none.
-    /// `column` is how wide a column of the font of the code is, at the zoom I chose.
+    /// `column` is how wide a column of the font of the code is, at the zoom I chose, and `before` what the window has at
+    /// the left of the head.
     pub fn change(
         &mut self,
+        before: Option<AnyElement>,
         shown: Shown<'_>,
         column: Pixels,
         theme: &Theme,
@@ -212,7 +214,7 @@ impl ChangePane {
             .min_w_0()
             .flex()
             .flex_col()
-            .child(head::head(head, view, files, theme, run))
+            .child(head::head(before, head, view, files, theme, run))
             .child(body)
     }
 

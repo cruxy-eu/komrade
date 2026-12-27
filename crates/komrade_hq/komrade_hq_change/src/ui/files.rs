@@ -6,6 +6,7 @@ use gpui::{
     AnyElement, Div, IntoElement, SharedString, Stateful, UniformListScrollHandle, div, prelude::*,
     px, uniform_list,
 };
+use komrade_hq_theme::bits::HEAD_HEIGHT;
 use komrade_hq_theme::{Icon, Theme};
 use komrade_review_diff::FileStatus;
 
@@ -48,7 +49,7 @@ pub(super) fn files(
             .child(files.count.to_string())
     });
     let head = div()
-        .h(px(head::HEIGHT))
+        .h(px(HEAD_HEIGHT))
         .flex()
         .flex_none()
         .items_center()

@@ -1,7 +1,9 @@
 //! The small elements that several views share, as the mockup styles them.
 
-use gpui::{Div, FontWeight, Hsla, SharedString, div, prelude::*, px};
+use gpui::{Div, FontWeight, SharedString, Stateful, div, prelude::*, px};
+use gpui_component::tooltip::Tooltip;
 
+use crate::icons::Icon;
 use crate::theme::Theme;
 
 /// A key cap.
@@ -35,17 +37,31 @@ pub fn letter_mark(letter: impl Into<SharedString>, theme: &Theme) -> Div {
         .child(letter.into())
 }
 
-/// A dot on the soft tone of its colour, as the one before `Live`.
-pub fn status_dot(colour: Hsla, soft: Hsla) -> Div {
+/// The height of the head of each part of the window: the list, the main area and the files at the side.
+pub const HEAD_HEIGHT: f32 = 46.;
+
+/// A button that is an icon alone, and says what it does when the mouse is on it. In a head, a press on it does not move
+/// the window.
+pub fn icon_button(
+    id: &'static str,
+    icon: Icon,
+    says: &'static str,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let raised = theme.raised;
     div()
-        .size(px(12.))
-        .flex_none()
+        .id(id)
+        .occlude()
         .flex()
+        .flex_none()
+        .size(px(28.))
         .items_center()
         .justify_center()
-        .rounded_full()
-        .bg(soft)
-        .child(div().size(px(6.)).rounded_full().bg(colour))
+        .rounded(px(7.))
+        .cursor_pointer()
+        .hover(move |it| it.bg(raised))
+        .tooltip(move |window, cx| Tooltip::new(says).build(window, cx))
+        .child(icon.in_colour(theme.muted))
 }
 
 /// What a part says when it has nothing to show: a line, and a quieter one under it when there is one.

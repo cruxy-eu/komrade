@@ -42,6 +42,10 @@ komrade is built on it until he says otherwise, and the open questions list them
 - **There is no strip, no title bar with text and no line of hints.**
   The card says what a workspace holds, and the number, the title and the checks of a pull request are at the top of [Changes](#changes), with who opened it when I did not and the branch it merges into when that is no default branch.
   Why a pull request concerns me is said nowhere.
+- **No bar runs across the window**: the list, the main area and the files each start at its top, with a head of their own.
+  The head of the list has the lights of the window, the switch of factories and the button that hides the list.
+  While the list is hidden, the lights and the button that shows it are at the left of the main area.
+  The window moves by any of these heads, where they have no button, and a double click on one does what the system says.
 - **Keys are named in the palette, in menus, in tooltips and behind `?`**, and nowhere else on the screen.
 - **The list and the files hide**, each with a key and a button, and the main area takes their room.
 - **In a narrow window the sides give way before the main area does**: first the files and then the list, down to a width in which a name can still be read.
@@ -258,7 +262,7 @@ An item is a row of a group, a workspace of a project, with everything under it,
 - *Assumed*: **the list says how current its sources are only when one is not**: one quiet line at its end, `GitHub · as of 14:02`, or why it cannot be asked.
   An empty list says why it is empty.
   See [the sources of the inbox](changes.md#the-sources-of-the-inbox).
-  Today each source always has its line below the list.
+  The line stays in sight while the list scrolls.
 - **The worktrees outside every project's directory are listed apart, under the projects**, for as long as [`[projects]`](../plan.md#projects-leaves) is there: see [worktree](workspaces.md#worktree).
 - **Free sessions are listed apart, under the projects**, each by its name, with its agent and its status when it has one, next to the tmux sessions that komrade did not start.
   A free session belongs to no workspace: see [the free session](sessions.md#the-free-session).
@@ -954,8 +958,9 @@ Review's are the first two kinds:
   The app sends `mark-read` only when [Changes is in sight](#changes).
 - **The app sends `refresh` when its window comes to the front**, and when I press its key, `⌘R`.
   The command is in the palette, and there is no button.
-  *Assumed*: the title bar says "asking…" before how the stream stands, also while the list is hidden, from when the app sends `refresh` until review says how current its sources are, and for 15 seconds at most: a forge that fails as it failed before changes nothing on the stream, so the app cannot tell that it answered.
+  The app knows that it asks from when it sends `refresh` until review says how current its sources are, and for 15 seconds at most: a forge that fails as it failed before changes nothing on the stream, so the app cannot tell that it answered.
   Any change of the sources ends the wait, also one of a source of rows.
+  Today nothing on the screen says that it asks.
   While the stream is not live the command is not offered, and the app sends nothing: a stream that opens makes its daemon ask by itself.
   A forge that cannot tell komrade anything is asked then, and what it said before is shown with its age.
 - **The app asks for nothing by the clock.**
@@ -981,7 +986,8 @@ Where the files of the selected row would be, the window says why there are none
 - **The other features have streams of their own**, followed while what they are about is in sight: the terminal of each session whose tab is in front, a safehouse, the board of a factory, the journal from a number.
 
 - **The app never shows an empty inbox for a broken connection.**
-  It keeps what it held and says how old that is.
+  It keeps what it held and says how old that is, above the cards.
+  Today nothing says it while the list is hidden.
 - **A stream that opens again starts with a snapshot**, and the selection stays where it was.
 
 ## The app as features

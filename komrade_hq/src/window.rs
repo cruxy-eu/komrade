@@ -168,6 +168,8 @@ pub struct HqWindow {
     columns: Option<u32>,
     /// How wide one column of the font of the code is, at the zoom I chose.
     column: Pixels,
+    /// Whether the mouse is pressed on the top of the window.
+    pressed: parts::top::Pressed,
     _subscriptions: Vec<Subscription>,
     _inputs: Option<Task<()>>,
     /// What draws the window again each minute, so that the ages in the list go on.
@@ -244,6 +246,7 @@ impl HqWindow {
             focus: cx.focus_handle(),
             is_held: native_key::is_held,
             columns: None,
+            pressed: Default::default(),
             column: px(0.),
             _subscriptions: subscriptions,
             _inputs: None,
@@ -675,7 +678,6 @@ impl Render for HqWindow {
             // A window that is gone has no toasts.
             let _ = this.update(cx, |this, cx| this.on_toast(id, input, window, cx));
         });
-        let refreshing = self.hq.refreshing(Utc::now());
         let sides = self.sides(window);
         let view = self.hq.view();
         let around = Around {
@@ -701,38 +703,41 @@ impl Render for HqWindow {
             .line_height(relative(1.45))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
-            .child(parts::titlebar(
-                // It is at the top of the list, and hides with it.
-                view.switch
-                    .as_ref()
-                    .filter(|_| view.list == Panel::Shown)
-                    .map(|it| parts::switch(it, &theme, &run_in_the_shell).into_any_element()),
-                sides.list,
-                view.connection,
-                refreshing,
-                self.socket.as_deref(),
-                &theme,
-            ))
+            .child(parts::top::handle(&self.pressed))
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .children(matches!(view.list, Panel::Shown).then(|| {
-                        self.inbox
-                            .list(view.inbox, around, sides.list, &theme, &run_in_the_inbox)
+                        let switch = view.switch.as_ref().map(|it| {
+                            parts::switch(it, &theme, &run_in_the_shell).into_any_element()
+                        });
+                        let top = parts::top::of_the_list(switch, &theme, &run_in_the_shell);
+                        self.inbox.list(
+                            top,
+                            view.inbox,
+                            around,
+                            sides.list,
+                            &theme,
+                            &run_in_the_inbox,
+                        )
                     }))
-                    .child(self.change.change(
-                        Shown {
-                            view: view.change,
-                            head: view.change_head.as_ref(),
-                            streams: &Streams::new(view.streams),
-                            files: view.files,
-                        },
-                        self.column,
-                        &theme,
-                        &run_in_the_change,
-                    ))
+                    .child(
+                        self.change.change(
+                            matches!(view.list, Panel::Hidden)
+                                .then(|| parts::top::without_the_list(&theme, &run_in_the_shell)),
+                            Shown {
+                                view: view.change,
+                                head: view.change_head.as_ref(),
+                                streams: &Streams::new(view.streams),
+                                files: view.files,
+                            },
+                            self.column,
+                            &theme,
+                            &run_in_the_change,
+                        ),
+                    )
                     .children(matches!(view.files, FileTree::Shown).then(|| {
                         let run = &run_in_the_change;
                         self.change.files(view.change, sides.files, &theme, run)

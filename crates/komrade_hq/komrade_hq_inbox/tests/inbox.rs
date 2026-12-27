@@ -1875,7 +1875,7 @@ fn t_opens_the_session_and_is_offered_while_the_selected_row_has_one() {
 }
 
 #[test]
-fn the_sources_of_the_inbox_are_shown_as_review_states_them() {
+fn an_inbox_with_no_row_names_every_source_and_any_other_those_that_are_not_current() {
     let sessions = Source {
         id: "sessions".to_owned(),
         title: "Sessions".to_owned(),
@@ -1886,21 +1886,26 @@ fn the_sources_of_the_inbox_are_shown_as_review_states_them() {
         title: "A forge".to_owned(),
         status: SourceStatus::Waiting,
     };
-    let mut inbox = holding(Vec::new());
+    let named = |groups: Vec<Group>| {
+        let mut inbox = holding(groups);
+        inbox.handle(
+            InboxInput::Review(StreamMessage::Change(Change {
+                revision: Revision::new(SECOND_REVISION),
+                change: InboxChange::SourcesChanged {
+                    sources: vec![sessions.clone(), forge.clone()],
+                },
+            })),
+            morning(),
+        );
+        (inbox.view().empty, inbox.view().sources.clone())
+    };
 
-    inbox.handle(
-        InboxInput::Review(StreamMessage::Change(Change {
-            revision: Revision::new(SECOND_REVISION),
-            change: InboxChange::SourcesChanged {
-                sources: vec![sessions.clone(), forge.clone()],
-            },
-        })),
-        morning(),
+    assert_eq!(
+        named(Vec::new()),
+        (Some(Empty::NoRows), vec![sessions.clone(), forge.clone()])
     );
-
-    let view = inbox.view();
-    assert_eq!(view.sources, [sessions, forge]);
-    assert_eq!(view.empty, Some(Empty::NoRows));
+    let with_a_row = vec![group(PROJECT_GROUP, "platform", vec![row("one")])];
+    assert_eq!(named(with_a_row), (None, vec![forge.clone()]));
 }
 
 #[test]

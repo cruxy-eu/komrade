@@ -6,17 +6,6 @@ use chrono::{DateTime, FixedOffset};
 
 use crate::shell::{Connection, Timestamp};
 
-/// How a stream stands, in a word or two, for the corner of the window.
-pub fn connection(connection: Connection) -> &'static str {
-    match connection {
-        Connection::Live => "Live",
-        Connection::Connecting => "Connecting",
-        Connection::NoDaemon => "No daemon",
-        Connection::NotServed => "Not served",
-        Connection::NotKnown => "Not known",
-    }
-}
-
 /// What the window says above an inbox that is not live, or nothing while it is.
 ///
 /// `as_of` is when its stream last said something, and `socket` is where the app looks for its daemon.
@@ -110,18 +99,5 @@ mod tests {
                 "The daemon does not serve review as this app reads it: the two are of different versions."
             )
         );
-    }
-
-    #[test]
-    fn the_stream_is_named_in_a_word_or_two() {
-        let named = [
-            Connection::Live,
-            Connection::Connecting,
-            Connection::NoDaemon,
-            Connection::NotServed,
-        ]
-        .map(connection);
-
-        assert_eq!(named, ["Live", "Connecting", "No daemon", "Not served"]);
     }
 }

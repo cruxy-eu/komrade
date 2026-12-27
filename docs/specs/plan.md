@@ -12,7 +12,7 @@ The review track holds what is left of the first plan, which built the inbox and
 
 | Phase | komrade can | Steps | Released as |
 |---|---|---|---|
-| **A. The model** | Hold factories, their projects, workspaces and sessions on one machine. Show them as one tree in HQ, the picker and the CLI. Show every session of a workspace as a terminal in HQ. | A0 to A7, with A1b and A4b, [P1 to P7](#projects-in-factories), and [H1 to H8](#the-main-screen) | `v0.2.0` |
+| **A. The model** | Hold factories, their projects, workspaces and sessions on one machine. Show them as one tree in HQ, the picker and the CLI. Show every session of a workspace as a terminal in HQ. | A0 to A7, with A1b and A4b, [P1 to P7](#projects-in-factories), and [H1 to H9](#the-main-screen) | `v0.2.0` |
 | **B. Status and the Walkie Talkie** | Say what each agent is doing, from its hooks. Carry mail between sessions and me. | B1 to B4 | `v0.3.0` |
 | **C. The journal** | Keep what happened, with who did it, and show it live. | C1 to C4 | `v0.4.0` |
 | **D. Orchestration** | Hold missions, tasks and dispatches, supervise workers, and show a factory's board. Later, take tasks from Linear or GitHub. | D1 to D7 | `v0.5.0` |
@@ -70,6 +70,7 @@ flowchart LR
     A7 --> H6["H6 panes"]
     H3 --> H7["H7 every file"]
     P2 --> H8["H8 the old projects<br/>leaves"]
+    P6 --> H9["H9 top of<br/>the window"]
   end
   subgraph B["B · Status and the Walkie Talkie"]
     B1["B1 hooks<br/>and status"] --> B3["B3 delivery"]
@@ -407,6 +408,7 @@ What each needs from the daemon that is not there yet is named, and a step whose
 | [H6](#h6-panes) | Drag tabs into panes, and keep the layout. | A7 |
 | [H7](#h7-every-file-at-the-side) | List every file of a workspace. | H3 |
 | [H8](#projects-leaves) | Know the projects of the fleet alone: `[projects]` leaves. | P2, and my projects |
+| [H9](#h9-the-top-of-the-window) | Give each part of the window its own head, with no bar across it. | P6 |
 | [B1](#b1-hooks-and-status) | Start an agent with a brief, show every status, and keep in `Inbox` what waits for me. | H4, A7 |
 
 H1 to H5 need no terminal in HQ.
@@ -658,6 +660,20 @@ Delivers:
 It waits for me: it lands after I declared my projects with `komrade project add` and adopted what I work in, because until then the list is made from `[projects]`.
 The old agent factory is something else, and leaves in [step D6](#d6-the-old-factory-leaves).
 Depends on: H1, H4 and [P2](#p2-a-factory-has-projects).
+
+#### H9. The top of the window
+
+Built.
+
+It delivers:
+
+- No bar across the window: the list, the main area and the files at the side [start at its top](domains/hq.md#the-window), each with its own head.
+- The head of the list has the lights of the window, the switch of factories and "Hide the sidebar"; while the list is hidden, the lights and "Show the sidebar" are at the left of the main area.
+- The window moves by its heads.
+- Below the list, a source has a line only when it is not current, or while no workspace is known.
+
+Needs of the daemon: nothing.
+Depends on: P6, whose switch is in the head of the list.
 
 ### A7. The terminal in HQ
 
