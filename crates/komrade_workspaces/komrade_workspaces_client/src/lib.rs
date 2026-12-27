@@ -33,23 +33,23 @@ pub use komrade_workspaces_api::{
     AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BranchIn, BranchesToStartFrom,
     BuildDirectories, BuildDirectoriesIn, BuildDirectory, BuildSize, BuildSizeChange, BuildSizes,
     Caller, CleanBuildDirectories, CleanBuildDirectoriesError, Cleaned, Consent, Contents,
-    Discovered, EndWorkspaceError, Ended, FactoryStatus, FactoryTree, FirstSession, Folder,
-    ForgetWorkspace, ForgetWorkspaceError, Forgotten, InConfiguredProject, ListBranches, Lobby,
-    MergedAt, MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Placement, Proposal,
-    Proposals, ProposeWorkspace, RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError,
-    Removed, RepositoryBranches, SessionThere, Standing, StartOn, StartWorkspace,
-    StartWorkspaceError, Timestamp, ToGiveUp, Tree, TreeChange, TreeSearch, Unfinished,
-    UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose, Workspace, WorkspaceRepository,
-    Workspaces, Worktree, WorktreeKind,
+    Discovered, EndWorkspaceError, Ended, FirstSession, Folder, ForgetWorkspace,
+    ForgetWorkspaceError, Forgotten, InConfiguredProject, ListBranches, Lobby, MergedAt,
+    MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Placement, ProjectStatus,
+    ProjectTree, Proposal, Proposals, ProposeWorkspace, RemoveClone, RemoveWorkspace,
+    RemoveWorktree, RemoveWorktreeError, Removed, RepositoryBranches, SessionThere, Standing,
+    StartOn, StartWorkspace, StartWorkspaceError, Timestamp, ToGiveUp, Tree, TreeChange,
+    TreeSearch, Unfinished, UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose, Workspace,
+    WorkspaceRepository, Workspaces, Worktree, WorktreeKind,
 };
 pub use komrade_workspaces_api::{
-    BranchName, FactoryName, FolderName, MachineName, Repository, WorkspaceAddress, WorkspaceName,
+    BranchName, FolderName, MachineName, ProjectName, Repository, WorkspaceAddress, WorkspaceName,
 };
 
 /// The live stream of workspaces: a snapshot of the tree, then what each part of it is now.
 pub type TreeStream = LiveStream<Workspaces>;
 
-/// The stream of the build directories in one factory: what they take as far as it is known, then what each worktree's
+/// The stream of the build directories in one project: what they take as far as it is known, then what each worktree's
 /// take now.
 pub type BuildDirectoriesStream = SubjectStream<BuildDirectories>;
 
@@ -244,7 +244,7 @@ impl WorkspacesClient {
     ///
     /// # Errors
     ///
-    /// As [`ControlClient::follow_subject`] says. The stream of a factory that the daemon is not the hub of opens, and
+    /// As [`ControlClient::follow_subject`] says. The stream of a project that the daemon is not the hub of opens, and
     /// ends with `SubjectStreamError::NotKnown`.
     pub async fn follow_build_directories(
         &self,

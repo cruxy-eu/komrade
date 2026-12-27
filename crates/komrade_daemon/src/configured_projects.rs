@@ -1,7 +1,7 @@
-//! The worktrees of this machine that are in no factory: those of the projects configured in `[projects]`, and those of the
-//! repositories that sessions live in. How they are found, and their rows in the inbox.
+//! The worktrees of this machine that are in no project: those of the projects configured in `[projects]`, and those of
+//! the repositories that sessions live in. How they are found, and their rows in the inbox.
 //!
-//! It leaves with `[projects]`, once every worktree is in a factory.
+//! It leaves with `[projects]`, once every worktree is in a project.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -13,7 +13,7 @@ use komrade_machine::config::ProjectsConfig;
 use komrade_machine::workspace::{ConfiguredProjectDir, child_dirs};
 use komrade_review_inbox::{GroupId, StatedGroup, StatedRow};
 use komrade_workspaces::{
-    FindOutsideError, FoundWorktree, InConfiguredProject, OutsideFactories, OutsideWorktree, Tree,
+    FindOutsideError, FoundWorktree, InConfiguredProject, OutsideProjects, OutsideWorktree, Tree,
     WorktreeKind,
 };
 
@@ -23,8 +23,8 @@ use crate::rows::Known;
 
 /// The worktrees in the directories of `projects`, and those of the repositories that the sessions live in.
 ///
-/// A directory of a configured project is searched one level deep, and every worktree of a repository there is found, wherever it
-/// is.
+/// A directory of a configured project is searched one level deep, and every worktree of a repository there is found,
+/// wherever it is.
 pub(crate) struct InConfiguredProjectsAndSessions {
     projects: ProjectsConfig,
     mounted: Arc<Mounted>,
@@ -44,7 +44,7 @@ impl InConfiguredProjectsAndSessions {
     }
 }
 
-impl OutsideFactories for InConfiguredProjectsAndSessions {
+impl OutsideProjects for InConfiguredProjectsAndSessions {
     async fn find(&self) -> Result<Vec<OutsideWorktree>, FindOutsideError> {
         let failed = |reason: String| FindOutsideError { reason };
         let sessions = match self.mounted.served_sessions.get() {
@@ -75,8 +75,8 @@ impl OutsideFactories for InConfiguredProjectsAndSessions {
     }
 }
 
-/// Every worktree of `projects` and of the repositories at `sessions`, each in the deepest directory of a configured project
-/// around it, and the clones whose `origin` is a mistake.
+/// Every worktree of `projects` and of the repositories at `sessions`, each in the deepest directory of a configured
+/// project around it, and the clones whose `origin` is a mistake.
 fn find(projects: &ProjectsConfig, sessions: &[PathBuf]) -> (Vec<OutsideWorktree>, Refused) {
     let mut found = BTreeMap::new();
     let mut refused = Refused::new();
@@ -161,8 +161,8 @@ fn worktrees_of(
     }
 }
 
-/// A row for each worktree of `tree` that is in no factory and is there: those in a configured project first, by its directory,
-/// and then by path.
+/// A row for each worktree of `tree` that is in no project and is there: those in a configured project first, by its
+/// directory, and then by path.
 ///
 /// - Its group is its configured project, and the directory it is in when it is in none.
 /// - Its title is what it is called below its configured project.
@@ -257,8 +257,8 @@ mod tests {
     const SESSION: &str = "a1b2c3d4";
     const AGENT: &str = "e5f6a7b8";
 
-    /// A worktree at `path`, with `branch` checked out, in the configured project `acme/widgets`, at `/work/widgets`, when it is
-    /// below that.
+    /// A worktree at `path`, with `branch` checked out, in the configured project `acme/widgets`, at `/work/widgets`,
+    /// when it is below that.
     fn worktree(path: &str, branch: Option<&str>) -> OutsideWorktree {
         let directory = Path::new("/work/widgets");
         OutsideWorktree {
@@ -334,10 +334,10 @@ mod tests {
             heads: &HashMap::new(),
             tmux: &[],
         };
-        let factories = Vec::new();
+        let projects = Vec::new();
         outside_rows(
             &Tree {
-                factories,
+                projects,
                 outside,
                 ..Tree::default()
             },

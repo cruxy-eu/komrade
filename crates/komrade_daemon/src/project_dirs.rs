@@ -1,49 +1,49 @@
-//! The directories of the factories on this machine: made, and searched for clones.
+//! The directories of the projects on this machine: made, and searched for clones.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use komrade_fleet::{FactoryDir, FactoryDirs, FactoryDirsError, FoundClone};
+use komrade_fleet::{FoundClone, ProjectDir, ProjectDirs, ProjectDirsError};
 
 use crate::checkouts::repository_of;
 
-/// [`FactoryDirs`] on this machine's disk. It works on Tokio's blocking pool.
+/// [`ProjectDirs`] on this machine's disk. It works on Tokio's blocking pool.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct MachineFactoryDirs;
+pub struct MachineProjectDirs;
 
-impl FactoryDirs for MachineFactoryDirs {
-    async fn make(&self, directory: &FactoryDir) -> Result<FactoryDir, FactoryDirsError> {
+impl ProjectDirs for MachineProjectDirs {
+    async fn make(&self, directory: &ProjectDir) -> Result<ProjectDir, ProjectDirsError> {
         let path = directory.as_path().to_path_buf();
         tokio::task::spawn_blocking(move || make(&path))
             .await
             .unwrap_or_else(|error| Err(failed(error)))
     }
 
-    async fn clones_in(&self, directory: &FactoryDir) -> BTreeSet<FoundClone> {
+    async fn clones_in(&self, directory: &ProjectDir) -> BTreeSet<FoundClone> {
         let path = directory.as_path().to_path_buf();
         tokio::task::spawn_blocking(move || clones_in(&path))
             .await
             .unwrap_or_else(|error| {
-                tracing::error!(%error, %directory, "the directory of a factory could not be searched");
+                tracing::error!(%error, %directory, "the directory of a project could not be searched");
                 BTreeSet::new()
             })
     }
 }
 
-fn failed(reason: impl ToString) -> FactoryDirsError {
-    FactoryDirsError {
+fn failed(reason: impl ToString) -> ProjectDirsError {
+    ProjectDirsError {
         reason: reason.to_string(),
     }
 }
 
 /// Makes the directory at `path` when it is not there, and returns it with every symbolic link in it followed.
-fn make(path: &Path) -> Result<FactoryDir, FactoryDirsError> {
+fn make(path: &Path) -> Result<ProjectDir, ProjectDirsError> {
     std::fs::create_dir_all(path).map_err(failed)?;
     let path = path.canonicalize().map_err(failed)?;
     let text = path
         .to_str()
         .ok_or_else(|| failed("its path is no UTF-8 text"))?;
-    FactoryDir::new(text).map_err(failed)
+    ProjectDir::new(text).map_err(failed)
 }
 
 /// Every clone and worktree in `root`, itself among them, whose `origin` names a repository.
@@ -158,15 +158,15 @@ mod tests {
     async fn a_directory_is_made_with_those_above_it_and_a_link_is_followed() {
         let tmp = tempfile::tempdir().expect("a temporary directory");
         let root = tmp.path().canonicalize().expect("a path");
-        let dir = |path: PathBuf| FactoryDir::new(&path.to_string_lossy()).expect("a directory");
+        let dir = |path: PathBuf| ProjectDir::new(&path.to_string_lossy()).expect("a directory");
         std::os::unix::fs::symlink(&root, root.join("link")).expect("a link");
         fs::write(root.join("file"), "text").expect("written");
 
-        let made = MachineFactoryDirs
+        let made = MachineProjectDirs
             .make(&dir(root.join("link/work/kp")))
             .await;
-        let again = MachineFactoryDirs.make(&dir(root.join("work/kp"))).await;
-        let file = MachineFactoryDirs.make(&dir(root.join("file"))).await;
+        let again = MachineProjectDirs.make(&dir(root.join("work/kp"))).await;
+        let file = MachineProjectDirs.make(&dir(root.join("file"))).await;
 
         assert_eq!(made, Ok(dir(root.join("work/kp"))));
         assert_eq!(again, made);

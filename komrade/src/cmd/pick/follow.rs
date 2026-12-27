@@ -32,7 +32,7 @@ pub struct Following {
 }
 
 impl Following {
-    /// Follows the factories, the worktrees, the sessions and the inbox, and sends what they say to `inputs`.
+    /// Follows the projects, the worktrees, the sessions and the inbox, and sends what they say to `inputs`.
     pub fn start(daemon: Arc<ControlPlane>, inputs: Sender<Input>) -> Self {
         let mut tasks = JoinSet::new();
         let (fleet, workspaces) = (daemon.fleet(), daemon.workspaces());
@@ -103,7 +103,7 @@ impl Following {
     }
 }
 
-/// Whether asking again brings the same: the factory was removed, or the daemon does not serve sizes.
+/// Whether asking again brings the same: the project was removed, or the daemon does not serve sizes.
 fn is_never_served(error: &SubjectStreamError) -> bool {
     matches!(
         error,

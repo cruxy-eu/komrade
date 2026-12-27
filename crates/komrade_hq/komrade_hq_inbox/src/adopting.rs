@@ -152,8 +152,8 @@ impl Adoptions {
         let row_of = |id: &str| arrange::every_row(inbox).find(|row| row.id == id);
         let not_adopted =
             |row: &str| row_of(row).is_some_and(|row| row.adoption == Some(Adoption::NotAdopted));
-        // A worktree that is in no factory any more, because its factory was removed, is no workspace: only a row of a
-        // factory has a full title.
+        // A worktree that is in no project any more, because its project was removed, is no workspace: only a row of a
+        // project has a full title.
         let is_workspace = |row: &str| {
             row_of(row).is_some_and(|row| row.adoption.is_none() && row.full_title.is_some())
         };

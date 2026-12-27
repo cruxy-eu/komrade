@@ -1,7 +1,7 @@
-//! Which directories are searched for worktrees, and when: once a factory has one, from time to time, and when I adopt
+//! Which directories are searched for worktrees, and when: once a project has one, from time to time, and when I adopt
 //! a worktree that no search found.
 //!
-//! Each directory is searched by itself, so one that is slow holds up the factories in it alone.
+//! Each directory is searched by itself, so one that is slow holds up the projects in it alone.
 
 use std::collections::BTreeSet;
 use std::mem;
@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use komrade_kernel::MachineName;
 
-use super::{Factory, HubFactory, Kept, Output, Request, RequestId, Workspaces};
+use super::{HubProject, Kept, Output, Project, Request, RequestId, Workspaces};
 use crate::contracts::FindOutsideError;
 use crate::discovered::{FoundCheckouts, OutsideWorktree, WorktreeKind};
 use crate::workspace::Workspace;
@@ -23,7 +23,7 @@ pub(super) enum Search {
     Outdated,
 }
 
-/// The worktrees in no factory, as they were last found. A search of them is not one of a directory: the edge knows
+/// The worktrees in no project, as they were last found. A search of them is not one of a directory: the edge knows
 /// where they are.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Outside {
@@ -37,7 +37,7 @@ pub(super) enum Outside {
         is_known: bool,
         /// Whether they are searched for somebody who began to look.
         is_renewed: bool,
-        /// Those that a factory got around it, which list as in none until that one says what is in it.
+        /// Those that a project got around it, which list as in none until that one says what is in it.
         held: BTreeSet<PathBuf>,
     },
 }
@@ -101,7 +101,7 @@ impl Outside {
     }
 }
 
-/// Whether the directory of a factory was searched.
+/// Whether the directory of a project was searched.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Searched {
     /// Not since that is its directory.
@@ -137,7 +137,7 @@ impl LookedFor {
     }
 }
 
-impl Factory {
+impl Project {
     /// Whether something is, or was, in its directory on `this_machine`, as far as is known: `found` is what the last
     /// search that saw something there found. What komrade removed itself does not count.
     pub(super) fn had_something(&self, this_machine: &MachineName, found: &FoundCheckouts) -> bool {
@@ -168,14 +168,14 @@ impl Factory {
 }
 
 impl Workspaces {
-    /// Takes `factories` in place of those there were.
-    pub(super) fn factories_stated(&mut self, factories: Vec<HubFactory>) -> Vec<Output> {
+    /// Takes `projects` in place of those there were.
+    pub(super) fn projects_stated(&mut self, projects: Vec<HubProject>) -> Vec<Output> {
         let listed: BTreeSet<_> = self.outside().map(|it| it.worktree.path).collect();
-        let names: BTreeSet<_> = factories.iter().map(|it| it.name.clone()).collect();
-        self.factories.retain(|name, _| names.contains(name));
-        let mut outputs: Vec<_> = factories
+        let names: BTreeSet<_> = projects.iter().map(|it| it.name.clone()).collect();
+        self.projects.retain(|name, _| names.contains(name));
+        let mut outputs: Vec<_> = projects
             .into_iter()
-            .filter_map(|factory| self.factory_stated(factory))
+            .filter_map(|project| self.project_stated(project))
             .collect();
 
         if let Outside::LookedFor { held, .. } = &mut self.outside {
@@ -188,9 +188,9 @@ impl Workspaces {
             .retain(|directory| searched.contains(directory));
         for directory in &searched {
             let is_new = self
-                .factories
+                .projects
                 .values()
-                .any(|factory| factory.searched == Searched::NotYet && factory.is_in(directory));
+                .any(|project| project.searched == Searched::NotYet && project.is_in(directory));
             if is_new {
                 outputs.extend(self.search(directory.clone()));
             }
@@ -215,17 +215,17 @@ impl Workspaces {
         outputs
     }
 
-    /// Searches every directory of a factory that is not being searched.
-    pub(super) fn search_factories(&mut self) -> Vec<Output> {
+    /// Searches every directory of a project that is not being searched.
+    pub(super) fn search_projects(&mut self) -> Vec<Output> {
         let directories = self.searched().into_iter();
         directories
             .filter_map(|directory| self.search(directory))
             .collect()
     }
 
-    /// Searches those, and looks for the worktrees in no factory, unless that is being done.
+    /// Searches those, and looks for the worktrees in no project, unless that is being done.
     pub(super) fn search_all(&mut self) -> Vec<Output> {
-        let mut outputs = self.search_factories();
+        let mut outputs = self.search_projects();
         outputs.extend(self.search_outside());
         outputs
     }
@@ -240,7 +240,7 @@ impl Workspaces {
         outputs
     }
 
-    /// Looks for the worktrees in no factory, unless that is being done.
+    /// Looks for the worktrees in no project, unless that is being done.
     pub(super) fn search_outside(&mut self) -> Option<Output> {
         match &mut self.outside {
             Outside::LookedFor {
@@ -256,7 +256,7 @@ impl Workspaces {
         }
     }
 
-    /// Takes the worktrees in no factory in place of those that were known.
+    /// Takes the worktrees in no project in place of those that were known.
     pub(super) fn outside_found(
         &mut self,
         now: Result<Vec<OutsideWorktree>, FindOutsideError>,
@@ -293,16 +293,16 @@ impl Workspaces {
         None
     }
 
-    /// Says of each factory whose directory is empty whether something was in it, once what was kept of it is known.
+    /// Says of each project whose directory is empty whether something was in it, once what was kept of it is known.
     ///
     /// Only then, and not again before the next search: what komrade makes there meanwhile is no sign of a missing disk.
     pub(super) fn settle_empty(&mut self) {
-        for factory in self.factories.values_mut() {
-            if factory.searched != Searched::Empty || factory.loaded().is_none() {
+        for project in self.projects.values_mut() {
+            if project.searched != Searched::Empty || project.loaded().is_none() {
                 continue;
             }
-            let had_something = factory.had_something(&self.this_machine, &self.found);
-            factory.searched = if had_something {
+            let had_something = project.had_something(&self.this_machine, &self.found);
+            project.searched = if had_something {
                 Searched::Emptied
             } else {
                 Searched::Whole
@@ -321,21 +321,21 @@ impl Workspaces {
         }
         self.renewed.remove(directory);
         self.found.renew(directory, checkouts);
-        for factory in self.factories.values_mut() {
-            let Some(own) = &factory.stated.directory else {
+        for project in self.projects.values_mut() {
+            let Some(own) = &project.stated.directory else {
                 continue;
             };
             if !own.starts_with(directory) {
                 continue;
             }
-            factory.searched = match self.found.unreadable_at(own) {
+            project.searched = match self.found.unreadable_at(own) {
                 Some((path, reason)) => Searched::Unreadable {
                     path: path.into(),
                     reason: reason.into(),
                 },
                 None if self.found.empty.contains(own) => Searched::Empty,
                 None => {
-                    factory.is_cleared = false;
+                    project.is_cleared = false;
                     Searched::Whole
                 }
             };
@@ -371,7 +371,7 @@ impl Workspaces {
     }
 
     /// Has `request`, which is `id`, wait until the worktree at `path`, which no search found, was looked for, and until its
-    /// factory was searched. None when it is known, was looked for, or is in no directory that is searched.
+    /// project was searched. None when it is known, was looked for, or is in no directory that is searched.
     pub(super) fn look_for(
         &mut self,
         id: RequestId,
@@ -379,8 +379,8 @@ impl Workspaces {
         request: &Request,
     ) -> Option<Vec<Output>> {
         let is_known = self
-            .factory_at(path)
-            .is_some_and(|(_, factory, _)| factory.searched == Searched::Whole)
+            .project_at(path)
+            .is_some_and(|(_, project, _)| project.searched == Searched::Whole)
             && self
                 .found
                 .worktrees
@@ -389,13 +389,13 @@ impl Workspaces {
         if self.was_looked_for.remove(&id) || is_known {
             return None;
         }
-        if matches!(request, Request::Remove { .. }) && self.factory_at(path).is_none() {
+        if matches!(request, Request::Remove { .. }) && self.project_at(path).is_none() {
             return self.look_outside(id, path, request);
         }
         self.look_at(id, path, request.clone())
     }
 
-    /// Has `request` wait until the worktrees in no factory were looked for, when none is known at `path`.
+    /// Has `request` wait until the worktrees in no project were looked for, when none is known at `path`.
     fn look_outside(
         &mut self,
         id: RequestId,
@@ -438,12 +438,12 @@ impl Workspaces {
         Some(self.search(directory).into_iter().collect())
     }
 
-    /// The directories to search: those of the factories, but for one below another, which is searched with that one.
+    /// The directories to search: those of the projects, but for one below another, which is searched with that one.
     fn searched(&self) -> BTreeSet<PathBuf> {
         let all: BTreeSet<_> = self
-            .factories
+            .projects
             .values()
-            .filter_map(|factory| factory.stated.directory.clone())
+            .filter_map(|project| project.stated.directory.clone())
             .collect();
         let is_outermost = |directory: &PathBuf| {
             !directory
@@ -464,15 +464,15 @@ impl Workspaces {
             return None;
         }
         self.searches.insert(directory.clone(), Search::Running);
-        let factories: BTreeSet<_> = self
-            .factories
+        let projects: BTreeSet<_> = self
+            .projects
             .values()
-            .filter(|factory| factory.is_in(&directory))
-            .filter_map(|factory| factory.stated.directory.clone())
+            .filter(|project| project.is_in(&directory))
+            .filter_map(|project| project.stated.directory.clone())
             .collect();
         Some(Output::Search {
             directory,
-            factories: factories.into_iter().collect(),
+            projects: projects.into_iter().collect(),
         })
     }
 }

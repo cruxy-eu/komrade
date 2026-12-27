@@ -51,9 +51,9 @@ use crate::worktrees_elsewhere::worktrees_elsewhere;
 pub struct GitCheckouts;
 
 impl Checkouts for GitCheckouts {
-    async fn find(&self, directory: &Path, factories: &[PathBuf]) -> FoundCheckouts {
-        let (root, factories) = (directory.to_path_buf(), factories.to_vec());
-        tokio::task::spawn_blocking(move || find(&root, &factories))
+    async fn find(&self, directory: &Path, projects: &[PathBuf]) -> FoundCheckouts {
+        let (root, projects) = (directory.to_path_buf(), projects.to_vec());
+        tokio::task::spawn_blocking(move || find(&root, &projects))
             .await
             .unwrap_or_else(|error| {
                 tracing::debug!(%error, directory = %directory.display(), "a search broke off");
@@ -228,23 +228,23 @@ fn open(path: &Path) -> Result<GitoxideBackend, GitError> {
     GitoxideBackend::open(Some(&path.to_path_buf()), HashMap::new())
 }
 
-fn find(root: &Path, factories: &[PathBuf]) -> FoundCheckouts {
+fn find(root: &Path, projects: &[PathBuf]) -> FoundCheckouts {
     let searched = komrade_git::checkouts_in(root);
     let mut found = FoundCheckouts {
         unreadable: searched.unreadable,
         ..FoundCheckouts::default()
     };
-    for factory in factories {
-        match std::fs::read_dir(factory) {
+    for project in projects {
+        match std::fs::read_dir(project) {
             Ok(mut entries) => {
                 if entries.next().is_none() {
-                    found.empty.insert(factory.clone());
+                    found.empty.insert(project.clone());
                 }
             }
             Err(error) => {
                 found
                     .unreadable
-                    .entry(factory.clone())
+                    .entry(project.clone())
                     .or_insert_with(|| error.to_string());
             }
         }
@@ -611,11 +611,11 @@ enum Place {
     Gone,
     /// No worktree, and whether there is one is not known: `reason` says why.
     Unseen { reason: String },
-    /// The directory of the factory is missing or cannot be read, so nothing is known of what is in it.
-    NoFactory { reason: String },
+    /// The directory of the project is missing or cannot be read, so nothing is known of what is in it.
+    NoProject { reason: String },
 }
 
-/// What is at `path`, the place of a worktree `within` the directory of a factory.
+/// What is at `path`, the place of a worktree `within` the directory of a project.
 ///
 /// Nothing there is proof only when that directory is not as empty as a place where no disk is mounted.
 fn place_of(path: &Path, within: &Path) -> std::io::Result<Place> {
@@ -624,7 +624,7 @@ fn place_of(path: &Path, within: &Path) -> std::io::Result<Place> {
         Ok(first) => first.is_none(),
         Err(error) => {
             let reason = format!("`{}` cannot be read: {error}", within.display());
-            return Ok(Place::NoFactory { reason });
+            return Ok(Place::NoProject { reason });
         }
     };
     if is_there(&path.join(".git"))? {
@@ -675,7 +675,7 @@ fn work_in(path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
             let path = path.into();
             return Err(ReadWorktreeError::NothingFound { path, reason });
         }
-        Place::NoFactory { reason } => return Err(stays(reason)),
+        Place::NoProject { reason } => return Err(stays(reason)),
     }
     if !path.join(".git").is_file() {
         return Err(stays("it is no linked worktree".into()));
@@ -789,7 +789,7 @@ enum NoWorktree {
 
 /// What git still knows of the worktree at `path`, where no `.git` is.
 ///
-/// Its clone is not known any more, so it is looked for `within` the directory of the factory. When none there knows
+/// Its clone is not known any more, so it is looked for `within` the directory of the project. When none there knows
 /// the worktree, there is nothing, unless one could not be read: that may be the one.
 ///
 /// # Errors
@@ -932,7 +932,7 @@ fn remove(
             let path = path.into();
             return Err(RemoveWorktreeError::NothingFound { path, reason });
         }
-        Place::NoFactory { reason } => return Err(not_removed(path, reason)),
+        Place::NoProject { reason } => return Err(not_removed(path, reason)),
     }
     if git_link.is_dir() {
         return Err(RemoveWorktreeError::IsClone { path: path.into() });

@@ -1,12 +1,12 @@
 //! What a daemon would answer the dialog, made up, for a window that follows none.
 
-use komrade_kernel::{BranchName, FactoryName, Repository, WorkspaceAddress, WorkspaceName};
+use komrade_kernel::{BranchName, ProjectName, Repository, WorkspaceAddress, WorkspaceName};
 use komrade_workspaces_api::{
     BranchIn, BranchesToStartFrom, ListBranches, Proposal, ProposeWorkspace, RepositoryBranches,
     Standing, StartWorkspace,
 };
 
-use crate::places::{FactoryPlace, Places};
+use crate::places::{Places, ProjectPlace};
 use crate::preferences::SessionRuns;
 use crate::state::{NoAnswer, Outcome};
 
@@ -32,7 +32,7 @@ impl Creating {
             (Self::Unanswered, _, _) => None,
             (Self::SessionNotStarted, Some(_), Some(name)) => {
                 let workspace = WorkspaceAddress {
-                    factory: start.factory.clone(),
+                    project: start.project.clone(),
                     folders: start.folders.clone(),
                     name: name.clone(),
                 };
@@ -51,11 +51,11 @@ fn repository(name: &str) -> Option<Repository> {
     format!("example.com/acme/{name}").parse().ok()
 }
 
-/// The factories of the fixtures of the inbox, `platform` with two repositories and a folder.
+/// The projects of the fixtures of the inbox, `platform` with two repositories and a folder.
 pub fn places() -> Places {
-    let factory = |name: &str, repositories: &[&str], folders: &[&str]| {
-        Some(FactoryPlace {
-            name: FactoryName::new(name).ok()?,
+    let project = |name: &str, repositories: &[&str], folders: &[&str]| {
+        Some(ProjectPlace {
+            name: ProjectName::new(name).ok()?,
             repositories: repositories
                 .iter()
                 .filter_map(|it| repository(it))
@@ -68,9 +68,9 @@ pub fn places() -> Places {
         })
     };
     Places {
-        factories: [
-            factory("gadgets", &["gadgets"], &[]),
-            factory(
+        projects: [
+            project("gadgets", &["gadgets"], &[]),
+            project(
                 "platform",
                 &["gizmos", "widgets"],
                 &["0.19", "0.20", "0.20/fixes"],
@@ -82,7 +82,7 @@ pub fn places() -> Places {
     }
 }
 
-/// The branches of the repositories of a factory.
+/// The branches of the repositories of a project.
 pub fn branches(list: &ListBranches) -> BranchesToStartFrom {
     let named = |names: &[&str]| {
         names
@@ -95,8 +95,8 @@ pub fn branches(list: &ListBranches) -> BranchesToStartFrom {
         (folder.as_str() == "0.19").then_some(release)
     });
     let places = places();
-    let factory = places.factory(&list.factory);
-    let repositories = factory.into_iter().flat_map(|it| &it.repositories);
+    let project = places.project(&list.project);
+    let repositories = project.into_iter().flat_map(|it| &it.repositories);
     BranchesToStartFrom {
         repositories: repositories
             .map(|repository| RepositoryBranches {
@@ -147,12 +147,12 @@ fn proposed(asked: &ProposeWorkspace) -> Result<Vec<Proposal>, String> {
         None => BranchName::new(&typed).map_err(|error| error.to_string())?,
     };
     let address = |name: WorkspaceName| WorkspaceAddress {
-        factory: asked.factory.clone(),
+        project: asked.project.clone(),
         folders: asked.folders.clone(),
         name,
     };
     let known = branches(&ListBranches {
-        factory: asked.factory.clone(),
+        project: asked.project.clone(),
         folders: asked.folders.clone(),
     });
     let is_asked =

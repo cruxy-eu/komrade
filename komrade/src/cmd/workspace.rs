@@ -1,4 +1,4 @@
-//! `komrade workspace`: the workspaces of the factories.
+//! `komrade workspace`: the workspaces of the projects.
 //!
 //! It asks the local daemon, through the feature `workspaces` of its control plane.
 
@@ -230,8 +230,8 @@ fn is_submodule(directory: &Path) -> bool {
 /// Why the worktree was not adopted, with what to do about it.
 fn refusal(refused: &AdoptWorktreeError) -> String {
     match refused {
-        AdoptWorktreeError::NoFactory { path } => format!(
-            "`{}` is below the directory of no factory. Declare one with `komrade factory add <name> --dir <path>`.",
+        AdoptWorktreeError::NoProject { path } => format!(
+            "`{}` is below the directory of no project. Declare one with `komrade project add <name> --dir <path>`.",
             path.display()
         ),
         AdoptWorktreeError::UnknownWorktree { path } => format!(

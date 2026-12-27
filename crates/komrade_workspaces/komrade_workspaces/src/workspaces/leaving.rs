@@ -1,53 +1,53 @@
-//! Which workspaces are left in a factory, for whoever is to remove it, and what becomes of its clones once it is gone.
+//! Which workspaces are left in a project, for whoever is to remove it, and what becomes of its clones once it is gone.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use komrade_kernel::{FactoryName, WorkspaceAddress};
+use komrade_kernel::{ProjectName, WorkspaceAddress};
 
 use super::searching::Searched;
-use super::{Factory, Kept, Output, Request, Step, Workspaces, leave_children};
+use super::{Kept, Output, Project, Request, Step, Workspaces, leave_children};
 use crate::contracts::WorkspaceStoreError;
 use crate::discovered::WorktreeKind;
 use crate::workspace::Workspace;
 
-/// Why it is not known which workspaces are left in a factory.
+/// Why it is not known which workspaces are left in a project.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LeftInError {
     /// Or it was not heard of yet.
-    #[error("the workspaces of the factory `{factory}` are still being read")]
-    NotLoaded { factory: FactoryName },
-    #[error("the workspaces of the factory `{factory}` are not known: {error}")]
+    #[error("the workspaces of the project `{project}` are still being read")]
+    NotLoaded { project: ProjectName },
+    #[error("the workspaces of the project `{project}` are not known: {error}")]
     Unavailable {
-        factory: FactoryName,
+        project: ProjectName,
         error: WorkspaceStoreError,
     },
     /// It has no name yet, or is not kept yet.
-    #[error("a workspace of the factory `{factory}` is being started or adopted")]
-    BeingMade { factory: FactoryName },
+    #[error("a workspace of the project `{project}` is being started or adopted")]
+    BeingMade { project: ProjectName },
 }
 
 impl Workspaces {
-    /// The workspaces that hold back the removal of `factory`, by its own name: each, also one whose record cannot be
+    /// The workspaces that hold back the removal of `project`, by its own name: each, also one whose record cannot be
     /// read, but for those that were archived, which have nothing on a disk, and those that are a clone themselves.
-    /// Such a clone is only [forgotten](Workspaces::factory_removed) with its factory.
+    /// Such a clone is only [forgotten](Workspaces::project_removed) with its project.
     ///
     /// # Errors
     ///
     /// [`LeftInError`] when they are not known, or none is left and one is about to be there.
     pub fn left_in(
         &self,
-        factory: &FactoryName,
+        project: &ProjectName,
     ) -> Result<BTreeSet<WorkspaceAddress>, LeftInError> {
         let not_loaded = || LeftInError::NotLoaded {
-            factory: factory.clone(),
+            project: project.clone(),
         };
-        let known = self.factories.get(factory).ok_or_else(not_loaded)?;
+        let known = self.projects.get(project).ok_or_else(not_loaded)?;
         let workspaces = match &known.kept {
             Kept::Loading => return Err(not_loaded()),
             Kept::Unavailable { error } => {
                 return Err(LeftInError::Unavailable {
-                    factory: factory.clone(),
+                    project: project.clone(),
                     error: error.clone(),
                 });
             }
@@ -66,16 +66,16 @@ impl Workspaces {
         if !left.is_empty() && known.searched == Searched::NotYet {
             return Err(not_loaded());
         }
-        if left.is_empty() && self.is_to_get_one(factory) {
+        if left.is_empty() && self.is_to_get_one(project) {
             return Err(LeftInError::BeingMade {
-                factory: factory.clone(),
+                project: project.clone(),
             });
         }
         Ok(left)
     }
 
-    /// Whether `workspace`, of the factory `known`, is a clone itself, as the last search found it.
-    fn is_clone(&self, known: &Factory, workspace: &Workspace) -> bool {
+    /// Whether `workspace`, of the project `known`, is a clone itself, as the last search found it.
+    fn is_clone(&self, known: &Project, workspace: &Workspace) -> bool {
         let Some(directory) = known.stated.directory.as_deref() else {
             return false;
         };
@@ -91,22 +91,22 @@ impl Workspaces {
                 .any(|it| it.kind == WorktreeKind::Clone && it.path == place)
     }
 
-    /// Forgets the workspaces of `factory` that are clones, because the factory was removed. Nothing on a disk is
+    /// Forgets the workspaces of `project` that are clones, because the project was removed. Nothing on a disk is
     /// touched, and no session ends. Their names stay taken, but for the directory that had each.
-    pub(super) fn factory_removed(&mut self, factory: &FactoryName) -> Vec<Output> {
-        let Some(known) = self.factories.get(factory) else {
+    pub(super) fn project_removed(&mut self, project: &ProjectName) -> Vec<Output> {
+        let Some(known) = self.projects.get(project) else {
             return Vec::new();
         };
         let directory = known.stated.directory.as_deref().unwrap_or(Path::new(""));
         let clones: BTreeMap<_, _> = self
-            .of_factory(factory)
+            .of_project(project)
             .filter(|it| it.may_have_worktrees() && self.is_clone(known, it))
             .map(|it| (it.address.clone(), it.directory.below(directory)))
             .collect();
         if clones.is_empty() {
             return Vec::new();
         }
-        if let Some(Factory {
+        if let Some(Project {
             kept:
                 Kept::Loaded {
                     workspaces,
@@ -115,7 +115,7 @@ impl Workspaces {
                     ..
                 },
             ..
-        }) = self.factories.get_mut(factory)
+        }) = self.projects.get_mut(project)
         {
             for clone in clones.keys() {
                 workspaces.remove(clone);
@@ -124,50 +124,50 @@ impl Workspaces {
             retired.extend(clones.keys().cloned());
             forgotten.extend(clones.clone());
         }
-        self.dropping.insert(factory.clone());
+        self.dropping.insert(project.clone());
         vec![Output::Drop {
-            factory: factory.clone(),
+            project: project.clone(),
             workspaces: clones,
         }]
     }
 
-    /// The records of `factory` were dropped: when it is declared again already, it is read only now.
-    pub(super) fn dropped(&mut self, factory: &FactoryName) -> Vec<Output> {
-        self.dropping.remove(factory);
+    /// The records of `project` were dropped: when it is declared again already, it is read only now.
+    pub(super) fn dropped(&mut self, project: &ProjectName) -> Vec<Output> {
+        self.dropping.remove(project);
         let waits = self
-            .factories
-            .get(factory)
+            .projects
+            .get(project)
             .is_some_and(|known| known.kept == Kept::Loading);
         let load = waits.then(|| Output::Load {
-            factory: factory.clone(),
+            project: project.clone(),
         });
         load.into_iter().collect()
     }
 
-    /// Whether a request makes a workspace in `factory` that is not kept yet.
-    fn is_to_get_one(&self, factory: &FactoryName) -> bool {
+    /// Whether a request makes a workspace in `project` that is not kept yet.
+    fn is_to_get_one(&self, project: &ProjectName) -> bool {
         let made_in = match self.pending.as_ref().map(|pending| &pending.step) {
-            Some(Step::Adopting(workspace)) => Some(&workspace.address.factory),
-            Some(Step::Naming(starting)) => Some(&starting.asked.factory),
-            Some(Step::Placing(making)) => Some(&making.workspace.address.factory),
+            Some(Step::Adopting(workspace)) => Some(&workspace.address.project),
+            Some(Step::Naming(starting)) => Some(&starting.asked.project),
+            Some(Step::Placing(making)) => Some(&making.workspace.address.project),
             // The workspace of every other step is kept.
             _ => None,
         };
         let waiting = self.waiting.iter().map(|(_, request)| request);
         let held = self.held.iter().map(|held| &held.request);
         let looked_for = self.looked_for.iter().map(|it| &it.request);
-        made_in == Some(factory)
+        made_in == Some(project)
             || waiting
                 .chain(held)
                 .chain(looked_for)
-                .any(|request| self.makes_one_in(request) == Some(factory))
+                .any(|request| self.makes_one_in(request) == Some(project))
     }
 
-    /// The factory that `request` makes a workspace in, when it makes one.
-    fn makes_one_in<'a>(&'a self, request: &'a Request) -> Option<&'a FactoryName> {
+    /// The project that `request` makes a workspace in, when it makes one.
+    fn makes_one_in<'a>(&'a self, request: &'a Request) -> Option<&'a ProjectName> {
         match request {
-            Request::Adopt { path, .. } => self.factory_at(path).map(|(name, ..)| name),
-            Request::Start(asked) => Some(&asked.factory),
+            Request::Adopt { path, .. } => self.project_at(path).map(|(name, ..)| name),
+            Request::Start(asked) => Some(&asked.project),
             Request::Propose(_)
             | Request::ListBranches(_)
             | Request::End { .. }

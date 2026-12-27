@@ -138,11 +138,11 @@ mod tests {
 
     #[test]
     fn only_what_nothing_works_on_and_is_komrades_is_removed() {
-        let factory = tempfile::tempdir().expect("a temporary directory");
-        let docs = factory.path().join("docs");
+        let project = tempfile::tempdir().expect("a temporary directory");
+        let docs = project.path().join("docs");
         let left = Partial::make(&docs).expect("a directory");
         let in_use = Partial::make(&docs).expect("another one");
-        let of_the_user = factory.path().join(".docs.cloning-notes");
+        let of_the_user = project.path().join(".docs.cloning-notes");
         fs::create_dir_all(left.clone_path().join("half")).expect("a directory");
         fs::create_dir_all(&of_the_user).expect("a directory");
         let leftover = left.directory().to_owned();
@@ -150,7 +150,7 @@ mod tests {
         left.lock.unlock().expect("nothing works on it");
         drop(left);
 
-        remove_leftovers(factory.path());
+        remove_leftovers(project.path());
 
         assert!(!leftover.exists());
         assert!(in_use.directory().exists());
@@ -159,8 +159,8 @@ mod tests {
 
     #[test]
     fn clones_that_begin_at_once_do_not_take_each_others_lock() {
-        let factory = tempfile::tempdir().expect("a temporary directory");
-        let docs = factory.path().join("docs");
+        let project = tempfile::tempdir().expect("a temporary directory");
+        let docs = project.path().join("docs");
 
         let made: Vec<Result<Partial>> = std::thread::scope(|scope| {
             let begun: Vec<_> = (0..16)
@@ -178,8 +178,8 @@ mod tests {
 
     #[tokio::test]
     async fn what_a_process_still_works_on_stays_when_its_daemon_is_gone() {
-        let factory = tempfile::tempdir().expect("a temporary directory");
-        let partial = Partial::make(&factory.path().join("docs")).expect("a directory");
+        let project = tempfile::tempdir().expect("a temporary directory");
+        let partial = Partial::make(&project.path().join("docs")).expect("a directory");
         let directory = partial.directory().to_owned();
         let mut command = Command::new("sleep");
         command.arg("60").kill_on_drop(true);
@@ -187,13 +187,13 @@ mod tests {
         let mut orphan = command.spawn().expect("it starts");
         drop((partial, command));
 
-        remove_leftovers(factory.path());
+        remove_leftovers(project.path());
         let while_it_runs = directory.exists();
         orphan.kill().await.expect("it ends");
         // A process that another test started before the lock was dropped here has a copy of it too, until it runs its
         // program. Unlocking would take the lock from the orphan as well, so the cleanup is tried until that one let go.
         let cleaned_up = || {
-            remove_leftovers(factory.path());
+            remove_leftovers(project.path());
             if directory.exists() {
                 Err("it is still there")
             } else {

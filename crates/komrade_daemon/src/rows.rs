@@ -1,11 +1,11 @@
-//! The rows of the workspaces and the checkouts in the factories, next to the rows of what is in none.
+//! The rows of the workspaces and the checkouts in the projects, next to the rows of what is in none.
 //!
 //! It reads nothing: it is handed the tree of the workspaces and what the machine knows of its checkouts and sessions.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-use komrade_kernel::{BranchName, FactoryName, Repository, WorkspaceAddress};
+use komrade_kernel::{BranchName, ProjectName, Repository, WorkspaceAddress};
 use komrade_review::{ChangeId, LocalHead};
 use komrade_review_inbox::{Adoption, Attachment, GroupId, RowId, StatedGroup, StatedRow};
 use komrade_tmux::TmuxSession;
@@ -27,10 +27,10 @@ pub(crate) struct Known<'a> {
     pub(crate) tmux: &'a [TmuxSession],
 }
 
-/// Where in a factory a row is: what the lines above it say of it when it is an item.
+/// Where in a project a row is: what the lines above it say of it when it is an item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Spot {
-    factory: FactoryName,
+    project: ProjectName,
     folders: Vec<String>,
     /// What it is called in the last of the folders.
     name: String,
@@ -39,7 +39,7 @@ struct Spot {
 impl Spot {
     fn of(address: &WorkspaceAddress) -> Self {
         Self {
-            factory: address.factory.clone(),
+            project: address.project.clone(),
             folders: address.folders.iter().map(ToString::to_string).collect(),
             name: address.name.to_string(),
         }
@@ -47,7 +47,7 @@ impl Spot {
 
     fn whole(&self) -> String {
         [
-            &[self.factory.to_string()],
+            &[self.project.to_string()],
             self.folders.as_slice(),
             std::slice::from_ref(&self.name),
         ]
@@ -56,22 +56,22 @@ impl Spot {
     }
 
     fn group(&self) -> StatedGroup {
-        group_of(&self.factory)
+        group_of(&self.project)
     }
 }
 
-/// The group of what is in `factory`.
-pub(crate) fn group_of(factory: &FactoryName) -> StatedGroup {
+/// The group of what is in `project`.
+pub(crate) fn group_of(project: &ProjectName) -> StatedGroup {
     StatedGroup {
-        id: GroupId::new(&format!("factory:{factory}")),
-        title: Some(factory.to_string()),
+        id: GroupId::new(&format!("project:{project}")),
+        title: Some(project.to_string()),
     }
 }
 
 /// A row before it is known what it is listed under.
 struct Drawn<'a> {
     row: StatedRow,
-    /// None for a checkout in no factory: its group and its title are the ones it had.
+    /// None for a checkout in no project: its group and its title are the ones it had.
     spot: Option<Spot>,
     /// The directory that is its own, when it has one here.
     directory: Option<PathBuf>,
@@ -84,31 +84,31 @@ struct Drawn<'a> {
     repositories: Vec<StatedRow>,
 }
 
-/// The rows of the workspaces in `tree`, then the ones of the checkouts in its factories that are none, and then
-/// `outside`, the ones of the checkouts that are in no factory.
+/// The rows of the workspaces in `tree`, then the ones of the checkouts in its projects that are none, and then
+/// `outside`, the ones of the checkouts that are in no project.
 ///
 /// - A workspace has one row, whether its machine knows its checkout or not. It has the name that the row of its
 ///   checkout had, so what is selected and folded stays when a worktree is adopted. Where somebody else's checkout is
 ///   in its directory, that one keeps its own row and its name.
-/// - Its group is its factory, and it is in the folders of its address.
+/// - Its group is its project, and it is in the folders of its address.
 /// - The sessions whose place it is are attached to it, and the ones with no place that live in its directory.
 /// - A workspace of one repository attaches the branch that is checked out, and the last one of its record when no
 ///   checkout is known. One of several has a row under it for each, with the branch of that one.
 /// - It is listed under the workspace that it was started from, else under the row of the session that started one of
 ///   its sessions. What is not listed has nothing under it: an archived workspace has no row.
-/// - A checkout below the directory of a factory is listed in that factory, in its folders, also before it is adopted, and
+/// - A checkout below the directory of a project is listed in that project, in its folders, also before it is adopted, and
 ///   its row says so while it is not.
-/// - One that `outside` states too is listed once, as its factory has it.
+/// - One that `outside` states too is listed once, as its project has it.
 /// - One that is not there any more has no row, and one that an archived workspace left where it was has none either,
 ///   unless the tree says that it was discovered there since: that one is somebody's.
 ///
-/// With no factory the rows are `outside`, as they are.
+/// With no project the rows are `outside`, as they are.
 pub(crate) fn with_workspaces(
     outside: Vec<StatedRow>,
     known: &Known<'_>,
     tree: &Tree,
 ) -> Vec<StatedRow> {
-    if tree.factories.is_empty() {
+    if tree.projects.is_empty() {
         return outside;
     }
     let contents = in_folders(tree);
@@ -164,26 +164,26 @@ pub(crate) fn with_workspaces(
     listed_under_each_other(drawn)
 }
 
-/// What is directly in one folder of a factory, or in the factory itself.
+/// What is directly in one folder of a project, or in the project itself.
 struct Within<'a> {
-    factory: &'a FactoryName,
+    project: &'a ProjectName,
     folders: Vec<String>,
     contents: &'a Contents,
 }
 
-/// Every factory and every folder of `tree`, each before the folders in it.
+/// Every project and every folder of `tree`, each before the folders in it.
 fn in_folders(tree: &Tree) -> Vec<Within<'_>> {
-    let factories = tree.factories.iter().rev().map(|factory| Within {
-        factory: &factory.name,
+    let projects = tree.projects.iter().rev().map(|project| Within {
+        project: &project.name,
         folders: Vec::new(),
-        contents: &factory.contents,
+        contents: &project.contents,
     });
-    let mut pending: Vec<Within<'_>> = factories.collect();
+    let mut pending: Vec<Within<'_>> = projects.collect();
     let mut every = Vec::new();
     while let Some(within) = pending.pop() {
         let folders = within.contents.folders.iter().rev();
         pending.extend(folders.map(|folder| Within {
-            factory: within.factory,
+            project: within.project,
             folders: [within.folders.as_slice(), &[folder.name.to_string()]].concat(),
             contents: &folder.contents,
         }));
@@ -195,13 +195,13 @@ fn in_folders(tree: &Tree) -> Vec<Within<'_>> {
 /// Where the checkout at `path` is, which nobody adopted. One in the directory of a workspace is next to it, by the
 /// name of both: the workspace is no folder.
 ///
-/// Everything in a factory is in a workspace that is the directory of the factory itself, so that one does not count.
+/// Everything in a project is in a workspace that is the directory of the project itself, so that one does not count.
 fn spot_of(path: &Path, within: &Within<'_>, workspaces: &[&ListedWorkspace]) -> Spot {
-    let is_the_factory =
+    let is_the_project =
         |it: &ListedWorkspace| it.workspace.directory.as_path().as_os_str().is_empty();
     let around = workspaces
         .iter()
-        .filter(|listed| !is_the_factory(listed))
+        .filter(|listed| !is_the_project(listed))
         .filter_map(|listed| Some((listed, own_directory(listed)?)))
         .filter(|(_, directory)| path != *directory && path.starts_with(directory))
         .max_by_key(|(_, directory)| directory.components().count());
@@ -215,7 +215,7 @@ fn spot_of(path: &Path, within: &Within<'_>, workspaces: &[&ListedWorkspace]) ->
             }
         }
         None => Spot {
-            factory: within.factory.clone(),
+            project: within.project.clone(),
             folders: within.folders.clone(),
             name: path.file_name().map_or_else(
                 || path.display().to_string(),
@@ -471,7 +471,7 @@ impl<'a> Known<'a> {
                 .iter()
                 .any(|session| attached(session) == *attachment)
         });
-        // Only a worktree that a factory has discovered has a spot here.
+        // Only a worktree that a project has discovered has a spot here.
         row.adoption = spot.is_some().then_some(Adoption::NotAdopted);
         Drawn {
             row,
@@ -584,7 +584,7 @@ mod tests {
     use komrade_kernel::{MachineName, RemoteUrl, SessionId};
     use komrade_review::{CommitId, Timestamp};
     use komrade_workspaces::{
-        Discovered, FactoryStatus, FactoryTree, Folder, FoundWorktree, Placement, Workspace,
+        Discovered, Folder, FoundWorktree, Placement, ProjectStatus, ProjectTree, Workspace,
         WorkspaceDir, WorktreeKind,
     };
 
@@ -660,12 +660,12 @@ mod tests {
                 branch: None,
                 kind: WorktreeKind::Linked,
             },
-            factory: FactoryName::new("platform").unwrap(),
+            project: ProjectName::new("platform").unwrap(),
             proposed: None,
         }
     }
 
-    /// The factory `platform` at [`ROOT`], with these in the folders that their addresses and directories say.
+    /// The project `platform` at [`ROOT`], with these in the folders that their addresses and directories say.
     fn platform(workspaces: Vec<ListedWorkspace>, discovered: Vec<Discovered>) -> Tree {
         fn within<'a>(contents: &'a mut Contents, folders: &[String]) -> &'a mut Contents {
             let Some((first, rest)) = folders.split_first() else {
@@ -698,9 +698,9 @@ mod tests {
             within(&mut contents, &folders).discovered.push(found);
         }
         Tree {
-            factories: vec![FactoryTree {
-                name: FactoryName::new("platform").unwrap(),
-                status: FactoryStatus::Ready,
+            projects: vec![ProjectTree {
+                name: ProjectName::new("platform").unwrap(),
+                status: ProjectStatus::Ready,
                 contents,
             }],
             ..Tree::default()
@@ -735,7 +735,7 @@ mod tests {
         }
     }
 
-    /// The rows without factories, and with the ones of `tree`, on a machine with these checkouts and sessions.
+    /// The rows without projects, and with the ones of `tree`, on a machine with these checkouts and sessions.
     /// Every branch is at [`COMMIT`].
     fn before_and_with(
         checkouts: Vec<Checkout>,
@@ -769,7 +769,7 @@ mod tests {
         (before, with)
     }
 
-    /// The row of `checkout` where no factory has it: in the group of its directory.
+    /// The row of `checkout` where no project has it: in the group of its directory.
     fn outside(checkout: &Checkout, known: &Known<'_>) -> StatedRow {
         let title = checkout.path.file_name().unwrap().to_string_lossy();
         let directory = checkout.path.parent().unwrap().display().to_string();
@@ -811,7 +811,7 @@ mod tests {
     }
 
     #[test]
-    fn with_no_factory_and_with_an_empty_one_the_rows_are_the_checkouts() {
+    fn with_no_project_and_with_an_empty_one_the_rows_are_the_checkouts() {
         let checkouts = || vec![of_widgets("main"), of_widgets("0.19/login")];
         let sessions = [session("one", "0.19/login", Some("main"))];
 
@@ -956,7 +956,7 @@ mod tests {
     }
 
     #[test]
-    fn a_checkout_that_is_not_there_has_a_row_only_without_a_factory() {
+    fn a_checkout_that_is_not_there_has_a_row_only_without_a_project() {
         let nothing = (HashMap::new(), HashMap::new());
         let known = Known {
             checkouts: &HashMap::new(),
@@ -968,10 +968,10 @@ mod tests {
         let rows = vec![outside(&of_widgets("gone"), &known)];
 
         let without = with_workspaces(rows.clone(), &known, &Tree::default());
-        let with_a_factory = with_workspaces(rows.clone(), &known, &platform(vec![], vec![]));
+        let with_a_project = with_workspaces(rows.clone(), &known, &platform(vec![], vec![]));
 
         assert_eq!(without, rows);
-        assert_eq!(with_a_factory, []);
+        assert_eq!(with_a_project, []);
     }
 
     #[test]
@@ -1075,7 +1075,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_worktree_that_a_factory_discovered_is_said_to_be_not_adopted() {
+    fn only_a_worktree_that_a_project_discovered_is_said_to_be_not_adopted() {
         let tree = platform(
             vec![listed(workspace("main"))],
             vec![discovered("main/nested"), discovered("0.19/login")],
@@ -1121,11 +1121,11 @@ mod tests {
 
         let (of_the_overview, with_both) = before_and_with(checkouts, &sessions, &tree);
         let known_to_the_tree_alone = |rows: Vec<StatedRow>| {
-            let of_the_factory = rows.into_iter().filter(|row| {
+            let of_the_project = rows.into_iter().filter(|row| {
                 let title = row.group.as_ref().and_then(|group| group.title.as_deref());
                 title == Some("platform")
             });
-            outline(&of_the_factory.collect::<Vec<_>>())
+            outline(&of_the_project.collect::<Vec<_>>())
         };
 
         assert_eq!(

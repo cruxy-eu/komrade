@@ -1373,12 +1373,12 @@ fn a_change_with_no_checkout_is_in_the_project_and_not_in_a_configured_one_of_th
 fn a_group_that_a_source_states_is_there_with_no_row_until_it_is_not_stated_any_more() {
     let scene = Scene::new();
     let mut desk = Scene::desk();
-    let factory = StatedGroup {
-        id: GroupId::new("factory:gadgets"),
+    let project = StatedGroup {
+        id: GroupId::new("project:gadgets"),
         title: Some("gadgets".to_owned()),
     };
     let in_it = StatedRow {
-        group: Some(factory.clone()),
+        group: Some(project.clone()),
         ..StatedRow::new(RowId::new("workspace:one"), "one")
     };
     let mut state = |minutes, groups, rows| {
@@ -1392,8 +1392,8 @@ fn a_group_that_a_source_states_is_there_with_no_row_until_it_is_not_stated_any_
         listed.collect::<Vec<_>>()
     };
 
-    let named = |rows| vec![("factory:gadgets".to_owned(), rows)];
-    assert_eq!(state(0, vec![factory.clone()], Vec::new()), named(0));
-    assert_eq!(state(1, vec![factory], vec![in_it]), named(1));
+    let named = |rows| vec![("project:gadgets".to_owned(), rows)];
+    assert_eq!(state(0, vec![project.clone()], Vec::new()), named(0));
+    assert_eq!(state(1, vec![project], vec![in_it]), named(1));
     assert_eq!(state(2, Vec::new(), Vec::new()), []);
 }

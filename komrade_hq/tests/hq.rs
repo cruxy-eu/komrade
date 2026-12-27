@@ -800,7 +800,7 @@ fn the_page_of_the_worktrees_closes_when_none_is_left() {
     let mut hq = over_the_fixtures();
     press(&mut hq, "u");
     assert_eq!(hq.focus(), Focus::Menu);
-    let none = Input::Review(fixtures::snapshot_without_factory_at(morning()));
+    let none = Input::Review(fixtures::snapshot_without_project_at(morning()));
     hq.handle(none, morning());
     assert_eq!(hq.view().palette, None);
     assert_eq!(hq.focus(), Focus::Commands);
@@ -1286,7 +1286,7 @@ fn n_opens_the_dialog_at_my_place_and_it_has_every_key_until_it_closes() {
     let mut hq = over_the_fixtures();
     let effects = press(&mut hq, "n");
     assert_eq!(answered(&mut hq, effects, made_up), []);
-    assert_eq!(dialog(&hq).factory, "gadgets");
+    assert_eq!(dialog(&hq).project, "gadgets");
     assert_eq!(hq.focus(), Focus::Menu);
     for key in ["j", "cmd-k", "cmd-r", "?"] {
         assert_eq!(hq.command_for(key), None, "{key}");

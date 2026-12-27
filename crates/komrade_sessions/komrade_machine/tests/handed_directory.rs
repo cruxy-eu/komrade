@@ -244,7 +244,7 @@ async fn a_worktree_is_not_removed_under_a_session_that_was_handed_a_directory_i
 
 fn login() -> WorkspaceAddress {
     WorkspaceAddress {
-        factory: "kp".parse().unwrap(),
+        project: "kp".parse().unwrap(),
         folders: Vec::new(),
         name: "login".parse().unwrap(),
     }

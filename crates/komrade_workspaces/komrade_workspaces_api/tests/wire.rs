@@ -4,19 +4,19 @@ use komrade_control_api::{AnyOperation, OperationRequest};
 use komrade_workspaces_api::{
     AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BranchesToStartFrom, BuildDirectoriesIn,
     BuildDirectory, BuildSize, BuildSizeChange, BuildSizes, Caller, CleanBuildDirectories, Cleaned,
-    Consent, Contents, Discovered, EndWorkspaceError, Ended, FactoryStatus, FactoryTree, FilesLeft,
-    FirstSession, Folder, ForgetWorkspace, ForgetWorkspaceError, InConfiguredProject, LeftBehind,
-    Lobby, MergedAt, MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Placement,
-    Proposals, RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed,
-    SessionThere, StartOn, StartWorkspace, StartWorkspaceError, ToGiveUp, Tree, TreeChange,
-    TreeSearch, Unfinished, UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose, Workspace,
-    WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
+    Consent, Contents, Discovered, EndWorkspaceError, Ended, FilesLeft, FirstSession, Folder,
+    ForgetWorkspace, ForgetWorkspaceError, InConfiguredProject, LeftBehind, Lobby, MergedAt,
+    MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Placement, ProjectStatus,
+    ProjectTree, Proposals, RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError,
+    Removed, SessionThere, StartOn, StartWorkspace, StartWorkspaceError, ToGiveUp, Tree,
+    TreeChange, TreeSearch, Unfinished, UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose,
+    Workspace, WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
 };
 use serde_json::json;
 
-fn factory(name: &str, status: FactoryStatus, contents: Contents) -> FactoryTree {
-    FactoryTree {
-        name: name.parse().expect("a factory name"),
+fn project(name: &str, status: ProjectStatus, contents: Contents) -> ProjectTree {
+    ProjectTree {
+        name: name.parse().expect("a project name"),
         status,
         contents,
     }
@@ -56,7 +56,7 @@ fn authz() -> Workspace {
     }
 }
 
-/// A clone at `path`, on `main`, in no factory.
+/// A clone at `path`, on `main`, in no project.
 fn outside(path: &str, configured_project: Option<InConfiguredProject>) -> OutsideWorktree {
     OutsideWorktree {
         worktree: worktree(path, WorktreeKind::Clone, "main"),
@@ -65,24 +65,24 @@ fn outside(path: &str, configured_project: Option<InConfiguredProject>) -> Outsi
 }
 
 #[test]
-fn the_tree_is_its_factories_with_their_folders_and_what_is_outside() {
+fn the_tree_is_its_projects_with_their_folders_and_what_is_outside() {
     let hq = InConfiguredProject {
         name: "cruxy/hq".into(),
         aliases: vec!["cx/hq".into()],
         directory: "/git/cruxy/hq".into(),
     };
     let tree = Tree {
-        factories: vec![
-            factory(
+        projects: vec![
+            project(
                 "gmq",
-                FactoryStatus::Unavailable {
+                ProjectStatus::Unavailable {
                     reason: "the disk is full".into(),
                 },
                 Contents::default(),
             ),
-            factory(
+            project(
                 "kp",
-                FactoryStatus::Ready,
+                ProjectStatus::Ready,
                 Contents {
                     workspaces: vec![],
                     discovered: vec![Discovered {
@@ -120,7 +120,7 @@ fn the_tree_is_its_factories_with_their_folders_and_what_is_outside() {
     assert_eq!(
         written,
         json!({
-            "factories": [
+            "projects": [
                 {
                     "name": "gmq",
                     "status": "unavailable",
@@ -228,11 +228,11 @@ fn an_adopted_workspace_that_is_archived_and_unfinished_says_so() {
 
 #[test]
 fn a_change_of_the_tree_says_which_part_it_is_about() {
-    let changed = TreeChange::FactoryChanged {
-        factory: factory("kp", FactoryStatus::Reading, Contents::default()),
+    let changed = TreeChange::ProjectChanged {
+        project: project("kp", ProjectStatus::Reading, Contents::default()),
     };
-    let removed = TreeChange::FactoryRemoved {
-        name: "gmq".parse().expect("a factory name"),
+    let removed = TreeChange::ProjectRemoved {
+        name: "gmq".parse().expect("a project name"),
     };
     let outside = TreeChange::OutsideChanged { worktrees: vec![] };
 
@@ -240,8 +240,8 @@ fn a_change_of_the_tree_says_which_part_it_is_about() {
         (
             changed,
             json!({
-                "change": "factory-changed",
-                "factory": {
+                "change": "project-changed",
+                "project": {
                     "name": "kp",
                     "status": "reading",
                     "workspaces": [],
@@ -252,7 +252,7 @@ fn a_change_of_the_tree_says_which_part_it_is_about() {
         ),
         (
             removed,
-            json!({ "change": "factory-removed", "name": "gmq" }),
+            json!({ "change": "project-removed", "name": "gmq" }),
         ),
         (
             outside,
@@ -270,19 +270,19 @@ fn a_change_of_the_tree_says_which_part_it_is_about() {
 #[test]
 fn the_changes_to_a_later_tree_make_it() {
     let earlier = Tree {
-        factories: vec![
-            factory("gmq", FactoryStatus::Ready, Contents::default()),
-            factory("kp", FactoryStatus::Reading, Contents::default()),
-            factory("robin", FactoryStatus::Ready, Contents::default()),
+        projects: vec![
+            project("gmq", ProjectStatus::Ready, Contents::default()),
+            project("kp", ProjectStatus::Reading, Contents::default()),
+            project("robin", ProjectStatus::Ready, Contents::default()),
         ],
         outside: vec![],
         search: TreeSearch::First,
     };
     let later = Tree {
-        factories: vec![
-            factory("beta", FactoryStatus::Ready, Contents::default()),
-            factory("kp", FactoryStatus::Ready, Contents::default()),
-            factory("robin", FactoryStatus::Ready, Contents::default()),
+        projects: vec![
+            project("beta", ProjectStatus::Ready, Contents::default()),
+            project("kp", ProjectStatus::Ready, Contents::default()),
+            project("robin", ProjectStatus::Ready, Contents::default()),
         ],
         outside: vec![outside("/git/notes", None)],
         search: TreeSearch::Done,
@@ -309,7 +309,7 @@ fn the_changes_to_a_later_tree_make_it() {
 fn the_operations_are_read_by_their_name() {
     let start: WorkspacesOperation = serde_json::from_value(json!({
         "operation": "start-workspace",
-        "factory": "kp",
+        "project": "kp",
         "prompt": "Fix authz",
     }))
     .expect("read");
@@ -332,7 +332,7 @@ fn the_operations_are_read_by_their_name() {
     assert_eq!(
         start,
         WorkspacesOperation::StartWorkspace(StartWorkspace {
-            factory: "kp".parse().expect("a factory name"),
+            project: "kp".parse().expect("a project name"),
             folders: vec![],
             prompt: "Fix authz".into(),
             name: None,
@@ -899,11 +899,11 @@ fn the_sizes_of_build_directories_are_kept_by_worktree() {
         })
     };
     let of_kp = BuildDirectoriesIn {
-        factory: Some("kp".parse().expect("a factory name")),
+        project: Some("kp".parse().expect("a project name")),
     };
     assert_eq!(
         serde_json::to_value(of_kp).expect("written"),
-        json!({ "factory": "kp" })
+        json!({ "project": "kp" })
     );
     let of_none = BuildDirectoriesIn::default();
     assert_eq!(serde_json::to_value(&of_none).expect("written"), json!({}));
@@ -951,7 +951,7 @@ fn the_sizes_of_build_directories_are_kept_by_worktree() {
 fn a_proposal_is_asked_for_and_answered_as_documented() {
     let propose: WorkspacesOperation = serde_json::from_value(json!({
         "operation": "propose-workspace",
-        "factory": "kp",
+        "project": "kp",
         "folders": ["0.19"],
         "input": "partition metrics",
     }))

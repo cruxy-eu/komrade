@@ -492,7 +492,7 @@ mod tests {
         let first = picker.handle(Input::Tree(snapshot(outside(&[LOGIN]))));
         let again = picker.handle(Input::Tree(snapshot(outside(&[LOGIN]))));
 
-        let of = BuildDirectoriesIn { factory: None };
+        let of = BuildDirectoriesIn { project: None };
         assert_eq!(first, [Effect::Measure(of)]);
         assert!(again.is_empty());
     }
@@ -960,7 +960,7 @@ mod tests {
             picker.handle(Input::Fleet(snapshot(Directory {
                 this_machine: "laptop".parse().unwrap(),
                 machines: Vec::new(),
-                factories: Vec::new(),
+                projects: Vec::new(),
                 mesh: komrade_fleet_api::Mesh::Local,
             })));
             picker.handle(Input::Inbox(snapshot(Inbox::default())));

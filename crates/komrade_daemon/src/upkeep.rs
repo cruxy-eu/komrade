@@ -1,7 +1,7 @@
 //! Has review work while the daemon is active and rest while it is idle, and ask GitHub or not, as [`Polling`] says.
 //!
 //! Review says who looks at it, which keeps the daemon active. The rows of the inbox work and rest with it, and the
-//! workspaces look for what is in no factory for as long as the rows work.
+//! workspaces look for what is in no project for as long as the rows work.
 
 use std::sync::{Arc, Weak};
 use std::time::Duration;

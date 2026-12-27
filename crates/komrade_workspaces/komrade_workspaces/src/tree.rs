@@ -2,20 +2,20 @@
 
 use std::path::PathBuf;
 
-use komrade_kernel::{FactoryName, FolderName, WorkspaceAddress};
+use komrade_kernel::{FolderName, ProjectName, WorkspaceAddress};
 
 use crate::discovered::{Discovered, FoundWorktree, OutsideWorktree};
 use crate::workspace::Workspace;
-use crate::workspaces::FactoryUnavailable;
+use crate::workspaces::ProjectUnavailable;
 
-/// Every factory with what is in it, and the worktrees that are in none.
+/// Every project with what is in it, and the worktrees that are in none.
 ///
 /// It is always whole, so the last one says everything that any before it said.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Tree {
     /// By name.
-    pub factories: Vec<FactoryTree>,
-    /// The worktrees below the directory of no factory, by path.
+    pub projects: Vec<ProjectTree>,
+    /// The worktrees below the directory of no project, by path.
     pub outside: Vec<OutsideWorktree>,
     pub search: TreeSearch,
 }
@@ -32,32 +32,32 @@ pub enum TreeSearch {
     Done,
 }
 
-/// One factory, with everything in it.
+/// One project, with everything in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FactoryTree {
-    pub name: FactoryName,
-    pub status: FactoryStatus,
+pub struct ProjectTree {
+    pub name: ProjectName,
+    pub status: ProjectStatus,
     pub contents: Contents,
 }
 
-/// How much is known of a factory. What is missing from one that is not [ready](Self::Ready) may be there all the same.
+/// How much is known of a project. What is missing from one that is not [ready](Self::Ready) may be there all the same.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FactoryStatus {
+pub enum ProjectStatus {
     /// Its workspaces are being read, or its directory was not searched yet.
     Reading,
     Ready,
     /// What was kept of it could not be read, or its directory. What is listed of it is what was known last.
     Unavailable {
-        error: FactoryUnavailable,
+        error: ProjectUnavailable,
     },
 }
 
-/// What is directly in a factory, or in one folder of it.
+/// What is directly in a project, or in one folder of it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Contents {
     /// By name, the archived ones among them.
     pub workspaces: Vec<ListedWorkspace>,
-    /// By path. One whose directories give no names of folders is in the factory itself.
+    /// By path. One whose directories give no names of folders is in the project itself.
     pub discovered: Vec<Discovered>,
     /// The workspaces whose records cannot be read, by name.
     pub unreadable: Vec<ListedUnreadable>,
@@ -65,7 +65,7 @@ pub struct Contents {
     pub folders: Vec<Folder>,
 }
 
-/// A folder of a factory, with everything in it.
+/// A folder of a project, with everything in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Folder {
     pub name: FolderName,
@@ -76,7 +76,7 @@ pub struct Folder {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListedWorkspace {
     pub workspace: Workspace,
-    /// Where it is on this machine. None when it is on another, or its factory has no directory here.
+    /// Where it is on this machine. None when it is on another, or its project has no directory here.
     pub directory: Option<PathBuf>,
     /// What the last search found where its worktrees are.
     pub worktrees: Vec<FoundWorktree>,
@@ -87,7 +87,7 @@ pub struct ListedWorkspace {
     pub not_finished: Option<String>,
 }
 
-/// A workspace whose record cannot be read, with where it is on this machine: none when its factory has no directory
+/// A workspace whose record cannot be read, with where it is on this machine: none when its project has no directory
 /// here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListedUnreadable {

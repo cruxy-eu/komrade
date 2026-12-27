@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 
 use chrono::DateTime;
 use komrade_kernel::{
-    Address, BranchName, FactoryName, FolderName, MachineName, NamedRepository, RemoteUrl,
+    Address, BranchName, FolderName, MachineName, NamedRepository, ProjectName, RemoteUrl,
     Repository, WorkspaceAddress, WorkspaceName,
 };
 use komrade_workspaces::{
     Answer, AtPath, BranchIn, BranchNaming, BranchStart, BranchesToStartFrom, Consent, End,
-    FirstSession, FoundBareClone, FoundCheckouts, FoundWorktree, HubFactory, IfOneFails,
+    FirstSession, FoundBareClone, FoundCheckouts, FoundWorktree, HubProject, IfOneFails,
     IfWorkIsLost, Input, KeptWorkspaces, LeftInError, ListBranches, MakeCloneError,
     MakeWorktreeError, Output, Placement, Proposal, ProposeWorkspace, Request, RequestId, Standing,
     StartOn, StartWorkspace, StartWorkspaceError, TakeBackError, Taken, Unfinished, WorkAt,
@@ -51,8 +51,8 @@ fn hears(hub: &mut Workspaces, input: Input) -> Vec<Output> {
     }
 }
 
-fn kp() -> FactoryName {
-    FactoryName::new("kp").expect("a factory name")
+fn kp() -> ProjectName {
+    ProjectName::new("kp").expect("a project name")
 }
 
 fn laptop() -> MachineName {
@@ -110,8 +110,8 @@ fn hub(workspaces: Vec<Workspace>, retired: &[&str], worktrees: Vec<FoundWorktre
     let mut hub = Workspaces::new(laptop(), BranchNaming::default());
     hears(
         &mut hub,
-        Input::FactoriesStated {
-            factories: vec![HubFactory {
+        Input::ProjectsStated {
+            projects: vec![HubProject {
                 name: kp(),
                 aliases: BTreeSet::new(),
                 directory: Some("/git/kp".into()),
@@ -123,7 +123,7 @@ fn hub(workspaces: Vec<Workspace>, retired: &[&str], worktrees: Vec<FoundWorktre
     hears(
         &mut hub,
         Input::Loaded {
-            factory: kp(),
+            project: kp(),
             loaded: Ok(KeptWorkspaces {
                 workspaces,
                 retired: retired.iter().copied().map(at).collect(),
@@ -151,7 +151,7 @@ fn hub_with_a_clone() -> Workspaces {
 
 fn asking(prompt: &str) -> StartWorkspace {
     StartWorkspace {
-        factory: kp(),
+        project: kp(),
         folders: vec![],
         prompt: prompt.into(),
         name: None,
@@ -266,7 +266,7 @@ fn a_workspace_is_named_kept_and_then_made() {
         },
     );
     let saving = hears(&mut hub, taken(&[("/git/kp/main", &["main"])], &["main"]));
-    let while_saving = hub.of_factory(&kp()).count();
+    let while_saving = hub.of_project(&kp()).count();
     let making = hears(
         &mut hub,
         Input::Saved {
@@ -348,7 +348,7 @@ fn a_workspace_is_named_kept_and_then_made() {
             },
         ]
     );
-    assert_eq!(hub.of_factory(&kp()).collect::<Vec<_>>(), [&expected]);
+    assert_eq!(hub.of_project(&kp()).collect::<Vec<_>>(), [&expected]);
     assert_eq!(hub.discovered().count(), 1, "the clone alone");
 }
 
@@ -745,7 +745,7 @@ fn removing_a_parent_leaves_its_children_with_none() {
         ..kept("kp/roles", "roles", &["feat/roles"])
     };
     let parents = |hub: &Workspaces| {
-        hub.of_factory(&kp())
+        hub.of_project(&kp())
             .map(|workspace| workspace.parent.clone())
             .collect::<Vec<_>>()
     };
@@ -822,7 +822,7 @@ fn a_workspace_whose_worktree_was_not_made_is_withdrawn_and_can_be_asked_for_aga
     let (mut hub, withdrawing) = not_made(disk_is_full(), vec![]);
     let forgotten = Ok(());
     let answered = hears(&mut hub, Input::Forgotten { id: ID, forgotten });
-    let of_factory = hub.of_factory(&kp()).count();
+    let of_project = hub.of_project(&kp()).count();
     let again = placed(&mut hub, asking("fix inbox"), &[], &[]);
 
     assert_eq!(
@@ -843,7 +843,7 @@ fn a_workspace_whose_worktree_was_not_made_is_withdrawn_and_can_be_asked_for_aga
     let error = disk_is_full();
     let taken_back = StartWorkspaceError::TakenBack { error };
     assert_eq!(*answer, Answer::Started(Err(taken_back)));
-    assert_eq!(of_factory, 0);
+    assert_eq!(of_project, 0);
     assert_eq!(again.expect("the name is free").address, at("kp/fix-inbox"));
 }
 
@@ -874,7 +874,7 @@ fn a_workspace_of_which_something_stays_is_kept_and_says_what() {
                 answer: Answer::Started(Err(error)),
             }]
         );
-        assert_eq!(hub.of_factory(&kp()).count(), 1);
+        assert_eq!(hub.of_project(&kp()).count(), 1);
     }
 }
 
@@ -899,24 +899,24 @@ fn a_workspace_whose_record_was_not_withdrawn_is_still_kept() {
             })),
         }]
     );
-    assert_eq!(hub.of_factory(&kp()).count(), 1);
+    assert_eq!(hub.of_project(&kp()).count(), 1);
 }
 
 #[test]
 fn what_cannot_be_started_is_refused_before_anything_is_read() {
     let mut machine = hub_with_a_clone();
     let devbox = MachineName::new("devbox").expect("a machine name");
-    let other = FactoryName::new("other").expect("a factory name");
+    let other = ProjectName::new("other").expect("a project name");
 
     assert_eq!(
         refused(
             &mut machine,
             StartWorkspace {
-                factory: other.clone(),
+                project: other.clone(),
                 ..asking("fix inbox")
             }
         ),
-        StartWorkspaceError::NoFactory { factory: other }
+        StartWorkspaceError::NoProject { project: other }
     );
     assert_eq!(
         refused(
@@ -938,9 +938,9 @@ fn what_cannot_be_started_is_refused_before_anything_is_read() {
                 ..asking("fix inbox")
             }
         ),
-        StartWorkspaceError::NotOfFactory {
+        StartWorkspaceError::NotOfProject {
             repository: repository(DOCS),
-            factory: kp(),
+            project: kp(),
         }
     );
     assert_eq!(
@@ -953,12 +953,12 @@ fn what_cannot_be_started_is_refused_before_anything_is_read() {
         ),
         StartWorkspaceError::NoParent {
             parent: at("kp/gone"),
-            factory: kp(),
+            project: kp(),
         }
     );
     assert_eq!(
         refused(&mut hub(vec![], &[], vec![]), asking("fix inbox")),
-        StartWorkspaceError::NoRepository { factory: kp() }
+        StartWorkspaceError::NoRepository { project: kp() }
     );
     assert_eq!(
         refused(
@@ -987,13 +987,13 @@ fn what_cannot_be_started_is_refused_before_anything_is_read() {
 
 /// `kp`, at `/git/kp`, on the repositories `named`.
 fn kp_on(named: &[&str]) -> Input {
-    Input::FactoriesStated {
-        factories: vec![kp_with(named)],
+    Input::ProjectsStated {
+        projects: vec![kp_with(named)],
     }
 }
 
-fn kp_with(named: &[&str]) -> HubFactory {
-    HubFactory {
+fn kp_with(named: &[&str]) -> HubProject {
+    HubProject {
         name: kp(),
         aliases: BTreeSet::new(),
         directory: Some("/git/kp".into()),
@@ -1096,16 +1096,16 @@ fn a_clone_comes_from_the_real_url_or_the_form_of_the_other_clones_or_over_ssh()
                 ..clone(&path, PLATFORM)
             }
         });
-        let other = HubFactory {
-            name: "other".parse().expect("a factory name"),
+        let other = HubProject {
+            name: "other".parse().expect("a project name"),
             aliases: BTreeSet::new(),
             directory: Some("/git/other".into()),
             repositories: BTreeSet::new(),
             default_repositories: BTreeSet::new(),
         };
         let mut hub = hub(vec![], &[], vec![]);
-        let factories = vec![kp_with(&[named]), other];
-        hears(&mut hub, Input::FactoriesStated { factories });
+        let projects = vec![kp_with(&[named]), other];
+        hears(&mut hub, Input::ProjectsStated { projects });
         hears(
             &mut hub,
             Input::Found {
@@ -1215,7 +1215,7 @@ fn a_clone_that_is_not_made_refuses_the_workspaces_that_wait_for_it() {
         refused,
         [refusal(ID, not_cloned.clone()), refusal(second, not_cloned)]
     );
-    assert_eq!(hub.of_factory(&kp()).count(), 0);
+    assert_eq!(hub.of_project(&kp()).count(), 0);
 }
 
 #[test]
@@ -1224,7 +1224,7 @@ fn a_workspace_that_waits_for_a_clone_is_being_made_until_the_clone_failed() {
     let while_cloning = hub.left_in(&kp());
     hears(&mut hub, docs_cloned(Err(key_refused())));
 
-    assert_eq!(while_cloning, Err(LeftInError::BeingMade { factory: kp() }));
+    assert_eq!(while_cloning, Err(LeftInError::BeingMade { project: kp() }));
     assert_eq!(hub.left_in(&kp()), Ok(BTreeSet::new()));
 }
 
@@ -1258,20 +1258,20 @@ fn a_workspace_that_waited_for_a_clone_is_looked_at_anew() {
     let main = || docs_cloned(Ok(Some(branch("main"))));
 
     let mut gone = hub_that_clones_the_docs();
-    hears(&mut gone, Input::FactoriesStated { factories: vec![] });
+    hears(&mut gone, Input::ProjectsStated { projects: vec![] });
     assert_eq!(
         hears(&mut gone, main()),
         [refusal(
             ID,
-            StartWorkspaceError::NoFactory { factory: kp() }
+            StartWorkspaceError::NoProject { project: kp() }
         )]
     );
 
     let mut moved = hub_that_clones_the_docs();
     hears(
         &mut moved,
-        Input::FactoriesStated {
-            factories: vec![HubFactory {
+        Input::ProjectsStated {
+            projects: vec![HubProject {
                 name: kp(),
                 aliases: BTreeSet::new(),
                 directory: Some("/work".into()),
@@ -1292,9 +1292,9 @@ fn a_workspace_that_waited_for_a_clone_is_looked_at_anew() {
         hears(&mut moved, main()),
         [refusal(
             ID,
-            StartWorkspaceError::NotOfFactory {
+            StartWorkspaceError::NotOfProject {
                 repository: repository(DOCS),
-                factory: kp(),
+                project: kp(),
             }
         )],
         "neither named nor below the new directory"
@@ -1538,8 +1538,8 @@ fn a_workspace_takes_the_default_set_when_no_repository_is_named() {
         let mut hub = hub(vec![], &[], vec![clone("/git/kp/main", PLATFORM), docs]);
         hears(
             &mut hub,
-            Input::FactoriesStated {
-                factories: vec![HubFactory {
+            Input::ProjectsStated {
+                projects: vec![HubProject {
                     name: kp(),
                     aliases: BTreeSet::new(),
                     directory: Some("/git/kp".into()),
@@ -1574,8 +1574,8 @@ fn a_repository_that_is_in_the_default_set_alone_is_cloned_from_the_url_there() 
     let port = "ssh://git@github.com:2222/acme/docs.git";
     hears(
         &mut hub,
-        Input::FactoriesStated {
-            factories: vec![HubFactory {
+        Input::ProjectsStated {
+            projects: vec![HubProject {
                 name: kp(),
                 aliases: BTreeSet::new(),
                 directory: Some("/git/kp".into()),
@@ -1597,7 +1597,7 @@ fn a_repository_that_is_in_the_default_set_alone_is_cloned_from_the_url_there() 
 /// What `/git/kp/main` has for whoever asks for a proposal.
 fn thinking_of(input: &str) -> ProposeWorkspace {
     ProposeWorkspace {
-        factory: kp(),
+        project: kp(),
         folders: vec![],
         input: input.into(),
         name: None,
@@ -1793,7 +1793,7 @@ fn what_was_taken_since_it_was_proposed_is_refused_and_nothing_is_kept() {
         path: "/git/kp/login".into(),
     };
     assert_eq!(with_the_directory, Err(path_taken));
-    assert_eq!(hub.of_factory(&kp()).count(), 0);
+    assert_eq!(hub.of_project(&kp()).count(), 0);
 }
 
 #[test]
@@ -1876,7 +1876,7 @@ fn a_branch_that_git_has_checked_out_anywhere_is_not_checked_out_once_more() {
         vec![clone("/git/kp/main", PLATFORM), clone(docs, DOCS)],
     );
     let both = ["main", "feat/away"];
-    // Of the two repositories that have the branch, one has it checked out, and that in no factory.
+    // Of the two repositories that have the branch, one has it checked out, and that in no project.
     let taken = Taken {
         checked_out: [(
             docs.into(),
@@ -2113,7 +2113,7 @@ fn the_branches_of_a_folder_of_a_release_start_from_its_branch() {
     let mut hub = hub_with_a_clone();
     let mut listed = |folder: &str, branches: &[&str]| {
         let request = Request::ListBranches(ListBranches {
-            factory: kp(),
+            project: kp(),
             folders: vec![FolderName::new(folder).expect("a folder")],
         });
         hears(&mut hub, Input::Asked { id: ID, request });

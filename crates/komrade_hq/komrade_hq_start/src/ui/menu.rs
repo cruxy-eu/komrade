@@ -17,7 +17,7 @@ const LINES_HEIGHT: f32 = 300.;
 /// Over the dialog, which is over the window.
 const PRIORITY: usize = 2;
 
-/// The letter that marks a factory.
+/// The letter that marks a project.
 pub(super) fn mark(letter: String, theme: &Theme) -> Div {
     div()
         .size(px(18.))
@@ -46,7 +46,7 @@ pub(super) fn under(
     // One that is wider than its control stays within the dialog.
     let list = match of {
         MenuOf::Folder => list.right_0(),
-        MenuOf::Factory | MenuOf::Base | MenuOf::Session => list.left_0(),
+        MenuOf::Project | MenuOf::Base | MenuOf::Session => list.left_0(),
     };
     Some(on_top(list.w_full().min_w(px(240.))))
 }
@@ -141,7 +141,7 @@ fn line(at: usize, line: &MenuLine, of: MenuOf, theme: &Theme, run: &Run) -> Sta
             .flat_map(char::to_uppercase)
             .collect()
     };
-    let marks = of == MenuOf::Factory;
+    let marks = of == MenuOf::Project;
     div()
         .id(("line", at))
         .h(px(LINE_HEIGHT))
@@ -165,7 +165,7 @@ fn line(at: usize, line: &MenuLine, of: MenuOf, theme: &Theme, run: &Run) -> Sta
             div()
                 .min_w_0()
                 .truncate()
-                // The name of a factory stays whole, and of its repositories there is as much as fits.
+                // The name of a project stays whole, and of its repositories there is as much as fits.
                 .when(marks, |this| this.flex_none())
                 .when(line.is_name, |this| {
                     this.font_family(theme.mono.clone())

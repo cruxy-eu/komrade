@@ -1,7 +1,7 @@
 //! The machines that this one is paired with, over the mesh: what the fleet says of them, and the contract that pairs.
 //!
 //! Trust goes one way: adding a machine lets the one that adds reach the one that is added, and not the other way.
-//! The machines here are not in the fleet directory, so none of them is the hub of a factory.
+//! The machines here are not in the fleet directory, so none of them is the hub of a project.
 
 use std::fmt;
 use std::time::Duration;

@@ -4,14 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
-use komrade_kernel::{Address, FactoryName, MachineName, WorkspaceAddress, WorkspaceName};
+use komrade_kernel::{Address, MachineName, ProjectName, WorkspaceAddress, WorkspaceName};
 use komrade_workspaces::{
-    AdoptError, Answer, BranchNaming, Consent, End, EndWorkspaceError, EnrollError,
-    FactoryUnavailable, FoundCheckouts, FoundWorktree, HubFactory, IfWorkIsLost, Input,
-    KeptWorkspaces, LeftInError, Output, Placement, Premises, RemoveWorktreeError, Request,
-    RequestId, ToGiveUp, Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir,
-    WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
-    WorktreeToRemove,
+    AdoptError, Answer, BranchNaming, Consent, End, EndWorkspaceError, EnrollError, FoundCheckouts,
+    FoundWorktree, HubProject, IfWorkIsLost, Input, KeptWorkspaces, LeftInError, Output, Placement,
+    Premises, ProjectUnavailable, RemoveWorktreeError, Request, RequestId, ToGiveUp, Unfinished,
+    WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError,
+    Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToRemove,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -35,8 +34,8 @@ impl Hears for Workspaces {
     }
 }
 
-fn name(text: &str) -> FactoryName {
-    FactoryName::new(text).expect("a factory name")
+fn name(text: &str) -> ProjectName {
+    ProjectName::new(text).expect("a project name")
 }
 
 fn laptop() -> MachineName {
@@ -80,24 +79,24 @@ fn workspace(address: &str, directory: &str, branch: &str) -> Workspace {
     }
 }
 
-/// The hub has the factories `named`, each in its directory.
+/// The hub has the projects `named`, each in its directory.
 fn stated(named: &[(&str, &str)]) -> Input {
-    let factories = named
+    let projects = named
         .iter()
-        .map(|(factory, directory)| HubFactory {
-            name: name(factory),
+        .map(|(project, directory)| HubProject {
+            name: name(project),
             aliases: BTreeSet::new(),
             directory: Some(directory.into()),
             repositories: BTreeSet::new(),
             default_repositories: BTreeSet::new(),
         })
         .collect();
-    Input::FactoriesStated { factories }
+    Input::ProjectsStated { projects }
 }
 
-fn loaded(factory: &str, kept: KeptWorkspaces) -> Input {
+fn loaded(project: &str, kept: KeptWorkspaces) -> Input {
     Input::Loaded {
-        factory: name(factory),
+        project: name(project),
         loaded: Ok(kept),
     }
 }
@@ -119,7 +118,7 @@ fn found_in(directory: &str, worktrees: Vec<FoundWorktree>) -> Input {
 fn search(directory: &str) -> Output {
     Output::Search {
         directory: directory.into(),
-        factories: vec![directory.into()],
+        projects: vec![directory.into()],
     }
 }
 
@@ -177,7 +176,7 @@ fn a_discovered_worktree_is_a_workspace_once_it_was_adopted_and_kept() {
 
     let before = discovered(&hub);
     let saving = hub.hears(adopt(1, "/git/kp/0.19/feat_authz", None));
-    let while_saving = hub.of_factory(&name("kp")).count();
+    let while_saving = hub.of_project(&name("kp")).count();
     let kept = hub.hears(Input::Saved { id, saved: Ok(()) });
     let enrolled = hub.hears(Input::Enrolled {
         id,
@@ -219,7 +218,7 @@ fn a_discovered_worktree_is_a_workspace_once_it_was_adopted_and_kept() {
             answer: Answer::Adopted(Ok(authz.clone()))
         }]
     );
-    assert_eq!(hub.of_factory(&name("kp")).collect::<Vec<_>>(), [&authz]);
+    assert_eq!(hub.of_project(&name("kp")).collect::<Vec<_>>(), [&authz]);
     assert_eq!(discovered(&hub), []);
 }
 
@@ -348,7 +347,7 @@ fn what_cannot_be_adopted_is_refused_and_says_why() {
 
     assert_eq!(
         refused(&mut hub, "/git/notes", None),
-        AdoptError::NoFactory {
+        AdoptError::NoProject {
             path: "/git/notes".into()
         }
     );
@@ -381,7 +380,7 @@ fn what_cannot_be_adopted_is_refused_and_says_why() {
 }
 
 #[test]
-fn a_worktree_is_of_the_factory_with_the_deepest_directory_around_it() {
+fn a_worktree_is_of_the_project_with_the_deepest_directory_around_it() {
     let mut hub = hub(
         KeptWorkspaces::default(),
         vec![worktree("/git/kp/docs/main", "main")],
@@ -409,7 +408,7 @@ fn no_name_is_handed_out_before_what_was_kept_is_known() {
     hub.hears(found(vec![worktree("/git/kp/main", "main")]));
     let early = refused(&mut hub, "/git/kp/main", None);
     hub.hears(Input::Loaded {
-        factory: name("kp"),
+        project: name("kp"),
         loaded: Err(lost.clone()),
     });
     let unavailable = refused(&mut hub, "/git/kp/main", None);
@@ -418,7 +417,7 @@ fn no_name_is_handed_out_before_what_was_kept_is_known() {
         asked_for,
         [
             Output::Load {
-                factory: name("kp")
+                project: name("kp")
             },
             search("/git/kp"),
         ]
@@ -426,14 +425,14 @@ fn no_name_is_handed_out_before_what_was_kept_is_known() {
     assert_eq!(
         early,
         AdoptError::NotLoaded {
-            factory: name("kp")
+            project: name("kp")
         }
     );
     assert_eq!(
         unavailable,
         AdoptError::Unavailable {
-            factory: name("kp"),
-            error: FactoryUnavailable::NotKept { error: lost },
+            project: name("kp"),
+            error: ProjectUnavailable::NotKept { error: lost },
         }
     );
 }
@@ -491,8 +490,8 @@ fn a_worktree_that_cannot_be_read_is_not_said_to_be_missing() {
     assert_eq!(
         missing,
         AdoptError::Unavailable {
-            factory: name("kp"),
-            error: FactoryUnavailable::NotSearched {
+            project: name("kp"),
+            error: ProjectUnavailable::NotSearched {
                 path: "/git/kp".into(),
                 reason: reason.clone(),
             },
@@ -534,7 +533,7 @@ fn a_workspace_that_is_not_kept_is_refused_and_the_next_request_goes_on() {
 }
 
 #[test]
-fn the_directory_of_a_factory_may_be_a_worktree_itself() {
+fn the_directory_of_a_project_may_be_a_worktree_itself() {
     let mut hub = hub(KeptWorkspaces::default(), vec![worktree("/git/kp", "main")]);
 
     let saving = hub.hears(adopt(1, "/git/kp", Some("main")));
@@ -700,7 +699,7 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
             ],
         ]
     );
-    assert_eq!(hub.of_factory(&name("kp")).count(), 0);
+    assert_eq!(hub.of_project(&name("kp")).count(), 0);
     assert_eq!(discovered(&hub), []);
     hub.hears(found(vec![worktree(AUTHZ, "feat/again")]));
     assert_eq!(
@@ -747,7 +746,7 @@ fn an_archived_workspace_loses_its_worktrees_and_stays_at_its_hub() {
             ended(Ok(archived.clone())),
         ]
     );
-    assert_eq!(hub.of_factory(&name("kp")).collect::<Vec<_>>(), [&archived]);
+    assert_eq!(hub.of_project(&name("kp")).collect::<Vec<_>>(), [&archived]);
 }
 
 #[test]
@@ -756,7 +755,7 @@ fn a_workspace_with_work_that_is_nowhere_else_stays_as_it_was_unless_told_to_los
 
     hub.hears(end(End::Remove, Consent::default()));
     let refused = hub.hears(work_read(2));
-    let unchanged = hub.of_factory(&name("kp")).cloned().collect::<Vec<_>>();
+    let unchanged = hub.of_project(&name("kp")).cloned().collect::<Vec<_>>();
     hub.hears(end(End::Remove, to_lose_authz()));
     let forced = hub.hears(work_read(2));
 
@@ -803,7 +802,7 @@ fn a_workspace_whose_worktree_stays_stays_too_and_asking_again_goes_on() {
         id: END,
         saved: Ok(()),
     });
-    let kept = hub.of_factory(&name("kp")).cloned().collect::<Vec<_>>();
+    let kept = hub.of_project(&name("kp")).cloned().collect::<Vec<_>>();
     hub.hears(end(End::Remove, to_lose_authz()));
     let again = hub.hears(work_read(1));
 
@@ -974,7 +973,7 @@ fn a_search_that_is_asked_for_while_one_runs_is_done_after_it_and_once() {
 }
 
 #[test]
-fn a_directory_that_is_slow_holds_up_no_other_factory() {
+fn a_directory_that_is_slow_holds_up_no_other_project() {
     let mut hub = Workspaces::new(laptop(), BranchNaming::default());
     let gmq = "/git/gmq/main";
 
@@ -991,7 +990,7 @@ fn a_directory_that_is_slow_holds_up_no_other_factory() {
 
     let of_both = Output::Search {
         directory: "/git/kp".into(),
-        factories: vec!["/git/kp".into(), "/git/kp/docs".into()],
+        projects: vec!["/git/kp".into(), "/git/kp/docs".into()],
     };
     assert_eq!(asked_for[3..], [search("/git/gmq"), of_both]);
     assert_eq!(slow, []);
@@ -1003,7 +1002,7 @@ fn a_directory_that_is_slow_holds_up_no_other_factory() {
 }
 
 #[test]
-fn a_hub_with_no_factory_searches_nothing_and_one_that_lost_its_factory_answers_who_waited() {
+fn a_hub_with_no_project_searches_nothing_and_one_that_lost_its_project_answers_who_waited() {
     let mut hub = Workspaces::new(laptop(), BranchNaming::default());
     let none = hub.hears(stated(&[]));
     let due = hub.hears(Input::SearchDue);
@@ -1018,7 +1017,7 @@ fn a_hub_with_no_factory_searches_nothing_and_one_that_lost_its_factory_answers_
         gone,
         [Output::Answer {
             id: RequestId::new(1),
-            answer: Answer::Adopted(Err(AdoptError::NoFactory {
+            answer: Answer::Adopted(Err(AdoptError::NoProject {
                 path: "/git/kp/main".into()
             })),
         }]
@@ -1026,7 +1025,7 @@ fn a_hub_with_no_factory_searches_nothing_and_one_that_lost_its_factory_answers_
 }
 
 #[test]
-fn what_is_left_in_a_factory_is_each_workspace_that_is_not_archived() {
+fn what_is_left_in_a_project_is_each_workspace_that_is_not_archived() {
     let kp = name("kp");
     let archived = Workspace {
         archived_at: Some(now()),
@@ -1059,7 +1058,7 @@ fn what_is_left_in_a_factory_is_each_workspace_that_is_not_archived() {
 fn what_is_left_is_not_known_before_it_was_read_and_while_a_workspace_is_being_made() {
     let kp = name("kp");
     let not_loaded = Err(LeftInError::NotLoaded {
-        factory: kp.clone(),
+        project: kp.clone(),
     });
     let lost = WorkspaceStoreError {
         reason: "the disk is broken".into(),
@@ -1070,7 +1069,7 @@ fn what_is_left_is_not_known_before_it_was_read_and_while_a_workspace_is_being_m
     reading.hears(stated(&[("kp", "/git/kp")]));
     let while_reading = reading.left_in(&kp);
     reading.hears(Input::Loaded {
-        factory: kp.clone(),
+        project: kp.clone(),
         loaded: Err(lost.clone()),
     });
     let unread = reading.left_in(&kp);
@@ -1085,12 +1084,12 @@ fn what_is_left_is_not_known_before_it_was_read_and_while_a_workspace_is_being_m
     assert_eq!(
         unread,
         Err(LeftInError::Unavailable {
-            factory: kp.clone(),
+            project: kp.clone(),
             error: lost,
         })
     );
     assert_eq!(
         adopting.left_in(&kp),
-        Err(LeftInError::BeingMade { factory: kp })
+        Err(LeftInError::BeingMade { project: kp })
     );
 }

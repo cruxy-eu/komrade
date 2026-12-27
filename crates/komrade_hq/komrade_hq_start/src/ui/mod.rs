@@ -17,7 +17,7 @@ use gpui_component::input::{InputEvent, InputState};
 use komrade_hq_theme::{Icon, Theme};
 
 use crate::state::{Field, StartCommand};
-use crate::view::{FormView, NoFactoryView, StartView};
+use crate::view::{FormView, NoProjectView, StartView};
 
 /// The width of the dialog of the mockup.
 pub const WIDTH: f32 = 560.;
@@ -129,7 +129,7 @@ impl StartPane {
             Field::Name => Some(&self.name),
             Field::Branch => Some(&self.branch),
             Field::Command => Some(&self.command),
-            Field::Factory
+            Field::Project
             | Field::Folder
             | Field::Repository { .. }
             | Field::Base
@@ -174,7 +174,7 @@ impl StartPane {
     /// Has the half of the dialog in sight that `field` is in.
     fn scroll_to(&self, field: Field) {
         match field {
-            Field::Factory
+            Field::Project
             | Field::Folder
             | Field::Repository { .. }
             | Field::Base
@@ -188,11 +188,11 @@ impl StartPane {
     /// The dialog, `width` wide.
     pub fn dialog(&self, view: &StartView, width: Pixels, theme: &Theme, run: &Run) -> AnyElement {
         let rest = match view {
-            StartView::Reading => said("The factories are being read.", theme),
+            StartView::Reading => said("The projects are being read.", theme),
             StartView::Unavailable { reason } => {
-                said("It is not known which factories there are", theme).child(under(reason, theme))
+                said("It is not known which projects there are", theme).child(under(reason, theme))
             }
-            StartView::NoFactory(view) => no_factory(*view, theme, run),
+            StartView::NoProject(view) => no_project(*view, theme, run),
             StartView::Form(form) => self.form(form, theme, run),
         };
         let bright = theme.text;
@@ -258,7 +258,7 @@ fn under(words: &str, theme: &Theme) -> Div {
     div().text_color(theme.muted).child(words.to_owned())
 }
 
-fn no_factory(view: NoFactoryView, theme: &Theme, run: &Run) -> Div {
+fn no_project(view: NoProjectView, theme: &Theme, run: &Run) -> Div {
     let hover = theme.hover;
     div()
         .flex()

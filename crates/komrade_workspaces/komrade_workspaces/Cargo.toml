@@ -5,7 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "Workspaces, sans-IO: the workspaces of the factories of a hub, and the worktrees that a machine discovers"
+description = "Workspaces, sans-IO: the workspaces of the projects of a hub, and the worktrees that a machine discovers"
 
 [features]
 memory = []

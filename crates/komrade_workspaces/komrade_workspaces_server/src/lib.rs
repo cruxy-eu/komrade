@@ -5,15 +5,15 @@
 //! and its end is the next input. So a clone that takes minutes holds up no other request, and nothing holds up a
 //! snapshot.
 //!
-//! It starts with the factories that this daemon is the hub of, and is told all of them again when one is another one
-//! ([`WorkspacesServer::state_factories`]).
+//! It starts with the projects that this daemon is the hub of, and is told all of them again when one is another one
+//! ([`WorkspacesServer::state_projects`]).
 //! It searches their directories when the state machine says so, and tells it every few minutes that a search is due.
 //! The worktrees of a workspace go once its [`Occupants`] say that nothing komrade runs there does any more.
 //! Before it refuses to lose commits that are on no remote, it asks its [`Merges`] whether their branch was merged.
 //! What was cut off before the daemon started is finished after the first, once for each workspace, and how that went
 //! is logged.
 //!
-//! It measures the [build directories](BuildDirectories) of the worktrees in a factory while a client follows them,
+//! It measures the [build directories](BuildDirectories) of the worktrees in a project while a client follows them,
 //! one worktree after another, and cleans those of one when a client asks: neither holds up a request.
 //!
 //! Each time the tree is another one, it publishes what is, each part under the next revision, before the request that
@@ -47,14 +47,13 @@ use komrade_control_server::{
     FeatureServer, Publisher, Reply, SnapshotError, SnapshotResult, SubjectPublisher,
     SubjectServer, SubjectSnapshotError, SubjectSnapshotResult,
 };
-use komrade_kernel::{FactoryName, MachineName, WorkspaceAddress};
+use komrade_kernel::{MachineName, ProjectName, WorkspaceAddress};
 use komrade_workspaces::{
     Answer, BranchAt, BranchNaming, BuildDirectoriesError, Checkouts, Claimed, Cleaned,
-    EnrollError, HubFactory, IfOneFails, Input, LeftInError, MadeWorktree, MergedAt, Merges,
-    Occupants, Output, OutsideFactories, ReadOccupantsError, ReadWorktreeError,
-    RemoveWorktreeError, Request, RequestId, TakeBackError, VacateError, WorkAt, WorkspaceStore,
-    WorkspaceStores, Workspaces, WorkspacesEvent, WorktreeToMake, WorktreeToRemove,
-    WorktreesNotMade,
+    EnrollError, HubProject, IfOneFails, Input, LeftInError, MadeWorktree, MergedAt, Merges,
+    Occupants, Output, OutsideProjects, ReadOccupantsError, ReadWorktreeError, RemoveWorktreeError,
+    Request, RequestId, TakeBackError, VacateError, WorkAt, WorkspaceStore, WorkspaceStores,
+    Workspaces, WorkspacesEvent, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
 };
 use komrade_workspaces_api::{
     AdoptWorktree, BuildDirectories, BuildDirectoriesIn, BuildDirectory, BuildSizes,
@@ -84,7 +83,7 @@ pub trait WorkspacesContext: Send + Sync + 'static {
     /// How the branch of a new workspace is named after its prompt.
     fn branch_naming(&self) -> BranchNaming;
 
-    /// How long after the worktrees in no factory were looked for they are looked for again, while somebody follows the
+    /// How long after the worktrees in no project were looked for they are looked for again, while somebody follows the
     /// tree. It leaves with `[projects]`.
     fn search_outside_every(&self) -> Duration {
         SEARCH_OUTSIDE_EVERY
@@ -110,7 +109,7 @@ pub trait WorkspacesContext: Send + Sync + 'static {
 /// A search of twenty checkouts takes milliseconds, and one of a hundred and fifty a second.
 const SEARCH_EVERY: Duration = Duration::from_mins(5);
 
-/// Whoever looks at the tree sees a worktree that was made by hand in no factory this soon.
+/// Whoever looks at the tree sees a worktree that was made by hand in no project this soon.
 const SEARCH_OUTSIDE_EVERY: Duration = Duration::from_secs(10);
 
 /// A terminal ends in milliseconds. One request is carried out at a time, so a tmux that hangs would hold up them all.
@@ -128,7 +127,7 @@ pub struct WorkspacesServer {
     followed: Arc<FollowedTree>,
 }
 
-/// Whether somebody follows the tree, or what is made of it. The worktrees in no factory are looked for only then, and
+/// Whether somebody follows the tree, or what is made of it. The worktrees in no project are looked for only then, and
 /// more often for the tree itself.
 #[derive(Default)]
 struct FollowedTree {
@@ -161,24 +160,24 @@ impl WorkspacesEvents {
 enum Message {
     Operation(Box<WorkspacesOperation>, oneshot::Sender<Reply>),
     Snapshot(oneshot::Sender<Snapshot<Tree>>),
-    FactoriesStated(Vec<HubFactory>),
-    FactoryRemoved(FactoryName),
+    ProjectsStated(Vec<HubProject>),
+    ProjectRemoved(ProjectName),
     SearchDue,
     /// Somebody began to follow the tree.
     LookedAt,
     /// Somebody else says that a search is due, also when one runs. Nothing is measured for it.
     SearchNow,
-    /// The same of the worktrees in no factory alone.
+    /// The same of the worktrees in no project alone.
     SearchOutsideDue,
     SearchOutsideNow,
-    /// Whether anybody follows the build directories of a factory.
-    SizesFollowed(Option<FactoryName>, Followed),
+    /// Whether anybody follows the build directories of a project.
+    SizesFollowed(Option<ProjectName>, Followed),
     Sizes(
-        Option<FactoryName>,
+        Option<ProjectName>,
         oneshot::Sender<Option<Snapshot<BuildSizes>>>,
     ),
     LeftIn(
-        FactoryName,
+        ProjectName,
         oneshot::Sender<Result<BTreeSet<WorkspaceAddress>, LeftInError>>,
     ),
     Claimed(oneshot::Sender<Claimed>),
@@ -196,7 +195,7 @@ enum Done {
     ),
 }
 
-/// Tells the task that a search is due, for as long as somebody holds the workspaces: of the factories, and of what is in
+/// Tells the task that a search is due, for as long as somebody holds the workspaces: of the projects, and of what is in
 /// none while somebody looks.
 struct Searches {
     messages: mpsc::WeakUnboundedSender<Message>,
@@ -214,7 +213,7 @@ impl Controller for Searches {
     }
 }
 
-/// Tells the task that a search of the worktrees in no factory is due, while somebody follows the tree.
+/// Tells the task that a search of the worktrees in no project is due, while somebody follows the tree.
 struct SearchesOutside {
     messages: mpsc::WeakUnboundedSender<Message>,
     followed: Arc<FollowedTree>,
@@ -232,9 +231,9 @@ impl Controller for SearchesOutside {
 
 impl WorkspacesServer {
     /// Starts the task that owns the workspaces over `context`, on the runtime that the caller runs on, for
-    /// `this_machine`, the hub of `factories`: every one, because the first tree that is stated has these alone.
+    /// `this_machine`, the hub of `projects`: every one, because the first tree that is stated has these alone.
     ///
-    /// The `occupants`, the `merges` and what is `outside` the factories are not in the context, because other features
+    /// The `occupants`, the `merges` and what is `outside` the projects are not in the context, because other features
     /// fill them.
     ///
     /// The snapshots of its live state name `run_id`, the run of the daemon.
@@ -243,9 +242,9 @@ impl WorkspacesServer {
         context: C,
         occupants: impl Occupants + 'static,
         merges: impl Merges + 'static,
-        outside: impl OutsideFactories + 'static,
+        outside: impl OutsideProjects + 'static,
         this_machine: MachineName,
-        factories: Vec<HubFactory>,
+        projects: Vec<HubProject>,
         run_id: RunId,
     ) -> (Self, WorkspacesEvents) {
         let (messages, inbox) = mpsc::unbounded_channel();
@@ -284,7 +283,7 @@ impl WorkspacesServer {
             revision: Revision::INITIAL,
             next_request: 0,
         };
-        tokio::spawn(task.run(factories, inbox));
+        tokio::spawn(task.run(projects, inbox));
         (
             Self {
                 messages,
@@ -312,19 +311,19 @@ impl WorkspacesServer {
         }
     }
 
-    /// The workspaces that are left in `factory`, by its own name: see [`Workspaces::left_in`]. `None` when the
+    /// The workspaces that are left in `project`, by its own name: see [`Workspaces::left_in`]. `None` when the
     /// workspaces do not run.
     pub async fn left_in(
         &self,
-        factory: &FactoryName,
+        project: &ProjectName,
     ) -> Option<Result<BTreeSet<WorkspaceAddress>, LeftInError>> {
         let (answer, answered) = oneshot::channel();
-        let asked = Message::LeftIn(factory.clone(), answer);
+        let asked = Message::LeftIn(project.clone(), answer);
         self.messages.send(asked).ok()?;
         answered.await.ok()
     }
 
-    /// What on this machine is a workspace's or a factory's now: see [`Workspaces::claimed`]. `None` when the workspaces
+    /// What on this machine is a workspace's or a project's now: see [`Workspaces::claimed`]. `None` when the workspaces
     /// do not run.
     pub async fn claimed(&self) -> Option<Claimed> {
         let (answer, answered) = oneshot::channel();
@@ -332,20 +331,20 @@ impl WorkspacesServer {
         answered.await.ok()
     }
 
-    /// This daemon is the hub of `factories` now, and of no other. The worktrees of one that is not among them, and
+    /// This daemon is the hub of `projects` now, and of no other. The worktrees of one that is not among them, and
     /// what was kept of it, stay as they are.
-    pub fn state_factories(&self, factories: Vec<HubFactory>) {
+    pub fn state_projects(&self, projects: Vec<HubProject>) {
         // The task is gone when it failed, which it logged, and every operation says so.
-        let _ = self.messages.send(Message::FactoriesStated(factories));
+        let _ = self.messages.send(Message::ProjectsStated(projects));
     }
 
-    /// Searches the factories now, and not when the next search is due: a worktree may have come or gone. A search that
+    /// Searches the projects now, and not when the next search is due: a worktree may have come or gone. A search that
     /// runs may have passed it, and is done again.
     pub fn search_now(&self) {
         let _ = self.messages.send(Message::SearchNow);
     }
 
-    /// Looks for the worktrees in no factory now, as [`search_now`](Self::search_now) does for the others, while somebody
+    /// Looks for the worktrees in no project now, as [`search_now`](Self::search_now) does for the others, while somebody
     /// looks at them. Whoever begins to has them looked for anyway.
     pub fn search_outside_now(&self) {
         if self.followed.is_looked_at() {
@@ -353,7 +352,7 @@ impl WorkspacesServer {
         }
     }
 
-    /// So many follow the rows that are made of the tree, who do not follow the tree itself. The worktrees in no factory
+    /// So many follow the rows that are made of the tree, who do not follow the tree itself. The worktrees in no project
     /// are looked for as the first of them begins.
     pub fn followed_elsewhere(&self, followers: usize) {
         let is_followed = &self.followed.is_followed_elsewhere;
@@ -365,20 +364,20 @@ impl WorkspacesServer {
 }
 
 impl WorkspacesServer {
-    /// `factory` was removed from the fleet, after [`left_in`](Self::left_in) said that nothing is left in it. The
+    /// `project` was removed from the fleet, after [`left_in`](Self::left_in) said that nothing is left in it. The
     /// clones that were workspaces of it are forgotten as those, and stay on their disk as they are.
-    pub fn factory_removed(&self, factory: FactoryName) {
-        let _ = self.messages.send(Message::FactoryRemoved(factory));
+    pub fn project_removed(&self, project: ProjectName) {
+        let _ = self.messages.send(Message::ProjectRemoved(project));
     }
 }
 
-/// The build directories of each factory, and of what is in none, measured while somebody follows them.
+/// The build directories of each project, and of what is in none, measured while somebody follows them.
 impl SubjectServer for WorkspacesServer {
     type Subject = BuildDirectories;
 
     async fn snapshot(&self, name: &BuildDirectoriesIn) -> SubjectSnapshotResult<BuildSizes> {
         let (answer, answered) = oneshot::channel();
-        let asked = Message::Sizes(name.factory.clone(), answer);
+        let asked = Message::Sizes(name.project.clone(), answer);
         if self.messages.send(asked).is_err() {
             return Err(SubjectSnapshotError::Unavailable.into());
         }
@@ -394,7 +393,7 @@ impl SubjectServer for WorkspacesServer {
     }
 
     fn followers_changed(&self, name: &BuildDirectoriesIn, followers: usize) {
-        let followed = Message::SizesFollowed(name.factory.clone(), Followed::by(followers));
+        let followed = Message::SizesFollowed(name.project.clone(), Followed::by(followers));
         let _ = self.messages.send(followed);
     }
 }
@@ -473,19 +472,15 @@ where
     C: WorkspacesContext,
     O: Occupants + 'static,
     M: Merges + 'static,
-    W: OutsideFactories + 'static,
+    W: OutsideProjects + 'static,
 {
-    /// Starts with `factories`, then takes one message or the end of one piece of work at a time until every handle is
+    /// Starts with `projects`, then takes one message or the end of one piece of work at a time until every handle is
     /// gone. The live state closes with it, also when it breaks off.
-    async fn run(
-        mut self,
-        factories: Vec<HubFactory>,
-        mut inbox: mpsc::UnboundedReceiver<Message>,
-    ) {
+    async fn run(mut self, projects: Vec<HubProject>, mut inbox: mpsc::UnboundedReceiver<Message>) {
         let _closing = self.publisher.close_on_drop();
         let sizes = Arc::clone(&self.sizes_publisher);
         let _closing_sizes = sizes.close_on_drop();
-        self.take(Input::FactoriesStated { factories });
+        self.take(Input::ProjectsStated { projects });
         loop {
             tokio::select! {
                 message = inbox.recv() => match message {
@@ -515,13 +510,13 @@ where
                 }
                 Asked::Clean { path } => self.clean(path, reply),
             },
-            Message::FactoryRemoved(factory) => self.take(Input::FactoryRemoved { factory }),
-            Message::SizesFollowed(factory, followed) => {
-                self.sizes.followed(&factory, followed);
+            Message::ProjectRemoved(project) => self.take(Input::ProjectRemoved { project }),
+            Message::SizesFollowed(project, followed) => {
+                self.sizes.followed(&project, followed);
                 self.measure_next();
             }
-            Message::Sizes(factory, answer) => {
-                let _ = answer.send(self.sizes.snapshot(&factory, self.run));
+            Message::Sizes(project, answer) => {
+                let _ = answer.send(self.sizes.snapshot(&project, self.run));
             }
             Message::Snapshot(answer) => {
                 let _ = answer.send(Snapshot {
@@ -530,7 +525,7 @@ where
                     state: self.published.clone(),
                 });
             }
-            Message::FactoriesStated(factories) => self.take(Input::FactoriesStated { factories }),
+            Message::ProjectsStated(projects) => self.take(Input::ProjectsStated { projects }),
             Message::SearchDue => {
                 self.take(Input::SearchDue);
                 self.sizes.measure_again();
@@ -540,9 +535,9 @@ where
             Message::SearchNow => self.take(Input::SearchNow),
             Message::SearchOutsideDue => self.take(Input::OutsideDue),
             Message::SearchOutsideNow => self.take(Input::OutsideNow),
-            Message::LeftIn(factory, answer) => {
+            Message::LeftIn(project, answer) => {
                 // Whoever asked and went away takes no answer.
-                let _ = answer.send(self.workspaces.left_in(&factory));
+                let _ = answer.send(self.workspaces.left_in(&project));
             }
             Message::Claimed(answer) => {
                 let _ = answer.send(self.workspaces.claimed());
@@ -577,9 +572,9 @@ where
 
     /// Cleans the build directories of the worktree at `path`, when the tree has it.
     fn clean(&mut self, path: PathBuf, reply: oneshot::Sender<Reply>) {
-        let mut factories = self.published.factories.iter();
+        let mut projects = self.published.projects.iter();
         let mut outside = self.published.outside.iter();
-        if !factories.any(|factory| worktrees_in(&factory.contents).contains(&path))
+        if !projects.any(|project| worktrees_in(&project.contents).contains(&path))
             && !outside.any(|it| it.worktree.path == path)
         {
             let error = CleanBuildDirectoriesError::UnknownWorktree { path };
@@ -609,8 +604,8 @@ where
     }
 
     fn publish_sizes(&self, changes: Vec<Published>) {
-        for (factory, revision, change) in changes {
-            let name = BuildDirectoriesIn { factory };
+        for (project, revision, change) in changes {
+            let name = BuildDirectoriesIn { project };
             self.sizes_publisher.publish(&name, revision, change);
         }
     }
@@ -656,18 +651,18 @@ where
     fn carry_out(&mut self, output: Output) {
         let context = Arc::clone(&self.context);
         match output {
-            Output::Load { factory } => self.spawn(async move {
-                let loaded = context.stores().workspaces().load(&factory).await;
+            Output::Load { project } => self.spawn(async move {
+                let loaded = context.stores().workspaces().load(&project).await;
                 if let Err(error) = &loaded {
-                    tracing::error!(%factory, %error, "the workspaces of the factory are not known");
+                    tracing::error!(%project, %error, "the workspaces of the project are not known");
                 }
-                Input::Loaded { factory, loaded }
+                Input::Loaded { project, loaded }
             }),
             Output::Search {
                 directory,
-                factories,
+                projects,
             } => self.spawn(async move {
-                let checkouts = context.checkouts().find(&directory, &factories).await;
+                let checkouts = context.checkouts().find(&directory, &projects).await;
                 Input::Found {
                     directory,
                     checkouts,
@@ -678,7 +673,7 @@ where
                 self.spawn(async move {
                     let found = outside.find().await;
                     if let Err(error) = &found {
-                        tracing::warn!(%error, "the worktrees in no factory stay as they were known");
+                        tracing::warn!(%error, "the worktrees in no project stay as they were known");
                     }
                     Input::OutsideFound { found }
                 });
@@ -698,16 +693,16 @@ where
                 Input::Forgotten { id, forgotten }
             }),
             Output::Drop {
-                factory,
+                project,
                 workspaces,
             } => self.spawn(async move {
                 let store = context.stores().workspaces();
                 for (workspace, directory) in &workspaces {
                     if let Err(error) = store.forget(workspace, directory).await {
-                        tracing::error!(%workspace, %error, "the workspace is there again when its factory is");
+                        tracing::error!(%workspace, %error, "the workspace is there again when its project is");
                     }
                 }
-                Input::Dropped { factory }
+                Input::Dropped { project }
             }),
             Output::ReadClone { id, path, within } => self.spawn(async move {
                 let read = context.checkouts().work_in_clone(&path, &within).await;

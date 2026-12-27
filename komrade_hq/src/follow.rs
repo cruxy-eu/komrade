@@ -110,7 +110,7 @@ pub fn start(
     Ok((Effects { sender: effects }, inputs))
 }
 
-/// How long the daemon may take to adopt a worktree or to make a workspace: it searches the directory of a factory for a
+/// How long the daemon may take to adopt a worktree or to make a workspace: it searches the directory of a project for a
 /// worktree that it does not know, and clones a repository that is not there.
 const MAKING_TIMEOUT: Duration = Duration::from_hours(1);
 

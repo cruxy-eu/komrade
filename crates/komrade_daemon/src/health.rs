@@ -158,14 +158,14 @@ mod tests {
     /// A fleet in memory, whose daemon is a real one.
     struct Fleet {
         stores: komrade_fleet::MemoryFleetStores,
-        dirs: komrade_fleet::MemoryFactoryDirs,
+        dirs: komrade_fleet::MemoryProjectDirs,
         pairing: komrade_fleet::MemoryPairing,
         health: PollingHealth,
     }
 
     impl komrade_fleet_server::FleetContext for Fleet {
         type Stores = komrade_fleet::MemoryFleetStores;
-        type Dirs = komrade_fleet::MemoryFactoryDirs;
+        type Dirs = komrade_fleet::MemoryProjectDirs;
         type Pairing = komrade_fleet::MemoryPairing;
         type Health = PollingHealth;
 
@@ -173,7 +173,7 @@ mod tests {
             &self.stores
         }
 
-        fn dirs(&self) -> &komrade_fleet::MemoryFactoryDirs {
+        fn dirs(&self) -> &komrade_fleet::MemoryProjectDirs {
             &self.dirs
         }
 
@@ -185,8 +185,8 @@ mod tests {
             &self.health
         }
 
-        fn workspaces_root(&self) -> komrade_fleet::FactoryDir {
-            komrade_fleet::FactoryDir::new("/srv/factories").unwrap()
+        fn workspaces_root(&self) -> komrade_fleet::ProjectDir {
+            komrade_fleet::ProjectDir::new("/srv/projects").unwrap()
         }
 
         fn this_machine(&self) -> komrade_kernel::MachineName {
@@ -208,7 +208,7 @@ mod tests {
         let polling = Arc::new(Polling::restore(SOON, file.clone()));
         let fleet = Fleet {
             stores: komrade_fleet::MemoryFleetStores::new(),
-            dirs: komrade_fleet::MemoryFactoryDirs::default(),
+            dirs: komrade_fleet::MemoryProjectDirs::default(),
             pairing: komrade_fleet::MemoryPairing::default(),
             health: PollingHealth::new(Arc::clone(&polling)),
         };

@@ -73,8 +73,8 @@ mod app {
         /// The same, with the change of its first row as large as a pull request gets: how the window is held to
         /// one.
         LargeFixtures,
-        /// The inbox that the state holds itself, on a machine with no factory.
-        FixturesWithoutFactory,
+        /// The inbox that the state holds itself, on a machine with no project.
+        FixturesWithoutProject,
         /// The inbox that the state holds itself, with this as what comes of adopting a worktree.
         FixturesAdopting(Adopting),
         /// The inbox that the state holds itself, with this as what comes of creating a workspace.
@@ -115,7 +115,7 @@ mod app {
         match source {
             Source::Fixtures => Ok(Feed::Fixtures),
             Source::LargeFixtures => Ok(Feed::LargeFixtures),
-            Source::FixturesWithoutFactory => Ok(Feed::FixturesWithoutFactory),
+            Source::FixturesWithoutProject => Ok(Feed::FixturesWithoutProject),
             Source::FixturesAdopting(adopting) => Ok(Feed::FixturesAdopting(adopting)),
             Source::FixturesCreating(creating) => Ok(Feed::FixturesCreating(creating)),
             Source::Daemon(configuration) => {

@@ -1,4 +1,4 @@
-//! Workspaces, sans-IO: the workspaces of the factories that this daemon is the hub of, and the worktrees that its
+//! Workspaces, sans-IO: the workspaces of the projects that this daemon is the hub of, and the worktrees that its
 //! machine found and that are none yet.
 //!
 //! `docs/specs/domains/workspaces.md` describes both.
@@ -13,11 +13,11 @@
 //! | [`ProposeWorkspace`], [`Proposal`] | What a few words may be, before anything is made: a new workspace, or one, a worktree or a branch that is there. |
 //! | [`WorkspacesEvent`] | What happened to a workspace, for the composition root to route. |
 //! | [`Tree`] | Everything that is known of them, whole: stated each time it is another one. |
-//! | [`FoundWorktree`], [`Discovered`] | A worktree on this machine, and one below the directory of a factory that no workspace has. |
+//! | [`FoundWorktree`], [`Discovered`] | A worktree on this machine, and one below the directory of a project that no workspace has. |
 //! | [`WorkspaceStore`], [`WorkspaceStores`] | Where workspaces are kept: the contract, and every store of the feature as one trait. |
 //! | [`UnreadableWorkspace`] | One whose record cannot be read: its name is taken, and nothing of it is touched. |
 //! | [`Checkouts`] | The worktrees of this machine: the contract, which finds, makes and removes them, makes and removes the clones they share, and cleans their build directories. |
-//! | [`OutsideFactories`] | The worktrees of this machine that are in no factory: the contract. It leaves with `[projects]`. |
+//! | [`OutsideProjects`] | The worktrees of this machine that are in no project: the contract. It leaves with `[projects]`. |
 //! | [`Occupants`] | What runs in a workspace: the contract, which has it join a workspace that was adopted, and ends it before the worktrees go. It says what runs in any other directory. |
 //!
 //! Nothing is adopted by itself: a discovered worktree becomes a workspace when I ask for it.
@@ -44,7 +44,7 @@ pub use contracts::{
     AtPath, BranchAt, BranchOfMade, BranchStart, BuildDirectoriesError, BuildDirectory, Caller,
     Checkouts, Cleaned, EnrollError, FindOutsideError, HeadAt, IfOneFails, IfWorkIsLost,
     KeptWorkspaces, LeftBehind, Lobby, MadeWorktree, MakeCloneError, MakeWorktreeError, MergedAt,
-    Merges, Nested, Occupant, Occupants, OutsideFactories, Premises, ReadOccupantsError,
+    Merges, Nested, Occupant, Occupants, OutsideProjects, Premises, ReadOccupantsError,
     ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Standing, TakeBackError, Taken,
     UnreadableWorkspace, VacateError, WorkAt, WorkToLose, WorkspaceStore, WorkspaceStoreError,
     WorkspaceStores, WorktreeToMake, WorktreesNotMade,
@@ -57,7 +57,7 @@ pub use discovered::{
 pub use memory::{MemoryCheckouts, MemoryOutside, MemoryWorkspaceStore, MemoryWorkspaceStores};
 pub use naming::{BranchNaming, PromptWords};
 pub use tree::{
-    Contents, FactoryStatus, FactoryTree, Folder, ListedUnreadable, ListedWorkspace, Tree,
+    Contents, Folder, ListedUnreadable, ListedWorkspace, ProjectStatus, ProjectTree, Tree,
     TreeSearch,
 };
 pub use workspace::{
@@ -66,8 +66,8 @@ pub use workspace::{
 };
 pub use workspaces::{
     AdoptError, Answer, BranchIn, BranchesToStartFrom, Claimed, CloneToRemove, Consent, End,
-    EndWorkspaceError, FactoryUnavailable, FilesLeft, ForgetWorkspaceError, HeldBack, HubFactory,
-    Input, LeftInError, ListBranches, Output, Proposal, ProposeWorkspace, RemoveCheckoutError,
+    EndWorkspaceError, FilesLeft, ForgetWorkspaceError, HeldBack, HubProject, Input, LeftInError,
+    ListBranches, Output, ProjectUnavailable, Proposal, ProposeWorkspace, RemoveCheckoutError,
     Removed, RepositoryBranches, Request, RequestId, StartOn, StartWorkspace, StartWorkspaceError,
     ToGiveUp, Unknown, WhatToRemove, Workspaces, WorkspacesEvent, WorktreeToRemove,
 };

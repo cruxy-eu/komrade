@@ -28,7 +28,7 @@ pub struct Row {
     /// How I stand with the change of its branch, for the head that counts.
     /// `None` when the row names no branch, the change has no head to read, or no head counts.
     pub state: Option<ReadState>,
-    /// There for a worktree that a factory has and that is no workspace of it, and for no other row.
+    /// There for a worktree that a project has and that is no workspace of it, and for no other row.
     pub adoption: Option<Adoption>,
     /// Short words that are shown next to the title.
     pub badges: Vec<String>,

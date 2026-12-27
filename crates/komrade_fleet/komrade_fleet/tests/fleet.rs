@@ -4,14 +4,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use komrade_fleet::{
-    Answer, ChangeFactoryError, DeclareFactoryError, DirectoryStoreError, Factory, FactoryChange,
-    FactoryDir, FactoryDirsError, FactoryWorkspacesError, Fleet, FleetDirectory, FleetEvent,
-    FoundClone, Input, NamedRepositories, Output, RemoveFactoryError, Request, RequestId,
+    Answer, ChangeProjectError, DeclareProjectError, DirectoryStoreError, Fleet, FleetDirectory,
+    FleetEvent, FoundClone, Input, NamedRepositories, Output, Project, ProjectChange, ProjectDir,
+    ProjectDirsError, ProjectWorkspacesError, RemoveProjectError, Request, RequestId,
 };
-use komrade_kernel::{FactoryName, MachineName, Repository, WorkspaceAddress};
+use komrade_kernel::{MachineName, ProjectName, Repository, WorkspaceAddress};
 
-fn name(text: &str) -> FactoryName {
-    FactoryName::new(text).expect("a factory name")
+fn name(text: &str) -> ProjectName {
+    ProjectName::new(text).expect("a project name")
 }
 
 fn laptop() -> MachineName {
@@ -22,14 +22,14 @@ fn repository(text: &str) -> Repository {
     text.parse().expect("a repository")
 }
 
-fn factory(called: &str, aliases: &[&str], repositories: &[&str]) -> Factory {
-    Factory::new(
+fn project(called: &str, aliases: &[&str], repositories: &[&str]) -> Project {
+    Project::new(
         name(called),
         aliases.iter().copied().map(name).collect(),
         repositories.iter().copied().map(repository).collect(),
         laptop(),
     )
-    .expect("a factory")
+    .expect("a project")
 }
 
 fn asked(id: u64, request: Request) -> Input {
@@ -39,12 +39,12 @@ fn asked(id: u64, request: Request) -> Input {
     }
 }
 
-fn dir(text: &str) -> FactoryDir {
-    FactoryDir::new(text).expect("a directory")
+fn dir(text: &str) -> ProjectDir {
+    ProjectDir::new(text).expect("a directory")
 }
 
-fn root() -> FactoryDir {
-    dir("/srv/factories")
+fn root() -> ProjectDir {
+    dir("/srv/projects")
 }
 
 fn clone(path: &str, of: &str) -> FoundClone {
@@ -56,7 +56,7 @@ fn clone(path: &str, of: &str) -> FoundClone {
 
 /// The request to declare `called`, on no repository, in `directory` when there is one.
 fn declare(called: &str, directory: Option<&str>) -> Request {
-    Request::DeclareFactory {
+    Request::DeclareProject {
         name: name(called),
         aliases: BTreeSet::new(),
         repositories: NamedRepositories::default(),
@@ -81,15 +81,15 @@ fn made_and_kept(fleet: &mut Fleet, id: u64, directory: &str) -> Vec<Output> {
     fleet.handle(Input::Saved { id, saved: Ok(()) })
 }
 
-/// The fleet of `laptop` with the factories `cruxy`, at `/git/cruxy`, and `komrade`, below it.
+/// The fleet of `laptop` with the projects `cruxy`, at `/git/cruxy`, and `komrade`, below it.
 fn fleet() -> Fleet {
     let mut directory = FleetDirectory::new(laptop());
     directory
-        .declare(factory("cruxy", &[], &[]), Some(dir("/git/cruxy")))
+        .declare(project("cruxy", &[], &[]), Some(dir("/git/cruxy")))
         .expect("declared");
     directory
         .declare(
-            factory("komrade", &["kp"], &["github.com/cruxy-eu/komrade"]),
+            project("komrade", &["kp"], &["github.com/cruxy-eu/komrade"]),
             Some(dir("/git/cruxy/komrade")),
         )
         .expect("declared");
@@ -97,16 +97,16 @@ fn fleet() -> Fleet {
 }
 
 fn repositories_of(fleet: &Fleet, called: &str) -> Vec<String> {
-    let factory = fleet.directory().factory(&name(called)).expect("a factory");
+    let project = fleet.directory().project(&name(called)).expect("a project");
     fleet
-        .repositories_of(factory)
+        .repositories_of(project)
         .iter()
         .map(ToString::to_string)
         .collect()
 }
 
 #[test]
-fn the_first_start_makes_the_directory_of_this_machine_with_no_factory() {
+fn the_first_start_makes_the_directory_of_this_machine_with_no_project() {
     let (fleet, outputs) = Fleet::founded(laptop(), root());
 
     let directory = FleetDirectory::new(laptop());
@@ -121,7 +121,7 @@ fn the_first_start_makes_the_directory_of_this_machine_with_no_factory() {
 }
 
 #[test]
-fn a_factory_is_declared_once_its_directory_is_made_and_the_change_is_kept() {
+fn a_project_is_declared_once_its_directory_is_made_and_the_change_is_kept() {
     let (mut fleet, _) = Fleet::founded(laptop(), root());
     let id = RequestId::new(1);
 
@@ -133,7 +133,7 @@ fn a_factory_is_declared_once_its_directory_is_made_and_the_change_is_kept() {
     let before = fleet.directory().clone();
     let kept = fleet.handle(Input::Saved { id, saved: Ok(()) });
 
-    let gmq = factory("gmq", &[], &[]);
+    let gmq = project("gmq", &[], &[]);
     assert_eq!(
         asked_for,
         [Output::MakeDirectory {
@@ -141,7 +141,7 @@ fn a_factory_is_declared_once_its_directory_is_made_and_the_change_is_kept() {
             directory: dir("/tmp/gmq")
         }]
     );
-    assert_eq!(before.factories().count(), 0);
+    assert_eq!(before.projects().count(), 0);
     assert_eq!(
         saving,
         [Output::Save {
@@ -152,15 +152,15 @@ fn a_factory_is_declared_once_its_directory_is_made_and_the_change_is_kept() {
     assert_eq!(
         kept,
         [
-            Output::Emit(FleetEvent::FactoryDeclared {
-                factory: gmq.clone()
+            Output::Emit(FleetEvent::ProjectDeclared {
+                project: gmq.clone()
             }),
             Output::Emit(FleetEvent::DirectoryStated {
                 directory: fleet.directory().clone()
             }),
             Output::Answer {
                 id,
-                answer: Answer::FactoryDeclared(Ok(gmq))
+                answer: Answer::ProjectDeclared(Ok(gmq))
             },
             Output::Search {
                 directory: dir("/private/tmp/gmq")
@@ -174,7 +174,7 @@ fn a_factory_is_declared_once_its_directory_is_made_and_the_change_is_kept() {
 }
 
 #[test]
-fn a_factory_with_no_directory_gets_one_of_its_name_below_the_root() {
+fn a_project_with_no_directory_gets_one_of_its_name_below_the_root() {
     let (mut fleet, _) = Fleet::founded(laptop(), root());
 
     let asked_for = fleet.handle(asked(1, declare("gmq", None)));
@@ -183,7 +183,7 @@ fn a_factory_with_no_directory_gets_one_of_its_name_below_the_root() {
         asked_for,
         [Output::MakeDirectory {
             id: RequestId::new(1),
-            directory: dir("/srv/factories/gmq")
+            directory: dir("/srv/projects/gmq")
         }]
     );
 }
@@ -199,8 +199,8 @@ fn a_change_that_is_not_kept_is_refused_and_changes_nothing() {
 
     fleet.handle(asked(
         1,
-        Request::RemoveFactory {
-            factory: name("kp"),
+        Request::RemoveProject {
+            project: name("kp"),
         },
     ));
     fleet.handle(Input::WorkspacesTold {
@@ -216,7 +216,7 @@ fn a_change_that_is_not_kept_is_refused_and_changes_nothing() {
         answered,
         [Output::Answer {
             id,
-            answer: Answer::FactoryRemoved(Err(RemoveFactoryError::NotKept { error: lost }))
+            answer: Answer::ProjectRemoved(Err(RemoveProjectError::NotKept { error: lost }))
         }]
     );
     assert_eq!(fleet, before);
@@ -229,9 +229,9 @@ fn a_refused_request_makes_no_directory_and_saves_nothing() {
     let taken = fleet.handle(asked(1, declare("beta", Some("/git/cruxy"))));
     let unknown = fleet.handle(asked(
         2,
-        Request::ChangeFactory {
-            factory: name("gmq"),
-            change: FactoryChange::default(),
+        Request::ChangeProject {
+            project: name("gmq"),
+            change: ProjectChange::default(),
         },
     ));
 
@@ -239,9 +239,9 @@ fn a_refused_request_makes_no_directory_and_saves_nothing() {
         taken,
         [Output::Answer {
             id: RequestId::new(1),
-            answer: Answer::FactoryDeclared(Err(DeclareFactoryError::DirectoryTaken {
+            answer: Answer::ProjectDeclared(Err(DeclareProjectError::DirectoryTaken {
                 directory: dir("/git/cruxy"),
-                factory: name("cruxy"),
+                project: name("cruxy"),
             }))
         }]
     );
@@ -249,7 +249,7 @@ fn a_refused_request_makes_no_directory_and_saves_nothing() {
         unknown,
         [Output::Answer {
             id: RequestId::new(2),
-            answer: Answer::FactoryChanged(Err(ChangeFactoryError::UnknownFactory {
+            answer: Answer::ProjectChanged(Err(ChangeProjectError::UnknownProject {
                 name: name("gmq")
             }))
         }]
@@ -257,14 +257,14 @@ fn a_refused_request_makes_no_directory_and_saves_nothing() {
 }
 
 #[test]
-fn a_directory_that_cannot_be_made_or_reaches_another_factory_s_is_refused() {
+fn a_directory_that_cannot_be_made_or_reaches_another_project_s_is_refused() {
     let mut fleet = fleet();
     let before = fleet.clone();
 
     fleet.handle(asked(1, declare("beta", Some("/etc/hosts"))));
     let not_made = fleet.handle(Input::DirectoryMade {
         id: RequestId::new(1),
-        made: Err(FactoryDirsError {
+        made: Err(ProjectDirsError {
             reason: "it is a file".into(),
         }),
     });
@@ -278,7 +278,7 @@ fn a_directory_that_cannot_be_made_or_reaches_another_factory_s_is_refused() {
         not_made,
         [Output::Answer {
             id: RequestId::new(1),
-            answer: Answer::FactoryDeclared(Err(DeclareFactoryError::DirectoryUnusable {
+            answer: Answer::ProjectDeclared(Err(DeclareProjectError::DirectoryUnusable {
                 directory: dir("/etc/hosts"),
                 reason: "it is a file".into(),
             }))
@@ -288,9 +288,9 @@ fn a_directory_that_cannot_be_made_or_reaches_another_factory_s_is_refused() {
         linked,
         [Output::Answer {
             id: RequestId::new(2),
-            answer: Answer::FactoryDeclared(Err(DeclareFactoryError::DirectoryTaken {
+            answer: Answer::ProjectDeclared(Err(DeclareProjectError::DirectoryTaken {
                 directory: dir("/git/cruxy"),
-                factory: name("cruxy"),
+                project: name("cruxy"),
             }))
         }]
     );
@@ -304,8 +304,8 @@ fn a_request_waits_until_the_one_before_it_is_answered() {
     fleet.handle(asked(1, declare("gmq", Some("/git/gmq"))));
     let waits = fleet.handle(asked(
         2,
-        Request::RemoveFactory {
-            factory: name("gmq"),
+        Request::RemoveProject {
+            project: name("gmq"),
         },
     ));
     let then = made_and_kept(&mut fleet, 1, "/git/gmq");
@@ -315,7 +315,7 @@ fn a_request_waits_until_the_one_before_it_is_answered() {
         matches!(
             then.as_slice(),
             [
-                Output::Emit(FleetEvent::FactoryDeclared { .. }),
+                Output::Emit(FleetEvent::ProjectDeclared { .. }),
                 Output::Emit(FleetEvent::DirectoryStated { .. }),
                 Output::Answer { .. },
                 Output::Search { .. },
@@ -327,7 +327,7 @@ fn a_request_waits_until_the_one_before_it_is_answered() {
 }
 
 #[test]
-fn the_repositories_of_a_factory_are_the_named_ones_and_those_of_the_clones_it_holds() {
+fn the_repositories_of_a_project_are_the_named_ones_and_those_of_the_clones_it_holds() {
     let mut fleet = fleet();
 
     fleet.handle(Input::Searched {
@@ -359,11 +359,11 @@ fn a_directory_that_changes_is_searched_and_what_was_found_in_the_old_one_is_gon
 
     fleet.handle(asked(
         1,
-        Request::ChangeFactory {
-            factory: name("cruxy"),
-            change: FactoryChange {
+        Request::ChangeProject {
+            project: name("cruxy"),
+            change: ProjectChange {
                 directory: Some(dir("/work")),
-                ..FactoryChange::default()
+                ..ProjectChange::default()
             },
         },
     ));
@@ -384,19 +384,19 @@ fn a_directory_that_changes_is_searched_and_what_was_found_in_the_old_one_is_gon
 }
 
 #[test]
-fn a_default_set_is_kept_until_it_is_changed_and_is_of_the_factory() {
+fn a_default_set_is_kept_until_it_is_changed_and_is_of_the_project() {
     let set = |texts: &[&str]| texts.iter().copied().map(repository).collect();
-    let change = |default_repositories| Request::ChangeFactory {
-        factory: name("kp"),
-        change: FactoryChange {
+    let change = |default_repositories| Request::ChangeProject {
+        project: name("kp"),
+        change: ProjectChange {
             repositories: Some(set(&["github.com/cruxy-eu/website"])),
             default_repositories,
-            ..FactoryChange::default()
+            ..ProjectChange::default()
         },
     };
     let default_set = |fleet: &Fleet| {
-        let factory = fleet.directory().factory(&name("kp")).expect("a factory");
-        factory.default_repositories().clone()
+        let project = fleet.directory().project(&name("kp")).expect("a project");
+        project.default_repositories().clone()
     };
     let docs = "github.com/cruxy-eu/docs";
     let mut fleet = fleet();
@@ -424,19 +424,19 @@ fn a_default_set_is_kept_until_it_is_changed_and_is_of_the_factory() {
 }
 
 #[test]
-fn a_factory_goes_once_no_workspace_is_left_in_it() {
+fn a_project_goes_once_no_workspace_is_left_in_it() {
     let id = RequestId::new(1);
     let remove = || {
         asked(
             1,
-            Request::RemoveFactory {
-                factory: name("kp"),
+            Request::RemoveProject {
+                project: name("kp"),
             },
         )
     };
     let inbox: WorkspaceAddress = "komrade/fix-inbox".parse().expect("an address");
     let authz: WorkspaceAddress = "komrade/0.19/authz".parse().expect("an address");
-    let unread = FactoryWorkspacesError {
+    let unread = ProjectWorkspacesError {
         reason: "the disk is broken".into(),
     };
     let refused_with = |left| {
@@ -448,14 +448,14 @@ fn a_factory_goes_once_no_workspace_is_left_in_it() {
             asking,
             [Output::AskWorkspaces {
                 id,
-                factory: name("komrade")
+                project: name("komrade")
             }]
         );
         assert_eq!(fleet, before);
         match answered.as_slice() {
             [
                 Output::Answer {
-                    answer: Answer::FactoryRemoved(Err(error)),
+                    answer: Answer::ProjectRemoved(Err(error)),
                     ..
                 },
             ] => error.clone(),
@@ -474,8 +474,8 @@ fn a_factory_goes_once_no_workspace_is_left_in_it() {
 
     assert_eq!(
         with_two,
-        RemoveFactoryError::HasWorkspaces {
-            factory: name("komrade"),
+        RemoveProjectError::HasWorkspaces {
+            project: name("komrade"),
             workspaces: [inbox, authz].into(),
         }
     );
@@ -490,20 +490,20 @@ fn a_factory_goes_once_no_workspace_is_left_in_it() {
     }
     assert_eq!(
         not_known,
-        RemoveFactoryError::WorkspacesNotKnown {
-            factory: name("komrade"),
+        RemoveProjectError::WorkspacesNotKnown {
+            project: name("komrade"),
             error: unread,
         }
     );
     assert!(
         matches!(saving.as_slice(), [Output::Save { id: Some(_), directory }]
-            if directory.factory(&name("komrade")).is_none()),
+            if directory.project(&name("komrade")).is_none()),
         "{saving:?}"
     );
 }
 
 #[test]
-fn a_repository_that_is_not_named_any_more_stays_the_factory_s_while_a_worktree_of_it_is_there() {
+fn a_repository_that_is_not_named_any_more_stays_the_project_s_while_a_worktree_of_it_is_there() {
     let mut fleet = fleet();
     fleet.handle(Input::Searched {
         directory: dir("/git/cruxy/komrade"),
@@ -515,19 +515,19 @@ fn a_repository_that_is_not_named_any_more_stays_the_factory_s_while_a_worktree_
 
     fleet.handle(asked(
         1,
-        Request::ChangeFactory {
-            factory: name("kp"),
-            change: FactoryChange {
+        Request::ChangeProject {
+            project: name("kp"),
+            change: ProjectChange {
                 repositories: Some(NamedRepositories::default()),
-                ..FactoryChange::default()
+                ..ProjectChange::default()
             },
         },
     ));
     let id = RequestId::new(1);
     fleet.handle(Input::Saved { id, saved: Ok(()) });
 
-    let factory = fleet.directory().factory(&name("kp")).expect("a factory");
-    assert_eq!(factory.repositories(), &NamedRepositories::default());
+    let project = fleet.directory().project(&name("kp")).expect("a project");
+    assert_eq!(project.repositories(), &NamedRepositories::default());
     assert_eq!(
         repositories_of(&fleet, "komrade"),
         ["github.com/cruxy-eu/komrade"]

@@ -118,7 +118,7 @@ fn is_whole_clone(path: &Path, within: &Path) -> Result<(), ReadWorktreeError> {
         Place::Checkout => {}
         Place::Gone => return Err(nothing("no clone is there any more".into())),
         Place::Unseen { reason } => return Err(nothing(reason)),
-        Place::NoFactory { reason } => return Err(stays(reason)),
+        Place::NoProject { reason } => return Err(stays(reason)),
     }
     let is_directory = path
         .join(".git")

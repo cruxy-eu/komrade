@@ -8,24 +8,23 @@ use komrade_control_api::{RunId, StreamMessage};
 use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError};
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
 use komrade_fleet::{
-    FactoryDir, FactoryWorkspaces, FactoryWorkspacesError, FleetDirectory, FleetEvent, FleetStores,
-    FoundClone, MemoryDaemonHealth, MemoryDirectoryStore, MemoryFactoryDirs,
-    MemoryFactoryWorkspaces, MemoryFleetStores, MemoryPairing, MeshState, NamedRepositories,
-    PairedMachine,
+    FleetDirectory, FleetEvent, FleetStores, FoundClone, MemoryDaemonHealth, MemoryDirectoryStore,
+    MemoryFleetStores, MemoryPairing, MemoryProjectDirs, MemoryProjectWorkspaces, MeshState,
+    NamedRepositories, PairedMachine, ProjectDir, ProjectWorkspaces, ProjectWorkspacesError,
 };
 use komrade_fleet_client::{
-    Activity, AddMachine, AddMachineError, ChangeFactory, ChangeFactoryError, DeclareFactory,
-    DeclareFactoryError, Directory, DirectoryChange, Factory, FactoryName, Fleet, FleetClient,
-    Health, ListMachinesError, MachineName, Mesh, OffMesh, PairMachineError, PairingTicket,
-    PollingChange, Reach, RemoveFactory, RemoveFactoryError, RemoveMachine, RemoveMachineError,
+    Activity, AddMachine, AddMachineError, ChangeProject, ChangeProjectError, DeclareProject,
+    DeclareProjectError, Directory, DirectoryChange, Fleet, FleetClient, Health, ListMachinesError,
+    MachineName, Mesh, OffMesh, PairMachineError, PairingTicket, PollingChange, Project,
+    ProjectName, Reach, RemoveMachine, RemoveMachineError, RemoveProject, RemoveProjectError,
     Repository, RepositoryCode,
 };
 use komrade_fleet_server::{FleetContext, FleetEvents, FleetServer};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
 
-fn name(text: &str) -> FactoryName {
-    FactoryName::new(text).expect("a factory name")
+fn name(text: &str) -> ProjectName {
+    ProjectName::new(text).expect("a project name")
 }
 
 fn laptop() -> MachineName {
@@ -36,17 +35,17 @@ fn repository(text: &str) -> Repository {
     text.parse().expect("a repository")
 }
 
-fn dir(text: &str) -> FactoryDir {
-    FactoryDir::new(text).expect("a directory")
+fn dir(text: &str) -> ProjectDir {
+    ProjectDir::new(text).expect("a directory")
 }
 
-/// The factory `called` as the wire has it, in the directory of its name below `/git`.
+/// The project `called` as the wire has it, in the directory of its name below `/git`.
 fn code(text: &str) -> RepositoryCode {
     RepositoryCode::new(text).expect("a code")
 }
 
-fn factory(called: &str, aliases: &[&str], repositories: &[&str]) -> Factory {
-    Factory {
+fn project(called: &str, aliases: &[&str], repositories: &[&str]) -> Project {
+    Project {
         name: name(called),
         aliases: aliases.iter().copied().map(name).collect(),
         repositories: repositories.iter().copied().map(repository).collect(),
@@ -58,8 +57,8 @@ fn factory(called: &str, aliases: &[&str], repositories: &[&str]) -> Factory {
 }
 
 /// The operation that declares `called` in the directory of its name below `/git`, on no named repository.
-fn declare(called: &str) -> DeclareFactory {
-    DeclareFactory {
+fn declare(called: &str) -> DeclareProject {
+    DeclareProject {
         name: name(called),
         aliases: vec![],
         repositories: vec![],
@@ -84,20 +83,20 @@ impl FleetStores for Shared {
 /// The parts of a fleet in memory: its stores, and the clones on its disk. `/git/refused` cannot be made.
 struct Parts {
     stores: Shared,
-    dirs: MemoryFactoryDirs,
+    dirs: MemoryProjectDirs,
     pairing: MemoryPairing,
     health: MemoryDaemonHealth,
 }
 
 impl FleetContext for Parts {
     type Stores = Shared;
-    type Dirs = MemoryFactoryDirs;
+    type Dirs = MemoryProjectDirs;
 
     fn stores(&self) -> &Shared {
         &self.stores
     }
 
-    fn dirs(&self) -> &MemoryFactoryDirs {
+    fn dirs(&self) -> &MemoryProjectDirs {
         &self.dirs
     }
 
@@ -113,7 +112,7 @@ impl FleetContext for Parts {
         &self.health
     }
 
-    fn workspaces_root(&self) -> FactoryDir {
+    fn workspaces_root(&self) -> ProjectDir {
         dir("/git")
     }
 
@@ -134,15 +133,15 @@ struct Served {
 
 impl Served {
     fn start(stores: Arc<MemoryFleetStores>) -> Self {
-        Self::with(stores, MemoryFactoryWorkspaces::default())
+        Self::with(stores, MemoryProjectWorkspaces::default())
     }
 
-    fn with(stores: Arc<MemoryFleetStores>, workspaces: impl FactoryWorkspaces + 'static) -> Self {
+    fn with(stores: Arc<MemoryFleetStores>, workspaces: impl ProjectWorkspaces + 'static) -> Self {
         let held = TempDir::new().expect("a temporary directory");
         let socket = held.path().join("daemon.sock");
         let parts = Parts {
             stores: Shared(stores),
-            dirs: MemoryFactoryDirs::holding([
+            dirs: MemoryProjectDirs::holding([
                 clone("/git/komrade/main", "github.com/cruxy-eu/komrade"),
                 clone("/git/gmq/main", "github.com/cruxy/gaslightmq"),
             ])
@@ -184,28 +183,28 @@ async fn soon<T>(wait: impl Future<Output = T>) -> T {
 }
 
 /// The directory once it is `expected`, which the end of a search makes it.
-async fn once(client: &FleetClient, expected: &[Factory]) -> Directory {
+async fn once(client: &FleetClient, expected: &[Project]) -> Directory {
     let mut last = None;
     for _ in 0..200 {
         let directory = client.directory().await.expect("the directory");
-        if directory.factories == expected {
+        if directory.projects == expected {
             return directory;
         }
         last = Some(directory);
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
-    panic!("the factories are not {expected:?}: {last:?}");
+    panic!("the projects are not {expected:?}: {last:?}");
 }
 
-/// Stores that have kept the directory of `laptop` with the factory `komrade`, at `/git/komrade`.
+/// Stores that have kept the directory of `laptop` with the project `komrade`, at `/git/komrade`.
 fn stores_with_komrade() -> Arc<MemoryFleetStores> {
-    let komrade = komrade_fleet::Factory::new(
+    let komrade = komrade_fleet::Project::new(
         name("komrade"),
         [name("kp")].into(),
         NamedRepositories::default(),
         laptop(),
     )
-    .expect("a factory");
+    .expect("a project");
     let mut directory = FleetDirectory::new(laptop());
     directory
         .declare(komrade, Some(dir("/git/komrade")))
@@ -216,14 +215,14 @@ fn stores_with_komrade() -> Arc<MemoryFleetStores> {
 }
 
 #[tokio::test]
-async fn the_first_start_keeps_the_directory_of_this_machine_with_no_factory() {
+async fn the_first_start_keeps_the_directory_of_this_machine_with_no_project() {
     let stores = Arc::new(MemoryFleetStores::new());
     let served = Served::start(Arc::clone(&stores));
 
     let directory = served.client.directory().await.expect("the directory");
 
     assert_eq!(directory.this_machine, laptop());
-    assert_eq!(directory.factories, []);
+    assert_eq!(directory.projects, []);
     assert_eq!(
         stores.directory().kept(),
         Some(FleetDirectory::new(laptop()))
@@ -232,10 +231,10 @@ async fn the_first_start_keeps_the_directory_of_this_machine_with_no_factory() {
 }
 
 #[tokio::test]
-async fn a_kept_directory_is_served_and_its_factories_are_searched() {
+async fn a_kept_directory_is_served_and_its_projects_are_searched() {
     let served = Served::start(stores_with_komrade());
 
-    let komrade = factory("komrade", &["kp"], &["github.com/cruxy-eu/komrade"]);
+    let komrade = project("komrade", &["kp"], &["github.com/cruxy-eu/komrade"]);
     let directory = once(&served.client, &[komrade]).await;
 
     assert_eq!(directory.this_machine, laptop());
@@ -247,25 +246,25 @@ async fn each_operation_is_answered_kept_and_said() {
     let stores = Arc::new(MemoryFleetStores::new());
     let mut served = Served::start(Arc::clone(&stores));
 
-    let declared = served.client.declare_factory(declare("notes")).await;
+    let declared = served.client.declare_project(declare("notes")).await;
     let taken = served
         .client
-        .declare_factory(DeclareFactory {
+        .declare_project(DeclareProject {
             aliases: vec![name("notes")],
             ..declare("journal")
         })
         .await;
     let elsewhere = served
         .client
-        .declare_factory(DeclareFactory {
+        .declare_project(DeclareProject {
             hub: Some(MachineName::new("minipc").expect("a machine name")),
             ..declare("journal")
         })
         .await;
     let changed = served
         .client
-        .change_factory(ChangeFactory {
-            factory: name("notes"),
+        .change_project(ChangeProject {
+            project: name("notes"),
             aliases: Some(vec![name("n")]),
             repositories: Some(vec![repository("github.com/acme/notes").into()]),
             default_repositories: Some(vec![repository("github.com/acme/notes").into()]),
@@ -275,32 +274,32 @@ async fn each_operation_is_answered_kept_and_said() {
         .await;
     let removed = served
         .client
-        .remove_factory(RemoveFactory { factory: name("n") })
+        .remove_project(RemoveProject { project: name("n") })
         .await;
 
-    assert_eq!(declared, Ok(Ok(factory("notes", &[], &[]))));
+    assert_eq!(declared, Ok(Ok(project("notes", &[], &[]))));
     assert_eq!(
         taken,
-        Ok(Err(DeclareFactoryError::NameTaken {
+        Ok(Err(DeclareProjectError::NameTaken {
             name: name("notes"),
-            factory: name("notes"),
+            project: name("notes"),
         }))
     );
     assert_eq!(
         elsewhere,
-        Ok(Err(DeclareFactoryError::UnknownHub {
+        Ok(Err(DeclareProjectError::UnknownHub {
             hub: MachineName::new("minipc").expect("a machine name"),
         }))
     );
-    let renamed = Factory {
+    let renamed = Project {
         default_repositories: vec![repository("github.com/acme/notes")],
         codes: BTreeMap::from([(repository("github.com/acme/notes"), code("no"))]),
-        ..factory("notes", &["n"], &["github.com/acme/notes"])
+        ..project("notes", &["n"], &["github.com/acme/notes"])
     };
     assert_eq!(changed, Ok(Ok(renamed.clone())));
     assert_eq!(
         removed,
-        Ok(Ok(Factory {
+        Ok(Ok(Project {
             directory: None,
             ..renamed
         }))
@@ -312,41 +311,41 @@ async fn each_operation_is_answered_kept_and_said() {
     assert!(matches!(
         said.as_slice(),
         [
-            FleetEvent::FactoryDeclared { .. },
+            FleetEvent::ProjectDeclared { .. },
             FleetEvent::DirectoryStated { .. },
-            FleetEvent::FactoryChanged { .. },
+            FleetEvent::ProjectChanged { .. },
             FleetEvent::DirectoryStated { .. },
-            FleetEvent::FactoryRemoved { .. },
+            FleetEvent::ProjectRemoved { .. },
             FleetEvent::DirectoryStated { .. },
         ]
     ));
     let kept = stores.directory().kept().expect("the directory is kept");
-    assert_eq!(kept.factories().count(), 0);
+    assert_eq!(kept.projects().count(), 0);
     served.server.stop().await;
 }
 
 #[tokio::test]
-async fn a_factory_gets_its_directory_and_the_repositories_of_the_clones_in_it() {
+async fn a_project_gets_its_directory_and_the_repositories_of_the_clones_in_it() {
     let served = Served::start(Arc::new(MemoryFleetStores::new()));
 
     let declared = served
         .client
-        .declare_factory(DeclareFactory {
+        .declare_project(DeclareProject {
             directory: None,
             ..declare("gmq")
         })
         .await;
     let taken = served
         .client
-        .declare_factory(DeclareFactory {
+        .declare_project(DeclareProject {
             directory: Some("/git/gmq/".into()),
             ..declare("other")
         })
         .await;
     let relative = served
         .client
-        .change_factory(ChangeFactory {
-            factory: name("gmq"),
+        .change_project(ChangeProject {
+            project: name("gmq"),
             aliases: None,
             repositories: None,
             default_repositories: None,
@@ -354,34 +353,34 @@ async fn a_factory_gets_its_directory_and_the_repositories_of_the_clones_in_it()
             directory: Some("git/gmq".into()),
         })
         .await;
-    let refused = served.client.declare_factory(declare("refused")).await;
+    let refused = served.client.declare_project(declare("refused")).await;
 
     let declared = declared.expect("answered").expect("declared");
     assert_eq!(declared.directory, Some("/git/gmq".into()));
     assert_eq!(
         taken,
-        Ok(Err(DeclareFactoryError::DirectoryTaken {
+        Ok(Err(DeclareProjectError::DirectoryTaken {
             directory: "/git/gmq".into(),
-            factory: name("gmq"),
+            project: name("gmq"),
         }))
     );
     assert!(
         matches!(
             relative,
-            Ok(Err(ChangeFactoryError::DirectoryUnusable { .. }))
+            Ok(Err(ChangeProjectError::DirectoryUnusable { .. }))
         ),
         "{relative:?}"
     );
     assert!(
         matches!(
             refused,
-            Ok(Err(DeclareFactoryError::DirectoryUnusable { .. }))
+            Ok(Err(DeclareProjectError::DirectoryUnusable { .. }))
         ),
         "{refused:?}"
     );
     once(
         &served.client,
-        &[factory("gmq", &[], &["github.com/cruxy/gaslightmq"])],
+        &[project("gmq", &[], &["github.com/cruxy/gaslightmq"])],
     )
     .await;
     served.server.stop().await;
@@ -391,28 +390,28 @@ async fn a_factory_gets_its_directory_and_the_repositories_of_the_clones_in_it()
 async fn an_operation_that_cannot_be_kept_is_refused_and_changes_nothing() {
     let stores = stores_with_komrade();
     let served = Served::start(Arc::clone(&stores));
-    let komrade = factory("komrade", &["kp"], &["github.com/cruxy-eu/komrade"]);
+    let komrade = project("komrade", &["kp"], &["github.com/cruxy-eu/komrade"]);
     once(&served.client, std::slice::from_ref(&komrade)).await;
 
     stores.directory().fail();
-    let declared = served.client.declare_factory(declare("notes")).await;
+    let declared = served.client.declare_project(declare("notes")).await;
     let removed = served
         .client
-        .remove_factory(RemoveFactory {
-            factory: name("komrade"),
+        .remove_project(RemoveProject {
+            project: name("komrade"),
         })
         .await;
 
     assert!(
-        matches!(declared, Ok(Err(DeclareFactoryError::NotKept { .. }))),
+        matches!(declared, Ok(Err(DeclareProjectError::NotKept { .. }))),
         "{declared:?}"
     );
     assert!(
-        matches!(removed, Ok(Err(RemoveFactoryError::NotKept { .. }))),
+        matches!(removed, Ok(Err(RemoveProjectError::NotKept { .. }))),
         "{removed:?}"
     );
     let directory = served.client.directory().await.expect("the directory");
-    assert_eq!(directory.factories, [komrade]);
+    assert_eq!(directory.projects, [komrade]);
     served.server.stop().await;
 }
 
@@ -423,8 +422,8 @@ async fn a_store_that_cannot_load_leaves_the_fleet_unavailable_and_makes_no_dire
 
     let removed = served
         .client
-        .remove_factory(RemoveFactory {
-            factory: name("komrade"),
+        .remove_project(RemoveProject {
+            project: name("komrade"),
         })
         .await;
     let directory = served.client.directory().await;
@@ -435,40 +434,40 @@ async fn a_store_that_cannot_load_leaves_the_fleet_unavailable_and_makes_no_dire
 }
 
 #[tokio::test]
-async fn a_factory_with_a_workspace_is_not_removed_and_says_which() {
+async fn a_project_with_a_workspace_is_not_removed_and_says_which() {
     let inbox: komrade_kernel::WorkspaceAddress = "komrade/fix-inbox".parse().expect("an address");
-    let workspaces = MemoryFactoryWorkspaces::default();
+    let workspaces = MemoryProjectWorkspaces::default();
     workspaces.state(Ok([inbox.clone()].into()));
     let stores = stores_with_komrade();
     let served = Served::with(Arc::clone(&stores), workspaces);
 
     let refused = served
         .client
-        .remove_factory(RemoveFactory {
-            factory: name("kp"),
+        .remove_project(RemoveProject {
+            project: name("kp"),
         })
         .await;
 
     assert_eq!(
         refused,
-        Ok(Err(RemoveFactoryError::HasWorkspaces {
-            factory: name("komrade"),
+        Ok(Err(RemoveProjectError::HasWorkspaces {
+            project: name("komrade"),
             workspaces: vec![inbox],
         }))
     );
     let kept = stores.directory().kept().expect("the directory is kept");
-    assert_eq!(kept.factories().count(), 1);
+    assert_eq!(kept.projects().count(), 1);
     served.server.stop().await;
 }
 
 /// Workspaces whose feature panics when it is asked.
 struct Broken;
 
-impl FactoryWorkspaces for Broken {
+impl ProjectWorkspaces for Broken {
     async fn left_in(
         &self,
-        _: &FactoryName,
-    ) -> Result<std::collections::BTreeSet<komrade_kernel::WorkspaceAddress>, FactoryWorkspacesError>
+        _: &ProjectName,
+    ) -> Result<std::collections::BTreeSet<komrade_kernel::WorkspaceAddress>, ProjectWorkspacesError>
     {
         panic!("the task of the fleet panics in this test")
     }
@@ -484,8 +483,8 @@ async fn a_fleet_whose_task_panicked_ends_its_stream_and_answers_that_it_does_no
         .expect("followed");
     stream.next().await.expect("the snapshot");
     let remove = || {
-        served.client.remove_factory(RemoveFactory {
-            factory: name("komrade"),
+        served.client.remove_project(RemoveProject {
+            project: name("komrade"),
         })
     };
 

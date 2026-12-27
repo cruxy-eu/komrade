@@ -45,13 +45,13 @@ pub(crate) fn no_command(error: &CommandLineError) -> String {
     }
 }
 
-pub(crate) const FACTORY_IS: &str = "A factory is a directory on this machine for repositories \
+pub(crate) const PROJECT_IS: &str = "A project is a directory on this machine for repositories \
      that belong together. komrade makes a workspace in it: a worktree of each repository, on a \
-     branch of its own. No factory is declared yet, so there is nowhere to make one.";
-pub(crate) const FACTORY_KEEPS: &str = "Your own worktrees and projects stay as they are. In \
-     your terminal, with a name, a directory and a repository of your own:";
-pub(crate) const MAKE_A_FACTORY: &str =
-    "komrade factory add gadgets --dir ~/git/gadgets --repo github.com/acme/gadgets";
+     branch of its own. No project is declared yet, so there is nowhere to make one.";
+pub(crate) const PROJECT_KEEPS: &str = "Your own worktrees and the projects in your config \
+     stay as they are. In your terminal, with a name, a directory and a repository of your own:";
+pub(crate) const MAKE_A_PROJECT: &str =
+    "komrade project add gadgets --dir ~/git/gadgets --repo github.com/acme/gadgets";
 
 pub(crate) fn session(session: FirstSession) -> &'static str {
     match session {
@@ -166,7 +166,7 @@ pub(crate) fn checked_out_in(repositories: &[Repository]) -> String {
 
 pub(crate) fn asks(menu: MenuOf) -> &'static str {
     match menu {
-        MenuOf::Factory => "Search factories",
+        MenuOf::Project => "Search projects",
         MenuOf::Folder => "Search or name a new one",
         MenuOf::Base => "Search branches",
         MenuOf::Session => "Search",

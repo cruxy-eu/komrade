@@ -1,4 +1,4 @@
-//! The names that an [address](crate::Address) is built from: of a factory, a folder, a workspace, a session and a
+//! The names that an [address](crate::Address) is built from: of a project, a folder, a workspace, a session and a
 //! Komrade.
 //!
 //! Each but a folder's is a name of the grammar of addresses: a lowercase letter, then lowercase letters, digits and `-`,
@@ -14,27 +14,27 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-/// What a factory is called, as `komrade` or `gmq`: unique in the fleet, and the namespace of its workspaces.
+/// What a project is called, as `komrade` or `gmq`: unique in the fleet, and the namespace of its workspaces.
 ///
-/// An alias of a factory is a `FactoryName` too.
+/// An alias of a project is a `ProjectName` too.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-pub struct FactoryName(String);
+pub struct ProjectName(String);
 
-/// What can be wrong with a [`FactoryName`].
+/// What can be wrong with a [`ProjectName`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum FactoryNameError {
-    #[error("a factory name is not empty")]
+pub enum ProjectNameError {
+    #[error("a project name is not empty")]
     Empty,
-    #[error("a factory name is at most {longest} characters: `{name}`", longest = LONGEST)]
+    #[error("a project name is at most {longest} characters: `{name}`", longest = LONGEST)]
     TooLong { name: String },
     #[error(
-        "a factory name starts with a lowercase letter, and goes on with lowercase letters, digits and `-`: `{name}`"
+        "a project name starts with a lowercase letter, and goes on with lowercase letters, digits and `-`: `{name}`"
     )]
     Invalid { name: String },
 }
 
-/// What a folder of a factory is called, as `0.19`: a directory between the factory's and a worktree, which groups
+/// What a folder of a project is called, as `0.19`: a directory between the project's and a worktree, which groups
 /// the workspaces in it and is part of their address.
 ///
 /// It is named after that directory, so it may start with a digit and hold a `.`.
@@ -56,7 +56,7 @@ pub enum FolderNameError {
     Invalid { name: String },
 }
 
-/// What a workspace is called in its folder of its factory, as `fix-inbox`: the hub of the factory hands it out, once.
+/// What a workspace is called in its folder of its project, as `fix-inbox`: the hub of the project hands it out, once.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct WorkspaceName(String);
@@ -93,7 +93,7 @@ pub enum SessionNameError {
     Invalid { name: String },
 }
 
-/// What a Komrade is called, as `yuri`: unique in the fleet, and no factory's.
+/// What a Komrade is called, as `yuri`: unique in the fleet, and no project's.
 ///
 /// I am named in the same namespace, the fleet directory, so a Komrade cannot take my name,
 /// and an [address](crate::Address) of a name alone holds a `KomradeName` for me too.
@@ -114,7 +114,7 @@ pub enum KomradeNameError {
     Invalid { name: String },
 }
 
-/// The short name of a repository, as `kp` in `kp#13`: unique in the fleet, and declared with a factory.
+/// The short name of a repository, as `kp` in `kp#13`: unique in the fleet, and declared with a project.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct RepositoryCode(String);
@@ -235,7 +235,7 @@ macro_rules! name {
     };
 }
 
-name!(FactoryName, FactoryNameError, Grammar::Name, LONGEST);
+name!(ProjectName, ProjectNameError, Grammar::Name, LONGEST);
 name!(FolderName, FolderNameError, Grammar::Folder, LONGEST);
 name!(WorkspaceName, WorkspaceNameError, Grammar::Name, LONGEST);
 name!(SessionName, SessionNameError, Grammar::Name, LONGEST);
@@ -292,12 +292,12 @@ mod tests {
 
     #[test]
     fn a_name_is_not_empty_and_not_longer_than_a_label_of_a_host() {
-        assert_eq!(FactoryName::new(""), Err(FactoryNameError::Empty));
-        assert!(FactoryName::new(&"a".repeat(FactoryName::LONGEST)).is_ok());
+        assert_eq!(ProjectName::new(""), Err(ProjectNameError::Empty));
+        assert!(ProjectName::new(&"a".repeat(ProjectName::LONGEST)).is_ok());
         assert_eq!(
-            FactoryName::new(&"a".repeat(FactoryName::LONGEST + 1)),
-            Err(FactoryNameError::TooLong {
-                name: "a".repeat(FactoryName::LONGEST + 1)
+            ProjectName::new(&"a".repeat(ProjectName::LONGEST + 1)),
+            Err(ProjectNameError::TooLong {
+                name: "a".repeat(ProjectName::LONGEST + 1)
             })
         );
     }
@@ -305,8 +305,8 @@ mod tests {
     #[test]
     fn each_name_says_what_is_wrong_in_its_own_words() {
         assert_eq!(
-            FactoryName::new("").unwrap_err().to_string(),
-            "a factory name is not empty"
+            ProjectName::new("").unwrap_err().to_string(),
+            "a project name is not empty"
         );
         assert_eq!(
             WorkspaceName::new("Fix").unwrap_err().to_string(),

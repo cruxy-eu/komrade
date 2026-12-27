@@ -1,17 +1,17 @@
-//! What the fleet needs from outside: a store for its directory, the directories of the factories on this machine,
-//! and what is left in a factory that is to go.
+//! What the fleet needs from outside: a store for its directory, the directories of the projects on this machine,
+//! and what is left in a project that is to go.
 //!
 //! The core calls none of it: it says what to do in its outputs, and the edge does it.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use komrade_kernel::{FactoryName, Repository, WorkspaceAddress};
+use komrade_kernel::{ProjectName, Repository, WorkspaceAddress};
 
 use crate::directory::FleetDirectory;
-use crate::factory_dir::FactoryDir;
+use crate::project_dir::ProjectDir;
 
-/// A clone, or a worktree of one, that the edge found in the directory of a factory.
+/// A clone, or a worktree of one, that the edge found in the directory of a project.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FoundClone {
     /// Where it was found: what says whose it is.
@@ -53,51 +53,51 @@ pub trait FleetStores: Send + Sync {
     fn directory(&self) -> &Self::DirectoryStore;
 }
 
-/// The directories of the factories on this machine, on its disk.
-pub trait FactoryDirs: Send + Sync {
+/// The directories of the projects on this machine, on its disk.
+pub trait ProjectDirs: Send + Sync {
     /// Makes `directory`, with those above it, when it is not there, and returns it as this machine knows it, with
     /// every symbolic link in it followed. A directory that is there stays as it is.
     ///
     /// # Errors
     ///
-    /// [`FactoryDirsError`] when it cannot be made, or something else than a directory is there.
+    /// [`ProjectDirsError`] when it cannot be made, or something else than a directory is there.
     fn make(
         &self,
-        directory: &FactoryDir,
-    ) -> impl Future<Output = Result<FactoryDir, FactoryDirsError>> + Send;
+        directory: &ProjectDir,
+    ) -> impl Future<Output = Result<ProjectDir, ProjectDirsError>> + Send;
 
     /// Every clone and worktree in `directory`, itself among them, of which `origin` names a repository.
     /// It looks into no hidden directory and into no checkout, and changes nothing.
     fn clones_in(
         &self,
-        directory: &FactoryDir,
+        directory: &ProjectDir,
     ) -> impl Future<Output = BTreeSet<FoundClone>> + Send;
 }
 
-/// The workspaces of the factories, which another feature owns.
-pub trait FactoryWorkspaces: Send + Sync {
-    /// The workspaces left in the factory whose own name is `factory`, which hold back its removal. An archived one
-    /// is not among them, nor is one that is a clone itself, which is only forgotten once the factory went.
+/// The workspaces of the projects, which another feature owns.
+pub trait ProjectWorkspaces: Send + Sync {
+    /// The workspaces left in the project whose own name is `project`, which hold back its removal. An archived one
+    /// is not among them, nor is one that is a clone itself, which is only forgotten once the project went.
     ///
     /// # Errors
     ///
-    /// [`FactoryWorkspacesError`] when it is not known which there are, also when one is being made.
+    /// [`ProjectWorkspacesError`] when it is not known which there are, also when one is being made.
     fn left_in(
         &self,
-        factory: &FactoryName,
-    ) -> impl Future<Output = Result<BTreeSet<WorkspaceAddress>, FactoryWorkspacesError>> + Send;
+        project: &ProjectName,
+    ) -> impl Future<Output = Result<BTreeSet<WorkspaceAddress>, ProjectWorkspacesError>> + Send;
 }
 
-/// Why it is not known which workspaces are left in a factory.
+/// Why it is not known which workspaces are left in a project.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{reason}")]
-pub struct FactoryWorkspacesError {
+pub struct ProjectWorkspacesError {
     pub reason: String,
 }
 
 /// Why a directory was not made.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("the directory could not be made: {reason}")]
-pub struct FactoryDirsError {
+pub struct ProjectDirsError {
     pub reason: String,
 }

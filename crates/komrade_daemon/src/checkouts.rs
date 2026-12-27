@@ -1,8 +1,9 @@
 //! The checkouts and sessions of this machine as a source of rows for review.
 //!
-//! [`CheckoutReporter`] states a row for every workspace of the factories, and for every checkout in one that is none:
+//! [`CheckoutReporter`] states a row for every workspace of the projects, and for every checkout in one that is none:
 //! see [`rows`](crate::rows). It is told the tree of the workspaces, and reads the sessions as the sessions feature does.
-//! The checkouts in no factory are listed after them: see [`configured_projects`](crate::configured_projects), which leaves with `[projects]`.
+//! The checkouts in no project are listed after them: see [`configured_projects`](crate::configured_projects), which
+//! leaves with `[projects]`.
 //!
 //! It searches nothing itself. What a checkout has checked out, and the commit and the date of each branch, it reads with
 //! gitoxide in the git directory of its clone: it reads no working tree. When a branch moved, it reads the clone of that
@@ -103,7 +104,7 @@ impl WorkspaceRows {
         self.sessions.send_replace(());
     }
 
-    /// Hears each time the factories are to be searched, because the tree may miss a worktree.
+    /// Hears each time the projects are to be searched, because the tree may miss a worktree.
     pub(crate) fn searches(&self) -> watch::Receiver<()> {
         self.searches.clone()
     }
@@ -409,7 +410,7 @@ fn watch_over_heads() -> Option<HeadWatch> {
         .ok()
 }
 
-/// What was read of the checkouts in the factories, and of those in none.
+/// What was read of the checkouts in the projects, and of those in none.
 struct OnDisk {
     /// With no link in any path.
     tree: Tree,
@@ -476,17 +477,17 @@ impl OnDisk {
         }
     }
 
-    /// What the inbox is told of all of it, with `sessions`: every factory has its group, also one with nothing in it.
+    /// What the inbox is told of all of it, with `sessions`: every project has its group, also one with nothing in it.
     fn stated(
         &self,
         as_of: chrono::DateTime<chrono::Utc>,
         sessions: &[Session],
         tmux: &[TmuxSession],
     ) -> RowsStated {
-        let factories = self.tree.factories.iter();
+        let projects = self.tree.projects.iter();
         RowsStated {
             as_of,
-            groups: factories.map(|it| group_of(&it.name)).collect(),
+            groups: projects.map(|it| group_of(&it.name)).collect(),
             rows: self.rows(sessions, tmux),
         }
     }
@@ -521,10 +522,10 @@ fn misses_a_worktree(tree: &Tree) -> bool {
     linked.any(|path| path.exists() && !known.contains(&path)) || has_one_that_is_gone(tree)
 }
 
-/// Every checkout that the last search found: those of the workspaces, those in a factory that are none, and those in no
-/// factory.
+/// Every checkout that the last search found: those of the workspaces, those in a project that are none, and those in no
+/// project.
 fn every_checkout(tree: &Tree) -> impl Iterator<Item = &FoundWorktree> {
-    let mut pending: Vec<&Contents> = tree.factories.iter().map(|it| &it.contents).collect();
+    let mut pending: Vec<&Contents> = tree.projects.iter().map(|it| &it.contents).collect();
     let mut found: Vec<_> = tree.outside.iter().map(|it| &it.worktree).collect();
     while let Some(contents) = pending.pop() {
         found.extend(contents.workspaces.iter().flat_map(|it| &it.worktrees));
@@ -550,7 +551,7 @@ fn with_real_paths(mut tree: Tree) -> Tree {
         }
     };
     let mut pending: Vec<&mut Contents> = tree
-        .factories
+        .projects
         .iter_mut()
         .map(|it| &mut it.contents)
         .collect();
@@ -692,7 +693,7 @@ pub(crate) fn branch(
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone;
-    use komrade_workspaces::{Discovered, FactoryStatus, FactoryTree, WorktreeKind};
+    use komrade_workspaces::{Discovered, ProjectStatus, ProjectTree, WorktreeKind};
 
     use super::*;
 
@@ -817,9 +818,9 @@ mod tests {
         head.trim().to_owned()
     }
 
-    /// The factory `acme`, which has found a worktree on `main` at each of `paths`.
+    /// The project `acme`, which has found a worktree on `main` at each of `paths`.
     fn found_at(paths: &[&Path]) -> Tree {
-        let factory: komrade_kernel::FactoryName = "acme".parse().unwrap();
+        let project: komrade_kernel::ProjectName = "acme".parse().unwrap();
         let discovered = paths.iter().map(|path| Discovered {
             worktree: FoundWorktree {
                 path: path.to_path_buf(),
@@ -827,13 +828,13 @@ mod tests {
                 branch: Some("main".parse().unwrap()),
                 kind: WorktreeKind::Clone,
             },
-            factory: factory.clone(),
+            project: project.clone(),
             proposed: None,
         });
         Tree {
-            factories: vec![FactoryTree {
-                name: factory.clone(),
-                status: FactoryStatus::Ready,
+            projects: vec![ProjectTree {
+                name: project.clone(),
+                status: ProjectStatus::Ready,
                 contents: Contents {
                     discovered: discovered.collect(),
                     ..Contents::default()
@@ -913,7 +914,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_factory_is_told_as_soon_as_it_is_there_with_nothing_in_it() {
+    async fn a_project_is_told_as_soon_as_it_is_there_with_nothing_in_it() {
         let reporter = reporter();
         reporter.workspaces().state(Tree::default());
         reporter.work().await;
@@ -1064,7 +1065,7 @@ mod tests {
         reporter.read_again().await;
         let same = tokio::time::timeout(Duration::from_secs(1), reporter.next()).await;
         assert!(same.is_err(), "nothing is another one");
-        assert!(searches.has_changed().unwrap(), "the factories too");
+        assert!(searches.has_changed().unwrap(), "the projects too");
 
         commit(&clone);
         reporter.read_again().await;

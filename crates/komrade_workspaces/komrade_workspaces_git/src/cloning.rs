@@ -348,30 +348,30 @@ mod tests {
     async fn a_clone_is_made_whole_and_leaves_nothing_else() {
         let root = tempfile::tempdir().expect("a temporary directory");
         let origin = origin(root.path());
-        let factory = root.path().join("kp");
-        fs::create_dir_all(&factory).expect("a directory");
+        let project = root.path().join("kp");
+        fs::create_dir_all(&project).expect("a directory");
 
-        clone(&origin, &factory.join("docs")).await.expect("cloned");
+        clone(&origin, &project.join("docs")).await.expect("cloned");
 
         let head = |path: &Path| run_git_at(path, &["rev-parse", "HEAD"]).expect("a commit");
-        assert_eq!(head(&factory.join("docs")), head(Path::new(&origin)));
-        assert_eq!(fs::read_dir(&factory).expect("read").count(), 1);
+        assert_eq!(head(&project.join("docs")), head(Path::new(&origin)));
+        assert_eq!(fs::read_dir(&project).expect("read").count(), 1);
     }
 
     #[tokio::test]
     async fn a_clone_that_failed_leaves_nothing_and_says_why() {
         let root = tempfile::tempdir().expect("a temporary directory");
         let gone = root.path().join("gone").display().to_string();
-        let factory = root.path().join("kp");
-        fs::create_dir_all(&factory).expect("a directory");
+        let project = root.path().join("kp");
+        fs::create_dir_all(&project).expect("a directory");
 
-        let failed = clone(&gone, &factory.join("docs")).await;
+        let failed = clone(&gone, &project.join("docs")).await;
 
         assert!(
             matches!(&failed, Err(MakeCloneError::NotCloned { reason, .. }) if !reason.is_empty()),
             "{failed:?}"
         );
-        assert_eq!(fs::read_dir(&factory).expect("read").count(), 0);
+        assert_eq!(fs::read_dir(&project).expect("read").count(), 0);
     }
 
     #[tokio::test]

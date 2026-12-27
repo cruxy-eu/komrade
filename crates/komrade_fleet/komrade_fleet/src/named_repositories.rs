@@ -1,10 +1,10 @@
-//! The repositories that were named for a factory.
+//! The repositories that were named for a project.
 
 use std::collections::BTreeMap;
 
 use komrade_kernel::{NamedRepository, Repository};
 
-/// The repositories that I named for a factory, each once, with the URL it was named by when there was one.
+/// The repositories that I named for a project, each once, with the URL it was named by when there was one.
 ///
 /// A repository that is named twice has the URL that was named last, also when it is named without one after that.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

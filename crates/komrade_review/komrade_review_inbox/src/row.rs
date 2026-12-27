@@ -35,13 +35,13 @@ pub enum Attachment {
         change: ChangeId,
         base: Option<BranchName>,
     },
-    /// What a forge says of a pull request, and the code of its repository when a factory gives it one.
+    /// What a forge says of a pull request, and the code of its repository when a project gives it one.
     /// It is by far the largest of the kinds, so it is kept apart.
     PullRequest {
         summary: Box<PullRequestSummary>,
         code: Option<RepositoryCode>,
     },
-    /// The pull request that merged the row's branch, with the code of its repository when a factory gives it one: the
+    /// The pull request that merged the row's branch, with the code of its repository when a project gives it one: the
     /// one that was merged at the commit of the row's checkout, else the last one. A row with an open pull request has
     /// none.
     MergedPullRequest {
@@ -50,7 +50,7 @@ pub enum Attachment {
         checkout: CheckoutAt,
         details: Option<MergedDetails>,
     },
-    /// The pull request of the row's branch that was not merged, with the code of its repository when a factory gives
+    /// The pull request of the row's branch that was not merged, with the code of its repository when a project gives
     /// it one: a closed one, or an open one that does not concern me. A row with a pull request of another kind has
     /// none.
     UnmergedPullRequest {
@@ -61,10 +61,10 @@ pub enum Attachment {
     Stack(StackPlace),
 }
 
-/// How the worktree of a row stands with the factory that it is in, when that is worth saying.
+/// How the worktree of a row stands with the project that it is in, when that is worth saying.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Adoption {
-    /// It is in the directory of a factory, and is no workspace: I may adopt it.
+    /// It is in the directory of a project, and is no workspace: I may adopt it.
     NotAdopted,
 }
 
@@ -90,7 +90,7 @@ pub struct StatedRow {
     pub title: String,
     /// What it is called where it stands alone, `widgets/0.19/login`, when its title does not say it all.
     pub full_title: Option<String>,
-    /// There for a worktree that a factory has and that is no workspace of it, and for no other row.
+    /// There for a worktree that a project has and that is no workspace of it, and for no other row.
     pub adoption: Option<Adoption>,
     /// Short words that are shown next to the title.
     pub badges: Vec<String>,

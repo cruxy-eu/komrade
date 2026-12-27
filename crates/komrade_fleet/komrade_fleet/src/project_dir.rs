@@ -1,29 +1,29 @@
-//! Where a factory is on a machine.
+//! Where a project is on a machine.
 
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
-use komrade_kernel::FactoryName;
+use komrade_kernel::ProjectName;
 
-/// The directory of a factory on one machine: an absolute path, with no `.` and no `..` in it.
+/// The directory of a project on one machine: an absolute path, with no `.` and no `..` in it.
 ///
-/// Everything below it is the factory's, but what is below the directory of another factory deeper down.
+/// Everything below it is the project's, but what is below the directory of another project deeper down.
 /// Two texts of one path, as `/git/kp` and `/git//kp/`, are one directory. Whether two paths reach one directory
 /// through a symbolic link is for the edge to say, which hands in the path that the machine knows it by.
 ///
 /// ```
-/// use komrade_fleet::FactoryDir;
+/// use komrade_fleet::ProjectDir;
 ///
-/// let kp = FactoryDir::new("/git/cymo/kp/").expect("a directory");
+/// let kp = ProjectDir::new("/git/cymo/kp/").expect("a directory");
 /// assert_eq!(kp.to_string(), "/git/cymo/kp");
-/// assert!(FactoryDir::new("git/cymo/kp").is_err());
+/// assert!(ProjectDir::new("git/cymo/kp").is_err());
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct FactoryDir(PathBuf);
+pub struct ProjectDir(PathBuf);
 
-/// Why a text is no directory of a factory.
+/// Why a text is no directory of a project.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum FactoryDirError {
+pub enum ProjectDirError {
     /// The path does not start at the root.
     #[error("the directory `{text}` is no absolute path")]
     NotAbsolute { text: String },
@@ -32,16 +32,16 @@ pub enum FactoryDirError {
     GoesUp { text: String },
 }
 
-impl FactoryDir {
+impl ProjectDir {
     /// The directory that `text` names.
     ///
     /// # Errors
     ///
-    /// [`FactoryDirError`] when it is no absolute path, or has a `..` in it.
-    pub fn new(text: &str) -> Result<Self, FactoryDirError> {
+    /// [`ProjectDirError`] when it is no absolute path, or has a `..` in it.
+    pub fn new(text: &str) -> Result<Self, ProjectDirError> {
         let path = Path::new(text);
         if !path.is_absolute() {
-            return Err(FactoryDirError::NotAbsolute {
+            return Err(ProjectDirError::NotAbsolute {
                 text: text.to_owned(),
             });
         }
@@ -49,7 +49,7 @@ impl FactoryDir {
             .components()
             .any(|component| component == Component::ParentDir)
         {
-            return Err(FactoryDirError::GoesUp {
+            return Err(ProjectDirError::GoesUp {
                 text: text.to_owned(),
             });
         }
@@ -58,7 +58,7 @@ impl FactoryDir {
 
     /// The directory called `name` in this one.
     #[must_use]
-    pub fn of(&self, name: &FactoryName) -> Self {
+    pub fn of(&self, name: &ProjectName) -> Self {
         Self(self.0.join(name.to_string()))
     }
 
@@ -72,7 +72,7 @@ impl FactoryDir {
     }
 }
 
-impl fmt::Display for FactoryDir {
+impl fmt::Display for ProjectDir {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.display().fmt(f)
     }
@@ -84,18 +84,18 @@ mod tests {
 
     #[test]
     fn a_directory_is_an_absolute_path_and_one_path_is_one_directory() {
-        let kp = FactoryDir::new("/git/kp").expect("a directory");
+        let kp = ProjectDir::new("/git/kp").expect("a directory");
 
-        assert_eq!(FactoryDir::new("/git/./kp//"), Ok(kp.clone()));
+        assert_eq!(ProjectDir::new("/git/./kp//"), Ok(kp.clone()));
         assert_eq!(
-            FactoryDir::new("~/git/kp"),
-            Err(FactoryDirError::NotAbsolute {
+            ProjectDir::new("~/git/kp"),
+            Err(ProjectDirError::NotAbsolute {
                 text: "~/git/kp".into()
             })
         );
         assert_eq!(
-            FactoryDir::new("/git/kp/../gmq"),
-            Err(FactoryDirError::GoesUp {
+            ProjectDir::new("/git/kp/../gmq"),
+            Err(ProjectDirError::GoesUp {
                 text: "/git/kp/../gmq".into()
             })
         );
@@ -103,7 +103,7 @@ mod tests {
 
     #[test]
     fn a_directory_holds_itself_and_what_is_below_it_by_whole_names() {
-        let kp = FactoryDir::new("/git/kp").expect("a directory");
+        let kp = ProjectDir::new("/git/kp").expect("a directory");
 
         assert!(kp.holds(Path::new("/git/kp")));
         assert!(kp.holds(Path::new("/git/kp/0.19/main")));

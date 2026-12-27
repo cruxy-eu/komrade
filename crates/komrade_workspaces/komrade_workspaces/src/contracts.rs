@@ -6,15 +6,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use komrade_kernel::{BranchName, FactoryName, RemoteUrl, Repository, SessionId, WorkspaceAddress};
+use komrade_kernel::{BranchName, ProjectName, RemoteUrl, Repository, SessionId, WorkspaceAddress};
 
 use crate::discovered::{FoundCheckouts, OutsideWorktree};
 use crate::workspace::{Workspace, WorkspaceDir};
 use crate::workspaces::{CloneToRemove, WorktreeToRemove};
 
-/// Where the hub of a factory keeps its workspaces, each whole.
+/// Where the hub of a project keeps its workspaces, each whole.
 pub trait WorkspaceStore: Send + Sync {
-    /// What was kept of `factory`.
+    /// What was kept of `project`.
     ///
     /// # Errors
     ///
@@ -22,7 +22,7 @@ pub trait WorkspaceStore: Send + Sync {
     /// and is [said](KeptWorkspaces::unreadable): one that was left out would have its name handed out again.
     fn load(
         &self,
-        factory: &FactoryName,
+        project: &ProjectName,
     ) -> impl Future<Output = Result<KeptWorkspaces, WorkspaceStoreError>> + Send;
 
     /// Keeps `workspace`, in place of what was kept under its address.
@@ -52,7 +52,7 @@ pub trait WorkspaceStore: Send + Sync {
     ) -> impl Future<Output = Result<(), WorkspaceStoreError>> + Send;
 }
 
-/// What a store keeps of one factory.
+/// What a store keeps of one project.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct KeptWorkspaces {
     /// Its workspaces, by their addresses.
@@ -94,12 +94,12 @@ pub trait Checkouts: Send + Sync {
     /// them, the clones that have no checkout.
     ///
     /// It looks into no hidden directory, into no checkout and through no symbolic link, and lists what it cannot read
-    /// as that. `factories` are the directories of factories in `directory`: one that is not there cannot be read.
+    /// as that. `projects` are the directories of projects in `directory`: one that is not there cannot be read.
     /// A worktree that git did not finish is listed as [half made](crate::WorktreeKind::HalfMade).
     fn find(
         &self,
         directory: &Path,
-        factories: &[PathBuf],
+        projects: &[PathBuf],
     ) -> impl Future<Output = FoundCheckouts> + Send;
 
     /// What a new workspace in the directory `folder` cannot be called: the branches of each of `clones`, with where git
@@ -137,7 +137,7 @@ pub trait Checkouts: Send + Sync {
     ) -> impl Future<Output = Result<MadeWorktree, MakeWorktreeError>> + Send;
 
     /// Takes `worktree` back, which was just `made`, because another of its workspace was not: the worktree goes, and
-    /// its branch when that was made with it. `within` is the directory of its factory.
+    /// its branch when that was made with it. `within` is the directory of its project.
     ///
     /// # Errors
     ///
@@ -153,7 +153,7 @@ pub trait Checkouts: Send + Sync {
     /// The work that would be lost with the worktree at `path`: none when nothing is there, or a directory that is
     /// no checkout.
     ///
-    /// A symbolic link at `path`, or between it and `within`, the directory of its factory, is an error: what it
+    /// A symbolic link at `path`, or between it and `within`, the directory of its project, is an error: what it
     /// leads to is another worktree.
     fn work_in(
         &self,
@@ -223,18 +223,18 @@ pub trait Checkouts: Send + Sync {
     fn remove_if_empty(&self, directory: &Path) -> impl Future<Output = ()> + Send;
 }
 
-/// The worktrees of this machine that are in no factory: those of the projects configured in `[projects]`, and those of the
-/// repositories that sessions live in.
+/// The worktrees of this machine that are in no project: those of the projects configured in `[projects]`, and those of
+/// the repositories that sessions live in.
 ///
 /// It leaves with `[projects]`.
-pub trait OutsideFactories: Send + Sync {
-    /// Every one that is there now. It may name one that is in a factory too.
+pub trait OutsideProjects: Send + Sync {
+    /// Every one that is there now. It may name one that is in a project too.
     fn find(&self) -> impl Future<Output = Result<Vec<OutsideWorktree>, FindOutsideError>> + Send;
 }
 
-/// Why it is not known which worktrees are in no factory. What was known of them stands.
+/// Why it is not known which worktrees are in no project. What was known of them stands.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("the worktrees in no factory are not known: {reason}")]
+#[error("the worktrees in no project are not known: {reason}")]
 pub struct FindOutsideError {
     pub reason: String,
 }
@@ -489,7 +489,7 @@ pub struct WorktreeToMake {
 pub enum AtPath {
     Nothing,
     /// The same worktree, which was cut off while it was made or taken back, with no symbolic link between it and `within`, the
-    /// directory of its factory.
+    /// directory of its project.
     HalfMade {
         within: PathBuf,
     },
@@ -555,7 +555,7 @@ fn and_left(left: &[TakeBackError]) -> String {
 pub enum IfOneFails {
     /// They are taken back, and then `directory_above` goes, which held them, when nothing is left in it.
     TakeBack {
-        /// The directory of their factory.
+        /// The directory of their project.
         within: PathBuf,
         directory_above: Option<PathBuf>,
     },

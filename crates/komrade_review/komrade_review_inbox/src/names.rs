@@ -3,7 +3,8 @@
 use std::fmt;
 
 /// Declares a name that a source of rows chose for something it states: any text, which stays the same
-/// for as long as the thing is the same. The inbox compares it, and reads nothing in it but whether a group is of a configured project.
+/// for as long as the thing is the same. The inbox compares it, and reads nothing in it but whether a group is of a
+/// configured project.
 macro_rules! chosen_name {
     ($(#[$doc:meta])* $name:ident) => {
         $(#[$doc])*

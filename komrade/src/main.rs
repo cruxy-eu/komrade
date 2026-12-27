@@ -60,12 +60,12 @@ enum Commands {
         #[command(subcommand)]
         command: Option<DaemonCommands>,
     },
-    /// The factories of the fleet: a name, the repositories it works on, and its hub
-    Factory {
+    /// The projects of the fleet: a name, the repositories it works on, and its hub
+    Project {
         #[command(subcommand)]
-        command: FactoryCommands,
+        command: ProjectCommands,
     },
-    /// The workspaces of the factories: one directory for one piece of work
+    /// The workspaces of the projects: one directory for one piece of work
     Workspace {
         #[command(subcommand)]
         command: WorkspaceCommands,
@@ -135,28 +135,28 @@ enum DaemonCommands {
 }
 
 #[derive(Subcommand)]
-enum FactoryCommands {
-    /// Declare a factory, with its directory and its hub on this machine unless --hub names another
+enum ProjectCommands {
+    /// Declare a project, with its directory and its hub on this machine unless --hub names another
     Add {
         #[command(flatten)]
-        args: cmd::FactoryAddArgs,
+        args: cmd::ProjectAddArgs,
     },
-    /// Change the directory, the repositories or the aliases of a factory
+    /// Change the directory, the repositories or the aliases of a project
     Set {
         #[command(flatten)]
-        args: cmd::FactorySetArgs,
+        args: cmd::ProjectSetArgs,
     },
-    /// List the factories of the fleet
+    /// List the projects of the fleet
     #[command(alias = "ls")]
     List {
         #[command(flatten)]
-        args: cmd::FactoryArgs,
+        args: cmd::ProjectArgs,
     },
-    /// Remove a factory
+    /// Remove a project
     #[command(alias = "remove")]
     Rm {
         #[command(flatten)]
-        args: cmd::FactoryRmArgs,
+        args: cmd::ProjectRmArgs,
     },
 }
 
@@ -167,7 +167,7 @@ enum WorkspaceCommands {
         #[command(flatten)]
         args: cmd::WorkspaceAdoptArgs,
     },
-    /// List the workspaces of each factory, with their sessions, and the worktrees that nobody adopted
+    /// List the workspaces of each project, with their sessions, and the worktrees that nobody adopted
     #[command(alias = "ls")]
     List {
         #[command(flatten)]
@@ -290,11 +290,11 @@ async fn carry_out(cli: Cli) -> ExitCode {
             Some(DaemonCommands::Install { args }) => run(cmd::daemon_install(args)),
             Some(DaemonCommands::Uninstall) => run(cmd::daemon_uninstall()),
         },
-        Commands::Factory { command } => match command {
-            FactoryCommands::Add { args } => run(cmd::factory_add(args).await),
-            FactoryCommands::Set { args } => run(cmd::factory_set(args).await),
-            FactoryCommands::List { args } => run(cmd::factory_list(args).await),
-            FactoryCommands::Rm { args } => run(cmd::factory_rm(args).await),
+        Commands::Project { command } => match command {
+            ProjectCommands::Add { args } => run(cmd::project_add(args).await),
+            ProjectCommands::Set { args } => run(cmd::project_set(args).await),
+            ProjectCommands::List { args } => run(cmd::project_list(args).await),
+            ProjectCommands::Rm { args } => run(cmd::project_rm(args).await),
         },
         Commands::Workspace { command } => match command {
             WorkspaceCommands::Adopt { args } => run(cmd::workspace_adopt(args).await),

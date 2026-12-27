@@ -1,4 +1,4 @@
-//! What the dialog that starts work asks of the daemon: which factories and branches there are, what would be made of
+//! What the dialog that starts work asks of the daemon: which projects and branches there are, what would be made of
 //! my words, and making it.
 //!
 //! A workspace, its first session and showing that one are three operations, one after the other, so that a failure in
@@ -21,7 +21,7 @@ use komrade_workspaces_client::{
 
 use crate::follow::not_answered;
 
-/// How often a question is asked again while the daemon reads the workspaces of a factory, as it does when it starts.
+/// How often a question is asked again while the daemon reads the workspaces of a project, as it does when it starts.
 const READING_TRIES: usize = 10;
 const READING_FIRST_WAIT: Duration = Duration::from_millis(200);
 const READING_LONGEST_WAIT: Duration = Duration::from_secs(3);
@@ -45,12 +45,12 @@ enum Unasked {
 }
 
 impl Starting {
-    /// The factories, with the folders that they have. When only those are not known, there are none to choose from.
+    /// The projects, with the folders that they have. When only those are not known, there are none to choose from.
     pub(crate) async fn places(&self) -> Result<Places, String> {
         let fleet = self.fleet.directory().await;
-        let fleet = fleet.map_err(|error| no_factories(&error, &self.socket))?;
+        let fleet = fleet.map_err(|error| no_projects(&error, &self.socket))?;
         let tree = self.asking.tree().await.unwrap_or_else(|error| {
-            tracing::warn!("the folders of the factories are not known: {error}");
+            tracing::warn!("the folders of the projects are not known: {error}");
             komrade_workspaces_client::Tree::default()
         });
         Ok(Places::of(fleet, &tree))
@@ -223,12 +223,12 @@ fn may_be_done(error: &SendError) -> bool {
     }
 }
 
-/// Why it is not known which factories there are.
-fn no_factories(error: &StreamError, socket: &Path) -> String {
+/// Why it is not known which projects there are.
+fn no_projects(error: &StreamError, socket: &Path) -> String {
     match error {
         StreamError::Unreachable => not_answered(&SendError::Unreachable, socket, ""),
         StreamError::NotServed { .. } => "The daemon is older than this app and knows no \
-             factories. Start it again with this komrade."
+             projects. Start it again with this komrade."
             .to_owned(),
         error => error.to_string(),
     }

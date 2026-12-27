@@ -1,10 +1,10 @@
 //! An inbox to show without a daemon: one in the shape of the mockup `docs/specs/pr-review-v2.html`,
 //! as review would state it today, with names that are nobody's.
 //!
-//! The mockup lists pull requests. Review lists workspaces under their factory, and worktrees under their configured project,
-//! with the pull request of each attached and its stack under it, so the pull requests are here on the rows that hold
-//! them: a stack of four, one of two, checks that passed, run and failed, drafts, and rows with no pull request.
-//! The tiles are the ones of the mockup `docs/specs/hq-tiles.html`: the factory has a folder, a
+//! The mockup lists pull requests. Review lists workspaces under their project, and worktrees under their configured
+//! project, with the pull request of each attached and its stack under it, so the pull requests are here on the rows
+//! that hold them: a stack of four, one of two, checks that passed, run and failed, drafts, and rows with no pull
+//! request. The tiles are the ones of the mockup `docs/specs/hq-tiles.html`: the project has a folder, a
 //! child workspace that a session started, a workspace with two repositories, a pull request with no
 //! workspace, and about a hundred worktrees that nobody adopted.
 //!
@@ -27,7 +27,7 @@ const GADGETS: &str = "example.com/acme/gadgets";
 const GIZMOS: &str = "example.com/acme/gizmos";
 const WIDGETS: &str = "example.com/acme/widgets";
 
-/// The factory of the fixtures.
+/// The project of the fixtures.
 const PLATFORM: &str = "platform";
 
 const ME: &str = "dev";
@@ -76,7 +76,7 @@ pub fn snapshot_at(now: Timestamp) -> InboxMessage {
 /// The sessions of that machine as the first message of a stream, started so long before `now`.
 pub fn sessions_at(now: Timestamp) -> SessionsMessage {
     let minutes = |minutes: i64| now - chrono::TimeDelta::minutes(minutes);
-    let in_the_factory = |id, workspace: &str, state, started_at, prompt: Option<&str>| {
+    let in_the_project = |id, workspace: &str, state, started_at, prompt: Option<&str>| {
         let address = format!("{PLATFORM}/{workspace}");
         Session {
             place: address
@@ -102,28 +102,28 @@ pub fn sessions_at(now: Timestamp) -> SessionsMessage {
             minutes(DAY),
             None,
         ),
-        in_the_factory(
+        in_the_project(
             "e5f6a7b8",
             "0.19/fail-fetch",
             TerminalState::Live,
             minutes(20),
             Some("Let a fetch fail after N records, to test a restart"),
         ),
-        in_the_factory(
+        in_the_project(
             "f7a8b9c0",
             "0.19/spike",
             TerminalState::Live,
             minutes(4),
             Some("Several partitions in one go"),
         ),
-        in_the_factory(
+        in_the_project(
             "d4e5f6a7",
             "0.19/fix_offsets",
             TerminalState::Down,
             minutes(6 * HOUR),
             Some("Offsets overflow"),
         ),
-        in_the_factory(
+        in_the_project(
             "0099aabb",
             "backup-resume",
             TerminalState::Live,
@@ -163,8 +163,8 @@ fn free(
     }
 }
 
-/// The same, on a machine with no factory: the worktrees of a configured project alone.
-pub fn snapshot_without_factory_at(now: Timestamp) -> InboxMessage {
+/// The same, on a machine with no project: the worktrees of a configured project alone.
+pub fn snapshot_without_project_at(now: Timestamp) -> InboxMessage {
     let mut inbox = inbox_at(now);
     inbox.groups.truncate(1);
     // The same worktrees, under their configured project.
@@ -230,7 +230,7 @@ fn url(repository: &str, number: u64) -> String {
     format!("https://{repository}/pull/{number}")
 }
 
-/// The inbox: two factories, their worktrees, workspaces and sessions, and the stacks under them, as of
+/// The inbox: two projects, their worktrees, workspaces and sessions, and the stacks under them, as of
 /// [`as_of`].
 pub fn inbox() -> Inbox {
     inbox_at(as_of())
@@ -253,7 +253,7 @@ pub fn inbox_at(now: Timestamp) -> Inbox {
         ],
         groups: vec![
             Group {
-                id: "factory:gadgets".to_owned(),
+                id: "project:gadgets".to_owned(),
                 title: Some("gadgets".to_owned()),
                 ..gadgets()
             },
@@ -339,7 +339,7 @@ fn gadgets() -> Group {
     )
 }
 
-/// The factory `platform`, with two repositories: a folder `0.19` with a stack over two workspaces, a workspace that a
+/// The project `platform`, with two repositories: a folder `0.19` with a stack over two workspaces, a workspace that a
 /// session of the first of them started, and a workspace with both repositories. In no folder there are workspaces, and
 /// a pull request that no workspace has.
 fn platform() -> Group {
@@ -438,7 +438,7 @@ fn platform() -> Group {
         session("d4e5f6a7", format!("{PLATFORM}/0.19/fix_offsets/claude")),
     );
     let mut group = Group {
-        id: format!("factory:{PLATFORM}"),
+        id: format!("project:{PLATFORM}"),
         title: Some(PLATFORM.to_owned()),
         rows: vec![
             workspace(
@@ -466,7 +466,7 @@ fn platform() -> Group {
     group
 }
 
-/// The worktrees of the factory that nobody adopted and in which nothing goes on, one of them unread: as many as a
+/// The worktrees of the project that nobody adopted and in which nothing goes on, one of them unread: as many as a
 /// machine gathers in a year.
 fn quiet_worktrees() -> Vec<Row> {
     const KINDS: [&str; 6] = ["chore", "docs", "feat", "fix", "refactor", "spike"];
@@ -496,7 +496,7 @@ fn quiet_worktrees() -> Vec<Row> {
         .collect()
 }
 
-/// The row of a worktree in the directory of the factory that is no workspace of it, in `folder`, or in none when that is
+/// The row of a worktree in the directory of the project that is no workspace of it, in `folder`, or in none when that is
 /// empty.
 fn not_adopted(folder: &str, repository: &str, name: &str, branch: &str) -> Row {
     let folders: Vec<String> = (!folder.is_empty())
@@ -512,7 +512,7 @@ fn not_adopted(folder: &str, repository: &str, name: &str, branch: &str) -> Row 
     }
 }
 
-/// Gives each pull request of `row`, and of the rows under it, the code that the factory has for its repository.
+/// Gives each pull request of `row`, and of the rows under it, the code that the project has for its repository.
 fn with_codes(row: &mut Row) {
     let code = row
         .change_ref()
@@ -528,7 +528,7 @@ fn with_codes(row: &mut Row) {
     row.children.iter_mut().for_each(with_codes);
 }
 
-/// `row` as the one of a workspace of the factory `platform`, or of a worktree in one, at `below` its directory.
+/// `row` as the one of a workspace of the project `platform`, or of a worktree in one, at `below` its directory.
 fn workspace(below: &str, row: Row) -> Row {
     let full_title = format!("{PLATFORM}/{below}");
     let at = format!("/work/{full_title}");

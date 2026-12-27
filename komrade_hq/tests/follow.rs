@@ -13,7 +13,7 @@ use komrade_control_server::{
     ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, Publisher, Reply,
     SnapshotResult,
 };
-use komrade_fleet_client::{Directory, DirectoryChange, Factory, Fleet, Mesh};
+use komrade_fleet_client::{Directory, DirectoryChange, Fleet, Mesh, Project};
 use komrade_hq::follow::{self, Arrived, Effects, FollowConfiguration};
 use komrade_hq::hq::{Command, Hq, Input, View};
 use komrade_hq_change::{ChangeView, FetchFailure};
@@ -855,18 +855,18 @@ fn first_snapshot<S>(state: S) -> Snapshot<S> {
     }
 }
 
-/// A fleet of one machine with the factory `gadgets`.
-struct OneFactory(Publisher<DirectoryChange>);
+/// A fleet of one machine with the project `gadgets`.
+struct OneProject(Publisher<DirectoryChange>);
 
-impl FeatureServer for OneFactory {
+impl FeatureServer for OneProject {
     type Feature = Fleet;
 
     async fn carry_out(&self, operation: <Fleet as Feature>::Operation) -> Reply {
-        panic!("the app changes no factory: {operation:?}");
+        panic!("the app changes no project: {operation:?}");
     }
 
     async fn snapshot(&self) -> SnapshotResult<Directory> {
-        let factory = Factory {
+        let project = Project {
             name: "gadgets".parse().unwrap(),
             aliases: Vec::new(),
             repositories: vec![widgets()],
@@ -878,7 +878,7 @@ impl FeatureServer for OneFactory {
         Ok(first_snapshot(Directory {
             this_machine: "here".parse().unwrap(),
             machines: Vec::new(),
-            factories: vec![factory],
+            projects: vec![project],
             mesh: Mesh::Local,
         }))
     }
@@ -908,14 +908,14 @@ impl FeatureServer for Making {
                 let answer = match was_asked.swap(true, std::sync::atomic::Ordering::SeqCst) {
                     true => Ok(BranchesToStartFrom::default()),
                     false => Err(StartWorkspaceError::NotLoaded {
-                        factory: list.factory,
+                        project: list.project,
                     }),
                 };
                 Reply::of::<ListBranches>(answer)
             }
             WorkspacesOperation::ProposeWorkspace(propose) => {
                 let proposal = Proposal::New {
-                    workspace: format!("{}/{}", propose.factory, propose.input)
+                    workspace: format!("{}/{}", propose.project, propose.input)
                         .parse()
                         .unwrap(),
                     branch: propose.input.parse().unwrap(),
@@ -930,7 +930,7 @@ impl FeatureServer for Making {
             WorkspacesOperation::StartWorkspace(start) => {
                 let name = start.name.clone().expect("the name that the dialog showed");
                 let workspace = Workspace {
-                    address: format!("{}/{name}", start.factory).parse().unwrap(),
+                    address: format!("{}/{name}", start.project).parse().unwrap(),
                     title: name.to_string(),
                     prompt: Some(start.prompt.clone()),
                     placement: Placement::default(),
@@ -978,7 +978,7 @@ async fn a_workspace_is_made_once_and_a_session_that_does_not_start_in_it_is_sai
     let seen = komrade_sessions_server::SessionsSeen::default();
     let run = RunId::from_random_bits(FIRST_RUN);
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());
-    plane.mount(OneFactory(Publisher::new())).unwrap();
+    plane.mount(OneProject(Publisher::new())).unwrap();
     plane
         .mount(Making {
             made,

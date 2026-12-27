@@ -2,40 +2,40 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use komrade_kernel::{FactoryName, MachineName, Repository, RepositoryCode, WorkspaceAddress};
+use komrade_kernel::{MachineName, ProjectName, Repository, RepositoryCode, WorkspaceAddress};
 
-use crate::contracts::{DirectoryStoreError, FactoryDirsError, FactoryWorkspacesError, FoundClone};
+use crate::contracts::{DirectoryStoreError, FoundClone, ProjectDirsError, ProjectWorkspacesError};
 use crate::directory::{
-    ChangeFactoryError, DeclareFactoryError, Factory, FactoryChange, FleetDirectory,
-    RemoveFactoryError,
+    ChangeProjectError, DeclareProjectError, FleetDirectory, Project, ProjectChange,
+    RemoveProjectError,
 };
-use crate::factory_dir::FactoryDir;
 use crate::named_repositories::NamedRepositories;
+use crate::project_dir::ProjectDir;
 
 /// The fleet of one daemon: its copy of the directory, which it changes as it is asked.
 ///
-/// It is made from the directory that was kept, or, on a daemon's first start, with this machine and no factory.
+/// It is made from the directory that was kept, or, on a daemon's first start, with this machine and no project.
 ///
 /// It carries out one request at a time, in steps that the edge answers, and the others wait:
 ///
 /// | Step | The edge is asked | And answers |
 /// |---|---|---|
-/// | The request names a directory, or declares a factory | [`Output::MakeDirectory`] | [`Input::DirectoryMade`] |
-/// | The request removes a factory | [`Output::AskWorkspaces`] | [`Input::WorkspacesTold`] |
+/// | The request names a directory, or declares a project | [`Output::MakeDirectory`] | [`Input::DirectoryMade`] |
+/// | The request removes a project | [`Output::AskWorkspaces`] | [`Input::WorkspacesTold`] |
 /// | Something changes | [`Output::Save`] | [`Input::Saved`] |
 ///
 /// Only a change that was kept is there: until then [`directory`](Self::directory) is as it was, and when the
 /// directory could not be kept, the request is refused and nothing changed.
 ///
-/// What the clones in the directories of the factories are is found, and never kept: the fleet asks for a search of
-/// each directory as it starts, and of a new one when a factory gets it ([`Output::Search`]).
+/// What the clones in the directories of the projects are is found, and never kept: the fleet asks for a search of
+/// each directory as it starts, and of a new one when a project gets it ([`Output::Search`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fleet {
     directory: FleetDirectory,
-    /// Where the directory of a factory is made that is declared with none.
-    workspaces_root: FactoryDir,
+    /// Where the directory of a project is made that is declared with none.
+    workspaces_root: ProjectDir,
     /// The clones that the last search of each directory found.
-    clones: BTreeMap<FactoryDir, BTreeSet<FoundClone>>,
+    clones: BTreeMap<ProjectDir, BTreeSet<FoundClone>>,
     pending: Option<Pending>,
     waiting: VecDeque<(RequestId, Request)>,
 }
@@ -46,13 +46,13 @@ enum Pending {
     MakingDirectory {
         id: RequestId,
         request: Request,
-        directory: FactoryDir,
+        directory: ProjectDir,
         gives: Gives,
     },
-    /// Which workspaces are left in `factory` is asked.
+    /// Which workspaces are left in `project` is asked.
     Removing {
         id: RequestId,
-        factory: FactoryName,
+        project: ProjectName,
     },
     Saving {
         id: RequestId,
@@ -60,7 +60,7 @@ enum Pending {
     },
 }
 
-/// Which request gives a factory a directory.
+/// Which request gives a project a directory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Gives {
     Declaring,
@@ -92,34 +92,34 @@ impl RequestId {
 /// What a client asks of the fleet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
-    /// Declare the factory `name`, on `repositories` and those of the clones in its directory, with its state at
+    /// Declare the project `name`, on `repositories` and those of the clones in its directory, with its state at
     /// `hub`, or at this machine when none is named. A new workspace takes its `default_repositories`, which are its
     /// repositories too, or all of its repositories when there are none. With no `directory`, it gets one of its name below the root of
-    /// the workspaces. Each repository in `codes` has its code from this factory.
-    DeclareFactory {
-        name: FactoryName,
-        aliases: BTreeSet<FactoryName>,
+    /// the workspaces. Each repository in `codes` has its code from this project.
+    DeclareProject {
+        name: ProjectName,
+        aliases: BTreeSet<ProjectName>,
         repositories: NamedRepositories,
         default_repositories: NamedRepositories,
         codes: BTreeMap<Repository, RepositoryCode>,
         hub: Option<MachineName>,
-        directory: Option<FactoryDir>,
+        directory: Option<ProjectDir>,
     },
-    /// Change the factory that `factory` finds, by its name or an alias.
-    ChangeFactory {
-        factory: FactoryName,
-        change: FactoryChange,
+    /// Change the project that `project` finds, by its name or an alias.
+    ChangeProject {
+        project: ProjectName,
+        change: ProjectChange,
     },
-    /// Remove the factory that `factory` finds, by its name or an alias. It is refused while workspaces are left in it.
-    RemoveFactory { factory: FactoryName },
+    /// Remove the project that `project` finds, by its name or an alias. It is refused while workspaces are left in it.
+    RemoveProject { project: ProjectName },
 }
 
-/// What the fleet answers a [`Request`] with: the factory as it is now, or as it was when it was removed.
+/// What the fleet answers a [`Request`] with: the project as it is now, or as it was when it was removed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
-    FactoryDeclared(Result<Factory, DeclareFactoryError>),
-    FactoryChanged(Result<Factory, ChangeFactoryError>),
-    FactoryRemoved(Result<Factory, RemoveFactoryError>),
+    ProjectDeclared(Result<Project, DeclareProjectError>),
+    ProjectChanged(Result<Project, ChangeProjectError>),
+    ProjectRemoved(Result<Project, RemoveProjectError>),
 }
 
 /// What the fleet is handed.
@@ -131,12 +131,12 @@ pub enum Input {
     /// in `made`, or it could not be made.
     DirectoryMade {
         id: RequestId,
-        made: Result<FactoryDir, FactoryDirsError>,
+        made: Result<ProjectDir, ProjectDirsError>,
     },
-    /// The workspaces that are left in the factory that the request `id` removes, or why they are not known.
+    /// The workspaces that are left in the project that the request `id` removes, or why they are not known.
     WorkspacesTold {
         id: RequestId,
-        left: Result<BTreeSet<WorkspaceAddress>, FactoryWorkspacesError>,
+        left: Result<BTreeSet<WorkspaceAddress>, ProjectWorkspacesError>,
     },
     /// The directory that the request `id` changed was kept, or was not.
     Saved {
@@ -145,7 +145,7 @@ pub enum Input {
     },
     /// A search of `directory` found `clones`: every one in it, in place of those found before.
     Searched {
-        directory: FactoryDir,
+        directory: ProjectDir,
         clones: BTreeSet<FoundClone>,
     },
 }
@@ -156,10 +156,10 @@ pub enum Output {
     /// Make `directory` when it is not there, and answer with [`Input::DirectoryMade`].
     MakeDirectory {
         id: RequestId,
-        directory: FactoryDir,
+        directory: ProjectDir,
     },
-    /// Ask which workspaces are left in `factory`, and answer with [`Input::WorkspacesTold`].
-    AskWorkspaces { id: RequestId, factory: FactoryName },
+    /// Ask which workspaces are left in `project`, and answer with [`Input::WorkspacesTold`].
+    AskWorkspaces { id: RequestId, project: ProjectName },
     /// Keep `directory` in place of the one that was kept, and answer with [`Input::Saved`] under the request it is
     /// for. The directory of a first start is for none, and nothing waits for it.
     Save {
@@ -167,7 +167,7 @@ pub enum Output {
         directory: FleetDirectory,
     },
     /// Look for the clones in `directory`, and answer with [`Input::Searched`], whenever that is done.
-    Search { directory: FactoryDir },
+    Search { directory: ProjectDir },
     /// Hand on an event: something happened to the directory.
     Emit(FleetEvent),
     /// Answer the request `id`.
@@ -177,22 +177,22 @@ pub enum Output {
 /// What happened to the fleet directory. A moment is not in it: an entry is the same whenever it was written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FleetEvent {
-    /// A factory was declared.
-    FactoryDeclared { factory: Factory },
-    /// A factory changed, and is now `factory`. Its directory on this machine may be what changed.
-    FactoryChanged { factory: Factory },
-    /// The factory `name` was removed.
-    FactoryRemoved { name: FactoryName },
+    /// A project was declared.
+    ProjectDeclared { project: Project },
+    /// A project changed, and is now `project`. Its directory on this machine may be what changed.
+    ProjectChanged { project: Project },
+    /// The project `name` was removed.
+    ProjectRemoved { name: ProjectName },
     /// The directory is `directory` now, after one of the others. It is whole, so one that is missed is made up for
     /// by the next.
     DirectoryStated { directory: FleetDirectory },
 }
 
 impl Fleet {
-    /// The fleet over the directory that was kept, with the directories of new factories below `workspaces_root`.
+    /// The fleet over the directory that was kept, with the directories of new projects below `workspaces_root`.
     ///
-    /// The outputs ask for a search of the directory of each factory.
-    pub fn kept(directory: FleetDirectory, workspaces_root: FactoryDir) -> (Self, Vec<Output>) {
+    /// The outputs ask for a search of the directory of each project.
+    pub fn kept(directory: FleetDirectory, workspaces_root: ProjectDir) -> (Self, Vec<Output>) {
         let fleet = Self {
             directory,
             workspaces_root,
@@ -208,10 +208,10 @@ impl Fleet {
         (fleet, searches)
     }
 
-    /// The fleet of a daemon that starts for the first time: `this_machine` in the directory, and no factory.
+    /// The fleet of a daemon that starts for the first time: `this_machine` in the directory, and no project.
     ///
     /// The output saves the directory.
-    pub fn founded(this_machine: MachineName, workspaces_root: FactoryDir) -> (Self, Vec<Output>) {
+    pub fn founded(this_machine: MachineName, workspaces_root: ProjectDir) -> (Self, Vec<Output>) {
         let directory = FleetDirectory::new(this_machine);
         let save = Output::Save {
             id: None,
@@ -226,13 +226,13 @@ impl Fleet {
         &self.directory
     }
 
-    /// The repositories of `factory`: those that were named for it or for its default set, and those of the clones found so far in its
-    /// directory on this machine. A clone in the directory of another factory deeper down is that factory's.
-    pub fn repositories_of(&self, factory: &Factory) -> BTreeSet<Repository> {
-        let mut repositories: BTreeSet<_> = factory
+    /// The repositories of `project`: those that were named for it or for its default set, and those of the clones found so far in its
+    /// directory on this machine. A clone in the directory of another project deeper down is that project's.
+    pub fn repositories_of(&self, project: &Project) -> BTreeSet<Repository> {
+        let mut repositories: BTreeSet<_> = project
             .repositories()
             .iter()
-            .chain(factory.default_repositories().iter())
+            .chain(project.default_repositories().iter())
             .map(|named| named.repository().clone())
             .collect();
         if let Some(here) = self.directory.here() {
@@ -240,7 +240,7 @@ impl Fleet {
                 self.clones
                     .values()
                     .flatten()
-                    .filter(|clone| here.factory_at(&clone.path) == Some(factory.name()))
+                    .filter(|clone| here.project_at(&clone.path) == Some(project.name()))
                     .map(|clone| clone.repository.clone()),
             );
         }
@@ -258,7 +258,7 @@ impl Fleet {
             Input::WorkspacesTold { id, left } => self.workspaces_told(id, left),
             Input::Saved { id, saved } => self.saved(id, saved),
             Input::Searched { directory, clones } => {
-                // A search of a directory that is no factory's any more says nothing.
+                // A search of a directory that is no project's any more says nothing.
                 if self.directories().contains(&directory) {
                     self.clones.insert(directory, clones);
                 }
@@ -274,11 +274,11 @@ impl Fleet {
         outputs
     }
 
-    /// The first step of `request`: its directory when it needs one, what is left in a factory that goes, or its
+    /// The first step of `request`: its directory when it needs one, what is left in a project that goes, or its
     /// change.
     fn begin(&mut self, id: RequestId, request: Request) -> Vec<Output> {
-        if let Request::RemoveFactory { factory } = request {
-            return self.remove(id, factory);
+        if let Request::RemoveProject { project } = request {
+            return self.remove(id, project);
         }
         let request = self.with_directory(request);
         let Some((directory, gives)) = directory_in(&request) else {
@@ -303,7 +303,7 @@ impl Fleet {
     fn directory_made(
         &mut self,
         id: RequestId,
-        made: Result<FactoryDir, FactoryDirsError>,
+        made: Result<ProjectDir, ProjectDirsError>,
     ) -> Vec<Output> {
         let (request, directory, gives) = match self.pending.take() {
             Some(Pending::MakingDirectory {
@@ -326,27 +326,27 @@ impl Fleet {
         }
     }
 
-    /// Asks what is left in the factory that `called` finds, before it goes.
-    fn remove(&mut self, id: RequestId, called: FactoryName) -> Vec<Output> {
-        let Some(factory) = self.directory.factory(&called) else {
-            let error = RemoveFactoryError::UnknownFactory { name: called };
+    /// Asks what is left in the project that `called` finds, before it goes.
+    fn remove(&mut self, id: RequestId, called: ProjectName) -> Vec<Output> {
+        let Some(project) = self.directory.project(&called) else {
+            let error = RemoveProjectError::UnknownProject { name: called };
             return vec![not_removed(id, error)];
         };
-        let factory = factory.name().clone();
+        let project = project.name().clone();
         self.pending = Some(Pending::Removing {
             id,
-            factory: factory.clone(),
+            project: project.clone(),
         });
-        vec![Output::AskWorkspaces { id, factory }]
+        vec![Output::AskWorkspaces { id, project }]
     }
 
     fn workspaces_told(
         &mut self,
         id: RequestId,
-        left: Result<BTreeSet<WorkspaceAddress>, FactoryWorkspacesError>,
+        left: Result<BTreeSet<WorkspaceAddress>, ProjectWorkspacesError>,
     ) -> Vec<Output> {
-        let factory = match self.pending.take() {
-            Some(Pending::Removing { id: asked, factory }) if asked == id => factory,
+        let project = match self.pending.take() {
+            Some(Pending::Removing { id: asked, project }) if asked == id => project,
             other => {
                 self.pending = other;
                 return Vec::new();
@@ -354,17 +354,17 @@ impl Fleet {
         };
         match left {
             Ok(workspaces) if workspaces.is_empty() => {
-                self.save(id, Request::RemoveFactory { factory })
+                self.save(id, Request::RemoveProject { project })
             }
             Ok(workspaces) => {
-                let error = RemoveFactoryError::HasWorkspaces {
-                    factory,
+                let error = RemoveProjectError::HasWorkspaces {
+                    project,
                     workspaces,
                 };
                 vec![not_removed(id, error)]
             }
             Err(error) => {
-                let error = RemoveFactoryError::WorkspacesNotKnown { factory, error };
+                let error = RemoveProjectError::WorkspacesNotKnown { project, error };
                 vec![not_removed(id, error)]
             }
         }
@@ -428,7 +428,7 @@ impl Fleet {
     fn changed_by(&self, request: Request) -> Result<Change, Box<Answer>> {
         let mut directory = self.directory.clone();
         let (event, answer) = match request {
-            Request::DeclareFactory {
+            Request::DeclareProject {
                 name,
                 aliases,
                 repositories,
@@ -438,44 +438,44 @@ impl Fleet {
                 directory: held,
             } => {
                 let hub = hub.unwrap_or_else(|| directory.this_machine().clone());
-                let factory = Factory::new(name, aliases, repositories, hub)
-                    .map_err(|error| DeclareFactoryError::Invalid { error })
-                    .and_then(|factory| {
-                        let factory = factory
+                let project = Project::new(name, aliases, repositories, hub)
+                    .map_err(|error| DeclareProjectError::Invalid { error })
+                    .and_then(|project| {
+                        let project = project
                             .with_default_repositories(default_repositories)
                             .with_codes(codes);
-                        directory.declare(factory.clone(), held)?;
-                        Ok(factory)
+                        directory.declare(project.clone(), held)?;
+                        Ok(project)
                     })
-                    .map_err(|error| Box::new(Answer::FactoryDeclared(Err(error))))?;
+                    .map_err(|error| Box::new(Answer::ProjectDeclared(Err(error))))?;
                 (
-                    FleetEvent::FactoryDeclared {
-                        factory: factory.clone(),
+                    FleetEvent::ProjectDeclared {
+                        project: project.clone(),
                     },
-                    Answer::FactoryDeclared(Ok(factory)),
+                    Answer::ProjectDeclared(Ok(project)),
                 )
             }
-            Request::ChangeFactory { factory, change } => {
-                let factory = directory
-                    .change(&factory, change)
+            Request::ChangeProject { project, change } => {
+                let project = directory
+                    .change(&project, change)
                     .cloned()
-                    .map_err(|error| Box::new(Answer::FactoryChanged(Err(error))))?;
+                    .map_err(|error| Box::new(Answer::ProjectChanged(Err(error))))?;
                 (
-                    FleetEvent::FactoryChanged {
-                        factory: factory.clone(),
+                    FleetEvent::ProjectChanged {
+                        project: project.clone(),
                     },
-                    Answer::FactoryChanged(Ok(factory)),
+                    Answer::ProjectChanged(Ok(project)),
                 )
             }
-            Request::RemoveFactory { factory } => {
-                let factory = directory
-                    .remove(&factory)
-                    .map_err(|error| Box::new(Answer::FactoryRemoved(Err(error))))?;
+            Request::RemoveProject { project } => {
+                let project = directory
+                    .remove(&project)
+                    .map_err(|error| Box::new(Answer::ProjectRemoved(Err(error))))?;
                 (
-                    FleetEvent::FactoryRemoved {
-                        name: factory.name().clone(),
+                    FleetEvent::ProjectRemoved {
+                        name: project.name().clone(),
                     },
-                    Answer::FactoryRemoved(Ok(factory)),
+                    Answer::ProjectRemoved(Ok(project)),
                 )
             }
         };
@@ -486,10 +486,10 @@ impl Fleet {
         })
     }
 
-    /// `request`, where a factory that is declared with no directory gets one of its name below the root.
+    /// `request`, where a project that is declared with no directory gets one of its name below the root.
     fn with_directory(&self, request: Request) -> Request {
         match request {
-            Request::DeclareFactory {
+            Request::DeclareProject {
                 name,
                 aliases,
                 repositories,
@@ -497,7 +497,7 @@ impl Fleet {
                 codes,
                 hub,
                 directory: None,
-            } => Request::DeclareFactory {
+            } => Request::DeclareProject {
                 directory: Some(self.workspaces_root.of(&name)),
                 name,
                 aliases,
@@ -510,8 +510,8 @@ impl Fleet {
         }
     }
 
-    /// The directory of every factory that has one on this machine.
-    fn directories(&self) -> BTreeSet<FactoryDir> {
+    /// The directory of every project that has one on this machine.
+    fn directories(&self) -> BTreeSet<ProjectDir> {
         self.directory
             .here()
             .into_iter()
@@ -520,42 +520,42 @@ impl Fleet {
     }
 }
 
-/// The directory that `request` gives a factory, when it gives one.
-fn directory_in(request: &Request) -> Option<(FactoryDir, Gives)> {
+/// The directory that `request` gives a project, when it gives one.
+fn directory_in(request: &Request) -> Option<(ProjectDir, Gives)> {
     match request {
-        Request::DeclareFactory { directory, .. } => Some((directory.clone()?, Gives::Declaring)),
-        Request::ChangeFactory { change, .. } => Some((change.directory.clone()?, Gives::Changing)),
-        Request::RemoveFactory { .. } => None,
+        Request::DeclareProject { directory, .. } => Some((directory.clone()?, Gives::Declaring)),
+        Request::ChangeProject { change, .. } => Some((change.directory.clone()?, Gives::Changing)),
+        Request::RemoveProject { .. } => None,
     }
 }
 
-fn not_removed(id: RequestId, error: RemoveFactoryError) -> Output {
+fn not_removed(id: RequestId, error: RemoveProjectError) -> Output {
     Output::Answer {
         id,
-        answer: Answer::FactoryRemoved(Err(error)),
+        answer: Answer::ProjectRemoved(Err(error)),
     }
 }
 
 /// The answer to a request whose `directory` could not be made, for `reason`.
-fn unusable(gives: Gives, directory: FactoryDir, reason: String) -> Answer {
+fn unusable(gives: Gives, directory: ProjectDir, reason: String) -> Answer {
     match gives {
-        Gives::Declaring => Answer::FactoryDeclared(Err(DeclareFactoryError::DirectoryUnusable {
+        Gives::Declaring => Answer::ProjectDeclared(Err(DeclareProjectError::DirectoryUnusable {
             directory,
             reason,
         })),
-        Gives::Changing => Answer::FactoryChanged(Err(ChangeFactoryError::DirectoryUnusable {
+        Gives::Changing => Answer::ProjectChanged(Err(ChangeProjectError::DirectoryUnusable {
             directory,
             reason,
         })),
     }
 }
 
-/// `request` with `made` as the directory it gives a factory.
-fn at(mut request: Request, made: FactoryDir) -> Request {
+/// `request` with `made` as the directory it gives a project.
+fn at(mut request: Request, made: ProjectDir) -> Request {
     match &mut request {
-        Request::DeclareFactory { directory, .. } => *directory = Some(made),
-        Request::ChangeFactory { change, .. } => change.directory = Some(made),
-        Request::RemoveFactory { .. } => {}
+        Request::DeclareProject { directory, .. } => *directory = Some(made),
+        Request::ChangeProject { change, .. } => change.directory = Some(made),
+        Request::RemoveProject { .. } => {}
     }
     request
 }
@@ -563,14 +563,14 @@ fn at(mut request: Request, made: FactoryDir) -> Request {
 /// The answer in place of `answer` when its change could not be kept.
 fn not_kept(answer: Answer, error: DirectoryStoreError) -> Answer {
     match answer {
-        Answer::FactoryDeclared(_) => {
-            Answer::FactoryDeclared(Err(DeclareFactoryError::NotKept { error }))
+        Answer::ProjectDeclared(_) => {
+            Answer::ProjectDeclared(Err(DeclareProjectError::NotKept { error }))
         }
-        Answer::FactoryChanged(_) => {
-            Answer::FactoryChanged(Err(ChangeFactoryError::NotKept { error }))
+        Answer::ProjectChanged(_) => {
+            Answer::ProjectChanged(Err(ChangeProjectError::NotKept { error }))
         }
-        Answer::FactoryRemoved(_) => {
-            Answer::FactoryRemoved(Err(RemoveFactoryError::NotKept { error }))
+        Answer::ProjectRemoved(_) => {
+            Answer::ProjectRemoved(Err(RemoveProjectError::NotKept { error }))
         }
     }
 }

@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use chrono::DateTime;
-use komrade_kernel::{Address, FactoryName, MachineName, WorkspaceAddress};
+use komrade_kernel::{Address, MachineName, ProjectName, WorkspaceAddress};
 use komrade_workspaces::{
     FirstSession, IfWorkIsLost, KeptWorkspaces, Placement, Unfinished, Workspace, WorkspaceDir,
     WorkspaceRepository, WorkspaceStore,
@@ -26,15 +26,15 @@ pub trait StoreUnderTest {
 /// Runs every part of the check, each on a store of its own, and panics at the first that fails.
 pub async fn check<T: StoreUnderTest>() {
     an_empty_store_holds_nothing::<T>().await;
-    each_workspace_is_loaded_whole_with_its_factory::<T>().await;
+    each_workspace_is_loaded_whole_with_its_project::<T>().await;
     saving_again_replaces_a_workspace::<T>().await;
     a_removed_workspace_leaves_its_address::<T>().await;
     a_forgotten_workspace_leaves_its_directory_too::<T>().await;
     a_withdrawn_workspace_leaves_nothing::<T>().await;
 }
 
-fn kp() -> FactoryName {
-    FactoryName::new("kp").expect("a factory name")
+fn kp() -> ProjectName {
+    ProjectName::new("kp").expect("a project name")
 }
 
 fn address(text: &str) -> WorkspaceAddress {
@@ -101,7 +101,7 @@ async fn an_empty_store_holds_nothing<T: StoreUnderTest>() {
     );
 }
 
-async fn each_workspace_is_loaded_whole_with_its_factory<T: StoreUnderTest>() {
+async fn each_workspace_is_loaded_whole_with_its_project<T: StoreUnderTest>() {
     let under_test = T::new().await;
     let store = under_test.store();
     let (authz, main) = (
@@ -116,7 +116,7 @@ async fn each_workspace_is_loaded_whole_with_its_factory<T: StoreUnderTest>() {
     assert_eq!(
         load(store).await,
         kept(vec![main, authz], &[]),
-        "the workspaces of one factory are loaded whole, and no other's"
+        "the workspaces of one project are loaded whole, and no other's"
     );
 }
 

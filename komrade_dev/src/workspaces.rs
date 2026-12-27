@@ -1,6 +1,6 @@
 //! The workspaces of `komrade-dev`: some that its archive has kept, and worktrees in memory, two of which nobody
-//! adopted and two of which hold build directories. Two more are in no factory: those of the configured project `acme/gadgets`,
-//! whose rows review seeds.
+//! adopted and two of which hold build directories. Two more are in no project: those of the configured project
+//! `acme/gadgets`, whose rows review seeds.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -8,7 +8,7 @@ use std::sync::Arc;
 use komrade_kernel::{BranchName, RemoteUrl, Repository};
 use komrade_workspaces::{
     BranchNaming, Checkouts, FindOutsideError, FoundWorktree, InConfiguredProject, MemoryCheckouts,
-    OutsideFactories, OutsideWorktree, Placement, Workspace, WorkspaceDir, WorkspaceRepository,
+    OutsideProjects, OutsideWorktree, Placement, Workspace, WorkspaceDir, WorkspaceRepository,
     WorktreeKind,
 };
 use komrade_workspaces_server::WorkspacesContext;
@@ -26,8 +26,8 @@ enum Origin {
 }
 
 struct Seed {
-    factory: &'static str,
-    /// Where it is in the directory of its factory, which is what its workspace is called too.
+    project: &'static str,
+    /// Where it is in the directory of its project, which is what its workspace is called too.
     directory: &'static str,
     repository: &'static str,
     branch: &'static str,
@@ -37,7 +37,7 @@ struct Seed {
 
 const SEEDS: [Seed; 5] = [
     Seed {
-        factory: "widgets",
+        project: "widgets",
         directory: "main",
         repository: "github.com/acme/widgets",
         branch: "main",
@@ -45,7 +45,7 @@ const SEEDS: [Seed; 5] = [
         origin: Origin::Adopted,
     },
     Seed {
-        factory: "widgets",
+        project: "widgets",
         directory: "auth",
         repository: "github.com/acme/widgets",
         branch: "feat/auth",
@@ -53,7 +53,7 @@ const SEEDS: [Seed; 5] = [
         origin: Origin::Started("auth"),
     },
     Seed {
-        factory: "widgets",
+        project: "widgets",
         directory: "0.19/remember-me",
         repository: "github.com/acme/widgets",
         branch: "feat/remember-me",
@@ -61,7 +61,7 @@ const SEEDS: [Seed; 5] = [
         origin: Origin::Adopted,
     },
     Seed {
-        factory: "widgets",
+        project: "widgets",
         directory: "login",
         repository: "github.com/acme/widgets",
         branch: "feat/login",
@@ -69,7 +69,7 @@ const SEEDS: [Seed; 5] = [
         origin: Origin::Discovered,
     },
     Seed {
-        factory: "gadgets",
+        project: "gadgets",
         directory: "main",
         repository: "github.com/acme/gadgets",
         branch: "main",
@@ -78,10 +78,10 @@ const SEEDS: [Seed; 5] = [
     },
 ];
 
-/// The configured project that the worktrees in no factory are in, and its directory.
+/// The configured project that the worktrees in no project are in, and its directory.
 const CONFIGURED_PROJECT: (&str, &str) = ("acme/gadgets", "/dev/gadgets");
 
-/// The worktrees in no factory, by what each is called in the directory of the configured project, with its branch.
+/// The worktrees in no project, by what each is called in the directory of the configured project, with its branch.
 const OUTSIDE: [(&str, &str); 2] = [("scratch", "scratch"), ("icons", "feat/icons")];
 
 fn outside_worktree((directory, branch): (&str, &str)) -> FoundWorktree {
@@ -105,7 +105,7 @@ impl Seed {
 
     fn worktree(&self) -> FoundWorktree {
         FoundWorktree {
-            path: PathBuf::from(format!("{ROOT}/{}/{}", self.factory, self.directory)),
+            path: PathBuf::from(format!("{ROOT}/{}/{}", self.project, self.directory)),
             origin: Some(RemoteUrl::ssh(&self.repository())),
             branch: Some(self.branch()),
             kind: self.kind,
@@ -119,7 +119,7 @@ impl Seed {
             Origin::Adopted => None,
             Origin::Started(prompt) => Some(prompt.to_owned()),
         };
-        let address = format!("{}/{}", self.factory, self.directory);
+        let address = format!("{}/{}", self.project, self.directory);
         Some(Workspace {
             metadata: Workspace::with_worktrees(),
             address: address.parse().expect("an address"),
@@ -165,16 +165,16 @@ impl DevWorkspaces {
         }
     }
 
-    /// Those of its worktrees that are in no factory, for as long as nobody removed them.
+    /// Those of its worktrees that are in no project, for as long as nobody removed them.
     pub fn outside(&self) -> DevOutside {
         DevOutside(Arc::clone(&self.checkouts))
     }
 }
 
-/// The worktrees of `komrade-dev` that are in no factory.
+/// The worktrees of `komrade-dev` that are in no project.
 pub struct DevOutside(Arc<MemoryCheckouts>);
 
-impl OutsideFactories for DevOutside {
+impl OutsideProjects for DevOutside {
     async fn find(&self) -> Result<Vec<OutsideWorktree>, FindOutsideError> {
         let (name, directory) = CONFIGURED_PROJECT;
         let found = self.0.find(Path::new(directory), &[]).await;
@@ -217,19 +217,19 @@ mod tests {
     use crate::fleet;
 
     #[test]
-    fn every_seed_is_in_the_directory_of_a_seeded_factory() {
+    fn every_seed_is_in_the_directory_of_a_seeded_project() {
         let directory = fleet::directory();
 
         for seed in &SEEDS {
-            let factory = seed.factory.parse().unwrap();
-            let of_the_factory = directory.directory_of(&factory).unwrap();
-            assert!(seed.worktree().path.starts_with(of_the_factory.as_path()));
+            let project = seed.project.parse().unwrap();
+            let of_the_project = directory.directory_of(&project).unwrap();
+            assert!(seed.worktree().path.starts_with(of_the_project.as_path()));
         }
         assert_eq!(kept().count(), 3);
     }
 
     #[tokio::test]
-    async fn a_worktree_in_no_factory_is_one_until_it_is_removed() {
+    async fn a_worktree_in_no_project_is_one_until_it_is_removed() {
         let workspaces = DevWorkspaces::seeded(DevArchive::default());
         let outside = workspaces.outside();
         let directory = fleet::directory();
@@ -250,8 +250,8 @@ mod tests {
             .unwrap();
 
         assert_eq!(paths, [within.join("scratch"), within.join("icons")]);
-        for factory in directory.factories() {
-            let around = directory.directory_of(factory.name()).unwrap();
+        for project in directory.projects() {
+            let around = directory.directory_of(project.name()).unwrap();
             assert!(paths.iter().all(|path| !path.starts_with(around.as_path())));
         }
         assert_eq!(outside.find().await.unwrap(), found[..1]);

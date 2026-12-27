@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use komrade_hq_shell::{Focus, Toast, bound_to};
-use komrade_kernel::{BranchName, FactoryName, FolderName, WorkspaceAddress, WorkspaceName};
+use komrade_kernel::{BranchName, FolderName, ProjectName, WorkspaceAddress, WorkspaceName};
 use komrade_sessions_api::{CommandLine, CommandLineError};
 use komrade_workspaces_api::{
     BranchesToStartFrom, ListBranches, Placement, Proposal, ProposeWorkspace, StartOn,
@@ -25,9 +25,9 @@ pub struct Question(u64);
 /// Where the keys are in the dialog, while no list is open over it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {
-    Factory,
+    Project,
     Folder,
-    /// One of the repositories of the factory, when it has several.
+    /// One of the repositories of the project, when it has several.
     Repository {
         at: usize,
     },
@@ -47,7 +47,7 @@ impl Field {
     /// The list that drops down from it.
     fn menu(self) -> Option<MenuOf> {
         match self {
-            Self::Factory => Some(MenuOf::Factory),
+            Self::Project => Some(MenuOf::Project),
             Self::Folder => Some(MenuOf::Folder),
             Self::Base => Some(MenuOf::Base),
             Self::Session => Some(MenuOf::Session),
@@ -65,7 +65,7 @@ impl MenuOf {
     /// The field that it drops down from.
     fn field(self) -> Field {
         match self {
-            Self::Factory => Field::Factory,
+            Self::Project => Field::Project,
             Self::Folder => Field::Folder,
             Self::Base => Field::Base,
             Self::Session => Field::Session,
@@ -113,14 +113,14 @@ pub enum StartCommand {
     ChooseProposal {
         at: usize,
     },
-    /// Take this repository of the factory, or leave it out.
+    /// Take this repository of the project, or leave it out.
     ToggleRepository {
         at: usize,
     },
     ToggleAdvanced,
     /// Go to the workspace that is there although not all of it was done.
     OpenWorkspace,
-    /// Copy the command that makes a factory.
+    /// Copy the command that makes a project.
     CopyCommand,
 }
 
@@ -185,7 +185,7 @@ impl NoAnswer {
 pub enum StartInput {
     /// I want to start work, in this place when I was at one.
     Open {
-        factory: Option<FactoryName>,
+        project: Option<ProjectName>,
         folders: Vec<FolderName>,
     },
     Command(StartCommand),
@@ -219,7 +219,7 @@ pub enum StartEvent {
     /// The dialog is open, and takes the keys.
     Opened,
     Closed,
-    /// Which factories are there?
+    /// Which projects are there?
     PlacesAsked {
         question: Question,
         /// How long to wait before it is asked: longer each time that it was not answered.
@@ -273,7 +273,7 @@ pub(crate) enum BaseChoice {
 /// What I filled in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Form {
-    pub(crate) factory: FactoryName,
+    pub(crate) project: ProjectName,
     pub(crate) folders: Vec<FolderName>,
     pub(crate) repositories: Repositories,
     pub(crate) input: String,
@@ -292,7 +292,7 @@ impl Form {
     fn at(place: WorkPlace, preferences: &StartPreferences) -> Self {
         let chosen = preferences.repositories.get(&place).cloned();
         Self {
-            factory: place.factory,
+            project: place.project,
             folders: place.folders,
             repositories: Repositories::chosen_before(chosen),
             input: String::new(),
@@ -307,7 +307,7 @@ impl Form {
 
     fn place(&self) -> WorkPlace {
         WorkPlace {
-            factory: self.factory.clone(),
+            project: self.project.clone(),
             folders: self.folders.clone(),
         }
     }
@@ -353,7 +353,7 @@ impl Form {
             return Ok(None);
         }
         Ok(Some(ProposeWorkspace {
-            factory: self.factory.clone(),
+            project: self.project.clone(),
             folders: self.folders.clone(),
             input: self.input.trim().to_owned(),
             name,
@@ -418,11 +418,11 @@ pub(crate) struct Dialog {
     asked_proposals: Option<AskedProposals>,
     /// How many times in a row something was asked again.
     asked_again: u32,
-    /// Why the factories are not known.
+    /// Why the projects are not known.
     pub(crate) no_places: Option<String>,
     /// Why it is not known which branches there are, and so not which one it starts from.
     pub(crate) no_branches: Option<NoAnswer>,
-    /// None until a factory is known.
+    /// None until a project is known.
     pub(crate) form: Option<Form>,
     pub(crate) proposed: Option<Proposed>,
     /// Why nothing was made when I last asked for it, until I change something.
@@ -451,7 +451,7 @@ impl Dialog {
     fn fields(&self) -> Vec<Field> {
         let form = self.form.as_ref();
         let repositories = form.map_or(0, |it| it.repositories.all().len());
-        let mut fields = vec![Field::Factory, Field::Folder];
+        let mut fields = vec![Field::Project, Field::Folder];
         if repositories > 1 {
             fields.extend((0..repositories).map(|at| Field::Repository { at }));
         }
@@ -471,7 +471,7 @@ impl Dialog {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StartState {
     dialog: Option<Dialog>,
-    /// The factories as they were last said. A dialog that opens starts with them.
+    /// The projects as they were last said. A dialog that opens starts with them.
     places: Option<Places>,
     /// The workspaces that are being made with no dialog about them any more.
     in_the_background: Vec<(Question, WorkspaceAddress)>,
@@ -493,7 +493,7 @@ impl StartState {
     pub fn handle(&mut self, input: StartInput) -> Vec<StartEvent> {
         let mut events = Vec::new();
         match input {
-            StartInput::Open { factory, folders } => self.open(factory, folders, &mut events),
+            StartInput::Open { project, folders } => self.open(project, folders, &mut events),
             StartInput::Command(command) => self.run(command, &mut events),
             StartInput::DaemonHeard => self.ask_again(&mut events),
             StartInput::Places { question, answer } => self.take_places(question, answer),
@@ -537,7 +537,7 @@ impl StartState {
 
     fn open(
         &mut self,
-        factory: Option<FactoryName>,
+        project: Option<ProjectName>,
         folders: Vec<FolderName>,
         events: &mut Vec<StartEvent>,
     ) {
@@ -545,7 +545,7 @@ impl StartState {
             return;
         }
         let question = self.ask();
-        let place = factory.map(|factory| WorkPlace { factory, folders });
+        let place = project.map(|project| WorkPlace { project, folders });
         self.dialog = Some(Dialog {
             asked_places: Some(question),
             asked_branches: None,
@@ -615,7 +615,7 @@ impl StartState {
         }
     }
 
-    /// Has the form at a factory that is there, when one is.
+    /// Has the form at a project that is there, when one is.
     fn fit_the_form_to_the_places(&mut self) {
         let (Some(dialog), Some(places)) = (&mut self.dialog, &self.places) else {
             return;
@@ -624,22 +624,22 @@ impl StartState {
             return;
         }
         if let Some(form) = &mut dialog.form
-            && let Some(factory) = places.factory(&form.factory)
+            && let Some(project) = places.project(&form.project)
         {
-            form.repositories.know(factory.clone());
+            form.repositories.know(project.clone());
             return;
         }
-        dialog.form = places.factories.first().map(|factory| {
+        dialog.form = places.projects.first().map(|project| {
             let before = dialog.form.take();
             dialog.forget_the_branches();
             dialog.creates_once_proposed = false;
-            // The folders were those of the other factory.
+            // The folders were those of the other project.
             let place = WorkPlace {
-                factory: factory.name.clone(),
+                project: project.name.clone(),
                 folders: Vec::new(),
             };
             let mut form = Form::at(place, &self.preferences);
-            form.repositories.know(factory.clone());
+            form.repositories.know(project.clone());
             match before {
                 Some(before) => Form {
                     input: before.input,
@@ -728,7 +728,7 @@ impl StartState {
             events.push(StartEvent::BranchesAsked {
                 question,
                 list: ListBranches {
-                    factory: form.factory.clone(),
+                    project: form.project.clone(),
                     folders: form.folders.clone(),
                 },
                 after,
@@ -791,7 +791,7 @@ impl StartState {
             StartCommand::Leave if dialog.menu.is_some() => dialog.menu = None,
             StartCommand::Leave | StartCommand::Close => self.close(events),
             StartCommand::CopyCommand => events.push(StartEvent::Copied {
-                text: words::MAKE_A_FACTORY.to_owned(),
+                text: words::MAKE_A_PROJECT.to_owned(),
             }),
             StartCommand::Create => self.create(events),
             StartCommand::OpenWorkspace => self.open_the_workspace(events),
@@ -991,10 +991,10 @@ impl StartState {
         dialog.field = Field::StartFrom;
         let place = form.place();
         match line.choice {
-            Choice::Factory(factory) => {
-                if factory != form.factory {
+            Choice::Project(project) => {
+                if project != form.project {
                     form.folders.clear();
-                    form.factory = factory;
+                    form.project = project;
                 }
             }
             Choice::Folder(folders) => form.folders = folders,
@@ -1010,8 +1010,8 @@ impl StartState {
         if place != chosen {
             let preferred = self.preferences.repositories.get(&chosen).cloned();
             form.repositories = Repositories::chosen_before(preferred);
-            if let Some(factory) = places.factory(&chosen.factory) {
-                form.repositories.know(factory.clone());
+            if let Some(project) = places.project(&chosen.project) {
+                form.repositories.know(project.clone());
             }
             // Another place has other branches, and may start from another one.
             form.chosen_base = None;
@@ -1075,7 +1075,7 @@ impl StartState {
                 };
                 // The name and the branch are the ones that I saw, so a second time is refused and makes no other.
                 let start = Box::new(StartWorkspace {
-                    factory: workspace.factory.clone(),
+                    project: workspace.project.clone(),
                     folders: workspace.folders.clone(),
                     prompt,
                     name: Some(workspace.name.clone()),

@@ -31,14 +31,14 @@ mod mac {
         #[arg(long, requires = "fixtures")]
         large: bool,
 
-        /// With `--fixtures`, show the inbox of a machine with no factory
+        /// With `--fixtures`, show the inbox of a machine with no project
         #[cfg(feature = "screenshot")]
         #[arg(long, requires = "fixtures", conflicts_with = "large")]
-        without_factory: bool,
+        without_project: bool,
 
         /// With `--fixtures`, what comes of adopting a worktree: `unanswered` or `refused`. It is only shown otherwise
         #[cfg(feature = "screenshot")]
-        #[arg(long, value_name = "OUTCOME", requires = "fixtures", conflicts_with_all = ["large", "without_factory"], value_parser = adopting)]
+        #[arg(long, value_name = "OUTCOME", requires = "fixtures", conflicts_with_all = ["large", "without_project"], value_parser = adopting)]
         adopting: Option<komrade_hq::hq::fixtures::Adopting>,
 
         /// Draw the window into this image file, with nothing on the screen, and quit
@@ -146,10 +146,10 @@ mod mac {
     #[cfg(feature = "screenshot")]
     fn heading(written: &str) -> Result<komrade_hq_inbox::HeadingId, String> {
         let mut names = written.split('/').map(str::to_owned);
-        let factory = names.next().filter(|factory| !factory.is_empty());
-        let factory = factory.ok_or_else(|| format!("`{written}` is no heading"))?;
+        let project = names.next().filter(|project| !project.is_empty());
+        let project = project.ok_or_else(|| format!("`{written}` is no heading"))?;
         Ok(komrade_hq_inbox::HeadingId {
-            group: format!("factory:{factory}"),
+            group: format!("project:{project}"),
             path: names.collect(),
         })
     }
@@ -203,11 +203,11 @@ mod mac {
         #[cfg(not(feature = "screenshot"))]
         let large = false;
         #[cfg(feature = "screenshot")]
-        let without_factory = args.without_factory;
+        let without_project = args.without_project;
         #[cfg(not(feature = "screenshot"))]
-        let without_factory = false;
+        let without_project = false;
         let source = match (args.fixtures, args.socket) {
-            (true, _) if without_factory => Source::FixturesWithoutFactory,
+            (true, _) if without_project => Source::FixturesWithoutProject,
             (true, _) if large => Source::LargeFixtures,
             (true, _) => Source::Fixtures,
             (false, Some(socket)) => Source::Daemon(FollowConfiguration::new(socket)),

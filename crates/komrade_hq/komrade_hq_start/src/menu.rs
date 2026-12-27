@@ -2,10 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use komrade_kernel::{BranchName, FactoryName, FolderName, Repository};
+use komrade_kernel::{BranchName, FolderName, ProjectName, Repository};
 use komrade_workspaces_api::BranchesToStartFrom;
 
-use crate::places::{self, FactoryPlace, Places};
+use crate::places::{self, Places, ProjectPlace};
 use crate::preferences::FirstSession;
 use crate::state::{BaseChoice, Form};
 use crate::view::{MenuLine, MenuView, Symbol};
@@ -17,7 +17,7 @@ const MOST_LINES: usize = 60;
 /// Which list is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuOf {
-    Factory,
+    Project,
     Folder,
     Base,
     Session,
@@ -34,7 +34,7 @@ pub(crate) struct Menu {
 /// What choosing a line comes to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Choice {
-    Factory(FactoryName),
+    Project(ProjectName),
     Folder(Vec<FolderName>),
     Base(BaseChoice),
     Session(FirstSession),
@@ -59,7 +59,7 @@ pub(crate) fn lines(menu: &Menu, form: &Form, places: &Places) -> (Vec<Line>, Op
     };
     let mut note = None;
     let mut lines = match menu.of {
-        MenuOf::Factory => factories(form, places, is_found),
+        MenuOf::Project => projects(form, places, is_found),
         MenuOf::Folder => {
             let mut lines = folders(form, places, is_found);
             let typed = menu.query.trim().trim_matches('/');
@@ -107,28 +107,28 @@ pub(crate) fn lines(menu: &Menu, form: &Form, places: &Places) -> (Vec<Line>, Op
     (lines, note)
 }
 
-/// The factories, each with its repositories, by whose names it is found too.
-fn factories(form: &Form, places: &Places, is_found: impl Fn(&str) -> bool) -> Vec<Line> {
-    let line = |factory: &FactoryPlace| {
-        let several = Some(&factory.repositories).filter(|it| it.len() > 1);
+/// The projects, each with its repositories, by whose names it is found too.
+fn projects(form: &Form, places: &Places, is_found: impl Fn(&str) -> bool) -> Vec<Line> {
+    let line = |project: &ProjectPlace| {
+        let several = Some(&project.repositories).filter(|it| it.len() > 1);
         let hint = several.map(|it| words::repositories(it));
         let shown = MenuLine {
             hint: hint.unwrap_or_default(),
-            is_chosen: form.factory == factory.name,
-            ..MenuLine::of(factory.name.to_string())
+            is_chosen: form.project == project.name,
+            ..MenuLine::of(project.name.to_string())
         };
         Line {
-            choice: Choice::Factory(factory.name.clone()),
+            choice: Choice::Project(project.name.clone()),
             shown,
         }
     };
-    let all = places.factories.iter().map(line);
+    let all = places.projects.iter().map(line);
     all.filter(|line| is_found(&format!("{} {}", line.shown.label, line.shown.hint)))
         .collect()
 }
 
 fn folders(form: &Form, places: &Places, is_found: impl Fn(&str) -> bool) -> Vec<Line> {
-    let known = places.factory(&form.factory).map(|it| &it.folders);
+    let known = places.project(&form.project).map(|it| &it.folders);
     let known = known.into_iter().flatten().cloned();
     let line = |folders: Vec<FolderName>| {
         let label = match folders.as_slice() {

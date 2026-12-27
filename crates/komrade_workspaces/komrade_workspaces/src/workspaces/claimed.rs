@@ -1,22 +1,22 @@
-//! What on this machine is a workspace's or a factory's, for whoever is to remove a directory that is neither.
+//! What on this machine is a workspace's or a project's, for whoever is to remove a directory that is neither.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use komrade_kernel::{FactoryName, WorkspaceAddress};
+use komrade_kernel::{ProjectName, WorkspaceAddress};
 
 use super::{Holds, Kept, Step, Workspaces};
 
-/// The directories of this machine that go with a workspace or a factory alone, as they are now.
+/// The directories of this machine that go with a workspace or a project alone, as they are now.
 ///
 /// It is asked in one piece, so that whoever asks can follow the symbolic links in its [`paths`](Self::paths) before
 /// they compare them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Claimed {
     places: Vec<(WorkspaceAddress, PathBuf, Holds)>,
-    factories: BTreeMap<FactoryName, PathBuf>,
-    /// The factories whose workspaces are not known, each with why.
-    not_known: BTreeMap<FactoryName, String>,
+    projects: BTreeMap<ProjectName, PathBuf>,
+    /// The projects whose workspaces are not known, each with why.
+    not_known: BTreeMap<ProjectName, String>,
 }
 
 /// Why a directory does not go by itself.
@@ -27,12 +27,12 @@ pub enum HeldBack {
     /// The workspace is in it, or is a worktree of a clone in it.
     #[error("the workspace `{workspace}` would go with it, or lose its clone")]
     HoldsWorkspace { workspace: WorkspaceAddress },
-    #[error("the directory of the factory `{factory}` would go with it")]
-    HoldsFactory { factory: FactoryName },
-    /// It is below the directory of the factory, and may be one of its workspaces.
-    #[error("whether it is a workspace of the factory `{factory}` is not known: {reason}")]
+    #[error("the directory of the project `{project}` would go with it")]
+    HoldsProject { project: ProjectName },
+    /// It is below the directory of the project, and may be one of its workspaces.
+    #[error("whether it is a workspace of the project `{project}` is not known: {reason}")]
     NotKnown {
-        factory: FactoryName,
+        project: ProjectName,
         reason: String,
     },
     #[error("where `{}` really is, is not known", path.display())]
@@ -43,7 +43,7 @@ impl Claimed {
     /// Every path that is compared, to be resolved.
     pub fn paths(&self) -> impl Iterator<Item = &PathBuf> {
         let places = self.places.iter().map(|(_, path, _)| path);
-        places.chain(self.factories.values())
+        places.chain(self.projects.values())
     }
 
     /// Whether the directory at `path` may go, and with it `others`: what is nested in it, and the worktrees elsewhere
@@ -53,7 +53,7 @@ impl Claimed {
     ///
     /// # Errors
     ///
-    /// [`HeldBack`] when a workspace or a factory would go too, or when that is not known.
+    /// [`HeldBack`] when a workspace or a project would go too, or when that is not known.
     pub fn may_go(
         &self,
         path: &Path,
@@ -82,19 +82,19 @@ impl Claimed {
                 });
             }
         }
-        for (factory, directory) in &self.factories {
+        for (project, directory) in &self.projects {
             let directory = real(directory)?;
             if directory.starts_with(path) {
-                return Err(HeldBack::HoldsFactory {
-                    factory: factory.clone(),
+                return Err(HeldBack::HoldsProject {
+                    project: project.clone(),
                 });
             }
-            if let Some(reason) = self.not_known.get(factory)
+            if let Some(reason) = self.not_known.get(project)
                 && (path.starts_with(directory)
                     || others.iter().any(|other| other.starts_with(directory)))
             {
                 return Err(HeldBack::NotKnown {
-                    factory: factory.clone(),
+                    project: project.clone(),
                     reason: reason.clone(),
                 });
             }
@@ -104,32 +104,32 @@ impl Claimed {
 }
 
 impl Workspaces {
-    /// What is a workspace's or a factory's on this machine, the workspace that is being adopted among them.
+    /// What is a workspace's or a project's on this machine, the workspace that is being adopted among them.
     pub fn claimed(&self) -> Claimed {
         let mut places: Vec<_> = self
             .places()
             .map(|place| (place.workspace.clone(), place.path, place.holds))
             .collect();
         if let Some(Step::Adopting(workspace)) = self.pending.as_ref().map(|pending| &pending.step)
-            && let Some(factory) = self.factories.get(&workspace.address.factory)
-            && let Some(directory) = factory.stated.directory.as_deref()
+            && let Some(project) = self.projects.get(&workspace.address.project)
+            && let Some(directory) = project.stated.directory.as_deref()
         {
             let worktrees = workspace.worktrees(directory).into_iter();
             places.extend(worktrees.map(|path| (workspace.address.clone(), path, Holds::Itself)));
         }
         let here = || {
-            self.factories.iter().filter_map(|(name, factory)| {
-                Some((name, factory, factory.stated.directory.as_ref()?))
+            self.projects.iter().filter_map(|(name, project)| {
+                Some((name, project, project.stated.directory.as_ref()?))
             })
         };
         Claimed {
             places,
-            factories: here()
+            projects: here()
                 .map(|(name, _, directory)| (name.clone(), directory.clone()))
                 .collect(),
             not_known: here()
-                .filter_map(|(name, factory, _)| {
-                    let reason = match &factory.kept {
+                .filter_map(|(name, project, _)| {
+                    let reason = match &project.kept {
                         Kept::Loaded { .. } => return None,
                         Kept::Loading => "they are still being read".to_owned(),
                         Kept::Unavailable { error } => error.to_string(),

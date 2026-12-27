@@ -5,7 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "What the fleet says over komrade's control plane: the fleet directory and its factories"
+description = "What the fleet says over komrade's control plane: the fleet directory and its projects"
 
 [dependencies]
 komrade_control_api.workspace = true

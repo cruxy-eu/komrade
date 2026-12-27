@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use komrade_control_api::{AnyOperation, Operation};
 use komrade_kernel::{
-    BranchName, FactoryName, FolderName, MachineName, Repository, SessionId, WorkspaceAddress,
+    BranchName, FolderName, MachineName, ProjectName, Repository, SessionId, WorkspaceAddress,
     WorkspaceName,
 };
 use serde::{Deserialize, Serialize};
@@ -45,13 +45,13 @@ impl AnyOperation for WorkspacesOperation {
     ];
 }
 
-/// `start-workspace`: start a workspace in `factory`, with a worktree for each repository. Answered with the workspace
+/// `start-workspace`: start a workspace in `project`, with a worktree for each repository. Answered with the workspace
 /// once its worktrees are made, which takes minutes when the machine has to clone a repository first.
 ///
-/// `{ "operation": "start-workspace", "factory": "kp", "folders": ["0.19"], "prompt": "Fix the inbox" }`
+/// `{ "operation": "start-workspace", "project": "kp", "folders": ["0.19"], "prompt": "Fix the inbox" }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartWorkspace {
-    pub factory: FactoryName,
+    pub project: ProjectName,
     /// The folder it goes in, from the top. None of them need be there.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub folders: Vec<FolderName>,
@@ -62,7 +62,7 @@ pub struct StartWorkspace {
     /// The branch it is on. A new one that is named after `prompt` when there is none here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<StartOn>,
-    /// The repositories it touches. The default set of its factory when there are none here.
+    /// The repositories it touches. The default set of its project when there are none here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub repositories: Vec<Repository>,
     /// The branch that its own starts from, in each repository that has it: the default branch in the others.
@@ -98,12 +98,12 @@ pub enum StartOn {
 /// `propose-workspace`: say what a workspace that I ask for would be, and change nothing. Answered with
 /// [`Proposals`].
 ///
-/// `{ "operation": "propose-workspace", "factory": "kp", "folders": ["0.19"], "input": "partition metrics" }`
+/// `{ "operation": "propose-workspace", "project": "kp", "folders": ["0.19"], "input": "partition metrics" }`
 ///
 /// It is what reads my words: every client asks here, and then starts just what was proposed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProposeWorkspace {
-    pub factory: FactoryName,
+    pub project: ProjectName,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub folders: Vec<FolderName>,
     /// What I typed: a name or a branch.
@@ -198,13 +198,13 @@ pub enum Standing {
     Both { ahead: usize, behind: usize },
 }
 
-/// `list-branches`: which branches a new workspace in a folder of `factory` can start from. Answered with
+/// `list-branches`: which branches a new workspace in a folder of `project` can start from. Answered with
 /// [`BranchesToStartFrom`].
 ///
-/// `{ "operation": "list-branches", "factory": "kp", "folders": ["0.19"] }`
+/// `{ "operation": "list-branches", "project": "kp", "folders": ["0.19"] }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListBranches {
-    pub factory: FactoryName,
+    pub project: ProjectName,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub folders: Vec<FolderName>,
 }
@@ -219,14 +219,14 @@ impl Operation for ListBranches {
 /// What a new workspace can start from, as last fetched.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BranchesToStartFrom {
-    /// Every repository of the factory.
+    /// Every repository of the project.
     pub repositories: Vec<RepositoryBranches>,
     /// The branch to start from in this folder when I name none. The default branch when there is none here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<BranchName>,
 }
 
-/// One repository of a factory with its branches, which are none when the machine has no clone of it.
+/// One repository of a project with its branches, which are none when the machine has no clone of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepositoryBranches {
     pub repository: Repository,
@@ -251,7 +251,7 @@ pub enum FirstSession {
     Shell,
 }
 
-/// `adopt-worktree`: make the discovered worktree at `path` a workspace of the factory it is in. Answered with the
+/// `adopt-worktree`: make the discovered worktree at `path` a workspace of the project it is in. Answered with the
 /// workspace.
 ///
 /// `{ "operation": "adopt-worktree", "path": "/git/kp/0.19/api_v2", "name": "api" }`
@@ -624,28 +624,28 @@ pub enum NestedWork {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "error", rename_all = "kebab-case")]
 pub enum StartWorkspaceError {
-    #[error("there is no factory `{factory}`")]
-    UnknownFactory { factory: FactoryName },
+    #[error("there is no project `{project}`")]
+    UnknownProject { project: ProjectName },
     /// Asking again a moment later may do.
-    #[error("the workspaces of the factory `{factory}` are still being read")]
-    NotLoaded { factory: FactoryName },
-    #[error("the workspaces of the factory `{factory}` are not known: {reason}")]
+    #[error("the workspaces of the project `{project}` are still being read")]
+    NotLoaded { project: ProjectName },
+    #[error("the workspaces of the project `{project}` are not known: {reason}")]
     Unavailable {
-        factory: FactoryName,
+        project: ProjectName,
         reason: String,
     },
-    #[error("the factory `{factory}` has no directory on the machine")]
-    NoDirectory { factory: FactoryName },
+    #[error("the project `{project}` has no directory on the machine")]
+    NoDirectory { project: ProjectName },
     #[error("nothing can be placed on the machine `{machine}`")]
     CannotPlace { machine: MachineName },
     #[error("a workspace cannot be made in the checkout `{}`", path.display())]
     InCheckout { path: PathBuf },
-    #[error("the factory `{factory}` has no repository yet")]
-    NoRepository { factory: FactoryName },
-    #[error("`{repository}` is no repository of the factory `{factory}`")]
-    NotOfFactory {
+    #[error("the project `{project}` has no repository yet")]
+    NoRepository { project: ProjectName },
+    #[error("`{repository}` is no repository of the project `{project}`")]
+    NotOfProject {
         repository: Repository,
-        factory: FactoryName,
+        project: ProjectName,
     },
     /// The machine had no clone of one of the repositories, and could not make it. Nothing of the workspace is there.
     #[error("the machine `{machine}` could not clone with its own keys: {reason}")]
@@ -655,10 +655,10 @@ pub enum StartWorkspaceError {
     },
     #[error("two of the repositories would have one directory, called `{name}`")]
     SameDirectory { name: String },
-    #[error("there is no workspace `{parent}` in the factory `{factory}`")]
+    #[error("there is no workspace `{parent}` in the project `{project}`")]
     UnknownParent {
         parent: WorkspaceAddress,
-        factory: FactoryName,
+        project: ProjectName,
     },
     #[error("there is no branch `{branch}` to start from")]
     UnknownBase { branch: BranchName },
@@ -710,19 +710,19 @@ pub enum AdoptWorktreeError {
     /// It may be there: `path` is it, or a directory around it.
     #[error("`{}` cannot be read: {reason}", path.display())]
     NotRead { path: PathBuf, reason: String },
-    #[error("`{}` is below the directory of no factory", path.display())]
-    NoFactory { path: PathBuf },
+    #[error("`{}` is below the directory of no project", path.display())]
+    NoProject { path: PathBuf },
     #[error("`{}` is the workspace `{workspace}` already", path.display())]
     Adopted {
         path: PathBuf,
         workspace: WorkspaceAddress,
     },
     /// Asking again a moment later may do.
-    #[error("the workspaces of the factory `{factory}` are still being read")]
-    NotLoaded { factory: FactoryName },
-    #[error("the workspaces of the factory `{factory}` are not known: {reason}")]
+    #[error("the workspaces of the project `{project}` are still being read")]
+    NotLoaded { project: ProjectName },
+    #[error("the workspaces of the project `{project}` are not known: {reason}")]
     Unavailable {
-        factory: FactoryName,
+        project: ProjectName,
         reason: String,
     },
     #[error("the directory `{directory}` gives no name of a folder")]
@@ -758,11 +758,11 @@ pub enum EndWorkspaceError {
     #[error("there is no workspace `{workspace}`")]
     UnknownWorkspace { workspace: WorkspaceAddress },
     /// Asking again a moment later may do.
-    #[error("the workspaces of the factory `{factory}` are still being read")]
-    NotLoaded { factory: FactoryName },
-    #[error("the workspaces of the factory `{factory}` are not known: {reason}")]
+    #[error("the workspaces of the project `{project}` are still being read")]
+    NotLoaded { project: ProjectName },
+    #[error("the workspaces of the project `{project}` are not known: {reason}")]
     Unavailable {
-        factory: FactoryName,
+        project: ProjectName,
         reason: String,
     },
     /// Nothing of it is removed, because where its worktrees are is not known for sure. `forget-workspace` drops the
@@ -780,8 +780,8 @@ pub enum EndWorkspaceError {
         workspace: WorkspaceAddress,
         machine: MachineName,
     },
-    #[error("the factory `{factory}` has no directory on the machine")]
-    NoDirectory { factory: FactoryName },
+    #[error("the project `{project}` has no directory on the machine")]
+    NoDirectory { project: ProjectName },
     /// Every branch of the clone would go with it.
     #[error("the workspace `{workspace}` is the clone `{}` itself", path.display())]
     IsClone {
@@ -846,11 +846,11 @@ pub enum ForgetWorkspaceError {
     #[error("there is no workspace `{workspace}`")]
     UnknownWorkspace { workspace: WorkspaceAddress },
     /// Asking again a moment later may do.
-    #[error("the workspaces of the factory `{factory}` are still being read")]
-    NotLoaded { factory: FactoryName },
-    #[error("the workspaces of the factory `{factory}` are not known: {reason}")]
+    #[error("the workspaces of the project `{project}` are still being read")]
+    NotLoaded { project: ProjectName },
+    #[error("the workspaces of the project `{project}` are not known: {reason}")]
     Unavailable {
-        factory: FactoryName,
+        project: ProjectName,
         reason: String,
     },
     #[error(
@@ -875,15 +875,15 @@ pub enum RemoveWorktreeError {
     /// It may be there: `path` is it, or a directory around it.
     #[error("`{}` cannot be read: {reason}", path.display())]
     NotRead { path: PathBuf, reason: String },
-    #[error("`{}` is below the directory of no factory, and no worktree was found there", path.display())]
-    NoFactory { path: PathBuf },
+    #[error("`{}` is below the directory of no project, and no worktree was found there", path.display())]
+    NoProject { path: PathBuf },
     /// Asking again a moment later may do.
-    #[error("the workspaces of the factory `{factory}` are still being read")]
-    NotLoaded { factory: FactoryName },
+    #[error("the workspaces of the project `{project}` are still being read")]
+    NotLoaded { project: ProjectName },
     /// Without them, it is not known whether it is one.
-    #[error("the workspaces of the factory `{factory}` are not known: {reason}")]
+    #[error("the workspaces of the project `{project}` are not known: {reason}")]
     Unavailable {
-        factory: FactoryName,
+        project: ProjectName,
         reason: String,
     },
     #[error("`{}` is the workspace `{workspace}`: remove that instead", path.display())]

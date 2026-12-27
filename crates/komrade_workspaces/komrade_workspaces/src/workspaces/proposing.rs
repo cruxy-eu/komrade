@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use komrade_kernel::{
-    BranchName, BranchNameError, FactoryName, FolderName, Repository, WorkspaceAddress,
+    BranchName, BranchNameError, FolderName, ProjectName, Repository, WorkspaceAddress,
     WorkspaceName,
 };
 
@@ -23,8 +23,8 @@ const MOST_PROPOSALS: usize = 3;
 /// A workspace that I think of.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProposeWorkspace {
-    pub factory: FactoryName,
-    /// The folder of the factory that it would go in, from the top.
+    pub project: ProjectName,
+    /// The folder of the project that it would go in, from the top.
     pub folders: Vec<FolderName>,
     /// What I typed: a name or a branch.
     pub input: String,
@@ -78,17 +78,17 @@ pub struct BranchIn {
     pub standing: Standing,
 }
 
-/// Which branches a workspace in a folder of a factory can start from.
+/// Which branches a workspace in a folder of a project can start from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListBranches {
-    pub factory: FactoryName,
+    pub project: ProjectName,
     pub folders: Vec<FolderName>,
 }
 
 /// What a new workspace can start from.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BranchesToStartFrom {
-    /// Every repository of the factory.
+    /// Every repository of the project.
     pub repositories: Vec<RepositoryBranches>,
     /// The branch that one in this folder starts from when I name none. None for the default branch.
     pub base: Option<BranchName>,
@@ -109,7 +109,7 @@ pub(super) enum Proposing {
     Branches(ListBranches, Clones),
 }
 
-/// The clone of each repository of a factory. None when this machine has none.
+/// The clone of each repository of a project. None when this machine has none.
 type Clones = BTreeMap<Repository, Option<PathBuf>>;
 
 /// What I typed, as names.
@@ -142,14 +142,14 @@ impl Workspaces {
         compare: BTreeSet<BranchName>,
     ) -> Result<Output, StartWorkspaceError> {
         let (clones, output) =
-            self.read_branches(id, &asked.factory, &asked.folders, compare.clone())?;
+            self.read_branches(id, &asked.project, &asked.folders, compare.clone())?;
         self.proposing
             .insert(id, Proposing::Workspace(asked, clones, compare));
         Ok(output)
     }
 
     pub(super) fn list_branches(&mut self, id: RequestId, asked: ListBranches) -> Output {
-        match self.read_branches(id, &asked.factory, &asked.folders, BTreeSet::new()) {
+        match self.read_branches(id, &asked.project, &asked.folders, BTreeSet::new()) {
             Ok((clones, output)) => {
                 self.proposing
                     .insert(id, Proposing::Branches(asked, clones));
@@ -189,23 +189,23 @@ impl Workspaces {
         }
     }
 
-    /// Asks for the branches of every repository of `factory`, and for what is in the directory of `folders`.
+    /// Asks for the branches of every repository of `project`, and for what is in the directory of `folders`.
     fn read_branches(
         &self,
         id: RequestId,
-        name: &FactoryName,
+        name: &ProjectName,
         folders: &[FolderName],
         compare: BTreeSet<BranchName>,
     ) -> Result<(Clones, Output), StartWorkspaceError> {
-        let (factory, workspaces, _) = self.loaded_factory(name)?;
-        let directory = factory.stated.directory.as_deref().ok_or_else(|| {
+        let (project, workspaces, _) = self.loaded_project(name)?;
+        let directory = project.stated.directory.as_deref().ok_or_else(|| {
             StartWorkspaceError::NoDirectory {
-                factory: name.clone(),
+                project: name.clone(),
             }
         })?;
         let within = directory.join(self.directory_of(name, workspaces, folders));
         let clones: Clones = self
-            .repositories_of(name, factory)
+            .repositories_of(name, project)
             .into_iter()
             .map(|repository| {
                 let clone = self.clone_of(name, &repository, &within);
@@ -229,7 +229,7 @@ impl Workspaces {
         clones: &Clones,
         taken: &Taken,
     ) -> Result<Vec<Proposal>, StartWorkspaceError> {
-        let (_, workspaces, _) = self.loaded_factory(&asked.factory)?;
+        let (_, workspaces, _) = self.loaded_project(&asked.project)?;
         let is_there = |workspace: &&Workspace| workspace.archived_at.is_none();
         let branches = branches_of(asked, clones, taken);
         let read = read(asked)?;
@@ -237,7 +237,7 @@ impl Workspaces {
 
         let name = asked.name.as_ref().or(read.name.as_ref());
         let of_name = name.map(|name| WorkspaceAddress {
-            factory: asked.factory.clone(),
+            project: asked.project.clone(),
             folders: asked.folders.clone(),
             name: name.clone(),
         });
@@ -328,7 +328,7 @@ impl Workspaces {
         let in_clones = having
             .iter()
             .filter_map(|repository| Some((repository, clones.get(repository)?.as_deref()?)));
-        if let Some(path) = self.checked_out(&asked.factory, branch, in_clones, taken) {
+        if let Some(path) = self.checked_out(&asked.project, branch, in_clones, taken) {
             return Ok(match self.owner_at(path) {
                 Some(workspace) => Proposal::Open {
                     workspace: workspace.clone(),
@@ -436,7 +436,7 @@ fn proposed(id: RequestId, proposals: Result<Vec<Proposal>, StartWorkspaceError>
 
 fn to_start(asked: &ProposeWorkspace) -> StartWorkspace {
     StartWorkspace {
-        factory: asked.factory.clone(),
+        project: asked.project.clone(),
         folders: asked.folders.clone(),
         prompt: asked.input.clone(),
         name: None,

@@ -6,11 +6,11 @@ use std::path::Path;
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{Repository, WorkspaceAddress};
 use komrade_workspaces::{
-    AdoptError, Answer, BranchNaming, Consent, Contents, End, EndWorkspaceError, FactoryStatus,
-    FactoryUnavailable, FoundCheckouts, FoundWorktree, HubFactory, Input, KeptWorkspaces, Output,
-    OutsideWorktree, Placement, Premises, RemoveWorktreeError, Request, RequestId, Tree,
-    Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
-    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
+    AdoptError, Answer, BranchNaming, Consent, Contents, End, EndWorkspaceError, FoundCheckouts,
+    FoundWorktree, HubProject, Input, KeptWorkspaces, Output, OutsideWorktree, Placement, Premises,
+    ProjectStatus, ProjectUnavailable, RemoveWorktreeError, Request, RequestId, Tree, Unfinished,
+    WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError,
+    Workspaces, WorkspacesEvent, WorktreeKind,
 };
 
 const AUTHZ: &str = "/git/kp/0.19/authz";
@@ -53,10 +53,10 @@ fn authz() -> Workspace {
 }
 
 /// `kp`, also called `platform`, at `/git/kp`.
-fn factory() -> HubFactory {
-    HubFactory {
-        name: "kp".parse().expect("a factory name"),
-        aliases: BTreeSet::from(["platform".parse().expect("a factory name")]),
+fn project() -> HubProject {
+    HubProject {
+        name: "kp".parse().expect("a project name"),
+        aliases: BTreeSet::from(["platform".parse().expect("a project name")]),
         directory: Some("/git/kp".into()),
         repositories: BTreeSet::new(),
         default_repositories: BTreeSet::new(),
@@ -64,14 +64,14 @@ fn factory() -> HubFactory {
 }
 
 fn kp() -> Input {
-    Input::FactoriesStated {
-        factories: vec![factory()],
+    Input::ProjectsStated {
+        projects: vec![project()],
     }
 }
 
 fn loaded(workspaces: Vec<Workspace>) -> Input {
     Input::Loaded {
-        factory: "kp".parse().expect("a factory name"),
+        project: "kp".parse().expect("a project name"),
         loaded: Ok(KeptWorkspaces {
             workspaces,
             retired: BTreeSet::new(),
@@ -172,11 +172,11 @@ fn vacated() -> Input {
 
 /// What is in the folder `0.19` of `kp`.
 fn in_0_19(tree: &Tree) -> &Contents {
-    &tree.factories[0].contents.folders[0].contents
+    &tree.projects[0].contents.folders[0].contents
 }
 
 #[test]
-fn everything_in_a_factory_is_in_the_folder_that_its_directories_are() {
+fn everything_in_a_project_is_in_the_folder_that_its_directories_are() {
     let hub = hub_of(
         vec![authz()],
         vec![
@@ -197,9 +197,9 @@ fn everything_in_a_factory_is_in_the_folder_that_its_directories_are() {
             .map(|it| it.worktree.path.display().to_string())
             .collect::<Vec<_>>()
     };
-    let kp = &tree.factories[0];
-    assert_eq!(tree.factories.len(), 1);
-    assert_eq!(kp.status, FactoryStatus::Ready);
+    let kp = &tree.projects[0];
+    assert_eq!(tree.projects.len(), 1);
+    assert_eq!(kp.status, ProjectStatus::Ready);
     assert_eq!(
         paths(&kp.contents),
         ["/git/kp/main", "/git/kp/日本/main"],
@@ -223,8 +223,8 @@ fn everything_in_a_factory_is_in_the_folder_that_its_directories_are() {
 }
 
 #[test]
-fn a_factory_says_when_what_is_listed_is_everything() {
-    let status = |hub: &Workspaces| hub.tree().factories[0].status.clone();
+fn a_project_says_when_what_is_listed_is_everything() {
+    let status = |hub: &Workspaces| hub.tree().projects[0].status.clone();
     let mut hub = hub();
     let error = WorkspaceStoreError {
         reason: "the disk is gone".into(),
@@ -239,14 +239,14 @@ fn a_factory_says_when_what_is_listed_is_everything() {
     hub.handle(found(vec![]), now());
     lost.handle(
         Input::Loaded {
-            factory: "kp".parse().expect("a factory name"),
+            project: "kp".parse().expect("a project name"),
             loaded: Err(error.clone()),
         },
         now(),
     );
 
-    assert_eq!(loading, FactoryStatus::Reading);
-    assert_eq!(unsearched, FactoryStatus::Reading);
+    assert_eq!(loading, ProjectStatus::Reading);
+    assert_eq!(unsearched, ProjectStatus::Reading);
     assert!(
         matches!(
             early.as_slice(),
@@ -257,11 +257,11 @@ fn a_factory_says_when_what_is_listed_is_everything() {
         ),
         "{early:?}"
     );
-    assert_eq!(status(&hub), FactoryStatus::Ready);
+    assert_eq!(status(&hub), ProjectStatus::Ready);
     assert_eq!(
         status(&lost),
-        FactoryStatus::Unavailable {
-            error: FactoryUnavailable::NotKept { error }
+        ProjectStatus::Unavailable {
+            error: ProjectUnavailable::NotKept { error }
         }
     );
 }
@@ -279,7 +279,7 @@ fn searched(worktrees: Vec<FoundWorktree>, unreadable: &str) -> Input {
 }
 
 #[test]
-fn a_factory_whose_directory_cannot_be_read_is_unavailable_and_keeps_what_was_known() {
+fn a_project_whose_directory_cannot_be_read_is_unavailable_and_keeps_what_was_known() {
     let mut hub = hub_of(vec![authz()], vec![worktree(AUTHZ, "authz")]);
 
     hub.handle(searched(vec![], "/git/kp"), now());
@@ -288,13 +288,13 @@ fn a_factory_whose_directory_cannot_be_read_is_unavailable_and_keeps_what_was_kn
     hub.handle(found(vec![]), now());
     let back = hub.tree();
 
-    let error = FactoryUnavailable::NotSearched {
+    let error = ProjectUnavailable::NotSearched {
         path: "/git/kp".into(),
         reason: "Device not configured".into(),
     };
     assert_eq!(
-        missing.factories[0].status,
-        FactoryStatus::Unavailable {
+        missing.projects[0].status,
+        ProjectStatus::Unavailable {
             error: error.clone()
         }
     );
@@ -307,12 +307,12 @@ fn a_factory_whose_directory_cannot_be_read_is_unavailable_and_keeps_what_was_kn
         [Output::Answer {
             id: ID,
             answer: Answer::Ended(Err(EndWorkspaceError::Unavailable {
-                factory: "kp".parse().expect("a factory name"),
+                project: "kp".parse().expect("a project name"),
                 error,
             })),
         }]
     );
-    assert_eq!(back.factories[0].status, FactoryStatus::Ready);
+    assert_eq!(back.projects[0].status, ProjectStatus::Ready);
     assert_eq!(in_0_19(&back).workspaces[0].worktrees, []);
 }
 
@@ -329,8 +329,8 @@ fn what_is_below_a_directory_that_cannot_be_read_stays_known_and_the_rest_is_ren
     );
 
     let tree = hub.tree();
-    let kp = &tree.factories[0];
-    assert_eq!(kp.status, FactoryStatus::Ready);
+    let kp = &tree.projects[0];
+    assert_eq!(kp.status, ProjectStatus::Ready);
     assert_eq!(
         in_0_19(&tree).workspaces[0].worktrees,
         [worktree(AUTHZ, "authz")]
@@ -345,19 +345,19 @@ fn what_is_below_a_directory_that_cannot_be_read_stays_known_and_the_rest_is_ren
 }
 
 #[test]
-fn the_first_tree_has_every_factory_that_the_daemon_starts_with() {
-    let docs = HubFactory {
-        name: "docs".parse().expect("a factory name"),
+fn the_first_tree_has_every_project_that_the_daemon_starts_with() {
+    let docs = HubProject {
+        name: "docs".parse().expect("a project name"),
         aliases: BTreeSet::new(),
-        ..factory()
+        ..project()
     };
-    let factories = vec![factory(), docs];
+    let projects = vec![project(), docs];
 
-    let outputs = hub().handle(Input::FactoriesStated { factories }, now());
-    let with_none = hub().handle(Input::FactoriesStated { factories: vec![] }, now());
+    let outputs = hub().handle(Input::ProjectsStated { projects }, now());
+    let with_none = hub().handle(Input::ProjectsStated { projects: vec![] }, now());
 
     let (tree, _) = stated(&outputs).expect("stated");
-    let names: Vec<_> = tree.factories.iter().map(|it| it.name.as_str()).collect();
+    let names: Vec<_> = tree.projects.iter().map(|it| it.name.as_str()).collect();
     assert_eq!(names, ["docs", "kp"]);
     assert!(
         matches!(
@@ -527,7 +527,7 @@ fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
 }
 
 #[test]
-fn an_alias_of_a_factory_finds_it_in_a_request() {
+fn an_alias_of_a_project_finds_it_in_a_request() {
     let making = Workspace {
         unfinished: Some(Unfinished::Making),
         ..authz()

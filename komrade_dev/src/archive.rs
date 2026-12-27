@@ -20,7 +20,7 @@ pub struct DevArchive {
 }
 
 impl DevArchive {
-    /// An archive that has kept `directory` for the fleet and `workspaces` of its factories, and nothing else.
+    /// An archive that has kept `directory` for the fleet and `workspaces` of its projects, and nothing else.
     pub fn with(
         directory: FleetDirectory,
         workspaces: impl IntoIterator<Item = Workspace>,

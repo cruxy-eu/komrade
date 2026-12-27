@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use komrade_kernel::{
-    BranchName, FactoryName, FolderName, RemoteUrl, Repository, WorkspaceAddress, WorkspaceName,
+    BranchName, FolderName, ProjectName, RemoteUrl, Repository, WorkspaceAddress, WorkspaceName,
 };
 
 /// A worktree on this machine: one checkout of one repository, as git says it is now.
@@ -25,7 +25,7 @@ impl FoundWorktree {
     }
 }
 
-/// A worktree below the directory of no factory. It is listed, removed and cleaned as one in a factory, and is never a
+/// A worktree below the directory of no project. It is listed, removed and cleaned as one in a project, and is never a
 /// workspace.
 ///
 /// It leaves with `[projects]` of the user's config, which is where such worktrees are looked for.
@@ -67,7 +67,7 @@ pub struct FoundCheckouts {
     pub bare_clones: Vec<FoundBareClone>,
     /// Each directory that could not be read, or not whole, with why: what else is in it is not known.
     pub unreadable: BTreeMap<PathBuf, String>,
-    /// The directories of factories that hold nothing at all, as one does where no disk is mounted.
+    /// The directories of projects that hold nothing at all, as one does where no disk is mounted.
     pub empty: BTreeSet<PathBuf>,
     /// Each checkout that git cannot read, with why. It is none of the others.
     pub broken: BTreeMap<PathBuf, String>,
@@ -91,7 +91,7 @@ impl FoundCheckouts {
     }
 
     /// Takes what a search of `directory` found in place of what was known there, but for what that could not read,
-    /// and what was in a factory that is empty now: both stay as they were known.
+    /// and what was in a project that is empty now: both stay as they were known.
     pub(crate) fn renew(&mut self, directory: &Path, found: Self) {
         self.unreadable
             .retain(|path, _| !path.starts_with(directory));
@@ -136,17 +136,17 @@ pub enum WorktreeKind {
     HalfRemoved,
 }
 
-/// A worktree below the directory of a factory that is no workspace: I may adopt it, and nothing of it is kept.
+/// A worktree below the directory of a project that is no workspace: I may adopt it, and nothing of it is kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Discovered {
     pub worktree: FoundWorktree,
-    pub factory: FactoryName,
+    pub project: ProjectName,
     /// The address it would get with no name set. None when its directories give no names.
     /// It may be taken, and is then refused.
     pub proposed: Option<WorkspaceAddress>,
 }
 
-/// The folders that the directories above `directory` are, which is a path below the directory of a factory.
+/// The folders that the directories above `directory` are, which is a path below the directory of a project.
 ///
 /// # Errors
 ///
@@ -155,7 +155,7 @@ pub(crate) fn folders_of(directory: &Path) -> Result<Vec<FolderName>, String> {
     directory.parent().map_or(Ok(Vec::new()), folder_names)
 }
 
-/// The folders that `directories` are, a path below the directory of a factory.
+/// The folders that `directories` are, a path below the directory of a project.
 ///
 /// # Errors
 ///

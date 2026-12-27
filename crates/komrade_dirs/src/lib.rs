@@ -100,8 +100,8 @@ impl KomradeDirs {
         self.data.join("polling.toml")
     }
 
-    /// The codes of the repositories, of the factories and of the projects
-    /// that are one repository, written by the daemon for scripts: one `code<TAB>url` per line.
+    /// The codes of the repositories, of the projects and of those in the
+    /// user's config that are one repository, written by the daemon for scripts: one `code<TAB>url` per line.
     pub fn repo_codes(&self) -> PathBuf {
         self.state.join("repo-codes")
     }
@@ -111,9 +111,9 @@ impl KomradeDirs {
         self.data.join("review").join("clones")
     }
 
-    /// Where the directories of the factories are made that name none, unless the configuration says where.
-    pub fn factories(&self) -> PathBuf {
-        self.data.join("factories")
+    /// Where the directories of the projects are made that name none, unless the configuration says where.
+    pub fn projects(&self) -> PathBuf {
+        self.data.join("projects")
     }
 
     /// The settings of komrade HQ, the desktop app: its Display options among them.
@@ -193,7 +193,7 @@ mod tests {
         assert_eq!(dirs.machines(), Path::new("/k/config/machines.toml"));
         assert_eq!(dirs.repo_codes(), Path::new("/k/state/repo-codes"));
         assert_eq!(dirs.review_clones(), Path::new("/k/data/review/clones"));
-        assert_eq!(dirs.factories(), Path::new("/k/data/factories"));
+        assert_eq!(dirs.projects(), Path::new("/k/data/projects"));
         assert_eq!(dirs.archive_database(), Path::new("/k/data/archive.db"));
         assert_eq!(
             dirs.former_workspace_database(),

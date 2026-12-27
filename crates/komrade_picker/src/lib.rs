@@ -1,6 +1,6 @@
-//! The session picker, as state: the sessions and the worktrees of this machine, grouped by their project or their
-//! factory, the tmux sessions that are none of komrade's, what was opened last, a search, marks, a dialog that starts
-//! a session, and what each key asks for.
+//! The session picker, as state: the sessions and the worktrees of this machine, grouped by their project, of the
+//! fleet or of the user's config, the tmux sessions that are none of komrade's, what was opened last, a search, marks,
+//! a dialog that starts a session, and what each key asks for.
 //!
 //! It is sans-IO: [`Picker::handle`] takes a key, what the daemon says on its live streams or an answer of it, and
 //! returns what to do. Whoever runs it follows the streams, sends the requests, and draws it.

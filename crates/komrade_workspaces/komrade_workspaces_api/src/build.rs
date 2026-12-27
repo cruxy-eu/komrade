@@ -1,16 +1,16 @@
-//! The build directories of the worktrees in a factory, or in none, as a subject: how much disk they take, measured only while
+//! The build directories of the worktrees in a project, or in none, as a subject: how much disk they take, measured only while
 //! somebody follows it, because that walks each of them.
 
 use std::path::PathBuf;
 
 use komrade_control_api::Subject;
-use komrade_kernel::FactoryName;
+use komrade_kernel::ProjectName;
 use serde::{Deserialize, Serialize};
 
 use crate::Workspaces;
 
-/// The build directories of one factory, or of the worktrees in none, as a subject of the control plane:
-/// `/api/workspaces/subjects/build-directories/stream?factory=kp`.
+/// The build directories of one project, or of the worktrees in none, as a subject of the control plane:
+/// `/api/workspaces/subjects/build-directories/stream?project=kp`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BuildDirectories;
 
@@ -22,12 +22,12 @@ impl Subject for BuildDirectories {
     type Change = BuildSizeChange;
 }
 
-/// What names the build directories: the factory that their worktrees are in, by its own name. As a query:
-/// `?factory=kp`, and an empty one for the worktrees in no factory.
+/// What names the build directories: the project that their worktrees are in, by its own name. As a query:
+/// `?project=kp`, and an empty one for the worktrees in no project.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct BuildDirectoriesIn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub factory: Option<FactoryName>,
+    pub project: Option<ProjectName>,
 }
 
 /// What the build directories of each worktree take, by the path of the worktree. One that was not
