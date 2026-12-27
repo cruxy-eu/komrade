@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_inbox::{
-    AdditionOutcome, AdoptionOutcome, COMMANDS, ChangedIn, ChecksMark, DisplayOptions, Dot, Empty,
-    FIELD_KEYS, Filter, Folding, Hangs, HeadingId, HeadingView, InboxCommand, InboxEvent,
+    AdditionOutcome, AdoptionOutcome, Asked, COMMANDS, ChangedIn, ChecksMark, DisplayOptions, Dot,
+    Empty, FIELD_KEYS, Filter, Folding, Hangs, HeadingId, HeadingView, InboxCommand, InboxEvent,
     InboxInput, InboxMessage, InboxState, InboxView, LEFT_OUT, LeftOut, LineView, RowIcon,
     SearchView, SelectedRow, SessionsMessage, Show, TerminalView, TileKind, TileView, Within,
     fixtures, words,
@@ -16,8 +16,8 @@ use komrade_hq_shell::{
 };
 use komrade_kernel::SessionId;
 use komrade_review_api::{
-    Adoption, Attachment, Checks, Group, Inbox, InboxChange, PullRequest, ReadState, Row, Source,
-    SourceStatus, Timestamp,
+    Adoption, Attachment, Checks, ForgeError, Group, Inbox, InboxChange, PullRequest, ReadState,
+    Row, Source, SourceStatus, Timestamp,
 };
 use komrade_sessions_api::{Place, Session, SessionList, SessionListChange, TerminalState};
 
@@ -1909,7 +1909,7 @@ fn an_inbox_with_no_row_names_every_source_and_any_other_those_that_are_not_curr
 }
 
 #[test]
-fn the_inbox_says_when_its_sources_are_other_than_they_were_and_not_when_they_are_the_same() {
+fn sources_that_are_other_than_they_were_answer_a_refresh_and_the_same_ones_do_not() {
     let sources = |at: Timestamp| {
         vec![Source {
             id: "forge.example".to_owned(),
@@ -1930,7 +1930,7 @@ fn the_inbox_says_when_its_sources_are_other_than_they_were_and_not_when_they_ar
 
     assert_eq!(
         inbox.handle(changed(SECOND_REVISION, morning()), morning()),
-        [InboxEvent::SourcesChanged]
+        [InboxEvent::RefreshAnswered]
     );
     assert_eq!(
         inbox.handle(changed(THIRD_REVISION, morning()), morning()),
@@ -1939,7 +1939,7 @@ fn the_inbox_says_when_its_sources_are_other_than_they_were_and_not_when_they_ar
     );
     assert_eq!(
         inbox.handle(changed(THIRD_REVISION + 1, later), later),
-        [InboxEvent::SourcesChanged]
+        [InboxEvent::RefreshAnswered]
     );
     assert_eq!(
         inbox.handle(
@@ -1951,6 +1951,76 @@ fn the_inbox_says_when_its_sources_are_other_than_they_were_and_not_when_they_ar
         ),
         [],
         "a group says nothing of the sources"
+    );
+}
+
+/// The inbox takes in that its sources are `sources`, as of `revision`.
+fn sources_changed(revision: u64, sources: Vec<Source>) -> InboxInput {
+    InboxInput::Review(StreamMessage::Change(Change {
+        revision: Revision::new(revision),
+        change: InboxChange::SourcesChanged { sources },
+    }))
+}
+
+fn source(id: &str, status: SourceStatus) -> Source {
+    Source {
+        id: id.to_owned(),
+        title: id.to_owned(),
+        status,
+    }
+}
+
+#[test]
+fn a_refresh_asks_github_unless_it_is_off_or_told_komrade_to_wait() {
+    let later = morning() + chrono::TimeDelta::minutes(1);
+    let current = || SourceStatus::Current { at: morning() };
+    let old = |error| SourceStatus::Old {
+        since: morning(),
+        error,
+    };
+    let asked = |sources: Vec<Source>, now| {
+        let mut inbox = holding(Vec::new());
+        inbox.handle(sources_changed(SECOND_REVISION, sources), morning());
+        inbox.asked(now)
+    };
+    let with_rows = |github| vec![source("sessions", current()), source("github.com", github)];
+    let waits = || old(ForgeError::AskedToWait { until: later });
+
+    assert_eq!(asked(with_rows(current()), morning()), Some(Asked::GitHub));
+    assert_eq!(
+        asked(with_rows(old(ForgeError::NotSignedIn)), morning()),
+        Some(Asked::GitHub)
+    );
+    assert_eq!(
+        asked(with_rows(old(ForgeError::SwitchedOff)), morning()),
+        Some(Asked::Others)
+    );
+    assert_eq!(asked(with_rows(waits()), morning()), Some(Asked::Others));
+    assert_eq!(asked(with_rows(waits()), later), Some(Asked::GitHub));
+    let off_alone = vec![source("github.com", old(ForgeError::SwitchedOff))];
+    assert_eq!(asked(off_alone, morning()), None);
+    assert_eq!(asked(Vec::new(), morning()), None);
+}
+
+#[test]
+fn rows_that_are_read_again_do_not_answer_for_github() {
+    let later = morning() + chrono::TimeDelta::minutes(1);
+    let as_of = |rows, github| {
+        vec![
+            source("sessions", SourceStatus::Current { at: rows }),
+            source("github.com", SourceStatus::Current { at: github }),
+        ]
+    };
+    let mut inbox = holding(Vec::new());
+    let first = as_of(morning(), morning());
+    inbox.handle(sources_changed(SECOND_REVISION, first), morning());
+
+    let rows_alone = sources_changed(THIRD_REVISION, as_of(later, morning()));
+    assert_eq!(inbox.handle(rows_alone, later), []);
+    let github_too = sources_changed(THIRD_REVISION + 1, as_of(later, later));
+    assert_eq!(
+        inbox.handle(github_too, later),
+        [InboxEvent::RefreshAnswered]
     );
 }
 

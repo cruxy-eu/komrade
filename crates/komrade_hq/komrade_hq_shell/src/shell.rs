@@ -123,7 +123,7 @@ pub enum Over {
     Dialog,
 }
 
-/// Whether review is asking its sources because the window asked it to.
+/// Whether review is asking its sources because I asked it to, by a key or the palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refreshing {
     /// Nothing was asked, or the sources said how current they are since.
@@ -204,8 +204,8 @@ pub enum ShellInput {
     Unsay(ToastSubject),
     /// The moment came that [`Shell::wakes_at`] named.
     TimePassed,
-    /// The sources of the inbox said how current they are: a refresh that was asked is answered.
-    SourcesChanged,
+    /// The sources that a refresh asks said how current they are: one that I asked for is answered.
+    RefreshAnswered,
     /// A stream brought a message.
     Heard(Stream),
     /// A stream did not open. The app tries again, and says so each time.
@@ -270,7 +270,7 @@ pub struct Shell {
     looking: Vec<(ChangeRef, Followed)>,
     /// The head that the streams are followed with.
     counting: UnreadCounts,
-    /// When a refresh was asked that the sources did not answer yet.
+    /// When I asked for a refresh that the sources did not answer yet.
     refresh_asked: Option<Timestamp>,
     toasts: Toasts,
 }
@@ -392,10 +392,16 @@ impl Shell {
                 ShellEffect::Follow(Stream::Sessions),
                 ShellEffect::Follow(Stream::Fleet),
             ],
-            ShellInput::WindowActivated | ShellInput::Command(ShellCommand::Refresh) => {
-                self.refresh(now)
+            // I did not ask for this one, so nothing says that it waits.
+            ShellInput::WindowActivated => self.refresh(),
+            ShellInput::Command(ShellCommand::Refresh) => {
+                let asked = self.refresh();
+                if !asked.is_empty() {
+                    self.refresh_asked = Some(now);
+                }
+                asked
             }
-            ShellInput::SourcesChanged => {
+            ShellInput::RefreshAnswered => {
                 self.refresh_asked = None;
                 Vec::new()
             }
@@ -575,12 +581,9 @@ impl Shell {
     }
 
     /// Asks review to refresh while the inbox is live.
-    fn refresh(&mut self, now: Timestamp) -> Vec<ShellEffect> {
+    fn refresh(&self) -> Vec<ShellEffect> {
         match self.inbox.connection {
-            Connection::Live => {
-                self.refresh_asked = Some(now);
-                vec![ShellEffect::Refresh(Stream::Inbox)]
-            }
+            Connection::Live => vec![ShellEffect::Refresh(Stream::Inbox)],
             // A stream that opens makes its daemon ask by itself.
             Connection::Connecting
             | Connection::NoDaemon
@@ -589,7 +592,7 @@ impl Shell {
         }
     }
 
-    /// Whether a refresh that was asked is still waiting for the sources at `now`.
+    /// Whether a refresh that I asked for is still waiting for the sources at `now`.
     /// One shows as asking for [`REFRESH_SHOWN_FOR`] at most.
     pub fn refreshing(&self, now: Timestamp) -> Refreshing {
         match self.refresh_asked {

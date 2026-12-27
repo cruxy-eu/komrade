@@ -12,8 +12,17 @@ use komrade_review_api::{ForgeError, Source, SourceStatus};
 use komrade_sessions_api::TerminalState;
 
 use crate::arrange::{ChangedIn, Show};
+use crate::asked::Asked;
 use crate::tiles::Under;
 use crate::view::{Empty, LeftOut, NotAdoptedView, SearchView, UnderView};
+
+/// What the window says while a refresh that I asked for waits for `asked`.
+pub fn asking(asked: Asked) -> &'static str {
+    match asked {
+        Asked::GitHub => "Asking GitHub",
+        Asked::Others => "Asking…",
+    }
+}
 
 /// One source of the inbox with how current it is: `GitHub · as of 14:02`.
 pub fn source(source: &Source, now: Timestamp, zone: FixedOffset) -> String {

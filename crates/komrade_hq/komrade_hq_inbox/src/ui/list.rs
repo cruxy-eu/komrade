@@ -38,14 +38,6 @@ pub(super) fn list(
     theme: &Theme,
     run: &Run,
 ) -> impl IntoElement + use<> {
-    let moment = |at: Timestamp| komrade_hq_shell::words::moment(at, around.now, around.zone);
-    let notice = around.socket.and_then(|socket| {
-        komrade_hq_shell::words::notice(
-            around.connection,
-            around.as_of.map(moment).as_deref(),
-            &socket.display().to_string(),
-        )
-    });
     let rows = tiles::tiles(&pane.rows, inbox, around.now, theme, run);
     div()
         .relative()
@@ -59,7 +51,7 @@ pub(super) fn list(
         .child(top)
         .child(search(pane, inbox, around.focus, theme, run))
         .child(views(inbox, theme, run))
-        .children(notice.map(|notice| self::notice(notice, around.connection, theme)))
+        .children(notice(around, theme))
         .child(match inbox.empty {
             None => rows.into_any_element(),
             Some(Empty::NoRows) => {
@@ -209,15 +201,22 @@ fn search(
         )
 }
 
-/// What stands above an inbox that is not live.
-fn notice(notice: String, connection: Connection, theme: &Theme) -> impl IntoElement {
-    let (colour, soft) = match connection {
+/// Why the inbox is not live, and how old it is, or nothing while it is. It stands above the cards, or in the main area
+/// while the list is hidden.
+pub fn notice(around: Around<'_>, theme: &Theme) -> Option<AnyElement> {
+    let moment = |at: Timestamp| komrade_hq_shell::words::moment(at, around.now, around.zone);
+    let notice = komrade_hq_shell::words::notice(
+        around.connection,
+        around.as_of.map(moment).as_deref(),
+        &around.socket?.display().to_string(),
+    )?;
+    let (colour, soft) = match around.connection {
         Connection::Live | Connection::Connecting => (theme.orange, theme.orange_soft),
         Connection::NoDaemon | Connection::NotServed | Connection::NotKnown => {
             (theme.red, theme.red_soft)
         }
     };
-    div()
+    let notice = div()
         .flex_none()
         .px(px(12.))
         .py(px(8.))
@@ -226,7 +225,8 @@ fn notice(notice: String, connection: Connection, theme: &Theme) -> impl IntoEle
         .bg(soft)
         .text_size(theme.small_size)
         .text_color(colour)
-        .child(notice)
+        .child(notice);
+    Some(notice.into_any_element())
 }
 
 /// The icon that says what a row is, or none for a row with nothing to say it by.

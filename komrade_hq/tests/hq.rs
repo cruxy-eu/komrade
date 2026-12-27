@@ -13,8 +13,8 @@ use komrade_hq_change::{
 use komrade_hq_inbox::{AdditionOutcome, DisplayOptions, InboxCommand, InboxEvent, SelectedRow};
 use komrade_hq_shell::{
     ChangeRef, Connection, FilePath, Focus, NEXT_KEY_WITHIN, Named, Page, PaletteCommand,
-    PaletteView, Panel, Refreshing, Refusal, RowId, SelectedBy, ShellCommand, ShellInput,
-    Timestamp, ToastCommand, UnreadCounts,
+    PaletteView, Panel, Refusal, RowId, SelectedBy, ShellCommand, ShellInput, Timestamp,
+    ToastCommand, UnreadCounts,
 };
 use komrade_hq_start::{Field, FirstSession, MenuOf, NoAnswer, StartCommand, StartView};
 use komrade_kernel::{Repository, WorkspaceAddress};
@@ -197,8 +197,8 @@ fn the_search_field_of_the_inbox_takes_the_keys_and_gives_them_back() {
 #[test]
 fn sources_that_say_how_current_they_are_answer_the_refresh_of_the_shell() {
     assert_eq!(
-        route(Event::Inbox(InboxEvent::SourcesChanged)),
-        [Routed::Shell(ShellInput::SourcesChanged)]
+        route(Event::Inbox(InboxEvent::RefreshAnswered)),
+        [Routed::Shell(ShellInput::RefreshAnswered)]
     );
 }
 
@@ -215,7 +215,11 @@ fn command_r_refreshes_review_and_wait_for_its_sources() {
         hq.handle(Input::Command(command), noon()),
         [Effect::Refresh]
     );
-    assert_eq!(hq.refreshing(noon()), Refreshing::Asking);
+    assert_eq!(
+        hq.asking(noon()),
+        Some("Asking…"),
+        "no source of the fixtures is GitHub"
+    );
 
     let StreamMessage::Snapshot(mut answered) = fixtures::snapshot() else {
         panic!("the fixtures start with a snapshot");
@@ -224,7 +228,7 @@ fn command_r_refreshes_review_and_wait_for_its_sources() {
         source.status = komrade_review_client::SourceStatus::Current { at: noon() };
     }
     hq.handle(Input::Review(StreamMessage::Resync(answered)), noon());
-    assert_eq!(hq.refreshing(noon()), Refreshing::Idle);
+    assert_eq!(hq.asking(noon()), None);
 }
 
 #[test]

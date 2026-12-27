@@ -1,0 +1,47 @@
+//! What a refresh asks, by what the sources of the inbox say of themselves.
+
+use komrade_hq_shell::Timestamp;
+use komrade_review_api::{ForgeError, Source, SourceStatus};
+
+/// What names GitHub among the sources.
+const GITHUB: &str = "github.com";
+
+/// Whom a refresh asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    /// GitHub, whoever else is asked with it: it is the one that takes a while.
+    GitHub,
+    /// Other sources alone.
+    Others,
+}
+
+/// Whom a refresh at `now` asks of `sources`, or nothing when it asks none.
+pub(crate) fn asked(sources: &[Source], now: Timestamp) -> Option<Asked> {
+    let mut asked = sources.iter().filter(|source| is_asked(source, now));
+    if asked.clone().any(|source| source.id == GITHUB) {
+        return Some(Asked::GitHub);
+    }
+    asked.next().map(|_| Asked::Others)
+}
+
+/// Whether `after` answers a refresh that was asked of `before`: GitHub said something when that was asked, and any
+/// source did otherwise.
+pub(crate) fn is_answer(before: &[Source], after: &[Source], now: Timestamp) -> bool {
+    let github = |sources: &[Source]| sources.iter().find(|it| it.id == GITHUB).cloned();
+    match asked(before, now) {
+        Some(Asked::GitHub) => github(before) != github(after),
+        Some(Asked::Others) | None => before != after,
+    }
+}
+
+/// A forge that I switched off is asked nothing, and neither is one that asked komrade to wait.
+fn is_asked(source: &Source, now: Timestamp) -> bool {
+    match &source.status {
+        SourceStatus::Waiting | SourceStatus::Current { .. } => true,
+        SourceStatus::Old { error, .. } => match error {
+            ForgeError::SwitchedOff => false,
+            ForgeError::AskedToWait { until } => *until <= now,
+            ForgeError::NotSignedIn | ForgeError::Unreachable { .. } => true,
+        },
+    }
+}

@@ -198,7 +198,7 @@ fn a_refresh_asks_until_the_sources_say_how_current_they_are() {
         "a message that changes no source does not answer it"
     );
 
-    assert_eq!(shell.handle(ShellInput::SourcesChanged, morning()), []);
+    assert_eq!(shell.handle(ShellInput::RefreshAnswered, morning()), []);
     assert_eq!(shell.refreshing(morning()), Refreshing::Idle);
 }
 
@@ -216,12 +216,22 @@ fn a_refresh_that_the_sources_do_not_answer_stops_showing_after_a_while() {
 }
 
 #[test]
-fn a_window_that_comes_to_the_front_shows_its_refresh_as_a_key_does() {
+fn a_window_that_comes_to_the_front_refreshes_and_says_nothing_of_it() {
     let mut shell = live();
 
-    shell.handle(ShellInput::WindowActivated, morning());
+    assert_eq!(
+        shell.handle(ShellInput::WindowActivated, morning()),
+        [ShellEffect::Refresh(Stream::Inbox)]
+    );
+    assert_eq!(shell.refreshing(morning()), Refreshing::Idle);
 
-    assert_eq!(shell.refreshing(morning()), Refreshing::Asking);
+    shell.handle(REFRESH, morning());
+    shell.handle(ShellInput::WindowActivated, morning());
+    assert_eq!(
+        shell.refreshing(morning()),
+        Refreshing::Asking,
+        "the one that I asked for still waits"
+    );
 }
 
 #[test]

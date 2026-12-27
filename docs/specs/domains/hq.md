@@ -958,10 +958,13 @@ Review's are the first two kinds:
   The app sends `mark-read` only when [Changes is in sight](#changes).
 - **The app sends `refresh` when its window comes to the front**, and when I press its key, `⌘R`.
   The command is in the palette, and there is no button.
-  The app knows that it asks from when it sends `refresh` until review says how current its sources are, and for 15 seconds at most: a forge that fails as it failed before changes nothing on the stream, so the app cannot tell that it answered.
-  Any change of the sources ends the wait, also one of a source of rows.
-  Today nothing on the screen says that it asks.
-  While the stream is not live the command is not offered, and the app sends nothing: a stream that opens makes its daemon ask by itself.
+  When the window comes to the front it asks silently.
+- **A refresh that I asked for is said at the bottom of the window**, in the middle, by a short message: "Asking GitHub".
+  It says "Asking…" when GitHub is not asked, because I [switched it off](changes.md#a-forge-that-is-switched-off) or it told komrade to wait, and other sources are.
+  When no source is asked there is no message.
+  It goes when GitHub says how current it is, or when any source does while GitHub is not asked: the rows are read again sooner than GitHub answers.
+  It goes after 15 seconds at the latest: a source that has nothing new to say changes nothing on the stream, so the app cannot tell that it answered.
+- **While the stream is not live the command is not offered**, and the app sends nothing: a stream that opens makes its daemon ask by itself.
   A forge that cannot tell komrade anything is asked then, and what it said before is shown with its age.
 - **The app asks for nothing by the clock.**
 
@@ -987,7 +990,7 @@ Where the files of the selected row would be, the window says why there are none
 
 - **The app never shows an empty inbox for a broken connection.**
   It keeps what it held and says how old that is, above the cards.
-  Today nothing says it while the list is hidden.
+  While the list is hidden, the same notice is under the head of the main area.
 - **A stream that opens again starts with a snapshot**, and the selection stays where it was.
 
 ## The app as features

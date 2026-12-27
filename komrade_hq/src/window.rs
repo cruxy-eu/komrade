@@ -15,7 +15,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use komrade_hq_change::FileTree;
-use komrade_hq_change::ui::{ChangePane, Shown, Streams};
+use komrade_hq_change::ui::{ChangePane, Shown, Streams, WithoutTheList};
 use komrade_hq_inbox::ui::{Around, InboxPane};
 use komrade_hq_shell::{Focus, Panel, ShellCommand, ShownToast, ToastCommand, ToastTone};
 use komrade_hq_start::StartCommand;
@@ -690,6 +690,11 @@ impl Render for HqWindow {
             now: Utc::now(),
             zone: zone(),
         };
+        let without_the_list = matches!(view.list, Panel::Hidden).then(|| WithoutTheList {
+            before: parts::top::without_the_list(&theme, &run_in_the_shell),
+            notice: komrade_hq_inbox::ui::notice(around, &theme),
+        });
+        let asking = self.hq.asking(around.now);
         div()
             .id("hq")
             .relative()
@@ -723,21 +728,18 @@ impl Render for HqWindow {
                             &run_in_the_inbox,
                         )
                     }))
-                    .child(
-                        self.change.change(
-                            matches!(view.list, Panel::Hidden)
-                                .then(|| parts::top::without_the_list(&theme, &run_in_the_shell)),
-                            Shown {
-                                view: view.change,
-                                head: view.change_head.as_ref(),
-                                streams: &Streams::new(view.streams),
-                                files: view.files,
-                            },
-                            self.column,
-                            &theme,
-                            &run_in_the_change,
-                        ),
-                    )
+                    .child(self.change.change(
+                        without_the_list,
+                        Shown {
+                            view: view.change,
+                            head: view.change_head.as_ref(),
+                            streams: &Streams::new(view.streams),
+                            files: view.files,
+                        },
+                        self.column,
+                        &theme,
+                        &run_in_the_change,
+                    ))
                     .children(matches!(view.files, FileTree::Shown).then(|| {
                         let run = &run_in_the_change;
                         self.change.files(view.change, sides.files, &theme, run)
@@ -782,6 +784,7 @@ impl Render for HqWindow {
                 });
                 parts::keys(&keys, window, &theme, &(close as _))
             }))
+            .children(asking.map(|says| parts::message(says, &theme)))
             .child(toast::toasts(
                 view.toasts.iter().map(card).collect(),
                 &theme,

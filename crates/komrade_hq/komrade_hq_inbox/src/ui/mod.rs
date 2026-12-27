@@ -18,7 +18,7 @@ use komrade_hq_theme::Theme;
 use crate::state::InboxCommand;
 use crate::view::InboxView;
 
-pub use list::WIDTH;
+pub use list::{WIDTH, notice};
 pub use tiles::{BeforeACommand, InSight};
 
 /// What a click or a key of the view does: it runs a command of the inbox.

@@ -310,8 +310,8 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Inbox(InboxEvent::Say(toast)) => vec![Routed::Shell(ShellInput::Say(toast))],
         Event::Inbox(InboxEvent::Unsay(about)) => vec![Routed::Shell(ShellInput::Unsay(about))],
         Event::Inbox(InboxEvent::ShowSelected) => vec![Routed::Task(Effect::ShowSelected)],
-        Event::Inbox(InboxEvent::SourcesChanged) => {
-            vec![Routed::Shell(ShellInput::SourcesChanged)]
+        Event::Inbox(InboxEvent::RefreshAnswered) => {
+            vec![Routed::Shell(ShellInput::RefreshAnswered)]
         }
         Event::Inbox(InboxEvent::SessionChosen(session)) => {
             vec![Routed::Task(Effect::OpenSession { session })]
@@ -839,9 +839,12 @@ impl Hq {
         wakes.into_iter().flatten().min()
     }
 
-    /// Whether a refresh that the window asked for waits for the sources at `now`.
-    pub fn refreshing(&self, now: Timestamp) -> Refreshing {
-        self.shell.refreshing(now)
+    /// What a refresh that I asked for waits for at `now`, in words, or nothing when none waits or no source is asked.
+    pub fn asking(&self, now: Timestamp) -> Option<&'static str> {
+        match self.shell.refreshing(now) {
+            Refreshing::Idle => None,
+            Refreshing::Asking => self.inbox.asked(now).map(komrade_hq_inbox::words::asking),
+        }
     }
 
     /// The settings as the shell and the features hold them now.

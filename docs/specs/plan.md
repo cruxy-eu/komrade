@@ -671,6 +671,8 @@ It delivers:
 - The head of the list has the lights of the window, the switch of factories and "Hide the sidebar"; while the list is hidden, the lights and "Show the sidebar" are at the left of the main area.
 - The window moves by its heads.
 - Below the list, a source has a line only when it is not current, or while no workspace is known.
+- That the daemon does not answer is said above the cards, and [under the head of the main area](domains/hq.md#connection) while the list is hidden.
+- A refresh that I asked for is said by a short message at the bottom, "Asking GitHub", and one of the window itself by nothing.
 
 Needs of the daemon: nothing.
 Depends on: P6, whose switch is in the head of the list.
