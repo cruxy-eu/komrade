@@ -13,6 +13,9 @@
 //! file_tree = "hidden"
 //! files = "all-files"
 //! zoom = 110
+//!
+//! [start]
+//! first_session = "shell"
 //! ```
 //!
 //! A line that is missing has its default, so a file of an earlier build reads. A file with no version is of a build that
@@ -22,6 +25,7 @@ use exn::ResultExt;
 use komrade_hq_change::{ChangeOptions, CodeZoom, DiffScope, FileTree};
 use komrade_hq_inbox::{ChangedIn, DisplayOptions, Show};
 use komrade_hq_shell::UnreadCounts;
+use komrade_hq_start::FirstSession;
 use serde::{Deserialize, Serialize};
 
 /// The version of the file that this build writes.
@@ -34,6 +38,8 @@ pub struct Settings {
     pub display: DisplayOptions,
     /// How the files of a change are shown: with the file tree or without, one file or every file.
     pub change: ChangeOptions,
+    /// Who starts in a new workspace, as I chose it last.
+    pub first_session: FirstSession,
 }
 
 /// Why the settings were not read or written.
@@ -87,6 +93,10 @@ impl Settings {
                 zoom: CodeZoom::try_from(kept.change.zoom)
                     .or_raise(|| SettingsError::Unreadable)?,
             },
+            first_session: match kept.start.first_session {
+                KeptFirstSession::Shell => FirstSession::Shell,
+                KeptFirstSession::None => FirstSession::None,
+            },
         })
     }
 
@@ -125,6 +135,12 @@ impl Settings {
                 },
                 zoom: self.change.zoom.percent(),
             },
+            start: KeptStart {
+                first_session: match self.first_session {
+                    FirstSession::Shell => KeptFirstSession::Shell,
+                    FirstSession::None => KeptFirstSession::None,
+                },
+            },
         };
         toml::to_string(&kept).or_raise(|| SettingsError::Unwritable)
     }
@@ -138,6 +154,7 @@ struct Kept {
     version: Option<u32>,
     display: KeptDisplay,
     change: KeptChange,
+    start: KeptStart,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -165,6 +182,20 @@ impl Default for KeptChange {
             zoom: CodeZoom::ACTUAL.percent(),
         }
     }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct KeptStart {
+    first_session: KeptFirstSession,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptFirstSession {
+    #[default]
+    Shell,
+    None,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -225,6 +256,7 @@ mod tests {
                 scope: DiffScope::AllFiles,
                 zoom: CodeZoom::try_from(ZOOMED).unwrap(),
             },
+            first_session: FirstSession::None,
         }
     }
 
@@ -240,7 +272,8 @@ mod tests {
         assert_eq!(
             text,
             "version = 2\n\n[display]\nchanged_in = \"last-month\"\nunread_counts = \"here\"\nshow = \"with-pull-request\"\n\n\
-             [change]\nfile_tree = \"hidden\"\nfiles = \"all-files\"\nzoom = 125\n"
+             [change]\nfile_tree = \"hidden\"\nfiles = \"all-files\"\nzoom = 125\n\n\
+             [start]\nfirst_session = \"none\"\n"
         );
         assert_eq!(Settings::read(&text).unwrap(), settings);
     }

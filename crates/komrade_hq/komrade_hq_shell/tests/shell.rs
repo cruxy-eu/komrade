@@ -515,3 +515,22 @@ fn a_refresh_that_nobody_answers_wakes_the_window_when_it_is_over() {
     assert_eq!(shell.wakes_at(), None);
     assert_eq!(shell.refreshing(over), Refreshing::Idle);
 }
+
+#[test]
+fn a_dialog_has_the_keys_until_it_closes_and_gives_them_back() {
+    let mut shell = Shell::new();
+    shell.handle(ShellInput::Focused(Focus::Text), morning());
+    shell.handle(ShellInput::DialogOpened, morning());
+    assert_eq!(shell.over(), &Over::Dialog);
+    assert_eq!(shell.focus(), Focus::Menu);
+    assert_eq!(shell.command_for("cmd-r"), None, "it has the keys");
+    assert_eq!(shell.command_for("cmd-k"), None);
+
+    shell.handle(ShellInput::DialogClosed, morning());
+    assert_eq!(shell.over(), &Over::Nothing);
+    assert_eq!(shell.focus(), Focus::Text);
+
+    shell.handle(ShellInput::Command(ShellCommand::ToggleKeys), morning());
+    shell.handle(ShellInput::DialogClosed, morning());
+    assert_eq!(shell.over(), &Over::Keys, "something else is open");
+}

@@ -1981,7 +1981,10 @@ fn the_inbox_says_when_its_sources_are_other_than_they_were_and_not_when_they_ar
 #[test]
 fn only_what_can_be_done_now_is_offered() {
     let nothing = listing_all();
-    assert_eq!(offered(&nothing), ["Search the list", "Filter: Inbox"]);
+    assert_eq!(
+        offered(&nothing),
+        ["Search the list", "Filter: Inbox", "New workspace"]
+    );
 
     let mut inbox = with_folders();
     let at_a_tile = offered(&inbox);
@@ -3324,4 +3327,128 @@ fn a_selected_row_says_the_code_of_each_of_its_repositories() {
     let repository = change_of_links("gizmos").repository;
     let expected = BTreeMap::from([(repository, "g".parse().unwrap())]);
     assert_eq!(codes, Some(expected));
+}
+
+fn work_asked(factory: Option<&str>, folders: &[&str]) -> InboxEvent {
+    InboxEvent::WorkAsked {
+        factory: factory.map(|name| name.parse().unwrap()),
+        folders: folders.iter().map(|name| name.parse().unwrap()).collect(),
+    }
+}
+
+/// `row` of the factory `platform`, in the folder `0.19`.
+fn in_0_19(row: Row) -> Row {
+    Row {
+        folders: vec!["0.19".to_owned()],
+        full_title: Some(format!("platform/0.19/{}", row.title)),
+        ..row
+    }
+}
+
+#[test]
+fn work_starts_where_the_keys_are_and_with_command_next_to_the_open_workspace() {
+    let mut inbox = holding(vec![group(
+        FACTORY_GROUP,
+        "platform",
+        vec![row("docs"), in_0_19(row("login"))],
+    )]);
+    command(&mut inbox, select("login"));
+    let of_the_factory = HeadingId {
+        group: FACTORY_GROUP.to_owned(),
+        path: Vec::new(),
+    };
+    assert_eq!(
+        command(&mut inbox, InboxCommand::StartWork),
+        [work_asked(Some("platform"), &["0.19"])]
+    );
+
+    let heading = of_the_factory.clone();
+    command(&mut inbox, InboxCommand::SelectHeading { heading });
+    assert_eq!(
+        command(&mut inbox, InboxCommand::StartWork),
+        [work_asked(Some("platform"), &[])]
+    );
+    assert_eq!(
+        command(&mut inbox, InboxCommand::StartWorkBesideTheOpen),
+        [work_asked(Some("platform"), &["0.19"])]
+    );
+    assert_eq!(
+        command(
+            &mut inbox,
+            InboxCommand::StartWorkUnder {
+                heading: of_the_factory
+            }
+        ),
+        [work_asked(Some("platform"), &[])]
+    );
+}
+
+#[test]
+fn only_the_heading_of_a_factory_has_a_plus_and_elsewhere_no_place_is_named() {
+    let mut inbox = holding(vec![
+        group(FACTORY_GROUP, "platform", vec![row("one")]),
+        group(OUTSIDE_GROUP, "/work", vec![row("two")]),
+    ]);
+    let starts_work = |group: &str| {
+        let mut headings = headings(inbox.view());
+        headings
+            .find(|it| it.id.group == group)
+            .unwrap()
+            .starts_work
+    };
+    assert!(starts_work(FACTORY_GROUP));
+    assert!(!starts_work(OUTSIDE_GROUP));
+
+    command(&mut inbox, select("two"));
+    assert_eq!(
+        command(&mut inbox, InboxCommand::StartWork),
+        [work_asked(None, &[])]
+    );
+}
+
+fn made(workspace: &str) -> InboxInput {
+    InboxInput::WorkspaceMade {
+        workspace: workspace.parse().unwrap(),
+    }
+}
+
+#[test]
+fn a_workspace_that_is_made_is_selected_once_the_inbox_has_it_unless_i_went_elsewhere() {
+    let with_the_made = |revision| {
+        let rows = vec![row("one"), row("two"), in_0_19(row("login"))];
+        InboxInput::Review(group_changed(
+            revision,
+            group(FACTORY_GROUP, "platform", rows),
+        ))
+    };
+    let rows = || vec![row("one"), row("two")];
+    let mut inbox = holding(vec![group(FACTORY_GROUP, "platform", rows())]);
+    command(&mut inbox, select("one"));
+    inbox.handle(made("platform/0.19/login"), morning());
+    assert_eq!(selected(inbox.view()), Some("one"));
+    inbox.handle(with_the_made(SECOND_REVISION), morning());
+    assert_eq!(selected(inbox.view()), Some("login"));
+
+    let mut inbox = holding(vec![group(FACTORY_GROUP, "platform", rows())]);
+    inbox.handle(made("platform/0.19/login"), morning());
+    command(&mut inbox, select("two"));
+    inbox.handle(with_the_made(SECOND_REVISION), morning());
+    assert_eq!(selected(inbox.view()), Some("two"));
+
+    command(&mut inbox, toggle_in(FACTORY_GROUP, &["0.19"]));
+    inbox.handle(made("platform/0.19/login"), morning());
+    assert_eq!(
+        selected(inbox.view()),
+        Some("login"),
+        "one that is there is selected at once, and its heading expanded"
+    );
+}
+
+fn toggle_in(group: &str, path: &[&str]) -> InboxCommand {
+    InboxCommand::ToggleHeading {
+        heading: HeadingId {
+            group: group.to_owned(),
+            path: path.iter().map(ToString::to_string).collect(),
+        },
+    }
 }

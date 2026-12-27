@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use komrade_hq_shell::{ChangeRef, Timestamp, UnreadCounts};
-use komrade_kernel::SessionId;
+use komrade_kernel::{FactoryName, FolderName, SessionId};
 use komrade_review_api::{Attachment, Group, Inbox, PullRequest, ReadState, Row};
 use komrade_sessions_api::Session;
 
@@ -393,6 +393,17 @@ pub(crate) fn by_name(one: &Group, other: &Group) -> Ordering {
 pub struct HeadingId {
     pub group: String,
     pub path: Vec<String>,
+}
+
+/// The factory that `heading` is of, and the folders of it that lead there, or none when it is of a project or of a
+/// repository. The daemon names the group of a factory after it.
+pub(crate) fn place_of(heading: &HeadingId) -> Option<(FactoryName, Vec<FolderName>)> {
+    let factory = heading.group.strip_prefix("factory:")?;
+    let folders = heading.path.iter().map(|name| FolderName::new(name));
+    Some((
+        FactoryName::new(factory).ok()?,
+        folders.collect::<Result<_, _>>().ok()?,
+    ))
 }
 
 /// Whether the items under a heading are drawn.

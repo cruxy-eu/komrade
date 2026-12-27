@@ -61,6 +61,11 @@ mod mac {
         #[arg(long, value_name = "ITEMS", requires = "screenshot", value_parser = filter)]
         inbox: Option<komrade_hq_inbox::Filter>,
 
+        /// What comes of creating a workspace over the fixtures: `unanswered` or `session-not-started`
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "OUTCOME", requires = "screenshot", requires = "fixtures", value_parser = creating)]
+        creating: Option<komrade_hq::hq::fixtures::Creating>,
+
         /// Collapse this heading of the list before the window is drawn: `platform`, or `platform/0.19` with folders
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "HEADING", requires = "screenshot", value_parser = heading)]
@@ -122,6 +127,18 @@ mod mac {
             "refused" => Ok(Adopting::Refused),
             _ => Err(format!(
                 "`{written}` is no outcome, as `unanswered` and `refused` are"
+            )),
+        }
+    }
+
+    #[cfg(feature = "screenshot")]
+    fn creating(written: &str) -> Result<komrade_hq::hq::fixtures::Creating, String> {
+        use komrade_hq::hq::fixtures::Creating;
+        match written {
+            "unanswered" => Ok(Creating::Unanswered),
+            "session-not-started" => Ok(Creating::SessionNotStarted),
+            _ => Err(format!(
+                "`{written}` is no outcome, as `unanswered` and `session-not-started` are"
             )),
         }
     }
@@ -199,6 +216,11 @@ mod mac {
         #[cfg(feature = "screenshot")]
         let source = match args.adopting {
             Some(adopting) => Source::FixturesAdopting(adopting),
+            None => source,
+        };
+        #[cfg(feature = "screenshot")]
+        let source = match args.creating {
+            Some(creating) => Source::FixturesCreating(creating),
             None => source,
         };
         #[cfg(feature = "screenshot")]

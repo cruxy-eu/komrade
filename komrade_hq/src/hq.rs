@@ -6,6 +6,7 @@
 //! It decides nothing else: what a feature does with an input is the feature's.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use komrade_hq_change::{
     Attention, ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMessage, ChangeState,
@@ -21,7 +22,14 @@ use komrade_hq_shell::{
     ShellInput, ShownToast, Stream, Timestamp, UnreadCounts, bound_to, command_for, is_a_first_key,
     key_lines, offered, repeats,
 };
-use komrade_kernel::SessionId;
+use komrade_hq_start::{
+    FirstSession, Outcome, Places, Question, StartCommand, StartEvent, StartInput, StartState,
+    StartView,
+};
+use komrade_kernel::{SessionId, WorkspaceAddress};
+use komrade_workspaces_client::{
+    BranchesToStartFrom, ListBranches, Proposal, ProposeWorkspace, StartWorkspace,
+};
 
 use crate::recent::{Opening, RecentlyOpened};
 use crate::settings::Settings;
@@ -70,6 +78,26 @@ pub enum Input {
         row: RowId,
         outcome: AdoptionOutcome,
     },
+    /// The answer to [`Effect::AskPlaces`], or why there is none.
+    Places {
+        question: Question,
+        answer: Result<Places, String>,
+    },
+    /// The answer to [`Effect::AskBranches`], or why there is none.
+    Branches {
+        question: Question,
+        answer: Result<BranchesToStartFrom, String>,
+    },
+    /// The answer to [`Effect::AskProposals`], or why there is none.
+    Proposals {
+        question: Question,
+        answer: Result<Vec<Proposal>, String>,
+    },
+    /// What came of [`Effect::StartWorkspace`] or [`Effect::StartSession`].
+    WorkStarted {
+        question: Question,
+        outcome: Outcome,
+    },
     /// The moment came that [`Hq::wakes_at`] named.
     TimePassed,
     /// The code has room for `columns` columns of its font.
@@ -82,6 +110,8 @@ pub enum Command {
     Shell(ShellCommand),
     Inbox(InboxCommand),
     Change(ChangeCommand),
+    /// Something I did in the dialog that starts work.
+    Start(StartCommand),
     /// Something I did in the command palette.
     Palette(PaletteCommand),
 }
@@ -145,6 +175,32 @@ pub enum Effect {
     /// Ask the workspaces to adopt the worktree at `directory`, under the name that they give it. What comes of it
     /// comes back as [`Input::Adoption`] of `row`.
     AdoptWorktree { row: RowId, directory: String },
+    /// Ask which factories there are, with their folders. It comes back as [`Input::Places`].
+    AskPlaces { question: Question },
+    /// Ask which branches a workspace can start from. It comes back as [`Input::Branches`].
+    AskBranches {
+        question: Question,
+        list: ListBranches,
+    },
+    /// Ask what would be made of my words. It comes back as [`Input::Proposals`].
+    AskProposals {
+        question: Question,
+        propose: ProposeWorkspace,
+    },
+    /// Make this workspace, start `session` in it, and show that one in my terminal. What comes of it all comes back as
+    /// one [`Input::WorkStarted`].
+    StartWorkspace {
+        question: Question,
+        start: Box<StartWorkspace>,
+        session: FirstSession,
+    },
+    /// Start a plain shell in `workspace`, which is at `directory`, and show it in my terminal. What comes of it comes
+    /// back as [`Input::WorkStarted`].
+    StartSession {
+        question: Question,
+        workspace: WorkspaceAddress,
+        directory: PathBuf,
+    },
     /// Scroll the inbox to the line that the keys are at.
     ShowSelected,
 }
@@ -154,6 +210,7 @@ pub enum Effect {
 pub enum Event {
     Inbox(InboxEvent),
     Change(ChangeEvent),
+    Start(StartEvent),
 }
 
 /// An input of the shell or of one feature, or what the tasks of the app do.
@@ -162,6 +219,7 @@ pub enum Routed {
     Shell(ShellInput),
     Inbox(InboxInput),
     Change(ChangeInput),
+    Start(StartInput),
     Task(Effect),
     /// Keep the settings as the shell and the features hold them now.
     Keep,
@@ -226,6 +284,45 @@ pub fn route(event: Event) -> Vec<Routed> {
                 Routed::Keep,
             ]
         }
+        Event::Inbox(InboxEvent::WorkAsked { factory, folders }) => {
+            vec![Routed::Start(StartInput::Open { factory, folders })]
+        }
+        Event::Start(StartEvent::Opened) => vec![Routed::Shell(ShellInput::DialogOpened)],
+        Event::Start(StartEvent::Closed) => vec![Routed::Shell(ShellInput::DialogClosed)],
+        Event::Start(StartEvent::PlacesAsked { question }) => {
+            vec![Routed::Task(Effect::AskPlaces { question })]
+        }
+        Event::Start(StartEvent::BranchesAsked { question, list }) => {
+            vec![Routed::Task(Effect::AskBranches { question, list })]
+        }
+        Event::Start(StartEvent::ProposalsAsked { question, propose }) => {
+            vec![Routed::Task(Effect::AskProposals { question, propose })]
+        }
+        Event::Start(StartEvent::WorkspaceAsked {
+            question,
+            start,
+            session,
+        }) => vec![Routed::Task(Effect::StartWorkspace {
+            question,
+            start,
+            session,
+        })],
+        Event::Start(StartEvent::SessionAsked {
+            question,
+            workspace,
+            directory,
+        }) => vec![Routed::Task(Effect::StartSession {
+            question,
+            workspace,
+            directory,
+        })],
+        // The list has its card when review says so, which may be later.
+        Event::Start(StartEvent::WorkspaceChosen { workspace }) => {
+            vec![Routed::Inbox(InboxInput::WorkspaceMade { workspace })]
+        }
+        Event::Start(StartEvent::SessionPreferred(_)) => vec![Routed::Keep],
+        Event::Start(StartEvent::Say(toast)) => vec![Routed::Shell(ShellInput::Say(toast))],
+        Event::Start(StartEvent::Copied { text }) => vec![Routed::Task(Effect::Copy { text })],
         Event::Change(ChangeEvent::FileOpened { .. }) => Vec::new(),
         // The list and the session that `T` opens are at the repository that I came to.
         Event::Change(ChangeEvent::CameTo { change }) => {
@@ -266,6 +363,8 @@ pub struct View<'a> {
     pub list: Panel,
     /// The command palette, while it is open.
     pub palette: Option<&'a PaletteView<Command>>,
+    /// The dialog that starts work, while it is open.
+    pub start: Option<&'a StartView>,
     /// Every key of the app, while their list is open: the ones of one group are together.
     pub keys: Option<Vec<KeyLine>>,
 }
@@ -276,6 +375,7 @@ pub struct Hq {
     shell: Shell,
     inbox: InboxState,
     change: ChangeState,
+    start: StartState,
     /// The workspaces that I opened last.
     opening: Opening,
     /// What the window shows of the palette, while it is open.
@@ -298,6 +398,7 @@ impl Hq {
             shell: Shell::counting(counting),
             inbox: InboxState::with_display(settings.display),
             change,
+            start: StartState::preferring(settings.first_session),
             opening: Opening::default(),
             palette: None,
             last_key: LastKey::default(),
@@ -394,6 +495,21 @@ impl Hq {
             Input::Adoption { row, outcome } => {
                 vec![Routed::Inbox(InboxInput::Adoption { row, outcome })]
             }
+            Input::Command(Command::Start(command)) => {
+                vec![Routed::Start(StartInput::Command(command))]
+            }
+            Input::Places { question, answer } => {
+                vec![Routed::Start(StartInput::Places { question, answer })]
+            }
+            Input::Branches { question, answer } => {
+                vec![Routed::Start(StartInput::Branches { question, answer })]
+            }
+            Input::Proposals { question, answer } => {
+                vec![Routed::Start(StartInput::Proposals { question, answer })]
+            }
+            Input::WorkStarted { question, outcome } => {
+                vec![Routed::Start(StartInput::Ended { question, outcome })]
+            }
             Input::TimePassed => vec![Routed::Shell(ShellInput::TimePassed)],
             Input::CodeResized { columns } => {
                 vec![Routed::Change(ChangeInput::CodeResized { columns })]
@@ -405,7 +521,7 @@ impl Hq {
     fn show_the_palette(&mut self) {
         let offers = match self.shell.over() {
             Over::Palette(palette) => self.offers(palette.page(), palette.query()),
-            Over::Nothing | Over::Keys => {
+            Over::Nothing | Over::Keys | Over::Dialog => {
                 self.palette = None;
                 return;
             }
@@ -501,6 +617,10 @@ impl Hq {
                 let events = self.change.handle(input);
                 events.into_iter().map(Event::Change).collect()
             }
+            Routed::Start(input) => {
+                let events = self.start.handle(input);
+                events.into_iter().map(Event::Start).collect()
+            }
         }
     }
 
@@ -527,6 +647,7 @@ impl Hq {
             toasts: self.shell.toasts(),
             list: self.shell.list(),
             palette: self.palette.as_ref(),
+            start: self.start.view(),
             keys: matches!(self.shell.over(), Over::Keys).then(every_key),
         }
     }
@@ -538,6 +659,9 @@ impl Hq {
         let focus = self.shell.focus();
         if self.palette.is_some() {
             return bound_to(&PALETTE_KEYS, key, focus).map(Command::Palette);
+        }
+        if matches!(self.shell.over(), Over::Dialog) {
+            return self.start.command_for(key).map(Command::Start);
         }
         self.shell
             .command_for(key)
@@ -605,6 +729,7 @@ impl Hq {
         Settings {
             display: self.inbox.display(),
             change: self.change.options(),
+            first_session: self.start.preferred(),
         }
     }
 
@@ -615,11 +740,12 @@ impl Hq {
 }
 
 /// Whether `command` goes on while I hold its key.
-fn repeats_when_held(command: &Command) -> bool {
+pub(crate) fn repeats_when_held(command: &Command) -> bool {
     match command {
         Command::Shell(command) => repeats(komrade_hq_shell::COMMANDS, command),
         Command::Inbox(command) => repeats(komrade_hq_inbox::COMMANDS, command),
         Command::Change(command) => repeats(komrade_hq_change::COMMANDS, command),
+        Command::Start(command) => komrade_hq_start::repeats(command),
         Command::Palette(command) => command.repeats(),
     }
 }
@@ -639,8 +765,10 @@ fn every_key() -> Vec<KeyLine> {
 pub mod fixtures {
     use komrade_hq_inbox::{AdoptionOutcome, InboxMessage, SessionsMessage};
     use komrade_hq_shell::ChangeRef;
+    use komrade_hq_start::Places;
+    pub use komrade_hq_start::fixtures::Creating;
 
-    use super::Input;
+    use super::{Effect, Input};
 
     /// What comes of adopting a worktree without a daemon.
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -665,6 +793,59 @@ pub mod fixtures {
                         "the name `platform/0.19/fix-retry` is taken, or was once: choose another"
                             .to_owned(),
                 }),
+            }
+        }
+    }
+
+    /// The answers of a daemon that is not there.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub struct MadeUp {
+        pub adopting: Adopting,
+        pub creating: Creating,
+        pub factories: Factories,
+    }
+
+    /// Whether the made up machine has a factory.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub enum Factories {
+        #[default]
+        Some,
+        None,
+    }
+
+    impl MadeUp {
+        /// What comes of `effect`, or none when nothing does.
+        pub fn answer(self, effect: Effect) -> Option<Input> {
+            use komrade_hq_start::fixtures;
+            match effect {
+                Effect::AdoptWorktree { row, .. } => {
+                    let outcome = self.adopting.outcome()?;
+                    Some(Input::Adoption { row, outcome })
+                }
+                Effect::AskPlaces { question } => Some(Input::Places {
+                    question,
+                    answer: Ok(match self.factories {
+                        Factories::Some => fixtures::places(),
+                        Factories::None => Places::default(),
+                    }),
+                }),
+                Effect::AskBranches { question, list } => Some(Input::Branches {
+                    question,
+                    answer: Ok(fixtures::branches(&list)),
+                }),
+                Effect::AskProposals { question, propose } => Some(Input::Proposals {
+                    question,
+                    answer: fixtures::proposals(&propose),
+                }),
+                Effect::StartWorkspace {
+                    question,
+                    start,
+                    session,
+                } => {
+                    let outcome = self.creating.outcome(&start, session)?;
+                    Some(Input::WorkStarted { question, outcome })
+                }
+                _ => None,
             }
         }
     }

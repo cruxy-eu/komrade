@@ -151,6 +151,8 @@ pub struct HeadingView {
     pub folding: Option<Folding>,
     /// How many workspaces are under it, also while it is collapsed. A pull request with no workspace is none.
     pub count: usize,
+    /// Whether work can be started under it: it is of a factory.
+    pub starts_work: bool,
     /// The dot of a collapsed heading with something under it that needs me. Under an expanded one the tiles show their own.
     pub dot: Option<Dot>,
 }
@@ -553,6 +555,7 @@ fn heading_view(group: &Group, section: &Section<'_>, listing: Listing<'_>) -> O
             .count(),
         dot: (is_collapsed && section.items.iter().any(|item| arrange::needs_me(item)))
             .then_some(Dot { new: None }),
+        starts_work: arrange::place_of(&section.heading).is_some(),
         path,
     })
 }

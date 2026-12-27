@@ -110,7 +110,7 @@ fn views(inbox: &InboxView, theme: &Theme, run: &Run) -> impl IntoElement + use<
         .gap(px(16.))
         .pt(px(9.))
         .pl(px(18.))
-        .pr(px(12.))
+        .pr(px(10.))
         .text_color(theme.muted)
         .child(view("show-all", "Workspaces", Filter::All))
         .child(
@@ -121,6 +121,7 @@ fn views(inbox: &InboxView, theme: &Theme, run: &Run) -> impl IntoElement + use<
                     .child(waiting.to_string())
             })),
         )
+        .child(tiles::plus("start".to_owned(), InboxCommand::StartWork, theme, run).ml_auto())
 }
 
 /// The last line of the list: what the time filter leaves out. Selecting it and pressing Enter, or clicking it,

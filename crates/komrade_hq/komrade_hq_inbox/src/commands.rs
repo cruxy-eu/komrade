@@ -106,6 +106,25 @@ pub const COMMANDS: &[Named<InboxCommand, InboxState>] = &[
     .with_symbol(Symbol::Session)
     .with_keys("T", &["t"]),
     Named::new(
+        "New workspace",
+        Group::Workspace,
+        Kind::Often,
+        InboxCommand::StartWork,
+        |_| true,
+    )
+    .with_symbol(Symbol::New)
+    .with_keys("N", &["n"]),
+    Named::new(
+        "New workspace next to the open one",
+        Group::Workspace,
+        Kind::Acts,
+        InboxCommand::StartWorkBesideTheOpen,
+        |inbox: &InboxState| inbox.view().open.is_some(),
+    )
+    .with_symbol(Symbol::New)
+    .with_keys("⌘N", &["cmd-n"])
+    .in_fields_too(),
+    Named::new(
         "Adopt a worktree",
         Group::Workspace,
         Kind::Acts,

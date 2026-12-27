@@ -1,7 +1,7 @@
 //! komrade HQ: the desktop app that shows what my sessions changed.
 //!
 //! `docs/specs/domains/hq.md` describes the app. Each feature of it is a crate of its own that holds its state
-//! and its view: `komrade_hq_inbox` and `komrade_hq_change`. What they share is in `komrade_hq_shell`, and their
+//! and its view: `komrade_hq_inbox`, `komrade_hq_change` and `komrade_hq_start`. What they share is in `komrade_hq_shell`, and their
 //! look in `komrade_hq_theme`.
 //! This crate is their composition root: it holds the features side by side and routes what one says happened to
 //! the others, opens the window that draws their views, hands the state the keys and the clicks, and runs the
@@ -11,6 +11,7 @@
 //! |---|---|
 //! | [`hq`] | The app as one state: the shell and every feature, and the one place that routes their events. |
 //! | [`follow`] | The tasks that follow the live stream of review and send its operations. |
+//! | `starting` | What those tasks ask of the daemon for the dialog that starts work. |
 //! | [`settings`] | The settings of the app, as it keeps them in `hq.toml`. |
 //! | [`recent`] | The workspaces that I opened last, as the app keeps them. |
 //! | [`typed`] | The names of a key on a keyboard that has the characters elsewhere. |
@@ -30,6 +31,7 @@ pub mod follow;
 pub mod hq;
 pub mod recent;
 pub mod settings;
+mod starting;
 pub mod typed;
 
 #[cfg(target_os = "macos")]
@@ -58,7 +60,7 @@ mod app {
     use komrade_hq_theme::{icons, theme};
 
     use crate::follow::{self, FollowConfiguration, FollowError};
-    use crate::hq::fixtures::Adopting;
+    use crate::hq::fixtures::{Adopting, Creating};
     use crate::window::{Feed, HqWindow, KeptIn};
 
     /// Where the window gets its inbox from.
@@ -75,6 +77,8 @@ mod app {
         FixturesWithoutFactory,
         /// The inbox that the state holds itself, with this as what comes of adopting a worktree.
         FixturesAdopting(Adopting),
+        /// The inbox that the state holds itself, with this as what comes of creating a workspace.
+        FixturesCreating(Creating),
     }
 
     /// The size the window opens at: the one of the mockup.
@@ -113,6 +117,7 @@ mod app {
             Source::LargeFixtures => Ok(Feed::LargeFixtures),
             Source::FixturesWithoutFactory => Ok(Feed::FixturesWithoutFactory),
             Source::FixturesAdopting(adopting) => Ok(Feed::FixturesAdopting(adopting)),
+            Source::FixturesCreating(creating) => Ok(Feed::FixturesCreating(creating)),
             Source::Daemon(configuration) => {
                 let socket = configuration.socket.clone();
                 let (effects, inputs) = follow::start(configuration)?;
