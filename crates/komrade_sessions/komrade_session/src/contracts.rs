@@ -166,7 +166,8 @@ pub enum SizeCounts {
     /// As that of any client does. Of several, the one that was used last decides, unless my tmux is told otherwise.
     Always,
     /// Only while no client of another kind is there, on whichever terminal. Next to one, the terminal keeps the size
-    /// that it has, and is drawn cut off or with room to spare.
+    /// that it has, and is drawn cut off or with room to spare. So one terminal window of mine that is open anywhere is
+    /// enough, also when it shows another terminal.
     WhenAlone,
 }
 

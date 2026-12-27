@@ -4,7 +4,7 @@
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use backon::{BlockingRetryable, ConstantBuilder};
 use komrade_pty::{
@@ -357,4 +357,25 @@ fn dropping_a_stream_detaches_its_client_and_leaves_the_session_and_no_mark() {
     assert!(server.clients_of("fix").is_empty());
     assert!(server.session("fix").is_alive().unwrap());
     assert_eq!(server.says("fix", "#{@komrade_streams}").trim(), "");
+}
+
+#[test]
+fn a_stream_is_detached_promptly_while_somebody_waits_for_what_comes_next() {
+    let server = Server::with(&["fix"]);
+    let stream = server.stream("fix");
+    let drawn = Drawn::by(&stream);
+    drawn.until("fix");
+    // Nothing is drawn any more, so whoever reads waits.
+    while drawn
+        .received
+        .recv_timeout(Duration::from_millis(500))
+        .is_ok()
+    {}
+
+    let began = Instant::now();
+    stream.detach();
+
+    assert_eq!(drawn.end(), StreamEnd::Detached);
+    assert!(began.elapsed() < Duration::from_secs(5));
+    until("it is detached", || server.clients_of("fix").is_empty());
 }

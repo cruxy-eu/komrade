@@ -23,7 +23,8 @@ impl FollowSession {
         }
     }
 
-    /// Leave the size of the session to the other clients (`-f ignore-size`).
+    /// Leave the size of the session to the other clients (`-f ignore-size`). tmux does so while any client without the
+    /// flag is attached to the server, whichever session that shows.
     pub fn ignore_size(mut self) -> Self {
         self.ignore_size = true;
         self

@@ -19,6 +19,9 @@ pub enum SizeCounts {
     Always,
     /// Only while every client that the backend has, of any session, is one of this kind. Next to any other one the
     /// session keeps its size, and the stream shows a part of it, or has room to spare.
+    ///
+    /// This is the flag `ignore-size` of tmux, which gives way to any normal client on the server, and not only to one
+    /// that shows the same session: seen on tmux 3.8. So one terminal window that is open anywhere is enough.
     WhenAlone,
 }
 

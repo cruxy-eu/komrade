@@ -3,6 +3,7 @@
 mod common;
 
 use std::pin::pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use common::{TempRepo, TestContext};
@@ -169,6 +170,25 @@ async fn dropping_it_detaches_and_ends_no_session() {
     assert_eq!(pty(&client).open_streams(&name), 0);
     let calls = pty(&client).calls();
     assert!(!calls.contains(&MockPtyCall::Kill { name }));
+}
+
+#[tokio::test]
+async fn dropping_both_halves_detaches_while_one_waits_for_what_comes_next() {
+    let repo = TempRepo::new();
+    let (client, name) = with_a_terminal(&repo).await;
+    let input = Arc::new(attach(&client, &name).await);
+    let output = Arc::clone(&input);
+    let reads = tokio::spawn(async move { output.next().await });
+    // Two are held: by the input, and by the task that waits.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!reads.is_finished());
+
+    drop(input);
+    assert_eq!(pty(&client).open_streams(&name), 1, "one half is held");
+    reads.abort();
+    assert!(reads.await.unwrap_err().is_cancelled());
+
+    assert_eq!(pty(&client).open_streams(&name), 0);
 }
 
 #[tokio::test]
