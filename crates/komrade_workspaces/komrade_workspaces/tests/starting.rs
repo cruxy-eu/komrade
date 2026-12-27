@@ -9,12 +9,12 @@ use komrade_kernel::{
     Repository, WorkspaceAddress, WorkspaceName,
 };
 use komrade_workspaces::{
-    Answer, AtPath, BranchNaming, BranchStart, Consent, End, FirstSession, FoundBareClone,
-    FoundCheckouts, FoundWorktree, HubFactory, IfWorkIsLost, Input, KeptWorkspaces, LeftInError,
-    MakeCloneError, MakeWorktreeError, Output, Placement, Request, RequestId, StartWorkspace,
-    StartWorkspaceError, Taken, Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir,
-    WorkspaceRepository, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToMake,
-    WorktreeToRemove,
+    Answer, AtPath, BranchNaming, BranchStart, BranchesToStartFrom, Consent, End, FirstSession,
+    FoundBareClone, FoundCheckouts, FoundWorktree, HubFactory, IfWorkIsLost, Input, KeptWorkspaces,
+    LeftInError, ListBranches, MakeCloneError, MakeWorktreeError, Output, Placement, Proposal,
+    ProposeWorkspace, Request, RequestId, StartOn, StartWorkspace, StartWorkspaceError, Taken,
+    Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, Workspaces,
+    WorkspacesEvent, WorktreeKind, WorktreeToMake, WorktreeToRemove,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -154,6 +154,7 @@ fn asking(prompt: &str) -> StartWorkspace {
         folders: vec![],
         prompt: prompt.into(),
         name: None,
+        branch: None,
         repositories: vec![],
         base: None,
         parent: None,
@@ -1507,4 +1508,364 @@ fn a_repository_that_is_in_the_default_set_alone_is_cloned_from_the_url_there() 
             path: "/git/kp/docs".into(),
         }]
     );
+}
+
+/// What `/git/kp/main` has for whoever asks for a proposal.
+fn thinking_of(input: &str) -> ProposeWorkspace {
+    ProposeWorkspace {
+        factory: kp(),
+        folders: vec![],
+        input: input.into(),
+        name: None,
+        branch: None,
+        repositories: vec![],
+        base: None,
+    }
+}
+
+/// What `asked` is answered with, with `branches` in the clone at `/git/kp/main`.
+fn proposals(
+    hub: &mut Workspaces,
+    asked: ProposeWorkspace,
+    branches: &[&str],
+) -> Result<Vec<Proposal>, StartWorkspaceError> {
+    let request = Request::Propose(asked);
+    let mut outputs = hears(hub, Input::Asked { id: ID, request });
+    if let [Output::ReadTaken { .. }] = outputs.as_slice() {
+        outputs = hears(hub, taken(&[("/git/kp/main", branches)], &["main"]));
+    }
+    match outputs.as_slice() {
+        [
+            Output::Answer {
+                answer: Answer::Proposed(proposed),
+                ..
+            },
+        ] => proposed.clone(),
+        other => panic!("nothing proposed: {other:?}"),
+    }
+}
+
+fn new_workspace(address: &str, on: &str) -> Proposal {
+    Proposal::New {
+        workspace: at(address),
+        branch: branch(on),
+        repositories: vec![repository(PLATFORM)],
+        to_clone: vec![],
+    }
+}
+
+fn open(address: &str) -> Proposal {
+    Proposal::Open {
+        workspace: at(address),
+        branch: None,
+    }
+}
+
+#[test]
+fn a_name_is_a_new_workspace_on_a_branch_of_that_name() {
+    let mut hub = hub_with_a_clone();
+
+    for (input, address, on) in [
+        (
+            "partition metrics",
+            "kp/partition-metrics",
+            "partition-metrics",
+        ),
+        (
+            "fix/offset-overflow",
+            "kp/offset-overflow",
+            "fix/offset-overflow",
+        ),
+    ] {
+        assert_eq!(
+            proposals(&mut hub, thinking_of(input), &["main"]),
+            Ok(vec![new_workspace(address, on)]),
+            "{input}"
+        );
+    }
+}
+
+#[test]
+fn what_is_proposed_is_what_is_started_and_not_a_second_time() {
+    let mut hub = hub_with_a_clone();
+    let asked = StartWorkspace {
+        name: Some("partition-metrics".parse().expect("a name")),
+        branch: Some(StartOn::New {
+            branch: branch("partition-metrics"),
+        }),
+        repositories: vec![repository(PLATFORM)],
+        ..asking("partition metrics")
+    };
+
+    let made = placed(&mut hub, asked.clone(), &["main"], &["main"]).expect("started");
+
+    assert_eq!(made.address, at("kp/partition-metrics"));
+    assert_eq!(made.repositories[0].branches, [branch("partition-metrics")]);
+    assert_eq!(made.title, "partition metrics");
+    hears(
+        &mut hub,
+        Input::Saved {
+            id: ID,
+            saved: Ok(()),
+        },
+    );
+    hears(
+        &mut hub,
+        Input::WorktreesMade {
+            id: ID,
+            made: Ok(()),
+        },
+    );
+    hears(
+        &mut hub,
+        Input::Saved {
+            id: ID,
+            saved: Ok(()),
+        },
+    );
+    assert_eq!(
+        placed(&mut hub, asked, &["main", "partition-metrics"], &["main"]),
+        Err(StartWorkspaceError::BranchTaken {
+            branch: branch("partition-metrics")
+        })
+    );
+}
+
+#[test]
+fn a_branch_that_is_there_is_checked_out_as_it_is() {
+    let mut hub = hub_with_a_clone();
+    let branches = ["main", "fix/offset-overflow"];
+
+    let proposed = proposals(&mut hub, thinking_of("fix/offset-overflow"), &branches);
+
+    assert_eq!(
+        proposed,
+        Ok(vec![
+            Proposal::Checkout {
+                workspace: at("kp/offset-overflow"),
+                branch: branch("fix/offset-overflow"),
+                repositories: vec![repository(PLATFORM)],
+            },
+            new_workspace("kp/offset-overflow-2", "fix/offset-overflow-2"),
+        ])
+    );
+    let asked = StartWorkspace {
+        branch: Some(StartOn::Existing {
+            branch: branch("fix/offset-overflow"),
+        }),
+        base: Some(branch("main")),
+        ..asking("fix/offset-overflow")
+    };
+    ask(&mut hub, asked);
+    hears(&mut hub, taken(&[("/git/kp/main", &branches)], &["main"]));
+    let outputs = hears(
+        &mut hub,
+        Input::Saved {
+            id: ID,
+            saved: Ok(()),
+        },
+    );
+    let made = outputs.iter().find_map(|output| match output {
+        Output::MakeWorktrees { worktrees, .. } => Some(worktrees),
+        _ => None,
+    });
+    assert_eq!(
+        made.expect("worktrees")[..],
+        [WorktreeToMake {
+            clone: "/git/kp/main".into(),
+            path: "/git/kp/offset-overflow".into(),
+            branch: branch("fix/offset-overflow"),
+            start: BranchStart::Existing,
+            at_path: AtPath::Nothing,
+        }]
+    );
+}
+
+#[test]
+fn a_branch_that_no_repository_has_is_not_checked_out() {
+    let asked = StartWorkspace {
+        branch: Some(StartOn::Existing {
+            branch: branch("gone"),
+        }),
+        ..asking("gone")
+    };
+
+    assert_eq!(
+        placed(&mut hub_with_a_clone(), asked, &["main"], &["main"]),
+        Err(StartWorkspaceError::NoBranch {
+            branch: branch("gone")
+        })
+    );
+}
+
+#[test]
+fn a_branch_that_is_checked_out_is_opened_where_it_is() {
+    let on_branch = |path: &str, on: &str| FoundWorktree {
+        branch: Some(branch(on)),
+        kind: WorktreeKind::Linked,
+        ..clone(path, PLATFORM)
+    };
+    let mut hub = hub(
+        vec![kept("kp/authz", "authz", &["feat/authz"])],
+        &[],
+        vec![
+            clone("/git/kp/main", PLATFORM),
+            on_branch("/git/kp/authz", "feat/authz"),
+            on_branch("/git/kp/by-hand", "feat/by-hand"),
+        ],
+    );
+    let branches = ["main", "feat/authz", "feat/by-hand"];
+
+    let of_workspace = proposals(&mut hub, thinking_of("feat/authz"), &branches).expect("proposed");
+    let by_hand = proposals(&mut hub, thinking_of("feat/by-hand"), &branches).expect("proposed");
+
+    // The workspace is also called after the branch, and is offered once.
+    assert_eq!(
+        of_workspace,
+        [
+            Proposal::Open {
+                workspace: at("kp/authz"),
+                branch: Some(branch("feat/authz")),
+            },
+            new_workspace("kp/authz-2", "feat/authz-2"),
+        ]
+    );
+    assert_eq!(
+        by_hand[0],
+        Proposal::CheckedOutAt {
+            branch: branch("feat/by-hand"),
+            path: "/git/kp/by-hand".into(),
+        }
+    );
+    let twice = StartWorkspace {
+        branch: Some(StartOn::Existing {
+            branch: branch("feat/by-hand"),
+        }),
+        ..asking("feat/by-hand")
+    };
+    assert_eq!(
+        placed(&mut hub, twice, &branches, &["main"]),
+        Err(StartWorkspaceError::BranchElsewhere {
+            branch: branch("feat/by-hand"),
+            path: "/git/kp/by-hand".into(),
+        })
+    );
+}
+
+#[test]
+fn a_workspace_that_is_there_is_offered_before_another_with_a_number() {
+    let there = kept("kp/authz", "authz", &["authz"]);
+    let mut hub = hub(vec![there], &[], vec![clone("/git/kp/main", PLATFORM)]);
+
+    assert_eq!(
+        proposals(&mut hub, thinking_of("authz"), &["main"]),
+        Ok(vec![
+            open("kp/authz"),
+            new_workspace("kp/authz-2", "authz-2")
+        ])
+    );
+    let called = ProposeWorkspace {
+        name: Some("authz".parse().expect("a name")),
+        ..thinking_of("log in")
+    };
+    assert_eq!(
+        proposals(&mut hub, called, &["main"]),
+        Ok(vec![open("kp/authz")])
+    );
+}
+
+#[test]
+fn what_my_words_are_a_part_of_is_offered_up_to_three_in_all() {
+    let there = kept("kp/offset-reset", "offset-reset", &["offset-reset"]);
+    let mut hub = hub(vec![there], &[], vec![clone("/git/kp/main", PLATFORM)]);
+    let branches = ["main", "fix/offset-a", "fix/offset-b"];
+
+    let proposed = proposals(&mut hub, thinking_of("offset"), &branches).expect("proposed");
+
+    assert_eq!(
+        proposed,
+        [
+            new_workspace("kp/offset", "offset"),
+            open("kp/offset-reset"),
+            Proposal::Checkout {
+                workspace: at("kp/offset-a"),
+                branch: branch("fix/offset-a"),
+                repositories: vec![repository(PLATFORM)],
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_name_and_a_branch_that_i_set_come_before_what_is_made_of_my_words() {
+    let set = ProposeWorkspace {
+        name: Some("metrics".parse().expect("a name")),
+        branch: Some(branch("feat/lag")),
+        ..thinking_of("partition metrics")
+    };
+
+    assert_eq!(
+        proposals(&mut hub_with_a_clone(), set, &["main"]),
+        Ok(vec![new_workspace("kp/metrics", "feat/lag")])
+    );
+}
+
+#[test]
+fn nothing_is_proposed_for_no_words_and_a_number_is_said_to_be_none_of_them() {
+    let mut hub = hub_with_a_clone();
+
+    assert_eq!(
+        proposals(&mut hub, thinking_of("  "), &["main"]),
+        Ok(vec![])
+    );
+    assert_eq!(
+        proposals(&mut hub, thinking_of("#1234"), &["main"]),
+        Err(StartWorkspaceError::NumberOrLink)
+    );
+}
+
+#[test]
+fn a_proposal_waits_for_no_workspace_that_is_being_made() {
+    let mut hub = hub_with_a_clone();
+    ask(&mut hub, asking("Fix the inbox"));
+    let request = Request::Propose(thinking_of("metrics"));
+    let id = RequestId::new(2);
+
+    let outputs = hears(&mut hub, Input::Asked { id, request });
+
+    assert!(
+        matches!(outputs.as_slice(), [Output::ReadTaken { id: of, .. }] if *of == id),
+        "{outputs:?}"
+    );
+}
+
+#[test]
+fn the_branches_of_a_folder_of_a_release_start_from_its_branch() {
+    let mut hub = hub_with_a_clone();
+    let mut listed = |folder: &str, branches: &[&str]| {
+        let request = Request::ListBranches(ListBranches {
+            factory: kp(),
+            folders: vec![FolderName::new(folder).expect("a folder")],
+        });
+        hears(&mut hub, Input::Asked { id: ID, request });
+        let outputs = hears(&mut hub, taken(&[("/git/kp/main", branches)], &[]));
+        match outputs.as_slice() {
+            [
+                Output::Answer {
+                    answer: Answer::Branches(Ok(listed)),
+                    ..
+                },
+            ] => listed.clone(),
+            other => panic!("not listed: {other:?}"),
+        }
+    };
+
+    let BranchesToStartFrom { repositories, base } = listed("0.19", &["main", "release/0.19"]);
+
+    assert_eq!(base, Some(branch("release/0.19")));
+    assert_eq!(repositories.len(), 1);
+    assert_eq!(repositories[0].repository, repository(PLATFORM));
+    assert!(repositories[0].branches.contains(&branch("main")));
+    assert_eq!(listed("0.20", &["main", "release/0.19"]).base, None);
+    assert_eq!(listed("ideas", &["main", "release/0.19"]).base, None);
 }

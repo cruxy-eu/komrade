@@ -425,6 +425,7 @@ impl Daemon {
                 folders: vec!["0.19".parse().expect("a folder name")],
                 prompt: "fix inbox".into(),
                 name: None,
+                branch: None,
                 repositories: vec![repository.parse().expect("a repository")],
                 base: None,
                 parent: None,

@@ -146,7 +146,7 @@ fn parse_type_keyword(word: &str) -> Option<String> {
     }
 }
 
-fn slugify(text: &str) -> String {
+pub(crate) fn slugify(text: &str) -> String {
     text.chars()
         .map(|c| {
             if c.is_alphanumeric() {

@@ -10,6 +10,7 @@
 //! | [`Workspaces`] | The state machine over them: [`Workspaces::handle`] takes an [`Input`] and returns [`Output`]s. |
 //! | [`Request`], [`Answer`] | What a client asks, and what it is answered. |
 //! | [`StartWorkspace`], [`BranchNaming`] | A workspace that is asked for, and how its branch is named after its prompt. |
+//! | [`ProposeWorkspace`], [`Proposal`] | What a few words may be, before anything is made: a new workspace, or one, a worktree or a branch that is there. |
 //! | [`WorkspacesEvent`] | What happened to a workspace, for the composition root to route. |
 //! | [`Tree`] | Everything that is known of them, whole: stated each time it is another one. |
 //! | [`FoundWorktree`], [`Discovered`] | A worktree on this machine, and one below the directory of a factory that no workspace has. |
@@ -63,8 +64,9 @@ pub use workspace::{
     WorkspaceRepository,
 };
 pub use workspaces::{
-    AdoptError, Answer, Claimed, CloneToRemove, Consent, End, EndWorkspaceError,
-    FactoryUnavailable, FilesLeft, ForgetWorkspaceError, HeldBack, HubFactory, Input, LeftInError,
-    Output, RemoveCheckoutError, Removed, Request, RequestId, StartWorkspace, StartWorkspaceError,
+    AdoptError, Answer, BranchesToStartFrom, Claimed, CloneToRemove, Consent, End,
+    EndWorkspaceError, FactoryUnavailable, FilesLeft, ForgetWorkspaceError, HeldBack, HubFactory,
+    Input, LeftInError, ListBranches, Output, Proposal, ProposeWorkspace, RemoveCheckoutError,
+    Removed, RepositoryBranches, Request, RequestId, StartOn, StartWorkspace, StartWorkspaceError,
     ToGiveUp, Unknown, WhatToRemove, Workspaces, WorkspacesEvent, WorktreeToRemove,
 };

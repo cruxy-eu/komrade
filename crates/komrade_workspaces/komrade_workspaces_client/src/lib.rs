@@ -30,15 +30,17 @@ use komrade_control_client::{
 
 pub use komrade_control_api::StreamMessage;
 pub use komrade_workspaces_api::{
-    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BuildDirectories, BuildDirectoriesIn,
-    BuildDirectory, BuildSize, BuildSizeChange, BuildSizes, Caller, CleanBuildDirectories,
-    CleanBuildDirectoriesError, Cleaned, Consent, Contents, Discovered, EndWorkspaceError, Ended,
-    FactoryStatus, FactoryTree, FirstSession, Folder, ForgetWorkspace, ForgetWorkspaceError,
-    Forgotten, InProject, Lobby, MergedAt, MergedWorktree, NestedRepository, NestedWork,
-    OutsideWorktree, Placement, RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError,
-    Removed, SessionThere, StartWorkspace, StartWorkspaceError, Timestamp, ToGiveUp, Tree,
-    TreeChange, TreeSearch, Unfinished, UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose,
-    Workspace, WorkspaceRepository, Workspaces, Worktree, WorktreeKind,
+    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BranchesToStartFrom, BuildDirectories,
+    BuildDirectoriesIn, BuildDirectory, BuildSize, BuildSizeChange, BuildSizes, Caller,
+    CleanBuildDirectories, CleanBuildDirectoriesError, Cleaned, Consent, Contents, Discovered,
+    EndWorkspaceError, Ended, FactoryStatus, FactoryTree, FirstSession, Folder, ForgetWorkspace,
+    ForgetWorkspaceError, Forgotten, InProject, ListBranches, Lobby, MergedAt, MergedWorktree,
+    NestedRepository, NestedWork, OutsideWorktree, Placement, Proposal, Proposals,
+    ProposeWorkspace, RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed,
+    RepositoryBranches, SessionThere, StartOn, StartWorkspace, StartWorkspaceError, Timestamp,
+    ToGiveUp, Tree, TreeChange, TreeSearch, Unfinished, UnfinishedWork, Unknown,
+    UnreadableWorkspace, WorkToLose, Workspace, WorkspaceRepository, Workspaces, Worktree,
+    WorktreeKind,
 };
 pub use komrade_workspaces_api::{
     BranchName, FactoryName, FolderName, MachineName, Repository, WorkspaceAddress, WorkspaceName,
@@ -98,6 +100,36 @@ impl WorkspacesClient {
     ) -> Result<Result<Workspace, StartWorkspaceError>, SendError> {
         self.control
             .send(start)
+            .await
+            .map_err(|error| (*error).clone())
+    }
+
+    /// What a workspace would be, before it is started. Nothing changes.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn propose_workspace(
+        &self,
+        propose: ProposeWorkspace,
+    ) -> Result<Result<Proposals, StartWorkspaceError>, SendError> {
+        self.control
+            .send(propose)
+            .await
+            .map_err(|error| (*error).clone())
+    }
+
+    /// Which branches a new workspace can start from.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn list_branches(
+        &self,
+        list: ListBranches,
+    ) -> Result<Result<BranchesToStartFrom, StartWorkspaceError>, SendError> {
+        self.control
+            .send(list)
             .await
             .map_err(|error| (*error).clone())
     }

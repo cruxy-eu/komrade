@@ -58,7 +58,8 @@ use komrade_workspaces::{
 use komrade_workspaces_api::{
     AdoptWorktree, BuildDirectories, BuildDirectoriesIn, BuildDirectory, BuildSizes,
     CleanBuildDirectories, CleanBuildDirectoriesError, Ended, ForgetWorkspace, Forgotten,
-    RemoveWorkspace, RemoveWorktree, StartWorkspace, Tree, TreeChange, WorkspacesOperation,
+    ListBranches, ProposeWorkspace, RemoveWorkspace, RemoveWorktree, StartWorkspace, Tree,
+    TreeChange, WorkspacesOperation,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
@@ -184,7 +185,7 @@ enum Message {
 
 /// What a piece of work ends as.
 enum Done {
-    Input(Input),
+    Input(Box<Input>),
     /// What the build directories of the worktree take, when that could be measured.
     Measured(PathBuf, Option<Vec<BuildDirectory>>),
     Cleaned(
@@ -550,7 +551,7 @@ where
 
     fn done(&mut self, done: Done) {
         match done {
-            Done::Input(input) => self.take(input),
+            Done::Input(input) => self.take(*input),
             Done::Measured(path, directories) => {
                 let changes = self.sizes.measured(&path, directories);
                 self.publish_sizes(changes);
@@ -854,7 +855,7 @@ where
 
     fn spawn(&mut self, work: impl Future<Output = Input> + Send + 'static) {
         self.work
-            .spawn(async move { Box::new(Done::Input(work.await)) });
+            .spawn(async move { Box::new(Done::Input(Box::new(work.await))) });
     }
 
     /// Publishes each part of the tree that is another one than when this was last called.
@@ -883,6 +884,8 @@ where
                     tracing::info!(workspace = %workspace.address, "the workspace is finished");
                 }
                 Answer::Adopted(_)
+                | Answer::Proposed(_)
+                | Answer::Branches(_)
                 | Answer::EndedNoting { .. }
                 | Answer::NothingToFinish { .. }
                 | Answer::Forgotten(_)
@@ -894,6 +897,12 @@ where
         let answered = match answer {
             Answer::Started(started) => {
                 Reply::of::<StartWorkspace>(started.map(listed).map_err(wire::start_error))
+            }
+            Answer::Proposed(proposed) => Reply::of::<ProposeWorkspace>(
+                proposed.map(wire::proposals).map_err(wire::start_error),
+            ),
+            Answer::Branches(listed) => {
+                Reply::of::<ListBranches>(listed.map(wire::branches).map_err(wire::start_error))
             }
             Answer::Adopted(adopted) => {
                 Reply::of::<AdoptWorktree>(adopted.map(listed).map_err(wire::adopt_error))

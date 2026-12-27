@@ -272,7 +272,12 @@ HQ asks for it in [one input](hq.md#the-smart-input).
   When a workspace has it, that workspace is opened instead, and when a worktree has it that nobody adopted, that one can be adopted.
 - **A name, and a branch, that I set myself come before what is made from the source.**
 
-Today `start-workspace` knows the first row alone: see [step H4](../plan.md#h4-the-dialog).
+- **What I typed is read in one place**, by the hub of the factory (`propose-workspace`), so that HQ, the CLI and the picker read it alike.
+  It says what would be made, or what is there already, and I start just that.
+- **A workspace that was proposed is not made twice.**
+  It is started under the name and on the branch that were proposed, and both are refused once they are taken.
+
+Today komrade reads a name and a branch, and not an issue or a pull request: see [step H5](../plan.md).
 
 ### Placement
 

@@ -1892,6 +1892,7 @@ pub(crate) mod tests {
                 folders: vec![],
                 prompt: "fix the inbox".into(),
                 name: Some("fix-inbox".parse().unwrap()),
+                branch: None,
                 repositories: vec![WIDGETS.parse().unwrap()],
                 base: None,
                 parent: None,

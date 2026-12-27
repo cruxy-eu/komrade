@@ -1438,6 +1438,7 @@ fn start(hub: &mut Workspaces) -> Vec<Output> {
         folders: vec![],
         prompt: "fix inbox".into(),
         name: None,
+        branch: None,
         repositories: vec![repository(PLATFORM)],
         base: None,
         parent: None,

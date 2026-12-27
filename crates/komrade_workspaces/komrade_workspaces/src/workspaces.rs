@@ -27,6 +27,7 @@ use crate::workspace::{
 mod claimed;
 mod finishing;
 mod leaving;
+mod proposing;
 mod removing;
 mod searching;
 mod starting;
@@ -35,11 +36,15 @@ mod stating;
 pub use claimed::{Claimed, HeldBack};
 use finishing::Resuming;
 pub use leaving::LeftInError;
+use proposing::Proposing;
+pub use proposing::{
+    BranchesToStartFrom, ListBranches, Proposal, ProposeWorkspace, RepositoryBranches,
+};
 use removing::Removing;
 pub use removing::{CloneToRemove, FilesLeft, RemoveCheckoutError, Removed, WhatToRemove};
 use searching::{LookedFor, Outside, Search, Searched};
 use starting::{Held, Making, Starting};
-pub use starting::{StartWorkspace, StartWorkspaceError};
+pub use starting::{StartOn, StartWorkspace, StartWorkspaceError};
 
 /// The workspaces of the factories that this daemon is the hub of, and the worktrees that its machine found.
 ///
@@ -92,6 +97,8 @@ pub struct Workspaces {
     was_looked_for: BTreeSet<RequestId>,
     pending: Option<Pending>,
     waiting: VecDeque<(RequestId, Request)>,
+    /// What only waits until it is known which names are taken.
+    proposing: BTreeMap<RequestId, Proposing>,
     /// The clones that are being made, by their paths.
     cloning: BTreeMap<PathBuf, RemoteUrl>,
     /// The workspaces that wait for some of those.
@@ -367,6 +374,10 @@ pub enum Request {
     },
     /// Start a workspace.
     Start(StartWorkspace),
+    /// Say what a workspace that I ask for would be, and change nothing. It waits for no other request.
+    Propose(ProposeWorkspace),
+    /// List the branches that one can start from. It waits for no other request.
+    ListBranches(ListBranches),
     /// Archive or remove `workspace`. One that was asked for before, and did not end, goes on.
     End {
         workspace: WorkspaceAddress,
@@ -398,6 +409,9 @@ pub enum Answer {
     Adopted(Result<Workspace, AdoptError>),
     /// The workspace, with its worktrees made.
     Started(Result<Workspace, StartWorkspaceError>),
+    /// The best first. None when nothing was asked for.
+    Proposed(Result<Vec<Proposal>, StartWorkspaceError>),
+    Branches(Result<BranchesToStartFrom, StartWorkspaceError>),
     /// The workspace as it was last.
     Ended(Result<Workspace, EndWorkspaceError>),
     /// The workspace as it was last, which ended, with what I may want to know of its worktrees.
@@ -893,6 +907,7 @@ impl Workspaces {
             was_looked_for: BTreeSet::new(),
             pending: None,
             waiting: VecDeque::new(),
+            proposing: BTreeMap::new(),
             cloning: BTreeMap::new(),
             held: Vec::new(),
             begun: BTreeSet::new(),
@@ -994,14 +1009,17 @@ impl Workspaces {
                 self.outdate_all();
                 self.search_all()
             }
-            Input::Asked { id, request } => {
-                let request = self.by_name(request);
-                if let Request::Finish { workspace } = &request {
-                    self.begun.insert(workspace.clone());
+            Input::Asked { id, request } => match self.by_name(request) {
+                Request::Propose(asked) => vec![self.propose(id, asked)],
+                Request::ListBranches(asked) => vec![self.list_branches(id, asked)],
+                request => {
+                    if let Request::Finish { workspace } = &request {
+                        self.begun.insert(workspace.clone());
+                    }
+                    self.waiting.push_back((id, request));
+                    Vec::new()
                 }
-                self.waiting.push_back((id, request));
-                Vec::new()
-            }
+            },
             Input::Saved { id, saved } => self.saved(id, saved),
             Input::Cloned { path, cloned } => self.cloned(&path, cloned),
             Input::TakenRead { id, taken } => self.taken_read(id, taken),
@@ -1045,6 +1063,8 @@ impl Workspaces {
                     outputs.extend(self.start(id, asked));
                     continue;
                 }
+                Request::Propose(asked) => self.propose(id, asked),
+                Request::ListBranches(asked) => self.list_branches(id, asked),
                 Request::End {
                     workspace,
                     how,

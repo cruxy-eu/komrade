@@ -168,7 +168,9 @@ impl Workspaces {
         match request {
             Request::Adopt { path, .. } => self.factory_at(path).map(|(name, ..)| name),
             Request::Start(asked) => Some(&asked.factory),
-            Request::End { .. }
+            Request::Propose(_)
+            | Request::ListBranches(_)
+            | Request::End { .. }
             | Request::Finish { .. }
             | Request::Forget { .. }
             | Request::Remove { .. } => None,

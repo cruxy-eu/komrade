@@ -197,6 +197,8 @@ impl Workspaces {
                     self.name_factory(&mut parent.factory);
                 }
             }
+            Request::Propose(asked) => self.name_factory(&mut asked.factory),
+            Request::ListBranches(asked) => self.name_factory(&mut asked.factory),
             Request::End { workspace, .. }
             | Request::Finish { workspace }
             | Request::Forget { workspace } => {

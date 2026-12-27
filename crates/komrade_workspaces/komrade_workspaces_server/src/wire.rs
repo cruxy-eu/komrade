@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use komrade_workspaces::{self as core, End, Request, WhatToRemove};
 use komrade_workspaces_api::{
     self as api, AdoptWorktree, ArchiveWorkspace, CleanBuildDirectories, ForgetWorkspace,
-    RemoveClone, RemoveWorkspace, RemoveWorktree, StartWorkspace, WorkspacesOperation,
+    ListBranches, ProposeWorkspace, RemoveClone, RemoveWorkspace, RemoveWorktree, StartWorkspace,
+    WorkspacesOperation,
 };
 
 /// What a client asks.
@@ -51,6 +52,7 @@ pub(crate) fn asked(operation: WorkspacesOperation) -> Asked {
             folders,
             prompt,
             name,
+            branch,
             repositories,
             base,
             parent,
@@ -61,6 +63,10 @@ pub(crate) fn asked(operation: WorkspacesOperation) -> Asked {
             folders,
             prompt,
             name,
+            branch: branch.map(|branch| match branch {
+                api::StartOn::New(branch) => core::StartOn::New { branch },
+                api::StartOn::Existing(branch) => core::StartOn::Existing { branch },
+            }),
             repositories,
             base,
             parent,
@@ -72,6 +78,26 @@ pub(crate) fn asked(operation: WorkspacesOperation) -> Asked {
                 api::FirstSession::Shell => core::FirstSession::Shell,
             }),
         }),
+        WorkspacesOperation::ProposeWorkspace(ProposeWorkspace {
+            factory,
+            folders,
+            input,
+            name,
+            branch,
+            repositories,
+            base,
+        }) => Request::Propose(core::ProposeWorkspace {
+            factory,
+            folders,
+            input,
+            name,
+            branch,
+            repositories,
+            base,
+        }),
+        WorkspacesOperation::ListBranches(ListBranches { factory, folders }) => {
+            Request::ListBranches(core::ListBranches { factory, folders })
+        }
         WorkspacesOperation::AdoptWorktree(AdoptWorktree { path, name }) => {
             Request::Adopt { path, name }
         }
@@ -272,6 +298,54 @@ pub(crate) fn readable(path: &Path) -> PathBuf {
     path.to_string_lossy().into_owned().into()
 }
 
+pub(crate) fn proposals(proposals: Vec<core::Proposal>) -> api::Proposals {
+    let proposals = proposals.into_iter().map(|proposal| match proposal {
+        core::Proposal::New {
+            workspace,
+            branch,
+            repositories,
+            to_clone,
+        } => api::Proposal::New {
+            workspace,
+            branch,
+            repositories,
+            to_clone,
+        },
+        core::Proposal::Checkout {
+            workspace,
+            branch,
+            repositories,
+        } => api::Proposal::Checkout {
+            workspace,
+            branch,
+            repositories,
+        },
+        core::Proposal::Open { workspace, branch } => api::Proposal::Open { workspace, branch },
+        core::Proposal::CheckedOutAt { branch, path } => api::Proposal::CheckedOutAt {
+            branch,
+            path: readable(&path),
+        },
+    });
+    api::Proposals {
+        proposals: proposals.collect(),
+    }
+}
+
+pub(crate) fn branches(branches: core::BranchesToStartFrom) -> api::BranchesToStartFrom {
+    let of_repository = |it: core::RepositoryBranches| api::RepositoryBranches {
+        repository: it.repository,
+        branches: it.branches,
+    };
+    api::BranchesToStartFrom {
+        repositories: branches
+            .repositories
+            .into_iter()
+            .map(of_repository)
+            .collect(),
+        base: branches.base,
+    }
+}
+
 pub(crate) fn start_error(error: core::StartWorkspaceError) -> api::StartWorkspaceError {
     use api::StartWorkspaceError as Wire;
     use core::StartWorkspaceError as Core;
@@ -314,10 +388,13 @@ pub(crate) fn start_error(error: core::StartWorkspaceError) -> api::StartWorkspa
         Core::NotKept { error } => Wire::NotStarted {
             reason: error.to_string(),
         },
-        // Only what was cut off meets it.
-        elsewhere @ Core::BranchElsewhere { .. } => Wire::NotStarted {
-            reason: elsewhere.to_string(),
+        Core::BranchElsewhere { branch, path } => Wire::CheckedOut {
+            branch,
+            path: readable(&path),
         },
+        Core::NoBranch { branch } => Wire::UnknownBranch { branch },
+        Core::BranchTaken { branch } => Wire::BranchTaken { branch },
+        Core::NumberOrLink => Wire::NumberOrLink,
         Core::NotMade { workspace, error } => Wire::NotFinished {
             workspace,
             reason: error.to_string(),
