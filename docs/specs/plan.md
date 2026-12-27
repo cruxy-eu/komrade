@@ -385,7 +385,9 @@ Two pieces of work follow A6, in this order, and both come before [B1](#b1-hooks
 2. The sessions are kept in the archive, in SQLite, instead of in a file for each.
    What the files hold is imported once.
 
-Until the first is there, `archive.db` gets new tables or optional fields only.
+**Only what a release wrote is kept readable.**
+What a build of `main` wrote in between may change its form, with no reader of the old one and no migration.
+Until the first of the two is there, what [`v0.1.0`](#a0-releases) wrote gets new tables or optional fields only: its database of review, which is `archive.db` now.
 
 ### The main screen
 
@@ -482,7 +484,7 @@ Depends on: H1.
 
 These steps correct what is built.
 On 2026-12-11 these specs merged the project into the factory, and Tom settled on 2026-12-27 that [a factory has projects](open-questions.md#by-tom-on-2026-12-27).
-What the code calls a factory is a [project](domains/workspaces.md#project): it has the directory, the repositories, the codes, the default set and the workspaces.
+What the code called a factory is a [project](domains/workspaces.md#project): it has the directory, the repositories, the codes, the default set and the workspaces.
 What a [factory](domains/workspaces.md#factory) is, a name over several projects with its hub and its Komrades, is not there yet.
 
 They come before H5, and each is one pull request that leaves `main` working.
@@ -490,9 +492,11 @@ The steps above, from A2 to H4, were built before, and say "factory" where the c
 
 #### P1. A project is called a project
 
+Built.
+
 It is a rename alone, and changes no behaviour.
 
-Delivers:
+It delivers:
 
 - `FactoryName` becomes `ProjectName` in `komrade_kernel`, and so on through `komrade_fleet`, `komrade_workspaces`, their `_api`, `_server`, `_client` and `_conformance`, `komrade_daemon`, `komrade_archive_sqlite`, `komrade_hq_inbox`, `komrade_hq_start`, `komrade_hq`, the picker, `komrade` and `komrade-dev`: about 130 files.
   `komrade-factory` and the other crates of the old agent factory are something else, and keep their names until [step D6](#d6-the-old-factory-leaves).
@@ -501,18 +505,10 @@ Delivers:
   The daemon and its clients are installed together, so nothing reads the old names.
 - The group of a project in the inbox is `project:<name>`.
   That is what the group of an entry of `[projects]` is called today, so that one gets another name first, `configured-project:<name>`, until [`[projects]` leaves](#projects-leaves).
-  The types of those entries in `komrade_machine` and `komrade_daemon`, which are called `Project` too, are renamed with it.
+  The types of those entries in `komrade_machine` and `komrade_daemon`, which were called `Project` too, are renamed with it: `ConfiguredProject`.
+  So is the key of a worktree in `outside`, `configured_project`.
 - `[daemon] workspaces_root` starts on `projects` in the data directory instead of `factories`.
-  A project that is declared keeps the directory it has.
-
-What `archive.db` holds from before:
-
-- **No released build has declared a factory, but a build of `main` may have**, so a daemon reads the old form too.
-- The fleet directory is one document, in the table `fleet_directory`.
-  One with `factories` and no `projects` is the old form: each factory in it is read as a project of the same name, with its aliases, its repositories, its codes, its default set and its directory.
-  The next save writes the new form.
-- The columns `factory` of the tables `workspaces` and `workspaces_forgotten` keep their name, because `archive.db` gets [new tables or optional fields only](#the-archive-before-phase-b) until it has a schema version.
-- So every address, every workspace and every directory stays as it is.
+- In `archive.db`, the fleet directory holds `projects`, and the column of a workspace's project is `project`.
 
 Depends on: H4.
 
@@ -528,9 +524,6 @@ Delivers:
 - HQ, the picker and the CLI list projects under their factories where they list projects by themselves, as `komrade project list` does.
   The headings and the addresses stay.
 
-What `archive.db` holds from before: a project that names no factory goes into a factory of its own name, with the hub it had, which is made when it is not there.
-So nothing is refused and nothing is lost, and I put the projects together myself: `komrade factory add acme`, `komrade project set platform --factory acme`, and `komrade factory rm platform`.
-
 Depends on: P1.
 
 #### P3. The directory of a workspace
@@ -539,8 +532,7 @@ Delivers:
 
 - A new workspace in a project of several repositories [always has its outer directory](domains/workspaces.md#its-layout-on-disk), also with one repository in it.
   Today it has one only when it takes several.
-- Which of the two a workspace has is decided when it is made, and kept with it, as an optional field of its record.
-  A record without the field is read as today: an outer directory when it has several repositories, and otherwise none.
+- Which of the two a workspace has is decided when it is made, and kept with it, as a field of its record.
 - Nothing on a disk is moved.
 
 Depends on: P1.
@@ -623,7 +615,7 @@ This is step H8.
 
 Delivers:
 
-- `[projects.<name>]` is no longer read, and the module `projects` of `komrade_daemon` goes, with `outside` of the live state of `workspaces`, and the codes that came from it.
+- `[projects.<name>]` is no longer read, and the module `configured_projects` of `komrade_daemon` goes, with `outside` of the live state of `workspaces`, and the codes that came from it.
 - HQ, the picker and the CLI know the projects of the fleet alone.
   A worktree outside every project disappears from them.
 

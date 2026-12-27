@@ -611,7 +611,6 @@ The stream carries review's state to its clients, and the bus carries what happe
 ## Workspaces on the control plane
 
 `komrade_workspaces_api` holds what [workspaces](../domains/workspaces.md) say over the control plane.
-Until [step P1](../plan.md#p1-a-project-is-called-a-project) a project is called `factory` on the wire, in each key and each name below.
 
 ### The operations of workspaces
 
@@ -718,7 +717,7 @@ The live state is the tree of every project that the daemon is the hub of.
           "unfinished": { "work": "removing", "reason": "…" } }] }] }],
   "search": "again",
   "outside": [{ "path": "/git/cruxy/hq/main", "kind": "clone", "repository": "github.com/cruxy-eu/hq", "branch": "main",
-    "project": { "name": "cruxy/hq", "aliases": ["cx/hq"], "directory": "/git/cruxy/hq" } }] }
+    "configured_project": { "name": "cruxy/hq", "aliases": ["cx/hq"], "directory": "/git/cruxy/hq" } }] }
 ```
 
 | Message | Says |
@@ -737,7 +736,7 @@ The live state is the tree of every project that the daemon is the hub of.
 - **`unfinished` says what is being done to the worktrees**: `making`, `archiving` or `removing`, with a `reason` once a try failed.
 - **`unreadable` lists the records that cannot be read**, each with its `address`, its `directory` when that is known, and the `reason`.
   It is missing when there is none.
-- **`outside` lists [the worktrees in no project](../domains/workspaces.md#the-worktrees-in-no-project)**, each with its `project`: the entry of `[projects]` it is of, which is no project of the fleet, and is missing when it is in none.
+- **`outside` lists [the worktrees in no project](../domains/workspaces.md#the-worktrees-in-no-project)**, each with its `configured_project`: the entry of `[projects]` it is of, which is no project of the fleet, and is missing when it is in none.
   Both leave with `[projects]`.
 - **What a project is, its factory, its aliases and its directory, and the hub of its factory, `fleet` says**, and not this.
 
