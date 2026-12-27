@@ -429,14 +429,28 @@ One dialog starts a workspace.
 
 - **Factory, Folder, Runs on and Base branch are lists that I search by typing.**
 - **The dialog shows what it will make before I say so**: the address of the workspace, its branch, and in which repositories that is new.
-- **`⌘⏎` creates it.**
-  The dialog closes, the card is there and selected, its heading is expanded, and its first session is in front.
+  The [workspaces](workspaces.md#what-it-starts-from) say what that is, and not the dialog, so the CLI and the picker can say the same.
+- **`⌘⏎` creates it**, by exactly the name and the branch that the dialog showed.
+  A second time is refused by the daemon and never makes another one.
+- **The dialog stays open until the daemon answers**, so what cannot be made is said in it, in the words of the daemon, and nothing I typed is lost.
+  Then it closes, the card is selected as soon as the list has it, its heading is expanded, and its first session is in front.
   Until [A7](../plan.md#a7-the-terminal-in-hq) that session opens in my terminal, as opening one does today.
-  It takes minutes when a repository is cloned first, and the card says what is being done.
-- **What cannot be made is said in the dialog**, in the words of the daemon, and nothing I typed is lost.
+- **`esc` closes it while it works, and the work goes on.**
+  It takes minutes when a repository is cloned first.
+  When something goes wrong after that, a [toast](#toasts) says it, and when all went well the card is there and the selection stays where I am.
+- **What is done half stays, and the dialog says what is there.**
+  When the workspace is made and its session did not start, the button starts the session again, and another one goes to the workspace.
+  When it is not known whether the session started, only the workspace is offered: a second try could make two.
 - **Runs on names a machine only when I choose one.**
+  It is drawn once there is a second machine, with [step F3](../plan.md#f3-machines-report-and-reconcile).
+- **The keys**: `⇥` and `⇧⇥` go from field to field, `↑` and `↓` through the lines of a list or of what the input was read as, `⏎` chooses the line or opens the list, and `esc` closes the list, and then the dialog.
+- **Without a factory there is nowhere to make a workspace**, so the dialog says what a factory is, and the command that declares one, to copy.
+  `N`, `⌘N` and the "+" above the list open it as always.
+  The headings of projects and of repositories have no "+": they are no factory.
 
 ### The smart input
+
+It reads names and branches today, and says so when it gets a number or a link: those come with [step H5](../plan.md#h5-the-smart-input).
 
 The input is read as I type, and shows what it understood, three at most.
 `↑` and `↓` choose another one.
@@ -473,7 +487,7 @@ The cases in which it is something else:
 | Choice | Is started with |
 |---|---|
 | An agent CLI, such as Claude or Codex | Its model: its default, the largest or the fastest. Its first message. |
-| Plain shell | A command that runs first, if I want one. |
+| Plain shell | A command that runs first, if I want one. The dialog asks for none yet. |
 | No session | Nothing: only the workspace is made. |
 
 - *Assumed*: **an agent gets the text of the issue or the pull request as its first message**, and "Nothing" switches that off.
@@ -497,6 +511,7 @@ It is built with the cargo feature `screenshot`, which is no part of the app tha
 - **It shows the state it is asked for.**
   `--fixtures` shows the inbox that the app holds itself, `--keys` presses keys before the window is drawn, `--size` sets its size in points, and `--diff unified` or `--diff split` lays the diff out.
   `--large`, with `--fixtures`, makes the change of the first row as large as a pull request gets: 1,000 files and 100,000 changed lines.
+  `--creating unanswered` and `--creating session-not-started`, with `--fixtures`, say what comes of creating a workspace in the dialog.
   Over a daemon, it waits two seconds for the inbox first.
 - **The same state draws the same image**, pixel for pixel, so two images that differ show a change.
 
@@ -747,7 +762,7 @@ The bindings are fixed in the first version.
   "Open in my terminal" is a command of the palette and of the [menu of a session](#the-tabs-of-a-workspace), and has no key then.
   Until A7 it has `T`.
 - **A key comes with what it is about.**
-  Until there are tabs, panes and the dialog, their keys do nothing.
+  Until there are tabs and panes, their keys do nothing.
   `?` and the palette list only what the app can do.
 
 These come with what they are about, and are not on the main screen yet:
@@ -825,6 +840,7 @@ The app keeps the settings in a file of its own, `hq.toml`, in komrade's configu
 | Changed in | The last day, the last week, the last month, any time | Any time |
 | Unread counts | What is pushed, what is here | What is pushed |
 | Show | Everything, only with a pull request | Everything |
+| First session | Plain shell, no session | Plain shell |
 | `undo_depth` | How many steps the undo history holds | 100 |
 | Colours of the syntax | Up to how many lines the diff of one file is read for them | 5000 |
 
@@ -832,6 +848,7 @@ Settings are the app's own.
 Review knows none of them: the app turns "opening marks it read" into the operation that [sets a read mark](reviewing.md#read-mark).
 Changed in, Unread counts and Show are the lines of [Display options](#display-options).
 The files at the side, Files and the code size, which are lines of Display options too, are kept under `[change]` in `hq.toml`, as `file_tree = "shown" | "hidden"`, `files = "one-file" | "all-files"` and `zoom = 110`, a percentage of the sizes `⌘+` and `⌘−` go through, each time a key or a click changes them.
+The first session is the one I chose last in [the dialog](#starting-a-workspace-and-a-session), under `[start]` as `first_session = "shell" | "none"`.
 The file says its `version`.
 In one that says none, `changed_in = "last-week"` counts as not chosen: the builds that wrote it started on the last week, and wrote every line when I changed one.
 Review keeps none of them either: it hears which head counts with each follow, and never hears of the window of time.
@@ -914,7 +931,7 @@ The app holds it as features, each a crate of its own that has its state and the
 | **The fleet** | `komrade_hq_fleet` | Each machine, and what it last said. |
 
 What belongs to no feature is the shell, `komrade_hq_shell`: which place or workspace is in front, where the keys are, and the state of the connection of each stream.
-It also holds whether the list is shown, and the palette or the list of every key while one is open.
+It also holds whether the list is shown, and what is open over the window: the palette, the list of every key, or the dialog of a feature, which has the keys until it closes.
 The tabs and the panes of each workspace, the other panels, focus mode, the undo history and the settings join it as they are built.
 A tab is a name to the shell, so it knows neither what a session is nor what a change is.
 The palette knows no feature: the app hands it what every feature offers.

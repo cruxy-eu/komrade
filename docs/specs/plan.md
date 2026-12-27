@@ -414,8 +414,7 @@ It delivers:
 
 Not in this step:
 
-- The "+" of a heading, and `N` and `⌘N`.
-  They come with [H4](#h4-the-dialog), whose dialog they open, and until then none is drawn and the keys do nothing.
+- The "+" of a heading, and `N` and `⌘N`, which came with [H4](#h4-the-dialog), whose dialog they open.
 - Reading only [once Changes is in sight](domains/hq.md#changes).
   A selected card still shows its change at the right, so selecting it reads the change, as today.
 
@@ -454,20 +453,21 @@ Depends on: H1.
 
 #### H4. The dialog
 
-Delivers:
+Built.
+
+It delivers:
 
 - `komrade_hq_start`: [the dialog](domains/hq.md#starting-a-workspace-and-a-session), with factory, folder, base branch, and a name or a branch to start from, a plain shell or no session, and what it will make.
 - The first session starts, and opens in my terminal until [A7](#a7-the-terminal-in-hq), as opening one does today.
 - The "+" of every heading and the one above the list, `N` and `⌘N`, all of them new with this step.
 - "Runs on" is drawn once there is a second machine, with [F3](#f3-machines-report-and-reconcile).
 
-Needs of the daemon, which `start-workspace` does not have:
+- In the daemon, `start-workspace` takes a branch that I name myself or one that exists, `propose-workspace` says what my words would make, and `list-branches` says what a workspace can start from.
 
-- A branch that I name myself, and a branch that exists, checked out as it is.
-- The branches of the repositories of a factory, to search and to choose a base from.
-- A command that the first session runs before it is my shell.
+Not in this step:
 
-The first version can do without all three: a name, in the default set, from a base that I type.
+- A command that the first session runs before it is my shell: the daemon starts a plain shell alone.
+- The "+" on the heading of a factory with no workspace, for as long as the inbox does not name such a factory.
 Depends on: H1.
 
 #### H5. The smart input
