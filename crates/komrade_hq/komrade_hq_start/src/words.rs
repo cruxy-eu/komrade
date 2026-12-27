@@ -38,7 +38,9 @@ pub(crate) fn no_command(error: &CommandLineError) -> String {
         CommandLineError::Empty => {
             "the first session has no command yet: type one, or start a plain shell".to_owned()
         }
-        CommandLineError::HasControlCharacter { .. } => error.to_string(),
+        CommandLineError::HasControlCharacter { .. } | CommandLineError::TooLong { .. } => {
+            error.to_string()
+        }
     }
 }
 

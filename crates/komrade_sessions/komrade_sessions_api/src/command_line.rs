@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 
 /// One line for my shell, as `npm run dev`, with no space around it. With `serde` it is that text.
 ///
-/// It is typed in a terminal, where a line break or another control character would be a key that I press.
+/// It is typed in a terminal, where a line break or another control character would be a key that I press, and where a
+/// line longer than [`LONGEST`](Self::LONGEST) may be cut before the shell reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct CommandLine(String);
@@ -18,9 +19,18 @@ pub enum CommandLineError {
     Empty,
     #[error("a command is one line, with no control character: {line:?}")]
     HasControlCharacter { line: String },
+    #[error(
+        "a command has {} bytes at most, and this one has {length}: put it in a script",
+        CommandLine::LONGEST
+    )]
+    TooLong { length: usize },
 }
 
 impl CommandLine {
+    /// How many bytes it has at most. A terminal holds 1,024 of a line that nobody reads yet, on macOS, and takes no
+    /// more: a longer command would never run.
+    pub const LONGEST: usize = 1_000;
+
     pub fn new(line: &str) -> Result<Self, CommandLineError> {
         let line = line.trim();
         if line.is_empty() {
@@ -28,6 +38,9 @@ impl CommandLine {
         }
         if line.contains(char::is_control) {
             return Err(CommandLineError::HasControlCharacter { line: line.into() });
+        }
+        if line.len() > Self::LONGEST {
+            return Err(CommandLineError::TooLong { length: line.len() });
         }
         Ok(Self(line.into()))
     }
@@ -67,6 +80,19 @@ mod tests {
             assert_eq!(CommandLine::new(line).unwrap().as_str(), line);
         }
         assert_eq!(CommandLine::new(" ls \n").unwrap().as_str(), "ls");
+    }
+
+    #[test]
+    fn a_command_that_a_terminal_would_cut_is_refused_by_its_bytes() {
+        let longest = "x".repeat(CommandLine::LONGEST);
+        assert_eq!(CommandLine::new(&longest).unwrap().as_str(), longest);
+        for line in [format!("{longest}x"), "\u{e9}".repeat(501)] {
+            let length = line.len();
+            assert_eq!(
+                CommandLine::new(&line),
+                Err(CommandLineError::TooLong { length })
+            );
+        }
     }
 
     #[test]

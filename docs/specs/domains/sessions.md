@@ -287,6 +287,7 @@ Those that are built are described in [the control plane](../architecture/contro
   It takes the prompt that the session is started for, and no branch: a branch says that a worktree was made for the session, and that worktree goes when the session is removed.
 - **`start-session` takes a command too, which is typed in my shell.**
   It is one line: a line break or another control character in it is refused, as each would be a key that I press.
+  It has 1,000 bytes at most: a terminal cuts a line that is longer than about that, and the command would never run.
   It is typed as it is and once, in the pane that the session started with, whatever my terminal shows by then.
   The shell stays when the command ends.
 - **The command waits until the shell reads what is typed**, which may take seconds with a configuration of its own.
