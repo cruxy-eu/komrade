@@ -4,8 +4,10 @@
 
 use exn::{Exn, ResultExt};
 use komrade_control_api::{
-    Feature, Operation, OperationRequest, RequestError, SUBJECT_NOT_KNOWN, StreamMessage, Subject,
+    AttachMessage, ByteSubject, Feature, FollowerMessage, Operation, OperationRequest,
+    RequestError, SUBJECT_NOT_KNOWN, StreamMessage, Subject,
 };
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::error::{SendError, StreamError, SubjectStreamError};
@@ -24,14 +26,22 @@ pub(crate) fn stream_url(feature: &str) -> String {
 }
 
 /// The URL of the stream of the subject of the kind `S` that `name` names, which a `GET` upgrades to a WebSocket.
-/// The name is the query.
 pub(crate) fn subject_stream_url<S: Subject>(name: &S::Name) -> String {
+    subject_url::<S::Feature>(S::KIND, "stream", name)
+}
+
+/// The URL of the bytes of the subject of the kind `S` that `name` names, which a `GET` upgrades to a WebSocket.
+pub(crate) fn subject_bytes_url<S: ByteSubject>(name: &S::Name) -> String {
+    subject_url::<S::Feature>(S::KIND, "bytes", name)
+}
+
+/// The URL of `what` of the subject of the kind `kind` that `name` names. The name is the query.
+fn subject_url<F: Feature>(kind: &str, what: &str, name: &impl Serialize) -> String {
     let query =
         serde_urlencoded::to_string(name).expect("every name of a subject has a query form");
     format!(
-        "ws://{HOST}/api/{feature}/subjects/{kind}/stream?{query}",
-        feature = <S::Feature as Feature>::NAME,
-        kind = S::KIND,
+        "ws://{HOST}/api/{feature}/subjects/{kind}/{what}?{query}",
+        feature = F::NAME,
     )
 }
 
@@ -110,6 +120,8 @@ pub(crate) trait StreamEnd: std::error::Error + Clone + Send + Sync + 'static {
 
 /// The code of the close frame of a daemon that stops.
 const GOING_AWAY: u16 = 1001;
+/// The code of the close frame of a daemon that could not read what the client sent.
+const PROTOCOL_ERROR: u16 = 1002;
 
 impl StreamEnd for StreamError {
     fn unreachable() -> Self {
@@ -151,6 +163,7 @@ impl StreamEnd for SubjectStreamError {
         match code {
             GOING_AWAY => Self::Stopped,
             SUBJECT_NOT_KNOWN => Self::NotKnown,
+            PROTOCOL_ERROR => Self::Unreadable,
             _ => Self::Closed {
                 reason: reason.to_owned(),
             },
@@ -163,6 +176,17 @@ pub(crate) fn read_message<State: DeserializeOwned, Change: DeserializeOwned, E:
     text: &str,
 ) -> exn::Result<StreamMessage<State, Change>, E> {
     serde_json::from_str(text).or_raise(E::unreadable)
+}
+
+/// The text frame that says how a follower looks at the bytes of a subject from now on.
+pub(crate) fn view_message<V: Serialize>(view: &V) -> String {
+    serde_json::to_string(&FollowerMessage::View { view }).expect("every view has a JSON form")
+}
+
+/// Reads the text frame that says why a subject has no more bytes.
+pub(crate) fn read_end<End: DeserializeOwned, E: StreamEnd>(text: &str) -> exn::Result<End, E> {
+    let AttachMessage::Ended { end } = serde_json::from_str(text).or_raise(E::unreadable)?;
+    Ok(end)
 }
 
 #[cfg(test)]
@@ -362,6 +386,38 @@ mod tests {
         assert_eq!(
             subject_stream_url::<Note>(&name),
             "ws://komrade/api/notes/subjects/note/stream?folder=work%2Ftoday&name=first+%26+last"
+        );
+    }
+
+    /// The page of one note, as a subject with bytes.
+    struct Page;
+
+    impl ByteSubject for Page {
+        type Feature = Notes;
+        const KIND: &'static str = "page";
+        type Name = NoteName;
+        type View = u16;
+        type End = String;
+    }
+
+    #[test]
+    fn the_bytes_of_a_subject_have_a_url_of_their_own() {
+        let name = NoteName {
+            folder: "work".to_owned(),
+            name: "first".to_owned(),
+        };
+
+        assert_eq!(
+            subject_bytes_url::<Page>(&name),
+            "ws://komrade/api/notes/subjects/page/bytes?folder=work&name=first"
+        );
+    }
+
+    #[test]
+    fn a_stream_that_the_daemon_could_not_read_says_so() {
+        assert_eq!(
+            SubjectStreamError::closed(1002, "the daemon cannot read what the client sent"),
+            SubjectStreamError::Unreadable
         );
     }
 }

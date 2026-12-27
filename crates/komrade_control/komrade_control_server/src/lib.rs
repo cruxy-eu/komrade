@@ -12,6 +12,7 @@
 //! | [`ControlServer`] | A server of the control plane alone on a socket of its own, for tests. |
 //! | [`FeatureServer`], [`Reply`], [`Publisher`] | What a feature gives to be mounted: how it carries out an operation, its live state, and its count of followers. |
 //! | [`SubjectServer`], [`SubjectPublisher`] | What a feature gives to have the streams of one kind of [subject](komrade_control_api::Subject) served: the live state of each subject, and the count of its followers. |
+//! | [`ByteSubjectServer`], [`Attached`], [`ByteOutput`], [`ByteInput`] | What a feature gives to have the bytes of one kind of [subject](komrade_control_api::ByteSubject) served, both ways: an attach for each follower. |
 //! | [`ControlServerConfiguration`], [`StreamBacklog`], [`RequestSizeLimit`], [`PingInterval`] | What the server is configured with. |
 //!
 //! # What the server does
@@ -34,6 +35,9 @@
 //! - **A subject is followed by itself.** Each subject has its own followers, its own count of them and its own
 //!   revisions, and each of its followers a backlog: a follower of one subject that falls behind gets a resync of
 //!   that subject, and no other stream hears of it.
+//! - **Each follower of the bytes of a subject has an attach of its own**, which the server lets go of when the follower
+//!   is gone. No byte is dropped: the server asks the attach for more only once the follower took what came before, and
+//!   reads on from the follower only once the attach took that.
 //! - **The server ends a stream with a close frame**: `1001 Going Away` when it stops, and `1011 Internal Error`
 //!   when the feature cannot give a snapshot or does not run any more.
 //! - **A feature that does not run any more closes its publishers**, with the [`Closing`] that its task holds:
@@ -46,6 +50,7 @@
 //! |---|---|
 //! | [`ControlPlane::mount`], [`ControlPlane::mount_subject`] | [`MountError`], [`MountSubjectError`] |
 //! | [`FeatureServer::snapshot`], [`SubjectServer::snapshot`] | [`SnapshotError`], [`SubjectSnapshotError`] |
+//! | [`ByteSubjectServer::attach`] | [`AttachError`] |
 //! | [`StreamBacklog::new`], [`RequestSizeLimit::new`], [`PingInterval::new`] | [`StreamBacklogError`], [`RequestSizeLimitError`], [`PingIntervalError`] |
 //!
 //! # IO
@@ -55,6 +60,8 @@
 //! code, and so are its configuration and its errors.
 
 mod backlog;
+mod byte_stream;
+mod bytes;
 mod configuration;
 mod error;
 mod feature;
@@ -65,12 +72,13 @@ mod server;
 mod stream;
 mod subject;
 
+pub use bytes::{AttachResult, Attached, ByteInput, ByteOutput, ByteSubjectServer, Output};
 pub use configuration::{
     ControlServerConfiguration, PingInterval, RequestSizeLimit, StreamBacklog,
 };
 pub use error::{
-    MountError, MountSubjectError, PingIntervalError, RequestSizeLimitError, SnapshotError,
-    StreamBacklogError, SubjectSnapshotError,
+    AttachError, MountError, MountSubjectError, PingIntervalError, RequestSizeLimitError,
+    SnapshotError, StreamBacklogError, SubjectSnapshotError,
 };
 pub use feature::{FeatureServer, Reply, SnapshotResult};
 pub use plane::ControlPlane;

@@ -76,10 +76,18 @@ pub enum StreamError {
     Unreadable,
 }
 
-/// Why the stream of a subject did not open, or why it ended.
+/// Why the client sent nothing to a subject whose bytes it follows.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum WriteError {
+    /// The stream is over. Its [reader](crate::ByteReader::next) says why.
+    #[error("the stream of the subject is over")]
+    Over,
+}
+
+/// Why the stream of a subject did not open, or why it ended: the one of its live state, or the one of its bytes.
 ///
 /// A stream that ended does not reconnect: a caller [follows](crate::ControlClient::follow_subject) the subject
-/// again, and the new stream starts with a snapshot.
+/// again, and the new stream starts with a snapshot. The bytes of a subject start with what a new attach gives.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SubjectStreamError {
     /// The stream did not open within the [request timeout](crate::ControlClientConfiguration::request_timeout),
@@ -103,10 +111,11 @@ pub enum SubjectStreamError {
     /// The daemon stops.
     #[error("the daemon stopped")]
     Stopped,
-    /// The daemon ended the stream for another reason, which `reason` says: the feature could not give a snapshot.
+    /// The daemon ended the stream for another reason, which `reason` says: the feature could not give a snapshot,
+    /// or could not attach to the subject.
     #[error("the daemon closed the stream of the subject: {reason}")]
     Closed { reason: String },
-    /// The daemon could not read the name of the subject, or it sent a message that the client cannot read:
+    /// The daemon could not read the name of the subject or what the client sent, or it sent a message that the client cannot read:
     /// the daemon is of another version than the client.
     #[error("the daemon and the client do not read each other, so they are of different versions")]
     Unreadable,

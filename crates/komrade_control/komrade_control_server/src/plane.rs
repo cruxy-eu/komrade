@@ -6,13 +6,21 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::body::Bytes;
 use axum::extract::ws::WebSocket;
-use komrade_control_api::{AnyOperation, Feature, RequestError, RequestedOperation, Subject};
+use komrade_control_api::{
+    AnyOperation, ByteSubject, Feature, RequestError, RequestedOperation, Subject,
+};
+use serde::de::DeserializeOwned;
 
+use crate::byte_stream;
 use crate::feature::{Outcome, Reply};
 use crate::stream::{self, FeatureStream, StreamContext, SubjectStream};
 use crate::{
-    ControlServerConfiguration, FeatureServer, MountError, MountSubjectError, SubjectServer,
+    ByteSubjectServer, ControlServerConfiguration, FeatureServer, MountError, MountSubjectError,
+    SubjectServer,
 };
+
+/// Mounted kinds of subject, each under the name of its feature and its kind.
+pub(crate) type Kinds = BTreeMap<(&'static str, &'static str), Arc<dyn MountedKind>>;
 
 /// The features that a control server serves, and what it is configured with.
 ///
@@ -30,7 +38,9 @@ pub struct ControlPlane {
     pub(crate) configuration: ControlServerConfiguration,
     pub(crate) features: BTreeMap<&'static str, Arc<dyn Mounted>>,
     /// The kinds of subject that are mounted, each under the name of its feature and its kind.
-    pub(crate) subjects: BTreeMap<(&'static str, &'static str), Arc<dyn MountedKind>>,
+    pub(crate) subjects: Kinds,
+    /// The kinds of subject whose bytes are mounted, in the same way.
+    pub(crate) byte_subjects: Kinds,
 }
 
 impl ControlPlane {
@@ -40,6 +50,7 @@ impl ControlPlane {
             configuration,
             features: BTreeMap::new(),
             subjects: BTreeMap::new(),
+            byte_subjects: BTreeMap::new(),
         }
     }
 
@@ -78,20 +89,34 @@ impl ControlPlane {
         &mut self,
         subjects: S,
     ) -> Result<(), MountSubjectError> {
-        let feature = <<S::Subject as Subject>::Feature as Feature>::NAME;
-        let kind = <S::Subject as Subject>::KIND;
-        if !is_segment(feature) || !is_segment(kind) {
-            return Err(MountSubjectError::Malformed { feature, kind });
-        }
-        if self.subjects.contains_key(&(feature, kind)) {
-            return Err(MountSubjectError::Taken { feature, kind });
-        }
         let mounted = MountedSubjects {
             server: subjects,
             followers: Mutex::new(BTreeMap::new()),
         };
-        self.subjects.insert((feature, kind), Arc::new(mounted));
-        Ok(())
+        mount_kind(
+            &mut self.subjects,
+            <<S::Subject as Subject>::Feature as Feature>::NAME,
+            <S::Subject as Subject>::KIND,
+            mounted,
+        )
+    }
+
+    /// Mounts the bytes of one kind of subject, under the name of its feature and its
+    /// [kind](ByteSubject::KIND): `GET /api/<feature>/subjects/<kind>/bytes`.
+    ///
+    /// # Errors
+    ///
+    /// As [`mount_subject`](Self::mount_subject) says, among the kinds that are mounted with their bytes.
+    pub fn mount_byte_subject<S: ByteSubjectServer>(
+        &mut self,
+        subjects: S,
+    ) -> Result<(), MountSubjectError> {
+        mount_kind(
+            &mut self.byte_subjects,
+            <<S::Subject as ByteSubject>::Feature as Feature>::NAME,
+            <S::Subject as ByteSubject>::KIND,
+            MountedByteSubjects { server: subjects },
+        )
     }
 
     /// The names of the features it serves.
@@ -103,6 +128,23 @@ impl ControlPlane {
     pub fn subjects(&self) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
         self.subjects.keys().copied()
     }
+}
+
+/// Adds `mounted` to `kinds`, under the name of its feature and its kind.
+fn mount_kind(
+    kinds: &mut Kinds,
+    feature: &'static str,
+    kind: &'static str,
+    mounted: impl MountedKind + 'static,
+) -> Result<(), MountSubjectError> {
+    if !is_segment(feature) || !is_segment(kind) {
+        return Err(MountSubjectError::Malformed { feature, kind });
+    }
+    if kinds.contains_key(&(feature, kind)) {
+        return Err(MountSubjectError::Taken { feature, kind });
+    }
+    kinds.insert((feature, kind), Arc::new(mounted));
+    Ok(())
 }
 
 /// Whether `name` is one segment of a path: lowercase letters, digits and `-`, and at least one.
@@ -215,6 +257,13 @@ impl<F: FeatureServer> Mounted for MountedFeature<F> {
     }
 }
 
+/// Reads `query` as the name of a subject of the kind `kind`.
+fn read_name<N: DeserializeOwned>(kind: &str, query: &str) -> Result<N, RequestError> {
+    serde_urlencoded::from_str(query).map_err(|error| RequestError::Unreadable {
+        reason: format!("the query names no subject of the kind `{kind}`: {error}"),
+    })
+}
+
 /// The stream of one subject, which is served once its request has become a WebSocket.
 pub(crate) type Opening = Box<dyn FnOnce(WebSocket, StreamContext) -> Boxed<'static, ()> + Send>;
 
@@ -275,20 +324,29 @@ impl<S: SubjectServer> Drop for CountedSubject<S> {
 
 impl<S: SubjectServer> MountedKind for MountedSubjects<S> {
     fn open(self: Arc<Self>, query: &str) -> Result<Opening, RequestError> {
-        let subject = serde_urlencoded::from_str::<<S::Subject as Subject>::Name>(query).map_err(
-            |error| RequestError::Unreadable {
-                reason: format!(
-                    "the query names no subject of the kind `{}`: {error}",
-                    <S::Subject as Subject>::KIND
-                ),
-            },
-        )?;
+        let subject = read_name(<S::Subject as Subject>::KIND, query)?;
         Ok(Box::new(move |socket, context| {
             let stream = SubjectStream {
                 mounted: self,
                 subject,
             };
             Box::pin(stream::serve(stream, socket, context))
+        }))
+    }
+}
+
+/// One kind of subject with bytes. Each follower has an attach of its own, so there is nothing to count.
+struct MountedByteSubjects<S> {
+    server: S,
+}
+
+impl<S: ByteSubjectServer> MountedKind for MountedByteSubjects<S> {
+    fn open(self: Arc<Self>, query: &str) -> Result<Opening, RequestError> {
+        let subject = read_name(<S::Subject as ByteSubject>::KIND, query)?;
+        Ok(Box::new(move |socket, context| {
+            Box::pin(async move {
+                byte_stream::serve(&self.server, &subject, socket, context).await;
+            })
         }))
     }
 }

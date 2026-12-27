@@ -1,15 +1,16 @@
 //! The client: it sends operations and follows live streams, over the daemon's Unix socket.
 
 use exn::{Exn, ResultExt};
-use komrade_control_api::{Feature, Operation, StreamMessage, Subject};
+use komrade_control_api::{ByteSubject, Feature, Operation, StreamMessage, Subject};
 use tokio::net::UnixStream;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite;
 
+use crate::bytes;
 use crate::exchange::{self, JSON, NOT_SERVED, StreamEnd};
 use crate::{
-    ControlClientConfiguration, ControlClientError, LiveStream, SendError, StreamError,
-    SubjectStream, SubjectStreamError,
+    ByteReader, ByteWriter, ControlClientConfiguration, ControlClientError, LiveStream, SendError,
+    StreamError, SubjectStream, SubjectStreamError,
 };
 
 /// A client of the control plane of one daemon: it sends operations to any feature, and follows the live streams of
@@ -156,6 +157,35 @@ impl ControlClient {
             .open(exchange::subject_stream_url::<S>(name), not_served)
             .await?;
         Ok(SubjectStream::new(socket, self.configuration.silence_limit))
+    }
+
+    /// Attaches to the bytes of the subject of the kind `S` that `name` names, which the client looks at as `view` says,
+    /// and returns once the daemon took the stream.
+    ///
+    /// The two halves are used at once: what the subject writes comes from the [reader](ByteReader::next), and what the
+    /// client writes goes to the [writer](ByteWriter::write). Every client has an attach of its own.
+    /// A subject that the feature does not know ends the stream: the reader says so with
+    /// [`SubjectStreamError::NotKnown`].
+    ///
+    /// # Errors
+    ///
+    /// As [`follow_subject`](Self::follow_subject) says.
+    pub async fn follow_bytes<S: ByteSubject>(
+        &self,
+        name: &S::Name,
+        view: &S::View,
+    ) -> exn::Result<(ByteReader<S>, ByteWriter<S>), SubjectStreamError> {
+        let not_served = SubjectStreamError::NotServed {
+            feature: <S::Feature as Feature>::NAME,
+            kind: S::KIND,
+        };
+        let socket = self
+            .open(exchange::subject_bytes_url::<S>(name), not_served)
+            .await?;
+        let (reader, mut writer) = bytes::halves(socket, self.configuration.silence_limit);
+        // A daemon that closed the stream already takes no view, and the reader says why it closed.
+        let _ = writer.change_view(view).await;
+        Ok((reader, writer))
     }
 
     /// Opens the WebSocket at `url`. A daemon that does not serve it refuses with `not_served`.

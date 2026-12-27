@@ -4,12 +4,12 @@ use std::marker::PhantomData;
 use std::time::Duration;
 
 use exn::{Exn, ResultExt};
-use futures::{SinkExt, StreamExt};
+use futures::{SinkExt, Stream, StreamExt};
 use komrade_control_api::{Feature, StreamMessage, Subject};
 use serde::de::DeserializeOwned;
 use tokio::net::UnixStream;
 use tokio_tungstenite::WebSocketStream;
-use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::{self, Message};
 
 use crate::exchange::{StreamEnd, read_message};
 use crate::{StreamError, SubjectStreamError};
@@ -140,26 +140,9 @@ impl<E: StreamEnd> Frames<E> {
     async fn receive<State: DeserializeOwned, Change: DeserializeOwned>(
         &mut self,
     ) -> exn::Result<StreamMessage<State, Change>, E> {
-        loop {
-            let frame = match self.silence_limit {
-                Some(limit) => tokio::time::timeout(limit, self.socket.next())
-                    .await
-                    .or_raise(E::unanswered)?,
-                None => self.socket.next().await,
-            };
-            let Some(frame) = frame else {
-                exn::bail!(E::unanswered());
-            };
-            match frame.or_raise(E::unanswered)? {
-                Message::Text(text) => return read_message(text.as_str()),
-                Message::Binary(_) => exn::bail!(E::unreadable()),
-                Message::Close(Some(frame)) => {
-                    exn::bail!(E::closed(frame.code.into(), frame.reason.as_str()))
-                }
-                Message::Close(None) => exn::bail!(E::unanswered()),
-                // The WebSocket answers a ping itself.
-                Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
-            }
+        match next_frame(&mut self.socket, self.silence_limit).await? {
+            Frame::Text(text) => read_message(&text),
+            Frame::Bytes(_) => exn::bail!(E::unreadable()),
         }
     }
 
@@ -169,5 +152,40 @@ impl<E: StreamEnd> Frames<E> {
         }
         // The daemon answers, and then closes the connection. What it still sent before goes by.
         while let Some(Ok(_)) = self.socket.next().await {}
+    }
+}
+
+/// One frame of a stream that carries something.
+pub(crate) enum Frame {
+    Text(String),
+    Bytes(Vec<u8>),
+}
+
+/// The next frame that carries something, or why the stream ended.
+/// It answers the pings that come before, and waits until nothing at all came for the `silence_limit`.
+pub(crate) async fn next_frame<E: StreamEnd>(
+    socket: &mut (impl Stream<Item = Result<Message, tungstenite::Error>> + Unpin),
+    silence_limit: Option<Duration>,
+) -> exn::Result<Frame, E> {
+    loop {
+        let frame = match silence_limit {
+            Some(limit) => tokio::time::timeout(limit, socket.next())
+                .await
+                .or_raise(E::unanswered)?,
+            None => socket.next().await,
+        };
+        let Some(frame) = frame else {
+            exn::bail!(E::unanswered());
+        };
+        match frame.or_raise(E::unanswered)? {
+            Message::Text(text) => return Ok(Frame::Text(text.as_str().to_owned())),
+            Message::Binary(bytes) => return Ok(Frame::Bytes(bytes.into())),
+            Message::Close(Some(frame)) => {
+                exn::bail!(E::closed(frame.code.into(), frame.reason.as_str()))
+            }
+            Message::Close(None) => exn::bail!(E::unanswered()),
+            // The WebSocket answers a ping itself.
+            Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
+        }
     }
 }

@@ -206,22 +206,26 @@ sequenceDiagram
   participant Home as my daemon
   participant M as the session's machine
   participant T as tmux
-  HQ->>Home: follow the terminal of claude@gmq/kafka-4-upgrade
+  HQ->>Home: follow the terminal of claude@gmq/kafka-4-upgrade, with the size of the pane
   Home->>M: the same stream, over the mesh
   M->>T: attach, in a PTY of its own
   T-->>M: bytes of the screen
   M-->>Home: bytes
   Home-->>HQ: bytes
-  HQ->>Home: keys, and the size of the pane
+  HQ->>Home: keys, and the size when it changes
   Home->>M: keys and size
   M->>T: written to the PTY, resized
 ```
 
 - **The terminal of a session is a subject of the feature [`sessions`](../domains/sessions.md#the-terminal).**
-  HQ follows its stream as it follows a change: bytes come out, keys and the size go in.
+  Its stream is a [byte stream](control-plane.md#byte-streams): bytes come out, keys and the size go in, and none is lost.
   On my own machine the stream is on the Unix socket, and for a session elsewhere my daemon follows the same stream on that machine over the mesh.
 - **The session's machine runs the attach.**
-  It holds a PTY with `tmux attach` in it for as long as someone follows that terminal, and ends it when the last follower leaves.
+  Each follower has one of its own: a PTY with `tmux attach` in it, with the size of that follower, for as long as it follows.
+  Two panes on one session are two attaches, and closing one leaves the other alone.
+  A follower that lost its stream follows again, and tmux draws the whole screen for the new attach.
+- **A follower that reads slowly holds back its own attach.**
+  tmux sees a slow client, as it does with a slow terminal window, and the session and its other clients go on.
   HQ never runs tmux itself, so a session on another machine and one on mine are drawn the same way.
 - **HQ draws with a terminal emulator.**
   `komrade_hq_terminal` turns the bytes into a grid and gpui draws it.

@@ -13,7 +13,7 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use komrade_control_api::RequestError;
+use komrade_control_api::{BYTES_PER_FRAME, RequestError};
 use serde::Serialize;
 use tokio::net::UnixListener;
 use tokio::sync::watch;
@@ -33,6 +33,9 @@ const UNMOUNTED_STREAM: &str = "/api/{feature}/stream";
 /// The path of the stream of a subject of a kind that is not mounted.
 const UNMOUNTED_SUBJECT_STREAM: &str = "/api/{feature}/subjects/{kind}/stream";
 
+/// The path of the bytes of a subject of a kind that is not mounted with any.
+const UNMOUNTED_SUBJECT_BYTES: &str = "/api/{feature}/subjects/{kind}/bytes";
+
 /// What every request of one feature reaches.
 #[derive(Clone)]
 struct Shared {
@@ -41,7 +44,7 @@ struct Shared {
     stream: StreamContext,
 }
 
-/// What every request for the stream of a subject of one kind reaches.
+/// What every request for the stream or the bytes of a subject of one kind reaches.
 #[derive(Clone)]
 struct SharedKind {
     mounted: Arc<dyn MountedKind>,
@@ -56,7 +59,8 @@ impl ControlPlane {
     /// |---|---|
     /// | `POST /api/<feature>/operations`, `GET /api/<feature>/stream` | Each mounted feature, by its name: a static path, which wins over a path with a parameter of another router. |
     /// | `GET /api/<feature>/subjects/<kind>/stream` | Each mounted kind of subject, by the name of its feature and its kind. |
-    /// | `POST /api/{feature}/operations`, `GET /api/{feature}/stream`, `GET /api/{feature}/subjects/{kind}/stream` | Any other name: `501` with a `RequestError::NotServed`. |
+    /// | `GET /api/<feature>/subjects/<kind>/bytes` | Each kind of subject that is mounted with its bytes, in the same way. |
+    /// | `POST /api/{feature}/operations`, `GET /api/{feature}/stream`, `GET /api/{feature}/subjects/{kind}/stream`, `GET /api/{feature}/subjects/{kind}/bytes` | Any other name: `501` with a `RequestError::NotServed`. |
     ///
     /// A router that already serves a path under `/api/<name>/` with a parameter in the place of `operations` or
     /// `stream`, such as `/api/sessions/{id}`, answers a request to an unmounted feature of that name itself.
@@ -68,6 +72,7 @@ impl ControlPlane {
             configuration,
             features,
             subjects,
+            byte_subjects,
         } = self;
         let (stopping, stopped) = watch::channel(false);
         let open = Arc::new(watch::Sender::new(0));
@@ -88,6 +93,10 @@ impl ControlPlane {
             .route(UNMOUNTED_STREAM, get(not_mounted))
             .route(
                 UNMOUNTED_SUBJECT_STREAM,
+                get(kind_not_mounted).with_state(Arc::clone(&mounted_features)),
+            )
+            .route(
+                UNMOUNTED_SUBJECT_BYTES,
                 get(kind_not_mounted).with_state(mounted_features),
             );
         let router = features
@@ -104,6 +113,22 @@ impl ControlPlane {
                     .with_state(shared);
                 router.merge(feature)
             });
+        let router =
+            byte_subjects
+                .into_iter()
+                .fold(router, |router, ((feature, kind), mounted)| {
+                    let shared = SharedKind {
+                        mounted,
+                        stream: context.clone(),
+                    };
+                    let subject = Router::new()
+                        .route(
+                            &format!("/api/{feature}/subjects/{kind}/bytes"),
+                            get(subject_bytes),
+                        )
+                        .with_state(shared);
+                    router.merge(subject)
+                });
         let router = subjects
             .into_iter()
             .fold(router, |router, ((feature, kind), mounted)| {
@@ -255,6 +280,29 @@ async fn subject_stream(
         Ok(upgrade) => upgrade,
         Err(rejection) => return rejection.into_response(),
     };
+    open_subject(shared, query, upgrade)
+}
+
+/// Opens the stream of the bytes of the subject that the query names, for one follower.
+async fn subject_bytes(
+    State(shared): State<SharedKind>,
+    RawQuery(query): RawQuery,
+    upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
+) -> Response {
+    match upgrade {
+        Ok(upgrade) => open_subject(
+            shared,
+            query,
+            upgrade
+                .max_message_size(BYTES_PER_FRAME)
+                .max_frame_size(BYTES_PER_FRAME),
+        ),
+        Err(rejection) => rejection.into_response(),
+    }
+}
+
+/// Upgrades a request to the stream of the subject that `query` names.
+fn open_subject(shared: SharedKind, query: Option<String>, upgrade: WebSocketUpgrade) -> Response {
     let SharedKind { mounted, stream } = shared;
     match mounted.open(query.as_deref().unwrap_or_default()) {
         Ok(opening) => upgrade.on_upgrade(move |socket| opening(socket, stream)),
@@ -271,8 +319,8 @@ async fn not_mounted(Path(feature): Path<String>) -> Response {
     })
 }
 
-/// The answer to a request for the stream of a subject of a kind that is not mounted: of a feature that is, or of one
-/// that is not mounted either.
+/// The answer to a request for the stream or the bytes of a subject of a kind that is not mounted: of a feature that
+/// is, or of one that is not mounted either.
 async fn kind_not_mounted(
     State(features): State<Arc<BTreeSet<&'static str>>>,
     Path((feature, kind)): Path<(String, String)>,

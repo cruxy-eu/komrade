@@ -121,6 +121,7 @@ A feature has one live state, and it sends it to every client that follows.
   The client opens a new one, and it starts with a snapshot.
 - **The stream goes one way.**
   A client sends nothing on it: what it wants, it asks with an operation, and what it looks at, it says by following [the stream of that subject](#subject-streams).
+  Only [the bytes of a subject](#byte-streams) go both ways.
 
 ## Subject streams
 
@@ -161,6 +162,50 @@ pub trait Subject {
 }
 ```
 
+## Byte streams
+
+Some subjects have no state to send, only bytes: the terminal of a session.
+A message that repeats a state can be lost, because a resync makes up for it, and a byte cannot: one that is missing leaves the screen wrong.
+So such a subject has another kind of stream, next to the ones above.
+
+| | A subject stream | A byte stream |
+|---|---|---|
+| Carries | States, from the server to the client. | Bytes, both ways. Next to them, how the client looks at the subject, and why the bytes ended. |
+| Followers of one subject | Share its state and its revisions. | Share nothing: each is attached by itself. |
+| A client that is slow | Loses its backlog, and gets a resync. | Holds its own attach back, and loses nothing. |
+| A client that opens it again | Gets a snapshot. | Gets what a new attach starts with. |
+
+- **A subject with bytes is named as any subject is**: by its kind, and by its name in the query.
+- **Each follower has an attach of its own**, with a **view** of its own, such as the size of what it draws on.
+  The client says its view first, and nothing is attached before that.
+  It says it again when it changes, and the new view counts from its place among the bytes.
+- **No byte is dropped, and flow control takes the place of the backlog.**
+  The server asks the attach for more bytes only once the client took the ones before, and reads on from the client only once the attach took what it sent.
+- **Neither direction holds the other up.**
+  Keys arrive while the output waits, and the output goes on while the attach takes no keys.
+- **Opening it again is the resync.**
+  Nothing is kept for a client that lost its stream: tmux draws the whole screen for a new attach.
+- **The end says why, after the last byte.**
+  The feature has a type for the reason, as it has one for the view.
+- **The attach lives as long as its stream.**
+  The server lets go of it when the client closes the stream, goes away or [goes silent](#followers), when the bytes end and when the daemon stops.
+  A client that stops reading for longer than the pings allow has gone silent too: slow is fine, and stopped is not.
+
+A feature declares such a subject in its `api` crate:
+
+```rust
+pub trait ByteSubject {
+    type Feature: Feature;
+    /// The kind of subject in a path: `terminal`.
+    const KIND: &'static str;
+    type Name;
+    /// How one follower looks at it: the size of its pane.
+    type View;
+    /// Why there are no more bytes.
+    type End;
+}
+```
+
 ## Revisions
 
 A revision is a number that says which state of a feature someone saw.
@@ -177,6 +222,7 @@ The operations of review name what they are about, such as a commit, and need no
 
 A follower is a client that has the live stream of a feature open, or the stream of one of its [subjects](#subject-streams).
 The control server counts them, for the feature and for each subject, and tells the feature whenever a count changes.
+It does not count who follows [the bytes](#byte-streams) of a subject: the feature has an attach for each, and hears when one is let go of.
 
 Review uses the counts as its signal to work.
 While the inbox has a follower, with either choice of head or on the live stream of the feature, its [feeds](../domains/changes.md#the-feed) work, and review fetches ahead.
@@ -184,12 +230,14 @@ The read state of the inbox is worked out only for a choice of head that someone
 When a change gets a follower, review reads the content of that pull request, fetches its head, and tells the feed of its forge that someone has it open.
 A local head is fetched from the git directory of my clone on the machine, which its source names.
 With no follower at all, nothing is asked and nothing is fetched.
-The `sessions` feature uses the counts the same way: the terminal of a session travels while someone follows it.
+The terminal of a session needs no count: it travels to each follower for as long as the attach of that follower lives.
 
 - **The server pings every follower, and a follower answers.**
   A ping and its answer are the ping and the pong of the WebSocket.
   The server ends the stream of a client that went silent, and that client no longer counts.
 - **A client that stops reading is gone**, because it answers no ping.
+- **A client that the server holds back is not gone.**
+  While an attach does not take what a client sent, the server reads nothing from that client, its answers to pings among it, and does not take it for silent.
 - **A client can take a silent daemon for gone.**
   A daemon that hangs keeps its socket open, and sends no ping.
   A client that sets a silence limit has its stream end as unreachable when nothing came for that long; without one it waits.
@@ -198,7 +246,8 @@ The `sessions` feature uses the counts the same way: the terminal of a session t
 ## Over the network
 
 `komrade_control_server` serves the control plane, and `komrade_control_client` speaks to it.
-Every body and every frame is JSON, and it is the `serde` form of a type of an `api` crate.
+Every body and every text frame is JSON, and it is the `serde` form of a type of an `api` crate.
+Only [a byte stream](#a-byte-stream-over-a-websocket) has binary frames.
 
 To clients, the control plane is served on the daemon's Unix socket alone, `daemon.sock` in komrade's runtime directory, and never on the TCP listener.
 Only the user who owns the daemon can connect to it.
@@ -211,6 +260,7 @@ Another daemon reaches the control plane [over the mesh](#over-the-mesh), which 
 | An operation of a feature | `POST /api/<feature>/operations` |
 | The live stream of a feature | `GET /api/<feature>/stream`, which upgrades to a WebSocket |
 | The stream of a subject of a feature | `GET /api/<feature>/subjects/<kind>/stream`, with the name of the subject as the query, which upgrades to a WebSocket |
+| The bytes of a subject of a feature | `GET /api/<feature>/subjects/<kind>/bytes`, with the name of the subject as the query, which upgrades to a WebSocket |
 
 Today's routes of `komrade-api-server` stay next to them, on both listeners, exactly as they are.
 The control server gives the daemon its routes as one router, which the daemon merges into the router of its Unix socket.
@@ -286,6 +336,28 @@ The frames are the ones of [the live stream of a feature](#the-live-stream-over-
 The server counts a follower before it asks the feature for the snapshot of its subject.
 A feature therefore hears of one follower of a subject it does not know, and that it is gone again right after.
 
+### A byte stream over a WebSocket
+
+A client opens the bytes of one subject with `GET /api/<feature>/subjects/<kind>/bytes`, and names the subject in the query, as for [its stream](#a-subject-stream-over-a-websocket).
+
+| Frame | From | Holds |
+|---|---|---|
+| Binary | Either side | The next bytes, 64 KiB at most. Where a frame begins and ends means nothing. |
+| Text | The client | Its view. It is the first frame, and comes again whenever the view changes. |
+| Text | The server | The end, with its reason. It is the last frame before the close frame. |
+
+```json
+{ "message": "view", "view": { "columns": 120, "rows": 40 } }
+{ "message": "ended", "end": { "reason": "session-ended" } }
+```
+
+What is in `view` and in `end` is a type of the feature.
+The names in the example are not final.
+
+- **A request is refused as one for the stream of a subject is**: `501` for a kind that has no bytes, and `400` for a query that is no name.
+- **The server closes** with `1000` after an end, `4404` for a subject that the feature does not know, `1002` when it cannot read what the client sent, `1011` when the attach failed, and `1001` when the daemon stops.
+- **A subject that has no bytes any more when a client attaches** gets the same end, with no bytes before it.
+
 ### An older daemon
 
 The app and the daemon are installed together, and one can still be older than the other for a while.
@@ -321,9 +393,10 @@ flowchart LR
   The answer and the error come back unchanged, and the actor stays who asked.
 - **A home follows the streams of every hub for its clients.**
   HQ follows its home, and its home follows each hub once, however many clients it has.
-  The terminal of a session comes from the machine that runs it, which the hub names.
+- **The terminal of a session comes from the machine that runs it**, which the hub names.
+  It is a [byte stream](#byte-streams), so the home opens one for each client, and holds back on one side what the other side does not take.
 - **The machine that asks opens the stream**, and the machine that serves never calls back.
-- **Messages are the ones of a client**: a snapshot, changes and resyncs, under the run and the revisions of the daemon that serves them.
+- **Messages are the ones of a client**: a snapshot, changes and resyncs, under the run and the revisions of the daemon that serves them, and the frames of a byte stream as they are.
 - **A hub that does not answer is shown as it last was, with since when.**
   An operation for it fails as a transport fails, with a `SendError`.
   An operation that may be sent again carries an id of its own, so sending it twice does it once.
@@ -332,7 +405,7 @@ What is still to build is in phase F of [the plan](../plan.md).
 
 ## Mounting a feature
 
-A feature mounts itself by giving the control server three things:
+A feature mounts itself by giving the control server three things, and more for its subjects:
 
 | The feature gives | The control server does with it |
 |---|---|
@@ -340,6 +413,7 @@ A feature mounts itself by giving the control server three things:
 | A way to follow its live state: a publisher, on which it publishes every change under its revision, and the state now with its revision | It follows the publisher before it takes the state, so no change falls between the two, and drops the changes that the state holds already. It sends the snapshot and the changes to each client, keeps the backlogs, and sends a resync when one overflows. |
 | A way to hear how many followers it has | It counts the streams and says so. |
 | For each kind of subject it serves: the state of a subject now, one publisher for the kind, on which it publishes every change of a subject under the name of that subject and its next revision, and a way to hear how many follow each subject | The same as for the feature's own state, for each subject by itself: it reads the name from the query, follows the publisher for that one subject, counts its followers, and keeps a backlog for each. A change of a subject that nobody follows goes nowhere. |
+| For each kind of subject with [bytes](#byte-streams): a way to attach one follower, with its view, which gives the two halves of an attach: where its bytes come from, and where the bytes and the views of the follower go | It attaches once for each follower, moves the bytes both ways at the pace of whoever takes them, and lets go of both halves when the stream is over. That is how the feature hears that the follower is gone. |
 
 The control server never looks into an operation, a state or a change.
 What it decides is small and has no IO in it: when a backlog is full, which revision a client has, and whether a client still answers its pings.
@@ -850,7 +924,7 @@ Each has the same parts: a sans-IO core, its `api`, its `server` and its `client
 |---|---|---|---|---|---|
 | `fleet` | `komrade_fleet` | Every daemon | The [fleet directory](../domains/fleet.md#the-fleet-directory), with what each machine last said and since when. Built: this machine, the factories, the projects, and [how this machine stands on the mesh](#the-machines-of-the-fleet). | `daemon`: [how the daemon is doing](#the-health-of-the-daemon). | `declare-factory`, `change-factory`, `remove-factory`, `declare-project`, `change-project`, `remove-project`, `pair-machine`, `add-machine`, `list-machines`, `remove-machine`, `change-polling`. Later `declare-komrade` |
 | `workspaces` | `komrade_workspaces` | The hub of a factory, and the machine of a workspace for its directory and its worktrees | The tree of every project: its workspaces, their stacks and their worktrees. | `build-directories`: [what the build directories take](#the-live-state-of-build-directories) in one project. | `propose-workspace`, `list-branches`, `start-workspace`, `add-repository`, `adopt-worktree`, `archive-workspace`, `remove-workspace`, `remove-worktree` |
-| `sessions` | `komrade_sessions` | Every machine, for the sessions it runs. A hub follows it on the machines of its workspaces. | The sessions of the machine: each with its place, its name, whether it is live, its agent and its status. | `terminal`: the terminal of one session, its bytes out and my keys and its size in. | `start-session`, `end-session`, `rename-session`, `prune-sessions`, `start-terminal`, `start-shell`, `open-terminal`, `read-terminal`. Later `start-agent`, `report` |
+| `sessions` | `komrade_sessions` | Every machine, for the sessions it runs. A hub follows it on the machines of its workspaces. | The sessions of the machine: each with its place, its name, whether it is live, its agent and its status. | `terminal`: the terminal of one session, as a [byte stream](#byte-streams): its bytes out, and my keys and the size of my pane in. | `start-session`, `end-session`, `rename-session`, `prune-sessions`, `start-terminal`, `start-shell`, `open-terminal`, `read-terminal`. Later `start-agent`, `report` |
 | `walkie-talkie` | `komrade_walkie_talkie` | The hub of a factory, and the home of a Komrade | The mailbox of the actor who follows: for me, what waits for me. | `safehouse`: one safehouse, with its messages. | `send`, `reply`, `check`, `ask` |
 | `orchestration` | `komrade_orchestration` | The hub of a factory | The missions of the factory, and the gates that wait. | `board`: the board of one factory, its tasks in columns. | `start-mission`, `add-task`, `dispatch`, `report-done`, `resolve-gate` |
 | `komrades` | `komrade_komrades` | The home of a Komrade | What each Komrade that lives there is doing: asleep, awake and on what, or paused. | None. | `declare`, `change-triggers`, `wake`, `sleep` |
@@ -881,7 +955,7 @@ It is a feature of the target in its own right, next to `workspaces`: its crates
 | Starting, renaming and ending a session, and forgetting those whose directory is gone | The operations `start-session`, `rename-session`, `end-session` and `prune-sessions`. | Yes. |
 | Starting the tmux session of a session again, and showing and reading any tmux session | The operations `start-terminal`, `start-shell`, `open-terminal` and `read-terminal`. | Yes. |
 | Starting an agent in one, what a hook reports | Operations. | Not yet. |
-| The terminal of one session | The subject `terminal`. | Not yet. |
+| The terminal of one session | The subject `terminal`, a [byte stream](#byte-streams). | Not yet: the control plane carries one, and `sessions` mounts none. |
 
 The live state is the sessions of the machine, sorted by ID, and next to them every tmux session that komrade did not start, by name, but never the lobby:
 
