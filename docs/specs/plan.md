@@ -565,7 +565,9 @@ Depends on: P3.
 
 #### P5. The dialog selects a project
 
-Delivers:
+Built.
+
+It delivers:
 
 - [The dialog](domains/hq.md#starting-a-workspace-and-a-session) has one input for [the project and the folder](domains/hq.md#the-project-and-the-folder), a path such as `platform/0.19`, in place of two fields, and no repositories.
   Its list has every project under its factory with its folders below it, and offers a folder that is not there as a new one.
@@ -593,6 +595,8 @@ Delivers:
 
 - [The input](domains/hq.md#the-smart-input) reads a number, words of a title, and a link, with every case of it.
 - An issue gets its branch in its own repository alone, and [another one joins later](domains/workspaces.md#adding-a-repository).
+- What the empty input says in full: "Name, #1234, branch or link" in it, and below it "A name, a number like #1234, a branch, or a GitHub link to a pull request or an issue".
+  Until then both say names and branches alone.
 
 Needs of the daemon:
 
@@ -648,6 +652,7 @@ Delivers:
   Nothing keeps which tabs I closed until [H6](#h6-panes): after a restart of HQ every session has its tab again.
 - The menu of a session: open it in my terminal, close its tab, and [end it](domains/hq.md#ending-a-session), which asks first and has no key.
   Ending is `end-session`, which is there.
+- In the dialog of a new workspace, a plain shell no longer says "opens in your terminal".
 - `T` goes to a tab, and a session has [every key without `⌘`](domains/hq.md#who-gets-the-keys).
 
 Depends on: A5 and [H3](#h3-the-files-at-the-side), after which the main area is free for tabs, and P4 for "Add <repo>".
@@ -663,6 +668,7 @@ Delivers:
 
 - `komrade_agents`: Claude Code and Codex as data, used by `komrade_sessions_server`.
 - A first session with an agent, a model and a brief, chosen in [the dialog](domains/hq.md#the-first-session) and in the "+" after the tabs of HQ, which is started also when the event that a workspace was made [is lost](architecture/events.md#the-routes).
+  The list in the dialog becomes the one of the mockup: the agents at its left, and what the one I am at is started with at its right.
 - `komrade agent <cli>` and `komrade hook`: an agent started by komrade has its hooks, komrade's skill and the address of its session when it has one, for that session alone.
 - The [status](domains/sessions.md#status) of a session in the live state of `sessions`, and the roll-up of its workspace, which the inbox works out: the signs on HQ's cards and in the picker, the default order by what needs me, and [`Inbox`](domains/hq.md#the-inbox-is-a-filter) with the sessions that wait for me.
 

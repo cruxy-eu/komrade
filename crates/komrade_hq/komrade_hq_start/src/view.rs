@@ -3,8 +3,8 @@
 use komrade_workspaces_api::Proposal;
 
 use crate::menu::{self, MenuOf};
-use crate::places::{self, Places};
-use crate::preferences::{FirstSession, Repositories};
+use crate::places::Places;
+use crate::preferences::FirstSession;
 use crate::state::{Dialog, Field, Form, Outcome, Stage};
 use crate::words;
 
@@ -33,11 +33,8 @@ pub struct NoProjectView {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FormView {
+    /// The project with the folder in it, as one path: `platform/0.19`, or `platform` for no folder.
     pub project: String,
-    /// Its repositories, when it has several.
-    pub repositories: Vec<RepositoryView>,
-    /// None when it is in no folder.
-    pub folder: Option<String>,
     pub base: BaseView,
     pub input: String,
     /// What the input takes, while it is empty.
@@ -57,16 +54,6 @@ pub struct FormView {
     /// Where the keys are, while no list is open.
     pub field: Field,
     pub menu: Option<MenuView>,
-}
-
-/// A repository of the project, which one click leaves out.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RepositoryView {
-    pub name: String,
-    /// Whether the new workspace touches it.
-    pub is_taken: bool,
-    /// Whether it is the only one that is taken, which stays.
-    pub is_last: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +82,8 @@ pub struct ResultsView {
     pub lines: Vec<ResultLine>,
     /// Why there are none.
     pub note: Option<String>,
+    /// What can be typed, while nothing is.
+    pub hint: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,7 +101,7 @@ pub struct MadeView {
     pub branch: String,
     /// Where that branch is made or checked out.
     pub in_repositories: String,
-    /// What a new one starts from, when that is not the default branch everywhere.
+    /// What a new one starts from, when the base branch does not say it all.
     pub from: Option<String>,
     /// What is done first.
     pub first: Option<String>,
@@ -161,7 +150,7 @@ pub struct MenuView {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MenuLine {
-    /// What stands above it: the factory of the projects from here on.
+    /// What stands above it: the factory of the projects from here on, or that what follows is a new folder.
     pub heading: Option<String>,
     pub symbol: Option<Symbol>,
     pub label: String,
@@ -187,6 +176,8 @@ impl MenuLine {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Symbol {
     New,
+    /// A name that I typed, of a workspace or of a branch that is not there yet.
+    Name,
     Folder,
     Branch,
     Workspace,
@@ -232,9 +223,7 @@ pub(crate) fn of(dialog: &Dialog, places: Option<&Places>) -> StartView {
         .map(|it| words::sentence(&it))
         .filter(|it| results.note.as_ref() != Some(it));
     StartView::Form(Box::new(FormView {
-        project: form.project.to_string(),
-        repositories: repositories(&form.repositories),
-        folder: (!form.folders.is_empty()).then(|| places::path(&form.folders)),
+        project: form.place.path(),
         base: base(dialog, form),
         input: form.input.clone(),
         takes: words::TAKES,
@@ -260,28 +249,6 @@ pub(crate) fn of(dialog: &Dialog, places: Option<&Places>) -> StartView {
     }))
 }
 
-fn repositories(repositories: &Repositories) -> Vec<RepositoryView> {
-    let all = repositories.all();
-    if all.len() < 2 {
-        return Vec::new();
-    }
-    let taken = repositories.taken();
-    let named = |name: &str| all.iter().filter(|it| it.name() == name).count();
-    all.iter()
-        .map(|repository| {
-            let is_taken = taken.contains(repository);
-            RepositoryView {
-                name: match named(repository.name()) {
-                    1 => repository.name().to_owned(),
-                    _ => repository.to_string(),
-                },
-                is_taken,
-                is_last: is_taken && taken.len() == 1,
-            }
-        })
-        .collect()
-}
-
 fn base(dialog: &Dialog, form: &Form) -> BaseView {
     if dialog.starts_on_one_that_is_there() {
         return BaseView::AsItIs;
@@ -305,7 +272,12 @@ fn results(dialog: &Dialog, form: &Form) -> ResultsView {
     };
     match form.proposal() {
         Err(reason) => return note(reason),
-        Ok(None) => return ResultsView::default(),
+        Ok(None) => {
+            return ResultsView {
+                hint: form.input.trim().is_empty().then_some(words::HINT),
+                ..ResultsView::default()
+            };
+        }
         Ok(Some(_)) => {}
     }
     let Some(proposed) = &dialog.proposed else {
@@ -319,7 +291,7 @@ fn results(dialog: &Dialog, form: &Form) -> ResultsView {
                 .enumerate()
                 .map(|(at, proposal)| line(proposal, form, at == proposed.at))
                 .collect(),
-            note: None,
+            ..ResultsView::default()
         },
     }
 }
@@ -331,13 +303,13 @@ fn line(proposal: &Proposal, form: &Form, is_chosen: bool) -> ResultLine {
             if branch.as_str() == form.input.trim() && branch.as_str().contains('/') =>
         {
             (
-                Symbol::Branch,
+                Symbol::Name,
                 words::new_branch(branch),
                 words::NO_SUCH_BRANCH.to_owned(),
             )
         }
         Proposal::New { workspace, .. } => (
-            Symbol::New,
+            Symbol::Name,
             words::new_workspace(&workspace.name),
             words::A_NAME.to_owned(),
         ),

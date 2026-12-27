@@ -853,7 +853,7 @@ mod tests {
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         let open = form(&mut cx).expect("the dialog is open");
-        assert_eq!(open.folder.as_deref(), Some("0.21"));
+        assert_eq!(open.project, "gadgets/0.21");
         cx.simulate_input("s");
         cx.run_until_parked();
         assert_eq!(form(&mut cx).map(|it| it.input), Some("jumpns".to_owned()));

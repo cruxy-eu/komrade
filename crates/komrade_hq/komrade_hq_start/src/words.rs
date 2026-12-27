@@ -11,8 +11,7 @@ use crate::menu::MenuOf;
 use crate::preferences::FirstSession;
 use crate::state::Outcome;
 
-pub(crate) const NEW_FOLDER: &str = "new folder";
-pub(crate) const NO_FOLDER: &str = "No folder";
+pub(crate) const NEW_FOLDER: &str = "New folder";
 pub(crate) const DEFAULT_BRANCH: &str = "default branch";
 pub(crate) const NO_BRANCHES_YET: &str = "The branches are not known yet.";
 pub(crate) const NOTHING_FOUND: &str = "Nothing has these words.";
@@ -28,7 +27,10 @@ pub(crate) const OPEN: &str = "Open workspace";
 pub(crate) const START_AGAIN: &str = "Start the session again";
 
 /// What the input takes, while it is empty.
-pub(crate) const TAKES: &str = "A name, as partition metrics, or a branch, as fix/offset-overflow";
+pub(crate) const TAKES: &str = "Name or branch";
+
+/// The same, below it.
+pub(crate) const HINT: &str = "A name or a branch";
 
 /// What the command of the first session is, while there is none.
 pub(crate) const A_COMMAND: &str = "What your shell runs first, as npm run dev";
@@ -110,7 +112,8 @@ pub(crate) fn branch_in(repositories: &[Repository], stands: &[BranchIn]) -> Str
 }
 
 /// What a new branch starts from in each of `repositories`: `release/0.19 of origin`. What it is in one that is cloned
-/// first is not known. None when that is the default branch everywhere.
+/// first is not known. None when the base branch above says it all: they start from one branch, with no commits of mine
+/// that `origin` does not have.
 pub(crate) fn starts_from(
     starts_from: &[BranchIn],
     repositories: &[Repository],
@@ -129,11 +132,20 @@ pub(crate) fn starts_from(
         }
     }
     if let [(base, _)] = said.as_slice() {
-        return Some(base.clone());
+        let is_mine = starts_from.iter().any(|it| !is_of_origin(it.standing));
+        return is_mine.then(|| base.clone());
     }
     let said = said.into_iter();
     let said = said.map(|(base, names)| format!("{base} in {}", listed(names.into_iter())));
     Some(said.collect::<Vec<_>>().join("; "))
+}
+
+/// Whether a new branch starts from the one of `origin`: the one here has no commits of its own.
+fn is_of_origin(standing: Standing) -> bool {
+    matches!(
+        standing,
+        Standing::OnOriginAlone | Standing::Both { ahead: 0, .. }
+    )
 }
 
 /// Which of the two branches of one name a new one starts from: the daemon takes the one of `origin`, unless the one
@@ -178,8 +190,7 @@ pub(crate) fn checked_out_in(repositories: &[Repository]) -> String {
 
 pub(crate) fn asks(menu: MenuOf) -> &'static str {
     match menu {
-        MenuOf::Project => "Search projects",
-        MenuOf::Folder => "Search or name a new one",
+        MenuOf::Project => "Search, or name a new folder",
         MenuOf::Base => "Search branches",
         MenuOf::Session => "Search",
     }
@@ -347,12 +358,15 @@ mod tests {
         };
 
         assert_eq!(starts_from(&[], &both, &[]), None);
+        let of_origin = [on(&gizmos, Standing::OnOriginAlone), on(&widgets, old)];
+        assert_eq!(starts_from(&of_origin, &both, &[]), None);
         assert_eq!(
-            from(
-                &[on(&gizmos, Standing::OnOriginAlone), on(&widgets, old)],
-                &[]
-            ),
-            "release/0.19 of origin"
+            from(&[on(&gizmos, mine), on(&widgets, mine)], &[]),
+            "your release/0.19, 1 commit ahead of origin and 2 behind"
+        );
+        assert_eq!(
+            from(&of_origin[..1], &[]),
+            "release/0.19 of origin in gizmos; the default branch in widgets"
         );
         assert_eq!(
             from(&[on(&gizmos, mine)], &[]),

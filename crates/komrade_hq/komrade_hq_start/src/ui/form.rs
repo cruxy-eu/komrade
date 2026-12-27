@@ -2,14 +2,15 @@
 
 use gpui::{Div, ElementId, Entity, FontWeight, SharedString, Stateful, div, prelude::*, px};
 use gpui_component::input::{Input, InputState};
+use gpui_component::tooltip::Tooltip;
 use komrade_hq_theme::{Icon, Theme};
 
 use super::{Run, StartPane, menu, runs};
 use crate::menu::MenuOf;
 use crate::state::{Field, StartCommand};
 use crate::view::{
-    AdvancedView, BaseView, ButtonView, CommandView, FormView, HalfWayView, MadeView,
-    RepositoryView, ResultLine, Symbol,
+    AdvancedView, BaseView, ButtonView, CommandView, FormView, HalfWayView, MadeView, ResultLine,
+    Symbol,
 };
 
 /// The height of a control of the mockup, and of one under "Advanced".
@@ -22,32 +23,18 @@ const RESULTS_HEIGHT: f32 = 128.;
 pub(super) fn icon(symbol: Symbol) -> Icon {
     match symbol {
         Symbol::New => Icon::Plus,
+        Symbol::Name => Icon::Text,
         Symbol::Folder => Icon::Folder,
-        Symbol::Branch => Icon::Branch,
-        Symbol::Workspace => Icon::Stack,
+        Symbol::Branch | Symbol::Workspace => Icon::Branch,
         Symbol::Shell => Icon::Session,
         Symbol::Nothing => Icon::NoChecks,
     }
 }
 
 pub(super) fn form(pane: &StartPane, form: &FormView, theme: &Theme, run: &Run) -> Div {
-    let place = div()
-        .flex()
-        .gap(px(12.))
-        .child(
-            labelled("Project", theme)
-                .flex_basis(gpui::relative(0.535))
-                .flex_grow(1.)
-                .child(project(form, theme, run))
-                .children(menu::under(pane, form, MenuOf::Project, theme, run)),
-        )
-        .child(
-            labelled("Folder", theme)
-                .flex_basis(gpui::relative(0.465))
-                .flex_grow(1.)
-                .child(folder(form, theme, run))
-                .children(menu::under(pane, form, MenuOf::Folder, theme, run)),
-        );
+    let place = labelled("Project", theme)
+        .child(project(form, theme, run))
+        .children(menu::under_the_project(pane, form, theme, run));
     if let Some(half_way) = &form.half_way {
         return div()
             .flex()
@@ -59,7 +46,6 @@ pub(super) fn form(pane: &StartPane, form: &FormView, theme: &Theme, run: &Run) 
         .flex()
         .flex_col()
         .child(place)
-        .children((!form.repositories.is_empty()).then(|| repositories(form, theme, run)))
         .child(start_from(pane, form, theme, run))
         .child(results(form, theme, run))
         .child(
@@ -160,64 +146,6 @@ fn project(form: &FormView, theme: &Theme, run: &Run) -> impl IntoElement + use<
         .child(chevron(theme))
 }
 
-/// The repositories of the project, each of which one click takes or leaves out.
-fn repositories(form: &FormView, theme: &Theme, run: &Run) -> Div {
-    let all = form.repositories.iter().enumerate();
-    let all = all.map(|(at, view)| repository(at, view, form, theme, run));
-    labelled("Repositories", theme)
-        .mt(px(14.))
-        .child(div().flex().flex_wrap().gap(px(8.)).children(all))
-}
-
-fn repository(
-    at: usize,
-    view: &RepositoryView,
-    form: &FormView,
-    theme: &Theme,
-    run: &Run,
-) -> impl IntoElement + use<> {
-    let hover = theme.hover;
-    let is_here = has_the_keys(form, Field::Repository { at });
-    let (colour, tick) = if view.is_taken {
-        (theme.text, theme.accent)
-    } else {
-        (theme.faint, gpui::transparent_black())
-    };
-    div()
-        .id(("repository", at))
-        .h(px(30.))
-        .max_w_full()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .px(px(10.))
-        .rounded(px(8.))
-        .border_1()
-        .border_color(if is_here { theme.accent } else { theme.line_2 })
-        .when(view.is_taken, |this| this.bg(theme.raised))
-        .text_color(colour)
-        .whitespace_nowrap()
-        .when(!view.is_last, |this| {
-            this.cursor_pointer()
-                .hover(move |style| style.bg(hover))
-                .on_click(runs(run, StartCommand::ToggleRepository { at }))
-        })
-        .child(Icon::Tick.in_colour(tick))
-        .child(div().min_w_0().truncate().child(view.name.clone()))
-}
-
-fn folder(form: &FormView, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
-    let is_here = has_the_keys(form, Field::Folder);
-    let name = match &form.folder {
-        Some(folder) => div().child(folder.clone()),
-        None => div().text_color(theme.muted).child("No folder"),
-    };
-    opens("folder", MenuOf::Folder, is_here, theme, run)
-        .child(Icon::Folder.in_colour(theme.muted))
-        .child(name.truncate())
-        .child(chevron(theme))
-}
-
 fn start_from(pane: &StartPane, form: &FormView, theme: &Theme, run: &Run) -> Div {
     div()
         .relative()
@@ -250,6 +178,7 @@ fn input(field: &Entity<InputState>, form: &FormView) -> Div {
     let input = Input::new(field)
         .appearance(false)
         .bordered(false)
+        .px_0()
         .disabled(matches!(form.button, ButtonView::Running(_)));
     div().flex_1().min_w_0().child(input)
 }
@@ -273,7 +202,14 @@ fn base(form: &FormView, theme: &Theme, run: &Run) -> Stateful<Div> {
     match &form.base {
         BaseView::Reading => line,
         BaseView::NotKnown => line.text_color(theme.faint).child("not known"),
-        BaseView::AsItIs => line.text_color(theme.faint).child("as it is"),
+        BaseView::AsItIs => line
+            .text_color(theme.faint)
+            .font_family(theme.mono.clone())
+            .text_size(theme.small_size)
+            .tooltip(|window, cx| {
+                Tooltip::new("A branch that exists is checked out as it is").build(window, cx)
+            })
+            .child("as it is"),
         BaseView::Chosen(base) => line
             .cursor_pointer()
             .text_color(theme.text_2)
@@ -288,13 +224,8 @@ fn base(form: &FormView, theme: &Theme, run: &Run) -> Stateful<Div> {
 }
 
 fn results(form: &FormView, theme: &Theme, run: &Run) -> Div {
-    let quiet = |words: SharedString| {
-        div()
-            .px(px(12.))
-            .py(px(9.))
-            .text_color(theme.muted)
-            .child(words)
-    };
+    let quiet =
+        |words: SharedString, colour| div().px(px(12.)).py(px(9.)).text_color(colour).child(words);
     let lines = form.results.lines.iter().enumerate();
     div()
         .min_h(px(RESULTS_HEIGHT))
@@ -304,7 +235,12 @@ fn results(form: &FormView, theme: &Theme, run: &Run) -> Div {
             form.results
                 .note
                 .as_ref()
-                .map(|it| quiet(it.clone().into())),
+                .map(|it| quiet(it.clone().into(), theme.muted)),
+        )
+        .children(
+            form.results
+                .hint
+                .map(|it| quiet(it.into(), theme.faint).line_height(gpui::relative(1.7))),
         )
         .children(lines.map(|(at, line)| result(at, line, theme, run)))
         .children(form.makes.as_ref().map(|it| makes(it, theme)))
@@ -377,7 +313,7 @@ fn makes(made: &MadeView, theme: &Theme) -> Div {
                 div()
                     .flex_none()
                     .pl(px(7.))
-                    .text_color(theme.muted)
+                    .text_color(theme.faint)
                     .child(made.in_repositories.clone()),
             ),
         )
@@ -501,18 +437,13 @@ fn buttons(form: &FormView, theme: &Theme, run: &Run) -> Div {
     let last = match form.button {
         ButtonView::Off(label) | ButtonView::Running(label) => button("create", label)
             .bg(theme.raised)
-            .text_color(theme.muted),
+            .text_color(theme.faint),
         ButtonView::On(label) => button("create", label)
             .bg(theme.accent)
             .text_color(gpui::white())
             .cursor_pointer()
-            .on_click(runs(run, StartCommand::Create))
-            .child(
-                div()
-                    .font_weight(FontWeight::NORMAL)
-                    .opacity(0.7)
-                    .child("⌘↵"),
-            ),
+            .tooltip(|window, cx| Tooltip::new("⌘↵").build(window, cx))
+            .on_click(runs(run, StartCommand::Create)),
     };
     div()
         .mt(px(20.))

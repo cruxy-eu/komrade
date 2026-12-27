@@ -7,7 +7,7 @@ use komrade_hq_theme::{Icon, Theme};
 use super::{Run, StartPane, form::icon, runs};
 use crate::menu::MenuOf;
 use crate::state::StartCommand;
-use crate::view::{FormView, MenuLine, MenuView};
+use crate::view::{FormView, MenuLine, MenuView, Symbol};
 
 const LINE_HEIGHT: f32 = 34.;
 
@@ -33,22 +33,17 @@ pub(super) fn mark(letter: String, theme: &Theme) -> Div {
         .child(letter)
 }
 
-/// The list `of`, when it is open, under the control that it drops down from.
-pub(super) fn under(
+/// The projects and their folders, under the one that is chosen.
+pub(super) fn under_the_project(
     pane: &StartPane,
     form: &FormView,
-    of: MenuOf,
     theme: &Theme,
     run: &Run,
 ) -> Option<AnyElement> {
-    let menu = form.menu.as_ref().filter(|menu| menu.of == of)?;
-    let list = list(pane, menu, theme, run).top_full().mt(px(6.));
-    // One that is wider than its control stays within the dialog.
-    let list = match of {
-        MenuOf::Folder => list.right_0(),
-        MenuOf::Project | MenuOf::Base | MenuOf::Session => list.left_0(),
-    };
-    Some(on_top(list.w_full().min_w(px(240.))))
+    let menu = form.menu.as_ref();
+    let menu = menu.filter(|menu| menu.of == MenuOf::Project)?;
+    let list = list(pane, menu, theme, run).top_full().mt(px(6.)).left_0();
+    Some(on_top(list.w_full()))
 }
 
 /// The list `of` above its control, where there is no room under it.
@@ -91,10 +86,12 @@ fn list(pane: &StartPane, menu: &MenuView, theme: &Theme, run: &Run) -> Stateful
         .gap(px(9.))
         .child(Icon::Search.in_colour(theme.faint))
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(Input::new(&pane.search).appearance(false).bordered(false)),
+            div().flex_1().min_w_0().child(
+                Input::new(&pane.search)
+                    .appearance(false)
+                    .bordered(false)
+                    .px_0(),
+            ),
         );
     let lines = menu.lines.iter().enumerate();
     div()
@@ -131,9 +128,10 @@ fn list(pane: &StartPane, menu: &MenuView, theme: &Theme, run: &Run) -> Stateful
         .children(menu.note.as_ref().map(|note| {
             div()
                 .px(px(10.))
-                .py(px(8.))
+                .pt(px(9.))
+                .pb(px(3.))
                 .text_size(theme.small_size)
-                .text_color(theme.muted)
+                .text_color(theme.faint)
                 .child(note.clone())
         }))
 }
@@ -142,10 +140,10 @@ fn list(pane: &StartPane, menu: &MenuView, theme: &Theme, run: &Run) -> Stateful
 fn heading(text: &str, theme: &Theme) -> Div {
     div()
         .px(px(10.))
-        .pt(px(8.))
-        .pb(px(4.))
+        .pt(px(9.))
+        .pb(px(3.))
         .text_size(theme.small_size)
-        .text_color(theme.muted)
+        .text_color(theme.faint)
         .child(text.to_owned())
 }
 
@@ -158,7 +156,8 @@ fn line(at: usize, line: &MenuLine, of: MenuOf, theme: &Theme, run: &Run) -> Sta
             .flat_map(char::to_uppercase)
             .collect()
     };
-    let marks = of == MenuOf::Project;
+    let is_a_project = of == MenuOf::Project && line.symbol.is_none();
+    let is_below_one = line.symbol == Some(Symbol::Folder);
     div()
         .id(("line", at))
         .h(px(LINE_HEIGHT))
@@ -168,6 +167,7 @@ fn line(at: usize, line: &MenuLine, of: MenuOf, theme: &Theme, run: &Run) -> Sta
         .items_center()
         .gap(px(10.))
         .px(px(10.))
+        .when(is_below_one, |this| this.pl(px(38.)))
         .rounded(px(7.))
         .whitespace_nowrap()
         .cursor_pointer()
@@ -176,14 +176,12 @@ fn line(at: usize, line: &MenuLine, of: MenuOf, theme: &Theme, run: &Run) -> Sta
             false => this.hover(move |style| style.bg(hover)),
         })
         .on_click(runs(run, StartCommand::ChooseLine { at }))
-        .children(marks.then(|| mark(letter(), theme)))
+        .children(is_a_project.then(|| mark(letter(), theme)))
         .children(line.symbol.map(|it| icon(it).in_colour(theme.muted)))
         .child(
             div()
                 .min_w_0()
                 .truncate()
-                // The name of a project stays whole, and of its repositories there is as much as fits.
-                .when(marks, |this| this.flex_none())
                 .when(line.is_name, |this| {
                     this.font_family(theme.mono.clone())
                         .text_size(theme.small_size)
@@ -193,10 +191,7 @@ fn line(at: usize, line: &MenuLine, of: MenuOf, theme: &Theme, run: &Run) -> Sta
         .child(
             div()
                 .ml_auto()
-                .map(|this| match marks {
-                    true => this.flex_shrink(1.).min_w_0(),
-                    false => this.flex_none(),
-                })
+                .flex_none()
                 .pl(px(14.))
                 .flex()
                 .items_center()

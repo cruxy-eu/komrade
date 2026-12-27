@@ -466,7 +466,8 @@ One dialog starts a workspace.
 - **What I chose is remembered once I create**: the first session and its command.
   A dialog that I close leaves nothing behind.
 - **The dialog shows what it will make before I say so**: the address of the workspace, its branch, and in which repositories that is new.
-  It says from which branch a new one starts too, and whether that is the one of `origin` or mine, with commits of its own.
+  Under "From" it says what the base branch above does not: that a new one starts from my own branch, with commits that `origin` does not have, or from another branch in each repository.
+  Otherwise there is no such line.
   The [workspaces](workspaces.md#what-it-starts-from) say what that is, and not the dialog, so the CLI and the picker can say the same.
 - **`⌘⏎` creates it**, by exactly the name and the branch that the dialog showed.
   A second time is refused by the daemon and never makes another one.
@@ -501,13 +502,14 @@ They are one input, called Project, and it holds one path, as a [heading](#headi
 - **Choosing a project alone means no folder.**
 - **I search it by typing**, over the paths, the factories and the names of the repositories.
 - **A folder that is not there yet is offered under "New folder"** when I type it: `0.21` makes one in the project that is chosen, and `platform/0.21` one in `platform`.
+  What may still become the name of a project or of a factory is offered as a folder only with its project in front.
 - **The base branch follows the folder**, also a new one.
-
-It comes with [step P5](../plan.md#p5-the-dialog-selects-a-project), and until then they are two fields.
+  A branch that no repository of the default set has is no base: the dialog then starts from the default branch.
 
 ### The smart input
 
 It reads names and branches today, and says so when it gets a number or a link: those come with [step H5](../plan.md#h5-the-smart-input).
+Until then what it says while it is empty names neither.
 
 The input is read as I type, and shows what it understood, three at most.
 One question is with the daemon at a time, no forge is asked, and an answer for a text that I typed on from is not shown.

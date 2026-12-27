@@ -14,6 +14,7 @@ use gpui::{
     SharedString, Window, div, point, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
+use gpui_component::tooltip::Tooltip;
 use komrade_hq_theme::{Icon, Theme};
 
 use crate::state::{Field, StartCommand};
@@ -129,12 +130,7 @@ impl StartPane {
             Field::Name => Some(&self.name),
             Field::Branch => Some(&self.branch),
             Field::Command => Some(&self.command),
-            Field::Project
-            | Field::Folder
-            | Field::Repository { .. }
-            | Field::Base
-            | Field::Session
-            | Field::Advanced => None,
+            Field::Project | Field::Base | Field::Session | Field::Advanced => None,
         }
     }
 
@@ -174,11 +170,9 @@ impl StartPane {
     /// Has the half of the dialog in sight that `field` is in.
     fn scroll_to(&self, field: Field) {
         match field {
-            Field::Project
-            | Field::Folder
-            | Field::Repository { .. }
-            | Field::Base
-            | Field::StartFrom => self.scrolled.set_offset(point(px(0.), px(0.))),
+            Field::Project | Field::Base | Field::StartFrom => {
+                self.scrolled.set_offset(point(px(0.), px(0.)))
+            }
             Field::Session | Field::Command | Field::Advanced | Field::Name | Field::Branch => {
                 self.scrolled.scroll_to_bottom();
             }
@@ -223,6 +217,7 @@ impl StartPane {
                     .rounded(px(6.))
                     .cursor_pointer()
                     .hover(move |style| style.bg(gpui::white().opacity(0.06)).text_color(bright))
+                    .tooltip(|window, cx| Tooltip::new("Close  esc").build(window, cx))
                     .on_click(runs(run, StartCommand::Close))
                     .child(Icon::Cross.in_colour(theme.muted)),
             )

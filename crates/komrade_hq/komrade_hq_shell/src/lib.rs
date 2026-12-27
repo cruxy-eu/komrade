@@ -23,6 +23,7 @@
 //! | [`Binding`], [`bound_to`] | One key that works in a field alone, and the command a key runs there. |
 //! | [`Palette`], [`Page`], [`Offer`], [`PaletteView`] | The command palette, what it is open on, one line that a feature offers, and what the window shows of it. |
 //! | [`Toast`], [`ShownToast`] | What the window says for a while in a card over it, and one that is shown. |
+//! | [`by_path`], [`by_number`] | The order of paths and of names, in which `0.9` comes before `0.19`. |
 //! | [`words`] | What the window says of a stream, and how it writes a moment. |
 //!
 //! ```
@@ -40,6 +41,7 @@
 mod commands;
 mod keymap;
 mod names;
+mod order;
 mod palette;
 mod shell;
 mod toasts;
@@ -50,6 +52,7 @@ pub use commands::{
 };
 pub use keymap::{Binding, Focus, bound_to};
 pub use names::{ChangeRef, FilePath, PullRequestRef, RowId};
+pub use order::{by_number, by_path};
 pub use palette::{
     Mark, Offer, PALETTE_KEYS, Page, Palette, PaletteCommand, PaletteView, Symbol, Then,
 };

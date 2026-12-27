@@ -7,7 +7,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use komrade_hq_shell::{ChangeRef, Timestamp, UnreadCounts};
+use komrade_hq_shell::{ChangeRef, Timestamp, UnreadCounts, by_number, by_path};
 use komrade_kernel::{FolderName, ProjectName, SessionId};
 use komrade_review_api::{Attachment, Group, Inbox, PullRequest, ReadState, Row};
 use komrade_sessions_api::Session;
@@ -449,7 +449,12 @@ pub(crate) fn sections<'a>(
             items: vec![item],
         });
     }
-    sections.sort_by(|one, other| by_path(&one.heading.path, &other.heading.path));
+    sections.sort_by(|one, other| {
+        by_path(
+            one.heading.path.iter().map(String::as_str),
+            other.heading.path.iter().map(String::as_str),
+        )
+    });
     sections
 }
 
@@ -459,50 +464,6 @@ pub(crate) fn heading_of(group: &Group, item: &Row) -> HeadingId {
         group: group.id.clone(),
         path: item.folders.clone(),
     }
-}
-
-/// The order of two paths: folder by folder, a folder before what is in it.
-fn by_path(one: &[String], other: &[String]) -> Ordering {
-    one.iter()
-        .zip(other)
-        .map(|(one, other)| by_number(one, other))
-        .find(|order| order.is_ne())
-        .unwrap_or_else(|| one.len().cmp(&other.len()))
-}
-
-/// The order of two names in which a row of digits counts as the number it is: `0.9` comes before `0.19`.
-fn by_number(one: &str, other: &str) -> Ordering {
-    let (mut left, mut right) = (one, other);
-    loop {
-        let (Some(first), Some(second)) = (left.chars().next(), right.chars().next()) else {
-            // Names that differ only in zeros before a number are two names all the same.
-            return left.len().cmp(&right.len()).then_with(|| one.cmp(other));
-        };
-        let order = if first.is_ascii_digit() && second.is_ascii_digit() {
-            let (number, rest) = number_first(left);
-            let (its_number, its_rest) = number_first(right);
-            (left, right) = (rest, its_rest);
-            // The longer number is the larger one, however many digits it has.
-            let by_length = number.len().cmp(&its_number.len());
-            by_length.then_with(|| number.cmp(its_number))
-        } else {
-            left = &left[first.len_utf8()..];
-            right = &right[second.len_utf8()..];
-            first.cmp(&second)
-        };
-        if order.is_ne() {
-            return order;
-        }
-    }
-}
-
-/// The number that `text` starts with, without the zeros before it, and what comes after.
-fn number_first(text: &str) -> (&str, &str) {
-    let end = text
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(text.len());
-    let (number, rest) = text.split_at(end);
-    (number.trim_start_matches('0'), rest)
 }
 
 /// The newest moment first, and no moment last.
@@ -526,32 +487,4 @@ pub(crate) fn every_row(inbox: &Inbox) -> impl Iterator<Item = &Row> {
         .iter()
         .flat_map(|group| &group.rows)
         .flat_map(with_rows_under)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_are_ordered_by_the_numbers_in_them() {
-        let mut names = ["0.20", "0.9", "0.19-rc", "main", "0.19", "0.09", "10", "9"];
-        names.sort_by(|one, other| by_number(one, other));
-
-        assert_eq!(
-            names,
-            ["0.09", "0.9", "0.19", "0.19-rc", "0.20", "9", "10", "main"]
-        );
-    }
-
-    #[test]
-    fn a_folder_comes_before_what_is_in_it_and_before_the_next_one() {
-        let path = |written: &str| -> Vec<String> {
-            let names = written.split('/').filter(|name| !name.is_empty());
-            names.map(str::to_owned).collect()
-        };
-        let mut paths = ["0.20/fixes", "1", "0.20", "", "0.19"].map(path);
-        paths.sort_by(|one, other| by_path(one, other));
-
-        assert_eq!(paths, ["", "0.19", "0.20", "0.20/fixes", "1"].map(path));
-    }
 }
