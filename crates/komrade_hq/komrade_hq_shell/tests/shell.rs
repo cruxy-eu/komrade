@@ -2,8 +2,9 @@
 
 use komrade_hq_shell::{
     COMMANDS, ChangeRef, Connection, Focus, NEXT_KEY_WITHIN, Offer, Over, Page, PaletteCommand,
-    Panel, REFRESH_SHOWN_FOR, Refreshing, Refusal, Screen, Shell, ShellCommand, ShellEffect,
-    ShellInput, Stream, Symbol, Then, Timestamp, UnreadCounts, command_for,
+    Panel, REFRESH_SHOWN_FOR, REFRESH_WITHOUT_FORGE_SHOWN_FOR, Refreshing, Refusal, Screen, Shell,
+    ShellCommand, ShellEffect, ShellInput, Stream, Symbol, Then, Timestamp, UnreadCounts,
+    command_for,
 };
 
 fn morning() -> Timestamp {
@@ -198,7 +199,7 @@ fn a_refresh_asks_until_the_sources_say_how_current_they_are() {
         "a message that changes no source does not answer it"
     );
 
-    assert_eq!(shell.handle(ShellInput::SourcesChanged, morning()), []);
+    assert_eq!(shell.handle(ShellInput::RefreshAnswered, morning()), []);
     assert_eq!(shell.refreshing(morning()), Refreshing::Idle);
 }
 
@@ -216,12 +217,22 @@ fn a_refresh_that_the_sources_do_not_answer_stops_showing_after_a_while() {
 }
 
 #[test]
-fn a_window_that_comes_to_the_front_shows_its_refresh_as_a_key_does() {
+fn a_window_that_comes_to_the_front_refreshes_and_says_nothing_of_it() {
     let mut shell = live();
 
-    shell.handle(ShellInput::WindowActivated, morning());
+    assert_eq!(
+        shell.handle(ShellInput::WindowActivated, morning()),
+        [ShellEffect::Refresh(Stream::Inbox)]
+    );
+    assert_eq!(shell.refreshing(morning()), Refreshing::Idle);
 
-    assert_eq!(shell.refreshing(morning()), Refreshing::Asking);
+    shell.handle(REFRESH, morning());
+    shell.handle(ShellInput::WindowActivated, morning());
+    assert_eq!(
+        shell.refreshing(morning()),
+        Refreshing::Asking,
+        "the one that I asked for still waits"
+    );
 }
 
 #[test]
@@ -537,6 +548,24 @@ fn a_first_key_waits_a_moment_for_the_next_one_and_is_told_once() {
     shell.wait_after("g", morning());
     let too_late = in_time + chrono::TimeDelta::milliseconds(1);
     assert_eq!(shell.first_key(too_late), None);
+}
+
+#[test]
+fn a_refresh_that_asks_no_forge_shows_for_a_moment_only() {
+    let mut shell = live();
+    shell.handle(ShellInput::RefreshAsksNoForge, morning());
+    assert_eq!(shell.wakes_at(), None, "none was asked");
+
+    shell.handle(REFRESH, morning());
+    shell.handle(ShellInput::RefreshAsksNoForge, morning());
+    let over = morning() + REFRESH_WITHOUT_FORGE_SHOWN_FOR;
+    let just_before = over - chrono::TimeDelta::milliseconds(1);
+    assert_eq!(shell.refreshing(just_before), Refreshing::Asking);
+    assert_eq!(shell.refreshing(over), Refreshing::Idle);
+    assert_eq!(shell.wakes_at(), Some(over));
+
+    shell.handle(ShellInput::TimePassed, over);
+    assert_eq!(shell.wakes_at(), None);
 }
 
 #[test]

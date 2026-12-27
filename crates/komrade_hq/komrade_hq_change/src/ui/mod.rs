@@ -13,8 +13,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
-    App, IntoElement, Pixels, ScrollStrategy, UniformListScrollHandle, Window, div, point,
-    prelude::*,
+    AnyElement, App, IntoElement, Pixels, ScrollStrategy, UniformListScrollHandle, Window, div,
+    point, prelude::*,
 };
 use komrade_hq_shell::{ChangeRef, Connection, FilePath, RowId};
 use komrade_hq_theme::Theme;
@@ -49,6 +49,14 @@ impl Streams {
             .find(|(it, _)| it == change)
             .map_or(Connection::Connecting, |(_, connection)| *connection)
     }
+}
+
+/// What the window has in the main area while the list is hidden.
+pub struct WithoutTheList {
+    /// At the left of the head.
+    pub before: AnyElement,
+    /// Under the head: why what is shown is not live, when it is not.
+    pub notice: Option<AnyElement>,
 }
 
 /// What Changes shows.
@@ -148,9 +156,11 @@ impl ChangePane {
     }
 
     /// Changes: the head of the change I am at, and the diff under it, or a line that says why there is none.
-    /// `column` is how wide a column of the font of the code is, at the zoom I chose.
+    /// `column` is how wide a column of the font of the code is, at the zoom I chose, and `without_the_list` is there while the
+    /// list is hidden.
     pub fn change(
         &mut self,
+        without_the_list: Option<WithoutTheList>,
         shown: Shown<'_>,
         column: Pixels,
         theme: &Theme,
@@ -162,6 +172,10 @@ impl ChangePane {
             streams,
             files,
         } = shown;
+        let (before, notice) = match without_the_list {
+            Some(WithoutTheList { before, notice }) => (Some(before), notice),
+            None => (None, None),
+        };
         self.show(view);
         self.paint(view, theme);
         let stream = head.map_or(Connection::Connecting, |head| streams.of(&head.change));
@@ -212,7 +226,8 @@ impl ChangePane {
             .min_w_0()
             .flex()
             .flex_col()
-            .child(head::head(head, view, files, theme, run))
+            .child(head::head(before, head, view, files, theme, run))
+            .children(notice)
             .child(body)
     }
 

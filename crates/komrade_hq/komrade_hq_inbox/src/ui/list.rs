@@ -3,7 +3,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, Div, FontWeight, Hsla, IntoElement, Stateful, Svg, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Div, FontWeight, Hsla, IntoElement, Stateful, Svg, Window, div,
+    prelude::*, px,
 };
 use gpui_component::input::{Enter, Escape, Input, MoveDown};
 use komrade_hq_shell::{Connection, Focus, Timestamp};
@@ -30,21 +31,25 @@ pub(super) const ROW_HEIGHT: f32 = 34.;
 
 pub(super) fn list(
     pane: &InboxPane,
+    top: AnyElement,
     inbox: &InboxView,
     around: Around<'_>,
     width: f32,
     theme: &Theme,
     run: &Run,
 ) -> impl IntoElement + use<> {
-    let moment = |at: Timestamp| komrade_hq_shell::words::moment(at, around.now, around.zone);
-    let notice = around.socket.and_then(|socket| {
-        komrade_hq_shell::words::notice(
-            around.connection,
-            around.as_of.map(moment).as_deref(),
-            &socket.display().to_string(),
-        )
-    });
     let rows = tiles::tiles(&pane.rows, inbox, around.now, theme, run);
+    let notice = notice(around, theme);
+    // The notice says it of the daemon, which has the sessions too.
+    let sessions_missing = match notice {
+        Some(_) => None,
+        None => words::sessions_missing(
+            around.sessions,
+            around.sessions_as_of,
+            around.now,
+            around.zone,
+        ),
+    };
     div()
         .relative()
         .w(px(width))
@@ -54,14 +59,18 @@ pub(super) fn list(
         .bg(theme.panel)
         .border_r_1()
         .border_color(theme.line)
+        .child(top)
         .child(search(pane, inbox, around.focus, theme, run))
         .child(views(inbox, theme, run))
-        .children(notice.map(|notice| self::notice(notice, around.connection, theme)))
+        .children(notice)
         .child(match inbox.empty {
             None => rows.into_any_element(),
             Some(Empty::NoRows) => {
-                nothing("No workspace is known", "The sources below say why.", theme)
-                    .into_any_element()
+                let under = match inbox.sources.is_empty() {
+                    true => "",
+                    false => "The sources below say why.",
+                };
+                nothing("No workspace is known", under, theme).into_any_element()
             }
             // The selected tile is under it, when there is one.
             Some(empty @ (Empty::NothingHere | Empty::NoneKept | Empty::NothingNeedsMe)) => div()
@@ -82,7 +91,7 @@ pub(super) fn list(
                 .child(rows)
                 .into_any_element(),
         })
-        .child(sources(inbox, around, theme))
+        .children(last_lines(inbox, sessions_missing, around, theme))
 }
 
 /// The two views of the list, every workspace and what needs me.
@@ -185,7 +194,7 @@ fn search(
     let (escape, enter, down) = (leave("escape"), leave("enter"), leave("down"));
     div()
         .h(px(34.))
-        .mt(px(8.))
+        .mt(px(4.))
         .mx(px(8.))
         .flex_none()
         .flex()
@@ -206,15 +215,22 @@ fn search(
         )
 }
 
-/// What stands above an inbox that is not live.
-fn notice(notice: String, connection: Connection, theme: &Theme) -> impl IntoElement {
-    let (colour, soft) = match connection {
+/// Why the inbox is not live, and how old it is, or nothing while it is. It stands above the cards, or in the main area
+/// while the list is hidden.
+pub fn notice(around: Around<'_>, theme: &Theme) -> Option<AnyElement> {
+    let moment = |at: Timestamp| komrade_hq_shell::words::moment(at, around.now, around.zone);
+    let notice = komrade_hq_shell::words::notice(
+        around.connection,
+        around.as_of.map(moment).as_deref(),
+        &around.socket?.display().to_string(),
+    )?;
+    let (colour, soft) = match around.connection {
         Connection::Live | Connection::Connecting => (theme.orange, theme.orange_soft),
         Connection::NoDaemon | Connection::NotServed | Connection::NotKnown => {
             (theme.red, theme.red_soft)
         }
     };
-    div()
+    let notice = div()
         .flex_none()
         .px(px(12.))
         .py(px(8.))
@@ -223,7 +239,8 @@ fn notice(notice: String, connection: Connection, theme: &Theme) -> impl IntoEle
         .bg(soft)
         .text_size(theme.small_size)
         .text_color(colour)
-        .child(notice)
+        .child(notice);
+    Some(notice.into_any_element())
 }
 
 /// The icon that says what a row is, or none for a row with nothing to say it by.
@@ -248,10 +265,15 @@ pub(super) fn checks_icon(mark: ChecksMark, colour: Hsla) -> Svg {
     icon.in_colour(colour)
 }
 
-/// Where the list was learned from, each source with how current it is, and the sessions that are on no tile.
-fn sources(inbox: &InboxView, around: Around<'_>, theme: &Theme) -> impl IntoElement + use<> {
+/// What stands below the list, or nothing: each source that is not current, why no session is shown, and the sessions
+/// that are on no tile.
+fn last_lines(
+    inbox: &InboxView,
+    missing: Option<String>,
+    around: Around<'_>,
+    theme: &Theme,
+) -> Option<impl IntoElement + use<>> {
     let Around { now, zone, .. } = around;
-    let missing = words::sessions_missing(around.sessions, around.sessions_as_of, now, zone);
     let is_waiting = around.sessions == Connection::Connecting && around.sessions_as_of.is_none();
     let missing_colour = if is_waiting {
         theme.faint
@@ -259,7 +281,10 @@ fn sources(inbox: &InboxView, around: Around<'_>, theme: &Theme) -> impl IntoEle
         theme.orange
     };
     let in_no_row = words::sessions_in_no_row(&inbox.sessions_in_no_row);
-    div()
+    if inbox.sources.is_empty() && missing.is_none() && in_no_row.is_none() {
+        return None;
+    }
+    let lines = div()
         .flex_none()
         .flex()
         .flex_col()
@@ -280,5 +305,6 @@ fn sources(inbox: &InboxView, around: Around<'_>, theme: &Theme) -> impl IntoEle
                 .child(words::source(source, now, zone))
         }))
         .children(missing.map(|missing| div().truncate().text_color(missing_colour).child(missing)))
-        .children(in_no_row.map(|line| div().truncate().text_color(theme.faint).child(line)))
+        .children(in_no_row.map(|line| div().truncate().text_color(theme.faint).child(line)));
+    Some(lines)
 }

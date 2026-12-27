@@ -10,7 +10,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use chrono::FixedOffset;
-use gpui::{App, AppContext, Entity, Focusable, IntoElement, ScrollHandle, Window};
+use gpui::{AnyElement, App, AppContext, Entity, Focusable, IntoElement, ScrollHandle, Window};
 use gpui_component::input::{InputEvent, InputState};
 use komrade_hq_shell::{Connection, Focus, Timestamp};
 use komrade_hq_theme::Theme;
@@ -18,7 +18,7 @@ use komrade_hq_theme::Theme;
 use crate::state::InboxCommand;
 use crate::view::InboxView;
 
-pub use list::WIDTH;
+pub use list::{WIDTH, notice};
 pub use tiles::{BeforeACommand, InSight};
 
 /// What a click or a key of the view does: it runs a command of the inbox.
@@ -132,15 +132,16 @@ impl InboxPane {
         tiles::show_the_selected(&self.rows, view);
     }
 
-    /// The list, `width` wide.
+    /// The list, `width` wide, with `top` as its head, which is the window's.
     pub fn list(
         &self,
+        top: AnyElement,
         view: &InboxView,
         around: Around<'_>,
         width: f32,
         theme: &Theme,
         run: &Run,
     ) -> impl IntoElement + use<> {
-        list::list(self, view, around, width, theme, run)
+        list::list(self, top, view, around, width, theme, run)
     }
 }

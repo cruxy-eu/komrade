@@ -21,6 +21,7 @@ use crate::arrange::{
     self, Attached, ChangedIn, DisplayOptions, Filter, Folding, HeadingId, Listing, Sessions, Show,
     Within,
 };
+use crate::asked::{Asked, asked, is_answer};
 use crate::commands::{self, COMMANDS};
 use crate::offers;
 use crate::tiles;
@@ -152,8 +153,9 @@ pub enum InboxEvent {
     /// A line of Display options is another value: the app keeps them, and follows review with the head that
     /// counts.
     DisplayOptionsChanged(DisplayOptions),
-    /// Review said how current its sources are now: one of them answered, or another one is listed.
-    SourcesChanged,
+    /// Review said how current its sources are now, which answers a refresh: GitHub did when a refresh asks it, and any
+    /// source otherwise.
+    RefreshAnswered,
     /// I chose to open this session, the session of the selected row, in my terminal.
     SessionChosen(SessionId),
     /// Open the palette on this page of the inbox, with `query` typed in it.
@@ -312,8 +314,8 @@ impl InboxState {
             InboxInput::Review(message) => {
                 let sources = self.inbox.sources.clone();
                 self.following_the_selected_row(now, |inbox| inbox.take(message));
-                if self.inbox.sources != sources {
-                    events.push(InboxEvent::SourcesChanged);
+                if is_answer(&sources, &self.inbox.sources, now) {
+                    events.push(InboxEvent::RefreshAnswered);
                 }
             }
             // A search reads the sessions too.
@@ -380,6 +382,11 @@ impl InboxState {
             events.push(InboxEvent::Selected(selected));
         }
         events
+    }
+
+    /// Whom a refresh at `now` asks, or nothing when it asks no source.
+    pub fn asked(&self, now: Timestamp) -> Option<Asked> {
+        asked(&self.inbox.sources, now)
     }
 
     /// What the window shows of the inbox now.

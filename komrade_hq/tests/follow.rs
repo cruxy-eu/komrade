@@ -22,8 +22,8 @@ use komrade_hq_shell::{Connection, Toast, ToastTone};
 use komrade_hq_start::{ButtonView, Field, FormView, StartCommand, StartView};
 use komrade_kernel::Repository;
 use komrade_review::{
-    BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FetchSource,
-    ForgeHost, PullRequestNumber, PullRequestSummary, SourceId, Timestamp,
+    BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FeedError,
+    FetchSource, ForgeHost, PullRequestNumber, PullRequestSummary, SourceId, Timestamp,
 };
 use komrade_review_client::SourceStatus;
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
@@ -298,17 +298,14 @@ async fn the_app_shows_each_change_that_the_stream_brings() {
     server.stop().await;
 }
 
-/// When the forge of the inbox last said something, as the window shows it.
-fn forge_as_of(view: &View) -> Option<Timestamp> {
+/// How current the forge of the inbox is, when the window names it: over an inbox with a row, one that is current is
+/// not named.
+fn forge_named<'a>(view: &View<'a>) -> Option<&'a SourceStatus> {
     let forge = forge().to_string();
-    view.inbox
-        .sources
-        .iter()
+    let mut sources = view.inbox.sources.iter();
+    sources
         .find(|source| source.id == forge)
-        .and_then(|source| match source.status {
-            SourceStatus::Current { at } => Some(at),
-            SourceStatus::Waiting | SourceStatus::Old { .. } => None,
-        })
+        .map(|source| &source.status)
 }
 
 #[tokio::test]
@@ -319,18 +316,26 @@ async fn a_window_that_comes_to_the_front_makes_review_ask_its_forge_again() {
     let feed = MemoryFeed::new(forge(), [pull_request()]);
     let server = serve(&socket, FIRST_RUN, &rows, &feed);
     let mut app = App::open(&socket);
-    let number = |view: &View| {
+    let shows_the_pull_request = |view: &View| {
         let mut tiles = view.inbox.groups.iter().flat_map(|it| it.tiles());
-        tiles.find_map(|tile| tile.lines.first()?.number.clone())
+        let number = tiles.find_map(|tile| tile.lines.first()?.number.clone());
+        number == Some(format!("#{NUMBER}"))
     };
-    let view = app
-        .until(|view| number(view) == Some(format!("#{NUMBER}")) && forge_as_of(view).is_some())
+    app.until(|view| shows_the_pull_request(view) && forge_named(view).is_none())
         .await;
-    let answered_first = forge_as_of(&view);
+    // The forge is asked once more when the change of the selected row is looked at. From then on only the window has
+    // it asked, so nothing else can answer after it failed.
+    until_the_forge_looks_at(&feed, 1).await;
+    feed.fail(FeedError::Unreachable {
+        reason: "the network is down".to_owned(),
+    });
+    app.until(|view| matches!(forge_named(view), Some(SourceStatus::Old { .. })))
+        .await;
 
     app.take(Input::WindowActivated, nine());
 
-    app.until(|view| forge_as_of(view) > answered_first).await;
+    app.until(|view| shows_the_pull_request(view) && forge_named(view).is_none())
+        .await;
     server.stop().await;
 }
 

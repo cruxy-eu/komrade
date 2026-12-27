@@ -11,7 +11,7 @@
 //! | [`ShellInput`], [`ShellEffect`] | What reaches that state, and what the app does for it. |
 //! | [`ShellCommand`], [`COMMANDS`] | What I do that no feature runs, such as a refresh, with its names and its keys. |
 //! | [`Over`], [`Panel`] | What is open over the window, the palette, the list of every key or the one of the factories, and whether a part of the window is drawn. |
-//! | [`Refreshing`], [`REFRESH_SHOWN_FOR`] | Whether a refresh that was asked waits for the sources, and how long it shows so at most. |
+//! | [`Refreshing`], [`REFRESH_SHOWN_FOR`], [`REFRESH_WITHOUT_FORGE_SHOWN_FOR`] | Whether a refresh that I asked for waits for the sources, and how long it shows so at most, also when it asks no forge. |
 //! | [`Screen`] | A screen of the app. There is one. |
 //! | [`UnreadCounts`] | Which head of a change counts as unread, which the streams of review are followed with. |
 //! | [`SelectedBy`] | Whether I selected a row or the selection came to it by itself. |
@@ -57,9 +57,9 @@ pub use palette::{
     Mark, Offer, PALETTE_KEYS, Page, Palette, PaletteCommand, PaletteView, Symbol, Then,
 };
 pub use shell::{
-    COMMANDS, Connection, NEXT_KEY_WITHIN, Over, Panel, REFRESH_SHOWN_FOR, Refreshing, Refusal,
-    Screen, SelectedBy, Shell, ShellCommand, ShellEffect, ShellInput, Stream, Timestamp,
-    UnreadCounts,
+    COMMANDS, Connection, NEXT_KEY_WITHIN, Over, Panel, REFRESH_SHOWN_FOR,
+    REFRESH_WITHOUT_FORGE_SHOWN_FOR, Refreshing, Refusal, Screen, SelectedBy, Shell, ShellCommand,
+    ShellEffect, ShellInput, Stream, Timestamp, UnreadCounts,
 };
 pub use toasts::{
     CopyButton, ShownToast, TOASTS_IN_SIGHT, Toast, ToastCommand, ToastId, ToastSubject, ToastTone,

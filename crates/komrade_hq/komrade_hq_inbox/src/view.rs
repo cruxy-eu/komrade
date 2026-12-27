@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 
 use komrade_hq_shell::{ChangeRef, RowId, Timestamp};
 use komrade_kernel::SessionId;
-use komrade_review_api::{Adoption, Attachment, Checks, Group, ReadState, Row, Source};
+use komrade_review_api::{
+    Adoption, Attachment, Checks, Group, Inbox, ReadState, Row, Source, SourceStatus,
+};
 use komrade_sessions_api::{Session, TerminalState};
 
 use crate::adopting::Adoptions;
@@ -46,7 +48,7 @@ pub struct InboxView {
     /// Why no group is listed, when none is. That nothing needs me is also said over the selected item, which `Inbox`
     /// lists all the same.
     pub empty: Option<Empty>,
-    /// Where the inbox was learned from, each with how current it is.
+    /// The sources of the inbox that are not current, or every one while the inbox has no row: they say why.
     pub sources: Vec<Source>,
     /// The sessions of the machine that no row names, by their terminals. They are said below the list, so none of
     /// its tiles moves when one starts.
@@ -348,7 +350,7 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
         }),
         groups,
         empty,
-        sources: inbox.inbox().sources.clone(),
+        sources: sources_to_name(inbox.inbox(), empty),
         sessions_in_no_row: inbox.sessions_in_no_row(),
     };
     let selected = selected.map(|Selected { row, tile, .. }| SelectedRow {
@@ -511,6 +513,14 @@ pub(crate) fn group_of_the_key(groups: &[GroupView]) -> Option<&GroupView> {
                 .find(|group| group.tiles().any(|tile| tile.selected))
         })
         .or_else(|| with_a_line.next())
+}
+
+/// The sources of `inbox` that the list names.
+fn sources_to_name(inbox: &Inbox, empty: Option<Empty>) -> Vec<Source> {
+    let is_named = |source: &&Source| {
+        empty == Some(Empty::NoRows) || !matches!(source.status, SourceStatus::Current { .. })
+    };
+    inbox.sources.iter().filter(is_named).cloned().collect()
 }
 
 /// The selected row, and its tile.

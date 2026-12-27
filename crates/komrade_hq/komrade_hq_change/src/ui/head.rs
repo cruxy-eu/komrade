@@ -2,8 +2,8 @@
 
 use std::rc::Rc;
 
-use gpui::{Div, FontWeight, IntoElement, Stateful, div, prelude::*, px};
-use gpui_component::tooltip::Tooltip;
+use gpui::{AnyElement, Div, FontWeight, IntoElement, Stateful, div, prelude::*, px};
+use komrade_hq_theme::bits::{HEAD_HEIGHT, icon_button};
 use komrade_hq_theme::{Icon, Theme};
 use komrade_review_diff::Layout;
 
@@ -14,12 +14,10 @@ use crate::state::ChangeCommand;
 use crate::view::{About, ChangeHead, ChangeView, ChecksMark, Code};
 use crate::words;
 
-/// The height of the head of the change I am at, and of the files at the side: they stand next to each other.
-pub(super) const HEIGHT: f32 = 46.;
-
 /// The head of the change I am at, over the code, with the switch between one column and two while there is code, and
-/// the button that brings the files back while they are hidden.
+/// the button that brings the files back while they are hidden. `before` is what the window has at its left.
 pub(super) fn head(
+    before: Option<AnyElement>,
     head: Option<&ChangeHead>,
     view: &ChangeView,
     files: FileTree,
@@ -35,17 +33,21 @@ pub(super) fn head(
         _ => None,
     };
     div()
-        .h(px(HEIGHT))
+        .h(px(HEAD_HEIGHT))
         .flex_none()
         .flex()
         .items_center()
         .justify_between()
         .gap(px(10.))
-        .pl(px(16.))
+        .pl(px(if before.is_some() { 0. } else { 16. }))
         .pr(px(10.))
         .child(
             div()
                 .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .children(before)
                 .children(head.map(|head| named(head, theme))),
         )
         .child(
@@ -119,6 +121,8 @@ fn other_layout(layout: Layout, theme: &Theme, run: &Run) -> Stateful<Div> {
     let run = Rc::clone(run);
     div()
         .id("lay-out")
+        // A press on it does not move the window.
+        .occlude()
         .flex_none()
         .px(px(6.))
         .py(px(4.))
@@ -136,17 +140,6 @@ pub(super) fn files_button(files: FileTree, theme: &Theme, run: &Run) -> Statefu
         FileTree::Hidden => "Show the files  ⌥F",
     };
     let run = Rc::clone(run);
-    div()
-        .id("files-at-the-side")
-        .flex()
-        .flex_none()
-        .size(px(28.))
-        .items_center()
-        .justify_center()
-        .rounded(px(7.))
-        .cursor_pointer()
-        .hover(|it| it.bg(theme.raised))
-        .tooltip(move |window, cx| Tooltip::new(says).build(window, cx))
+    icon_button("files-at-the-side", Icon::Files, says, theme)
         .on_click(move |_, window, cx| run(ChangeCommand::ToggleFileTree, window, cx))
-        .child(Icon::Files.in_colour(theme.muted))
 }

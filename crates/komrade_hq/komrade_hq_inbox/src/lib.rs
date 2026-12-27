@@ -48,6 +48,7 @@ mod adding;
 mod adopting;
 mod apart;
 mod arrange;
+mod asked;
 mod commands;
 pub mod fixtures;
 mod offers;
@@ -62,6 +63,7 @@ pub mod ui;
 pub use adding::AdditionOutcome;
 pub use adopting::AdoptionOutcome;
 pub use arrange::{ChangedIn, DisplayOptions, Filter, Folding, HeadingId, Show, Waiting, Within};
+pub use asked::Asked;
 pub use commands::{COMMANDS, FIELD_KEYS};
 pub use state::{
     InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, LEFT_OUT, SelectedRow,

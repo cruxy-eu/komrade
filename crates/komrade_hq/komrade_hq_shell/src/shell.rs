@@ -123,7 +123,7 @@ pub enum Over {
     Dialog,
 }
 
-/// Whether review is asking its sources because the window asked it to.
+/// Whether review is asking its sources because I asked it to, by a key or the palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refreshing {
     /// Nothing was asked, or the sources said how current they are since.
@@ -189,6 +189,10 @@ pub const NEXT_KEY_WITHIN: chrono::TimeDelta = chrono::TimeDelta::milliseconds(1
 /// A forge that fails as it failed before changes nothing on the stream, so the window cannot tell it answered.
 pub const REFRESH_SHOWN_FOR: chrono::TimeDelta = chrono::TimeDelta::seconds(15);
 
+/// How long a refresh that asks no forge shows as asking: long enough to read, since nothing is waited for.
+pub const REFRESH_WITHOUT_FORGE_SHOWN_FOR: chrono::TimeDelta =
+    chrono::TimeDelta::milliseconds(1600);
+
 /// What reaches the shell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShellInput {
@@ -204,8 +208,10 @@ pub enum ShellInput {
     Unsay(ToastSubject),
     /// The moment came that [`Shell::wakes_at`] named.
     TimePassed,
-    /// The sources of the inbox said how current they are: a refresh that was asked is answered.
-    SourcesChanged,
+    /// The refresh that I just asked for asks no forge, so it shows for [`REFRESH_WITHOUT_FORGE_SHOWN_FOR`] at most.
+    RefreshAsksNoForge,
+    /// The sources that a refresh asks said how current they are: one that I asked for is answered.
+    RefreshAnswered,
     /// A stream brought a message.
     Heard(Stream),
     /// A stream did not open. The app tries again, and says so each time.
@@ -270,8 +276,8 @@ pub struct Shell {
     looking: Vec<(ChangeRef, Followed)>,
     /// The head that the streams are followed with.
     counting: UnreadCounts,
-    /// When a refresh was asked that the sources did not answer yet.
-    refresh_asked: Option<Timestamp>,
+    /// Until when a refresh that I asked for shows as asking, while the sources did not answer it.
+    refresh_shown_until: Option<Timestamp>,
     toasts: Toasts,
 }
 
@@ -309,7 +315,7 @@ impl Shell {
             fleet: OPENING,
             looking: Vec::new(),
             counting: UnreadCounts::default(),
-            refresh_asked: None,
+            refresh_shown_until: None,
             toasts: Toasts::default(),
         }
     }
@@ -325,8 +331,7 @@ impl Shell {
     /// Takes in one input at the moment `now`, and returns what the app has to do.
     pub fn handle(&mut self, input: ShellInput, now: Timestamp) -> Vec<ShellEffect> {
         self.toasts.pass(now);
-        self.refresh_asked
-            .take_if(|asked| now - *asked >= REFRESH_SHOWN_FOR);
+        self.refresh_shown_until.take_if(|until| now >= *until);
         match input {
             ShellInput::TimePassed => Vec::new(),
             ShellInput::Say(toast) => {
@@ -392,11 +397,22 @@ impl Shell {
                 ShellEffect::Follow(Stream::Sessions),
                 ShellEffect::Follow(Stream::Fleet),
             ],
-            ShellInput::WindowActivated | ShellInput::Command(ShellCommand::Refresh) => {
-                self.refresh(now)
+            // I did not ask for this one, so nothing says that it waits.
+            ShellInput::WindowActivated => self.refresh(),
+            ShellInput::Command(ShellCommand::Refresh) => {
+                let asked = self.refresh();
+                if !asked.is_empty() {
+                    self.refresh_shown_until = Some(now + REFRESH_SHOWN_FOR);
+                }
+                asked
             }
-            ShellInput::SourcesChanged => {
-                self.refresh_asked = None;
+            ShellInput::RefreshAsksNoForge => {
+                let until = now + REFRESH_WITHOUT_FORGE_SHOWN_FOR;
+                self.refresh_shown_until = self.refresh_shown_until.map(|it| it.min(until));
+                Vec::new()
+            }
+            ShellInput::RefreshAnswered => {
+                self.refresh_shown_until = None;
                 Vec::new()
             }
             ShellInput::Heard(stream) => {
@@ -408,7 +424,7 @@ impl Shell {
             }
             ShellInput::Refused { stream, refusal } => {
                 if stream == Stream::Inbox {
-                    self.refresh_asked = None;
+                    self.refresh_shown_until = None;
                 }
                 if let Some(followed) = self.followed_mut(&stream) {
                     followed.connection = match refusal {
@@ -420,7 +436,7 @@ impl Shell {
                 Vec::new()
             }
             ShellInput::Ended(Stream::Inbox) => {
-                self.refresh_asked = None;
+                self.refresh_shown_until = None;
                 self.inbox.connection = Connection::Connecting;
                 vec![ShellEffect::Follow(Stream::Inbox)]
             }
@@ -575,12 +591,9 @@ impl Shell {
     }
 
     /// Asks review to refresh while the inbox is live.
-    fn refresh(&mut self, now: Timestamp) -> Vec<ShellEffect> {
+    fn refresh(&self) -> Vec<ShellEffect> {
         match self.inbox.connection {
-            Connection::Live => {
-                self.refresh_asked = Some(now);
-                vec![ShellEffect::Refresh(Stream::Inbox)]
-            }
+            Connection::Live => vec![ShellEffect::Refresh(Stream::Inbox)],
             // A stream that opens makes its daemon ask by itself.
             Connection::Connecting
             | Connection::NoDaemon
@@ -589,11 +602,12 @@ impl Shell {
         }
     }
 
-    /// Whether a refresh that was asked is still waiting for the sources at `now`.
-    /// One shows as asking for [`REFRESH_SHOWN_FOR`] at most.
+    /// Whether a refresh that I asked for is still waiting for the sources at `now`.
+    /// One shows as asking for [`REFRESH_SHOWN_FOR`] at most, and for [`REFRESH_WITHOUT_FORGE_SHOWN_FOR`] when it asks
+    /// no forge.
     pub fn refreshing(&self, now: Timestamp) -> Refreshing {
-        match self.refresh_asked {
-            Some(asked) if now - asked < REFRESH_SHOWN_FOR => Refreshing::Asking,
+        match self.refresh_shown_until {
+            Some(until) if now < until => Refreshing::Asking,
             Some(_) | None => Refreshing::Idle,
         }
     }
@@ -605,8 +619,8 @@ impl Shell {
 
     /// When the shell has to be told that [time passed](ShellInput::TimePassed), if it has to.
     pub fn wakes_at(&self) -> Option<Timestamp> {
-        let refresh = self.refresh_asked.map(|asked| asked + REFRESH_SHOWN_FOR);
-        self.toasts.next_goes_at().into_iter().chain(refresh).min()
+        let toast = self.toasts.next_goes_at();
+        toast.into_iter().chain(self.refresh_shown_until).min()
     }
 
     /// What `key` does with the toasts when nothing else wants it: `escape` dismisses the newest, while the keys are

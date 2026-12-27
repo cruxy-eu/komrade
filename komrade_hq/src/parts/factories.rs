@@ -1,15 +1,14 @@
-//! The switch of factories in the title bar, and the list that drops from it.
+//! The switch of factories at the top of the list, and the list that drops from it.
 
 use std::rc::Rc;
 
 use gpui::{App, FontWeight, IntoElement, Window, deferred, div, prelude::*, px, rgba};
 use gpui_component::tooltip::Tooltip;
 use komrade_hq_shell::ShellCommand;
-use komrade_hq_theme::bits::letter_mark;
+use komrade_hq_theme::bits::{HEAD_HEIGHT, letter_mark};
 use komrade_hq_theme::{Icon, Theme};
 
 use super::over::OnClick;
-use super::titlebar::HEIGHT;
 use crate::factories::{FactoriesCommand, FactoryLine, SwitchView, called};
 
 /// Where the list starts, a little left of the switch, and how wide it is.
@@ -33,6 +32,8 @@ pub(crate) fn switch(view: &SwitchView, theme: &Theme, run: &OnShell) -> impl In
     let name = called(view.chosen.as_ref()).to_owned();
     div()
         .id("switch-factory")
+        // A press on it does not move the window.
+        .occlude()
         .min_w_0()
         .flex()
         .items_center()
@@ -46,11 +47,6 @@ pub(crate) fn switch(view: &SwitchView, theme: &Theme, run: &OnShell) -> impl In
         .cursor_pointer()
         .hover(|it| it.bg(rgba(0xffffff12)))
         .tooltip(|window, cx| Tooltip::new("Switch factory").build(window, cx))
-        // The title bar would move the window with it.
-        .on_any_mouse_down(|_, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-        })
         .on_click(move |_, window, cx| run(ShellCommand::ToggleFactories, window, cx))
         .child(div().min_w_0().truncate().child(name))
         .child(Icon::ChevronDown.in_colour(theme.text))
@@ -78,7 +74,7 @@ pub(crate) fn factories(
         .occlude()
         .absolute()
         .left(px(LIST_LEFT))
-        .top(px(HEIGHT - 2.))
+        .top(px(HEAD_HEIGHT - 2.))
         .w(px(LIST_WIDTH))
         .p(px(6.))
         .rounded(px(11.))

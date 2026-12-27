@@ -63,6 +63,7 @@ mod app {
 
     use crate::follow::{self, FollowConfiguration, FollowError};
     use crate::hq::fixtures::{Adopting, Creating};
+    use crate::parts::top::LIGHTS;
     use crate::window::{Feed, HqWindow, KeptIn};
 
     /// Where the window gets its inbox from.
@@ -141,7 +142,8 @@ mod app {
         };
         if let Some(titlebar) = &mut options.titlebar {
             titlebar.title = Some("komrade HQ".into());
-            titlebar.traffic_light_position = Some(point(px(14.), px(12.)));
+            let (left, top) = LIGHTS;
+            titlebar.traffic_light_position = Some(point(px(left), px(top)));
         }
         let opened = cx.open_window(options, |window, cx| {
             let view = cx.new(|cx| HqWindow::new(feed, kept, window, cx));
