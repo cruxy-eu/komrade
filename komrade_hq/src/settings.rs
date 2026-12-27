@@ -13,27 +13,42 @@
 //! file_tree = "hidden"
 //! files = "all-files"
 //! zoom = 110
+//!
+//! [start]
+//! first_session = "command"
+//! command = "npm run dev"
+//!
+//! [[start.repositories]]
+//! factory = "platform"
+//! folders = ["0.19"]
+//! take = ["github.com/acme/gizmos"]
 //! ```
 //!
 //! A line that is missing has its default, so a file of an earlier build reads. A file with no version is of a build that
 //! wrote every line when I changed one, and in which "Changed in" started on the last week: that value was not chosen in it.
 
+use std::collections::BTreeSet;
+
 use exn::ResultExt;
 use komrade_hq_change::{ChangeOptions, CodeZoom, DiffScope, FileTree};
 use komrade_hq_inbox::{ChangedIn, DisplayOptions, Show};
 use komrade_hq_shell::UnreadCounts;
+use komrade_hq_start::{FirstSession, StartPreferences, WorkPlace};
+use komrade_kernel::{FactoryName, FolderName, Repository};
 use serde::{Deserialize, Serialize};
 
 /// The version of the file that this build writes.
 const VERSION: u32 = 2;
 
 /// Every setting of the app that it keeps.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Settings {
     /// The lines of Display options.
     pub display: DisplayOptions,
     /// How the files of a change are shown: with the file tree or without, one file or every file.
     pub change: ChangeOptions,
+    /// What the dialog that starts work starts with: what I chose for the last workspace that I made.
+    pub start: StartPreferences,
 }
 
 /// Why the settings were not read or written.
@@ -87,6 +102,7 @@ impl Settings {
                 zoom: CodeZoom::try_from(kept.change.zoom)
                     .or_raise(|| SettingsError::Unreadable)?,
             },
+            start: kept.start.into(),
         })
     }
 
@@ -125,6 +141,7 @@ impl Settings {
                 },
                 zoom: self.change.zoom.percent(),
             },
+            start: KeptStart::from(&self.start),
         };
         toml::to_string(&kept).or_raise(|| SettingsError::Unwritable)
     }
@@ -138,6 +155,7 @@ struct Kept {
     version: Option<u32>,
     display: KeptDisplay,
     change: KeptChange,
+    start: KeptStart,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -165,6 +183,76 @@ impl Default for KeptChange {
             zoom: CodeZoom::ACTUAL.percent(),
         }
     }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct KeptStart {
+    first_session: KeptFirstSession,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    command: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    repositories: Vec<KeptRepositories>,
+}
+
+/// The repositories that a new workspace takes in one place.
+#[derive(Serialize, Deserialize)]
+struct KeptRepositories {
+    factory: FactoryName,
+    #[serde(default)]
+    folders: Vec<FolderName>,
+    take: BTreeSet<Repository>,
+}
+
+impl From<KeptStart> for StartPreferences {
+    fn from(kept: KeptStart) -> Self {
+        let repositories = kept.repositories.into_iter().map(|it| {
+            let place = WorkPlace {
+                factory: it.factory,
+                folders: it.folders,
+            };
+            (place, it.take)
+        });
+        Self {
+            session: match kept.first_session {
+                KeptFirstSession::Shell => FirstSession::Shell,
+                KeptFirstSession::Command => FirstSession::Command,
+                KeptFirstSession::None => FirstSession::None,
+            },
+            command: kept.command,
+            repositories: repositories.collect(),
+        }
+    }
+}
+
+impl From<&StartPreferences> for KeptStart {
+    fn from(preferences: &StartPreferences) -> Self {
+        let repositories = preferences.repositories.iter();
+        Self {
+            first_session: match preferences.session {
+                FirstSession::Shell => KeptFirstSession::Shell,
+                FirstSession::Command => KeptFirstSession::Command,
+                FirstSession::None => KeptFirstSession::None,
+            },
+            command: preferences.command.clone(),
+            repositories: repositories
+                .map(|(place, take)| KeptRepositories {
+                    factory: place.factory.clone(),
+                    folders: place.folders.clone(),
+                    take: take.clone(),
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptFirstSession {
+    #[default]
+    Shell,
+    Command,
+    None,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -225,6 +313,18 @@ mod tests {
                 scope: DiffScope::AllFiles,
                 zoom: CodeZoom::try_from(ZOOMED).unwrap(),
             },
+            start: StartPreferences {
+                session: FirstSession::None,
+                command: "npm run dev".to_owned(),
+                repositories: [(
+                    WorkPlace {
+                        factory: "platform".parse().unwrap(),
+                        folders: vec!["0.19".parse().unwrap()],
+                    },
+                    ["example.com/acme/gizmos".parse().unwrap()].into(),
+                )]
+                .into(),
+            },
         }
     }
 
@@ -240,7 +340,10 @@ mod tests {
         assert_eq!(
             text,
             "version = 2\n\n[display]\nchanged_in = \"last-month\"\nunread_counts = \"here\"\nshow = \"with-pull-request\"\n\n\
-             [change]\nfile_tree = \"hidden\"\nfiles = \"all-files\"\nzoom = 125\n"
+             [change]\nfile_tree = \"hidden\"\nfiles = \"all-files\"\nzoom = 125\n\n\
+             [start]\nfirst_session = \"none\"\ncommand = \"npm run dev\"\n\n\
+             [[start.repositories]]\nfactory = \"platform\"\nfolders = [\"0.19\"]\n\
+             take = [\"example.com/acme/gizmos\"]\n"
         );
         assert_eq!(Settings::read(&text).unwrap(), settings);
     }

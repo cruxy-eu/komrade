@@ -4,7 +4,7 @@ mod common;
 
 use common::{TempRepo, TestContext};
 use komrade_machine::prelude::*;
-use komrade_pty::PtyName;
+use komrade_pty::{MockPtyCall, PtyName};
 use komrade_session::{
     Place, SessionName, TerminalName, TerminalState, Terminals, WorkspaceAddress,
 };
@@ -45,6 +45,41 @@ async fn a_session_starts_in_the_directory_and_no_worktree_is_made() {
     assert_eq!(repo.list_worktrees().len(), 1);
     let now = client.sessions_now().await.unwrap();
     assert_eq!(now.records(), std::slice::from_ref(&session));
+    assert_eq!(now.state_of(&session), TerminalState::Live);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_line_is_typed_once_when_the_shell_reads_and_a_failure_ends_nothing() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+    let session = started(&client, notes(&repo)).await;
+    let pty = client.pty().unwrap();
+    let typed = || {
+        let calls = pty.calls().into_iter();
+        calls
+            .filter(|call| matches!(call, MockPtyCall::TypeLine { .. }))
+            .collect::<Vec<_>>()
+    };
+
+    pty.is_not_ready(3);
+    let line = "npm run dev";
+    client.type_line(&session.terminal(), line).await.unwrap();
+    let once = MockPtyCall::TypeLine {
+        name: session.pty(),
+        line: line.to_owned(),
+    };
+    assert_eq!(typed(), [once]);
+
+    pty.is_not_ready(usize::MAX);
+    let began = tokio::time::Instant::now();
+    let never = client.type_line(&session.terminal(), line).await;
+    let waited = began.elapsed();
+    let ten = std::time::Duration::from_secs(10);
+    assert!(waited >= ten && waited < ten * 11 / 10, "{waited:?}");
+    let reason = never.unwrap_err().to_string();
+    assert!(reason.contains("does not read"), "{reason}");
+    assert_eq!(typed().len(), 1);
+    let now = client.sessions_now().await.unwrap();
     assert_eq!(now.state_of(&session), TerminalState::Live);
 }
 

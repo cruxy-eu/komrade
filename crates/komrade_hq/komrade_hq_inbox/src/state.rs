@@ -8,8 +8,10 @@ use komrade_hq_shell::{
     ChangeRef, Focus, Offer, Page, RowId, SelectedBy, Timestamp, Toast, ToastSubject, UnreadCounts,
     offered,
 };
-use komrade_kernel::{Repository, RepositoryCode, SessionId};
-use komrade_review_api::{Inbox, InboxChange};
+use komrade_kernel::{
+    FactoryName, FolderName, Repository, RepositoryCode, SessionId, WorkspaceAddress,
+};
+use komrade_review_api::{Inbox, InboxChange, Row};
 use komrade_sessions_api::{SessionList, SessionListChange};
 
 use crate::adopting::{AdoptionOutcome, Adoptions, Answered};
@@ -44,6 +46,9 @@ pub enum InboxInput {
         row: RowId,
         outcome: AdoptionOutcome,
     },
+    /// `workspace` is made, or was chosen elsewhere. The selection goes to it as soon as it is in the inbox, unless I
+    /// select something else before.
+    WorkspaceMade { workspace: WorkspaceAddress },
     /// The window came to `change`, of another repository of the selected tile. The selection goes with it, and stays
     /// whose it is.
     CameTo { change: ChangeRef },
@@ -105,6 +110,12 @@ pub enum InboxCommand {
     OpenNotAdoptedHere,
     /// Adopt the worktree that `row` names.
     ChooseWorktree { row: RowId },
+    /// Start work in the factory and the folder of the line that the keys are at.
+    StartWork,
+    /// Start work in those of the open workspace, also while the keys are at a heading.
+    StartWorkBesideTheOpen,
+    /// Start work under `heading`.
+    StartWorkUnder { heading: HeadingId },
     /// Open the session of the selected row in my terminal. A row without a session has none to open.
     OpenSession,
 }
@@ -135,6 +146,11 @@ pub enum InboxEvent {
     /// I chose a worktree to adopt: the row that names it, and its directory on the daemon's machine. What comes of
     /// it is taken in as [`InboxInput::Adoption`].
     WorktreeChosen { row: RowId, directory: String },
+    /// I want to start work, in this place when I was at one: a factory, and a folder of it or none.
+    WorkAsked {
+        factory: Option<FactoryName>,
+        folders: Vec<FolderName>,
+    },
     /// Say this in a toast.
     Say(Toast),
     /// What was said about this is over: take its toast away.
@@ -200,6 +216,8 @@ pub struct InboxState {
     /// The inbox as it is listed, worked out again when the inbox changes and not for each input.
     apart: Apart,
     adoptions: Adoptions,
+    /// The workspace that the selection goes to once the inbox has it.
+    awaited: Option<WorkspaceAddress>,
     /// The headings that I collapsed, for as long as the window is open. The selected tile may be under one.
     collapsed: BTreeSet<HeadingId>,
     /// The words of the search as I wrote them, while there is one.
@@ -239,6 +257,7 @@ impl InboxState {
             display,
             apart: Apart::default(),
             adoptions: Adoptions::default(),
+            awaited: None,
             collapsed: BTreeSet::new(),
             now: Timestamp::default(),
             search: None,
@@ -278,6 +297,7 @@ impl InboxState {
                     self.put_the_selection_at(Some(row));
                 }
             }
+            InboxInput::WorkspaceMade { workspace } => self.awaited = Some(workspace),
             InboxInput::Command(command) => self.run(command, &mut events),
             InboxInput::Adoption { row, outcome } => {
                 match self.adoptions.answer(row.as_str(), outcome) {
@@ -291,6 +311,17 @@ impl InboxState {
         events.extend(settled.unsay.into_iter().map(InboxEvent::Unsay));
         if let Some(adopted) = settled.select {
             self.select_the_chosen(adopted, &mut events);
+        }
+        let made = self.awaited.as_ref().and_then(|workspace| {
+            let title = workspace.to_string();
+            let mut rows = arrange::every_row(&self.inbox);
+            let is_it =
+                |row: &&Row| row.adoption.is_none() && row.full_title.as_deref() == Some(&title);
+            rows.find(is_it).map(|row| row.id.clone())
+        });
+        if let Some(row) = made {
+            self.awaited = None;
+            self.go_there(&row, &mut events);
         }
         self.leave_a_heading_that_is_gone();
         let (view, mut selected) = view::of(self);
@@ -665,6 +696,14 @@ impl InboxState {
                     events.push(InboxEvent::SessionChosen(session.id.clone()));
                 }
             }
+            InboxCommand::StartWork => {
+                let heading = self.heading_here().or_else(|| self.heading_over_the_open());
+                Self::start_work(heading, events);
+            }
+            InboxCommand::StartWorkBesideTheOpen => {
+                Self::start_work(self.heading_over_the_open(), events);
+            }
+            InboxCommand::StartWorkUnder { heading } => Self::start_work(Some(heading), events),
             InboxCommand::OpenNotAdopted { group } => self.open_not_adopted(&group, events),
             InboxCommand::OpenNotAdoptedHere => {
                 if let Some(group) = view::group_of_the_key(&self.view.groups) {
@@ -842,10 +881,32 @@ impl InboxState {
     fn go_to(&mut self, heading: HeadingId) {
         let is_it = |stop: &Stop| stop.at == At::Heading(heading.clone());
         if self.stops().iter().any(is_it) {
-            self.adoptions.leave_the_selection();
+            self.stay_where_i_go();
             self.left = None;
             self.heading = Some(heading);
         }
+    }
+
+    /// I went somewhere myself: nothing that comes later takes the selection from there.
+    fn stay_where_i_go(&mut self) {
+        self.adoptions.leave_the_selection();
+        self.awaited = None;
+    }
+
+    /// Says that I want to start work under `heading`. One that is no factory's names no place: work starts in a
+    /// factory.
+    fn start_work(heading: Option<HeadingId>, events: &mut Vec<InboxEvent>) {
+        let place = heading.as_ref().and_then(arrange::place_of);
+        let (factory, folders) = place.unzip();
+        events.push(InboxEvent::WorkAsked {
+            factory,
+            folders: folders.unwrap_or_default(),
+        });
+    }
+
+    /// The heading over the open workspace.
+    fn heading_over_the_open(&self) -> Option<HeadingId> {
+        arrange::heading_over(&self.inbox, self.selected.as_deref()?)
     }
 
     fn toggle(&mut self, heading: HeadingId) {
@@ -903,7 +964,7 @@ impl InboxState {
 
     /// Selects the listed row that I chose.
     fn select(&mut self, row: String) {
-        self.adoptions.leave_the_selection();
+        self.stay_where_i_go();
         self.left = None;
         self.put_the_selection_at(Some(row));
         self.expand_around_the_selection();

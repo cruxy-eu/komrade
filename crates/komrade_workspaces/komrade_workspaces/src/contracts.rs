@@ -37,6 +37,12 @@ pub trait WorkspaceStore: Send + Sync {
         address: &WorkspaceAddress,
     ) -> impl Future<Output = Result<(), WorkspaceStoreError>> + Send;
 
+    /// Forgets the workspace at `address` as though it was never kept, because it was not made: its name is free again.
+    fn withdraw(
+        &self,
+        address: &WorkspaceAddress,
+    ) -> impl Future<Output = Result<(), WorkspaceStoreError>> + Send;
+
     /// Forgets the workspace at `address` as [`remove`](Self::remove) does, and keeps that it was in `directory`, which
     /// stays and may have the name again. When that cannot be kept, only the name is.
     fn forget(
@@ -96,12 +102,14 @@ pub trait Checkouts: Send + Sync {
         factories: &[PathBuf],
     ) -> impl Future<Output = FoundCheckouts> + Send;
 
-    /// What a new workspace in the directory `folder` cannot be called: the branches of each of `clones`, and what
-    /// is in `folder`, which need not be there.
+    /// What a new workspace in the directory `folder` cannot be called: the branches of each of `clones`, with where git
+    /// has them checked out, and what is in `folder`, which need not be there. Those of `compare` are compared with the
+    /// ones of `origin`.
     fn taken(
         &self,
         clones: &[PathBuf],
         folder: &Path,
+        compare: &BTreeSet<BranchName>,
     ) -> impl Future<Output = Result<Taken, ReadTakenError>> + Send;
 
     /// Makes a clone of `url` at `path`, as the user's own git does but never asking for anything, and returns the
@@ -118,10 +126,29 @@ pub trait Checkouts: Send + Sync {
     ///
     /// Nothing at its path is overwritten, but for a half-made worktree that is [expected](AtPath::HalfMade) there:
     /// one of the same clone and branch, that no git works on, and with no file in it that git did not put there.
+    ///
+    /// # Errors
+    ///
+    /// Nothing is left of one that failed, neither the worktree nor a branch that was made for it, but where
+    /// [`HalfMade`](MakeWorktreeError::HalfMade) says so.
     fn make(
         &self,
         worktree: &WorktreeToMake,
-    ) -> impl Future<Output = Result<(), MakeWorktreeError>> + Send;
+    ) -> impl Future<Output = Result<MadeWorktree, MakeWorktreeError>> + Send;
+
+    /// Takes `worktree` back, which was just `made`, because another of its workspace was not: the worktree goes, and
+    /// its branch when that was made with it. `within` is the directory of its factory.
+    ///
+    /// # Errors
+    ///
+    /// [`TakeBackError`] when any file is in the worktree that git did not check out, also one that git ignores, and
+    /// when its branch moved on or is checked out elsewhere: that stays.
+    fn take_back(
+        &self,
+        worktree: &WorktreeToMake,
+        made: &MadeWorktree,
+        within: &Path,
+    ) -> impl Future<Output = Result<(), TakeBackError>> + Send;
 
     /// The work that would be lost with the worktree at `path`: none when nothing is there, or a directory that is
     /// no checkout.
@@ -389,8 +416,32 @@ pub struct ReadOccupantsError {
 pub struct Taken {
     /// The branches of each clone, by its path: its own, and those of its `origin` as last fetched.
     pub branches: BTreeMap<PathBuf, BTreeSet<BranchName>>,
+    /// Those of them that are checked out, by the same path, each with where: in a worktree of that clone, whatever
+    /// directory it is in, or in the clone itself.
+    pub checked_out: BTreeMap<PathBuf, BTreeMap<BranchName, PathBuf>>,
+    /// Those of them that were to be compared, by the same path.
+    pub standings: BTreeMap<PathBuf, BTreeMap<BranchName, Standing>>,
     /// The names of everything in the directory it goes in.
     pub entries: BTreeSet<String>,
+}
+
+/// How a branch of a clone and the one of its `origin`, as last fetched, stand to each other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// The clone alone has it.
+    NotOnOrigin,
+    /// `origin` alone has it.
+    OnOriginAlone,
+    /// `ahead` commits are on the one of the clone alone, and `behind` on the one of `origin` alone.
+    Both { ahead: usize, behind: usize },
+}
+
+impl Standing {
+    /// Whether what starts from the branch starts from the one of `origin`: the one of the clone may be old, and it
+    /// counts only for commits of its own.
+    pub fn starts_from_origin(self) -> bool {
+        matches!(self, Self::OnOriginAlone | Self::Both { ahead: 0, .. })
+    }
 }
 
 /// Why it is not known which names are taken.
@@ -437,7 +488,7 @@ pub struct WorktreeToMake {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AtPath {
     Nothing,
-    /// The same worktree, which git was cut off while making, with no symbolic link between it and `within`, the
+    /// The same worktree, which was cut off while it was made or taken back, with no symbolic link between it and `within`, the
     /// directory of its factory.
     HalfMade {
         within: PathBuf,
@@ -447,13 +498,69 @@ pub enum AtPath {
 /// Where the branch of a new worktree comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BranchStart {
-    /// It is there already, in the clone or on its `origin` as last fetched.
+    /// It is there already, in the clone, or on its `origin` alone as last fetched. That one is made in the clone, and
+    /// follows the one on `origin`.
     Existing,
     /// It is new, from the default branch: as `origin` had it when last fetched, because the one in the clone is
     /// often behind.
     DefaultBranch,
-    /// It is new, from `base`: as the clone has it, because a branch it is stacked on may not be pushed yet.
+    /// It is new, from `base`: as `origin` had it when last fetched, unless the one in the clone
+    /// [has commits of its own](Standing::starts_from_origin), as one that it is stacked on may.
     Branch { base: BranchName },
+}
+
+/// A worktree as it was made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MadeWorktree {
+    /// The hash git gives the commit that it has checked out.
+    pub commit: String,
+    pub branch: BranchOfMade,
+}
+
+/// Whose the branch of a worktree is that was made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BranchOfMade {
+    /// It was made with the worktree.
+    New,
+    /// It was in the clone before.
+    WasThere,
+}
+
+/// What stays of a worktree that was to be taken back.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TakeBackError {
+    #[error("{error}")]
+    Worktree { error: RemoveWorktreeError },
+    /// The worktree is gone.
+    #[error("the branch `{branch}` was not removed: {reason}")]
+    Branch { branch: BranchName, reason: String },
+}
+
+/// Why the worktrees of a workspace were not all made.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{error}{}", and_left(left))]
+pub struct WorktreesNotMade {
+    /// Of the first that was not.
+    pub error: MakeWorktreeError,
+    /// What stays of those before it that were to be [taken back](IfOneFails::TakeBack).
+    pub left: Vec<TakeBackError>,
+}
+
+fn and_left(left: &[TakeBackError]) -> String {
+    left.iter().map(|error| format!("; {error}")).collect()
+}
+
+/// What becomes of the worktrees that were made before the one that was not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IfOneFails {
+    /// They are taken back, and then `directory_above` goes, which held them, when nothing is left in it.
+    TakeBack {
+        /// The directory of their factory.
+        within: PathBuf,
+        directory_above: Option<PathBuf>,
+    },
+    /// They stay.
+    Keep,
 }
 
 /// Why a worktree was not made.
@@ -467,6 +574,13 @@ pub enum MakeWorktreeError {
     PathTaken { path: PathBuf },
     #[error("the worktree `{}` was not made: {reason}", path.display())]
     NotMade { path: PathBuf, reason: String },
+    /// Something of it is there all the same: `error` says what.
+    #[error("the worktree `{}` was not made whole: {reason}: {error}", path.display())]
+    HalfMade {
+        path: PathBuf,
+        reason: String,
+        error: Box<TakeBackError>,
+    },
 }
 
 /// The work in a worktree that is nowhere else, its submodules among it.

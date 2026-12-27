@@ -442,6 +442,7 @@ impl DevReview {
         }
         let seeds = MemoryRows::new(RowsStated {
             as_of: seeded_at(),
+            groups: Vec::new(),
             rows: rows(),
         });
         Self {
@@ -545,6 +546,7 @@ mod tests {
             InboxProjection::new([(seeds.clone(), "Seeds".to_owned())], review.changes());
         let stated = RowsStated {
             as_of: seeded_at(),
+            groups: Vec::new(),
             rows: rows(),
         };
         let inputs = [

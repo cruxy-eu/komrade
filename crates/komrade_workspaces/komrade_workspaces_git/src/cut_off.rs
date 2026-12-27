@@ -1,6 +1,7 @@
 //! A worktree whose making or removal was begun, and may have been cut off: what tells it from every other directory.
 //!
-//! Git locks a worktree with a reason of its own while it makes it, and unlocks it once it is whole.
+//! Git locks a worktree with a reason of its own while it makes it, and unlocks it once it is whole. Komrade has git
+//! lock it with one of komrade's, which no other worktree has, and unlocks it itself, after the hook of git.
 //! komrade locks one with another reason before it removes the first file, and removes the `.git` in it last.
 //! So one with either lock was cut off, unless somebody still works on it.
 
@@ -11,6 +12,8 @@ use std::io::{Error, ErrorKind, Result};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use komrade_git::GitError;
 use komrade_git::command::run_git_at;
@@ -24,6 +27,9 @@ use crate::partial::hold_in;
 /// Why git says that a worktree is locked while it makes it.
 const MAKING: &str = "initializing";
 
+/// How the reason begins that komrade gives while git makes one for it.
+const MAKING_FOR_KOMRADE: &str = "komrade is making it";
+
 /// Why komrade says that a worktree is locked while it removes it.
 const REMOVING: &str = "komrade is removing it";
 
@@ -34,6 +40,45 @@ pub(crate) enum Begun {
     Removing,
 }
 
+impl Begun {
+    /// What a worktree that is locked for the reason `lock` was in the middle of.
+    fn by(lock: &str) -> Option<Self> {
+        match lock.trim() {
+            MAKING => Some(Self::Making),
+            REMOVING => Some(Self::Removing),
+            other => other
+                .starts_with(MAKING_FOR_KOMRADE)
+                .then_some(Self::Making),
+        }
+    }
+}
+
+/// Which files of a worktree are git's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Look {
+    /// It was made: git may have cut one off.
+    Making,
+    /// It was removed, once its files were looked at: those that git ignores did not count then.
+    Removing,
+    /// Those alone that git checked out, as it did.
+    CheckedOut,
+}
+
+impl From<Begun> for Look {
+    fn from(begun: Begun) -> Self {
+        match begun {
+            Begun::Making => Self::Making,
+            Begun::Removing => Self::Removing,
+        }
+    }
+}
+
+/// The files in the worktree at `path` that git did not check out, those that it ignores among them, and each
+/// submodule that has something in it. One that is missing does not count.
+pub(crate) fn files_that_came(path: &Path) -> Result<BTreeSet<PathBuf>> {
+    Files::of(path, &git_directory(path)?)?.of_others(Look::CheckedOut)
+}
+
 /// A worktree that is not whole, because it is being made or removed, or was when that was cut off.
 #[derive(Debug)]
 pub(crate) struct CutOff {
@@ -41,6 +86,8 @@ pub(crate) struct CutOff {
     /// Where git keeps what it knows of it.
     of_git: PathBuf,
     begun: Begun,
+    /// The reason that it is locked for.
+    lock: String,
 }
 
 impl CutOff {
@@ -48,11 +95,8 @@ impl CutOff {
     pub(crate) fn at(path: &Path) -> Option<Self> {
         let link = fs::read_to_string(path.join(".git")).ok()?;
         let of_git = path.join(link.trim_end().strip_prefix("gitdir: ")?);
-        let begun = match fs::read_to_string(of_git.join("locked")).ok()?.trim() {
-            MAKING => Begun::Making,
-            REMOVING => Begun::Removing,
-            _ => return None,
-        };
+        let lock = fs::read_to_string(of_git.join("locked")).ok()?;
+        let begun = Begun::by(&lock)?;
         let is_at = fs::read_to_string(of_git.join("gitdir")).ok()?;
         let is_there = of_git.join(is_at.trim_end()).canonicalize().ok()?
             == path.join(".git").canonicalize().ok()?;
@@ -60,7 +104,13 @@ impl CutOff {
             path: path.into(),
             of_git,
             begun,
+            lock,
         })
+    }
+
+    /// Whether git had made it for komrade, with all its files, before that was cut off: it writes the index last.
+    pub(crate) fn is_made(&self) -> bool {
+        self.lock.starts_with(MAKING_FOR_KOMRADE) && self.of_git.join("index").exists()
     }
 
     /// Begins the removal of the worktree at `path`, which is whole. One that somebody locked is refused.
@@ -81,12 +131,35 @@ impl CutOff {
     /// being removed, its files were looked at before, so those that git ignores do not count, as they did not then.
     pub(crate) fn files_of_others(&self) -> Result<usize> {
         let files = Files::of(&self.path, &self.of_git)?;
-        Ok(files.of_others(self.begun)?.len())
+        Ok(files.of_others(self.begun.into())?.len())
     }
 
-    /// Takes the lock of a removal back that has removed nothing yet.
-    pub(crate) fn take_back(self, clone: &Path) -> Result<()> {
+    /// Unlocks it: it is whole, or nothing of it was removed yet.
+    pub(crate) fn unlock(self, clone: &Path) -> Result<()> {
         run_git_at(clone, &["worktree", "unlock", as_text(&self.path)?])
+            .map(|_| ())
+            .map_err(as_io)
+    }
+
+    /// Removes it with the files that git checked out, and nothing else: it stays when something came into it.
+    /// Its branch stays in `clone`.
+    pub(crate) fn clear_what_git_made(self, clone: &Path) -> Result<()> {
+        let list = Files::of(&self.path, &self.of_git)?.git(&["ls-files", "-z"])?;
+        for file in entries(&list) {
+            let path = self.path.join(OsStr::from_bytes(file));
+            // A submodule is a directory, with nothing in it.
+            if if_there(path.symlink_metadata())?.is_some_and(|it| !it.is_dir()) {
+                fs::remove_file(&path)?;
+            }
+        }
+        for entry in fs::read_dir(&self.path)? {
+            let entry = entry?;
+            if entry.file_name() != ".git" {
+                remove_empty_directories(&entry.path())?;
+            }
+        }
+        let target = as_text(&self.path)?;
+        run_git_at(clone, &["worktree", "remove", "--force", "--force", target])
             .map(|_| ())
             .map_err(as_io)
     }
@@ -148,14 +221,14 @@ impl<'a> Files<'a> {
     }
 
     /// Those that git did not put there, by their paths.
-    fn of_others(&self, begun: Begun) -> Result<BTreeSet<PathBuf>> {
+    fn of_others(&self, look: Look) -> Result<BTreeSet<PathBuf>> {
         let mut of_others = self.staged()?;
-        if begun == Begun::Removing {
+        if look == Look::Removing {
             self.restore_ignores()?;
         }
-        let ignored = match begun {
-            Begun::Making => "--ignored=traditional",
-            Begun::Removing => "--ignored=no",
+        let ignored = match look {
+            Look::Making | Look::CheckedOut => "--ignored=traditional",
+            Look::Removing => "--ignored=no",
         };
         let status = self.git(&[
             "status",
@@ -170,7 +243,7 @@ impl<'a> Files<'a> {
             let file = Path::new(OsStr::from_bytes(entry.get(3..).unwrap_or_default()));
             let is_gits = match entry {
                 [b' ', b'D', ..] => true,
-                [b' ', b'M', ..] if begun == Begun::Making => self.is_cut_off(file)?,
+                [b' ', b'M', ..] if look == Look::Making => self.is_cut_off(file)?,
                 _ => false,
             };
             if !is_gits {
@@ -179,7 +252,7 @@ impl<'a> Files<'a> {
         }
         for (commit, submodule) in self.submodules()? {
             of_others.extend(
-                self.of_others_in(&submodule, &commit, begun)?
+                self.of_others_in(&submodule, &commit, look)?
                     .into_iter()
                     .map(|file| submodule.join(file)),
             );
@@ -192,7 +265,7 @@ impl<'a> Files<'a> {
         &self,
         submodule: &Path,
         commit: &str,
-        begun: Begun,
+        look: Look,
     ) -> Result<BTreeSet<PathBuf>> {
         let path = self.path.join(submodule);
         let itself = || Ok(BTreeSet::from([PathBuf::new()]));
@@ -207,7 +280,7 @@ impl<'a> Files<'a> {
         if !is_directory {
             return itself();
         }
-        if path.join(".git").symlink_metadata().is_err() {
+        if look == Look::CheckedOut || path.join(".git").symlink_metadata().is_err() {
             return match fs::read_dir(&path)?.next() {
                 Some(_) => itself(),
                 None => Ok(BTreeSet::new()),
@@ -217,7 +290,7 @@ impl<'a> Files<'a> {
         if head.ok().as_deref() != Some(commit) {
             return itself();
         }
-        Files::of(&path, &git_directory(&path)?)?.of_others(begun)
+        Files::of(&path, &git_directory(&path)?)?.of_others(look)
     }
 
     /// Empties each submodule but for its `.git`, those in it first: for as long as a file is left in one, git can
@@ -365,6 +438,18 @@ pub(crate) fn remove_all_but_its_link(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Removes the directory at `path` with those in it, when no file is in any of them.
+fn remove_empty_directories(path: &Path) -> Result<()> {
+    if !path.symlink_metadata()?.is_dir() {
+        let path = path.display();
+        return Err(Error::other(format!("`{path}` came into it")));
+    }
+    for entry in fs::read_dir(path)? {
+        remove_empty_directories(&entry?.path())?;
+    }
+    fs::remove_dir(path)
+}
+
 /// A worktree that git still knows, and that is not at its path any more: it was deleted or moved by hand.
 #[derive(Debug)]
 pub(crate) struct Gone {
@@ -397,7 +482,7 @@ impl Gone {
 
     /// Whether it was gone before git had made it.
     pub(crate) fn was_being_made(&self) -> bool {
-        self.lock.as_deref().map(str::trim) == Some(MAKING)
+        self.lock.as_deref().and_then(Begun::by) == Some(Begun::Making)
     }
 
     /// Whether somebody locked it, or something that was cut off left it locked.
@@ -407,7 +492,7 @@ impl Gone {
 
     /// Whether it was gone before komrade had removed it.
     pub(crate) fn was_being_removed(&self) -> bool {
-        self.lock.as_deref().map(str::trim) == Some(REMOVING)
+        self.lock.as_deref().and_then(Begun::by) == Some(Begun::Removing)
     }
 
     /// Has git forget it, when it was on `branch`. Refused when somebody locked it, and when git has something of it
@@ -419,7 +504,7 @@ impl Gone {
             )))
         };
         if let Some(lock) = &self.lock
-            && ![MAKING, REMOVING].contains(&lock.trim())
+            && Begun::by(lock).is_none()
         {
             return refused("it is locked");
         }
@@ -520,19 +605,88 @@ impl AtWork {
         }
     }
 
-    /// Runs `git worktree add` with `args` in `clone`. Git and what it starts hold the clone too, for as long as one
-    /// of them runs.
-    pub(crate) fn add_worktree(&self, clone: &Path, args: &[&str]) -> Result<()> {
+    /// Has git add the worktree at `path`, with `branch` of `clone` checked out in it. Git and what it starts hold the
+    /// clone too, for as long as one of them runs.
+    ///
+    /// When it fails, git clears away what it made, but not after a hook. Whether what is there then is that, and not
+    /// what somebody else made there, only the lock says.
+    pub(crate) fn add_worktree(
+        &self,
+        clone: &Path,
+        path: &Path,
+        branch: &BranchName,
+    ) -> std::result::Result<(), NotAdded> {
+        let failed = |error: Error| NotAdded::Nothing {
+            reason: error.to_string(),
+        };
+        let lock = format!("{MAKING_FOR_KOMRADE}: {}", tag());
         let mut git = Command::new("git");
         git.arg("-C")
             .arg(clone)
             // Its monitor would run on, and hold the clone.
             .args(["-c", "core.fsmonitor=false", "worktree", "add"])
-            .args(args)
-            // Git translates the reason of its lock.
+            .args(["--lock", "--reason", &lock, "--"])
+            .arg(as_text(path).map_err(failed)?)
+            .arg(branch.as_str())
             .env("LANGUAGE", "en");
-        hold_in(&self.lock, &mut git)?;
-        succeeded(git.output()?).map(|_| ())
+        hold_in(&self.lock, &mut git).map_err(failed)?;
+        let output = git.output().map_err(failed)?;
+        let made = CutOff::at(path).filter(|it| it.lock.trim() == lock);
+        let Some(made) = made else {
+            return match output.status.success() {
+                true => Ok(()),
+                false => Err(NotAdded::Nothing {
+                    reason: format!("git did not add it: {}", said(&output)),
+                }),
+            };
+        };
+        if output.status.code().is_none() {
+            let reason = format!("git was stopped: {}", said(&output));
+            return Err(NotAdded::CutOff { reason });
+        }
+        let unlocked = made.unlock(clone);
+        if !output.status.success() {
+            let reason = format!("its hook `post-checkout` failed: {}", said(&output));
+            return Err(NotAdded::Whole { reason });
+        }
+        unlocked.map_err(|error| NotAdded::Whole {
+            reason: format!("git does not unlock it: {error}"),
+        })
+    }
+}
+
+/// Why git did not add a worktree, by what is there of it.
+#[derive(Debug)]
+pub(crate) enum NotAdded {
+    /// Whatever is at its path is somebody else's.
+    Nothing { reason: String },
+    /// It is there, with every file.
+    Whole { reason: String },
+    /// Some of it is there.
+    CutOff { reason: String },
+}
+
+/// What no other worktree that komrade makes is locked with.
+fn tag() -> String {
+    static MADE: AtomicU64 = AtomicU64::new(0);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = now.map_or(0, |since| since.as_nanos());
+    let count = MADE.fetch_add(1, Ordering::Relaxed);
+    format!("{}-{now}-{count}", std::process::id())
+}
+
+/// Why a git failed that ended with `output`, without what it says of a worktree that goes well.
+pub(crate) fn said(output: &std::process::Output) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let is_no_reason = |line: &&str| {
+        let line = line.trim();
+        let begins = ["Preparing worktree", "HEAD is now at", "hint:"];
+        !line.is_empty() && !begins.iter().any(|it| line.starts_with(it))
+    };
+    let lines: Vec<&str> = stderr.lines().filter(is_no_reason).collect();
+    match lines.is_empty() {
+        true => format!("it says nothing, and ended with {}", output.status),
+        false => lines.join("\n"),
     }
 }
 

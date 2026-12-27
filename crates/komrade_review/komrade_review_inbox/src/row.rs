@@ -138,6 +138,8 @@ impl StatedRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowsStated {
     pub as_of: Timestamp,
+    /// The groups that are listed also while no row is in them. The group of a row need not be here.
+    pub groups: Vec<StatedGroup>,
     pub rows: Vec<StatedRow>,
 }
 
@@ -165,6 +167,7 @@ impl RowsStated {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct StatedRows {
     as_of: Option<Timestamp>,
+    groups: Vec<StatedGroup>,
     rows: Vec<StatedRow>,
 }
 
@@ -178,12 +181,18 @@ impl StatedRows {
             return;
         }
         self.as_of = Some(stated.as_of);
+        self.groups = stated.groups;
         self.rows = stated.rows;
     }
 
     /// The moment the held set was stated for, once one was.
     pub(crate) fn as_of(&self) -> Option<Timestamp> {
         self.as_of
+    }
+
+    /// The groups that are there without a row too.
+    pub(crate) fn groups(&self) -> impl Iterator<Item = &StatedGroup> {
+        self.groups.iter()
     }
 
     /// Every row, in the order its source stated them.
@@ -244,6 +253,7 @@ mod tests {
         let with_nothing = StatedRow::new(RowId::new("note:1"), "a note");
         let stated = RowsStated {
             as_of,
+            groups: Vec::new(),
             rows: vec![on_a_branch, with_nothing, under_it],
         };
 

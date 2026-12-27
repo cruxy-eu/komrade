@@ -233,26 +233,41 @@ where
             name: start.name,
             prompt: start.prompt,
         };
+        let command = start.command;
         let going = self.going.clone();
-        let started = self
-            .change(move |client| async move {
+        let changing = Arc::clone(&self.changing).lock_owned().await;
+        let tells = TellsTheRows(Arc::clone(&self.mounted));
+        self.carry_out(move |client| async move {
+            let started = {
+                let _tells = tells;
+                let _changing = changing;
                 if going.holds(&opts.directory) {
-                    return Err(StartInDirectoryError::DirectoryUnusable {
+                    return Err(api::StartSessionError::DirectoryUnusable {
                         directory: opts.directory,
                         reason: IS_GOING.to_owned(),
                     });
                 }
                 client.start_in_directory(opts).await
-            })
-            .await
-            .map_err(not_started)?
-            .map_err(|error| match error {
+            };
+            let started = started.map_err(|error| match error {
                 StartInDirectoryError::DirectoryUnusable { directory, reason } => {
                     api::StartSessionError::DirectoryUnusable { directory, reason }
                 }
                 other => not_started(other.to_string()),
             })?;
-        Ok(listed(&started.sessions, &started.session))
+            // The shell may take seconds to start, and other sessions change meanwhile.
+            if let Some(command) = command {
+                let terminal = started.session.terminal();
+                let typed = client.type_line(&terminal, command.as_str()).await;
+                typed.map_err(|error| api::StartSessionError::CommandNotStarted {
+                    id: started.session.id.clone(),
+                    reason: error.reason,
+                })?;
+            }
+            Ok(listed(&started.sessions, &started.session))
+        })
+        .await
+        .map_err(not_started)?
     }
 
     async fn rename(
@@ -829,8 +844,8 @@ pub(crate) mod tests {
     use komrade_machine::{
         Config, GitUnavailable, Session, SessionStore, WorktreeManager, WorktreesUnavailable,
     };
-    use komrade_pty::MockPtyBackend;
     use komrade_pty::PtyName;
+    use komrade_pty::{MockPtyBackend, MockPtyCall};
     use komrade_session_files::SessionFiles;
     use komrade_workspaces::MemoryCheckouts;
 
@@ -1128,6 +1143,37 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_session_whose_command_is_not_typed_is_there_and_its_refusal_says_which_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new()).await;
+        let pty = sessions.client.pty().unwrap();
+        let with_a_command = |called: &str| api::StartSession {
+            directory: dir.path().join("one"),
+            place: None,
+            name: Some(name(called)),
+            prompt: None,
+            command: Some(api::CommandLine::new("npm run dev").unwrap()),
+        };
+
+        let started = sessions.start(with_a_command("dev")).await.unwrap();
+        let typed = MockPtyCall::TypeLine {
+            name: PtyName::new(&started.terminal),
+            line: "npm run dev".to_owned(),
+        };
+        assert!(pty.calls().contains(&typed));
+
+        pty.fail_to_type("the pane is gone");
+        let refused = sessions.start(with_a_command("again")).await;
+        let Err(api::StartSessionError::CommandNotStarted { id, reason }) = refused else {
+            panic!("its command was not typed: {refused:?}");
+        };
+        assert!(reason.contains("the pane is gone"), "{reason}");
+        let list = sessions.list().await.unwrap().sessions;
+        let there = list.iter().find(|session| session.id == id).unwrap();
+        assert_eq!(there.state, api::TerminalState::Live);
+    }
+
+    #[tokio::test]
     async fn a_session_is_started_renamed_and_ended_and_its_directory_stays() {
         let dir = tempfile::tempdir().unwrap();
         let sessions = machine(&dir, MockPtyBackend::new()).await;
@@ -1145,6 +1191,7 @@ pub(crate) mod tests {
                 place: Some(workspace.clone()),
                 name: None,
                 prompt: Some("fix the login".to_owned()),
+                command: None,
             })
             .await
             .unwrap();
@@ -1437,6 +1484,7 @@ pub(crate) mod tests {
                 place: None,
                 name: None,
                 prompt: None,
+                command: None,
             })
             .await
             .unwrap();
@@ -1546,6 +1594,7 @@ pub(crate) mod tests {
                         place: None,
                         name: Some(name("notes")),
                         prompt: None,
+                        command: None,
                     });
                     tokio::time::timeout(soon, start).await.is_ok()
                 } else if change == "end" {
@@ -1621,6 +1670,7 @@ pub(crate) mod tests {
                 place: None,
                 name: None,
                 prompt: None,
+                command: None,
             })
             .await;
         let taken = sessions

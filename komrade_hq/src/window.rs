@@ -18,12 +18,14 @@ use komrade_hq_change::FileTree;
 use komrade_hq_change::ui::{ChangePane, Shown, Streams};
 use komrade_hq_inbox::ui::{Around, InboxPane};
 use komrade_hq_shell::{Focus, Panel, ShellCommand, ShownToast, ToastCommand, ToastTone};
+use komrade_hq_start::StartCommand;
+use komrade_hq_start::ui::StartPane;
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::toast::{self, Card, CardInput, OnCardInput, Tone};
 use komrade_review_client::Timestamp;
 
 use crate::follow::{Arrived, Effects};
-use crate::hq::{Command, Effect, Hq, Input, Pressed, fixtures};
+use crate::hq::{Command, Effect, Hq, Input, Pressed, fixtures, repeats_when_held};
 use crate::native_key;
 use crate::parts::{self, PalettePane};
 use crate::recent::RecentlyOpened;
@@ -50,6 +52,8 @@ pub(crate) enum Feed {
     FixturesWithoutFactory,
     /// The inbox that the state holds itself, with this as what comes of adopting a worktree.
     FixturesAdopting(fixtures::Adopting),
+    /// The inbox that the state holds itself, with this as what comes of creating a workspace.
+    FixturesCreating(fixtures::Creating),
 }
 
 /// Where the window keeps its settings, and the workspaces that I opened last.
@@ -134,6 +138,12 @@ fn write_to(file: &Path, text: Result<String, String>) {
     }
 }
 
+/// The part of the height of the window that is free above the dialog that starts work.
+const DIALOG_BELOW_THE_TOP: f32 = 0.09;
+
+/// What stays free under it at least.
+const DIALOG_ABOVE_THE_BOTTOM: Pixels = px(20.);
+
 const MINUTE: Duration = Duration::from_mins(1);
 
 /// The one window of the app.
@@ -145,11 +155,12 @@ pub struct HqWindow {
     socket: Option<PathBuf>,
     /// Where the effects of the state go. A window over fixtures has nobody to ask.
     effects: Option<Effects>,
-    /// What comes of adopting a worktree while there is nobody to ask.
-    adopting: fixtures::Adopting,
+    /// What is answered while there is nobody to ask.
+    made_up: fixtures::MadeUp,
     inbox: InboxPane,
     change: ChangePane,
     palette: PalettePane,
+    start: StartPane,
     focus: FocusHandle,
     /// Whether the key whose press the window handles comes again because I hold it down.
     is_held: fn() -> bool,
@@ -179,13 +190,14 @@ impl HqWindow {
         };
         let inbox = InboxPane::new(window, cx);
         let palette = PalettePane::new(window, cx);
+        let start = StartPane::new(window, cx);
         let this = cx.weak_entity();
         let holds_back = move |keystroke: &Keystroke, window: &mut Window, cx: &mut App| {
             // A window that is gone holds nothing back.
             this.update(cx, |this, cx| this.holds_back(keystroke, window, cx))
                 .unwrap_or(false)
         };
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.subscribe_in(inbox.field(), window, Self::search_changed),
             cx.subscribe_in(palette.field(), window, Self::palette_changed),
             cx.observe_window_activation(window, |this, window, cx| {
@@ -202,18 +214,33 @@ impl HqWindow {
                 }
             }),
         ];
+        for field in start.fields() {
+            subscriptions.push(cx.subscribe_in(field, window, Self::start_changed));
+        }
         let mut this = Self {
             hq: Hq::with_settings(kept.settings()).after(kept.recently_opened()),
             kept,
             socket: None,
             effects: None,
-            adopting: match feed {
-                Feed::FixturesAdopting(adopting) => adopting,
-                _ => fixtures::Adopting::default(),
+            made_up: match feed {
+                Feed::FixturesAdopting(adopting) => fixtures::MadeUp {
+                    adopting,
+                    ..Default::default()
+                },
+                Feed::FixturesCreating(creating) => fixtures::MadeUp {
+                    creating,
+                    ..Default::default()
+                },
+                Feed::FixturesWithoutFactory => fixtures::MadeUp {
+                    factories: fixtures::Factories::None,
+                    ..Default::default()
+                },
+                _ => fixtures::MadeUp::default(),
             },
             inbox,
             change: ChangePane::new(),
             palette,
+            start,
             focus: cx.focus_handle(),
             is_held: native_key::is_held,
             columns: None,
@@ -234,7 +261,8 @@ impl HqWindow {
             Feed::Fixtures
             | Feed::LargeFixtures
             | Feed::FixturesWithoutFactory
-            | Feed::FixturesAdopting(_) => {
+            | Feed::FixturesAdopting(_)
+            | Feed::FixturesCreating(_) => {
                 let now = Utc::now();
                 let inbox = match feed {
                     Feed::FixturesWithoutFactory => fixtures::snapshot_without_factory_at(now),
@@ -329,7 +357,7 @@ impl HqWindow {
         }
         self.run_effects(effects, at, cx);
         // A click may have put the keys in a field that the state hears of next, so they are left alone otherwise.
-        if self.hq.focus() != focus {
+        if self.hq.focus() != focus || self.hq.view().start.is_some() {
             self.show(window, cx);
         }
         self.wake_in_time(window, cx);
@@ -362,17 +390,15 @@ impl HqWindow {
                 Effect::KeepRecentlyOpened(recently) => self.kept.keep_recently_opened(&recently),
                 Effect::Copy { text } => cx.write_to_clipboard(ClipboardItem::new_string(text)),
                 Effect::ShowSelected => self.inbox.show_the_selected(self.hq.view().inbox),
-                Effect::AdoptWorktree { row, .. } if self.effects.is_none() => {
-                    if let Some(outcome) = self.adopting.outcome() {
-                        let effects = self.hq.handle(Input::Adoption { row, outcome }, at);
-                        self.run_effects(effects, at, cx);
+                effect => match &self.effects {
+                    Some(run) => run.run(effect),
+                    None => {
+                        if let Some(answer) = self.made_up.answer(effect) {
+                            let effects = self.hq.handle(answer, at);
+                            self.run_effects(effects, at, cx);
+                        }
                     }
-                }
-                effect => {
-                    if let Some(run) = &self.effects {
-                        run.run(effect);
-                    }
-                }
+                },
             }
         }
         cx.notify();
@@ -405,12 +431,24 @@ impl HqWindow {
         if let Some(palette) = view.palette {
             self.palette.show(palette, window, cx);
         }
+        if let Some(start) = view.start {
+            self.start.show(start, window, cx);
+        }
         self.place_the_keys(window, cx);
     }
 
     /// Puts the keys where the state has them.
     fn place_the_keys(&self, window: &mut Window, cx: &mut Context<Self>) {
         let view = self.hq.view();
+        let field = view
+            .start
+            .and_then(|start| self.start.field_with_the_keys(start));
+        if let Some(field) = field {
+            if !field.focus_handle(cx).is_focused(window) {
+                field.update(cx, |field, cx| field.focus(window, cx));
+            }
+            return;
+        }
         match view.focus {
             Focus::Text if !self.inbox.has_the_keys(window, cx) => {
                 self.inbox.take_the_keys(window, cx);
@@ -459,14 +497,30 @@ impl HqWindow {
         if self.hq.focus() != Focus::Menu {
             return false;
         }
-        let has_the_keys = match self.hq.view().palette {
-            Some(_) => self.palette.has_the_keys(window, cx),
-            None => self.focus.is_focused(window),
+        let view = self.hq.view();
+        let has_the_keys = match (view.palette, view.start) {
+            (Some(_), _) => self.palette.has_the_keys(window, cx),
+            (None, Some(start)) => match self.start.field_with_the_keys(start) {
+                Some(field) => field.focus_handle(cx).is_focused(window),
+                None => self.focus.is_focused(window),
+            },
+            (None, None) => self.focus.is_focused(window),
         };
         if !has_the_keys {
             self.place_the_keys(window, cx);
         }
-        !has_the_keys || keystroke.key == "tab"
+        if !has_the_keys {
+            return true;
+        }
+        // The keys of the dialog work in each of its fields, which have some of them for themselves.
+        let name = keystroke.unparse(OperatingSystem::Mac);
+        if let Some(command @ Command::Start(_)) = self.hq.command_for(&name) {
+            if !(self.is_held)() || repeats_when_held(&command) {
+                self.command(command, window, cx);
+            }
+            return true;
+        }
+        keystroke.key == "tab"
     }
 
     /// Does what `key` does now. A key that nobody wants goes on to whoever is around the window.
@@ -523,6 +577,22 @@ impl HqWindow {
         let command = shown.and_then(|shown| self.palette.command_of(event, shown, cx));
         if let Some(command) = command {
             self.command(Command::Palette(command), window, cx);
+        }
+    }
+
+    /// A field of the dialog that starts work changed, or the keys came to it.
+    fn start_changed(
+        &mut self,
+        field: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = self.hq.view().start;
+        let command =
+            shown.and_then(|shown| self.start.command_of(field.entity_id(), event, shown, cx));
+        if let Some(command) = command {
+            self.command(Command::Start(command), window, cx);
         }
     }
 
@@ -595,6 +665,7 @@ impl Render for HqWindow {
         let run_in_the_change = Self::run(Command::Change, cx);
         let run_in_the_palette = Self::run(Command::Palette, cx);
         let run_in_the_shell = Self::run(Command::Shell, cx);
+        let run_in_the_dialog = Self::run(Command::Start, cx);
         let this = cx.weak_entity();
         let on_toast: OnCardInput = Rc::new(move |id, input, window, cx| {
             // A window that is gone has no toasts.
@@ -662,6 +733,23 @@ impl Render for HqWindow {
                 self.palette
                     .draw(palette, window, &theme, &run_in_the_palette)
             }))
+            .children(view.start.map(|start| {
+                let width = parts::fitting(komrade_hq_start::ui::WIDTH, window);
+                let dialog = self.start.dialog(start, width, &theme, &run_in_the_dialog);
+                let close = Rc::new(move |window: &mut Window, cx: &mut App| {
+                    run_in_the_dialog(StartCommand::Close, window, cx);
+                });
+                let free = 1. - DIALOG_BELOW_THE_TOP;
+                // In a low window it is scrolled.
+                let dialog = div()
+                    .id("dialog")
+                    .max_h(window.viewport_size().height * free - DIALOG_ABOVE_THE_BOTTOM)
+                    .overflow_y_scroll()
+                    .track_scroll(self.start.scrolled())
+                    .child(dialog)
+                    .into_any_element();
+                parts::over(dialog, DIALOG_BELOW_THE_TOP, window, &theme, close as _)
+            }))
             .children(view.keys.map(|keys| {
                 let close = Rc::new(move |window: &mut Window, cx: &mut App| {
                     run_in_the_shell(ShellCommand::ToggleKeys, window, cx);
@@ -685,6 +773,7 @@ mod tests {
     use gpui_component::Root;
     use komrade_hq_inbox::{AdoptionOutcome, Filter, InboxCommand, InboxMessage, LineView};
     use komrade_hq_shell::{RowId, WARNING_SHOWN_FOR};
+    use komrade_hq_start::StartView;
     use komrade_hq_theme::theme;
 
     use super::*;
@@ -740,6 +829,42 @@ mod tests {
         cx.simulate_keystrokes("j");
         let after = cx.update(|_, cx| list(hq.read(cx)));
         assert_ne!(before, after, "a key is a command again");
+    }
+
+    #[gpui::test]
+    fn the_dialog_that_starts_work_has_the_keys_until_it_closes(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        cx.simulate_keystrokes("n");
+        cx.simulate_input("jumpn");
+        cx.run_until_parked();
+        let form = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| match hq.read(cx).hq.view().start {
+                Some(StartView::Form(form)) => Some(form.as_ref().clone()),
+                _ => None,
+            })
+        };
+        let open = form(&mut cx).expect("the dialog is open");
+        assert_eq!(open.input, "jumpn", "no letter is a command of the list");
+        assert!(open.makes.is_some());
+
+        // The list takes the letters that I type, and gives the keys back to the input.
+        cx.simulate_keystrokes("shift-tab shift-tab enter");
+        cx.simulate_input("0.21");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let open = form(&mut cx).expect("the dialog is open");
+        assert_eq!(open.folder.as_deref(), Some("0.21"));
+        cx.simulate_input("s");
+        cx.run_until_parked();
+        assert_eq!(form(&mut cx).map(|it| it.input), Some("jumpns".to_owned()));
+
+        cx.simulate_keystrokes("escape");
+        assert_eq!(form(&mut cx), None);
+        cx.update(|window, cx| {
+            let hq = hq.read(cx);
+            assert_eq!(hq.hq.focus(), Focus::Commands);
+            assert!(hq.focus.is_focused(window));
+        });
     }
 
     #[gpui::test]
@@ -1008,7 +1133,7 @@ mod tests {
 
         let mut settings = Settings::default();
         settings.change.file_tree = FileTree::Hidden;
-        kept.keep(settings);
+        kept.keep(settings.clone());
         assert_eq!(kept.settings(), settings);
 
         let file = directory.path().join("data/recently.toml");

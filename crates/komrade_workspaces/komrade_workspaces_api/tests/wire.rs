@@ -2,15 +2,15 @@
 
 use komrade_control_api::{AnyOperation, OperationRequest};
 use komrade_workspaces_api::{
-    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BuildDirectoriesIn, BuildDirectory,
-    BuildSize, BuildSizeChange, BuildSizes, Caller, CleanBuildDirectories, Cleaned, Consent,
-    Contents, Discovered, EndWorkspaceError, Ended, FactoryStatus, FactoryTree, FilesLeft,
+    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BranchesToStartFrom, BuildDirectoriesIn,
+    BuildDirectory, BuildSize, BuildSizeChange, BuildSizes, Caller, CleanBuildDirectories, Cleaned,
+    Consent, Contents, Discovered, EndWorkspaceError, Ended, FactoryStatus, FactoryTree, FilesLeft,
     FirstSession, Folder, ForgetWorkspace, ForgetWorkspaceError, InProject, LeftBehind, Lobby,
-    MergedAt, MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Placement,
+    MergedAt, MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Placement, Proposals,
     RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed, SessionThere,
-    StartWorkspace, StartWorkspaceError, ToGiveUp, Tree, TreeChange, TreeSearch, Unfinished,
-    UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose, Workspace, WorkspaceRepository,
-    WorkspacesOperation, Worktree, WorktreeKind,
+    StartOn, StartWorkspace, StartWorkspaceError, ToGiveUp, Tree, TreeChange, TreeSearch,
+    Unfinished, UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose, Workspace,
+    WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
 };
 use serde_json::json;
 
@@ -336,6 +336,7 @@ fn the_operations_are_read_by_their_name() {
             folders: vec![],
             prompt: "Fix authz".into(),
             name: None,
+            branch: None,
             repositories: vec![],
             base: None,
             parent: None,
@@ -397,6 +398,8 @@ fn the_operations_are_read_by_their_name() {
         WorkspacesOperation::NAMES,
         [
             "start-workspace",
+            "propose-workspace",
+            "list-branches",
             "adopt-worktree",
             "archive-workspace",
             "remove-workspace",
@@ -941,5 +944,96 @@ fn the_sizes_of_build_directories_are_kept_by_worktree() {
             "bytes": 3,
             "directories": [{ "path": "api/target", "bytes": 3 }],
         }] })
+    );
+}
+
+#[test]
+fn a_proposal_is_asked_for_and_answered_as_documented() {
+    let propose: WorkspacesOperation = serde_json::from_value(json!({
+        "operation": "propose-workspace",
+        "factory": "kp",
+        "folders": ["0.19"],
+        "input": "partition metrics",
+    }))
+    .expect("read");
+    let WorkspacesOperation::ProposeWorkspace(propose) = propose else {
+        panic!("another operation: {propose:?}");
+    };
+    assert_eq!(propose.input, "partition metrics");
+    assert_eq!(
+        (propose.name, propose.branch, propose.base),
+        (None, None, None)
+    );
+
+    let answer = json!({
+        "proposals": [
+            {
+                "kind": "new",
+                "workspace": "kp/0.19/partition-metrics",
+                "branch": "partition-metrics",
+                "repositories": ["github.com/acme/platform"],
+                "starts_from": [{
+                    "repository": "github.com/acme/platform",
+                    "branch": "release/0.19",
+                    "standing": "on-origin-alone",
+                }],
+            },
+            {
+                "kind": "checkout",
+                "workspace": "kp/0.19/metrics",
+                "branch": "fix/metrics",
+                "repositories": ["github.com/acme/platform"],
+                "stands": [{
+                    "repository": "github.com/acme/platform",
+                    "branch": "fix/metrics",
+                    "standing": { "both": { "ahead": 0, "behind": 3 } },
+                }],
+            },
+            { "kind": "open", "workspace": "kp/0.19/authz" },
+            { "kind": "checked-out-at", "branch": "main", "path": "/git/kp/main" },
+        ],
+    });
+    let read: Proposals = serde_json::from_value(answer.clone()).expect("read");
+    assert_eq!(serde_json::to_value(read).expect("written"), answer);
+}
+
+#[test]
+fn a_chosen_branch_is_new_or_there() {
+    let new = StartOn::New("fix/inbox".parse().expect("a branch"));
+    let existing = StartOn::Existing("fix/inbox".parse().expect("a branch"));
+
+    assert_eq!(
+        serde_json::to_value(new).expect("written"),
+        json!({ "new": "fix/inbox" })
+    );
+    assert_eq!(
+        serde_json::to_value(existing).expect("written"),
+        json!({ "existing": "fix/inbox" })
+    );
+}
+
+#[test]
+fn the_branches_to_start_from_are_listed_by_repository() {
+    let answer = json!({
+        "repositories": [
+            { "repository": "github.com/acme/platform", "branches": ["main", "release/0.19"] },
+        ],
+        "base": "release/0.19",
+    });
+
+    let read: BranchesToStartFrom = serde_json::from_value(answer.clone()).expect("read");
+
+    assert_eq!(serde_json::to_value(read).expect("written"), answer);
+    assert_eq!(
+        serde_json::to_value(StartWorkspaceError::NumberOrLink).expect("written"),
+        json!({ "error": "number-or-link" })
+    );
+    let reason = "git takes no branch name that has `..`: `a..b`".to_owned();
+    assert_eq!(
+        serde_json::to_value(StartWorkspaceError::NoBranchName { reason }).expect("written"),
+        json!({
+            "error": "no-branch-name",
+            "reason": "git takes no branch name that has `..`: `a..b`",
+        })
     );
 }

@@ -10,11 +10,11 @@ use komrade_kernel::{
 use komrade_workspaces::{
     Answer, AtPath, BranchAt, BranchNaming, BranchStart, Caller, Consent, End, EndWorkspaceError,
     FactoryUnavailable, FirstSession, FoundCheckouts, FoundWorktree, HeadAt, HubFactory,
-    IfWorkIsLost, Input, KeptWorkspaces, Lobby, MakeWorktreeError, MergedAt, Nested, Output,
-    Placement, Premises, ReadWorktreeError, RemoveWorktreeError, Request, RequestId,
+    IfOneFails, IfWorkIsLost, Input, KeptWorkspaces, Lobby, MakeWorktreeError, MergedAt, Nested,
+    Output, Placement, Premises, ReadWorktreeError, RemoveWorktreeError, Request, RequestId,
     StartWorkspace, StartWorkspaceError, Taken, ToGiveUp, Unfinished, Unknown, VacateError, WorkAt,
     WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces,
-    WorkspacesEvent, WorktreeKind, WorktreeToMake, WorktreeToRemove,
+    WorkspacesEvent, WorktreeKind, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -271,6 +271,7 @@ fn taken(branches: &[&str], entries: &[&str]) -> Input {
         taken: Ok(Taken {
             branches: BTreeMap::from([("/git/kp/main".into(), branches)]),
             entries: entries.iter().map(ToString::to_string).collect(),
+            ..Taken::default()
         }),
     }
 }
@@ -310,6 +311,7 @@ fn a_start_that_was_cut_off_between_two_worktrees_makes_the_other_one_once() {
             taken: Ok(Taken {
                 branches: BTreeMap::from([("/git/kp/docs".into(), [branch("main")].into())]),
                 entries: ["platform".to_owned()].into(),
+                ..Taken::default()
             }),
         },
     );
@@ -331,6 +333,7 @@ fn a_start_that_was_cut_off_between_two_worktrees_makes_the_other_one_once() {
             id: ID,
             clones: vec!["/git/kp/docs".into()],
             folder: LINKS.into(),
+            compare: BTreeSet::new(),
         }]
     );
     assert_eq!(
@@ -344,6 +347,7 @@ fn a_start_that_was_cut_off_between_two_worktrees_makes_the_other_one_once() {
                 start: BranchStart::DefaultBranch,
                 at_path: AtPath::Nothing,
             }],
+            if_one_fails: IfOneFails::Keep,
         }]
     );
     assert_eq!(
@@ -481,6 +485,7 @@ fn a_worktree_that_git_was_cut_off_while_making_is_made_in_its_place_when_it_is_
                     within: "/git/kp".into(),
                 },
             }],
+            if_one_fails: IfOneFails::Keep,
         }]
     );
     for other in [half_made(PLATFORM, "other"), half_made(DOCS, "fix/links")] {
@@ -489,6 +494,25 @@ fn a_worktree_that_git_was_cut_off_while_making_is_made_in_its_place_when_it_is_
             not_started(StartWorkspaceError::PathTaken { path: LINKS.into() })
         );
     }
+}
+
+#[test]
+fn a_worktree_whose_taking_back_was_cut_off_is_not_finished_and_is_made_again() {
+    let making = [links(&[PLATFORM], Some(Unfinished::Making))];
+    let half_removed = found(LINKS, PLATFORM, "fix/links", WorktreeKind::HalfRemoved);
+    let mut hub = hub(&making, vec![half_removed]);
+
+    finish(&mut hub, "kp/fix-links");
+    let made = hears(
+        &mut hub,
+        taken(&["main", "fix/links"], &["main", "fix-links"]),
+    );
+
+    let [Output::MakeWorktrees { worktrees, .. }] = made.as_slice() else {
+        panic!("it is made again: {made:?}");
+    };
+    let within = "/git/kp".into();
+    assert_eq!(worktrees[0].at_path, AtPath::HalfMade { within });
 }
 
 #[test]
@@ -533,6 +557,7 @@ fn a_clone_that_is_gone_is_made_before_the_missing_worktree() {
             id: ID,
             clones: vec![path],
             folder: "/git/kp".into(),
+            compare: BTreeSet::new(),
         }]
     );
 }
@@ -1438,6 +1463,7 @@ fn start(hub: &mut Workspaces) -> Vec<Output> {
         folders: vec![],
         prompt: "fix inbox".into(),
         name: None,
+        branch: None,
         repositories: vec![repository(PLATFORM)],
         base: None,
         parent: None,
@@ -1636,7 +1662,7 @@ fn a_worktree_that_is_gone_while_the_others_were_being_made_is_made_again_on_its
                     ("/git/kp/main".into(), branches(&["main", "fix/links"])),
                     ("/git/kp/docs".into(), branches(&["main"])),
                 ]),
-                entries: BTreeSet::new(),
+                ..Taken::default()
             }),
         },
     );
@@ -1664,6 +1690,7 @@ fn a_worktree_that_is_gone_while_the_others_were_being_made_is_made_again_on_its
                     BranchStart::DefaultBranch
                 ),
             ],
+            if_one_fails: IfOneFails::Keep,
         }]
     );
 }
@@ -1819,6 +1846,10 @@ fn what_was_cut_off_is_listed_once_its_directory_was_searched_and_until_it_was_t
     let both = unfinished(&hub);
     finish(&mut hub, "kp/fix-links");
     hears(&mut hub, taken(&["main"], &["main"]));
+    let error = WorktreesNotMade {
+        error,
+        left: vec![],
+    };
     let made = Err(error.clone());
     let failed = hears(&mut hub, Input::WorktreesMade { id: ID, made });
     let other = finish(&mut hub, "kp/authz");
@@ -1829,7 +1860,7 @@ fn what_was_cut_off_is_listed_once_its_directory_was_searched_and_until_it_was_t
         failed,
         not_started(StartWorkspaceError::NotMade {
             workspace: at("kp/fix-links"),
-            error,
+            error: Box::new(error),
         })
     );
     assert!(

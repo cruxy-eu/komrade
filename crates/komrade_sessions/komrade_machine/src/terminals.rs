@@ -18,7 +18,7 @@ pub struct PtyTerminals<'a, B: PtyBackend> {
 }
 
 /// What a call says when the machine has no terminal runtime.
-const NO_RUNTIME: &str = "this machine has no terminal runtime";
+pub(crate) const NO_RUNTIME: &str = "this machine has no terminal runtime";
 
 impl<'a, B: PtyBackend> PtyTerminals<'a, B> {
     pub fn new(backend: Option<&'a B>) -> Self {

@@ -30,6 +30,7 @@ pub async fn check<T: StoreUnderTest>() {
     saving_again_replaces_a_workspace::<T>().await;
     a_removed_workspace_leaves_its_address::<T>().await;
     a_forgotten_workspace_leaves_its_directory_too::<T>().await;
+    a_withdrawn_workspace_leaves_nothing::<T>().await;
 }
 
 fn kp() -> FactoryName {
@@ -174,6 +175,23 @@ async fn a_removed_workspace_leaves_its_address<T: StoreUnderTest>() {
         load(store).await,
         kept(vec![main], &["kp/0.19/main"]),
         "a workspace that was removed is gone, and its address stays used"
+    );
+}
+
+async fn a_withdrawn_workspace_leaves_nothing<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let main = workspace("kp/main", "main");
+    let other = workspace("kp/other", "other");
+
+    store.save(&main).await.expect("saved");
+    store.save(&other).await.expect("saved");
+    store.withdraw(&other.address).await.expect("withdrawn");
+
+    assert_eq!(
+        load(store).await,
+        kept(vec![main], &[]),
+        "a workspace that was withdrawn is gone, and its address is free again"
     );
 }
 

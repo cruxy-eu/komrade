@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use komrade_control_api::{AnyOperation, Operation, OperationRequest};
 use komrade_kernel::{Address, SessionId, SessionName};
 use komrade_sessions_api::{
-    Caller, ClientName, EndSession, EndSessionError, EndSessionWithWorktree, Lobby,
+    Caller, ClientName, CommandLine, EndSession, EndSessionError, EndSessionWithWorktree, Lobby,
     NestedRepository, OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions,
     PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RenameSession, RenameSessionError,
     Screen, Session, SessionList, SessionListChange, SessionsOperation, StartSession,
@@ -55,6 +55,7 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
                 place: None,
                 name: None,
                 prompt: None,
+                command: None,
             })),
         ),
         (
@@ -144,12 +145,14 @@ fn start_session_names_a_directory_and_what_else_is_known() {
         place: None,
         name: None,
         prompt: None,
+        command: None,
     };
     let placed = StartSession {
         directory: "/git/komrade/fix-inbox".into(),
         place: Some(workspace("komrade/fix-inbox")),
         name: Some(name_of("claude")),
         prompt: Some("fix the login".to_owned()),
+        command: Some(CommandLine::new("npm run dev").unwrap()),
     };
 
     assert_eq!(
@@ -164,6 +167,7 @@ fn start_session_names_a_directory_and_what_else_is_known() {
             "place": { "kind": "workspace", "workspace": "komrade/fix-inbox" },
             "name": "claude",
             "prompt": "fix the login",
+            "command": "npm run dev",
         })
     );
 }
@@ -338,6 +342,13 @@ where
 }
 
 #[test]
+fn a_command_of_two_lines_is_not_read() {
+    let written = json!({ "directory": "/work", "command": "ls\nrm notes" });
+    let refused = serde_json::from_value::<StartSession>(written).unwrap_err();
+    assert!(refused.to_string().contains("one line"), "{refused}");
+}
+
+#[test]
 fn every_other_error_is_named_by_its_error_key_and_says_what_it_is_about() {
     let reason = || "no server".to_owned();
     is_written_as(
@@ -350,6 +361,13 @@ fn every_other_error_is_named_by_its_error_key_and_says_what_it_is_about() {
     is_written_as(
         StartSessionError::NotStarted { reason: reason() },
         json!({ "error": "not-started", "reason": "no server" }),
+    );
+    is_written_as(
+        StartSessionError::CommandNotStarted {
+            id: SessionId::from("a1b2c3d4"),
+            reason: reason(),
+        },
+        json!({ "error": "command-not-started", "id": "a1b2c3d4", "reason": "no server" }),
     );
     is_written_as(
         RenameSessionError::UnknownSession,

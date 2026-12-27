@@ -1,7 +1,7 @@
 use crate::{
     AliveError, AlivePty, AliveWindow, AnnounceError, AttachError, ConnectError, KillError, Pty,
-    PtyBackend, PtyName, PtyWindow, RenameError, ScreenError, SpawnError, StartedBy, WindowError,
-    WindowState,
+    PtyBackend, PtyName, PtyWindow, RenameError, ScreenError, SpawnError, StartedBy, TypeError,
+    WindowError, WindowState,
 };
 use exn::{Result, bail};
 use std::collections::{HashMap, HashSet};
@@ -32,6 +32,10 @@ pub enum MockPtyCall {
     SwitchClient {
         name: PtyName,
         client: String,
+    },
+    TypeLine {
+        name: PtyName,
+        line: String,
     },
     SendClientsTo {
         name: PtyName,
@@ -81,6 +85,10 @@ struct Inner {
     not_listed: Option<String>,
     windows: HashMap<PtyName, Vec<PtyWindow>>,
     screens: HashMap<PtyName, String>,
+    /// Why nothing can be typed in a session, when nothing can.
+    not_typed: Option<String>,
+    /// How often a shell is still starting when something is to be typed in it.
+    not_ready: usize,
     /// The terminal clients that a session can be shown in by name.
     clients: HashSet<String>,
 }
@@ -152,6 +160,16 @@ impl MockPtyBackend {
     /// Have the session called `name` live on when it is killed.
     pub fn fail_to_kill(&self, name: &PtyName) {
         self.inner.lock().unwrap().kill_errors.insert(name.clone());
+    }
+
+    /// Have typing in any session fail with `reason`.
+    pub fn fail_to_type(&self, reason: &str) {
+        self.inner.lock().unwrap().not_typed = Some(reason.to_owned());
+    }
+
+    /// Have the shell of a session not read yet, the next `times` that something is to be typed in it.
+    pub fn is_not_ready(&self, times: usize) {
+        self.inner.lock().unwrap().not_ready = times;
     }
 
     /// Have no session listed or found by its name from now on, because of `reason`.
@@ -417,6 +435,24 @@ impl Pty for MockPty {
     fn screen(&self) -> Result<String, ScreenError> {
         let inner = self.inner.lock().unwrap();
         Ok(inner.screens.get(&self.name).cloned().unwrap_or_default())
+    }
+
+    fn type_line(&self, line: &str) -> Result<(), TypeError> {
+        {
+            let mut inner = self.inner.lock().unwrap();
+            if let Some(reason) = inner.not_typed.clone() {
+                bail!(TypeError::NotTyped { reason });
+            }
+            if let Some(left) = inner.not_ready.checked_sub(1) {
+                inner.not_ready = left;
+                bail!(TypeError::NotReady);
+            }
+        }
+        self.record(MockPtyCall::TypeLine {
+            name: self.name.clone(),
+            line: line.to_owned(),
+        });
+        Ok(())
     }
 
     fn send_clients_to(&self, to: &PtyName) -> Result<(), AttachError> {

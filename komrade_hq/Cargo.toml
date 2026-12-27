@@ -24,9 +24,11 @@ chrono.workspace = true
 exn.workspace = true
 futures.workspace = true
 komrade_control_client.workspace = true
+komrade_fleet_client.workspace = true
 komrade_hq_change.workspace = true
 komrade_hq_inbox.workspace = true
 komrade_hq_shell.workspace = true
+komrade_hq_start.workspace = true
 komrade_kernel.workspace = true
 komrade_review_client.workspace = true
 komrade_sessions_client.workspace = true
@@ -59,6 +61,7 @@ gpui_platform.workspace = true
 # The views of the features are behind their feature `ui`, which only the window turns on.
 komrade_hq_change = { workspace = true, features = ["ui"] }
 komrade_hq_inbox = { workspace = true, features = ["ui"] }
+komrade_hq_start = { workspace = true, features = ["ui"] }
 komrade_hq_theme.workspace = true
 komrade_dirs.workspace = true
 komrade_logging.workspace = true

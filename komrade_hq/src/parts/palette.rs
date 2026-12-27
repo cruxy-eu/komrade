@@ -324,6 +324,7 @@ fn icon(symbol: Symbol) -> Icon {
         Symbol::Sidebar => Icon::Sidebar,
         Symbol::Files => Icon::Files,
         Symbol::Columns => Icon::Columns,
+        Symbol::New => Icon::Plus,
     }
 }
 

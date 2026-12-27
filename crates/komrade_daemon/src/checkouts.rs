@@ -27,7 +27,7 @@ use tokio::sync::{Mutex, watch};
 use tokio::time::Instant;
 
 use crate::projects::outside_rows;
-use crate::rows::{Known, has_one_that_is_gone, known_directories, with_workspaces};
+use crate::rows::{Known, group_of, has_one_that_is_gone, known_directories, with_workspaces};
 
 /// The checkouts and sessions of this machine, as rows that review follows.
 ///
@@ -272,14 +272,14 @@ impl CheckoutReporter {
             let read = tokio::task::spawn_blocking(move || {
                 let rows = sessions().map(|(sessions, tmux)| {
                     on_disk.renew(&clones);
-                    on_disk.rows(&sessions, &tmux)
+                    on_disk.stated(as_of, &sessions, &tmux)
                 });
                 (on_disk, rows)
             });
             let (on_disk, rows) = read.await.map_err(broke_off)?;
             watch.on_disk = Some(on_disk);
             let rows = rows.map_err(|reason| ReadError::Sessions { reason })?;
-            return Ok(RowsStated { as_of, rows });
+            return Ok(rows);
         }
 
         let tree = Arc::clone(&watch.tree.borrow_and_update());
@@ -299,7 +299,7 @@ impl CheckoutReporter {
                 let tree = with_real_paths(Tree::clone(&tree));
                 let may_miss = may_miss(&tree);
                 let on_disk = OnDisk::read(tree, heads.as_mut());
-                let rows = on_disk.rows(&sessions, &tmux);
+                let rows = on_disk.stated(as_of, &sessions, &tmux);
                 (rows, on_disk, may_miss)
             });
             (heads, rows)
@@ -311,7 +311,7 @@ impl CheckoutReporter {
         if may_miss {
             self.searches.send_replace(());
         }
-        Ok(RowsStated { as_of, rows })
+        Ok(rows)
     }
 }
 
@@ -473,6 +473,21 @@ impl OnDisk {
                 Some(heads) => self.heads.insert(clone.clone(), heads),
                 None => self.heads.remove(clone),
             };
+        }
+    }
+
+    /// What the inbox is told of all of it, with `sessions`: every factory has its group, also one with nothing in it.
+    fn stated(
+        &self,
+        as_of: chrono::DateTime<chrono::Utc>,
+        sessions: &[Session],
+        tmux: &[TmuxSession],
+    ) -> RowsStated {
+        let factories = self.tree.factories.iter();
+        RowsStated {
+            as_of,
+            groups: factories.map(|it| group_of(&it.name)).collect(),
+            rows: self.rows(sessions, tmux),
         }
     }
 
@@ -897,6 +912,20 @@ mod tests {
         while heads_in(&soon(reporter).await) != heads {}
     }
 
+    #[tokio::test]
+    async fn a_factory_is_told_as_soon_as_it_is_there_with_nothing_in_it() {
+        let reporter = reporter();
+        reporter.workspaces().state(Tree::default());
+        reporter.work().await;
+        assert_eq!(soon(&reporter).await.groups, []);
+
+        reporter.workspaces().state(found_at(&[]));
+
+        let stated = soon(&reporter).await;
+        assert_eq!(stated.groups, [group_of(&"acme".parse().unwrap())]);
+        assert_eq!(stated.rows, []);
+    }
+
     #[test]
     fn a_clone_that_changed_is_read_again_and_no_other() {
         let dir = tempfile::tempdir().unwrap();
@@ -912,10 +941,7 @@ mod tests {
 
         on_disk.renew(&[one.join(".git")].into());
 
-        let stated = RowsStated {
-            as_of: chrono::Utc::now(),
-            rows: on_disk.rows(&[], &[]),
-        };
+        let stated = on_disk.stated(chrono::Utc::now(), &[], &[]);
         assert_eq!(
             heads_in(&stated),
             [on("login", &one), before].concat(),

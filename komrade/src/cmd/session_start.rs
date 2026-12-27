@@ -61,6 +61,7 @@ pub async fn session_start(args: SessionStartArgs) -> Result<(), CmdError> {
             place: None,
             name: None,
             prompt,
+            command: None,
         };
         sessions.start_session(start).await
     };

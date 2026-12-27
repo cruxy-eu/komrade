@@ -414,8 +414,7 @@ It delivers:
 
 Not in this step:
 
-- The "+" of a heading, and `N` and `⌘N`.
-  They come with [H4](#h4-the-dialog), whose dialog they open, and until then none is drawn and the keys do nothing.
+- The "+" of a heading, and `N` and `⌘N`, which came with [H4](#h4-the-dialog), whose dialog they open.
 - Reading only [once Changes is in sight](domains/hq.md#changes).
   A selected card still shows its change at the right, so selecting it reads the change, as today.
 
@@ -424,7 +423,6 @@ The title and the start of a session come from the live state of the [sessions](
 Needs of the daemon, and is drawn without until it is there:
 
 - The last activity of a session: until then its age is the time since it started.
-- A group for a factory that has no workspace: today a group is there for its rows.
 
 Depends on: A6, whose rows it draws.
 
@@ -454,20 +452,20 @@ Depends on: H1.
 
 #### H4. The dialog
 
-Delivers:
+Built.
 
-- `komrade_hq_start`: [the dialog](domains/hq.md#starting-a-workspace-and-a-session), with factory, folder, base branch, and a name or a branch to start from, a plain shell or no session, and what it will make.
+It delivers:
+
+- `komrade_hq_start`: [the dialog](domains/hq.md#starting-a-workspace-and-a-session), with factory, folder, repositories, base branch, and a name or a branch to start from, a plain shell, a command in it or no session, and what it will make.
 - The first session starts, and opens in my terminal until [A7](#a7-the-terminal-in-hq), as opening one does today.
 - The "+" of every heading and the one above the list, `N` and `⌘N`, all of them new with this step.
+- A factory with no workspace has its heading: the daemon states the group of every factory, also while it has no row.
 - "Runs on" is drawn once there is a second machine, with [F3](#f3-machines-report-and-reconcile).
 
-Needs of the daemon, which `start-workspace` does not have:
+In the daemon, `start-workspace` takes a branch that I name myself or one that exists, `propose-workspace` says what my words would make, and `list-branches` says what a workspace can start from.
 
-- A branch that I name myself, and a branch that exists, checked out as it is.
-- The branches of the repositories of a factory, to search and to choose a base from.
-- A command that the first session runs before it is my shell.
+`start-session` takes the command that the shell runs first.
 
-The first version can do without all three: a name, in the default set, from a base that I type.
 Depends on: H1.
 
 #### H5. The smart input

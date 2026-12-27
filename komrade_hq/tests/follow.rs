@@ -8,16 +8,18 @@ use std::time::Duration;
 use chrono::TimeZone;
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
-use komrade_control_api::RunId;
+use komrade_control_api::{Feature, Revision, RunId, Snapshot};
 use komrade_control_server::{
     ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, Publisher, Reply,
     SnapshotResult,
 };
+use komrade_fleet_client::{Directory, DirectoryChange, Factory, Fleet, Mesh};
 use komrade_hq::follow::{self, Arrived, Effects, FollowConfiguration};
 use komrade_hq::hq::{Command, Hq, Input, View};
 use komrade_hq_change::{ChangeView, FetchFailure};
 use komrade_hq_inbox::InboxCommand;
 use komrade_hq_shell::{Connection, Toast, ToastTone};
+use komrade_hq_start::{ButtonView, Field, FormView, StartCommand, StartView};
 use komrade_kernel::Repository;
 use komrade_review::{
     BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FetchSource,
@@ -30,7 +32,9 @@ use komrade_review_server::{ReviewContext, ReviewServer, Titled};
 use komrade_sessions_client::{OpenTerminal, OpenTerminalError, Opened, SessionId, TerminalOf};
 use komrade_sessions_server::{SessionsContext, SessionsServer};
 use komrade_workspaces_api::{
-    AdoptWorktree, AdoptWorktreeError, Tree, TreeChange, Workspaces, WorkspacesOperation,
+    AdoptWorktree, AdoptWorktreeError, BranchesToStartFrom, ListBranches, Placement, Proposal,
+    Proposals, ProposeWorkspace, StartWorkspace, StartWorkspaceError, Tree, TreeChange, Workspace,
+    Workspaces, WorkspacesOperation,
 };
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -116,6 +120,7 @@ fn row_on_the_branch(title: &str) -> StatedRow {
 fn stated(rows: Vec<StatedRow>) -> RowsStated {
     RowsStated {
         as_of: nine(),
+        groups: Vec::new(),
         rows,
     }
 }
@@ -840,4 +845,179 @@ async fn an_older_daemon_that_serves_no_workspaces_is_said_to_be_older() {
     let Toast { tone, reason, .. } = said_of_an_adoption(plane).await;
     assert_eq!(tone, ToastTone::Failed);
     assert!(reason.starts_with("the daemon is older"), "{reason}");
+}
+
+fn first_snapshot<S>(state: S) -> Snapshot<S> {
+    Snapshot {
+        run: RunId::from_random_bits(FIRST_RUN),
+        revision: Revision::new(1),
+        state,
+    }
+}
+
+/// A fleet of one machine with the factory `gadgets`.
+struct OneFactory(Publisher<DirectoryChange>);
+
+impl FeatureServer for OneFactory {
+    type Feature = Fleet;
+
+    async fn carry_out(&self, operation: <Fleet as Feature>::Operation) -> Reply {
+        panic!("the app changes no factory: {operation:?}");
+    }
+
+    async fn snapshot(&self) -> SnapshotResult<Directory> {
+        let factory = Factory {
+            name: "gadgets".parse().unwrap(),
+            aliases: Vec::new(),
+            repositories: vec![widgets()],
+            default_repositories: Vec::new(),
+            codes: BTreeMap::new(),
+            hub: "here".parse().unwrap(),
+            directory: Some("/work/gadgets".into()),
+        };
+        Ok(first_snapshot(Directory {
+            this_machine: "here".parse().unwrap(),
+            machines: Vec::new(),
+            factories: vec![factory],
+            mesh: Mesh::Local,
+        }))
+    }
+
+    fn publisher(&self) -> &Publisher<DirectoryChange> {
+        &self.0
+    }
+
+    fn followers_changed(&self, _: usize) {}
+}
+
+/// Workspaces that propose what I type as a name, and make each one they are asked for, which they tell the
+/// test. The first question finds them still reading.
+struct Making {
+    made: tokio::sync::mpsc::UnboundedSender<StartWorkspace>,
+    was_asked: std::sync::atomic::AtomicBool,
+    changes: Publisher<TreeChange>,
+}
+
+impl FeatureServer for Making {
+    type Feature = Workspaces;
+
+    async fn carry_out(&self, operation: WorkspacesOperation) -> Reply {
+        match operation {
+            WorkspacesOperation::ListBranches(list) => {
+                let was_asked = &self.was_asked;
+                let answer = match was_asked.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    true => Ok(BranchesToStartFrom::default()),
+                    false => Err(StartWorkspaceError::NotLoaded {
+                        factory: list.factory,
+                    }),
+                };
+                Reply::of::<ListBranches>(answer)
+            }
+            WorkspacesOperation::ProposeWorkspace(propose) => {
+                let proposal = Proposal::New {
+                    workspace: format!("{}/{}", propose.factory, propose.input)
+                        .parse()
+                        .unwrap(),
+                    branch: propose.input.parse().unwrap(),
+                    repositories: vec![widgets()],
+                    to_clone: Vec::new(),
+                    starts_from: Vec::new(),
+                };
+                Reply::of::<ProposeWorkspace>(Ok(Proposals {
+                    proposals: vec![proposal],
+                }))
+            }
+            WorkspacesOperation::StartWorkspace(start) => {
+                let name = start.name.clone().expect("the name that the dialog showed");
+                let workspace = Workspace {
+                    address: format!("{}/{name}", start.factory).parse().unwrap(),
+                    title: name.to_string(),
+                    prompt: Some(start.prompt.clone()),
+                    placement: Placement::default(),
+                    machine: "here".parse().unwrap(),
+                    directory: Some(format!("/work/gadgets/{name}").into()),
+                    parent: None,
+                    first_session: None,
+                    repositories: Vec::new(),
+                    worktrees: Vec::new(),
+                    archived_at: None,
+                    unfinished: None,
+                };
+                let _ = self.made.send(start);
+                Reply::of::<StartWorkspace>(Ok(workspace))
+            }
+            other => panic!("the dialog asks for nothing else: {other:?}"),
+        }
+    }
+
+    async fn snapshot(&self) -> SnapshotResult<Tree> {
+        Ok(first_snapshot(Tree::default()))
+    }
+
+    fn publisher(&self) -> &Publisher<TreeChange> {
+        &self.changes
+    }
+
+    fn followers_changed(&self, _: usize) {}
+}
+
+/// What the dialog of `view` shows, once it can be filled in.
+fn dialog<'a>(view: &View<'a>) -> Option<&'a FormView> {
+    match view.start {
+        Some(StartView::Form(form)) => Some(form),
+        _ => None,
+    }
+}
+
+#[tokio::test]
+async fn a_workspace_is_made_once_and_a_session_that_does_not_start_in_it_is_said() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let (made, mut asked) = tokio::sync::mpsc::unbounded_channel();
+    let (opened, _) = tokio::sync::mpsc::unbounded_channel();
+    let seen = komrade_sessions_server::SessionsSeen::default();
+    let run = RunId::from_random_bits(FIRST_RUN);
+    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    plane.mount(OneFactory(Publisher::new())).unwrap();
+    plane
+        .mount(Making {
+            made,
+            was_asked: false.into(),
+            changes: Publisher::new(),
+        })
+        .unwrap();
+    plane
+        .mount(SessionsServer::new(Opening { opened, seen }, run))
+        .unwrap();
+    let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
+    let mut app = App::open(&socket);
+
+    let command = app.hq.command_for("n").expect("N runs a command");
+    app.take(Input::Command(command), nine());
+    app.until(|view| dialog(view).is_some()).await;
+    let typed = StartCommand::Type {
+        field: Field::StartFrom,
+        text: "login".to_owned(),
+    };
+    app.take(Input::Command(Command::Start(typed)), nine());
+    let is_proposed = |view: &View| dialog(view).is_some_and(|it| it.makes.is_some());
+    app.until(is_proposed).await;
+
+    // The second time finds it being made.
+    for _ in 0..2 {
+        let command = app.hq.command_for("cmd-enter").expect("it creates");
+        app.take(Input::Command(command), nine());
+    }
+    let is_half_way = |view: &View| dialog(view).is_some_and(|it| it.half_way.is_some());
+    let view = app.until(is_half_way).await;
+    let form = dialog(&view).unwrap();
+    let half_way = form.half_way.as_ref().unwrap();
+    assert!(half_way.title.starts_with("gadgets/login is made"));
+    assert!(half_way.reason.contains("these sessions are only opened"));
+    assert_eq!(form.button, ButtonView::On("Start the session again"));
+
+    let start = asked.recv().await.expect("a workspace is asked for");
+    assert_eq!(start.name, Some("login".parse().unwrap()));
+    assert!(asked.try_recv().is_err(), "it is asked for once");
+    server.stop().await;
 }

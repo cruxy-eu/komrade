@@ -23,14 +23,14 @@ use komrade_control_client::{ControlClient, LiveStream, SendError, StreamError};
 
 pub use komrade_control_api::StreamMessage;
 pub use komrade_sessions_api::{
-    Caller, ClientName, ClientNameError, EndSession, EndSessionError, EndSessionWithWorktree,
-    KomradeName, Lobby, NestedRepository, OpenTerminal, OpenTerminalError, Opened, Place,
-    PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RenameSession,
-    RenameSessionError, Screen, Session, SessionId, SessionList, SessionListChange, SessionName,
-    Sessions, StartSession, StartSessionError, StartSessionInWorktree, StartShell, StartShellError,
-    StartTerminal, StartTerminalError, StartedBy, StartedShell, StartedTerminal, Terminal,
-    TerminalName, TerminalNameError, TerminalOf, TerminalOutcome, TerminalState, Timestamp, Window,
-    WorkToLose, WorkspaceAddress,
+    Caller, ClientName, ClientNameError, CommandLine, CommandLineError, EndSession,
+    EndSessionError, EndSessionWithWorktree, KomradeName, Lobby, NestedRepository, OpenTerminal,
+    OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal,
+    ReadTerminalError, RenameSession, RenameSessionError, Screen, Session, SessionId, SessionList,
+    SessionListChange, SessionName, Sessions, StartSession, StartSessionError,
+    StartSessionInWorktree, StartShell, StartShellError, StartTerminal, StartTerminalError,
+    StartedBy, StartedShell, StartedTerminal, Terminal, TerminalName, TerminalNameError,
+    TerminalOf, TerminalOutcome, TerminalState, Timestamp, Window, WorkToLose, WorkspaceAddress,
 };
 
 /// A client of the sessions, over a client of the control plane. A clone shares its connections.

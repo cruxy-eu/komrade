@@ -7,6 +7,7 @@ use komrade_kernel::{SessionId, SessionName, WorkspaceAddress};
 use serde::{Deserialize, Serialize};
 
 use crate::Sessions;
+use crate::command_line::CommandLine;
 use crate::list::{Place, Session};
 use crate::made_worktree::{EndSessionWithWorktree, StartSessionInWorktree, WorkToLose};
 use crate::names::{ClientName, TerminalName};
@@ -61,6 +62,10 @@ pub struct StartSession {
     /// What it is started for, in my words. It is kept with the session, and nothing runs it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
+    /// What my shell runs first, as if I typed it. The shell stays when it ends. It is not kept: a session that is
+    /// down starts again with my shell alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<CommandLine>,
 }
 
 impl Operation for StartSession {
@@ -293,6 +298,9 @@ pub enum StartSessionError {
     /// Its tmux session could not be started, or the session could not be kept.
     #[error("the session did not start: {reason}")]
     NotStarted { reason: String },
+    /// The session `id` is there with my shell in it, and its command was not typed there.
+    #[error("the session runs, and its command was not started: {reason}")]
+    CommandNotStarted { id: SessionId, reason: String },
 }
 
 /// Why a session was not renamed.

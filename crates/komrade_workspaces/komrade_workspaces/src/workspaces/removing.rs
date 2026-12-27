@@ -218,11 +218,11 @@ impl Workspaces {
         }
         match (kind, what) {
             (Some(WorktreeKind::Clone), WhatToRemove::Clone)
-            | (Some(WorktreeKind::Linked), WhatToRemove::Worktree) => {}
+            | (Some(WorktreeKind::Linked | WorktreeKind::HalfRemoved), WhatToRemove::Worktree) => {}
             (Some(WorktreeKind::Clone), WhatToRemove::Worktree) => {
                 return Err(RemoveCheckoutError::IsClone { path });
             }
-            (Some(WorktreeKind::Linked), WhatToRemove::Clone) => {
+            (Some(WorktreeKind::Linked | WorktreeKind::HalfRemoved), WhatToRemove::Clone) => {
                 return Err(RemoveCheckoutError::IsNoClone { path });
             }
             (Some(WorktreeKind::HalfMade) | None, _) => {

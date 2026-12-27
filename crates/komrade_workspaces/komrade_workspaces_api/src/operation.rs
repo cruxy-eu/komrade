@@ -19,6 +19,8 @@ use crate::tree::Workspace;
 #[serde(tag = "operation", rename_all = "kebab-case")]
 pub enum WorkspacesOperation {
     StartWorkspace(StartWorkspace),
+    ProposeWorkspace(ProposeWorkspace),
+    ListBranches(ListBranches),
     AdoptWorktree(AdoptWorktree),
     ArchiveWorkspace(ArchiveWorkspace),
     RemoveWorkspace(RemoveWorkspace),
@@ -31,6 +33,8 @@ pub enum WorkspacesOperation {
 impl AnyOperation for WorkspacesOperation {
     const NAMES: &'static [&'static str] = &[
         StartWorkspace::NAME,
+        ProposeWorkspace::NAME,
+        ListBranches::NAME,
         AdoptWorktree::NAME,
         ArchiveWorkspace::NAME,
         RemoveWorkspace::NAME,
@@ -55,10 +59,14 @@ pub struct StartWorkspace {
     pub prompt: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<WorkspaceName>,
+    /// The branch it is on. A new one that is named after `prompt` when there is none here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<StartOn>,
     /// The repositories it touches. The default set of its factory when there are none here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub repositories: Vec<Repository>,
     /// The branch that its own starts from, in each repository that has it: the default branch in the others.
+    /// It says nothing of a branch that is there already.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<BranchName>,
     /// The workspace it belongs under. Without a `base`, it is stacked on the top branch of that one.
@@ -75,6 +83,154 @@ impl Operation for StartWorkspace {
     const NAME: &'static str = "start-workspace";
     type Answer = Workspace;
     type Error = StartWorkspaceError;
+}
+
+/// The branch that I chose for a new workspace. With `serde`: `{ "new": "fix/inbox" }`, or `{ "existing": "fix/inbox" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StartOn {
+    /// A new one, called just this.
+    New(BranchName),
+    /// One that is there, checked out as it is. With no repositories named, those of the default set that have it.
+    Existing(BranchName),
+}
+
+/// `propose-workspace`: say what a workspace that I ask for would be, and change nothing. Answered with
+/// [`Proposals`].
+///
+/// `{ "operation": "propose-workspace", "factory": "kp", "folders": ["0.19"], "input": "partition metrics" }`
+///
+/// It is what reads my words: every client asks here, and then starts just what was proposed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProposeWorkspace {
+    pub factory: FactoryName,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<FolderName>,
+    /// What I typed: a name or a branch.
+    pub input: String,
+    /// The name that I set myself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<WorkspaceName>,
+    /// The branch that I set myself. It is checked out when it is there, and new otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<BranchName>,
+    /// As [`StartWorkspace::repositories`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repositories: Vec<Repository>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<BranchName>,
+}
+
+impl Operation for ProposeWorkspace {
+    type Feature = Workspaces;
+    const NAME: &'static str = "propose-workspace";
+    type Answer = Proposals;
+    type Error = StartWorkspaceError;
+}
+
+/// What my words may mean, the best first: `{ "proposals": [ … ] }`. None when I typed nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Proposals {
+    pub proposals: Vec<Proposal>,
+}
+
+/// One thing that my words may mean.
+///
+/// With `serde`: `{ "kind": "open", "workspace": "kp/0.19/authz" }`. The first two are what `start-workspace` makes when it is
+/// asked for just this name, branch and repositories.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum Proposal {
+    /// A new workspace on a new branch.
+    New {
+        workspace: WorkspaceAddress,
+        branch: BranchName,
+        repositories: Vec<Repository>,
+        /// Those of them that the machine has to clone first.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        to_clone: Vec<Repository>,
+        /// What the branch starts from in each of them that has the `base`. In the others, that is the default branch.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        starts_from: Vec<BranchIn>,
+    },
+    /// A new workspace on a branch that is there.
+    Checkout {
+        workspace: WorkspaceAddress,
+        branch: BranchName,
+        repositories: Vec<Repository>,
+        /// How that branch stands in each of them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        stands: Vec<BranchIn>,
+    },
+    /// A workspace that is there.
+    Open {
+        workspace: WorkspaceAddress,
+        /// The branch that it has checked out, when that is what I typed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<BranchName>,
+    },
+    /// A worktree that is no workspace has the branch checked out: it may be adopted.
+    CheckedOutAt { branch: BranchName, path: PathBuf },
+}
+
+/// A branch in one repository.
+///
+/// With `serde`: `{ "repository": "github.com/acme/platform", "branch": "release/0.19", "standing": "on-origin-alone" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchIn {
+    pub repository: Repository,
+    pub branch: BranchName,
+    pub standing: Standing,
+}
+
+/// How a branch of a clone and the one of its `origin`, as last fetched, stand to each other. What starts from it starts
+/// from the one of `origin`, unless the one of the clone has commits of its own.
+///
+/// With `serde`: `"not-on-origin"`, `"on-origin-alone"`, or `{ "both": { "ahead": 0, "behind": 3 } }`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Standing {
+    /// The clone alone has it.
+    NotOnOrigin,
+    /// `origin` alone has it.
+    OnOriginAlone,
+    /// `ahead` commits are on the one of the clone alone, and `behind` on the one of `origin` alone.
+    Both { ahead: usize, behind: usize },
+}
+
+/// `list-branches`: which branches a new workspace in a folder of `factory` can start from. Answered with
+/// [`BranchesToStartFrom`].
+///
+/// `{ "operation": "list-branches", "factory": "kp", "folders": ["0.19"] }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListBranches {
+    pub factory: FactoryName,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<FolderName>,
+}
+
+impl Operation for ListBranches {
+    type Feature = Workspaces;
+    const NAME: &'static str = "list-branches";
+    type Answer = BranchesToStartFrom;
+    type Error = StartWorkspaceError;
+}
+
+/// What a new workspace can start from, as last fetched.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchesToStartFrom {
+    /// Every repository of the factory.
+    pub repositories: Vec<RepositoryBranches>,
+    /// The branch to start from in this folder when I name none. The default branch when there is none here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<BranchName>,
+}
+
+/// One repository of a factory with its branches, which are none when the machine has no clone of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepositoryBranches {
+    pub repository: Repository,
+    pub branches: BTreeSet<BranchName>,
 }
 
 /// Where a workspace may run. With `serde`: `"anywhere"`, or `{ "machine": "devbox" }`.
@@ -506,6 +662,19 @@ pub enum StartWorkspaceError {
     },
     #[error("there is no branch `{branch}` to start from")]
     UnknownBase { branch: BranchName },
+    #[error("there is no branch `{branch}` to check out")]
+    UnknownBranch { branch: BranchName },
+    #[error("there is a branch `{branch}` already")]
+    BranchTaken { branch: BranchName },
+    /// Git checks out no branch twice.
+    #[error("the branch `{branch}` is checked out at `{}`", path.display())]
+    CheckedOut { branch: BranchName, path: PathBuf },
+    /// Only a proposal is refused so: a prompt may hold either.
+    #[error("numbers and links are not read yet: type a name or a branch")]
+    NumberOrLink,
+    /// Only a proposal is refused so: git takes no branch called what I typed.
+    #[error("{reason}")]
+    NoBranchName { reason: String },
     #[error("the prompt gives no name of a workspace: choose one")]
     NoName,
     #[error("the name `{workspace}` is taken, or was once: choose another")]

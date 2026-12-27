@@ -26,6 +26,7 @@
 //! # Ok::<(), serde_json::Error>(())
 //! ```
 
+mod command_line;
 mod list;
 mod made_worktree;
 mod names;
@@ -35,6 +36,7 @@ use komrade_control_api::Feature;
 /// The names that the sessions speak of, which their types carry.
 pub use komrade_kernel::{KomradeName, SessionId, SessionName, WorkspaceAddress};
 
+pub use command_line::{CommandLine, CommandLineError};
 pub use list::{
     Place, Session, SessionList, SessionListChange, StartedBy, Terminal, TerminalState, Timestamp,
     Window,

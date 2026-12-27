@@ -50,15 +50,17 @@ use komrade_control_server::{
 use komrade_kernel::{FactoryName, MachineName, WorkspaceAddress};
 use komrade_workspaces::{
     Answer, BranchAt, BranchNaming, BuildDirectoriesError, Checkouts, Claimed, Cleaned,
-    EnrollError, HubFactory, Input, LeftInError, MergedAt, Merges, Occupants, Output,
-    OutsideFactories, ReadOccupantsError, ReadWorktreeError, RemoveWorktreeError, Request,
-    RequestId, VacateError, WorkAt, WorkspaceStore, WorkspaceStores, Workspaces, WorkspacesEvent,
-    WorktreeToRemove,
+    EnrollError, HubFactory, IfOneFails, Input, LeftInError, MadeWorktree, MergedAt, Merges,
+    Occupants, Output, OutsideFactories, ReadOccupantsError, ReadWorktreeError,
+    RemoveWorktreeError, Request, RequestId, TakeBackError, VacateError, WorkAt, WorkspaceStore,
+    WorkspaceStores, Workspaces, WorkspacesEvent, WorktreeToMake, WorktreeToRemove,
+    WorktreesNotMade,
 };
 use komrade_workspaces_api::{
     AdoptWorktree, BuildDirectories, BuildDirectoriesIn, BuildDirectory, BuildSizes,
     CleanBuildDirectories, CleanBuildDirectoriesError, Ended, ForgetWorkspace, Forgotten,
-    RemoveWorkspace, RemoveWorktree, StartWorkspace, Tree, TreeChange, WorkspacesOperation,
+    ListBranches, ProposeWorkspace, RemoveWorkspace, RemoveWorktree, StartWorkspace, Tree,
+    TreeChange, WorkspacesOperation,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
@@ -184,7 +186,7 @@ enum Message {
 
 /// What a piece of work ends as.
 enum Done {
-    Input(Input),
+    Input(Box<Input>),
     /// What the build directories of the worktree take, when that could be measured.
     Measured(PathBuf, Option<Vec<BuildDirectory>>),
     Cleaned(
@@ -550,7 +552,7 @@ where
 
     fn done(&mut self, done: Done) {
         match done {
-            Done::Input(input) => self.take(input),
+            Done::Input(input) => self.take(*input),
             Done::Measured(path, directories) => {
                 let changes = self.sizes.measured(&path, directories);
                 self.publish_sizes(changes);
@@ -753,19 +755,29 @@ where
                 let cloned = context.checkouts().make_clone(&url, &path).await;
                 Input::Cloned { path, cloned }
             }),
-            Output::ReadTaken { id, clones, folder } => self.spawn(async move {
-                let taken = context.checkouts().taken(&clones, &folder).await;
+            Output::ReadTaken {
+                id,
+                clones,
+                folder,
+                compare,
+            } => self.spawn(async move {
+                let taken = context.checkouts().taken(&clones, &folder, &compare).await;
                 Input::TakenRead { id, taken }
             }),
-            Output::MakeWorktrees { id, worktrees } => self.spawn(async move {
-                let mut made = Ok(());
-                for worktree in &worktrees {
-                    made = context.checkouts().make(worktree).await;
-                    if made.is_err() {
-                        break;
-                    }
-                }
+            Output::MakeWorktrees {
+                id,
+                worktrees,
+                if_one_fails,
+            } => self.spawn(async move {
+                let made = make(context.checkouts(), &worktrees, &if_one_fails).await;
                 Input::WorktreesMade { id, made }
+            }),
+            Output::Withdraw { id, workspace } => self.spawn(async move {
+                let forgotten = context.stores().workspaces().withdraw(&workspace).await;
+                if let Err(error) = &forgotten {
+                    tracing::error!(%workspace, %error, "the workspace was not made, and is still kept");
+                }
+                Input::Forgotten { id, forgotten }
             }),
             Output::ReadWork {
                 id,
@@ -854,7 +866,7 @@ where
 
     fn spawn(&mut self, work: impl Future<Output = Input> + Send + 'static) {
         self.work
-            .spawn(async move { Box::new(Done::Input(work.await)) });
+            .spawn(async move { Box::new(Done::Input(Box::new(work.await))) });
     }
 
     /// Publishes each part of the tree that is another one than when this was last called.
@@ -883,6 +895,8 @@ where
                     tracing::info!(workspace = %workspace.address, "the workspace is finished");
                 }
                 Answer::Adopted(_)
+                | Answer::Proposed(_)
+                | Answer::Branches(_)
                 | Answer::EndedNoting { .. }
                 | Answer::NothingToFinish { .. }
                 | Answer::Forgotten(_)
@@ -894,6 +908,12 @@ where
         let answered = match answer {
             Answer::Started(started) => {
                 Reply::of::<StartWorkspace>(started.map(listed).map_err(wire::start_error))
+            }
+            Answer::Proposed(proposed) => Reply::of::<ProposeWorkspace>(
+                proposed.map(wire::proposals).map_err(wire::start_error),
+            ),
+            Answer::Branches(listed) => {
+                Reply::of::<ListBranches>(listed.map(wire::branches).map_err(wire::start_error))
             }
             Answer::Adopted(adopted) => {
                 Reply::of::<AdoptWorktree>(adopted.map(listed).map_err(wire::adopt_error))
@@ -935,6 +955,50 @@ where
         // A client that stopped waiting is gone.
         let _ = reply.send(answered);
     }
+}
+
+/// Makes `worktrees` one after another, up to the first that fails, and does with those before it what `if_one_fails`
+/// says.
+async fn make(
+    checkouts: &impl Checkouts,
+    worktrees: &[WorktreeToMake],
+    if_one_fails: &IfOneFails,
+) -> Result<(), WorktreesNotMade> {
+    let mut made = Vec::new();
+    for worktree in worktrees {
+        match checkouts.make(worktree).await {
+            Ok(it) => made.push((worktree, it)),
+            Err(error) => {
+                let left = match if_one_fails {
+                    IfOneFails::TakeBack {
+                        within,
+                        directory_above,
+                    } => take_back(checkouts, &made, within, directory_above.as_deref()).await,
+                    IfOneFails::Keep => Vec::new(),
+                };
+                return Err(WorktreesNotMade { error, left });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Takes back the worktrees that were `made`, the last one first, then `directory_above` when nothing is left in it,
+/// and says what stays.
+async fn take_back(
+    checkouts: &impl Checkouts,
+    made: &[(&WorktreeToMake, MadeWorktree)],
+    within: &Path,
+    directory_above: Option<&Path>,
+) -> Vec<TakeBackError> {
+    let mut left = Vec::new();
+    for (worktree, made) in made.iter().rev() {
+        left.extend(checkouts.take_back(worktree, made, within).await.err());
+    }
+    if let Some(directory) = directory_above {
+        checkouts.remove_if_empty(directory).await;
+    }
+    left
 }
 
 /// The work in each of `worktrees`, or why that is not known.

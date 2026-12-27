@@ -268,11 +268,28 @@ HQ asks for it in [one input](hq.md#the-smart-input).
 | A branch that exists | Made from its last part. | That branch, checked out as it is. | The repository that has it. |
 
 - **A new branch starts from the base I name**, in each repository that has it, and from the default branch in the others.
+  It starts from the base as `origin` had it when it was last fetched, because the branch of that name in the clone may be old.
+  The one in the clone is the base only when it has commits that `origin` does not have, or when `origin` does not have it.
+  Which of the two it is in each repository is said before anything is made.
+- **A branch that only `origin` has is made from it, and follows it.**
+  A tag or another remote with that name changes nothing.
+  One that the clone has is checked out as it is there, and when it is behind `origin`, that is said before.
+- **A name that git takes for no branch is refused** when it is typed: `-lead`, `a..b`, `x.lock` and `HEAD` are none.
 - **A branch that a worktree has checked out is not checked out twice.**
   When a workspace has it, that workspace is opened instead, and when a worktree has it that nobody adopted, that one can be adopted.
+  That is asked of git, for each clone, so a worktree outside every factory counts too.
 - **A name, and a branch, that I set myself come before what is made from the source.**
 
-Today `start-workspace` knows the first row alone: see [step H4](../plan.md#h4-the-dialog).
+- **What I typed is read in one place**, by the hub of the factory (`propose-workspace`), so that HQ, the CLI and the picker read it alike.
+  It says what would be made, or what is there already, and I start just that.
+- **A workspace that was proposed is not made twice.**
+  It is started under the name and on the branch that were proposed, and both are refused once they are taken.
+- **A start that fails takes back what it made**: its worktrees, the branches that it made, and the name.
+  When it is not certain that something is as komrade made it, it stays, and then the workspace stays too, as unfinished, and the refusal says what is left.
+  So a worktree stays with any file in it that git did not check out, also one that git ignores, as `.env`.
+  A branch goes only when this start made it, it is at the same commit still, and no worktree has it checked out.
+
+Today komrade reads a name and a branch, and not an issue or a pull request: see [step H5](../plan.md).
 
 ### Placement
 
@@ -527,7 +544,8 @@ What it began is kept before it touches the first one, and the daemon that start
 - **Nothing is removed through a symbolic link**, at the path of a worktree or between it and the directory of its factory: it may lead to a worktree that I moved.
 - **What is in the way stays as it is.**
   A directory at the path of a worktree, a worktree of another repository there, and a branch that is checked out elsewhere are neither overwritten nor removed.
-- **A worktree that git was cut off while making is cleared away, and made again.**
+- **A worktree that was cut off while it was made or taken back is cleared away, and made again.**
+  One that has every file by then is kept as it is, and one that was being taken back stays when a file came into it.
   Git locks a worktree while it makes it, and komrade takes one for its own only when that lock is there, at the path, in the clone and on the branch of the workspace.
   No git that komrade started may still work in that clone, also none that outlived its daemon, and every file there must be one that git put there, whole or cut off, with nothing else staged.
   A file of the commit that I shortened or emptied there looks like one that git cut off, and is made whole again.

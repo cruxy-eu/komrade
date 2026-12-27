@@ -438,7 +438,8 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
                 }
                 WorkspacesEvent::CheckoutRemoved { path } => sessions.directory_gone(path),
                 // For whoever tells me of it: its directory is in the tree, and nothing runs there yet.
-                WorkspacesEvent::WorkspacePlaced { .. } => {}
+                WorkspacesEvent::WorkspacePlaced { .. }
+                | WorkspacesEvent::WorkspaceWithdrawn { .. } => {}
             }
         }
     }
@@ -598,6 +599,7 @@ pub(crate) mod tests {
             };
             let rows = MemoryRows::new(RowsStated {
                 as_of: nine(),
+                groups: Vec::new(),
                 rows: vec![worktree],
             });
             Self {
@@ -1049,6 +1051,13 @@ pub(crate) mod tests {
             self.removes.notify_one();
             let _not_held = self.removal.lock().await;
             self.kept.workspaces().remove(address).await
+        }
+
+        async fn withdraw(
+            &self,
+            address: &komrade_kernel::WorkspaceAddress,
+        ) -> Result<(), komrade_workspaces::WorkspaceStoreError> {
+            self.kept.workspaces().withdraw(address).await
         }
 
         async fn forget(
@@ -1892,6 +1901,7 @@ pub(crate) mod tests {
                 folders: vec![],
                 prompt: "fix the inbox".into(),
                 name: Some("fix-inbox".parse().unwrap()),
+                branch: None,
                 repositories: vec![WIDGETS.parse().unwrap()],
                 base: None,
                 parent: None,

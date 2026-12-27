@@ -1,0 +1,1126 @@
+//! The dialog as the window drives it: what I do, what it asks of the daemon, and what comes back.
+
+use komrade_hq_start::fixtures::{self, Creating};
+use komrade_hq_start::{
+    BaseView, ButtonView, Field, FirstSession, FormView, MenuOf, NoAnswer, Outcome, Places,
+    Question, SessionRuns, StartCommand, StartEvent, StartInput, StartPreferences, StartState,
+    StartView, repeats,
+};
+use komrade_kernel::{BranchName, FactoryName, FolderName, WorkspaceAddress};
+use komrade_sessions_api::CommandLine;
+use komrade_workspaces_api::{Proposal, ProposeWorkspace, StartOn, StartWorkspace};
+
+fn factory(name: &str) -> FactoryName {
+    name.parse().unwrap()
+}
+
+fn folder(name: &str) -> FolderName {
+    name.parse().unwrap()
+}
+
+fn branch(name: &str) -> BranchName {
+    BranchName::new(name).unwrap()
+}
+
+fn address(workspace: &str) -> WorkspaceAddress {
+    workspace.parse().unwrap()
+}
+
+/// The dialog with a daemon that knows what the fixtures hold.
+#[derive(Default)]
+struct Window {
+    start: StartState,
+    /// What it asked for that no answer came to: making something.
+    said: Vec<StartEvent>,
+}
+
+impl Window {
+    /// A window whose dialog is open, in the folder `0.19` of the factory `platform`.
+    fn in_0_19() -> Self {
+        let mut window = Self::default();
+        window.open(Some("platform"), &["0.19"]);
+        window
+    }
+
+    fn open(&mut self, at: Option<&str>, folders: &[&str]) {
+        self.take(StartInput::Open {
+            factory: at.map(factory),
+            folders: folders.iter().map(|it| folder(it)).collect(),
+        });
+    }
+
+    /// Hands the dialog `input`, and answers what it asks until it asks for nothing that only reads.
+    fn take(&mut self, input: StartInput) {
+        let mut inputs = vec![input];
+        while let Some(input) = inputs.pop() {
+            for event in self.start.handle(input) {
+                match event {
+                    StartEvent::PlacesAsked { question, .. } => inputs.push(StartInput::Places {
+                        question,
+                        answer: Ok(fixtures::places()),
+                    }),
+                    StartEvent::BranchesAsked { question, list, .. } => {
+                        inputs.push(StartInput::Branches {
+                            question,
+                            answer: Ok(fixtures::branches(&list)),
+                        });
+                    }
+                    StartEvent::ProposalsAsked {
+                        question, propose, ..
+                    } => {
+                        inputs.push(StartInput::Proposals {
+                            question,
+                            answer: fixtures::proposals(&propose),
+                        });
+                    }
+                    other => self.said.push(other),
+                }
+            }
+        }
+    }
+
+    fn run(&mut self, command: StartCommand) {
+        self.take(StartInput::Command(command));
+    }
+
+    fn press(&mut self, key: &str) {
+        let command = self.start.command_for(key).expect("the key does something");
+        self.run(command);
+    }
+
+    fn type_in(&mut self, field: Field, text: &str) {
+        let text = text.to_owned();
+        self.run(StartCommand::Type { field, text });
+    }
+
+    fn form(&self) -> &FormView {
+        form(&self.start)
+    }
+
+    /// What it said since I last asked.
+    fn said(&mut self) -> Vec<StartEvent> {
+        std::mem::take(&mut self.said)
+    }
+
+    /// Presses the button, and returns what is to be made.
+    fn create(&mut self) -> (Question, StartWorkspace, Option<SessionRuns>) {
+        self.said();
+        self.run(StartCommand::Create);
+        let mut said = self.said();
+        said.retain(|it| *it != StartEvent::PreferencesChanged);
+        match said.as_slice() {
+            [
+                StartEvent::WorkspaceAsked {
+                    question,
+                    start,
+                    session,
+                },
+            ] => (*question, start.as_ref().clone(), session.clone()),
+            other => panic!("one workspace is asked for, and not {other:?}"),
+        }
+    }
+
+    fn end(&mut self, question: Question, outcome: Outcome) {
+        self.take(StartInput::Ended { question, outcome });
+    }
+
+    /// The repositories in the dialog, `-` before one that is left out.
+    fn repositories(&self) -> Vec<String> {
+        let all = self.form().repositories.iter();
+        all.map(|it| match it.is_taken {
+            true => it.name.clone(),
+            false => format!("-{}", it.name),
+        })
+        .collect()
+    }
+
+    fn choose_session(&mut self, label: &str) {
+        self.run(StartCommand::ToggleMenu {
+            of: MenuOf::Session,
+        });
+        let at = self.lines().iter().position(|it| *it == label);
+        let at = at.expect("it is offered");
+        self.run(StartCommand::ChooseLine { at });
+    }
+
+    /// The labels of the lines of the open list.
+    fn lines(&self) -> Vec<&str> {
+        let menu = self.form().menu.as_ref().expect("a list is open");
+        menu.lines.iter().map(|it| it.label.as_str()).collect()
+    }
+}
+
+fn form(start: &StartState) -> &FormView {
+    match start.view() {
+        Some(StartView::Form(form)) => form,
+        other => panic!("the dialog can be filled in, and is not {other:?}"),
+    }
+}
+
+/// The dialog in the folder `0.19` of `platform` with `text` typed, and with the workspace being made.
+fn making(text: &str) -> (Window, Question) {
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, text);
+    let (question, ..) = window.create();
+    (window, question)
+}
+
+#[test]
+fn it_opens_at_my_place_and_says_what_it_will_make_before_i_create() {
+    let mut window = Window::in_0_19();
+    assert_eq!(window.said(), [StartEvent::Opened]);
+    let form = window.form();
+    assert_eq!(form.factory, "platform");
+    assert_eq!(form.folder.as_deref(), Some("0.19"));
+    assert_eq!(form.base, BaseView::Chosen("release/0.19".to_owned()));
+    assert_eq!(form.field, Field::StartFrom);
+    assert_eq!(form.makes, None);
+    assert_eq!(form.button, ButtonView::Off("Create"));
+
+    window.type_in(Field::StartFrom, "Partition metrics");
+    let makes = window.form().makes.as_ref().expect("a workspace to make");
+    assert_eq!(makes.workspace, "platform/0.19/partition-metrics");
+    assert_eq!(makes.branch, "partition-metrics");
+    assert_eq!(makes.in_repositories, "new in gizmos and widgets");
+    assert_eq!(window.form().button, ButtonView::On("Create"));
+}
+
+#[test]
+fn it_sends_the_name_and_the_branch_that_i_saw_and_sends_them_once() {
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "Partition metrics");
+    let (_, start, session) = window.create();
+    assert_eq!(start.factory, factory("platform"));
+    assert_eq!(start.folders, [folder("0.19")]);
+    assert_eq!(start.prompt, "Partition metrics");
+    assert_eq!(start.name, Some("partition-metrics".parse().unwrap()));
+    assert_eq!(
+        start.branch,
+        Some(StartOn::New(branch("partition-metrics")))
+    );
+    assert_eq!(start.base, Some(branch("release/0.19")));
+    assert_eq!(session, Some(SessionRuns::Shell));
+    assert_eq!(window.form().button, ButtonView::Running("Creating…"));
+
+    window.press("cmd-enter");
+    window.type_in(Field::StartFrom, "another one");
+    assert_eq!(window.said(), [], "one is being made");
+    assert_eq!(window.form().input, "Partition metrics");
+}
+
+#[test]
+fn a_branch_that_is_there_is_checked_out_as_it_is() {
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "feat/live-tail");
+    assert_eq!(window.form().base, BaseView::AsItIs);
+    window.run(StartCommand::ToggleMenu { of: MenuOf::Base });
+    assert_eq!(window.form().menu, None, "it starts from no other branch");
+
+    let (_, start, _) = window.create();
+    assert_eq!(
+        start.branch,
+        Some(StartOn::Existing(branch("feat/live-tail")))
+    );
+    assert_eq!(start.base, None);
+    assert_eq!(start.repositories.len(), 1, "only where the branch is");
+}
+
+#[test]
+fn a_workspace_that_is_there_is_opened_and_another_name_is_one_line_below() {
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "scratch");
+    assert_eq!(window.form().button, ButtonView::On("Open workspace"));
+    assert_eq!(window.form().makes, None);
+    window.press("down");
+    let makes = window.form().makes.as_ref().expect("a workspace to make");
+    assert_eq!(makes.workspace, "platform/0.19/scratch-2");
+    window.press("up");
+
+    window.said();
+    window.press("cmd-enter");
+    assert_eq!(
+        window.said(),
+        [
+            StartEvent::Closed,
+            StartEvent::WorkspaceChosen {
+                workspace: address("platform/0.19/scratch")
+            }
+        ]
+    );
+    assert_eq!(window.start.view(), None);
+}
+
+#[test]
+fn a_number_is_refused_with_what_the_input_takes() {
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "#123");
+    let results = &window.form().results;
+    assert_eq!(results.lines, []);
+    let note = results.note.as_deref().expect("why there is nothing");
+    assert!(note.starts_with("Numbers and links"), "{note}");
+    assert_eq!(window.form().problem, None, "it is said once");
+    window.said();
+    window.press("cmd-enter");
+    assert_eq!(window.said(), []);
+}
+
+/// Opens the dialog with every answer but the proposals, and returns it.
+fn without_proposals() -> StartState {
+    let mut start = StartState::default();
+    let mut inputs = vec![StartInput::Open {
+        factory: Some(factory("platform")),
+        folders: Vec::new(),
+    }];
+    while let Some(input) = inputs.pop() {
+        for event in start.handle(input) {
+            match event {
+                StartEvent::PlacesAsked { question, .. } => inputs.push(StartInput::Places {
+                    question,
+                    answer: Ok(fixtures::places()),
+                }),
+                StartEvent::BranchesAsked { question, list, .. } => {
+                    inputs.push(StartInput::Branches {
+                        question,
+                        answer: Ok(fixtures::branches(&list)),
+                    })
+                }
+                _ => {}
+            }
+        }
+    }
+    start
+}
+
+fn typed(start: &mut StartState, text: &str) -> Vec<StartEvent> {
+    start.handle(StartInput::Command(StartCommand::Type {
+        field: Field::StartFrom,
+        text: text.to_owned(),
+    }))
+}
+
+fn asked(events: &[StartEvent]) -> (Question, ProposeWorkspace) {
+    match events {
+        [
+            StartEvent::ProposalsAsked {
+                question, propose, ..
+            },
+        ] => (*question, propose.clone()),
+        other => panic!("one proposal is asked for, and not {other:?}"),
+    }
+}
+
+#[test]
+fn one_proposal_is_asked_at_a_time_and_an_old_one_can_not_be_created() {
+    let mut start = without_proposals();
+    let (first, propose) = asked(&typed(&mut start, "l"));
+    assert_eq!(typed(&mut start, "lo"), []);
+    assert_eq!(typed(&mut start, "login"), []);
+
+    let answer = StartInput::Proposals {
+        question: first,
+        answer: fixtures::proposals(&propose),
+    };
+    let (second, propose) = asked(&start.handle(answer.clone()));
+    assert_eq!(propose.input, "login", "what I typed between is not asked");
+    assert_eq!(form(&start).results.lines, [], "it is about an older text");
+    assert_eq!(form(&start).makes, None);
+    assert_eq!(form(&start).button, ButtonView::Off("Create"));
+    assert_eq!(start.handle(answer), [], "a late answer is left out");
+    start.handle(StartInput::Proposals {
+        question: second,
+        answer: fixtures::proposals(&propose),
+    });
+    let makes = form(&start).makes.as_ref().expect("a workspace to make");
+    assert_eq!(makes.workspace, "platform/login");
+
+    let of_login = form(&start).results.clone();
+    typed(&mut start, "logins");
+    assert_eq!(form(&start).results, of_login, "nothing flickers");
+    assert_eq!(form(&start).button, ButtonView::Off("Create"));
+}
+
+fn create(start: &mut StartState) -> Vec<StartEvent> {
+    start.handle(StartInput::Command(StartCommand::Create))
+}
+
+/// What is proposed for `text` when I pressed the button before it was, `then` did something, and it came.
+fn created_early(text: &str, then: impl FnOnce(&mut StartState)) -> (StartState, Vec<StartEvent>) {
+    let mut start = without_proposals();
+    let (question, propose) = asked(&typed(&mut start, text));
+    assert_eq!(create(&mut start), []);
+    assert_eq!(form(&start).button, ButtonView::Off("Creating…"));
+    then(&mut start);
+    let answer = fixtures::proposals(&propose);
+    let mut events = start.handle(StartInput::Proposals { question, answer });
+    events.retain(|it| *it != StartEvent::PreferencesChanged);
+    (start, events)
+}
+
+#[test]
+fn a_create_before_the_proposal_is_done_when_that_is_what_i_typed() {
+    let new = StartOn::New(branch("login"));
+    let there = StartOn::Existing(branch("feat/live-tail"));
+    for (text, on) in [("login", new), ("feat/live-tail", there)] {
+        let (start, events) = created_early(text, |_| {});
+        let [StartEvent::WorkspaceAsked { start: made, .. }] = events.as_slice() else {
+            panic!("`{text}` is made: {events:?}");
+        };
+        assert_eq!(made.branch, Some(on));
+        assert_eq!(form(&start).button, ButtonView::Running("Creating…"));
+    }
+
+    // One that is there already is only shown.
+    let (mut start, events) = created_early("scratch", |_| {});
+    assert_eq!(events, []);
+    assert_eq!(form(&start).button, ButtonView::On("Open workspace"));
+    assert_eq!(start.handle(StartInput::DaemonHeard), []);
+}
+
+#[test]
+fn a_checkout_of_another_branch_than_i_typed_waits_for_me() {
+    let mut start = without_proposals();
+    let (question, mut propose) = asked(&typed(&mut start, "live-tail"));
+    create(&mut start);
+    propose.input = "feat/live-tail".to_owned();
+    let answer = fixtures::proposals(&propose);
+    let events = start.handle(StartInput::Proposals { question, answer });
+    assert_eq!(events, []);
+    assert_eq!(form(&start).button, ButtonView::On("Create"));
+}
+
+#[test]
+fn a_create_before_the_proposal_is_forgotten_when_i_type_on_or_close() {
+    let mut start = without_proposals();
+    let (first, propose) = asked(&typed(&mut start, "login"));
+    create(&mut start);
+    typed(&mut start, "logins");
+    assert_eq!(form(&start).button, ButtonView::Off("Create"));
+    let answer = fixtures::proposals(&propose);
+    let question = first;
+    let (question, propose) = asked(&start.handle(StartInput::Proposals { question, answer }));
+    let answer = fixtures::proposals(&propose);
+    assert_eq!(start.handle(StartInput::Proposals { question, answer }), []);
+    assert_eq!(form(&start).button, ButtonView::On("Create"));
+
+    let mut start = without_proposals();
+    let (question, propose) = asked(&typed(&mut start, "login"));
+    create(&mut start);
+    start.handle(StartInput::Command(StartCommand::Close));
+    let answer = fixtures::proposals(&propose);
+    assert_eq!(start.handle(StartInput::Proposals { question, answer }), []);
+}
+
+fn no_daemon() -> NoAnswer {
+    let reason = "no daemon answers".to_owned();
+    NoAnswer::NotNow { reason }
+}
+
+#[test]
+fn a_failed_proposal_is_asked_again_once_the_daemon_is_heard_and_a_refusal_is_not() {
+    let mut start = without_proposals();
+    let (question, propose) = asked(&typed(&mut start, "login"));
+    create(&mut start);
+    let answer = Err(no_daemon());
+    assert_eq!(start.handle(StartInput::Proposals { question, answer }), []);
+    let note = form(&start).results.note.as_deref();
+    assert_eq!(note, Some("No daemon answers."));
+    assert_eq!(form(&start).button, ButtonView::Off("Create"));
+
+    let (question, again) = asked(&start.handle(StartInput::DaemonHeard));
+    assert_eq!(again, propose);
+    assert_eq!(
+        start.handle(StartInput::DaemonHeard),
+        [],
+        "it is asked once"
+    );
+    let answer = fixtures::proposals(&again);
+    let events = start.handle(StartInput::Proposals { question, answer });
+    assert_eq!(events, [], "a create does not outlive a failure");
+    assert_eq!(form(&start).button, ButtonView::On("Create"));
+
+    let (question, propose) = asked(&typed(&mut start, "#123"));
+    let answer = fixtures::proposals(&propose);
+    start.handle(StartInput::Proposals { question, answer });
+    assert_eq!(start.handle(StartInput::DaemonHeard), []);
+}
+
+#[test]
+fn a_create_before_the_proposal_makes_nothing_under_a_name_that_i_did_not_type() {
+    let new = |name: &str, branch_of_it: &str| Proposal::New {
+        workspace: address(&format!("platform/{name}")),
+        branch: branch(branch_of_it),
+        repositories: Vec::new(),
+        to_clone: Vec::new(),
+        starts_from: Vec::new(),
+    };
+    for (text, proposal, is_made) in [
+        ("notes", new("notes", "notes"), true),
+        ("fix/notes", new("notes", "fix/notes"), true),
+        ("notes", new("notes-2", "notes-2"), false),
+        ("notes", new("notes-2", "notes"), false),
+        ("fix/notes", new("notes-2", "fix/notes"), false),
+        (
+            "Release notes",
+            new("release-notes", "release-notes"),
+            false,
+        ),
+    ] {
+        let mut start = without_proposals();
+        let (question, _) = asked(&typed(&mut start, text));
+        create(&mut start);
+        let mut events = start.handle(StartInput::Proposals {
+            question,
+            answer: Ok(vec![proposal.clone()]),
+        });
+        events.retain(|it| *it != StartEvent::PreferencesChanged);
+        assert_eq!(!events.is_empty(), is_made, "`{text}`: {proposal:?}");
+    }
+}
+
+/// How long it waits before it asks for the branches again, when the daemon is heard. None when it does not ask.
+fn asks_the_branches_again(start: &mut StartState) -> Option<(Question, u64)> {
+    match start.handle(StartInput::DaemonHeard).as_slice() {
+        [] => None,
+        [
+            StartEvent::BranchesAsked {
+                question, after, ..
+            },
+        ] => Some((*question, after.as_secs())),
+        other => panic!("the branches alone are asked for: {other:?}"),
+    }
+}
+
+#[test]
+fn what_the_daemon_cannot_answer_is_asked_ever_later_and_what_it_refuses_never_again() {
+    let mut start = StartState::default();
+    let opened = start.handle(StartInput::Open {
+        factory: Some(factory("platform")),
+        folders: Vec::new(),
+    });
+    let [
+        StartEvent::Opened,
+        StartEvent::PlacesAsked {
+            question: places, ..
+        },
+        StartEvent::BranchesAsked { question, .. },
+    ] = opened.as_slice()
+    else {
+        panic!("it asks for the factories and the branches: {opened:?}");
+    };
+    let mut question = *question;
+    start.handle(StartInput::Places {
+        question: *places,
+        answer: Ok(fixtures::places()),
+    });
+
+    let mut waited = Vec::new();
+    for _ in 0..9 {
+        let answer = Err(no_daemon());
+        start.handle(StartInput::Branches { question, answer });
+        let (again, after) = asks_the_branches_again(&mut start).expect("asked again");
+        assert_eq!(
+            asks_the_branches_again(&mut start),
+            None,
+            "it is waited for"
+        );
+        waited.push(after);
+        question = again;
+    }
+    assert_eq!(waited, [0, 1, 2, 4, 8, 16, 32, 60, 60]);
+
+    let reason = "there is no factory `platform`".to_owned();
+    let answer = Err(NoAnswer::Refused { reason });
+    start.handle(StartInput::Branches { question, answer });
+    for _ in 0..50 {
+        assert_eq!(asks_the_branches_again(&mut start), None);
+    }
+    assert_eq!(form(&start).base, BaseView::NotKnown);
+}
+
+#[test]
+fn a_proposal_that_is_waited_for_does_not_hold_up_what_i_type() {
+    let mut start = without_proposals();
+    let (mut question, _) = asked(&typed(&mut start, "login"));
+    for _ in 0..2 {
+        let answer = Err(no_daemon());
+        start.handle(StartInput::Proposals { question, answer });
+        question = asked(&start.handle(StartInput::DaemonHeard)).0;
+    }
+    let (_, propose) = asked(&typed(&mut start, "logins"));
+    assert_eq!(propose.input, "logins");
+}
+
+#[test]
+fn nothing_is_created_before_it_is_known_which_branch_it_starts_from() {
+    let mut start = StartState::default();
+    let opened = start.handle(StartInput::Open {
+        factory: Some(factory("platform")),
+        folders: vec![folder("0.19")],
+    });
+    let [
+        StartEvent::Opened,
+        StartEvent::PlacesAsked {
+            question: places, ..
+        },
+        StartEvent::BranchesAsked { question, list, .. },
+    ] = opened.as_slice()
+    else {
+        panic!("it asks for the factories and the branches: {opened:?}");
+    };
+    start.handle(StartInput::Places {
+        question: *places,
+        answer: Ok(fixtures::places()),
+    });
+    let failed = start.handle(StartInput::Branches {
+        question: *question,
+        answer: Err(no_daemon()),
+    });
+    assert_eq!(failed, []);
+    assert_eq!(typed(&mut start, "login"), [], "nothing is proposed");
+    assert_eq!(create(&mut start), []);
+    assert_eq!(form(&start).base, BaseView::NotKnown);
+    assert_eq!(form(&start).button, ButtonView::Off("Create"));
+    let problem = form(&start).problem.as_deref();
+    assert_eq!(problem, Some("No daemon answers."));
+
+    let heard = start.handle(StartInput::DaemonHeard);
+    let [StartEvent::BranchesAsked { question, .. }] = heard.as_slice() else {
+        panic!("the branches are asked again: {heard:?}");
+    };
+    let answered = start.handle(StartInput::Branches {
+        question: *question,
+        answer: Ok(fixtures::branches(list)),
+    });
+    let (_, propose) = asked(&answered);
+    assert_eq!(propose.base, Some(branch("release/0.19")));
+    assert_eq!(form(&start).problem, None);
+    let base = BaseView::Chosen("release/0.19".to_owned());
+    assert_eq!(form(&start).base, base);
+}
+
+#[test]
+fn the_dialog_says_what_a_new_branch_starts_from_in_each_repository() {
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "login");
+    let from = window.form().makes.as_ref().and_then(|it| it.from.clone());
+    assert_eq!(
+        from.as_deref(),
+        Some(
+            "release/0.19 of origin in gizmos; your release/0.19, 2 commits ahead of origin in \
+             widgets"
+        )
+    );
+    window.type_in(Field::StartFrom, "fix/retry-timeout");
+    assert_eq!(
+        window.form().results.lines[0].under,
+        "Branch in widgets (3 commits behind origin)"
+    );
+}
+
+#[test]
+fn without_a_factory_it_says_what_one_is_and_how_i_make_one() {
+    let mut start = StartState::default();
+    let opened = start.handle(StartInput::Open {
+        factory: None,
+        folders: Vec::new(),
+    });
+    let [StartEvent::Opened, StartEvent::PlacesAsked { question, .. }] = opened.as_slice() else {
+        panic!("it opens and asks for the factories: {opened:?}");
+    };
+    assert_eq!(start.view(), Some(&StartView::Reading));
+    let nothing = start.handle(StartInput::Places {
+        question: *question,
+        answer: Ok(Places::default()),
+    });
+    assert_eq!(nothing, []);
+    let Some(StartView::NoFactory(says)) = start.view() else {
+        panic!("it says that there is no factory: {:?}", start.view());
+    };
+    let command = says.command;
+    assert!(command.starts_with("komrade factory add "), "{command}");
+    let copy = StartInput::Command(StartCommand::CopyCommand);
+    let text = command.to_owned();
+    assert_eq!(start.handle(copy), [StartEvent::Copied { text }]);
+    let create = StartInput::Command(StartCommand::Create);
+    assert_eq!(start.handle(create), []);
+}
+
+#[test]
+fn a_daemon_that_does_not_answer_is_no_missing_factory() {
+    let mut start = StartState::default();
+    let opened = start.handle(StartInput::Open {
+        factory: None,
+        folders: Vec::new(),
+    });
+    let Some(StartEvent::PlacesAsked { question, .. }) = opened.last() else {
+        panic!("it asks for the factories: {opened:?}");
+    };
+    start.handle(StartInput::Places {
+        question: *question,
+        answer: Err("no daemon answers".to_owned()),
+    });
+    assert_eq!(
+        start.view(),
+        Some(&StartView::Unavailable {
+            reason: "No daemon answers.".to_owned()
+        })
+    );
+}
+
+#[test]
+fn at_a_factory_that_is_gone_it_opens_at_the_first_one() {
+    let mut window = Window::default();
+    window.open(Some("sprockets"), &["0.19"]);
+    assert_eq!(window.form().factory, "gadgets");
+    assert_eq!(window.form().folder, None);
+}
+
+#[test]
+fn another_folder_starts_from_its_own_branch_and_keeps_what_i_typed() {
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "login");
+    window.run(StartCommand::ToggleMenu { of: MenuOf::Base });
+    window.run(StartCommand::Search {
+        query: "retry".to_owned(),
+    });
+    assert_eq!(window.lines(), ["fix/retry-timeout"]);
+    window.press("enter");
+    assert_eq!(
+        window.form().base,
+        BaseView::Chosen("fix/retry-timeout".to_owned())
+    );
+
+    window.run(StartCommand::ToggleMenu { of: MenuOf::Folder });
+    assert_eq!(window.lines(), ["No folder", "0.19", "0.20", "0.20/fixes"]);
+    window.run(StartCommand::ChooseLine { at: 2 });
+    let form = window.form();
+    assert_eq!(form.folder.as_deref(), Some("0.20"));
+    assert_eq!(form.base, BaseView::Chosen("default branch".to_owned()));
+    assert_eq!(form.input, "login");
+    let makes = form.makes.as_ref().expect("a workspace to make");
+    assert_eq!(makes.workspace, "platform/0.20/login");
+}
+
+#[test]
+fn a_folder_that_is_not_there_is_made_by_typing_its_name() {
+    let mut window = Window::in_0_19();
+    window.run(StartCommand::ToggleMenu { of: MenuOf::Folder });
+    window.run(StartCommand::Search {
+        query: "0.21".to_owned(),
+    });
+    assert_eq!(window.lines(), ["0.21"]);
+    window.press("enter");
+    assert_eq!(window.form().folder.as_deref(), Some("0.21"));
+    assert_eq!(window.form().field, Field::StartFrom);
+}
+
+#[test]
+fn a_factory_is_found_by_the_name_of_a_repository_of_it() {
+    let mut window = Window::default();
+    window.open(Some("gadgets"), &[]);
+    assert_eq!(window.repositories(), [""; 0], "there is one alone");
+    window.run(StartCommand::ToggleMenu {
+        of: MenuOf::Factory,
+    });
+    window.run(StartCommand::Search {
+        query: "widg".to_owned(),
+    });
+    assert_eq!(window.lines(), ["platform"]);
+    window.press("enter");
+    assert_eq!(window.form().factory, "platform");
+    assert_eq!(window.repositories(), ["gizmos", "widgets"]);
+}
+
+#[test]
+fn one_click_leaves_a_repository_out_and_the_last_one_stays() {
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "login");
+    window.run(StartCommand::ToggleRepository { at: 0 });
+    assert_eq!(window.repositories(), ["-gizmos", "widgets"]);
+    assert_eq!(window.form().field, Field::StartFrom, "I go on typing");
+    let makes = window.form().makes.as_ref().expect("a workspace to make");
+    assert_eq!(makes.in_repositories, "new in widgets");
+
+    window.run(StartCommand::ToggleRepository { at: 1 });
+    assert_eq!(window.repositories(), ["-gizmos", "widgets"]);
+    assert!(window.form().repositories[1].is_last);
+
+    let (_, start, _) = window.create();
+    let repositories: Vec<&str> = start.repositories.iter().map(|it| it.name()).collect();
+    assert_eq!(repositories, ["widgets"]);
+}
+
+#[test]
+fn a_repository_is_left_out_with_the_keys_too_which_stay_there() {
+    let mut window = Window::in_0_19();
+    for _ in 0..2 {
+        window.press("shift-tab");
+    }
+    assert_eq!(window.form().field, Field::Repository { at: 1 });
+    window.press("enter");
+    assert_eq!(window.repositories(), ["gizmos", "-widgets"]);
+    assert_eq!(window.form().field, Field::Repository { at: 1 });
+    window.press("enter");
+    assert_eq!(window.repositories(), ["gizmos", "widgets"]);
+}
+
+#[test]
+fn a_branch_is_checked_out_only_in_a_repository_that_i_took() {
+    let mut window = Window::in_0_19();
+    window.run(StartCommand::ToggleRepository { at: 0 });
+    window.type_in(Field::StartFrom, "feat/live-tail");
+    let makes = window.form().makes.as_ref().expect("a workspace to make");
+    assert_eq!(
+        makes.in_repositories, "new in widgets",
+        "only gizmos has that branch"
+    );
+}
+
+/// Makes a workspace in the folder that the dialog is at, and closes the dialog.
+fn make(window: &mut Window, name: &str) {
+    window.type_in(Field::StartFrom, name);
+    window.create();
+    window.press("escape");
+}
+
+#[test]
+fn the_repositories_that_i_took_are_remembered_for_that_folder_once_i_made_one_there() {
+    let mut window = Window::in_0_19();
+    window.run(StartCommand::ToggleRepository { at: 0 });
+    window.press("escape");
+    window.open(Some("platform"), &["0.19"]);
+    assert_eq!(
+        window.repositories(),
+        ["gizmos", "widgets"],
+        "none was made"
+    );
+
+    window.run(StartCommand::ToggleRepository { at: 0 });
+    make(&mut window, "login");
+    let kept = window.start.preferences().clone();
+    let mut window = Window {
+        start: StartState::preferring(kept),
+        ..Window::default()
+    };
+    window.open(Some("platform"), &["0.19"]);
+    assert_eq!(window.repositories(), ["-gizmos", "widgets"]);
+
+    window.run(StartCommand::ToggleMenu { of: MenuOf::Folder });
+    window.run(StartCommand::ChooseLine { at: 2 });
+    assert_eq!(window.form().folder.as_deref(), Some("0.20"));
+    assert_eq!(window.repositories(), ["gizmos", "widgets"]);
+    window.run(StartCommand::ToggleMenu { of: MenuOf::Folder });
+    window.run(StartCommand::ChooseLine { at: 1 });
+    assert_eq!(window.repositories(), ["-gizmos", "widgets"]);
+
+    window.run(StartCommand::ToggleRepository { at: 0 });
+    make(&mut window, "logout");
+    assert_eq!(
+        *window.start.preferences(),
+        StartPreferences::default(),
+        "what the factory takes by itself is no choice of mine"
+    );
+}
+
+#[test]
+fn it_starts_with_the_repositories_that_the_factory_takes_by_itself() {
+    let mut start = StartState::default();
+    let opened = start.handle(StartInput::Open {
+        factory: Some(factory("platform")),
+        folders: Vec::new(),
+    });
+    let question = opened.iter().find_map(|event| match event {
+        StartEvent::PlacesAsked { question, .. } => Some(*question),
+        _ => None,
+    });
+    let mut places = fixtures::places();
+    for place in &mut places.factories {
+        place.default_repositories = place.repositories.iter().take(1).cloned().collect();
+    }
+    start.handle(StartInput::Places {
+        question: question.expect("it asks for the factories"),
+        answer: Ok(places),
+    });
+    let taken: Vec<bool> = form(&start)
+        .repositories
+        .iter()
+        .map(|it| it.is_taken)
+        .collect();
+    assert_eq!(taken, [true, false]);
+}
+
+#[test]
+fn the_next_dialog_starts_with_the_session_and_the_command_of_the_last_one() {
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "login");
+    window.choose_session("Command");
+    assert_eq!(window.form().field, Field::Command);
+    window.said();
+    window.press("cmd-enter");
+    assert_eq!(window.said(), [], "it is not said which command");
+    let problem = window.form().problem.as_deref();
+    assert!(problem.is_some_and(|it| it.contains("no command yet")));
+
+    window.type_in(Field::Command, "npm run dev\nrm notes");
+    window.press("cmd-enter");
+    assert_eq!(window.said(), [], "it is more than one line");
+    let problem = window.form().problem.as_deref();
+    assert!(problem.is_some_and(|it| it.contains("one line")));
+
+    window.type_in(Field::Command, " npm run dev ");
+    assert_eq!(window.form().problem, None);
+    window.press("cmd-enter");
+    let said = window.said();
+    assert_eq!(said.first(), Some(&StartEvent::PreferencesChanged));
+    let runs = SessionRuns::Command {
+        command: CommandLine::new("npm run dev").unwrap(),
+    };
+    assert!(
+        matches!(&said[1..], [StartEvent::WorkspaceAsked { session, .. }] if *session == Some(runs.clone())),
+        "{said:?}"
+    );
+    window.press("escape");
+
+    window.open(Some("gadgets"), &[]);
+    window.type_in(Field::StartFrom, "logout");
+    let (.., session) = window.create();
+    assert_eq!(session, Some(runs));
+    window.press("escape");
+
+    window.open(Some("gadgets"), &[]);
+    window.choose_session("No session");
+    assert_eq!(window.form().command, None);
+    window.type_in(Field::StartFrom, "signup");
+    let (.., session) = window.create();
+    assert_eq!(session, None);
+    window.press("escape");
+    assert_eq!(window.start.preferences().session, FirstSession::None);
+
+    window.open(Some("gadgets"), &[]);
+    window.choose_session("Command");
+    let command = window.form().command.as_ref().expect("its field");
+    assert_eq!(command.command, "npm run dev", "the last one is filled in");
+}
+
+#[test]
+fn a_name_of_my_own_is_under_advanced_and_decides_nothing_once_that_is_hidden() {
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "Partition metrics");
+    window.run(StartCommand::ToggleAdvanced);
+    assert_eq!(window.form().field, Field::Name);
+    let advanced = window.form().advanced.as_ref().expect("it is shown");
+    assert_eq!(advanced.proposed_name, "partition-metrics");
+
+    window.type_in(Field::Name, "metrics");
+    window.type_in(Field::Branch, "feat/metrics");
+    let makes = window.form().makes.as_ref().expect("a workspace to make");
+    assert_eq!(makes.workspace, "platform/0.19/metrics");
+    assert_eq!(makes.branch, "feat/metrics");
+
+    window.type_in(Field::Name, "Not A Name");
+    assert_eq!(window.form().makes, None);
+    assert!(window.form().results.note.is_some(), "it says why");
+
+    window.run(StartCommand::ToggleAdvanced);
+    let makes = window.form().makes.as_ref().expect("a workspace to make");
+    assert_eq!(makes.workspace, "platform/0.19/partition-metrics");
+    assert_eq!(makes.branch, "partition-metrics");
+}
+
+#[test]
+fn a_refusal_keeps_what_i_typed_and_is_gone_when_i_change_it() {
+    let (mut window, question) = making("login");
+    let reason = "the disk is full".to_owned();
+    window.end(question, Outcome::NotMade { reason });
+    let form = window.form();
+    assert_eq!(form.input, "login");
+    assert_eq!(form.problem.as_deref(), Some("The disk is full."));
+    assert_eq!(
+        form.button,
+        ButtonView::On("Create"),
+        "it can be tried again"
+    );
+
+    window.type_in(Field::StartFrom, "logins");
+    assert_eq!(window.form().problem, None);
+}
+
+#[test]
+fn everything_made_closes_the_dialog_and_goes_to_the_workspace() {
+    let (mut window, question) = making("login");
+    let workspace = address("platform/0.19/login");
+    window.end(
+        question,
+        Outcome::Made {
+            workspace: workspace.clone(),
+        },
+    );
+    assert_eq!(
+        window.said(),
+        [
+            StartEvent::Closed,
+            StartEvent::WorkspaceChosen { workspace }
+        ]
+    );
+}
+
+#[test]
+fn a_session_that_did_not_start_is_started_again_and_the_workspace_is_not_made_twice() {
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "login");
+    window.choose_session("Command");
+    window.type_in(Field::Command, "npm run dev");
+    let (question, start, session) = window.create();
+    let outcome = Creating::SessionNotStarted.outcome(&start, session.as_ref());
+    window.end(question, outcome.expect("it is answered"));
+
+    let half_way = window.form().half_way.as_ref().expect("what is there");
+    assert_eq!(
+        half_way.title,
+        "platform/0.19/login is made, and its session did not start"
+    );
+    assert_eq!(half_way.second_button, Some("Open workspace"));
+    window.type_in(Field::StartFrom, "another one");
+    assert_eq!(window.form().input, "login", "it is no longer filled in");
+
+    window.press("cmd-enter");
+    let said = window.said();
+    let [
+        StartEvent::SessionAsked {
+            question,
+            workspace,
+            directory,
+            runs,
+        },
+    ] = said.as_slice()
+    else {
+        panic!("only its session is asked for: {said:?}");
+    };
+    assert_eq!(*workspace, address("platform/0.19/login"));
+    let command = CommandLine::new("npm run dev").unwrap();
+    assert_eq!(*runs, SessionRuns::Command { command });
+    assert_eq!(directory.to_str(), Some("/work/platform/0.19/login"));
+
+    let made = Outcome::Made {
+        workspace: workspace.clone(),
+    };
+    window.end(*question, made);
+    assert_eq!(window.start.view(), None);
+}
+
+#[test]
+fn after_any_other_failure_half_way_the_button_goes_to_the_workspace() {
+    let workspace = || address("platform/0.19/login");
+    let reason = || "the disk is full".to_owned();
+    for outcome in [
+        Outcome::Unfinished {
+            workspace: workspace(),
+            reason: reason(),
+        },
+        Outcome::SessionNotStarted {
+            workspace: workspace(),
+            directory: None,
+            reason: reason(),
+        },
+        Outcome::SessionNotAnswered {
+            workspace: workspace(),
+            reason: reason(),
+        },
+        Outcome::CommandNotStarted {
+            workspace: workspace(),
+            reason: reason(),
+        },
+        Outcome::SessionNotShown {
+            workspace: workspace(),
+            reason: reason(),
+        },
+    ] {
+        let (mut window, question) = making("login");
+        window.end(question, outcome.clone());
+        assert_eq!(window.form().button, ButtonView::On("Open workspace"));
+        window.press("cmd-enter");
+        assert_eq!(
+            window.said(),
+            [
+                StartEvent::Closed,
+                StartEvent::WorkspaceChosen {
+                    workspace: workspace()
+                }
+            ],
+            "{outcome:?}"
+        );
+    }
+}
+
+#[test]
+fn a_dialog_that_i_close_goes_on_making_and_a_toast_says_only_what_went_wrong() {
+    let (mut window, question) = making("login");
+    window.press("escape");
+    assert_eq!(window.said(), [StartEvent::Closed]);
+    window.open(Some("platform"), &[]);
+    window.said();
+    let reason = "the disk is full".to_owned();
+    window.end(question, Outcome::NotMade { reason });
+    let said = window.said();
+    let [StartEvent::Say(toast)] = said.as_slice() else {
+        panic!("a toast says it: {said:?}");
+    };
+    assert_eq!(toast.title, "platform/0.19/login was not made");
+    assert_eq!(toast.reason, "The disk is full.");
+    assert_eq!(window.form().problem, None, "this dialog is about another");
+
+    let (mut window, question) = making("login");
+    window.press("escape");
+    window.said();
+    let workspace = address("platform/0.19/login");
+    window.end(question, Outcome::Made { workspace });
+    assert_eq!(window.said(), []);
+}
+
+#[test]
+fn tab_goes_round_the_fields_and_escape_closes_the_list_before_the_dialog() {
+    let mut window = Window::in_0_19();
+    let mut fields = Vec::new();
+    for _ in 0..8 {
+        window.press("tab");
+        fields.push(window.form().field);
+    }
+    assert_eq!(
+        fields,
+        [
+            Field::Session,
+            Field::Advanced,
+            Field::Factory,
+            Field::Folder,
+            Field::Repository { at: 0 },
+            Field::Repository { at: 1 },
+            Field::Base,
+            Field::StartFrom,
+        ]
+    );
+    window.press("shift-tab");
+    assert_eq!(window.form().field, Field::Base);
+
+    window.press("enter");
+    assert!(window.form().menu.is_some());
+    window.press("escape");
+    assert_eq!(window.form().menu, None);
+    window.press("escape");
+    assert_eq!(window.start.view(), None);
+    assert_eq!(window.start.command_for("escape"), None, "it has no keys");
+}
+
+#[test]
+fn only_going_up_and_down_goes_on_while_i_hold_the_key() {
+    let window = Window::in_0_19();
+    for (key, goes_on) in [
+        ("down", true),
+        ("up", true),
+        ("enter", false),
+        ("cmd-enter", false),
+        ("escape", false),
+    ] {
+        let command = window.start.command_for(key).expect("it does something");
+        assert_eq!(repeats(&command), goes_on, "{key}");
+    }
+}

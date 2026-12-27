@@ -113,6 +113,8 @@ pub enum Over {
     Palette(Palette),
     /// The list of every key.
     Keys,
+    /// A dialog, which its feature holds and draws.
+    Dialog,
 }
 
 /// Whether review is asking its sources because the window asked it to.
@@ -206,6 +208,10 @@ pub enum ShellInput {
     Ended(Stream),
     /// The keys went to `focus`.
     Focused(Focus),
+    /// A feature opened its dialog, which has the keys until it closes.
+    DialogOpened,
+    /// The dialog closed.
+    DialogClosed,
     /// Open the palette on `page`, with `query` typed in it.
     Open { page: Page, query: String },
     /// The window looks at these changes now, or at none: the selection came to a workspace that names them, or left it.
@@ -336,10 +342,20 @@ impl Shell {
                 self.open(Over::Palette(Palette::on(page, query)));
                 Vec::new()
             }
+            ShellInput::DialogOpened => {
+                self.open(Over::Dialog);
+                Vec::new()
+            }
+            ShellInput::DialogClosed => {
+                if self.over == Over::Dialog {
+                    self.close();
+                }
+                Vec::new()
+            }
             ShellInput::Command(ShellCommand::ToggleKeys) => {
                 match self.over {
                     Over::Keys => self.close(),
-                    Over::Nothing | Over::Palette(_) => self.open(Over::Keys),
+                    Over::Nothing | Over::Palette(_) | Over::Dialog => self.open(Over::Keys),
                 }
                 Vec::new()
             }
@@ -411,7 +427,7 @@ impl Shell {
                 match self.over {
                     Over::Nothing => self.focus = focus,
                     // What is open keeps them until it closes.
-                    Over::Palette(_) | Over::Keys => self.beneath = focus,
+                    Over::Palette(_) | Over::Keys | Over::Dialog => self.beneath = focus,
                 }
                 Vec::new()
             }
@@ -576,7 +592,7 @@ impl Shell {
         let named = |focus| command_for(COMMANDS, key, focus);
         match &self.over {
             Over::Nothing => named(self.focus),
-            Over::Palette(_) => None,
+            Over::Palette(_) | Over::Dialog => None,
             Over::Keys if key == "escape" => Some(ShellCommand::ToggleKeys),
             Over::Keys => named(Focus::Commands).filter(|command| {
                 matches!(command, ShellCommand::ToggleKeys | ShellCommand::Open(_))

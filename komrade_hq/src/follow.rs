@@ -11,11 +11,14 @@ use std::time::Duration;
 
 use backon::{ExponentialBuilder, Retryable};
 use exn::{Exn, ResultExt};
+use futures::FutureExt;
 use futures::channel::mpsc as to_the_window;
+use futures::future::BoxFuture;
 use komrade_control_client::{
     ControlClient, ControlClientConfiguration, ControlClientError, LiveStream, SendError,
     StreamError, SubjectStreamError,
 };
+use komrade_fleet_client::FleetClient;
 use komrade_hq_change::ChangeMessage;
 use komrade_hq_inbox::{AdoptionOutcome, InboxMessage, SessionsMessage};
 use komrade_hq_shell::{ChangeRef, Refusal, UnreadCounts};
@@ -29,6 +32,7 @@ use tokio::sync::mpsc as from_the_window;
 use tokio::task::JoinHandle;
 
 use crate::hq::{Effect, Input};
+use crate::starting::Starting;
 
 /// How the app reaches review.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,27 +110,37 @@ pub fn start(
     Ok((Effects { sender: effects }, inputs))
 }
 
-/// How long the daemon may take to adopt a worktree: it searches the directory of a factory for one that it does not
-/// know, and that is as slow as the disk.
-const ADOPTION_TIMEOUT: Duration = Duration::from_hours(1);
+/// How long the daemon may take to adopt a worktree or to make a workspace: it searches the directory of a factory for a
+/// worktree that it does not know, and clones a repository that is not there.
+const MAKING_TIMEOUT: Duration = Duration::from_hours(1);
 
 /// The features of the daemon that the app speaks to, on one socket.
 struct Clients {
     review: ReviewClient,
     sessions: SessionsClient,
     workspaces: WorkspacesClient,
+    starting: Starting,
 }
 
 fn clients(configuration: &FollowConfiguration) -> exn::Result<Clients, ControlClientError> {
     let control = ControlClient::new(ControlClientConfiguration::new(&configuration.socket))?;
     let patient = ControlClient::new(ControlClientConfiguration {
-        request_timeout: ADOPTION_TIMEOUT,
+        request_timeout: MAKING_TIMEOUT,
         ..ControlClientConfiguration::new(&configuration.socket)
     })?;
+    let sessions = SessionsClient::new(control.clone());
+    let workspaces = WorkspacesClient::new(patient);
     Ok(Clients {
-        review: ReviewClient::new(control.clone()),
-        sessions: SessionsClient::new(control),
-        workspaces: WorkspacesClient::new(patient),
+        starting: Starting {
+            fleet: FleetClient::new(control.clone()),
+            sessions: sessions.clone(),
+            asking: WorkspacesClient::new(control.clone()),
+            making: workspaces.clone(),
+            socket: configuration.socket.clone(),
+        },
+        review: ReviewClient::new(control),
+        sessions,
+        workspaces,
     })
 }
 
@@ -137,11 +151,20 @@ async fn serve(
         review,
         sessions,
         workspaces,
+        starting,
     }: Clients,
     configuration: FollowConfiguration,
     mut asked: from_the_window::UnboundedReceiver<Effect>,
     arrived: to_the_window::UnboundedSender<Arrived>,
 ) {
+    // Hands on what comes of a question, once it does. A window that is gone needs no input.
+    let answer = |coming: BoxFuture<'static, Input>| {
+        let arrived = arrived.clone();
+        tokio::spawn(async move {
+            let input = coming.await;
+            let _ = arrived.unbounded_send((input, chrono::Utc::now()));
+        });
+    };
     let mut following: Option<JoinHandle<()>> = None;
     let mut following_sessions: Option<JoinHandle<()>> = None;
     let mut looking: HashMap<Looked, JoinHandle<()>> = HashMap::new();
@@ -227,6 +250,78 @@ async fn serve(
                 // The window scrolls itself.
                 tracing::error!("the tasks that reach review were asked to scroll the inbox");
             }
+            Effect::AskPlaces { question, after } => {
+                let starting = starting.clone();
+                answer(
+                    async move {
+                        tokio::time::sleep(after).await;
+                        let answer = starting.places().await;
+                        Input::Places { question, answer }
+                    }
+                    .boxed(),
+                );
+            }
+            Effect::AskBranches {
+                question,
+                list,
+                after,
+            } => {
+                let starting = starting.clone();
+                answer(
+                    async move {
+                        tokio::time::sleep(after).await;
+                        let answer = starting.branches(list).await;
+                        Input::Branches { question, answer }
+                    }
+                    .boxed(),
+                );
+            }
+            Effect::AskProposals {
+                question,
+                propose,
+                after,
+            } => {
+                let starting = starting.clone();
+                answer(
+                    async move {
+                        tokio::time::sleep(after).await;
+                        let answer = starting.proposals(propose).await;
+                        Input::Proposals { question, answer }
+                    }
+                    .boxed(),
+                );
+            }
+            Effect::StartWorkspace {
+                question,
+                start,
+                session,
+            } => {
+                let starting = starting.clone();
+                answer(
+                    async move {
+                        let outcome = starting.workspace(*start, session).await;
+                        tracing::info!("starting a workspace: {outcome:?}");
+                        Input::WorkStarted { question, outcome }
+                    }
+                    .boxed(),
+                );
+            }
+            Effect::StartSession {
+                question,
+                workspace,
+                directory,
+                runs,
+            } => {
+                let starting = starting.clone();
+                answer(
+                    async move {
+                        let outcome = starting.session(workspace, directory, runs).await;
+                        tracing::info!("starting a session: {outcome:?}");
+                        Input::WorkStarted { question, outcome }
+                    }
+                    .boxed(),
+                );
+            }
             Effect::AdoptWorktree { row, directory } => {
                 let workspaces = workspaces.clone();
                 let arrived = arrived.clone();
@@ -240,7 +335,7 @@ async fn serve(
                         Ok(Ok(_)) => AdoptionOutcome::Adopted,
                         Ok(Err(refused)) => adoption_outcome(&refused),
                         Err(error) => AdoptionOutcome::Refused {
-                            reason: not_answered(&error, &socket),
+                            reason: not_answered(&error, &socket, "adopt a worktree"),
                         },
                     };
                     if outcome != AdoptionOutcome::Adopted {
@@ -307,16 +402,16 @@ fn adoption_outcome(refused: &AdoptWorktreeError) -> AdoptionOutcome {
     }
 }
 
-/// Why the daemon on `socket` gave no answer of its own to an adoption.
-fn not_answered(error: &SendError, socket: &Path) -> String {
+/// Why the daemon on `socket` gave no answer of its own when it was asked to do `what`.
+pub(crate) fn not_answered(error: &SendError, socket: &Path, what: &str) -> String {
     match error {
         SendError::Unreachable => format!(
             "no daemon answers on {}. Start one with `komrade daemon`.",
             socket.display()
         ),
-        SendError::NotServed { .. } => "the daemon is older than this app and cannot adopt a \
-             worktree. Start it again with this komrade."
-            .to_owned(),
+        SendError::NotServed { .. } => format!(
+            "the daemon is older than this app and cannot {what}. Start it again with this komrade."
+        ),
         SendError::Unavailable { .. } => {
             "the daemon runs, but its workspaces do not. Its log says why.".to_owned()
         }

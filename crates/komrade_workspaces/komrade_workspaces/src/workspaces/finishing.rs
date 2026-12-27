@@ -1,6 +1,6 @@
 //! Finishing what was cut off: a workspace whose worktrees were being made, or removed, when its daemon ended.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use komrade_kernel::{BranchName, RemoteUrl, WorkspaceAddress};
@@ -10,7 +10,7 @@ use super::{
     Answer, Consent, End, EndWorkspaceError, Ending, Factory, NotReady, Output, Request, RequestId,
     Step, Tried, Workspaces, not_ended, not_started,
 };
-use crate::contracts::{AtPath, BranchStart, IfWorkIsLost, Taken, WorktreeToMake};
+use crate::contracts::{AtPath, BranchStart, IfOneFails, IfWorkIsLost, Taken, WorktreeToMake};
 use crate::discovered::WorktreeKind;
 use crate::workspace::{Unfinished, Workspace};
 
@@ -98,7 +98,12 @@ impl Workspaces {
                     }
                     Ok(Resume::Named { resuming, folder }) => {
                         let clones = resuming.missing.iter().map(|it| it.clone.clone()).collect();
-                        let output = Output::ReadTaken { id, clones, folder };
+                        let output = Output::ReadTaken {
+                            id,
+                            clones,
+                            folder,
+                            compare: BTreeSet::new(),
+                        };
                         vec![self.wait(id, Step::Resuming(*resuming), output)]
                     }
                     Err(error) => vec![not_started(id, error)],
@@ -166,12 +171,15 @@ impl Workspaces {
                 }
                 Some(found) => match found.kind {
                     WorktreeKind::Linked => continue,
-                    WorktreeKind::HalfMade if found.branch.as_ref() == Some(branch) => {
+                    // Taking it back was cut off.
+                    WorktreeKind::HalfMade | WorktreeKind::HalfRemoved
+                        if found.branch.as_ref() == Some(branch) =>
+                    {
                         AtPath::HalfMade {
                             within: of_factory.into(),
                         }
                     }
-                    WorktreeKind::HalfMade | WorktreeKind::Clone => {
+                    WorktreeKind::HalfMade | WorktreeKind::HalfRemoved | WorktreeKind::Clone => {
                         return Err(StartWorkspaceError::PathTaken { path });
                     }
                 },
@@ -276,6 +284,8 @@ impl Workspaces {
             directory: resuming.directory,
             worktrees,
             origins,
+            // Others of it were made before it was cut off.
+            if_one_fails: IfOneFails::Keep,
         })
     }
 }

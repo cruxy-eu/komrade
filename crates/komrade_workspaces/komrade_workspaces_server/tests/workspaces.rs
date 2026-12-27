@@ -16,10 +16,11 @@ use komrade_control_server::{
 use komrade_kernel::{BranchName, MachineName, RemoteUrl, SessionId, WorkspaceAddress};
 use komrade_workspaces::{
     self as core, BranchNaming, BuildDirectoriesError, Checkouts, CloneToRemove, EnrollError,
-    FoundCheckouts, FoundWorktree, HubFactory, LeftBehind, MakeCloneError, MakeWorktreeError,
-    MemoryCheckouts, MemoryWorkspaceStores, Merges, Occupants, Premises, ReadOccupantsError,
-    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt,
-    WorkspaceDir, WorkspaceStore, WorkspaceStores, WorkspacesEvent, WorktreeToMake,
+    FoundCheckouts, FoundWorktree, HubFactory, LeftBehind, MadeWorktree, MakeCloneError,
+    MakeWorktreeError, MemoryCheckouts, MemoryWorkspaceStores, Merges, Occupants, Premises,
+    ReadOccupantsError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, TakeBackError,
+    Taken, VacateError, WorkAt, WorkspaceDir, WorkspaceStore, WorkspaceStores, WorkspacesEvent,
+    WorktreeToMake,
 };
 use komrade_workspaces_client::{
     AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BuildDirectoriesIn,
@@ -96,8 +97,13 @@ impl Checkouts for Disk {
         found
     }
 
-    async fn taken(&self, clones: &[PathBuf], folder: &Path) -> Result<Taken, ReadTakenError> {
-        self.checkouts.taken(clones, folder).await
+    async fn taken(
+        &self,
+        clones: &[PathBuf],
+        folder: &Path,
+        compare: &BTreeSet<BranchName>,
+    ) -> Result<Taken, ReadTakenError> {
+        self.checkouts.taken(clones, folder, compare).await
     }
 
     async fn make_clone(
@@ -110,7 +116,16 @@ impl Checkouts for Disk {
         self.checkouts.make_clone(url, path).await
     }
 
-    async fn make(&self, worktree: &WorktreeToMake) -> Result<(), MakeWorktreeError> {
+    async fn take_back(
+        &self,
+        worktree: &WorktreeToMake,
+        made: &MadeWorktree,
+        within: &Path,
+    ) -> Result<(), TakeBackError> {
+        self.checkouts.take_back(worktree, made, within).await
+    }
+
+    async fn make(&self, worktree: &WorktreeToMake) -> Result<MadeWorktree, MakeWorktreeError> {
         *held(&self.tries) += 1;
         if let Some(reason) = held(&self.is_full).clone() {
             let path = worktree.path.clone();
@@ -425,6 +440,7 @@ impl Daemon {
                 folders: vec!["0.19".parse().expect("a folder name")],
                 prompt: "fix inbox".into(),
                 name: None,
+                branch: None,
                 repositories: vec![repository.parse().expect("a repository")],
                 base: None,
                 parent: None,

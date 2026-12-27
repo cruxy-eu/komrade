@@ -589,7 +589,7 @@ fn heading(heading: &HeadingView, theme: &Theme, run: &Run) -> Stateful<Div> {
         .children(
             heading
                 .folding
-                .map(|folding| chevron(folding, name, id, theme, run)),
+                .map(|folding| chevron(folding, name.clone(), id.clone(), theme, run)),
         )
         .children((is_collapsed && heading.count > 0).then(|| {
             div()
@@ -600,6 +600,39 @@ fn heading(heading: &HeadingView, theme: &Theme, run: &Run) -> Stateful<Div> {
                 .child(heading.count.to_string())
         }))
         .children(heading.dot.map(|_| unread_dot(theme)))
+        .children(
+            heading
+                .starts_work
+                .then(|| start_work_under(name, id, theme, run)),
+        )
+}
+
+/// The "+" of a heading.
+fn start_work_under(name: String, heading: HeadingId, theme: &Theme, run: &Run) -> Stateful<Div> {
+    let command = InboxCommand::StartWorkUnder { heading };
+    plus(format!("start:{name}"), command, theme, run).ml_auto()
+}
+
+/// A "+", which runs `command` when it is clicked and nothing else.
+pub(super) fn plus(id: String, command: InboxCommand, theme: &Theme, run: &Run) -> Stateful<Div> {
+    let lit = theme.raised;
+    let run = Rc::clone(run);
+    div()
+        .id(SharedString::from(id))
+        .size(px(24.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(5.))
+        .cursor_pointer()
+        .hover(move |style| style.bg(lit))
+        .child(Icon::Plus.in_colour(theme.muted))
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            run(command.clone(), window, cx);
+        })
 }
 
 /// The names of a path on one line, the last one bright, each cut where there is no room for it.

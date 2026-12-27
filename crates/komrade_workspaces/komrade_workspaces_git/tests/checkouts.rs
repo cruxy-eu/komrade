@@ -8,11 +8,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use komrade_kernel::BranchName;
 use komrade_workspaces::{
-    AtPath, BranchStart, BuildDirectory, Checkouts, Cleaned, CloneToRemove, FoundBareClone,
-    FoundWorktree, HeadAt, IfWorkIsLost, MakeCloneError, MakeWorktreeError, Nested,
-    ReadWorktreeError, RemoveWorktreeError, Taken, WorkAt, WorkToLose, WorktreeKind,
-    WorktreeToMake, WorktreeToRemove,
+    AtPath, BranchOfMade, BranchStart, BuildDirectory, Checkouts, Cleaned, CloneToRemove,
+    FoundBareClone, FoundWorktree, HeadAt, IfWorkIsLost, MadeWorktree, MakeCloneError,
+    MakeWorktreeError, Nested, ReadWorktreeError, RemoveWorktreeError, Standing, TakeBackError,
+    Taken, WorkAt, WorkToLose, WorktreeKind, WorktreeToMake, WorktreeToRemove,
 };
 use komrade_workspaces_git::GitCheckouts;
 use rustix::process::{Pid, Signal, kill_process_group};
@@ -78,6 +79,18 @@ fn git(directory: &Path, args: &[&str]) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+/// Writes the program `text` to `path`, from a process of its own: one that another test starts would have a file that is
+/// open here for a moment, and Linux runs no program that is open for writing.
+fn write_program(path: &Path, text: &str) {
+    let written = Command::new("sh")
+        .args(["-c", "printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(path)
+        .arg(text)
+        .status()
+        .expect("sh runs");
+    assert!(written.success(), "`{}` was not written", path.display());
 }
 
 fn commit(directory: &Path, message: &str) {
@@ -240,7 +253,7 @@ async fn a_worktree_that_git_was_cut_off_while_making_is_found_as_that_and_made_
         refused,
         Err(MakeWorktreeError::PathTaken { path: path.clone() })
     );
-    assert_eq!(made, Ok(()));
+    assert!(made.is_ok(), "{made:?}");
     let first = fs::read_to_string(path.join("first")).expect("a file");
     assert_eq!(first, "a file\n");
     assert_eq!(git(&path, &["branch", "--show-current"]), "feat/authz");
@@ -345,7 +358,7 @@ async fn a_worktree_that_git_still_makes_is_left_to_it() {
         matches!(removed, Err(RemoveWorktreeError::NotRemoved { .. })),
         "{removed:?}"
     );
-    assert_eq!(made, Ok(()));
+    assert!(made.is_ok(), "{made:?}");
     assert!(path.join("slow").exists());
 }
 
@@ -1304,7 +1317,7 @@ async fn a_worktree_that_was_deleted_by_hand_can_be_made_again_unless_it_was_loc
         matches!(locked, Err(MakeWorktreeError::NotMade { .. })),
         "{locked:?}"
     );
-    assert_eq!(made, Ok(()));
+    assert!(made.is_ok(), "{made:?}");
     assert_eq!(head(&path), mine);
 }
 
@@ -1327,7 +1340,8 @@ async fn a_worktree_that_was_moved_by_hand_with_staged_changes_stays_known() {
     assert_eq!(git(&moved, &["diff", "--cached", "--name-only"]), "mine");
 
     git(&moved, &["reset", "--quiet"]);
-    assert_eq!(GitCheckouts.make(&again).await, Ok(()));
+    let made_again = GitCheckouts.make(&again).await;
+    assert!(made_again.is_ok(), "{made_again:?}");
     assert!(moved.join("mine").exists());
 }
 
@@ -1405,18 +1419,379 @@ async fn a_branch_stacked_on_another_starts_where_the_clone_has_that_one() {
 }
 
 #[tokio::test]
+async fn a_named_base_is_the_one_of_origin_unless_the_one_of_the_clone_has_commits_of_its_own() {
+    let machine = Machine::new();
+    let clone = machine.at("main");
+    let at_first = head(&clone);
+    commit(&machine.origin, "second");
+    let second = head(&machine.origin);
+    for name in ["even", "old", "apart", "theirs"] {
+        git(&machine.origin, &["branch", name]);
+    }
+    git(&clone, &["fetch", "--quiet"]);
+    git(&clone, &["branch", "--no-track", "even", &second]);
+    git(&clone, &["branch", "--no-track", "old", &at_first]);
+    git(&clone, &["branch", "--no-track", "even-longer", &second]);
+    commit(&clone, "mine");
+    let mine = head(&clone);
+    git(&clone, &["branch", "--no-track", "apart", &mine]);
+    let both = |ahead, behind| Standing::Both { ahead, behind };
+    let expected = [
+        ("even", both(0, 0), &second),
+        ("old", both(0, 1), &second),
+        ("apart", both(1, 1), &mine),
+        ("theirs", Standing::OnOriginAlone, &second),
+        ("even-longer", Standing::NotOnOrigin, &second),
+    ];
+    let names = expected.map(|(name, ..)| name.parse::<BranchName>().expect("a branch"));
+
+    let taken = GitCheckouts
+        .taken(
+            std::slice::from_ref(&clone),
+            &machine.factory,
+            &names.into(),
+        )
+        .await
+        .expect("read");
+
+    assert_eq!(taken.standings[&clone].len(), expected.len());
+    for (name, standing, commit) in expected {
+        let base: BranchName = name.parse().expect("a branch");
+        assert_eq!(taken.standings[&clone][&base], standing, "{name}");
+        let from = format!("from-{name}");
+        let worktree = machine.worktree(&from, &from, BranchStart::Branch { base });
+        GitCheckouts.make(&worktree).await.expect("made");
+        assert_eq!(head(&worktree.path), *commit, "{name}");
+    }
+}
+
+#[tokio::test]
 async fn a_branch_that_only_origin_has_is_checked_out() {
     let machine = Machine::new();
     git(&machine.origin, &["branch", "feat/theirs"]);
     git(&machine.at("main"), &["fetch", "--quiet"]);
     let theirs = machine.worktree("theirs", "feat/theirs", BranchStart::Existing);
 
-    GitCheckouts.make(&theirs).await.expect("made");
-
-    assert_eq!(
-        git(&theirs.path, &["branch", "--show-current"]),
-        "feat/theirs"
+    // A tag and the branch of another remote have the same name, and git would not know which one is meant.
+    let clone = machine.at("main");
+    git(&clone, &["remote", "add", "fork", "../../origin"]);
+    commit(&clone, "tagged");
+    git(&clone, &["update-ref", "refs/tags/feat/theirs", "HEAD"]);
+    git(
+        &clone,
+        &["update-ref", "refs/remotes/fork/feat/theirs", "HEAD"],
     );
+
+    let made = GitCheckouts.make(&theirs).await;
+
+    let commit = head(&machine.origin);
+    let branch = BranchOfMade::New;
+    assert_eq!(made, Ok(MadeWorktree { commit, branch }));
+    assert_eq!(head(&theirs.path), head(&machine.origin));
+    assert_eq!(
+        git(&theirs.path, &["symbolic-ref", "HEAD"]),
+        "refs/heads/feat/theirs"
+    );
+    let follows = ["config", "--get-regexp", "^branch.feat/theirs"];
+    assert_eq!(
+        git(&clone, &follows),
+        "branch.feat/theirs.remote origin\nbranch.feat/theirs.merge refs/heads/feat/theirs"
+    );
+}
+
+#[tokio::test]
+async fn a_branch_of_the_clone_is_checked_out_and_not_a_tag_of_that_name() {
+    let machine = Machine::new();
+    let clone = machine.at("main");
+    git(&clone, &["branch", "feat/mine"]);
+    let commit_of_mine = head(&clone);
+    commit(&clone, "tagged");
+    git(&clone, &["update-ref", "refs/tags/feat/mine", "HEAD"]);
+    let mine = machine.worktree("mine", "feat/mine", BranchStart::Existing);
+
+    let made = GitCheckouts.make(&mine).await;
+
+    let (commit, branch) = (commit_of_mine, BranchOfMade::WasThere);
+    assert_eq!(head(&mine.path), commit);
+    assert_eq!(made, Ok(MadeWorktree { commit, branch }));
+    assert_eq!(
+        git(&mine.path, &["symbolic-ref", "HEAD"]),
+        "refs/heads/feat/mine"
+    );
+}
+
+/// The branches of the clone, with what each follows.
+fn branches(machine: &Machine) -> String {
+    let format = "--format=%(refname:lstrip=2) %(upstream)";
+    git(&machine.at("main"), &["for-each-ref", format, "refs/heads"])
+}
+
+#[tokio::test]
+async fn a_worktree_whose_hook_fails_leaves_nothing() {
+    let machine = Machine::new();
+    git(&machine.origin, &["branch", "feat/theirs"]);
+    let clone = machine.at("main");
+    git(&clone, &["fetch", "--quiet"]);
+    git(&clone, &["branch", "feat/mine"]);
+    let before = branches(&machine);
+    let hooks = clone.join(".git/hooks");
+    fs::create_dir_all(&hooks).expect("a directory");
+    git(
+        &clone,
+        &["config", "core.hooksPath", hooks.to_str().expect("text")],
+    );
+    let hook = hooks.join("post-checkout");
+    let write_hook = |text: &str| {
+        write_program(&hook, text);
+    };
+
+    write_hook("#!/bin/sh\nexit 3\n");
+    for (path, branch, start) in [
+        ("new", "feat/new", BranchStart::DefaultBranch),
+        ("theirs", "feat/theirs", BranchStart::Existing),
+        ("mine", "feat/mine", BranchStart::Existing),
+    ] {
+        let failed = GitCheckouts
+            .make(&machine.worktree(path, branch, start))
+            .await;
+
+        let Err(MakeWorktreeError::NotMade { reason, .. }) = failed else {
+            panic!("not made, and nothing of it is there: {failed:?}");
+        };
+        assert!(reason.contains("`post-checkout` failed"), "{reason}");
+        assert!(reason.contains("exit status: 3"), "{reason}");
+        assert!(!reason.contains("Preparing"), "{reason}");
+        assert!(!machine.at(path).exists());
+        assert_eq!(branches(&machine), before);
+    }
+
+    write_hook("#!/bin/sh\necho mine > mine\nexit 3\n");
+    let new = machine.worktree("new", "feat/new", BranchStart::DefaultBranch);
+    let failed = GitCheckouts.make(&new).await;
+
+    assert!(
+        matches!(failed, Err(MakeWorktreeError::HalfMade { .. })),
+        "{failed:?}"
+    );
+    assert!(new.path.join("mine").exists());
+}
+
+#[tokio::test]
+async fn a_worktree_is_taken_back_with_its_branch_unless_something_came_into_it() {
+    let machine = Machine::new();
+    let clone = machine.at("main");
+    // Nothing of it is on a remote, and nothing of it is lost with a branch that starts there.
+    commit(&clone, "not pushed");
+    git(&clone, &["branch", "feat/mine"]);
+    let before = branches(&machine);
+    let base = || BranchStart::Branch {
+        base: "feat/mine".parse().expect("a branch"),
+    };
+    let take_back = async |worktree: &WorktreeToMake, work: &dyn Fn(&Path)| {
+        let made = GitCheckouts.make(worktree).await.expect("made");
+        work(&worktree.path);
+        GitCheckouts
+            .take_back(worktree, &made, &machine.factory)
+            .await
+    };
+    let new = machine.worktree("new", "feat/new", base());
+    let mine = machine.worktree("mine", "feat/mine", BranchStart::Existing);
+
+    let taken_back = take_back(&new, &|_| {}).await;
+    let of_mine = take_back(&mine, &|_| {}).await;
+    let after = branches(&machine);
+    let committed = take_back(&new, &|path| commit(path, "mine")).await;
+
+    assert_eq!(taken_back, Ok(()));
+    assert_eq!(of_mine, Ok(()));
+    assert_eq!(after, before);
+    assert!(!mine.path.exists());
+    assert!(
+        matches!(committed, Err(TakeBackError::Worktree { .. })),
+        "{committed:?}"
+    );
+    assert!(new.path.exists());
+}
+
+/// Has `script` run as the hook `name` of the clone `main`.
+fn write_hook(machine: &Machine, name: &str, script: &str) {
+    let (main, hooks) = (machine.at("main"), machine.at("main/.git/hooks"));
+    fs::create_dir_all(&hooks).expect("a directory");
+    let path = hooks.to_str().expect("text");
+    git(&main, &["config", "core.hooksPath", path]);
+    let unset = "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX";
+    let hook = format!("#!/bin/sh\n{unset}\n{script}\n");
+    write_program(&hooks.join(name), &hook);
+}
+
+#[tokio::test]
+async fn a_worktree_that_somebody_makes_first_is_theirs_with_its_branch() {
+    let machine = Machine::new();
+    let (main, new) = (machine.at("main"), machine.at("new"));
+    // As soon as our branch is there, and before we have git add the worktree.
+    let script = format!(
+        "[ \"$1\" = committed ] && [ ! -e '{seen}' ] && grep -q refs/heads/feat/new || exit 0\n\
+         touch '{seen}'\n\
+         git -C '{main}' worktree add --quiet '{new}' feat/new\n\
+         echo mine > '{new}/mine'",
+        seen = machine.at("seen").display(),
+        main = main.display(),
+        new = new.display(),
+    );
+    write_hook(&machine, "reference-transaction", &script);
+
+    let failed = GitCheckouts
+        .make(&machine.worktree("new", "feat/new", BranchStart::DefaultBranch))
+        .await;
+
+    let Err(MakeWorktreeError::HalfMade { error, .. }) = &failed else {
+        panic!("it says what stays: {failed:?}");
+    };
+    assert!(
+        matches!(**error, TakeBackError::Branch { .. }),
+        "{failed:?}"
+    );
+    assert!(new.join("mine").exists());
+    assert_eq!(head(&new), head(&main));
+    assert_eq!(git(&new, &["branch", "--show-current"]), "feat/new");
+}
+
+#[tokio::test]
+async fn a_branch_that_is_checked_out_a_second_time_stays_when_ours_is_taken_back() {
+    let machine = Machine::new();
+    let second = machine.at("second");
+    let script = format!(
+        "[ -e '{second}' ] && exit 0\n\
+         git -C '{main}' worktree add --quiet --force '{second}' feat/new\n\
+         exit 3",
+        main = machine.at("main").display(),
+        second = second.display(),
+    );
+    write_hook(&machine, "post-checkout", &script);
+
+    let failed = GitCheckouts
+        .make(&machine.worktree("new", "feat/new", BranchStart::DefaultBranch))
+        .await;
+
+    let Err(MakeWorktreeError::HalfMade { error, .. }) = &failed else {
+        panic!("it says what stays: {failed:?}");
+    };
+    let error = error.to_string();
+    assert!(error.contains(second.to_str().expect("text")), "{error}");
+    assert!(!machine.at("new").exists());
+    assert_eq!(head(&second), head(&machine.at("main")));
+}
+
+#[tokio::test]
+async fn a_worktree_with_any_file_that_git_did_not_check_out_is_not_taken_back() {
+    let machine = machine_that_ignores();
+    for (name, file, reason) in [
+        ("one", ".env", "did not check out"),
+        ("two", "ignored/deep/file", "did not check out"),
+        // Git does not ignore it, so it is work that nobody committed.
+        ("three", "mine", "1 files not committed"),
+    ] {
+        let branch = format!("feat/{name}");
+        let worktree = machine.worktree(name, &branch, BranchStart::DefaultBranch);
+        let made = GitCheckouts.make(&worktree).await.expect("made");
+        let file = worktree.path.join(file);
+        fs::create_dir_all(file.parent().expect("a directory")).expect("a directory");
+        fs::write(&file, "mine").expect("written");
+
+        let refused = GitCheckouts
+            .take_back(&worktree, &made, &machine.factory)
+            .await;
+
+        let Err(TakeBackError::Worktree { error }) = &refused else {
+            panic!("the worktree stays: {refused:?}");
+        };
+        assert!(error.to_string().contains(reason), "{error}");
+        assert!(file.exists());
+        assert_eq!(
+            git(&worktree.path, &["status", "--porcelain"]).is_empty(),
+            name != "three"
+        );
+        let locked = machine.at(&format!("main/.git/worktrees/{name}/locked"));
+        assert!(!locked.exists());
+
+        fs::remove_file(&file).expect("removed");
+        let taken_back = GitCheckouts
+            .take_back(&worktree, &made, &machine.factory)
+            .await;
+        assert_eq!(taken_back, Ok(()), "an empty directory is no file");
+        assert!(!worktree.path.exists());
+    }
+}
+
+#[tokio::test]
+async fn a_worktree_whose_taking_back_was_cut_off_is_not_whole_and_is_made_again() {
+    let machine = Machine::new();
+    fs::create_dir_all(machine.origin.join("held")).expect("a directory");
+    for file in ["held/file", "a"] {
+        fs::write(machine.origin.join(file), "text").expect("written");
+    }
+    fs::write(machine.origin.join(".gitignore"), ".env\n").expect("written");
+    git(&machine.origin, &["add", "--all"]);
+    commit(&machine.origin, "files");
+    git(&machine.at("main"), &["fetch", "--quiet"]);
+    let worktree = machine.worktree("new", "feat/new", BranchStart::DefaultBranch);
+    let made = GitCheckouts.make(&worktree).await.expect("made");
+    let held = worktree.path.join("held");
+    fs::set_permissions(&held, Permissions::from_mode(0o555)).expect("read-only");
+    let stopped = GitCheckouts
+        .take_back(&worktree, &made, &machine.factory)
+        .await;
+    fs::set_permissions(&held, Permissions::from_mode(0o755)).expect("writable");
+    assert!(stopped.is_err() && !worktree.path.join("a").exists());
+
+    let found = GitCheckouts.find(&machine.factory, &[]).await.worktrees;
+    let new = found.iter().find(|it| it.path == worktree.path);
+    assert_eq!(new.map(|it| it.kind), Some(WorktreeKind::HalfRemoved));
+
+    let again = WorktreeToMake {
+        start: BranchStart::Existing,
+        at_path: AtPath::HalfMade {
+            within: machine.factory.clone(),
+        },
+        ..worktree.clone()
+    };
+    let env = worktree.path.join(".env");
+    fs::write(&env, "mine").expect("written");
+    let refused = GitCheckouts.make(&again).await;
+    assert!(
+        matches!(refused, Err(MakeWorktreeError::NotMade { .. })),
+        "{refused:?}"
+    );
+    assert!(env.exists());
+
+    fs::remove_file(&env).expect("removed");
+    let made = GitCheckouts.make(&again).await;
+    assert!(made.is_ok(), "{made:?}");
+    assert!(worktree.path.join("a").exists() && held.join("file").exists());
+    let found = GitCheckouts.find(&machine.factory, &[]).await.worktrees;
+    let new = found.iter().find(|it| it.path == worktree.path);
+    assert_eq!(new.map(|it| it.kind), Some(WorktreeKind::Linked));
+}
+
+#[tokio::test]
+async fn a_worktree_that_was_whole_when_its_daemon_ended_is_kept_as_it_is() {
+    let machine = Machine::new();
+    let path = machine.make("new", "feat/new").await;
+    let lock = machine.at("main/.git/worktrees/new/locked");
+    fs::write(&lock, "komrade is making it: 1").expect("written");
+    fs::write(path.join("of-a-hook"), "text").expect("written");
+    let again = WorktreeToMake {
+        at_path: AtPath::HalfMade {
+            within: machine.factory.clone(),
+        },
+        ..machine.worktree("new", "feat/new", BranchStart::Existing)
+    };
+
+    let made = GitCheckouts.make(&again).await;
+
+    let (commit, branch) = (head(&path), BranchOfMade::WasThere);
+    assert_eq!(made, Ok(MadeWorktree { commit, branch }));
+    assert!(path.join("of-a-hook").exists() && !lock.exists());
 }
 
 #[tokio::test]
@@ -1634,12 +2009,18 @@ async fn the_branches_of_a_clone_and_of_its_origin_are_taken_and_what_is_in_the_
     let names = |names: BTreeSet<String>| names.into_iter().collect::<Vec<_>>();
 
     let taken = GitCheckouts
-        .taken(std::slice::from_ref(&clone), &machine.factory)
+        .taken(
+            std::slice::from_ref(&clone),
+            &machine.factory,
+            &BTreeSet::new(),
+        )
         .await
         .expect("read");
-    let no_folder = GitCheckouts.taken(&[], &machine.at("0.20")).await;
+    let no_folder = GitCheckouts
+        .taken(&[], &machine.at("0.20"), &BTreeSet::new())
+        .await;
     let no_clone = GitCheckouts
-        .taken(&[machine.at("gone")], &machine.factory)
+        .taken(&[machine.at("gone")], &machine.factory, &BTreeSet::new())
         .await;
 
     assert_eq!(
@@ -1652,8 +2033,49 @@ async fn the_branches_of_a_clone_and_of_its_origin_are_taken_and_what_is_in_the_
         ["feat/authz", "feat/theirs", "main"]
     );
     assert_eq!(names(taken.entries), ["0.19", "main"]);
+    let checked_out = [
+        ("feat/authz", machine.at("0.19/authz")),
+        ("main", clone.clone()),
+    ];
+    assert_eq!(
+        taken.checked_out[&clone],
+        checked_out
+            .map(|(name, path)| (name.parse().expect("a branch"), path))
+            .into()
+    );
     assert_eq!(no_folder, Ok(Taken::default()));
     assert!(no_clone.is_err());
+}
+
+#[tokio::test]
+async fn a_branch_is_checked_out_wherever_its_worktree_is_and_one_whose_worktree_is_gone_too() {
+    let machine = Machine::new();
+    let clone = machine.at("main");
+    git(&clone, &["worktree", "add", "-q", "../../away", "-b", "a"]);
+    let (away, bare) = (machine.at("../away"), machine.at("bare.git"));
+    let away = away.canonicalize().expect("a path");
+    git(
+        &machine.factory,
+        &["clone", "-q", "--bare", "main", "bare.git"],
+    );
+
+    let clones = [away.clone(), bare.clone()];
+    let there = GitCheckouts
+        .taken(&clones, &machine.factory, &BTreeSet::new())
+        .await;
+    fs::remove_dir_all(&away).expect("removed");
+    let clones = [clone.clone()];
+    let gone = GitCheckouts
+        .taken(&clones, &machine.factory, &BTreeSet::new())
+        .await;
+
+    let expected = [("a", away.clone()), ("main", clone.clone())]
+        .map(|(name, path)| (name.parse().expect("a branch"), path))
+        .into();
+    let there = there.expect("read").checked_out;
+    assert_eq!(there[&away], expected);
+    assert_eq!(there[&bare], [].into());
+    assert_eq!(gone.expect("read").checked_out[&clone], expected);
 }
 
 #[tokio::test]

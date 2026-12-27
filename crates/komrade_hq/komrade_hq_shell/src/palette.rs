@@ -52,6 +52,8 @@ pub enum Symbol {
     Files,
     /// The code in two columns.
     Columns,
+    /// Make a new one.
+    New,
 }
 
 /// What stands at the end of a line, after its words.

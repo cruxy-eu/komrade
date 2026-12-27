@@ -15,8 +15,8 @@ use komrade_review::{
     Review, ReviewConfig, ReviewEvent, SourceId, SourceStatus, Unmerged, UnmergedState,
 };
 use komrade_review_inbox::{
-    Adoption, Attachment, CheckoutAt, GroupId, Inbox, InboxProjection, RowId, StatedGroup,
-    StatedRow,
+    Adoption, Attachment, CheckoutAt, GroupId, Inbox, InboxProjection, RowId, RowsStated,
+    StatedGroup, StatedRow,
 };
 
 #[test]
@@ -1333,4 +1333,33 @@ acme/widgets (repository:example.com/acme/widgets)
 ",
         "the pull request of a repository on another host is none of this forge's"
     );
+}
+
+#[test]
+fn a_group_that_a_source_states_is_there_with_no_row_until_it_is_not_stated_any_more() {
+    let scene = Scene::new();
+    let mut desk = Scene::desk();
+    let factory = StatedGroup {
+        id: GroupId::new("factory:gadgets"),
+        title: Some("gadgets".to_owned()),
+    };
+    let in_it = StatedRow {
+        group: Some(factory.clone()),
+        ..StatedRow::new(RowId::new("workspace:one"), "one")
+    };
+    let mut state = |minutes, groups, rows| {
+        let stated = RowsStated {
+            groups,
+            ..scene.rows(minutes, rows)
+        };
+        desk.state(&Scene::sessions(), stated, scene.at(minutes));
+        let groups = desk.inbox().groups.iter();
+        let listed = groups.map(|it| (it.id.as_str().to_owned(), it.rows.len()));
+        listed.collect::<Vec<_>>()
+    };
+
+    let named = |rows| vec![("factory:gadgets".to_owned(), rows)];
+    assert_eq!(state(0, vec![factory.clone()], Vec::new()), named(0));
+    assert_eq!(state(1, vec![factory], vec![in_it]), named(1));
+    assert_eq!(state(2, Vec::new(), Vec::new()), []);
 }

@@ -15,6 +15,7 @@ use komrade_hq_shell::{
     PaletteView, Panel, Refreshing, Refusal, RowId, SelectedBy, ShellCommand, ShellInput,
     Timestamp, ToastCommand, UnreadCounts,
 };
+use komrade_hq_start::{Field, FirstSession, MenuOf, NoAnswer, StartCommand, StartView};
 
 fn morning() -> Timestamp {
     "2026-01-01T09:00:00Z".parse().unwrap()
@@ -644,10 +645,11 @@ fn the_palette_has_what_every_feature_can_do_now_and_every_place() {
 
     let commands = under(&hq, "Commands");
     assert_eq!(
-        commands[..6],
+        commands[..7],
         [
             "Filter: Inbox",
             "Open in my terminal",
+            "New workspace",
             "Refresh",
             "Display options",
             "Hide or show the files",
@@ -1017,8 +1019,9 @@ fn counting_what_is_here_follows_both_streams_again_with_it_and_keeps_the_settin
             ..DisplayOptions::default()
         },
         change: ChangeOptions::default(),
+        ..Default::default()
     };
-    let started = Hq::with_settings(settings);
+    let started = Hq::with_settings(settings.clone());
     assert_eq!(started.view().inbox.display, settings.display);
 }
 
@@ -1244,4 +1247,153 @@ fn the_button_of_a_refusal_copies_its_command_and_a_second_refusal_takes_its_pla
     assert_eq!(hq.view().toasts, [], "it is tried again");
     refuse(&mut hq, &row);
     assert_eq!(hq.view().toasts.len(), 1);
+}
+
+/// Hands `hq` the answers of the fixtures to `effects`, and to what it asks for because of them. Returns what none is
+/// an answer to.
+fn answered(hq: &mut Hq, effects: Vec<Effect>, made_up: fixtures::MadeUp) -> Vec<Effect> {
+    let mut left = Vec::new();
+    let mut effects = effects;
+    while let Some(effect) = effects.pop() {
+        match made_up.answer(effect.clone()) {
+            Some(input) => effects.extend(hq.handle(input, morning())),
+            None => left.push(effect),
+        }
+    }
+    left
+}
+
+/// The dialog of `hq`, which can be filled in.
+fn dialog(hq: &Hq) -> komrade_hq_start::FormView {
+    match hq.view().start {
+        Some(StartView::Form(form)) => form.as_ref().clone(),
+        other => panic!("the dialog can be filled in, and is not {other:?}"),
+    }
+}
+
+fn type_a_name(hq: &mut Hq, name: &str, made_up: fixtures::MadeUp) {
+    let typed = Command::Start(StartCommand::Type {
+        field: Field::StartFrom,
+        text: name.to_owned(),
+    });
+    let effects = hq.handle(Input::Command(typed), morning());
+    assert_eq!(answered(hq, effects, made_up), []);
+}
+
+#[test]
+fn n_opens_the_dialog_at_my_place_and_it_has_every_key_until_it_closes() {
+    let made_up = fixtures::MadeUp::default();
+    let mut hq = over_the_fixtures();
+    let effects = press(&mut hq, "n");
+    assert_eq!(answered(&mut hq, effects, made_up), []);
+    assert_eq!(dialog(&hq).factory, "gadgets");
+    assert_eq!(hq.focus(), Focus::Menu);
+    for key in ["j", "cmd-k", "cmd-r", "?"] {
+        assert_eq!(hq.command_for(key), None, "{key}");
+    }
+    press(&mut hq, "escape");
+    assert_eq!(hq.view().start, None);
+    assert_eq!(hq.focus(), Focus::Commands);
+}
+
+#[test]
+fn what_the_daemon_did_not_answer_the_dialog_is_asked_again_when_a_stream_says_something() {
+    let made_up = fixtures::MadeUp::default();
+    let mut hq = over_the_fixtures();
+    let effects = press(&mut hq, "n");
+    answered(&mut hq, effects, made_up);
+    let typed = Command::Start(StartCommand::Type {
+        field: Field::StartFrom,
+        text: "login".to_owned(),
+    });
+    let asked = hq.handle(Input::Command(typed), morning());
+    let [Effect::AskProposals { question, .. }] = asked.as_slice() else {
+        panic!("one proposal is asked for: {asked:?}");
+    };
+    let reason = "no daemon answers".to_owned();
+    let failed = Input::Proposals {
+        question: *question,
+        answer: Err(NoAnswer::NotNow { reason }),
+    };
+    assert_eq!(hq.handle(failed, morning()), []);
+
+    let heard = hq.handle(Input::Review(fixtures::snapshot()), morning());
+    assert!(
+        heard
+            .iter()
+            .any(|it| matches!(it, Effect::AskProposals { .. })),
+        "{heard:?}"
+    );
+    answered(&mut hq, heard, made_up);
+    assert!(dialog(&hq).makes.is_some());
+}
+
+#[test]
+fn a_session_that_did_not_start_is_said_in_the_dialog_and_the_workspace_is_asked_for_once() {
+    let made_up = fixtures::MadeUp {
+        creating: fixtures::Creating::SessionNotStarted,
+        ..fixtures::MadeUp::default()
+    };
+    let mut hq = over_the_fixtures();
+    let effects = press(&mut hq, "n");
+    answered(&mut hq, effects, made_up);
+    type_a_name(&mut hq, "login", made_up);
+    let effects = press(&mut hq, "cmd-enter");
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::StartWorkspace { .. }]
+    ));
+    assert_eq!(answered(&mut hq, effects, made_up), []);
+    assert!(dialog(&hq).half_way.is_some());
+
+    let again = press(&mut hq, "cmd-enter");
+    assert!(
+        matches!(again.as_slice(), [Effect::StartSession { .. }]),
+        "only the session is started again: {again:?}"
+    );
+    assert_eq!(press(&mut hq, "cmd-enter"), []);
+}
+
+#[test]
+fn a_refused_workspace_is_said_in_a_toast_once_its_dialog_is_closed() {
+    let made_up = fixtures::MadeUp::default();
+    let mut hq = over_the_fixtures();
+    let effects = press(&mut hq, "n");
+    answered(&mut hq, effects, made_up);
+    type_a_name(&mut hq, "login", made_up);
+    let effects = press(&mut hq, "cmd-enter");
+    press(&mut hq, "escape");
+    assert_eq!(hq.view().toasts.len(), 0);
+    answered(&mut hq, effects, made_up);
+    let toasts = hq.view().toasts;
+    assert_eq!(toasts.len(), 1);
+    assert_eq!(toasts[0].toast.title, "gadgets/login was not made");
+    assert_eq!(hq.view().start, None);
+}
+
+#[test]
+fn what_the_next_dialog_starts_with_is_kept_once_a_workspace_is_made() {
+    let mut hq = over_the_fixtures();
+    let made_up = fixtures::MadeUp::default();
+    let effects = press(&mut hq, "n");
+    answered(&mut hq, effects, made_up);
+    let open = Command::Start(StartCommand::ToggleMenu {
+        of: MenuOf::Session,
+    });
+    hq.handle(Input::Command(open), morning());
+    press(&mut hq, "down");
+    press(&mut hq, "down");
+    assert_eq!(press(&mut hq, "enter"), []);
+    type_a_name(&mut hq, "login", made_up);
+
+    let effects = press(&mut hq, "cmd-enter");
+    assert_eq!(hq.settings().start.session, FirstSession::None);
+    assert!(
+        matches!(
+            effects.as_slice(),
+            [Effect::Keep(kept), Effect::StartWorkspace { session: None, .. }]
+                if *kept == hq.settings()
+        ),
+        "{effects:?}"
+    );
 }

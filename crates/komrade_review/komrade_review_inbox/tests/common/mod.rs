@@ -89,6 +89,7 @@ impl Scene {
     pub fn rows(&self, minutes: i64, rows: Vec<StatedRow>) -> RowsStated {
         RowsStated {
             as_of: self.at(minutes),
+            groups: Vec::new(),
             rows,
         }
     }

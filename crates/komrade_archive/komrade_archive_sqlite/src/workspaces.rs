@@ -180,6 +180,18 @@ impl WorkspaceStore for SqliteWorkspaceStore {
         self.retire(address).await
     }
 
+    async fn withdraw(&self, address: &WorkspaceAddress) -> Result<(), WorkspaceStoreError> {
+        let connection = self.database.connect().map_err(failed)?;
+        connection
+            .execute(
+                "DELETE FROM workspaces WHERE address = ?1",
+                [address.to_string()],
+            )
+            .await
+            .map_err(failed)?;
+        Ok(())
+    }
+
     async fn forget(
         &self,
         address: &WorkspaceAddress,

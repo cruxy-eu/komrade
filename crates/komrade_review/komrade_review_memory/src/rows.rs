@@ -79,6 +79,7 @@ mod tests {
     fn stated(title: &str) -> RowsStated {
         RowsStated {
             as_of: chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap(),
+            groups: Vec::new(),
             rows: vec![StatedRow::new(RowId::new("note:1"), title)],
         }
     }
