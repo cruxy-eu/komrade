@@ -214,7 +214,7 @@ pub struct UnderView {
 }
 
 /// One repository of a tile: its pull request, or its name when it has none, with how it stands when the tile has
-/// several: `widgets, no pull request yet`.
+/// several: `widgets, no changes yet`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangeLine {
     /// What a click on it selects.

@@ -119,9 +119,9 @@ pub(crate) fn repository(name: &str, says: &str) -> String {
 /// What is said of a repository that is on its way to its workspace.
 pub(crate) const BEING_ADDED: &str = "being added";
 
-/// What is said of a repository that no pull request was ever opened for on the branch of its workspace. The mockup says
-/// "no changes yet", which no source knows: there may be commits that are not pushed.
-pub const WITHOUT_PULL_REQUEST: &str = "no pull request yet";
+/// What is said of a repository that no pull request was ever opened for on the branch of its workspace. No source knows
+/// that nothing changed there: it may have commits that are not pushed.
+pub const WITHOUT_PULL_REQUEST: &str = "no changes yet";
 
 /// The line of a project that its worktrees are behind that are not adopted: `96 not adopted`, and
 /// `96 not adopted · adopting 0.19/fix_retry…` while one of them is.

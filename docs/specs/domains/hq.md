@@ -115,7 +115,7 @@ Each workspace is a card, always drawn as one, with a border.
   A workspace whose branch has none shows the branch, when that is not called as the workspace is.
 - *Assumed*: **a repository of the workspace that changed nothing yet has a line too**, next to the pull request of another: "widgets, no changes yet".
   A workspace with no pull request shows its branch alone, however many repositories it has.
-  Nothing says yet whether a branch has commits of its own, so until then the app says "no pull request yet" there.
+  Nothing says yet whether a branch has commits of its own, so the line can be wrong: it is there until a pull request was opened, also when something was committed.
   So I see on the card that [a repository joined](workspaces.md#adding-a-repository).
 - **Checks are a sign at the end of that line**: a green check, a red cross, a yellow dashed ring that turns while they run, and a dash when there are none.
   Today the ring stands still.
