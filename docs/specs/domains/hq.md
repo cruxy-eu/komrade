@@ -69,10 +69,16 @@ At the top of the sidebar I choose which [factory](workspaces.md#factory) the li
 - *Assumed*: **what is of no factory is there under "All factories" alone**: the worktrees in no project, the free sessions, and the pull requests of a repository of no project.
 - *Assumed*: **the app starts on "All factories"**, and does not keep what I chose when it quits.
 - *Assumed*: **with one factory there is no switch.**
+- *Assumed*: **the numbers say what needs me whatever I search for**, and follow Display options as the number of `Inbox` does.
+- *Assumed*: **a factory with no workspace says so**, "No workspace is here.", in the place of the list.
+- *Assumed*: **work that I start at no place starts in the first project of the chosen factory.**
+- **It hides with the sidebar.**
+  The palette still switches then.
+- **A click elsewhere or `esc` closes its list**, and does nothing else.
 
 The app joins the two itself: the inbox says the project of each group, and the live state of [`fleet`](fleet.md) says the factory of each project.
 Neither review nor the inbox knows a factory.
-It comes with [step P6](../plan.md#p6-the-switch-of-factories).
+It was built in [step P6](../plan.md#p6-the-switch-of-factories).
 
 ### Headings
 
@@ -576,6 +582,7 @@ It is built with the cargo feature `screenshot`, which is no part of the app tha
   `--fixtures` shows the inbox that the app holds itself, `--keys` presses keys before the window is drawn, `--size` sets its size in points, and `--diff unified` or `--diff split` lays the diff out.
   `--large`, with `--fixtures`, makes the change of the first row as large as a pull request gets: 1,000 files and 100,000 changed lines.
   `--creating unanswered` and `--creating session-not-started`, with `--fixtures`, say what comes of creating a workspace in the dialog.
+  `--factories` opens the list of the factories.
   Over a daemon, it waits two seconds for the inbox first.
 - **The same state draws the same image**, pixel for pixel, so two images that differ show a change.
 
