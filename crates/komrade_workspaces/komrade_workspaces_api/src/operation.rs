@@ -641,6 +641,9 @@ pub enum StartWorkspaceError {
     /// Only a proposal is refused so: a prompt may hold either.
     #[error("numbers and links are not read yet: type a name or a branch")]
     NumberOrLink,
+    /// Only a proposal is refused so: git takes no branch called what I typed.
+    #[error("{reason}")]
+    NoBranchName { reason: String },
     #[error("the prompt gives no name of a workspace: choose one")]
     NoName,
     #[error("the name `{workspace}` is taken, or was once: choose another")]

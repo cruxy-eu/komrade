@@ -216,13 +216,15 @@ impl Checkouts for MemoryCheckouts {
         let mut taken = Taken::default();
         for clone in clones {
             let origin = self.at(clone).and_then(|it| it.origin);
-            let branches = self
+            let checked_out: BTreeMap<_, _> = self
                 .worktrees()
                 .iter()
                 .filter(|worktree| worktree.origin == origin)
-                .filter_map(|worktree| worktree.branch.clone())
+                .filter_map(|worktree| Some((worktree.branch.clone()?, worktree.path.clone())))
                 .collect();
+            let branches = checked_out.keys().cloned().collect();
             taken.branches.insert(clone.clone(), branches);
+            taken.checked_out.insert(clone.clone(), checked_out);
         }
         for worktree in self.worktrees().iter() {
             let below = worktree.path.strip_prefix(folder).ok();

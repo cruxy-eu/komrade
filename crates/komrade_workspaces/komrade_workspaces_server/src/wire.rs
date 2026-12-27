@@ -395,6 +395,9 @@ pub(crate) fn start_error(error: core::StartWorkspaceError) -> api::StartWorkspa
         Core::NoBranch { branch } => Wire::UnknownBranch { branch },
         Core::BranchTaken { branch } => Wire::BranchTaken { branch },
         Core::NumberOrLink => Wire::NumberOrLink,
+        Core::NoBranchName { error } => Wire::NoBranchName {
+            reason: error.to_string(),
+        },
         Core::NotMade { workspace, error } => Wire::NotFinished {
             workspace,
             reason: error.to_string(),

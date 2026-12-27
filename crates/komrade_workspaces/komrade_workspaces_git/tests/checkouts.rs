@@ -1652,8 +1652,45 @@ async fn the_branches_of_a_clone_and_of_its_origin_are_taken_and_what_is_in_the_
         ["feat/authz", "feat/theirs", "main"]
     );
     assert_eq!(names(taken.entries), ["0.19", "main"]);
+    let checked_out = [
+        ("feat/authz", machine.at("0.19/authz")),
+        ("main", clone.clone()),
+    ];
+    assert_eq!(
+        taken.checked_out[&clone],
+        checked_out
+            .map(|(name, path)| (name.parse().expect("a branch"), path))
+            .into()
+    );
     assert_eq!(no_folder, Ok(Taken::default()));
     assert!(no_clone.is_err());
+}
+
+#[tokio::test]
+async fn a_branch_is_checked_out_wherever_its_worktree_is_and_one_whose_worktree_is_gone_too() {
+    let machine = Machine::new();
+    let clone = machine.at("main");
+    git(&clone, &["worktree", "add", "-q", "../../away", "-b", "a"]);
+    let (away, bare) = (machine.at("../away"), machine.at("bare.git"));
+    let away = away.canonicalize().expect("a path");
+    git(
+        &machine.factory,
+        &["clone", "-q", "--bare", "main", "bare.git"],
+    );
+
+    let clones = [away.clone(), bare.clone()];
+    let there = GitCheckouts.taken(&clones, &machine.factory).await;
+    fs::remove_dir_all(&away).expect("removed");
+    let clones = [clone.clone()];
+    let gone = GitCheckouts.taken(&clones, &machine.factory).await;
+
+    let expected = [("a", away.clone()), ("main", clone.clone())]
+        .map(|(name, path)| (name.parse().expect("a branch"), path))
+        .into();
+    let there = there.expect("read").checked_out;
+    assert_eq!(there[&away], expected);
+    assert_eq!(there[&bare], [].into());
+    assert_eq!(gone.expect("read").checked_out[&clone], expected);
 }
 
 #[tokio::test]

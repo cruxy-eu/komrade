@@ -14,6 +14,7 @@
 //! pool. A clone is a process that Tokio waits for, so that a daemon which stops does not wait for it.
 
 mod build_directories;
+mod checked_out;
 mod cloning;
 mod cut_off;
 mod nested;
@@ -37,6 +38,7 @@ use komrade_workspaces::{
     Taken, WorkAt, WorkToLose, WorktreeKind, WorktreeToMake, WorktreeToRemove,
 };
 
+use crate::checked_out::checked_out_in;
 use crate::cut_off::{AtWork, Begun, CutOff, Gone, real, remove_all_but_its_link};
 use crate::nested::{first_not_named, read_nested, search};
 use crate::worktrees_elsewhere::worktrees_elsewhere;
@@ -258,6 +260,11 @@ fn taken(clones: Vec<PathBuf>, folder: &Path) -> Result<Taken, ReadTakenError> {
     let mut taken = Taken::default();
     for clone in clones {
         let branches = branches_of(&clone).map_err(|error| not_read(&clone, error))?;
+        let checked_out = clone_of(&clone)
+            .map_err(|error| error.to_string())
+            .and_then(|common| checked_out_in(&common).map_err(|error| error.to_string()))
+            .map_err(|error| not_read(&clone, error))?;
+        taken.checked_out.insert(clone.clone(), checked_out);
         taken.branches.insert(clone, branches);
     }
     match std::fs::read_dir(folder) {

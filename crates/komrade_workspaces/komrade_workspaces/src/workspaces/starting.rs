@@ -6,8 +6,8 @@ use std::mem;
 use std::path::{Path, PathBuf};
 
 use komrade_kernel::{
-    BranchName, FactoryName, FolderName, MachineName, NamedRepository, RemoteUrl, Repository,
-    WorkspaceAddress, WorkspaceName,
+    BranchName, BranchNameError, FactoryName, FolderName, MachineName, NamedRepository, RemoteUrl,
+    Repository, WorkspaceAddress, WorkspaceName,
 };
 
 use super::{
@@ -109,6 +109,9 @@ pub enum StartWorkspaceError {
     /// Only a proposal is refused so: a prompt may hold either.
     #[error("numbers and links are not read yet: type a name or a branch")]
     NumberOrLink,
+    /// Only a proposal is refused so: a prompt is made into a branch.
+    #[error("{error}")]
+    NoBranchName { error: BranchNameError },
     #[error("the prompt gives no name of a workspace: choose one")]
     NoName,
     #[error("the name `{workspace}` is taken, or was once: choose another")]
@@ -628,25 +631,35 @@ impl Workspaces {
         self.named(starting, taken)
     }
 
-    /// The worktree in `factory` that has `branch` of one of `repositories` checked out.
+    /// Where `branch` of one of `clones` is checked out, each of which is one of `factory`, by its repository: in that
+    /// factory, or wherever git says in `taken` that a worktree of the clone is.
+    ///
+    /// One that was found comes first, because its path is the one that its factory has it under.
     pub(super) fn checked_out<'a>(
-        &self,
+        &'a self,
         factory: &FactoryName,
         branch: &BranchName,
-        repositories: impl Iterator<Item = &'a Repository> + Clone,
-    ) -> Option<&Path> {
+        clones: impl Iterator<Item = (&'a Repository, &'a Path)> + Clone,
+        taken: &'a Taken,
+    ) -> Option<&'a Path> {
         let mut worktrees = self.found.worktrees.iter();
-        worktrees
+        let found = worktrees
             .find(|worktree| {
                 worktree.branch.as_ref() == Some(branch)
                     && worktree
                         .repository()
-                        .is_some_and(|it| repositories.clone().any(|other| other == it))
+                        .is_some_and(|it| clones.clone().any(|(other, _)| other == it))
                     && self
                         .factory_at(&worktree.path)
                         .is_some_and(|(name, _, _)| name == factory)
             })
-            .map(|worktree| worktree.path.as_path())
+            .map(|worktree| worktree.path.as_path());
+        let mut clones = clones;
+        found.or_else(|| {
+            clones
+                .find_map(|(_, clone)| taken.checked_out.get(clone)?.get(branch))
+                .map(PathBuf::as_path)
+        })
     }
 
     /// The factory `name` with its workspaces and the addresses that are not used again, once they were read.
@@ -959,8 +972,10 @@ impl Workspaces {
         };
         match &wanted.branch {
             WantedBranch::Existing(branch) => {
-                let repositories = checkouts.iter().map(Checkout::repository);
-                if let Some(path) = self.checked_out(&asked.factory, branch, repositories) {
+                let clones = checkouts
+                    .iter()
+                    .map(|it| (it.repository(), it.clone.as_path()));
+                if let Some(path) = self.checked_out(&asked.factory, branch, clones, taken) {
                     return Err(StartWorkspaceError::BranchElsewhere {
                         branch: branch.clone(),
                         path: path.to_path_buf(),

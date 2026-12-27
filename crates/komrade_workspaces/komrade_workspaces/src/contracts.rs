@@ -96,8 +96,8 @@ pub trait Checkouts: Send + Sync {
         factories: &[PathBuf],
     ) -> impl Future<Output = FoundCheckouts> + Send;
 
-    /// What a new workspace in the directory `folder` cannot be called: the branches of each of `clones`, and what
-    /// is in `folder`, which need not be there.
+    /// What a new workspace in the directory `folder` cannot be called: the branches of each of `clones`, with where git
+    /// has them checked out, and what is in `folder`, which need not be there.
     fn taken(
         &self,
         clones: &[PathBuf],
@@ -389,6 +389,9 @@ pub struct ReadOccupantsError {
 pub struct Taken {
     /// The branches of each clone, by its path: its own, and those of its `origin` as last fetched.
     pub branches: BTreeMap<PathBuf, BTreeSet<BranchName>>,
+    /// Those of them that are checked out, by the same path, each with where: in a worktree of that clone, whatever
+    /// directory it is in, or in the clone itself.
+    pub checked_out: BTreeMap<PathBuf, BTreeMap<BranchName, PathBuf>>,
     /// The names of everything in the directory it goes in.
     pub entries: BTreeSet<String>,
 }

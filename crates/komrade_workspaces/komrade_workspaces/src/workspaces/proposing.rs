@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use komrade_kernel::{
-    BranchName, FactoryName, FolderName, Repository, WorkspaceAddress, WorkspaceName,
+    BranchName, BranchNameError, FactoryName, FolderName, Repository, WorkspaceAddress,
+    WorkspaceName,
 };
 
 use super::starting::{Wanted, WantedBranch, WantedName, name_of_branch};
@@ -210,7 +211,7 @@ impl Workspaces {
         });
         let on_branch = branches
             .get(&read.branch)
-            .map(|having| self.on_branch(asked, &read.branch, having, taken))
+            .map(|having| self.on_branch(asked, &read.branch, having, clones, taken))
             .transpose();
         let of_name = of_name
             .and_then(|address| workspaces.get(&address))
@@ -263,7 +264,9 @@ impl Workspaces {
         let branches_alike = branches
             .iter()
             .filter(|(branch, _)| **branch != read.branch && is_meant(branch.as_str()))
-            .filter_map(|(branch, having)| self.on_branch(asked, branch, having, taken).ok());
+            .filter_map(|(branch, having)| {
+                self.on_branch(asked, branch, having, clones, taken).ok()
+            });
         // With a name or a branch that I set, what else my words may mean is nothing I ask for.
         if asked.name.is_none() && asked.branch.is_none() {
             for proposal in alike.chain(branches_alike) {
@@ -287,9 +290,13 @@ impl Workspaces {
         asked: &ProposeWorkspace,
         branch: &BranchName,
         having: &[Repository],
+        clones: &Clones,
         taken: &Taken,
     ) -> Result<Proposal, StartWorkspaceError> {
-        if let Some(path) = self.checked_out(&asked.factory, branch, having.iter()) {
+        let in_clones = having
+            .iter()
+            .filter_map(|repository| Some((repository, clones.get(repository)?.as_deref()?)));
+        if let Some(path) = self.checked_out(&asked.factory, branch, in_clones, taken) {
             return Ok(match self.owner_at(path) {
                 Some(workspace) => Proposal::Open {
                     workspace: workspace.clone(),
@@ -457,14 +464,15 @@ fn release_of(folder: &FolderName) -> Option<BranchName> {
 /// What I typed, or set, as a branch and a name.
 fn read(asked: &ProposeWorkspace) -> Result<Read, StartWorkspaceError> {
     let input = asked.input.trim();
-    let of_input = || {
-        let typed = (!input.contains(char::is_whitespace))
-            .then(|| BranchName::new(input).ok())
-            .flatten();
-        typed.or_else(|| in_words(input))
-    };
     let of_name = || BranchName::new(asked.name.as_ref()?.as_str()).ok();
-    let typed = of_input();
+    // One word is a branch as I typed it. Another one than that would be made of a word that git refuses.
+    let typed = match BranchName::new(input) {
+        Ok(typed) => Some(typed),
+        Err(error @ BranchNameError::NotForGit { .. }) if asked.branch.is_none() => {
+            return Err(StartWorkspaceError::NoBranchName { error });
+        }
+        Err(_) => in_words(input),
+    };
     let named_after = typed.as_ref().or(asked.branch.as_ref());
     Ok(Read {
         name: named_after.and_then(name_of_branch),

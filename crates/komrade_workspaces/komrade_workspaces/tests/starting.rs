@@ -177,18 +177,23 @@ fn ask(hub: &mut Workspaces, asked: StartWorkspace) -> Vec<Output> {
 fn taken(clones: &[(&str, &[&str])], entries: &[&str]) -> Input {
     Input::TakenRead {
         id: ID,
-        taken: Ok(Taken {
-            branches: clones
-                .iter()
-                .map(|(path, branches)| {
-                    (
-                        PathBuf::from(path),
-                        branches.iter().copied().map(branch).collect(),
-                    )
-                })
-                .collect::<BTreeMap<_, _>>(),
-            entries: entries.iter().map(ToString::to_string).collect(),
-        }),
+        taken: Ok(names_taken(clones, entries)),
+    }
+}
+
+fn names_taken(clones: &[(&str, &[&str])], entries: &[&str]) -> Taken {
+    Taken {
+        branches: clones
+            .iter()
+            .map(|(path, branches)| {
+                (
+                    PathBuf::from(path),
+                    branches.iter().copied().map(branch).collect(),
+                )
+            })
+            .collect::<BTreeMap<_, _>>(),
+        entries: entries.iter().map(ToString::to_string).collect(),
+        ..Taken::default()
     }
 }
 
@@ -1777,6 +1782,88 @@ fn a_branch_that_is_checked_out_is_opened_where_it_is() {
             branch: branch("feat/by-hand"),
             path: "/git/kp/by-hand".into(),
         })
+    );
+}
+
+#[test]
+fn a_branch_that_git_has_checked_out_anywhere_is_not_checked_out_once_more() {
+    let docs = "/git/kp/docs";
+    let mut hub = hub(
+        vec![],
+        &[],
+        vec![clone("/git/kp/main", PLATFORM), clone(docs, DOCS)],
+    );
+    let both = ["main", "feat/away"];
+    // Of the two repositories that have the branch, one has it checked out, and that in no factory.
+    let taken = Taken {
+        checked_out: [(
+            docs.into(),
+            [(branch("feat/away"), "/home/me/away".into())].into(),
+        )]
+        .into(),
+        ..names_taken(&[("/git/kp/main", &both), (docs, &both)], &[])
+    };
+    let answers = |hub: &mut Workspaces, request: Request| {
+        hears(hub, Input::Asked { id: ID, request });
+        let taken = Ok(taken.clone());
+        hears(hub, Input::TakenRead { id: ID, taken })
+    };
+    let on_it = StartWorkspace {
+        branch: Some(StartOn::Existing {
+            branch: branch("feat/away"),
+        }),
+        ..asking("feat/away")
+    };
+
+    let proposed = answers(&mut hub, Request::Propose(thinking_of("feat/away")));
+    let started = answers(&mut hub, Request::Start(on_it));
+
+    let [
+        Output::Answer {
+            answer: Answer::Proposed(Ok(proposed)),
+            ..
+        },
+    ] = proposed.as_slice()
+    else {
+        panic!("nothing proposed: {proposed:?}");
+    };
+    assert_eq!(
+        proposed[0],
+        Proposal::CheckedOutAt {
+            branch: branch("feat/away"),
+            path: "/home/me/away".into(),
+        }
+    );
+    assert_eq!(
+        started,
+        [Output::Answer {
+            id: ID,
+            answer: Answer::Started(Err(StartWorkspaceError::BranchElsewhere {
+                branch: branch("feat/away"),
+                path: "/home/me/away".into(),
+            })),
+        }]
+    );
+}
+
+#[test]
+fn a_word_that_git_takes_for_no_branch_is_refused_and_made_into_no_other() {
+    let mut hub = hub_with_a_clone();
+
+    for input in ["-lead", "a..b", "x.lock", "HEAD"] {
+        let refused = proposals(&mut hub, thinking_of(input), &["main"]);
+        assert!(
+            matches!(&refused, Err(StartWorkspaceError::NoBranchName { .. })),
+            "{input}: {refused:?}"
+        );
+    }
+    let with_a_branch = ProposeWorkspace {
+        branch: Some(branch("fix/two")),
+        ..thinking_of("a..b")
+    };
+    assert_eq!(
+        proposals(&mut hub, with_a_branch, &["main"]),
+        Ok(vec![new_workspace("kp/a-b", "fix/two")])
     );
 }
 

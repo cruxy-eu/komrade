@@ -271,6 +271,7 @@ fn taken(branches: &[&str], entries: &[&str]) -> Input {
         taken: Ok(Taken {
             branches: BTreeMap::from([("/git/kp/main".into(), branches)]),
             entries: entries.iter().map(ToString::to_string).collect(),
+            ..Taken::default()
         }),
     }
 }
@@ -310,6 +311,7 @@ fn a_start_that_was_cut_off_between_two_worktrees_makes_the_other_one_once() {
             taken: Ok(Taken {
                 branches: BTreeMap::from([("/git/kp/docs".into(), [branch("main")].into())]),
                 entries: ["platform".to_owned()].into(),
+                ..Taken::default()
             }),
         },
     );
@@ -1637,7 +1639,7 @@ fn a_worktree_that_is_gone_while_the_others_were_being_made_is_made_again_on_its
                     ("/git/kp/main".into(), branches(&["main", "fix/links"])),
                     ("/git/kp/docs".into(), branches(&["main"])),
                 ]),
-                entries: BTreeSet::new(),
+                ..Taken::default()
             }),
         },
     );
