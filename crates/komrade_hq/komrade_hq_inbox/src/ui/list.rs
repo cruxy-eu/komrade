@@ -64,7 +64,7 @@ pub(super) fn list(
                     .into_any_element()
             }
             // The selected tile is under it, when there is one.
-            Some(empty @ (Empty::NoneKept | Empty::NothingNeedsMe)) => div()
+            Some(empty @ (Empty::NothingHere | Empty::NoneKept | Empty::NothingNeedsMe)) => div()
                 .flex_1()
                 .min_h_0()
                 .flex()

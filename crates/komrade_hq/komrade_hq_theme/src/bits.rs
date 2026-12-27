@@ -1,6 +1,6 @@
 //! The small elements that several views share, as the mockup styles them.
 
-use gpui::{Div, FontWeight, Hsla, div, prelude::*, px};
+use gpui::{Div, FontWeight, Hsla, SharedString, div, prelude::*, px};
 
 use crate::theme::Theme;
 
@@ -17,6 +17,22 @@ pub fn kbd(cap: &str, theme: &Theme) -> Div {
         .text_size(px(11.))
         .text_color(theme.muted)
         .child(cap.to_owned())
+}
+
+/// The letter that marks what has a name: a project, or a factory.
+pub fn letter_mark(letter: impl Into<SharedString>, theme: &Theme) -> Div {
+    div()
+        .size(px(18.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(5.))
+        .bg(theme.select)
+        .text_size(px(10.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme.text_2)
+        .child(letter.into())
 }
 
 /// A dot on the soft tone of its colour, as the one before `Live`.

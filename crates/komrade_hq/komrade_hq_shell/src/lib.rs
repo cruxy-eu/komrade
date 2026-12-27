@@ -10,12 +10,12 @@
 //! | [`Shell`] | The state of one window that no feature owns: which screen is in front, where the keys are, and how each stream stands. |
 //! | [`ShellInput`], [`ShellEffect`] | What reaches that state, and what the app does for it. |
 //! | [`ShellCommand`], [`COMMANDS`] | What I do that no feature runs, such as a refresh, with its names and its keys. |
-//! | [`Over`], [`Panel`] | What is open over the window, the palette or the list of every key, and whether a part of the window is drawn. |
+//! | [`Over`], [`Panel`] | What is open over the window, the palette, the list of every key or the one of the factories, and whether a part of the window is drawn. |
 //! | [`Refreshing`], [`REFRESH_SHOWN_FOR`] | Whether a refresh that was asked waits for the sources, and how long it shows so at most. |
 //! | [`Screen`] | A screen of the app. There is one. |
 //! | [`UnreadCounts`] | Which head of a change counts as unread, which the streams of review are followed with. |
 //! | [`SelectedBy`] | Whether I selected a row or the selection came to it by itself. |
-//! | [`Stream`], [`Connection`], [`Refusal`] | A live stream that the app follows, the inbox, the sessions or the change that the window looks at, how it stands, and why it did not open. |
+//! | [`Stream`], [`Connection`], [`Refusal`] | A live stream that the app follows, the inbox, the sessions, the fleet or a change that the window looks at, how it stands, and why it did not open. |
 //! | [`RowId`], [`ChangeRef`], [`PullRequestRef`], [`FilePath`] | What names a row, a change, a pull request and a file of a change, for whatever one feature tells another. |
 //! | [`Focus`] | Where the keys go. |
 //! | [`Named`], [`Group`] | A command of a feature with its name, its keys and when it can be done: the table that its keys, the palette and the list of every key are made of. |
@@ -33,7 +33,7 @@
 //! let mut shell = Shell::new();
 //! let effects = shell.handle(ShellInput::WindowOpened, now);
 //!
-//! let streams = [Stream::Inbox, Stream::Sessions];
+//! let streams = [Stream::Inbox, Stream::Sessions, Stream::Fleet];
 //! assert_eq!(effects, streams.map(ShellEffect::Follow));
 //! assert_eq!(shell.connection(&Stream::Inbox), Connection::Connecting);
 //! ```

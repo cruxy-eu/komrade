@@ -1,7 +1,8 @@
 //! The lists that drop down in the dialog.
 
-use gpui::{AnyElement, Div, FontWeight, Stateful, deferred, div, prelude::*, px};
+use gpui::{AnyElement, Div, Stateful, deferred, div, prelude::*, px};
 use gpui_component::input::Input;
+use komrade_hq_theme::bits::letter_mark;
 use komrade_hq_theme::{Icon, Theme};
 
 use super::{Run, StartPane, form::icon, runs};
@@ -16,22 +17,6 @@ const LINES_HEIGHT: f32 = 300.;
 
 /// Over the dialog, which is over the window.
 const PRIORITY: usize = 2;
-
-/// The letter that marks a project.
-pub(super) fn mark(letter: String, theme: &Theme) -> Div {
-    div()
-        .size(px(18.))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(5.))
-        .bg(theme.select)
-        .text_size(px(10.5))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme.text_2)
-        .child(letter)
-}
 
 /// The projects and their folders, under the one that is chosen.
 pub(super) fn under_the_project(
@@ -154,7 +139,7 @@ fn line(at: usize, line: &MenuLine, of: MenuOf, theme: &Theme, run: &Run) -> Sta
             .chars()
             .take(1)
             .flat_map(char::to_uppercase)
-            .collect()
+            .collect::<String>()
     };
     let is_a_project = of == MenuOf::Project && line.symbol.is_none();
     let is_below_one = line.symbol == Some(Symbol::Folder);
@@ -176,7 +161,7 @@ fn line(at: usize, line: &MenuLine, of: MenuOf, theme: &Theme, run: &Run) -> Sta
             false => this.hover(move |style| style.bg(hover)),
         })
         .on_click(runs(run, StartCommand::ChooseLine { at }))
-        .children(is_a_project.then(|| mark(letter(), theme)))
+        .children(is_a_project.then(|| letter_mark(letter(), theme)))
         .children(line.symbol.map(|it| icon(it).in_colour(theme.muted)))
         .child(
             div()

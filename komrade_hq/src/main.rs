@@ -76,6 +76,11 @@ mod mac {
         #[arg(long, requires = "screenshot")]
         display_options: bool,
 
+        /// Open the list of the factories before the window is drawn
+        #[cfg(feature = "screenshot")]
+        #[arg(long, requires = "screenshot")]
+        factories: bool,
+
         /// Scroll the code this many columns of its font to the right, after the keys, before the window is drawn
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "COLUMNS", requires = "screenshot")]
@@ -238,6 +243,9 @@ mod mac {
             let options = args
                 .display_options
                 .then_some(Command::Shell(ShellCommand::Open(Page::DISPLAY_OPTIONS)));
+            let factories = args
+                .factories
+                .then_some(Command::Shell(ShellCommand::ToggleFactories));
             let collapsed = args
                 .collapse
                 .map(|heading| Command::Inbox(InboxCommand::ToggleHeading { heading }));
@@ -246,6 +254,7 @@ mod mac {
                 .chain(collapsed)
                 .chain(laid_out)
                 .chain(options)
+                .chain(factories)
                 .collect();
             let selected = args.select.into_iter().flat_map(|(from, to)| {
                 [

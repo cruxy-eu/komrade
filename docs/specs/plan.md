@@ -580,13 +580,16 @@ Depends on: P2 and P3.
 
 #### P6. The switch of factories
 
-Delivers:
+Built.
+
+It delivers:
 
 - [The switch](domains/hq.md#the-switch-of-factories) at the top of the sidebar: "All factories", then each factory with how many things need me, and the dot for another factory.
 - The list, `Inbox` with its number, and the search follow it.
 - "Factory: <name>" and "Factory: all" in the palette, and opening something of another factory switches there.
 
-Needs of the daemon: nothing more than P2, whose live state of `fleet` says the factory of each project.
+The app follows the live state of `fleet`, which says the factory of each project since P2, so the daemon is as it was.
+
 Depends on: P2.
 
 #### H5. The smart input

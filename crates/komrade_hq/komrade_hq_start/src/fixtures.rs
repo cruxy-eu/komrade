@@ -53,13 +53,13 @@ fn repository(name: &str) -> Option<Repository> {
     format!("example.com/acme/{name}").parse().ok()
 }
 
-/// The projects of the fixtures of the inbox, in one factory, `platform` with two repositories and a folder.
+/// The projects of the fixtures of the inbox, each in a factory of its own, `platform` with two repositories and folders.
 pub fn places() -> Places {
-    let factory = FactoryName::new("acme").ok();
-    let project = |name: &str, repositories: &[&str], folders: &[&str]| {
+    let factory = |name: &str| FactoryName::new(name).ok();
+    let project = |name: &str, of: &str, repositories: &[&str], folders: &[&str]| {
         Some(ProjectPlace {
             name: ProjectName::new(name).ok()?,
-            factory: factory.clone()?,
+            factory: factory(of)?,
             repositories: repositories
                 .iter()
                 .filter_map(|it| repository(it))
@@ -72,11 +72,15 @@ pub fn places() -> Places {
         })
     };
     Places {
-        factories: factory.iter().cloned().collect(),
+        factories: ["acme", "workshop"]
+            .into_iter()
+            .filter_map(factory)
+            .collect(),
         projects: [
-            project("gadgets", &["gadgets"], &[]),
+            project("gadgets", "acme", &["gadgets"], &[]),
             project(
                 "platform",
+                "workshop",
                 &["gizmos", "widgets"],
                 &["0.19", "0.20", "0.20/fixes"],
             ),

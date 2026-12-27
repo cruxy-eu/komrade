@@ -11,7 +11,7 @@ use komrade_hq_shell::{
 use komrade_kernel::{
     FolderName, ProjectName, Repository, RepositoryCode, SessionId, WorkspaceAddress,
 };
-use komrade_review_api::{Inbox, InboxChange, Row};
+use komrade_review_api::{Group, Inbox, InboxChange, Row};
 use komrade_sessions_api::{SessionList, SessionListChange};
 
 use crate::adding::{self, AdditionOutcome, Additions};
@@ -19,6 +19,7 @@ use crate::adopting::{AdoptionOutcome, Adoptions, Answered};
 use crate::apart::{Apart, Worktree};
 use crate::arrange::{
     self, Attached, ChangedIn, DisplayOptions, Filter, Folding, HeadingId, Listing, Sessions, Show,
+    Within,
 };
 use crate::commands::{self, COMMANDS};
 use crate::offers;
@@ -59,6 +60,8 @@ pub enum InboxInput {
     /// The window came to `change`, of another repository of the selected tile. The selection goes with it, and stays
     /// whose it is.
     CameTo { change: ChangeRef },
+    /// List what is within this alone. When the selected tile is not, the selection goes to the first workspace that is.
+    ListWithin(Within),
 }
 
 /// Something I did in the inbox.
@@ -73,7 +76,7 @@ pub enum InboxCommand {
     /// Go to the tile before the line that the keys are at.
     PreviousWorkspace,
     /// Go to the tile that `row` names, wherever it is. What keeps it out of the list gives way: a search ends, every
-    /// workspace is listed, and its heading is expanded.
+    /// workspace is listed, also of the other projects, and its heading is expanded.
     GoTo { row: RowId },
     /// Select the tile that `row` names, or the tile that has the repository that `row` names, at that repository.
     /// The tile that is selected already stays at the repository it is at.
@@ -168,6 +171,9 @@ pub enum InboxEvent {
         project: Option<ProjectName>,
         folders: Vec<FolderName>,
     },
+    /// I went to a tile outside the projects that the list was about: one of `project`, or of none. The list is about
+    /// everything until [`InboxInput::ListWithin`] says otherwise.
+    WentOutside { project: Option<ProjectName> },
     /// Say this in a toast.
     Say(Toast),
     /// What was said about this is over: take its toast away.
@@ -228,6 +234,7 @@ pub struct InboxState {
     left: Option<Left>,
     /// The heading that I selected, while the keys are at one. The selected tile stays the one the window shows.
     heading: Option<HeadingId>,
+    within: Within,
     filter: Filter,
     display: DisplayOptions,
     /// The inbox as it is listed, worked out again when the inbox changes and not for each input.
@@ -271,6 +278,7 @@ impl InboxState {
             selected_by: SelectedBy::Itself,
             left: None,
             heading: None,
+            within: Within::default(),
             filter: Filter::default(),
             display,
             apart: Apart::default(),
@@ -319,6 +327,7 @@ impl InboxState {
                     self.put_the_selection_at(Some(row));
                 }
             }
+            InboxInput::ListWithin(within) => self.list_within(within, &mut events),
             InboxInput::WorkspaceMade { workspace } => self.awaited = Some(workspace),
             InboxInput::Command(command) => self.run(command, &mut events),
             InboxInput::Addition {
@@ -412,6 +421,10 @@ impl InboxState {
     /// The heading that I selected, while the keys are at one.
     pub(crate) fn heading(&self) -> Option<&HeadingId> {
         self.heading.as_ref()
+    }
+
+    pub(crate) fn within(&self) -> &Within {
+        &self.within
     }
 
     pub(crate) fn filter(&self) -> Filter {
@@ -509,6 +522,7 @@ impl InboxState {
                     opens: tile.opens().iter().map(|row| row.id.clone()).collect(),
                     opens_first: tile.opens_first().id.clone(),
                     heading: Some(section.heading.clone()),
+                    is_a_workspace: !tiles::has_no_workspace(tile.row),
                 }));
             }
         }
@@ -518,6 +532,7 @@ impl InboxState {
                 opens: vec![LEFT_OUT.to_owned()],
                 opens_first: LEFT_OUT.to_owned(),
                 heading: None,
+                is_a_workspace: false,
             });
         }
         selectable
@@ -581,6 +596,7 @@ impl InboxState {
     /// What decides which items are listed now, with `words` as the words of the search.
     pub(crate) fn listing<'a>(&'a self, words: &'a [String]) -> Listing<'a> {
         Listing {
+            within: &self.within,
             filter: self.filter,
             show: self.display.show,
             changed_in: self.display.changed_in,
@@ -847,6 +863,27 @@ impl InboxState {
         true
     }
 
+    /// Lists what is within `within` alone, and puts the keys back at the selected tile, or at the first workspace when
+    /// that one is not listed any more.
+    fn list_within(&mut self, within: Within, events: &mut Vec<InboxEvent>) {
+        if within == self.within {
+            return;
+        }
+        self.within = within;
+        self.heading = None;
+        let selectable = self.selectable();
+        if self.selected_among(&selectable).is_some() {
+            return;
+        }
+        let first = selectable
+            .iter()
+            .find(|it| it.is_a_workspace)
+            .or_else(|| selectable.first());
+        self.selected_by = SelectedBy::Itself;
+        self.put_the_selection_at(first.map(|it| it.opens_first.clone()));
+        events.push(InboxEvent::ShowSelected);
+    }
+
     /// Lists the items that changed in `changed_in`, and says so when that is another window.
     fn change_in(&mut self, changed_in: ChangedIn, events: &mut Vec<InboxEvent>) {
         if changed_in != self.display.changed_in {
@@ -914,6 +951,18 @@ impl InboxState {
             Some(selected) if is_open => selected.clone(),
             _ => row.to_owned(),
         };
+        let mut groups = self.inbox.groups.iter();
+        let is_in = |group: &&Group| {
+            let mut rows = group.rows.iter().flat_map(arrange::with_rows_under);
+            rows.any(|it| it.id == row)
+        };
+        if let Some(group) = groups.find(is_in)
+            && !self.within.has(group)
+        {
+            let project = arrange::project_of(&group.id);
+            self.within = Within::Everything;
+            events.push(InboxEvent::WentOutside { project });
+        }
         let was_searching = self.search.is_some();
         let mut is_there = self.goes_to(row.clone());
         if !is_there && self.search.take().is_some() {
@@ -1143,4 +1192,6 @@ struct Selectable {
     opens_first: String,
     /// The heading that a tile is under.
     heading: Option<HeadingId>,
+    /// Whether it is no pull request alone, and not the last line.
+    is_a_workspace: bool,
 }

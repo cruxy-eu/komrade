@@ -271,6 +271,9 @@ impl HqWindow {
                 this.arrive(Input::Review(inbox), now, window, cx);
                 let sessions = Input::Sessions(fixtures::sessions_at(now));
                 this.arrive(sessions, now, window, cx);
+                if !matches!(feed, Feed::FixturesWithoutProject) {
+                    this.arrive(Input::Fleet(fixtures::fleet()), now, window, cx);
+                }
                 let changes = match feed {
                     Feed::LargeFixtures => fixtures::large_changes(),
                     _ => fixtures::changes(),
@@ -665,6 +668,7 @@ impl Render for HqWindow {
         let run_in_the_change = Self::run(Command::Change, cx);
         let run_in_the_palette = Self::run(Command::Palette, cx);
         let run_in_the_shell = Self::run(Command::Shell, cx);
+        let run_in_the_switch = Self::run(Command::Factories, cx);
         let run_in_the_dialog = Self::run(Command::Start, cx);
         let this = cx.weak_entity();
         let on_toast: OnCardInput = Rc::new(move |id, input, window, cx| {
@@ -698,7 +702,12 @@ impl Render for HqWindow {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .child(parts::titlebar(
-                &view.inbox.crumbs,
+                // It is at the top of the list, and hides with it.
+                view.switch
+                    .as_ref()
+                    .filter(|_| view.list == Panel::Shown)
+                    .map(|it| parts::switch(it, &theme, &run_in_the_shell).into_any_element()),
+                sides.list,
                 view.connection,
                 refreshing,
                 self.socket.as_deref(),
@@ -728,6 +737,18 @@ impl Render for HqWindow {
                         let run = &run_in_the_change;
                         self.change.files(view.change, sides.files, &theme, run)
                     })),
+            )
+            .children(
+                view.switch
+                    .as_ref()
+                    .filter(|_| view.factories == Panel::Shown)
+                    .map(|switch| {
+                        let run = Rc::clone(&run_in_the_shell);
+                        let close = Rc::new(move |window: &mut Window, cx: &mut App| {
+                            run(ShellCommand::ToggleFactories, window, cx);
+                        });
+                        parts::factories(switch, &theme, &run_in_the_switch, close as _)
+                    }),
             )
             .children(view.palette.map(|palette| {
                 self.palette

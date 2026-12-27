@@ -7,8 +7,8 @@ use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, COMMANDS, ChangedIn, ChecksMark, DisplayOptions, Dot, Empty,
     FIELD_KEYS, Filter, Folding, Hangs, HeadingId, HeadingView, InboxCommand, InboxEvent,
     InboxInput, InboxMessage, InboxState, InboxView, LEFT_OUT, LeftOut, LineView, RowIcon,
-    SearchView, SelectedRow, SessionsMessage, Show, TerminalView, TileKind, TileView, fixtures,
-    words,
+    SearchView, SelectedRow, SessionsMessage, Show, TerminalView, TileKind, TileView, Within,
+    fixtures, words,
 };
 use komrade_hq_shell::{
     ChangeRef, Focus, Mark, Offer, Page, RowId, SelectedBy, Symbol, Then, Toast, ToastTone,
@@ -188,7 +188,6 @@ fn an_inbox_that_heard_nothing_yet_has_no_row_and_no_selection() {
     let view = inbox.view();
     assert_eq!(view.empty, Some(Empty::NoRows));
     assert_eq!(selected(view), None);
-    assert_eq!(view.crumbs, ["Workspaces"]);
 }
 
 #[test]
@@ -207,7 +206,6 @@ fn a_snapshot_selects_its_first_row_and_says_so() {
     let view = inbox.view();
     assert_eq!(listed(view), ["one", "two"]);
     assert_eq!(selected(view), Some("one"));
-    assert_eq!(view.crumbs, ["Workspaces", "acme/gadgets", "one"]);
     assert_eq!(view.empty, None);
 }
 
@@ -420,7 +418,7 @@ fn collapsing_the_heading_over_the_selected_tile_keeps_it_selected_and_takes_the
     );
     assert_eq!(view.all, 5, "what is collapsed is still listed");
     assert_eq!(at_heading(view).as_deref(), Some("widgets/0.19"));
-    let at = view.crumbs.last().map(String::as_str);
+    let at = view.open.as_ref().map(RowId::as_str);
     assert_eq!(at, Some("main"), "its change stays shown");
 
     command(&mut inbox, InboxCommand::NextRow);
@@ -739,36 +737,6 @@ fn a_session_that_no_row_names_is_said_below_the_list_until_its_row_comes() {
 }
 
 #[test]
-fn the_crumbs_say_the_whole_place_of_a_row_in_a_folder() {
-    let mut inbox = with_folders();
-    command(&mut inbox, select("login"));
-    assert_eq!(
-        inbox.view().crumbs,
-        ["Workspaces", "widgets", "0.19", "login"]
-    );
-
-    let with_pull_request = Row {
-        attachments: vec![Attachment::PullRequest(pull_request(
-            LOGIN_PULL_REQUEST,
-            "Add the form",
-            "robin",
-        ))],
-        ..in_folders(&["0.19"], row("login"))
-    };
-    inbox.handle(
-        InboxInput::Review(group_changed(
-            SECOND_REVISION,
-            group(WIDGETS_GROUP, "widgets", vec![with_pull_request]),
-        )),
-        morning(),
-    );
-    assert_eq!(
-        inbox.view().crumbs,
-        ["Workspaces", "widgets", "0.19", "login"]
-    );
-}
-
-#[test]
 fn next_and_previous_move_through_every_heading_and_tile_and_stop_at_the_ends() {
     let item = Row {
         children: vec![row("under")],
@@ -951,7 +919,7 @@ fn the_selection_follows_its_row_to_another_group_whichever_change_comes_first()
     let left = group_removed(THIRD_REVISION, OUTSIDE_GROUP);
     inbox.handle(InboxInput::Review(left), morning());
     assert_eq!(selected(inbox.view()), Some("two"));
-    assert_eq!(inbox.view().crumbs, ["Workspaces", "platform", "two"]);
+    assert_eq!(inbox.view().groups[0].id, PROJECT_GROUP);
 
     let mut inbox = on_a_row_that_moves();
     let rest = group(OUTSIDE_GROUP, "/work", vec![row("one"), row("three")]);
@@ -970,7 +938,7 @@ fn the_selection_follows_its_row_to_another_group_whichever_change_comes_first()
     );
     assert_eq!(back, [selected_row("two", SelectedBy::Itself)]);
     assert_eq!(selected(inbox.view()), Some("two"));
-    assert_eq!(inbox.view().crumbs, ["Workspaces", "platform", "two"]);
+    assert_eq!(inbox.view().groups[0].id, PROJECT_GROUP);
 }
 
 #[test]
@@ -2603,10 +2571,6 @@ fn the_keys_go_from_tile_to_tile_and_a_tile_opens_at_what_is_unread_in_it() {
     let to_links = command(&mut inbox, InboxCommand::NextRow);
     assert_eq!(came_to(&to_links), Some((WIDGETS_OF_LINKS, SelectedBy::Me)));
     assert_eq!(selected(inbox.view()), Some("links"));
-    assert_eq!(
-        inbox.view().crumbs,
-        ["Workspaces", "platform", "0.19", "links"]
-    );
     let on = command(&mut inbox, InboxCommand::NextRow);
     assert_eq!(came_to(&on), Some(("then", SelectedBy::Me)));
 
@@ -3737,4 +3701,104 @@ fn a_refusal_to_add_is_over_once_the_repository_is_there_after_all() {
 
     let events = state_links(&mut inbox, THIRD_REVISION, with_widgets(&[]));
     assert!(events.contains(&InboxEvent::Unsay(about)));
+}
+
+const OTHER_PROJECT_GROUP: &str = "project:notes";
+
+fn within(projects: &[&str]) -> InboxInput {
+    let projects = projects.iter().map(|it| it.parse().unwrap());
+    InboxInput::ListWithin(Within::Projects(projects.collect()))
+}
+
+fn unread(id: &str) -> Row {
+    Row {
+        state: Some(ReadState::Unread {
+            new: Some(NEW_COMMITS),
+        }),
+        ..row(id)
+    }
+}
+
+/// Two projects, one of them with something unread, a project with nothing, and a worktree in none.
+fn two_projects() -> InboxState {
+    holding(vec![
+        group(OTHER_PROJECT_GROUP, "notes", vec![row("ideas")]),
+        group(PROJECT_GROUP, "platform", vec![row("one"), unread("two")]),
+        group("project:empty", "empty", Vec::new()),
+        group(OUTSIDE_GROUP, "/work", vec![unread("loose")]),
+    ])
+}
+
+#[test]
+fn a_list_within_some_projects_has_those_alone_with_what_needs_me_in_them() {
+    let mut inbox = two_projects();
+    assert_eq!(inbox.view().need_me, 2);
+    let went = inbox.handle(within(&["notes"]), morning());
+    assert_eq!(listed(inbox.view()), ["ideas"]);
+    assert_eq!(went, [], "the selected tile is still listed");
+    assert_eq!(inbox.view().need_me, 0);
+    let waiting = &inbox.view().waiting;
+    assert_eq!(waiting.everywhere, 2);
+    let in_projects = BTreeMap::from([("platform".parse().unwrap(), 1)]);
+    assert_eq!(waiting.in_projects, in_projects);
+
+    let to = inbox.handle(within(&["platform"]), morning());
+    assert_eq!(listed(inbox.view()), ["one", "two"]);
+    assert_eq!(inbox.view().need_me, 1);
+    assert_eq!(
+        to,
+        [
+            InboxEvent::ShowSelected,
+            selected_row("one", SelectedBy::Itself)
+        ]
+    );
+    let query = "ideas".to_owned();
+    command(&mut inbox, InboxCommand::Search { query });
+    assert_eq!(listed(inbox.view()), [""; 0]);
+    assert_eq!(
+        inbox.view().waiting.everywhere,
+        2,
+        "a search changes nothing of what needs me"
+    );
+}
+
+#[test]
+fn projects_with_no_workspace_have_their_headings_and_no_project_at_all_says_so() {
+    let mut inbox = two_projects();
+    inbox.handle(within(&["empty"]), morning());
+    let ids: Vec<_> = inbox.view().groups.iter().map(|it| &it.id).collect();
+    assert_eq!(ids, ["project:empty"]);
+    assert_eq!(selected(inbox.view()), None);
+    let filter = Filter::Inbox;
+    command(&mut inbox, InboxCommand::Show { filter });
+    assert_eq!(inbox.view().empty, Some(Empty::NothingNeedsMe));
+
+    let filter = Filter::All;
+    command(&mut inbox, InboxCommand::Show { filter });
+    inbox.handle(within(&[]), morning());
+    assert_eq!(inbox.view().empty, Some(Empty::NothingHere));
+}
+
+#[test]
+fn going_to_a_tile_outside_the_projects_of_the_list_says_which_project_it_is_of() {
+    let mut inbox = two_projects();
+    inbox.handle(within(&["notes"]), morning());
+    let everything = inbox.offers(&Page::EVERYTHING);
+    assert!(
+        everything.iter().any(|it| it.id == "two"),
+        "the palette has every workspace"
+    );
+
+    for (id, project) in [("two", Some("platform")), ("loose", None)] {
+        inbox.handle(within(&["notes"]), morning());
+        let row = RowId::new(id);
+        let went = command(&mut inbox, InboxCommand::GoTo { row });
+        let project = project.map(|it| it.parse().unwrap());
+        assert_eq!(went[0], InboxEvent::WentOutside { project });
+        assert_eq!(selected(inbox.view()), Some(id));
+    }
+    let row = RowId::new("one");
+    let went = command(&mut inbox, InboxCommand::GoTo { row });
+    let is_outside = |it: &InboxEvent| matches!(it, InboxEvent::WentOutside { .. });
+    assert!(!went.iter().any(is_outside));
 }
