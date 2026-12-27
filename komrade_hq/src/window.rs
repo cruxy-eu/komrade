@@ -151,6 +151,8 @@ pub struct HqWindow {
     palette: PalettePane,
     focus: FocusHandle,
     /// How many columns of its font the code has room for, as the state was last told.
+    /// Whether the key whose press the window handles comes again because I hold it down.
+    is_held: fn() -> bool,
     columns: Option<u32>,
     /// How wide one column of the font of the code is, at the zoom I chose.
     column: Pixels,
@@ -211,6 +213,7 @@ impl HqWindow {
             palette,
             focus: cx.focus_handle(),
             columns: None,
+            is_held: native_key::is_held,
             column: px(0.),
             _subscriptions: subscriptions,
             _inputs: None,
@@ -430,8 +433,9 @@ impl HqWindow {
         self.arrive(Input::Command(command), Utc::now(), window, cx);
     }
 
-    /// Whether `keystroke` goes no further, because something is open over the window: ⇥ would take the keys to what is
-    /// behind it, and a key that is pressed while they are elsewhere brings them back, and does nothing there.
+    /// Whether `keystroke` goes no further. A held ↵ never does: what I chose is done once, and not to what comes after.
+    /// Neither does a key while something is open over the window that has to stay there: ⇥ would take the keys to what
+    /// is behind it, and a key that is pressed while they are elsewhere brings them back, and does nothing there.
     fn holds_back(
         &mut self,
         keystroke: &Keystroke,
@@ -446,6 +450,9 @@ impl HqWindow {
             None => self.focus.is_focused(window),
         };
         if !has_the_keys {
+        if keystroke.key == "enter" && (self.is_held)() {
+            return true;
+        }
             self.place_the_keys(window, cx);
         }
         !has_the_keys || keystroke.key == "tab"
@@ -866,6 +873,68 @@ mod tests {
         assert_eq!(list(&mut cx), Panel::Hidden);
         cx.simulate_keystrokes("alt-/->\\");
         assert_eq!(list(&mut cx), Panel::Shown);
+    #[gpui::test]
+    fn enter_that_is_held_chooses_nothing_in_the_palette_that_it_opened(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        let palette =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| hq.read(cx).hq.view().palette.cloned());
+        cx.simulate_keystrokes("cmd-k");
+        let opened = palette(&mut cx);
+        assert!(opened.is_some());
+
+        cx.update(|_, cx| hq.update(cx, |hq, _| hq.is_held = || true));
+        hold("enter", &mut cx);
+        cx.run_until_parked();
+        assert_eq!(palette(&mut cx), opened, "a held key chose nothing");
+
+        cx.update(|_, cx| hq.update(cx, |hq, _| hq.is_held = || false));
+        cx.simulate_keystrokes("enter");
+        assert_ne!(palette(&mut cx), opened);
+    }
+
+    #[gpui::test]
+    fn at_the_end_of_every_file_the_head_and_the_card_are_at_the_last_repository(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = window(cx);
+        cx.simulate_resize(size(px(1200.), px(400.)));
+        cx.simulate_keystrokes("alt-a");
+        let changes = cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                let inbox = hq.hq.view().inbox.clone();
+                let mut tiles = inbox.groups.iter().flat_map(|group| group.tiles());
+                let workspace = tiles.find(|tile| tile.lines.len() == 2);
+                let row = workspace.expect("one of two repositories").lines[0]
+                    .id
+                    .clone();
+                hq.command(Command::Inbox(InboxCommand::SelectRow { row }), window, cx);
+                let streams = hq.hq.view().streams;
+                streams
+                    .into_iter()
+                    .map(|(change, _)| change)
+                    .collect::<Vec<_>>()
+            })
+        });
+        cx.run_until_parked();
+        let at = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let view = hq.read(cx).hq.view();
+                let mut tiles = view.inbox.groups.iter().flat_map(|group| group.tiles());
+                let opened = tiles.find_map(|tile| tile.lines.iter().position(|it| it.opened));
+                (view.change_head.map(|head| head.change), opened)
+            })
+        };
+        assert_eq!(at(&mut cx), (Some(changes[0].clone()), Some(0)));
+
+        cx.simulate_event(ScrollEvent {
+            position: point(px(600.), px(300.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
+            ..ScrollEvent::default()
+        });
+        cx.run_until_parked();
+        assert_eq!(at(&mut cx), (Some(changes[1].clone()), Some(1)));
+    }
+
 
         // `⌘]` and `⌘[` on a German one.
         let open = |cx: &mut VisualTestContext| {
