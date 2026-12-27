@@ -13,6 +13,8 @@ mod display_popup;
 pub use display_popup::DisplayPopup;
 mod find_window;
 pub use find_window::{FindWindow, FindWindowOutput};
+mod follow_session;
+pub use follow_session::FollowSession;
 mod has_session;
 pub use has_session::HasSession;
 mod kill_session;

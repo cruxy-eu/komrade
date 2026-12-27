@@ -6,7 +6,7 @@ use komrade_pty::{PtyName, StartedBy};
 use crate::client::{Execute, Operations};
 use crate::{Context, TmuxError};
 
-use super::{TmuxPty, TmuxPtyBackend, exact};
+use super::{TmuxPty, TmuxPtyBackend, clients, exact};
 
 /// A tmux session on the default server, whoever started it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -170,10 +170,10 @@ impl<C: Context> TmuxPtyBackend<C> {
     }
 
     /// The client that a command run from here acts on, as `switch-client` takes it: the one that shows the pane it runs
-    /// in, or the one that was used last. `None` when no client is attached.
+    /// in, or the one that was used last. It is never one that draws a [`TmuxStream`](super::TmuxStream), whoever has
+    /// that open. `None` when no other client is attached.
     pub fn current_client(&self) -> Result<Option<String>, TmuxError> {
-        let name = self.client().display_message("#{client_name}").execute()?;
-        Ok((!name.is_empty()).then_some(name))
+        clients::of_the_user(&self.client())
     }
 
     /// Show `line` on the border above the pane `pane`, as `$TMUX_PANE` names it, in place of what it showed, or no
@@ -196,7 +196,7 @@ impl<C: Context> TmuxPtyBackend<C> {
         set("pane-border-status", "top")
     }
 
-    /// Run `command` in a popup of `height` lines over a client that shows the session called
+    /// Run `command` in a popup of `height` lines over the client that was used last of those that show the session called
     /// `session`, and wait for its answer: yes when it exits with success.
     pub fn ask_in_popup(
         &self,
@@ -205,19 +205,15 @@ impl<C: Context> TmuxPtyBackend<C> {
         command: &str,
         height: u16,
     ) -> Result<PopupAnswer, TmuxError> {
-        let clients = self
-            .client()
-            .list_clients()
-            .format("#{client_name}")
-            .target_session(&exact(session))
-            .execute()?;
-        let Some(client) = clients.first() else {
+        // One that draws a stream counts too: whoever is asked may look at the session there.
+        let clients = clients::showing(&self.client(), &exact(session))?;
+        let Some(client) = clients.iter().max_by_key(|client| client.last_used) else {
             return Ok(PopupAnswer::NobodyToAsk);
         };
         let yes = self
             .client()
             .display_popup(command)
-            .client(client)
+            .client(&client.name)
             .title(title)
             .size(Self::POPUP_WIDTH, height)
             .execute()?;
@@ -241,10 +237,11 @@ mod tests {
     use crate::client::test_helpers::MockBackend;
 
     #[test]
-    fn a_popup_asks_on_the_first_client_of_the_session() {
-        let ctx = Arc::new(MockContext::new(
-            MockBackend::new().with_responses(vec!["/dev/ttys004\n/dev/ttys009\n", ""]),
-        ));
+    fn a_popup_asks_on_the_client_of_the_session_that_was_used_last() {
+        let ctx = Arc::new(MockContext::new(MockBackend::new().with_responses(vec![
+            "/dev/ttys004\t40\t$1\t20\t0\n/dev/ttys009\t90\t$1\t10\t0\n",
+            "",
+        ])));
         let backend = TmuxPtyBackend::new(Arc::clone(&ctx));
 
         let answer = backend
@@ -255,13 +252,7 @@ mod tests {
         let calls = ctx.backend().all_args();
         assert_eq!(
             calls[0],
-            vec![
-                "list-clients",
-                "-F",
-                "#{client_name}",
-                "-t",
-                "=gmq/fix-foo:"
-            ]
+            ["list-clients", "-F", clients::FORMAT, "-t", "=gmq/fix-foo:"]
         );
         assert_eq!(
             &calls[1][..4],

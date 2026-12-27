@@ -1,11 +1,16 @@
 mod name;
+mod stream;
 
 #[cfg(any(test, feature = "test-support"))]
 mod mock;
 #[cfg(any(test, feature = "test-support"))]
-pub use mock::{MockPty, MockPtyBackend, MockPtyCall};
+pub use mock::{MockPty, MockPtyBackend, MockPtyCall, MockPtyStream};
 
 pub use name::PtyName;
+pub use stream::{
+    PtySize, PtyStream, ResizeStreamError, SizeCounts, StreamEnd, StreamError, Streamed,
+    WriteStreamError,
+};
 
 use exn::Result;
 use std::fmt::Debug;
@@ -35,6 +40,8 @@ pub enum AttachError {
 
     #[error("failed to attach")]
     Failed,
+    #[error("no terminal client is there to show it in")]
+    NoClient,
     #[error("the backend cannot switch clients")]
     Unsupported,
 }
@@ -114,7 +121,7 @@ pub struct AlivePty {
     /// Whether it says itself that it belongs to that directory, as one does that komrade started.
     pub is_marked: bool,
     pub started_by: StartedBy,
-    /// Whether a terminal client shows it.
+    /// Whether a terminal client shows it, a [`PtyStream`] among them.
     pub attached: bool,
     /// When something last happened in it, in seconds.
     pub last_active: u64,
@@ -160,12 +167,19 @@ pub trait PtyBackend: Debug + Send + Sync {
 
 /// Handle to a running PTY session.
 pub trait Pty: Debug {
+    type Stream: PtyStream + 'static;
+
     /// Attach the current terminal to this session (blocks).
     fn attach(&self) -> Result<(), AttachError>;
 
+    /// Attach to this session as a stream, which is a client of `size`. It is no client of the user's:
+    /// [`switch_to`](Self::switch_to) never picks it, and [`send_clients_to`](Self::send_clients_to) leaves it, so it
+    /// ends with this session.
+    fn stream(&self, size: PtySize, counts: SizeCounts) -> Result<Self::Stream, StreamError>;
+
     /// Show this session in the user's active terminal client without blocking
     /// (for tmux: `switch-client`). Backends without clients return
-    /// [`AttachError::Unsupported`].
+    /// [`AttachError::Unsupported`], and [`AttachError::NoClient`] says that the user has none open.
     fn switch_to(&self) -> Result<(), AttachError>;
 
     /// Show this session in the terminal client called `client` without blocking (for tmux: `switch-client -c`).
@@ -180,7 +194,7 @@ pub trait Pty: Debug {
     /// line twice or lose it, or something else would take it.
     fn type_line(&self, line: &str) -> Result<(), TypeError>;
 
-    /// Show the session called `to` in every terminal client that shows
+    /// Show the session called `to` in every terminal client of the user that shows
     /// this session (for tmux: `switch-client -c` for each of its clients).
     /// Backends without clients return [`AttachError::Unsupported`].
     fn send_clients_to(&self, to: &PtyName) -> Result<(), AttachError>;

@@ -1,15 +1,19 @@
 //! The contracts of the sessions in memory: for tests, and for `komrade-dev`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
+use std::future::poll_fn;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::task::{Poll, Waker};
 
 use komrade_kernel::SessionId;
 
 use crate::contracts::{
-    AnnounceError, EndTerminalError, ListTerminalsError, LiveTerminal, ReadTerminalError,
-    RenameTerminalError, SendClientsError, SessionStore, SessionStoreError, Show,
-    ShowTerminalError, StartTerminal, StartTerminalError, Terminals,
+    AnnounceError, AttachEnd, AttachTerminalError, AttachedTerminal, EndTerminalError,
+    FromTerminal, ListTerminalsError, LiveTerminal, ReadTerminalError, RenameTerminalError,
+    ResizeTerminalError, SendClientsError, SessionStore, SessionStoreError, Show,
+    ShowTerminalError, SizeCounts, StartTerminal, StartTerminalError, TerminalSize, Terminals,
+    TypeBytesError,
 };
 use crate::place::Place;
 use crate::session::Session;
@@ -73,6 +77,20 @@ impl SessionStore for MemorySessionStore {
 pub enum TerminalCall {
     Start(StartTerminal),
     Show(TerminalName, Show),
+    Attach {
+        name: TerminalName,
+        size: TerminalSize,
+        counts: SizeCounts,
+    },
+    /// Something was typed in one that is attached to.
+    Type {
+        name: TerminalName,
+        bytes: Vec<u8>,
+    },
+    Resize {
+        name: TerminalName,
+        size: TerminalSize,
+    },
     Rename {
         from: TerminalName,
         to: TerminalName,
@@ -87,15 +105,59 @@ pub enum TerminalCall {
 
 /// [`Terminals`] in memory: a terminal is alive from when it is started until it is ended,
 /// and every call is written down.
+///
+/// Nothing runs in one. Whoever is attached to it sees what is typed, as a terminal shows it while nothing reads it, and
+/// what [`print`](Self::print) is told.
 #[derive(Debug, Default)]
 pub struct MemoryTerminals {
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
 }
 
 #[derive(Debug, Default)]
 struct State {
     live: BTreeMap<TerminalName, LiveTerminal>,
     calls: Vec<TerminalCall>,
+    /// Those that are attached, each by its number.
+    attached: BTreeMap<u64, Attached>,
+    /// How many were attached so far.
+    numbers: u64,
+}
+
+/// What an attached terminal has to hand out.
+#[derive(Debug)]
+struct Attached {
+    to: TerminalName,
+    drawn: VecDeque<Vec<u8>>,
+    ended: Option<AttachEnd>,
+    waits: Option<Waker>,
+}
+
+impl State {
+    fn attached_to(&mut self, name: &TerminalName) -> impl Iterator<Item = &mut Attached> {
+        self.attached.values_mut().filter(move |a| &a.to == name)
+    }
+
+    fn print(&mut self, name: &TerminalName, bytes: &[u8]) {
+        for attached in self.attached_to(name) {
+            attached.drawn.push_back(bytes.to_vec());
+            attached.wake();
+        }
+    }
+
+    fn end(&mut self, name: &TerminalName, end: &AttachEnd) {
+        for attached in self.attached_to(name) {
+            attached.ended.get_or_insert_with(|| end.clone());
+            attached.wake();
+        }
+    }
+}
+
+impl Attached {
+    fn wake(&mut self) {
+        if let Some(waits) = self.waits.take() {
+            waits.wake();
+        }
+    }
 }
 
 impl MemoryTerminals {
@@ -108,13 +170,13 @@ impl MemoryTerminals {
         live: impl IntoIterator<Item = (N, D)>,
     ) -> Self {
         Self {
-            state: Mutex::new(State {
+            state: Arc::new(Mutex::new(State {
                 live: live
                     .into_iter()
                     .map(|(name, directory)| (name.into(), LiveTerminal::started_in(directory)))
                     .collect(),
-                calls: Vec::new(),
-            }),
+                ..State::default()
+            })),
         }
     }
 
@@ -123,16 +185,101 @@ impl MemoryTerminals {
         self.state().calls.clone()
     }
 
+    /// Has the terminal `name` draw `bytes`, for everyone who is attached to it.
+    pub fn print(&self, name: &TerminalName, bytes: &[u8]) {
+        self.state().print(name, bytes);
+    }
+
+    /// Ends what is attached to the terminal `name`, which goes on.
+    pub fn detach_all(&self, name: &TerminalName) {
+        self.state().end(name, &AttachEnd::Detached);
+    }
+
+    /// How many are attached to the terminal `name`.
+    pub fn attached_to(&self, name: &TerminalName) -> usize {
+        let mut state = self.state();
+        let open = state.attached_to(name).filter(|a| a.ended.is_none());
+        open.count()
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
-        self.state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        locked(&self.state)
+    }
+}
+
+fn locked(state: &Mutex<State>) -> MutexGuard<'_, State> {
+    state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// A terminal in memory that is attached to.
+#[derive(Debug)]
+pub struct MemoryAttached {
+    number: u64,
+    state: Arc<Mutex<State>>,
+}
+
+impl MemoryAttached {
+    /// The name of its terminal, which may be another one by now, unless it ended.
+    fn open(&self, state: &State) -> Option<TerminalName> {
+        let attached = state.attached.get(&self.number)?;
+        attached.ended.is_none().then(|| attached.to.clone())
+    }
+}
+
+impl AttachedTerminal for MemoryAttached {
+    async fn next(&self) -> FromTerminal {
+        poll_fn(|context| {
+            let mut state = locked(&self.state);
+            let Some(attached) = state.attached.get_mut(&self.number) else {
+                return Poll::Ready(FromTerminal::Ended(AttachEnd::Detached));
+            };
+            if let Some(bytes) = attached.drawn.pop_front() {
+                return Poll::Ready(FromTerminal::Bytes(bytes));
+            }
+            if let Some(end) = &attached.ended {
+                return Poll::Ready(FromTerminal::Ended(end.clone()));
+            }
+            attached.waits = Some(context.waker().clone());
+            Poll::Pending
+        })
+        .await
+    }
+
+    async fn type_bytes(&self, bytes: Vec<u8>) -> Result<(), TypeBytesError> {
+        let mut state = locked(&self.state);
+        let name = self.open(&state).ok_or(TypeBytesError)?;
+        state.print(&name, &bytes);
+        state.calls.push(TerminalCall::Type { name, bytes });
+        Ok(())
+    }
+
+    async fn resize(&self, size: TerminalSize) -> Result<(), ResizeTerminalError> {
+        let mut state = locked(&self.state);
+        if let Some(name) = self.open(&state) {
+            state.calls.push(TerminalCall::Resize { name, size });
+        }
+        Ok(())
+    }
+}
+
+impl Drop for MemoryAttached {
+    fn drop(&mut self) {
+        locked(&self.state).attached.remove(&self.number);
     }
 }
 
 impl Terminals for MemoryTerminals {
+    type Attached = MemoryAttached;
+
     async fn live(&self) -> Result<BTreeMap<TerminalName, LiveTerminal>, ListTerminalsError> {
-        Ok(self.state().live.clone())
+        let mut state = self.state();
+        let mut live = state.live.clone();
+        for (name, terminal) in &mut live {
+            terminal.attached |= state.attached_to(name).any(|a| a.ended.is_none());
+        }
+        Ok(live)
     }
 
     /// Nothing runs in a terminal in memory, so its screen is empty.
@@ -172,6 +319,36 @@ impl Terminals for MemoryTerminals {
         Ok(())
     }
 
+    async fn attach(
+        &self,
+        name: &TerminalName,
+        size: TerminalSize,
+        counts: SizeCounts,
+    ) -> Result<MemoryAttached, AttachTerminalError> {
+        let mut state = self.state();
+        state.calls.push(TerminalCall::Attach {
+            name: name.clone(),
+            size,
+            counts,
+        });
+        if !state.live.contains_key(name) {
+            return Err(AttachTerminalError::NotThere { name: name.clone() });
+        }
+        state.numbers += 1;
+        let number = state.numbers;
+        let attached = Attached {
+            to: name.clone(),
+            drawn: VecDeque::new(),
+            ended: None,
+            waits: None,
+        };
+        state.attached.insert(number, attached);
+        Ok(MemoryAttached {
+            number,
+            state: Arc::clone(&self.state),
+        })
+    }
+
     async fn rename(
         &self,
         from: &TerminalName,
@@ -195,6 +372,9 @@ impl Terminals for MemoryTerminals {
             .remove(from)
             .ok_or_else(|| failed("no terminal has that name"))?;
         state.live.insert(to.clone(), terminal);
+        for attached in state.attached_to(from) {
+            attached.to = to.clone();
+        }
         Ok(())
     }
 
@@ -221,6 +401,7 @@ impl Terminals for MemoryTerminals {
         let mut state = self.state();
         state.calls.push(TerminalCall::End(name.clone()));
         state.live.remove(name);
+        state.end(name, &AttachEnd::TerminalEnded);
         Ok(())
     }
 }

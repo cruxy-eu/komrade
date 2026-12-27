@@ -44,6 +44,8 @@ pub struct SessionStoreError {
 
 /// The terminals of this machine: tmux sessions on its default server.
 pub trait Terminals: Send + Sync {
+    type Attached: AttachedTerminal;
+
     /// The terminals that are alive, whoever started them.
     fn live(
         &self,
@@ -69,6 +71,19 @@ pub trait Terminals: Send + Sync {
         how: Show,
     ) -> impl Future<Output = Result<(), ShowTerminalError>> + Send;
 
+    /// Attaches to a terminal as a stream of bytes, for whoever draws it themselves.
+    ///
+    /// It is a client of its own, and none of mine: [`Show::Switch`] never takes it, and [`send_clients`] leaves it, so
+    /// it ends with its terminal.
+    ///
+    /// [`send_clients`]: Self::send_clients
+    fn attach(
+        &self,
+        name: &TerminalName,
+        size: TerminalSize,
+        counts: SizeCounts,
+    ) -> impl Future<Output = Result<Self::Attached, AttachTerminalError>> + Send;
+
     /// Gives a terminal another name. What runs in it and the clients that show it stay.
     fn rename(
         &self,
@@ -76,7 +91,7 @@ pub trait Terminals: Send + Sync {
         to: &TerminalName,
     ) -> impl Future<Output = Result<(), RenameTerminalError>> + Send;
 
-    /// Shows `to` in every client that shows `from`, so that ending `from` closes no terminal window.
+    /// Shows `to` in every client of mine that shows `from`, so that ending `from` closes no terminal window.
     fn send_clients(
         &self,
         from: &TerminalName,
@@ -95,6 +110,66 @@ pub trait Terminals: Send + Sync {
     -> impl Future<Output = Result<(), EndTerminalError>> + Send;
 }
 
+/// A terminal that is attached to as a stream.
+///
+/// Every method takes `&self`, so that whoever waits for what comes next can type meanwhile. Dropping it detaches, and
+/// never ends the terminal.
+pub trait AttachedTerminal: Send + Sync {
+    /// What comes next. It can be given up while it waits, and nothing is lost. One waits for it at a time.
+    ///
+    /// Little is read ahead: while nobody asks, the terminal is held back, and its runtime goes on from what the screen
+    /// shows by then. Once it ended, it says so again each time.
+    fn next(&self) -> impl Future<Output = FromTerminal> + Send;
+
+    /// Types `bytes`, as a terminal sends the keys that I press. Waits while what was typed before is not taken yet.
+    /// What is typed while the terminal ends may be lost without an error.
+    fn type_bytes(&self, bytes: Vec<u8>)
+    -> impl Future<Output = Result<(), TypeBytesError>> + Send;
+
+    /// Draws at another size from now on. Does nothing once it ended.
+    fn resize(
+        &self,
+        size: TerminalSize,
+    ) -> impl Future<Output = Result<(), ResizeTerminalError>> + Send;
+}
+
+/// What an attached terminal hands out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FromTerminal {
+    /// What to draw, in the escape sequences of an xterm. A chunk ends anywhere, also within a character.
+    Bytes(Vec<u8>),
+    Ended(AttachEnd),
+}
+
+/// Why nothing comes from an attached terminal any more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AttachEnd {
+    /// The terminal ended.
+    TerminalEnded,
+    /// The terminal goes on without it: it was detached, or it was sent to another terminal, from inside this one or by
+    /// a script. It shows the one that it was opened for, and no other.
+    Detached,
+    /// It failed, and the terminal goes on.
+    Failed { reason: String },
+}
+
+/// How big a terminal is drawn, in cells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalSize {
+    pub columns: u16,
+    pub rows: u16,
+}
+
+/// Whether the size of an attached terminal counts for the terminal itself, which looks the same wherever it is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SizeCounts {
+    /// As that of any client does. Of several, the one that was used last decides, unless my tmux is told otherwise.
+    Always,
+    /// Only while no client of another kind is there, on whichever terminal. Next to one, the terminal keeps the size
+    /// that it has, and is drawn cut off or with room to spare.
+    WhenAlone,
+}
+
 /// A terminal that is alive.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveTerminal {
@@ -104,7 +179,7 @@ pub struct LiveTerminal {
     /// by hand says nothing.
     pub is_marked: bool,
     pub started_by: StartedBy,
-    /// Whether a terminal client shows it.
+    /// Whether a terminal client shows it. One that is [attached](Terminals::attach) as a stream counts.
     pub attached: bool,
     /// When something last happened in it, in seconds: of two, the greater one is later.
     pub last_active: u64,
@@ -198,6 +273,26 @@ pub struct StartTerminalError {
 #[error("the terminal `{name}` could not be shown: {reason}")]
 pub struct ShowTerminalError {
     pub name: TerminalName,
+    pub reason: String,
+}
+
+/// Why a terminal was not attached to.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AttachTerminalError {
+    #[error("no terminal is called `{name}`")]
+    NotThere { name: TerminalName },
+    #[error("the terminal `{name}` could not be attached to: {reason}")]
+    NotAttached { name: TerminalName, reason: String },
+}
+
+/// Why something was not typed: the attached terminal ended, and [`AttachedTerminal::next`] says why.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("nothing is typed in a terminal that is not attached any more")]
+pub struct TypeBytesError;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the terminal could not be drawn at another size: {reason}")]
+pub struct ResizeTerminalError {
     pub reason: String,
 }
 

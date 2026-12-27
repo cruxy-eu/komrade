@@ -6,10 +6,13 @@ use std::collections::BTreeMap;
 
 use komrade_pty::{AlivePty, ConnectError, Pty, PtyBackend, PtyName};
 use komrade_session::{
-    AnnounceError, EndTerminalError, ListTerminalsError, LiveTerminal, ReadTerminalError,
-    RenameTerminalError, Runs, SendClientsError, Show, ShowTerminalError, StartTerminal,
-    StartTerminalError, StartedBy, TerminalName, TerminalWindow, Terminals,
+    AnnounceError, AttachTerminalError, EndTerminalError, ListTerminalsError, LiveTerminal,
+    ReadTerminalError, RenameTerminalError, Runs, SendClientsError, Show, ShowTerminalError,
+    SizeCounts, StartTerminal, StartTerminalError, StartedBy, TerminalName, TerminalSize,
+    TerminalWindow, Terminals,
 };
+
+use crate::attached::{AttachedPty, pty_size};
 
 /// The terminals of a PTY backend, or none when the machine has no backend.
 #[derive(Debug)]
@@ -67,6 +70,8 @@ fn live_terminal(pty: AlivePty) -> LiveTerminal {
 }
 
 impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
+    type Attached = AttachedPty;
+
     async fn live(&self) -> Result<BTreeMap<TerminalName, LiveTerminal>, ListTerminalsError> {
         let Some(backend) = self.backend else {
             return Ok(BTreeMap::new());
@@ -123,6 +128,35 @@ impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
             Show::Attach => pty.attach(),
         };
         shown.map_err(|error| failed(error.to_string()))
+    }
+
+    async fn attach(
+        &self,
+        name: &TerminalName,
+        size: TerminalSize,
+        counts: SizeCounts,
+    ) -> Result<AttachedPty, AttachTerminalError> {
+        let not_attached = |reason: String| AttachTerminalError::NotAttached {
+            name: name.clone(),
+            reason,
+        };
+        let backend = self
+            .backend
+            .ok_or_else(|| not_attached(NO_RUNTIME.to_owned()))?;
+        let pty = backend
+            .connect(&pty_name(name))
+            .map_err(|error| match *error {
+                ConnectError::NotFound => AttachTerminalError::NotThere { name: name.clone() },
+                _ => not_attached(error.to_string()),
+            })?;
+        let counts = match counts {
+            SizeCounts::Always => komrade_pty::SizeCounts::Always,
+            SizeCounts::WhenAlone => komrade_pty::SizeCounts::WhenAlone,
+        };
+        let stream = pty
+            .stream(pty_size(size), counts)
+            .map_err(|error| not_attached(error.to_string()))?;
+        AttachedPty::over(stream).map_err(|error| not_attached(error.to_string()))
     }
 
     async fn rename(

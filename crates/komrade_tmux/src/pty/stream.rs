@@ -1,0 +1,466 @@
+//! A session as a stream of bytes: a tmux client in a PTY of its own.
+
+use std::ffi::OsString;
+use std::fmt;
+use std::fs::File;
+use std::io::{self, ErrorKind, Read, Write};
+use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStringExt;
+use std::os::unix::process::CommandExt;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::time::Duration;
+
+use komrade_pty::{
+    PtySize, PtyStream, ResizeStreamError, SizeCounts, StreamEnd, StreamError, Streamed,
+    WriteStreamError,
+};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::fs::{Mode, OFlags, fcntl_getfl, fcntl_setfl, open};
+use rustix::io::{Errno, FdFlags, fcntl_setfd};
+use rustix::process::{Pid, Signal, kill_process};
+use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+use rustix::termios::{OptionalActions, OutputModes, Winsize, tcgetattr, tcsetattr, tcsetwinsize};
+
+use crate::Context;
+use crate::client::{Backend, Client, Execute, FollowSession, Operations};
+
+use super::clients;
+
+/// The terminal that tmux draws for. Its description is on every machine, and says what terminal emulators have.
+/// A daemon that the system starts has no `TERM` of its own.
+const TERM: &str = "xterm-256color";
+
+/// How much is read at once, at most.
+const CHUNK: usize = 16 * 1024;
+
+/// How often it is looked, while something is drawn, whether the client still shows its session.
+const LOOKED_AT_EVERY: Duration = Duration::from_millis(500);
+
+/// How long something typed waits for room in the PTY, before it is looked whether the stream ended.
+const ROOM_WITHIN: Timespec = Timespec {
+    tv_sec: 0,
+    tv_nsec: 100_000_000,
+};
+
+/// A tmux client that shows one session, and draws in a PTY of its own.
+pub struct TmuxStream<C: Context + 'static> {
+    client: Arc<StreamClient<C>>,
+}
+
+struct StreamClient<C: Context> {
+    /// The ID of the session it shows, as `$3`.
+    session: String,
+    /// Our side of the PTY. Reading and writing it never waits.
+    pty: File,
+    process: u32,
+    /// The process of the client, until it was waited for.
+    child: Mutex<Option<Child>>,
+    /// Whether it was told to go from here.
+    is_let_go: AtomicBool,
+    ended: OnceLock<StreamEnd>,
+    /// Told when something was drawn.
+    drawn: SyncSender<()>,
+    ctx: Arc<C>,
+}
+
+impl<C: Context + 'static> TmuxStream<C> {
+    /// Attaches to the session at `target`.
+    pub(super) fn open(
+        target: &str,
+        size: PtySize,
+        counts: SizeCounts,
+        ctx: &Arc<C>,
+    ) -> Result<Self, StreamError> {
+        let tmux = Client::with_backend(ctx.backend());
+        if let Err(error) = clients::strike_gone(&tmux) {
+            tracing::debug!(%error, "could not strike the streams that are gone");
+        }
+        let session = tmux
+            .display_message("#{session_id}")
+            .target(target)
+            .execute()
+            .map_err(not_opened)?;
+        if session.is_empty() {
+            return Err(not_opened("tmux does not know the session any more"));
+        }
+        let follow = FollowSession::new(&format!("{session}:"), clients::STREAMS);
+        let follow = match counts {
+            SizeCounts::Always => follow,
+            SizeCounts::WhenAlone => follow.ignore_size(),
+        };
+        let (pty, child) =
+            start_in_pty(ctx.backend().command(&follow), size).map_err(not_opened)?;
+        let (drawn, was_drawn) = sync_channel(1);
+        let client = Arc::new(StreamClient {
+            session,
+            pty: File::from(pty),
+            process: child.id(),
+            child: Mutex::new(Some(child)),
+            is_let_go: AtomicBool::new(false),
+            ended: OnceLock::new(),
+            drawn,
+            ctx: Arc::clone(ctx),
+        });
+        let stream = Self { client };
+        let watched = Arc::downgrade(&stream.client);
+        std::thread::Builder::new()
+            .name("tmux-stream-watch".to_owned())
+            .spawn(move || let_go_when_moved(&watched, &was_drawn))
+            .map_err(not_opened)?;
+        Ok(stream)
+    }
+}
+
+fn not_opened(error: impl fmt::Display) -> StreamError {
+    StreamError::NotOpened {
+        reason: error.to_string(),
+    }
+}
+
+/// Starts `client` in a new PTY of `size`, and returns our side of that.
+///
+/// The PTY is not made the controlling terminal of the client, which takes `unsafe` code. All that is lost is that the
+/// system tells the client of a new size, so [`StreamClient::resize`] does.
+fn start_in_pty(mut client: Command, size: PtySize) -> io::Result<(OwnedFd, Child)> {
+    let ours = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY)?;
+    // No other process that is started here may hold it: the client sees that we are gone when it closes.
+    fcntl_setfd(&ours, FdFlags::CLOEXEC)?;
+    grantpt(&ours)?;
+    unlockpt(&ours)?;
+    let path = OsString::from_vec(ptsname(&ours, Vec::new())?.into_bytes());
+    let flags = OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC;
+    let terminal = open(path, flags, Mode::empty())?;
+    fcntl_setfl(&ours, fcntl_getfl(&ours)? | OFlags::NONBLOCK)?;
+    tcsetwinsize(&ours, winsize(size))?;
+    // Until tmux reads it, what is typed waits as it is: it is not shown, and `C-c` stops nothing.
+    let mut modes = tcgetattr(&terminal)?;
+    modes.make_raw();
+    modes.output_modes |= OutputModes::OPOST;
+    tcsetattr(&terminal, OptionalActions::Now, &modes)?;
+
+    client
+        .env("TERM", TERM)
+        // tmux refuses to attach inside itself, which a daemon that I started in a pane seems to be.
+        .env_remove("TMUX")
+        .env_remove("TMUX_PANE")
+        .stdin(Stdio::from(terminal.try_clone()?))
+        .stdout(Stdio::from(terminal))
+        .stderr(Stdio::piped())
+        // `C-c` in the terminal of the daemon is not for the client.
+        .process_group(0);
+    let child = client.spawn()?;
+    // `client` holds the other side of the PTY, which has to close for the end of the stream to be seen.
+    drop(client);
+    Ok((ours, child))
+}
+
+fn winsize(size: PtySize) -> Winsize {
+    Winsize {
+        ws_row: size.rows,
+        ws_col: size.columns,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    }
+}
+
+/// Lets the client go once it shows another session than its own.
+///
+/// A key of the user may switch it, a script may, and tmux itself does when the session ends and the option
+/// `detach-on-destroy` is off. What is typed would then go to that other session. tmux redraws the client when that
+/// happens, so it is only looked at after something was drawn.
+fn let_go_when_moved<C: Context>(client: &Weak<StreamClient<C>>, was_drawn: &Receiver<()>) {
+    while was_drawn.recv().is_ok() {
+        let Some(client) = client.upgrade() else {
+            return;
+        };
+        if client.has_moved() {
+            client.let_go();
+            return;
+        }
+        drop(client);
+        std::thread::sleep(LOOKED_AT_EVERY);
+    }
+}
+
+impl<C: Context> StreamClient<C> {
+    fn tmux(&self) -> Client<&C::Backend> {
+        Client::with_backend(self.ctx.backend())
+    }
+
+    fn child(&self) -> MutexGuard<'_, Option<Child>> {
+        self.child.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn has_moved(&self) -> bool {
+        clients::all(&self.tmux()).is_ok_and(|clients| {
+            clients
+                .iter()
+                .any(|client| client.process == self.process && client.session != self.session)
+        })
+    }
+
+    fn let_go(&self) {
+        self.is_let_go.store(true, Ordering::Relaxed);
+        if let Some(child) = self.child().as_mut()
+            && let Err(error) = child.kill()
+        {
+            tracing::debug!(%error, "could not stop a tmux client");
+        }
+    }
+
+    fn next(&self) -> Streamed {
+        if let Some(end) = self.ended.get() {
+            return Streamed::Ended(end.clone());
+        }
+        let mut chunk = vec![0; CHUNK];
+        loop {
+            match (&self.pty).read(&mut chunk) {
+                Ok(0) => break,
+                Ok(read) => {
+                    chunk.truncate(read);
+                    // When it was told already and did not look yet, that is enough.
+                    let _ = self.drawn.try_send(());
+                    return Streamed::Bytes(chunk);
+                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    match poll(&mut [PollFd::new(&self.pty, PollFlags::IN)], None) {
+                        Ok(_) | Err(Errno::INTR) => {}
+                        Err(_) => break,
+                    }
+                }
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                // Linux says so when the other side is closed.
+                Err(_) => break,
+            }
+        }
+        Streamed::Ended(self.ended.get_or_init(|| self.end()).clone())
+    }
+
+    /// Waits for the client, which closed its side of the PTY, and works out why it ended.
+    fn end(&self) -> StreamEnd {
+        let child = self.child().take();
+        let exited = child.map(Child::wait_with_output);
+        let tmux = self.tmux();
+        if let Err(error) = clients::strike_gone(&tmux) {
+            tracing::debug!(%error, "could not strike a stream that ended");
+        }
+        let is_there = tmux.has_session(&format!("{}:", self.session)).execute();
+        if matches!(is_there, Ok(false)) {
+            return StreamEnd::SessionEnded;
+        }
+        let reason = match exited {
+            _ if self.is_let_go.load(Ordering::Relaxed) => return StreamEnd::Detached,
+            Some(Ok(exited)) if exited.status.success() => return StreamEnd::Detached,
+            Some(Ok(exited)) => {
+                let said = String::from_utf8_lossy(&exited.stderr);
+                match said.trim() {
+                    "" => format!("its tmux client ended with {}", exited.status),
+                    said => said.to_owned(),
+                }
+            }
+            Some(Err(error)) => error.to_string(),
+            None => "its tmux client is gone".to_owned(),
+        };
+        StreamEnd::Failed { reason }
+    }
+
+    fn write(&self, mut bytes: &[u8]) -> Result<(), WriteStreamError> {
+        let not_written = |error: io::Error| WriteStreamError::NotWritten {
+            reason: error.to_string(),
+        };
+        while !bytes.is_empty() {
+            if self.ended.get().is_some() || self.is_let_go.load(Ordering::Relaxed) {
+                return Err(WriteStreamError::Ended);
+            }
+            match (&self.pty).write(bytes) {
+                Ok(written) => bytes = &bytes[written..],
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    let mut pty = [PollFd::new(&self.pty, PollFlags::OUT)];
+                    match poll(&mut pty, Some(&ROOM_WITHIN)) {
+                        Ok(_) | Err(Errno::INTR) => {}
+                        Err(error) => return Err(not_written(error.into())),
+                    }
+                }
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                // The other side is closed.
+                Err(error) if error.raw_os_error() == Some(Errno::IO.raw_os_error()) => {
+                    return Err(WriteStreamError::Ended);
+                }
+                Err(error) => return Err(not_written(error)),
+            }
+        }
+        Ok(())
+    }
+
+    fn resize(&self, size: PtySize) -> Result<(), ResizeStreamError> {
+        // While it is held, the process was not waited for, so its ID is of no other one.
+        let child = self.child();
+        let Some(child) = child.as_ref() else {
+            return Ok(());
+        };
+        let resized = tcsetwinsize(&self.pty, winsize(size))
+            .and_then(|()| kill_process(Pid::from_child(child), Signal::WINCH));
+        match resized {
+            Ok(()) => Ok(()),
+            Err(error) => Err(ResizeStreamError::NotResized {
+                reason: error.to_string(),
+            }),
+        }
+    }
+}
+
+impl<C: Context + 'static> PtyStream for TmuxStream<C> {
+    fn next(&self) -> Streamed {
+        self.client.next()
+    }
+
+    fn write(&self, bytes: &[u8]) -> Result<(), WriteStreamError> {
+        self.client.write(bytes)
+    }
+
+    fn resize(&self, size: PtySize) -> Result<(), ResizeStreamError> {
+        self.client.resize(size)
+    }
+
+    fn detach(&self) {
+        self.client.let_go();
+    }
+}
+
+/// Stops the client, and waits until it is gone.
+impl<C: Context + 'static> Drop for TmuxStream<C> {
+    fn drop(&mut self) {
+        self.client.let_go();
+        // What it still draws is read, because the system may keep it from ending until then.
+        while let Streamed::Bytes(_) = self.client.next() {}
+    }
+}
+
+impl<C: Context + 'static> fmt::Debug for TmuxStream<C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TmuxStream")
+            .field("session", &self.client.session)
+            .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::MockContext;
+    use crate::client::test_helpers::MockBackend;
+
+    const SIZE: PtySize = PtySize {
+        columns: 100,
+        rows: 30,
+    };
+
+    /// A stream with the shell line `client` in place of tmux.
+    fn stream_of(client: &str) -> TmuxStream<MockContext> {
+        let tmux = MockBackend::new()
+            .with_responses(vec!["", "$3"])
+            .with_client(client);
+        let ctx = Arc::new(MockContext::new(tmux));
+        TmuxStream::open("=fix:", SIZE, SizeCounts::Always, &ctx).unwrap()
+    }
+
+    /// Everything that is drawn until the end, with the line ends of a program.
+    fn rest(stream: &TmuxStream<MockContext>) -> (String, StreamEnd) {
+        let mut drawn = Vec::new();
+        loop {
+            match stream.next() {
+                Streamed::Bytes(bytes) => drawn.extend(bytes),
+                Streamed::Ended(end) => {
+                    let drawn = String::from_utf8(drawn).unwrap();
+                    return (drawn.replace('\r', ""), end);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_client_gets_a_terminal_of_the_size_it_is_told_and_knows_no_other_tmux() {
+        let stream = stream_of("stty size; echo $TERM ${TMUX-none} ${TMUX_PANE-none}");
+
+        let (drawn, end) = rest(&stream);
+
+        assert_eq!(drawn, "30 100\nxterm-256color none none\n");
+        assert_eq!(end, StreamEnd::Detached);
+        assert_eq!(stream.next(), Streamed::Ended(StreamEnd::Detached), "again");
+    }
+
+    #[test]
+    fn a_client_waits_for_a_slow_reader_and_nothing_is_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let all_drawn = dir.path().join("all-drawn");
+        let stream = stream_of(&format!(
+            "seq 1 100000; touch '{}'",
+            all_drawn.to_str().unwrap()
+        ));
+
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!all_drawn.exists(), "the PTY holds less than that");
+
+        let expected: String = (1..=100_000).map(|n| format!("{n}\n")).collect();
+        assert!(rest(&stream).0 == expected);
+        assert!(all_drawn.exists());
+    }
+
+    #[test]
+    fn what_is_typed_before_the_client_reads_waits_as_it_is() {
+        let stream = stream_of("sleep 0.2; head -c 3");
+
+        stream.write(b"a\x03b").unwrap();
+
+        assert_eq!(rest(&stream).0, "a\x03b", "not shown, and no signal");
+    }
+
+    #[test]
+    fn a_client_is_told_of_a_new_size() {
+        let stream =
+            stream_of("trap 'stty size; exit' WINCH; echo ready; while :; do sleep 0.05; done");
+        let Streamed::Bytes(_) = stream.next() else {
+            panic!("it is not ready");
+        };
+
+        let size = PtySize {
+            columns: 120,
+            rows: 40,
+        };
+        stream.resize(size).unwrap();
+
+        assert!(rest(&stream).0.ends_with("40 120\n"));
+        assert_eq!(stream.resize(SIZE), Ok(()), "it ended");
+    }
+
+    #[test]
+    fn a_client_that_fails_says_why() {
+        let stream = stream_of("echo 'open terminal failed: no such terminal' >&2; exit 1");
+
+        let reason = "open terminal failed: no such terminal".to_owned();
+        assert_eq!(rest(&stream).1, StreamEnd::Failed { reason });
+        assert_eq!(stream.write(b"ls"), Err(WriteStreamError::Ended));
+    }
+
+    #[test]
+    fn a_stream_that_is_detached_ends_whatever_its_client_does() {
+        let stream = stream_of("echo ready; exec sleep 1000");
+
+        stream.detach();
+
+        assert_eq!(rest(&stream).1, StreamEnd::Detached);
+    }
+
+    #[test]
+    fn a_session_that_is_gone_has_no_stream() {
+        let ctx = Arc::new(MockContext::new(MockBackend::new()));
+
+        let opened = TmuxStream::open("=fix:", SIZE, SizeCounts::Always, &ctx);
+
+        assert!(opened.is_err());
+        assert_eq!(ctx.backend().last_args()[0], "display-message");
+    }
+}

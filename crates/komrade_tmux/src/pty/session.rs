@@ -5,16 +5,17 @@ use std::time::{Duration, Instant};
 
 use exn::bail;
 use komrade_pty::{
-    AliveError, AnnounceError, AttachError, KillError, Pty, PtyName, PtyWindow, RenameError,
-    ScreenError, TypeError, WindowError, WindowState,
+    AliveError, AnnounceError, AttachError, KillError, Pty, PtyName, PtySize, PtyWindow,
+    RenameError, ScreenError, SizeCounts, StreamError, TypeError, WindowError, WindowState,
 };
 
 use crate::client::{Client, Execute, Operations};
 use crate::{Context, TmuxError, WindowId};
 
+use super::clients::Draws;
 use super::in_front::{InFront, InFrontError, in_front};
 use super::tty::{self, Reads};
-use super::{TmuxSession, exact};
+use super::{TmuxSession, TmuxStream, clients, exact};
 
 /// How long a program that the shell runs in its own group is taken for one that asks something. After that it is
 /// taken for one in the background, which may run for ever.
@@ -209,6 +210,8 @@ impl<C: Context> fmt::Debug for TmuxPty<C> {
 }
 
 impl<C: Context + 'static> Pty for TmuxPty<C> {
+    type Stream = TmuxStream<C>;
+
     fn attach(&self) -> exn::Result<(), AttachError> {
         self.client()
             .attach_session(&self.target)
@@ -217,12 +220,16 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
         Ok(())
     }
 
+    fn stream(&self, size: PtySize, counts: SizeCounts) -> exn::Result<TmuxStream<C>, StreamError> {
+        Ok(TmuxStream::open(&self.target, size, counts, &self.ctx)?)
+    }
+
     fn switch_to(&self) -> exn::Result<(), AttachError> {
-        self.client()
-            .switch_client(&self.target)
-            .execute()
-            .map_err(|_| AttachError::Failed)?;
-        Ok(())
+        let client = clients::of_the_user(&self.client()).map_err(|_| AttachError::Failed)?;
+        let Some(client) = client else {
+            bail!(AttachError::NoClient);
+        };
+        self.switch_client(&client)
     }
 
     fn switch_client(&self, client: &str) -> exn::Result<(), AttachError> {
@@ -263,17 +270,15 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
     }
 
     fn send_clients_to(&self, to: &PtyName) -> exn::Result<(), AttachError> {
-        let clients = self
-            .client()
-            .list_clients()
-            .format("#{client_name}")
-            .target_session(&self.target)
-            .execute()
-            .map_err(|_| AttachError::Failed)?;
-        for client in clients {
+        let clients =
+            clients::showing(&self.client(), &self.target).map_err(|_| AttachError::Failed)?;
+        for client in clients
+            .iter()
+            .filter(|client| client.draws == Draws::Window)
+        {
             self.client()
                 .switch_client(&exact(to))
-                .client(&client)
+                .client(&client.name)
                 .execute()
                 .map_err(|_| AttachError::Failed)?;
         }
@@ -425,12 +430,35 @@ mod tests {
     }
 
     #[test]
-    fn switch_to_switches_the_client_to_the_exact_session() {
-        let pty = mock_pty();
+    fn switch_to_switches_the_client_of_the_user_to_the_exact_session() {
+        let ctx = Arc::new(MockContext::new(MockBackend::new().with_responses(vec![
+            "/dev/ttys004\t40\t$1\t10\t0\n/dev/ttys009\t90\t$1\t20\t1\n",
+            "/dev/ttys009",
+            "",
+        ])));
+        let pty = TmuxPty::called(PtyName::new("fix-login"), ctx);
+
         pty.switch_to().unwrap();
-        let args = last_args(&pty);
-        assert!(args.contains(&"switch-client".to_string()));
-        assert!(args.windows(2).any(|w| w == ["-t", "=fix-login:"]));
+
+        assert_eq!(
+            last_args(&pty),
+            ["switch-client", "-c", "/dev/ttys004", "-t", "=fix-login:"]
+        );
+    }
+
+    #[test]
+    fn a_session_is_not_shown_when_only_streams_are_open() {
+        let ctx =
+            Arc::new(MockContext::new(MockBackend::new().with_responses(vec![
+                "/dev/ttys009\t90\t$1\t20\t1\n",
+                "/dev/ttys009",
+            ])));
+        let pty = TmuxPty::called(PtyName::new("fix-login"), ctx);
+
+        let error = pty.switch_to().unwrap_err();
+
+        assert!(matches!(*error, AttachError::NoClient), "{error}");
+        assert_eq!(last_args(&pty)[0], "display-message");
     }
 
     #[test]
@@ -611,9 +639,9 @@ mod tests {
     }
 
     #[test]
-    fn its_clients_are_sent_to_another_session_one_by_one() {
+    fn its_clients_are_sent_to_another_session_one_by_one_and_its_streams_stay() {
         let ctx = Arc::new(MockContext::new(MockBackend::new().with_responses(vec![
-            "/dev/ttys001\n/dev/ttys004\n",
+            "/dev/ttys001\t10\t$1\t5\t0\n/dev/ttys009\t90\t$1\t9\t1\n/dev/ttys004\t40\t$1\t7\t0\n",
             "",
             "",
         ])));
@@ -624,7 +652,7 @@ mod tests {
         assert_eq!(
             pty.ctx.backend().all_args(),
             vec![
-                vec!["list-clients", "-F", "#{client_name}", "-t", "=fix-login:"],
+                vec!["list-clients", "-F", clients::FORMAT, "-t", "=fix-login:"],
                 vec![
                     "switch-client",
                     "-c",

@@ -248,7 +248,17 @@ The terminal of a session is a stream of bytes: the subject `terminal` of the fe
 HQ follows it as it follows a change, and a [tab](hq.md#the-tabs-of-a-workspace) draws it: see [a terminal in HQ](../architecture/fleet.md#a-terminal-in-hq).
 
 - **Bytes come out, and my keys and the size of the pane go in.**
-- **The machine of the session runs the attach**, for as long as someone follows its terminal, and ends it when the last follower leaves.
+- **The machine of the session runs an attach for each follower**, in a PTY of its own, and ends it when that follower leaves.
+- **An attach is no terminal window of mine.**
+  Showing a session in my terminal never takes it, and ending a session that I am in sends it to no lobby: it ends with its session.
+  Any komrade on the machine can tell it from my windows, because tmux holds which of its clients are such.
+- **It shows its own session, and no other.**
+  When something sends its client to another session, `C-b s` or a script of mine, or tmux when a session ends, the attach ends within a second.
+  It says why it ended: the session ended, the session goes on without it, or it failed.
+- **A follower who is slow holds the terminal back**, and no byte that tmux wrote is lost.
+  Meanwhile tmux may skip what changed on the screen, and then draws it as it is.
+- **Whoever follows says whether its size counts** for the session: as that of any tmux client, or only while no other client is attached to the tmux server.
+  Which of the two HQ asks for is open.
 - **A session on another machine is the same stream**, which my daemon follows on that machine over the mesh.
 - **Following a terminal ends nothing when it stops.**
   The session runs on in tmux.

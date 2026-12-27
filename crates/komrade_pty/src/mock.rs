@@ -1,12 +1,13 @@
 use crate::{
     AliveError, AlivePty, AliveWindow, AnnounceError, AttachError, ConnectError, KillError, Pty,
-    PtyBackend, PtyName, PtyWindow, RenameError, ScreenError, SpawnError, StartedBy, TypeError,
-    WindowError, WindowState,
+    PtyBackend, PtyName, PtySize, PtyStream, PtyWindow, RenameError, ResizeStreamError,
+    ScreenError, SizeCounts, SpawnError, StartedBy, StreamEnd, StreamError, Streamed, TypeError,
+    WindowError, WindowState, WriteStreamError,
 };
 use exn::{Result, bail};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 /// Recorded call to the mock PTY backend or one of its handles.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +26,20 @@ pub enum MockPtyCall {
     },
     Attach {
         name: PtyName,
+    },
+    Stream {
+        name: PtyName,
+        size: PtySize,
+        counts: SizeCounts,
+    },
+    /// Something was typed in a stream of the session.
+    WriteStream {
+        name: PtyName,
+        bytes: Vec<u8>,
+    },
+    ResizeStream {
+        name: PtyName,
+        size: PtySize,
     },
     SwitchTo {
         name: PtyName,
@@ -91,6 +106,16 @@ struct Inner {
     not_ready: usize,
     /// The terminal clients that a session can be shown in by name.
     clients: HashSet<String>,
+    /// The streams that were opened, by the number of each.
+    streams: Vec<StreamState>,
+}
+
+/// One stream of a session: what it did not hand out yet, and why it ended.
+#[derive(Debug)]
+struct StreamState {
+    of: PtyName,
+    waiting: VecDeque<Vec<u8>>,
+    ended: Option<StreamEnd>,
 }
 
 impl Inner {
@@ -99,6 +124,12 @@ impl Inner {
             bail!(ConnectError::NotListed { reason });
         }
         Ok(())
+    }
+
+    fn end_streams(&mut self, of: &PtyName, end: &StreamEnd) {
+        for stream in self.streams.iter_mut().filter(|stream| &stream.of == of) {
+            stream.ended.get_or_insert_with(|| end.clone());
+        }
     }
 }
 
@@ -109,6 +140,8 @@ impl Inner {
 #[derive(Debug, Default)]
 pub struct MockPtyBackend {
     inner: Arc<Mutex<Inner>>,
+    /// Told each time something changes for a stream.
+    streamed: Arc<Condvar>,
 }
 
 impl MockPtyBackend {
@@ -250,6 +283,38 @@ impl MockPtyBackend {
             .collect()
     }
 
+    /// Have the session called `name` print `bytes`: every stream of it hands them out as one chunk.
+    pub fn print(&self, name: &PtyName, bytes: &[u8]) {
+        let mut inner = self.inner.lock().unwrap();
+        for stream in inner.streams.iter_mut() {
+            if &stream.of == name && stream.ended.is_none() {
+                stream.waiting.push_back(bytes.to_vec());
+            }
+        }
+        drop(inner);
+        self.streamed.notify_all();
+    }
+
+    /// End the streams of the session called `name` and nothing else, as detaching them from inside the session does.
+    pub fn end_streams(&self, name: &PtyName, end: StreamEnd) {
+        self.inner.lock().unwrap().end_streams(name, &end);
+        self.streamed.notify_all();
+    }
+
+    /// How many streams of the session called `name` are open.
+    pub fn open_streams(&self, name: &PtyName) -> usize {
+        let inner = self.inner.lock().unwrap();
+        let is_open = |stream: &&StreamState| &stream.of == name && stream.ended.is_none();
+        inner.streams.iter().filter(is_open).count()
+    }
+
+    /// How many chunks the streams of the session called `name` did not hand out yet.
+    pub fn waiting_in_streams(&self, name: &PtyName) -> usize {
+        let inner = self.inner.lock().unwrap();
+        let of_it = inner.streams.iter().filter(|stream| &stream.of == name);
+        of_it.map(|stream| stream.waiting.len()).sum()
+    }
+
     /// Assert that a `Spawn` call was recorded for the given name.
     #[track_caller]
     pub fn assert_spawned(&self, name: &PtyName) {
@@ -262,7 +327,11 @@ impl MockPtyBackend {
 
     /// Remove a session from alive tracking (simulates it having been killed).
     pub fn mark_dead(&self, name: &PtyName) {
-        self.inner.lock().unwrap().alive.remove(name);
+        let mut inner = self.inner.lock().unwrap();
+        inner.alive.remove(name);
+        inner.end_streams(name, &StreamEnd::SessionEnded);
+        drop(inner);
+        self.streamed.notify_all();
     }
 
     /// Assert that a `Connect` call was recorded for the given name.
@@ -303,6 +372,7 @@ impl MockPtyBackend {
         MockPty {
             name: name.clone(),
             inner: Arc::clone(&self.inner),
+            streamed: Arc::clone(&self.streamed),
         }
     }
 }
@@ -398,6 +468,7 @@ impl PtyBackend for MockPtyBackend {
 pub struct MockPty {
     name: PtyName,
     inner: Arc<Mutex<Inner>>,
+    streamed: Arc<Condvar>,
 }
 
 impl MockPty {
@@ -406,12 +477,101 @@ impl MockPty {
     }
 }
 
+/// A stream of a mock session: it hands out what the backend is told to [`print`](MockPtyBackend::print).
+#[derive(Debug)]
+pub struct MockPtyStream {
+    number: usize,
+    inner: Arc<Mutex<Inner>>,
+    streamed: Arc<Condvar>,
+}
+
+impl PtyStream for MockPtyStream {
+    fn next(&self) -> Streamed {
+        let mut inner = self.inner.lock().unwrap();
+        loop {
+            let stream = &mut inner.streams[self.number];
+            if let Some(bytes) = stream.waiting.pop_front() {
+                return Streamed::Bytes(bytes);
+            }
+            if let Some(end) = &stream.ended {
+                return Streamed::Ended(end.clone());
+            }
+            inner = self.streamed.wait(inner).unwrap();
+        }
+    }
+
+    fn write(&self, bytes: &[u8]) -> std::result::Result<(), WriteStreamError> {
+        let mut inner = self.inner.lock().unwrap();
+        let stream = &inner.streams[self.number];
+        if stream.ended.is_some() {
+            return Err(WriteStreamError::Ended);
+        }
+        let call = MockPtyCall::WriteStream {
+            name: stream.of.clone(),
+            bytes: bytes.to_vec(),
+        };
+        inner.calls.push(call);
+        Ok(())
+    }
+
+    fn resize(&self, size: PtySize) -> std::result::Result<(), ResizeStreamError> {
+        let mut inner = self.inner.lock().unwrap();
+        let stream = &inner.streams[self.number];
+        if stream.ended.is_none() {
+            let name = stream.of.clone();
+            inner.calls.push(MockPtyCall::ResizeStream { name, size });
+        }
+        Ok(())
+    }
+
+    fn detach(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.streams[self.number]
+            .ended
+            .get_or_insert(StreamEnd::Detached);
+        drop(inner);
+        self.streamed.notify_all();
+    }
+}
+
+impl Drop for MockPtyStream {
+    fn drop(&mut self) {
+        self.detach();
+    }
+}
+
 impl Pty for MockPty {
+    type Stream = MockPtyStream;
+
     fn attach(&self) -> Result<(), AttachError> {
         self.record(MockPtyCall::Attach {
             name: self.name.clone(),
         });
         Ok(())
+    }
+
+    fn stream(&self, size: PtySize, counts: SizeCounts) -> Result<MockPtyStream, StreamError> {
+        let mut inner = self.inner.lock().unwrap();
+        inner.calls.push(MockPtyCall::Stream {
+            name: self.name.clone(),
+            size,
+            counts,
+        });
+        if !inner.alive.contains(&self.name) {
+            bail!(StreamError::NotOpened {
+                reason: "the session is gone".to_owned(),
+            });
+        }
+        inner.streams.push(StreamState {
+            of: self.name.clone(),
+            waiting: VecDeque::new(),
+            ended: None,
+        });
+        Ok(MockPtyStream {
+            number: inner.streams.len() - 1,
+            inner: Arc::clone(&self.inner),
+            streamed: Arc::clone(&self.streamed),
+        })
     }
 
     fn switch_to(&self) -> Result<(), AttachError> {
@@ -492,6 +652,9 @@ impl Pty for MockPty {
         if let Some(windows) = inner.windows.remove(&self.name) {
             inner.windows.insert(to.clone(), windows);
         }
+        for stream in inner.streams.iter_mut().filter(|s| s.of == self.name) {
+            stream.of = to.clone();
+        }
         Ok(())
     }
 
@@ -511,6 +674,9 @@ impl Pty for MockPty {
             bail!(KillError::Failed);
         }
         inner.alive.remove(&self.name);
+        inner.end_streams(&self.name, &StreamEnd::SessionEnded);
+        drop(inner);
+        self.streamed.notify_all();
         Ok(())
     }
 
@@ -640,6 +806,43 @@ mod tests {
 
         assert!(pty.switch_client("/dev/ttys004").is_ok());
         assert!(pty.switch_client("/dev/ttys009").is_err());
+    }
+
+    #[test]
+    fn a_stream_hands_out_what_is_printed_and_ends_with_its_session() {
+        let backend = MockPtyBackend::new().with_alive("fix");
+        let name = PtyName::new("fix");
+        let pty = backend.connect(&name).unwrap();
+        let size = PtySize {
+            columns: 80,
+            rows: 24,
+        };
+        let stream = pty.stream(size, SizeCounts::Always).unwrap();
+
+        backend.print(&name, b"$ ls");
+        pty.kill().unwrap();
+
+        assert_eq!(stream.next(), Streamed::Bytes(b"$ ls".to_vec()));
+        assert_eq!(stream.next(), Streamed::Ended(StreamEnd::SessionEnded));
+        assert_eq!(stream.write(b"ls"), Err(WriteStreamError::Ended));
+    }
+
+    #[test]
+    fn dropping_a_stream_leaves_its_session_alive() {
+        let backend = MockPtyBackend::new().with_alive("fix");
+        let name = PtyName::new("fix");
+        let pty = backend.connect(&name).unwrap();
+        let size = PtySize {
+            columns: 80,
+            rows: 24,
+        };
+
+        let stream = pty.stream(size, SizeCounts::WhenAlone).unwrap();
+        assert_eq!(backend.open_streams(&name), 1);
+        drop(stream);
+
+        assert_eq!(backend.open_streams(&name), 0);
+        assert!(pty.is_alive().unwrap());
     }
 
     #[test]

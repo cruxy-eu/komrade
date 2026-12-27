@@ -1,11 +1,14 @@
 use super::*;
 use std::collections::VecDeque;
+use std::process::Command;
 use std::sync::Mutex;
 
 pub struct MockBackend {
     pub captured_args: Mutex<Vec<Vec<String>>>,
     pub stdout_response: Mutex<String>,
     responses: Mutex<VecDeque<String>>,
+    /// What runs in place of a tmux client, as a line for `sh`.
+    client: String,
 }
 
 impl Default for MockBackend {
@@ -14,6 +17,7 @@ impl Default for MockBackend {
             captured_args: Mutex::new(Vec::new()),
             stdout_response: Mutex::new(String::new()),
             responses: Mutex::new(VecDeque::new()),
+            client: "true".to_string(),
         }
     }
 }
@@ -32,6 +36,18 @@ impl MockBackend {
         self
     }
 
+    /// Have the shell line `client` run where a tmux client would.
+    pub fn with_client(mut self, client: &str) -> Self {
+        self.client = client.to_string();
+        self
+    }
+
+    fn capture<A: Args>(&self, args: &A) {
+        let mut builder = ArgCapture::new();
+        args.apply(&mut builder);
+        self.captured_args.lock().unwrap().push(builder.args);
+    }
+
     pub fn last_args(&self) -> Vec<String> {
         self.captured_args
             .lock()
@@ -47,10 +63,15 @@ impl MockBackend {
 }
 
 impl Backend for MockBackend {
+    fn command<A: Args>(&self, args: &A) -> Command {
+        self.capture(args);
+        let mut command = Command::new("sh");
+        command.arg("-c").arg(&self.client);
+        command
+    }
+
     fn call<A: Args>(&self, args: &A) -> Result<CmdProcess, TmuxError> {
-        let mut builder = ArgCapture::new();
-        args.apply(&mut builder);
-        self.captured_args.lock().unwrap().push(builder.args);
+        self.capture(args);
 
         let response = {
             let mut queue = self.responses.lock().unwrap();

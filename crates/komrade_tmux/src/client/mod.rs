@@ -1,3 +1,5 @@
+use std::process::{Command, Stdio};
+
 use crate::prelude::*;
 
 mod cmd;
@@ -6,7 +8,26 @@ mod raw;
 pub use raw::RawBackend;
 
 pub trait Backend: Send + Sync {
-    fn call<A: Args>(&self, args: &A) -> Result<CmdProcess, TmuxError>;
+    /// tmux with `args`, ready to be started.
+    fn command<A: Args>(&self, args: &A) -> Command;
+
+    /// Starts tmux with `args`, whose output is read from here.
+    fn call<A: Args>(&self, args: &A) -> Result<CmdProcess, TmuxError> {
+        let mut child = self
+            .command(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+
+        let stdout = child.stdout.take().unwrap();
+        let stderr = child.stderr.take().unwrap();
+
+        Ok(CmdProcess {
+            stdout: Box::new(stdout),
+            stderr: Box::new(stderr),
+            child: Some(child),
+        })
+    }
 }
 
 pub trait Operations<B: Backend> {
@@ -146,6 +167,10 @@ impl Client<RawBackend> {
 }
 
 impl<B: Backend> Backend for &B {
+    fn command<A: Args>(&self, args: &A) -> Command {
+        (*self).command(args)
+    }
+
     fn call<A: Args>(&self, args: &A) -> Result<CmdProcess, TmuxError> {
         (*self).call(args)
     }
