@@ -208,6 +208,7 @@ fn worktree() -> StatedRow {
 fn stated(minutes: i64, rows: Vec<StatedRow>) -> RowsStated {
     RowsStated {
         as_of: at(minutes),
+        groups: Vec::new(),
         rows,
     }
 }

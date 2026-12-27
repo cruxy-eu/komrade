@@ -3452,3 +3452,42 @@ fn toggle_in(group: &str, path: &[&str]) -> InboxCommand {
         },
     }
 }
+
+#[test]
+fn a_factory_with_nothing_in_it_has_its_heading_with_a_plus_among_the_workspaces_alone() {
+    let mut inbox = holding(vec![
+        group("factory:gadgets", "gadgets", Vec::new()),
+        group(FACTORY_GROUP, "platform", vec![row("one")]),
+    ]);
+    let listed = |inbox: &InboxState| -> Vec<String> {
+        headings(inbox.view())
+            .map(|it| it.id.group.clone())
+            .collect()
+    };
+    assert_eq!(listed(&inbox), ["factory:gadgets", FACTORY_GROUP]);
+
+    let heading = headings(inbox.view()).next().expect("its heading").clone();
+    assert!(heading.starts_work);
+    assert_eq!((heading.count, heading.folding), (0, None));
+    let select = InboxCommand::SelectHeading {
+        heading: heading.id,
+    };
+    command(&mut inbox, select);
+    assert_eq!(
+        command(&mut inbox, InboxCommand::StartWork),
+        [work_asked(Some("gadgets"), &[])]
+    );
+
+    command(&mut inbox, InboxCommand::OpenSearch);
+    let query = "gadgets".to_owned();
+    command(&mut inbox, InboxCommand::Search { query });
+    assert_eq!(listed(&inbox), [""; 0]);
+}
+
+#[test]
+fn the_first_factory_is_listed_while_nothing_else_is() {
+    let inbox = holding(vec![group("factory:gadgets", "gadgets", Vec::new())]);
+
+    assert_eq!(inbox.view().empty, None);
+    assert_eq!(headings(inbox.view()).count(), 1);
+}

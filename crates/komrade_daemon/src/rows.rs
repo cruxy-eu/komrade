@@ -56,10 +56,15 @@ impl Spot {
     }
 
     fn group(&self) -> StatedGroup {
-        StatedGroup {
-            id: GroupId::new(&format!("factory:{}", self.factory)),
-            title: Some(self.factory.to_string()),
-        }
+        group_of(&self.factory)
+    }
+}
+
+/// The group of what is in `factory`.
+pub(crate) fn group_of(factory: &FactoryName) -> StatedGroup {
+    StatedGroup {
+        id: GroupId::new(&format!("factory:{factory}")),
+        title: Some(factory.to_string()),
     }
 }
 

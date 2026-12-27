@@ -598,6 +598,7 @@ pub(crate) mod tests {
             };
             let rows = MemoryRows::new(RowsStated {
                 as_of: nine(),
+                groups: Vec::new(),
                 rows: vec![worktree],
             });
             Self {

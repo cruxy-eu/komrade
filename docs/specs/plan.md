@@ -423,7 +423,6 @@ The title and the start of a session come from the live state of the [sessions](
 Needs of the daemon, and is drawn without until it is there:
 
 - The last activity of a session: until then its age is the time since it started.
-- A group for a factory that has no workspace: today a group is there for its rows.
 
 Depends on: A6, whose rows it draws.
 
@@ -460,6 +459,7 @@ It delivers:
 - `komrade_hq_start`: [the dialog](domains/hq.md#starting-a-workspace-and-a-session), with factory, folder, base branch, and a name or a branch to start from, a plain shell or no session, and what it will make.
 - The first session starts, and opens in my terminal until [A7](#a7-the-terminal-in-hq), as opening one does today.
 - The "+" of every heading and the one above the list, `N` and `⌘N`, all of them new with this step.
+- A factory with no workspace has its heading: the daemon states the group of every factory, also while it has no row.
 - "Runs on" is drawn once there is a second machine, with [F3](#f3-machines-report-and-reconcile).
 
 - In the daemon, `start-workspace` takes a branch that I name myself or one that exists, `propose-workspace` says what my words would make, and `list-branches` says what a workspace can start from.
@@ -467,7 +467,7 @@ It delivers:
 Not in this step:
 
 - A command that the first session runs before it is my shell: the daemon starts a plain shell alone.
-- The "+" on the heading of a factory with no workspace, for as long as the inbox does not name such a factory.
+
 Depends on: H1.
 
 #### H5. The smart input

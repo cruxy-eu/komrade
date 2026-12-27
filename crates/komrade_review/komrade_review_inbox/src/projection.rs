@@ -180,7 +180,8 @@ impl InboxProjection {
             },
         });
         let sources = of_rows.chain(changes.forges()).collect();
+        let groups = self.stated.values().flat_map(StatedRows::groups);
         let stated = self.stated.values().flat_map(StatedRows::iter);
-        Inbox::build(sources, stated, changes, unread, &self.codes)
+        Inbox::build(sources, groups, stated, changes, unread, &self.codes)
     }
 }

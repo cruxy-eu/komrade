@@ -302,7 +302,7 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
         && items_left_out == 0
         && (arranged.all > 0 || some_are_behind);
     let empty = match rows_in_the_inbox {
-        0 => Some(Empty::NoRows),
+        0 if groups.is_empty() => Some(Empty::NoRows),
         _ if nothing_needs_me && (groups.is_empty() || words.is_empty()) => {
             Some(Empty::NothingNeedsMe)
         }
@@ -398,16 +398,18 @@ pub(crate) fn groups(
             (*group, group_view)
         })
         .collect();
-    // A factory with no tile to list is there for its line.
+    // A factory with no tile to list is there for its line, and one that holds nothing at all so that I can start there.
+    let shows_all = listing.filter == Filter::All && listing.words.is_empty();
     for group in &apart.inbox.groups {
         let line = lines.remove(group.id.as_str());
-        groups.extend(line.map(|line| {
+        let holds_nothing = group.rows.is_empty() && apart.count(&group.id) == 0;
+        if line.is_some() || (shows_all && holds_nothing) {
             let group_view = GroupView {
-                not_adopted: Some(line),
+                not_adopted: line,
                 ..group_view(group, &[], listing)
             };
-            (group, group_view)
-        }));
+            groups.push((group, group_view));
+        }
     }
     groups.sort_by(|(one, _), (other, _)| arrange::by_name(one, other));
     let mut groups: Vec<GroupView> = groups.into_iter().map(|(_, view)| view).collect();

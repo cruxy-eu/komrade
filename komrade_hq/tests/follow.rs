@@ -120,6 +120,7 @@ fn row_on_the_branch(title: &str) -> StatedRow {
 fn stated(rows: Vec<StatedRow>) -> RowsStated {
     RowsStated {
         as_of: nine(),
+        groups: Vec::new(),
         rows,
     }
 }

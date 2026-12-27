@@ -11,7 +11,7 @@ use komrade_review::{
 };
 
 use crate::names::{GroupId, RowId};
-use crate::row::{Adoption, Attachment, CheckoutAt, StatedRow};
+use crate::row::{Adoption, Attachment, CheckoutAt, StatedGroup, StatedRow};
 
 /// One row of the inbox. Its name and its title are all it needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +64,7 @@ impl Inbox {
     /// Arranges what the sources stated, hangs on each row what review knows of its change,
     /// and gives each change that no checkout has an item.
     ///
+    /// - Each of the `stated_groups` is there, also with no row in it.
     /// - A row is listed under the row it names as its parent, and in its group otherwise.
     ///   A parent that nobody states, or that leads back to the row, is none.
     /// - A row of a group keeps the folders it was stated in, and one that is under another has none:
@@ -92,6 +93,7 @@ impl Inbox {
     /// Of two rows with one name, the one stated first is the row.
     pub(crate) fn build<'a>(
         sources: Vec<Source>,
+        stated_groups: impl IntoIterator<Item = &'a StatedGroup>,
         stated: impl IntoIterator<Item = &'a StatedRow>,
         changes: Changes<'_>,
         unread: Option<ChangeHead>,
@@ -120,6 +122,13 @@ impl Inbox {
             unread,
             codes,
         };
+        for StatedGroup { id, title } in stated_groups {
+            groups.entry(id.clone()).or_insert(Group {
+                id: id.clone(),
+                title: title.clone(),
+                rows: Vec::new(),
+            });
+        }
         for item in items {
             let (id, title) = match &item.group {
                 Some(group) => (group.id.clone(), group.title.clone()),
