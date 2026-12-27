@@ -218,7 +218,7 @@ pub trait Checkouts: Send + Sync {
         path: &Path,
     ) -> impl Future<Output = Result<Cleaned, BuildDirectoriesError>> + Send;
 
-    /// Removes `directory`, which held the worktrees of a workspace of several repositories, when nothing is left in
+    /// Removes `directory`, which held the worktrees of a workspace, when nothing is left in
     /// it. One that holds something else stays.
     fn remove_if_empty(&self, directory: &Path) -> impl Future<Output = ()> + Send;
 }

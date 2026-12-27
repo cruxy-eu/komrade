@@ -10,11 +10,11 @@ use komrade_kernel::{
 use komrade_workspaces::{
     Answer, AtPath, BranchAt, BranchNaming, BranchStart, Caller, Consent, End, EndWorkspaceError,
     FirstSession, FoundCheckouts, FoundWorktree, HeadAt, HubProject, IfOneFails, IfWorkIsLost,
-    Input, KeptWorkspaces, Lobby, MakeWorktreeError, MergedAt, Nested, Output, Placement, Premises,
-    ProjectUnavailable, ReadWorktreeError, RemoveWorktreeError, Request, RequestId, StartWorkspace,
-    StartWorkspaceError, Taken, ToGiveUp, Unfinished, Unknown, VacateError, WorkAt, WorkToLose,
-    Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent,
-    WorktreeKind, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
+    Input, KeptWorkspaces, Layout, Lobby, MakeWorktreeError, MergedAt, Nested, Output, Placement,
+    Premises, ProjectUnavailable, ReadWorktreeError, RemoveWorktreeError, Request, RequestId,
+    StartWorkspace, StartWorkspaceError, Taken, ToGiveUp, Unfinished, Unknown, VacateError, WorkAt,
+    WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces,
+    WorkspacesEvent, WorktreeKind, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -85,6 +85,11 @@ fn links(repositories: &[&str], unfinished: Option<Unfinished>) -> Workspace {
         address: at("kp/fix-links"),
         machine: laptop(),
         directory: WorkspaceDir::new(Path::new("fix-links")).expect("a directory"),
+        layout: if repositories.len() > 1 {
+            Layout::HoldsWorktrees
+        } else {
+            Layout::IsWorktree
+        },
         title: "fix links".into(),
         prompt: Some("fix links".into()),
         placement: Placement::Anywhere,

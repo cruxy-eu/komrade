@@ -149,7 +149,7 @@ pub const COMMANDS: &[Named<InboxCommand, InboxState>] = &[
         Group::Changes,
         Kind::Moves,
         InboxCommand::NextRepository,
-        |inbox: &InboxState| inbox.view().repositories > 0,
+        |inbox: &InboxState| inbox.view().repositories > 1,
     )
     .with_keys("E", &["e"]),
 ];

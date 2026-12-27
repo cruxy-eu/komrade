@@ -576,6 +576,8 @@ stateDiagram-v2
   So does a workspace whose worktree would lose its clone.
   While a project on this machine is not loaded, komrade does not know which worktrees are its workspaces, so an end that finds any of these refuses until it is.
 - **Every other ignored file goes without asking**: `.env`, `target`, `node_modules`.
+- **What lies next to the worktrees, in the directory that holds them, stays**: a file that an agent wrote there, or a repository that it cloned there.
+  komrade removes the worktrees of the workspace alone, and that directory only when nothing is left in it.
 - **Archiving or removing a workspace ends all its sessions**, whether an agent in one is busy or not.
   That is so until [step B1](../plan.md#b1-hooks-and-status), which is the first to know whether one is.
   - They end once nothing speaks against the end any more, and before the first worktree goes.

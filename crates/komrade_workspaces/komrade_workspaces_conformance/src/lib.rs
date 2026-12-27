@@ -9,8 +9,8 @@ use std::path::Path;
 use chrono::DateTime;
 use komrade_kernel::{Address, MachineName, ProjectName, WorkspaceAddress};
 use komrade_workspaces::{
-    FirstSession, IfWorkIsLost, KeptWorkspaces, Placement, Unfinished, Workspace, WorkspaceDir,
-    WorkspaceRepository, WorkspaceStore,
+    FirstSession, IfWorkIsLost, KeptWorkspaces, Layout, Placement, Unfinished, Workspace,
+    WorkspaceDir, WorkspaceRepository, WorkspaceStore,
 };
 
 /// A store to check, made empty for each part of the check.
@@ -61,6 +61,7 @@ fn workspace(at: &str, directory: &str) -> Workspace {
         address: address(at),
         machine: MachineName::new("laptop").expect("a machine name"),
         directory: WorkspaceDir::new(Path::new(directory)).expect("a directory"),
+        layout: Layout::IsWorktree,
         title: "authz".into(),
         prompt: Some("authz\nfor the platform".into()),
         placement: Placement::Anywhere,

@@ -8,12 +8,12 @@ use komrade_kernel::{Address, MachineName, ProjectName, SessionId, WorkspaceAddr
 use komrade_workspaces::{
     AdoptError, Answer, BranchNaming, CloneToRemove, Consent, End, EndWorkspaceError, FilesLeft,
     FindOutsideError, ForgetWorkspaceError, FoundCheckouts, FoundWorktree, HeadAt, HeldBack,
-    HubProject, IfWorkIsLost, InConfiguredProject, Input, KeptWorkspaces, LeftInError, MergedAt,
-    Nested, Occupant, Output, OutsideWorktree, Placement, ReadOccupantsError, ReadWorktreeError,
-    RemoveCheckoutError, RemoveWorktreeError, Removed, Request, RequestId, TreeSearch,
-    UnreadableWorkspace, VacateError, WhatToRemove, WorkAt, WorkToLose, Workspace, WorkspaceDir,
-    WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
-    WorktreeToRemove,
+    HubProject, IfWorkIsLost, InConfiguredProject, Input, KeptWorkspaces, Layout, LeftInError,
+    MergedAt, Nested, Occupant, Output, OutsideWorktree, Placement, ReadOccupantsError,
+    ReadWorktreeError, RemoveCheckoutError, RemoveWorktreeError, Removed, Request, RequestId,
+    TreeSearch, UnreadableWorkspace, VacateError, WhatToRemove, WorkAt, WorkToLose, Workspace,
+    WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent,
+    WorktreeKind, WorktreeToRemove,
 };
 
 const ID: RequestId = RequestId::new(1);
@@ -67,6 +67,7 @@ fn workspace(address: &str) -> Workspace {
         parent: None,
         first_session: None,
         directory: WorkspaceDir::new(Path::new(&name)).expect("a directory"),
+        layout: Layout::IsWorktree,
         repositories: vec![WorkspaceRepository {
             repository: "github.com/acme/platform".parse().expect("a repository"),
             branches: vec![name.parse().expect("a branch")],

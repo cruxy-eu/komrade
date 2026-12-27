@@ -11,7 +11,7 @@ use komrade_kernel::{
 use komrade_workspaces::{
     Answer, AtPath, BranchIn, BranchNaming, BranchStart, BranchesToStartFrom, Consent, End,
     FirstSession, FoundBareClone, FoundCheckouts, FoundWorktree, HubProject, IfOneFails,
-    IfWorkIsLost, Input, KeptWorkspaces, LeftInError, ListBranches, MakeCloneError,
+    IfWorkIsLost, Input, KeptWorkspaces, Layout, LeftInError, ListBranches, MakeCloneError,
     MakeWorktreeError, Output, Placement, Proposal, ProposeWorkspace, Request, RequestId, Standing,
     StartOn, StartWorkspace, StartWorkspaceError, TakeBackError, Taken, Unfinished, WorkAt,
     WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces,
@@ -90,6 +90,7 @@ fn kept(address: &str, directory: &str, carries: &[&str]) -> Workspace {
         address: at(address),
         machine: laptop(),
         directory: WorkspaceDir::new(Path::new(directory)).expect("a directory"),
+        layout: Layout::IsWorktree,
         title: "kept".into(),
         prompt: None,
         placement: Placement::Anywhere,
@@ -657,6 +658,49 @@ fn a_workspace_of_several_repositories_has_one_branch_and_ends_with_the_director
             directory_above: Some("/git/kp/fix-links-2".into()),
         }]
     );
+}
+
+#[test]
+fn the_directory_of_a_workspace_holds_its_worktrees_when_its_project_has_several_repositories() {
+    let made_in = |found: Vec<FoundWorktree>, named: &[&str], default_set: &[&str]| {
+        let mut hub = hub(vec![], &[], found);
+        let default_repositories = kp_with(default_set).repositories;
+        let project = HubProject {
+            default_repositories,
+            ..kp_with(named)
+        };
+        let projects = vec![project];
+        hears(&mut hub, Input::ProjectsStated { projects });
+        let kept = placed(
+            &mut hub,
+            StartWorkspace {
+                repositories: vec![repository(PLATFORM)],
+                ..asking("fix links")
+            },
+            &["main"],
+            &["main"],
+        )
+        .expect("a workspace");
+        let worktrees = kept.worktrees(Path::new("/git/kp"));
+        (kept.layout, worktrees)
+    };
+    let platform = || clone("/git/kp/main", PLATFORM);
+    let itself = (Layout::IsWorktree, vec![PathBuf::from("/git/kp/fix-links")]);
+    let above = (
+        Layout::HoldsWorktrees,
+        vec![PathBuf::from("/git/kp/fix-links/platform")],
+    );
+
+    assert_eq!(made_in(vec![platform()], &[], &[]), itself);
+    assert_eq!(made_in(vec![platform()], &[PLATFORM], &[]), itself);
+    assert_eq!(made_in(vec![platform()], &[DOCS], &[]), above, "named");
+    assert_eq!(
+        made_in(vec![platform()], &[], &[DOCS]),
+        above,
+        "in the default set"
+    );
+    let docs = clone("/git/kp/docs", DOCS);
+    assert_eq!(made_in(vec![platform(), docs], &[], &[]), above, "found");
 }
 
 #[test]

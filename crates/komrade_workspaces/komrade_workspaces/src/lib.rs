@@ -61,8 +61,8 @@ pub use tree::{
     TreeSearch,
 };
 pub use workspace::{
-    FirstSession, Placement, Unfinished, WORKTREES, Workspace, WorkspaceDir, WorkspaceDirError,
-    WorkspaceRepository,
+    FirstSession, Layout, Placement, Unfinished, WORKTREES, Workspace, WorkspaceDir,
+    WorkspaceDirError, WorkspaceRepository,
 };
 pub use workspaces::{
     AdoptError, Answer, BranchIn, BranchesToStartFrom, Claimed, CloneToRemove, Consent, End,

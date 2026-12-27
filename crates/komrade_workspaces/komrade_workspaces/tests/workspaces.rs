@@ -7,10 +7,10 @@ use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MachineName, ProjectName, WorkspaceAddress, WorkspaceName};
 use komrade_workspaces::{
     AdoptError, Answer, BranchNaming, Consent, End, EndWorkspaceError, EnrollError, FoundCheckouts,
-    FoundWorktree, HubProject, IfWorkIsLost, Input, KeptWorkspaces, LeftInError, Output, Placement,
-    Premises, ProjectUnavailable, RemoveWorktreeError, Request, RequestId, ToGiveUp, Unfinished,
-    WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError,
-    Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToRemove,
+    FoundWorktree, HubProject, IfWorkIsLost, Input, KeptWorkspaces, Layout, LeftInError, Output,
+    Placement, Premises, ProjectUnavailable, RemoveWorktreeError, Request, RequestId, ToGiveUp,
+    Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
+    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToRemove,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -69,6 +69,7 @@ fn workspace(address: &str, directory: &str, branch: &str) -> Workspace {
         parent: None,
         first_session: None,
         directory: WorkspaceDir::new(Path::new(directory)).expect("a directory"),
+        layout: Layout::IsWorktree,
         repositories: vec![WorkspaceRepository {
             repository: PLATFORM.parse().expect("a repository"),
             branches: vec![branch.parse().expect("a branch")],
@@ -879,6 +880,7 @@ fn an_answer_that_nothing_waits_for_changes_nothing() {
 #[test]
 fn a_workspace_of_several_repositories_has_a_worktree_for_each_in_its_directory() {
     let mut links = workspace("kp/fix-links", "fix-links", "fix/links");
+    links.layout = Layout::HoldsWorktrees;
     links.repositories.push(WorkspaceRepository {
         repository: "github.com/acme/docs".parse().expect("a repository"),
         branches: vec![],

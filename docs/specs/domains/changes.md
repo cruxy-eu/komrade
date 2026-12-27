@@ -338,7 +338,7 @@ gmq
 - **A folder is no row and no item.**
   It is there because an item is in it, so there is none without one.
   It has no read state, no session and no pull request, and each workspace in it is an item by itself.
-- **A workspace of several repositories has a row under it for each**, called as the repository, with its worktree, its branch, its pull request and its read state.
+- **A workspace whose directory [holds its worktrees](workspaces.md#its-layout-on-disk) has a row under it for each repository**, also while it has one, called as the repository, with its worktree, its branch, its pull request and its read state.
   Its own row has its directory and its sessions, and names no branch: a row has one branch and one read state.
   The rows under it list no stack.
 - **The row keeps its name when a worktree is adopted**: it is named after the directory, so my selection stays, and the read mark is the change's.

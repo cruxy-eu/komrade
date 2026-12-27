@@ -21,7 +21,7 @@ use crate::discovered::{self, Discovered, FoundCheckouts, OutsideWorktree, Workt
 use crate::naming::BranchNaming;
 use crate::tree::Tree;
 use crate::workspace::{
-    Placement, Unfinished, WORKTREES, Workspace, WorkspaceDir, WorkspaceRepository,
+    Layout, Placement, Unfinished, WORKTREES, Workspace, WorkspaceDir, WorkspaceRepository,
 };
 
 mod claimed;
@@ -869,7 +869,7 @@ pub enum Output {
         worktrees: Vec<WorktreeToRemove>,
         /// The directory of their project.
         within: PathBuf,
-        /// The directory that held them, when the workspace has several.
+        /// The directory that held them, when the workspace has one above its worktrees.
         directory_above: Option<PathBuf>,
     },
     /// Remove the record of `workspace` but for its name, and answer with [`Input::Forgotten`].
@@ -1936,6 +1936,7 @@ impl Workspaces {
             address,
             machine: self.this_machine.clone(),
             directory,
+            layout: Layout::IsWorktree,
             prompt: None,
             placement: Placement::Machine {
                 machine: self.this_machine.clone(),

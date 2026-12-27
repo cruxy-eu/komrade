@@ -7,9 +7,9 @@ use std::sync::Arc;
 
 use komrade_kernel::{BranchName, RemoteUrl, Repository};
 use komrade_workspaces::{
-    BranchNaming, Checkouts, FindOutsideError, FoundWorktree, InConfiguredProject, MemoryCheckouts,
-    OutsideProjects, OutsideWorktree, Placement, Workspace, WorkspaceDir, WorkspaceRepository,
-    WorktreeKind,
+    BranchNaming, Checkouts, FindOutsideError, FoundWorktree, InConfiguredProject, Layout,
+    MemoryCheckouts, OutsideProjects, OutsideWorktree, Placement, Workspace, WorkspaceDir,
+    WorkspaceRepository, WorktreeKind,
 };
 use komrade_workspaces_server::WorkspacesContext;
 
@@ -125,6 +125,7 @@ impl Seed {
             address: address.parse().expect("an address"),
             machine: machine(),
             directory: WorkspaceDir::new(Path::new(self.directory)).expect("a directory"),
+            layout: Layout::IsWorktree,
             title: self.branch.to_owned(),
             prompt,
             placement: Placement::Anywhere,

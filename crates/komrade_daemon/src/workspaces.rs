@@ -370,14 +370,15 @@ mod tests {
     #[test]
     fn the_place_of_a_directory_is_the_workspace_that_is_there_and_an_archived_one_is_nowhere() {
         use komrade_workspaces::{
-            Discovered, Folder, FoundWorktree, ListedUnreadable, ListedWorkspace, Placement,
-            ProjectStatus, ProjectTree, WorkspaceDir, WorktreeKind,
+            Discovered, Folder, FoundWorktree, Layout, ListedUnreadable, ListedWorkspace,
+            Placement, ProjectStatus, ProjectTree, WorkspaceDir, WorktreeKind,
         };
         let kept = |address: &str| Workspace {
             metadata: Workspace::with_worktrees(),
             address: address.parse().unwrap(),
             machine: MachineName::new("laptop").unwrap(),
             directory: WorkspaceDir::new(Path::new("any")).unwrap(),
+            layout: Layout::IsWorktree,
             title: String::new(),
             prompt: None,
             placement: Placement::Anywhere,
@@ -461,12 +462,13 @@ mod tests {
 
     #[test]
     fn a_workspace_that_was_asked_for_with_no_session_starts_none() {
-        use komrade_workspaces::{Placement, WorkspaceDir};
+        use komrade_workspaces::{Layout, Placement, WorkspaceDir};
         let workspace = |first_session| Workspace {
             metadata: Workspace::with_worktrees(),
             address: "kp/login".parse().unwrap(),
             machine: MachineName::new("laptop").unwrap(),
             directory: WorkspaceDir::new(Path::new("login")).unwrap(),
+            layout: Layout::IsWorktree,
             title: String::new(),
             prompt: None,
             placement: Placement::Anywhere,

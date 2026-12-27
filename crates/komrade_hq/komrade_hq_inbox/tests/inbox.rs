@@ -2548,6 +2548,48 @@ fn a_workspace_with_several_repositories_is_one_tile_with_a_line_for_each() {
 }
 
 #[test]
+fn a_workspace_with_the_row_of_one_repository_shows_its_branch_and_not_the_repository() {
+    let card = |repository: Row| {
+        let mut inbox = with_links(vec![repository]);
+        command(&mut inbox, select("links"));
+        let view = inbox.view();
+        let tile = tiles(view).nth(1).expect("the workspace");
+        let numbers: Vec<_> = tile.lines.iter().map(|it| it.number.clone()).collect();
+        (numbers, tile.branch.clone())
+    };
+    let named_as_the_workspace = Row {
+        attachments: vec![branch("links", None)],
+        ..repository_of_links("gizmos", None, READ)
+    };
+
+    assert_eq!(
+        card(repository_of_links("gizmos", None, READ)),
+        (vec![], Some("fix/links".to_owned()))
+    );
+    assert_eq!(card(named_as_the_workspace), (vec![], None));
+    assert_eq!(
+        card(repository_of_links("gizmos", Some(20), READ)),
+        (vec![Some("#20".to_owned())], None)
+    );
+}
+
+#[test]
+fn one_repository_has_no_next_one() {
+    let next = |repositories: Vec<Row>| {
+        let mut inbox = with_links(repositories);
+        command(&mut inbox, select("links"));
+        titles(&inbox.commands()).contains(&"Next repository")
+    };
+    let gizmos = || repository_of_links("gizmos", Some(20), READ);
+
+    assert!(!next(vec![gizmos()]));
+    assert!(next(vec![
+        gizmos(),
+        repository_of_links("notes", None, READ)
+    ]));
+}
+
+#[test]
 fn the_keys_go_from_tile_to_tile_and_a_tile_opens_at_what_is_unread_in_it() {
     let mut inbox = with_links(vec![
         repository_of_links("gizmos", Some(20), READ),
