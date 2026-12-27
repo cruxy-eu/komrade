@@ -14,6 +14,7 @@ use gpui::{
     SharedString, Window, div, point, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
+use gpui_component::tooltip::Tooltip;
 use komrade_hq_theme::{Icon, Theme};
 
 use crate::state::{Field, StartCommand};
@@ -216,6 +217,7 @@ impl StartPane {
                     .rounded(px(6.))
                     .cursor_pointer()
                     .hover(move |style| style.bg(gpui::white().opacity(0.06)).text_color(bright))
+                    .tooltip(|window, cx| Tooltip::new("Close  esc").build(window, cx))
                     .on_click(runs(run, StartCommand::Close))
                     .child(Icon::Cross.in_colour(theme.muted)),
             )

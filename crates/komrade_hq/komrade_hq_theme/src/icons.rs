@@ -38,10 +38,12 @@ pub enum Icon {
     Plus,
     /// It is the one that is chosen.
     Tick,
+    /// A name that I typed.
+    Text,
 }
 
 /// Every icon, with the path it is asked for by and what it draws.
-const ICONS: [(Icon, &str, &[u8]); 23] = [
+const ICONS: [(Icon, &str, &[u8]); 24] = [
     (
         Icon::PullRequest,
         "icons/pull-request.svg",
@@ -156,6 +158,11 @@ const ICONS: [(Icon, &str, &[u8]); 23] = [
         Icon::Tick,
         "icons/tick.svg",
         include_bytes!("../assets/icons/tick.svg"),
+    ),
+    (
+        Icon::Text,
+        "icons/text.svg",
+        include_bytes!("../assets/icons/text.svg"),
     ),
 ];
 

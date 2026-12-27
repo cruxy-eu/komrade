@@ -203,8 +203,8 @@ fn proposed(asked: &ProposeWorkspace) -> Result<Vec<Proposal>, String> {
             .then(|| BranchIn {
                 repository: repository.clone(),
                 branch: base.clone(),
-                standing: match repository.name() {
-                    "widgets" => Standing::Both {
+                standing: match (repository.name(), base.as_str()) {
+                    ("widgets", "main") => Standing::Both {
                         ahead: 2,
                         behind: 0,
                     },

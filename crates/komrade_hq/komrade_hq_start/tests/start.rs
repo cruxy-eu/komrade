@@ -181,9 +181,11 @@ fn it_opens_at_my_place_and_says_what_it_will_make_before_i_create() {
     assert_eq!(form.base, BaseView::Chosen("release/0.19".to_owned()));
     assert_eq!(form.field, Field::StartFrom);
     assert_eq!(form.makes, None);
+    assert_eq!(form.results.hint, Some("A name or a branch"));
     assert_eq!(form.button, ButtonView::Off("Create"));
 
     window.type_in(Field::StartFrom, "Partition metrics");
+    assert_eq!(window.form().results.hint, None);
     let makes = window.form().makes.as_ref().expect("a workspace to make");
     assert_eq!(makes.workspace, "platform/0.19/partition-metrics");
     assert_eq!(makes.branch, "partition-metrics");
@@ -605,16 +607,21 @@ fn nothing_is_created_before_it_is_known_which_branch_it_starts_from() {
 }
 
 #[test]
-fn the_dialog_says_what_a_new_branch_starts_from_in_each_repository() {
+fn the_dialog_says_what_a_new_branch_starts_from_when_the_base_branch_does_not() {
     let mut window = Window::in_0_19();
     window.type_in(Field::StartFrom, "login");
-    let from = window.form().makes.as_ref().and_then(|it| it.from.clone());
+    let from = |window: &Window| window.form().makes.as_ref().and_then(|it| it.from.clone());
+    assert_eq!(from(&window), None, "it is release/0.19 of origin in both");
+
+    window.run(StartCommand::ToggleMenu { of: MenuOf::Base });
+    window.run(StartCommand::Search {
+        query: "main".to_owned(),
+    });
+    window.press("enter");
+    assert_eq!(window.form().base, BaseView::Chosen("main".to_owned()));
     assert_eq!(
-        from.as_deref(),
-        Some(
-            "release/0.19 of origin in gizmos; your release/0.19, 2 commits ahead of origin in \
-             widgets"
-        )
+        from(&window).as_deref(),
+        Some("main of origin in gizmos; your main, 2 commits ahead of origin in widgets")
     );
     window.type_in(Field::StartFrom, "fix/retry-timeout");
     assert_eq!(

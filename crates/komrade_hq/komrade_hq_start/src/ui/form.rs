@@ -2,6 +2,7 @@
 
 use gpui::{Div, ElementId, Entity, FontWeight, SharedString, Stateful, div, prelude::*, px};
 use gpui_component::input::{Input, InputState};
+use gpui_component::tooltip::Tooltip;
 use komrade_hq_theme::{Icon, Theme};
 
 use super::{Run, StartPane, menu, runs};
@@ -22,9 +23,9 @@ const RESULTS_HEIGHT: f32 = 128.;
 pub(super) fn icon(symbol: Symbol) -> Icon {
     match symbol {
         Symbol::New => Icon::Plus,
+        Symbol::Name => Icon::Text,
         Symbol::Folder => Icon::Folder,
-        Symbol::Branch => Icon::Branch,
-        Symbol::Workspace => Icon::Stack,
+        Symbol::Branch | Symbol::Workspace => Icon::Branch,
         Symbol::Shell => Icon::Session,
         Symbol::Nothing => Icon::NoChecks,
     }
@@ -201,7 +202,14 @@ fn base(form: &FormView, theme: &Theme, run: &Run) -> Stateful<Div> {
     match &form.base {
         BaseView::Reading => line,
         BaseView::NotKnown => line.text_color(theme.faint).child("not known"),
-        BaseView::AsItIs => line.text_color(theme.faint).child("as it is"),
+        BaseView::AsItIs => line
+            .text_color(theme.faint)
+            .font_family(theme.mono.clone())
+            .text_size(theme.small_size)
+            .tooltip(|window, cx| {
+                Tooltip::new("A branch that exists is checked out as it is").build(window, cx)
+            })
+            .child("as it is"),
         BaseView::Chosen(base) => line
             .cursor_pointer()
             .text_color(theme.text_2)
@@ -216,13 +224,8 @@ fn base(form: &FormView, theme: &Theme, run: &Run) -> Stateful<Div> {
 }
 
 fn results(form: &FormView, theme: &Theme, run: &Run) -> Div {
-    let quiet = |words: SharedString| {
-        div()
-            .px(px(12.))
-            .py(px(9.))
-            .text_color(theme.muted)
-            .child(words)
-    };
+    let quiet =
+        |words: SharedString, colour| div().px(px(12.)).py(px(9.)).text_color(colour).child(words);
     let lines = form.results.lines.iter().enumerate();
     div()
         .min_h(px(RESULTS_HEIGHT))
@@ -232,7 +235,12 @@ fn results(form: &FormView, theme: &Theme, run: &Run) -> Div {
             form.results
                 .note
                 .as_ref()
-                .map(|it| quiet(it.clone().into())),
+                .map(|it| quiet(it.clone().into(), theme.muted)),
+        )
+        .children(
+            form.results
+                .hint
+                .map(|it| quiet(it.into(), theme.faint).line_height(gpui::relative(1.7))),
         )
         .children(lines.map(|(at, line)| result(at, line, theme, run)))
         .children(form.makes.as_ref().map(|it| makes(it, theme)))
@@ -305,7 +313,7 @@ fn makes(made: &MadeView, theme: &Theme) -> Div {
                 div()
                     .flex_none()
                     .pl(px(7.))
-                    .text_color(theme.muted)
+                    .text_color(theme.faint)
                     .child(made.in_repositories.clone()),
             ),
         )
@@ -429,18 +437,13 @@ fn buttons(form: &FormView, theme: &Theme, run: &Run) -> Div {
     let last = match form.button {
         ButtonView::Off(label) | ButtonView::Running(label) => button("create", label)
             .bg(theme.raised)
-            .text_color(theme.muted),
+            .text_color(theme.faint),
         ButtonView::On(label) => button("create", label)
             .bg(theme.accent)
             .text_color(gpui::white())
             .cursor_pointer()
-            .on_click(runs(run, StartCommand::Create))
-            .child(
-                div()
-                    .font_weight(FontWeight::NORMAL)
-                    .opacity(0.7)
-                    .child("⌘↵"),
-            ),
+            .tooltip(|window, cx| Tooltip::new("⌘↵").build(window, cx))
+            .on_click(runs(run, StartCommand::Create)),
     };
     div()
         .mt(px(20.))

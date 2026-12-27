@@ -82,6 +82,8 @@ pub struct ResultsView {
     pub lines: Vec<ResultLine>,
     /// Why there are none.
     pub note: Option<String>,
+    /// What can be typed, while nothing is.
+    pub hint: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,7 +101,7 @@ pub struct MadeView {
     pub branch: String,
     /// Where that branch is made or checked out.
     pub in_repositories: String,
-    /// What a new one starts from, when that is not the default branch everywhere.
+    /// What a new one starts from, when the base branch does not say it all.
     pub from: Option<String>,
     /// What is done first.
     pub first: Option<String>,
@@ -174,6 +176,8 @@ impl MenuLine {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Symbol {
     New,
+    /// A name that I typed, of a workspace or of a branch that is not there yet.
+    Name,
     Folder,
     Branch,
     Workspace,
@@ -268,7 +272,12 @@ fn results(dialog: &Dialog, form: &Form) -> ResultsView {
     };
     match form.proposal() {
         Err(reason) => return note(reason),
-        Ok(None) => return ResultsView::default(),
+        Ok(None) => {
+            return ResultsView {
+                hint: form.input.trim().is_empty().then_some(words::HINT),
+                ..ResultsView::default()
+            };
+        }
         Ok(Some(_)) => {}
     }
     let Some(proposed) = &dialog.proposed else {
@@ -282,7 +291,7 @@ fn results(dialog: &Dialog, form: &Form) -> ResultsView {
                 .enumerate()
                 .map(|(at, proposal)| line(proposal, form, at == proposed.at))
                 .collect(),
-            note: None,
+            ..ResultsView::default()
         },
     }
 }
@@ -294,13 +303,13 @@ fn line(proposal: &Proposal, form: &Form, is_chosen: bool) -> ResultLine {
             if branch.as_str() == form.input.trim() && branch.as_str().contains('/') =>
         {
             (
-                Symbol::Branch,
+                Symbol::Name,
                 words::new_branch(branch),
                 words::NO_SUCH_BRANCH.to_owned(),
             )
         }
         Proposal::New { workspace, .. } => (
-            Symbol::New,
+            Symbol::Name,
             words::new_workspace(&workspace.name),
             words::A_NAME.to_owned(),
         ),
