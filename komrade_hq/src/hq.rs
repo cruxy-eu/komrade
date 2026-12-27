@@ -8,6 +8,8 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use std::time::Duration;
+
 use komrade_hq_change::{
     Attention, ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMessage, ChangeState,
     ChangeView, FileTree, Subject, UnseenLines,
@@ -176,16 +178,19 @@ pub enum Effect {
     /// comes back as [`Input::Adoption`] of `row`.
     AdoptWorktree { row: RowId, directory: String },
     /// Ask which factories there are, with their folders. It comes back as [`Input::Places`].
-    AskPlaces { question: Question },
+    /// Each question about starting work is asked once `after` is over.
+    AskPlaces { question: Question, after: Duration },
     /// Ask which branches a workspace can start from. It comes back as [`Input::Branches`].
     AskBranches {
         question: Question,
         list: ListBranches,
+        after: Duration,
     },
     /// Ask what would be made of my words. It comes back as [`Input::Proposals`].
     AskProposals {
         question: Question,
         propose: ProposeWorkspace,
+        after: Duration,
     },
     /// Make this workspace, start a session in it that runs `session`, or none, and show that one in my terminal. What
     /// comes of it all comes back as one [`Input::WorkStarted`].
@@ -290,14 +295,30 @@ pub fn route(event: Event) -> Vec<Routed> {
         }
         Event::Start(StartEvent::Opened) => vec![Routed::Shell(ShellInput::DialogOpened)],
         Event::Start(StartEvent::Closed) => vec![Routed::Shell(ShellInput::DialogClosed)],
-        Event::Start(StartEvent::PlacesAsked { question }) => {
-            vec![Routed::Task(Effect::AskPlaces { question })]
+        Event::Start(StartEvent::PlacesAsked { question, after }) => {
+            vec![Routed::Task(Effect::AskPlaces { question, after })]
         }
-        Event::Start(StartEvent::BranchesAsked { question, list }) => {
-            vec![Routed::Task(Effect::AskBranches { question, list })]
+        Event::Start(StartEvent::BranchesAsked {
+            question,
+            list,
+            after,
+        }) => {
+            vec![Routed::Task(Effect::AskBranches {
+                question,
+                list,
+                after,
+            })]
         }
-        Event::Start(StartEvent::ProposalsAsked { question, propose }) => {
-            vec![Routed::Task(Effect::AskProposals { question, propose })]
+        Event::Start(StartEvent::ProposalsAsked {
+            question,
+            propose,
+            after,
+        }) => {
+            vec![Routed::Task(Effect::AskProposals {
+                question,
+                propose,
+                after,
+            })]
         }
         Event::Start(StartEvent::WorkspaceAsked {
             question,
@@ -827,18 +848,20 @@ pub mod fixtures {
                     let outcome = self.adopting.outcome()?;
                     Some(Input::Adoption { row, outcome })
                 }
-                Effect::AskPlaces { question } => Some(Input::Places {
+                Effect::AskPlaces { question, .. } => Some(Input::Places {
                     question,
                     answer: Ok(match self.factories {
                         Factories::Some => fixtures::places(),
                         Factories::None => Places::default(),
                     }),
                 }),
-                Effect::AskBranches { question, list } => Some(Input::Branches {
+                Effect::AskBranches { question, list, .. } => Some(Input::Branches {
                     question,
                     answer: Ok(fixtures::branches(&list)),
                 }),
-                Effect::AskProposals { question, propose } => Some(Input::Proposals {
+                Effect::AskProposals {
+                    question, propose, ..
+                } => Some(Input::Proposals {
                     question,
                     answer: fixtures::proposals(&propose),
                 }),

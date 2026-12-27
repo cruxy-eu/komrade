@@ -439,9 +439,10 @@ One dialog starts a workspace.
   The [workspaces](workspaces.md#what-it-starts-from) say what that is, and not the dialog, so the CLI and the picker can say the same.
 - **`⌘⏎` creates it**, by exactly the name and the branch that the dialog showed.
   A second time is refused by the daemon and never makes another one.
-  Pressed before the proposal is there, it is remembered, and carried out when that is a plain new workspace or the branch that is called exactly what I typed.
+  Pressed before the proposal is there, it is remembered, and carried out when the workspace and the branch are called exactly what I typed.
   Anything else is only shown, and typing on forgets it.
-- **What the daemon could not answer is asked again by itself**, as soon as the daemon is heard again.
+- **What the daemon could not answer is asked again by itself**, as soon as the daemon is heard again, and ever later while it still cannot, up to a minute.
+  What it refused is not asked again.
   While it is not known which branch a new one starts from, the dialog says so and creates nothing.
 - **The dialog stays open until the daemon answers**, so what cannot be made is said in it, in the words of the daemon, and nothing I typed is lost.
   Then it closes, the card is selected as soon as the list has it, its heading is expanded, and its first session is in front.

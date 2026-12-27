@@ -81,7 +81,7 @@ pub struct CommandView {
 pub enum BaseView {
     /// The daemon did not say yet which one.
     Reading,
-    /// The daemon could not say it, and is asked again.
+    /// The daemon did not say it. It is asked again, unless it refused.
     NotKnown,
     /// I can choose another one.
     Chosen(String),
@@ -223,8 +223,9 @@ pub(crate) fn of(dialog: &Dialog, places: Option<&Places>) -> StartView {
     };
     let results = results(dialog, form);
     // It is said once, when it is also why there are no results.
-    let not_read = dialog.no_branches.as_ref().or(dialog.no_places.as_ref());
-    let problem = dialog.problem.clone().or_else(|| not_read.cloned());
+    let no_branches = dialog.no_branches.as_ref().map(|it| it.reason().to_owned());
+    let not_read = no_branches.or_else(|| dialog.no_places.clone());
+    let problem = dialog.problem.clone().or(not_read);
     let problem = problem
         .map(|it| words::sentence(&it))
         .filter(|it| results.note.as_ref() != Some(it));

@@ -8,7 +8,7 @@ use komrade_hq_start::{
 };
 use komrade_kernel::{BranchName, FactoryName, FolderName, WorkspaceAddress};
 use komrade_sessions_api::CommandLine;
-use komrade_workspaces_api::{ProposeWorkspace, StartOn, StartWorkspace};
+use komrade_workspaces_api::{Proposal, ProposeWorkspace, StartOn, StartWorkspace};
 
 fn factory(name: &str) -> FactoryName {
     name.parse().unwrap()
@@ -55,17 +55,19 @@ impl Window {
         while let Some(input) = inputs.pop() {
             for event in self.start.handle(input) {
                 match event {
-                    StartEvent::PlacesAsked { question } => inputs.push(StartInput::Places {
+                    StartEvent::PlacesAsked { question, .. } => inputs.push(StartInput::Places {
                         question,
                         answer: Ok(fixtures::places()),
                     }),
-                    StartEvent::BranchesAsked { question, list } => {
+                    StartEvent::BranchesAsked { question, list, .. } => {
                         inputs.push(StartInput::Branches {
                             question,
                             answer: Ok(fixtures::branches(&list)),
                         });
                     }
-                    StartEvent::ProposalsAsked { question, propose } => {
+                    StartEvent::ProposalsAsked {
+                        question, propose, ..
+                    } => {
                         inputs.push(StartInput::Proposals {
                             question,
                             answer: fixtures::proposals(&propose),
@@ -272,14 +274,16 @@ fn without_proposals() -> StartState {
     while let Some(input) = inputs.pop() {
         for event in start.handle(input) {
             match event {
-                StartEvent::PlacesAsked { question } => inputs.push(StartInput::Places {
+                StartEvent::PlacesAsked { question, .. } => inputs.push(StartInput::Places {
                     question,
                     answer: Ok(fixtures::places()),
                 }),
-                StartEvent::BranchesAsked { question, list } => inputs.push(StartInput::Branches {
-                    question,
-                    answer: Ok(fixtures::branches(&list)),
-                }),
+                StartEvent::BranchesAsked { question, list, .. } => {
+                    inputs.push(StartInput::Branches {
+                        question,
+                        answer: Ok(fixtures::branches(&list)),
+                    })
+                }
                 _ => {}
             }
         }
@@ -296,7 +300,11 @@ fn typed(start: &mut StartState, text: &str) -> Vec<StartEvent> {
 
 fn asked(events: &[StartEvent]) -> (Question, ProposeWorkspace) {
     match events {
-        [StartEvent::ProposalsAsked { question, propose }] => (*question, propose.clone()),
+        [
+            StartEvent::ProposalsAsked {
+                question, propose, ..
+            },
+        ] => (*question, propose.clone()),
         other => panic!("one proposal is asked for, and not {other:?}"),
     }
 }
@@ -437,6 +445,112 @@ fn a_failed_proposal_is_asked_again_once_the_daemon_is_heard_and_a_refusal_is_no
 }
 
 #[test]
+fn a_create_before_the_proposal_makes_nothing_under_a_name_that_i_did_not_type() {
+    let new = |name: &str, branch_of_it: &str| Proposal::New {
+        workspace: address(&format!("platform/{name}")),
+        branch: branch(branch_of_it),
+        repositories: Vec::new(),
+        to_clone: Vec::new(),
+        starts_from: Vec::new(),
+    };
+    for (text, proposal, is_made) in [
+        ("notes", new("notes", "notes"), true),
+        ("fix/notes", new("notes", "fix/notes"), true),
+        ("notes", new("notes-2", "notes-2"), false),
+        ("notes", new("notes-2", "notes"), false),
+        ("fix/notes", new("notes-2", "fix/notes"), false),
+        (
+            "Release notes",
+            new("release-notes", "release-notes"),
+            false,
+        ),
+    ] {
+        let mut start = without_proposals();
+        let (question, _) = asked(&typed(&mut start, text));
+        create(&mut start);
+        let mut events = start.handle(StartInput::Proposals {
+            question,
+            answer: Ok(vec![proposal.clone()]),
+        });
+        events.retain(|it| *it != StartEvent::PreferencesChanged);
+        assert_eq!(!events.is_empty(), is_made, "`{text}`: {proposal:?}");
+    }
+}
+
+/// How long it waits before it asks for the branches again, when the daemon is heard. None when it does not ask.
+fn asks_the_branches_again(start: &mut StartState) -> Option<(Question, u64)> {
+    match start.handle(StartInput::DaemonHeard).as_slice() {
+        [] => None,
+        [
+            StartEvent::BranchesAsked {
+                question, after, ..
+            },
+        ] => Some((*question, after.as_secs())),
+        other => panic!("the branches alone are asked for: {other:?}"),
+    }
+}
+
+#[test]
+fn what_the_daemon_cannot_answer_is_asked_ever_later_and_what_it_refuses_never_again() {
+    let mut start = StartState::default();
+    let opened = start.handle(StartInput::Open {
+        factory: Some(factory("platform")),
+        folders: Vec::new(),
+    });
+    let [
+        StartEvent::Opened,
+        StartEvent::PlacesAsked {
+            question: places, ..
+        },
+        StartEvent::BranchesAsked { question, .. },
+    ] = opened.as_slice()
+    else {
+        panic!("it asks for the factories and the branches: {opened:?}");
+    };
+    let mut question = *question;
+    start.handle(StartInput::Places {
+        question: *places,
+        answer: Ok(fixtures::places()),
+    });
+
+    let mut waited = Vec::new();
+    for _ in 0..9 {
+        let answer = Err(no_daemon());
+        start.handle(StartInput::Branches { question, answer });
+        let (again, after) = asks_the_branches_again(&mut start).expect("asked again");
+        assert_eq!(
+            asks_the_branches_again(&mut start),
+            None,
+            "it is waited for"
+        );
+        waited.push(after);
+        question = again;
+    }
+    assert_eq!(waited, [0, 1, 2, 4, 8, 16, 32, 60, 60]);
+
+    let reason = "there is no factory `platform`".to_owned();
+    let answer = Err(NoAnswer::Refused { reason });
+    start.handle(StartInput::Branches { question, answer });
+    for _ in 0..50 {
+        assert_eq!(asks_the_branches_again(&mut start), None);
+    }
+    assert_eq!(form(&start).base, BaseView::NotKnown);
+}
+
+#[test]
+fn a_proposal_that_is_waited_for_does_not_hold_up_what_i_type() {
+    let mut start = without_proposals();
+    let (mut question, _) = asked(&typed(&mut start, "login"));
+    for _ in 0..2 {
+        let answer = Err(no_daemon());
+        start.handle(StartInput::Proposals { question, answer });
+        question = asked(&start.handle(StartInput::DaemonHeard)).0;
+    }
+    let (_, propose) = asked(&typed(&mut start, "logins"));
+    assert_eq!(propose.input, "logins");
+}
+
+#[test]
 fn nothing_is_created_before_it_is_known_which_branch_it_starts_from() {
     let mut start = StartState::default();
     let opened = start.handle(StartInput::Open {
@@ -445,8 +559,10 @@ fn nothing_is_created_before_it_is_known_which_branch_it_starts_from() {
     });
     let [
         StartEvent::Opened,
-        StartEvent::PlacesAsked { question: places },
-        StartEvent::BranchesAsked { question, list },
+        StartEvent::PlacesAsked {
+            question: places, ..
+        },
+        StartEvent::BranchesAsked { question, list, .. },
     ] = opened.as_slice()
     else {
         panic!("it asks for the factories and the branches: {opened:?}");
@@ -508,7 +624,7 @@ fn without_a_factory_it_says_what_one_is_and_how_i_make_one() {
         factory: None,
         folders: Vec::new(),
     });
-    let [StartEvent::Opened, StartEvent::PlacesAsked { question }] = opened.as_slice() else {
+    let [StartEvent::Opened, StartEvent::PlacesAsked { question, .. }] = opened.as_slice() else {
         panic!("it opens and asks for the factories: {opened:?}");
     };
     assert_eq!(start.view(), Some(&StartView::Reading));
@@ -536,7 +652,7 @@ fn a_daemon_that_does_not_answer_is_no_missing_factory() {
         factory: None,
         folders: Vec::new(),
     });
-    let Some(StartEvent::PlacesAsked { question }) = opened.last() else {
+    let Some(StartEvent::PlacesAsked { question, .. }) = opened.last() else {
         panic!("it asks for the factories: {opened:?}");
     };
     start.handle(StartInput::Places {
@@ -714,7 +830,7 @@ fn it_starts_with_the_repositories_that_the_factory_takes_by_itself() {
         folders: Vec::new(),
     });
     let question = opened.iter().find_map(|event| match event {
-        StartEvent::PlacesAsked { question } => Some(*question),
+        StartEvent::PlacesAsked { question, .. } => Some(*question),
         _ => None,
     });
     let mut places = fixtures::places();

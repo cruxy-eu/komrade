@@ -250,30 +250,41 @@ async fn serve(
                 // The window scrolls itself.
                 tracing::error!("the tasks that reach review were asked to scroll the inbox");
             }
-            Effect::AskPlaces { question } => {
+            Effect::AskPlaces { question, after } => {
                 let starting = starting.clone();
                 answer(
                     async move {
+                        tokio::time::sleep(after).await;
                         let answer = starting.places().await;
                         Input::Places { question, answer }
                     }
                     .boxed(),
                 );
             }
-            Effect::AskBranches { question, list } => {
+            Effect::AskBranches {
+                question,
+                list,
+                after,
+            } => {
                 let starting = starting.clone();
                 answer(
                     async move {
+                        tokio::time::sleep(after).await;
                         let answer = starting.branches(list).await;
                         Input::Branches { question, answer }
                     }
                     .boxed(),
                 );
             }
-            Effect::AskProposals { question, propose } => {
+            Effect::AskProposals {
+                question,
+                propose,
+                after,
+            } => {
                 let starting = starting.clone();
                 answer(
                     async move {
+                        tokio::time::sleep(after).await;
                         let answer = starting.proposals(propose).await;
                         Input::Proposals { question, answer }
                     }

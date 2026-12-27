@@ -1,6 +1,7 @@
 //! What I filled in, what the daemon proposes for it, and what came of making it.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use komrade_hq_shell::{Focus, Toast, bound_to};
 use komrade_kernel::{BranchName, FactoryName, FolderName, WorkspaceAddress, WorkspaceName};
@@ -188,7 +189,7 @@ pub enum StartInput {
         folders: Vec<FolderName>,
     },
     Command(StartCommand),
-    /// The daemon said something, so it is there: what it did not answer is asked again.
+    /// The daemon said something, so it is there: what it could not answer is asked again, and what it refused is not.
     DaemonHeard,
     /// The answer to [`StartEvent::PlacesAsked`], or why there is none.
     Places {
@@ -221,16 +222,20 @@ pub enum StartEvent {
     /// Which factories are there?
     PlacesAsked {
         question: Question,
+        /// How long to wait before it is asked: longer each time that it was not answered.
+        after: Duration,
     },
     /// Which branches can a workspace start from?
     BranchesAsked {
         question: Question,
         list: ListBranches,
+        after: Duration,
     },
     /// What would be made of my words? One is asked at a time.
     ProposalsAsked {
         question: Question,
         propose: ProposeWorkspace,
+        after: Duration,
     },
     /// Make this workspace, and then start a session in it that runs `session`, or none.
     WorkspaceAsked {
@@ -381,17 +386,42 @@ pub(crate) enum Stage {
     HalfWay(Outcome),
 }
 
+/// The question for proposals that has no answer yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AskedProposals {
+    question: Question,
+    of: ProposeWorkspace,
+    after: Duration,
+}
+
+/// The longest wait before something is asked again.
+const LONGEST_WAIT: Duration = Duration::from_secs(60);
+
+/// How long to wait before something is asked again that was asked again `times` times before: not at all at first,
+/// then a second, and twice as long each time.
+fn wait_after(times: u32) -> Duration {
+    match times.checked_sub(1) {
+        None => Duration::ZERO,
+        Some(doubled) => {
+            let seconds = 1_u64.checked_shl(doubled).unwrap_or(u64::MAX);
+            Duration::from_secs(seconds).min(LONGEST_WAIT)
+        }
+    }
+}
+
 /// The dialog while it is open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Dialog {
     /// The questions whose answers it waits for.
     asked_places: Option<Question>,
     asked_branches: Option<Question>,
-    asked_proposals: Option<(Question, ProposeWorkspace)>,
+    asked_proposals: Option<AskedProposals>,
+    /// How many times in a row something was asked again.
+    asked_again: u32,
     /// Why the factories are not known.
     pub(crate) no_places: Option<String>,
     /// Why it is not known which branches there are, and so not which one it starts from.
-    pub(crate) no_branches: Option<String>,
+    pub(crate) no_branches: Option<NoAnswer>,
     /// None until a factory is known.
     pub(crate) form: Option<Form>,
     pub(crate) proposed: Option<Proposed>,
@@ -520,6 +550,7 @@ impl StartState {
             asked_places: Some(question),
             asked_branches: None,
             asked_proposals: None,
+            asked_again: 0,
             no_places: None,
             no_branches: None,
             form: place.map(|place| Form::at(place, &self.preferences)),
@@ -533,7 +564,10 @@ impl StartState {
         });
         self.fit_the_form_to_the_places();
         events.push(StartEvent::Opened);
-        events.push(StartEvent::PlacesAsked { question });
+        events.push(StartEvent::PlacesAsked {
+            question,
+            after: Duration::ZERO,
+        });
     }
 
     fn take_places(&mut self, question: Question, answer: Result<Places, String>) {
@@ -546,6 +580,7 @@ impl StartState {
         match answer {
             Ok(places) => {
                 dialog.no_places = None;
+                dialog.asked_again = 0;
                 self.places = Some(places);
                 self.fit_the_form_to_the_places();
             }
@@ -571,9 +606,10 @@ impl StartState {
             Ok(branches) => {
                 form.branches = Some(branches);
                 dialog.no_branches = None;
+                dialog.asked_again = 0;
             }
             Err(no_answer) => {
-                dialog.no_branches = Some(no_answer.reason().to_owned());
+                dialog.no_branches = Some(no_answer);
                 dialog.creates_once_proposed = false;
             }
         }
@@ -620,12 +656,14 @@ impl StartState {
         let Some(dialog) = &mut self.dialog else {
             return;
         };
-        let Some((_, of)) = dialog
-            .asked_proposals
-            .take_if(|(asked, _)| *asked == question)
+        let Some(AskedProposals { of, .. }) =
+            dialog.asked_proposals.take_if(|it| it.question == question)
         else {
             return;
         };
+        if answer.is_ok() {
+            dialog.asked_again = 0;
+        }
         let form = dialog.form.as_ref();
         let asks_it_still = form.and_then(|form| form.proposal().ok()?) == Some(of.clone());
         if !asks_it_still {
@@ -653,27 +691,35 @@ impl StartState {
             return;
         };
         let places = dialog.no_places.is_some() && dialog.asked_places.is_none();
-        let branches = dialog.no_branches.is_some() && dialog.asked_branches.is_none();
+        let not_now = matches!(dialog.no_branches, Some(NoAnswer::NotNow { .. }));
+        let branches = not_now && dialog.asked_branches.is_none();
         let not_proposed = |it: &&Proposed| matches!(it.answer, Err(NoAnswer::NotNow { .. }));
         let asks = dialog.stage == Stage::Filling && dialog.asked_proposals.is_none();
         let proposed = dialog.current().filter(not_proposed).filter(|_| asks);
         let propose = proposed.map(|it| it.of.clone());
+        if !places && !branches && propose.is_none() {
+            return;
+        }
+        let after = wait_after(dialog.asked_again);
+        if let Some(dialog) = &mut self.dialog {
+            dialog.asked_again = dialog.asked_again.saturating_add(1);
+        }
         if places {
             let question = self.ask();
             if let Some(dialog) = &mut self.dialog {
                 dialog.asked_places = Some(question);
             }
-            events.push(StartEvent::PlacesAsked { question });
+            events.push(StartEvent::PlacesAsked { question, after });
         }
         if branches {
-            self.ask_branches(events);
+            self.ask_branches(after, events);
         }
         if let Some(propose) = propose {
-            self.ask_proposals(propose, events);
+            self.ask_proposals(propose, after, events);
         }
     }
 
-    fn ask_branches(&mut self, events: &mut Vec<StartEvent>) {
+    fn ask_branches(&mut self, after: Duration, events: &mut Vec<StartEvent>) {
         let question = self.ask();
         if let Some(dialog) = &mut self.dialog
             && let Some(form) = &dialog.form
@@ -685,15 +731,29 @@ impl StartState {
                     factory: form.factory.clone(),
                     folders: form.folders.clone(),
                 },
+                after,
             });
         }
     }
 
-    fn ask_proposals(&mut self, propose: ProposeWorkspace, events: &mut Vec<StartEvent>) {
+    fn ask_proposals(
+        &mut self,
+        propose: ProposeWorkspace,
+        after: Duration,
+        events: &mut Vec<StartEvent>,
+    ) {
         let question = self.ask();
         if let Some(dialog) = &mut self.dialog {
-            dialog.asked_proposals = Some((question, propose.clone()));
-            events.push(StartEvent::ProposalsAsked { question, propose });
+            dialog.asked_proposals = Some(AskedProposals {
+                question,
+                of: propose.clone(),
+                after,
+            });
+            events.push(StartEvent::ProposalsAsked {
+                question,
+                propose,
+                after,
+            });
         }
     }
 
@@ -706,16 +766,20 @@ impl StartState {
                 && dialog.no_branches.is_none()
         });
         if needs_branches {
-            self.ask_branches(events);
+            self.ask_branches(Duration::ZERO, events);
         }
         let propose = self.dialog.as_ref().and_then(|dialog| {
-            let asks = dialog.stage == Stage::Filling
-                && dialog.asked_proposals.is_none()
-                && dialog.current().is_none();
-            asks.then(|| dialog.form.as_ref()?.proposal().ok()?)?
+            let wanted = dialog.form.as_ref()?.proposal().ok()??;
+            // One that is only waited for does not hold up what I typed since.
+            let is_free = match &dialog.asked_proposals {
+                None => true,
+                Some(asked) => !asked.after.is_zero() && asked.of != wanted,
+            };
+            let asks = dialog.stage == Stage::Filling && is_free && dialog.current().is_none();
+            asks.then_some(wanted)
         });
         if let Some(propose) = propose {
-            self.ask_proposals(propose, events);
+            self.ask_proposals(propose, Duration::ZERO, events);
         }
     }
 
@@ -1185,22 +1249,30 @@ impl Dialog {
         self.no_branches = None;
     }
 
-    /// Whether I am at a new workspace that is proposed first, or at the branch that is called exactly what I typed.
+    /// Whether the workspace and the branch that I am at are called exactly what I typed: nothing of them is new to me.
     fn is_as_i_typed(&self) -> bool {
         let (Some(form), Some(chosen)) = (&self.form, self.chosen()) else {
             return false;
         };
-        match chosen {
-            Proposal::New { .. } => self.current().is_some_and(|it| it.at == 0),
-            Proposal::Checkout { branch, .. } => {
-                let typed = match form.branch.trim() {
-                    "" => form.input.trim(),
-                    typed => typed,
-                };
-                branch.as_str() == typed
-            }
-            Proposal::Open { .. } | Proposal::CheckedOutAt { .. } => false,
+        let (Proposal::New {
+            workspace, branch, ..
         }
+        | Proposal::Checkout {
+            workspace, branch, ..
+        }) = chosen
+        else {
+            return false;
+        };
+        let [input, name, of_branch] = [&form.input, &form.name, &form.branch].map(|it| it.trim());
+        // A name of my own gives the branch, and the last part of a branch the name.
+        let typed_branch = [of_branch, input, name]
+            .into_iter()
+            .find(|it| !it.is_empty());
+        let last_of_input = input.rsplit('/').next().unwrap_or_default();
+        let last_of_branch = of_branch.rsplit('/').next().unwrap_or_default();
+        let typed_name = [name, last_of_input, last_of_branch];
+        let typed_name = typed_name.into_iter().find(|it| !it.is_empty());
+        typed_branch == Some(branch.as_str()) && typed_name == Some(workspace.name.as_str())
     }
 
     /// Whether what I am at checks a branch out that is there, which starts from nothing else.
