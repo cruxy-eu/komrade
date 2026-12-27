@@ -284,8 +284,19 @@ The names of the operations are not final.
 Those that are built are described in [the control plane](../architecture/control-plane.md#sessions).
 
 - **`start-session` starts a session in a directory that is there**, and makes no worktree.
-  It takes a command too, which is typed in the shell once that runs, and is not kept: the shell stays when the command ends, and a session that is down starts again with the shell alone.
   It takes the prompt that the session is started for, and no branch: a branch says that a worktree was made for the session, and that worktree goes when the session is removed.
+- **`start-session` takes a command too, which is typed in my shell.**
+  It is one line: a line break or another control character in it is refused, as each would be a key that I press.
+  It is typed as it is and once, in the pane that the session started with, whatever my terminal shows by then.
+  The shell stays when the command ends.
+- **The command waits until the shell reads what is typed**, which may take seconds with a configuration of its own.
+  Until then the terminal itself would show the line, and the shell once more.
+  tmux does not say when that is, so it is read from the terminal of the pane: a line editor takes each key as it comes, and a shell that starts does not.
+- **A command that could not be typed ends nothing.**
+  The session stays with its shell, and the refusal, `command-not-started`, says which session that is and why.
+  So it is after ten seconds with a shell that never reads each key, such as `dash`, which has no line editor.
+- **The command is not kept**: a session that is started again gets a plain shell.
+  [Step B1](../plan.md#b1-hooks-and-status) changes that for an agent, which goes on where it was.
 - **Until the old factory leaves, a session can have a worktree made for it, which goes with it.**
   `komrade session start` asks for one in a repository, also below the directory of a factory: the worktree is listed there as discovered, and I may adopt it.
   It is made next to the checkout around the directory I am in.

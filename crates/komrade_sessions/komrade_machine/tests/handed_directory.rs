@@ -23,7 +23,6 @@ fn notes(repo: &TempRepo) -> StartInDirectoryOpts {
         place: Place::Free,
         name: Some(name("notes")),
         prompt: None,
-        command: None,
     }
 }
 
@@ -49,36 +48,35 @@ async fn a_session_starts_in_the_directory_and_no_worktree_is_made() {
     assert_eq!(now.state_of(&session), TerminalState::Live);
 }
 
-#[tokio::test]
-async fn its_command_is_typed_in_the_shell_and_without_it_nothing_of_the_session_runs() {
+#[tokio::test(start_paused = true)]
+async fn a_line_is_typed_once_when_the_shell_reads_and_a_failure_ends_nothing() {
     let repo = TempRepo::new();
     let client = repo.client().build();
-    let with_a_command = || StartInDirectoryOpts {
-        command: Some("npm run dev".to_owned()),
-        ..notes(&repo)
-    };
-
-    let session = started(&client, with_a_command()).await;
-
+    let session = started(&client, notes(&repo)).await;
     let pty = client.pty().unwrap();
-    let calls = pty.calls();
-    let typed = MockPtyCall::TypeLine {
-        name: session.pty(),
-        line: "npm run dev".to_owned(),
+    let typed = || {
+        let calls = pty.calls().into_iter();
+        calls
+            .filter(|call| matches!(call, MockPtyCall::TypeLine { .. }))
+            .collect::<Vec<_>>()
     };
-    assert_eq!(pty.spawns(), [session.pty()], "the shell runs");
-    assert_eq!(calls.last(), Some(&typed));
 
-    pty.fail_to_type("the server is gone");
-    let refused = client.start_in_directory(with_a_command()).await;
-    let reason = refused.unwrap_err().to_string();
-    assert!(reason.contains("the server is gone"), "{reason}");
+    pty.is_not_ready(3);
+    let line = "npm run dev";
+    client.type_line(&session.terminal(), line).await.unwrap();
+    let once = MockPtyCall::TypeLine {
+        name: session.pty(),
+        line: line.to_owned(),
+    };
+    assert_eq!(typed(), [once]);
+
+    pty.is_not_ready(usize::MAX);
+    let never = client.type_line(&session.terminal(), line).await;
+    let reason = never.unwrap_err().to_string();
+    assert!(reason.contains("does not read"), "{reason}");
+    assert_eq!(typed().len(), 1);
     let now = client.sessions_now().await.unwrap();
-    let live = now
-        .records()
-        .iter()
-        .filter(|it| now.state_of(it) == TerminalState::Live);
-    assert_eq!(live.count(), 1, "the shell that was started for it ended");
+    assert_eq!(now.state_of(&session), TerminalState::Live);
 }
 
 #[tokio::test]
@@ -444,7 +442,6 @@ async fn started_in(client: &Client<TestContext>, host: &Session) -> Session {
         place: Place::Free,
         name: Some(name("claude")),
         prompt: None,
-        command: None,
     };
     let session = started(client, opts).await;
     assert_eq!(session.terminal().as_str(), "kp/login/claude");

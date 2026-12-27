@@ -8,6 +8,7 @@ rust-version.workspace = true
 description = "Core library for komrade"
 
 [dependencies]
+backon = { workspace = true, features = ["tokio-sleep"] }
 chrono.workspace = true
 komrade_dirs.workspace = true
 komrade_git.workspace = true
@@ -33,7 +34,7 @@ komrade_session = { workspace = true, features = ["memory"] }
 komrade_git = { workspace = true, features = ["test-support"] }
 komrade_pty = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
-tokio = { workspace = true, features = ["macros"] }
+tokio = { workspace = true, features = ["macros", "test-util"] }
 
 [package.metadata.komrade]
 group = "komrade_sessions"

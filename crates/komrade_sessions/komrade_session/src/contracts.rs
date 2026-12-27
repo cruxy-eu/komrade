@@ -156,8 +156,6 @@ pub struct StartTerminal {
 pub enum Runs {
     /// My shell, as tmux starts it for a session I make by hand.
     Shell,
-    /// My shell, with this command typed in it. It stays when the command ends.
-    ShellWith { command: String },
     /// A command, and the terminal ends when it does.
     Command { command: String },
 }

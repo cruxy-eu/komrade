@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use komrade_kernel::{FactoryName, FolderName, Repository};
+use komrade_sessions_api::CommandLine;
 
 use crate::places::FactoryPlace;
 
@@ -29,7 +30,7 @@ pub enum SessionRuns {
     /// My shell.
     Shell,
     /// My shell, with this command typed in it.
-    Command { command: String },
+    Command { command: CommandLine },
 }
 
 /// A folder of a factory, or the factory itself.

@@ -165,7 +165,6 @@ async fn start<C: Context>(
         id: new_session_id(),
         called: Called::AfterDirectory,
         directory: made.directory,
-        command: None,
         branch: made.branch,
         prompt: made.prompt,
         source_path: made.opts.cwd,

@@ -7,6 +7,7 @@ use komrade_hq_start::{
     repeats,
 };
 use komrade_kernel::{BranchName, FactoryName, FolderName, WorkspaceAddress};
+use komrade_sessions_api::CommandLine;
 use komrade_workspaces_api::{ProposeWorkspace, StartOn, StartWorkspace};
 
 fn factory(name: &str) -> FactoryName {
@@ -577,13 +578,19 @@ fn the_next_dialog_starts_with_the_session_and_the_command_of_the_last_one() {
     let problem = window.form().problem.as_deref();
     assert!(problem.is_some_and(|it| it.contains("no command yet")));
 
+    window.type_in(Field::Command, "npm run dev\nrm notes");
+    window.press("cmd-enter");
+    assert_eq!(window.said(), [], "it is more than one line");
+    let problem = window.form().problem.as_deref();
+    assert!(problem.is_some_and(|it| it.contains("one line")));
+
     window.type_in(Field::Command, " npm run dev ");
     assert_eq!(window.form().problem, None);
     window.press("cmd-enter");
     let said = window.said();
     assert_eq!(said.first(), Some(&StartEvent::PreferencesChanged));
     let runs = SessionRuns::Command {
-        command: "npm run dev".to_owned(),
+        command: CommandLine::new("npm run dev").unwrap(),
     };
     assert!(
         matches!(&said[1..], [StartEvent::WorkspaceAsked { session, .. }] if *session == Some(runs.clone())),
@@ -707,7 +714,7 @@ fn a_session_that_did_not_start_is_started_again_and_the_workspace_is_not_made_t
         panic!("only its session is asked for: {said:?}");
     };
     assert_eq!(*workspace, address("platform/0.19/login"));
-    let command = "npm run dev".to_owned();
+    let command = CommandLine::new("npm run dev").unwrap();
     assert_eq!(*runs, SessionRuns::Command { command });
     assert_eq!(directory.to_str(), Some("/work/platform/0.19/login"));
 
@@ -733,6 +740,10 @@ fn after_any_other_failure_half_way_the_button_goes_to_the_workspace() {
             reason: reason(),
         },
         Outcome::SessionNotAnswered {
+            workspace: workspace(),
+            reason: reason(),
+        },
+        Outcome::CommandNotStarted {
             workspace: workspace(),
             reason: reason(),
         },

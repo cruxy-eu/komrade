@@ -1,6 +1,7 @@
 mod backend;
 mod session;
 mod sessions;
+mod tty;
 
 pub use backend::TmuxPtyBackend;
 pub use session::TmuxPty;

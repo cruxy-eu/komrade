@@ -1,7 +1,8 @@
 use std::fmt;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
+use exn::bail;
 use komrade_pty::{
     AliveError, AnnounceError, AttachError, KillError, Pty, PtyName, PtyWindow, RenameError,
     ScreenError, TypeError, WindowError, WindowState,
@@ -10,13 +11,24 @@ use komrade_pty::{
 use crate::client::{Client, Execute, Operations};
 use crate::{Context, TmuxError, WindowId};
 
+use super::tty::{self, Reads};
 use super::{TmuxSession, exact};
 
 /// Handle to a komrade session running as a tmux session.
 pub struct TmuxPty<C: Context> {
     name: PtyName,
     target: String,
+    /// Where a line is typed, once one was. It stays that pane, whatever I do in the session.
+    typed_in: OnceLock<Pane>,
     ctx: Arc<C>,
+}
+
+/// A pane of a session.
+struct Pane {
+    /// As `%3`, which no other pane has while the server runs.
+    id: String,
+    /// The terminal that its shell reads.
+    tty: PathBuf,
 }
 
 impl<C: Context> TmuxPty<C> {
@@ -24,6 +36,7 @@ impl<C: Context> TmuxPty<C> {
     pub(super) fn called(name: PtyName, ctx: Arc<C>) -> Self {
         Self {
             target: exact(&name),
+            typed_in: OnceLock::new(),
             name,
             ctx,
         }
@@ -34,6 +47,7 @@ impl<C: Context> TmuxPty<C> {
         Self {
             name: PtyName::new(&listed.name),
             target: listed.target(),
+            typed_in: OnceLock::new(),
             ctx,
         }
     }
@@ -45,6 +59,26 @@ impl<C: Context> TmuxPty<C> {
     /// What the active pane of its current window shows.
     pub(super) fn capture(&self) -> Result<String, TmuxError> {
         self.client().capture_pane(&self.target).execute()
+    }
+
+    /// The pane to type in: the active one of its current window when it is first asked for.
+    fn pane(&self) -> Result<&Pane, TypeError> {
+        if let Some(pane) = self.typed_in.get() {
+            return Ok(pane);
+        }
+        let said = self
+            .client()
+            .display_message("#{pane_id}\t#{pane_tty}")
+            .target(&self.target)
+            .execute()
+            .map_err(not_typed)?;
+        let (id, tty) = said.split_once('\t').ok_or_else(|| TypeError::NotTyped {
+            reason: format!("tmux does not say which pane it has: {said:?}"),
+        })?;
+        Ok(self.typed_in.get_or_init(|| Pane {
+            id: id.to_owned(),
+            tty: tty.into(),
+        }))
     }
 
     /// The tmux ids and states of this session's windows, keyed by name.
@@ -65,6 +99,12 @@ impl<C: Context> TmuxPty<C> {
             .find(|(_, w)| w.name == window)
             .map(|(id, _)| id)
             .ok_or_else(|| WindowError::NotFound(window.to_string()))
+    }
+}
+
+fn not_typed(error: impl fmt::Display) -> TypeError {
+    TypeError::NotTyped {
+        reason: error.to_string(),
     }
 }
 
@@ -140,19 +180,21 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
     }
 
     fn type_line(&self, line: &str) -> exn::Result<(), TypeError> {
-        let not_typed = |error: TmuxError| TypeError::NotTyped {
-            reason: error.to_string(),
-        };
+        let pane = self.pane()?;
+        match tty::reads(&pane.tty).map_err(not_typed)? {
+            Reads::EachKey => {}
+            Reads::WholeLines => bail!(TypeError::NotReady),
+        }
         self.client()
             .send_keys()
-            .target(&self.target)
+            .target(&pane.id)
             .literal()
             .key(&as_one_argument(line))
             .execute()
             .map_err(not_typed)?;
         self.client()
             .send_keys()
-            .target(&self.target)
+            .target(&pane.id)
             .key("Enter")
             .execute()
             .map_err(not_typed)?;
@@ -310,6 +352,7 @@ mod tests {
     use super::*;
     use crate::MockContext;
     use crate::client::test_helpers::MockBackend;
+    use crate::pty::tty::test_helpers::TestTty;
 
     fn mock_pty() -> TmuxPty<MockContext> {
         let ctx = Arc::new(MockContext::new(MockBackend::new().with_stdout("")));
@@ -351,28 +394,75 @@ mod tests {
         );
     }
 
+    /// A session whose pane is `%3` on the terminal `shell`.
+    fn pty_on(shell: &TestTty) -> TmuxPty<MockContext> {
+        let pane = format!("%3\t{}\n", shell.path().display());
+        let ctx = Arc::new(MockContext::new(MockBackend::new().with_responses(vec![
+            pane.as_str(),
+            "",
+            "",
+        ])));
+        TmuxPty::called(PtyName::new("fix-login"), ctx)
+    }
+
     #[test]
-    fn a_line_is_typed_as_it_is_and_then_enter_is_pressed() {
+    fn a_line_is_typed_as_it_is_in_its_pane_and_then_enter_is_pressed() {
         for (line, sent) in [
             ("npm run dev", "npm run dev"),
+            ("Enter", "Enter"),
             ("-v; Enter", "-v; Enter"),
             ("ls;", "ls\\;"),
             ("find . -exec ls {} \\;", "find . -exec ls {} \\\\;"),
         ] {
-            let ctx = Arc::new(MockContext::new(
-                MockBackend::new().with_responses(vec!["", ""]),
-            ));
-            let pty = TmuxPty::called(PtyName::new("fix-login"), ctx);
+            let shell = TestTty::new();
+            shell.reads_each_key();
+            let pty = pty_on(&shell);
 
             pty.type_line(line).unwrap();
 
+            let format = "#{pane_id}\t#{pane_tty}";
             assert_eq!(
                 pty.ctx.backend().all_args(),
                 vec![
-                    vec!["send-keys", "-l", "-t", "=fix-login:", "--", sent],
-                    vec!["send-keys", "-t", "=fix-login:", "Enter"],
+                    vec!["display-message", "-p", "-t", "=fix-login:", format],
+                    vec!["send-keys", "-l", "-t", "%3", "--", sent],
+                    vec!["send-keys", "-t", "%3", "Enter"],
                 ]
             );
+        }
+    }
+
+    #[test]
+    fn nothing_is_typed_until_its_shell_reads_and_then_it_is_once_in_the_same_pane() {
+        let shell = TestTty::new();
+        let pty = pty_on(&shell);
+
+        for _ in 0..2 {
+            let error = pty.type_line("npm run dev").unwrap_err();
+            assert!(matches!(*error, TypeError::NotReady), "{error}");
+        }
+        assert_eq!(pty.ctx.backend().all_args().len(), 1, "its pane is known");
+
+        shell.reads_each_key();
+        pty.type_line("npm run dev").unwrap();
+        let calls = pty.ctx.backend().all_args();
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[1][..4], ["send-keys", "-l", "-t", "%3"]);
+    }
+
+    #[test]
+    fn a_pane_that_is_gone_or_not_known_gets_nothing() {
+        for (said, reason) in [
+            ("%3\t/dev/no-such-tty\n", "no-such-tty"),
+            ("", "which pane"),
+        ] {
+            let ctx = Arc::new(MockContext::new(MockBackend::new().with_stdout(said)));
+            let pty = TmuxPty::called(PtyName::new("fix-login"), ctx);
+
+            let error = pty.type_line("npm run dev").unwrap_err().to_string();
+
+            assert!(error.contains(reason), "{error}");
+            assert_eq!(pty.ctx.backend().all_args().len(), 1);
         }
     }
 

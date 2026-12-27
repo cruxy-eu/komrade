@@ -1,7 +1,10 @@
 //! The terminal of one session, started again and shown, and the terminals that komrade did not start.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
+use backon::{ConstantBuilder, Retryable};
+use komrade_pty::{Pty, PtyBackend, TypeError};
 use komrade_session::{
     Answer, ClientName, EndShellsError as ShellsLeft, OpenShellError as ShellRefusal,
     OpenTerminalError as Refusal, Opened, OpenedShell, ReadTerminalError, Request, SessionId,
@@ -12,8 +15,13 @@ use crate::client::Context;
 use crate::client::handed::{Places, UnusableDirectory, usable};
 use crate::client::open::OpenSessionError;
 use crate::client::run::{NotAnswered, Run};
-use crate::terminals::{PtyTerminals, terminal_name};
+use crate::terminals::{NO_RUNTIME, PtyTerminals, pty_name, terminal_name};
 use crate::workspace::shell_names;
+
+/// How often it is looked whether a shell that starts reads what is typed, and for how long: the configuration of a
+/// shell may take seconds.
+const SHELL_LOOKED_AT_EVERY: Duration = Duration::from_millis(50);
+const SHELL_READS_WITHIN: Duration = Duration::from_secs(10);
 
 /// Which terminal client shows a terminal.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +55,13 @@ impl ShowIn {
 pub struct RunningSession {
     pub opened: Opened,
     pub sessions: Sessions,
+}
+
+#[derive(thiserror::Error, Debug)]
+#[error("nothing was typed in the terminal `{name}`: {reason}")]
+pub struct TypeLineError {
+    pub name: TerminalName,
+    pub reason: String,
 }
 
 #[derive(thiserror::Error, Debug)]
@@ -240,4 +255,30 @@ pub(in crate::client) async fn read_terminal<C: Context>(
     name: &TerminalName,
 ) -> Result<String, ReadTerminalError> {
     PtyTerminals::new(ctx.pty()).read(name).await
+}
+
+/// Its pane is found once, so that the line goes nowhere else while the shell starts.
+#[tracing::instrument(skip_all, fields(%name))]
+pub(in crate::client) async fn type_line<C: Context>(
+    ctx: &C,
+    name: &TerminalName,
+    line: &str,
+) -> Result<(), TypeLineError> {
+    let failed = |reason: String| TypeLineError {
+        name: name.clone(),
+        reason,
+    };
+    let backend = ctx.pty().ok_or_else(|| failed(NO_RUNTIME.to_owned()))?;
+    let pty = backend
+        .connect(&pty_name(name))
+        .map_err(|error| failed(error.to_string()))?;
+    let looks = SHELL_READS_WITHIN.div_duration_f32(SHELL_LOOKED_AT_EVERY) as usize;
+    let until_it_reads = ConstantBuilder::default()
+        .with_delay(SHELL_LOOKED_AT_EVERY)
+        .with_max_times(looks);
+    let typed = (|| async { pty.type_line(line) })
+        .retry(until_it_reads)
+        .when(|error| matches!(**error, TypeError::NotReady))
+        .await;
+    typed.map_err(|error| failed(error.to_string()))
 }

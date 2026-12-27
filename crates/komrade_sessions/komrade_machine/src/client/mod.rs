@@ -33,7 +33,9 @@ mod open;
 pub use open::{OpenMode, OpenSessionError, OpenSessionOpts, OpenSessionOutput};
 
 mod terminal;
-pub use terminal::{EndShellsError, OpenShellError, OpenTerminalError, RunningSession, ShowIn};
+pub use terminal::{
+    EndShellsError, OpenShellError, OpenTerminalError, RunningSession, ShowIn, TypeLineError,
+};
 
 mod list;
 pub use list::{ListSessionsError, ListSessionsOpts, ListSessionsOutput, SessionEntry};
@@ -421,6 +423,16 @@ impl<C: Context> Client<C> {
         name: &komrade_session::TerminalName,
     ) -> std::result::Result<String, komrade_session::ReadTerminalError> {
         terminal::read_terminal(&self.context, name).await
+    }
+
+    /// Type `line`, which is one line, in the terminal that is called `name`, and press Enter, once the shell in it
+    /// reads what is typed.
+    pub async fn type_line(
+        &self,
+        name: &komrade_session::TerminalName,
+        line: &str,
+    ) -> std::result::Result<(), TypeLineError> {
+        terminal::type_line(&self.context, name, line).await
     }
 
     /// List the sessions, the newest first, with their status checks.

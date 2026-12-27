@@ -10,9 +10,11 @@ description = "Tmux integration for komrade"
 [dependencies]
 komrade_pty.workspace = true
 exn.workspace = true
+rustix = { workspace = true, features = ["fs", "termios"] }
 serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+rustix = { workspace = true, features = ["pty"] }
 tempfile.workspace = true

@@ -446,6 +446,7 @@ One dialog starts a workspace.
   When something goes wrong after that, a [toast](#toasts) says it, and when all went well the card is there and the selection stays where I am.
 - **What is done half stays, and the dialog says what is there.**
   When the workspace is made and its session did not start, the button starts the session again, and another one goes to the workspace.
+  When the session runs and [its command](sessions.md#what-the-feature-serves) could not be typed in it, the dialog says so, and the session is there as a plain shell.
   When it is not known whether the session started, only the workspace is offered: a second try could make two.
 - **Runs on names a machine only when I choose one.**
   It is drawn once there is a second machine, with [step F3](../plan.md#f3-machines-report-and-reconcile).
@@ -502,7 +503,9 @@ The cases in which it is something else:
   A workspace that starts from a name has no such text.
 - **Agents come with [step B1](../plan.md#b1-hooks-and-status).**
   Until then a command starts one, and komrade knows nothing of what runs there.
-- **The command is not kept with the session**: one that is down starts again as a plain shell.
+- **A command is one line.**
+  The dialog refuses one with a line break or another control character in it, before it makes anything.
+- **The command is not kept with the session**: one that is down starts again as a plain shell, until [step B1](../plan.md#b1-hooks-and-status).
 - **A session in a workspace that is there needs no dialog**: the ["+" after its tabs](#the-tabs-of-a-workspace) starts it.
 
 ## The window as an image

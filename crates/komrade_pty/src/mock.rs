@@ -87,6 +87,8 @@ struct Inner {
     screens: HashMap<PtyName, String>,
     /// Why nothing can be typed in a session, when nothing can.
     not_typed: Option<String>,
+    /// How often a shell is still starting when something is to be typed in it.
+    not_ready: usize,
     /// The terminal clients that a session can be shown in by name.
     clients: HashSet<String>,
 }
@@ -163,6 +165,11 @@ impl MockPtyBackend {
     /// Have typing in any session fail with `reason`.
     pub fn fail_to_type(&self, reason: &str) {
         self.inner.lock().unwrap().not_typed = Some(reason.to_owned());
+    }
+
+    /// Have the shell of a session not read yet, the next `times` that something is to be typed in it.
+    pub fn is_not_ready(&self, times: usize) {
+        self.inner.lock().unwrap().not_ready = times;
     }
 
     /// Have no session listed or found by its name from now on, because of `reason`.
@@ -431,8 +438,15 @@ impl Pty for MockPty {
     }
 
     fn type_line(&self, line: &str) -> Result<(), TypeError> {
-        if let Some(reason) = self.inner.lock().unwrap().not_typed.clone() {
-            bail!(TypeError::NotTyped { reason });
+        {
+            let mut inner = self.inner.lock().unwrap();
+            if let Some(reason) = inner.not_typed.clone() {
+                bail!(TypeError::NotTyped { reason });
+            }
+            if let Some(left) = inner.not_ready.checked_sub(1) {
+                inner.not_ready = left;
+                bail!(TypeError::NotReady);
+            }
         }
         self.record(MockPtyCall::TypeLine {
             name: self.name.clone(),

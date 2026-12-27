@@ -4,6 +4,7 @@ use std::path::Path;
 
 use komrade_hq_shell::{Toast, ToastSubject, ToastTone};
 use komrade_kernel::{BranchName, Repository, WorkspaceAddress, WorkspaceName};
+use komrade_sessions_api::CommandLineError;
 
 use crate::menu::MenuOf;
 use crate::preferences::FirstSession;
@@ -30,8 +31,16 @@ pub(crate) const TAKES: &str = "A name, as partition metrics, or a branch, as fi
 
 /// What the command of the first session is, while there is none.
 pub(crate) const A_COMMAND: &str = "What your shell runs first, as npm run dev";
-pub(crate) const NO_COMMAND: &str =
-    "the first session has no command yet: type one, or start a plain shell";
+
+/// Why the first session does not start with what I typed as its command.
+pub(crate) fn no_command(error: &CommandLineError) -> String {
+    match error {
+        CommandLineError::Empty => {
+            "the first session has no command yet: type one, or start a plain shell".to_owned()
+        }
+        CommandLineError::HasControlCharacter { .. } => error.to_string(),
+    }
+}
 
 pub(crate) const FACTORY_IS: &str = "A factory is a directory on this machine for repositories \
      that belong together. komrade makes a workspace in it: a worktree of each repository, on a \
@@ -166,6 +175,11 @@ pub(crate) fn half_way(outcome: &Outcome) -> Option<HalfWay> {
             reason: sentence(reason),
             go_on: "Go to the workspace: its card says which sessions it has.",
         }),
+        Outcome::CommandNotStarted { workspace, reason } => Some(HalfWay {
+            title: format!("{workspace} is made, and its command was not started"),
+            reason: format!("Its session runs with a plain shell: {}", sentence(reason)),
+            go_on: "Go to the workspace, press T there to open the session, and type the command.",
+        }),
         Outcome::SessionNotShown { workspace, reason } => Some(HalfWay {
             title: format!("{workspace} is made, and its session runs"),
             reason: format!("Your terminal does not show it: {}", sentence(reason)),
@@ -192,6 +206,7 @@ pub(crate) fn toast(workspace: &WorkspaceAddress, outcome: &Outcome) -> Option<T
         Outcome::Unfinished { .. }
         | Outcome::SessionNotStarted { .. }
         | Outcome::SessionNotAnswered { .. }
+        | Outcome::CommandNotStarted { .. }
         | Outcome::SessionNotShown { .. } => {
             let said = half_way(outcome)?;
             (

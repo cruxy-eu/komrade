@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use komrade_hq_shell::{Focus, Toast, bound_to};
 use komrade_kernel::{BranchName, FactoryName, FolderName, WorkspaceAddress, WorkspaceName};
+use komrade_sessions_api::{CommandLine, CommandLineError};
 use komrade_workspaces_api::{
     BranchesToStartFrom, ListBranches, Placement, Proposal, ProposeWorkspace, StartOn,
     StartWorkspace,
@@ -149,6 +150,11 @@ pub enum Outcome {
         workspace: WorkspaceAddress,
         reason: String,
     },
+    /// The workspace is made and its session runs, and its command was not started in it.
+    CommandNotStarted {
+        workspace: WorkspaceAddress,
+        reason: String,
+    },
     /// The workspace is made and its session runs, and my terminal does not show it.
     SessionNotShown {
         workspace: WorkspaceAddress,
@@ -283,19 +289,14 @@ impl Form {
     }
 
     /// What the first session runs, or none when nobody starts.
-    fn runs(&self) -> Option<SessionRuns> {
-        match self.session {
+    fn runs(&self) -> Result<Option<SessionRuns>, CommandLineError> {
+        Ok(match self.session {
             FirstSession::Shell => Some(SessionRuns::Shell),
             FirstSession::Command => Some(SessionRuns::Command {
-                command: self.command.trim().to_owned(),
+                command: CommandLine::new(&self.command)?,
             }),
             FirstSession::None => None,
-        }
-    }
-
-    /// Whether the first session is to run a command, and it is not said which.
-    fn misses_its_command(&self) -> bool {
-        self.session == FirstSession::Command && self.command.trim().is_empty()
+        })
     }
 
     /// The branch that a new one starts from, or none for the default branch.
@@ -869,7 +870,8 @@ impl StartState {
                 ..
             }) => {
                 let (workspace, directory) = (workspace.clone(), directory.clone());
-                let runs = dialog.form.as_ref().and_then(Form::runs);
+                // It was a command when the workspace was made, and nothing was filled in since.
+                let runs = dialog.form.as_ref().and_then(|it| it.runs().ok()?);
                 let question = self.ask();
                 self.make(question, workspace.clone());
                 events.push(StartEvent::SessionAsked {
@@ -899,9 +901,10 @@ impl StartState {
                     Proposal::Open { .. } => return self.open_the_workspace(events),
                     Proposal::CheckedOutAt { .. } => return,
                 };
-                if form.misses_its_command() {
-                    return self.ask_for_the_command();
-                }
+                let session = match form.runs() {
+                    Ok(session) => session,
+                    Err(error) => return self.ask_for_the_command(&error),
+                };
                 let input = form.input.trim();
                 let prompt = match input.is_empty() {
                     true => workspace.name.to_string(),
@@ -920,7 +923,6 @@ impl StartState {
                     placement: Placement::default(),
                     first_session: None,
                 });
-                let session = form.runs();
                 self.prefer_what_is_filled_in(events);
                 let question = self.ask();
                 self.make(question, workspace);
@@ -933,12 +935,12 @@ impl StartState {
         }
     }
 
-    /// Says that there is no command yet, and goes where I type it.
-    fn ask_for_the_command(&mut self) {
+    /// Says why what I typed is no command, and goes where I type it.
+    fn ask_for_the_command(&mut self, error: &CommandLineError) {
         if let Some(dialog) = &mut self.dialog {
             dialog.menu = None;
             dialog.field = Field::Command;
-            dialog.problem = Some(words::NO_COMMAND.to_owned());
+            dialog.problem = Some(words::no_command(error));
         }
     }
 
@@ -949,8 +951,8 @@ impl StartState {
         };
         let mut preferences = self.preferences.clone();
         preferences.session = form.session;
-        if let Some(SessionRuns::Command { command }) = form.runs() {
-            preferences.command = command;
+        if let Ok(Some(SessionRuns::Command { command })) = form.runs() {
+            preferences.command = command.to_string();
         }
         match form.repositories.preferred() {
             Some(taken) => preferences.repositories.insert(form.place(), taken),
@@ -984,6 +986,7 @@ impl StartState {
                     Outcome::Unfinished { workspace, .. }
                     | Outcome::SessionNotStarted { workspace, .. }
                     | Outcome::SessionNotAnswered { workspace, .. }
+                    | Outcome::CommandNotStarted { workspace, .. }
                     | Outcome::SessionNotShown { workspace, .. },
                 ),
                 _,

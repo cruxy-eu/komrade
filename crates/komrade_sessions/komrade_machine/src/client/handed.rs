@@ -30,8 +30,6 @@ pub struct StartInDirectoryOpts {
     pub name: Option<SessionName>,
     /// What it is started for.
     pub prompt: Option<String>,
-    /// What the shell in it runs first.
-    pub command: Option<String>,
 }
 
 #[derive(thiserror::Error, Debug)]
@@ -203,7 +201,6 @@ pub(in crate::client) async fn start<C: Context>(
             name: opts.name,
         },
         directory,
-        command: opts.command,
         branch: String::new(),
         prompt: opts.prompt.unwrap_or_default(),
         source_path: None,

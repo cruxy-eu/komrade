@@ -11,7 +11,9 @@ use backon::{ExponentialBuilder, Retryable};
 use komrade_control_client::{SendError, StreamError};
 use komrade_fleet_client::FleetClient;
 use komrade_hq_start::{Outcome, Places, SessionRuns};
-use komrade_sessions_client::{OpenTerminal, Place, SessionsClient, StartSession, TerminalOf};
+use komrade_sessions_client::{
+    OpenTerminal, Place, SessionsClient, StartSession, StartSessionError, TerminalOf,
+};
 use komrade_workspaces_client::{
     BranchesToStartFrom, ListBranches, Proposal, ProposeWorkspace, StartWorkspace,
     StartWorkspaceError, WorkspaceAddress, WorkspacesClient,
@@ -144,8 +146,9 @@ impl Starting {
                 SessionRuns::Command { command } => Some(command),
             },
         };
-        let session = match self.sessions.start_session(start).await {
-            Ok(Ok(session)) => session,
+        let (id, not_typed) = match self.sessions.start_session(start).await {
+            Ok(Ok(session)) => (session.id, None),
+            Ok(Err(StartSessionError::CommandNotStarted { id, reason })) => (id, Some(reason)),
             Ok(Err(refused)) => {
                 return Outcome::SessionNotStarted {
                     workspace,
@@ -166,17 +169,19 @@ impl Starting {
             }
         };
         let open = OpenTerminal {
-            of: TerminalOf::Session { id: session.id },
+            of: TerminalOf::Session { id },
             client: None,
         };
         let not_shown = match self.sessions.open_terminal(open).await {
-            Ok(Ok(_)) => return Outcome::Made { workspace },
-            Ok(Err(refused)) => refused.to_string(),
-            Err(error) => not_answered(&error, &self.socket, "open a session"),
+            Ok(Ok(_)) => None,
+            Ok(Err(refused)) => Some(refused.to_string()),
+            Err(error) => Some(not_answered(&error, &self.socket, "open a session")),
         };
-        Outcome::SessionNotShown {
-            workspace,
-            reason: not_shown,
+        // What to do about a command that was not started opens the session too.
+        match (not_typed, not_shown) {
+            (Some(reason), _) => Outcome::CommandNotStarted { workspace, reason },
+            (None, Some(reason)) => Outcome::SessionNotShown { workspace, reason },
+            (None, None) => Outcome::Made { workspace },
         }
     }
 }
