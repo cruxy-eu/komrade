@@ -1,6 +1,7 @@
 //! The files of a change: what it does to each, as the state holds it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::sync::Arc;
 
 use komrade_hq_shell::FilePath;
@@ -63,7 +64,7 @@ impl Files {
     pub(crate) fn read(files: &[ChangedFile], unseen: Vec<UnseenLines>) -> Self {
         let diff: String = files.iter().map(|file| file.patch.as_str()).collect();
         match diff.parse() {
-            Ok(patch) => Self::Read(Arc::new(ReadFiles::of(patch, unseen))),
+            Ok(patch) => Self::Read(Arc::new(ReadFiles::of(Arc::new(patch), unseen))),
             Err(_) => Self::Unreadable,
         }
     }
@@ -72,7 +73,7 @@ impl Files {
     pub(crate) fn with_unseen(self, unseen: Vec<UnseenLines>) -> Self {
         match self {
             Self::Read(read) => {
-                let patch = Arc::unwrap_or_clone(read).patch;
+                let patch = read.patches.first().cloned().unwrap_or_default();
                 Self::Read(Arc::new(ReadFiles::of(patch, unseen)))
             }
             Self::Unreadable => Self::Unreadable,
@@ -80,11 +81,16 @@ impl Files {
     }
 }
 
-/// A change that was read, with everything about its files that stays the same until it is said again: it is
-/// worked out once, when the files arrive.
+/// A change that was read, or the changes of a workspace of several repositories, one after the other, with everything
+/// about their files that stays the same until one is said again: it is worked out once, when the files arrive.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReadFiles {
-    patch: Patch,
+    /// The patch of each change.
+    patches: Vec<Arc<Patch>>,
+    /// Which of the listed files are of each change. The ones of one change are together.
+    of_changes: Vec<Range<usize>>,
+    /// The name that the files of each change are under in the tree. The one change of a row has none.
+    names: Vec<Option<String>>,
     unseen: Vec<UnseenLines>,
     /// How many lines the change adds, over all its files.
     added: u32,
@@ -105,7 +111,9 @@ pub(crate) struct ReadFiles {
 /// One file as it is listed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Listed {
-    /// Where it is among the files of the patch.
+    /// Which patch it is in.
+    patch: usize,
+    /// Where it is among the files of that patch.
     file: usize,
     /// Where its row is in the tree.
     row: usize,
@@ -121,28 +129,21 @@ struct Listed {
 }
 
 impl ReadFiles {
-    fn of(patch: Patch, unseen: Vec<UnseenLines>) -> Self {
+    fn of(patch: Arc<Patch>, unseen: Vec<UnseenLines>) -> Self {
         let with_unseen: BTreeSet<&str> = unseen.iter().map(|lines| lines.path.as_str()).collect();
         let tree = Tree::grow(patch.files().iter().map(FilePatch::path), |at, depth| {
             let file = &patch.files()[at];
             file_view(file, depth, with_unseen.contains(file.path()))
         });
         let mut listed = Vec::new();
-        let mut by_path = BTreeMap::new();
-        let (mut added, mut removed) = (0, 0);
         for &(row, at) in tree.files() {
-            let TreeRow::File(view) = &tree.rows()[row] else {
-                continue;
-            };
             let file = &patch.files()[at];
-            added += view.added;
-            removed += view.removed;
-            by_path.entry(view.path.clone()).or_insert(listed.len());
             let rows = |layout| -> usize {
                 let hunks = file.hunks().iter();
                 hunks.map(|hunk| 1 + hunk.row_count(layout)).sum()
             };
             listed.push(Listed {
+                patch: 0,
                 file: at,
                 row,
                 lines: file.hunks().iter().map(|hunk| hunk.lines().len()).sum(),
@@ -151,6 +152,73 @@ impl ReadFiles {
                 gutter: gutter_of(file),
                 widest: widest_of(file),
             });
+        }
+        let whole = 0..listed.len();
+        Self::with(vec![patch], vec![(None, whole)], unseen, tree, listed)
+    }
+
+    /// The changes of a workspace of several repositories, one after the other: each with the name that its files are
+    /// under, and what was read of it when something was.
+    pub(crate) fn of_several(changes: &[(String, Option<Arc<ReadFiles>>)]) -> Self {
+        let mut patches = Vec::new();
+        let mut of_changes = Vec::new();
+        let mut unseen = Vec::new();
+        // Each file as its own change lists it, with the name of its repository.
+        let mut files: Vec<(&str, &FileView, Listed)> = Vec::new();
+        for (name, read) in changes {
+            let first = files.len();
+            if let Some(read) = read {
+                let patch = patches.len();
+                patches.extend(read.patches.iter().cloned());
+                unseen.extend(read.unseen.iter().map(|lines| UnseenLines {
+                    path: below(name, &lines.path),
+                    ..lines.clone()
+                }));
+                files.extend(read.listed.iter().filter_map(|listed| {
+                    let TreeRow::File(view) = &read.tree.rows()[listed.row] else {
+                        return None;
+                    };
+                    Some((name.as_str(), view, Listed { patch, ..*listed }))
+                }));
+            }
+            of_changes.push((Some(name.clone()), first..files.len()));
+        }
+        let paths = files
+            .iter()
+            .map(|(name, view, _)| (*name, view.path.as_str()));
+        let tree = Tree::grow_in_repositories(paths, |at, depth| {
+            let (name, view, _) = files[at];
+            FileView {
+                path: below(name, &view.path),
+                depth,
+                ..view.clone()
+            }
+        });
+        let listed = tree
+            .files()
+            .iter()
+            .map(|&(row, at)| Listed { row, ..files[at].2 })
+            .collect();
+        Self::with(patches, of_changes, unseen, tree, listed)
+    }
+
+    /// The files `listed` of `patches`, with what is worked out over all of them.
+    fn with(
+        patches: Vec<Arc<Patch>>,
+        changes: Vec<(Option<String>, Range<usize>)>,
+        unseen: Vec<UnseenLines>,
+        tree: Tree,
+        listed: Vec<Listed>,
+    ) -> Self {
+        let (names, of_changes) = changes.into_iter().unzip();
+        let mut by_path = BTreeMap::new();
+        let (mut added, mut removed) = (0, 0);
+        for (position, listed) in listed.iter().enumerate() {
+            if let TreeRow::File(view) = &tree.rows()[listed.row] {
+                added += view.added;
+                removed += view.removed;
+                by_path.entry(view.path.clone()).or_insert(position);
+            }
         }
         let widest_side = |side: fn(&Gutter) -> Option<u32>| {
             listed
@@ -163,7 +231,9 @@ impl ReadFiles {
             new: widest_side(|gutter| gutter.new),
         };
         Self {
-            patch,
+            patches,
+            of_changes,
+            names,
             unseen,
             added,
             removed,
@@ -173,6 +243,24 @@ impl ReadFiles {
             listed,
             by_path,
         }
+    }
+
+    /// Which of the listed files are of the change `change`, by where it is among the changes.
+    pub(crate) fn of_change(&self, change: usize) -> Range<usize> {
+        self.of_changes.get(change).cloned().unwrap_or(0..0)
+    }
+
+    /// The change that the file at `position` among the listed files is of.
+    pub(crate) fn change_of(&self, position: usize) -> usize {
+        let mut changes = self.of_changes.iter();
+        changes
+            .position(|files| files.contains(&position))
+            .unwrap_or_default()
+    }
+
+    /// How many changes these are the files of.
+    pub(crate) fn changes(&self) -> usize {
+        self.of_changes.len()
     }
 
     /// How many files the change has.
@@ -213,6 +301,51 @@ impl ReadFiles {
         self.by_path.get(path).copied()
     }
 
+    /// Where the file at `path` in the repository of the change `change` is among the listed files.
+    pub(crate) fn position_in(&self, change: usize, path: &FilePath) -> Option<usize> {
+        match self.names.get(change)? {
+            Some(name) => self.position_of(&below(name, path)),
+            None => self.position_of(path),
+        }
+    }
+
+    /// Where the file at `file` of `before` is among the files of the change `change`, or the nearest one that is still
+    /// there: of the files that its change had then, the next one, or else the one before it.
+    pub(crate) fn nearest_in(&self, change: usize, before: &Self, file: usize) -> Option<usize> {
+        let files = before.of_change(before.change_of(file));
+        let next = file..files.end;
+        let previous = (files.start..file).rev();
+        next.chain(previous)
+            .filter_map(|file| before.file(file))
+            .find_map(|listed| self.position_in(change, &listed.view.path_in_repository))
+    }
+
+    /// The change that the folder at `path` of the tree is of, and its path in the repository of that one: empty for the
+    /// folder that is the repository.
+    pub(crate) fn folder_in_repository(&self, path: &FolderPath) -> Option<(usize, FolderPath)> {
+        let holders = self.names.iter().enumerate();
+        let inside = |(change, name): (usize, &Option<String>)| {
+            let rest = match name {
+                None => path.as_str(),
+                Some(name) => match path.as_str().strip_prefix(name.as_str())? {
+                    "" => "",
+                    rest => rest.strip_prefix('/')?,
+                },
+            };
+            Some((change, FolderPath::new(rest)))
+        };
+        holders.filter_map(inside).next()
+    }
+
+    /// What the folder at `path` in the repository of the change `change` is called in the tree.
+    pub(crate) fn folder_in_tree(&self, change: usize, path: &FolderPath) -> Option<FolderPath> {
+        Some(match self.names.get(change)? {
+            None => path.clone(),
+            Some(name) if path.as_str().is_empty() => FolderPath::new(name.as_str()),
+            Some(name) => FolderPath::new(format!("{name}/{path}")),
+        })
+    }
+
     /// The file at `position` among the listed files.
     pub(crate) fn file(&self, position: usize) -> Option<ListedFile<'_>> {
         let listed = self.listed.get(position)?;
@@ -220,7 +353,7 @@ impl ReadFiles {
             return None;
         };
         Some(ListedFile {
-            patch: &self.patch.files()[listed.file],
+            patch: &self.patches[listed.patch].files()[listed.file],
             view,
             row: listed.row,
             lines: listed.lines,
@@ -306,10 +439,16 @@ fn widest_of(file: &FilePatch) -> usize {
         .unwrap_or(0)
 }
 
+/// The path of a file that is at `path` in the repository `name` of a workspace of several.
+fn below(name: &str, path: &FilePath) -> FilePath {
+    FilePath::new(format!("{name}/{path}"))
+}
+
 fn file_view(file: &FilePatch, depth: usize, unseen: bool) -> FileView {
     let name = file.path().rsplit('/').next().unwrap_or(file.path());
     FileView {
         path: FilePath::new(file.path()),
+        path_in_repository: FilePath::new(file.path()),
         name: name.to_owned(),
         depth,
         status: file.status().clone(),

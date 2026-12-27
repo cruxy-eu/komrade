@@ -2,8 +2,9 @@
 //!
 //! A selection is two points of the code, where I pressed and where I am, each a row of the code and a column of
 //! its line. A row is a row of the list that the code draws: of the diff of one file, the header of each hunk and
-//! then its rows; of every file, the rows of [`WholeDiff`]. Laying the code out anew makes other rows, so it ends
-//! the selection; scrolling, zooming and drawing only the rows in sight change none.
+//! then its rows; of every file, the rows of [`WholeDiff`]. Laying the code out another way makes other rows, so it
+//! ends the selection; scrolling, zooming and drawing only the rows in sight change none. When the files of a change
+//! arrive, it is at the rows that hold now what it was at.
 //!
 //! A selection stays on one side of the code: in two columns, the old side or the new one, as a forge does.
 //! It holds the code of its lines alone, joined by a line break: no number, no sign and no header of a hunk.
@@ -13,7 +14,7 @@ use std::ops::Range;
 use komrade_review_diff::Layout;
 
 use crate::view::{Code, CodeCell, CodeRow, DiffView};
-use crate::whole::{Part, WholeDiff};
+use crate::whole::{Part, WholeDiff, WholeRow};
 
 /// The side of the code that a point is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,6 +130,21 @@ impl Selection {
     /// The same selection, running to `head` now.
     pub(crate) fn to(self, head: CodePoint) -> Self {
         Self::new(self.anchor, head, self.gesture)
+    }
+
+    /// The same selection, with each of its rows where `row` says it is now, or none when that is nowhere.
+    pub(crate) fn moved(self, row: impl Fn(CodePoint) -> Option<usize>) -> Option<Self> {
+        let to = |point: CodePoint| {
+            Some(CodePoint {
+                row: row(point)?,
+                ..point
+            })
+        };
+        Some(Self {
+            anchor: to(self.anchor)?,
+            head: to(self.head)?,
+            ..self
+        })
     }
 
     /// The same selection, as `gesture` says it follows the mouse.
@@ -247,10 +263,53 @@ fn line_of_every_file(
     text: impl Fn(&DiffView, usize) -> Option<String>,
 ) -> Option<String> {
     let found = whole.row(row)?;
-    let Part::Line(at) = found.part else {
+    let WholeRow::File {
+        file,
+        part: Part::Line(at),
+    } = found
+    else {
         return None;
     };
-    text(&whole.lay_out(found.file)?, at)
+    text(&whole.lay_out(file)?, at)
+}
+
+/// Where the line `at` of the diff `before` of a file is in `now`, another diff of that file in the same layout: the line
+/// that is the same on `side`, and the nearest one when there is none. Nothing while `now` shows no line.
+pub(crate) fn line_from(before: &DiffView, now: &DiffView, at: usize, side: Side) -> Option<usize> {
+    // The header of a hunk is where the first line of its hunk is.
+    let (skipped, was) = before
+        .lines()
+        .skip(at)
+        .enumerate()
+        .find_map(|(skipped, row)| Some((skipped, cell_near(row?, side)?)))?;
+    let near = |(place, row): (usize, Option<&CodeRow>)| {
+        let (old_or_new, cell) = cell_near(row?, side)?;
+        (old_or_new == was.0).then(|| {
+            let is_other = cell.text != was.1.text;
+            (is_other, cell.number.abs_diff(was.1.number), place)
+        })
+    };
+    let nearest = now.lines().enumerate().filter_map(near).min();
+    let line = match nearest {
+        Some((_, _, place)) => place,
+        // The file has no line on that side any more.
+        None => now.lines().count().checked_sub(1)?.min(at),
+    };
+    let is_a_header = |place: usize| matches!(now.lines().nth(place), Some(None));
+    Some(match line.checked_sub(1) {
+        Some(header) if skipped > 0 && is_a_header(header) => header,
+        _ => line,
+    })
+}
+
+/// The line that `row` shows on `side`, or on the other one when it has none there, with the side it is on.
+fn cell_near(row: &CodeRow, side: Side) -> Option<(Side, &CodeCell)> {
+    let old = row.old.as_ref().map(|cell| (Side::Old, cell));
+    let new = row.new.as_ref().map(|cell| (Side::New, cell));
+    match side {
+        Side::Old => old.or(new),
+        Side::Unified | Side::New => new.or(old),
+    }
 }
 
 /// The columns of the word at `column` of `line`: the run of characters of the same kind around it, where a kind

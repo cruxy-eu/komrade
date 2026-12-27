@@ -1,6 +1,6 @@
 //! The state of the list: what review and the sessions said, where the selection is, and what is listed.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use chrono::TimeDelta;
 use komrade_control_api::{Revision, RunId, StreamMessage};
@@ -8,7 +8,7 @@ use komrade_hq_shell::{
     ChangeRef, Focus, Offer, Page, RowId, SelectedBy, Timestamp, Toast, ToastSubject, UnreadCounts,
     offered,
 };
-use komrade_kernel::SessionId;
+use komrade_kernel::{Repository, RepositoryCode, SessionId};
 use komrade_review_api::{Inbox, InboxChange};
 use komrade_sessions_api::{SessionList, SessionListChange};
 
@@ -44,6 +44,9 @@ pub enum InboxInput {
         row: RowId,
         outcome: AdoptionOutcome,
     },
+    /// The window came to `change`, of another repository of the selected tile. The selection goes with it, and stays
+    /// whose it is.
+    CameTo { change: ChangeRef },
 }
 
 /// Something I did in the inbox.
@@ -145,9 +148,15 @@ pub enum InboxEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedRow {
     pub row: RowId,
+    /// The tile that it is of: itself, or the workspace whose repositories have a row each.
+    pub tile: RowId,
+    /// The change of each repository of the tile that names one, in the order of the tile.
+    pub changes: Vec<ChangeRef>,
     /// The change it names, when a branch is attached to it: the repository and the branch, as review states them.
     /// What review knows of that change, its pull request among it, is what the stream of the change says.
     pub change: Option<ChangeRef>,
+    /// The code of each repository of the tile that has one, as its pull request says it.
+    pub codes: BTreeMap<Repository, RepositoryCode>,
     pub by: SelectedBy,
 }
 
@@ -264,6 +273,11 @@ impl InboxState {
                 inbox.take_sessions(message);
             }),
             InboxInput::SessionsEnded => self.held_sessions = None,
+            InboxInput::CameTo { change } => {
+                if let Some(row) = view::repository_of_the_open_tile(self, &change) {
+                    self.put_the_selection_at(Some(row));
+                }
+            }
             InboxInput::Command(command) => self.run(command, &mut events),
             InboxInput::Adoption { row, outcome } => {
                 match self.adoptions.answer(row.as_str(), outcome) {
@@ -281,6 +295,7 @@ impl InboxState {
         self.leave_a_heading_that_is_gone();
         let (view, mut selected) = view::of(self);
         self.view = view;
+        // The selected row names another change, to which I did not go. What becomes of the others changes nothing.
         if let (Some(now), Some(before)) = (&mut selected, &self.said)
             && now.row == before.row
             && now.change != before.change
@@ -646,12 +661,7 @@ impl InboxState {
                 Some(At::Row(_)) | None => {}
             },
             InboxCommand::OpenSession => {
-                let session = self
-                    .view
-                    .strip
-                    .as_ref()
-                    .and_then(|strip| strip.session.as_ref());
-                if let Some(session) = session {
+                if let Some(session) = &self.view.session {
                     events.push(InboxEvent::SessionChosen(session.id.clone()));
                 }
             }

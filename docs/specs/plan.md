@@ -125,8 +125,9 @@ Phase F waits for the clients of A6 alone, so it can start early, and its later 
 | Read and unread: the read mark, the local head and the pushed head of a change, the count of new commits, `mark-read` and `mark-unread`, the inbox followed for the head that counts, and in HQ the dots, `Unread` and `All`, and "Unread counts". | Step 17 of the first plan. |
 | The order of the list: `changed_at` on each item, the list ordered by last activity, and Display options with "Changed in", "Unread counts" and "Show". | Step 30 of the first plan. |
 | In HQ: the command palette behind `⌘K` and every key behind `?`, made from the commands that the shell and each feature state, with Display options and the worktrees that nobody adopted in it, `⌘[`, `⌘]`, `\` and `G` `I`. | H2. |
-| In HQ: the file tree nests its folders and collapses them, and `⌘1` hides it. Every file in one scroll, `⌥A`, sideways scroll and zoom. Code selected with the mouse and copied with `⌘C`. `⌘R`. | Step 3 of the first plan, and later pull requests. |
-| `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client` with one operation, now `open-terminal`, which `komrade_daemon` carries out with `komrade_machine`. They grow into the feature `sessions` in phase A. In HQ, the strip names the session of a row by its tmux session, and `T` or a click opens it. | Ahead of steps 24 and 25 of the first plan, which phase A replaces. |
+| In HQ: the files at the right side of the window, under folders that nest and collapse, which `⌥F` hides, and Changes in the whole main area, with a head for each repository of a workspace. | H3. |
+| In HQ: every file in one scroll, `⌥A`, sideways scroll and zoom. Code selected with the mouse and copied with `⌘C`. `⌘R`. | Step 3 of the first plan, and later pull requests. |
+| `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client` with one operation, now `open-terminal`, which `komrade_daemon` carries out with `komrade_machine`. They grow into the feature `sessions` in phase A. In HQ, `T` opens the session of a workspace. | Ahead of steps 24 and 25 of the first plan, which phase A replaces. |
 | A lobby with the picker when I remove the session I am in, and `komrade stop`. | After the first plan, outside it. |
 | The checks `sans-io`, `dependencies`, `crate-names`, `workspace-rules` and `ci-parity`. | Step 2 of the first plan. |
 | The list of HQ: a card for each workspace under the heading of its factory and folder, with its pull requests and its sessions, headings that are selected and collapsed, `Workspaces` and `Inbox`, and every workspace from the start. | [Step H1](#h1-the-list). |
@@ -435,7 +436,7 @@ Delivers:
 - The worktrees that nobody adopted open in it, in place of the menu at their line.
 - `⌘[`, `⌘]`, `\`, `G` `I` and the rest of [the keys](domains/hq.md#the-keys) that are about what is there.
 - The line of hints goes, and so do the buttons of refresh and Display options.
-- `T` stays "Open in my terminal" until [A7](#a7-the-terminal-in-hq), and `⌘1` the files until [H3](#h3-the-files-at-the-side).
+- `T` stays "Open in my terminal" until [A7](#a7-the-terminal-in-hq).
 
 Needs of the daemon: nothing.
 Depends on: H1.
@@ -444,7 +445,7 @@ Depends on: H1.
 
 Delivers:
 
-- The [files that changed](domains/hq.md#the-files-at-the-side), at the right side of the window, with `⌥F` in place of `⌘1`.
+- The [files that changed](domains/hq.md#the-files-at-the-side), at the right side of the window, which `⌥F` hides and shows.
 - [Changes](domains/hq.md#changes) in the whole main area, with a head for each repository, and no strip.
 - Opening a workspace marks its change read only while Changes is in sight, which it always is until A7.
 

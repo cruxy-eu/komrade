@@ -322,6 +322,7 @@ fn icon(symbol: Symbol) -> Icon {
         Symbol::Refresh => Icon::Refresh,
         Symbol::Options => Icon::Options,
         Symbol::Sidebar => Icon::Sidebar,
+        Symbol::Files => Icon::Files,
         Symbol::Columns => Icon::Columns,
     }
 }

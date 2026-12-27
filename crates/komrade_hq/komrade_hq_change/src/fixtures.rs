@@ -8,7 +8,7 @@
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_shell::{ChangeRef, FilePath};
 use komrade_review_api::{
-    ChangeContent, ChangeFiles, ChangedFile, FileStatus as WireStatus, FilesAtHead,
+    ChangeContent, ChangeFiles, ChangeSummary, ChangedFile, FileStatus as WireStatus, FilesAtHead,
 };
 use komrade_review_diff::{FileStatus, Patch};
 
@@ -172,6 +172,14 @@ pub fn changes() -> Vec<FixtureChange> {
 /// for a row of the inbox that names a branch and has no pull request.
 pub fn without_pull_request() -> ChangeMessage {
     said(ChangeFiles::NoPullRequest)
+}
+
+/// `message`, the first message of the stream of a change, with what the inbox says of that change in it.
+pub fn about(mut message: ChangeMessage, summary: ChangeSummary) -> ChangeMessage {
+    if let StreamMessage::Snapshot(snapshot) = &mut message {
+        snapshot.state.summary = summary;
+    }
+    message
 }
 
 /// The first message of the stream of a change whose diff is `patch`.

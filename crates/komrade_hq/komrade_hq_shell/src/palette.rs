@@ -48,6 +48,8 @@ pub enum Symbol {
     Options,
     /// The list at the side of the window.
     Sidebar,
+    /// The files at the other side.
+    Files,
     /// The code in two columns.
     Columns,
 }
@@ -143,6 +145,13 @@ pub enum PaletteCommand {
         id: String,
     },
     Close,
+}
+
+impl PaletteCommand {
+    /// Whether it goes on while I hold its key.
+    pub fn repeats(&self) -> bool {
+        matches!(self, Self::Next | Self::Previous)
+    }
 }
 
 /// Every key of the palette.

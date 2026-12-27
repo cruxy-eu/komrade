@@ -1,4 +1,4 @@
-//! The file tree: the files of the selected row under their folders, nested, each with the lines it gains and loses.
+//! The files at the side: the ones that changed under their folders, nested, each with a mark that says how.
 
 use std::rc::Rc;
 
@@ -9,53 +9,95 @@ use gpui::{
 use komrade_hq_theme::{Icon, Theme};
 use komrade_review_diff::FileStatus;
 
-use super::Run;
+use super::{Run, head};
+use crate::options::FileTree;
 use crate::state::ChangeCommand;
 use crate::tree::{FolderView, TreeRow};
-use crate::view::{FileView, FilesView, Fold};
+use crate::view::{ChangeView, FileView, FilesView, Fold};
 use crate::words;
 
-/// The width of the file tree of the mockup.
-pub const WIDTH: f32 = 232.;
+/// The width of the files of the page.
+pub const WIDTH: f32 = 276.;
 
-/// How far a row stands in from the start of its own row, as in the mockup.
+/// The height of a row of the page.
+const ROW: f32 = 28.;
+
+/// How far a folder at the root stands in, and how much further a row does for each folder that holds it.
 const PADDING: f32 = 8.;
+const IN_FOLDER: f32 = 15.;
 
-/// How far a row stands in from the folder that holds it: a file in a folder at the root stands in 24, as in the
-/// mockup.
-const IN_FOLDER: f32 = 16.;
+/// How far the icon of a file stands behind the chevron of a folder that is as deep.
+const PAST_THE_CHEVRON: f32 = 19.;
 
+/// The files of what `view` shows, or none of them while it shows why there are none.
 pub(super) fn files(
     scroll: &UniformListScrollHandle,
-    files: &FilesView,
+    view: &ChangeView,
+    width: f32,
     theme: &Theme,
     run: &Run,
 ) -> impl IntoElement + use<> {
+    let files = match view {
+        ChangeView::Files(files) if files.count > 0 => Some(files),
+        _ => None,
+    };
+    let count = files.map(|files| {
+        div()
+            .text_size(theme.small_size)
+            .text_color(theme.faint)
+            .child(files.count.to_string())
+    });
     let head = div()
+        .h(px(head::HEIGHT))
         .flex()
         .flex_none()
         .items_center()
-        .justify_between()
-        .pt(px(2.))
-        .pb(px(8.))
-        .px(px(8.))
-        .text_size(theme.small_size)
-        .text_color(theme.muted)
-        .child(words::files(files.count))
-        .child(lines(files.added, files.removed, theme));
-    let tree = self::tree(scroll, files, theme, run);
+        .gap(px(10.))
+        .pl(px(18.))
+        .pr(px(10.))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(5.))
+                .child("Changed")
+                .children(count),
+        )
+        .child(sum(files.map(Box::as_ref), theme))
+        .child(
+            div()
+                .flex_none()
+                .child(head::files_button(FileTree::Shown, theme, run)),
+        );
     div()
-        .w(px(WIDTH))
+        .w(px(width))
         .flex_none()
         .flex()
         .flex_col()
-        .px(px(6.))
-        .py(px(10.))
-        .border_r_1()
+        .border_l_1()
         .border_color(theme.line)
-        .text_size(px(12.5))
+        .bg(theme.panel)
         .child(head)
-        .child(tree)
+        .children(files.map(|files| tree(scroll, files, theme, run)))
+}
+
+/// The lines that the whole change gains and loses, or nothing where there is no room for both: they go to a line that is
+/// out of sight then, because half of a number reads as another one.
+fn sum(files: Option<&FilesView>, theme: &Theme) -> Div {
+    const LINE: f32 = 16.;
+    // Only what comes after something on a line goes to the next one.
+    let first = || div().w(px(0.)).h(px(LINE));
+    div()
+        .flex_1()
+        .min_w_0()
+        .h(px(LINE))
+        .line_height(px(LINE))
+        .overflow_hidden()
+        .flex()
+        .flex_wrap()
+        .child(first())
+        .children(files.map(|files| lines(files.added, files.removed, theme)))
 }
 
 /// The rows of the tree that are in sight. Only the ones on the screen are drawn, and every row is as high as every
@@ -93,6 +135,8 @@ fn tree(
     .track_scroll(scroll)
     .flex_1()
     .min_h_0()
+    .px(px(8.))
+    .pb(px(8.))
 }
 
 /// Whether a row of the tree is the one I am at: the file, or the collapsed folder that holds it.
@@ -114,18 +158,19 @@ pub(super) fn lines(added: u32, removed: u32, theme: &Theme) -> Div {
         .children((removed > 0).then(|| div().text_color(theme.red).child(words::removed(removed))))
 }
 
-fn entry(depth: usize, selection: Selection, theme: &Theme) -> Div {
+/// A row that stands in `behind` from the start of a folder that is as deep as it is.
+fn entry(depth: usize, behind: f32, selection: Selection, theme: &Theme) -> Div {
     let depth = u16::try_from(depth).unwrap_or(u16::MAX);
     div()
+        .h(px(ROW))
         .w_full()
         .flex()
         .flex_none()
         .items_center()
         .gap(px(7.))
-        .pl(px(PADDING + IN_FOLDER * f32::from(depth)))
-        .pr(px(PADDING))
-        .py(px(4.))
-        .rounded(px(5.))
+        .pl(px(PADDING + behind + IN_FOLDER * f32::from(depth)))
+        .pr(px(10.))
+        .rounded(px(6.))
         .whitespace_nowrap()
         .cursor_pointer()
         .map(|this| match selection {
@@ -146,11 +191,11 @@ fn folder(
         Fold::Expanded => Icon::ChevronDown,
         Fold::Collapsed => Icon::Chevron,
     };
-    entry(folder.depth, selection, theme)
+    entry(folder.depth, 0., selection, theme)
         .id(SharedString::from(format!("folder:{}", folder.path)))
         .text_color(match selection {
             Selection::At => theme.text,
-            Selection::Elsewhere => theme.muted,
+            Selection::Elsewhere => theme.text_2,
         })
         .on_click({
             let run = Rc::clone(run);
@@ -162,7 +207,8 @@ fn folder(
                 )
             }
         })
-        .child(chevron.in_colour(theme.muted))
+        .child(chevron.in_colour(theme.faint).size(px(12.)))
+        .child(Icon::Folder.in_colour(theme.faint).size(px(15.)))
         .child(div().min_w_0().truncate().child(folder.name.clone()))
 }
 
@@ -174,7 +220,7 @@ fn file(file: &FileView, selection: Selection, theme: &Theme, run: &Run) -> Stat
     } else {
         name
     };
-    entry(file.depth, selection, theme)
+    entry(file.depth, PAST_THE_CHEVRON, selection, theme)
         .id(SharedString::from(format!("file:{}", file.path)))
         .text_color(match selection {
             Selection::At => theme.text,
@@ -184,6 +230,7 @@ fn file(file: &FileView, selection: Selection, theme: &Theme, run: &Run) -> Stat
             let run = Rc::clone(run);
             move |_, window, cx| run(ChangeCommand::SelectFile { path: path.clone() }, window, cx)
         })
+        .child(Icon::File.in_colour(theme.faint).size(px(15.)))
         .child(name)
         .children(
             file.unseen
@@ -192,6 +239,9 @@ fn file(file: &FileView, selection: Selection, theme: &Theme, run: &Run) -> Stat
         .child(
             div()
                 .ml_auto()
-                .child(lines(file.added, file.removed, theme)),
+                .flex_none()
+                .text_size(px(11.5))
+                .text_color(theme.accent_text)
+                .child(words::file_mark(&file.status)),
         )
 }

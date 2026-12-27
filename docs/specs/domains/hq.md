@@ -39,9 +39,11 @@ komrade is built on it until he says otherwise, and [the open questions](../open
 | **Files** | The [files](#the-files-at-the-side) of the open workspace. |
 
 - **There is no strip, no title bar with text and no line of hints.**
-  What the strip said is on the card, and the number, the title and the checks of a pull request are at the top of Changes.
+  The card says what a workspace holds, and the number, the title and the checks of a pull request are at the top of [Changes](#changes), with who opened it when I did not and the branch it merges into when that is no default branch.
+  Why a pull request concerns me is said nowhere.
 - **Keys are named in the palette, in menus, in tooltips and behind `?`**, and nowhere else on the screen.
 - **The list and the files hide**, each with a key and a button, and the main area takes their room.
+- **In a narrow window the sides give way before the main area does**: first the files and then the list, down to a width in which a name can still be read.
 - **The list is as wide as I drag it.**
   Text in it is cut off when it is narrow, and never wrapped.
 
@@ -244,7 +246,7 @@ Each line is a [setting](#settings) of the app, kept in `hq.toml`, so it is the 
 | Changed in | The last day, the last week, the last month, any time | Any time | An item is listed when its `changed_at` is that recent: 24 hours, 7 days or 30 days back from now. "Any time" leaves nothing out. |
 | Unread counts | What is pushed, what is here | What is pushed | Which [head](changes.md#heads) the read state of each item is worked out against. |
 | Show | Everything, only with a pull request | Everything | Whether an item with no pull request is listed. |
-| Files at the side | Shown, hidden | Shown | Whether the [files](#the-files-at-the-side) are drawn; `⌥F` too. Today it is the file tree beside the code, and `⌘1`. |
+| Files at the side | Shown, hidden | Shown | Whether the [files](#the-files-at-the-side) are drawn; `⌥F` too. |
 | Files | One at a time, all one after the other | One at a time | Whether the code shows [every file](#every-file); `⌥A` too. |
 | Code size | 70% to 200%, in nine steps | 100% | How large the code is drawn. After the largest size comes the smallest; `⌘+`, `⌘−` and `⌘0` too. |
 
@@ -354,14 +356,25 @@ A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject
 ## Changes
 
 Changes is the diff of the open workspace, for each branch of its stack in each repository.
-Its head names the pull request, its number, its title and its checks, or the branch and what it is compared with, and has the switch between one column and two.
+Its head names the pull request, its number with the code of its repository as on the card (`w#1695`), its title and its checks, or the branch and what it is compared with, and has the switch between one column and two.
+Quietly behind the title it says who opened the pull request when I did not, and the branch it merges into unless that is `main` or `master`: review does not say which branch is the default one.
 
 - **A workspace of several repositories shows them one after the other**, each under a head of its own, and `E` goes to the next one.
+  The head above the code is the one of the repository I am at, and a repository that has no files to show says why.
+  I am at the one at the top of the code, and at the last one once I scrolled to the end, where a short one never comes to the top.
+  A repository that names no branch has no diff, and the others are shown without it.
+  With one file at a time, that head is the one of the repository of that file.
+- **The card and Changes are at the same repository.**
+  Its line on the card is marked as I scroll into it, or choose a file of it.
 - **It reads commits.**
   An edit that is not committed is in no diff: see [where a diff comes from](changes.md#where-a-diff-comes-from).
 - *Assumed*: **a change is marked read once Changes is in sight**: when I open its workspace with that tab in front, or open the tab, and the [setting](#settings) says so.
   Working in a session of the workspace reads nothing.
-  Until [A7](../plan.md#a7-the-terminal-in-hq) Changes is always in sight, so selecting a card reads its change, as today.
+  Until [A7](../plan.md#a7-the-terminal-in-hq) Changes is always in sight, so selecting a card reads its change.
+  Of several repositories, the one I am at is read, and each other one when I come to it, or when the whole of what it changes is in sight at once.
+  A repository that joins the workspace or leaves it changes nothing of that: the workspace that I chose stays chosen, and a repository that is selected by itself is not read.
+  Only a window that is in front reads: what arrived while it was behind another one stays unread, and is read when the window is in front again and I am at it, or see the whole of it.
+  New commits of a change that I read are not read by themselves, in front or not.
   The app sends `mark-read` with the commit of the head it follows the change with, or of the one head the change has.
 - **What is in the diff**, how it scrolls and how it is copied is in [files](#files).
 
@@ -371,14 +384,14 @@ The files of the open workspace are at the right side of the window, as a tree.
 Every session and every tab has them next to it.
 
 - **`Files` shows every file of its worktrees, and `Changed` only the ones that changed**, with their number.
-  A file that changed has a mark, `M` or `A`, in both.
+  A file that changed has a mark in both: `M`, `A`, or `D` for one that is gone, whose name is struck through.
 - **It opens on `Changed` when Changes is in front**, and on `Files` otherwise.
 - **A workspace of several repositories has each as a folder at the top.**
 - **A click on a file that changed goes to it in Changes**, and opens that tab when it is not there.
   A click on any other file selects it and opens nothing: HQ shows no file that did not change.
 - **It hides with `⌥F`** or with its button, and the choice is a [setting](#settings).
-- **It takes the place of the file tree beside the code.**
-  Until a daemon [lists every file](../plan.md#h7-every-file-at-the-side), it has the changed ones alone.
+  While they are hidden, the head of Changes has the button that brings them back.
+- **Until a daemon [lists every file](../plan.md#h7-every-file-at-the-side), it has the changed ones alone**, with no switch between the two.
 
 ## Places
 
@@ -516,18 +529,19 @@ I come to a file by choosing it in the tree, or by scrolling to it.
 - **The folders nest**, each under the folder that holds it, as in an editor.
   A folder that holds one folder and no file is one row with it, as on a forge: `api/src` is one row while `api` holds nothing else, and two rows once it does.
   Within a folder, its folders and files are in the order the patch first names each.
-  *Assumed*: in the tree at the side, which also has files that no patch names, folders come first and then files, each by name.
+  *Assumed*: once the tree also has [files that no patch names](../plan.md#h7-every-file-at-the-side), folders come first and then files, each by name.
 - **A folder collapses and expands** with a click on its row, and `⇧X` collapses the folder of the file I am at, or expands the collapsed folder that holds it.
-  A collapsed folder stays as I left it while I look at other changes, and is not kept when the app quits.
+  A collapsed folder stays as I left it while I look at other changes and when another repository joins the workspace, and is not kept when the app quits.
   The file I am at in a collapsed folder marks that folder.
 - **The tree follows the file I am at**: scrolling through every file expands the folders that hold the file it comes to, and the tree scrolls it into sight.
-  A folder row shows no counts, as in the mockup: its files have theirs.
+  A folder row shows no mark: its files have theirs.
+  What a file gains and loses is at its head in the code, and what the whole workspace does is above the tree.
 
 - **A lockfile or a generated file starts collapsed**, as on a forge.
   A collapsed file shows its header, with what it gains and loses, and none of its lines.
   `X` shows its lines, and so does a click where they would be; `X` again hides them.
 - **Any file can be collapsed**, with the same key.
-  A file stays as I left it while I look at other files and other changes, and when its change moves on.
+  A file stays as I left it while I look at other files and other changes, when its change moves on, and when another repository joins the workspace.
   It is not kept when the app quits.
 - **A tool wrote a file when its path says so.**
   The rule is data of `komrade_hq_change`, `GENERATED`: the name of a lockfile in any folder, such as `Cargo.lock`, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml` and `go.sum`, and the end of a name that a tool emits, such as `.min.js`, `.js.map` and `.pb.go`.
@@ -551,7 +565,8 @@ I come to a file by choosing it in the tree, or by scrolling to it.
   In two columns a selection stays on the side it started on, old or new, as on a forge, and `⌘A` selects the new side.
   Among every file a selection runs over as many files as I drag it over, and their heads and the notes of collapsed files add nothing.
   The selection is the state's: from a row and a column to another, so a row scrolled out of sight stays selected and is copied, and scrolling sideways or zooming keeps it.
-  Anything that lays the code out anew ends it: another file alone, another layout, a file collapsed or expanded.
+  Anything that lays the code out another way ends it: another file alone, another layout, a file collapsed or expanded.
+  A push does not: the selection stays on its lines, or on the nearest ones when its file is another one now, and ends when its file is gone.
   It is drawn behind the code in the token `selected_code`.
   `--select 3:4..12:10`, or `old:3:4..12:10` in two columns, selects the code before the window is drawn into an image.
 - **The window does no more work than what I look at asks for.**
@@ -571,7 +586,10 @@ The choice is a [setting](#settings), kept in `hq.toml`.
   A click on a head shows its lines or hides them.
 - **A file that shows no lines says why** in one line under its head: it is collapsed, it is no text, or no line of it changed.
   A lockfile or a generated file starts collapsed here too, and `X` or a click shows its lines.
-- **A click in the tree scrolls to the head of a file**, and the tree follows the file at the top as I scroll.
+- **The code stays where I read it when a change moves on**, mine or that of another repository.
+  The line at the top stays at the top, or the nearest one when its file is another one now; when the file is gone, the next file of its change comes there.
+  The files at the head before stay until the commits of the new one are there.
+- **A click in the tree scrolls to the head of a file**, and the tree follows the file at the top as I scroll, or the last file once I am at the end.
   `X` shows or hides the lines of the file at the top, and the code scrolls to its head; a click on a head further down leaves the scroll where it is.
 - **Unified and split both work**, and so does split when the code is wide enough.
 - **It stays smooth on a pull request of 1,000 files and 100,000 changed lines.**
@@ -583,16 +601,15 @@ The choice is a [setting](#settings), kept in `hq.toml`.
 
 ## The session of a change
 
-Today the strip names the session of the selected card as tmux and the session picker name it, `widgets/one` or `gmq/main`, and never by its ID.
-A daemon that says no name has the ID shown instead.
+A card has a line for each session of its workspace.
 
-- **Today `T` or a click on it opens that session in my terminal.**
+- **Today `T` opens the session of the selected card in my terminal.**
   The app asks the [sessions](../architecture/control-plane.md#sessions) of the daemon to open it, and the daemon opens it as `komrade session open` does: the terminal that shows tmux switches to it, and `[terminal] focus` of my config brings that terminal to the front.
   A session whose tmux session is gone is started again in its worktree first.
 - **A card without a session opens nothing.**
 - **Opening is not undone**: it changes nothing that the app holds.
 - **From [step A7](../plan.md#a7-the-terminal-in-hq), a session runs in HQ.**
-  `T` goes to its [tab](#the-tabs-of-a-workspace), and the strip is gone.
+  `T` goes to its [tab](#the-tabs-of-a-workspace).
   "Open in my terminal" does what `T` does today, from the palette and from the menu of a session.
 
 ## Panels
@@ -603,7 +620,7 @@ Each one toggles with a key.
 | Panel | Key |
 |---|---|
 | The list | `\` |
-| The files | `⌥F`. Today `⌘1` hides the file tree, and the target gives that key to a tab. |
+| The files | `⌥F` |
 | Overview | `I`, with [step 21](../plan.md#21-the-overview-of-a-pull-request) |
 
 - **A setting decides the default, a key overrides it on the spot.**
@@ -722,12 +739,15 @@ The bindings are fixed in the first version.
   `P` is free.
 - **A key is the character that it types**, wherever a keyboard has it: `\` is behind `⌥` on a French and a German one, and so are `⌘[` and `⌘]`.
   A digit with `⌘` is the key at its place in the row of digits, also where that row types the digits with `⇧`.
+- **A key that I hold goes on only when its command goes one further**, as `J`, `⌘]` and `↓` do.
+  `↵` never does, wherever the keys are.
+  Any other command runs once, and the key does nothing more until I press it again.
 - *Assumed*: **`G` waits a little more than a second for the `I` after it.**
 - **`T` does not open my terminal any more**, from [step A7](../plan.md#a7-the-terminal-in-hq) on.
   "Open in my terminal" is a command of the palette and of the [menu of a session](#the-tabs-of-a-workspace), and has no key then.
   Until A7 it has `T`.
 - **A key comes with what it is about.**
-  Until there are tabs, `⌘1` hides and shows the files, and the keys of tabs, panes and the dialog do nothing.
+  Until there are tabs, panes and the dialog, their keys do nothing.
   `?` and the palette list only what the app can do.
 
 These come with what they are about, and are not on the main screen yet:

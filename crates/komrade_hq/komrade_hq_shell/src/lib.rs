@@ -34,7 +34,7 @@
 //!
 //! let streams = [Stream::Inbox, Stream::Sessions];
 //! assert_eq!(effects, streams.map(ShellEffect::Follow));
-//! assert_eq!(shell.connection(Stream::Inbox), Connection::Connecting);
+//! assert_eq!(shell.connection(&Stream::Inbox), Connection::Connecting);
 //! ```
 
 mod commands;
@@ -45,7 +45,9 @@ mod shell;
 mod toasts;
 pub mod words;
 
-pub use commands::{Group, KeyLine, Kind, Named, command_for, is_a_first_key, key_lines, offered};
+pub use commands::{
+    Group, KeyLine, Kind, Named, command_for, is_a_first_key, key_lines, offered, repeats,
+};
 pub use keymap::{Binding, Focus, bound_to};
 pub use names::{ChangeRef, FilePath, PullRequestRef, RowId};
 pub use palette::{

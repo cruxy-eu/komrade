@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use komrade_hq_shell::{RowId, Timestamp};
+use komrade_hq_shell::{ChangeRef, RowId, Timestamp};
 use komrade_kernel::SessionId;
-use komrade_review_api::{Adoption, Checks, Concern, Group, ReadState, Row, Source};
+use komrade_review_api::{Adoption, Checks, Group, ReadState, Row, Source};
 use komrade_sessions_api::{Session, TerminalState};
 
 use crate::adopting::Adoptions;
@@ -16,14 +16,16 @@ use crate::arrange::{
 use crate::state::{InboxState, LEFT_OUT, SelectedRow};
 use crate::tiles::{self, Tile, Under};
 
-/// The list as the window shows it, and the selected row above the code.
+/// The list as the window shows it, and what it says of the selected row.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InboxView {
     /// Where the selection is, from the list down: `Workspaces`, the title of its group, the folders it is in, and
     /// what its tile is called.
     pub crumbs: Vec<String>,
-    /// The selected row on one line, or nothing while no row is selected.
-    pub strip: Option<Strip>,
+    /// The session of the selected row, which `T` opens.
+    pub session: Option<SessionView>,
+    /// How many repositories the selected tile has to go through. One that is the row of the one it has counts none.
+    pub repositories: usize,
     pub filter: Filter,
     /// How many items need me, with the search and Display options as they are. `Inbox` lists them, and the selected
     /// one.
@@ -271,71 +273,12 @@ pub enum ChecksMark {
     NoChecks,
 }
 
-/// The checks of a pull request, counted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ChecksView {
-    pub mark: ChecksMark,
-    pub passed: u32,
-    pub total: u32,
-}
-
-/// A branch, and the one it is compared with.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BranchView {
-    pub branch: String,
-    pub base: Option<String>,
-}
-
-/// The place of a branch in its stack: `1` of `4` is the branch nearest to the trunk.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StackView {
-    pub position: u32,
-    pub size: u32,
-}
-
 /// A session of a row, which a click or `T` opens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionView {
     pub id: SessionId,
     /// The name of its tmux session, or its ID when its source said none.
     pub name: String,
-}
-
-/// One repository of the selected tile, in the strip.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StripChoice {
-    /// What a click on it selects.
-    pub row: RowId,
-    /// How its pull request is called, `kp#13`, or the name of the repository when it has none.
-    pub label: String,
-    pub opened: bool,
-}
-
-/// Everything about the selected row on one line.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Strip {
-    pub icon: RowIcon,
-    /// The repositories of its tile, when that has several, to choose from: what is in the place of its number then.
-    pub switch: Vec<StripChoice>,
-    /// How its pull request is called: `kp#13`, or `#13` when its repository has no code.
-    pub number: Option<String>,
-    /// The title of its pull request, or what the row is called alone when it has none.
-    pub title: String,
-    /// What the row is called alone, when neither `title` nor the place of the selection says it.
-    pub full_title: Option<String>,
-    pub checks: Option<ChecksView>,
-    pub draft: bool,
-    /// Why its pull request concerns me.
-    pub concern: Option<Concern>,
-    /// The login that opened its pull request.
-    pub author: Option<String>,
-    pub branch: Option<BranchView>,
-    /// The place of its branch in its stack.
-    pub stack: Option<StackView>,
-    pub session: Option<SessionView>,
-    /// The path of its worktree.
-    pub worktree: Option<String>,
-    pub badges: Vec<String>,
 }
 
 /// What the window shows of `inbox`, and its selected row as the rest of the app knows it.
@@ -383,7 +326,8 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
     let open = open.filter(|tile| !tiles::has_no_workspace(tile.row));
     let view = InboxView {
         crumbs: crumbs(selected.as_ref()),
-        strip: selected.as_ref().map(strip),
+        session: selected.as_ref().and_then(session),
+        repositories: selected.as_ref().map_or(0, |it| it.tile.repositories.len()),
         filter: inbox.filter(),
         need_me: arranged.need_me,
         all: arranged.all,
@@ -403,9 +347,23 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
         sources: inbox.inbox().sources.clone(),
         sessions_in_no_row: inbox.sessions_in_no_row(),
     };
-    let selected = selected.map(|Selected { row, .. }| SelectedRow {
+    let selected = selected.map(|Selected { row, tile, .. }| SelectedRow {
         row: RowId::new(&row.id),
+        tile: RowId::new(&tile.row.id),
+        changes: tile
+            .opens()
+            .iter()
+            .filter_map(|row| row.change_ref())
+            .collect(),
         change: row.change_ref(),
+        codes: tile
+            .opens()
+            .iter()
+            .filter_map(|row| {
+                let code = row.pull_request()?.code.clone()?;
+                Some((row.change_ref()?.repository, code))
+            })
+            .collect(),
         by: inbox.selected_by(),
     });
     (view, selected)
@@ -759,59 +717,33 @@ pub(crate) fn mark(checks: Checks) -> ChecksMark {
     }
 }
 
-/// The checks as one mark and a count, or nothing for a pull request that has no check.
-fn checks(checks: Checks) -> Option<ChecksView> {
-    let total = checks.passed + checks.failed + checks.running;
-    (total > 0).then(|| ChecksView {
-        mark: mark(checks),
-        passed: checks.passed,
-        total,
+/// The session of the selected row, or the one of its tile.
+fn session(selected: &Selected<'_>) -> Option<SessionView> {
+    let session = selected.row.session();
+    let (id, name) = session.or_else(|| selected.tile.row.session())?;
+    Some(SessionView {
+        id: id.clone(),
+        name: name.map_or_else(|| id.to_string(), str::to_owned),
     })
 }
 
-fn strip(selected: &Selected<'_>) -> Strip {
-    let Selected {
-        group, tile, row, ..
-    } = selected;
-    let pull_request = row.pull_request();
-    let full_title = row.full_title.clone();
-    let choice = |it: &&Row| StripChoice {
-        row: RowId::new(&it.id),
-        label: match it.pull_request() {
-            Some(pull_request) => arrange::reference(pull_request),
-            None => it.title.clone(),
-        },
-        opened: it.id == row.id,
-    };
-    let of_the_tile = (tile.row.id != row.id).then_some(tile.row);
-    let session = row.session().or_else(|| tile.row.session());
-    let badges = of_the_tile.into_iter().chain([*row]);
-    Strip {
-        icon: icon(row),
-        switch: tile.repositories.iter().map(choice).collect(),
-        number: pull_request.map(arrange::reference),
-        title: match pull_request {
-            Some(pull_request) => pull_request.title.clone(),
-            None => full_title.clone().unwrap_or_else(|| row.title.clone()),
-        },
-        full_title: full_title
-            .filter(|_| pull_request.is_some() && tiles::below_the_group(group, row).is_none()),
-        checks: pull_request.and_then(|pull_request| checks(pull_request.checks)),
-        draft: pull_request.is_some_and(|pull_request| pull_request.draft),
-        concern: pull_request.and_then(|pull_request| pull_request.concern),
-        author: pull_request.map(|pull_request| pull_request.author.clone()),
-        branch: row.branch().map(|(branch, base)| BranchView {
-            branch: branch.to_owned(),
-            base: base.map(str::to_owned),
-        }),
-        stack: row
-            .stack()
-            .map(|(position, size)| StackView { position, size }),
-        session: session.map(|(id, name)| SessionView {
-            id: id.clone(),
-            name: name.map_or_else(|| id.to_string(), str::to_owned),
-        }),
-        worktree: row.worktree().map(str::to_owned),
-        badges: badges.flat_map(|row| row.badges.clone()).collect(),
-    }
+/// The row of the open tile, the one of a repository, that names `change`.
+pub(crate) fn repository_of_the_open_tile(
+    inbox: &InboxState,
+    change: &ChangeRef,
+) -> Option<String> {
+    let selected = inbox.selected()?;
+    let mut items = inbox
+        .apart()
+        .inbox
+        .groups
+        .iter()
+        .flat_map(|group| &group.rows);
+    let tile = items.find_map(|item| {
+        let mut tiles = tiles::of_item(item).into_iter();
+        tiles.find(|tile| tile.opened(selected).is_some())
+    })?;
+    let mut opens = tile.opens().iter();
+    let row = opens.find(|row| row.change_ref().as_ref() == Some(change))?;
+    Some(row.id.clone())
 }

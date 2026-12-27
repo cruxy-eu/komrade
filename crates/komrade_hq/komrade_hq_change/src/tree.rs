@@ -3,6 +3,7 @@
 //!
 //! A folder that holds one folder and no file is one row with that folder, as on a forge: `api/src` is one row while
 //! `api` holds nothing else.
+//! A tree of several repositories has each as a folder at its root, which is a row of its own whatever it holds.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -123,20 +124,23 @@ impl<'a> Growing<'a> {
     fn add(&mut self, at: usize, path: &'a str) {
         match path.split_once('/') {
             None => self.held.push(Held::File(at)),
-            Some((name, rest)) => {
-                let index = match self.by_name.get(name) {
-                    Some(&index) => index,
-                    None => {
-                        let index = self.folders.len();
-                        self.folders.push((name, Growing::default()));
-                        self.by_name.insert(name, index);
-                        self.held.push(Held::Folder(index));
-                        index
-                    }
-                };
-                self.folders[index].1.add(at, rest);
-            }
+            Some((name, rest)) => self.folder(name).add(at, rest),
         }
+    }
+
+    /// The folder `name` of this one, which it holds from now on.
+    fn folder(&mut self, name: &'a str) -> &mut Growing<'a> {
+        let index = match self.by_name.get(name) {
+            Some(&index) => index,
+            None => {
+                let index = self.folders.len();
+                self.folders.push((name, Growing::default()));
+                self.by_name.insert(name, index);
+                self.held.push(Held::Folder(index));
+                index
+            }
+        };
+        &mut self.folders[index].1
     }
 
     /// The folder it holds alone, when it holds one folder and no file.
@@ -148,8 +152,17 @@ impl<'a> Growing<'a> {
     }
 }
 
+/// What the folders at the root of a tree are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Roots {
+    Folders,
+    /// The repositories of a workspace of several.
+    Repositories,
+}
+
 /// Where the rows of a tree go as it is laid out.
 struct Laying<F> {
+    roots: Roots,
     rows: Vec<TreeRow>,
     holders: Vec<Option<usize>>,
     folders: BTreeMap<FolderPath, usize>,
@@ -170,7 +183,9 @@ impl<F: FnMut(usize, usize) -> FileView> Laying<F> {
                     let (name, inner) = &folder.folders[index];
                     let mut inner = inner;
                     let mut name = (*name).to_owned();
-                    while let Some((next, only)) = inner.only_folder() {
+                    let is_a_repository = depth == 0 && self.roots == Roots::Repositories;
+                    while let Some((next, only)) = inner.only_folder().filter(|_| !is_a_repository)
+                    {
                         name.push('/');
                         name.push_str(next);
                         inner = only;
@@ -212,14 +227,32 @@ impl Tree {
         for (at, path) in paths.into_iter().enumerate() {
             root.add(at, path);
         }
+        Self::laid(&root, Roots::Folders, file)
+    }
+
+    /// The same of several repositories, each path with the name of its repository: a repository is a folder at the
+    /// root, and the paths of its files start with its name.
+    pub(crate) fn grow_in_repositories<'a>(
+        paths: impl IntoIterator<Item = (&'a str, &'a str)>,
+        file: impl FnMut(usize, usize) -> FileView,
+    ) -> Self {
+        let mut root = Growing::default();
+        for (at, (repository, path)) in paths.into_iter().enumerate() {
+            root.folder(repository).add(at, path);
+        }
+        Self::laid(&root, Roots::Repositories, file)
+    }
+
+    fn laid(root: &Growing<'_>, roots: Roots, file: impl FnMut(usize, usize) -> FileView) -> Self {
         let mut laying = Laying {
+            roots,
             rows: Vec::new(),
             holders: Vec::new(),
             folders: BTreeMap::new(),
             files: Vec::new(),
             file,
         };
-        laying.lay(&root, "", None, 0);
+        laying.lay(root, "", None, 0);
         Self {
             rows: laying.rows.into(),
             holders: laying.holders,
@@ -291,6 +324,7 @@ mod tests {
     fn tree(paths: &[&str]) -> Tree {
         Tree::grow(paths.iter().copied(), |at, depth| FileView {
             path: FilePath::new(paths[at]),
+            path_in_repository: FilePath::new(paths[at]),
             name: paths[at].rsplit('/').next().unwrap_or_default().to_owned(),
             depth,
             status: FileStatus::Modified,
@@ -371,6 +405,41 @@ mod tests {
             drawn(&with_a_file.view(&BTreeSet::new())),
             ["0 v a/", "1 v b/c/", "2 one.rs", "1 two.rs"]
         );
+    }
+
+    #[test]
+    fn a_repository_is_a_folder_of_its_own_at_the_root_whatever_it_holds() {
+        let paths = [
+            ("api", "src/v1/one.rs"),
+            ("api", "src/v1/two.rs"),
+            ("web", "a.ts"),
+        ];
+        let tree = Tree::grow_in_repositories(paths, |at, depth| {
+            let (repository, path) = paths[at];
+            FileView {
+                path: FilePath::new(format!("{repository}/{path}")),
+                path_in_repository: FilePath::new(path),
+                name: path.rsplit('/').next().unwrap_or_default().to_owned(),
+                depth,
+                status: FileStatus::Modified,
+                added: 0,
+                removed: 0,
+                unseen: false,
+                generated: false,
+            }
+        });
+        assert_eq!(
+            drawn(&tree.view(&BTreeSet::new())),
+            [
+                "0 v api/",
+                "1 v src/v1/",
+                "2 one.rs",
+                "2 two.rs",
+                "0 v web/",
+                "1 a.ts",
+            ]
+        );
+        assert!(tree.has(&FolderPath::new("api/src/v1")));
     }
 
     #[test]

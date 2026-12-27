@@ -3,13 +3,14 @@
 
 use std::sync::Arc;
 
-use komrade_hq_shell::{FilePath, RowId};
-use komrade_review_api::FetchFailure;
+use komrade_hq_shell::{ChangeRef, FilePath, RowId};
+use komrade_kernel::RepositoryCode;
+use komrade_review_api::{ChangeSummary, Checks, Concern, FetchFailure};
 use komrade_review_diff::{Cell, FileStatus, Hunk, Layout, LineKind, LineRange};
 
 use crate::files::{ListedFile, UnseenLines};
 use crate::options::ChangeOptions;
-use crate::selection::Selection;
+use crate::selection::{self, CodePoint, Selection};
 use crate::tree::TreeView;
 use crate::whole::WholeDiff;
 
@@ -34,11 +35,126 @@ pub enum ChangeView {
     Files(Box<FilesView>),
 }
 
+/// Why a change shows no files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Missing {
+    /// Review said nothing of the change yet.
+    NotSaid,
+    /// No forge knows a pull request of it.
+    NoPullRequest,
+    /// Its commits are on their way.
+    Fetching,
+    /// Its commits cannot be fetched, and why.
+    Unavailable(FetchFailure),
+    /// What review said of it is no patch.
+    Unreadable,
+}
+
+impl From<Missing> for ChangeView {
+    fn from(missing: Missing) -> Self {
+        match missing {
+            Missing::NotSaid => Self::Waiting,
+            Missing::NoPullRequest => Self::NoPullRequest,
+            Missing::Fetching => Self::Fetching,
+            Missing::Unavailable(why) => Self::Unavailable(why),
+            Missing::Unreadable => Self::Unreadable,
+        }
+    }
+}
+
+/// What heads a change in Changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeHead {
+    pub change: ChangeRef,
+    /// What its repository is called, when the workspace has several.
+    pub repository: Option<String>,
+    /// The code of its repository, when a factory gives it one: `w`, which makes its pull request `w#12`.
+    pub code: Option<RepositoryCode>,
+    pub about: About,
+}
+
+/// What review says of a change next to its files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum About {
+    /// Nothing yet.
+    NotSaid,
+    /// It has no pull request, and is compared with `base`, when review knows one.
+    NoPullRequest { base: Option<String> },
+    PullRequest {
+        number: u64,
+        title: String,
+        draft: bool,
+        /// Who opened it, when I did not.
+        author: Option<String>,
+        /// The branch it merges into, when that is none of [`DEFAULT_BRANCHES`].
+        base: Option<String>,
+        /// How its checks stand, when it has some.
+        checks: Option<ChecksMark>,
+    },
+}
+
+/// What the default branch of a repository is called. Review does not say which one it is, and nearly every pull request
+/// merges into it, so a base of one of these names is not said.
+pub const DEFAULT_BRANCHES: [&str; 2] = ["main", "master"];
+
+impl From<&ChangeSummary> for About {
+    fn from(summary: &ChangeSummary) -> Self {
+        match &summary.pull_request {
+            Some(pull_request) => Self::PullRequest {
+                number: pull_request.number,
+                title: pull_request.title.clone(),
+                draft: pull_request.draft,
+                author: (pull_request.concern != Some(Concern::OpenedByMe))
+                    .then(|| pull_request.author.clone()),
+                base: summary
+                    .base
+                    .clone()
+                    .filter(|base| !DEFAULT_BRANCHES.contains(&base.as_str())),
+                checks: ChecksMark::of(pull_request.checks),
+            },
+            None => Self::NoPullRequest {
+                base: summary.base.clone(),
+            },
+        }
+    }
+}
+
+/// How the checks of a pull request stand as one: failed when one is, and passed when all are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChecksMark {
+    Passed,
+    Running,
+    Failed,
+}
+
+impl ChecksMark {
+    fn of(checks: Checks) -> Option<Self> {
+        match checks {
+            Checks { failed: 1.., .. } => Some(Self::Failed),
+            Checks { running: 1.., .. } => Some(Self::Running),
+            Checks { passed: 1.., .. } => Some(Self::Passed),
+            _ => None,
+        }
+    }
+}
+
+/// One change of a workspace of several repositories.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangePart {
+    pub head: ChangeHead,
+    /// Why it shows no files, when it shows none.
+    pub missing: Option<Missing>,
+}
+
 /// The files of the shown row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FilesView {
     /// The row whose change this is.
     pub row: RowId,
+    /// The change I am at.
+    pub change: Option<ChangeRef>,
+    /// Each change of a workspace of several repositories, one after the other. Empty for a row that names one.
+    pub parts: Arc<[ChangePart]>,
     /// How many files the change has.
     pub count: usize,
     /// How many lines the change adds, over all its files.
@@ -47,7 +163,7 @@ pub struct FilesView {
     pub removed: u32,
     /// The folders and their files, nested, and the ones that no collapsed folder holds.
     pub tree: TreeView,
-    /// Whether the tree is drawn beside the code, and which files the code shows.
+    /// Whether the files are drawn at the side, and which of them the code shows.
     pub options: ChangeOptions,
     /// Where the file I am at is among the rows of the tree. A change with no file has none.
     pub at: Option<usize>,
@@ -55,7 +171,7 @@ pub struct FilesView {
     pub code: Code,
     /// How many columns of its font the code is scrolled sideways: its lines are never wrapped.
     pub sideways: u32,
-    /// What I selected of the code. Laying the code out anew ends it.
+    /// What I selected of the code. Laying the code out another way ends it.
     pub selection: Option<Selection>,
 }
 
@@ -87,12 +203,28 @@ impl Code {
         }
     }
 
+    /// The row that holds now what `point` of `before` was at, or the nearest line of that file. Nothing when the file is
+    /// not there any more.
+    pub(crate) fn row_from(&self, before: &Self, point: CodePoint) -> Option<usize> {
+        match (self, before) {
+            (Self::Whole(now), Self::Whole(before)) => now
+                .has_the_file_of(before, point.row)
+                .then(|| now.row_from(before, point.row, point.side)),
+            (Self::File(now), Self::File(before))
+                if now.head.path_in_repository == before.head.path_in_repository =>
+            {
+                selection::line_from(before, now, point.row, point.side)
+            }
+            _ => None,
+        }
+    }
+
     /// The head of the file I am at.
     pub fn head(&self) -> Option<FileHead> {
         match self {
             Self::NoFile => None,
             Self::File(diff) => Some(diff.head.clone()),
-            Self::Whole(whole) => whole.head(whole.at()),
+            Self::Whole(whole) => whole.head(whole.at()?),
         }
     }
 }
@@ -100,7 +232,10 @@ impl Code {
 /// One file of the tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileView {
+    /// What names it in the tree. In a workspace of several repositories it starts with the name of its repository.
     pub path: FilePath,
+    /// Its path in its repository.
+    pub path_in_repository: FilePath,
     /// Its name in its folder.
     pub name: String,
     /// How many folders hold it. A file at the root is held by none.
@@ -140,7 +275,10 @@ impl DiffView {
 /// What heads the diff of one file: what the change does to it, and how its lines are shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileHead {
+    /// What names it in the tree.
     pub path: FilePath,
+    /// Its path in its repository.
+    pub path_in_repository: FilePath,
     pub status: FileStatus,
     pub added: u32,
     pub removed: u32,
@@ -273,6 +411,7 @@ pub struct CodeCell {
 pub(crate) fn file_head(file: ListedFile<'_>, fold: Fold) -> FileHead {
     FileHead {
         path: file.view.path.clone(),
+        path_in_repository: file.view.path_in_repository.clone(),
         status: file.view.status.clone(),
         added: file.view.added,
         removed: file.view.removed,

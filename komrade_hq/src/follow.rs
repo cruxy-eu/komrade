@@ -1,10 +1,11 @@
 //! The tasks that do what the state asks of the daemon: they follow the inbox for the head that counts, the sessions
-//! and the stream of the change that the window looks at, send the operations of review, ask the sessions to open one, and ask
+//! and the stream of each change that the window looks at, send the operations of review, ask the sessions to open one, and ask
 //! the workspaces to adopt a worktree.
 //!
 //! They run on a Tokio runtime of their own thread, because the control plane's client speaks on Tokio and the
 //! window runs on gpui. Two channels join the two: effects go in, and inputs come out, each with its moment.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -130,7 +131,7 @@ fn clients(configuration: &FollowConfiguration) -> exn::Result<Clients, ControlC
 }
 
 /// Does every effect that comes in, until the window lets go of its end.
-/// The inbox is followed by one stream at a time, and so are the sessions and the change that the window looks at.
+/// The inbox is followed by one stream at a time, and so are the sessions and each change that the window looks at.
 async fn serve(
     Clients {
         review,
@@ -143,22 +144,32 @@ async fn serve(
 ) {
     let mut following: Option<JoinHandle<()>> = None;
     let mut following_sessions: Option<JoinHandle<()>> = None;
-    let mut looking: Option<JoinHandle<()>> = None;
+    let mut looking: HashMap<Looked, JoinHandle<()>> = HashMap::new();
     while let Some(effect) = asked.recv().await {
         match effect {
-            Effect::LookAt { change, unread } => {
-                // Letting go of the stream ends it: that is how review learns that the window looks elsewhere.
-                if let Some(stream) = looking.take() {
-                    stream.abort();
-                }
-                looking = change.map(|change| {
-                    tokio::spawn(follow_change(
-                        review.clone(),
-                        configuration.clone(),
-                        Looked { change, unread },
-                        arrived.clone(),
-                    ))
+            Effect::LookAt { changes, unread } => {
+                let looked: HashSet<Looked> = changes
+                    .into_iter()
+                    .map(|change| Looked { change, unread })
+                    .collect();
+                // Letting go of a stream ends it: that is how review learns that the window looks elsewhere.
+                looking.retain(|change, stream| {
+                    let stays = looked.contains(change) && !stream.is_finished();
+                    if !stays {
+                        stream.abort();
+                    }
+                    stays
                 });
+                for change in looked {
+                    looking.entry(change).or_insert_with_key(|change| {
+                        tokio::spawn(follow_change(
+                            review.clone(),
+                            configuration.clone(),
+                            change.clone(),
+                            arrived.clone(),
+                        ))
+                    });
+                }
             }
             Effect::Follow { unread } => {
                 if let Some(stream) = following.take() {
@@ -274,10 +285,8 @@ async fn serve(
             }
         }
     }
-    for stream in [following, following_sessions, looking]
-        .into_iter()
-        .flatten()
-    {
+    let one_each = [following, following_sessions].into_iter().flatten();
+    for stream in one_each.chain(looking.into_values()) {
         stream.abort();
     }
 }
@@ -316,6 +325,7 @@ fn not_answered(error: &SendError, socket: &Path) -> String {
 }
 
 /// A change that the window looks at, with the head that counts as unread.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Looked {
     change: ChangeRef,
     unread: UnreadCounts,

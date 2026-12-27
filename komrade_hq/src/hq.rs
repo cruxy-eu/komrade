@@ -5,9 +5,11 @@
 //! says happened to the inputs of the others, in [`route`].
 //! It decides nothing else: what a feature does with an input is the feature's.
 
+use std::collections::BTreeMap;
+
 use komrade_hq_change::{
-    ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, ChangeView, Subject,
-    UnseenLines,
+    Attention, ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMessage, ChangeState,
+    ChangeView, FileTree, Subject, UnseenLines,
 };
 use komrade_hq_inbox::{
     AdoptionOutcome, InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView,
@@ -17,7 +19,7 @@ use komrade_hq_shell::{
     ChangeRef, Connection, Focus, KeyLine, Offer, Over, PALETTE_KEYS, Page, PaletteCommand,
     PaletteView, Panel, Refreshing, Refusal, RowId, SelectedBy, Shell, ShellCommand, ShellEffect,
     ShellInput, ShownToast, Stream, Timestamp, UnreadCounts, bound_to, command_for, is_a_first_key,
-    key_lines, offered,
+    key_lines, offered, repeats,
 };
 use komrade_kernel::SessionId;
 
@@ -31,6 +33,8 @@ pub enum Input {
     WindowOpened,
     /// The window came to the front.
     WindowActivated,
+    /// Another window, or another app, came to the front.
+    WindowLeft,
     /// Something I did, by a key or a click.
     Command(Command),
     /// The stream of review brought a message.
@@ -88,7 +92,19 @@ pub enum Pressed {
     Runs(Command),
     /// It is the first of two, and does something with the next one.
     Waits,
+    /// I hold it down, and it did what it does when I pressed it.
+    Done,
     Nothing,
+}
+
+/// Who took the key that I pressed last. While I hold it down, it is theirs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum LastKey {
+    /// The app: it ran a command, or waits for the next key.
+    Taken,
+    /// Nobody here: it is text, or a key of whoever is around the window.
+    #[default]
+    Left,
 }
 
 /// The caption of the workspaces that I opened last, in the palette.
@@ -108,11 +124,12 @@ pub enum Effect {
     FollowSessions,
     /// Ask review to ask its forges now.
     Refresh,
-    /// Follow the stream of this change, with the head `unread`, in the place of the one that is followed, or
-    /// follow none. It is how review learns which change I look at. Each message comes back as [`Input::Change`],
-    /// a try that fails as [`Input::ChangeRefused`], and the end of an open stream as [`Input::ChangeEnded`].
+    /// Follow the stream of each of these changes, with the head `unread`, and of no other. One that is open with that
+    /// head already stays open. It is how review learns which changes I look at. Each message comes back as
+    /// [`Input::Change`], a try that fails as [`Input::ChangeRefused`], and the end of an open stream as
+    /// [`Input::ChangeEnded`].
     LookAt {
-        change: Option<ChangeRef>,
+        changes: Vec<ChangeRef>,
         unread: UnreadCounts,
     },
     /// Set the read mark of `change` to `head`.
@@ -157,20 +174,25 @@ pub enum Routed {
 pub fn route(event: Event) -> Vec<Routed> {
     match event {
         Event::Inbox(InboxEvent::Selected(selected)) => {
-            let looked = selected.as_ref().and_then(|row| row.change.clone());
             let by = selected.as_ref().map_or(SelectedBy::Itself, |row| row.by);
-            let subject = match selected {
-                None => Subject::Nothing,
-                Some(selected) => match selected.change {
-                    Some(change) => Subject::Change {
-                        row: selected.row,
-                        change,
-                    },
-                    None => Subject::Row { row: selected.row },
-                },
+            let (subject, codes) = match selected {
+                None => (Subject::Nothing, BTreeMap::new()),
+                Some(selected) if selected.changes.is_empty() => {
+                    (Subject::Row { row: selected.row }, BTreeMap::new())
+                }
+                Some(selected) => {
+                    let subject = Subject::Changes {
+                        row: selected.tile,
+                        changes: selected.changes,
+                        at: selected.change,
+                    };
+                    (subject, selected.codes)
+                }
             };
-            // The change shows what it holds of the row, and the window looks at the change that the row names.
+            let looked = subject.changes().to_vec();
+            // The change shows what it holds of the row, and the window looks at each change of its tile.
             vec![
+                Routed::Change(ChangeInput::Coded(codes)),
                 Routed::Change(ChangeInput::Show { subject, by }),
                 Routed::Shell(ShellInput::Looked(looked)),
             ]
@@ -205,6 +227,10 @@ pub fn route(event: Event) -> Vec<Routed> {
             ]
         }
         Event::Change(ChangeEvent::FileOpened { .. }) => Vec::new(),
+        // The list and the session that `T` opens are at the repository that I came to.
+        Event::Change(ChangeEvent::CameTo { change }) => {
+            vec![Routed::Inbox(InboxInput::CameTo { change })]
+        }
         Event::Change(ChangeEvent::Read { change, head }) => {
             vec![Routed::Task(Effect::MarkRead { change, head })]
         }
@@ -228,8 +254,12 @@ pub struct View<'a> {
     pub inbox: &'a InboxView,
     /// What the selected row changes.
     pub change: &'a ChangeView,
-    /// How the stream of the change that the selected row names stands.
-    pub change_connection: Connection,
+    /// What heads the change that I am at.
+    pub change_head: Option<ChangeHead>,
+    /// How the stream of each change of the selected row stands.
+    pub streams: Vec<(ChangeRef, Connection)>,
+    /// Whether the files are drawn at the side.
+    pub files: FileTree,
     /// The toasts in sight, the newest last.
     pub toasts: &'a [ShownToast],
     /// Whether the list at the left is drawn.
@@ -250,6 +280,7 @@ pub struct Hq {
     opening: Opening,
     /// What the window shows of the palette, while it is open.
     palette: Option<PaletteView<Command>>,
+    last_key: LastKey,
 }
 
 impl Hq {
@@ -269,6 +300,7 @@ impl Hq {
             change,
             opening: Opening::default(),
             palette: None,
+            last_key: LastKey::default(),
         }
     }
 
@@ -303,7 +335,11 @@ impl Hq {
     fn routed(&mut self, input: Input) -> Vec<Routed> {
         match input {
             Input::WindowOpened => vec![Routed::Shell(ShellInput::WindowOpened)],
-            Input::WindowActivated => vec![Routed::Shell(ShellInput::WindowActivated)],
+            Input::WindowActivated => vec![
+                Routed::Shell(ShellInput::WindowActivated),
+                Routed::Change(ChangeInput::Window(Attention::InFront)),
+            ],
+            Input::WindowLeft => vec![Routed::Change(ChangeInput::Window(Attention::Behind))],
             Input::Command(Command::Shell(command)) => {
                 vec![Routed::Shell(ShellInput::Command(command))]
             }
@@ -339,32 +375,19 @@ impl Hq {
                 Routed::Shell(ShellInput::Ended(Stream::Sessions)),
                 Routed::Inbox(InboxInput::SessionsEnded),
             ],
-            Input::Change { change, message } => {
-                // The change holds what every change said. The stream that stands is the one of the change that
-                // the window looks at: a message of one it looked at before says nothing of that.
-                let heard = self
-                    .looks_at(&change)
-                    .then_some(ShellInput::Heard(Stream::Change));
-                let content = Routed::Change(ChangeInput::Content { change, message });
-                heard
-                    .map(Routed::Shell)
-                    .into_iter()
-                    .chain([content])
-                    .collect()
+            // The change holds what every change said. The shell knows which streams the window follows: a message of one
+            // that it followed before says nothing of those.
+            Input::Change { change, message } => vec![
+                Routed::Shell(ShellInput::Heard(Stream::Change(change.clone()))),
+                Routed::Change(ChangeInput::Content { change, message }),
+            ],
+            Input::ChangeRefused { change, refusal } => vec![Routed::Shell(ShellInput::Refused {
+                stream: Stream::Change(change),
+                refusal,
+            })],
+            Input::ChangeEnded { change } => {
+                vec![Routed::Shell(ShellInput::Ended(Stream::Change(change)))]
             }
-            Input::ChangeRefused { change, refusal } => self
-                .looks_at(&change)
-                .then_some(Routed::Shell(ShellInput::Refused {
-                    stream: Stream::Change,
-                    refusal,
-                }))
-                .into_iter()
-                .collect(),
-            Input::ChangeEnded { change } => self
-                .looks_at(&change)
-                .then_some(Routed::Shell(ShellInput::Ended(Stream::Change)))
-                .into_iter()
-                .collect(),
             Input::Unseen { change, lines } => {
                 vec![Routed::Change(ChangeInput::Unseen { change, lines })]
             }
@@ -446,13 +469,13 @@ impl Hq {
                 effects.extend(asked.into_iter().map(|effect| match effect {
                     ShellEffect::Follow(Stream::Inbox) => Effect::Follow { unread },
                     ShellEffect::Follow(Stream::Sessions) => Effect::FollowSessions,
-                    ShellEffect::Follow(Stream::Change) => Effect::LookAt {
-                        change: self.shell.looking().cloned(),
+                    ShellEffect::Follow(Stream::Change(_)) => Effect::LookAt {
+                        changes: self.shell.looking().cloned().collect(),
                         unread,
                     },
                     // Review asks its forges for the inbox and for every followed change with one operation.
                     ShellEffect::Refresh(_) => Effect::Refresh,
-                    ShellEffect::LookAt(change) => Effect::LookAt { change, unread },
+                    ShellEffect::LookAt(changes) => Effect::LookAt { changes, unread },
                     ShellEffect::Copy { text } => Effect::Copy { text },
                 }));
                 Vec::new()
@@ -481,22 +504,26 @@ impl Hq {
         }
     }
 
-    /// Whether `change` is the one that the window looks at.
-    fn looks_at(&self, change: &ChangeRef) -> bool {
-        self.shell.looking() == Some(change)
-    }
-
     /// What the window shows now.
     pub fn view(&self) -> View<'_> {
         View {
-            connection: self.shell.connection(Stream::Inbox),
-            as_of: self.shell.heard_at(Stream::Inbox),
-            sessions_connection: self.shell.connection(Stream::Sessions),
-            sessions_as_of: self.shell.heard_at(Stream::Sessions),
+            connection: self.shell.connection(&Stream::Inbox),
+            as_of: self.shell.heard_at(&Stream::Inbox),
+            sessions_connection: self.shell.connection(&Stream::Sessions),
+            sessions_as_of: self.shell.heard_at(&Stream::Sessions),
             focus: self.shell.focus(),
             inbox: self.inbox.view(),
             change: self.change.view(),
-            change_connection: self.shell.connection(Stream::Change),
+            change_head: self.change.head(),
+            streams: self
+                .shell
+                .looking()
+                .map(|change| {
+                    let stream = Stream::Change(change.clone());
+                    (change.clone(), self.shell.connection(&stream))
+                })
+                .collect(),
+            files: self.change.options().file_tree,
             toasts: self.shell.toasts(),
             list: self.shell.list(),
             palette: self.palette.as_ref(),
@@ -522,6 +549,28 @@ impl Hq {
 
     /// What `key` does when I press it at `now`: alone, or after the one I pressed just before it.
     pub fn key(&mut self, key: &str, now: Timestamp) -> Pressed {
+        let pressed = self.pressed(key, now);
+        self.last_key = match pressed {
+            Pressed::Nothing => LastKey::Left,
+            Pressed::Runs(_) | Pressed::Waits | Pressed::Done => LastKey::Taken,
+        };
+        pressed
+    }
+
+    /// What `key` does each time that it comes again because I hold it down. A command that goes one further goes on.
+    /// Any other was done when I pressed the key, which does nothing more: it types nothing, and reaches nothing that
+    /// its own command brought up.
+    pub fn held(&self, key: &str) -> Pressed {
+        if self.last_key == LastKey::Left {
+            return Pressed::Nothing;
+        }
+        match self.command_for(key) {
+            Some(command) if repeats_when_held(&command) => Pressed::Runs(command),
+            Some(_) | None => Pressed::Done,
+        }
+    }
+
+    fn pressed(&mut self, key: &str, now: Timestamp) -> Pressed {
         let both = self
             .shell
             .first_key(now)
@@ -565,6 +614,16 @@ impl Hq {
     }
 }
 
+/// Whether `command` goes on while I hold its key.
+fn repeats_when_held(command: &Command) -> bool {
+    match command {
+        Command::Shell(command) => repeats(komrade_hq_shell::COMMANDS, command),
+        Command::Inbox(command) => repeats(komrade_hq_inbox::COMMANDS, command),
+        Command::Change(command) => repeats(komrade_hq_change::COMMANDS, command),
+        Command::Palette(command) => command.repeats(),
+    }
+}
+
 /// The keys of the shell and of every feature, by what they are about.
 fn every_key() -> Vec<KeyLine> {
     let mut keys: Vec<KeyLine> = key_lines(komrade_hq_shell::COMMANDS)
@@ -579,6 +638,7 @@ fn every_key() -> Vec<KeyLine> {
 /// rows name hold, as the change holds it.
 pub mod fixtures {
     use komrade_hq_inbox::{AdoptionOutcome, InboxMessage, SessionsMessage};
+    use komrade_hq_shell::ChangeRef;
 
     use super::Input;
 
@@ -634,18 +694,31 @@ pub mod fixtures {
     /// A row that names a change that the change holds nothing of has no pull request, and its stream says so.
     pub fn changes() -> Vec<Input> {
         let held = komrade_hq_change::fixtures::changes();
-        let named = komrade_hq_inbox::fixtures::changes().into_iter();
+        let named = komrade_hq_inbox::fixtures::changes();
+        let summary_of = |change: &ChangeRef| {
+            let mut named = named.iter();
+            let row = named.find(|row| row.change == *change);
+            row.map(|row| row.summary.clone()).unwrap_or_default()
+        };
         let without_pull_request = named
+            .iter()
             .filter(|row| held.iter().all(|fixture| fixture.change != row.change))
-            .map(|row| Input::Change {
-                change: row.change,
-                message: Box::new(komrade_hq_change::fixtures::without_pull_request()),
+            .map(|row| {
+                let said = komrade_hq_change::fixtures::without_pull_request();
+                Input::Change {
+                    change: row.change.clone(),
+                    message: Box::new(komrade_hq_change::fixtures::about(
+                        said,
+                        row.summary.clone(),
+                    )),
+                }
             })
             .collect::<Vec<_>>();
         let said = held.into_iter().flat_map(|fixture| {
+            let summary = summary_of(&fixture.change);
             let content = Input::Change {
                 change: fixture.change.clone(),
-                message: Box::new(fixture.message),
+                message: Box::new(komrade_hq_change::fixtures::about(fixture.message, summary)),
             };
             let unseen = Input::Unseen {
                 change: fixture.change,
@@ -665,10 +738,13 @@ pub mod fixtures {
             if let Input::Change { change, message } = input
                 && *change == first
             {
-                **message = komrade_hq_change::fixtures::large(
+                let large = komrade_hq_change::fixtures::large(
                     komrade_hq_change::fixtures::LARGE_FILES,
                     komrade_hq_change::fixtures::LARGE_LINES_PER_FILE,
                 );
+                let mut named = komrade_hq_inbox::fixtures::changes().into_iter();
+                let summary = named.find(|row| row.change == first).map(|row| row.summary);
+                **message = komrade_hq_change::fixtures::about(large, summary.unwrap_or_default());
             }
         }
         changes

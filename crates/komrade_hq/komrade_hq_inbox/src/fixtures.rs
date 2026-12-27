@@ -15,8 +15,8 @@ use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_shell::{ChangeRef, RowId};
 use komrade_kernel::{Repository, SessionId};
 use komrade_review_api::{
-    Adoption, Attachment, Checks, Concern, Group, Inbox, PullRequest, ReadState, Row, Source,
-    SourceStatus, Timestamp,
+    Adoption, Attachment, ChangeSummary, Checks, Concern, Group, Inbox, PullRequest, ReadState,
+    Row, Source, SourceStatus, Timestamp,
 };
 use komrade_sessions_api::{Place, Session, SessionList, TerminalState};
 
@@ -203,6 +203,8 @@ const DAY: i64 = 24 * HOUR;
 pub struct FixtureChange {
     pub row: RowId,
     pub change: ChangeRef,
+    /// What its row says of it, as the stream of the change would.
+    pub summary: ChangeSummary,
 }
 
 /// The rows of the inbox that name a change, in the order of the inbox.
@@ -213,6 +215,11 @@ pub fn changes() -> Vec<FixtureChange> {
             Some(FixtureChange {
                 row: RowId::new(&row.id),
                 change: row.change_ref()?,
+                summary: ChangeSummary {
+                    base: row.branch().and_then(|(_, base)| base.map(str::to_owned)),
+                    pull_request: row.pull_request().cloned(),
+                    ..ChangeSummary::default()
+                },
             })
         })
         .collect()

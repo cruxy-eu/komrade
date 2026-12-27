@@ -6478,6 +6478,7 @@ dependencies = [
  "komrade_control_api",
  "komrade_hq_shell",
  "komrade_hq_theme",
+ "komrade_kernel",
  "komrade_review_api",
  "komrade_review_diff",
  "thiserror 2.0.17",

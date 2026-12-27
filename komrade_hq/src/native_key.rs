@@ -20,3 +20,10 @@ pub(crate) fn pressed_now() -> Option<TypedKey> {
         digit: digit_at(event.keyCode()),
     })
 }
+
+/// Whether the key whose press the app handles now comes again because I hold it down.
+pub(crate) fn is_held() -> bool {
+    let event = MainThreadMarker::new()
+        .and_then(|main| NSApplication::sharedApplication(main).currentEvent());
+    event.is_some_and(|event| event.r#type() == NSEventType::KeyDown && event.isARepeat())
+}

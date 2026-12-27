@@ -1,11 +1,15 @@
 //! What the view of a change says in words: why it shows no files, how many it has, and what a diff is headed by.
 
 use komrade_hq_shell::Connection;
+use komrade_kernel::RepositoryCode;
 use komrade_review_api::FetchFailure;
 use komrade_review_diff::{FileStatus, LineRange};
 
 use crate::options::{CodeZoom, DiffScope, FileTree};
-use crate::view::{ChangeView, FileHead, Fold, HIGHLIGHTED_UP_TO_LINES, HunkView, Syntax};
+use crate::view::{
+    About, ChangeView, ChecksMark, FileHead, Fold, HIGHLIGHTED_UP_TO_LINES, HunkView, Missing,
+    Syntax,
+};
 
 /// What the window says where the files of the shown row would be, when it has none to show: a line, and a
 /// quieter one under it. Nothing while it shows files.
@@ -19,7 +23,21 @@ pub fn no_files(change: &ChangeView, stream: Connection) -> Option<(&'static str
             "No branch",
             "This row names no branch, so there is nothing to compare.",
         )),
-        ChangeView::Waiting => Some(match stream {
+        ChangeView::Waiting => Some(missing(Missing::NotSaid, stream)),
+        ChangeView::NoPullRequest => Some(missing(Missing::NoPullRequest, stream)),
+        ChangeView::Fetching => Some(missing(Missing::Fetching, stream)),
+        ChangeView::Unavailable(why) => Some(missing(Missing::Unavailable(*why), stream)),
+        ChangeView::Unreadable => Some(missing(Missing::Unreadable, stream)),
+    }
+}
+
+/// What stands in the place of the files of a change that has none.
+pub const NO_FILE: (&str, &str) = ("No files", "This change has no file.");
+
+/// Why a change shows no files: a line, and a quieter one under it. `stream` is how its stream stands.
+pub fn missing(why: Missing, stream: Connection) -> (&'static str, &'static str) {
+    match why {
+        Missing::NotSaid => match stream {
             Connection::Live | Connection::Connecting => (
                 "No diff yet",
                 "Waiting for review to say what this change does to its files.",
@@ -33,14 +51,59 @@ pub fn no_files(change: &ChangeView, stream: Connection) -> Option<(&'static str
                 "The daemon does not serve the files of a change as this app reads them.",
             ),
             Connection::NotKnown => ("Not known", "Review does not know a change of this branch."),
-        }),
-        ChangeView::NoPullRequest => Some((
+        },
+        Missing::NoPullRequest => (
             "No pull request",
             "No forge knows a pull request of this branch, so there is no head to compare.",
-        )),
-        ChangeView::Fetching => Some(("Fetching", "The commits of this change are on their way.")),
-        ChangeView::Unavailable(why) => Some(("No diff", unavailable(*why))),
-        ChangeView::Unreadable => Some(("No diff", "What review said of this change is no patch.")),
+        ),
+        Missing::Fetching => ("Fetching", "The commits of this change are on their way."),
+        Missing::Unavailable(why) => ("No diff", unavailable(why)),
+        Missing::Unreadable => ("No diff", "What review said of this change is no patch."),
+    }
+}
+
+/// What stands behind the branch of a change that has no pull request, or of which review said nothing yet.
+pub fn compared(about: &About) -> Option<String> {
+    match about {
+        About::NotSaid | About::PullRequest { .. } => None,
+        About::NoPullRequest { base: Some(base) } => {
+            Some(format!("against {base}, no pull request"))
+        }
+        About::NoPullRequest { base: None } => Some("no pull request".to_owned()),
+    }
+}
+
+/// How a pull request is called, as its card calls it: `w#12` with the code of its repository, and `#12` when that has
+/// none.
+pub fn reference(code: Option<&RepositoryCode>, number: u64) -> String {
+    let code = code.map(ToString::to_string).unwrap_or_default();
+    format!("{code}#{number}")
+}
+
+/// Who opened a pull request that is not mine, and the branch it merges into when that is no default branch: `by robin`,
+/// `into release/2`, or `by robin into release/2`.
+pub fn by_whom_and_into(author: Option<&str>, base: Option<&str>) -> Option<String> {
+    let author = author.map(|author| format!("by {author}"));
+    let base = base.map(|base| format!("into {base}"));
+    let said: Vec<String> = author.into_iter().chain(base).collect();
+    (!said.is_empty()).then(|| said.join(" "))
+}
+
+/// How the checks of a pull request stand.
+pub fn checks(checks: ChecksMark) -> &'static str {
+    match checks {
+        ChecksMark::Passed => "passed",
+        ChecksMark::Running => "running",
+        ChecksMark::Failed => "failed",
+    }
+}
+
+/// The mark of a file that changed: `M`, `A` for one that is new, and `D` for one that is gone.
+pub fn file_mark(status: &FileStatus) -> &'static str {
+    match status {
+        FileStatus::Added | FileStatus::Copied { .. } => "A",
+        FileStatus::Deleted => "D",
+        FileStatus::Modified | FileStatus::Renamed { .. } => "M",
     }
 }
 
@@ -71,10 +134,10 @@ fn unavailable(why: FetchFailure) -> &'static str {
     }
 }
 
-/// A value of the line File tree of Display options.
+/// A value of the line Files at the side of Display options.
 pub fn file_tree(tree: FileTree) -> &'static str {
     match tree {
-        FileTree::Shown => "Beside the code",
+        FileTree::Shown => "Shown",
         FileTree::Hidden => "Hidden",
     }
 }
@@ -218,6 +281,22 @@ mod tests {
 
         assert_eq!(hunk(&at_the_top), "@@ -1,6 +1,7 @@");
         assert_eq!(hunk_new(&at_the_top), "@@ +1,7 @@");
+    }
+
+    #[test]
+    fn a_pull_request_is_called_with_the_code_of_its_repository_and_says_whose_it_is_and_where_it_goes()
+     {
+        let code: RepositoryCode = "w".parse().unwrap();
+        assert_eq!(reference(Some(&code), 12), "w#12");
+        assert_eq!(reference(None, 12), "#12");
+
+        let said = |author, base| by_whom_and_into(author, base);
+        assert_eq!(said(None, None), None);
+        assert_eq!(said(Some("robin"), None).as_deref(), Some("by robin"));
+        assert_eq!(
+            said(Some("robin"), Some("release/2")).as_deref(),
+            Some("by robin into release/2")
+        );
     }
 
     #[test]

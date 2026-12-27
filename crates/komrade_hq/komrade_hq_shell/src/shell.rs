@@ -21,15 +21,15 @@ pub enum Screen {
 }
 
 /// A live stream of the daemon that the app follows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stream {
     /// The inbox of review.
     Inbox,
     /// The sessions of the machine.
     Sessions,
-    /// The change that the window looks at: the one that the selected row names.
-    /// It is followed for as long as the window looks at that change, and another one after it.
-    Change,
+    /// A change that the window looks at: one that the open workspace names. A workspace of several repositories names
+    /// several. Each is followed for as long as the window looks at it.
+    Change(ChangeRef),
 }
 
 /// Why a live stream did not open.
@@ -55,7 +55,7 @@ pub enum Connection {
     NoDaemon,
     /// The daemon does not serve the stream as this app reads it.
     NotServed,
-    /// The daemon does not know what the stream is about: the change that the window looks at.
+    /// The daemon does not know what the stream is about: a change that the window looks at.
     NotKnown,
 }
 
@@ -63,7 +63,7 @@ pub enum Connection {
 ///
 /// It travels with the follow of the inbox and of the change I look at, so the dots and the diff are about the same
 /// head. An item and a change of the inbox name no head.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum UnreadCounts {
     /// What is pushed: the head commit of the pull request of a change.
     #[default]
@@ -142,7 +142,7 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
         Group::Workspace,
         Kind::Often,
         ShellCommand::Refresh,
-        |shell: &Shell| shell.connection(Stream::Inbox) == Connection::Live,
+        |shell: &Shell| shell.connection(&Stream::Inbox) == Connection::Live,
     )
     .with_symbol(Symbol::Refresh)
     .with_keys("⌘R", &["cmd-r"])
@@ -208,9 +208,9 @@ pub enum ShellInput {
     Focused(Focus),
     /// Open the palette on `page`, with `query` typed in it.
     Open { page: Page, query: String },
-    /// The window looks at this change now, or at none: the selection came to a row that names it, or left it.
-    Looked(Option<ChangeRef>),
-    /// This head counts as unread from now on. The inbox and the change I look at are followed again with it.
+    /// The window looks at these changes now, or at none: the selection came to a workspace that names them, or left it.
+    Looked(Vec<ChangeRef>),
+    /// This head counts as unread from now on. The inbox and the changes I look at are followed again with it.
     Counted(UnreadCounts),
 }
 
@@ -222,10 +222,10 @@ pub enum ShellEffect {
     Follow(Stream),
     /// Ask whoever serves a stream to ask its own sources now.
     Refresh(Stream),
-    /// Follow the stream of this change in the place of the one that is followed, or follow none.
+    /// Follow the stream of each of these changes, and of no other. One that is open already stays open.
     /// Following is how the daemon learns what the window looks at, and no operation says it.
-    /// A message of that stream comes back as [`ShellInput::Heard`] of [`Stream::Change`].
-    LookAt(Option<ChangeRef>),
+    /// A message of one comes back as [`ShellInput::Heard`] of its [`Stream::Change`].
+    LookAt(Vec<ChangeRef>),
     /// Put `text` on the clipboard.
     Copy { text: String },
 }
@@ -251,9 +251,8 @@ pub struct Shell {
     first_key: Option<FirstKey>,
     inbox: Followed,
     sessions: Followed,
-    /// The change that the window looks at, and how its stream stands.
-    looking: Option<ChangeRef>,
-    change: Followed,
+    /// The changes that the window looks at, and how the stream of each stands.
+    looking: Vec<(ChangeRef, Followed)>,
     /// The head that the streams are followed with.
     counting: UnreadCounts,
     /// When a refresh was asked that the sources did not answer yet.
@@ -292,8 +291,7 @@ impl Shell {
             first_key: None,
             inbox: OPENING,
             sessions: OPENING,
-            looking: None,
-            change: OPENING,
+            looking: Vec::new(),
             counting: UnreadCounts::default(),
             refresh_asked: None,
             toasts: Toasts::default(),
@@ -368,20 +366,23 @@ impl Shell {
                 Vec::new()
             }
             ShellInput::Heard(stream) => {
-                let followed = self.followed_mut(stream);
-                followed.connection = Connection::Live;
-                followed.heard_at = Some(now);
+                if let Some(followed) = self.followed_mut(&stream) {
+                    followed.connection = Connection::Live;
+                    followed.heard_at = Some(now);
+                }
                 Vec::new()
             }
             ShellInput::Refused { stream, refusal } => {
                 if stream == Stream::Inbox {
                     self.refresh_asked = None;
                 }
-                self.followed_mut(stream).connection = match refusal {
-                    Refusal::Unreachable => Connection::NoDaemon,
-                    Refusal::NotServed => Connection::NotServed,
-                    Refusal::NotKnown => Connection::NotKnown,
-                };
+                if let Some(followed) = self.followed_mut(&stream) {
+                    followed.connection = match refusal {
+                        Refusal::Unreachable => Connection::NoDaemon,
+                        Refusal::NotServed => Connection::NotServed,
+                        Refusal::NotKnown => Connection::NotKnown,
+                    };
+                }
                 Vec::new()
             }
             ShellInput::Ended(Stream::Inbox) => {
@@ -393,14 +394,14 @@ impl Shell {
                 self.sessions.connection = Connection::Connecting;
                 vec![ShellEffect::Follow(Stream::Sessions)]
             }
-            ShellInput::Ended(Stream::Change) => {
+            ShellInput::Ended(stream @ Stream::Change(_)) => {
                 // A stream that ended while the window looks at its change is opened again.
                 // One that ended because the window looks elsewhere is the one of another change.
-                if self.looking.is_none() {
+                let Some(followed) = self.followed_mut(&stream) else {
                     return Vec::new();
-                }
-                self.change.connection = Connection::Connecting;
-                vec![ShellEffect::LookAt(self.looking.clone())]
+                };
+                followed.connection = Connection::Connecting;
+                vec![ShellEffect::LookAt(self.changes_looked_at())]
             }
             ShellInput::Focused(focus) => {
                 // The field that they go to is in the list.
@@ -414,13 +415,17 @@ impl Shell {
                 }
                 Vec::new()
             }
-            ShellInput::Looked(change) => {
-                if change == self.looking {
+            ShellInput::Looked(changes) => {
+                if changes == self.changes_looked_at() {
                     return Vec::new();
                 }
-                self.looking.clone_from(&change);
-                self.change = OPENING;
-                vec![ShellEffect::LookAt(change)]
+                let stands = |change: &ChangeRef| {
+                    let followed = self.followed(&Stream::Change(change.clone()));
+                    followed.copied().unwrap_or(OPENING)
+                };
+                let looking = changes.iter().map(|it| (it.clone(), stands(it))).collect();
+                self.looking = looking;
+                vec![ShellEffect::LookAt(changes)]
             }
             ShellInput::Counted(counting) => {
                 if counting == self.counting {
@@ -430,9 +435,11 @@ impl Shell {
                 self.counting = counting;
                 self.inbox.connection = Connection::Connecting;
                 let mut effects = vec![ShellEffect::Follow(Stream::Inbox)];
-                if self.looking.is_some() {
-                    self.change = OPENING;
-                    effects.push(ShellEffect::LookAt(self.looking.clone()));
+                if !self.looking.is_empty() {
+                    for (_, followed) in &mut self.looking {
+                        *followed = OPENING;
+                    }
+                    effects.push(ShellEffect::LookAt(self.changes_looked_at()));
                 }
                 effects
             }
@@ -592,34 +599,45 @@ impl Shell {
         self.focus
     }
 
-    /// How `stream` stands.
-    pub fn connection(&self, stream: Stream) -> Connection {
-        self.followed(stream).connection
+    /// How `stream` stands. The one of a change that the window does not look at is not open.
+    pub fn connection(&self, stream: &Stream) -> Connection {
+        self.followed(stream)
+            .map_or(Connection::Connecting, |followed| followed.connection)
     }
 
     /// When `stream` last said something. While it is not live, what it brought is as of this moment.
-    pub fn heard_at(&self, stream: Stream) -> Option<Timestamp> {
-        self.followed(stream).heard_at
+    pub fn heard_at(&self, stream: &Stream) -> Option<Timestamp> {
+        self.followed(stream)?.heard_at
     }
 
-    /// The change that the window looks at, when it looks at one.
-    pub fn looking(&self) -> Option<&ChangeRef> {
-        self.looking.as_ref()
+    /// The changes that the window looks at.
+    pub fn looking(&self) -> impl Iterator<Item = &ChangeRef> {
+        self.looking.iter().map(|(change, _)| change)
     }
 
-    fn followed(&self, stream: Stream) -> &Followed {
+    fn changes_looked_at(&self) -> Vec<ChangeRef> {
+        self.looking().cloned().collect()
+    }
+
+    fn followed(&self, stream: &Stream) -> Option<&Followed> {
         match stream {
-            Stream::Inbox => &self.inbox,
-            Stream::Sessions => &self.sessions,
-            Stream::Change => &self.change,
+            Stream::Inbox => Some(&self.inbox),
+            Stream::Sessions => Some(&self.sessions),
+            Stream::Change(change) => {
+                let mut looking = self.looking.iter();
+                looking.find(|(it, _)| it == change).map(|(_, it)| it)
+            }
         }
     }
 
-    fn followed_mut(&mut self, stream: Stream) -> &mut Followed {
+    fn followed_mut(&mut self, stream: &Stream) -> Option<&mut Followed> {
         match stream {
-            Stream::Inbox => &mut self.inbox,
-            Stream::Sessions => &mut self.sessions,
-            Stream::Change => &mut self.change,
+            Stream::Inbox => Some(&mut self.inbox),
+            Stream::Sessions => Some(&mut self.sessions),
+            Stream::Change(change) => {
+                let mut looking = self.looking.iter_mut();
+                looking.find(|(it, _)| it == change).map(|(_, it)| it)
+            }
         }
     }
 }

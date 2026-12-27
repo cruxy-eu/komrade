@@ -15,7 +15,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use komrade_hq_change::FileTree;
-use komrade_hq_change::ui::ChangePane;
+use komrade_hq_change::ui::{ChangePane, Shown, Streams};
 use komrade_hq_inbox::ui::{Around, InboxPane};
 use komrade_hq_shell::{Focus, Panel, ShellCommand, ShownToast, ToastCommand, ToastTone};
 use komrade_hq_theme::Theme;
@@ -28,6 +28,7 @@ use crate::native_key;
 use crate::parts::{self, PalettePane};
 use crate::recent::RecentlyOpened;
 use crate::settings::Settings;
+use crate::sides::Sides;
 use crate::typed::{Held, TypedKey};
 
 /// What the view of a feature runs its commands `C` through.
@@ -150,6 +151,8 @@ pub struct HqWindow {
     change: ChangePane,
     palette: PalettePane,
     focus: FocusHandle,
+    /// Whether the key whose press the window handles comes again because I hold it down.
+    is_held: fn() -> bool,
     /// How many columns of its font the code has room for, as the state was last told.
     columns: Option<u32>,
     /// How wide one column of the font of the code is, at the zoom I chose.
@@ -186,9 +189,11 @@ impl HqWindow {
             cx.subscribe_in(inbox.field(), window, Self::search_changed),
             cx.subscribe_in(palette.field(), window, Self::palette_changed),
             cx.observe_window_activation(window, |this, window, cx| {
-                if window.is_window_active() {
-                    this.arrive(Input::WindowActivated, Utc::now(), window, cx);
-                }
+                let input = match window.is_window_active() {
+                    true => Input::WindowActivated,
+                    false => Input::WindowLeft,
+                };
+                this.arrive(input, Utc::now(), window, cx);
             }),
             cx.observe_window_bounds(window, Self::measure),
             cx.intercept_keystrokes(move |event, window, cx| {
@@ -210,6 +215,7 @@ impl HqWindow {
             change: ChangePane::new(),
             palette,
             focus: cx.focus_handle(),
+            is_held: native_key::is_held,
             columns: None,
             column: px(0.),
             _subscriptions: subscriptions,
@@ -281,22 +287,29 @@ impl HqWindow {
             return;
         };
         self.column = column;
-        let tree = match change.file_tree {
-            FileTree::Shown => komrade_hq_change::ui::FILES_WIDTH,
-            FileTree::Hidden => 0.,
-        };
-        let list = match self.hq.view().list {
-            Panel::Shown => komrade_hq_inbox::ui::WIDTH,
-            Panel::Hidden => 0.,
-        };
-        let beside = px(list + tree);
-        let room = (window.viewport_size().width - beside).max(px(0.));
+        let room = px(self
+            .sides(window)
+            .between(f32::from(window.viewport_size().width)));
         // A part of a column shows no character, and a window is nowhere near `u32::MAX` columns wide.
         let columns = (room / column).floor() as u32;
         if self.columns != Some(columns) {
             self.columns = Some(columns);
             self.arrive(Input::CodeResized { columns }, Utc::now(), window, cx);
         }
+    }
+
+    /// How wide the list and the files are drawn in the window as it is.
+    fn sides(&self, window: &Window) -> Sides {
+        let view = self.hq.view();
+        let list = match view.list {
+            Panel::Shown => komrade_hq_inbox::ui::WIDTH,
+            Panel::Hidden => 0.,
+        };
+        let files = match view.files {
+            FileTree::Shown => komrade_hq_change::ui::FILES_WIDTH,
+            FileTree::Hidden => 0.,
+        };
+        Sides::of(f32::from(window.viewport_size().width), list, files)
     }
 
     /// Takes in an input that comes from outside the features: what the daemon said, what happened to the window, or
@@ -430,14 +443,19 @@ impl HqWindow {
         self.arrive(Input::Command(command), Utc::now(), window, cx);
     }
 
-    /// Whether `keystroke` goes no further, because something is open over the window: ⇥ would take the keys to what is
-    /// behind it, and a key that is pressed while they are elsewhere brings them back, and does nothing there.
+    /// Whether `keystroke` goes no further. A held ↵ or esc never does: what I chose is done once, and not to what comes
+    /// after, and one press closes one thing. A field takes both before [`key_down`](Self::key_down) hears of them.
+    /// Neither does a key while something is open over the window that has to stay there: ⇥ would take the keys to what
+    /// is behind it, and a key that is pressed while they are elsewhere brings them back, and does nothing there.
     fn holds_back(
         &mut self,
         keystroke: &Keystroke,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if matches!(keystroke.key.as_str(), "enter" | "escape") && (self.is_held)() {
+            return true;
+        }
         if self.hq.focus() != Focus::Menu {
             return false;
         }
@@ -454,20 +472,21 @@ impl HqWindow {
     /// Does what `key` does now. A key that nobody wants goes on to whoever is around the window.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let now = Utc::now();
-        let mut pressed = self
-            .hq
-            .key(&event.keystroke.unparse(OperatingSystem::Mac), now);
-        if matches!(pressed, Pressed::Nothing) {
-            for name in other_names(&event.keystroke) {
-                pressed = self.hq.key(&name, now);
-                if !matches!(pressed, Pressed::Nothing) {
-                    break;
-                }
+        let mut pressed = Pressed::Nothing;
+        let name = event.keystroke.unparse(OperatingSystem::Mac);
+        for name in std::iter::once(name).chain(other_names(&event.keystroke)) {
+            pressed = if event.is_held {
+                self.hq.held(&name)
+            } else {
+                self.hq.key(&name, now)
+            };
+            if matches!(pressed, Pressed::Runs(_) | Pressed::Waits) {
+                break;
             }
         }
         match pressed {
             Pressed::Runs(command) => self.command(command, window, cx),
-            Pressed::Waits => {}
+            Pressed::Waits | Pressed::Done => {}
             Pressed::Nothing => return,
         }
         cx.stop_propagation();
@@ -582,6 +601,7 @@ impl Render for HqWindow {
             let _ = this.update(cx, |this, cx| this.on_toast(id, input, window, cx));
         });
         let refreshing = self.hq.refreshing(Utc::now());
+        let sides = self.sides(window);
         let view = self.hq.view();
         let around = Around {
             connection: view.connection,
@@ -620,27 +640,23 @@ impl Render for HqWindow {
                     .flex()
                     .children(matches!(view.list, Panel::Shown).then(|| {
                         self.inbox
-                            .list(view.inbox, around, &theme, &run_in_the_inbox)
+                            .list(view.inbox, around, sides.list, &theme, &run_in_the_inbox)
                     }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(komrade_hq_inbox::ui::strip(
-                                view.inbox.strip.as_ref(),
-                                &theme,
-                                &run_in_the_inbox,
-                            ))
-                            .child(self.change.change(
-                                view.change,
-                                view.change_connection,
-                                self.column,
-                                &theme,
-                                &run_in_the_change,
-                            )),
-                    ),
+                    .child(self.change.change(
+                        Shown {
+                            view: view.change,
+                            head: view.change_head.as_ref(),
+                            streams: &Streams::new(view.streams),
+                            files: view.files,
+                        },
+                        self.column,
+                        &theme,
+                        &run_in_the_change,
+                    ))
+                    .children(matches!(view.files, FileTree::Shown).then(|| {
+                        let run = &run_in_the_change;
+                        self.change.files(view.change, sides.files, &theme, run)
+                    })),
             )
             .children(view.palette.map(|palette| {
                 self.palette
@@ -813,6 +829,120 @@ mod tests {
             let palette = hq.hq.view().palette.expect("it is open");
             assert_eq!(palette.query, "el");
         });
+    }
+
+    /// Presses `key`, and holds it down until it came twice more.
+    fn hold(hq: &Entity<HqWindow>, key: &'static str, cx: &mut VisualTestContext) {
+        cx.simulate_keystrokes(key);
+        comes_again(hq, key, cx);
+    }
+
+    /// `key` comes twice more, because I hold it down.
+    fn comes_again(hq: &Entity<HqWindow>, key: &'static str, cx: &mut VisualTestContext) {
+        cx.update(|_, cx| hq.update(cx, |hq, _| hq.is_held = || true));
+        for _ in 0..2 {
+            cx.simulate_event(KeyDownEvent {
+                keystroke: Keystroke::parse(key).expect("it is a keystroke"),
+                is_held: true,
+                prefer_character_input: false,
+            });
+        }
+        cx.update(|_, cx| hq.update(cx, |hq, _| hq.is_held = || false));
+    }
+
+    #[gpui::test]
+    fn a_key_that_is_held_goes_on_only_when_it_moves(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        let open = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| hq.read(cx).hq.view().inbox.open.clone())
+        };
+        let palette = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let shown = hq.read(cx).hq.view().palette?;
+                Some((shown.query.clone(), shown.at))
+            })
+        };
+        let search = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| hq.read(cx).hq.view().inbox.search.clone())
+        };
+        cx.simulate_keystrokes("j j j");
+        let after_three = open(&mut cx);
+        cx.simulate_keystrokes("k k k");
+        hold(&hq, "j", &mut cx);
+        assert_eq!(open(&mut cx), after_three);
+
+        cx.simulate_keystrokes("/");
+        let searching = search(&mut cx);
+        assert!(searching.is_some());
+        hold(&hq, "cmd-k", &mut cx);
+        assert_eq!(palette(&mut cx), Some((String::new(), Some(0))));
+        hold(&hq, "down", &mut cx);
+        assert_eq!(palette(&mut cx), Some((String::new(), Some(3))));
+        hold(&hq, "escape", &mut cx);
+        assert_eq!(palette(&mut cx), None);
+        assert_eq!(search(&mut cx), searching, "the search behind it goes on");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(search(&mut cx), None, "a press of its own ends it");
+    }
+
+    #[gpui::test]
+    fn enter_that_is_held_chooses_nothing_in_the_palette_that_it_opened(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        let palette =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| hq.read(cx).hq.view().palette.cloned());
+        cx.simulate_keystrokes("cmd-k");
+        let opened = palette(&mut cx);
+        assert!(opened.is_some());
+
+        comes_again(&hq, "enter", &mut cx);
+        cx.run_until_parked();
+        assert_eq!(palette(&mut cx), opened, "a held key chose nothing");
+
+        cx.simulate_keystrokes("enter");
+        assert_ne!(palette(&mut cx), opened);
+    }
+
+    #[gpui::test]
+    fn at_the_end_of_every_file_the_head_and_the_card_are_at_the_last_repository(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = window(cx);
+        cx.simulate_resize(size(px(1200.), px(400.)));
+        cx.simulate_keystrokes("alt-a");
+        let changes = cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                let inbox = hq.hq.view().inbox.clone();
+                let mut tiles = inbox.groups.iter().flat_map(|group| group.tiles());
+                let workspace = tiles.find(|tile| tile.lines.len() == 2);
+                let row = workspace.expect("one of two repositories").lines[0]
+                    .id
+                    .clone();
+                hq.command(Command::Inbox(InboxCommand::SelectRow { row }), window, cx);
+                let streams = hq.hq.view().streams;
+                streams
+                    .into_iter()
+                    .map(|(change, _)| change)
+                    .collect::<Vec<_>>()
+            })
+        });
+        cx.run_until_parked();
+        let at = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let view = hq.read(cx).hq.view();
+                let mut tiles = view.inbox.groups.iter().flat_map(|group| group.tiles());
+                let opened = tiles.find_map(|tile| tile.lines.iter().position(|it| it.opened));
+                (view.change_head.map(|head| head.change), opened)
+            })
+        };
+        assert_eq!(at(&mut cx), (Some(changes[0].clone()), Some(0)));
+
+        cx.simulate_event(ScrollEvent {
+            position: point(px(600.), px(300.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
+            ..ScrollEvent::default()
+        });
+        cx.run_until_parked();
+        assert_eq!(at(&mut cx), (Some(changes[1].clone()), Some(1)));
     }
 
     #[gpui::test]
