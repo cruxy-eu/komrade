@@ -341,7 +341,7 @@ fn what_cannot_be_adopted_is_refused_and_says_why() {
         vec![
             worktree("/git/kp/main", "main"),
             worktree("/git/kp/second", "main"),
-            worktree("/git/kp/104-control", "control"),
+            worktree("/git/kp/___", "control"),
             worktree("/git/notes", "notes"),
         ],
     );
@@ -367,9 +367,9 @@ fn what_cannot_be_adopted_is_refused_and_says_why() {
         }
     );
     assert_eq!(
-        refused(&mut hub, "/git/kp/104-control", None),
+        refused(&mut hub, "/git/kp/___", None),
         AdoptError::NoName {
-            path: "/git/kp/104-control".into()
+            path: "/git/kp/___".into()
         }
     );
     assert_eq!(

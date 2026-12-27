@@ -171,7 +171,7 @@ pub(crate) fn folder_names(directories: &Path) -> Result<Vec<FolderName>, String
 }
 
 /// The name that komrade proposes for a workspace in the directory called `directory`: `api_v2` gives `api-v2`.
-/// None when it does not start with a letter.
+/// None when it has no letter and no digit of those.
 pub(crate) fn proposed_name(directory: &str) -> Option<WorkspaceName> {
     WorkspaceName::new(&in_grammar(directory, |_| false)).ok()
 }
@@ -202,6 +202,7 @@ mod tests {
             ("api_v2", "api-v2"),
             ("Feat: Login!", "feat-login"),
             ("v0.13", "v0-13"),
+            ("104-control", "104-control"),
         ] {
             assert_eq!(
                 proposed_name(directory).expect("a name"),
@@ -209,7 +210,7 @@ mod tests {
                 "{directory}"
             );
         }
-        for directory in ["104-control", "___", "", "日本"] {
+        for directory in ["___", "", "日本"] {
             assert_eq!(proposed_name(directory), None, "{directory}");
         }
         let long = proposed_name(&"a".repeat(80)).expect("a name");

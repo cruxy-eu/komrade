@@ -718,10 +718,10 @@ fn the_errors_say_their_case_and_what_would_be_lost() {
     );
     assert_eq!(
         serde_json::to_value(AdoptWorktreeError::NoName {
-            path: "/git/kp/104-control".into(),
+            path: "/git/kp/___".into(),
         })
         .expect("written"),
-        json!({ "error": "no-name", "path": "/git/kp/104-control" })
+        json!({ "error": "no-name", "path": "/git/kp/___" })
     );
     assert_eq!(
         serde_json::to_value(AdoptWorktreeError::NotRead {

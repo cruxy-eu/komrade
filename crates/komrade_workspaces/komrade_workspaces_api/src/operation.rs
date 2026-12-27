@@ -782,7 +782,7 @@ pub enum AddRepositoryError {
 
 /// Why a worktree was not adopted.
 ///
-/// With `serde`: `{ "error": "no-name", "path": "/git/kp/104-control" }`.
+/// With `serde`: `{ "error": "no-name", "path": "/git/kp/___" }`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "error", rename_all = "kebab-case")]
 pub enum AdoptWorktreeError {
