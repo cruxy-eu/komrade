@@ -17,7 +17,7 @@ use komrade_control_server::{
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 
 /// The feature of the tests. It has no operation and no live state.
 struct Plumbing;
@@ -123,9 +123,14 @@ struct FarEnd {
     view: Width,
     output: mpsc::Sender<Output<PipeEnd>>,
     input: mpsc::Receiver<Heard>,
+    /// Says each time that the server asks for the next bytes and there are none.
+    waits: Arc<Notify>,
 }
 
-struct PipeOutput(mpsc::Receiver<Output<PipeEnd>>);
+struct PipeOutput {
+    from_far_end: mpsc::Receiver<Output<PipeEnd>>,
+    waits: Arc<Notify>,
+}
 
 struct PipeInput(mpsc::Sender<Heard>);
 
@@ -151,15 +156,20 @@ impl ByteSubjectServer for Pipes {
         }
         let (output, from_far_end) = mpsc::channel(1);
         let (to_far_end, input) = mpsc::channel(1);
+        let waits = Arc::new(Notify::new());
         self.attached
             .send(FarEnd {
                 view,
                 output,
                 input,
+                waits: Arc::clone(&waits),
             })
             .expect("the test holds the far ends");
         Ok(Attached {
-            output: PipeOutput(from_far_end),
+            output: PipeOutput {
+                from_far_end,
+                waits,
+            },
             input: PipeInput(to_far_end),
         })
     }
@@ -169,7 +179,10 @@ impl ByteOutput for PipeOutput {
     type End = PipeEnd;
 
     async fn next(&mut self) -> Output<PipeEnd> {
-        match self.0.recv().await {
+        if self.from_far_end.is_empty() {
+            self.waits.notify_one();
+        }
+        match self.from_far_end.recv().await {
             Some(output) => output,
             // The test let go of the far end without an end.
             None => std::future::pending().await,
@@ -430,6 +443,24 @@ async fn the_attach_of_a_client_that_goes_away_is_let_go() {
     // A client that crashes sends no close frame: its connection goes away.
     let (followed, far_end) = running.attach(80).await;
     drop(followed);
+    far_end.wait_until_let_go().await;
+}
+
+#[tokio::test]
+async fn an_attach_that_waits_for_its_next_bytes_is_let_go_at_once_when_the_client_goes_away() {
+    // No ping comes in this test, so nothing but the connection says that the client went.
+    let mut running = start(ControlServerConfiguration {
+        ping_interval: PingInterval::new(Duration::from_secs(3600)).expect("an interval"),
+        ..ControlServerConfiguration::default()
+    });
+    let ((mut reader, writer), far_end) = running.attach(80).await;
+    soon(far_end.waits.notified()).await;
+    far_end.say(b"the last bytes").await;
+    assert_eq!(read(&mut reader, 14).await, b"the last bytes");
+    soon(far_end.waits.notified()).await;
+
+    drop((reader, writer));
+
     far_end.wait_until_let_go().await;
 }
 

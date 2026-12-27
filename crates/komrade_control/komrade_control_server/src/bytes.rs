@@ -17,6 +17,8 @@ pub type AttachResult<S> = Result<
 /// [input](ByteInput), each at its own pace: one that waits never holds up the other.
 /// It lets go of both halves when the follower is gone, when the output ended and when the server stops, and that is
 /// how the feature hears that nobody is attached any more: the `Drop` of the halves ends the attach.
+/// It does not wait for a half that is waiting itself: it lets go of the future of [`ByteOutput::next`] with the half.
+/// Two halves may share one handle, which then ends the attach when the second one is dropped.
 ///
 /// A feature's `server` crate implements this, once for each kind of subject with bytes, and
 /// [mounts](crate::ControlPlane::mount_byte_subject) each.
