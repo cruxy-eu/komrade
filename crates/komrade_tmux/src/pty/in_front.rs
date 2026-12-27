@@ -7,7 +7,10 @@ use std::process::Command;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum InFront {
     Shell,
-    /// A program that the shell started and that it may wait for, as one that its configuration runs.
+    /// The shell, or a program that it started in its own group: one that asks something, or one in the background.
+    /// Nothing tells which.
+    ShellOrChild,
+    /// A program in a group of its own.
     Another,
 }
 
@@ -38,7 +41,7 @@ pub(super) fn in_front(tty: &Path, shell: u32) -> Result<InFront, InFrontError> 
 /// Who is in front among `processes`: lines of a process, its parent, its group and the group in front.
 ///
 /// zsh gives a program of its configuration a group of its own. bash and fish leave it in theirs, so a child of the shell
-/// in the group of the shell is in front too. None when `shell` is not among them.
+/// in the group of the shell may be in front too. None when `shell` is not among them.
 fn among(processes: &str, shell: u32) -> Option<InFront> {
     // A group may be -1, when there is none.
     let read = |line: &str| -> Option<[i64; 4]> {
@@ -48,12 +51,13 @@ fn among(processes: &str, shell: u32) -> Option<InFront> {
     let shell = i64::from(shell);
     let processes: Vec<[i64; 4]> = processes.lines().filter_map(read).collect();
     let &[_, _, group, front] = processes.iter().find(|[pid, ..]| *pid == shell)?;
-    let runs_one = processes
+    let has_child = processes
         .iter()
         .any(|[_, parent, of, _]| *parent == shell && *of == group);
-    Some(match group == front && !runs_one {
-        true => InFront::Shell,
-        false => InFront::Another,
+    Some(match (group == front, has_child) {
+        (false, _) => InFront::Another,
+        (true, true) => InFront::ShellOrChild,
+        (true, false) => InFront::Shell,
     })
 }
 
@@ -72,11 +76,15 @@ mod tests {
     }
 
     #[test]
-    fn a_program_that_the_shell_waits_for_is_in_front() {
+    fn a_program_of_the_shell_is_in_front_or_may_be_when_it_shares_its_group() {
         let in_its_own_group = "40 1 40 41\n41 40 41 41\n";
         assert_eq!(among(in_its_own_group, 40), Some(InFront::Another));
+        // As `sleep 1000 &` in the configuration of bash or fish leaves it, for as long as it runs.
         let in_the_group_of_the_shell = "40 1 40 40\n41 40 40 40\n";
-        assert_eq!(among(in_the_group_of_the_shell, 40), Some(InFront::Another));
+        assert_eq!(
+            among(in_the_group_of_the_shell, 40),
+            Some(InFront::ShellOrChild)
+        );
     }
 
     #[test]

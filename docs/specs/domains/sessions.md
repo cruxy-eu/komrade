@@ -294,7 +294,9 @@ Those that are built are described in [the control plane](../architecture/contro
   Until then the terminal itself would show the line, and the shell once more.
   tmux does not say when that is, so three things are asked: that the terminal of the pane hands on each key as it comes, as a line editor wants it; that the shell itself is in front there, and no program that it started; and that the pane is not in a mode of tmux, as while I scroll back.
 - **A question that the shell's own configuration asks can still get the command.**
-  A program that my configuration starts and that asks something is waited for.
+  In zsh, a program that my configuration starts and that asks something is waited for.
+  bash and fish run such a program in their own process group, where nothing tells it from a job in the background, as `sleep 1000 &` leaves one.
+  So a program there only delays the command, by two seconds from when everything else is ready, and a question that stands longer than that gets it.
   When the shell itself asks by single keys, as `read -k` in zsh does, nothing tells that from its line editor: the first letter of the command answers, and the shell runs the rest.
 - **A command that could not be typed ends nothing.**
   The session stays with its shell, and the refusal, `command-not-started`, says which session that is and why.

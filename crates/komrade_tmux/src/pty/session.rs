@@ -1,6 +1,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use exn::bail;
 use komrade_pty::{
@@ -15,6 +16,10 @@ use super::in_front::{InFront, InFrontError, in_front};
 use super::tty::{self, Reads};
 use super::{TmuxSession, exact};
 
+/// How long a program that the shell runs in its own group is taken for one that asks something. After that it is
+/// taken for one in the background, which may run for ever.
+const CHILD_MAY_ASK_FOR: Duration = Duration::from_secs(2);
+
 /// Handle to a komrade session running as a tmux session.
 pub struct TmuxPty<C: Context> {
     name: PtyName,
@@ -23,6 +28,10 @@ pub struct TmuxPty<C: Context> {
     typed_in: OnceLock<Pane>,
     /// Says who is in front in a terminal with this shell: [`in_front`], but in a test.
     in_front: fn(&Path, u32) -> Result<InFront, InFrontError>,
+    /// Since when nothing but a child of the shell, which may ask something, has kept a line from being typed.
+    child_since: Mutex<Option<Instant>>,
+    /// How long that keeps it: [`CHILD_MAY_ASK_FOR`], but in a test.
+    child_may_ask_for: Duration,
     ctx: Arc<C>,
 }
 
@@ -43,6 +52,8 @@ impl<C: Context> TmuxPty<C> {
             target: exact(&name),
             typed_in: OnceLock::new(),
             in_front,
+            child_since: Mutex::default(),
+            child_may_ask_for: CHILD_MAY_ASK_FOR,
             name,
             ctx,
         }
@@ -55,6 +66,8 @@ impl<C: Context> TmuxPty<C> {
             target: listed.target(),
             typed_in: OnceLock::new(),
             in_front,
+            child_since: Mutex::default(),
+            child_may_ask_for: CHILD_MAY_ASK_FOR,
             ctx,
         }
     }
@@ -87,11 +100,27 @@ impl<C: Context> TmuxPty<C> {
 
     /// Whether what is typed in `pane` now reaches the shell of it, in its line editor.
     fn is_ready(&self, pane: &Pane) -> Result<bool, TypeError> {
-        if tty::reads(&pane.tty).map_err(not_typed)? == Reads::WholeLines {
-            return Ok(false);
+        let in_front = self.takes_keys(pane)?;
+        let mut child_since = self
+            .child_since
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if in_front != Some(InFront::ShellOrChild) {
+            *child_since = None;
+            return Ok(in_front == Some(InFront::Shell));
         }
-        if (self.in_front)(&pane.tty, pane.shell).map_err(not_typed)? == InFront::Another {
-            return Ok(false);
+        let since = child_since.get_or_insert_with(Instant::now);
+        Ok(since.elapsed() >= self.child_may_ask_for)
+    }
+
+    /// Who takes each key that is typed in `pane` now. None when nobody does.
+    fn takes_keys(&self, pane: &Pane) -> Result<Option<InFront>, TypeError> {
+        if tty::reads(&pane.tty).map_err(not_typed)? == Reads::WholeLines {
+            return Ok(None);
+        }
+        let in_front = (self.in_front)(&pane.tty, pane.shell).map_err(not_typed)?;
+        if in_front == InFront::Another {
+            return Ok(None);
         }
         // While I scroll back in it, tmux takes the keys itself.
         let in_mode = self
@@ -100,7 +129,7 @@ impl<C: Context> TmuxPty<C> {
             .target(&pane.id)
             .execute()
             .map_err(not_typed)?;
-        Ok(in_mode.trim() == "0")
+        Ok((in_mode.trim() == "0").then_some(in_front))
     }
 
     /// The tmux ids and states of this session's windows, keyed by name.
@@ -519,6 +548,49 @@ mod tests {
 
         assert!(matches!(*error, TypeError::NotReady), "{error}");
         assert_eq!(pty.ctx.backend().all_args().len(), 1, "its pane is known");
+    }
+
+    /// Whose shell started a job in the background, or runs a program that asks something.
+    fn pty_with_a_child(
+        shell: &TestTty,
+        may_ask_for: Duration,
+        said: &[&str],
+    ) -> TmuxPty<MockContext> {
+        TmuxPty {
+            in_front: |_, _| Ok(InFront::ShellOrChild),
+            child_may_ask_for: may_ask_for,
+            ..pty_saying(shell, said)
+        }
+    }
+
+    #[test]
+    fn a_job_in_the_background_only_delays_the_line() {
+        let shell = TestTty::new();
+        shell.reads_each_key();
+        let wait = Duration::from_millis(50);
+        let pty = pty_with_a_child(&shell, wait, &["0\n", "0\n", "", ""]);
+
+        let error = pty.type_line("npm run dev").unwrap_err();
+        assert!(matches!(*error, TypeError::NotReady), "{error}");
+        std::thread::sleep(wait);
+        pty.type_line("npm run dev").unwrap();
+
+        let calls = pty.ctx.backend().all_args();
+        let sent = calls.iter().filter(|call| call[0] == "send-keys");
+        assert_eq!(sent.count(), 2, "the line, and Enter");
+    }
+
+    #[test]
+    fn the_delay_begins_again_once_something_else_was_in_the_way() {
+        let shell = TestTty::new();
+        shell.reads_each_key();
+        let long = Duration::from_secs(3600);
+        let pty = pty_with_a_child(&shell, long, &["0\n", "1\n"]);
+
+        pty.type_line("npm run dev").unwrap_err();
+        assert!(pty.child_since.lock().unwrap().is_some());
+        pty.type_line("npm run dev").unwrap_err();
+        assert_eq!(*pty.child_since.lock().unwrap(), None, "I scroll back");
     }
 
     #[test]
