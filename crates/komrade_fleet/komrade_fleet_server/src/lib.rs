@@ -3,7 +3,7 @@
 //! One task owns the fleet's state machine, `komrade_fleet::Fleet`: it hands it one request at a time and carries
 //! out what it returns. Before it takes anything, it loads the directory that the store of its context kept.
 //! When the store kept none, the daemon starts for the first time: the fleet makes the directory of this
-//! machine, with no project in it, and the store has a directory from then on.
+//! machine, with no factory and no project in it, and the store has a directory from then on.
 //!
 //! It binds the operations of `komrade_fleet_api` to requests, maps the directory to the wire's, and publishes what
 //! is another one in it, each under the next revision. It makes the directory of a project and saves the fleet
@@ -48,7 +48,8 @@ use komrade_fleet::{
     Request, RequestId,
 };
 use komrade_fleet_api::{
-    ChangeProject, DeclareProject, Directory, DirectoryChange, FleetOperation, RemoveProject,
+    ChangeFactory, ChangeProject, DeclareFactory, DeclareProject, Directory, DirectoryChange,
+    FleetOperation, RemoveFactory, RemoveProject,
 };
 use komrade_kernel::MachineName;
 use tokio::sync::{mpsc, oneshot};
@@ -243,7 +244,7 @@ async fn run_fleet<C: FleetContext, W: ProjectWorkspaces>(
                 Fleet::founded(context.this_machine(), context.workspaces_root());
             tracing::info!(
                 machine = %fleet.directory().this_machine(),
-                "the fleet directory is made, with no project in it"
+                "the fleet directory is made, with no factory in it"
             );
             (fleet, outputs)
         }
@@ -367,7 +368,7 @@ impl<C: FleetContext, W: ProjectWorkspaces> Task<C, W> {
         reply
     }
 
-    /// Publishes each project that is another one than when this was last called: the one that changed, and those
+    /// Publishes each factory and each project that is another one than when this was last called: the one that changed, and those
     /// that a clone came to or went from with it. Publishes how this machine stands on the mesh when that changed.
     fn publish(&mut self) {
         let now = wire::directory(&self.fleet, &self.mesh);
@@ -382,6 +383,21 @@ impl<C: FleetContext, W: ProjectWorkspaces> Task<C, W> {
 /// The reply that an answer of the fleet is, in the words of its operation.
 fn answered(fleet: &Fleet, answer: Answer) -> Reply {
     match answer {
+        Answer::FactoryDeclared(declared) => Reply::of::<DeclareFactory>(
+            declared
+                .map(|factory| wire::factory(&factory))
+                .map_err(wire::declare_factory_error),
+        ),
+        Answer::FactoryChanged(changed) => Reply::of::<ChangeFactory>(
+            changed
+                .map(|factory| wire::factory(&factory))
+                .map_err(wire::change_factory_error),
+        ),
+        Answer::FactoryRemoved(removed) => Reply::of::<RemoveFactory>(
+            removed
+                .map(|factory| wire::factory(&factory))
+                .map_err(wire::remove_factory_error),
+        ),
         Answer::ProjectDeclared(declared) => Reply::of::<DeclareProject>(
             declared
                 .map(|project| wire::project(fleet, &project))

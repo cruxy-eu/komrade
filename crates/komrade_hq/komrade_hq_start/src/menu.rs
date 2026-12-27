@@ -107,7 +107,7 @@ pub(crate) fn lines(menu: &Menu, form: &Form, places: &Places) -> (Vec<Line>, Op
     (lines, note)
 }
 
-/// The projects, each with its repositories, by whose names it is found too.
+/// The projects under their factories, each with its repositories, by the names of all of which it is found too.
 fn projects(form: &Form, places: &Places, is_found: impl Fn(&str) -> bool) -> Vec<Line> {
     let line = |project: &ProjectPlace| {
         let several = Some(&project.repositories).filter(|it| it.len() > 1);
@@ -122,9 +122,22 @@ fn projects(form: &Form, places: &Places, is_found: impl Fn(&str) -> bool) -> Ve
             shown,
         }
     };
-    let all = places.projects.iter().map(line);
-    all.filter(|line| is_found(&format!("{} {}", line.shown.label, line.shown.hint)))
-        .collect()
+    let mut projects: Vec<&ProjectPlace> = places.projects.iter().collect();
+    projects.sort_by_key(|project| &project.factory);
+    let mut above = None;
+    let mut lines = Vec::new();
+    for project in projects {
+        let mut line = line(project);
+        let MenuLine { label, hint, .. } = &line.shown;
+        if !is_found(&format!("{} {label} {hint}", project.factory)) {
+            continue;
+        }
+        if above.replace(&project.factory) != Some(&project.factory) {
+            line.shown.heading = Some(project.factory.to_string());
+        }
+        lines.push(line);
+    }
+    lines
 }
 
 fn folders(form: &Form, places: &Places, is_found: impl Fn(&str) -> bool) -> Vec<Line> {

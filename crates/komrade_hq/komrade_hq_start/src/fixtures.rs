@@ -1,6 +1,8 @@
 //! What a daemon would answer the dialog, made up, for a window that follows none.
 
-use komrade_kernel::{BranchName, ProjectName, Repository, WorkspaceAddress, WorkspaceName};
+use komrade_kernel::{
+    BranchName, FactoryName, ProjectName, Repository, WorkspaceAddress, WorkspaceName,
+};
 use komrade_workspaces_api::{
     BranchIn, BranchesToStartFrom, ListBranches, Proposal, ProposeWorkspace, RepositoryBranches,
     Standing, StartWorkspace,
@@ -51,11 +53,13 @@ fn repository(name: &str) -> Option<Repository> {
     format!("example.com/acme/{name}").parse().ok()
 }
 
-/// The projects of the fixtures of the inbox, `platform` with two repositories and a folder.
+/// The projects of the fixtures of the inbox, in one factory, `platform` with two repositories and a folder.
 pub fn places() -> Places {
+    let factory = FactoryName::new("acme").ok();
     let project = |name: &str, repositories: &[&str], folders: &[&str]| {
         Some(ProjectPlace {
             name: ProjectName::new(name).ok()?,
+            factory: factory.clone()?,
             repositories: repositories
                 .iter()
                 .filter_map(|it| repository(it))
@@ -68,6 +72,7 @@ pub fn places() -> Places {
         })
     };
     Places {
+        factories: factory.iter().cloned().collect(),
         projects: [
             project("gadgets", &["gadgets"], &[]),
             project(

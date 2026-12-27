@@ -3,12 +3,14 @@
 use std::collections::BTreeSet;
 
 use komrade_fleet_api::Directory;
-use komrade_kernel::{FolderName, ProjectName, Repository};
+use komrade_kernel::{FactoryName, FolderName, ProjectName, Repository};
 use komrade_workspaces_api::{Contents, Tree};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectPlace {
     pub name: ProjectName,
+    /// The factory it belongs to.
+    pub factory: FactoryName,
     pub repositories: Vec<Repository>,
     /// Those of them that a new workspace takes when I choose none. All of them when there are none here.
     pub default_repositories: Vec<Repository>,
@@ -16,9 +18,10 @@ pub struct ProjectPlace {
     pub folders: BTreeSet<Vec<FolderName>>,
 }
 
-/// Every project, by name.
+/// Every project, by name, and every factory that one can be made in.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Places {
+    pub factories: Vec<FactoryName>,
     pub projects: Vec<ProjectPlace>,
 }
 
@@ -35,10 +38,12 @@ impl Places {
         let projects = fleet.projects.into_iter().map(|project| ProjectPlace {
             folders: folders_of(&project.name),
             name: project.name,
+            factory: project.factory,
             repositories: project.repositories,
             default_repositories: project.default_repositories,
         });
         Self {
+            factories: fleet.factories.into_iter().map(|it| it.name).collect(),
             projects: projects.collect(),
         }
     }

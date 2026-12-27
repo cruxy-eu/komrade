@@ -29,14 +29,16 @@ use komrade_control_client::{
 };
 
 pub use komrade_fleet_api::{
-    Activity, AddMachine, AddMachineError, ChangePolling, ChangePollingError, ChangeProject,
-    ChangeProjectError, Daemon, DeclareProject, DeclareProjectError, Directory, DirectoryChange,
+    Activity, AddMachine, AddMachineError, ChangeFactory, ChangeFactoryError, ChangePolling,
+    ChangePollingError, ChangeProject, ChangeProjectError, Daemon, DeclareFactory,
+    DeclareFactoryError, DeclareProject, DeclareProjectError, Directory, DirectoryChange, Factory,
     Fleet, Health, Invitation, ListMachines, ListMachinesError, ListedMachine, Machine, Mesh,
     OffMesh, PairMachine, PairMachineError, PairedMachine, PairingTicket, PollingChange, Project,
-    Reach, RemoveMachine, RemoveMachineError, RemoveProject, RemoveProjectError, ThisDaemon,
+    Reach, RemoveFactory, RemoveFactoryError, RemoveMachine, RemoveMachineError, RemoveProject,
+    RemoveProjectError, ThisDaemon,
 };
 pub use komrade_fleet_api::{
-    MachineName, NamedRepository, ProjectName, Repository, RepositoryCode,
+    FactoryName, MachineName, NamedRepository, ProjectName, Repository, RepositoryCode,
 };
 
 /// A client of the fleet, over a client of the control plane. A clone shares its connections.
@@ -70,7 +72,43 @@ impl FleetClient {
         directory.map_err(|error| (*error).clone())
     }
 
-    /// Declares a project, with the daemon's machine as its hub.
+    /// Declares a factory.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn declare_factory(
+        &self,
+        declare: DeclareFactory,
+    ) -> Result<Result<Factory, DeclareFactoryError>, SendError> {
+        self.send(declare).await
+    }
+
+    /// Changes a factory.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn change_factory(
+        &self,
+        change: ChangeFactory,
+    ) -> Result<Result<Factory, ChangeFactoryError>, SendError> {
+        self.send(change).await
+    }
+
+    /// Removes a factory.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn remove_factory(
+        &self,
+        remove: RemoveFactory,
+    ) -> Result<Result<Factory, RemoveFactoryError>, SendError> {
+        self.send(remove).await
+    }
+
+    /// Declares a project.
     ///
     /// # Errors
     ///

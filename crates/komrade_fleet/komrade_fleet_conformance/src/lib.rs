@@ -7,8 +7,8 @@
 
 use std::collections::BTreeSet;
 
-use komrade_fleet::{DirectoryStore, FleetDirectory, Project, ProjectDir};
-use komrade_kernel::{MachineName, NamedRepository, ProjectName, RepositoryCode};
+use komrade_fleet::{DirectoryStore, Factory, FleetDirectory, Project, ProjectDir};
+use komrade_kernel::{FactoryName, MachineName, NamedRepository, ProjectName, RepositoryCode};
 
 /// A store to check, made empty for each part of the check.
 pub trait StoreUnderTest {
@@ -35,15 +35,29 @@ fn name(text: &str) -> ProjectName {
     ProjectName::new(text).expect("a project name")
 }
 
+fn factory_name(text: &str) -> FactoryName {
+    FactoryName::new(text).expect("a factory name")
+}
+
 fn repository(text: &str) -> NamedRepository {
     text.parse().expect("a repository")
 }
 
-/// The directory of `laptop`, with the projects `komrade`, known as `kp` too, on two repositories and with a
+/// The directory of `laptop`, with the factories `acme`, known as `ac` too, which has every project, and `home`, which
+/// has none. Its projects are `komrade`, known as `kp` too, on two repositories and with a
 /// directory, `gmq`, and `empty`, with neither. The default set of `komrade` is one of its two.
 /// The first repository of each has the name of its project as its code.
 fn directory() -> FleetDirectory {
     let mut directory = FleetDirectory::new(machine("laptop"));
+    for (called, aliases) in [("acme", vec!["ac"]), ("home", vec![])] {
+        let factory = Factory::new(
+            factory_name(called),
+            aliases.into_iter().map(factory_name).collect(),
+            machine("laptop"),
+        )
+        .expect("a factory");
+        directory.declare_factory(factory).expect("declared");
+    }
     for (called, aliases, repositories, default_repositories, held) in [
         (
             "komrade",
@@ -68,7 +82,7 @@ fn directory() -> FleetDirectory {
             name(called),
             aliases.into_iter().map(name).collect::<BTreeSet<_>>(),
             repositories.into_iter().map(repository).collect(),
-            machine("laptop"),
+            factory_name("acme"),
         )
         .expect("a project")
         .with_default_repositories(default_repositories.into_iter().map(repository).collect());

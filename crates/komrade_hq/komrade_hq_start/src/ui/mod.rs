@@ -192,7 +192,7 @@ impl StartPane {
             StartView::Unavailable { reason } => {
                 said("It is not known which projects there are", theme).child(under(reason, theme))
             }
-            StartView::NoProject(view) => no_project(*view, theme, run),
+            StartView::NoProject(view) => no_project(view, theme, run),
             StartView::Form(form) => self.form(form, theme, run),
         };
         let bright = theme.text;
@@ -258,7 +258,7 @@ fn under(words: &str, theme: &Theme) -> Div {
     div().text_color(theme.muted).child(words.to_owned())
 }
 
-fn no_project(view: NoProjectView, theme: &Theme, run: &Run) -> Div {
+fn no_project(view: &NoProjectView, theme: &Theme, run: &Run) -> Div {
     let hover = theme.hover;
     div()
         .flex()
@@ -286,7 +286,7 @@ fn no_project(view: NoProjectView, theme: &Theme, run: &Run) -> Div {
                         .font_family(theme.mono.clone())
                         .text_size(theme.small_size)
                         .text_color(theme.text)
-                        .child(view.command),
+                        .child(view.command.clone()),
                 )
                 .child(
                     div()

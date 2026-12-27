@@ -790,9 +790,13 @@ impl StartState {
         match command {
             StartCommand::Leave if dialog.menu.is_some() => dialog.menu = None,
             StartCommand::Leave | StartCommand::Close => self.close(events),
-            StartCommand::CopyCommand => events.push(StartEvent::Copied {
-                text: words::MAKE_A_PROJECT.to_owned(),
-            }),
+            StartCommand::CopyCommand => {
+                let factories = self.places.iter().flat_map(|it| &it.factories);
+                let factories: Vec<_> = factories.cloned().collect();
+                events.push(StartEvent::Copied {
+                    text: words::make_a_project(&factories),
+                });
+            }
             StartCommand::Create => self.create(events),
             StartCommand::OpenWorkspace => self.open_the_workspace(events),
             command => {

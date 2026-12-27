@@ -23,11 +23,11 @@ use komrade_workspaces::{
 
 use crate::control::Mounted;
 
-/// Every project of `directory` whose hub is this machine, with its directory here.
+/// Every project of `directory` whose factory has its hub on this machine, with its directory here.
 pub(crate) fn hub_projects(directory: &FleetDirectory) -> Vec<HubProject> {
     directory
         .projects()
-        .filter(|project| project.hub() == directory.this_machine())
+        .filter(|project| directory.hub_of(project) == Some(directory.this_machine()))
         .map(|project| HubProject {
             name: project.name().clone(),
             aliases: project.aliases().clone(),
@@ -310,8 +310,8 @@ pub(crate) fn first_session(workspace: &Workspace, directory: PathBuf) -> Option
 
 #[cfg(test)]
 mod tests {
-    use komrade_fleet::{Machine, NamedRepositories, Project, ProjectDir};
-    use komrade_kernel::{MachineName, NamedRepository};
+    use komrade_fleet::{Factory, Machine, NamedRepositories, Project, ProjectDir};
+    use komrade_kernel::{FactoryName, MachineName, NamedRepository};
 
     use super::*;
 
@@ -321,12 +321,20 @@ mod tests {
         let studio = MachineName::new("studio").unwrap();
         let platform: NamedRepository = "github.com/acme/platform".parse().unwrap();
         let docs: NamedRepository = "github.com/acme/docs".parse().unwrap();
-        let named = |name: &str, hub: &MachineName| {
+        let factory = |name: &str, hub: &MachineName| {
+            Factory::new(
+                FactoryName::new(name).unwrap(),
+                BTreeSet::new(),
+                hub.clone(),
+            )
+            .unwrap()
+        };
+        let named = |name: &str, factory: &str| {
             Project::new(
                 ProjectName::new(name).unwrap(),
                 BTreeSet::from([ProjectName::new(&format!("{name}-too")).unwrap()]),
                 NamedRepositories::from_iter([platform.clone()]),
-                hub.clone(),
+                FactoryName::new(factory).unwrap(),
             )
             .unwrap()
             .with_default_repositories(NamedRepositories::from_iter([docs.clone()]))
@@ -334,12 +342,13 @@ mod tests {
         let mut directory = FleetDirectory::restore(
             laptop.clone(),
             [Machine::new(laptop.clone()), Machine::new(studio.clone())],
-            [named("gmq", &studio)],
+            [factory("acme", &laptop), factory("away", &studio)],
+            [named("gmq", "away")],
         )
         .unwrap();
         directory
             .declare(
-                named("kp", &laptop),
+                named("kp", "acme"),
                 Some(ProjectDir::new("/git/kp").unwrap()),
             )
             .unwrap();

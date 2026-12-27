@@ -960,6 +960,7 @@ mod tests {
             picker.handle(Input::Fleet(snapshot(Directory {
                 this_machine: "laptop".parse().unwrap(),
                 machines: Vec::new(),
+                factories: Vec::new(),
                 projects: Vec::new(),
                 mesh: komrade_fleet_api::Mesh::Local,
             })));

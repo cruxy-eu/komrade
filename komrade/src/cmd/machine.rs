@@ -49,7 +49,7 @@ pub struct MachineRmArgs {
 
 /// What the daemon answered, or why the command failed, in the daemon's
 /// own words when it gave any.
-fn answer<T, E: std::error::Error>(
+pub(super) fn answer<T, E: std::error::Error>(
     daemon: &ControlPlane,
     answer: std::result::Result<std::result::Result<T, E>, SendError>,
 ) -> Result<T, CmdError> {

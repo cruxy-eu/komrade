@@ -183,7 +183,8 @@ impl Control {
     /// The same control plane, which also mounts the workspaces over `context`, with their events put on `bus`: the
     /// bus that the fleet's events go on, which tell the workspaces of each change of a project.
     ///
-    /// They start with every project that this machine is the hub of, so the fleet is mounted first. When the fleet
+    /// They start with every project of the factories that this machine is the hub of, so the fleet is mounted first.
+    /// When the fleet
     /// is not there, or cannot read its directory, the workspaces are mounted and say that they do not run: the
     /// daemon goes on without them.
     ///
@@ -414,7 +415,11 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
         }
         // For whoever tells me of it: review and the workspaces take the directory whole, so that a lost event is made up for.
         FeatureEvent::Fleet(
-            FleetEvent::ProjectDeclared { .. } | FleetEvent::ProjectChanged { .. },
+            FleetEvent::FactoryDeclared { .. }
+            | FleetEvent::FactoryChanged { .. }
+            | FleetEvent::FactoryRemoved { .. }
+            | FleetEvent::ProjectDeclared { .. }
+            | FleetEvent::ProjectChanged { .. },
         ) => {}
         FeatureEvent::Workspaces(event) => {
             // The rows are told also where no sessions are served.
@@ -734,6 +739,16 @@ pub(crate) mod tests {
     /// The forge as `inbox` lists it: the second of its sources, after the source of rows.
     fn the_forge(inbox: &wire::Inbox) -> &wire::Source {
         &inbox.sources[1]
+    }
+
+    /// Declares the factory `acme`, the only one, to which a project belongs that names none.
+    async fn declare_acme(fleet: &komrade_fleet_client::FleetClient) {
+        let declare = komrade_fleet_client::DeclareFactory {
+            name: "acme".parse().unwrap(),
+            aliases: vec![],
+            hub: None,
+        };
+        fleet.declare_factory(declare).await.unwrap().unwrap();
     }
 
     #[tokio::test]
@@ -1156,14 +1171,15 @@ pub(crate) mod tests {
         let widgets = komrade_kernel::ProjectName::new("widgets").unwrap();
 
         assert_eq!(tree.projects, []);
+        declare_acme(&fleet).await;
         fleet
             .declare_project(komrade_fleet_client::DeclareProject {
                 name: widgets.clone(),
+                factory: None,
                 aliases: vec![],
                 repositories: vec![],
                 default_repositories: vec![],
                 codes: BTreeMap::new(),
-                hub: None,
                 directory: None,
             })
             .await
@@ -1239,14 +1255,15 @@ pub(crate) mod tests {
         let fleet = komrade_fleet_client::FleetClient::new(first);
 
         inbox_once(&review, |inbox| codes(inbox) == coded(None)).await;
+        declare_acme(&fleet).await;
         fleet
             .declare_project(komrade_fleet_client::DeclareProject {
                 name: komrade_kernel::ProjectName::new("acme").unwrap(),
+                factory: None,
                 aliases: vec![],
                 repositories: vec![],
                 default_repositories: vec![],
                 codes: BTreeMap::from([(WIDGETS.parse().unwrap(), "w".parse().unwrap())]),
-                hub: None,
                 directory: None,
             })
             .await
@@ -1299,14 +1316,15 @@ pub(crate) mod tests {
         };
 
         let (fleet, _first_streams) = serve("first").await;
+        declare_acme(&fleet).await;
         fleet
             .declare_project(komrade_fleet_client::DeclareProject {
                 name: komrade_kernel::ProjectName::new("acme").unwrap(),
+                factory: None,
                 aliases: vec![],
                 repositories: vec![],
                 default_repositories: vec![],
                 codes: BTreeMap::from([(WIDGETS.parse().unwrap(), "w".parse().unwrap())]),
-                hub: None,
                 directory: None,
             })
             .await
@@ -1492,14 +1510,15 @@ pub(crate) mod tests {
             tokio::spawn(async move { axum::serve(listener, router).await });
             let client = ControlClient::new(ControlClientConfiguration::new(socket)).unwrap();
             let fleet = komrade_fleet_client::FleetClient::new(client.clone());
+            declare_acme(&fleet).await;
             fleet
                 .declare_project(komrade_fleet_client::DeclareProject {
                     name: "widgets".parse().unwrap(),
+                    factory: None,
                     aliases: vec![],
                     repositories: vec![],
                     default_repositories: vec![],
                     codes: BTreeMap::new(),
-                    hub: None,
                     directory: Some(root.clone()),
                 })
                 .await
@@ -2113,28 +2132,32 @@ pub(crate) mod tests {
             ControlClient::new(ControlClientConfiguration::new(socket)).unwrap(),
         );
 
+        declare_acme(&fleet).await;
         let declared = fleet
             .declare_project(komrade_fleet_client::DeclareProject {
                 name: komrade_kernel::ProjectName::new("widgets").unwrap(),
+                factory: None,
                 aliases: vec![],
                 repositories: vec![WIDGETS.parse().unwrap()],
                 default_repositories: vec![],
                 codes: BTreeMap::new(),
-                hub: None,
                 directory: None,
             })
             .await
             .unwrap()
             .unwrap();
 
-        assert_eq!(declared.hub, "laptop");
+        assert_eq!(declared.factory, "acme");
         loop {
             match heard.next().await.unwrap() {
                 FeatureEvent::Fleet(FleetEvent::ProjectDeclared { project }) => {
                     assert_eq!(project.name(), "widgets");
                     break;
                 }
-                FeatureEvent::Review(_) => {}
+                FeatureEvent::Review(_)
+                | FeatureEvent::Fleet(
+                    FleetEvent::FactoryDeclared { .. } | FleetEvent::DirectoryStated { .. },
+                ) => {}
                 other => panic!("no other event: {other:?}"),
             }
         }

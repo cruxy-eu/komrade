@@ -1,13 +1,14 @@
-//! The fleet of `komrade-dev`: one machine, `dev`, and the seeded projects, which its archive has kept.
+//! The fleet of `komrade-dev`: one machine, `dev`, and a factory with the seeded projects, which its archive has kept.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use komrade_fleet::{
-    FleetDirectory, FoundClone, MemoryDaemonHealth, MemoryPairing, MemoryProjectDirs,
+    Factory, FleetDirectory, FoundClone, MemoryDaemonHealth, MemoryPairing, MemoryProjectDirs,
     NamedRepositories, Project, ProjectDir,
 };
 use komrade_fleet_server::FleetContext;
-use komrade_kernel::{MachineName, ProjectName, Repository};
+use komrade_kernel::{FactoryName, MachineName, ProjectName, Repository};
 
 use crate::archive::DevArchive;
 
@@ -16,6 +17,9 @@ const MACHINE: &str = "dev";
 
 /// Where the directories of its projects are, in memory: nothing of them is on disk.
 pub const ROOT: &str = "/dev/null";
+
+/// The factory of the seeded projects.
+const FACTORY: &str = "acme";
 
 /// The seeded projects: each name, its aliases, and the repository of the one clone in its directory.
 const PROJECTS: [(&str, &[&str], &str); 2] = [
@@ -36,16 +40,23 @@ pub fn machine() -> MachineName {
     MachineName::new(MACHINE).expect("a machine name")
 }
 
-/// The fleet directory that the archive of `komrade-dev` has kept: its machine, with the seeded projects.
+/// The fleet directory that the archive of `komrade-dev` has kept: its machine, and its factory with the seeded
+/// projects.
 pub fn directory() -> FleetDirectory {
     let name = |text: &str| ProjectName::new(text).expect("a project name");
+    let factory = FactoryName::new(FACTORY).expect("a factory name");
     let mut directory = FleetDirectory::new(machine());
+    directory
+        .declare_factory(
+            Factory::new(factory.clone(), BTreeSet::new(), machine()).expect("a factory"),
+        )
+        .expect("it is the only one");
     for (called, aliases, _) in PROJECTS {
         let project = Project::new(
             name(called),
             aliases.iter().copied().map(name).collect(),
             NamedRepositories::default(),
-            machine(),
+            factory.clone(),
         )
         .expect("a project");
         let at = ProjectDir::new(&format!("{ROOT}/{called}")).expect("a directory");

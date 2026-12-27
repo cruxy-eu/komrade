@@ -8,12 +8,13 @@ use std::path::{Path, PathBuf};
 use clap::Args;
 use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError, StreamError};
 use komrade_fleet_client::{
-    ChangeProject, DeclareProject, FleetClient, MachineName, NamedRepository, Project, ProjectName,
+    ChangeProject, DeclareProject, Directory, FleetClient, NamedRepository, Project, ProjectName,
     RemoveProject, Repository, RepositoryCode,
 };
 use komrade_machine::prelude::*;
 
 use crate::cmd::CmdError;
+use crate::cmd::factory::factory_name;
 use crate::cmd::local_daemon::{daemon_socket, no_daemon, silent, unanswered};
 
 /// Arguments every `komrade project` command takes.
@@ -29,6 +30,10 @@ pub struct ProjectArgs {
 pub struct ProjectAddArgs {
     /// What to call the project, as `komrade`
     pub name: String,
+
+    /// The factory it belongs to, by its name or an alias [default: the only one there is]
+    #[arg(long)]
+    pub factory: Option<String>,
 
     /// Its directory on this machine, made when it is not there. Everything below it is the project's
     /// [default: a directory of its name below `workspaces_root` in `[daemon]`]
@@ -54,10 +59,6 @@ pub struct ProjectAddArgs {
     #[arg(long = "alias")]
     pub aliases: Vec<String>,
 
-    /// The machine its state lives on [default: this machine]
-    #[arg(long)]
-    pub hub: Option<String>,
-
     #[command(flatten)]
     pub daemon: ProjectArgs,
 }
@@ -67,6 +68,10 @@ pub struct ProjectAddArgs {
 pub struct ProjectSetArgs {
     /// The project, by its name or an alias
     pub project: String,
+
+    /// The factory it goes to, by its name or an alias. It has the same hub as the one it leaves
+    #[arg(long)]
+    pub factory: Option<String>,
 
     /// Its directory on this machine, made when it is not there. The one it had stays on disk
     #[arg(long = "dir")]
@@ -189,9 +194,9 @@ fn absolute(directory: &Path) -> Result<PathBuf, CmdError> {
     Ok(path)
 }
 
-/// One line of a project: its name, its aliases, its directory, its repositories, its hub, and its default set and the
-/// codes of its repositories when it has any.
-fn line(project: &Project) -> String {
+/// One line of a project: its name, its aliases, its directory, its repositories, and its default set and the codes
+/// of its repositories when it has any.
+pub(super) fn line(project: &Project) -> String {
     let mut line = project.name.to_string();
     if !project.aliases.is_empty() {
         let aliases: Vec<String> = project.aliases.iter().map(ToString::to_string).collect();
@@ -208,7 +213,6 @@ fn line(project: &Project) -> String {
             .collect();
         line.push_str(&format!("  {}", repositories.join(", ")));
     }
-    line.push_str(&format!("  hub {}", project.hub));
     if !project.default_repositories.is_empty() {
         let default_set: Vec<String> = project
             .default_repositories
@@ -228,22 +232,42 @@ fn line(project: &Project) -> String {
     line
 }
 
+/// The projects of `directory`, each under its factory. A factory with none is left out.
+fn list(directory: &Directory) -> Vec<String> {
+    let mut lines = Vec::new();
+    for factory in &directory.factories {
+        let projects: Vec<String> = directory
+            .projects_of(&factory.name)
+            .map(|project| format!("  {}", line(project)))
+            .collect();
+        if !projects.is_empty() {
+            lines.push(factory.name.to_string());
+            lines.extend(projects);
+        }
+    }
+    lines
+}
+
+/// What is said when there is no project in `directory`: how I declare one, and a factory for it when there is none.
+fn none_yet(directory: &Directory) -> &'static str {
+    match directory.factories.as_slice() {
+        [] => {
+            "No projects, and no factory for one. Declare a factory with `komrade factory add <name>`, and then a \
+             project with `komrade project add <name> --dir <path>`."
+        }
+        _ => "No projects. Declare one with `komrade project add <name> --dir <path>`.",
+    }
+}
+
 /// The operation that `args` ask for.
 fn declaration(args: &ProjectAddArgs) -> Result<DeclareProject, CmdError> {
     Ok(DeclareProject {
         name: project_name(&args.name)?,
+        factory: args.factory.as_deref().map(factory_name).transpose()?,
         aliases: names(&args.aliases)?,
         repositories: repositories(&args.repositories)?,
         default_repositories: repositories(&args.default_repositories)?,
         codes: codes(&args.codes)?,
-        hub: args
-            .hub
-            .as_deref()
-            .map(|hub| {
-                MachineName::new(hub)
-                    .or_raise(|| CmdError::failed(format!("`{hub}` is no machine name")))
-            })
-            .transpose()?,
         directory: args.directory.as_deref().map(absolute).transpose()?,
     })
 }
@@ -282,18 +306,21 @@ fn change(args: &ProjectSetArgs) -> Result<ChangeProject, CmdError> {
         }
     }
     let directory = args.directory.as_deref().map(absolute).transpose()?;
+    let factory = args.factory.as_deref().map(factory_name).transpose()?;
     if aliases.is_none()
+        && factory.is_none()
         && repositories.is_none()
         && default_repositories.is_none()
         && codes.is_empty()
         && directory.is_none()
     {
         bail!(CmdError::failed(
-            "Nothing to change: name --dir, --repo, --default, --no-default, --code, --no-code, --alias or --no-aliases"
+            "Nothing to change: name --factory, --dir, --repo, --default, --no-default, --code, --no-code, --alias or --no-aliases"
         ));
     }
     Ok(ChangeProject {
         project: project_name(&args.project)?,
+        factory,
         aliases,
         repositories,
         default_repositories,
@@ -311,13 +338,13 @@ pub async fn project_add(args: ProjectAddArgs) -> Result<(), CmdError> {
         .await
         .map_err(|error| unsent(&socket, &error))?;
     match declared {
-        Ok(project) => println!("Declared {}", line(&project)),
+        Ok(project) => println!("Declared {}  factory {}", line(&project), project.factory),
         Err(refused) => bail!(CmdError::failed(refused.to_string())),
     }
     Ok(())
 }
 
-/// Change a project's directory, repositories, default set, codes or aliases.
+/// Change a project's factory, directory, repositories, default set, codes or aliases.
 pub async fn project_set(args: ProjectSetArgs) -> Result<(), CmdError> {
     let change = change(&args)?;
     let (fleet, socket) = fleet(args.daemon.socket)?;
@@ -326,13 +353,13 @@ pub async fn project_set(args: ProjectSetArgs) -> Result<(), CmdError> {
         .await
         .map_err(|error| unsent(&socket, &error))?;
     match changed {
-        Ok(project) => println!("Changed {}", line(&project)),
+        Ok(project) => println!("Changed {}  factory {}", line(&project), project.factory),
         Err(refused) => bail!(CmdError::failed(refused.to_string())),
     }
     Ok(())
 }
 
-/// Print the projects of the fleet.
+/// Print the projects of the fleet, under their factories.
 pub async fn project_list(args: ProjectArgs) -> Result<(), CmdError> {
     let (fleet, socket) = fleet(args.socket)?;
     let directory = fleet.directory().await.map_err(|error| match error {
@@ -341,11 +368,11 @@ pub async fn project_list(args: ProjectArgs) -> Result<(), CmdError> {
         error => CmdError::failed(error.to_string()),
     })?;
     if directory.projects.is_empty() {
-        println!("No projects. Declare one with `komrade project add <name> --dir <path>`.");
+        println!("{}", none_yet(&directory));
         return Ok(());
     }
-    for project in &directory.projects {
-        println!("{}", line(project));
+    for line in list(&directory) {
+        println!("{line}");
     }
     Ok(())
 }
@@ -369,6 +396,8 @@ pub async fn project_rm(args: ProjectRmArgs) -> Result<(), CmdError> {
 
 #[cfg(test)]
 mod tests {
+    use komrade_fleet_client::{Factory, Mesh};
+
     use super::*;
 
     #[test]
@@ -493,11 +522,11 @@ mod tests {
     fn a_line_says_what_a_project_has() {
         let bare = Project {
             name: ProjectName::new("kp").unwrap(),
+            factory: "acme".parse().unwrap(),
             aliases: vec![],
             repositories: vec![],
             default_repositories: vec![],
             codes: BTreeMap::new(),
-            hub: MachineName::new("laptop").unwrap(),
             directory: None,
         };
         let whole = Project {
@@ -524,19 +553,64 @@ mod tests {
             ..bare.clone()
         };
 
-        assert_eq!(line(&bare), "kp  hub laptop");
+        assert_eq!(line(&bare), "kp");
         assert_eq!(
             line(&with_codes),
-            "kp  hub laptop  codes docs=github.com/acme/docs, p=github.com/acme/platform"
+            "kp  codes docs=github.com/acme/docs, p=github.com/acme/platform"
         );
         assert_eq!(
             line(&with_default_set),
-            "kp  hub laptop  default github.com/acme/docs, github.com/acme/platform"
+            "kp  default github.com/acme/docs, github.com/acme/platform"
         );
         assert_eq!(
             line(&whole),
-            "kp (platform)  /git/kp  github.com/acme/platform  hub laptop"
+            "kp (platform)  /git/kp  github.com/acme/platform"
         );
+    }
+
+    #[test]
+    fn projects_are_listed_under_their_factories() {
+        let project = |name: &str, factory: &str| Project {
+            name: name.parse().unwrap(),
+            factory: factory.parse().unwrap(),
+            aliases: vec![],
+            repositories: vec![],
+            default_repositories: vec![],
+            codes: BTreeMap::new(),
+            directory: None,
+        };
+        let factory = |name: &str| Factory {
+            name: name.parse().unwrap(),
+            aliases: vec![],
+            hub: "laptop".parse().unwrap(),
+        };
+        let directory = Directory {
+            this_machine: "laptop".parse().unwrap(),
+            machines: vec![],
+            factories: vec![factory("acme"), factory("empty"), factory("home")],
+            projects: vec![
+                project("gadgets", "acme"),
+                project("notes", "home"),
+                project("platform", "acme"),
+            ],
+            mesh: Mesh::Local,
+        };
+
+        assert_eq!(
+            list(&directory),
+            ["acme", "  gadgets", "  platform", "home", "  notes"]
+        );
+    }
+
+    #[test]
+    fn a_project_is_declared_in_a_factory_and_goes_to_another() {
+        let declared = |arguments: &[&str]| declaration(&parsed(arguments).unwrap()).unwrap();
+        let acme = Some("acme".parse().unwrap());
+
+        assert_eq!(declared(&["kp"]).factory, None);
+        assert_eq!(declared(&["kp", "--factory", "acme"]).factory, acme);
+        let moved = change(&parsed(&["kp", "--factory", "acme"]).unwrap()).unwrap();
+        assert_eq!(moved.factory, acme);
     }
 
     #[tokio::test]
