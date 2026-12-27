@@ -453,6 +453,7 @@ One dialog starts a workspace.
 It reads names and branches today, and says so when it gets a number or a link: those come with [step H5](../plan.md#h5-the-smart-input).
 
 The input is read as I type, and shows what it understood, three at most.
+One question is with the daemon at a time, no forge is asked, and an answer for a text that I typed on from is not shown.
 `↑` and `↓` choose another one.
 
 | I type | It is | It makes |

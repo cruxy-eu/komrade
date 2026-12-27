@@ -1682,6 +1682,34 @@ fn a_branch_that_is_there_is_checked_out_as_it_is() {
 }
 
 #[test]
+fn what_was_taken_since_it_was_proposed_is_refused_and_nothing_is_kept() {
+    let mut hub = hub_with_a_clone();
+    let main = ["main"];
+    let proposed = proposals(&mut hub, thinking_of("login"), &main);
+    assert_eq!(proposed, Ok(vec![new_workspace("kp/login", "login")]));
+    let asked = StartWorkspace {
+        name: Some("login".parse().expect("a name")),
+        branch: Some(StartOn::New {
+            branch: branch("login"),
+        }),
+        ..asking("login")
+    };
+
+    let with_the_branch = placed(&mut hub, asked.clone(), &["main", "login"], &main);
+    let with_the_directory = placed(&mut hub, asked, &main, &["main", "login"]);
+
+    let branch_taken = StartWorkspaceError::BranchTaken {
+        branch: branch("login"),
+    };
+    assert_eq!(with_the_branch, Err(branch_taken));
+    let path_taken = StartWorkspaceError::PathTaken {
+        path: "/git/kp/login".into(),
+    };
+    assert_eq!(with_the_directory, Err(path_taken));
+    assert_eq!(hub.of_factory(&kp()).count(), 0);
+}
+
+#[test]
 fn a_branch_that_no_repository_has_is_not_checked_out() {
     let asked = StartWorkspace {
         branch: Some(StartOn::Existing {

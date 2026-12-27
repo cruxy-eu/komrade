@@ -530,6 +530,11 @@ impl StartState {
         else {
             return;
         };
+        let form = dialog.form.as_ref();
+        let asks_it_still = form.and_then(|form| form.proposal().ok()?) == Some(of.clone());
+        if !asks_it_still {
+            return;
+        }
         // The one I chose stays chosen, for as long as it is proposed.
         let before = dialog
             .proposed

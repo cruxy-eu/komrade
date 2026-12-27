@@ -291,7 +291,7 @@ fn one_proposal_is_asked_at_a_time_and_an_old_one_can_not_be_created() {
     };
     let (second, propose) = asked(&start.handle(answer.clone()));
     assert_eq!(propose.input, "login", "what I typed between is not asked");
-    assert_eq!(form(&start).results.lines.len(), 1, "it stays in sight");
+    assert_eq!(form(&start).results.lines, [], "it is about an older text");
     assert_eq!(form(&start).makes, None);
     assert_eq!(form(&start).button, ButtonView::Off("Create"));
     let create = StartInput::Command(StartCommand::Create);
@@ -304,6 +304,11 @@ fn one_proposal_is_asked_at_a_time_and_an_old_one_can_not_be_created() {
     });
     let makes = form(&start).makes.as_ref().expect("a workspace to make");
     assert_eq!(makes.workspace, "platform/login");
+
+    let of_login = form(&start).results.clone();
+    typed(&mut start, "logins");
+    assert_eq!(form(&start).results, of_login, "nothing flickers");
+    assert_eq!(form(&start).button, ButtonView::Off("Create"));
 }
 
 #[test]

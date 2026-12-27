@@ -241,7 +241,8 @@ fn base(dialog: &Dialog, form: &Form) -> BaseView {
     BaseView::Chosen(base.unwrap_or_else(|| words::DEFAULT_BRANCH.to_owned()))
 }
 
-/// What was proposed last. It stays while the next one is asked for, so the lines do not flicker as I type.
+/// What was proposed last. It stays until the answer for what I typed since is there, so the lines do not flicker, and
+/// the answer for a text that I typed on from is never shown.
 fn results(dialog: &Dialog, form: &Form) -> ResultsView {
     let note = |note: String| ResultsView {
         note: Some(words::sentence(&note)),
