@@ -977,7 +977,7 @@ impl Workspaces {
     pub fn outside(&self) -> impl Iterator<Item = OutsideWorktree> {
         let searched = self.found.worktrees.iter().map(|worktree| OutsideWorktree {
             worktree: worktree.clone(),
-            project: None,
+            configured_project: None,
         });
         let is_in_none = |it: &OutsideWorktree| self.factory_at(&it.worktree.path).is_none();
         let outside = self.outside.found().iter().filter(move |it| {

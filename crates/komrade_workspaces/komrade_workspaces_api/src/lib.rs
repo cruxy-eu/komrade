@@ -54,7 +54,7 @@ pub use operation::{
     StartWorkspace, StartWorkspaceError, ToGiveUp, Unknown, WorkToLose, WorkspacesOperation,
 };
 pub use tree::{
-    Contents, Discovered, FactoryStatus, FactoryTree, Folder, InProject, OutsideWorktree,
+    Contents, Discovered, FactoryStatus, FactoryTree, Folder, InConfiguredProject, OutsideWorktree,
     Timestamp, Tree, TreeChange, TreeSearch, Unfinished, UnfinishedWork, UnreadableWorkspace,
     Workspace, WorkspaceRepository, Worktree, WorktreeKind,
 };

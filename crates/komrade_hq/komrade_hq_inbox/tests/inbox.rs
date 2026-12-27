@@ -21,8 +21,8 @@ use komrade_review_api::{
 use komrade_sessions_api::{Place, Session, SessionList, SessionListChange, TerminalState};
 
 const WIDGETS: &str = "github.com/acme/widgets";
-const WIDGETS_GROUP: &str = "project:acme/widgets";
-const GADGETS_GROUP: &str = "project:acme/gadgets";
+const WIDGETS_GROUP: &str = "configured-project:acme/widgets";
+const GADGETS_GROUP: &str = "configured-project:acme/gadgets";
 
 /// The rows of [`login_and_scratch`], by their names, which are their titles too.
 const LOGIN: &str = "login";
@@ -2275,7 +2275,7 @@ fn the_newest_item_comes_first_in_its_group_and_the_groups_are_in_the_order_of_t
 }
 
 #[test]
-fn the_factories_come_before_the_projects_and_what_is_in_neither_is_last() {
+fn the_factories_come_before_the_configured_projects_and_what_is_in_neither_is_last() {
     let platform = |number: u32, rows| {
         let name = format!("platform-{number}");
         group(&format!("factory:{name}"), &name, rows)

@@ -1416,7 +1416,8 @@ async fn build_directories_are_measured_while_somebody_looks_and_again_once_they
 }
 
 #[tokio::test]
-async fn what_is_in_no_factory_is_listed_with_its_project_measured_cleaned_and_removed() {
+async fn what_is_in_no_factory_is_listed_with_its_configured_project_measured_cleaned_and_removed()
+{
     let path = Path::new("/git/notes/authz");
     let worktree = of_the_platform("/git/notes/authz", "authz", core::WorktreeKind::Linked);
     let machine = Machine::default();
@@ -1424,7 +1425,7 @@ async fn what_is_in_no_factory_is_listed_with_its_project_measured_cleaned_and_r
     machine.disk.checkouts.build_in(path, 7);
     machine.outside.hold(vec![core::OutsideWorktree {
         worktree,
-        project: Some(core::InProject {
+        configured_project: Some(core::InConfiguredProject {
             name: "notes".into(),
             aliases: vec!["n".into()],
             directory: "/git/notes".into(),
@@ -1451,7 +1452,10 @@ async fn what_is_in_no_factory_is_listed_with_its_project_measured_cleaned_and_r
     let removed = daemon.client.remove_worktree(remove).await;
     daemon.machine.outside.hold(vec![]);
 
-    let project = tree.outside[0].project.as_ref().expect("it is in one");
+    let project = tree.outside[0]
+        .configured_project
+        .as_ref()
+        .expect("it is in one");
     assert_eq!(tree.outside[0].worktree.path, path);
     assert_eq!(project.aliases, ["n"]);
     let [directory] = sizes.worktrees[0].directories.as_slice() else {
@@ -1474,16 +1478,17 @@ async fn what_somebody_made_in_no_factory_is_seen_while_the_tree_is_followed() {
     let made = tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(100)).await;
         let worktree = of_the_platform("/git/notes", "notes", core::WorktreeKind::Clone);
-        let project = None;
-        machine
-            .outside
-            .hold(vec![core::OutsideWorktree { worktree, project }]);
+        let configured_project = None;
+        machine.outside.hold(vec![core::OutsideWorktree {
+            worktree,
+            configured_project,
+        }]);
     });
 
     let tree = daemon.once(|tree| !tree.outside.is_empty()).await;
 
     made.await.expect("it was made");
-    assert_eq!(tree.outside[0].project, None);
+    assert_eq!(tree.outside[0].configured_project, None);
 }
 
 #[tokio::test]
@@ -1537,7 +1542,7 @@ async fn first_and_then(daemon: &Daemon) -> (Tree, Tree) {
 async fn the_first_list_after_a_rest_says_that_it_is_searched_again_and_then_what_was_found() {
     let in_none = |path: &str| core::OutsideWorktree {
         worktree: of_the_platform(path, "notes", core::WorktreeKind::Clone),
-        project: None,
+        configured_project: None,
     };
     let machine = Machine::default();
     machine.outside.hold(vec![in_none("/git/old")]);

@@ -8,8 +8,8 @@ use komrade_kernel::{Address, FactoryName, MachineName, SessionId, WorkspaceAddr
 use komrade_workspaces::{
     AdoptError, Answer, BranchNaming, CloneToRemove, Consent, End, EndWorkspaceError, FilesLeft,
     FindOutsideError, ForgetWorkspaceError, FoundCheckouts, FoundWorktree, HeadAt, HeldBack,
-    HubFactory, IfWorkIsLost, InProject, Input, KeptWorkspaces, LeftInError, MergedAt, Nested,
-    Occupant, Output, OutsideWorktree, Placement, ReadOccupantsError, ReadWorktreeError,
+    HubFactory, IfWorkIsLost, InConfiguredProject, Input, KeptWorkspaces, LeftInError, MergedAt,
+    Nested, Occupant, Output, OutsideWorktree, Placement, ReadOccupantsError, ReadWorktreeError,
     RemoveCheckoutError, RemoveWorktreeError, Removed, Request, RequestId, TreeSearch,
     UnreadableWorkspace, VacateError, WhatToRemove, WorkAt, WorkToLose, Workspace, WorkspaceDir,
     WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
@@ -1156,11 +1156,11 @@ fn while_the_workspaces_of_a_factory_are_not_known_only_what_is_elsewhere_goes_b
     );
 }
 
-/// `authz` of the repository `notes`, which is in the project `notes`, at `/git/notes`.
+/// `authz` of the repository `notes`, which is in the configured project `notes`, at `/git/notes`.
 fn outside() -> OutsideWorktree {
     OutsideWorktree {
         worktree: found("/git/notes/authz", WorktreeKind::Linked),
-        project: Some(InProject {
+        configured_project: Some(InConfiguredProject {
             name: "notes".into(),
             aliases: vec![],
             directory: "/git/notes".into(),
@@ -1183,7 +1183,7 @@ fn hub_that_looks_outside() -> Workspaces {
 }
 
 #[test]
-fn a_worktree_in_no_factory_goes_after_the_same_checks_within_its_project() {
+fn a_worktree_in_no_factory_goes_after_the_same_checks_within_its_configured_project() {
     let mut hub = hub_that_looks_outside();
     let path = "/git/notes/authz";
     let asks = || remove(path, WhatToRemove::Worktree, &[]);

@@ -1,5 +1,5 @@
 //! The workspaces of `komrade-dev`: some that its archive has kept, and worktrees in memory, two of which nobody
-//! adopted and two of which hold build directories. Two more are in no factory: those of the project `acme/gadgets`,
+//! adopted and two of which hold build directories. Two more are in no factory: those of the configured project `acme/gadgets`,
 //! whose rows review seeds.
 
 use std::path::{Path, PathBuf};
@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use komrade_kernel::{BranchName, RemoteUrl, Repository};
 use komrade_workspaces::{
-    BranchNaming, Checkouts, FindOutsideError, FoundWorktree, InProject, MemoryCheckouts,
+    BranchNaming, Checkouts, FindOutsideError, FoundWorktree, InConfiguredProject, MemoryCheckouts,
     OutsideFactories, OutsideWorktree, Placement, Workspace, WorkspaceDir, WorkspaceRepository,
     WorktreeKind,
 };
@@ -78,16 +78,16 @@ const SEEDS: [Seed; 5] = [
     },
 ];
 
-/// The project that the worktrees in no factory are in, and its directory.
-const PROJECT: (&str, &str) = ("acme/gadgets", "/dev/gadgets");
+/// The configured project that the worktrees in no factory are in, and its directory.
+const CONFIGURED_PROJECT: (&str, &str) = ("acme/gadgets", "/dev/gadgets");
 
-/// The worktrees in no factory, by what each is called in the directory of the project, with its branch.
+/// The worktrees in no factory, by what each is called in the directory of the configured project, with its branch.
 const OUTSIDE: [(&str, &str); 2] = [("scratch", "scratch"), ("icons", "feat/icons")];
 
 fn outside_worktree((directory, branch): (&str, &str)) -> FoundWorktree {
     let repository: Repository = "github.com/acme/gadgets".parse().expect("a repository");
     FoundWorktree {
-        path: Path::new(PROJECT.1).join(directory),
+        path: Path::new(CONFIGURED_PROJECT.1).join(directory),
         origin: Some(RemoteUrl::ssh(&repository)),
         branch: Some(BranchName::new(branch).expect("a branch name")),
         kind: WorktreeKind::Linked,
@@ -176,11 +176,11 @@ pub struct DevOutside(Arc<MemoryCheckouts>);
 
 impl OutsideFactories for DevOutside {
     async fn find(&self) -> Result<Vec<OutsideWorktree>, FindOutsideError> {
-        let (name, directory) = PROJECT;
+        let (name, directory) = CONFIGURED_PROJECT;
         let found = self.0.find(Path::new(directory), &[]).await;
         let in_project = |worktree| OutsideWorktree {
             worktree,
-            project: Some(InProject {
+            configured_project: Some(InConfiguredProject {
                 name: name.to_owned(),
                 aliases: vec!["gadgets".to_owned()],
                 directory: directory.into(),
@@ -242,7 +242,7 @@ mod tests {
             named: BTreeSet::new(),
             merged_at: None,
         };
-        let within = Path::new(PROJECT.1);
+        let within = Path::new(CONFIGURED_PROJECT.1);
         workspaces
             .checkouts()
             .remove(&removed, within)

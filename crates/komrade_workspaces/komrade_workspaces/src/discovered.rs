@@ -32,14 +32,17 @@ impl FoundWorktree {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutsideWorktree {
     pub worktree: FoundWorktree,
-    /// The project it is in, when it is in one.
-    pub project: Option<InProject>,
+    /// The project of `[projects]` it is in, when it is in one.
+    pub configured_project: Option<InConfiguredProject>,
 }
 
 impl OutsideWorktree {
-    /// The directory that holds it: that of its project, or else the one it is in.
+    /// The directory that holds it: that of its configured project, or else the one it is in.
     pub(crate) fn within(&self) -> PathBuf {
-        let of_the_project = self.project.as_ref().map(|it| it.directory.as_path());
+        let of_the_project = self
+            .configured_project
+            .as_ref()
+            .map(|it| it.directory.as_path());
         of_the_project
             .or(self.worktree.path.parent())
             .unwrap_or(&self.worktree.path)
@@ -47,12 +50,12 @@ impl OutsideWorktree {
     }
 }
 
-/// The directory of a project of `[projects]` that a worktree is in.
+/// The directory of a configured project, one of `[projects]`, that a worktree is in.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InProject {
+pub struct InConfiguredProject {
     /// What the directory is called: `gmq`, or `cruxy/komrade` where a `*` matched `komrade`.
     pub name: String,
-    /// What it is called under each alias of the project.
+    /// What it is called under each alias of the configured project.
     pub aliases: Vec<String>,
     pub directory: PathBuf,
 }

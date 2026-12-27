@@ -1,7 +1,7 @@
 //! An inbox to show without a daemon: one in the shape of the mockup `docs/specs/pr-review-v2.html`,
 //! as review would state it today, with names that are nobody's.
 //!
-//! The mockup lists pull requests. Review lists workspaces under their factory, and worktrees under their project,
+//! The mockup lists pull requests. Review lists workspaces under their factory, and worktrees under their configured project,
 //! with the pull request of each attached and its stack under it, so the pull requests are here on the rows that hold
 //! them: a stack of four, one of two, checks that passed, run and failed, drafts, and rows with no pull request.
 //! The tiles are the ones of the mockup `docs/specs/hq-tiles.html`: the factory has a folder, a
@@ -163,14 +163,14 @@ fn free(
     }
 }
 
-/// The same, on a machine with no factory: the worktrees of a project alone.
+/// The same, on a machine with no factory: the worktrees of a configured project alone.
 pub fn snapshot_without_factory_at(now: Timestamp) -> InboxMessage {
     let mut inbox = inbox_at(now);
     inbox.groups.truncate(1);
-    // The same worktrees, under their project.
-    let project = gadgets();
-    inbox.groups[0].id = project.id;
-    inbox.groups[0].title = project.title;
+    // The same worktrees, under their configured project.
+    let configured = gadgets();
+    inbox.groups[0].id = configured.id;
+    inbox.groups[0].title = configured.title;
     StreamMessage::Snapshot(Snapshot {
         run: RunId::from_random_bits(0),
         revision: Revision::new(1),
@@ -319,7 +319,7 @@ fn gadgets() -> Group {
         ..Change::of(GADGETS)
     };
     let four = |position| Some((position, 4));
-    project(
+    configured_project(
         "acme/gadgets",
         vec![
             worktree(GADGETS, "main", "main"),
@@ -548,10 +548,10 @@ fn workspace(below: &str, row: Row) -> Row {
     }
 }
 
-/// The group of the project `name`.
-fn project(name: &str, rows: Vec<Row>) -> Group {
+/// The group of the configured project `name`.
+fn configured_project(name: &str, rows: Vec<Row>) -> Group {
     Group {
-        id: format!("project:{name}"),
+        id: format!("configured-project:{name}"),
         title: Some(name.to_owned()),
         rows,
     }

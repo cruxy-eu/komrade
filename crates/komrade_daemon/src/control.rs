@@ -22,8 +22,8 @@ use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesS
 use tokio::sync::watch;
 
 use crate::checkouts::{Attention, WorkspaceRows};
+use crate::configured_projects::InConfiguredProjectsAndSessions;
 use crate::health::PollingHealth;
-use crate::projects::InProjectsAndSessions;
 use crate::repo_codes::RepoCodesFile;
 use crate::sessions::MachineSessions;
 use crate::upkeep;
@@ -76,8 +76,8 @@ pub(crate) struct Mounted {
     pub(crate) workspaces: OnceLock<WorkspacesServer>,
     /// The rows of the inbox, which are the workspaces' where there are any, and which show the sessions.
     rows: OnceLock<WorkspaceRows>,
-    /// The projects of the user's config, whose worktrees are listed where they are in no factory.
-    projects: OnceLock<ProjectsConfig>,
+    /// The projects configured in `[projects]`, whose worktrees are listed where they are in no factory.
+    configured_projects: OnceLock<ProjectsConfig>,
     /// The file of the codes of the repositories, for scripts.
     repo_codes: OnceLock<RepoCodesFile>,
     pub(crate) sessions: OnceLock<SessionsHandle>,
@@ -201,8 +201,13 @@ impl Control {
         C: WorkspacesContext,
         B: Bus<Event = FeatureEvent>,
     {
-        let projects = self.mounted.projects.get().cloned().unwrap_or_default();
-        let outside = InProjectsAndSessions::new(projects, Arc::clone(&self.mounted));
+        let projects = self
+            .mounted
+            .configured_projects
+            .get()
+            .cloned()
+            .unwrap_or_default();
+        let outside = InConfiguredProjectsAndSessions::new(projects, Arc::clone(&self.mounted));
         self.with_workspaces_and(context, outside, bus).await
     }
 
@@ -321,11 +326,11 @@ impl Control {
         self
     }
 
-    /// The same control plane, whose workspaces also list the worktrees in `projects`, the projects of the user's config.
+    /// The same control plane, whose workspaces also list the worktrees in the projects that are configured in `[projects]`.
     /// It is said before the workspaces are mounted. It leaves with `[projects]`.
     #[must_use]
-    pub fn with_projects(self, projects: ProjectsConfig) -> Self {
-        self.mounted.projects.get_or_init(|| projects);
+    pub fn with_configured_projects(self, projects: ProjectsConfig) -> Self {
+        self.mounted.configured_projects.get_or_init(|| projects);
         self
     }
 
@@ -1105,7 +1110,7 @@ pub(crate) mod tests {
                     branch: None,
                     kind: komrade_workspaces::WorktreeKind::Linked,
                 },
-                project: None,
+                configured_project: None,
             }],
             ..komrade_workspaces::Tree::default()
         };
@@ -1314,10 +1319,11 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn with_a_fleet_that_cannot_be_read_the_file_of_the_codes_has_those_of_the_projects() {
+    async fn with_a_fleet_that_cannot_be_read_the_file_of_the_codes_has_those_of_the_configured_projects()
+     {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("repo-codes");
-        let project = komrade_machine::workspace::RepoCode {
+        let configured = komrade_machine::workspace::RepoCode {
             code: "g".to_owned(),
             repo: komrade_git::GitRepoUrl::try_from("https://example.com/acme/gadgets".to_owned())
                 .unwrap(),
@@ -1331,7 +1337,7 @@ pub(crate) mod tests {
         };
 
         let control = Control::default()
-            .with_repo_codes(RepoCodesFile::start(path.clone(), vec![project]))
+            .with_repo_codes(RepoCodesFile::start(path.clone(), vec![configured]))
             .with_fleet(fleet, MemoryBus::default())
             .await
             .unwrap();

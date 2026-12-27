@@ -50,8 +50,8 @@ pub use contracts::{
     WorkspaceStores, WorktreeToMake, WorktreesNotMade,
 };
 pub use discovered::{
-    Discovered, FoundBareClone, FoundCheckouts, FoundWorktree, InProject, OutsideWorktree,
-    WorktreeKind,
+    Discovered, FoundBareClone, FoundCheckouts, FoundWorktree, InConfiguredProject,
+    OutsideWorktree, WorktreeKind,
 };
 #[cfg(feature = "memory")]
 pub use memory::{MemoryCheckouts, MemoryOutside, MemoryWorkspaceStore, MemoryWorkspaceStores};

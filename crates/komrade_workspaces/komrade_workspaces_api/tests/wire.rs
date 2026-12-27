@@ -5,11 +5,11 @@ use komrade_workspaces_api::{
     AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BranchesToStartFrom, BuildDirectoriesIn,
     BuildDirectory, BuildSize, BuildSizeChange, BuildSizes, Caller, CleanBuildDirectories, Cleaned,
     Consent, Contents, Discovered, EndWorkspaceError, Ended, FactoryStatus, FactoryTree, FilesLeft,
-    FirstSession, Folder, ForgetWorkspace, ForgetWorkspaceError, InProject, LeftBehind, Lobby,
-    MergedAt, MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Placement, Proposals,
-    RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed, SessionThere,
-    StartOn, StartWorkspace, StartWorkspaceError, ToGiveUp, Tree, TreeChange, TreeSearch,
-    Unfinished, UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose, Workspace,
+    FirstSession, Folder, ForgetWorkspace, ForgetWorkspaceError, InConfiguredProject, LeftBehind,
+    Lobby, MergedAt, MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Placement,
+    Proposals, RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed,
+    SessionThere, StartOn, StartWorkspace, StartWorkspaceError, ToGiveUp, Tree, TreeChange,
+    TreeSearch, Unfinished, UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose, Workspace,
     WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
 };
 use serde_json::json;
@@ -57,16 +57,16 @@ fn authz() -> Workspace {
 }
 
 /// A clone at `path`, on `main`, in no factory.
-fn outside(path: &str, project: Option<InProject>) -> OutsideWorktree {
+fn outside(path: &str, configured_project: Option<InConfiguredProject>) -> OutsideWorktree {
     OutsideWorktree {
         worktree: worktree(path, WorktreeKind::Clone, "main"),
-        project,
+        configured_project,
     }
 }
 
 #[test]
 fn the_tree_is_its_factories_with_their_folders_and_what_is_outside() {
-    let hq = InProject {
+    let hq = InConfiguredProject {
         name: "cruxy/hq".into(),
         aliases: vec!["cx/hq".into()],
         directory: "/git/cruxy/hq".into(),
@@ -109,7 +109,7 @@ fn the_tree_is_its_factories_with_their_folders_and_what_is_outside() {
                     repository: None,
                     branch: None,
                 },
-                project: None,
+                configured_project: None,
             },
         ],
         search: TreeSearch::Done,
@@ -174,7 +174,7 @@ fn the_tree_is_its_factories_with_their_folders_and_what_is_outside() {
                     "kind": "clone",
                     "repository": "github.com/cymo-eu/kp",
                     "branch": "main",
-                    "project": {
+                    "configured_project": {
                         "name": "cruxy/hq",
                         "aliases": ["cx/hq"],
                         "directory": "/git/cruxy/hq",

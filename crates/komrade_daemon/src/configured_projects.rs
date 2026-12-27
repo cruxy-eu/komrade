@@ -1,4 +1,4 @@
-//! The worktrees of this machine that are in no factory: those of the projects of `[projects]`, and those of the
+//! The worktrees of this machine that are in no factory: those of the projects configured in `[projects]`, and those of the
 //! repositories that sessions live in. How they are found, and their rows in the inbox.
 //!
 //! It leaves with `[projects]`, once every worktree is in a factory.
@@ -10,10 +10,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use komrade_git::{GitBackend, GitoxideBackend};
 use komrade_kernel::{BranchName, RemoteUrl, RemoteUrlError};
 use komrade_machine::config::ProjectsConfig;
-use komrade_machine::workspace::{ProjectDir, child_dirs};
+use komrade_machine::workspace::{ConfiguredProjectDir, child_dirs};
 use komrade_review_inbox::{GroupId, StatedGroup, StatedRow};
 use komrade_workspaces::{
-    FindOutsideError, FoundWorktree, InProject, OutsideFactories, OutsideWorktree, Tree,
+    FindOutsideError, FoundWorktree, InConfiguredProject, OutsideFactories, OutsideWorktree, Tree,
     WorktreeKind,
 };
 
@@ -23,9 +23,9 @@ use crate::rows::Known;
 
 /// The worktrees in the directories of `projects`, and those of the repositories that the sessions live in.
 ///
-/// A directory of a project is searched one level deep, and every worktree of a repository there is found, wherever it
+/// A directory of a configured project is searched one level deep, and every worktree of a repository there is found, wherever it
 /// is.
-pub(crate) struct InProjectsAndSessions {
+pub(crate) struct InConfiguredProjectsAndSessions {
     projects: ProjectsConfig,
     mounted: Arc<Mounted>,
     refused: Arc<Mutex<Refused>>,
@@ -34,7 +34,7 @@ pub(crate) struct InProjectsAndSessions {
 /// Why the `origin` of a clone names no repository, by its git directory.
 type Refused = BTreeMap<PathBuf, RemoteUrlError>;
 
-impl InProjectsAndSessions {
+impl InConfiguredProjectsAndSessions {
     pub(crate) fn new(projects: ProjectsConfig, mounted: Arc<Mounted>) -> Self {
         Self {
             projects,
@@ -44,7 +44,7 @@ impl InProjectsAndSessions {
     }
 }
 
-impl OutsideFactories for InProjectsAndSessions {
+impl OutsideFactories for InConfiguredProjectsAndSessions {
     async fn find(&self) -> Result<Vec<OutsideWorktree>, FindOutsideError> {
         let failed = |reason: String| FindOutsideError { reason };
         let sessions = match self.mounted.served_sessions.get() {
@@ -75,7 +75,7 @@ impl OutsideFactories for InProjectsAndSessions {
     }
 }
 
-/// Every worktree of `projects` and of the repositories at `sessions`, each in the deepest directory of a project
+/// Every worktree of `projects` and of the repositories at `sessions`, each in the deepest directory of a configured project
 /// around it, and the clones whose `origin` is a mistake.
 fn find(projects: &ProjectsConfig, sessions: &[PathBuf]) -> (Vec<OutsideWorktree>, Refused) {
     let mut found = BTreeMap::new();
@@ -99,8 +99,8 @@ fn find(projects: &ProjectsConfig, sessions: &[PathBuf]) -> (Vec<OutsideWorktree
     }
     let names = projects.projects();
     let found = found.into_values().map(|worktree| {
-        let directory = ProjectDir::containing(&directories, &worktree.path);
-        let project = directory.map(|directory| InProject {
+        let directory = ConfiguredProjectDir::containing(&directories, &worktree.path);
+        let configured_project = directory.map(|directory| InConfiguredProject {
             name: directory.name(),
             aliases: names
                 .get(&directory.project)
@@ -110,7 +110,10 @@ fn find(projects: &ProjectsConfig, sessions: &[PathBuf]) -> (Vec<OutsideWorktree
                 .collect(),
             directory: directory.path.clone(),
         });
-        OutsideWorktree { worktree, project }
+        OutsideWorktree {
+            worktree,
+            configured_project,
+        }
     });
     (found.collect(), refused)
 }
@@ -158,11 +161,11 @@ fn worktrees_of(
     }
 }
 
-/// A row for each worktree of `tree` that is in no factory and is there: those in a project first, by its directory,
+/// A row for each worktree of `tree` that is in no factory and is there: those in a configured project first, by its directory,
 /// and then by path.
 ///
-/// - Its group is its project, and the directory it is in when it is in no project.
-/// - Its title is what it is called below its project.
+/// - Its group is its configured project, and the directory it is in when it is in none.
+/// - Its title is what it is called below its configured project.
 /// - It is listed under the worktree of the session that started one of its sessions:
 ///   the registry keeps the directory a session was started in, and a session lives in that directory.
 pub(crate) fn outside_rows(tree: &Tree, known: &Known<'_>) -> Vec<StatedRow> {
@@ -176,12 +179,19 @@ pub(crate) fn outside_rows(tree: &Tree, known: &Known<'_>) -> Vec<StatedRow> {
     };
     let mut outside: Vec<&OutsideWorktree> = tree.outside.iter().collect();
     outside.sort_by_key(|it| {
-        let directory = it.project.as_ref().map(|project| &project.directory);
+        let directory = it
+            .configured_project
+            .as_ref()
+            .map(|project| &project.directory);
         (directory.is_none(), directory, &it.worktree.path)
     });
     let there = outside.into_iter().filter_map(|it| {
         let path = &it.worktree.path;
-        Some((it.project.as_ref(), path, known.checkouts.get(path)?))
+        Some((
+            it.configured_project.as_ref(),
+            path,
+            known.checkouts.get(path)?,
+        ))
     });
     there
         .map(|(project, path, checkout)| {
@@ -199,8 +209,8 @@ pub(crate) fn outside_rows(tree: &Tree, known: &Known<'_>) -> Vec<StatedRow> {
 }
 
 /// The group of the worktree at `path`, which is in `project` when it is in one, and what it is called there.
-fn listed_in(project: Option<&InProject>, path: &Path) -> (StatedGroup, String) {
-    let Some(InProject {
+fn listed_in(project: Option<&InConfiguredProject>, path: &Path) -> (StatedGroup, String) {
+    let Some(InConfiguredProject {
         name, directory, ..
     }) = project
     else {
@@ -216,7 +226,7 @@ fn listed_in(project: Option<&InProject>, path: &Path) -> (StatedGroup, String) 
         return (group, title);
     };
     let group = StatedGroup {
-        id: GroupId::new(&format!("project:{name}")),
+        id: GroupId::of_configured_project(name),
         title: Some(name.clone()),
     };
     let title = match path.strip_prefix(directory) {
@@ -247,7 +257,7 @@ mod tests {
     const SESSION: &str = "a1b2c3d4";
     const AGENT: &str = "e5f6a7b8";
 
-    /// A worktree at `path`, with `branch` checked out, in the project `acme/widgets`, at `/work/widgets`, when it is
+    /// A worktree at `path`, with `branch` checked out, in the configured project `acme/widgets`, at `/work/widgets`, when it is
     /// below that.
     fn worktree(path: &str, branch: Option<&str>) -> OutsideWorktree {
         let directory = Path::new("/work/widgets");
@@ -258,10 +268,12 @@ mod tests {
                 branch: branch.map(|branch| branch.parse().unwrap()),
                 kind: WorktreeKind::Linked,
             },
-            project: Path::new(path).starts_with(directory).then(|| InProject {
-                name: "acme/widgets".into(),
-                aliases: vec![],
-                directory: directory.into(),
+            configured_project: Path::new(path).starts_with(directory).then(|| {
+                InConfiguredProject {
+                    name: "acme/widgets".into(),
+                    aliases: vec![],
+                    directory: directory.into(),
+                }
             }),
         }
     }
@@ -334,7 +346,7 @@ mod tests {
     }
 
     #[test]
-    fn a_worktree_is_a_row_of_its_project_with_its_sessions_and_its_branch_attached() {
+    fn a_worktree_is_a_row_of_its_configured_project_with_its_sessions_and_its_branch_attached() {
         let rows = rows(
             vec![
                 worktree("/elsewhere/widgets", Some("feature/two")),
@@ -346,7 +358,7 @@ mod tests {
         );
 
         let the_project = Some(StatedGroup {
-            id: GroupId::new("project:acme/widgets"),
+            id: GroupId::new("configured-project:acme/widgets"),
             title: Some("acme/widgets".to_owned()),
         });
         let at = |path: &str| Attachment::Worktree { path: path.into() };
@@ -440,7 +452,7 @@ mod tests {
     }
 
     #[test]
-    fn a_project_is_searched_one_level_deep_with_every_worktree_of_its_repositories_and_of_sessions()
+    fn a_configured_project_is_searched_one_level_deep_with_every_worktree_of_its_repositories_and_of_sessions()
      {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
@@ -476,7 +488,7 @@ mod tests {
             .iter()
             .map(|it| {
                 let below = it.worktree.path.strip_prefix(&root).unwrap();
-                let project = it.project.as_ref().map(|it| it.name.as_str());
+                let project = it.configured_project.as_ref().map(|it| it.name.as_str());
                 (below.to_str().unwrap(), it.worktree.kind, project)
             })
             .collect();
@@ -488,7 +500,7 @@ mod tests {
                 ("notes", WorktreeKind::Clone, None),
             ]
         );
-        let project = found[0].project.as_ref().unwrap();
+        let project = found[0].configured_project.as_ref().unwrap();
         assert_eq!(project.aliases, ["cx/hq"]);
         assert_eq!(project.directory, root.join("cruxy/hq"));
         let named = |at: usize| found[at].worktree.repository().map(ToString::to_string);

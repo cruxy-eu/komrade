@@ -223,7 +223,7 @@ pub trait Checkouts: Send + Sync {
     fn remove_if_empty(&self, directory: &Path) -> impl Future<Output = ()> + Send;
 }
 
-/// The worktrees of this machine that are in no factory: those of the projects of the user's config, and those of the
+/// The worktrees of this machine that are in no factory: those of the projects configured in `[projects]`, and those of the
 /// repositories that sessions live in.
 ///
 /// It leaves with `[projects]`.

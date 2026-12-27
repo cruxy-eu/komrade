@@ -40,7 +40,7 @@ use tempfile::TempDir;
 use tokio::net::UnixListener;
 
 const WIDGETS: &str = "example.com/acme/widgets";
-const PROJECT: &str = "project:acme/widgets";
+const PROJECT: &str = "configured-project:acme/widgets";
 const BRANCH: &str = "feature/one";
 const NUMBER: u64 = 1;
 const FIRST_RUN: u64 = 1;

@@ -11,6 +11,7 @@
 mod activity;
 mod agents;
 mod checkouts;
+mod configured_projects;
 mod control;
 mod convert;
 mod error;
@@ -24,7 +25,6 @@ mod open_files;
 mod ops;
 mod pairing;
 mod polling;
-mod projects;
 mod repo_codes;
 mod rows;
 mod serve;

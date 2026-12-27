@@ -325,7 +325,7 @@ pub struct Checks {
 
 /// What one part of the inbox is now: a message of the live stream of review.
 ///
-/// With `serde`, its `change` key names it: `{ "change": "group-removed", "group": "project:acme/widgets" }`.
+/// With `serde`, its `change` key names it: `{ "change": "group-removed", "group": "project:widgets" }`.
 /// A change says the whole of its part, so one that repeats what a client holds changes nothing when it is applied.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "change", rename_all = "kebab-case")]

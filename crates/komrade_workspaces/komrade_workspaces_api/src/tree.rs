@@ -189,22 +189,22 @@ pub struct Worktree {
     pub branch: Option<BranchName>,
 }
 
-/// A worktree in no factory. With `serde`, its keys are those of the worktree, and `project` when it is in one.
+/// A worktree in no factory. With `serde`, its keys are those of the worktree, and `configured_project` when it is in one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutsideWorktree {
     #[serde(flatten)]
     pub worktree: Worktree,
     /// Missing when it is in none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub project: Option<InProject>,
+    pub configured_project: Option<InConfiguredProject>,
 }
 
-/// The directory of a project of `[projects]` that a worktree is in.
+/// The directory of a configured project, one of `[projects]`, that a worktree is in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InProject {
+pub struct InConfiguredProject {
     /// What the directory is called: `gmq`, or `cruxy/komrade` where a `*` matched `komrade`.
     pub name: String,
-    /// What it is called under each alias of the project: `cx/komrade`.
+    /// What it is called under each alias of the configured project: `cx/komrade`.
     pub aliases: Vec<String>,
     pub directory: PathBuf,
 }

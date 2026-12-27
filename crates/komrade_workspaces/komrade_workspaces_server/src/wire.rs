@@ -246,14 +246,14 @@ fn worktrees(found: &[core::FoundWorktree]) -> Vec<api::Worktree> {
     found.iter().filter_map(worktree).collect()
 }
 
-/// None for a path that is no text, as in [`worktree`]. A project whose directory has such a path is left out.
+/// None for a path that is no text, as in [`worktree`]. A configured project whose directory has such a path is left out.
 fn outside(found: &core::OutsideWorktree) -> Option<api::OutsideWorktree> {
-    let project = found.project.as_ref();
+    let project = found.configured_project.as_ref();
     Some(api::OutsideWorktree {
         worktree: worktree(&found.worktree)?,
-        project: project
+        configured_project: project
             .filter(|project| project.directory.to_str().is_some())
-            .map(|project| api::InProject {
+            .map(|project| api::InConfiguredProject {
                 name: project.name.clone(),
                 aliases: project.aliases.clone(),
                 directory: project.directory.clone(),

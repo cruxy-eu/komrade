@@ -2,7 +2,7 @@
 //!
 //! [`CheckoutReporter`] states a row for every workspace of the factories, and for every checkout in one that is none:
 //! see [`rows`](crate::rows). It is told the tree of the workspaces, and reads the sessions as the sessions feature does.
-//! The checkouts in no factory are listed after them: see [`projects`](crate::projects), which leaves with `[projects]`.
+//! The checkouts in no factory are listed after them: see [`configured_projects`](crate::configured_projects), which leaves with `[projects]`.
 //!
 //! It searches nothing itself. What a checkout has checked out, and the commit and the date of each branch, it reads with
 //! gitoxide in the git directory of its clone: it reads no working tree. When a branch moved, it reads the clone of that
@@ -26,7 +26,7 @@ use thiserror::Error;
 use tokio::sync::{Mutex, watch};
 use tokio::time::Instant;
 
-use crate::projects::outside_rows;
+use crate::configured_projects::outside_rows;
 use crate::rows::{Known, group_of, has_one_that_is_gone, known_directories, with_workspaces};
 
 /// The checkouts and sessions of this machine, as rows that review follows.
@@ -569,7 +569,7 @@ fn with_real_paths(mut tree: Tree) -> Tree {
     }
     for outside in &mut tree.outside {
         real(&mut outside.worktree.path);
-        if let Some(project) = &mut outside.project {
+        if let Some(project) = &mut outside.configured_project {
             real(&mut project.directory);
         }
     }

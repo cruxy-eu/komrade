@@ -203,7 +203,7 @@ impl Live {
         }
         for outside in self.tree.state.iter().flat_map(|tree| &tree.outside) {
             found.push((&outside.worktree, None));
-            if let Some(project) = &outside.project
+            if let Some(project) = &outside.configured_project
                 && !projects.iter().any(|held| held.path == project.directory)
             {
                 projects.push(PickerProject {
@@ -436,7 +436,7 @@ pub(crate) mod tests {
     use komrade_review_api::{CheckoutAt, Group};
     use komrade_sessions_api::{Place, Session, StartedBy, TerminalState, Window};
     use komrade_workspaces_api::{
-        BuildDirectory, BuildSize, Discovered, FactoryStatus, FactoryTree, InProject,
+        BuildDirectory, BuildSize, Discovered, FactoryStatus, FactoryTree, InConfiguredProject,
         OutsideWorktree,
     };
 
@@ -490,7 +490,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// A tree with these worktrees outside every factory, in the project `gmq`.
+    /// A tree with these worktrees outside every factory, in the configured project `gmq`.
     pub(crate) fn outside(paths: &[&str]) -> Tree {
         Tree {
             factories: Vec::new(),
@@ -498,7 +498,7 @@ pub(crate) mod tests {
                 .iter()
                 .map(|path| OutsideWorktree {
                     worktree: worktree(path),
-                    project: Some(InProject {
+                    configured_project: Some(InConfiguredProject {
                         name: "gmq".to_owned(),
                         aliases: vec!["g".to_owned()],
                         directory: "/git/gmq".into(),

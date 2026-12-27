@@ -372,12 +372,12 @@ pub(crate) fn arranged<'a>(inbox: &'a Inbox, listing: Listing<'_>) -> Arranged<'
     arranged
 }
 
-/// The order of two groups: the factories first, then the projects, then those of what is in neither, and each by its
+/// The order of two groups: the factories first, then the configured projects, then those of what is in neither, and each by its
 /// name, in which a number counts as one.
 pub(crate) fn by_name(one: &Group, other: &Group) -> Ordering {
     let kind = |group: &Group| match group.id.split_once(':') {
         Some(("factory", _)) => 0,
-        Some(("project", _)) => 1,
+        Some(("configured-project", _)) => 1,
         _ => 2,
     };
     let name = |group: &Group| group.title.clone().unwrap_or_default();
@@ -395,7 +395,7 @@ pub struct HeadingId {
     pub path: Vec<String>,
 }
 
-/// The factory that `heading` is of, and the folders of it that lead there, or none when it is of a project or of a
+/// The factory that `heading` is of, and the folders of it that lead there, or none when it is of a configured project or of a
 /// repository. The daemon names the group of a factory after it.
 pub(crate) fn place_of(heading: &HeadingId) -> Option<(FactoryName, Vec<FolderName>)> {
     let factory = heading.group.strip_prefix("factory:")?;

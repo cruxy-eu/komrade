@@ -217,7 +217,7 @@ fn everything_in_a_factory_is_in_the_folder_that_its_directories_are() {
         tree.outside,
         [OutsideWorktree {
             worktree: worktree("/git/notes", "main"),
-            project: None,
+            configured_project: None,
         }]
     );
 }

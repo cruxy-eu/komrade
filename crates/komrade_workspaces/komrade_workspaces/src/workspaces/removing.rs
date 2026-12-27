@@ -142,7 +142,7 @@ pub(super) struct Removing {
     pub(super) what: WhatToRemove,
     /// None when it is in none.
     factory: Option<FactoryName>,
-    /// The directory of that factory, or of its project.
+    /// The directory of that factory, or of its configured project.
     within: PathBuf,
     lose_work: BTreeSet<PathBuf>,
     /// What may end.

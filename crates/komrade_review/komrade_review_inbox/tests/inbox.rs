@@ -1336,6 +1336,40 @@ acme/widgets (repository:example.com/acme/widgets)
 }
 
 #[test]
+fn a_change_with_no_checkout_is_in_the_project_and_not_in_a_configured_one_of_the_same_repository()
+{
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut desk = Scene::desk();
+    let in_group = |id: GroupId, branch: &str| StatedRow {
+        group: Some(StatedGroup { id, title: None }),
+        ..scene.worktree(&widgets, branch)
+    };
+    let rows = vec![
+        in_group(GroupId::of_configured_project("widgets"), "feature/one"),
+        in_group(GroupId::new("project:widgets"), "feature/two"),
+    ];
+    desk.state(&Scene::sessions(), scene.rows(0, rows), scene.at(0));
+
+    desk.handle(
+        Input::Delivered(scene.delivery(vec![scene.pull_request(
+            &widgets,
+            1,
+            "feature/three",
+            DEFAULT_BRANCH,
+        )])),
+        scene.at(1),
+    );
+
+    let groups = desk.inbox().groups.iter();
+    let listed: Vec<_> = groups.map(|it| (it.id.as_str(), it.rows.len())).collect();
+    assert_eq!(
+        listed,
+        [("configured-project:widgets", 1), ("project:widgets", 2)]
+    );
+}
+
+#[test]
 fn a_group_that_a_source_states_is_there_with_no_row_until_it_is_not_stated_any_more() {
     let scene = Scene::new();
     let mut desk = Scene::desk();

@@ -232,7 +232,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     .with_upkeep(&ops.health())
     .with_workspace_rows(workspace_rows)
     .with_repo_codes(RepoCodesFile::start(dirs.repo_codes(), projects.codes()))
-    .with_projects(projects)
+    .with_configured_projects(projects)
     .with_fleet(fleet, bus.clone())
     .await
     .or_raise(|| CmdError::failed("Failed to mount the fleet"))?
