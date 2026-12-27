@@ -963,7 +963,8 @@ Review's are the first two kinds:
   It says "Asking…" when GitHub is not asked, because I [switched it off](changes.md#a-forge-that-is-switched-off) or it told komrade to wait, and other sources are.
   When no source is asked there is no message.
   It goes when GitHub says how current it is, or when any source does while GitHub is not asked: the rows are read again sooner than GitHub answers.
-  It goes after 15 seconds at the latest: a source that has nothing new to say changes nothing on the stream, so the app cannot tell that it answered.
+  "Asking…" goes after 1.6 seconds at the latest, since nothing is waited for.
+  "Asking GitHub" goes after 15 seconds at the latest: a source that has nothing new to say changes nothing on the stream, so the app cannot tell that it answered.
 - **While the stream is not live the command is not offered**, and the app sends nothing: a stream that opens makes its daemon ask by itself.
   A forge that cannot tell komrade anything is asked then, and what it said before is shown with its age.
 - **The app asks for nothing by the clock.**

@@ -15,7 +15,7 @@ use komrade_hq_change::{
     ChangeView, FileTree, Subject, UnseenLines,
 };
 use komrade_hq_inbox::{
-    AdditionOutcome, AdoptionOutcome, InboxCommand, InboxEvent, InboxInput, InboxMessage,
+    AdditionOutcome, AdoptionOutcome, Asked, InboxCommand, InboxEvent, InboxInput, InboxMessage,
     InboxState, InboxView, SessionsMessage,
 };
 use komrade_hq_shell::{
@@ -679,7 +679,11 @@ impl Hq {
     fn take(&mut self, routed: Routed, now: Timestamp, effects: &mut Vec<Effect>) -> Vec<Event> {
         match routed {
             Routed::Shell(input) => {
+                let is_mine = input == ShellInput::Command(ShellCommand::Refresh);
                 let asked = self.shell.handle(input, now);
+                if is_mine && self.inbox.asked(now) != Some(Asked::GitHub) {
+                    self.shell.handle(ShellInput::RefreshAsksNoForge, now);
+                }
                 let unread = self.shell.unread_counts();
                 effects.extend(asked.into_iter().map(|effect| match effect {
                     ShellEffect::Follow(Stream::Inbox) => Effect::Follow { unread },

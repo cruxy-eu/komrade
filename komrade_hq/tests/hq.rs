@@ -13,8 +13,8 @@ use komrade_hq_change::{
 use komrade_hq_inbox::{AdditionOutcome, DisplayOptions, InboxCommand, InboxEvent, SelectedRow};
 use komrade_hq_shell::{
     ChangeRef, Connection, FilePath, Focus, NEXT_KEY_WITHIN, Named, Page, PaletteCommand,
-    PaletteView, Panel, Refusal, RowId, SelectedBy, ShellCommand, ShellInput, Timestamp,
-    ToastCommand, UnreadCounts,
+    PaletteView, Panel, REFRESH_WITHOUT_FORGE_SHOWN_FOR, Refusal, RowId, SelectedBy, ShellCommand,
+    ShellInput, Timestamp, ToastCommand, UnreadCounts,
 };
 use komrade_hq_start::{Field, FirstSession, MenuOf, NoAnswer, StartCommand, StartView};
 use komrade_kernel::{Repository, WorkspaceAddress};
@@ -220,6 +220,8 @@ fn command_r_refreshes_review_and_wait_for_its_sources() {
         Some("Asking…"),
         "no source of the fixtures is GitHub"
     );
+    let over = noon() + REFRESH_WITHOUT_FORGE_SHOWN_FOR;
+    assert_eq!(hq.asking(over), None, "nothing is waited for");
 
     let StreamMessage::Snapshot(mut answered) = fixtures::snapshot() else {
         panic!("the fixtures start with a snapshot");
