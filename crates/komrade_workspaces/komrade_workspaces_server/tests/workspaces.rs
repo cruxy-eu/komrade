@@ -188,9 +188,9 @@ impl Checkouts for Disk {
         Ok(cleaned)
     }
 
-    async fn remove_if_empty(&self, directory: &Path) {
+    async fn remove_if_empty(&self, directory: &Path) -> Option<LeftBehind> {
         held(&self.left_empty).push(directory.into());
-        self.checkouts.remove_if_empty(directory).await;
+        self.checkouts.remove_if_empty(directory).await
     }
 }
 

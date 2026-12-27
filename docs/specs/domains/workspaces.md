@@ -585,6 +585,12 @@ stateDiagram-v2
 - **Every other ignored file goes without asking**: `.env`, `target`, `node_modules`.
 - **What lies next to the worktrees, in the directory that holds them, stays**: a file that an agent wrote there, or a repository that it cloned there.
   komrade removes the worktrees of the workspace alone, and that directory only when nothing is left in it.
+  When it stays, the answer says so, with its path and what is in it, and asks nothing: "The directory `/git/platform/fix-links` stays: it holds `notes` and `spike`."
+  Removing a workspace that was archived says it again, or removes the directory when it is empty by then.
+- **A start touches nothing of a directory that stayed.**
+  The name of the workspace that it was of is taken for good, so another one never goes in it.
+  A directory with anything else in it is in the way too: a name that I set is refused with its path, and a name that komrade makes gets a number.
+  A start that fails takes back its own worktrees alone, and leaves what came next to them.
 - **Archiving or removing a workspace ends all its sessions**, whether an agent in one is busy or not.
   That is so until [step B1](../plan.md#b1-hooks-and-status), which is the first to know whether one is.
   - They end once nothing speaks against the end any more, and before the first worktree goes.

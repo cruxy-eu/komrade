@@ -2085,12 +2085,25 @@ async fn the_directory_above_the_worktrees_goes_once_nothing_is_in_it() {
     fs::create_dir_all(&above).expect("a directory");
     fs::write(above.join("notes"), "text").expect("written");
 
-    GitCheckouts.remove_if_empty(&above).await;
+    let reason = async || {
+        let left = GitCheckouts.remove_if_empty(&above).await?;
+        assert_eq!(left.path, above);
+        Some(left.reason)
+    };
+    assert_eq!(reason().await.as_deref(), Some("it holds `notes`"));
+    for name in ["a", "b", "c"] {
+        fs::write(above.join(name), "text").expect("written");
+    }
+    let many = "it holds `a`, `b`, `c` and 1 more";
+    assert_eq!(reason().await.as_deref(), Some(many));
     assert!(above.join("notes").exists());
 
-    fs::remove_file(above.join("notes")).expect("removed");
-    GitCheckouts.remove_if_empty(&above).await;
+    for name in ["a", "b", "c", "notes"] {
+        fs::remove_file(above.join(name)).expect("removed");
+    }
+    assert_eq!(reason().await, None);
     assert!(!above.exists());
+    assert_eq!(reason().await, None, "it is gone already");
 }
 
 #[tokio::test]

@@ -200,12 +200,50 @@ impl Checkouts for GitCheckouts {
         of_build_directories(path, build_directories::clean).await
     }
 
-    async fn remove_if_empty(&self, directory: &Path) {
-        // It fails on a directory that holds something, which is what is asked.
-        if let Err(error) = tokio::fs::remove_dir(directory).await {
-            tracing::debug!(%error, directory = %directory.display(), "the directory of a workspace stays");
-        }
+    async fn remove_if_empty(&self, directory: &Path) -> Option<LeftBehind> {
+        let path = directory.to_path_buf();
+        let removed = tokio::task::spawn_blocking(move || {
+            // It fails on a directory that holds something, which is what is asked.
+            let error = std::fs::remove_dir(&path).err()?;
+            let reason = match error.kind() {
+                ErrorKind::NotFound => return None,
+                ErrorKind::DirectoryNotEmpty => what_is_in(&path),
+                _ => None,
+            };
+            Some(reason.unwrap_or_else(|| error.to_string()))
+        });
+        let reason = removed
+            .await
+            .unwrap_or_else(|error| Some(error.to_string()))?;
+        tracing::info!(%reason, directory = %directory.display(), "the directory of a workspace stays");
+        Some(LeftBehind {
+            path: directory.into(),
+            reason,
+        })
     }
+}
+
+/// How many of the names in a directory are said.
+const NAMED: usize = 3;
+
+/// What is in `directory`, by its first names, or none when that cannot be read.
+fn what_is_in(directory: &Path) -> Option<String> {
+    let entries = std::fs::read_dir(directory).ok()?;
+    let mut names: Vec<String> = entries
+        .filter_map(Result::ok)
+        .map(|entry| format!("`{}`", entry.file_name().to_string_lossy()))
+        .collect();
+    names.sort();
+    let others = names.len().saturating_sub(NAMED);
+    names.truncate(NAMED);
+    if others > 0 {
+        names.push(format!("{others} more"));
+    }
+    let last = names.pop()?;
+    Some(match names.is_empty() {
+        true => format!("it holds {last}"),
+        false => format!("it holds {} and {last}", names.join(", ")),
+    })
 }
 
 /// Runs `work` on the build directories of the worktree at `path`, where it may wait for the disk.

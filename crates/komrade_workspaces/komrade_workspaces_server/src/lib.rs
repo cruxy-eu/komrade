@@ -843,10 +843,11 @@ where
                 let none_stayed = failed
                     .iter()
                     .all(|error| matches!(error, RemoveWorktreeError::NothingFound { .. }));
-                if let Some(directory) = directory_above.filter(|_| none_stayed) {
-                    checkouts.remove_if_empty(&directory).await;
-                }
-                Input::WorktreesRemoved { id, failed }
+                let left = match directory_above.filter(|_| none_stayed) {
+                    Some(directory) => checkouts.remove_if_empty(&directory).await,
+                    None => None,
+                };
+                Input::WorktreesRemoved { id, failed, left }
             }),
             Output::Emit(event) => {
                 if let WorkspacesEvent::TreeStated { tree, .. } = &event {
@@ -927,6 +928,7 @@ where
                     workspace: listed(workspace),
                     nothing_at: Vec::new(),
                     merged: Vec::new(),
+                    left: None,
                 });
                 Reply::of::<RemoveWorkspace>(ended.map_err(wire::end_error))
             }
@@ -934,6 +936,7 @@ where
                 workspace,
                 nothing_at,
                 merged,
+                left,
             } => {
                 if !nothing_at.is_empty() {
                     tracing::warn!(workspace = %workspace.address, ?nothing_at, "the workspace ended, and nothing was found there");
@@ -942,6 +945,7 @@ where
                     workspace: listed(workspace),
                     nothing_at: nothing_at.iter().map(|path| wire::readable(path)).collect(),
                     merged: wire::merged_worktrees(&merged),
+                    left: left.map(wire::left_behind),
                 }))
             }
             Answer::Forgotten(forgotten) => {
@@ -999,7 +1003,8 @@ async fn take_back(
         left.extend(checkouts.take_back(worktree, made, within).await.err());
     }
     if let Some(directory) = directory_above {
-        checkouts.remove_if_empty(directory).await;
+        // What stays there is nothing that this start made, so its name is free all the same.
+        let _ = checkouts.remove_if_empty(directory).await;
     }
     left
 }

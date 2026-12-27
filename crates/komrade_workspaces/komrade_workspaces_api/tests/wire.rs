@@ -513,6 +513,7 @@ fn a_workspace_that_ended_says_where_nothing_was_found() {
         workspace: authz(),
         nothing_at: vec![],
         merged: vec![],
+        left: None,
     };
     let unseen = Ended {
         nothing_at: vec!["/git/kp/0.19/authz".into()],
@@ -527,6 +528,23 @@ fn a_workspace_that_ended_says_where_nothing_was_found() {
         serde_json::from_value::<Ended>(with_path).expect("read"),
         unseen
     );
+}
+
+#[test]
+fn a_workspace_that_ended_says_which_directory_stays_and_why() {
+    let ended = Ended {
+        workspace: authz(),
+        nothing_at: vec![],
+        merged: vec![],
+        left: Some(LeftBehind {
+            path: "/git/kp/0.19/authz".into(),
+            reason: "it holds `notes`".into(),
+        }),
+    };
+    let mut json = serde_json::to_value(authz()).expect("written");
+    json["left"] = json!({ "path": "/git/kp/0.19/authz", "reason": "it holds `notes`" });
+    assert_eq!(serde_json::to_value(&ended).expect("written"), json);
+    assert_eq!(serde_json::from_value::<Ended>(json).expect("read"), ended);
 }
 
 #[test]
@@ -566,6 +584,7 @@ fn it_is_said_what_was_merged_and_why_that_is_not_known() {
             path: "/git/kp/0.19/authz".into(),
             pull_request: 12,
         }],
+        left: None,
     };
     assert_eq!(
         serde_json::to_value(ended).expect("written")["merged"],

@@ -886,7 +886,14 @@ fn a_forced_removal_that_failed_is_not_forced_when_it_is_tried_again() {
         reason: "it is locked".into(),
     };
     let failed = vec![error.clone()];
-    let failed = hears(&mut first, Input::WorktreesRemoved { id: ID, failed });
+    let failed = hears(
+        &mut first,
+        Input::WorktreesRemoved {
+            id: ID,
+            failed,
+            left: None,
+        },
+    );
     let answered = withdrawn(&mut first, &failed);
 
     let kept = first.of_project(&kp()).cloned().collect::<Vec<_>>();
@@ -1019,7 +1026,14 @@ fn worktrees_removed(hub: &mut Workspaces, not_found: &[&str]) -> Vec<Output> {
             reason: reason(),
         });
     let failed = not_found.collect();
-    hears(hub, Input::WorktreesRemoved { id: ID, failed })
+    hears(
+        hub,
+        Input::WorktreesRemoved {
+            id: ID,
+            failed,
+            left: None,
+        },
+    )
 }
 
 fn forgotten(hub: &mut Workspaces) -> Vec<Output> {
@@ -1439,7 +1453,14 @@ fn a_forced_removal_that_was_cut_off_is_not_my_word_that_what_is_missing_is_gone
         path: LINKS.into(),
         reason: "its clone may be elsewhere".into(),
     }];
-    let outputs = hears(&mut hub, Input::WorktreesRemoved { id: ID, failed });
+    let outputs = hears(
+        &mut hub,
+        Input::WorktreesRemoved {
+            id: ID,
+            failed,
+            left: None,
+        },
+    );
     let left = withdrawn(&mut hub, &outputs);
 
     let not_found = vec![Unknown {
@@ -1738,7 +1759,14 @@ fn the_worktree_that_stays_and_those_after_it_are_told() {
             reason: "it is locked".into(),
         };
         let failed = vec![error.clone()];
-        let answered = hears(&mut hub, Input::WorktreesRemoved { id: ID, failed });
+        let answered = hears(
+            &mut hub,
+            Input::WorktreesRemoved {
+                id: ID,
+                failed,
+                left: None,
+            },
+        );
 
         assert_eq!(
             answered,
@@ -1761,7 +1789,14 @@ fn a_removal_that_was_cut_off_before_its_record_went_ends_with_that() {
     work_read(&mut hub, vec![work_at_links("fix/links", 0)]);
     marked_and_vacated(&mut hub);
     let failed = vec![];
-    let forgets = hears(&mut hub, Input::WorktreesRemoved { id: ID, failed });
+    let forgets = hears(
+        &mut hub,
+        Input::WorktreesRemoved {
+            id: ID,
+            failed,
+            left: None,
+        },
+    );
     let forgotten = Ok(());
     hears(&mut hub, Input::Forgotten { id: ID, forgotten });
 
@@ -1795,7 +1830,14 @@ fn an_archive_is_finished_when_it_was_cut_off_and_left_alone_when_it_ended() {
     work_read(&mut cut_off, vec![work_at_links("fix/links", 1)]);
     let removing = marked_and_vacated(&mut cut_off);
     let failed = vec![];
-    let keeping = hears(&mut cut_off, Input::WorktreesRemoved { id: ID, failed });
+    let keeping = hears(
+        &mut cut_off,
+        Input::WorktreesRemoved {
+            id: ID,
+            failed,
+            left: None,
+        },
+    );
     let done = saved(&mut cut_off);
 
     assert_eq!(
@@ -2307,7 +2349,14 @@ fn a_commit_since_the_look_keeps_the_worktree_and_the_next_try_asks_again() {
         work: with_commits(LINKS, PLATFORM, 0).work,
     };
     let failed = vec![error.clone()];
-    let refused = hears(&mut hub, Input::WorktreesRemoved { id: ID, failed });
+    let refused = hears(
+        &mut hub,
+        Input::WorktreesRemoved {
+            id: ID,
+            failed,
+            left: None,
+        },
+    );
     remove_links(&mut hub, Consent::default());
     let asking = work_read(&mut hub, vec![with_commits(LINKS, PLATFORM, 0)]);
 

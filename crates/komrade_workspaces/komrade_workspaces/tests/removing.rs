@@ -223,6 +223,7 @@ fn a_discovered_worktree_goes_once_nothing_would_be_lost_and_nothing_runs_there(
         &mut hub,
         Input::WorktreesRemoved {
             id: ID,
+            left: None,
             failed: vec![],
         },
     );
@@ -312,6 +313,7 @@ fn commits_that_were_merged_hold_a_discovered_worktree_back_no_more() {
         &mut hub,
         Input::WorktreesRemoved {
             id: ID,
+            left: None,
             failed: vec![],
         },
     );
@@ -496,6 +498,7 @@ fn a_worktree_stays_while_something_runs_there_or_it_cannot_be_removed() {
         &mut hub,
         Input::WorktreesRemoved {
             id: ID,
+            left: None,
             failed: vec![RemoveWorktreeError::NotRemoved {
                 path: "/git/kp/authz".into(),
                 reason: "somebody locked it".into(),
@@ -643,7 +646,14 @@ fn a_removal_that_fails_says_which_sessions_ended_and_whether_files_went() {
         let ended = Ok(());
         hears(&mut hub, Input::OccupantsEnded { id: ID, ended });
         let failed = vec![error];
-        hears(&mut hub, Input::WorktreesRemoved { id: ID, failed })
+        hears(
+            &mut hub,
+            Input::WorktreesRemoved {
+                id: ID,
+                failed,
+                left: None,
+            },
+        )
     };
     let authz = || PathBuf::from("/git/kp/authz");
     let not_removed = |reason: &str, ended: &[&str], files| RemoveCheckoutError::NotRemoved {
@@ -1199,7 +1209,14 @@ fn a_worktree_in_no_project_goes_after_the_same_checks_within_its_configured_pro
     looks(&mut hub, read(0));
     let removes = hears(&mut hub, nobody());
     let failed = vec![];
-    let done = hears(&mut hub, Input::WorktreesRemoved { id: ID, failed });
+    let done = hears(
+        &mut hub,
+        Input::WorktreesRemoved {
+            id: ID,
+            failed,
+            left: None,
+        },
+    );
 
     assert_eq!(
         reads,

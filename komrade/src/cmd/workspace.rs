@@ -13,7 +13,9 @@ use komrade_workspaces_client::{
 };
 
 use crate::cmd::CmdError;
-use crate::cmd::end_workspace::{How, Outcome, WhenSomethingIsLost, end_workspace};
+use crate::cmd::end_workspace::{
+    How, Outcome, WhenSomethingIsLost, directory_stays, end_workspace,
+};
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::tmux::Here;
 use crate::cmd::workspace_list::{Named, line, named, repository_named};
@@ -209,6 +211,9 @@ async fn end(
             }
             for path in &ended.nothing_at {
                 println!("Nothing was found at `{}`.", path.display());
+            }
+            if let Some(left) = &ended.left {
+                println!("{}", directory_stays(left));
             }
         }
         Outcome::NotKnown { reason } => bail!(CmdError::failed(reason)),
