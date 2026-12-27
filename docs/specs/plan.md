@@ -12,7 +12,7 @@ The review track holds what is left of the first plan, which built the inbox and
 
 | Phase | komrade can | Steps | Released as |
 |---|---|---|---|
-| **A. The model** | Hold factories, their projects, workspaces and sessions on one machine. Show them as one tree in HQ, the picker and the CLI. Show every session of a workspace as a terminal in HQ. | A0 to A7, with A1b and A4b, [P1 to P6](#projects-in-factories), and [H1 to H8](#the-main-screen) | `v0.2.0` |
+| **A. The model** | Hold factories, their projects, workspaces and sessions on one machine. Show them as one tree in HQ, the picker and the CLI. Show every session of a workspace as a terminal in HQ. | A0 to A7, with A1b and A4b, [P1 to P7](#projects-in-factories), and [H1 to H8](#the-main-screen) | `v0.2.0` |
 | **B. Status and the Walkie Talkie** | Say what each agent is doing, from its hooks. Carry mail between sessions and me. | B1 to B4 | `v0.3.0` |
 | **C. The journal** | Keep what happened, with who did it, and show it live. | C1 to C4 | `v0.4.0` |
 | **D. Orchestration** | Hold missions, tasks and dispatches, supervise workers, and show a factory's board. Later, take tasks from Linear or GitHub. | D1 to D7 | `v0.5.0` |
@@ -62,6 +62,7 @@ flowchart LR
     P2 --> P5["P5 dialog selects<br/>a project"]
     P3 --> P5
     P2 --> P6["P6 switch of<br/>factories"]
+    P3 --> P7["P7 a directory<br/>that stays"]
     P4 --> H5["H5 smart input"]
     P5 --> H5
     P6 --> H5
@@ -400,7 +401,7 @@ What each needs from the daemon that is not there yet is named, and a step whose
 | [H2](#h2-the-palette-and-the-keys) | Do everything from `⌘K`, and name every key behind `?`. | H1 |
 | [H3](#h3-the-files-at-the-side) | Show the changed files at the right side, and the code at its full width. | H1 |
 | [H4](#h4-the-dialog) | Start a workspace from a name or a branch, in a folder. | H1 |
-| [P1 to P6](#projects-in-factories) | Show projects in their factories, start a workspace in a project, and switch between factories. | H4 |
+| [P1 to P7](#projects-in-factories) | Show projects in their factories, start a workspace in a project, switch between factories, and say which directory stays. | H4 |
 | [H5](#h5-the-smart-input) | Start one from a number, a title or a link. | P1 to P6 |
 | [A7](#a7-the-terminal-in-hq) | Show sessions as tabs, next to Changes. | H1, H3 |
 | [H6](#h6-panes) | Drag tabs into panes, and keep the layout. | A7 |
@@ -591,6 +592,20 @@ It delivers:
 The app follows the live state of `fleet`, which says the factory of each project since P2, so the daemon is as it was.
 
 Depends on: P2.
+
+#### P7. A directory that stays
+
+Built.
+
+It delivers:
+
+- Archiving and removing a workspace say when its outer directory stays, with its path and why: it holds something that komrade did not make, or it cannot be removed.
+  It is no refusal, and asks nothing.
+- The answer of the operation has it, and `komrade workspace` writes it.
+
+HQ says it in a toast once it can archive or remove a workspace, which no step has yet.
+
+Depends on: P3.
 
 #### H5. The smart input
 
