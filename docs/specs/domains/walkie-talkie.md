@@ -83,8 +83,8 @@ Every address has one.
 
 | Address | Its mailbox lives on | Written by |
 |---|---|---|
-| A session, `claude@komrade/fix-inbox` | The [hub](fleet.md#hub) of its factory, `komrade`. | That hub's daemon. |
-| A workspace, `komrade/fix-inbox` | The hub of its factory. | That hub's daemon. |
+| A session, `claude@komrade/fix-inbox` | The [hub](fleet.md#hub) of the factory of its project, `komrade`. | That hub's daemon. |
+| A workspace, `komrade/fix-inbox` | The same. | That hub's daemon. |
 | A Komrade, `yuri` | Its [home machine](komrades.md#komrade). | That machine's daemon. |
 | Me, `tom` | Each hub and each Komrade's home, for the mail that was sent to me from there. | The daemon of each. |
 
@@ -182,7 +182,7 @@ The mechanics, hooks and the terminal, are in [agents, hooks and status](../arch
 ### Handing mail to another machine
 
 A message often lives on two machines: the side of its sender and the side of its recipient.
-`claude@komrade/fix-inbox` keeps its mail at the hub of `komrade`, and `yuri` keeps its mail at its home.
+`claude@komrade/fix-inbox` keeps its mail at the hub of the factory of `komrade`, and `yuri` keeps its mail at its home.
 
 - **The side of the sender keeps the message until the other side has it.**
   It hands the message over, and again, until the side of the recipient confirms that it has kept it.

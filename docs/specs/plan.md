@@ -12,7 +12,7 @@ The review track holds what is left of the first plan, which built the inbox and
 
 | Phase | komrade can | Steps | Released as |
 |---|---|---|---|
-| **A. The model** | Hold factories, workspaces and sessions on one machine. Show them as one tree in HQ, the picker and the CLI. Show every session of a workspace as a terminal in HQ. | A0 to A7, with A1b and A4b, and [H1 to H8](#the-main-screen) | `v0.2.0` |
+| **A. The model** | Hold factories, their projects, workspaces and sessions on one machine. Show them as one tree in HQ, the picker and the CLI. Show every session of a workspace as a terminal in HQ. | A0 to A7, with A1b and A4b, [P1 to P6](#projects-in-factories), and [H1 to H8](#the-main-screen) | `v0.2.0` |
 | **B. Status and the Walkie Talkie** | Say what each agent is doing, from its hooks. Carry mail between sessions and me. | B1 to B4 | `v0.3.0` |
 | **C. The journal** | Keep what happened, with who did it, and show it live. | C1 to C4 | `v0.4.0` |
 | **D. Orchestration** | Hold missions, tasks and dispatches, supervise workers, and show a factory's board. Later, take tasks from Linear or GitHub. | D1 to D7 | `v0.5.0` |
@@ -55,11 +55,20 @@ flowchart LR
     H1 --> H2["H2 palette<br/>and keys"]
     H1 --> H3["H3 files<br/>at the side"]
     H1 --> H4["H4 the dialog"]
-    H4 --> H5["H5 smart input"]
+    H4 --> P1["P1 a project is<br/>called a project"]
+    P1 --> P2["P2 factories<br/>with projects"]
+    P1 --> P3["P3 directory of<br/>a workspace"]
+    P3 --> P4["P4 a repository<br/>joins"]
+    P2 --> P5["P5 dialog selects<br/>a project"]
+    P3 --> P5
+    P2 --> P6["P6 switch of<br/>factories"]
+    P4 --> H5["H5 smart input"]
+    P5 --> H5
+    P6 --> H5
     H3 --> A7
     A7 --> H6["H6 panes"]
     H3 --> H7["H7 every file"]
-    H4 --> H8["H8 projects<br/>leaves"]
+    P2 --> H8["H8 the old projects<br/>leaves"]
   end
   subgraph B["B · Status and the Walkie Talkie"]
     B1["B1 hooks<br/>and status"] --> B3["B3 delivery"]
@@ -224,7 +233,7 @@ Delivers:
 - A workspace holds one worktree for each repository it touches, from the start, and a worktree may carry a [stack](domains/workspaces.md#a-stack-in-a-workspace).
 - [Adopting](domains/workspaces.md#made-by-komrade-or-adopted): a machine states the worktrees it finds below the directory of a factory as discovered.
   None is adopted by itself: I adopt one, under a name I may choose, and the sessions in its directory become sessions of it, so nothing I have today is made again.
-- The [folders](domains/workspaces.md#folders) of a factory, made from its directory, such as `kp/0.19`.
+- The [folders](domains/workspaces.md#folders) of a factory, made from its directory, such as `platform/0.19`.
   In `komrade_kernel`, `FolderName`, and an [`Address`](architecture/addresses.md) that holds the folders of its workspace; in `komrade_session`, the name of a terminal with them.
 
 Built so far: adopting, archiving, removing and starting a workspace in the core, with the git adapter and the store.
@@ -289,7 +298,7 @@ Built so far:
 - `komrade workspace adopt`.
 - `komrade-dev` seeds workspaces, and worktrees that nobody adopted.
 
-- `komrade factory rm` refuses while the factory has [a workspace left](domains/workspaces.md#removing-a-factory).
+- `komrade factory rm` refuses while the factory has [a workspace left](domains/workspaces.md#removing-a-project).
 
 Depends on: A4 and A4b.
 
@@ -326,10 +335,10 @@ Delivers:
 Built so far, in the feature `workspaces`:
 
 - [Removing a worktree](domains/workspaces.md#removing-a-worktree) that nobody adopted, and a whole clone, with the sessions there that the request names.
-- `komrade factory rm` is not held back by [an adopted clone](domains/workspaces.md#removing-a-factory).
+- `komrade factory rm` is not held back by [an adopted clone](domains/workspaces.md#removing-a-project).
 - [A record that cannot be read](domains/workspaces.md#a-record-that-cannot-be-read) holds up no other workspace, and can be dropped.
 - The [build directories](domains/workspaces.md#build-directories): how much each takes, while a client looks, and cleaning them.
-- [The worktrees in no factory](domains/workspaces.md#the-worktrees-in-no-factory), with their project, so that the picker shows and removes the same as before while I declared no factory.
+- [The worktrees in no factory](domains/workspaces.md#the-worktrees-in-no-project), with their project, so that the picker shows and removes the same as before while I declared no factory.
   In `komrade_daemon` they are one module, `projects`, which goes with `[projects]`.
 
 Built so far, in the feature `sessions`, which the CLI and the picker use:
@@ -389,11 +398,12 @@ What each needs from the daemon that is not there yet is named, and a step whose
 | [H2](#h2-the-palette-and-the-keys) | Do everything from `⌘K`, and name every key behind `?`. | H1 |
 | [H3](#h3-the-files-at-the-side) | Show the changed files at the right side, and the code at its full width. | H1 |
 | [H4](#h4-the-dialog) | Start a workspace from a name or a branch, in a folder. | H1 |
-| [H5](#h5-the-smart-input) | Start one from a number, a title or a link. | H4 |
+| [P1 to P6](#projects-in-factories) | Show projects in their factories, start a workspace in a project, and switch between factories. | H4 |
+| [H5](#h5-the-smart-input) | Start one from a number, a title or a link. | P1 to P6 |
 | [A7](#a7-the-terminal-in-hq) | Show sessions as tabs, next to Changes. | H1, H3 |
 | [H6](#h6-panes) | Drag tabs into panes, and keep the layout. | A7 |
 | [H7](#h7-every-file-at-the-side) | List every file of a workspace. | H3 |
-| [H8](#projects-leaves) | Know factories alone: `[projects]` leaves. | H1, H4, and my factories |
+| [H8](#projects-leaves) | Know the projects of the fleet alone: `[projects]` leaves. | P2, and my projects |
 | [B1](#b1-hooks-and-status) | Start an agent with a brief, show every status, and keep in `Inbox` what waits for me. | H4, A7 |
 
 H1 to H5 need no terminal in HQ.
@@ -468,21 +478,124 @@ In the daemon, `start-workspace` takes a branch that I name myself or one that e
 
 Depends on: H1.
 
+#### Projects in factories
+
+These steps correct what is built.
+On 2026-12-11 these specs merged the project into the factory, and Tom settled on 2026-12-27 that [a factory has projects](open-questions.md#by-tom-on-2026-12-27).
+What the code calls a factory is a [project](domains/workspaces.md#project): it has the directory, the repositories, the codes, the default set and the workspaces.
+What a [factory](domains/workspaces.md#factory) is, a name over several projects with its hub and its Komrades, is not there yet.
+
+They come before H5, and each is one pull request that leaves `main` working.
+The steps above, from A2 to H4, were built before, and say "factory" where the code said so.
+
+#### P1. A project is called a project
+
+It is a rename alone, and changes no behaviour.
+
+Delivers:
+
+- `FactoryName` becomes `ProjectName` in `komrade_kernel`, and so on through `komrade_fleet`, `komrade_workspaces`, their `_api`, `_server`, `_client` and `_conformance`, `komrade_daemon`, `komrade_archive_sqlite`, `komrade_hq_inbox`, `komrade_hq_start`, `komrade_hq`, the picker, `komrade` and `komrade-dev`: about 130 files.
+  `komrade-factory` and the other crates of the old agent factory are something else, and keep their names until [step D6](#d6-the-old-factory-leaves).
+- `komrade factory` becomes `komrade project`, with no `komrade factory` until P2.
+- On the wire: `declare-project`, `change-project`, `remove-project`, `projects` in the tree and in the directory, `project-changed`, `project-removed`.
+  The daemon and its clients are installed together, so nothing reads the old names.
+- The group of a project in the inbox is `project:<name>`.
+  That is what the group of an entry of `[projects]` is called today, so that one gets another name first, `configured-project:<name>`, until [`[projects]` leaves](#projects-leaves).
+  The types of those entries in `komrade_machine` and `komrade_daemon`, which are called `Project` too, are renamed with it.
+- `[daemon] workspaces_root` starts on `projects` in the data directory instead of `factories`.
+  A project that is declared keeps the directory it has.
+
+What `archive.db` holds from before:
+
+- **No released build has declared a factory, but a build of `main` may have**, so a daemon reads the old form too.
+- The fleet directory is one document, in the table `fleet_directory`.
+  One with `factories` and no `projects` is the old form: each factory in it is read as a project of the same name, with its aliases, its repositories, its codes, its default set and its directory.
+  The next save writes the new form.
+- The columns `factory` of the tables `workspaces` and `workspaces_forgotten` keep their name, because `archive.db` gets [new tables or optional fields only](#the-archive-before-phase-b) until it has a schema version.
+- So every address, every workspace and every directory stays as it is.
+
+Depends on: H4.
+
+#### P2. A factory has projects
+
+Delivers:
+
+- `FactoryName` in `komrade_kernel` again, now for what has projects, and `Factory` in `komrade_fleet`: its name, its aliases and its hub.
+  Each project names its factory, and the hub goes from the project to the factory.
+- `declare-factory`, `change-factory` and `remove-factory`, and the factory of each project in the live state of `fleet`.
+- [`komrade factory add`, `list`, `show`, `set`, `rm`](cli.md#factories), and `--factory` on `komrade project add` and `set`.
+- `komrade factory rm` refuses while a project is left.
+- HQ, the picker and the CLI list projects under their factories where they list projects by themselves, as `komrade project list` does.
+  The headings and the addresses stay.
+
+What `archive.db` holds from before: a project that names no factory goes into a factory of its own name, with the hub it had, which is made when it is not there.
+So nothing is refused and nothing is lost, and I put the projects together myself: `komrade factory add acme`, `komrade project set platform --factory acme`, and `komrade factory rm platform`.
+
+Depends on: P1.
+
+#### P3. The directory of a workspace
+
+Delivers:
+
+- A new workspace in a project of several repositories [always has its outer directory](domains/workspaces.md#its-layout-on-disk), also with one repository in it.
+  Today it has one only when it takes several.
+- Which of the two a workspace has is decided when it is made, and kept with it, as an optional field of its record.
+  A record without the field is read as today: an outer directory when it has several repositories, and otherwise none.
+- Nothing on a disk is moved.
+
+Depends on: P1.
+
+#### P4. A repository joins a workspace
+
+Delivers:
+
+- [`add-repository`](domains/workspaces.md#adding-a-repository) in `komrade_workspaces` and on the control plane: a worktree next to the others, on the branch of the workspace, with the clone made first when there is none.
+  It is refused in a workspace whose directory is a worktree itself.
+- `komrade workspace add-repo`, for me and for an agent in its own workspace.
+- In HQ, "Add <repo>" as a command of the palette, a line for the repository on the [card](domains/hq.md#cards), also while nothing in it changed, and its folder in the files at the side.
+  The "+" of the tabs has it with [A7](#a7-the-terminal-in-hq).
+
+Depends on: P3.
+
+#### P5. The dialog selects a project
+
+Delivers:
+
+- [The dialog](domains/hq.md#starting-a-workspace-and-a-session) has one input for [the project and the folder](domains/hq.md#the-project-and-the-folder), a path such as `platform/0.19`, in place of two fields, and no repositories.
+  Its list has every project under its factory with its folders below it, and offers a folder that is not there as a new one.
+  A new name takes the default set of the project.
+- What was remembered of the repositories goes: `[[start.repositories]]` of `hq.toml` is no longer read, and is not written again.
+
+The CLI keeps `--repo`, and `start-workspace` still takes repositories.
+
+Depends on: P2 and P3.
+
+#### P6. The switch of factories
+
+Delivers:
+
+- [The switch](domains/hq.md#the-switch-of-factories) at the top of the sidebar: "All factories", then each factory with how many things need me, and the dot for another factory.
+- The list, `Inbox` with its number, and the search follow it.
+- "Factory: <name>" and "Factory: all" in the palette, and opening something of another factory switches there.
+
+Needs of the daemon: nothing more than P2, whose live state of `fleet` says the factory of each project.
+Depends on: P2.
+
 #### H5. The smart input
 
 Delivers:
 
 - [The input](domains/hq.md#the-smart-input) reads a number, words of a title, and a link, with every case of it.
-- An issue gets its branch in its own repository, and the others are one click away.
+- An issue gets its branch in its own repository alone, and [another one joins later](domains/workspaces.md#adding-a-repository).
 
 Needs of the daemon:
 
-- To look up a pull request or an issue by its number or by words, in the repositories of a factory, from what is known first and from the forge after that, with as of when.
+- To look up a pull request or an issue by its number or by words, in the repositories of a project, from what is known first and from the forge after that, with as of when.
   komrade knows open pull requests that concern me, and [reads no issue yet](open-questions.md#issues-of-a-forge).
 - To look up one while the forge is switched off, when I say so.
 
 Pull requests that review knows already can be read from the inbox, so they work first.
-Depends on: H4.
+Depends on: H4 and [P1 to P6](#projects-in-factories): the dialog it extends is another one after P5.
 
 #### H6. Panes
 
@@ -511,12 +624,12 @@ This is step H8.
 Delivers:
 
 - `[projects.<name>]` is no longer read, and the module `projects` of `komrade_daemon` goes, with `outside` of the live state of `workspaces`, and the codes that came from it.
-- HQ, the picker and the CLI know factories alone.
-  A worktree outside every factory disappears from them.
+- HQ, the picker and the CLI know the projects of the fleet alone.
+  A worktree outside every project disappears from them.
 
-It waits for me: it lands after I declared my factories with `komrade factory add` and adopted what I work in, because until then the list is made from `[projects]`.
+It waits for me: it lands after I declared my projects with `komrade project add` and adopted what I work in, because until then the list is made from `[projects]`.
 The old agent factory is something else, and leaves in [step D6](#d6-the-old-factory-leaves).
-Depends on: H1 and H4.
+Depends on: H1, H4 and [P2](#p2-a-factory-has-projects).
 
 ### A7. The terminal in HQ
 
@@ -525,13 +638,13 @@ Delivers:
 - The terminal of a session as a subject stream of the feature `sessions`: bytes out, keys and the size in.
   It is what this step needs of the daemon.
 - `komrade_hq_terminal`: a terminal emulator for each session in sight.
-- [The tabs of a workspace](domains/hq.md#the-tabs-of-a-workspace) in one pane: a tab for each session, and Changes next to them, with their keys, and the "+" with a plain shell.
+- [The tabs of a workspace](domains/hq.md#the-tabs-of-a-workspace) in one pane: a tab for each session, and Changes next to them, with their keys, and the "+" with a plain shell and "Add <repo>" of [P4](#p4-a-repository-joins-a-workspace).
   Nothing keeps which tabs I closed until [H6](#h6-panes): after a restart of HQ every session has its tab again.
 - The menu of a session: open it in my terminal, close its tab, and [end it](domains/hq.md#ending-a-session), which asks first and has no key.
   Ending is `end-session`, which is there.
 - `T` goes to a tab, and a session has [every key without `⌘`](domains/hq.md#who-gets-the-keys).
 
-Depends on: A5 and [H3](#h3-the-files-at-the-side), after which the main area is free for tabs.
+Depends on: A5 and [H3](#h3-the-files-at-the-side), after which the main area is free for tabs, and P4 for "Add <repo>".
 Its daemon part and the emulator wait for A5 alone, so they can be built next to H1 to H5.
 Open before it starts: [the emulator and its licence](open-questions.md#the-terminal-emulator).
 `alacritty_terminal`, under Apache-2.0, is recommended.
@@ -555,7 +668,7 @@ Delivers:
 
 - `komrade_walkie_talkie`, its `_api`, `_server`, `_client` and `_conformance`: messages, mailboxes, safehouses and read state, kept in the archive.
 - [`komrade mail`](cli.md#the-walkie-talkie): send, ask, reply, check, list.
-- The part of komrade's skill that teaches an agent its mail.
+- The part of komrade's skill that teaches an agent its mail, and how to [add a repository](domains/workspaces.md#adding-a-repository) to its workspace.
 
 Depends on: A5.
 
@@ -625,7 +738,7 @@ Depends on: C1.
 
 Delivers:
 
-- `komrade_orchestration` and `komrade_orchestration_conformance`: [missions, tasks, dispatches and gates](domains/orchestration.md), with the brief of a worker.
+- `komrade_orchestration` and `komrade_orchestration_conformance`: [missions, tasks, dispatches and gates](domains/orchestration.md), with the brief of a worker and the project of each task.
 
 Depends on: B3.
 
@@ -683,7 +796,7 @@ Depends on: D2.
 Delivers:
 
 - The contract `Tracker` of orchestration, and a task that is [linked to an issue](domains/orchestration.md#where-a-task-comes-from): its tracker, its key, its title and its URL.
-- `komrade_orchestration_linear` and `komrade_orchestration_github`: the issues that concern a factory become tasks in its backlog, once each.
+- `komrade_orchestration_linear` and `komrade_orchestration_github`: the issues that concern a factory become tasks in its backlog, once each, each with its project.
 - `komrade task create --from <issue>`.
 - Optional: the state of a task and the link to its pull request flow back to the issue.
 
@@ -697,7 +810,7 @@ Depends on: D2.
 
 Delivers:
 
-- `komrade_komrades`, its `_api`, `_server`, `_client` and `_conformance`: a [Komrade](domains/komrades.md) declared in the fleet directory, with a home on this machine, woken by mail to its name.
+- `komrade_komrades`, its `_api`, `_server`, `_client` and `_conformance`: a [Komrade](domains/komrades.md) of one factory, declared in the fleet directory, with a home on this machine, woken by mail to its name.
 - [`komrade roster`](cli.md#komrades).
 
 Depends on: B2.
@@ -715,7 +828,7 @@ Depends on: E1 and C2.
 
 Delivers:
 
-- The setting of a factory: nobody, or a Komrade, which wakes when a task is ready and dispatches it.
+- The setting of a factory: nobody, or one of its Komrades, which wakes when a task is ready and dispatches it.
 
 Depends on: E2 and D2.
 
@@ -764,7 +877,7 @@ What picks the machine is [open](open-questions.md#what-picks-the-machine).
 
 Delivers:
 
-- `komrade factory move`: the state of a factory lives on the machine it names.
+- `komrade factory move`: the state of a factory, with that of all its projects, lives on the machine it names.
 - My home follows every hub, and passes an operation on to the hub of its factory.
 - `komrade_hq_fleet`: the machines, the hubs, pairing.
 

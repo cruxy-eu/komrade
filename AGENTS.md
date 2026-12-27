@@ -30,6 +30,7 @@ New crates follow `docs/specs/architecture/crates.md`.
 Their names use underscores, and each directory carries the full crate name, nested per group: `crates/komrade_review/komrade_review_api`.
 Their logic lives in sans-IO crates, with the IO in thin adapter crates around them.
 The crates below exist today.
+They call a project of the specs a factory, `komrade factory` and `FactoryName` among it, until step P1 of `docs/specs/plan.md`, and know no factory with projects until step P2.
 Those that the target keeps were renamed with underscores, and their binaries kept their names (`komrade-dev`, `komrade-menubar`); the ones that leave keep their hyphenated names until they go.
 
 **Deliverables (top level)**

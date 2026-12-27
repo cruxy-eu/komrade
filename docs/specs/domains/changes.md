@@ -4,7 +4,7 @@ The inbox of this document is review's live state, the data behind the whole lis
 What HQ calls `Inbox` on the screen is [a filter](hq.md#the-inbox-is-a-filter) on that list.
 
 The inbox shows groups of rows that its sources state.
-Its rows are my workspaces, under their factories, each with its sessions and its stack, as the features `workspaces` and `sessions` state them.
+Its rows are my workspaces, under their projects, each with its sessions and its stack, as the features `workspaces` and `sessions` state them.
 Review itself is about changes: the work on one branch of one repository.
 It knows a change because a worktree of a workspace has its branch, or because a forge delivers a pull request of it.
 The inbox maps the changes and my workspaces to items, and git tells what is in each change.
@@ -309,7 +309,7 @@ The host routes what the feature states to review, which follows it as it follow
 Today the daemon's own reporter, `CheckoutReporter`, states them, from the tree of that feature.
 
 ```text
-komrade                                                       a factory: a group
+komrade                                                       a project: a group
   fix-inbox · #131                                            a workspace: an item
       claude · working                                        its sessions, attached and listed under it
       shell                                                   a session with no agent: a terminal
@@ -321,12 +321,12 @@ komrade                                                       a factory: a group
   main · primary                                              the primary workspace of a repository
   #112 fix(feed): a round that never ends                     a pull request with no workspace of mine
 gmq
-  kafka-4-upgrade                                             a factory whose hub does not answer: as of 14:02
+  kafka-4-upgrade                                             a project whose hub does not answer: as of 14:02
 ```
 
 | A row of a group | Is |
 |---|---|
-| Its group | The [factory](workspaces.md#factory) of the workspace. |
+| Its group | The [project](workspaces.md#project) of the workspace. |
 | Its folders | The [folders](workspaces.md#folders) of its address, the outermost first: `0.19`. |
 | Its title | The name of the workspace in its folder, `authz`: a row says what the lines above it do not say. Under a parent from another folder it starts with its own, `0.20/spike`. |
 | Its full title | Its address, `platform/0.19/authz`, for wherever the row stands alone. |
@@ -344,8 +344,8 @@ gmq
 - **The row keeps its name when a worktree is adopted**: it is named after the directory, so my selection stays, and the read mark is the change's.
   Where somebody else's checkout is in the directory of a workspace, that one keeps the name and a row of its own.
 - **An archived workspace has no row**, and its children are listed where they would be without it.
-  Its worktree does not come back as a loose one: with a factory, a worktree whose directory is gone has no row.
-- **A worktree of a factory that is not adopted is listed in the factory too**, in its folder, and its row says that it is not adopted.
+  Its worktree does not come back as a loose one: with a project, a worktree whose directory is gone has no row.
+- **A worktree of a project that is not adopted is listed in the project too**, in its folder, and its row says that it is not adopted.
   One that is inside the directory of a workspace has a row beside it, `main/nested`.
 - **A row whose branch was merged names the merged pull request**: its number, its title, the branch it went into and its address.
   It says whether the worktree is at the commit that was merged or at another one, which can hold work that nobody merged.
@@ -374,9 +374,9 @@ gmq
 
 Today the daemon's `CheckoutReporter` states the rows: it is told the tree of the workspaces, and reads the sessions and the heads itself.
 Every worktree that the tree has is stated from the tree alone, whether it is adopted or not.
-A worktree that is in no factory is a row as before the factories: in the group of its project of `[projects.*]`, or of its directory.
-The tree has those too, [until `[projects]` leaves](workspaces.md#the-worktrees-in-no-factory).
-When the daemon starts, its first statement may come before it knows the factories: a row then moves once from the group of its project to its factory.
+A worktree that is in no project is a row as before the projects: in the group of its entry of `[projects.*]`, or of its directory.
+The tree has those too, [until `[projects]` leaves](workspaces.md#the-worktrees-in-no-project).
+When the daemon starts, its first statement may come before it knows the projects: a row then moves once from the group of its entry of `[projects]` to its project.
 It reads what happens in a session from tmux itself, and what happens there wakes nothing.
 A session is an attachment of its workspace and no row for now, one in a plain directory is not listed, and the row of a workspace attaches the branch that is checked out alone.
 
@@ -389,10 +389,10 @@ So the machine watches the files that git writes for them, **while someone follo
 |---|---|---|
 | Commit, rebase, or move a branch. | A file of `refs/heads` or `packed-refs` changed in the git directory of the clone. | That clone is read, and no other, and the rows are stated again. |
 | Check another branch out. | The `HEAD` of the clone or of the worktree changed. | The same. |
-| Make or remove a worktree by hand. | An entry of `worktrees` came or went in the git directory of the clone. | The same, and the workspaces [search](workspaces.md#how-a-worktree-is-found) their factories at once, when git has a worktree that they do not know, or they know one that is gone. |
+| Make or remove a worktree by hand. | An entry of `worktrees` came or went in the git directory of the clone. | The same, and the workspaces [search](workspaces.md#how-a-worktree-is-found) their projects at once, when git has a worktree that they do not know, or they know one that is gone. |
 | Start, rename or end a session. | The daemon did it itself. | The rows are stated again. |
 | Open HQ after a while. | Review tells the source of rows that someone looks. | The rows are read again, and the watch begins. |
-| Press refresh, or come back to the window of HQ. | Review tells the source of rows to read everything again. | Every head is read, the factories are searched, and the watch is made anew. |
+| Press refresh, or come back to the window of HQ. | Review tells the source of rows to read everything again. | Every head is read, the projects are searched, and the watch is made anew. |
 
 - **The system says that a file changed**: nothing is asked again and again, and no working tree is watched.
 - **The watch is there before the branches are read**, so no commit falls between the two.
@@ -414,7 +414,7 @@ So the machine watches the files that git writes for them, **while someone follo
   HQ asks for a refresh each time its window comes to the front, and with a hundred worktrees that can be a second of work.
   A refresh within those ten seconds is carried out when they are over, and several of them are one.
   The watch goes on meanwhile, so a commit shows as soon as ever, and the forges are asked at once.
-- **A clone that I make by hand is not heard of**: nobody watches the directories of a factory for one, so it shows with a refresh or the next search.
+- **A clone that I make by hand is not heard of**: nobody watches the directories of a project for one, so it shows with a refresh or the next search.
 - **Following the inbox does not wake the overview**, on which nothing in it hangs any more.
 
 ### What the sessions state
@@ -426,7 +426,7 @@ It states the sessions of each machine, each with its place, its name, its agent
 |---|---|
 | Of a workspace | A row under the row of its workspace, with the session attached: its agent, its model and its status. |
 | In the home of a Komrade | Not in the inbox: it is shown with its Komrade. |
-| Free | A row apart, under the factories, with the free session attached. |
+| Free | A row apart, under the projects, with the free session attached. |
 | The lobby | Nothing. |
 
 - **The inbox works out the [roll-up](sessions.md#status) of a workspace** from the statuses of the sessions listed under its row, and writes it on the item.
@@ -462,10 +462,10 @@ When each source last said something, or that a forge cannot be reached, is on [
 A pull request that asks for my review, or one of mine with no workspace, is a change that no worktree has.
 The inbox gives it an item too.
 
-- **It is listed in the group of the factory that holds its repository.**
-  When several factories do, it is the first of them, by name, that has a workspace of that repository, and the first by name when none has.
-  With no such factory, it is in a group named after its repository.
-  Today, with no factories, it is the group that holds a worktree of its repository.
+- **It is listed in the group of the project that holds its repository.**
+  When several projects do, it is the first of them, by name, that has a workspace of that repository, and the first by name when none has.
+  With no such project, it is in a group named after its repository.
+  Today, with no projects, it is the group that holds a worktree of its repository.
 - **One that is listed in the stack of an item gets no item of its own.**
   It is listed in that stack, and nowhere else.
 - **Of several such changes in one stack, the one nearest to the root gets the item**, and the others are listed under it.
@@ -522,10 +522,11 @@ Each moment is when it happened in the world, and never when review heard of it,
 ### Groups
 
 A group is whatever its source says: a name that stays, and a title.
-The workspaces put a workspace in the group of its [factory](workspaces.md#factory).
-A factory replaces the per-machine `[projects.<name>]` of the configuration, which is gone.
-The aliases of a factory find its group in a search, as they do in the session picker: that is a matter of [the app](hq.md#the-sidebar).
-A group that the inbox makes for the changes of a repository of no factory is named after that repository.
+The workspaces put a workspace in the group of its [project](workspaces.md#project).
+It takes the place of the per-machine `[projects.<name>]` of the configuration, which goes.
+The inbox knows no factory: which one a project belongs to is said by the feature `fleet`, and [the app](hq.md#the-switch-of-factories) joins the two.
+The aliases of a project find its group in a search, as they do in the session picker: that is a matter of [the app](hq.md#the-sidebar).
+A group that the inbox makes for the changes of a repository of no project is named after that repository.
 
 The inbox lists the groups by their name, and the items of a group in the order their source stated them, with the items of the changes that no worktree has after them.
 That order is the one of the wire, and the app [orders the list](hq.md#the-inbox-list) by last activity.
@@ -555,7 +556,7 @@ Each source has a **status**:
 - **The status of a forge is review's**, and review says `ForgeStatusChanged` when it changes, so the inbox writes its list of sources again.
 - **A source of rows is current as of the moment its rows were stated for.**
   For the workspaces that is as current as what the hub of each factory last said.
-  A factory whose hub does not answer keeps its rows as they last were, and says since when.
+  A project whose hub does not answer keeps its rows as they last were, and says since when.
 - **A forge that never answered still says why**: `GitHub · not signed in` stands over an inbox whose items have no pull request.
 
 ## Forges
@@ -844,9 +845,9 @@ Decided:
   A workspace is mapped to an item by its source.
 - The inbox is generic: groups of rows, each with a name, a title and whatever is attached to it, and a row needs nothing attached.
   A source maps its own data into rows, and the inbox can be built without real data.
-- A row is a workspace, and the inbox groups by factory: under each factory its workspaces, each with its sessions and its pull requests, and under each its stack.
+- A row is a workspace, and the inbox groups by project: under each project its workspaces, each with its sessions and its pull requests, and under each its stack.
   A child workspace is listed under its parent.
-  The pull requests that concern me, the ones I opened and the ones that ask for my review, are attached, and one with no workspace of mine has an item in the group of its factory.
+  The pull requests that concern me, the ones I opened and the ones that ask for my review, are attached, and one with no workspace of mine has an item in the group of its project.
 - A change has a local head, a pushed head, or both, so a branch with no pull request can be unread.
 - An item has one read state, directly on it, with a count of what is new when that is known, and it names no head.
   Whoever follows the inbox says which head counts.

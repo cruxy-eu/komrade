@@ -9,7 +9,7 @@ The aggregates that these entities belong to are in the documents of [the domain
 
 | Type | What it is | Identified by |
 |---|---|---|
-| Defined | What I declare: a factory, a Komrade, a forge, the name of a machine. | A name I chose |
+| Defined | What I declare: a factory, a project, a Komrade, a forge, the name of a machine. | A name I chose |
 | Found | What exists outside komrade, and komrade reads: a repository, a branch, a commit, a worktree, a pull request, a tmux session I started by hand. | What it is called where it lives |
 | Made | What komrade makes, for me or for itself: a workspace, a session, a message, a task, a review, a mark. | A name or an ID that komrade gives, or the thing it is about |
 | Part of another entity | A piece of an entity, such as the anchor of a thread. | The entity it is part of |
@@ -36,7 +36,7 @@ See [the fleet](../domains/fleet.md).
 |---|---|---|---|
 | Machine | Defined | Its name, a `MachineName`, which whoever pairs it chooses. A daemon knows its own machine by its host name. | `devbox` |
 | Machine, on the mesh | Found | Its `MachineId`, the public key of its daemon. It stays inside `komrade_mesh`. | `ab12…` |
-| The fleet directory | Made | Nothing: there is one, and every machine holds a copy. Each entry in it is named by what it is about: a machine, a factory, a Komrade. | |
+| The fleet directory | Made | Nothing: there is one, and every machine holds a copy. Each entry in it is named by what it is about: a machine, a factory, a project, a Komrade. | |
 | Forge | Defined, or built in | A `ForgeHost`: its host, in lowercase. | `github.com`, `forgejo.home.lan` |
 
 ### Workspaces
@@ -45,9 +45,10 @@ See [workspaces](../domains/workspaces.md).
 
 | Entity | Type | Identified by | Example |
 |---|---|---|---|
-| Factory | Defined | Its name, a `FactoryName`, unique in the fleet. An alias names it too. It replaces the project, which a name in `[projects.<name>]` named on one machine. | `komrade`, `gmq` |
+| Factory | Defined | Its name, a `FactoryName`, unique in the fleet. An alias names it too. | `acme`, `komrade` |
+| Project | Defined | Its name, a `ProjectName`, unique in the fleet and not in its factory alone. An alias names it too. It replaces what a name in `[projects.<name>]` named on one machine. | `platform`, `komrade`, `gmq` |
 | Repository | Found | A `Repository`: the host of its forge, its owner and its name, read from the `origin` remote. | `github.com/cruxy-eu/komrade` |
-| Workspace | Made, or adopted | Its factory, its folders and its `WorkspaceName`, which its hub gives, or I set when I adopt it. A name is unique in its folder and never used again, but by a clone that was [forgotten with its factory](../domains/workspaces.md#removing-a-factory). | `komrade/fix-inbox` |
+| Workspace | Made, or adopted | Its project, its folders and its `WorkspaceName`, which its hub gives, or I set when I adopt it. A name is unique in its folder and never used again, but by a clone that was [forgotten with its project](../domains/workspaces.md#removing-a-project). | `komrade/fix-inbox` |
 | Worktree | Found | Its machine and its path. Within its workspace, its repository: a workspace has one worktree per repository. | `laptop`, `/Users/tom/git/cruxy/komrade/fix-inbox` |
 | Address | Made of the names above | What it reaches: a Komrade, a workspace, a session, or me. | `yuri`, `komrade/fix-inbox`, `claude@komrade/fix-inbox`, `tom` |
 
@@ -90,7 +91,7 @@ See [Komrades](../domains/komrades.md).
 
 | Entity | Type | Identified by | Example |
 |---|---|---|---|
-| Komrade | Defined | Its name, a `KomradeName`, unique in the fleet and no factory's. | `yuri`, `vera` |
+| Komrade | Defined | Its name, a `KomradeName`, unique in the fleet. It belongs to one factory, which is no part of its name. | `yuri`, `vera` |
 | Trigger | Part of a Komrade | Its place among the triggers of its Komrade. | |
 | Home | Part of a Komrade | Its Komrade. It is a directory on its home machine. | |
 
@@ -184,16 +185,20 @@ A `PullRequestNumber` is what a forge calls a pull request, within one repositor
 `#104` on GitHub and `#104` on a Forgejo are two pull requests, and so are `#104` in two repositories.
 Nothing in komrade is keyed by a number alone, and nothing that komrade keeps for me is keyed by a pull request at all: marks and reviews belong to the change.
 
-### Factory, workspace and session
+### Factory, project, workspace and session
 
-A factory, a workspace and a session are named by names, and never by a path or a machine.
+A factory, a project, a workspace and a session are named by names, and never by a path or a machine.
 
 - **A `FactoryName` is unique in the fleet.**
   The fleet directory holds it, with its aliases.
-  An alias names the same factory in an address and in a command: `cx/komrade` under an alias is `komrade`.
-- **A `WorkspaceName` is given by the hub of its factory.**
-  The factory is its namespace, so one writer hands out its names, and two machines never give the same one.
-  A name that was used is never given again in its factory, so a name in the journal or in an old message never comes to mean another workspace.
+  An alias names the same factory in a command.
+  No address names a factory.
+- **A `ProjectName` is unique in the fleet**, whatever factory the project belongs to.
+  The fleet directory holds it, with its aliases and its factory.
+  An alias names the same project in an address and in a command: `kom/fix-inbox` is `komrade/fix-inbox`.
+- **A `WorkspaceName` is given by the hub of the factory of its project.**
+  The project is its namespace, so one writer hands out its names, and two machines never give the same one.
+  A name that was used is never given again in its folder of its project, so a name in the journal or in an old message never comes to mean another workspace.
 - **A `SessionName` is unique in its place.**
   It is what I or komrade called the session, such as `claude` or `shell`.
   The machine that starts the session gives it: a workspace is on one machine, so one writer names its sessions.
@@ -253,8 +258,9 @@ Every piece of state has one writer, and lives on its writer's machine.
 
 | Thing | Kind | Lives on, written by |
 |---|---|---|
-| Machines and their keys, factory to hub, Komrade to home | Definition | The fleet directory, a copy on every machine. Any machine writes it, and the later write of an entry wins. |
-| A factory: its repositories, its hub, who works its board | Definition | The fleet directory. |
+| Machines and their keys, factory to hub, project to factory, Komrade to factory and to home | Definition | The fleet directory, a copy on every machine. Any machine writes it, and the later write of an entry wins. |
+| A factory: its hub, who works its board | Definition | The fleet directory. |
+| A project: its factory, its repositories, its default set, its codes, its directory on each machine | Definition | The fleet directory. |
 | A Komrade: its home, its agent CLI and model, its triggers | Definition | The fleet directory, for where it lives. The rest on its home machine. |
 | Forges, review's settings, the settings of the app | Definition | The configuration of each machine. |
 | Workspaces: their names, their placement, what each should be, what their first session is started with | Kept | The archive of the hub of their factory, written by the hub alone. |

@@ -48,12 +48,13 @@ Keeping trust one-way would need a pairing for each hub and each machine it uses
 
 #### A mission belongs to one factory
 
-A Komrade belongs to the fleet, and can work for two factories at once.
-A mission could then span both.
+A factory has several projects, and a piece of work can touch more than one.
+A mission could belong to one project, or to the factory.
 
-**Recommendation: a mission belongs to one factory, and is kept at its hub.**
-The hub is the one writer of everything a factory keeps, and a mission across two would have two.
-A Komrade that works across two factories holds a mission in each.
+**Recommendation: a mission belongs to one factory, is kept at its hub, and may have tasks in several of its projects.**
+The hub is the one writer of everything a factory keeps, for all of its projects, so there is one writer either way.
+A task then names its project, because its dispatch makes a workspace there.
+A Komrade belongs to one factory, so none coordinates across two.
 
 #### Where reviews live
 
@@ -84,10 +85,10 @@ The reason has to say plainly that the message went out, and the first build mea
 
 A machine has to find the clones and the worktrees that are there, such as `~/git/cruxy/komrade`, so that they are used and not cloned again.
 
-Settled by Tom on 2026-12-22: **a factory has [a directory](domains/workspaces.md#its-directory) on each machine, and what is below it is what the machine finds.**
+Settled by Tom on 2026-12-22, for what is [now a project](#by-tom-on-2026-12-27): **a project has [a directory](domains/workspaces.md#its-directory) on each machine, and what is below it is what the machine finds.**
 The worktrees there, those made later among them, are listed as [discovered](domains/workspaces.md#made-by-komrade-or-adopted), and I adopt the ones I want.
 That holds for a worktree with a session in it too.
-A repository that a machine has no clone of is [cloned](domains/workspaces.md#cloning-one) in the directory of its factory.
+A repository that a machine has no clone of is [cloned](domains/workspaces.md#cloning-one) in the directory of its project.
 
 Searching the home directory for clones is the other way.
 It is slow, it finds what I do not want listed, and it is a scan, which these specs avoid.
@@ -113,7 +114,7 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | Assumed | Spec |
 |---|---|
 | The keys, as one table. `⌘L` leaves a session, and every key without `⌘` is typed into it. | [The keys](domains/hq.md#the-keys) |
-| An issue gets a branch in its own repository alone. The other repositories of the factory are one click away. | [The smart input](domains/hq.md#the-smart-input) |
+| An issue gets a branch in its own repository alone. | [The smart input](domains/hq.md#the-smart-input) |
 | An agent gets the text of the issue or the pull request as its first message, and I can switch that off. | [The first session](domains/hq.md#the-first-session) |
 | A change is read only once Changes is in sight, and not while I work in a session of its workspace. | [Changes](domains/hq.md#changes) |
 | Closing a tab leaves its session running. | [The tabs](domains/hq.md#the-tabs-of-a-workspace) |
@@ -125,6 +126,37 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | The workspaces I opened last are first in the palette while nothing is typed, then the commands. They are not on top of the list. | [The palette](domains/hq.md#command-palette) |
 | A question or a gate that is of no workspace has a card of its own at the top of `Inbox`. | [The inbox is a filter](domains/hq.md#the-inbox-is-a-filter) |
 | In the files at the side, folders come first and then files, each by name. | [Files](domains/hq.md#files) |
+
+#### What is assumed of projects
+
+Tom settled on 2026-12-27 that [a factory has projects](#by-tom-on-2026-12-27).
+These follow from it, or were proposed to him, and he did not decide them.
+komrade is built on them until he says otherwise, and each is marked *Assumed* where it is specified.
+
+| Assumed | Spec |
+|---|---|
+| In a project of several repositories a workspace always has its outer directory, also with one repository in it, so that another can join and nothing moves. In a project of one repository the directory of the workspace is the worktree itself. | [Its layout](domains/workspaces.md#its-layout-on-disk) |
+| A repository cannot join a workspace whose directory is a worktree itself: an adopted worktree, or one made while its project had one repository. It is refused, and nothing on a disk is moved. | [Adding a repository](domains/workspaces.md#adding-a-repository) |
+| A factory has no directory. | [Factory](domains/workspaces.md#factory) |
+| An address names the project and not the factory, so the name of a project is unique in the fleet, and so are its aliases. A factory may be called as one of its projects. | [Addresses](architecture/addresses.md) |
+| The hub belongs to the factory, and all of its projects have that one. A project goes to another factory only when both have the same hub. | [Hub](domains/fleet.md#hub) |
+| A factory is removed only when it has no project and no Komrade left. | [The CLI](cli.md#factories) |
+| Missions, the board and who works it belong to the factory, over all of its projects, and a task names its project. | [Orchestration](domains/orchestration.md) |
+| A workspace that a dispatch makes may be in another project than the workspace it was dispatched from. | [Workspaces](domains/workspaces.md) |
+| The journal trigger of a Komrade matches what is of its factory, and what is of none. | [What wakes it](domains/komrades.md) |
+| The home of a Komrade need not be the hub of its factory. | [Komrades](domains/komrades.md) |
+| What is of no factory is in HQ's list under "All factories" alone. | [The switch](domains/hq.md#the-switch-of-factories) |
+| HQ starts on "All factories", and has no switch while there is one factory. | [The switch](domains/hq.md#the-switch-of-factories) |
+| "Add <repo>" is not offered where it would be refused, and a repository with no changes yet has a line on the card. | [The tabs](domains/hq.md#the-tabs-of-a-workspace), [cards](domains/hq.md#cards) |
+
+#### The instructions of the repositories
+
+An agent starts in the directory of its workspace.
+In a project of several repositories that is the directory above the worktrees, and the instructions that a repository gives its agents, such as its `AGENTS.md`, are one level below it.
+An agent CLI that reads them where it starts does not find them there.
+
+How an agent gets them is open, and nothing here is designed for it.
+It is due with [step B1](plan.md#b1-hooks-and-status), which starts the first agent.
 
 #### How a place is reached
 
@@ -156,7 +188,7 @@ The choice, the licences of what it brings along, and its fit with the version o
 
 #### The name of a workspace across hubs
 
-The hub of a factory hands out the names of its workspaces, so a name is unique because one machine gives it.
+The hub of a factory hands out the names of the workspaces of its projects, so a name is unique because one machine gives it.
 `komrade factory move` takes a factory to another hub.
 
 **Recommendation: a factory moves with everything it keeps, the retired names among them, and only while its old hub can be reached.**
@@ -293,6 +325,24 @@ It is due with [step 28](plan.md#28-forgejo).
 
 ## Settled
 
+### By Tom, on 2026-12-27
+
+The decision of 2026-12-11 that "a factory is the one concept where there were projects and factories" is replaced.
+These specs had recommended it, and had not said what it costs: work on several projects that belong together had no name, and neither had whoever works on all of them.
+Where one of the older tables says that a factory has a directory, repositories, codes, a default set, folders or workspaces, it is the project now.
+
+| Decision | Reason | Spec |
+|---|---|---|
+| A factory has projects, and a project has one repository or several. A workspace belongs to one project, and has a worktree for each repository, on one branch name. | Tom: "Factory has Multi-repo Projects and Komrades (employees)". | [Factory](domains/workspaces.md#factory), [project](domains/workspaces.md#project) |
+| A project has what the factory had: its directory on each machine, its repositories with their codes, the default set and the folders. | It follows from the row above. | [Project](domains/workspaces.md#project) |
+| A Komrade belongs to one factory, and can work on all of its projects. | Tom: "and factories own the komrades". | [Komrades](domains/komrades.md) |
+| The dialog that starts a workspace selects a project, listed under its factory. | Tom: "i should be selecting a "project"". | [The dialog](domains/hq.md#starting-a-workspace-and-a-session) |
+| The project and the folder are one input of that dialog, which holds one path, as the headings do: `platform/0.19`. | Tom: "The create workspace Project / Folder inputs -> should be one input". | [The project and the folder](domains/hq.md#the-project-and-the-folder) |
+| The dialog has no choice of repositories: a new name takes the default set of the project, and a pull request, an issue or a branch that exists starts in its own repository. | Tom: "I am not going to be "selecting" repositories. I just work from kp." | [The dialog](domains/hq.md#starting-a-workspace-and-a-session) |
+| Another repository of the project can join a workspace later, on its branch: from the "+" of the tabs, and as an operation and a command, so that an agent can do it too. | Tom decided. | [Adding a repository](domains/workspaces.md#adding-a-repository) |
+| HQ has a switch of factories on top of the sidebar, which the list, the inbox and the search follow. The palette searches everything. | Tom approved it with the page. | [The switch](domains/hq.md#the-switch-of-factories) |
+| The headings stay the project and the folder, in one path. | Tom approved it with the page. | [Headings](domains/hq.md#headings) |
+
 ### By Tom, on 2026-12-26
 
 These were decided over the page of [the main screen](hq-main-screen.html), and what Tom did not decide of it is [assumed](#what-is-assumed-of-the-main-screen).
@@ -353,7 +403,7 @@ Where one differs from a row of the older tables below, it holds, and [what they
 | A factory has a directory on each machine: one that I select, or one that komrade makes. Everything below it is that factory's. Two factories may share a repository. | Tom: "it can figure it out by the directory." It revises "a factory names repositories, never directories". | [Its directory](domains/workspaces.md#its-directory) |
 | A missing repository is cloned from its real URL: the one I named it by, or the `origin` of a clone that was seen, without credentials. Otherwise from one in the form of my other clones from that host, and otherwise over SSH. A clone never asks for anything, and a failure says which machine's keys were used. The fleet directory keeps the URL, and the identity of a repository stays its host, owner and name. | Tom decided. | [Cloning one](domains/workspaces.md#cloning-one) |
 | The default set of a factory is set with `--default <repo>` on `komrade factory add` and `set`, and `--no-default` goes back to every repository. A repository named there that the factory lacks becomes the factory's. | Tom decided. The clones in a new factory's directory are not found yet when it is declared, so refusing one that is not known would keep me from naming it. | [The default set](domains/workspaces.md#the-default-set) |
-| The directories between a factory's and a worktree are its folders. They group its workspaces and are part of their address: `kp/0.19/main`. | Tom: "kp/0.19, kp/0.20 are generated automatically as the grouping, and should be part of the same factory." | [Folders](domains/workspaces.md#folders) |
+| The directories between a factory's and a worktree are its folders. They group its workspaces and are part of their address: `platform/0.19/main`. | Tom: "kp/0.19, kp/0.20 are generated automatically as the grouping, and should be part of the same factory." | [Folders](domains/workspaces.md#folders) |
 | A worktree that I delete by hand does not come back by itself. Only what was cut off when a daemon ended is finished. The workspace stays listed without its directory, until I archive or remove it. | Tom decided. I deleted it on purpose. | [What was cut off](domains/workspaces.md#what-was-cut-off) |
 | Archiving or removing a workspace refuses when an ignored directory of a worktree holds another git repository or worktree, and names its path. Other ignored files go without asking. When I agree to lose the work of that worktree, everything in it goes. | Tom decided. Agents make worktrees below `.claude/worktrees`, and git says nothing of them. | [The life of a workspace](domains/workspaces.md#the-life-of-a-workspace) |
 | A branch is safe to archive or remove when its forge says that its pull request was merged at exactly the commit that is checked out. Commits after it refuse. Offline, what the forge last said counts, and a merge that komrade never heard of refuses. | Tom decided. He squash-merges, and once the remote branch is gone and pruned, the original commits are on no remote. | [The life of a workspace](domains/workspaces.md#the-life-of-a-workspace) |
@@ -369,7 +419,7 @@ Where one differs from a row of the older tables below, it holds, and [what they
 | Decision | Reason | Spec |
 |---|---|---|
 | The picker's `d` and `D` keep deleting a worktree that nobody adopted, and a whole clone once its name is typed. The control plane has an operation for each. | Tom decided. | [Removing a worktree](domains/workspaces.md#removing-a-worktree) |
-| An adopted clone does not hold `komrade factory rm` back. When only clones are left, the factory goes, komrade forgets them as workspaces, and nothing on a disk is touched. | Tom decided. A clone cannot be archived or removed as a workspace, so its factory could never go. | [Removing a factory](domains/workspaces.md#removing-a-factory) |
+| An adopted clone does not hold `komrade factory rm` back. When only clones are left, the factory goes, komrade forgets them as workspaces, and nothing on a disk is touched. | Tom decided. A clone cannot be archived or removed as a workspace, so its factory could never go. | [Removing a factory](domains/workspaces.md#removing-a-project) |
 | In a worktree that I adopted, `komrade stop` removes the workspace: the session I am in and every other session of komrade's in it end, and the worktree goes, after a question when work would be lost. In one that I did not adopt it does what it does today. `komrade session rm` and the picker's `d` still end only the session in an adopted one. | Tom decided. | [The life of a workspace](domains/workspaces.md#the-life-of-a-workspace), [the CLI](cli.md) |
 | Once `[projects]` goes, a worktree outside every factory may disappear from the clients. | Tom decided. | [Step A6](plan.md#a6-the-clients) |
 | SQLite in this order: step A6, then a schema version and a backup before a migration for `archive.db`, then the sessions in SQLite with one import of their files, and all of it before step B1. Until then `archive.db` gets new tables or optional fields only. | Tom decided. | [The archive before phase B](plan.md#the-archive-before-phase-b) |
@@ -384,6 +434,10 @@ Where one differs from a row of the older tables below, it holds, and [what they
 
 | An older decision | Now |
 |---|---|
+| A factory is the one concept where there were projects and factories: "A factory replaces the project", and "there is no other grouping of repositories". | [A factory has projects](#by-tom-on-2026-12-27), and a project has the repositories. The `[projects.<name>]` of a machine's configuration is still something older, and goes. |
+| A Komrade is not tied to one factory, and belongs to the fleet. | It belongs to one factory, and works on all of its projects. |
+| The dialog that starts a workspace has the repositories to choose from, remembers them for each folder, and offers "Also in" for an issue. | It selects a project and no repository, and a repository joins later. |
+| A workspace has an outer directory only when it takes several repositories. | Assumed: it always has one in a project of several repositories. |
 | The session picker is not changed, and today's `komrade-api-*` does not move onto the control plane. | The picker is kept and rebuilt on the control plane, with everything it does. `komrade-api-*` and the overview leave once nothing reads them. |
 | The agent software factory waits, and its crates stay in the repository. | Orchestration and Komrades are the factory, in phases D and E, and the seven old crates leave in [step D6](plan.md#d6-the-old-factory-leaves). |
 | The mesh stays exactly as it is. | Its relay and its transport stay. Trust is proposed to become [one list](#one-trust-list). |

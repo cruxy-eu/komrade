@@ -2,9 +2,11 @@
 
 A workspace is the core unit of komrade: one directory on one machine for one piece of work.
 It is what the inbox lists, where most sessions live, and what an address is built on.
-Every workspace belongs to one factory, and no name of it names a machine.
+Every workspace belongs to one project, and every project to one factory.
+No name of a workspace names a machine.
 
-This document describes the district "Workspaces": factories, repositories, workspaces, worktrees and their addresses.
+This document describes the district "Workspaces": factories, projects, repositories, workspaces, worktrees and their addresses.
+Until [step P1](../plan.md#p1-a-project-is-called-a-project) the code calls a project a factory, and until [step P2](../plan.md#p2-a-factory-has-projects) it has nothing above a project.
 Where things run, and which machine keeps what, is in [the fleet](fleet.md).
 Sessions, the agents in them and their status are a district of their own: [sessions](sessions.md).
 
@@ -12,8 +14,10 @@ Sessions, the agents in them and their status are a district of their own: [sess
 
 ```mermaid
 erDiagram
-  FACTORY ||--|{ REPOSITORY : "works on, by URL"
-  FACTORY ||--o{ WORKSPACE : "names"
+  FACTORY ||--o{ PROJECT : "has"
+  FACTORY ||--o{ KOMRADE : "employs"
+  PROJECT ||--|{ REPOSITORY : "works on, by URL"
+  PROJECT ||--o{ WORKSPACE : "names"
   WORKSPACE ||--|{ WORKTREE : "one per repository"
   WORKTREE }o--|| REPOSITORY : "checks out"
   WORKTREE ||--|{ BRANCH : "carries a stack of"
@@ -25,7 +29,8 @@ erDiagram
 
 | Concept | Example | Was |
 |---|---|---|
-| Factory | `komrade` | A project: directories in one machine's configuration. And a separate idea of a factory. |
+| Factory | `acme` | A separate idea of a factory. |
+| Project | `platform`, `komrade` | Directories in one machine's configuration, `[projects]`. |
 | Repository | `github.com/cruxy-eu/komrade` | Unchanged. |
 | Workspace | `komrade/fix-inbox` | Half of a session: its path and its branch. "Workspace" used to name the stores, now [the archive](reviewing.md#the-archive). |
 | Worktree | `~/git/cruxy/komrade-fix-inbox` | Unchanged: git's. |
@@ -33,133 +38,173 @@ erDiagram
 
 ## Factory
 
-A factory is a name, a directory on each machine that works on it, its repositories, its hub, and who works its board.
-Everything belongs to one factory, and the inbox groups by it.
+A factory is what my projects and my [Komrades](komrades.md) belong to: it has the one, and employs the other.
+Everything belongs to one factory.
+
+```text
+factory     acme
+project       platform      the repositories gizmos and widgets
+project       gadgets       one repository
+project       notes         one repository
+```
 
 | Field | Meaning | Example |
 |---|---|---|
-| Name | What every workspace of it is named under. | `komrade` |
-| Aliases | Other names that find it, in a search and in an address. | `kp` |
-| Directory | Where it is on a machine. Each machine has its own: see [its directory](#its-directory). | `~/git/cruxy/komrade` |
-| Repositories | The repositories it works on: those of the clones in its directory, and those I name, by URL or by host, owner and name. | `github.com/cruxy-eu/komrade` |
-| Default set | The repositories a new workspace takes when I name none: see [the default set](#the-default-set). | All of them, unless it says less. |
-| Codes | A short name for a repository, for each that I give one: see [a code for a repository](#a-code-for-a-repository). | None |
+| Name | What I call it. | `acme` |
+| Aliases | Other names that find it. | `ac` |
+| Projects | Its [projects](#project). | `platform`, `gadgets`, `notes` |
+| Komrades | The [Komrades](komrades.md) that work in it. | `yuri` |
 | Hub | The machine its state lives on, and the one writer of that state: see [hub](fleet.md#hub). | `minipc` |
-| Board worker | Who works its [board](orchestration.md#the-board): nobody, or a [Komrade](komrades.md). | Nobody |
+| Board worker | Who works its [board](orchestration.md#the-board): nobody, or one of its Komrades. | Nobody |
 
 - **A factory is declared once, for the fleet.**
   Its declaration is an entry of the [fleet directory](fleet.md#the-fleet-directory), so every machine knows it.
   No file on one machine defines it.
-- **A factory replaces the project.**
-  The per-machine `[projects.<name>]`, with its `paths` and `aliases`, is gone.
-  Its name, its aliases, its repositories and its hub are the same on every machine, and only its directory is a machine's own.
-- **A factory is the namespace of its workspaces.**
-  Its hub hands out their names, so no two workspaces of one [folder](#folders) share a name.
+- **A Komrade belongs to one factory, and can work on all of its projects.**
+- *Assumed*: **a factory has no directory of its own.**
+  Each of its projects has one, and they may be anywhere on a machine.
+- *Assumed*: **no address names a factory**, because the name of a project is unique in the fleet: see [address](#address).
+  So a factory and a project may have the same name, as the factory `komrade` with its one project `komrade`.
+- *Assumed*: **the board, the missions and the mail are the factory's**, and span its projects.
+  Its hub keeps them, and the workspaces of all its projects.
 - **A factory orchestrates by itself only when it says so.**
   With nobody on its board, its tasks wait for me or for a session I start.
-- **Two factories may share a repository.**
+- *Assumed*: **a factory with a project or a Komrade left is not removed**, and the refusal names each of them.
+
+What is assumed here, and in the rest of this document, is listed in [the open questions](../open-questions.md#what-is-assumed-of-projects).
+
+## Project
+
+A project is a name, a directory on each machine that works on it, and its repositories: one, or several that are worked on together.
+The inbox groups by it.
+
+| Field | Meaning | Example |
+|---|---|---|
+| Name | What every workspace of it is named under. | `komrade` |
+| Factory | The [factory](#factory) it belongs to. | `komrade` |
+| Aliases | Other names that find it, in a search and in an address. | `kom` |
+| Directory | Where it is on a machine. Each machine has its own: see [its directory](#its-directory). | `~/git/cruxy/komrade` |
+| Repositories | The repositories it works on: those of the clones in its directory, and those I name, by URL or by host, owner and name. | `github.com/cruxy-eu/komrade` |
+| Default set | The repositories a new workspace takes: see [the default set](#the-default-set). | All of them, unless it says less. |
+| Codes | A short name for a repository, for each that I give one: see [a code for a repository](#a-code-for-a-repository). | None |
+
+- **A project is declared once, for the fleet**, as its factory is.
+  It takes the place of the per-machine `[projects.<name>]`, with its `paths` and `aliases`.
+  Its name, its aliases and its repositories are the same on every machine, and only its directory is a machine's own.
+- **A project belongs to one factory.**
+  *Assumed*: I can give it to another factory with the same [hub](fleet.md#hub), and no address changes.
+- **A project is the namespace of its workspaces.**
+  The hub of its factory hands out their names, so no two workspaces of one [folder](#folders) share a name.
+- **Two projects may share a repository.**
   Where a worktree is says whose it is, and not its repository.
-- **A factory with several repositories is how komrade works on several repositories at once.**
-  There is no other grouping of repositories.
+- **A project with several repositories is how komrade works on several repositories at once.**
 
 ### The default set
 
-I set it with `komrade factory add` or `set`, and `--default <repo>` for each repository in it, by URL or by host, owner and name.
-With `--no-default` a new workspace takes every repository of the factory again.
+I never select repositories: I start a workspace in a project, and it takes these.
+I set them with `komrade project add` or `set`, and `--default <repo>` for each repository in it, by URL or by host, owner and name.
+With `--no-default` a new workspace takes every repository of the project again.
 
-- **A repository that I name in it is the factory's**, as one is that I name with `--repo`.
+- **A repository that I name in it is the project's**, as one is that I name with `--repo`.
   So it can name one that the machine has no clone of yet, which is [cloned](#cloning-one) when a workspace takes it.
 - **Replacing the repositories with `--repo` leaves it alone.**
-  One that is still in it stays the factory's.
+  One that is still in it stays the project's.
 
 ### A code for a repository
 
-A factory of several repositories has pull requests of each, and `#13` does not say of which.
-So a repository can have a code, and its pull request 13 then reads `kp#13`.
+A project of several repositories has pull requests of each, and `#13` does not say of which.
+So a repository can have a code, and its pull request 13 then reads `w#13`.
 
-I give it with `komrade factory add` or `set`, and `--code kp=github.com/acme/widgets-platform`.
+I give it with `komrade project add` or `set`, and `--code w=github.com/acme/widgets`.
 With `--no-code` and the repository it has none again.
 
 - **It follows the grammar of [addresses](../architecture/addresses.md#the-four-forms)**: a lowercase letter, then lowercase letters, digits and `-`, at most 16.
-- **It names one repository in the whole fleet**, so `kp#13` is one pull request.
-  A repository has one code, from one factory: another factory on the same repository gives it none, and its pull requests carry it there too.
-- **It is no name of a factory.**
-  The factory `kp` and the code `kp` can both be there, of whatever repository.
+- **It names one repository in the whole fleet**, so `w#13` is one pull request.
+  A repository has one code, from one project: another project on the same repository gives it none, and its pull requests carry it there too.
+- **It is no name of a project.**
+  The project `notes` and the code `notes` can both be there, of whatever repository.
 - **None is made up.**
   A repository without a code has pull requests that read `#13`.
-- **A code makes no repository the factory's**, and it stays when `--repo` replaces the repositories or a clone goes.
-  Only `--no-code`, and removing the factory, take it away.
-  `--no-code` is refused for a repository that has no code, or that has it from another factory, which it then names.
-- **The projects of `[projects.*]` have codes of their own until [step A6](../plan.md#a6-the-clients)**, so a code of a factory and one of a project may name different repositories until then.
+- **A code makes no repository the project's**, and it stays when `--repo` replaces the repositories or a clone goes.
+  Only `--no-code`, and removing the project, take it away.
+  `--no-code` is refused for a repository that has no code, or that has it from another project, which it then names.
+- **The entries of `[projects.*]` in my config have codes of their own until [`[projects]` leaves](../plan.md#projects-leaves)**, so a code of a project and one of such an entry may name different repositories until then.
 - **The daemon writes the codes to `repo-codes` in the state directory, for scripts**: one `code<TAB>url` for each line, the longest code first.
-  It writes the file as it starts and each time a code changes, with the codes of the projects for as long as the config has them.
-  Where a factory and a project both have a code, the file has the factory's repository for it.
-  A line that starts with `#` is no code; one of them names the codes that are the factories'.
-  When the fleet directory cannot be read, the file keeps those, next to the codes that the projects have now.
+  It writes the file as it starts and each time a code changes, with the codes of `[projects]` for as long as the config has them.
+  Where a project and an entry of `[projects]` both have a code, the file has the project's repository for it.
+  A line that starts with `#` is no code; one of them names the codes that are the projects'.
+  When the fleet directory cannot be read, the file keeps those, next to the codes that `[projects]` has now.
 
 ### Its directory
 
-I create a factory by selecting a directory that is there, or by having komrade make one.
+I declare a project by selecting a directory that is there, or by having komrade make one.
 
-- **Everything below the directory belongs to the factory.**
-  The deepest directory wins: with a factory at `~/git/cruxy` and one at `~/git/cruxy/komrade`, a worktree below the second belongs to the second.
+- **Everything below the directory belongs to the project.**
+  The deepest directory wins: with a project at `~/git/cruxy` and one at `~/git/cruxy/komrade`, a worktree below the second belongs to the second.
 - **Each machine remembers its own**, in its entry of the [fleet directory](fleet.md#the-fleet-directory), because a directory of the laptop need not be there on a devbox.
-  A machine that has none for a factory makes one below `[daemon] workspaces_root` when the first workspace of it is bound there.
-- **No two factories have the same directory on one machine.**
+  A machine that has none for a project makes one below `[daemon] workspaces_root` when the first workspace of it is bound there.
+- **No two projects have the same directory on one machine.**
 - **The clones and the worktrees below it are what the machine works with.**
   It lists the worktrees as [discovered](#made-by-komrade-or-adopted), and reads the repositories from the clones.
   It looks into no hidden directory and no checkout.
-- **A factory may have no repository yet**, when its directory is empty or its clones have no remote.
+- **A project may have no repository yet**, when its directory is empty or its clones have no remote.
 
-### Removing a factory
+### Removing a project
 
-I remove one with `komrade factory rm`.
+I remove one with `komrade project rm`.
 What is in its directory stays.
 
-- **A factory with a workspace left stays**, and the refusal names each of them: I archive or remove them first.
+- **A project with a workspace left stays**, and the refusal names each of them: I archive or remove them first.
   So does one whose workspaces are not known, and one in which a workspace is being made.
   A record that [cannot be read](#a-record-that-cannot-be-read) counts as a workspace.
 - **An adopted clone does not hold it back.**
-  When only clones are left, the factory goes, and komrade forgets them as workspaces.
+  When only clones are left, the project goes, and komrade forgets them as workspaces.
   Nothing on a disk is touched: neither the clone nor a worktree of it.
-  When I declare the factory again, each is discovered, and komrade proposes the name it had: the same directory may have it again, and no other.
-- **A workspace that is started just as its factory goes is kept**, but not listed.
-  It comes back when I declare the factory again with the same directory.
+  When I declare the project again, each is discovered, and komrade proposes the name it had: the same directory may have it again, and no other.
+- **A workspace that is started just as its project goes is kept**, but not listed.
+  It comes back when I declare the project again with the same directory.
 - **An archived workspace does not hold it back**, because it has nothing on a disk.
-  Its record stays, and it is there again when I declare the factory again.
+  Its record stays, and it is there again when I declare the project again.
 - **A repository that I no longer name takes no workspace with it.**
-  It stays the factory's for as long as a clone or a worktree of it is below the directory.
+  It stays the project's for as long as a clone or a worktree of it is below the directory.
 
 ### Folders
 
-The directories between a factory's directory and a worktree are its **folders**.
+The directories between a project's directory and a worktree are its **folders**.
 They group its workspaces, and nobody declares them.
 
 ```text
-~/git/cymo/kp             the factory kp
-  main                    kp/main
-  0.19                    a folder
-    main                  kp/0.19/main
-    feat-authz            kp/0.19/feat-authz
-  0.20                    a folder
-    main                  kp/0.20/main
+~/git/acme/platform           the project platform, with the repositories gizmos and widgets
+  gizmos                      a clone
+  widgets                     a clone
+  main                        platform/main
+    gizmos                    its worktree of gizmos
+  0.19                        a folder
+    main                      platform/0.19/main
+      gizmos
+    feat-authz                platform/0.19/feat-authz
+      gizmos
+      widgets
+  0.20                        a folder
+    main                      platform/0.20/main
+      gizmos
 ```
 
 - **A folder is there while something is in it.**
-  A worktree in `~/git/cymo/kp/0.21` makes the folder `0.21`.
+  A worktree in `~/git/acme/platform/0.21` makes the folder `0.21`.
 - **A folder is part of the name of its workspaces**, and so of their [address](#address).
-  Three workspaces of `kp` can be called `main`, each in a folder of its own.
+  Three workspaces of `platform` can be called `main`, each in a folder of its own.
 - **A workspace started in a folder gets its worktree there**, on whichever machine it is bound to.
 - **A workspace does not move to another folder**: that would change its address.
-- **HQ shows a factory and its folders as one path**, `kp/0.19`, over the workspaces of that folder, with a "+" that starts one there: see [headings](hq.md#headings).
-- **A folder is no factory.**
-  The workspaces of every folder share the factory's hub, its mail and its board.
+- **HQ shows a project and its folders as one path**, `platform/0.19`, over the workspaces of that folder, with a "+" that starts one there: see [headings](hq.md#headings).
+- **A folder is no project.**
+  It has no repositories and no default set of its own.
 - **It is named after its directory**, in the grammar of [addresses](../architecture/addresses.md#the-four-forms), which lets a folder start with a digit and hold a `.`.
-- **The directory of a workspace of several repositories is that workspace**, and no folder.
+- **The directory that holds the worktrees of a workspace is that workspace**, and no folder: see [its layout](#its-layout-on-disk).
 
 ## Repository
 
-A repository is a factory's code on a [forge](fleet.md#forge), the same from every machine.
+A repository is a project's code on a [forge](fleet.md#forge), the same from every machine.
 Its identity is the host, the owner and the name: `github.com/cruxy-eu/komrade`, `forgejo.home.lan/tom/notes`.
 
 - **It is read from the remote of a clone.**
@@ -172,7 +217,7 @@ Its identity is the host, the owner and the name: `github.com/cruxy-eu/komrade`,
 - **A path is never a repository.**
   `/Users/tom/git/cruxy/komrade` on the laptop and `/home/tom/src/komrade` on a devbox are two clones of one repository.
 - **A clone without a remote has no repository.**
-  Its worktrees belong to the factory they are below, and can be workspaces, and they name no [change](changes.md#change).
+  Its worktrees belong to the project they are below, and can be workspaces, and they name no [change](changes.md#change).
 
 ### Cloning one
 
@@ -181,7 +226,7 @@ The first of these that is known is the URL it clones from:
 
 | The URL | Example |
 |---|---|
-| The one I named the repository by, or else the `origin` of a clone that the machine found, in whichever factory. | `ssh://git@forgejo.home.lan:2222/tom/notes.git` |
+| The one I named the repository by, or else the `origin` of a clone that the machine found, in whichever project. | `ssh://git@forgejo.home.lan:2222/tom/notes.git` |
 | One in the form that most checkouts from the same host have on the machine. | `https://github.com/cruxy-eu/komrade`, where the others are over HTTPS |
 | The one over SSH. | `git@github.com:cruxy-eu/komrade.git` |
 
@@ -190,7 +235,7 @@ The first of these that is known is the URL it clones from:
 - **It holds no secret.**
   The user and the password of an HTTPS URL are dropped as it is read, and so is the password of an SSH one.
   A URL in which a password cannot be told from the rest is refused, and no error repeats a URL that was refused.
-- **The clone goes in the directory of the factory, under the name of the repository**: `~/git/cruxy/komrade/docs`.
+- **The clone goes in the directory of the project, under the name of the repository**: `~/git/cruxy/komrade/docs`.
   A `.` that the name starts with is left out, because no hidden directory is looked into.
   It is a clone like any other, and is listed as [discovered](#made-by-komrade-or-adopted).
   Two repositories whose clones would have one directory, `.github` and `github`, are refused before either is made.
@@ -214,7 +259,7 @@ The repository is the [shared kernel](../townplan/README.md#districts) between w
 ## Workspace
 
 A workspace is one directory on one machine for one piece of work.
-Its identity is its factory and its name: `komrade/fix-inbox`.
+Its identity is its project, its folders and its name: `komrade/fix-inbox`.
 
 - **A workspace has one worktree for each repository it touches, and never two of one repository.**
   That worktree may carry a [stack](#a-stack-in-a-workspace) of branches.
@@ -227,13 +272,19 @@ Its identity is its factory and its name: `komrade/fix-inbox`.
 
 ### Its layout on disk
 
-| The workspace touches | Its directory |
+| The project has | The directory of a workspace |
 |---|---|
-| One repository | The worktree itself. |
-| Several repositories | A directory that holds one worktree for each, named after its repository: `gmq-docs/fix-links/gmq`, `gmq-docs/fix-links/gmq-docs`. |
+| One repository | The worktree itself: `komrade/fix-inbox`. |
+| Several repositories | A directory that holds a worktree for each repository the workspace touches, named after its repository: `platform/fix-links/gizmos`, `platform/fix-links/widgets`. |
 
+- *Assumed*: **in a project of several repositories that directory is always there**, also around one worktree.
+  So [another repository can join](#adding-a-repository) and nothing moves.
+- **The layout is decided when the workspace is made, and kept with it.**
+  A project that gets a second repository later changes no workspace that is there.
+- **An adopted worktree is the workspace's directory itself**, in every project, because [nothing is moved](#made-by-komrade-or-adopted).
 - **A session starts in the workspace's directory.**
-  In a workspace of several repositories that is the directory above the worktrees, so an agent sees them side by side.
+  In a project of several repositories that is the directory above the worktrees, so an agent sees them side by side.
+  What the repositories tell an agent in files such as `AGENTS.md` is not in that directory: that is [open](../open-questions.md#the-instructions-of-the-repositories).
 - **The worktrees of one repository share the machine's clone of it**, as git worktrees do.
   A machine that has no clone of a repository [makes one](#cloning-one) when a workspace bound to it needs one.
 
@@ -241,10 +292,10 @@ Its identity is its factory and its name: `komrade/fix-inbox`.
 
 | Rule | Why |
 |---|---|
-| It is unique in its folder of its factory. | The factory, the folders and the name are its identity, and its address. |
-| It is never reused, but by a clone that was [forgotten with its factory](#removing-a-factory), in the same directory. | Mail, the journal and old reviews name it, and must not reach a new workspace by mistake. That clone is no new one: it never went. |
+| It is unique in its folder of its project. | The project, the folders and the name are its identity, and its address. |
+| It is never reused, but by a clone that was [forgotten with its project](#removing-a-project), in the same directory. | Mail, the journal and old reviews name it, and must not reach a new workspace by mistake. That clone is no new one: it never went. |
 | It names no machine. | A workspace is found by what it is for, wherever it runs. |
-| Its hub hands it out. | A factory has one writer, so two machines never hand out one name. |
+| Its hub hands it out. | A project has one writer, so two machines never hand out one name. |
 
 A name is made from the prompt a workspace was started with, as komrade names a branch today: `fix-inbox`.
 When it is taken, or was taken once, a number follows: `fix-inbox-2`.
@@ -258,15 +309,17 @@ A name that is taken, or was taken once, is refused, and I choose another.
 ### What it starts from
 
 I start a workspace from a prompt, or from something that is there already.
-HQ asks for it in [one input](hq.md#the-smart-input).
+I name the project, and komrade knows the repositories.
+HQ asks for the rest in [one input](hq.md#the-smart-input).
 
 | It starts from | Its name | Its branch | Its repositories |
 |---|---|---|---|
-| A name or a prompt | Made from it. | A new one. | The ones I name, or the [default set](#the-default-set). |
-| An issue | Made from its title. | A new one, `1234-<name>`. | *Assumed*: the repository of the issue alone, and any other that I add. |
+| A name or a prompt | Made from it. | A new one. | The [default set](#the-default-set) of the project. `komrade workspace start` takes others with `--repo`. |
+| An issue | Made from its title. | A new one, `1234-<name>`. | The repository of the issue. |
 | A pull request | Made from its title. | The branch of the pull request, checked out as it is. | Its repository. |
 | A branch that exists | Made from its last part. | That branch, checked out as it is. | The repository that has it. |
 
+- **Another repository of the project can [join later](#adding-a-repository)**, whatever the workspace started from.
 - **A new branch starts from the base I name**, in each repository that has it, and from the default branch in the others.
   It starts from the base as `origin` had it when it was last fetched, because the branch of that name in the clone may be old.
   The one in the clone is the base only when it has commits that `origin` does not have, or when `origin` does not have it.
@@ -277,7 +330,7 @@ HQ asks for it in [one input](hq.md#the-smart-input).
 - **A name that git takes for no branch is refused** when it is typed: `-lead`, `a..b`, `x.lock` and `HEAD` are none.
 - **A branch that a worktree has checked out is not checked out twice.**
   When a workspace has it, that workspace is opened instead, and when a worktree has it that nobody adopted, that one can be adopted.
-  That is asked of git, for each clone, so a worktree outside every factory counts too.
+  That is asked of git, for each clone, so a worktree outside every project counts too.
 - **A name, and a branch, that I set myself come before what is made from the source.**
 
 - **What I typed is read in one place**, by the hub of the factory (`propose-workspace`), so that HQ, the CLI and the picker read it alike.
@@ -309,14 +362,14 @@ A workspace says where it may run, and its hub [binds](fleet.md#placement) it to
 
 | How | What happens |
 |---|---|
-| Made | I start a workspace in a factory, with a prompt. Its hub names it and binds it, and its machine makes its worktrees. |
-| Adopted | A machine finds a worktree below the directory of a factory that I made by hand, and states it as discovered. I adopt it, under [a name](#its-name) I may set, and the hub keeps it as a workspace of that factory. |
+| Made | I start a workspace in a project, with a prompt. The hub names it and binds it, and its machine makes its worktrees. |
+| Adopted | A machine finds a worktree below the directory of a project that I made by hand, and states it as discovered. I adopt it, under [a name](#its-name) I may set, and the hub keeps it as a workspace of that project. |
 
 - **An adopted workspace is a workspace like any other.**
   Its sessions, its changes and its address work the same.
 - **Nothing is adopted by itself.**
-  A worktree that a machine finds below the directory of a factory is a **discovered worktree** until I adopt it, also when a session runs in it.
-  The picker and `komrade workspace list` list the discovered worktrees of a factory after its workspaces, in their folders.
+  A worktree that a machine finds below the directory of a project is a **discovered worktree** until I adopt it, also when a session runs in it.
+  The picker and `komrade workspace list` list the discovered worktrees of a project after its workspaces, in their folders.
   HQ has them [behind one line](hq.md#worktrees-that-are-not-adopted), in a menu that adopts the one I choose.
 - **A discovered worktree is no workspace.**
   It has no name, no address and no mail, and the hub keeps nothing of it.
@@ -331,29 +384,29 @@ A workspace says where it may run, and its hub [binds](fleet.md#placement) it to
 
 ### How a worktree is found
 
-A machine searches the directories of its factories for worktrees, and tells the hub what is there.
+A machine searches the directories of its projects for worktrees, and tells the hub what is there.
 
 | When | Why |
 |---|---|
-| The daemon starts, a factory is declared, or its directory is another one. | Nothing is known of it yet. |
+| The daemon starts, a project is declared, or its directory is another one. | Nothing is known of it yet. |
 | Every five minutes. | I make and remove worktrees by hand. |
 | Git has a worktree that is not known, or one that is known is gone, while someone follows the inbox. | The machine [hears it from git's own files](changes.md#what-wakes-the-rows) then. |
-| Somebody begins to follow the tree, as the picker does. | What was known may be five minutes old, and of [what is in no factory](#the-worktrees-in-no-factory) hours. |
+| Somebody begins to follow the tree, as the picker does. | What was known may be five minutes old, and of [what is in no project](#the-worktrees-in-no-project) hours. |
 | I refresh the inbox. | What was heard may not be all. |
 | I adopt a worktree that is not known. | I made it since the last search, so the request waits for one that began after I asked. |
 
 - **It searches also while nobody looks**, because it costs little: some twenty checkouts take about ten milliseconds, and a hundred and fifty about a second.
   It reads directories and git's own files, starts no process, and asks no forge.
 - **A search that finds the same says nothing**: nothing is stated, published or written.
-- **Without a factory only [what is in none](#the-worktrees-in-no-factory) is searched for**, and nothing in a factory without a directory on this machine.
+- **Without a project only [what is in none](#the-worktrees-in-no-project) is searched for**, and nothing in a project without a directory on this machine.
 - **The tree says how far it is**: that it was not all searched yet since the daemon started, or that it is searched again because somebody began to look.
   So a client shows what is known at once, and takes nothing for gone before the first search ended.
 - **Each directory is searched by itself**, and never twice at once.
-  One that is slow, or on a disk that is gone, holds up only the factories in it.
-  The directory of a factory below that of another is searched with the outer one.
+  One that is slow, or on a disk that is gone, holds up only the projects in it.
+  The directory of a project below that of another is searched with the outer one.
 - **A directory that cannot be read is not an empty one.**
   What was known in it stays known, and the next search that can read it says what is there.
-  When it is the directory of a factory, or one around that, the factory is unavailable and says why, and nothing in it is started, adopted or removed.
+  When it is the directory of a project, or one around that, the project is unavailable and says why, and nothing in it is started, adopted or removed.
   A directory that is not there cannot be read either: its disk may be missing.
   A search that breaks off counts as one that could read nothing.
 - **What cannot be read is in the log once**, until it can be, or cannot for another reason.
@@ -363,38 +416,56 @@ A machine searches the directories of its factories for worktrees, and tells the
   So is one that ran when I refreshed the inbox, or when git had a worktree that is not known: it may have passed that one.
 - **Five minutes is no setting.**
 
-### The worktrees in no factory
+### The worktrees in no project
 
-Until `[projects]` of the user's config leaves, a machine also looks for worktrees that are in no factory.
-So nothing disappears from a client before I declared a factory for it.
+Until `[projects]` of the user's config leaves, a machine also looks for worktrees that are in no project.
+So nothing disappears from a client before I declared a project for it.
 
 - **It looks in the directories of `[projects]`, one level deep, and in the repositories that sessions live in.**
   Every worktree of a repository that it finds is one, wherever it is.
-- **Each says its project**: what its directory is called, also under each alias of the project.
-- **Each is measured, cleaned and [removed](#removing-a-worktree) like one in a factory**, with the same checks.
+- **Each says which entry of `[projects]` it is of**: what its directory is called, also under each alias of the entry.
+- **Each is measured, cleaned and [removed](#removing-a-worktree) like one in a project**, with the same checks.
   It cannot be adopted.
-- **One that I declare a factory around stays in this list until that factory is searched.**
+- **One that I declare a project around stays in this list until that project is searched.**
   So its row never goes in between, and keeps its ID.
 - **It looks once as the daemon starts, and after that only while somebody looks or asks.**
   While a client follows the tree or the inbox it looks with each search and when a session starts or ends, and every ten seconds while one follows the tree.
   When the sessions cannot be listed, what was known stays.
 
-All of this leaves with `[projects]`, in the step after I declared my factories.
+All of this leaves with `[projects]`, in the step after I declared my projects.
+
+### Adding a repository
+
+A workspace takes the default set, and the work may turn out to touch another repository of the project.
+I add it with "Add widgets" in [the "+" after its tabs](hq.md#the-tabs-of-a-workspace), and an agent with `komrade workspace add-repo . widgets`.
+Both are one operation, `add-repository`.
+
+- **The new worktree is next to the others, on the branch of the workspace**: the one it was started on.
+  When the repository has that branch it is checked out as it is, and otherwise it is made, from the base that a [new workspace](#what-it-starts-from) would take there.
+- **Nothing else changes**: no worktree moves, no session ends, and an agent that works there sees one more directory.
+- **A repository that the machine has no clone of is [cloned](#cloning-one) first.**
+- **It is refused, and nothing is made,** when the repository is none of the project's, when the workspace has it already, when another worktree has that branch checked out, and when something is in the way.
+- *Assumed*: **it is refused in a workspace whose directory is the worktree itself**: one that I adopted, or that was made while its project had one repository.
+  A second worktree has no place there, and komrade moves nothing on a disk by itself.
+  The refusal says so, and what does work: start a workspace from its branch once that one is archived.
+- **One that was cut off is [finished](#what-was-cut-off)** as the making of a workspace is.
+- **Taking a repository out of a workspace is not there.**
 
 ### The primary workspace
 
 The main checkout of a repository, the clone itself, is the **primary workspace** of that repository on its machine: `komrade/main`.
 
-- **It is discovered and adopted like every other worktree**, and then lists with the rest of its factory.
+- **It is discovered and adopted like every other worktree**, and then lists with the rest of its project.
 - **komrade says that it is the clone itself** when I adopt it, because removing it is not like removing another.
 - **It is not archived or removed while it is a workspace.**
   komrade refuses, because every branch and every worktree of the repository would go with it.
-  It is a workspace until [its factory is removed](#removing-a-factory).
+  It is a workspace until [its project is removed](#removing-a-project).
 - **A clone that nobody adopted can be [removed whole](#removing-a-worktree)**, `.git` included, and only once I type its name.
 
 ### The parent workspace
 
 A workspace may have a **parent** workspace, in the same factory.
+One that is stacked on its parent is in the same project too, and *assumed*: one that was dispatched may be in another project of the factory.
 
 | It is a child because | Example |
 |---|---|
@@ -411,13 +482,13 @@ The hub of a workspace's factory keeps what I said and what komrade decided abou
 
 | Field | Meaning |
 |---|---|
-| Name | Its name in its factory. |
+| Name | Its name in its project, with its folders. |
 | Title | What it is called in the inbox. It starts as its prompt, shortened, and I may change it. |
 | Prompt | What it was started with. Absent for an adopted workspace. |
 | Repositories | The repositories it touches, each with the branches of its stack, and the branch that the lowest one was started from when that was not the default branch. |
 | Placement and binding | What it asked for, and the machine it was bound to. |
-| Directory | Where it is below the directory of its factory: `0.19/feat_authz`. An adopted worktree stays where it is, so its name need not be the one of its directory. |
-| Pinned | Whether I pinned it to the top of its factory. |
+| Directory | Where it is below the directory of its project: `0.19/feat_authz`, and whether it is the worktree itself or [holds the worktrees](#its-layout-on-disk). An adopted worktree stays where it is, so its name need not be the one of its directory. |
+| Pinned | Whether I pinned it to the top of its project. |
 | Mission and dispatch | The [mission](orchestration.md#mission) and the [dispatch](orchestration.md#dispatch) that made it, when one did. |
 | Parent | Its parent workspace, when it has one. |
 | First session | What its first session is started with: an agent CLI, a model and a brief, or my shell alone. |
@@ -446,7 +517,7 @@ stateDiagram-v2
 
 | State | Means |
 |---|---|
-| Asked | A workspace was asked for: its factory, a prompt, its repositories and its placement. |
+| Asked | A workspace was asked for: its project, a prompt, its repositories and its placement. |
 | Discovered | A machine found a worktree, and I did not adopt it. It is no workspace yet, and nothing of it is kept. |
 | Named | Its hub gave it a name. |
 | Bound | Its hub chose its machine. That never changes. |
@@ -503,12 +574,12 @@ stateDiagram-v2
 - **komrade looks for all of these again right before the first file goes**, also when the removal is forced, and one that I did not name keeps the worktree.
 - **A workspace in a worktree of another one refuses the end**, whatever I agree to, until I end that one first.
   So does a workspace whose worktree would lose its clone.
-  While a factory on this machine is not loaded, komrade does not know which worktrees are its workspaces, so an end that finds any of these refuses until it is.
+  While a project on this machine is not loaded, komrade does not know which worktrees are its workspaces, so an end that finds any of these refuses until it is.
 - **Every other ignored file goes without asking**: `.env`, `target`, `node_modules`.
 - **Archiving or removing a workspace ends all its sessions**, whether an agent in one is busy or not.
   That is so until [step B1](../plan.md#b1-hooks-and-status), which is the first to know whether one is.
   - They end once nothing speaks against the end any more, and before the first worktree goes.
-    An end that is refused because I have to agree to something, or because the directory of the factory is missing, ended no session.
+    An end that is refused because I have to agree to something, or because the directory of the project is missing, ended no session.
   - A session that is not part of the workspace, but whose directory is somewhere in the workspace's, stops the end, also when I agreed to lose the work there.
     It is one with a worktree of its own, such as one below `.claude/worktrees`, or one of another workspace.
     komrade names it and its directory, and ends nothing: I end that session first.
@@ -532,7 +603,7 @@ What it began is kept before it touches the first one, and the daemon that start
 
 | Cut off | What is finished |
 |---|---|
-| Making the worktrees | The ones that are missing are made, on the branch of the workspace: the one that is there, or a new one from the base that was kept. A clone that is gone is made first. |
+| Making the worktrees, also the one of a repository that was [added](#adding-a-repository) | The ones that are missing are made, on the branch of the workspace: the one that is there, or a new one from the base that was kept. A clone that is gone is made first. |
 | Archiving or removing | The worktrees that are left are removed, and then the record of a removed workspace. |
 | A clone that a new workspace waited for | Nothing: the workspace was not kept yet, and I start it again. |
 
@@ -541,7 +612,7 @@ What it began is kept before it touches the first one, and the daemon that start
 - **Forcing counts for one try.**
   A forced removal is one with the consent to lose the work of the worktrees that it names.
   Once komrade said that a forced removal failed, the next try, also the one of the next start, refuses when work would be lost, until I force it again.
-- **Nothing is removed through a symbolic link**, at the path of a worktree or between it and the directory of its factory: it may lead to a worktree that I moved.
+- **Nothing is removed through a symbolic link**, at the path of a worktree or between it and the directory of its project: it may lead to a worktree that I moved.
 - **What is in the way stays as it is.**
   A directory at the path of a worktree, a worktree of another repository there, and a branch that is checked out elsewhere are neither overwritten nor removed.
 - **A worktree that was cut off while it was made or taken back is cleared away, and made again.**
@@ -558,8 +629,8 @@ What it began is kept before it touches the first one, and the daemon that start
   A worktree that lost its `.git` some other way and still holds files is not removed: komrade says that files are left there, and git goes on listing it.
   A submodule goes the same way, its `.git` last, and one that lost its `.git` and still holds files is somebody's.
   When I delete the directory by hand meanwhile, the next try only has git forget the worktree, so that its branch is free again.
-  For that komrade looks for the clone in the directory of the factory, and finds none elsewhere.
-- **That a worktree is gone needs proof**: the directory of the factory can be read and is not empty, as the place of a missing disk is, and so can every clone in it, unless the one that knew the worktree is found.
+  For that komrade looks for the clone in the directory of the project, and finds none elsewhere.
+- **That a worktree is gone needs proof**: the directory of the project can be read and is not empty, as the place of a missing disk is, and so can every clone in it, unless the one that knew the worktree is found.
   Otherwise the workspace stays, and komrade names each worktree that it did not find, with that reason.
 - **Agreeing to forget is not agreeing to lose work.**
   When a worktree was not found, I can agree to forget it, by its place, and the workspace ends and says where nothing was found.
@@ -571,15 +642,15 @@ What it began is kept before it touches the first one, and the daemon that start
   It looks at every worktree before it removes the first, so an end that is refused for one removes none.
   What changes in a worktree after that look can still stop the end halfway.
   Both consents count for one try, and an end that was cut off has no consent to forget, nor to lose a repository in a worktree: it refuses, and I am asked again.
-- **While the directory of the factory itself cannot be read, or is missing, nothing ends**, whatever I agree to: the factory is [unavailable](#how-a-worktree-is-found).
-- **Nothing is made in a factory that is empty and had something**: its disk may be missing, and what komrade clones there would hide that.
+- **While the directory of the project itself cannot be read, or is missing, nothing ends**, whatever I agree to: the project is [unavailable](#how-a-worktree-is-found).
+- **Nothing is made in a project that is empty and had something**: its disk may be missing, and what komrade clones there would hide that.
   It had something when it has, or had, a workspace on this machine, or when a search found a clone or a worktree in it since the daemon started.
   That komrade removed the last worktree itself does not count, until the daemon starts again.
-  The factory is unavailable with that reason, until something is in it: when nothing is missing, as after I gave it another directory, I put a clone there.
-  A factory that never had anything starts empty.
-- **komrade looks again before it makes something in a directory that may be gone**: when I start a workspace in a factory that was found empty, and before it clones into one that had something.
+  The project is unavailable with that reason, until something is in it: when nothing is missing, as after I gave it another directory, I put a clone there.
+  A project that never had anything starts empty.
+- **komrade looks again before it makes something in a directory that may be gone**: when I start a workspace in a project that was found empty, and before it clones into one that had something.
   So a start that was refused is right at once when I ask again, and needs no wait for the next search.
-- **A disk below the directory of a factory is not told apart.**
+- **A disk below the directory of a project is not told apart.**
   When one that is mounted there is missing, the worktree on it counts as gone: the record is forgotten, and the files on that disk stay.
 - **A worktree whose clone is on a missing disk is still there.**
   komrade cannot read its work, says so, and refuses to end the workspace.
@@ -592,7 +663,7 @@ What it began is kept before it touches the first one, and the daemon that start
   The workspace is reported as not finished, and the next start of the daemon tries it again.
 - **A worktree on which git did not write the branch yet is reported and stays**, because nothing says whose it is.
 - **What cannot be finished holds up no other workspace, and says why.**
-  It is tried once for each start of the daemon, also when its factory is removed and declared again meanwhile.
+  It is tried once for each start of the daemon, also when its project is removed and declared again meanwhile.
   A request that is refused before anything was tried changes nothing about that.
   The workspace shows the reason of the last try, until it is finished, is tried again, or the daemon starts again: the reason is not kept.
   It stays unfinished, and the next start of the daemon tries it once more.
@@ -603,7 +674,7 @@ What it began is kept before it touches the first one, and the daemon that start
   It gets the branch it had, with every commit on it, so nothing more is lost than what I deleted.
   Git still knows the one that is gone, and komrade has it forget that one first.
   It does not when I locked it, when it was on another branch, or when git still has staged changes or clones of submodules of it: then komrade says so.
-  One that I moved out of the directory of the factory without git's `worktree move` is forgotten too: its files stay, and are no worktree any more.
+  One that I moved out of the directory of the project without git's `worktree move` is forgotten too: its files stay, and are no worktree any more.
 - **A workspace that was kept before komrade kept this counts as finished**, unless its removal had begun: that is finished as one that was not forced.
 
 ### A record that cannot be read
@@ -611,8 +682,8 @@ What it began is kept before it touches the first one, and the daemon that start
 A later komrade may have kept a workspace in a form that this one does not know, or its record is damaged.
 
 - **It holds up no other workspace.**
-  The factory is ready, and lists the record by its address, with its directory when that can still be read, and with why the rest cannot.
-- **Its name stays taken**, and it holds back `komrade factory rm` until it is dropped.
+  The project is ready, and lists the record by its address, with its directory when that can still be read, and with why the rest cannot.
+- **Its name stays taken**, and it holds back `komrade project rm` until it is dropped.
 - **Nothing is done to it but dropping it.**
   It cannot be archived or removed, because what is in it is not known.
 - **Dropping the record touches nothing else**: not its directory, not its branches, and no session in it ends.
@@ -648,17 +719,17 @@ A worktree of a workspace goes with its workspace, and only so.
 - **A shell that komrade started there ends once the worktree is gone**, and holds nothing back.
 - **A tmux session that I started there by hand goes on**, and holds nothing back.
   So does a shell that does not say that komrade started it, such as one from before komrade had them say so.
-- **Nothing with a workspace in it is removed**, nor is a clone of which a workspace has a worktree, or one that holds the directory of a factory.
+- **Nothing with a workspace in it is removed**, nor is a clone of which a workspace has a worktree, or one that holds the directory of a project.
   What counts is where each really is, with every symbolic link followed.
-  While the workspaces of a factory with a directory on the machine are not known, nothing is removed.
-- **It works for [a worktree in no factory](#the-worktrees-in-no-factory) too**, as long as those are looked for.
+  While the workspaces of a project with a directory on the machine are not known, nothing is removed.
+- **It works for [a worktree in no project](#the-worktrees-in-no-project) too**, as long as those are looked for.
   One that komrade does not know is looked for once more, and then refused.
 
 ### Build directories
 
 A build leaves directories such as `target` and `node_modules` in a worktree, often of many gigabytes.
 
-- **komrade measures them only while a client looks at them**, for the factory that it looks at, or for what is in none, one worktree after another.
+- **komrade measures them only while a client looks at them**, for the project that it looks at, or for what is in none, one worktree after another.
   It says what each directory takes.
   It measures again with each [search](#how-a-worktree-is-found), and once they were cleaned.
   Who looks later sees what was measured last at once.
@@ -672,13 +743,13 @@ A build leaves directories such as `target` and `node_modules` in a worktree, of
 
 ### What a client is shown
 
-The live state of `workspaces` is the tree of every factory: its folders, and in each its workspaces with the worktrees that were found of them, and its discovered worktrees.
+The live state of `workspaces` is the tree of every project: its folders, and in each its workspaces with the worktrees that were found of them, and its discovered worktrees.
 
 - **An archived workspace is in it, and says since when**, because its name stays taken and its record stays.
   A client leaves it out of its list, unless I ask for it.
 - **A worktree at the place of an archived workspace is not that workspace's.**
   I made it since, so it is discovered, and removing the archived workspace leaves it alone.
-- **A factory says whether what is listed is everything.**
+- **A project says whether what is listed is everything.**
   Until its workspaces were read and its directory was searched, nothing in it is started, adopted or removed.
   One that is unavailable lists what was known last.
 
@@ -699,8 +770,8 @@ Its identity is its machine and its path.
   Git and the file system are where it lives, and its machine reads it again when asked.
 - **A worktree belongs to one workspace.**
   A [discovered](#made-by-komrade-or-adopted) one belongs to none until I adopt it.
-- **A worktree outside the directory of every factory is listed apart, under the factories.**
-  Those are the ones [it looks for](#the-worktrees-in-no-factory).
+- **A worktree outside the directory of every project is listed apart, under the projects.**
+  Those are the ones [it looks for](#the-worktrees-in-no-project).
   It cannot be adopted, and a session in it is a [free session](sessions.md#the-free-session).
 
 ## A stack in a workspace
@@ -725,10 +796,10 @@ A stack can also run across workspaces: a child workspace stacked on a branch of
 
 ## Several repositories
 
-A factory may name several repositories: `gmq` works on `github.com/cruxy-eu/gmq` and `github.com/cruxy-eu/gmq-docs`.
+A project may have several repositories: `gmq` works on `github.com/cruxy-eu/gmq` and `github.com/cruxy-eu/gmq-docs`.
 
-- **A workspace takes the repositories I name, or the factory's default set.**
-  It never takes one that is not its factory's.
+- **A workspace takes the project's [default set](#the-default-set), or the one repository that its pull request, its issue or its branch is of.**
+  Any other of the project [can join](#adding-a-repository), and never one that is not its project's.
 - **Its worktrees share one branch name**, so an agent changes them together and their pull requests are found together.
 - **Each repository has its own stack.**
   A layer of the stack is one branch name across the repositories that have it.
@@ -768,13 +839,14 @@ It names no machine.
 | Form | Example | Names |
 |---|---|---|
 | A name | `tom`, `yuri` | Me, or a [Komrade](komrades.md). |
-| `factory/workspace` | `komrade/fix-inbox`, or `kp/0.19/main` in a [folder](#folders) | A workspace. Its mail goes to its [main session](sessions.md#session). |
-| `session@factory/workspace` | `claude@komrade/fix-inbox` | One session in a workspace. |
-| `komrade@factory/workspace` | `yuri@komrade/fix-inbox` | The session in which a Komrade sits in a workspace. |
+| `project/workspace` | `komrade/fix-inbox`, or `platform/0.19/main` in a [folder](#folders) | A workspace. Its mail goes to its [main session](sessions.md#session). |
+| `session@project/workspace` | `claude@komrade/fix-inbox` | One session in a workspace. |
+| `komrade@project/workspace` | `yuri@komrade/fix-inbox` | The session in which a Komrade sits in a workspace. |
 
-- **The factory is the namespace.**
-  Its hub hands out the names of its workspaces, and the machine of a workspace the names of its sessions, so an address is unique without asking anyone else.
-  An alias of a factory works in an address: `kp/fix-inbox` is `komrade/fix-inbox`.
+- **The project is the namespace, and its name is unique in the fleet.**
+  So an address names no factory: which one a project belongs to is in the fleet directory.
+  The hub of that factory hands out the names of its workspaces, and the machine of a workspace the names of its sessions, so an address is unique without asking anyone else.
+  An alias of a project works in an address: `kom/fix-inbox` is `komrade/fix-inbox`.
 
 The grammar, where each mailbox lives, how an address is resolved and who a sender is are in [addresses](../architecture/addresses.md).
 
@@ -799,42 +871,44 @@ The hub of a factory keeps its workspaces as resources, on the model of [kiberne
 
 ## Aggregates
 
-### Factory
+### Factory and project
 
 | | |
 |---|---|
-| **Root** | The [fleet directory](fleet.md#the-fleet-directory), `FleetDirectory` in `komrade_fleet`, of which a factory, `Factory`, is an entity. `komrade_workspaces` hears of each factory through the fleet's events. |
-| **Identifier** | Its `FactoryName`. |
+| **Root** | The [fleet directory](fleet.md#the-fleet-directory), `FleetDirectory` in `komrade_fleet`, of which a factory, `Factory`, and a project, `Project`, are entities. `komrade_workspaces` hears of each project through the fleet's events. |
+| **Identifier** | A `FactoryName`, and a `ProjectName`. |
 | **Entities** | None. |
-| **Value objects** | Its aliases, each a `FactoryName`; its directory on each machine, in the entry of that machine; its repositories, each a `Repository`, with the URL I named it by when I did, and the default set among them; the code of a repository, a `RepositoryCode`; its hub, a `MachineName`; its board worker, nobody or a `KomradeName`. |
-| **Store** | The [fleet directory](fleet.md#the-fleet-directory), where it is one entry, saved whole and copied to every machine. |
+| **Value objects** | Of a factory: its aliases, each a `FactoryName`; its hub, a `MachineName`; its board worker, nobody or a `KomradeName`. Of a project: its factory, a `FactoryName`; its aliases, each a `ProjectName`; its directory on each machine, in the entry of that machine; its repositories, each a `Repository`, with the URL I named it by when I did, and the default set among them; the code of a repository, a `RepositoryCode`. |
+| **Store** | The [fleet directory](fleet.md#the-fleet-directory), where each is one entry, saved whole and copied to every machine. |
 
 Invariants:
 
-- Its default set is among its repositories, of which there may be none yet.
-- A name or an alias belongs to one factory of the fleet.
-- A code names one repository of the fleet, and a repository has its code from one factory.
-- Its directory on a machine is no other factory's there.
-- It has one hub.
+- A name or an alias is of one factory of the fleet at most, and of one project at most.
+- A project names a factory that is there.
+- A factory has one hub, which is the hub of its projects.
+- Its board worker is a Komrade of the factory.
+- The default set of a project is among its repositories, of which there may be none yet.
+- A code names one repository of the fleet, and a repository has its code from one project.
+- The directory of a project on a machine is no other project's there.
 
 ### Workspace
 
 | | |
 |---|---|
 | **Root** | `Workspace`, in `komrade_workspaces`. |
-| **Identifier** | Its `FactoryName`, its folders, each a `FolderName`, and its `WorkspaceName`. |
+| **Identifier** | Its `ProjectName`, its folders, each a `FolderName`, and its `WorkspaceName`. |
 | **Entities** | None. |
 | **Value objects** | Its title and prompt, its repositories with the branches of each stack, its placement and binding, pinned, its mission and dispatch, its parent, and what its first session is started with: an agent CLI, a model and a brief, or nothing. |
-| **Store** | `WorkspaceStore`, at the hub of its factory, in the archive: load every root of a factory, save one, remove one. |
+| **Store** | `WorkspaceStore`, at the hub of its factory, in the archive: load every root of a project, save one, remove one. |
 
 Invariants:
 
 - It has one worktree for each repository it touches, and never two of one repository.
-- Each of its repositories is one of its factory's.
-- Its name is unique in its folder of its factory, and was never used there before.
+- Each of its repositories is one of its project's.
+- Its name is unique in its folder of its project, and was never used there before.
 - It is bound once, and its binding never changes.
-- Its parent is in the same factory, and it is not its parent's ancestor.
-- A branch of a repository belongs to one workspace of its factory at most.
+- Its parent is in a project of the same factory, and it is not its parent's ancestor.
+- A branch of a repository belongs to one workspace of its project at most.
 
 ### What is no aggregate
 
@@ -848,16 +922,20 @@ Invariants:
 Decided:
 
 - The workspace is the core unit, and it is addressable.
-- A factory is the one concept where there were projects and factories.
+- A factory has projects and Komrades, a project has one or more repositories, and a workspace belongs to one project.
+- I start a workspace in a project, and select no repositories.
+  Another repository of the project can be added later.
 - A workspace exists with no session, and opening it starts one.
 - Its sessions belong to the feature [`sessions`](sessions.md), and neither feature names the other.
 - A workspace has one worktree for each repository, which may carry a stack, and review reads every layer of it from git.
 - A machine never appears in a name.
 - No worktree is adopted by itself, and adopting one takes a name.
-- A factory has a directory on each machine, and everything below it is that factory's.
+- A project has a directory on each machine, and everything below it is that project's.
 - The folders below it group its workspaces, and are part of their address.
 
 Open:
 
 - [What picks the machine for `anywhere`.](../open-questions.md#what-picks-the-machine)
+- [What is assumed of projects.](../open-questions.md#what-is-assumed-of-projects)
+- [The instructions of the repositories, where an agent starts.](../open-questions.md#the-instructions-of-the-repositories)
 - [The name of a workspace across hubs.](../open-questions.md#the-name-of-a-workspace-across-hubs)

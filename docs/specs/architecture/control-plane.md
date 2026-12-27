@@ -20,8 +20,8 @@ It brings its own operations, its own errors and its own live state.
 | Feature | Serves | When |
 |---|---|---|
 | `review` | Changes, stacks, the inbox, marks and content, and later my reviews. See [review on the control plane](#review-on-the-control-plane). | First. |
-| `fleet` | The fleet directory, and the factories declared in it. See [the features](#the-features). | The factories of one machine are built, in [step A3](../plan.md#a3-the-fleet-of-one), and pairing with other machines and the health of the daemon, in [step A6](../plan.md#a6-the-clients). |
-| `workspaces` | The tree of every factory, and starting, adopting, archiving and removing a workspace. See [workspaces on the control plane](#workspaces-on-the-control-plane). | Built, for a hub that is the machine of its workspaces too. Its sessions come with the rest of [step A5](../plan.md#a5-the-feature-and-the-host). |
+| `fleet` | The fleet directory, and the factories and the projects declared in it. See [the features](#the-features). | The projects of one machine are built, in [step A3](../plan.md#a3-the-fleet-of-one), and pairing with other machines and the health of the daemon, in [step A6](../plan.md#a6-the-clients). |
+| `workspaces` | The tree of every project, and starting, adopting, archiving and removing a workspace. See [workspaces on the control plane](#workspaces-on-the-control-plane). | Built, for a hub that is the machine of its workspaces too. Its sessions come with the rest of [step A5](../plan.md#a5-the-feature-and-the-host). |
 | `walkie-talkie`, `orchestration`, `komrades`, `journal` | The rest of komrade. See [the features](#the-features). | With the phases of [the plan](../plan.md). |
 | `sessions` | The sessions of a machine, the agents in them and their status, and the terminal of each. Today: the sessions, starting, opening, renaming and ending one. See [sessions](#sessions). | The sessions and those operations are built, and the rest comes with phases A and B. |
 
@@ -316,7 +316,7 @@ flowchart LR
 
 - **A client talks to its home alone.**
   Its home is the daemon of the machine it runs on, and the client reaches it on the Unix socket.
-- **A home passes an operation on to the hub of the factory it concerns.**
+- **A home passes an operation on to the hub of the factory it concerns**, or of the factory whose project it concerns.
   The fleet directory says which machine that is.
   The answer and the error come back unchanged, and the actor stays who asked.
 - **A home follows the streams of every hub for its clients.**
@@ -450,7 +450,7 @@ A row has six fields beside its title, its badges and its attachments, and each 
 | `new` | How many things are new since I read it. For a change: commits. | The row is unread, and the number is known. |
 | `folders` | The folders of its group that it is listed in, the outermost first: `["0.19"]`. | The row is an item, and is in one. |
 | `full_title` | What it is called where it stands alone: `platform/0.19/authz`. | Its title does not say it all. |
-| `adoption` | `not-adopted`: its worktree is in the directory of a factory and is no workspace. | The worktree is [discovered](../domains/workspaces.md#made-by-komrade-or-adopted). One in no factory has no such key. Its directory, which `adopt-worktree` takes, is in its `worktree` attachment. |
+| `adoption` | `not-adopted`: its worktree is in the directory of a project and is no workspace. | The worktree is [discovered](../domains/workspaces.md#made-by-komrade-or-adopted). One in no project has no such key. Its directory, which `adopt-worktree` takes, is in its `worktree` attachment. |
 | `changed_at` | The moment of the last activity of the row and everything under it. | The row is a row of a group, an item, and something is known of it. From [step 30](../plan.md#what-is-built). |
 
 A folder is no part of the state by itself: a client draws a line for it, once, above the items that are in it.
@@ -491,7 +491,7 @@ The same row when I read it, when it is unread and how much is new is not known,
 The pull request of a repository that has a [code](../domains/workspaces.md#a-code-for-a-repository) carries it as `code`:
 
 ```json
-{ "kind": "pull-request", "number": 13, "code": "kp", "title": "…" }
+{ "kind": "pull-request", "number": 13, "code": "wd", "title": "…" }
 ```
 
 A repository without one has no such key, and neither does the pull request on the stream of a change.
@@ -611,14 +611,16 @@ The stream carries review's state to its clients, and the bus carries what happe
 ## Workspaces on the control plane
 
 `komrade_workspaces_api` holds what [workspaces](../domains/workspaces.md) say over the control plane.
+Until [step P1](../plan.md#p1-a-project-is-called-a-project) a project is called `factory` on the wire, in each key and each name below.
 
 ### The operations of workspaces
 
 | Operation | Does | Error |
 |---|---|---|
 | `propose-workspace` | Says what a few words would be as a workspace, up to three things, the best first, and changes nothing: `new` with its address, its branch, its repositories and [what it starts from](#the-operations-of-workspaces) in each, `checkout` of a branch that is there, with how it stands in each, `open` for a workspace that is there, and `checked-out-at` for a worktree that nobody adopted. It waits for no other request. | As `start-workspace`, `number-or-link` for [what is not read yet](../plan.md#h4-the-dialog), and `no-branch-name` for a name that git refuses. |
-| `list-branches` | The branches of every repository of a factory, as last fetched, and the base of a workspace in a folder of it when I name none. | As `start-workspace`. |
-| `start-workspace` | Starts a workspace in a factory, or in a folder of it, from a prompt, on a branch named after that, on a `new` one that I name, or on an `existing` one as it is. It answers once the worktrees are made, which takes minutes when a repository is cloned first. | What cannot be started, and why. `not-started` left nothing: what was made is taken back. After `not-finished` the workspace is there and unfinished, and the reason says what is left. |
+| `list-branches` | The branches of every repository of a project, as last fetched, and the base of a workspace in a folder of it when I name none. | As `start-workspace`. |
+| `start-workspace` | Starts a workspace in a project, or in a folder of it, from a prompt, on a branch named after that, on a `new` one that I name, or on an `existing` one as it is. It answers once the worktrees are made, which takes minutes when a repository is cloned first. | What cannot be started, and why. `not-started` left nothing: what was made is taken back. After `not-finished` the workspace is there and unfinished, and the reason says what is left. |
+| `add-repository` | Adds [another repository](../domains/workspaces.md#adding-a-repository) of the project to a workspace: a worktree next to the others, on the branch of the workspace. It answers once that is made, which takes minutes when the repository is cloned first. Not built: [step P4](../plan.md#p4-a-repository-joins-a-workspace). | `unknown-repository` for one that is not the project's, `has-repository`, `is-worktree` when the directory of the workspace is a worktree itself, `checked-out-at` for a branch that another worktree has, and `not-started` and `not-finished` as `start-workspace`. |
 | `adopt-worktree` | Makes a discovered worktree, by its path, a workspace, under the name I set or the proposed one. One that is not known is [looked for](../domains/workspaces.md#how-a-worktree-is-found) first, which takes as long as the search. | What cannot be adopted, and why: a name that is taken, a path that gives no name. `unknown-worktree` when there is none, and `not-read` when a directory there cannot be read. After `sessions-not-kept` the workspace is there, and it was not kept yet that its sessions are part of it. |
 | `archive-workspace` | Removes the worktrees of a workspace, and keeps its branches and its record. | `consent-needed`, with each worktree that holds work that would be lost, or that holds another git repository, or whose work cannot be read, or that is not found while it is [not certain](../domains/workspaces.md#what-was-cut-off) that it is gone. `found-again`, or `not-ended`. |
 | `remove-workspace` | Removes the worktrees and the record. | The same. |
@@ -628,17 +630,18 @@ The stream carries review's state to its clients, and the bus carries what happe
 | `clean-build-directories` | Removes the [build directories](../domains/workspaces.md#build-directories) of a worktree that is in the tree, by its path, and answers with how many `bytes` went, and which were `kept` because a repository is in them. | `unknown-worktree`, or `not-cleaned` with why. |
 
 ```json
-{ "operation": "start-workspace", "factory": "kp", "folders": ["0.19"], "prompt": "Fix the inbox", "placement": "anywhere" }
-{ "operation": "remove-workspace", "workspace": "kp/0.19/fix-inbox", "consent": {
-    "lose_work": ["/git/kp/0.19/fix-inbox/platform"], "forget": ["/git/kp/0.19/fix-inbox/docs"] } }
-{ "error": "consent-needed", "workspace": "kp/0.19/fix-inbox",
-  "work": [{ "path": "/git/kp/0.19/fix-inbox/platform", "uncommitted": 2, "unpushed": 1, "only_tagged": 0,
+{ "operation": "start-workspace", "project": "platform", "folders": ["0.19"], "prompt": "Fix the inbox", "placement": "anywhere" }
+{ "operation": "add-repository", "workspace": "platform/0.19/fix-inbox", "repository": "github.com/acme/widgets" }
+{ "operation": "remove-workspace", "workspace": "platform/0.19/fix-inbox", "consent": {
+    "lose_work": ["/git/platform/0.19/fix-inbox/gizmos"], "forget": ["/git/platform/0.19/fix-inbox/docs"] } }
+{ "error": "consent-needed", "workspace": "platform/0.19/fix-inbox",
+  "work": [{ "path": "/git/platform/0.19/fix-inbox/gizmos", "uncommitted": 2, "unpushed": 1, "only_tagged": 0,
              "merged": { "is": "not-answered", "reason": "the forge cannot be reached: no network" } }],
-  "nested": [{ "path": "/git/kp/0.19/fix-inbox/platform/target/other", "uncommitted": 0, "unpushed": 1, "only_tagged": 0 },
-             { "path": "/git/kp/0.19/fix-inbox/platform/target/broken", "not_read": "not a git repository" }],
-  "worktrees": ["/git/kp/0.19/other-fix"],
-  "not_read": [{ "path": "/git/kp/0.19/fix-inbox/web", "reason": "its clone is gone" }],
-  "not_found": [{ "path": "/git/kp/0.19/fix-inbox/docs", "reason": "its clone may be in `/git/kp/docs`, which cannot be read" }] }
+  "nested": [{ "path": "/git/platform/0.19/fix-inbox/gizmos/target/other", "uncommitted": 0, "unpushed": 1, "only_tagged": 0 },
+             { "path": "/git/platform/0.19/fix-inbox/gizmos/target/broken", "not_read": "not a git repository" }],
+  "worktrees": ["/git/platform/0.19/other-fix"],
+  "not_read": [{ "path": "/git/platform/0.19/fix-inbox/web", "reason": "its clone is gone" }],
+  "not_found": [{ "path": "/git/platform/0.19/fix-inbox/docs", "reason": "its clone may be in `/git/platform/docs`, which cannot be read" }] }
 ```
 
 - **A proposal says which branch is meant, where a clone and its `origin` both have one of that name.**
@@ -647,8 +650,8 @@ The stream carries review's state to its clients, and the bus carries what happe
   A repository that is missing in `starts_from` starts from its default branch, or is cloned first.
 - **An operation on a workspace is answered with it**, as the live state says it, and a removed one as it was last.
   One that ended though a worktree was not found lists where, as `nothing_at`.
-  One whose commits are on no remote but [were merged](../domains/workspaces.md#the-life-of-a-workspace) lists each such worktree with its pull request, as `merged`: `[{ "path": "/git/kp/0.19/fix-inbox/platform", "pull_request": 12 }]`.
-- **An alias of a factory finds it** wherever an operation names a factory or a workspace.
+  One whose commits are on no remote but [were merged](../domains/workspaces.md#the-life-of-a-workspace) lists each such worktree with its pull request, as `merged`: `[{ "path": "/git/platform/0.19/fix-inbox/gizmos", "pull_request": 12 }]`.
+- **An alias of a project finds it** wherever an operation names a project or a workspace.
 - **Archiving and removing give up only what `consent` names**, by the path of each worktree and of each repository in one.
   `lose_work` covers what `work`, `nested`, `worktrees` and `not_read` list, and `forget` what `not_found` lists; either may be missing, and so may `consent`.
   `nested` lists every other git repository or worktree in the worktrees, ignored or not, with its own work, or with `not_read`, which says why that is not known.
@@ -666,8 +669,8 @@ The stream carries review's state to its clients, and the bus carries what happe
   It comes after `consent-needed`, because the sessions are looked at last.
 - **`not-removed` says what happened before it**: `ended` lists the sessions that ended, in the form of `holds-sessions`, and `files` is `maybe-not-all` when some may be gone.
   Each is missing when nothing did.
-- **`not-loaded` and `unavailable` may name another factory** than the one of the worktree: it may be a workspace of that one.
-- **`left` says where the rest of a clone is, and why**: `{ "path": "/git/kp/.main.cloning-x1Yz", "reason": "Permission denied" }`.
+- **`not-loaded` and `unavailable` may name another project** than the one of the worktree: it may be a workspace of that one.
+- **`left` says where the rest of a clone is, and why**: `{ "path": "/git/platform/.main.cloning-x1Yz", "reason": "Permission denied" }`.
 - **`consent-needed` says everything at once**, also what was agreed to already, so one more try with its paths is enough when nothing changed.
   A list that is empty is missing.
 - **Every worktree is looked at before anything is removed**, and one that is refused keeps the others.
@@ -688,30 +691,30 @@ The stream carries review's state to its clients, and the bus carries what happe
   It is missing when something else kept the workspace from ending.
 - **`komrade workspace archive`, `rm` and `forget` call `archive-workspace`, `remove-workspace` and `forget-workspace`**, and `komrade stop` calls `remove-workspace`.
   No client calls `remove-worktree`, `remove-clone` and `clean-build-directories` yet.
-- **A daemon whose fleet does not run answers `503`** to each of them: which factories there are is not known.
+- **A daemon whose fleet does not run answers `503`** to each of them: which projects there are is not known.
   It logs why, and serves everything else.
 
 ```json
-{ "operation": "remove-workspace", "workspace": "kp/0.19/fix-inbox", "caller": {
-    "terminal": "kp/0.19/fix-inbox/claude", "lobby": { "command": "komrade session pick", "directory": "/home/me" } } }
+{ "operation": "remove-workspace", "workspace": "platform/0.19/fix-inbox", "caller": {
+    "terminal": "platform/0.19/fix-inbox/claude", "lobby": { "command": "komrade session pick", "directory": "/home/me" } } }
 ```
 
 ```json
-{ "error": "not-ended", "workspace": "kp/0.19/fix-inbox", "reason": "…", "worktrees": ["/git/kp/0.19/fix-inbox/docs"] }
+{ "error": "not-ended", "workspace": "platform/0.19/fix-inbox", "reason": "…", "worktrees": ["/git/platform/0.19/fix-inbox/docs"] }
 ```
 
 ### The live state of workspaces
 
-The live state is the tree of every factory that the daemon is the hub of.
+The live state is the tree of every project that the daemon is the hub of.
 
 ```json
-{ "factories": [
-    { "name": "kp", "status": "ready", "workspaces": [],
-      "discovered": [{ "path": "/git/kp/main", "kind": "clone", "repository": "github.com/cymo-eu/kp", "branch": "main", "proposed": "kp/main" }],
+{ "projects": [
+    { "name": "platform", "status": "ready", "workspaces": [],
+      "discovered": [{ "path": "/git/platform/gizmos", "kind": "clone", "repository": "github.com/acme/gizmos", "branch": "main", "proposed": "platform/gizmos" }],
       "folders": [{ "name": "0.19", "discovered": [], "folders": [], "workspaces": [
-        { "address": "kp/0.19/authz", "title": "Fix authz", "placement": "anywhere", "machine": "laptop", "directory": "/git/kp/0.19/authz",
-          "repositories": [{ "repository": "github.com/cymo-eu/kp", "branches": ["authz"] }],
-          "worktrees": [{ "path": "/git/kp/0.19/authz", "kind": "linked", "repository": "github.com/cymo-eu/kp", "branch": "authz" }],
+        { "address": "platform/0.19/authz", "title": "Fix authz", "placement": "anywhere", "machine": "laptop", "directory": "/git/platform/0.19/authz",
+          "repositories": [{ "repository": "github.com/acme/gizmos", "branches": ["authz"] }],
+          "worktrees": [{ "path": "/git/platform/0.19/authz/gizmos", "kind": "linked", "repository": "github.com/acme/gizmos", "branch": "authz" }],
           "unfinished": { "work": "removing", "reason": "…" } }] }] }],
   "search": "again",
   "outside": [{ "path": "/git/cruxy/hq/main", "kind": "clone", "repository": "github.com/cruxy-eu/hq", "branch": "main",
@@ -720,32 +723,32 @@ The live state is the tree of every factory that the daemon is the hub of.
 
 | Message | Says |
 |---|---|
-| `factory-changed` | What one factory is now, whole: its status, its workspaces, its discovered worktrees and its folders. |
-| `factory-removed` | The factory is not in the tree any more. |
-| `outside-changed` | The worktrees below the directory of no factory, every one. |
+| `project-changed` | What one project is now, whole: its status, its workspaces, its discovered worktrees and its folders. |
+| `project-removed` | The project is not in the tree any more. |
+| `outside-changed` | The worktrees below the directory of no project, every one. |
 | `search-changed` | How far the `search` is now, after everything that it found. |
 
 - **`search` is `first` until everything was searched once, and `again` while it is searched because somebody [began to follow](../domains/workspaces.md#how-a-worktree-is-found).**
   It is missing when the tree is what was found last.
-- **The `status` of a factory is `reading`, `ready` or `unavailable`**, the last with why: what was kept of it could not be read, or its directory cannot be, or is empty and had something.
+- **The `status` of a project is `reading`, `ready` or `unavailable`**, the last with why: what was kept of it could not be read, or its directory cannot be, or is empty and had something.
 - **`repositories` is what was kept, and `worktrees` what was found.**
   A worktree that I deleted by hand is not in it.
 - **`archived_at` is on an archived workspace**, which a client leaves out of its list.
 - **`unfinished` says what is being done to the worktrees**: `making`, `archiving` or `removing`, with a `reason` once a try failed.
 - **`unreadable` lists the records that cannot be read**, each with its `address`, its `directory` when that is known, and the `reason`.
   It is missing when there is none.
-- **`outside` lists [the worktrees in no factory](../domains/workspaces.md#the-worktrees-in-no-factory)**, each with its `project`, which is missing when it is in none.
+- **`outside` lists [the worktrees in no project](../domains/workspaces.md#the-worktrees-in-no-project)**, each with its `project`: the entry of `[projects]` it is of, which is no project of the fleet, and is missing when it is in none.
   Both leave with `[projects]`.
-- **What a factory is, its aliases, its hub and its directory, `fleet` says**, and not this.
+- **What a project is, its factory, its aliases and its directory, and the hub of its factory, `fleet` says**, and not this.
 
 ### The live state of build directories
 
-`build-directories` is a subject of `workspaces`, named by a factory: `GET /api/workspaces/subjects/build-directories/stream?factory=kp`.
-Without a `factory` it is those of the worktrees in no factory.
+`build-directories` is a subject of `workspaces`, named by a project: `GET /api/workspaces/subjects/build-directories/stream?project=platform`.
+Without a `project` it is those of the worktrees in no project.
 Its state is what the build directories of each worktree take, together and each by itself, as far as it was measured.
 
 ```json
-{ "worktrees": [{ "path": "/git/kp/0.19/authz", "bytes": 7516192768,
+{ "worktrees": [{ "path": "/git/platform/0.19/authz/gizmos", "bytes": 7516192768,
     "directories": [{ "path": "target", "bytes": 7516192768 }] }] }
 ```
 
@@ -817,7 +820,7 @@ It is in the answer that hands it out and in the request that uses it, and never
 
 How the daemon is doing is a subject of `fleet`, of the kind `daemon`, named by nothing: `GET /api/fleet/subjects/daemon/stream`.
 It is part of `fleet` because the fleet says what each machine last said, and every daemon mounts it.
-It is a subject and no part of the directory, so that a daemon whose directory cannot be read still says how it is doing, and whoever follows the factories is not told of each change of it.
+It is a subject and no part of the directory, so that a daemon whose directory cannot be read still says how it is doing, and whoever follows the directory is not told of each change of it.
 A feature of its own would hold two fields.
 
 ```json
@@ -840,8 +843,8 @@ Each has the same parts: a sans-IO core, its `api`, its `server` and its `client
 
 | Feature | Crates | Mounted on | Live state | Subjects | Operations, for example |
 |---|---|---|---|---|---|
-| `fleet` | `komrade_fleet` | Every daemon | The [fleet directory](../domains/fleet.md#the-fleet-directory), with what each machine last said and since when. Built: this machine, the factories, and [how this machine stands on the mesh](#the-machines-of-the-fleet). | `daemon`: [how the daemon is doing](#the-health-of-the-daemon). | `declare-factory`, `change-factory`, `remove-factory`, `pair-machine`, `add-machine`, `list-machines`, `remove-machine`, `change-polling`. Later `declare-komrade` |
-| `workspaces` | `komrade_workspaces` | The hub of a factory, and the machine of a workspace for its directory and its worktrees | The tree of every factory: its workspaces, their stacks and their worktrees. | `build-directories`: [what the build directories take](#the-live-state-of-build-directories) in one factory. | `propose-workspace`, `list-branches`, `start-workspace`, `adopt-worktree`, `archive-workspace`, `remove-workspace`, `remove-worktree` |
+| `fleet` | `komrade_fleet` | Every daemon | The [fleet directory](../domains/fleet.md#the-fleet-directory), with what each machine last said and since when. Built: this machine, the projects, and [how this machine stands on the mesh](#the-machines-of-the-fleet). | `daemon`: [how the daemon is doing](#the-health-of-the-daemon). | `declare-factory`, `change-factory`, `remove-factory`, `declare-project`, `change-project`, `remove-project`, `pair-machine`, `add-machine`, `list-machines`, `remove-machine`, `change-polling`. Later `declare-komrade` |
+| `workspaces` | `komrade_workspaces` | The hub of a factory, and the machine of a workspace for its directory and its worktrees | The tree of every project: its workspaces, their stacks and their worktrees. | `build-directories`: [what the build directories take](#the-live-state-of-build-directories) in one project. | `propose-workspace`, `list-branches`, `start-workspace`, `add-repository`, `adopt-worktree`, `archive-workspace`, `remove-workspace`, `remove-worktree` |
 | `sessions` | `komrade_sessions` | Every machine, for the sessions it runs. A hub follows it on the machines of its workspaces. | The sessions of the machine: each with its place, its name, whether it is live, its agent and its status. | `terminal`: the terminal of one session, its bytes out and my keys and its size in. | `start-session`, `end-session`, `rename-session`, `prune-sessions`, `start-terminal`, `start-shell`, `open-terminal`, `read-terminal`. Later `start-agent`, `report` |
 | `walkie-talkie` | `komrade_walkie_talkie` | The hub of a factory, and the home of a Komrade | The mailbox of the actor who follows: for me, what waits for me. | `safehouse`: one safehouse, with its messages. | `send`, `reply`, `check`, `ask` |
 | `orchestration` | `komrade_orchestration` | The hub of a factory | The missions of the factory, and the gates that wait. | `board`: the board of one factory, its tasks in columns. | `start-mission`, `add-task`, `dispatch`, `report-done`, `resolve-gate` |

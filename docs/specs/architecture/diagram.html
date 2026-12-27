@@ -155,12 +155,13 @@ ul.plain li b{color:var(--text);font-weight:500}
   <h2>1 · The model</h2>
   <p class="lead">The <b>workspace</b> is the core unit: it is what the inbox lists, where most sessions live, and what an address is built on. A machine never appears in a name. Each card says what the thing was before.</p>
   <div class="grid g4">
-    <div class="ent"><b>Fleet</b><p>My machines, under one trust list. A machine is paired once, to the fleet. Every machine holds a copy of the small <b>fleet directory</b>: which machines exist, which factory has its hub where, which Komrade lives where.</p><div class="was">Was: one-way trust, pair by pair.</div></div>
+    <div class="ent"><b>Fleet</b><p>My machines, under one trust list. A machine is paired once, to the fleet. Every machine holds a copy of the small <b>fleet directory</b>: which machines exist, which factories there are with their hub and their projects, which Komrade lives where.</p><div class="was">Was: one-way trust, pair by pair.</div></div>
     <div class="ent"><b>Machine</b><span class="adr">minipc</span><p>A computer that runs a komrade daemon. It has labels and a capacity. It is the only one that knows what runs on it: directories, git worktrees, tmux sessions, what each agent is doing.</p><div class="was">Unchanged in what it is. New: labels, capacity, a reconcile loop.</div></div>
-    <div class="ent"><b>Factory</b><span class="adr">komrade</span><p>A name, one or more repositories, and the machine its state lives on: its <b>hub</b>. Optionally a Komrade that works its board. Everything belongs to one factory, and the inbox groups by it.</p><div class="was">Was: a project (directories in one machine's config), and a separate idea of a factory.</div></div>
-    <div class="ent"><b>Workspace</b><span class="adr">komrade/fix-inbox</span><p>One directory on one machine for one piece of work: one git worktree for each repository it touches, which may carry a stack of branches. It exists with or without sessions, and may have a parent workspace. Its name is unique in its factory, never reused, and names no machine. Placed once: <code>anywhere</code> or a named machine.</p><div class="was">Was: half of a <code>Session</code> (its path and branch). "Workspace" used to mean the stores.</div></div>
+    <div class="ent"><b>Factory</b><span class="adr">komrade</span><p>A name, its projects, the Komrades that work on them, and the machine its state lives on: its <b>hub</b>. Optionally one of its Komrades works its board. Everything belongs to one factory.</p><div class="was">Was: a separate idea of a factory.</div></div>
+    <div class="ent"><b>Project</b><span class="adr">platform</span><p>A name, a directory on each machine, and one or more repositories that are worked on together. It belongs to one factory, and the inbox groups by it.</p><div class="was">Was: directories in one machine's config.</div></div>
+    <div class="ent"><b>Workspace</b><span class="adr">komrade/fix-inbox</span><p>One directory on one machine for one piece of work: one git worktree for each repository it touches, which may carry a stack of branches. It exists with or without sessions, and may have a parent workspace. Its name is unique in its project, never reused, and names no machine. Placed once: <code>anywhere</code> or a named machine.</p><div class="was">Was: half of a <code>Session</code> (its path and branch). "Workspace" used to mean the stores.</div></div>
     <div class="ent"><b>Session</b><span class="adr">claude@komrade/fix-inbox</span><p>A plain tmux session with my shell, in a directory on one machine, which HQ shows in a pane. Its place is a workspace (several per workspace, or none), the home of a Komrade, or neither: a <b>free session</b> in a plain directory, which has no address and gets no mail. The <b>lobby</b>, where the picker runs, is a free session of komrade's own. An <b>agent</b> is what may run in it: an agent CLI with a model and a brief. With none it is a terminal of my own, and it stays when its agent exits. Its status follows the agent, from hooks: working, blocked, waiting, done, idle. The feature <code>sessions</code> owns it, next to <code>workspaces</code>.</p><div class="was">Was: the other half of <code>Session</code> (its tmux session and prompt), one per worktree.</div></div>
-    <div class="ent"><b>Komrade</b><span class="adr">yuri</span><p>A persistent persona: a name, a home on one machine with its memory, an agent CLI and model, and triggers that wake it. It belongs to the fleet and works for any factory. It can sit in a workspace (<code>yuri@komrade/fix-inbox</code>) and start workers.</p><div class="was">New. Agent definitions (role, skill lists) are gone: a worker is an agent CLI, a model and a brief.</div></div>
+    <div class="ent"><b>Komrade</b><span class="adr">yuri</span><p>A persistent persona: a name, a home on one machine with its memory, an agent CLI and model, and triggers that wake it. It belongs to one factory and works on all of its projects. It can sit in a workspace (<code>yuri@komrade/fix-inbox</code>) and start workers.</p><div class="was">New. Agent definitions (role, skill lists) are gone: a worker is an agent CLI, a model and a brief.</div></div>
     <div class="ent"><b>Walkie Talkie · Safehouse</b><p>The Walkie Talkie is mail between addresses: sessions, Komrades and me (<code>tom</code>). It is kept, typed (note, question, answer, done, escalation) and has read state. A <b>safehouse</b> is a thread of it.</p><div class="was">New.</div></div>
     <div class="ent"><b>Mission · Task · Dispatch · Gate</b><p>A <b>mission</b> is an objective that groups tasks. A <b>task</b> is a brief with dependencies and a status. A <b>dispatch</b> is one attempt at a task by one worker session in a workspace. A <b>gate</b> is a decision that waits for a human. A factory's <b>board</b> is its tasks. A task is komrade's own, and may link to an issue in Linear or on GitHub.</p><div class="was">Replaces issues, workflows and the orchestrator.</div></div>
     <div class="ent"><b>Journal</b><p>A kept, numbered stream of facts: who did what, when, on which machine. One per daemon. Anyone reads from a number onward and misses nothing: HQ's journal, a Komrade's trigger, an agent that waits.</p><div class="was">New. The design of issue #111.</div></div>
@@ -171,16 +172,16 @@ ul.plain li b{color:var(--text);font-weight:500}
   <div class="panel" style="margin-top:12px">
     <div class="rel"><b>Fleet</b> 1—n <b>Machine</b>                         <i>one trust list; the directory is on every machine</i>
 <b>Fleet</b> 1—n <b>Factory</b> 1—1 hub <b>Machine</b>            <i>the hub is the one writer of the factory's state</i>
-<b>Factory</b> 1—n <b>Repository</b>                      <i>by URL; multi-repo is a factory with several</i>
-<b>Factory</b> 1—n <b>Workspace</b> n—1 <b>Machine</b>            <i>placed by the hub, bound once, never moved</i>
+<b>Factory</b> 1—n <b>Project</b> 1—n <b>Repository</b>          <i>by URL; multi-repo is a project with several</i>
+<b>Project</b> 1—n <b>Workspace</b> n—1 <b>Machine</b>            <i>placed by the hub, bound once, never moved</i>
 <b>Workspace</b> 1—n <b>Worktree</b> n—1 <b>Repository</b>        <i>one checkout per repository it touches, never two of one repository</i>
 <b>Worktree</b> 1—n <b>Branch</b>                         <i>a stack, one checked out at a time</i>
 <b>Workspace</b> 1—n <b>Change</b>                        <i>one per branch of its stack; review reads each from git, not from the worktree</i>
 <b>Workspace</b> 0..1 parent <b>Workspace</b>              <i>stacked on it, or dispatched from it; shown nested</i>
 <b>Workspace</b> 0..1—0..n <b>Session</b> 1—0..1 <b>Agent</b>   <i>a session is a tmux session with my shell, in a workspace, a Komrade's home or neither; an agent is what may run in it</i>
-<b>Fleet</b> 1—n <b>Komrade</b> n—1 home <b>Machine</b>           <i>not part of a factory</i>
+<b>Factory</b> 1—n <b>Komrade</b> n—1 home <b>Machine</b>         <i>works on all of its projects</i>
 <b>Factory</b> 1—n <b>Mission</b> 1—n <b>Task</b> 1—n <b>Dispatch</b> 1—1 <b>Session</b>   <i>a dispatch usually gets a workspace of its own</i>
-<b>Address</b> = Komrade | Factory/Workspace | Name@Factory/Workspace | me   <i>each has one mailbox, and takes part in safehouses</i></div>
+<b>Address</b> = Komrade | Project/Workspace | Name@Project/Workspace | me   <i>each has one mailbox, and takes part in safehouses</i></div>
   </div>
 </section>
 
@@ -190,10 +191,10 @@ ul.plain li b{color:var(--text);font-weight:500}
   <div class="panel">
   <table>
     <tr><th>State</th><th>Lives on</th><th>Written by</th><th>When that machine is off</th></tr>
-    <tr><td>A factory: its declaration, the names and placement of its workspaces, its missions, tasks and dispatches, the mailboxes of its sessions, its safehouses, its reviews and marks</td><td>The factory's hub, in its archive</td><td>The hub's daemon alone</td><td>The factory's sessions keep running in tmux where they are. Its mail and its board wait. HQ shows the factory as it last was, with since when.</td></tr>
+    <tr><td>A factory: its declaration and that of its projects, the names and placement of their workspaces, its missions, tasks and dispatches, the mailboxes of its sessions, its safehouses, its reviews and marks</td><td>The factory's hub, in its archive</td><td>The hub's daemon alone</td><td>The factory's sessions keep running in tmux where they are. Its mail and its board wait. HQ shows the factory as it last was, with since when.</td></tr>
     <tr><td>What runs: directories, git worktrees, tmux sessions, the status of each session. The sessions themselves, kept by that machine</td><td>The machine that runs it. Nothing of it is kept: tmux, git and the file system are the truth.</td><td>That machine's daemon alone, which reports to the hubs whose workspaces it hosts</td><td>Its workspaces are shown as old. Nothing is placed there.</td></tr>
     <tr><td>A Komrade: its home, memory, mailbox and triggers</td><td>The Komrade's home machine</td><td>That machine's daemon</td><td>The Komrade sleeps, and its mail waits at the sender.</td></tr>
-    <tr><td>The fleet directory: machines and their keys, factory → hub, Komrade → home</td><td>Every machine, a copy each</td><td>Any machine. The later write of an entry wins.</td><td>The others go on with their copy.</td></tr>
+    <tr><td>The fleet directory: machines and their keys, project → factory, factory → hub, Komrade → home</td><td>Every machine, a copy each</td><td>Any machine. The later write of an entry wins.</td><td>The others go on with their copy.</td></tr>
     <tr><td>The journal</td><td>Each daemon, for what happened there</td><td>That daemon</td><td>Read from the last number when it is back: nothing is lost.</td></tr>
   </table>
   </div>
@@ -248,7 +249,7 @@ ul.plain li b{color:var(--text);font-weight:500}
     </div>
     <div class="wire"><div>the same operations<br>and live streams<br><span class="mono">the mesh · iroh</span></div><div class="one">terminal bytes<br>of a session<br>I attach to</div></div>
     <div class="col" style="width:210px;justify-content:center">
-      <div class="box"><b>minipc</b><small>Hub of <code>gmq</code>. Home of <code>yuri</code>. Runs workspaces of any factory. Always on.</small></div>
+      <div class="box"><b>minipc</b><small>Hub of <code>gmq</code>. Home of <code>yuri</code>. Runs workspaces of any project. Always on.</small></div>
       <div class="box"><b>devbox</b><small>Hub of nothing. Runs what is placed on it.</small></div>
       <div class="box ext"><b>An iroh relay</b><small>At home. Helps machines find each other and sees only ciphertext.</small></div>
     </div>
@@ -266,13 +267,13 @@ ul.plain li b{color:var(--text);font-weight:500}
   <p class="lead">Six moments, step by step. Between two daemons it is always the control plane over the mesh, and inside one daemon it is an input to a state machine.</p>
   <div class="grid g2">
     <div class="panel seq"><h3>A · I start a workspace</h3><ol>
-      <li><span class="who">HQ <i>→</i> my daemon</span><span><code>workspaces.start</code>: factory <code>gmq</code>, a prompt, <code>anywhere</code>, Claude Code.</span></li>
+      <li><span class="who">HQ <i>→</i> my daemon</span><span><code>workspaces.start</code>: project <code>gmq</code>, a prompt, <code>anywhere</code>, Claude Code.</span></li>
       <li><span class="who">my daemon <i>→</i> hub of gmq</span><span>The directory says the hub is <code>minipc</code>. The operation is passed on over the mesh.</span></li>
       <li><span class="who">hub: Workspaces</span><span>Names it <code>gmq/kafka-4-upgrade</code> and binds it to a machine: one that answers, has room, and has the clones.</span></li>
       <li><span class="who">hub <i>→</i> that machine</span><span>What is bound to it now holds one more workspace.</span></li>
       <li><span class="who">machine: Reconciler</span><span>Makes it true: fetch, and a worktree per repository. Then it says the workspace is made, with its first session.</span></li>
       <li><span class="who">routing <i>→</i> machine: Sessions</span><span>Starts that session: a tmux session with the agent, its hooks and its address.</span></li>
-      <li><span class="who">machine <i>→</i> hub <i>→</i> HQ</span><span>The status travels back as live state. The row appears in the inbox, under its factory.</span></li>
+      <li><span class="who">machine <i>→</i> hub <i>→</i> HQ</span><span>The status travels back as live state. The row appears in the inbox, under its project.</span></li>
     </ol></div>
     <div class="panel seq"><h3>B · A session says what it is doing</h3><ol>
       <li><span class="who">agent CLI <i>→</i> hook</span><span>A prompt was submitted, a tool starts, a permission is asked, the turn ends.</span></li>
@@ -329,19 +330,19 @@ ul.plain li b{color:var(--text);font-weight:500}
   </div>
   <div class="grid g3">
     <div class="cg"><h3>Vocabulary</h3>
-      <div class="cr"><code>komrade_kernel</code><span class="tag sans">sans-IO</span><p>The names that more than one district uses, each a value object with its own error: <code>MachineName</code>, <code>Repository</code>, <code>FactoryName</code>, <code>WorkspaceName</code>, <code>SessionName</code>, <code>KomradeName</code>, and the <code>Address</code> built from them. Today's <code>komrade_kernel</code>.</p></div>
+      <div class="cr"><code>komrade_kernel</code><span class="tag sans">sans-IO</span><p>The names that more than one district uses, each a value object with its own error: <code>MachineName</code>, <code>Repository</code>, <code>FactoryName</code>, <code>ProjectName</code>, <code>WorkspaceName</code>, <code>SessionName</code>, <code>KomradeName</code>, and the <code>Address</code> built from them. Today's <code>komrade_kernel</code>.</p></div>
       <div class="cr"><code>kibernetika_apimachinery</code><span class="tag sans">sans-IO</span><p>Resources as Kubernetes has them: a spec that someone wants, a status that one writer reports, metadata with finalizers. Exists.</p></div>
       <div class="cr"><code>kibernetika_controller_runtime</code><span class="tag io">IO</span><p>The reconcile loop that runs a controller. Exists.</p></div>
     </div>
     <div class="cg"><h3>Fleet <span>crates/komrade_fleet/</span></h3>
       <div class="cr"><code>komrade_fleet</code><span class="tag sans">sans-IO</span><p>The fleet directory and how two copies settle. A machine as a resource with labels and capacity. Placement: which machine a workspace is bound to, as one function of what the machines report.</p></div>
-      <div class="cr"><code>komrade_fleet_api · _server · _client</code><span class="tag io">edge</span><p>The feature <code>fleet</code>: pair, add, remove, declare a factory or a Komrade, and the directory with the state of each machine as live state.</p></div>
+      <div class="cr"><code>komrade_fleet_api · _server · _client</code><span class="tag io">edge</span><p>The feature <code>fleet</code>: pair, add, remove, declare a factory, a project or a Komrade, and the directory with the state of each machine as live state.</p></div>
       <div class="cr"><code>komrade_mesh_protocol</code><span class="tag sans">sans-IO</span><p>What two daemons say before they trust each other, and how a stream is opened and framed. Replaces <code>komrade-protocol</code>.</p></div>
       <div class="cr"><code>komrade_mesh</code><span class="tag io">IO</span><p>The only crate that knows iroh: the key of a daemon, the trust list, pairing, and streams of bytes to a machine by its name. Replaces <code>komrade-net</code>.</p></div>
     </div>
     <div class="cg"><h3>Workspaces <span>crates/komrade_workspaces/</span></h3>
-      <div class="cr"><code>komrade_workspaces</code><span class="tag sans">sans-IO</span><p>Factory and workspace as resources. The hub's side: names, what each should be, what its first session is started with. The machine's side: what to do so that the directories and worktrees bound here are true. It declares what it needs of git as a contract, and names no session.</p></div>
-      <div class="cr"><code>komrade_workspaces_api · _server · _client</code><span class="tag io">edge</span><p>The feature <code>workspaces</code>: start, adopt, archive, remove, and the tree of every factory as live state.</p></div>
+      <div class="cr"><code>komrade_workspaces</code><span class="tag sans">sans-IO</span><p>Projects and workspaces as resources. The hub's side: names, what each should be, what its first session is started with. The machine's side: what to do so that the directories and worktrees bound here are true. It declares what it needs of git as a contract, and names no session.</p></div>
+      <div class="cr"><code>komrade_workspaces_api · _server · _client</code><span class="tag io">edge</span><p>The feature <code>workspaces</code>: start, adopt, archive, remove, and the tree of every project as live state.</p></div>
       <div class="cr"><code>komrade_workspaces_git</code><span class="tag io">IO</span><p>Clones and worktrees for a workspace, over <code>komrade_git</code>. Finds the worktrees that exist already, so they are adopted and not made again.</p></div>
     </div>
     <div class="cg"><h3>Sessions <span>crates/komrade_sessions/</span></h3>
@@ -383,7 +384,7 @@ ul.plain li b{color:var(--text);font-weight:500}
       <div class="cr"><code>komrade_review_forgejo</code><span class="tag new">later</span><p>A Forgejo as a forge.</p></div>
     </div>
     <div class="cg"><h3>HQ <span>crates/komrade_hq/</span></h3>
-      <div class="cr"><code>komrade_hq_shell · _inbox · _change · _theme</code><span class="tag old">exists</span><p>The inbox becomes the sidebar: factory, workspace, sessions with their status.</p></div>
+      <div class="cr"><code>komrade_hq_shell · _inbox · _change · _theme</code><span class="tag old">exists</span><p>The inbox becomes the sidebar: project, workspace, sessions with their status.</p></div>
       <div class="cr"><code>komrade_hq_terminal</code><span class="tag sans">sans-IO + ui</span><p>The terminal pane: the panes of the selected workspace, which has the keys, and a grid from a terminal emulator. Drawn behind the feature <code>ui</code>.</p></div>
       <div class="cr"><code>komrade_hq_mail · _board · _komrades · _journal · _fleet</code><span class="tag sans">sans-IO + ui</span><p>One feature crate for each place of the app, each with its state and its view, none naming another.</p></div>
     </div>
@@ -426,12 +427,12 @@ ul.plain li b{color:var(--text);font-weight:500}
   <h2>6 · Build order</h2>
   <p class="lead">One machine first, as chosen: everything is used daily on the laptop before the mesh carries it. The design is for the fleet from the first step, because an address names no machine and every factory has a hub, so the last phase moves hubs and work to other machines and redoes nothing. Each card is one or a few pull requests.</p>
   <div class="grid g3">
-    <div class="phase"><header><b>A · The model</b><span class="tag ok">v0.2.0</span><span>factories, workspaces, sessions</span></header>
+    <div class="phase"><header><b>A · The model</b><span class="tag ok">v0.2.0</span><span>factories, projects, workspaces, sessions</span></header>
       <div class="step"><b><i>A0</i>Releases</b><p>A release workflow on a tag, after jot's, and <code>v0.1.0</code>: komrade as it is today.</p></div>
       <div class="step"><b><i>A1</i>The checks</b><p><code>sans-io</code> reads every crate, the error rules of gaslightmq, <code>test-support</code>.</p></div>
       <div class="step"><b><i>A1b</i>Crate names</b><p>Every kept crate is renamed with underscores, so one search finds it: <code>komrade_kernel</code>, <code>komrade_git</code>, <code>komrade_tmux</code> and the rest.</p></div>
       <div class="step"><b><i>A2</i>Names</b><p>The kernel's new names and the address. The stores become the archive.</p></div>
-      <div class="step"><b><i>A3</i>The fleet of one</b><p><code>komrade_fleet</code>: the directory with this machine, and factories declared in it in place of <code>[projects]</code>.</p></div>
+      <div class="step"><b><i>A3</i>The fleet of one</b><p><code>komrade_fleet</code>: the directory with this machine, and projects declared in it in place of <code>[projects]</code>. Factories that have them follow with P1 to P6.</p></div>
       <div class="step"><b><i>A4</i>Workspaces, the core</b><p><code>komrade_workspaces</code> with a git adapter: several repositories from the start, and the worktrees of today adopted.</p></div>
       <div class="step"><b><i>A4b</i>Sessions, the core</b><p><code>komrade_session</code> as a sans-IO state machine with its place, <code>komrade_session_files</code> reading today's registry as it is, its conformance check, and <code>komrade_machine</code> as the terminal runtime behind <code>Terminals</code>.</p></div>
       <div class="step"><b><i>A5</i>The feature and the host</b><p><code>workspaces</code> on the control plane, <code>sessions</code> grown on its three crates over the core of A4b, free sessions among them, <code>komrade_daemon</code>, and review's rows from both.</p></div>
@@ -466,7 +467,7 @@ ul.plain li b{color:var(--text);font-weight:500}
     <div class="phase"><header><b>E · Komrades</b><span class="tag ok">v0.6.0</span></header>
       <div class="step"><b><i>E1</i>A persona</b><p><code>komrade_komrades</code>: a name, a home, a memory, woken by mail.</p></div>
       <div class="step"><b><i>E2</i>Triggers</b><p>A schedule, and filters on the journal.</p></div>
-      <div class="step"><b><i>E3</i>Who works the board</b><p>The one setting of a factory: nobody, or a Komrade.</p></div>
+      <div class="step"><b><i>E3</i>Who works the board</b><p>The one setting of a factory: nobody, or one of its Komrades.</p></div>
       <div class="step"><b><i>E4</i>In HQ</b><p>Komrades as a place, and their workers under them in the sidebar.</p></div>
       <div class="result">A factory can run by itself, where I say so.</div>
     </div>
@@ -493,11 +494,11 @@ ul.plain li b{color:var(--text);font-weight:500}
   <div class="panel">
   <table>
     <tr><th>Feature</th><th>What I can do</th><th>State</th></tr>
-    <tr><td>Workspaces</td><td>Start a piece of work from a prompt in a factory, and get a directory with the right branches checked out, on a machine komrade picks or one I name. Adopt a worktree I made by hand. See every workspace of every factory in one list, sorted by what needs me.</td><td><span class="tag new">phase A</span></td></tr>
-    <tr><td>Several repositories</td><td>Give a factory more than one repository, and get workspaces that hold a checkout of each on one branch name, so an agent changes them together.</td><td><span class="tag new">phase A</span></td></tr>
+    <tr><td>Workspaces</td><td>Start a piece of work from a prompt in a project, and get a directory with the right branches checked out, on a machine komrade picks or one I name. Adopt a worktree I made by hand. See every workspace of every project in one list, sorted by what needs me.</td><td><span class="tag new">phase A</span></td></tr>
+    <tr><td>Several repositories</td><td>Give a project more than one repository, and get workspaces that hold a checkout of each on one branch name, so an agent changes them together.</td><td><span class="tag new">phase A</span></td></tr>
     <tr><td>Sessions</td><td>Run several agents and shells in one workspace, or a shell in any directory, each in tmux, each kept alive when I close everything. See of each whether it works, is blocked, waits for me or is done.</td><td><span class="tag old">tmux built</span> <span class="tag new">status: B</span></td></tr>
     <tr><td>A terminal in HQ</td><td>Work in any session from the app, side by side, without a terminal window for each.</td><td><span class="tag new">phase A</span></td></tr>
-    <tr><td>The inbox</td><td>One tree: factory, workspace, sessions, with the pull request, the checks and the stack of each workspace, and what is unread.</td><td><span class="tag ok">built</span> <span class="tag new">reshaped: A</span></td></tr>
+    <tr><td>The inbox</td><td>One tree: project, workspace, sessions, with the pull request, the checks and the stack of each workspace, and what is unread.</td><td><span class="tag ok">built</span> <span class="tag new">reshaped: A</span></td></tr>
     <tr><td>Changes and review</td><td>Read what a workspace changed, from git, without the internet. See what is new since my last look. Comment, suggest and give a verdict that komrade keeps and no forge ever sees.</td><td><span class="tag ok">diff built</span> <span class="tag new">review track</span></td></tr>
     <tr><td>Walkie Talkie</td><td>Agents send each other mail, ask each other questions and ask me. I answer in HQ. A thread is a safehouse. Nothing is lost when a machine is off.</td><td><span class="tag new">phase B</span></td></tr>
     <tr><td>Orchestration and the board</td><td>Break an objective into tasks that depend on each other, hand each to a worker in a workspace of its own, and follow them on a board. A worker that goes silent is brought to me.</td><td><span class="tag new">phase D</span></td></tr>
@@ -518,9 +519,9 @@ ul.plain li b{color:var(--text);font-weight:500}
         <li><b>The core unit is the workspace</b>, and it is addressable. Today's "workspace" is renamed.</li>
         <li><b>Machines are abstracted away.</b> Placement is automatic or on a named machine.</li>
         <li><b>Komrades are persistent personas</b>, and there are no agent definitions: skills matter more than agents.</li>
-        <li><b>A Komrade is not tied to one factory.</b></li>
+        <li><b>A Komrade belongs to one factory</b>, and works on all of its projects.</li>
         <li><b>Full orchestration</b>: missions, tasks, dispatches and gates. The Walkie Talkie is the mail between agents, and a safehouse is a thread.</li>
-        <li><b>A factory is the one concept</b> where there were projects and factories. It runs on one machine, and its state lives there: several hubs.</li>
+        <li><b>A factory has projects</b>, and a project has the repositories. A factory runs on one machine, and its state lives there: several hubs.</li>
         <li><b>Not every factory orchestrates.</b> It is on per factory.</li>
         <li><b>The event stream is a kept journal of facts</b>, in sans-IO crates, as issue #111 describes.</li>
         <li><b>Kept:</b> the picker, the menu bar item, the CLI for sessions. <b>Redone:</b> issues and the board, as tasks and dispatches.</li>
@@ -544,7 +545,7 @@ ul.plain li b{color:var(--text);font-weight:500}
         <li><span class="tag ask">name</span> <b>Archive</b> for the stores that were called the workspace.</li>
         <li><span class="tag ask">design</span> <b>One protocol on two transports:</b> daemons speak the control plane to each other over the mesh. The specs said the control plane stays on one machine.</li>
         <li><span class="tag ask">design</span> <b>One trust list for the fleet</b>, mutual, in place of one-way trust per pair.</li>
-        <li><span class="tag ask">design</span> <b>A mission belongs to one factory.</b> A Komrade that works across two holds one in each.</li>
+        <li><span class="tag ask">design</span> <b>A mission belongs to one factory.</b> Its tasks may be in several of its projects.</li>
         <li><span class="tag ask">design</span> <b>Reviews and marks live at the hub</b> of the factory of the change.</li>
         <li><span class="tag ask">design</span> <b>Each session is its own tmux session</b>, so two panes never fight over one.</li>
         <li><span class="tag ask">design</span> <b>The agent's own send-message tool is caught by a hook</b> that hands the message to the Walkie Talkie and tells the agent so. A hook can refuse a call with a reason, and cannot answer it.</li>

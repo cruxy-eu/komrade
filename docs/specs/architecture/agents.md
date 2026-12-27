@@ -194,6 +194,7 @@ It teaches any agent komrade's CLI, in the agent's own terms:
 - **Who am I**: `komrade whoami` prints the address, the workspace, and the task and dispatch when there is one.
 - **Check my mail**: `komrade mail check`, and what each type of message asks of me.
 - **Send, reply, ask and wait**: `komrade mail send`, `reply` and `ask`, which waits for the answer.
+- **Add a repository**: `komrade workspace add-repo . <repo>`, when the work turns out to touch another repository of the project.
 - **Report done**: `komrade done` with an outcome and a short report, once, for a dispatched worker.
 - **For a coordinator**: missions, tasks and their dependencies, dispatching a worker, gates, and ending the turn to be woken by mail.
 
@@ -218,6 +219,7 @@ Every operation of the [control plane](control-plane.md) says who asks, and a fe
   The signature also covers when the session started, so the token of a session that ended is refused, even when a later session has the same name.
 - **A session acts as itself, and as nothing else.**
   It may send mail from its address, reply, check its own mailbox, ask and wait, report on its own dispatch, and, as a coordinator, start missions, tasks and dispatches in its factory.
+  It may [add a repository](../domains/workspaces.md#adding-a-repository) of the project to its own workspace, and to no other.
   It may not act as another address, read another mailbox, resolve a gate, give a verdict in review, or change the fleet.
   A gate and a verdict wait for a human: for me.
 - **The token is no sandbox.**
