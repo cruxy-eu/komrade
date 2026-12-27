@@ -120,7 +120,13 @@ fn list(pane: &StartPane, menu: &MenuView, theme: &Theme, run: &Run) -> Stateful
                 .max_h(px(LINES_HEIGHT))
                 .overflow_y_scroll()
                 .track_scroll(&pane.lines)
-                .children(lines.map(|(at, line)| self::line(at, line, menu.of, theme, run))),
+                .children(lines.map(|(at, line)| {
+                    let heading = line.heading.as_ref().map(|it| self::heading(it, theme));
+                    div()
+                        .flex_none()
+                        .children(heading)
+                        .child(self::line(at, line, menu.of, theme, run))
+                })),
         )
         .children(menu.note.as_ref().map(|note| {
             div()
@@ -130,6 +136,17 @@ fn list(pane: &StartPane, menu: &MenuView, theme: &Theme, run: &Run) -> Stateful
                 .text_color(theme.muted)
                 .child(note.clone())
         }))
+}
+
+/// What stands above the first line of several that belong together.
+fn heading(text: &str, theme: &Theme) -> Div {
+    div()
+        .px(px(10.))
+        .pt(px(8.))
+        .pb(px(4.))
+        .text_size(theme.small_size)
+        .text_color(theme.muted)
+        .child(text.to_owned())
 }
 
 fn line(at: usize, line: &MenuLine, of: MenuOf, theme: &Theme, run: &Run) -> Stateful<Div> {

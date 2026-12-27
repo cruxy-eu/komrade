@@ -60,7 +60,12 @@ enum Commands {
         #[command(subcommand)]
         command: Option<DaemonCommands>,
     },
-    /// The projects of the fleet: a name, the repositories it works on, and its hub
+    /// The factories of the fleet: what projects belong to, with the hub of all of them
+    Factory {
+        #[command(subcommand)]
+        command: FactoryCommands,
+    },
+    /// The projects of the fleet: a name, its factory, and the repositories it works on
     Project {
         #[command(subcommand)]
         command: ProjectCommands,
@@ -135,18 +140,49 @@ enum DaemonCommands {
 }
 
 #[derive(Subcommand)]
+enum FactoryCommands {
+    /// Declare a factory, with its hub on this machine unless --hub names another
+    Add {
+        #[command(flatten)]
+        args: cmd::FactoryAddArgs,
+    },
+    /// Change the aliases of a factory
+    Set {
+        #[command(flatten)]
+        args: cmd::FactorySetArgs,
+    },
+    /// List the factories of the fleet, each with its projects
+    #[command(alias = "ls")]
+    List {
+        #[command(flatten)]
+        args: cmd::SocketArgs,
+    },
+    /// Show a factory, and the projects that belong to it
+    Show {
+        #[command(flatten)]
+        args: cmd::FactoryShowArgs,
+    },
+    /// Remove a factory that no project belongs to
+    #[command(alias = "remove")]
+    Rm {
+        #[command(flatten)]
+        args: cmd::FactoryRmArgs,
+    },
+}
+
+#[derive(Subcommand)]
 enum ProjectCommands {
-    /// Declare a project, with its directory and its hub on this machine unless --hub names another
+    /// Declare a project of a factory, with its directory on this machine
     Add {
         #[command(flatten)]
         args: cmd::ProjectAddArgs,
     },
-    /// Change the directory, the repositories or the aliases of a project
+    /// Change the factory, the directory, the repositories or the aliases of a project
     Set {
         #[command(flatten)]
         args: cmd::ProjectSetArgs,
     },
-    /// List the projects of the fleet
+    /// List the projects of the fleet, under their factories
     #[command(alias = "ls")]
     List {
         #[command(flatten)]
@@ -289,6 +325,13 @@ async fn carry_out(cli: Cli) -> ExitCode {
             None => run(cmd::daemon(args).await),
             Some(DaemonCommands::Install { args }) => run(cmd::daemon_install(args)),
             Some(DaemonCommands::Uninstall) => run(cmd::daemon_uninstall()),
+        },
+        Commands::Factory { command } => match command {
+            FactoryCommands::Add { args } => run(cmd::factory_add(args).await),
+            FactoryCommands::Set { args } => run(cmd::factory_set(args).await),
+            FactoryCommands::List { args } => run(cmd::factory_list(args).await),
+            FactoryCommands::Show { args } => run(cmd::factory_show(args).await),
+            FactoryCommands::Rm { args } => run(cmd::factory_rm(args).await),
         },
         Commands::Project { command } => match command {
             ProjectCommands::Add { args } => run(cmd::project_add(args).await),

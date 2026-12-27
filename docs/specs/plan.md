@@ -514,14 +514,18 @@ Depends on: H4.
 
 #### P2. A factory has projects
 
-Delivers:
+Built.
+
+It delivers:
 
 - `FactoryName` in `komrade_kernel` again, now for what has projects, and `Factory` in `komrade_fleet`: its name, its aliases and its hub.
   Each project names its factory, and the hub goes from the project to the factory.
 - `declare-factory`, `change-factory` and `remove-factory`, and the factory of each project in the live state of `fleet`.
 - [`komrade factory add`, `list`, `show`, `set`, `rm`](cli.md#factories), and `--factory` on `komrade project add` and `set`.
+  Without `--factory`, `add` takes the only factory there is, and otherwise asks for one by name.
 - `komrade factory rm` refuses while a project is left.
 - HQ, the picker and the CLI list projects under their factories where they list projects by themselves, as `komrade project list` does.
+  Those are that list and the list of projects in the dialog of a new workspace; the picker has no such list.
   The headings and the addresses stay.
 
 Depends on: P1.

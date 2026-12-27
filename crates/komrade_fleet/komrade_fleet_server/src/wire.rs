@@ -4,11 +4,13 @@ use std::path::{Path, PathBuf};
 
 use komrade_control_server::Reply;
 use komrade_fleet::{
-    self as fleet, Fleet, MeshState, ProjectChange, ProjectDir, ProjectError, Request,
+    self as fleet, FactoryChange, FactoryError, Fleet, MeshState, ProjectChange, ProjectDir,
+    ProjectError, Request,
 };
 use komrade_fleet_api::{
-    self as api, AddMachine, ChangePolling, ChangeProject, DeclareProject, Directory,
-    FleetOperation, ListMachines, PairMachine, RemoveMachine, RemoveProject,
+    self as api, AddMachine, ChangeFactory, ChangePolling, ChangeProject, DeclareFactory,
+    DeclareProject, Directory, FleetOperation, ListMachines, PairMachine, RemoveFactory,
+    RemoveMachine, RemoveProject,
 };
 use komrade_kernel::MachineName;
 
@@ -53,21 +55,39 @@ pub(crate) fn asked(operation: FleetOperation) -> Result<Asked, Reply> {
                 change,
             ))));
         }
+        FleetOperation::DeclareFactory(DeclareFactory { name, aliases, hub }) => {
+            Request::DeclareFactory {
+                name,
+                aliases: aliases.into_iter().collect(),
+                hub,
+            }
+        }
+        FleetOperation::ChangeFactory(ChangeFactory { factory, aliases }) => {
+            Request::ChangeFactory {
+                factory,
+                change: FactoryChange {
+                    aliases: aliases.map(|aliases| aliases.into_iter().collect()),
+                },
+            }
+        }
+        FleetOperation::RemoveFactory(RemoveFactory { factory }) => {
+            Request::RemoveFactory { factory }
+        }
         FleetOperation::DeclareProject(DeclareProject {
             name,
+            factory,
             aliases,
             repositories,
             default_repositories,
             codes,
-            hub,
             directory,
         }) => Request::DeclareProject {
             name,
+            factory,
             aliases: aliases.into_iter().collect(),
             repositories: repositories.into_iter().collect(),
             default_repositories: default_repositories.into_iter().collect(),
             codes,
-            hub,
             directory: project_dir(directory).map_err(|(directory, reason)| {
                 Reply::of::<DeclareProject>(Err(api::DeclareProjectError::DirectoryUnusable {
                     directory,
@@ -77,6 +97,7 @@ pub(crate) fn asked(operation: FleetOperation) -> Result<Asked, Reply> {
         },
         FleetOperation::ChangeProject(ChangeProject {
             project,
+            factory,
             aliases,
             repositories,
             default_repositories,
@@ -85,6 +106,7 @@ pub(crate) fn asked(operation: FleetOperation) -> Result<Asked, Reply> {
         }) => Request::ChangeProject {
             project,
             change: ProjectChange {
+                factory,
                 aliases: aliases.map(|aliases| aliases.into_iter().collect()),
                 repositories: repositories.map(|repositories| repositories.into_iter().collect()),
                 default_repositories: default_repositories
@@ -136,6 +158,7 @@ pub(crate) fn directory(fleet: &Fleet, mesh: &MeshState) -> Directory {
                 name: machine.name().clone(),
             })
             .collect(),
+        factories: directory.factories().map(factory).collect(),
         projects: directory
             .projects()
             .map(|declared| project(fleet, declared))
@@ -144,10 +167,19 @@ pub(crate) fn directory(fleet: &Fleet, mesh: &MeshState) -> Directory {
     }
 }
 
+pub(crate) fn factory(factory: &fleet::Factory) -> api::Factory {
+    api::Factory {
+        name: factory.name().clone(),
+        aliases: factory.aliases().iter().cloned().collect(),
+        hub: factory.hub().clone(),
+    }
+}
+
 /// `project` as `fleet` has it now.
 pub(crate) fn project(fleet: &Fleet, project: &fleet::Project) -> api::Project {
     api::Project {
         name: project.name().clone(),
+        factory: project.factory().clone(),
         aliases: project.aliases().iter().cloned().collect(),
         repositories: fleet.repositories_of(project).into_iter().collect(),
         default_repositories: project
@@ -156,7 +188,6 @@ pub(crate) fn project(fleet: &Fleet, project: &fleet::Project) -> api::Project {
             .map(|named| named.repository().clone())
             .collect(),
         codes: project.codes().clone(),
-        hub: project.hub().clone(),
         directory: fleet
             .directory()
             .directory_of(project.name())
@@ -165,13 +196,70 @@ pub(crate) fn project(fleet: &Fleet, project: &fleet::Project) -> api::Project {
     }
 }
 
+pub(crate) fn declare_factory_error(error: fleet::DeclareFactoryError) -> api::DeclareFactoryError {
+    match error {
+        fleet::DeclareFactoryError::NameTaken { name, factory } => {
+            api::DeclareFactoryError::NameTaken { name, factory }
+        }
+        fleet::DeclareFactoryError::UnknownHub { hub } => {
+            api::DeclareFactoryError::UnknownHub { hub }
+        }
+        fleet::DeclareFactoryError::NotKept { error } => api::DeclareFactoryError::NotKept {
+            reason: error.reason,
+        },
+        fleet::DeclareFactoryError::Invalid {
+            error: FactoryError::AliasIsName { .. },
+        } => api::DeclareFactoryError::AliasIsName,
+    }
+}
+
+pub(crate) fn change_factory_error(error: fleet::ChangeFactoryError) -> api::ChangeFactoryError {
+    match error {
+        fleet::ChangeFactoryError::UnknownFactory { name } => {
+            api::ChangeFactoryError::UnknownFactory { name }
+        }
+        fleet::ChangeFactoryError::NameTaken { name, factory } => {
+            api::ChangeFactoryError::NameTaken { name, factory }
+        }
+        fleet::ChangeFactoryError::NotKept { error } => api::ChangeFactoryError::NotKept {
+            reason: error.reason,
+        },
+        fleet::ChangeFactoryError::Invalid {
+            error: FactoryError::AliasIsName { .. },
+        } => api::ChangeFactoryError::AliasIsName,
+    }
+}
+
+pub(crate) fn remove_factory_error(error: fleet::RemoveFactoryError) -> api::RemoveFactoryError {
+    match error {
+        fleet::RemoveFactoryError::UnknownFactory { name } => {
+            api::RemoveFactoryError::UnknownFactory { name }
+        }
+        fleet::RemoveFactoryError::HasProjects { factory, projects } => {
+            api::RemoveFactoryError::HasProjects {
+                factory,
+                projects: projects.into_iter().collect(),
+            }
+        }
+        fleet::RemoveFactoryError::NotKept { error } => api::RemoveFactoryError::NotKept {
+            reason: error.reason,
+        },
+    }
+}
+
 pub(crate) fn declare_error(error: fleet::DeclareProjectError) -> api::DeclareProjectError {
     match error {
         fleet::DeclareProjectError::NameTaken { name, project } => {
             api::DeclareProjectError::NameTaken { name, project }
         }
-        fleet::DeclareProjectError::UnknownHub { hub } => {
-            api::DeclareProjectError::UnknownHub { hub }
+        fleet::DeclareProjectError::UnknownFactory { name } => {
+            api::DeclareProjectError::UnknownFactory { name }
+        }
+        fleet::DeclareProjectError::NoFactory => api::DeclareProjectError::NoFactory,
+        fleet::DeclareProjectError::FactoryNotNamed { factories } => {
+            api::DeclareProjectError::FactoryNotNamed {
+                factories: factories.into_iter().collect(),
+            }
         }
         fleet::DeclareProjectError::CodeTaken {
             code,
@@ -217,6 +305,20 @@ pub(crate) fn change_error(error: fleet::ChangeProjectError) -> api::ChangeProje
         fleet::ChangeProjectError::UnknownProject { name } => {
             api::ChangeProjectError::UnknownProject { name }
         }
+        fleet::ChangeProjectError::UnknownFactory { name } => {
+            api::ChangeProjectError::UnknownFactory { name }
+        }
+        fleet::ChangeProjectError::AnotherHub {
+            project,
+            hub,
+            factory,
+            factory_hub,
+        } => api::ChangeProjectError::AnotherHub {
+            project,
+            hub,
+            factory,
+            factory_hub,
+        },
         fleet::ChangeProjectError::NameTaken { name, project } => {
             api::ChangeProjectError::NameTaken { name, project }
         }

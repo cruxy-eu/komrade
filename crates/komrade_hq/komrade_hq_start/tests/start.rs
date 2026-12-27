@@ -3,8 +3,8 @@
 use komrade_hq_start::fixtures::{self, Creating};
 use komrade_hq_start::{
     BaseView, ButtonView, Field, FirstSession, FormView, MenuOf, NoAnswer, Outcome, Places,
-    Question, SessionRuns, StartCommand, StartEvent, StartInput, StartPreferences, StartState,
-    StartView, repeats,
+    ProjectPlace, Question, SessionRuns, StartCommand, StartEvent, StartInput, StartPreferences,
+    StartState, StartView, repeats,
 };
 use komrade_kernel::{BranchName, FolderName, ProjectName, WorkspaceAddress};
 use komrade_sessions_api::CommandLine;
@@ -636,13 +636,97 @@ fn without_a_project_it_says_what_one_is_and_how_i_make_one() {
     let Some(StartView::NoProject(says)) = start.view() else {
         panic!("it says that there is no project: {:?}", start.view());
     };
-    let command = says.command;
-    assert!(command.starts_with("komrade project add "), "{command}");
+    let command = says.command.clone();
+    assert!(
+        command.starts_with("komrade factory add acme && komrade project add "),
+        "{command}"
+    );
     let copy = StartInput::Command(StartCommand::CopyCommand);
-    let text = command.to_owned();
+    let text = command;
     assert_eq!(start.handle(copy), [StartEvent::Copied { text }]);
     let create = StartInput::Command(StartCommand::Create);
     assert_eq!(start.handle(create), []);
+}
+
+#[test]
+fn a_machine_with_a_factory_and_no_project_is_told_to_make_one_in_it() {
+    let mut start = StartState::default();
+    let opened = start.handle(StartInput::Open {
+        project: None,
+        folders: Vec::new(),
+    });
+    let Some(StartEvent::PlacesAsked { question, .. }) = opened.last() else {
+        panic!("it asks for the projects: {opened:?}");
+    };
+    start.handle(StartInput::Places {
+        question: *question,
+        answer: Ok(Places {
+            factories: vec!["home".parse().unwrap()],
+            projects: Vec::new(),
+        }),
+    });
+    let Some(StartView::NoProject(says)) = start.view() else {
+        panic!("it says that there is no project: {:?}", start.view());
+    };
+    let command = &says.command;
+    assert!(
+        command.starts_with("komrade project add gadgets --factory home "),
+        "{command}"
+    );
+}
+
+#[test]
+fn the_projects_are_listed_under_their_factories_which_find_them_too() {
+    let project = |name: &str, factory: &str| ProjectPlace {
+        name: name.parse().unwrap(),
+        factory: factory.parse().unwrap(),
+        repositories: Vec::new(),
+        default_repositories: Vec::new(),
+        folders: std::collections::BTreeSet::new(),
+    };
+    let mut start = StartState::default();
+    let opened = start.handle(StartInput::Open {
+        project: None,
+        folders: Vec::new(),
+    });
+    let Some(StartEvent::PlacesAsked { question, .. }) = opened.last() else {
+        panic!("it asks for the projects: {opened:?}");
+    };
+    start.handle(StartInput::Places {
+        question: *question,
+        answer: Ok(Places {
+            factories: vec!["acme".parse().unwrap(), "home".parse().unwrap()],
+            projects: vec![
+                project("gadgets", "acme"),
+                project("notes", "home"),
+                project("platform", "acme"),
+            ],
+        }),
+    });
+    let listed = |start: &StartState| -> Vec<(Option<String>, String)> {
+        let menu = form(start).menu.as_ref().expect("a list is open");
+        let lines = menu.lines.iter();
+        lines
+            .map(|it| (it.heading.clone(), it.label.clone()))
+            .collect()
+    };
+    let line = |heading: Option<&str>, label: &str| (heading.map(str::to_owned), label.to_owned());
+
+    let project = MenuOf::Project;
+    start.handle(StartInput::Command(StartCommand::ToggleMenu {
+        of: project,
+    }));
+    assert_eq!(
+        listed(&start),
+        [
+            line(Some("acme"), "gadgets"),
+            line(None, "platform"),
+            line(Some("home"), "notes"),
+        ]
+    );
+    let query = "home".to_owned();
+    start.handle(StartInput::Command(StartCommand::Search { query }));
+    assert_eq!(listed(&start), [line(Some("home"), "notes")]);
 }
 
 #[test]

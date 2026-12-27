@@ -16,9 +16,9 @@ pub use branch::{BranchName, BranchNameError};
 pub use machine::{MachineName, MachineNameError};
 pub use named_repository::{NamedRepository, NamedRepositoryError};
 pub use names::{
-    FolderName, FolderNameError, KomradeName, KomradeNameError, ProjectName, ProjectNameError,
-    RepositoryCode, RepositoryCodeError, SessionName, SessionNameError, WorkspaceName,
-    WorkspaceNameError,
+    FactoryName, FactoryNameError, FolderName, FolderNameError, KomradeName, KomradeNameError,
+    ProjectName, ProjectNameError, RepositoryCode, RepositoryCodeError, SessionName,
+    SessionNameError, WorkspaceName, WorkspaceNameError,
 };
 pub use remote_url::{RemoteUrl, RemoteUrlError};
 pub use repository::{Repository, RepositoryError};

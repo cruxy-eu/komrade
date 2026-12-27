@@ -2,19 +2,24 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use komrade_kernel::{MachineName, ProjectName, Repository, RepositoryCode, WorkspaceAddress};
+use komrade_kernel::{
+    FactoryName, MachineName, ProjectName, Repository, RepositoryCode, WorkspaceAddress,
+};
 
 use crate::contracts::{DirectoryStoreError, FoundClone, ProjectDirsError, ProjectWorkspacesError};
 use crate::directory::{
     ChangeProjectError, DeclareProjectError, FleetDirectory, Project, ProjectChange,
     RemoveProjectError,
 };
+use crate::factory::{
+    ChangeFactoryError, DeclareFactoryError, Factory, FactoryChange, RemoveFactoryError,
+};
 use crate::named_repositories::NamedRepositories;
 use crate::project_dir::ProjectDir;
 
 /// The fleet of one daemon: its copy of the directory, which it changes as it is asked.
 ///
-/// It is made from the directory that was kept, or, on a daemon's first start, with this machine and no project.
+/// It is made from the directory that was kept, or, on a daemon's first start, with this machine, no factory and no project.
 ///
 /// It carries out one request at a time, in steps that the edge answers, and the others wait:
 ///
@@ -92,17 +97,31 @@ impl RequestId {
 /// What a client asks of the fleet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
-    /// Declare the project `name`, on `repositories` and those of the clones in its directory, with its state at
-    /// `hub`, or at this machine when none is named. A new workspace takes its `default_repositories`, which are its
-    /// repositories too, or all of its repositories when there are none. With no `directory`, it gets one of its name below the root of
-    /// the workspaces. Each repository in `codes` has its code from this project.
+    /// Declare the factory `name`, with its state and that of its projects at `hub`, or at this machine when none is
+    /// named.
+    DeclareFactory {
+        name: FactoryName,
+        aliases: BTreeSet<FactoryName>,
+        hub: Option<MachineName>,
+    },
+    /// Change the factory that `factory` finds, by its name or an alias.
+    ChangeFactory {
+        factory: FactoryName,
+        change: FactoryChange,
+    },
+    /// Remove the factory that `factory` finds, by its name or an alias. It is refused while projects belong to it.
+    RemoveFactory { factory: FactoryName },
+    /// Declare the project `name`, on `repositories` and those of the clones in its directory. It belongs to the
+    /// factory that `factory` finds, by its name or an alias, or to the only one there is when none is named. A new
+    /// workspace takes its `default_repositories`, which are its repositories too, or all of its repositories when
+    /// there are none. With no `directory`, it gets one of its name below the root of the workspaces. Each repository in `codes` has its code from this project.
     DeclareProject {
         name: ProjectName,
+        factory: Option<FactoryName>,
         aliases: BTreeSet<ProjectName>,
         repositories: NamedRepositories,
         default_repositories: NamedRepositories,
         codes: BTreeMap<Repository, RepositoryCode>,
-        hub: Option<MachineName>,
         directory: Option<ProjectDir>,
     },
     /// Change the project that `project` finds, by its name or an alias.
@@ -114,9 +133,12 @@ pub enum Request {
     RemoveProject { project: ProjectName },
 }
 
-/// What the fleet answers a [`Request`] with: the project as it is now, or as it was when it was removed.
+/// What the fleet answers a [`Request`] with: the factory or the project as it is now, or as it was when it was removed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
+    FactoryDeclared(Result<Factory, DeclareFactoryError>),
+    FactoryChanged(Result<Factory, ChangeFactoryError>),
+    FactoryRemoved(Result<Factory, RemoveFactoryError>),
     ProjectDeclared(Result<Project, DeclareProjectError>),
     ProjectChanged(Result<Project, ChangeProjectError>),
     ProjectRemoved(Result<Project, RemoveProjectError>),
@@ -177,6 +199,12 @@ pub enum Output {
 /// What happened to the fleet directory. A moment is not in it: an entry is the same whenever it was written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FleetEvent {
+    /// A factory was declared.
+    FactoryDeclared { factory: Factory },
+    /// A factory changed, and is now `factory`.
+    FactoryChanged { factory: Factory },
+    /// The factory `name` was removed.
+    FactoryRemoved { name: FactoryName },
     /// A project was declared.
     ProjectDeclared { project: Project },
     /// A project changed, and is now `project`. Its directory on this machine may be what changed.
@@ -208,7 +236,8 @@ impl Fleet {
         (fleet, searches)
     }
 
-    /// The fleet of a daemon that starts for the first time: `this_machine` in the directory, and no project.
+    /// The fleet of a daemon that starts for the first time: `this_machine` in the directory, with no factory and no
+    /// project.
     ///
     /// The output saves the directory.
     pub fn founded(this_machine: MachineName, workspaces_root: ProjectDir) -> (Self, Vec<Output>) {
@@ -428,18 +457,59 @@ impl Fleet {
     fn changed_by(&self, request: Request) -> Result<Change, Box<Answer>> {
         let mut directory = self.directory.clone();
         let (event, answer) = match request {
+            Request::DeclareFactory { name, aliases, hub } => {
+                let hub = hub.unwrap_or_else(|| directory.this_machine().clone());
+                let factory = Factory::new(name, aliases, hub)
+                    .map_err(|error| DeclareFactoryError::Invalid { error })
+                    .and_then(|factory| {
+                        directory.declare_factory(factory.clone())?;
+                        Ok(factory)
+                    })
+                    .map_err(|error| Box::new(Answer::FactoryDeclared(Err(error))))?;
+                (
+                    FleetEvent::FactoryDeclared {
+                        factory: factory.clone(),
+                    },
+                    Answer::FactoryDeclared(Ok(factory)),
+                )
+            }
+            Request::ChangeFactory { factory, change } => {
+                let factory = directory
+                    .change_factory(&factory, change)
+                    .map_err(|error| Box::new(Answer::FactoryChanged(Err(error))))?;
+                (
+                    FleetEvent::FactoryChanged {
+                        factory: factory.clone(),
+                    },
+                    Answer::FactoryChanged(Ok(factory)),
+                )
+            }
+            Request::RemoveFactory { factory } => {
+                let factory = directory
+                    .remove_factory(&factory)
+                    .map_err(|error| Box::new(Answer::FactoryRemoved(Err(error))))?;
+                (
+                    FleetEvent::FactoryRemoved {
+                        name: factory.name().clone(),
+                    },
+                    Answer::FactoryRemoved(Ok(factory)),
+                )
+            }
             Request::DeclareProject {
                 name,
+                factory,
                 aliases,
                 repositories,
                 default_repositories,
                 codes,
-                hub,
                 directory: held,
             } => {
-                let hub = hub.unwrap_or_else(|| directory.this_machine().clone());
-                let project = Project::new(name, aliases, repositories, hub)
-                    .map_err(|error| DeclareProjectError::Invalid { error })
+                let project = directory
+                    .factory_for_new(factory)
+                    .and_then(|factory| {
+                        Project::new(name, aliases, repositories, factory)
+                            .map_err(|error| DeclareProjectError::Invalid { error })
+                    })
                     .and_then(|project| {
                         let project = project
                             .with_default_repositories(default_repositories)
@@ -491,20 +561,20 @@ impl Fleet {
         match request {
             Request::DeclareProject {
                 name,
+                factory,
                 aliases,
                 repositories,
                 default_repositories,
                 codes,
-                hub,
                 directory: None,
             } => Request::DeclareProject {
                 directory: Some(self.workspaces_root.of(&name)),
                 name,
+                factory,
                 aliases,
                 repositories,
                 default_repositories,
                 codes,
-                hub,
             },
             request => request,
         }
@@ -525,7 +595,10 @@ fn directory_in(request: &Request) -> Option<(ProjectDir, Gives)> {
     match request {
         Request::DeclareProject { directory, .. } => Some((directory.clone()?, Gives::Declaring)),
         Request::ChangeProject { change, .. } => Some((change.directory.clone()?, Gives::Changing)),
-        Request::RemoveProject { .. } => None,
+        Request::DeclareFactory { .. }
+        | Request::ChangeFactory { .. }
+        | Request::RemoveFactory { .. }
+        | Request::RemoveProject { .. } => None,
     }
 }
 
@@ -555,7 +628,10 @@ fn at(mut request: Request, made: ProjectDir) -> Request {
     match &mut request {
         Request::DeclareProject { directory, .. } => *directory = Some(made),
         Request::ChangeProject { change, .. } => change.directory = Some(made),
-        Request::RemoveProject { .. } => {}
+        Request::DeclareFactory { .. }
+        | Request::ChangeFactory { .. }
+        | Request::RemoveFactory { .. }
+        | Request::RemoveProject { .. } => {}
     }
     request
 }
@@ -563,6 +639,15 @@ fn at(mut request: Request, made: ProjectDir) -> Request {
 /// The answer in place of `answer` when its change could not be kept.
 fn not_kept(answer: Answer, error: DirectoryStoreError) -> Answer {
     match answer {
+        Answer::FactoryDeclared(_) => {
+            Answer::FactoryDeclared(Err(DeclareFactoryError::NotKept { error }))
+        }
+        Answer::FactoryChanged(_) => {
+            Answer::FactoryChanged(Err(ChangeFactoryError::NotKept { error }))
+        }
+        Answer::FactoryRemoved(_) => {
+            Answer::FactoryRemoved(Err(RemoveFactoryError::NotKept { error }))
+        }
         Answer::ProjectDeclared(_) => {
             Answer::ProjectDeclared(Err(DeclareProjectError::NotKept { error }))
         }

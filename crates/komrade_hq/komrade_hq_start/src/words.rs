@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use komrade_hq_shell::{Toast, ToastSubject, ToastTone};
-use komrade_kernel::{BranchName, Repository, WorkspaceAddress, WorkspaceName};
+use komrade_kernel::{BranchName, FactoryName, Repository, WorkspaceAddress, WorkspaceName};
 use komrade_sessions_api::CommandLineError;
 use komrade_workspaces_api::{BranchIn, Standing};
 
@@ -47,11 +47,23 @@ pub(crate) fn no_command(error: &CommandLineError) -> String {
 
 pub(crate) const PROJECT_IS: &str = "A project is a directory on this machine for repositories \
      that belong together. komrade makes a workspace in it: a worktree of each repository, on a \
-     branch of its own. No project is declared yet, so there is nowhere to make one.";
+     branch of its own. Each project belongs to a factory, which can have several. No project is \
+     declared yet, so there is nowhere to make a workspace.";
 pub(crate) const PROJECT_KEEPS: &str = "Your own worktrees and the projects in your config \
-     stay as they are. In your terminal, with a name, a directory and a repository of your own:";
-pub(crate) const MAKE_A_PROJECT: &str =
-    "komrade project add gadgets --dir ~/git/gadgets --repo github.com/acme/gadgets";
+     stay as they are. In your terminal, with names, a directory and a repository of your own:";
+
+/// The command that makes a project in the first of `factories`, or a factory with a project in it when there is none.
+pub(crate) fn make_a_project(factories: &[FactoryName]) -> String {
+    let add = |factory: &str| {
+        format!(
+            "komrade project add gadgets --factory {factory} --dir ~/git/gadgets --repo github.com/acme/gadgets"
+        )
+    };
+    match factories {
+        [] => format!("komrade factory add acme && {}", add("acme")),
+        [first, ..] => add(first.as_str()),
+    }
+}
 
 pub(crate) fn session(session: FirstSession) -> &'static str {
     match session {

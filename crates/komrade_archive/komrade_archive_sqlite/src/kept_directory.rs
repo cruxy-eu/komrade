@@ -6,9 +6,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use komrade_fleet::{FleetDirectory, Machine, Project, ProjectDir, ProjectDirError, ProjectError};
+use komrade_fleet::{
+    Factory, FactoryError, FleetDirectory, Machine, Project, ProjectDir, ProjectDirError,
+    ProjectError,
+};
 use komrade_kernel::{
-    MachineName, NamedRepository, NamedRepositoryError, ProjectName, RepositoryCode,
+    FactoryName, MachineName, NamedRepository, NamedRepositoryError, ProjectName, RepositoryCode,
     RepositoryCodeError,
 };
 use serde::{Deserialize, Serialize};
@@ -35,10 +38,19 @@ pub(crate) fn write(directory: &FleetDirectory) -> Result<String, KeptDirectoryE
                     .collect(),
             })
             .collect(),
+        factories: directory
+            .factories()
+            .map(|factory| KeptFactory {
+                name: factory.name().clone(),
+                aliases: factory.aliases().clone(),
+                hub: factory.hub().clone(),
+            })
+            .collect(),
         projects: directory
             .projects()
             .map(|project| KeptProject {
                 name: project.name().clone(),
+                factory: project.factory().clone(),
                 aliases: project.aliases().clone(),
                 repositories: project
                     .repositories()
@@ -55,7 +67,6 @@ pub(crate) fn write(directory: &FleetDirectory) -> Result<String, KeptDirectoryE
                     .iter()
                     .map(|(repository, code)| (repository.to_string(), code.to_string()))
                     .collect(),
-                hub: project.hub().clone(),
             })
             .collect(),
     };
@@ -86,6 +97,12 @@ pub(crate) fn read(document: &str) -> Result<(FleetDirectory, Vec<LeftOut>), Kep
     let unreadable = |reason: String| KeptDirectoryError { reason };
     let document: KeptDirectory =
         serde_json::from_str(document).map_err(|error| unreadable(error.to_string()))?;
+    let factories = document
+        .factories
+        .into_iter()
+        .map(|kept| Factory::new(kept.name, kept.aliases, kept.hub))
+        .collect::<Result<Vec<_>, FactoryError>>()
+        .map_err(|error| unreadable(error.to_string()))?;
     let mut left_out = Vec::new();
     let projects = document
         .projects
@@ -126,7 +143,7 @@ pub(crate) fn read(document: &str) -> Result<(FleetDirectory, Vec<LeftOut>), Kep
                     }),
                 }
             }
-            let project = Project::new(kept.name, kept.aliases, repositories, kept.hub)?;
+            let project = Project::new(kept.name, kept.aliases, repositories, kept.factory)?;
             Ok(project
                 .with_default_repositories(default_repositories)
                 .with_codes(codes))
@@ -146,7 +163,7 @@ pub(crate) fn read(document: &str) -> Result<(FleetDirectory, Vec<LeftOut>), Kep
         })
         .collect::<Result<Vec<_>, ProjectDirError>>()
         .map_err(|error| unreadable(error.to_string()))?;
-    let directory = FleetDirectory::restore(document.this_machine, machines, projects)
+    let directory = FleetDirectory::restore(document.this_machine, machines, factories, projects)
         .map_err(|error| unreadable(error.to_string()))?;
     Ok((directory, left_out))
 }
@@ -155,6 +172,7 @@ pub(crate) fn read(document: &str) -> Result<(FleetDirectory, Vec<LeftOut>), Kep
 struct KeptDirectory {
     this_machine: MachineName,
     machines: Vec<KeptMachine>,
+    factories: Vec<KeptFactory>,
     projects: Vec<KeptProject>,
 }
 
@@ -166,8 +184,17 @@ struct KeptMachine {
 }
 
 #[derive(Serialize, Deserialize)]
+struct KeptFactory {
+    name: FactoryName,
+    aliases: BTreeSet<FactoryName>,
+    hub: MachineName,
+}
+
+#[derive(Serialize, Deserialize)]
 struct KeptProject {
     name: ProjectName,
+    /// The factory it belongs to.
+    factory: FactoryName,
     aliases: BTreeSet<ProjectName>,
     /// Each by the URL it was named by, or as `host/owner/name`.
     repositories: Vec<String>,
@@ -177,18 +204,31 @@ struct KeptProject {
     /// The code of each repository that has one, by `host/owner/name`, and no such key when none has.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     codes: BTreeMap<String, String>,
-    hub: MachineName,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const DOCUMENT: &str = r#"{"this_machine":"laptop","machines":[{"name":"laptop","directories":{"komrade":"/git/komrade"}}],"projects":[{"name":"komrade","aliases":["kp"],"repositories":["github.com/cruxy-eu/docs","git@github.com:cruxy-eu/komrade.git"],"hub":"laptop"}]}"#;
+    const DOCUMENT: &str = r#"{"this_machine":"laptop","machines":[{"name":"laptop","directories":{"komrade":"/git/komrade"}}],"factories":[{"name":"acme","aliases":["ac"],"hub":"laptop"}],"projects":[{"name":"komrade","factory":"acme","aliases":["kp"],"repositories":["github.com/cruxy-eu/docs","git@github.com:cruxy-eu/komrade.git"]}]}"#;
+
+    /// What the project of [`DOCUMENT`] ends with.
+    const REPOSITORIES: &str =
+        r#""repositories":["github.com/cruxy-eu/docs","git@github.com:cruxy-eu/komrade.git"]"#;
+
+    /// [`DOCUMENT`] with `parts` after the repositories of its project.
+    fn with(parts: &str) -> String {
+        DOCUMENT.replace(REPOSITORIES, &format!("{REPOSITORIES},{parts}"))
+    }
 
     fn directory() -> FleetDirectory {
         let laptop = MachineName::new("laptop").expect("a machine name");
+        let acme = FactoryName::new("acme").expect("a name");
+        let aliases = BTreeSet::from([FactoryName::new("ac").expect("a name")]);
         let mut directory = FleetDirectory::new(laptop.clone());
+        directory
+            .declare_factory(Factory::new(acme.clone(), aliases, laptop).expect("a factory"))
+            .expect("declared");
         directory
             .declare(
                 Project::new(
@@ -201,7 +241,7 @@ mod tests {
                     .map(|text| text.parse::<NamedRepository>().expect("a repository"))
                     .into_iter()
                     .collect(),
-                    laptop,
+                    acme,
                 )
                 .expect("a project"),
                 Some(ProjectDir::new("/git/komrade").expect("a directory")),
@@ -218,10 +258,7 @@ mod tests {
 
     #[test]
     fn a_default_set_is_kept_as_it_was_named() {
-        let document = DOCUMENT.replace(
-            r#""hub":"laptop""#,
-            r#""default_repositories":["git@github.com:cruxy-eu/komrade.git"],"hub":"laptop""#,
-        );
+        let document = with(r#""default_repositories":["git@github.com:cruxy-eu/komrade.git"]"#);
 
         let (directory, left_out) = read(&document).expect("read");
 
@@ -239,10 +276,7 @@ mod tests {
 
     #[test]
     fn the_codes_of_the_repositories_are_kept() {
-        let document = DOCUMENT.replace(
-            r#""hub":"laptop""#,
-            r#""codes":{"github.com/cruxy-eu/komrade":"kr"},"hub":"laptop""#,
-        );
+        let document = with(r#""codes":{"github.com/cruxy-eu/komrade":"kr"}"#);
         let with_one_unreadable =
             document.replace(r#""codes":{"#, r#""codes":{"../acme/widgets":"w","#);
 
@@ -265,12 +299,7 @@ mod tests {
 
     #[test]
     fn a_code_that_is_none_any_more_is_left_out_alone() {
-        let codes = |of: &str| {
-            DOCUMENT.replace(
-                r#""hub":"laptop""#,
-                &format!(r#""codes":{{{of}}},"hub":"laptop""#),
-            )
-        };
+        let codes = |of: &str| with(&format!(r#""codes":{{{of}}}"#));
         let readable = r#""github.com/cruxy-eu/komrade":"kr""#;
         let refused = format!(r#""github.com/cruxy-eu/docs":"D_1",{readable}"#);
 
@@ -324,9 +353,11 @@ mod tests {
     fn a_document_that_breaks_an_invariant_is_no_directory() {
         let hub_elsewhere = DOCUMENT.replace(r#""hub":"laptop""#, r#""hub":"minipc""#);
 
+        let factory_unknown = DOCUMENT.replace(r#""factory":"acme""#, r#""factory":"home""#);
         let relative = DOCUMENT.replace("/git/komrade", "git/komrade");
 
         assert!(read(&hub_elsewhere).is_err());
+        assert!(read(&factory_unknown).is_err());
         assert!(read(&relative).is_err());
         assert!(read("not a document").is_err());
     }

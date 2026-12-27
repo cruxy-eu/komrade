@@ -1,5 +1,5 @@
 //! The names that an [address](crate::Address) is built from: of a project, a folder, a workspace, a session and a
-//! Komrade.
+//! Komrade. Next to them the name of a factory, which is in no address.
 //!
 //! Each but a folder's is a name of the grammar of addresses: a lowercase letter, then lowercase letters, digits and `-`,
 //! as `komrade`, `fix-inbox`, `claude-2` and `yuri`.
@@ -13,6 +13,27 @@ use std::fmt;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
+
+/// What a factory is called, as `acme`: unique in the fleet among the factories. No address holds it, so a project may
+/// have the same name.
+///
+/// An alias of a factory is a `FactoryName` too.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct FactoryName(String);
+
+/// What can be wrong with a [`FactoryName`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FactoryNameError {
+    #[error("a factory name is not empty")]
+    Empty,
+    #[error("a factory name is at most {longest} characters: `{name}`", longest = LONGEST)]
+    TooLong { name: String },
+    #[error(
+        "a factory name starts with a lowercase letter, and goes on with lowercase letters, digits and `-`: `{name}`"
+    )]
+    Invalid { name: String },
+}
 
 /// What a project is called, as `komrade` or `gmq`: unique in the fleet, and the namespace of its workspaces.
 ///
@@ -56,7 +77,7 @@ pub enum FolderNameError {
     Invalid { name: String },
 }
 
-/// What a workspace is called in its folder of its project, as `fix-inbox`: the hub of the project hands it out, once.
+/// What a workspace is called in its folder of its project, as `fix-inbox`: the hub of its factory hands it out, once.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct WorkspaceName(String);
@@ -235,6 +256,7 @@ macro_rules! name {
     };
 }
 
+name!(FactoryName, FactoryNameError, Grammar::Name, LONGEST);
 name!(ProjectName, ProjectNameError, Grammar::Name, LONGEST);
 name!(FolderName, FolderNameError, Grammar::Folder, LONGEST);
 name!(WorkspaceName, WorkspaceNameError, Grammar::Name, LONGEST);
@@ -307,6 +329,10 @@ mod tests {
         assert_eq!(
             ProjectName::new("").unwrap_err().to_string(),
             "a project name is not empty"
+        );
+        assert_eq!(
+            FactoryName::new("Acme").unwrap_err().to_string(),
+            "a factory name starts with a lowercase letter, and goes on with lowercase letters, digits and `-`: `Acme`"
         );
         assert_eq!(
             WorkspaceName::new("Fix").unwrap_err().to_string(),

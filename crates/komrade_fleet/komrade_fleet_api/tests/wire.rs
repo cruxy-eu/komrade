@@ -4,17 +4,30 @@ use std::collections::BTreeMap;
 
 use komrade_control_api::{AnyOperation, Operation, OperationRequest};
 use komrade_fleet_api::{
-    Activity, AddMachine, AddMachineError, ChangePolling, ChangeProject, ChangeProjectError,
-    DeclareProject, DeclareProjectError, Directory, DirectoryChange, FleetOperation, Health,
-    Invitation, ListMachines, ListedMachine, Machine, Mesh, OffMesh, PairMachine, PairMachineError,
-    PairedMachine, PairingTicket, PollingChange, Project, Reach, RemoveMachine, RemoveMachineError,
-    RemoveProject, RemoveProjectError,
+    Activity, AddMachine, AddMachineError, ChangeFactory, ChangeFactoryError, ChangePolling,
+    ChangeProject, ChangeProjectError, DeclareFactory, DeclareFactoryError, DeclareProject,
+    DeclareProjectError, Directory, DirectoryChange, Factory, FleetOperation, Health, Invitation,
+    ListMachines, ListedMachine, Machine, Mesh, OffMesh, PairMachine, PairMachineError,
+    PairedMachine, PairingTicket, PollingChange, Project, Reach, RemoveFactory, RemoveFactoryError,
+    RemoveMachine, RemoveMachineError, RemoveProject, RemoveProjectError,
 };
-use komrade_kernel::{MachineName, ProjectName, Repository, RepositoryCode};
+use komrade_kernel::{FactoryName, MachineName, ProjectName, Repository, RepositoryCode};
 use serde_json::json;
 
 fn name(text: &str) -> ProjectName {
     ProjectName::new(text).expect("a project name")
+}
+
+fn factory_name(text: &str) -> FactoryName {
+    FactoryName::new(text).expect("a factory name")
+}
+
+fn factory(called: &str, aliases: &[&str]) -> Factory {
+    Factory {
+        name: factory_name(called),
+        aliases: aliases.iter().copied().map(factory_name).collect(),
+        hub: laptop(),
+    }
 }
 
 fn laptop() -> MachineName {
@@ -32,11 +45,11 @@ fn code(text: &str) -> RepositoryCode {
 fn project(called: &str, aliases: &[&str], repository: &str) -> Project {
     Project {
         name: name(called),
+        factory: factory_name("acme"),
         aliases: aliases.iter().copied().map(name).collect(),
         repositories: vec![repository.parse().expect("a repository")],
         default_repositories: vec![],
         codes: BTreeMap::new(),
-        hub: laptop(),
         directory: None,
     }
 }
@@ -51,10 +64,11 @@ fn devbox() -> PairedMachine {
 }
 
 #[test]
-fn the_directory_is_its_machines_and_its_projects() {
+fn the_directory_is_its_machines_its_factories_and_its_projects() {
     let directory = Directory {
         this_machine: laptop(),
         machines: vec![Machine { name: laptop() }],
+        factories: vec![factory("acme", &["ac"])],
         projects: vec![Project {
             default_repositories: vec!["github.com/cruxy-eu/komrade".parse().expect("one")],
             codes: BTreeMap::from([(komrade(), code("kr"))]),
@@ -74,13 +88,14 @@ fn the_directory_is_its_machines_and_its_projects() {
         json!({
             "this_machine": "laptop",
             "machines": [{ "name": "laptop" }],
+            "factories": [{ "name": "acme", "aliases": ["ac"], "hub": "laptop" }],
             "projects": [{
                 "name": "komrade",
+                "factory": "acme",
                 "aliases": ["kp"],
                 "repositories": ["github.com/cruxy-eu/komrade"],
                 "default_repositories": ["github.com/cruxy-eu/komrade"],
                 "codes": { "github.com/cruxy-eu/komrade": "kr" },
-                "hub": "laptop",
                 "directory": "/git/cruxy/komrade",
             }],
             "mesh": {
@@ -111,9 +126,9 @@ fn a_change_of_the_directory_says_which_project_it_is_about() {
             "change": "project-changed",
             "project": {
                 "name": "gmq",
+                "factory": "acme",
                 "aliases": [],
                 "repositories": ["github.com/cruxy/gaslightmq"],
-                "hub": "laptop",
             },
         })
     );
@@ -124,10 +139,33 @@ fn a_change_of_the_directory_says_which_project_it_is_about() {
 }
 
 #[test]
+fn a_change_of_the_directory_says_which_factory_it_is_about() {
+    let changed = DirectoryChange::FactoryChanged {
+        factory: factory("acme", &[]),
+    };
+    let removed = DirectoryChange::FactoryRemoved {
+        name: factory_name("acme"),
+    };
+
+    assert_eq!(
+        serde_json::to_value(&changed).expect("written"),
+        json!({
+            "change": "factory-changed",
+            "factory": { "name": "acme", "aliases": [], "hub": "laptop" },
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(&removed).expect("written"),
+        json!({ "change": "factory-removed", "name": "acme" })
+    );
+}
+
+#[test]
 fn changes_keep_the_projects_by_name() {
     let mut directory = Directory {
         this_machine: laptop(),
         machines: vec![Machine { name: laptop() }],
+        factories: vec![factory("acme", &[])],
         projects: vec![project("komrade", &[], "github.com/cruxy-eu/komrade")],
         mesh: Mesh::Local,
     };
@@ -155,6 +193,7 @@ fn the_changes_to_a_later_directory_make_it() {
     let earlier = Directory {
         this_machine: laptop(),
         machines: vec![Machine { name: laptop() }],
+        factories: vec![factory("acme", &[]), factory("home", &[])],
         projects: vec![
             project("gmq", &[], "github.com/cruxy/gaslightmq"),
             project("komrade", &[], "github.com/cruxy-eu/komrade"),
@@ -163,8 +202,12 @@ fn the_changes_to_a_later_directory_make_it() {
         mesh: Mesh::Joining,
     };
     let later = Directory {
+        factories: vec![factory("acme", &["ac"]), factory("cruxy", &[])],
         projects: vec![
-            project("beta", &[], "github.com/cruxy-eu/beta"),
+            Project {
+                factory: factory_name("cruxy"),
+                ..project("beta", &[], "github.com/cruxy-eu/beta")
+            },
             project("komrade", &["kp"], "github.com/cruxy-eu/komrade"),
             project("robin", &[], "github.com/cruxy-eu/robin"),
         ],
@@ -181,9 +224,15 @@ fn the_changes_to_a_later_directory_make_it() {
         changed.apply(change);
     }
 
-    assert_eq!(changes.len(), 4);
+    assert_eq!(changes.len(), 7);
     assert_eq!(changed, later);
     assert_eq!(later.changes_to(&later), []);
+    assert_eq!(
+        later.factory(&factory_name("ac")),
+        Some(&factory("acme", &["ac"]))
+    );
+    let of_acme: Vec<_> = later.projects_of(&factory_name("acme")).collect();
+    assert_eq!(of_acme, [&later.projects[1], &later.projects[2]]);
 }
 
 #[test]
@@ -191,6 +240,7 @@ fn the_operations_are_read_by_their_name() {
     let declared: FleetOperation = serde_json::from_value(json!({
         "operation": "declare-project",
         "name": "komrade",
+        "factory": "ac",
         "repositories": ["github.com/cruxy-eu/komrade", "git@github.com:cruxy-eu/docs.git"],
         "codes": { "github.com/cruxy-eu/komrade": "kr" },
         "directory": "/git/cruxy/komrade",
@@ -198,6 +248,7 @@ fn the_operations_are_read_by_their_name() {
     .expect("read");
     let change = ChangeProject {
         project: name("kp"),
+        factory: None,
         aliases: Some(vec![]),
         repositories: None,
         default_repositories: None,
@@ -222,6 +273,7 @@ fn the_operations_are_read_by_their_name() {
         declared,
         FleetOperation::DeclareProject(DeclareProject {
             name: name("komrade"),
+            factory: Some(factory_name("ac")),
             aliases: vec![],
             repositories: [
                 "github.com/cruxy-eu/komrade",
@@ -231,7 +283,6 @@ fn the_operations_are_read_by_their_name() {
             .into(),
             default_repositories: vec![],
             codes: BTreeMap::from([(komrade(), code("kr"))]),
-            hub: None,
             directory: Some("/git/cruxy/komrade".into()),
         })
     );
@@ -242,6 +293,15 @@ fn the_operations_are_read_by_their_name() {
     assert_eq!(
         serde_json::to_value(OperationRequest::new(&to_all)).expect("written"),
         json!({ "operation": "change-project", "project": "kp", "default_repositories": [] })
+    );
+    let moved = ChangeProject {
+        aliases: None,
+        factory: Some(factory_name("home")),
+        ..change.clone()
+    };
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&moved)).expect("written"),
+        json!({ "operation": "change-project", "project": "kp", "factory": "home" })
     );
     let coded_json = json!({
         "operation": "change-project",
@@ -255,6 +315,102 @@ fn the_operations_are_read_by_their_name() {
     assert_eq!(
         serde_json::from_value::<FleetOperation>(coded_json).expect("read"),
         FleetOperation::ChangeProject(coded)
+    );
+}
+
+#[test]
+fn the_operations_on_the_factories_are_read_by_their_name() {
+    let written = |operation: Result<serde_json::Value, _>| operation.expect("written");
+    let declare = DeclareFactory {
+        name: factory_name("acme"),
+        aliases: vec![factory_name("ac")],
+        hub: Some(laptop()),
+    };
+    let change = ChangeFactory {
+        factory: factory_name("ac"),
+        aliases: Some(vec![]),
+    };
+    let remove = RemoveFactory {
+        factory: factory_name("acme"),
+    };
+    for (request, expected, read) in [
+        (
+            written(serde_json::to_value(OperationRequest::new(&declare))),
+            json!({ "operation": "declare-factory", "name": "acme", "aliases": ["ac"], "hub": "laptop" }),
+            FleetOperation::DeclareFactory(declare),
+        ),
+        (
+            written(serde_json::to_value(OperationRequest::new(&change))),
+            json!({ "operation": "change-factory", "factory": "ac", "aliases": [] }),
+            FleetOperation::ChangeFactory(change),
+        ),
+        (
+            written(serde_json::to_value(OperationRequest::new(&remove))),
+            json!({ "operation": "remove-factory", "factory": "acme" }),
+            FleetOperation::RemoveFactory(remove),
+        ),
+    ] {
+        assert_eq!(request, expected);
+        assert_eq!(
+            serde_json::from_value::<FleetOperation>(expected).expect("read"),
+            read
+        );
+    }
+}
+
+#[test]
+fn the_errors_about_factories_say_their_case() {
+    let written = |error: Result<serde_json::Value, _>| error.expect("written");
+    let acme = || factory_name("acme");
+
+    assert_eq!(
+        [
+            written(serde_json::to_value(DeclareFactoryError::NameTaken {
+                name: factory_name("ac"),
+                factory: acme(),
+            })),
+            written(serde_json::to_value(DeclareFactoryError::UnknownHub {
+                hub: laptop(),
+            })),
+            written(serde_json::to_value(ChangeFactoryError::AliasIsName)),
+            written(serde_json::to_value(RemoveFactoryError::UnknownFactory {
+                name: acme(),
+            })),
+            written(serde_json::to_value(RemoveFactoryError::HasProjects {
+                factory: acme(),
+                projects: vec![name("kp")],
+            })),
+            written(serde_json::to_value(DeclareProjectError::NoFactory)),
+            written(serde_json::to_value(DeclareProjectError::FactoryNotNamed {
+                factories: vec![acme(), factory_name("home")],
+            })),
+            written(serde_json::to_value(DeclareProjectError::UnknownFactory {
+                name: acme(),
+            })),
+            written(serde_json::to_value(ChangeProjectError::AnotherHub {
+                project: name("kp"),
+                hub: laptop(),
+                factory: acme(),
+                factory_hub: devbox().name,
+            })),
+        ],
+        [
+            json!({ "error": "name-taken", "name": "ac", "factory": "acme" }),
+            json!({ "error": "unknown-hub", "hub": "laptop" }),
+            json!({ "error": "alias-is-name" }),
+            json!({ "error": "unknown-factory", "name": "acme" }),
+            json!({ "error": "has-projects", "factory": "acme", "projects": ["kp"] }),
+            json!({ "error": "no-factory" }),
+            json!({ "error": "factory-not-named", "factories": ["acme", "home"] }),
+            json!({ "error": "unknown-factory", "name": "acme" }),
+            json!({
+                "error": "another-hub",
+                "project": "kp",
+                "hub": "laptop",
+                "factory": "acme",
+                "factory_hub": "devbox",
+            }),
+        ]
     );
 }
 
@@ -418,6 +574,9 @@ fn the_operations_on_the_machines_and_the_polling_are_read_by_their_name() {
 #[test]
 fn the_names_of_the_operations_are_those_of_every_variant() {
     let name_of = |operation: &FleetOperation| match operation {
+        FleetOperation::DeclareFactory(_) => DeclareFactory::NAME,
+        FleetOperation::ChangeFactory(_) => ChangeFactory::NAME,
+        FleetOperation::RemoveFactory(_) => RemoveFactory::NAME,
         FleetOperation::DeclareProject(_) => DeclareProject::NAME,
         FleetOperation::ChangeProject(_) => ChangeProject::NAME,
         FleetOperation::RemoveProject(_) => RemoveProject::NAME,
@@ -428,6 +587,9 @@ fn the_names_of_the_operations_are_those_of_every_variant() {
         FleetOperation::ChangePolling(_) => ChangePolling::NAME,
     };
     let every = [
+        json!({ "operation": "declare-factory", "name": "acme" }),
+        json!({ "operation": "change-factory", "factory": "acme" }),
+        json!({ "operation": "remove-factory", "factory": "acme" }),
         json!({ "operation": "declare-project", "name": "kp" }),
         json!({ "operation": "change-project", "project": "kp" }),
         json!({ "operation": "remove-project", "project": "kp" }),

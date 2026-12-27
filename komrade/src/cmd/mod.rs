@@ -2,6 +2,7 @@ mod config;
 mod daemon;
 mod end_session;
 mod end_workspace;
+mod factory;
 mod fleet;
 mod global;
 mod init;
@@ -31,9 +32,14 @@ mod workspaces;
 
 pub use config::{ConfigViewArgs, view};
 pub use daemon::{DaemonArgs, daemon, daemon_install, daemon_uninstall};
+pub use factory::{
+    FactoryAddArgs, FactoryRmArgs, FactorySetArgs, FactoryShowArgs, factory_add, factory_list,
+    factory_rm, factory_set, factory_show,
+};
 pub use init::{InitArgs, init};
 pub use list::{ListArgs, list};
 pub use lobby::lobby;
+pub use local_daemon::SocketArgs;
 pub use machine::{
     MachineAddArgs, MachineArgs, MachineRmArgs, machine_add, machine_list, machine_pair, machine_rm,
 };

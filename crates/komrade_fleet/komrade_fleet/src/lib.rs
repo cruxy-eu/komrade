@@ -1,11 +1,13 @@
-//! The fleet directory, sans-IO: which machines exist, and which projects are declared, each with its hub.
+//! The fleet directory, sans-IO: which machines exist, and which factories are declared, each with its
+//! hub and its projects.
 //!
-//! `docs/specs/domains/fleet.md` describes the directory, and `docs/specs/domains/workspaces.md` a project.
-//! While the fleet is one machine, the directory holds this machine alone, which is the hub of every project.
+//! `docs/specs/domains/fleet.md` describes the directory, and `docs/specs/domains/workspaces.md` a factory and a
+//! project.
+//! While the fleet is one machine, the directory holds this machine alone, which is the hub of every factory.
 //!
 //! | Type | Is |
 //! |---|---|
-//! | [`FleetDirectory`] | The aggregate root: this daemon's copy of the directory, with its [`Machine`]s and [`Project`]s. |
+//! | [`FleetDirectory`] | The aggregate root: this daemon's copy of the directory, with its [`Machine`]s, its [`Factory`] entries and its [`Project`]s. |
 //! | [`Fleet`] | The state machine over it: [`Fleet::handle`] takes an [`Input`] and returns [`Output`]s. |
 //! | [`Request`], [`Answer`] | What a client asks, and what it is answered. |
 //! | [`FleetEvent`] | What happened to the directory, for the composition root to route. |
@@ -22,23 +24,34 @@
 //! use komrade_fleet::{
 //!     Answer, ProjectDir, Fleet, Input, NamedRepositories, Output, Request, RequestId,
 //! };
-//! use komrade_kernel::{ProjectName, MachineName};
+//! use komrade_kernel::{FactoryName, MachineName, ProjectName};
 //!
 //! let laptop = MachineName::new("laptop").expect("a machine name");
 //! let root = ProjectDir::new("/srv/projects").expect("a directory");
 //! let kp = ProjectDir::new("/git/kp").expect("a directory");
 //! let (mut fleet, _) = Fleet::founded(laptop, root);
-//! let id = RequestId::new(1);
 //!
+//! let acme = RequestId::new(1);
+//! fleet.handle(Input::Asked {
+//!     id: acme,
+//!     request: Request::DeclareFactory {
+//!         name: FactoryName::new("acme").expect("a factory name"),
+//!         aliases: BTreeSet::new(),
+//!         hub: None,
+//!     },
+//! });
+//! fleet.handle(Input::Saved { id: acme, saved: Ok(()) });
+//!
+//! let id = RequestId::new(2);
 //! let asked = fleet.handle(Input::Asked {
 //!     id,
 //!     request: Request::DeclareProject {
 //!         name: ProjectName::new("kp").expect("a project name"),
+//!         factory: Some(FactoryName::new("acme").expect("a factory name")),
 //!         aliases: BTreeSet::new(),
 //!         repositories: NamedRepositories::default(),
 //!         default_repositories: NamedRepositories::default(),
 //!         codes: BTreeMap::new(),
-//!         hub: None,
 //!         directory: Some(kp.clone()),
 //!     },
 //! });
@@ -59,6 +72,7 @@
 
 mod contracts;
 mod directory;
+mod factory;
 mod fleet;
 mod health;
 #[cfg(feature = "memory")]
@@ -74,6 +88,10 @@ pub use contracts::{
 pub use directory::{
     ChangeProjectError, DeclareProjectError, FleetDirectory, FleetDirectoryError, Machine, Project,
     ProjectChange, ProjectError, RemoveProjectError,
+};
+pub use factory::{
+    ChangeFactoryError, DeclareFactoryError, Factory, FactoryChange, FactoryError,
+    RemoveFactoryError,
 };
 pub use fleet::{Answer, Fleet, FleetEvent, Input, Output, Request, RequestId};
 pub use health::{Activity, DaemonHealth, Health, PollingChange};

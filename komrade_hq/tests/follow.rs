@@ -13,7 +13,7 @@ use komrade_control_server::{
     ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, Publisher, Reply,
     SnapshotResult,
 };
-use komrade_fleet_client::{Directory, DirectoryChange, Fleet, Mesh, Project};
+use komrade_fleet_client::{Directory, DirectoryChange, Factory, Fleet, Mesh, Project};
 use komrade_hq::follow::{self, Arrived, Effects, FollowConfiguration};
 use komrade_hq::hq::{Command, Hq, Input, View};
 use komrade_hq_change::{ChangeView, FetchFailure};
@@ -868,16 +868,21 @@ impl FeatureServer for OneProject {
     async fn snapshot(&self) -> SnapshotResult<Directory> {
         let project = Project {
             name: "gadgets".parse().unwrap(),
+            factory: "acme".parse().unwrap(),
             aliases: Vec::new(),
             repositories: vec![widgets()],
             default_repositories: Vec::new(),
             codes: BTreeMap::new(),
-            hub: "here".parse().unwrap(),
             directory: Some("/work/gadgets".into()),
         };
         Ok(first_snapshot(Directory {
             this_machine: "here".parse().unwrap(),
             machines: Vec::new(),
+            factories: vec![Factory {
+                name: "acme".parse().unwrap(),
+                aliases: Vec::new(),
+                hub: "here".parse().unwrap(),
+            }],
             projects: vec![project],
             mesh: Mesh::Local,
         }))

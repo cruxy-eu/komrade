@@ -252,7 +252,6 @@ Its row then lists `komrade_kernel`, which holds the address.
 ### Fleet
 
 In `crates/komrade_fleet/`.
-The code has no factory with projects until [step P2](../plan.md#p2-a-factory-has-projects): these tables say the target.
 See [the fleet](../domains/fleet.md) and [the daemon, tmux and the mesh](fleet.md).
 
 | Crate | Holds | Depends on |

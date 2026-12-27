@@ -23,12 +23,12 @@ pub enum StartView {
 }
 
 /// What a project is, and how I make one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoProjectView {
     pub is: &'static str,
     pub keeps: &'static str,
     /// The command that makes one, which I can copy.
-    pub command: &'static str,
+    pub command: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,6 +161,8 @@ pub struct MenuView {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MenuLine {
+    /// What stands above it: the factory of the projects from here on.
+    pub heading: Option<String>,
     pub symbol: Option<Symbol>,
     pub label: String,
     pub hint: String,
@@ -207,10 +209,10 @@ pub(crate) fn of(dialog: &Dialog, places: Option<&Places>) -> StartView {
             (Some(reason), _) => StartView::Unavailable {
                 reason: words::sentence(reason),
             },
-            (None, Some(_)) => StartView::NoProject(NoProjectView {
+            (None, Some(places)) => StartView::NoProject(NoProjectView {
                 is: words::PROJECT_IS,
                 keeps: words::PROJECT_KEEPS,
-                command: words::MAKE_A_PROJECT,
+                command: words::make_a_project(&places.factories),
             }),
             (None, None) => StartView::Reading,
         };
