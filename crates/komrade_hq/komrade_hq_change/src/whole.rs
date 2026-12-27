@@ -8,22 +8,26 @@
 use std::ops::Range;
 use std::sync::Arc;
 
+use komrade_hq_shell::ChangeRef;
 use komrade_review_diff::Layout;
 
-use crate::files::ReadFiles;
+use crate::files::{ListedFile, ReadFiles};
+use crate::selection::{Side, line_from};
 use crate::view::{self, DiffKey, DiffView, FileHead, Fold};
 
 /// The diff of every file of a change, one after the other, each under its head.
 ///
 /// Each file takes its head, then its lines or a note that says why they are not shown, then a gap before the
 /// next file. Every row is as high as every other.
-/// In a workspace of several repositories the files of each change are together, and each change after the first has a
-/// row for its own head: the head of the change I am at stays above the code.
+/// In a workspace of several repositories the files of each change are together, under a row for the head of that change.
+/// The head of the change I am at stands above the code too, and that one may be further down than the top.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WholeDiff {
     /// What tells this layout of the change from any other that the same state worked out.
     key: DiffKey,
     files: Arc<ReadFiles>,
+    /// The changes whose files these are, one after the other.
+    changes: Arc<[ChangeRef]>,
     layout: Layout,
     /// Whether the lines of each listed file are shown.
     folds: Arc<[Fold]>,
@@ -33,16 +37,25 @@ pub struct WholeDiff {
     starts: Arc<[usize]>,
     /// Which block each listed file is.
     of_files: Arc<[usize]>,
-    /// The listed file I am at. A change with no file has none.
-    at: Option<usize>,
+    /// Where I am. A row whose one change has no file has nowhere to be.
+    at: Option<Place>,
     /// Where the code scrolls to.
     jump: Jump,
+}
+
+/// Where I can be in the whole diff.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// At the listed file here among the listed files.
+    File(usize),
+    /// At a change that has no files to show, by where it is among the changes.
+    NoFiles(usize),
 }
 
 /// What stands between two others in the whole diff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Block {
-    /// The head of a change after the first, by where it is among the changes.
+    /// The head of a change of several, by where it is among the changes.
     Change(usize),
     /// Why a change has no files to show.
     NoFiles(usize),
@@ -118,6 +131,7 @@ impl WholeDiff {
     /// The diff of every file of `files` in `layout`, each shown or not as `folds` says, at `at`.
     pub(crate) fn new(
         files: Arc<ReadFiles>,
+        changes: Arc<[ChangeRef]>,
         layout: Layout,
         folds: Arc<[Fold]>,
         at: At,
@@ -127,7 +141,7 @@ impl WholeDiff {
         let mut blocks = Vec::with_capacity(files.count());
         for change in 0..files.changes() {
             let listed = files.of_change(change);
-            blocks.extend((change > 0).then_some(Block::Change(change)));
+            blocks.extend((files.changes() > 1).then_some(Block::Change(change)));
             // The one change of a row that has no files is not shown as every file.
             blocks.extend(
                 (listed.is_empty() && files.changes() > 1).then_some(Block::NoFiles(change)),
@@ -152,6 +166,7 @@ impl WholeDiff {
         let mut whole = Self {
             key,
             files,
+            changes,
             layout,
             folds,
             blocks: blocks.into(),
@@ -162,17 +177,25 @@ impl WholeDiff {
         };
         let row = match at {
             At::File(file) => {
-                whole.at = Some(file);
+                whole.at = Some(Place::File(file));
                 whole.first_row(file)
             }
             At::Change(change) => {
-                let listed = whole.files.of_change(change);
-                whole.at = listed.clone().next();
+                whole.at = whole.start_of(change);
                 whole.first_row_of_the_change(change)
             }
         };
         whole.jump.row = row.unwrap_or_default();
         whole
+    }
+
+    /// Where I am at the start of the change `change`.
+    fn start_of(&self, change: usize) -> Option<Place> {
+        let first = self.files.of_change(change).next();
+        let without = self.blocks.contains(&Block::NoFiles(change));
+        first
+            .map(Place::File)
+            .or(without.then_some(Place::NoFiles(change)))
     }
 
     /// The row that the change `change` starts at, after its head: what is at the top of the code is named above it.
@@ -203,8 +226,21 @@ impl WholeDiff {
         self.layout
     }
 
+    /// The changes whose files it has, one after the other.
+    pub fn changes(&self) -> &[ChangeRef] {
+        &self.changes
+    }
+
     /// Where the file I am at is among the listed files. A change with no file has none.
     pub fn at(&self) -> Option<usize> {
+        match self.at? {
+            Place::File(file) => Some(file),
+            Place::NoFiles(_) => None,
+        }
+    }
+
+    /// Where I am in it.
+    pub fn place(&self) -> Option<Place> {
         self.at
     }
 
@@ -264,22 +300,139 @@ impl WholeDiff {
         }
     }
 
-    /// The change that is in view when `row` is at the top of the code, by its place in the workspace.
-    pub fn change_at(&self, row: usize) -> Option<usize> {
-        Some(match self.blocks[self.block_of(row)?] {
-            Block::Change(change) | Block::NoFiles(change) => change,
-            Block::File(file) => self.files.change_of(file),
-        })
+    /// Where I am while the code shows `rows`: at what its top row is of, and at the last of all when I scrolled to the
+    /// end of the code, where what is short never comes to the top.
+    pub fn in_view(&self, rows: Range<usize>) -> Option<Place> {
+        let is_at_the_end = rows.start > 0 && rows.end >= self.rows();
+        let block = if is_at_the_end {
+            self.blocks.len().checked_sub(1)?
+        } else {
+            self.block_of(rows.start)?
+        };
+        match self.blocks[block] {
+            Block::Change(change) | Block::NoFiles(change) => self.start_of(change),
+            Block::File(file) => Some(Place::File(file)),
+        }
     }
 
-    /// The file that is in view when `row` is at the top of the code: the one it is of, or the first one of the change
-    /// whose head it is.
-    pub fn in_view_at(&self, row: usize) -> Option<usize> {
-        match self.row(row)? {
-            WholeRow::File { file, .. } => Some(file),
-            WholeRow::Change { change } => self.files.of_change(change).next(),
-            WholeRow::NoFiles { .. } | WholeRow::Gap => None,
+    /// The changes that have files and that `rows` show the whole of, from the head of their first file to the end of
+    /// their last, by where each is among the changes.
+    pub fn whole_in(&self, rows: Range<usize>) -> Vec<usize> {
+        let is_whole = |change: &usize| {
+            let files = self.files.of_change(*change);
+            let (Some(first), Some(last)) = (files.clone().next(), files.last()) else {
+                return false;
+            };
+            let gap = self.starts[self.of_files[last] + 1] - 1;
+            self.first_row(first).is_some_and(|row| row >= rows.start) && gap <= rows.end
+        };
+        (0..self.files.changes()).filter(is_whole).collect()
+    }
+
+    /// The row that shows now what the row `row` of `before` showed. When that is another file than it was, it is the
+    /// nearest line of it, by what a line has on `side`; when the file is gone, the head of the next one that its change
+    /// still has, or of the one before it; and when the change is gone, the start of the next one, or the end.
+    pub fn row_from(&self, before: &Self, row: usize, side: Side) -> usize {
+        let last = self.rows().saturating_sub(1);
+        let Some(block) = before.block_of(row) else {
+            return last;
+        };
+        let within = row - before.starts[block];
+        let was_in = match before.blocks[block] {
+            Block::Change(change) | Block::NoFiles(change) => change,
+            Block::File(file) => before.files.change_of(file),
+        };
+        let mut later = before.changes[was_in..].iter();
+        let still_there =
+            later.find_map(|change| self.changes.iter().position(|now| now == change));
+        let Some(change) = still_there else {
+            return last;
+        };
+        let start = || self.first_row_of_the_change(change).unwrap_or(last);
+        if self.changes[change] != before.changes[was_in] {
+            return start();
         }
+        let file = match before.blocks[block] {
+            Block::Change(_) => {
+                let head = Block::Change(change);
+                let head = self.blocks.iter().position(|block| *block == head);
+                return head.map_or_else(start, |head| self.starts[head]);
+            }
+            Block::NoFiles(_) if self.blocks.contains(&Block::NoFiles(change)) => {
+                return start() + within;
+            }
+            Block::NoFiles(_) => return start(),
+            Block::File(file) => file,
+        };
+        let Some(now) = self.files.nearest_in(change, &before.files, file) else {
+            return start();
+        };
+        let head = self.starts[self.of_files[now]];
+        let gap = self.starts[self.of_files[now] + 1] - 1;
+        if !self.is_the_file_of(now, before, file) {
+            return head;
+        }
+        match before.row(row).and_then(WholeRow::part) {
+            Some(Part::Line(at)) => self
+                .line_from(now, before, file, at, side)
+                .map_or(head + 1, |line| head + 1 + line),
+            Some(Part::Note) => head + 1,
+            Some(Part::Gap) => gap,
+            Some(Part::Head) | None => head,
+        }
+    }
+
+    /// Whether the file that `row` of `before` is of is still there. A row that is of no file is of nothing that can go.
+    pub(crate) fn has_the_file_of(&self, before: &Self, row: usize) -> bool {
+        let Some(file) = before.row(row).and_then(WholeRow::file) else {
+            return true;
+        };
+        let change = &before.changes[before.files.change_of(file)];
+        let now = self.changes.iter().position(|now| now == change);
+        let path = |listed: ListedFile<'_>| listed.view.path_in_repository.clone();
+        let path = before.files.file(file).map(path);
+        now.zip(path)
+            .is_some_and(|(change, path)| self.files.position_in(change, &path).is_some())
+    }
+
+    /// Whether the listed file `now` has the path that `file` has in `before`. Both are of the same change.
+    fn is_the_file_of(&self, now: usize, before: &Self, file: usize) -> bool {
+        let path = |whole: &Self, at| {
+            let listed = whole.files.file(at)?;
+            Some(listed.view.path_in_repository.clone())
+        };
+        path(self, now) == path(before, file)
+    }
+
+    /// Where the line `at` of the listed file `file` of `before` is among the lines of `now`, the same file.
+    fn line_from(
+        &self,
+        now: usize,
+        before: &Self,
+        file: usize,
+        at: usize,
+        side: Side,
+    ) -> Option<usize> {
+        if !shows_lines(&self.files, now, self.layout, self.folds[now]) {
+            return None;
+        }
+        if self.layout == before.layout && self.has_the_patch_of(now, before, file) {
+            return Some(at);
+        }
+        line_from(&before.lay_out(file)?, &self.lay_out(now)?, at, side)
+    }
+
+    /// Whether the change does to the listed file `now` what `before` says it does to `file`.
+    fn has_the_patch_of(&self, now: usize, before: &Self, file: usize) -> bool {
+        match (self.files.file(now), before.files.file(file)) {
+            (Some(now), Some(before)) => now.patch == before.patch,
+            _ => false,
+        }
+    }
+
+    /// Whether each row of it is what the same row of `other` is.
+    pub(crate) fn has_the_rows_of(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.starts, &other.starts)
     }
 
     /// The head of the listed file `file`.
@@ -308,8 +461,8 @@ impl WholeDiff {
         Arc::ptr_eq(&self.files, &other.files) && self.layout == other.layout
     }
 
-    /// I am at the listed file `at` now.
-    pub(crate) fn set_at(&mut self, at: usize) {
+    /// I am at `at` now.
+    pub(crate) fn set_at(&mut self, at: Place) {
         self.at = Some(at);
     }
 
@@ -318,15 +471,18 @@ impl WholeDiff {
         self.jump = Jump {
             key: jumps,
             row: self
-                .at
+                .at()
                 .and_then(|at| self.first_row(at))
                 .unwrap_or_default(),
         };
     }
 
-    /// Keeps the jump of `before`, so the code does not scroll.
+    /// Keeps the jump of `before`, at the row that shows now what it went to, so the code stays at what it shows.
     pub(crate) fn keep_the_jump_of(&mut self, before: &Self) {
-        self.jump = before.jump;
+        self.jump = Jump {
+            key: before.jump.key,
+            row: self.row_from(before, before.jump.row, Side::New),
+        };
     }
 }
 

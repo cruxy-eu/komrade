@@ -39,9 +39,11 @@ komrade is built on it until he says otherwise, and [the open questions](../open
 | **Files** | The [files](#the-files-at-the-side) of the open workspace. |
 
 - **There is no strip, no title bar with text and no line of hints.**
-  What the strip said is on the card, and the number, the title and the checks of a pull request are at the top of Changes.
+  The card says what a workspace holds, and the number, the title and the checks of a pull request are at the top of [Changes](#changes), with who opened it when I did not and the branch it merges into when that is no default branch.
+  Why a pull request concerns me is said nowhere.
 - **Keys are named in the palette, in menus, in tooltips and behind `?`**, and nowhere else on the screen.
 - **The list and the files hide**, each with a key and a button, and the main area takes their room.
+- **In a narrow window the sides give way before the main area does**: first the files and then the list, down to a width in which a name can still be read.
 - **The list is as wide as I drag it.**
   Text in it is cut off when it is narrow, and never wrapped.
 
@@ -354,10 +356,13 @@ A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject
 ## Changes
 
 Changes is the diff of the open workspace, for each branch of its stack in each repository.
-Its head names the pull request, its number, its title and its checks, or the branch and what it is compared with, and has the switch between one column and two.
+Its head names the pull request, its number with the code of its repository as on the card (`w#1695`), its title and its checks, or the branch and what it is compared with, and has the switch between one column and two.
+Quietly behind the title it says who opened the pull request when I did not, and the branch it merges into unless that is `main` or `master`: review does not say which branch is the default one.
 
 - **A workspace of several repositories shows them one after the other**, each under a head of its own, and `E` goes to the next one.
-  The head above the code is the one of the repository at its top, and a repository that has no files to show says why.
+  The head above the code is the one of the repository I am at, and a repository that has no files to show says why.
+  I am at the one at the top of the code, and at the last one once I scrolled to the end, where a short one never comes to the top.
+  A repository that names no branch has no diff, and the others are shown without it.
   With one file at a time, that head is the one of the repository of that file.
 - **The card and Changes are at the same repository.**
   Its line on the card is marked as I scroll into it, or choose a file of it.
@@ -366,7 +371,8 @@ Its head names the pull request, its number, its title and its checks, or the br
 - *Assumed*: **a change is marked read once Changes is in sight**: when I open its workspace with that tab in front, or open the tab, and the [setting](#settings) says so.
   Working in a session of the workspace reads nothing.
   Until [A7](../plan.md#a7-the-terminal-in-hq) Changes is always in sight, so selecting a card reads its change.
-  Of several repositories, the one I am at is read, and each other one when I come to it.
+  Of several repositories, the one I am at is read, and each other one when I come to it, or when the whole of what it changes is in sight at once.
+  A repository that joins the workspace or leaves it changes nothing of that: the workspace that I chose stays chosen, and a repository that is selected by itself is not read.
   The app sends `mark-read` with the commit of the head it follows the change with, or of the one head the change has.
 - **What is in the diff**, how it scrolls and how it is copied is in [files](#files).
 
@@ -523,7 +529,7 @@ I come to a file by choosing it in the tree, or by scrolling to it.
   Within a folder, its folders and files are in the order the patch first names each.
   *Assumed*: once the tree also has [files that no patch names](../plan.md#h7-every-file-at-the-side), folders come first and then files, each by name.
 - **A folder collapses and expands** with a click on its row, and `⇧X` collapses the folder of the file I am at, or expands the collapsed folder that holds it.
-  A collapsed folder stays as I left it while I look at other changes, and is not kept when the app quits.
+  A collapsed folder stays as I left it while I look at other changes and when another repository joins the workspace, and is not kept when the app quits.
   The file I am at in a collapsed folder marks that folder.
 - **The tree follows the file I am at**: scrolling through every file expands the folders that hold the file it comes to, and the tree scrolls it into sight.
   A folder row shows no mark: its files have theirs.
@@ -533,7 +539,7 @@ I come to a file by choosing it in the tree, or by scrolling to it.
   A collapsed file shows its header, with what it gains and loses, and none of its lines.
   `X` shows its lines, and so does a click where they would be; `X` again hides them.
 - **Any file can be collapsed**, with the same key.
-  A file stays as I left it while I look at other files and other changes, and when its change moves on.
+  A file stays as I left it while I look at other files and other changes, when its change moves on, and when another repository joins the workspace.
   It is not kept when the app quits.
 - **A tool wrote a file when its path says so.**
   The rule is data of `komrade_hq_change`, `GENERATED`: the name of a lockfile in any folder, such as `Cargo.lock`, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml` and `go.sum`, and the end of a name that a tool emits, such as `.min.js`, `.js.map` and `.pb.go`.
@@ -557,7 +563,8 @@ I come to a file by choosing it in the tree, or by scrolling to it.
   In two columns a selection stays on the side it started on, old or new, as on a forge, and `⌘A` selects the new side.
   Among every file a selection runs over as many files as I drag it over, and their heads and the notes of collapsed files add nothing.
   The selection is the state's: from a row and a column to another, so a row scrolled out of sight stays selected and is copied, and scrolling sideways or zooming keeps it.
-  Anything that lays the code out anew ends it: another file alone, another layout, a file collapsed or expanded.
+  Anything that lays the code out another way ends it: another file alone, another layout, a file collapsed or expanded.
+  A push does not: the selection stays on its lines, or on the nearest ones when its file is another one now, and ends when its file is gone.
   It is drawn behind the code in the token `selected_code`.
   `--select 3:4..12:10`, or `old:3:4..12:10` in two columns, selects the code before the window is drawn into an image.
 - **The window does no more work than what I look at asks for.**
@@ -577,7 +584,10 @@ The choice is a [setting](#settings), kept in `hq.toml`.
   A click on a head shows its lines or hides them.
 - **A file that shows no lines says why** in one line under its head: it is collapsed, it is no text, or no line of it changed.
   A lockfile or a generated file starts collapsed here too, and `X` or a click shows its lines.
-- **A click in the tree scrolls to the head of a file**, and the tree follows the file at the top as I scroll.
+- **The code stays where I read it when a change moves on**, mine or that of another repository.
+  The line at the top stays at the top, or the nearest one when its file is another one now; when the file is gone, the next file of its change comes there.
+  The files at the head before stay until the commits of the new one are there.
+- **A click in the tree scrolls to the head of a file**, and the tree follows the file at the top as I scroll, or the last file once I am at the end.
   `X` shows or hides the lines of the file at the top, and the code scrolls to its head; a click on a head further down leaves the scroll where it is.
 - **Unified and split both work**, and so does split when the code is wide enough.
 - **It stays smooth on a pull request of 1,000 files and 100,000 changed lines.**
@@ -728,6 +738,7 @@ The bindings are fixed in the first version.
 - **A key is the character that it types**, wherever a keyboard has it: `\` is behind `⌥` on a French and a German one, and so are `⌘[` and `⌘]`.
   A digit with `⌘` is the key at its place in the row of digits, also where that row types the digits with `⇧`.
 - **A key that I hold goes on only when its command goes one further**, as `J`, `⌘]` and `↓` do.
+  `↵` never does, wherever the keys are.
   Any other command runs once, and the key does nothing more until I press it again.
 - *Assumed*: **`G` waits a little more than a second for the `I` after it.**
 - **`T` does not open my terminal any more**, from [step A7](../plan.md#a7-the-terminal-in-hq) on.

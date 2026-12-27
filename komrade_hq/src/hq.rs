@@ -5,6 +5,8 @@
 //! says happened to the inputs of the others, in [`route`].
 //! It decides nothing else: what a feature does with an input is the feature's.
 
+use std::collections::BTreeMap;
+
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMessage, ChangeState, ChangeView,
     FileTree, Subject, UnseenLines,
@@ -170,24 +172,25 @@ pub enum Routed {
 pub fn route(event: Event) -> Vec<Routed> {
     match event {
         Event::Inbox(InboxEvent::Selected(selected)) => {
-            let looked = match &selected {
-                Some(row) if row.change.is_some() => row.changes.clone(),
-                Some(_) | None => Vec::new(),
-            };
             let by = selected.as_ref().map_or(SelectedBy::Itself, |row| row.by);
-            let subject = match selected {
-                None => Subject::Nothing,
-                Some(selected) => match selected.change {
-                    Some(change) => Subject::Changes {
+            let (subject, codes) = match selected {
+                None => (Subject::Nothing, BTreeMap::new()),
+                Some(selected) if selected.changes.is_empty() => {
+                    (Subject::Row { row: selected.row }, BTreeMap::new())
+                }
+                Some(selected) => {
+                    let subject = Subject::Changes {
                         row: selected.tile,
                         changes: selected.changes,
-                        at: change,
-                    },
-                    None => Subject::Row { row: selected.row },
-                },
+                        at: selected.change,
+                    };
+                    (subject, selected.codes)
+                }
             };
+            let looked = subject.changes().to_vec();
             // The change shows what it holds of the row, and the window looks at each change of its tile.
             vec![
+                Routed::Change(ChangeInput::Coded(codes)),
                 Routed::Change(ChangeInput::Show { subject, by }),
                 Routed::Shell(ShellInput::Looked(looked)),
             ]

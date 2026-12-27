@@ -59,7 +59,8 @@ pub(super) fn head(
         )
 }
 
-/// What names a change: the number, the title and the checks of its pull request, or its branch and what that is
+/// What names a change: the number, the title and the checks of its pull request, with who opened it when I did not and
+/// what it merges into when that is no default branch, or its branch and what that is
 /// compared with. In a workspace of several repositories its repository comes first.
 pub(super) fn named(head: &ChangeHead, theme: &Theme) -> Div {
     let quiet = |words: String| div().flex_none().text_color(theme.muted).child(words);
@@ -81,10 +82,13 @@ pub(super) fn named(head: &ChangeHead, theme: &Theme) -> Div {
             number,
             title,
             draft,
+            author,
+            base,
             checks,
         } => row
-            .child(quiet(format!("#{number}")))
+            .child(quiet(words::reference(head.code.as_ref(), *number)))
             .child(strong(title.clone()))
+            .children(words::by_whom_and_into(author.as_deref(), base.as_deref()).map(quiet))
             .children(draft.then(|| quiet("draft".to_owned())))
             .children(checks.map(|checks| {
                 let (icon, colour) = match checks {

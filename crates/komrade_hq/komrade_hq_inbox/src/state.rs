@@ -1,6 +1,6 @@
 //! The state of the list: what review and the sessions said, where the selection is, and what is listed.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use chrono::TimeDelta;
 use komrade_control_api::{Revision, RunId, StreamMessage};
@@ -8,7 +8,7 @@ use komrade_hq_shell::{
     ChangeRef, Focus, Offer, Page, RowId, SelectedBy, Timestamp, Toast, ToastSubject, UnreadCounts,
     offered,
 };
-use komrade_kernel::SessionId;
+use komrade_kernel::{Repository, RepositoryCode, SessionId};
 use komrade_review_api::{Inbox, InboxChange};
 use komrade_sessions_api::{SessionList, SessionListChange};
 
@@ -155,6 +155,8 @@ pub struct SelectedRow {
     /// The change it names, when a branch is attached to it: the repository and the branch, as review states them.
     /// What review knows of that change, its pull request among it, is what the stream of the change says.
     pub change: Option<ChangeRef>,
+    /// The code of each repository of the tile that has one, as its pull request says it.
+    pub codes: BTreeMap<Repository, RepositoryCode>,
     pub by: SelectedBy,
 }
 
@@ -293,9 +295,10 @@ impl InboxState {
         self.leave_a_heading_that_is_gone();
         let (view, mut selected) = view::of(self);
         self.view = view;
+        // The selected row names another change, to which I did not go. What becomes of the others changes nothing.
         if let (Some(now), Some(before)) = (&mut selected, &self.said)
-            && now.tile == before.tile
-            && now.changes != before.changes
+            && now.row == before.row
+            && now.change != before.change
         {
             self.selected_by = SelectedBy::Itself;
             now.by = SelectedBy::Itself;

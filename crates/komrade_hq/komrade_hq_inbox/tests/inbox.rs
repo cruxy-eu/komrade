@@ -1,5 +1,7 @@
 //! The list as state, driven as the app drives it: inputs in, the view and the events out.
 
+use std::collections::BTreeMap;
+
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_inbox::{
     AdoptionOutcome, COMMANDS, ChangedIn, ChecksMark, DisplayOptions, Dot, Empty, FIELD_KEYS,
@@ -143,6 +145,7 @@ fn selected_row(row: &str, by: SelectedBy) -> InboxEvent {
         tile: RowId::new(row),
         changes: Vec::new(),
         change: None,
+        codes: BTreeMap::new(),
         by,
     }))
 }
@@ -1356,6 +1359,7 @@ fn the_selection_that_moves_is_said_once_with_the_change_that_its_row_names() {
             tile: RowId::new(LOGIN),
             changes: vec![change_ref("feat/login")],
             change: Some(change_ref("feat/login")),
+            codes: BTreeMap::new(),
             by: SelectedBy::Me,
         }))
     };
@@ -1407,6 +1411,7 @@ fn a_selected_row_that_comes_to_name_a_change_is_said_again_and_so_is_a_selectio
             tile: RowId::new(SCRATCH),
             changes: vec![change_ref("feat/scratch")],
             change: Some(change_ref("feat/scratch")),
+            codes: BTreeMap::new(),
             by: SelectedBy::Itself,
         }))]
     );
@@ -1667,6 +1672,7 @@ fn display_options_show_only_the_items_with_a_pull_request_and_say_what_changed(
                 tile: RowId::new("has one under it"),
                 changes: Vec::new(),
                 change: None,
+                codes: BTreeMap::new(),
                 by: SelectedBy::Itself,
             })),
         ]
@@ -2639,6 +2645,7 @@ fn a_selected_repository_is_said_with_its_tile_and_every_change_of_it() {
         tile: RowId::new("links"),
         changes: vec![change_of_links("gizmos"), change_of_links("widgets")],
         change: Some(change_of_links("widgets")),
+        codes: BTreeMap::new(),
         by: SelectedBy::Me,
     };
     assert!(
@@ -3033,6 +3040,7 @@ fn selected_as_adopted() -> [InboxEvent; 2] {
         tile: RowId::new(FIX_RETRY),
         changes: vec![change_ref("fix/retry")],
         change: Some(change_ref("fix/retry")),
+        codes: BTreeMap::new(),
         by: SelectedBy::Itself,
     };
     [
@@ -3244,4 +3252,76 @@ fn a_refusal_stays_when_its_factory_is_removed() {
         !events.contains(&InboxEvent::Unsay(toast.about)),
         "{events:?}"
     );
+}
+
+#[test]
+fn a_repository_that_joins_or_that_names_no_branch_changes_nothing_of_what_i_chose() {
+    let mut inbox = with_links(vec![repository_of_links("widgets", Some(21), NEW)]);
+    command(&mut inbox, select("before"));
+    command(&mut inbox, select(WIDGETS_OF_LINKS));
+    let mut stated = |revision, repositories: Vec<Row>| {
+        let rows = vec![aged("before", 1, READ), links(repositories)];
+        let group = group("factory:platform", "platform", rows);
+        let events = inbox.handle(
+            InboxInput::Review(group_changed(revision, group)),
+            morning(),
+        );
+        events.into_iter().find_map(|event| match event {
+            InboxEvent::Selected(selected) => selected,
+            _ => None,
+        })
+    };
+
+    let joined = stated(
+        SECOND_REVISION,
+        vec![
+            repository_of_links("gizmos", Some(20), NEW),
+            repository_of_links("widgets", Some(21), NEW),
+        ],
+    );
+    let joined = joined.expect("the row has another change");
+    assert_eq!(joined.row, RowId::new(WIDGETS_OF_LINKS));
+    assert_eq!((joined.changes.len(), joined.by), (2, SelectedBy::Me));
+
+    let without_its_branch = Row {
+        attachments: Vec::new(),
+        ..repository_of_links("widgets", None, None)
+    };
+    let selected = stated(
+        THIRD_REVISION,
+        vec![
+            repository_of_links("gizmos", Some(20), NEW),
+            without_its_branch,
+        ],
+    );
+    let selected = selected.expect("the row names no change");
+    assert_eq!(selected.change, None);
+    assert_eq!(selected.changes, [change_of_links("gizmos")]);
+}
+
+#[test]
+fn a_selected_row_says_the_code_of_each_of_its_repositories() {
+    let with_a_code = |name: &str, number: u64, code: &str| {
+        let mut row = repository_of_links(name, Some(number), READ);
+        for attachment in &mut row.attachments {
+            if let Attachment::PullRequest(pull_request) = attachment {
+                pull_request.code = Some(code.parse().unwrap());
+            }
+        }
+        row
+    };
+    let mut inbox = with_links(vec![
+        with_a_code("gizmos", 20, "g"),
+        repository_of_links("widgets", Some(21), READ),
+    ]);
+
+    let events = command(&mut inbox, select(WIDGETS_OF_LINKS));
+
+    let codes = events.into_iter().find_map(|event| match event {
+        InboxEvent::Selected(selected) => selected.map(|it| it.codes),
+        _ => None,
+    });
+    let repository = change_of_links("gizmos").repository;
+    let expected = BTreeMap::from([(repository, "g".parse().unwrap())]);
+    assert_eq!(codes, Some(expected));
 }

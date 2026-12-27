@@ -1,5 +1,7 @@
 //! The app as one state: what one feature says reaches the others, as the window drives it.
 
+use std::collections::BTreeMap;
+
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq::hq::{Command, Effect, Event, Hq, Input, Pressed, Routed, fixtures, route};
 use komrade_hq::recent::RecentlyOpened;
@@ -100,17 +102,20 @@ fn its_change() -> ChangeRef {
 #[test]
 fn the_selection_of_the_inbox_is_the_row_that_the_change_shows_and_the_change_that_the_window_looks_at()
  {
+    let codes = || BTreeMap::from([(its_change().repository, "w".parse().unwrap())]);
     let selected = |change: Option<ChangeRef>| {
         Event::Inbox(InboxEvent::Selected(Some(SelectedRow {
             row: login(),
             tile: login(),
             changes: change.iter().cloned().collect(),
             change,
+            codes: codes(),
             by: SelectedBy::Me,
         })))
     };
-    let shown = |subject, by, looked| {
+    let shown = |codes, subject, by, looked| {
         vec![
+            Routed::Change(ChangeInput::Coded(codes)),
             Routed::Change(ChangeInput::Show { subject, by }),
             Routed::Shell(ShellInput::Looked(looked)),
         ]
@@ -119,6 +124,7 @@ fn the_selection_of_the_inbox_is_the_row_that_the_change_shows_and_the_change_th
     assert_eq!(
         route(selected(Some(its_change()))),
         shown(
+            codes(),
             Subject::one(login(), its_change()),
             SelectedBy::Me,
             vec![its_change()]
@@ -126,11 +132,39 @@ fn the_selection_of_the_inbox_is_the_row_that_the_change_shows_and_the_change_th
     );
     assert_eq!(
         route(selected(None)),
-        shown(Subject::Row { row: login() }, SelectedBy::Me, Vec::new())
+        shown(
+            BTreeMap::new(),
+            Subject::Row { row: login() },
+            SelectedBy::Me,
+            Vec::new()
+        )
     );
     assert_eq!(
         route(Event::Inbox(InboxEvent::Selected(None))),
-        shown(Subject::Nothing, SelectedBy::Itself, Vec::new())
+        shown(
+            BTreeMap::new(),
+            Subject::Nothing,
+            SelectedBy::Itself,
+            Vec::new()
+        )
+    );
+    // One repository of a workspace names no branch: what the others change is shown and followed.
+    let without_a_branch = Event::Inbox(InboxEvent::Selected(Some(SelectedRow {
+        row: login(),
+        tile: login(),
+        changes: vec![its_change()],
+        change: None,
+        codes: codes(),
+        by: SelectedBy::Me,
+    })));
+    let the_others = Subject::Changes {
+        row: login(),
+        changes: vec![its_change()],
+        at: None,
+    };
+    assert_eq!(
+        route(without_a_branch),
+        shown(codes(), the_others, SelectedBy::Me, vec![its_change()])
     );
 }
 

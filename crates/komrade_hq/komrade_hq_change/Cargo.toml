@@ -18,6 +18,7 @@ ui = ["dep:gpui", "dep:gpui-component", "dep:komrade_hq_theme"]
 [dependencies]
 komrade_control_api.workspace = true
 komrade_hq_shell.workspace = true
+komrade_kernel.workspace = true
 komrade_review_api.workspace = true
 komrade_review_diff.workspace = true
 thiserror.workspace = true

@@ -89,6 +89,8 @@ pub(crate) struct ReadFiles {
     patches: Vec<Arc<Patch>>,
     /// Which of the listed files are of each change. The ones of one change are together.
     of_changes: Vec<Range<usize>>,
+    /// The name that the files of each change are under in the tree. The one change of a row has none.
+    names: Vec<Option<String>>,
     unseen: Vec<UnseenLines>,
     /// How many lines the change adds, over all its files.
     added: u32,
@@ -152,7 +154,7 @@ impl ReadFiles {
             });
         }
         let whole = 0..listed.len();
-        Self::with(vec![patch], vec![whole], unseen, tree, listed)
+        Self::with(vec![patch], vec![(None, whole)], unseen, tree, listed)
     }
 
     /// The changes of a workspace of several repositories, one after the other: each with the name that its files are
@@ -179,7 +181,7 @@ impl ReadFiles {
                     Some((name.as_str(), view, Listed { patch, ..*listed }))
                 }));
             }
-            of_changes.push(first..files.len());
+            of_changes.push((Some(name.clone()), first..files.len()));
         }
         let paths = files
             .iter()
@@ -203,11 +205,12 @@ impl ReadFiles {
     /// The files `listed` of `patches`, with what is worked out over all of them.
     fn with(
         patches: Vec<Arc<Patch>>,
-        of_changes: Vec<Range<usize>>,
+        changes: Vec<(Option<String>, Range<usize>)>,
         unseen: Vec<UnseenLines>,
         tree: Tree,
         listed: Vec<Listed>,
     ) -> Self {
+        let (names, of_changes) = changes.into_iter().unzip();
         let mut by_path = BTreeMap::new();
         let (mut added, mut removed) = (0, 0);
         for (position, listed) in listed.iter().enumerate() {
@@ -230,6 +233,7 @@ impl ReadFiles {
         Self {
             patches,
             of_changes,
+            names,
             unseen,
             added,
             removed,
@@ -295,6 +299,51 @@ impl ReadFiles {
     /// Where the file at `path` is among the listed files.
     pub(crate) fn position_of(&self, path: &FilePath) -> Option<usize> {
         self.by_path.get(path).copied()
+    }
+
+    /// Where the file at `path` in the repository of the change `change` is among the listed files.
+    pub(crate) fn position_in(&self, change: usize, path: &FilePath) -> Option<usize> {
+        match self.names.get(change)? {
+            Some(name) => self.position_of(&below(name, path)),
+            None => self.position_of(path),
+        }
+    }
+
+    /// Where the file at `file` of `before` is among the files of the change `change`, or the nearest one that is still
+    /// there: of the files that its change had then, the next one, or else the one before it.
+    pub(crate) fn nearest_in(&self, change: usize, before: &Self, file: usize) -> Option<usize> {
+        let files = before.of_change(before.change_of(file));
+        let next = file..files.end;
+        let previous = (files.start..file).rev();
+        next.chain(previous)
+            .filter_map(|file| before.file(file))
+            .find_map(|listed| self.position_in(change, &listed.view.path_in_repository))
+    }
+
+    /// The change that the folder at `path` of the tree is of, and its path in the repository of that one: empty for the
+    /// folder that is the repository.
+    pub(crate) fn folder_in_repository(&self, path: &FolderPath) -> Option<(usize, FolderPath)> {
+        let holders = self.names.iter().enumerate();
+        let inside = |(change, name): (usize, &Option<String>)| {
+            let rest = match name {
+                None => path.as_str(),
+                Some(name) => match path.as_str().strip_prefix(name.as_str())? {
+                    "" => "",
+                    rest => rest.strip_prefix('/')?,
+                },
+            };
+            Some((change, FolderPath::new(rest)))
+        };
+        holders.filter_map(inside).next()
+    }
+
+    /// What the folder at `path` in the repository of the change `change` is called in the tree.
+    pub(crate) fn folder_in_tree(&self, change: usize, path: &FolderPath) -> Option<FolderPath> {
+        Some(match self.names.get(change)? {
+            None => path.clone(),
+            Some(name) if path.as_str().is_empty() => FolderPath::new(name.as_str()),
+            Some(name) => FolderPath::new(format!("{name}/{path}")),
+        })
     }
 
     /// The file at `position` among the listed files.

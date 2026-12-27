@@ -4,12 +4,13 @@
 use std::sync::Arc;
 
 use komrade_hq_shell::{ChangeRef, FilePath, RowId};
-use komrade_review_api::{ChangeSummary, Checks, FetchFailure};
+use komrade_kernel::RepositoryCode;
+use komrade_review_api::{ChangeSummary, Checks, Concern, FetchFailure};
 use komrade_review_diff::{Cell, FileStatus, Hunk, Layout, LineKind, LineRange};
 
 use crate::files::{ListedFile, UnseenLines};
 use crate::options::ChangeOptions;
-use crate::selection::Selection;
+use crate::selection::{self, CodePoint, Selection};
 use crate::tree::TreeView;
 use crate::whole::WholeDiff;
 
@@ -67,6 +68,8 @@ pub struct ChangeHead {
     pub change: ChangeRef,
     /// What its repository is called, when the workspace has several.
     pub repository: Option<String>,
+    /// The code of its repository, when a factory gives it one: `w`, which makes its pull request `w#12`.
+    pub code: Option<RepositoryCode>,
     pub about: About,
 }
 
@@ -81,10 +84,18 @@ pub enum About {
         number: u64,
         title: String,
         draft: bool,
+        /// Who opened it, when I did not.
+        author: Option<String>,
+        /// The branch it merges into, when that is none of [`DEFAULT_BRANCHES`].
+        base: Option<String>,
         /// How its checks stand, when it has some.
         checks: Option<ChecksMark>,
     },
 }
+
+/// What the default branch of a repository is called. Review does not say which one it is, and nearly every pull request
+/// merges into it, so a base of one of these names is not said.
+pub const DEFAULT_BRANCHES: [&str; 2] = ["main", "master"];
 
 impl From<&ChangeSummary> for About {
     fn from(summary: &ChangeSummary) -> Self {
@@ -93,6 +104,12 @@ impl From<&ChangeSummary> for About {
                 number: pull_request.number,
                 title: pull_request.title.clone(),
                 draft: pull_request.draft,
+                author: (pull_request.concern != Some(Concern::OpenedByMe))
+                    .then(|| pull_request.author.clone()),
+                base: summary
+                    .base
+                    .clone()
+                    .filter(|base| !DEFAULT_BRANCHES.contains(&base.as_str())),
                 checks: ChecksMark::of(pull_request.checks),
             },
             None => Self::NoPullRequest {
@@ -134,6 +151,8 @@ pub struct ChangePart {
 pub struct FilesView {
     /// The row whose change this is.
     pub row: RowId,
+    /// The change I am at.
+    pub change: Option<ChangeRef>,
     /// Each change of a workspace of several repositories, one after the other. Empty for a row that names one.
     pub parts: Arc<[ChangePart]>,
     /// How many files the change has.
@@ -152,7 +171,7 @@ pub struct FilesView {
     pub code: Code,
     /// How many columns of its font the code is scrolled sideways: its lines are never wrapped.
     pub sideways: u32,
-    /// What I selected of the code. Laying the code out anew ends it.
+    /// What I selected of the code. Laying the code out another way ends it.
     pub selection: Option<Selection>,
 }
 
@@ -181,6 +200,22 @@ impl Code {
         match self {
             Self::Whole(whole) => Some(whole),
             Self::NoFile | Self::File(_) => None,
+        }
+    }
+
+    /// The row that holds now what `point` of `before` was at, or the nearest line of that file. Nothing when the file is
+    /// not there any more.
+    pub(crate) fn row_from(&self, before: &Self, point: CodePoint) -> Option<usize> {
+        match (self, before) {
+            (Self::Whole(now), Self::Whole(before)) => now
+                .has_the_file_of(before, point.row)
+                .then(|| now.row_from(before, point.row, point.side)),
+            (Self::File(now), Self::File(before))
+                if now.head.path_in_repository == before.head.path_in_repository =>
+            {
+                selection::line_from(before, now, point.row, point.side)
+            }
+            _ => None,
         }
     }
 

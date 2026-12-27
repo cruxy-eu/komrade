@@ -13,7 +13,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
-    App, IntoElement, Pixels, ScrollStrategy, UniformListScrollHandle, Window, div, prelude::*,
+    App, IntoElement, Pixels, ScrollStrategy, UniformListScrollHandle, Window, div, point,
+    prelude::*,
 };
 use komrade_hq_shell::{ChangeRef, Connection, FilePath, RowId};
 use komrade_hq_theme::Theme;
@@ -25,7 +26,7 @@ use crate::state::ChangeCommand;
 use crate::view::{ChangeHead, ChangePart, ChangeView, Code};
 use crate::words;
 use code::Painted;
-use diff::{Drawing, Sight};
+use diff::{Drawing, ScrollTo, Sight};
 
 pub use files::WIDTH as FILES_WIDTH;
 
@@ -68,8 +69,8 @@ pub struct ChangePane {
     code: UniformListScrollHandle,
     /// The diff that is drawn, with the colours of its syntax, for as long as the state shows that diff.
     painted: Option<Painted>,
-    /// The row and the file whose diff the code shows alone.
-    reading: Option<(RowId, FilePath)>,
+    /// The row, the change and the file in its repository whose diff the code shows alone.
+    reading: Option<(RowId, Option<ChangeRef>, FilePath)>,
     /// Where the file I am at, or the collapsed folder that holds it, is among the rows of the tree in sight, as the
     /// tree was last scrolled to it.
     in_the_tree: Option<usize>,
@@ -102,7 +103,8 @@ impl ChangePane {
     }
 
     /// When I am at another file than before, scrolls the file tree so that it is in sight. The code of one file
-    /// shows another file from its top, and the code of every file scrolls when the state asks it to jump.
+    /// shows another file from its top, and the code of every file scrolls when the state asks it to jump, and stays at
+    /// what I look at when other rows come or go.
     pub fn show(&mut self, view: &ChangeView) {
         let ChangeView::Files(files) = view else {
             self.reading = None;
@@ -120,16 +122,23 @@ impl ChangePane {
         match &files.code {
             Code::Whole(whole) => {
                 self.reading = None;
-                if let Some(jump) = self.sight.borrow_mut().show(whole) {
-                    self.code.scroll_to_item(jump.row, ScrollStrategy::Top);
+                let handle = self.code.0.borrow().base_handle.clone();
+                let offset = handle.offset();
+                let line = diff::line_height(files);
+                match self.sight.borrow_mut().show(whole, offset.y, line) {
+                    Some(ScrollTo::Row(row)) => {
+                        self.code.scroll_to_item_strict(row, ScrollStrategy::Top);
+                    }
+                    Some(ScrollTo::Offset(y)) => handle.set_offset(point(offset.x, y)),
+                    None => {}
                 }
             }
             Code::File(_) | Code::NoFile => {
                 self.sight.borrow_mut().leave();
-                let reading = files
-                    .code
-                    .file()
-                    .map(|diff| (files.row.clone(), diff.head.path.clone()));
+                let reading = files.code.file().map(|diff| {
+                    let path = diff.head.path_in_repository.clone();
+                    (files.row.clone(), files.change.clone(), path)
+                });
                 if self.reading != reading {
                     self.reading = reading;
                     self.code.scroll_to_item(0, ScrollStrategy::Top);
@@ -155,15 +164,6 @@ impl ChangePane {
         } = shown;
         self.show(view);
         self.paint(view, theme);
-        // Over every file stands the head of the change at the top, wherever I am.
-        let above = match view {
-            ChangeView::Files(changed) if matches!(changed.code, Code::Whole(_)) => {
-                let top = self.sight.borrow().top();
-                top.and_then(|change| changed.parts.get(change))
-                    .map(|part| part.head.clone())
-            }
-            _ => None,
-        };
         let stream = head.map_or(Connection::Connecting, |head| streams.of(&head.change));
         let body = match view {
             ChangeView::Files(changed) => {
@@ -212,7 +212,7 @@ impl ChangePane {
             .min_w_0()
             .flex()
             .flex_col()
-            .child(head::head(above.as_ref().or(head), view, files, theme, run))
+            .child(head::head(head, view, files, theme, run))
             .child(body)
     }
 

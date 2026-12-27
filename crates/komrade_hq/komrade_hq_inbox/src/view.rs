@@ -356,6 +356,14 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
             .filter_map(|row| row.change_ref())
             .collect(),
         change: row.change_ref(),
+        codes: tile
+            .opens()
+            .iter()
+            .filter_map(|row| {
+                let code = row.pull_request()?.code.clone()?;
+                Some((row.change_ref()?.repository, code))
+            })
+            .collect(),
         by: inbox.selected_by(),
     });
     (view, selected)

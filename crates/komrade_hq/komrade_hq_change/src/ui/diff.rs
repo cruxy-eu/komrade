@@ -23,7 +23,7 @@ use super::{Run, Streams, head};
 use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side};
 use crate::state::ChangeCommand;
 use crate::view::{ChangePart, DiffView, FileHead, FilesView, Fold, Gutter};
-use crate::whole::{Jump, Part, WholeDiff, WholeRow};
+use crate::whole::{Part, Place, WholeDiff, WholeRow};
 use crate::words;
 
 /// The height of a line of code of the mockup, at its size.
@@ -42,6 +42,11 @@ const UNSEEN_EDGE: f32 = 2.;
 /// How wide a stripe is on the side of a row that has no line, and how far it is from the next.
 const STRIPE_WIDTH: f32 = 6.;
 const STRIPE_INTERVAL: f32 = 6.;
+
+/// How high a line of the code of `files` is, at the zoom I chose.
+pub(super) fn line_height(files: &FilesView) -> Pixels {
+    px(LINE_HEIGHT * files.options.zoom.factor())
+}
 
 /// What the rows of the code are drawn with: the look, how high a line is and how wide a column of the font of the
 /// code, at the zoom I chose, how far the code is scrolled sideways, and what I selected of it.
@@ -67,10 +72,9 @@ impl Drawing {
         theme: &Theme,
         dragged_to: &Rc<Cell<Option<CodePoint>>>,
     ) -> Self {
-        let zoom = files.options.zoom.factor();
         Self {
             theme: theme.clone(),
-            line: px(LINE_HEIGHT * zoom),
+            line: line_height(files),
             column,
             sideways: column * files.sideways as f32,
             selection: files.selection,
@@ -407,14 +411,22 @@ pub(super) struct Sight {
     of: Option<WholeDiff>,
     /// The files that are painted, by where they are among the listed files, the one painted last at the end.
     painted: Vec<(usize, Painted)>,
-    /// The jump that the code made last.
-    jumped: Option<Jump>,
+    /// The key of the jump that the code made last.
+    jumped: Option<u64>,
     /// How far the code was scrolled in the first frame after the last jump, while I did not scroll since.
     settled: Option<Settled>,
-    /// The file that the code last said is in view, so that it says so once.
-    said: Option<usize>,
-    /// The change at the top of the code in the last frame, by its place in the workspace.
-    top: Option<usize>,
+    /// What the code last said is in view, so that it says so once.
+    said: Option<Place>,
+    /// The changes that the code last said are whole in sight.
+    said_whole: Vec<usize>,
+}
+
+/// Where the code has to scroll to for what it shows now.
+pub(super) enum ScrollTo {
+    /// The row that was asked for goes to the top.
+    Row(usize),
+    /// What I look at is so far down now.
+    Offset(Pixels),
 }
 
 /// How the code stands after a jump.
@@ -430,30 +442,44 @@ enum Settled {
 const PAINTED_FILES: usize = 32;
 
 impl Sight {
-    /// Takes in the whole diff that the view shows, and says whether the code has to jump.
-    pub(super) fn show(&mut self, whole: &WholeDiff) -> Option<Jump> {
+    /// Takes in the whole diff that the view shows, of lines that are `line` high, while the code is scrolled to `offset`,
+    /// and says where it has to scroll: to where the state asks it to jump, or, when other rows came or went, to where
+    /// what I look at is now.
+    pub(super) fn show(
+        &mut self,
+        whole: &WholeDiff,
+        offset: Pixels,
+        line: Pixels,
+    ) -> Option<ScrollTo> {
         if !self.of.as_ref().is_some_and(|of| of.lays_out_as(whole)) {
             self.painted.clear();
-            self.top = None;
         }
-        self.of = Some(whole.clone());
-        if self.jumped == Some(whole.jump()) {
-            return None;
+        let before = self.of.replace(whole.clone());
+        let jump = whole.jump();
+        if self.jumped != Some(jump.key) {
+            self.jumped = Some(jump.key);
+            self.settled = Some(Settled::Asked);
+            self.said = whole.place();
+            self.said_whole.clear();
+            return Some(ScrollTo::Row(jump.row));
         }
-        self.jumped = Some(whole.jump());
-        self.settled = Some(Settled::Asked);
-        self.said = whole.at();
-        Some(whole.jump())
-    }
-
-    /// The change at the top of the code, whose head stands above it.
-    pub(super) fn top(&self) -> Option<usize> {
-        self.top
-    }
-
-    /// Takes in that `change` is at the top of the code, and says whether another one was.
-    fn is_topped_by(&mut self, change: Option<usize>) -> bool {
-        std::mem::replace(&mut self.top, change) != change
+        let before = before.filter(|before| !whole.has_the_rows_of(before))?;
+        self.said = whole.place();
+        self.said_whole.clear();
+        let did_not_scroll = match self.settled {
+            Some(Settled::Asked) => true,
+            Some(Settled::At(settled)) => settled == offset,
+            None => false,
+        };
+        if did_not_scroll {
+            self.settled = Some(Settled::Asked);
+            return Some(ScrollTo::Row(jump.row));
+        }
+        self.settled = None;
+        let top = (-offset / line).floor().max(0.);
+        let within = -offset - line * top;
+        let now = whole.row_from(&before, top as usize, Side::New);
+        Some(ScrollTo::Offset(-(line * now as f32 + within)))
     }
 
     /// Lets go of every file, as the code shows another thing.
@@ -485,9 +511,9 @@ impl Sight {
         &self.painted.last().expect("the file was just painted").1
     }
 
-    /// The file in view when the code shows `top` at its top, scrolled to `offset`, when I scrolled there myself
-    /// and it is another one than the code said last.
-    fn in_view(&mut self, whole: &WholeDiff, top: usize, offset: Pixels) -> Option<usize> {
+    /// What is in view while the code shows `rows`, scrolled to `offset`, when I scrolled there myself and it is
+    /// something else than the code said last.
+    fn in_view(&mut self, whole: &WholeDiff, rows: Range<usize>, offset: Pixels) -> Option<Place> {
         match self.settled {
             Some(Settled::Asked) => {
                 self.settled = Some(Settled::At(offset));
@@ -496,17 +522,23 @@ impl Sight {
             Some(Settled::At(settled)) if settled == offset => return None,
             Some(Settled::At(_)) | None => self.settled = None,
         }
-        let file = whole.in_view_at(top)?;
-        if self.said == Some(file) {
+        let place = whole.in_view(rows)?;
+        (self.said.replace(place) != Some(place)).then_some(place)
+    }
+
+    /// The changes that are whole in sight while the code shows `rows`, when they are others than the code said last.
+    fn whole_in_sight(&mut self, whole: &WholeDiff, rows: Range<usize>) -> Option<Vec<usize>> {
+        let changes = whole.whole_in(rows);
+        if changes.is_empty() || changes == self.said_whole {
             return None;
         }
-        self.said = Some(file);
-        Some(file)
+        self.said_whole.clone_from(&changes);
+        Some(changes)
     }
 }
 
 /// What is drawn over the top of every file: the head of the file whose lines are at the top, so that it stays in
-/// sight while I scroll through them. It is also where the code says which file is in view as I scroll.
+/// sight while I scroll through them. It is also where the code says what is in view as I scroll.
 struct Sticky {
     whole: WholeDiff,
     sight: Rc<RefCell<Sight>>,
@@ -526,26 +558,26 @@ impl UniformListDecoration for Sticky {
         cx: &mut App,
     ) -> AnyElement {
         let top = visible_range.start;
-        let in_view = self
-            .sight
-            .borrow_mut()
-            .in_view(&self.whole, top, scroll_offset.y);
-        if let Some(path) = in_view
-            .and_then(|file| self.whole.head(file))
-            .map(|head| head.path)
-        {
+        let of = |change: usize| self.whole.changes().get(change).cloned();
+        let mut sight = self.sight.borrow_mut();
+        let in_view = sight.in_view(&self.whole, visible_range.clone(), scroll_offset.y);
+        let in_view = in_view.and_then(|place| {
+            Some(match place {
+                Place::File(file) => ChangeCommand::InView {
+                    path: self.whole.head(file)?.path,
+                },
+                Place::NoFiles(change) => ChangeCommand::ChangeInView {
+                    change: of(change)?,
+                },
+            })
+        });
+        let whole_in_sight = sight.whole_in_sight(&self.whole, visible_range);
+        let whole_in_sight = whole_in_sight.map(|changes| ChangeCommand::WholeInSight {
+            changes: changes.into_iter().filter_map(of).collect(),
+        });
+        for command in in_view.into_iter().chain(whole_in_sight) {
             let run = Rc::clone(&self.run);
-            window.defer(cx, move |window, cx| {
-                run(ChangeCommand::InView { path }, window, cx)
-            });
-        }
-        // The head above the code was drawn before the code knew where it is scrolled to.
-        let another = self
-            .sight
-            .borrow_mut()
-            .is_topped_by(self.whole.change_at(top));
-        if another {
-            window.defer(cx, |window, _| window.refresh());
+            window.defer(cx, move |window, cx| run(command, window, cx));
         }
         let stuck = self
             .whole

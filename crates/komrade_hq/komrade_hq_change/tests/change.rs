@@ -5,15 +5,16 @@ use std::sync::Arc;
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_change::{
-    COMMANDS, ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeOptions, ChangeState,
-    ChangeView, Code, CodeCell, CodeRow, CodeZoom, DiffScope, DiffStyle, DiffView, FetchFailure,
-    FileStatus, FileView, FilesView, Fold, FolderPath, HIGHLIGHTED_UP_TO_LINES, Layout, LineKind,
-    LineRange, Missing, SPLIT_FROM_COLUMNS, Subject, Syntax, TreeRow, UnseenLines, WholeRow,
-    fixtures,
+    About, COMMANDS, ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeOptions,
+    ChangeState, ChangeView, Code, CodeCell, CodePoint, CodeRow, CodeZoom, DiffScope, DiffStyle,
+    DiffView, FetchFailure, FileStatus, FileView, FilesView, Fold, FolderPath,
+    HIGHLIGHTED_UP_TO_LINES, Layout, LineKind, LineRange, Missing, Part, Place, Press,
+    SPLIT_FROM_COLUMNS, Side, Subject, Syntax, TreeRow, UnseenLines, WholeDiff, WholeRow, fixtures,
 };
 use komrade_hq_shell::{ChangeRef, FilePath, Focus, Page, RowId, SelectedBy, Then, command_for};
 use komrade_review_api::{
-    ChangeContent, ChangeFiles, ChangedFile, ContentChange, FilesAtHead, HeadAt, Heads, ReadState,
+    ChangeContent, ChangeFiles, ChangeSummary, ChangedFile, Checks, Concern, ContentChange,
+    FilesAtHead, HeadAt, Heads, PullRequest, ReadState,
 };
 
 const GREETING_ROW: &str = "worktree:/work/acme/widgets/greeting";
@@ -1365,7 +1366,7 @@ fn at_repository(repository: &str) -> Subject {
     Subject::Changes {
         row: RowId::new(WORKSPACE),
         changes: ["gizmos", "gadgets", "widgets"].map(change_in).to_vec(),
-        at: change_in(repository),
+        at: Some(change_in(repository)),
     }
 }
 
@@ -1448,16 +1449,12 @@ fn tree_folders_at_the_root(files: &FilesView) -> Vec<&str> {
 }
 
 #[test]
-fn every_file_of_a_workspace_has_a_head_before_each_later_repository_and_says_which_has_no_files() {
+fn every_file_of_a_workspace_has_a_head_before_each_repository_and_says_which_has_no_files() {
     let change = showing_the_workspace(every_file(), "gizmos");
     let files = files(&change);
     let whole = files.code.whole().expect("every file");
     let rows: Vec<WholeRow> = (0..whole.rows()).filter_map(|row| whole.row(row)).collect();
 
-    assert!(
-        matches!(rows[0], WholeRow::File { file: 0, .. }),
-        "the head of the first one stands above the code"
-    );
     let between: Vec<WholeRow> = rows
         .iter()
         .copied()
@@ -1466,6 +1463,7 @@ fn every_file_of_a_workspace_has_a_head_before_each_later_repository_and_says_wh
     assert_eq!(
         between,
         [
+            WholeRow::Change { change: 0 },
             WholeRow::Change { change: 1 },
             WholeRow::NoFiles { change: 1 },
             WholeRow::Gap,
@@ -1474,10 +1472,6 @@ fn every_file_of_a_workspace_has_a_head_before_each_later_repository_and_says_wh
     );
     let missing: Vec<Option<Missing>> = files.parts.iter().map(|part| part.missing).collect();
     assert_eq!(missing, [None, Some(Missing::NoPullRequest), None]);
-    let named: Vec<Option<usize>> = (0..whole.rows()).map(|row| whole.change_at(row)).collect();
-    assert_eq!(named.first(), Some(&Some(0)));
-    assert_eq!(named.last(), Some(&Some(2)));
-    assert!(named.is_sorted());
 }
 
 #[test]
@@ -1496,14 +1490,12 @@ fn going_to_a_repository_puts_what_it_changes_at_the_top_below_its_head() {
             Some(WholeRow::Change { change: place }),
             "the head of {repository} is above it"
         );
-        assert_eq!(whole.change_at(row), Some(place));
         assert_eq!(change.on(), Some(&change_in(repository)));
     }
 }
 
 #[test]
 fn scrolling_into_another_repository_says_so_once_and_reads_its_change() {
-    const HEAD: &str = "1111111111111111111111111111111111111111";
     let mut change = ChangeState::with_options(every_file());
     show(&mut change, at_repository("gizmos"));
     for (repository, patch) in [("gizmos", GREETING_PATCH), ("widgets", FAREWELL_PATCH)] {
@@ -1531,4 +1523,367 @@ fn scrolling_into_another_repository_says_so_once_and_reads_its_change() {
         head: HEAD.to_owned()
     }));
     assert_eq!(again, []);
+}
+
+fn whole(change: &ChangeState) -> WholeDiff {
+    files(change).code.whole().cloned().expect("every file")
+}
+
+/// The files of the change in `repository` are those of `patch` now, or on their way.
+fn files_changed(
+    change: &mut ChangeState,
+    repository: &str,
+    files: ChangeFiles,
+) -> Vec<ChangeEvent> {
+    change.handle(ChangeInput::Content {
+        change: change_in(repository),
+        message: Box::new(changed_at(2, ContentChange::FilesChanged(files))),
+    })
+}
+
+/// The row of every file that is the line `at` of the file at `path`.
+fn row_of_line(whole: &WholeDiff, path: &str, at: usize) -> usize {
+    let is_it = |file: &usize| whole.head(*file).is_some_and(|it| it.path.as_str() == path);
+    let file = (0..whole.count()).find(is_it).expect("a file at the path");
+    whole.first_row(file).expect("its head") + 1 + at
+}
+
+/// The path of the file of `row`, and which part of it that is.
+fn what_is_at(whole: &WholeDiff, row: usize) -> (String, Part) {
+    let Some(WholeRow::File { file, part }) = whole.row(row) else {
+        panic!("a row of a file, and not {:?}", whole.row(row));
+    };
+    (whole.head(file).expect("its head").path.to_string(), part)
+}
+
+/// Selects the code from the start of `from` to the end of `to`, both rows of the code.
+fn select_rows(change: &mut ChangeState, from: usize, to: usize) {
+    let point = |row, column| CodePoint {
+        row,
+        side: Side::Unified,
+        column,
+    };
+    let press = ChangeCommand::Press {
+        at: point(from, 0),
+        press: Press::Place,
+    };
+    command(change, press);
+    let to = point(to, usize::MAX);
+    command(change, ChangeCommand::Drag { to });
+    command(change, ChangeCommand::Release);
+}
+
+fn copied(change: &mut ChangeState) -> Option<String> {
+    let events = command(change, ChangeCommand::Copy);
+    events.into_iter().find_map(|event| match event {
+        ChangeEvent::Copied { text } => Some(text),
+        _ => None,
+    })
+}
+
+const GOODBYE: &str = "widgets/src/farewell.rs";
+
+#[test]
+fn the_code_and_the_selection_stay_when_the_files_of_another_repository_arrive() {
+    let mut change = showing_the_workspace(every_file(), "widgets");
+    let before = whole(&change);
+    let goodbye = row_of_line(&before, GOODBYE, 2);
+    select_rows(&mut change, goodbye, goodbye);
+    assert_eq!(copied(&mut change).as_deref(), Some("fn goodbye() {}"));
+
+    files_changed(&mut change, "gadgets", ready(LOCKED_PATCH));
+    files_changed(&mut change, "gizmos", ready(FAREWELL_PATCH));
+
+    let after = whole(&change);
+    assert_ne!(after.rows(), before.rows());
+    assert_eq!(copied(&mut change).as_deref(), Some("fn goodbye() {}"));
+    let now = after.row_from(&before, goodbye, Side::Unified);
+    assert_eq!(what_is_at(&after, now), (GOODBYE.to_owned(), Part::Line(2)));
+    let jump = after.jump();
+    assert_eq!(
+        what_is_at(&after, jump.row),
+        (GOODBYE.to_owned(), Part::Head)
+    );
+    assert_eq!(
+        files(&change)
+            .code
+            .head()
+            .map(|it| it.path.to_string())
+            .as_deref(),
+        Some(GOODBYE)
+    );
+    assert_eq!(change.on(), Some(&change_in("widgets")));
+}
+
+#[test]
+fn a_file_that_changed_itself_keeps_its_nearest_line_and_one_that_is_gone_goes_to_the_next() {
+    const GREETING_IN_GIZMOS: &str = "gizmos/src/greeting.rs";
+    let longer = GREETING_PATCH.replace(
+        "@@ -4,3 +4,4 @@ fn greeting() -> String {\n",
+        "@@ -4,3 +4,6 @@ fn greeting() -> String {\n+    // One.\n+    // Two.\n",
+    );
+    let mut change = showing_the_workspace(every_file(), "gizmos");
+    let before = whole(&change);
+    let format = row_of_line(&before, GREETING_IN_GIZMOS, 4);
+    select_rows(&mut change, format, format);
+    assert_eq!(copied(&mut change).as_deref(), Some(FORMAT_LINE));
+
+    files_changed(&mut change, "gizmos", ready(&longer));
+    let after = whole(&change);
+    let now = after.row_from(&before, format, Side::Unified);
+    let line_6 = (GREETING_IN_GIZMOS.to_owned(), Part::Line(6));
+    assert_eq!(what_is_at(&after, now), line_6);
+    assert_eq!(copied(&mut change).as_deref(), Some(FORMAT_LINE));
+
+    let without = change.handle(ChangeInput::Content {
+        change: change_in("gizmos"),
+        message: Box::new(changed_at(
+            3,
+            ContentChange::FilesChanged(ready(FAREWELL_PATCH)),
+        )),
+    });
+    let gone = whole(&change);
+    let now = gone.row_from(&after, now, Side::Unified);
+    let next = ("gizmos/src/farewell.rs".to_owned(), Part::Head);
+    assert_eq!(what_is_at(&gone, now), next);
+    assert_eq!(copied(&mut change), None);
+    assert!(
+        !without
+            .iter()
+            .any(|it| matches!(it, ChangeEvent::CameTo { .. }))
+    );
+}
+
+#[test]
+fn the_files_stay_while_the_ones_of_the_next_head_are_on_their_way() {
+    let mut change = showing_the_workspace(every_file(), "gizmos");
+    let before = files(&change);
+
+    let head = "2".repeat(40);
+    files_changed(&mut change, "gizmos", ChangeFiles::Fetching { head });
+
+    assert_eq!(files(&change), before);
+}
+
+#[test]
+fn the_last_one_counts_at_the_end_of_the_code_and_a_repository_without_files_can_be_come_to() {
+    let mut change = showing_the_workspace(every_file(), "gizmos");
+    let code = whole(&change);
+    let end = code.rows();
+    let gadgets = (0..end)
+        .find(|row| code.row(*row) == Some(WholeRow::NoFiles { change: 1 }))
+        .expect("a row that says why");
+
+    assert_eq!(
+        code.in_view(0..end),
+        Some(Place::File(0)),
+        "all is in sight"
+    );
+    assert_eq!(code.in_view(2..end - 1), Some(Place::File(0)));
+    assert_eq!(code.in_view(2..end), Some(Place::File(4)));
+    let at_gadgets = code.in_view(gadgets..end - 1);
+    assert_eq!(at_gadgets, Some(Place::NoFiles(1)));
+
+    let gadgets = change_in("gadgets");
+    let in_view = ChangeCommand::ChangeInView {
+        change: gadgets.clone(),
+    };
+    let events = command(&mut change, in_view);
+
+    let came = ChangeEvent::CameTo {
+        change: gadgets.clone(),
+    };
+    assert_eq!(events, [came]);
+    assert_eq!(change.head().map(|head| head.change), Some(gadgets));
+    assert_eq!(whole(&change).place(), Some(Place::NoFiles(1)));
+    assert_eq!(whole(&change).jump(), code.jump(), "the code stays");
+    assert_eq!(files(&change).at, None);
+}
+
+const HEAD: &str = "1111111111111111111111111111111111111111";
+
+/// The changes that `events` say I read.
+fn read_in(events: &[ChangeEvent]) -> Vec<ChangeRef> {
+    let read = events.iter().filter_map(|event| match event {
+        ChangeEvent::Read { change, .. } => Some(change.clone()),
+        _ => None,
+    });
+    read.collect()
+}
+
+/// A window at `gizmos` of the workspace, which I selected, with `gizmos` and `widgets` unread before that.
+fn with_two_unread() -> ChangeState {
+    let mut change = ChangeState::with_options(every_file());
+    said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
+    said_in(&mut change, "widgets", unread_at(HEAD, FAREWELL_PATCH));
+    let events = show(&mut change, at_repository("gizmos"));
+    assert_eq!(read_in(&events), [change_in("gizmos")]);
+    change
+}
+
+#[test]
+fn a_repository_that_is_whole_in_sight_is_read_once_in_a_workspace_that_i_selected() {
+    let mut change = with_two_unread();
+    let code = whole(&change);
+    assert_eq!(
+        code.whole_in(0..code.rows()),
+        [0, 2],
+        "the one between has no files"
+    );
+    assert_eq!(code.whole_in(2..code.rows()), [2]);
+    let in_sight = ChangeCommand::WholeInSight {
+        changes: vec![change_in("gizmos"), change_in("widgets")],
+    };
+
+    let events = command(&mut change, in_sight.clone());
+    assert_eq!(read_in(&events), [change_in("widgets")]);
+    assert_eq!(events.len(), 1, "I am still where I was: {events:?}");
+    assert_eq!(command(&mut change, in_sight), []);
+}
+
+/// The workspace of `changes`, at `at`.
+fn workspace_of(changes: &[&str], at: Option<&str>) -> Subject {
+    Subject::Changes {
+        row: RowId::new(WORKSPACE),
+        changes: changes.iter().map(|it| change_in(it)).collect(),
+        at: at.map(change_in),
+    }
+}
+
+#[test]
+fn a_repository_that_joins_or_leaves_leaves_what_i_chose_chosen() {
+    let mut change = with_two_unread();
+    let by_itself = |subject| ChangeInput::Show {
+        subject,
+        by: SelectedBy::Itself,
+    };
+
+    let joined = workspace_of(&["gears", "gizmos", "gadgets", "widgets"], Some("gizmos"));
+    assert_eq!(show(&mut change, joined), []);
+    // The one I was at leaves, and the selection goes to another by itself.
+    let left = workspace_of(&["gears", "gadgets", "widgets"], Some("gears"));
+    let events = change.handle(by_itself(left));
+    assert_eq!(read_in(&events), []);
+
+    let path = FilePath::new(GOODBYE);
+    let events = command(&mut change, ChangeCommand::SelectFile { path });
+    assert_eq!(read_in(&events), [change_in("widgets")]);
+}
+
+#[test]
+fn a_change_that_i_opened_is_still_read_when_another_repository_joins_before_its_stream_says_it() {
+    let mut change = ChangeState::new();
+    show(&mut change, workspace_of(&["gizmos"], Some("gizmos")));
+    show(
+        &mut change,
+        workspace_of(&["gizmos", "widgets"], Some("gizmos")),
+    );
+
+    let events = said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
+
+    assert_eq!(read_in(&events), [change_in("gizmos")]);
+}
+
+#[test]
+fn my_place_and_my_folds_stay_when_a_second_repository_joins_and_leaves_again() {
+    let mut change = ChangeState::new();
+    said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
+    said_in(&mut change, "widgets", unread_at(HEAD, FAREWELL_PATCH));
+    show(&mut change, workspace_of(&["gizmos"], Some("gizmos")));
+    go_to(&mut change, GREETING);
+    command(&mut change, ChangeCommand::ToggleFold);
+    toggle_folder(&mut change, "tests");
+
+    show(
+        &mut change,
+        workspace_of(&["gizmos", "widgets"], Some("gizmos")),
+    );
+
+    let code = files(&change).code.head().expect("the file I am at");
+    assert_eq!(code.path.as_str(), "gizmos/src/greeting.rs");
+    assert_eq!(code.fold, Fold::Collapsed);
+    assert_eq!(
+        tree(&change),
+        [
+            "0 v gizmos",
+            "1 README.md",
+            "1 v src",
+            "*2 greeting.rs",
+            "2 farewell.rs",
+            "1 > tests",
+            "0 v widgets",
+            "1 v src",
+            "2 farewell.rs",
+        ]
+    );
+
+    toggle_folder(&mut change, "widgets");
+    show(&mut change, workspace_of(&["gizmos"], Some("gizmos")));
+
+    assert_eq!(at(&change), GREETING);
+    assert_eq!(
+        tree(&change),
+        [
+            "0 README.md",
+            "0 v src",
+            "*1 greeting.rs",
+            "1 farewell.rs",
+            "0 > tests"
+        ]
+    );
+}
+
+#[test]
+fn a_repository_that_names_no_branch_leaves_the_others_shown_and_reads_none() {
+    let mut change = ChangeState::with_options(every_file());
+    said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
+    said_in(&mut change, "widgets", unread_at(HEAD, FAREWELL_PATCH));
+
+    let events = show(&mut change, workspace_of(&["gizmos", "widgets"], None));
+
+    assert_eq!(files(&change).count, 5);
+    let is_said = |event: &ChangeEvent| matches!(event, ChangeEvent::FileOpened { .. });
+    assert!(events.iter().all(is_said), "I went nowhere: {events:?}");
+
+    let path = FilePath::new(GOODBYE);
+    let events = command(&mut change, ChangeCommand::SelectFile { path });
+    assert_eq!(read_in(&events), [change_in("widgets")]);
+}
+
+#[test]
+fn the_head_has_the_code_of_the_repository_and_says_whose_it_is_and_where_it_goes_when_that_is_not_usual()
+ {
+    let about = |concern, base: &str| {
+        About::from(&ChangeSummary {
+            base: Some(base.to_owned()),
+            pull_request: Some(PullRequest {
+                number: 12,
+                code: None,
+                title: "Links".to_owned(),
+                author: "robin".to_owned(),
+                draft: false,
+                head_commit: HEAD.to_owned(),
+                checks: Checks::default(),
+                updated_at: "2026-01-01T09:00:00Z".parse().unwrap(),
+                url: "https://example.com/acme/widgets/pull/12".to_owned(),
+                concern: Some(concern),
+            }),
+            ..ChangeSummary::default()
+        })
+    };
+    let said = |about| match about {
+        About::PullRequest { author, base, .. } => (author, base),
+        other => panic!("a pull request, and not {other:?}"),
+    };
+    assert_eq!(said(about(Concern::OpenedByMe, "main")), (None, None));
+    assert_eq!(
+        said(about(Concern::AsksMyReview, "release/2")),
+        (Some("robin".to_owned()), Some("release/2".to_owned()))
+    );
+
+    let mut change = showing_the_workspace(every_file(), "widgets");
+    let codes = [(change_in("widgets").repository, "w".parse().unwrap())];
+    change.handle(ChangeInput::Coded(codes.into()));
+    let code = change.head().and_then(|head| head.code);
+    assert_eq!(code.map(|it| it.to_string()).as_deref(), Some("w"));
 }

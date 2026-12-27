@@ -79,11 +79,11 @@ pub use selection::{CodePoint, Gesture, Press, Selection, Side, bytes, column};
 pub use state::{ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, Subject};
 pub use tree::{FolderPath, FolderView, TreeRow, TreeView};
 pub use view::{
-    About, ChangeHead, ChangePart, ChangeView, ChecksMark, Code, CodeCell, CodeRow, DiffKey,
-    DiffView, FileHead, FileView, FilesView, Fold, Gutter, HIGHLIGHTED_UP_TO_LINES, HunkView,
-    Missing, Syntax,
+    About, ChangeHead, ChangePart, ChangeView, ChecksMark, Code, CodeCell, CodeRow,
+    DEFAULT_BRANCHES, DiffKey, DiffView, FileHead, FileView, FilesView, Fold, Gutter,
+    HIGHLIGHTED_UP_TO_LINES, HunkView, Missing, Syntax,
 };
-pub use whole::{Jump, Part, WholeDiff, WholeRow};
+pub use whole::{Jump, Part, Place, WholeDiff, WholeRow};
 
 /// The words of a diff that the view is made of: they are `komrade_review_diff`'s.
 pub use komrade_review_diff::{FileStatus, Layout, LineKind, LineRange};

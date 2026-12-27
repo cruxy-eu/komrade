@@ -1,6 +1,7 @@
 //! What the view of a change says in words: why it shows no files, how many it has, and what a diff is headed by.
 
 use komrade_hq_shell::Connection;
+use komrade_kernel::RepositoryCode;
 use komrade_review_api::FetchFailure;
 use komrade_review_diff::{FileStatus, LineRange};
 
@@ -70,6 +71,22 @@ pub fn compared(about: &About) -> Option<String> {
         }
         About::NoPullRequest { base: None } => Some("no pull request".to_owned()),
     }
+}
+
+/// How a pull request is called, as its card calls it: `w#12` with the code of its repository, and `#12` when that has
+/// none.
+pub fn reference(code: Option<&RepositoryCode>, number: u64) -> String {
+    let code = code.map(ToString::to_string).unwrap_or_default();
+    format!("{code}#{number}")
+}
+
+/// Who opened a pull request that is not mine, and the branch it merges into when that is no default branch: `by robin`,
+/// `into release/2`, or `by robin into release/2`.
+pub fn by_whom_and_into(author: Option<&str>, base: Option<&str>) -> Option<String> {
+    let author = author.map(|author| format!("by {author}"));
+    let base = base.map(|base| format!("into {base}"));
+    let said: Vec<String> = author.into_iter().chain(base).collect();
+    (!said.is_empty()).then(|| said.join(" "))
 }
 
 /// How the checks of a pull request stand.
@@ -264,6 +281,22 @@ mod tests {
 
         assert_eq!(hunk(&at_the_top), "@@ -1,6 +1,7 @@");
         assert_eq!(hunk_new(&at_the_top), "@@ +1,7 @@");
+    }
+
+    #[test]
+    fn a_pull_request_is_called_with_the_code_of_its_repository_and_says_whose_it_is_and_where_it_goes()
+     {
+        let code: RepositoryCode = "w".parse().unwrap();
+        assert_eq!(reference(Some(&code), 12), "w#12");
+        assert_eq!(reference(None, 12), "#12");
+
+        let said = |author, base| by_whom_and_into(author, base);
+        assert_eq!(said(None, None), None);
+        assert_eq!(said(Some("robin"), None).as_deref(), Some("by robin"));
+        assert_eq!(
+            said(Some("robin"), Some("release/2")).as_deref(),
+            Some("by robin into release/2")
+        );
     }
 
     #[test]

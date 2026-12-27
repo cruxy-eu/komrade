@@ -458,6 +458,86 @@ async fn the_app_says_why_the_selected_row_has_no_files_to_show() {
     server.stop().await;
 }
 
+const GADGETS: &str = "example.com/acme/gadgets";
+
+/// The workspace `links` of `widgets` and `gadgets`, each on the branch [`BRANCH`] in a row of its own.
+fn workspace_of_two() -> Vec<StatedRow> {
+    let workspace = StatedRow {
+        full_title: Some("acme/links".to_owned()),
+        ..row("links")
+    };
+    let repository = |name: &str, repository: &str| StatedRow {
+        parent: Some(workspace.id.clone()),
+        full_title: Some(format!("acme/links/{name}")),
+        attachments: vec![Attachment::Branch {
+            change: ChangeId {
+                repository: repository.parse().unwrap(),
+                branch: BranchName::new(BRANCH).unwrap(),
+            },
+            base: None,
+        }],
+        ..row(name)
+    };
+    let (widgets, gadgets) = (
+        repository("widgets", WIDGETS),
+        repository("gadgets", GADGETS),
+    );
+    vec![workspace, widgets, gadgets]
+}
+
+#[tokio::test]
+async fn the_app_follows_every_repository_of_a_workspace_at_once_and_lets_go_of_them_together() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let gadgets: Repository = GADGETS.parse().unwrap();
+    let in_gadgets = |pull_request: PullRequestSummary| PullRequestSummary {
+        repository: gadgets.clone(),
+        ..pull_request
+    };
+    let in_the_clone_of_gadgets = MemoryHead {
+        repository: gadgets.clone(),
+        ..held_head()
+    };
+    let mut stated_rows = workspace_of_two();
+    stated_rows.push(row("then"));
+    let rows = MemoryRows::new(stated(stated_rows));
+    let feed = MemoryFeed::new(forge(), [pull_request(), in_gadgets(pull_request())]);
+    let clones = MemoryClones::new([held_head(), in_the_clone_of_gadgets]);
+    let server = serve_with_clones(&socket, FIRST_RUN, &rows, &feed, &clones);
+    let mut app = App::open(&socket);
+
+    // Every stream brings the files of its own repository, and is live.
+    let has_both = |view: &View<'_>| match view.change {
+        ChangeView::Files(files) => files.count == 2,
+        _ => false,
+    };
+    let view = app
+        .until(|view| {
+            let is_live = |(_, stream): &(_, Connection)| *stream == Connection::Live;
+            has_both(view) && view.streams.len() == 2 && view.streams.iter().all(is_live)
+        })
+        .await;
+    assert_eq!(selected(&view), Some("links"));
+    until_the_forge_looks_at(&feed, 2).await;
+
+    // Another repository of the same workspace opens no stream again.
+    let next = Command::Inbox(InboxCommand::NextRepository);
+    app.take(Input::Command(next), nine());
+    assert!(has_both(&app.hq.view()));
+    let still_live = app
+        .hq
+        .view()
+        .streams
+        .iter()
+        .all(|(_, it)| *it == Connection::Live);
+    assert!(still_live, "no stream started again");
+
+    let away = Command::Inbox(InboxCommand::NextRow);
+    app.take(Input::Command(away), nine());
+    until_the_forge_looks_at(&feed, 0).await;
+    server.stop().await;
+}
+
 /// Sessions that open each one they are asked to, and tell the test which.
 struct Opening {
     opened: tokio::sync::mpsc::UnboundedSender<OpenTerminal>,
