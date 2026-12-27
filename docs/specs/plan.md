@@ -565,7 +565,9 @@ Depends on: P3.
 
 #### P5. The dialog selects a project
 
-Delivers:
+Built.
+
+It delivers:
 
 - [The dialog](domains/hq.md#starting-a-workspace-and-a-session) has one input for [the project and the folder](domains/hq.md#the-project-and-the-folder), a path such as `platform/0.19`, in place of two fields, and no repositories.
   Its list has every project under its factory with its folders below it, and offers a folder that is not there as a new one.

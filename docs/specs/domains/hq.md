@@ -501,9 +501,9 @@ They are one input, called Project, and it holds one path, as a [heading](#headi
 - **Choosing a project alone means no folder.**
 - **I search it by typing**, over the paths, the factories and the names of the repositories.
 - **A folder that is not there yet is offered under "New folder"** when I type it: `0.21` makes one in the project that is chosen, and `platform/0.21` one in `platform`.
+  What may still become the name of a project or of a factory is offered as a folder only with its project in front.
 - **The base branch follows the folder**, also a new one.
-
-It comes with [step P5](../plan.md#p5-the-dialog-selects-a-project), and until then they are two fields.
+  A branch that no repository of the default set has is no base: the dialog then starts from the default branch.
 
 ### The smart input
 
