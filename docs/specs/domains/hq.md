@@ -70,7 +70,7 @@ At the top of the sidebar I choose which [factory](workspaces.md#factory) the li
 - *Assumed*: **the app starts on "All factories"**, and does not keep what I chose when it quits.
 - *Assumed*: **with one factory there is no switch.**
 - *Assumed*: **the numbers say what needs me whatever I search for**, and follow Display options as the number of `Inbox` does.
-- *Assumed*: **a factory with no workspace says so**, "No workspace is here.", in the place of the list.
+- *Assumed*: **a factory with no project says "No workspace is here."** in the place of the list, and one whose projects are empty shows their headings.
 - *Assumed*: **work that I start at no place starts in the first project of the chosen factory.**
 - **It hides with the sidebar.**
   The palette still switches then.
