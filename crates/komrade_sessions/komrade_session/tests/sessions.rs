@@ -453,10 +453,43 @@ fn start(directory: &str) -> StartSession {
         directory: PathBuf::from(directory),
         branch: "feat/fix-login".to_owned(),
         prompt: "fix the login".to_owned(),
+        command: None,
         source_path: Some(PathBuf::from("/work/main")),
         source_branch: Some("main".to_owned()),
         owner: None,
         show: Some(Show::Switch),
+    }
+}
+
+#[test]
+fn a_session_with_a_command_starts_with_my_shell_and_the_command_in_it() {
+    for (command, runs) in [
+        (
+            "npm run dev",
+            Runs::ShellWith {
+                command: "npm run dev".to_owned(),
+            },
+        ),
+        (" ", Runs::Shell),
+    ] {
+        let mut sessions = sessions(&[], &[], &[]);
+        let with_a_command = StartSession {
+            command: Some(command.to_owned()),
+            ..start("/other/fix-login")
+        };
+        ask(&mut sessions, Request::Start(Box::new(with_a_command)));
+
+        assert_eq!(
+            saved(&mut sessions),
+            [Output::Start {
+                ticket: TICKET,
+                start: StartTerminal {
+                    name: name("fix-login"),
+                    directory: PathBuf::from("/other/fix-login"),
+                    runs,
+                },
+            }]
+        );
     }
 }
 

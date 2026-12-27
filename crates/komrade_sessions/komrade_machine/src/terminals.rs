@@ -105,10 +105,20 @@ impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
         let backend = self.backend.ok_or_else(|| failed(NO_RUNTIME.to_owned()))?;
         let name = pty_name(&start.name);
         let started = match &start.runs {
-            Runs::Shell => backend.spawn_shell(&name, &start.directory),
+            Runs::Shell | Runs::ShellWith { .. } => backend.spawn_shell(&name, &start.directory),
             Runs::Command { command } => backend.spawn(command, &name, &start.directory),
         };
-        started.map(drop).map_err(|error| failed(error.to_string()))
+        let pty = started.map_err(|error| failed(error.to_string()))?;
+        let Runs::ShellWith { command } = &start.runs else {
+            return Ok(());
+        };
+        pty.type_line(command).map_err(|error| {
+            // It did not start as it was asked to, so nothing of it stays.
+            if let Err(left) = pty.kill() {
+                tracing::warn!(%name, "a terminal that did not start is left: {left}");
+            }
+            failed(error.to_string())
+        })
     }
 
     async fn show(&self, name: &TerminalName, how: Show) -> Result<(), ShowTerminalError> {

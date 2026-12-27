@@ -137,6 +137,7 @@ fn start(id: &str, place: Place, called: Option<&str>) -> Request {
         directory: PathBuf::from(WORKTREE),
         branch: String::new(),
         prompt: String::new(),
+        command: None,
         source_path: None,
         source_branch: None,
         owner: None,

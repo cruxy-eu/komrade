@@ -623,6 +623,7 @@ mod tests {
             place: None,
             name: None,
             prompt: None,
+            command: None,
         };
         let other = sessions.start(plain(elsewhere)).await.unwrap();
         let going = sessions

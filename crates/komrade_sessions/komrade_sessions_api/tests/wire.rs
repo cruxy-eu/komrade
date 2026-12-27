@@ -55,6 +55,7 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
                 place: None,
                 name: None,
                 prompt: None,
+                command: None,
             })),
         ),
         (
@@ -144,12 +145,14 @@ fn start_session_names_a_directory_and_what_else_is_known() {
         place: None,
         name: None,
         prompt: None,
+        command: None,
     };
     let placed = StartSession {
         directory: "/git/komrade/fix-inbox".into(),
         place: Some(workspace("komrade/fix-inbox")),
         name: Some(name_of("claude")),
         prompt: Some("fix the login".to_owned()),
+        command: Some("npm run dev".to_owned()),
     };
 
     assert_eq!(
@@ -164,6 +167,7 @@ fn start_session_names_a_directory_and_what_else_is_known() {
             "place": { "kind": "workspace", "workspace": "komrade/fix-inbox" },
             "name": "claude",
             "prompt": "fix the login",
+            "command": "npm run dev",
         })
     );
 }

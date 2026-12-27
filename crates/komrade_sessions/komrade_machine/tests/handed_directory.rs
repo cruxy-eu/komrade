@@ -4,7 +4,7 @@ mod common;
 
 use common::{TempRepo, TestContext};
 use komrade_machine::prelude::*;
-use komrade_pty::PtyName;
+use komrade_pty::{MockPtyCall, PtyName};
 use komrade_session::{
     Place, SessionName, TerminalName, TerminalState, Terminals, WorkspaceAddress,
 };
@@ -23,6 +23,7 @@ fn notes(repo: &TempRepo) -> StartInDirectoryOpts {
         place: Place::Free,
         name: Some(name("notes")),
         prompt: None,
+        command: None,
     }
 }
 
@@ -46,6 +47,38 @@ async fn a_session_starts_in_the_directory_and_no_worktree_is_made() {
     let now = client.sessions_now().await.unwrap();
     assert_eq!(now.records(), std::slice::from_ref(&session));
     assert_eq!(now.state_of(&session), TerminalState::Live);
+}
+
+#[tokio::test]
+async fn its_command_is_typed_in_the_shell_and_without_it_nothing_of_the_session_runs() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+    let with_a_command = || StartInDirectoryOpts {
+        command: Some("npm run dev".to_owned()),
+        ..notes(&repo)
+    };
+
+    let session = started(&client, with_a_command()).await;
+
+    let pty = client.pty().unwrap();
+    let calls = pty.calls();
+    let typed = MockPtyCall::TypeLine {
+        name: session.pty(),
+        line: "npm run dev".to_owned(),
+    };
+    assert_eq!(pty.spawns(), [session.pty()], "the shell runs");
+    assert_eq!(calls.last(), Some(&typed));
+
+    pty.fail_to_type("the server is gone");
+    let refused = client.start_in_directory(with_a_command()).await;
+    let reason = refused.unwrap_err().to_string();
+    assert!(reason.contains("the server is gone"), "{reason}");
+    let now = client.sessions_now().await.unwrap();
+    let live = now
+        .records()
+        .iter()
+        .filter(|it| now.state_of(it) == TerminalState::Live);
+    assert_eq!(live.count(), 1, "the shell that was started for it ended");
 }
 
 #[tokio::test]
@@ -411,6 +444,7 @@ async fn started_in(client: &Client<TestContext>, host: &Session) -> Session {
         place: Place::Free,
         name: Some(name("claude")),
         prompt: None,
+        command: None,
     };
     let session = started(client, opts).await;
     assert_eq!(session.terminal().as_str(), "kp/login/claude");

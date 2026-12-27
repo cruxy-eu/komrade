@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use komrade_pty::{
     AliveError, AnnounceError, AttachError, KillError, Pty, PtyName, PtyWindow, RenameError,
-    ScreenError, WindowError, WindowState,
+    ScreenError, TypeError, WindowError, WindowState,
 };
 
 use crate::client::{Client, Execute, Operations};
@@ -65,6 +65,14 @@ impl<C: Context> TmuxPty<C> {
             .find(|(_, w)| w.name == window)
             .map(|(id, _)| id)
             .ok_or_else(|| WindowError::NotFound(window.to_string()))
+    }
+}
+
+/// `text` as tmux reads it back. A `;` at the end of an argument ends a tmux command, unless a `\` is before it.
+fn as_one_argument(text: &str) -> String {
+    match text.strip_suffix(';') {
+        Some(rest) => format!("{rest}\\;"),
+        None => text.to_owned(),
     }
 }
 
@@ -129,6 +137,26 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
             reason: error.to_string(),
         })?;
         Ok(screen)
+    }
+
+    fn type_line(&self, line: &str) -> exn::Result<(), TypeError> {
+        let not_typed = |error: TmuxError| TypeError::NotTyped {
+            reason: error.to_string(),
+        };
+        self.client()
+            .send_keys()
+            .target(&self.target)
+            .literal()
+            .key(&as_one_argument(line))
+            .execute()
+            .map_err(not_typed)?;
+        self.client()
+            .send_keys()
+            .target(&self.target)
+            .key("Enter")
+            .execute()
+            .map_err(not_typed)?;
+        Ok(())
     }
 
     fn send_clients_to(&self, to: &PtyName) -> exn::Result<(), AttachError> {
@@ -321,6 +349,31 @@ mod tests {
             last_args(&pty),
             vec!["capture-pane", "-p", "-t", "=fix-login:"]
         );
+    }
+
+    #[test]
+    fn a_line_is_typed_as_it_is_and_then_enter_is_pressed() {
+        for (line, sent) in [
+            ("npm run dev", "npm run dev"),
+            ("-v; Enter", "-v; Enter"),
+            ("ls;", "ls\\;"),
+            ("find . -exec ls {} \\;", "find . -exec ls {} \\\\;"),
+        ] {
+            let ctx = Arc::new(MockContext::new(
+                MockBackend::new().with_responses(vec!["", ""]),
+            ));
+            let pty = TmuxPty::called(PtyName::new("fix-login"), ctx);
+
+            pty.type_line(line).unwrap();
+
+            assert_eq!(
+                pty.ctx.backend().all_args(),
+                vec![
+                    vec!["send-keys", "-l", "-t", "=fix-login:", "--", sent],
+                    vec!["send-keys", "-t", "=fix-login:", "Enter"],
+                ]
+            );
+        }
     }
 
     #[test]

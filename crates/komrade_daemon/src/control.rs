@@ -1866,6 +1866,7 @@ pub(crate) mod tests {
                 },
                 name: None,
                 prompt: None,
+                command: None,
             };
             let started = served.machine.start_in_directory(opts).await;
             started.unwrap();

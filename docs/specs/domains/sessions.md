@@ -284,6 +284,7 @@ The names of the operations are not final.
 Those that are built are described in [the control plane](../architecture/control-plane.md#sessions).
 
 - **`start-session` starts a session in a directory that is there**, and makes no worktree.
+  It takes a command too, which is typed in the shell once that runs, and is not kept: the shell stays when the command ends, and a session that is down starts again with the shell alone.
   It takes the prompt that the session is started for, and no branch: a branch says that a worktree was made for the session, and that worktree goes when the session is removed.
 - **Until the old factory leaves, a session can have a worktree made for it, which goes with it.**
   `komrade session start` asks for one in a repository, also below the directory of a factory: the worktree is listed there as discovered, and I may adopt it.

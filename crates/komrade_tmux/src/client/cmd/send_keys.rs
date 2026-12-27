@@ -77,6 +77,10 @@ impl<B: Backend> Args for SendKeys<'_, B> {
         if let Some(target) = &self.target {
             builder.arg("-t").arg(target);
         }
+        if self.literal {
+            // A text may start as an option does.
+            builder.arg("--");
+        }
         for key in &self.keys {
             builder.arg(key);
         }
@@ -133,6 +137,9 @@ mod tests {
             .key("hello world")
             .execute()
             .unwrap();
-        assert_eq!(backend.last_args(), vec!["send-keys", "-l", "hello world"]);
+        assert_eq!(
+            backend.last_args(),
+            vec!["send-keys", "-l", "--", "hello world"]
+        );
     }
 }

@@ -46,6 +46,12 @@ pub enum ScreenError {
 }
 
 #[derive(Error, Debug)]
+pub enum TypeError {
+    #[error("nothing could be typed in it: {reason}")]
+    NotTyped { reason: String },
+}
+
+#[derive(Error, Debug)]
 pub enum RenameError {
     #[error("failed to rename the session to '{0}'")]
     Failed(PtyName),
@@ -166,6 +172,9 @@ pub trait Pty: Debug {
 
     /// What is on the screen of its current window now, as text.
     fn screen(&self) -> Result<String, ScreenError>;
+
+    /// Type `line` in its current window, and press Enter, as I would do in it.
+    fn type_line(&self, line: &str) -> Result<(), TypeError>;
 
     /// Show the session called `to` in every terminal client that shows
     /// this session (for tmux: `switch-client -c` for each of its clients).

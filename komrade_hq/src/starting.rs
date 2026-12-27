@@ -132,6 +132,7 @@ impl Starting {
             }),
             name: None,
             prompt: None,
+            command: None,
         };
         let session = match self.sessions.start_session(start).await {
             Ok(Ok(session)) => session,

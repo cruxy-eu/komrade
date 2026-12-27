@@ -198,6 +198,8 @@ pub struct StartSession {
     pub id: SessionId,
     pub called: Called,
     pub directory: PathBuf,
+    /// What my shell runs first. It is not kept: the session starts again with my shell alone.
+    pub command: Option<String>,
     /// The branch of the worktree that was made for it, or nothing when it is handed its directory.
     pub branch: String,
     pub prompt: String,
@@ -1243,12 +1245,13 @@ impl Sessions {
             name: own_name,
             owner: start.owner,
         };
+        let command = start.command.filter(|it| !it.trim().is_empty());
         let mut steps = vec![
             Step::Save(session.clone()),
             Step::Start(StartTerminal {
                 name: name.clone(),
                 directory: session.path.clone(),
-                runs: Runs::Shell,
+                runs: command.map_or(Runs::Shell, |command| Runs::ShellWith { command }),
             }),
         ];
         if let Some(how) = start.show {

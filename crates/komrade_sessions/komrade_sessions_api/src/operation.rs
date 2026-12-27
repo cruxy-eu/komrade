@@ -61,6 +61,10 @@ pub struct StartSession {
     /// What it is started for, in my words. It is kept with the session, and nothing runs it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
+    /// What my shell runs first, as if I typed it. The shell stays when it ends. It is not kept: a session that is
+    /// down starts again with my shell alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
 }
 
 impl Operation for StartSession {

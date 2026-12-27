@@ -232,6 +232,7 @@ where
             place: start.place.map_or(Place::Free, place_from),
             name: start.name,
             prompt: start.prompt,
+            command: start.command,
         };
         let going = self.going.clone();
         let started = self
@@ -1145,6 +1146,7 @@ pub(crate) mod tests {
                 place: Some(workspace.clone()),
                 name: None,
                 prompt: Some("fix the login".to_owned()),
+                command: None,
             })
             .await
             .unwrap();
@@ -1437,6 +1439,7 @@ pub(crate) mod tests {
                 place: None,
                 name: None,
                 prompt: None,
+                command: None,
             })
             .await
             .unwrap();
@@ -1546,6 +1549,7 @@ pub(crate) mod tests {
                         place: None,
                         name: Some(name("notes")),
                         prompt: None,
+                        command: None,
                     });
                     tokio::time::timeout(soon, start).await.is_ok()
                 } else if change == "end" {
@@ -1621,6 +1625,7 @@ pub(crate) mod tests {
                 place: None,
                 name: None,
                 prompt: None,
+                command: None,
             })
             .await;
         let taken = sessions
