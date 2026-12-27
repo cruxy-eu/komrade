@@ -532,11 +532,17 @@ Depends on: P1.
 
 #### P3. The directory of a workspace
 
-Delivers:
+Built.
+
+It delivers:
 
 - A new workspace in a project of several repositories [always has its outer directory](domains/workspaces.md#its-layout-on-disk), also with one repository in it.
-  Today it has one only when it takes several.
-- Which of the two a workspace has is decided when it is made, and kept with it, as a field of its record.
+  Before, it had one only when it took several.
+- Which of the two a workspace has is decided when it is made, and kept with it: `layout`, a field that every record has.
+  An adopted worktree is the directory itself.
+  No release kept a workspace, so a record without that field is not read, and is listed as one that cannot be.
+- In the inbox, a workspace with that directory has a row under it for its repository, also when it has one.
+  Its [card](domains/hq.md#cards) looks as before: with one repository and no pull request it shows the branch.
 - Nothing on a disk is moved.
 
 Depends on: P1.

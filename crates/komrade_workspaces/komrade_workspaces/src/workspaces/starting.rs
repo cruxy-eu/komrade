@@ -20,7 +20,7 @@ use crate::contracts::{
 };
 use crate::discovered::{self, FoundWorktree, WorktreeKind};
 use crate::workspace::{
-    FirstSession, Placement, Unfinished, Workspace, WorkspaceDir, WorkspaceRepository,
+    FirstSession, Layout, Placement, Unfinished, Workspace, WorkspaceDir, WorkspaceRepository,
 };
 
 /// The most characters of a prompt in a title.
@@ -964,7 +964,12 @@ impl Workspaces {
             checkouts,
             parent,
         } = starting;
-        let (_, workspaces, retired) = self.loaded_project(&asked.project)?;
+        let (of_project, workspaces, retired) = self.loaded_project(&asked.project)?;
+        let layout = if self.repositories_of(&asked.project, of_project).len() > 1 {
+            Layout::HoldsWorktrees
+        } else {
+            Layout::IsWorktree
+        };
 
         let mut branches: BTreeSet<&BranchName> = taken.branches.values().flatten().collect();
         // A workspace that is archived, or not made yet, has its branches too.
@@ -1080,6 +1085,7 @@ impl Workspaces {
             address,
             machine: self.this_machine.clone(),
             directory,
+            layout,
             prompt: Some(asked.prompt),
             placement: asked.placement,
             parent,

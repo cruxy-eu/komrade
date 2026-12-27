@@ -23,6 +23,8 @@ pub struct Workspace {
     pub machine: MachineName,
     /// Where it is on that machine, below the directory of its project there.
     pub directory: WorkspaceDir,
+    /// What that directory is. It is decided when the workspace is made, and never changes.
+    pub layout: Layout,
     /// What it is called in a list. It starts as its prompt, shortened, or as its name.
     pub title: String,
     /// What it was started with. None for an adopted one.
@@ -40,6 +42,15 @@ pub struct Workspace {
     /// What its machine began and did not finish. None once its worktrees were all made, and once they were all
     /// removed: one that is missing then was not cut off, and one that is there then is somebody's.
     pub unfinished: Option<Unfinished>,
+}
+
+/// What the directory of a workspace is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Layout {
+    /// The worktree of its one repository. An adopted worktree is one, whatever its project has.
+    IsWorktree,
+    /// The directory above a worktree for each of its repositories, also while it has one: another can join.
+    HoldsWorktrees,
 }
 
 /// What a machine does to the worktrees of a workspace. It is kept before the first is touched, so that a daemon
@@ -86,8 +97,8 @@ impl Workspace {
         metadata
     }
 
-    /// Where its worktrees are on a machine on which its project is at `project`: its directory itself, and one in
-    /// it for each repository when it has several.
+    /// Where its worktrees are on a machine on which its project is at `project`: its directory itself, or one in
+    /// it for each repository, as its layout says.
     pub fn worktrees(&self, project: &Path) -> Vec<PathBuf> {
         let directory = self.directory.below(project);
         if !self.has_directory_above() {
@@ -123,7 +134,7 @@ impl Workspace {
 
     /// Whether its directory holds a worktree for each of its repositories, and is none itself.
     pub fn has_directory_above(&self) -> bool {
-        self.repositories.len() > 1
+        self.layout == Layout::HoldsWorktrees
     }
 }
 

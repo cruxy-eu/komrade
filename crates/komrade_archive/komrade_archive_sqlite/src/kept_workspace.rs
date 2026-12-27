@@ -8,7 +8,7 @@ use std::path::Path;
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, BranchName, MachineName, Repository, WorkspaceAddress};
 use komrade_workspaces::{
-    Finalizer, FirstSession, IfWorkIsLost, ObjectMeta, Placement, Unfinished, Workspace,
+    Finalizer, FirstSession, IfWorkIsLost, Layout, ObjectMeta, Placement, Unfinished, Workspace,
     WorkspaceDir, WorkspaceRepository,
 };
 use serde::{Deserialize, Serialize};
@@ -62,6 +62,10 @@ pub(crate) fn write(workspace: &Workspace) -> Result<String, KeptWorkspaceError>
         }),
         machine: workspace.machine.to_string(),
         directory: directory.to_owned(),
+        layout: match workspace.layout {
+            Layout::IsWorktree => KeptLayout::IsWorktree,
+            Layout::HoldsWorktrees => KeptLayout::HoldsWorktrees,
+        },
         repositories: workspace
             .repositories
             .iter()
@@ -166,6 +170,10 @@ pub(crate) fn read(
         machine: machine(&document.machine)?,
         directory: WorkspaceDir::new(Path::new(&document.directory))
             .map_err(|failed| error(failed.to_string()))?,
+        layout: match document.layout {
+            KeptLayout::IsWorktree => Layout::IsWorktree,
+            KeptLayout::HoldsWorktrees => Layout::HoldsWorktrees,
+        },
         repositories,
     })
 }
@@ -199,7 +207,15 @@ struct KeptWorkspace {
     first_session: Option<KeptFirstSession>,
     machine: String,
     directory: String,
+    layout: KeptLayout,
     repositories: Vec<KeptRepository>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptLayout {
+    IsWorktree,
+    HoldsWorktrees,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -250,6 +266,7 @@ mod tests {
             "first_session": "shell",
             "machine": "laptop",
             "directory": "0.19/feat_authz",
+            "layout": "holds-worktrees",
             "repositories": [
                 { "repository": "github.com/acme/platform", "branches": ["feat/authz"], "base": "feat/users" }
             ]
@@ -293,6 +310,22 @@ mod tests {
     }
 
     #[test]
+    fn a_directory_that_is_a_worktree_is_kept_as_one() {
+        let mut document = document();
+        document["layout"] = json!("is-worktree");
+        let at = address("kp/main").expect("an address");
+
+        let workspace = read(at, &document.to_string()).expect("it reads");
+        let written = write(&workspace).expect("it is written");
+
+        assert_eq!(workspace.layout, Layout::IsWorktree);
+        assert_eq!(
+            serde_json::from_str::<Value>(&written).expect("JSON"),
+            document
+        );
+    }
+
+    #[test]
     fn a_document_of_before_what_was_cut_off_was_kept_reads_as_finished() {
         let mut earlier = document();
         let fields = earlier.as_object_mut().expect("an object");
@@ -314,6 +347,7 @@ mod tests {
         for (field, value) in [
             ("machine", json!("My Laptop")),
             ("directory", json!("../kp")),
+            ("layout", json!("somehow")),
             ("placement", json!("somewhere")),
             ("parent", json!("yuri")),
             (

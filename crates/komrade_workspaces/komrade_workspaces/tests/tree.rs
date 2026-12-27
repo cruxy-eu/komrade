@@ -7,10 +7,10 @@ use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{Repository, WorkspaceAddress};
 use komrade_workspaces::{
     AdoptError, Answer, BranchNaming, Consent, Contents, End, EndWorkspaceError, FoundCheckouts,
-    FoundWorktree, HubProject, Input, KeptWorkspaces, Output, OutsideWorktree, Placement, Premises,
-    ProjectStatus, ProjectUnavailable, RemoveWorktreeError, Request, RequestId, Tree, Unfinished,
-    WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError,
-    Workspaces, WorkspacesEvent, WorktreeKind,
+    FoundWorktree, HubProject, Input, KeptWorkspaces, Layout, Output, OutsideWorktree, Placement,
+    Premises, ProjectStatus, ProjectUnavailable, RemoveWorktreeError, Request, RequestId, Tree,
+    Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
+    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
 };
 
 const AUTHZ: &str = "/git/kp/0.19/authz";
@@ -37,6 +37,7 @@ fn authz() -> Workspace {
         address: "kp/0.19/authz".parse().expect("an address"),
         machine: "laptop".parse().expect("a machine name"),
         directory: WorkspaceDir::new(Path::new("0.19/authz")).expect("a directory"),
+        layout: Layout::IsWorktree,
         title: "authz".into(),
         prompt: None,
         placement: Placement::Anywhere,

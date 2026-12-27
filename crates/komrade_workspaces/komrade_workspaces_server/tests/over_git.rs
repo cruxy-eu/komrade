@@ -143,6 +143,7 @@ fn authz() -> core::Workspace {
         address: "kp/authz".parse().expect("an address"),
         machine: laptop(),
         directory: WorkspaceDir::new(Path::new("authz")).expect("a directory"),
+        layout: core::Layout::HoldsWorktrees,
         title: "authz".into(),
         prompt: None,
         placement: core::Placement::Anywhere,
@@ -401,6 +402,37 @@ async fn a_workspace_of_which_one_worktree_fails_leaves_nothing_and_is_made_by_t
     let made = made.expect("made");
     assert_eq!(made.address.to_string(), "kp/links");
     assert_eq!(made.worktrees.len(), 2);
+}
+
+#[tokio::test]
+async fn a_workspace_on_one_of_the_repositories_has_its_worktree_in_its_directory_and_goes_whole() {
+    let directory = TempDir::new().expect("a temporary directory");
+    let root = directory.path().canonicalize().expect("a path");
+    let project = root.join("kp");
+    clone_with_a_worktree(&project, "platform");
+    clone_with_a_worktree(&project, "docs");
+    let served = Served::over(&root, &project).await;
+    let on_the_docs = StartWorkspace {
+        repositories: vec!["github.com/acme/docs".parse().expect("a repository")],
+        ..links(StartOn::New("fix/links".parse().expect("a branch")))
+    };
+
+    let started = served.client.start_workspace(on_the_docs).await;
+    let is_checkout = project.join("links/docs/.git").exists();
+    let removed = served.client.remove_workspace(RemoveWorkspace {
+        workspace: "kp/links".parse().expect("an address"),
+        consent: Consent::default(),
+        caller: None,
+    });
+    let removed = removed.await.expect("answered");
+
+    let made = started.expect("answered").expect("made");
+    let worktrees: Vec<_> = made.worktrees.into_iter().map(|it| it.path).collect();
+    assert_eq!(made.directory, Some(project.join("links")));
+    assert_eq!(worktrees, [project.join("links/docs")]);
+    assert!(is_checkout);
+    assert!(removed.is_ok(), "{removed:?}");
+    assert!(!project.join("links").exists());
 }
 
 #[tokio::test]

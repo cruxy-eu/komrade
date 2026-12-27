@@ -80,7 +80,7 @@ struct Drawn<'a> {
     kept_parent: Option<&'a WorkspaceAddress>,
     /// The workspace that it is the row of.
     workspace: Option<&'a WorkspaceAddress>,
-    /// The rows of the repositories of the workspace, when it has several.
+    /// The rows of the repositories of the workspace, when its directory holds their worktrees.
     repositories: Vec<StatedRow>,
 }
 
@@ -92,8 +92,9 @@ struct Drawn<'a> {
 ///   in its directory, that one keeps its own row and its name.
 /// - Its group is its project, and it is in the folders of its address.
 /// - The sessions whose place it is are attached to it, and the ones with no place that live in its directory.
-/// - A workspace of one repository attaches the branch that is checked out, and the last one of its record when no
-///   checkout is known. One of several has a row under it for each, with the branch of that one.
+/// - A workspace whose directory is its worktree attaches the branch that is checked out, and the last one of its record
+///   when no checkout is known. One whose directory holds its worktrees has a row under it for each repository, with the
+///   branch of that one.
 /// - It is listed under the workspace that it was started from, else under the row of the session that started one of
 ///   its sessions. What is not listed has nothing under it: an archived workspace has no row.
 /// - A checkout below the directory of a project is listed in that project, in its folders, also before it is adopted, and
@@ -234,7 +235,7 @@ fn own_directory(listed: &ListedWorkspace) -> Option<&Path> {
 }
 
 /// The directory of each repository of `listed` that is its own, by the repository: its directory itself for the one
-/// it has, and one in it for each of several.
+/// it has, and one in it for each when it holds the worktrees.
 fn own_checkouts(listed: &ListedWorkspace) -> Vec<(Option<&WorkspaceRepository>, Option<PathBuf>)> {
     let own = |path: PathBuf| (!listed.of_others.contains(&path)).then_some(path);
     let workspace = &listed.workspace;
@@ -584,8 +585,8 @@ mod tests {
     use komrade_kernel::{MachineName, RemoteUrl, SessionId};
     use komrade_review::{CommitId, Timestamp};
     use komrade_workspaces::{
-        Discovered, Folder, FoundWorktree, Placement, ProjectStatus, ProjectTree, Workspace,
-        WorkspaceDir, WorktreeKind,
+        Discovered, Folder, FoundWorktree, Layout, Placement, ProjectStatus, ProjectTree,
+        Workspace, WorkspaceDir, WorktreeKind,
     };
 
     use super::*;
@@ -624,6 +625,7 @@ mod tests {
             address: format!("platform/{below}").parse().unwrap(),
             machine: MachineName::new("laptop").unwrap(),
             directory: WorkspaceDir::new(Path::new(below)).unwrap(),
+            layout: Layout::IsWorktree,
             title: String::new(),
             prompt: None,
             placement: Placement::Anywhere,
@@ -981,6 +983,7 @@ mod tests {
                 touched(GIZMOS, &["fix/links"], None),
                 touched(WIDGETS, &["fix/links"], Some("release")),
             ],
+            layout: Layout::HoldsWorktrees,
             ..workspace("0.19/links")
         };
         let checkouts = vec![
@@ -1014,6 +1017,25 @@ mod tests {
             rows[2].full_title.as_deref(),
             Some("platform/0.19/links/widgets")
         );
+    }
+
+    #[test]
+    fn a_workspace_with_one_worktree_in_its_directory_has_a_row_under_it_for_its_repository() {
+        let links = Workspace {
+            layout: Layout::HoldsWorktrees,
+            ..workspace("links")
+        };
+        let checkouts = vec![checkout(at("links/widgets"), WIDGETS, "links")];
+
+        let rows = with(checkouts, &[], &platform(vec![listed(links)], vec![]));
+
+        assert_eq!(
+            outline(&rows),
+            ["platform: links", "platform/links: widgets < links"]
+        );
+        assert_eq!(rows[0].id, row_id(&at("links")));
+        assert_eq!(branch_of(&rows[0]), None);
+        assert_eq!(branch_of(&rows[1]), Some(("links", None)));
     }
 
     #[test]

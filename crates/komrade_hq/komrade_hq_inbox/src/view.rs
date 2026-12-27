@@ -603,7 +603,7 @@ fn tile_view(tile: &Tile<'_>, listing: Listing<'_>) -> TileView {
     let row = tile.row;
     let opened = listing.selected.and_then(|selected| tile.opened(selected));
     let has_no_workspace = tiles::has_no_workspace(row);
-    let has_a_line = |it: &&&Row| !tile.repositories.is_empty() || it.pull_request().is_some();
+    let has_a_line = |it: &&&Row| tile.repositories.len() > 1 || it.pull_request().is_some();
     let lines: Vec<ChangeLine> = tile
         .opens()
         .iter()
@@ -615,7 +615,8 @@ fn tile_view(tile: &Tile<'_>, listing: Listing<'_>) -> TileView {
         Some(ReadState::Unread { new }) => new,
         _ => None,
     });
-    let branch = row.branch().map(|(branch, _)| branch);
+    // Without a line of its own, the one repository of a workspace says its branch as a worktree does.
+    let branch = tile.opens()[0].branch().map(|(branch, _)| branch);
     TileView {
         id: RowId::new(&row.id),
         selected: opened.is_some(),

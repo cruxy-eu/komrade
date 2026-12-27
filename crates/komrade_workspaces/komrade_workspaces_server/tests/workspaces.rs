@@ -491,6 +491,7 @@ fn cut_off() -> core::Workspace {
         address: "kp/0.19/authz".parse().expect("an address"),
         machine: laptop(),
         directory: WorkspaceDir::new(Path::new("0.19/authz")).expect("a directory"),
+        layout: core::Layout::IsWorktree,
         title: "authz".into(),
         prompt: Some("authz".into()),
         placement: core::Placement::Anywhere,
@@ -645,6 +646,7 @@ async fn a_workspace_is_started_archived_and_removed_and_its_events_are_said() {
 /// `kp/0.19/authz` on the platform and the docs, which nothing was begun of.
 fn on_two_repositories() -> core::Workspace {
     let mut workspace = core::Workspace {
+        layout: core::Layout::HoldsWorktrees,
         unfinished: None,
         ..cut_off()
     };

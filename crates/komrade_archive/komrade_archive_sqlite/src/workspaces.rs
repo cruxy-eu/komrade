@@ -277,6 +277,7 @@ mod tests {
             "placement": { "machine": "laptop" },
             "machine": "laptop",
             "directory": "main",
+            "layout": "is-worktree",
             "repositories": [{ "repository": "github.com/acme/platform", "branches": ["main"] }]
         }"#;
         {
