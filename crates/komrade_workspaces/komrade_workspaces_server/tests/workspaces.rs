@@ -557,7 +557,7 @@ async fn a_workspace_is_started_archived_and_removed_and_its_events_are_said() {
 
     let started = daemon.start(PLATFORM).await.expect("started");
     let workspace = started.address.clone();
-    let path = started.directory.clone().expect("a directory");
+    let path = started.worktrees[0].path.clone();
     let work = core::WorkToLose {
         uncommitted: 2,
         unpushed: 0,
@@ -682,7 +682,7 @@ async fn remove(
 async fn the_worktrees_go_once_what_runs_there_ended_and_a_refused_end_ends_nothing() {
     let daemon = Daemon::of_kp(Machine::default()).await;
     let started = daemon.start(PLATFORM).await.expect("started");
-    let (workspace, path) = (started.address, started.directory.expect("a directory"));
+    let (workspace, path) = (started.address, started.worktrees[0].path.clone());
     let checkouts = &daemon.machine.disk.checkouts;
     let work = |uncommitted| core::WorkToLose {
         uncommitted,
@@ -1166,7 +1166,7 @@ async fn a_project_that_is_gone_leaves_the_tree_and_keeps_its_workspaces() {
 async fn a_merge_is_asked_for_once_and_a_forge_that_does_not_answer_holds_up_an_end_for_a_moment() {
     let daemon = Daemon::of_kp(Machine::default()).await;
     let started = daemon.start(PLATFORM).await.expect("started");
-    let path = started.directory.clone().expect("a directory");
+    let path = started.worktrees[0].path.clone();
     let branch = started.worktrees[0].branch.clone().expect("a branch");
     let head = core::HeadAt {
         commit: "1f".repeat(20),

@@ -17,8 +17,9 @@ use komrade_workspaces::{
     Occupants, Premises, VacateError, WorkspaceDir, WorkspaceStore, WorkspaceStores,
 };
 use komrade_workspaces_client::{
-    Consent, EndWorkspaceError, Ended, Placement, ProjectStatus, Proposal, ProposeWorkspace,
-    RemoveWorkspace, StartOn, StartWorkspace, StartWorkspaceError, WorkspacesClient,
+    ArchiveWorkspace, Consent, EndWorkspaceError, Ended, Placement, ProjectStatus, Proposal,
+    ProposeWorkspace, RemoveWorkspace, StartOn, StartWorkspace, StartWorkspaceError,
+    WorkspacesClient,
 };
 use komrade_workspaces_git::GitCheckouts;
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
@@ -433,6 +434,68 @@ async fn a_workspace_on_one_of_the_repositories_has_its_worktree_in_its_director
     assert!(is_checkout);
     assert!(removed.is_ok(), "{removed:?}");
     assert!(!project.join("links").exists());
+}
+
+#[tokio::test]
+async fn what_lies_next_to_the_worktrees_of_a_workspace_stays_when_it_is_archived_or_removed() {
+    let directory = TempDir::new().expect("a temporary directory");
+    let root = directory.path().canonicalize().expect("a path");
+    let project = root.join("kp");
+    let platform = clone_with_a_worktree(&project, "platform");
+    let docs = clone_with_a_worktree(&project, "docs");
+    let served = Served::over(&root, &project).await;
+    let client = &served.client;
+    let started = client
+        .start_workspace(links(StartOn::New("fix/links".parse().expect("a branch"))))
+        .await;
+    let started = started.expect("answered").expect("made");
+    let (authz, links) = (project.join("authz"), project.join("links"));
+    for above in [&authz, &links] {
+        fs::write(above.join("notes"), "of the agent").expect("written");
+        let spike = above.join("spike");
+        fs::create_dir(&spike).expect("a directory");
+        git(&spike, &["init", "--quiet"]);
+        fs::write(spike.join("mine"), "not committed").expect("written");
+    }
+    let is_kept = |above: &Path| {
+        let read = |name: &str| fs::read_to_string(above.join(name)).ok();
+        assert_eq!(read("notes").as_deref(), Some("of the agent"));
+        assert_eq!(read("spike/mine").as_deref(), Some("not committed"));
+        assert!(above.join("spike/.git").exists());
+    };
+    fs::write(docs.join("mine"), "not committed").expect("written");
+
+    let refused = remove(client, &[], &[]).await;
+    let removed = remove(client, &[], &[&docs]).await;
+    let archived = client
+        .archive_workspace(ArchiveWorkspace {
+            workspace: started.address.clone(),
+            consent: Consent::default(),
+            caller: None,
+        })
+        .await
+        .expect("answered");
+    is_kept(&links);
+    let archived_goes = client
+        .remove_workspace(RemoveWorkspace {
+            workspace: started.address,
+            consent: Consent::default(),
+            caller: None,
+        })
+        .await
+        .expect("answered");
+
+    assert_eq!(needed(refused), (vec![docs.clone()], vec![]));
+    assert!(removed.is_ok(), "{removed:?}");
+    assert!(archived.is_ok(), "{archived:?}");
+    assert!(archived_goes.is_ok(), "{archived_goes:?}");
+    assert!(!platform.exists() && !docs.exists());
+    assert_eq!(started.worktrees.len(), 2);
+    for worktree in &started.worktrees {
+        assert!(!worktree.path.exists(), "{worktree:?}");
+    }
+    is_kept(&authz);
+    is_kept(&links);
 }
 
 #[tokio::test]
