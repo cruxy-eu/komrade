@@ -1,4 +1,5 @@
 mod backend;
+mod in_front;
 mod session;
 mod sessions;
 mod tty;

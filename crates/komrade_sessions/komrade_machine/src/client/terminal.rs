@@ -10,6 +10,7 @@ use komrade_session::{
     OpenTerminalError as Refusal, Opened, OpenedShell, ReadTerminalError, Request, SessionId,
     Sessions, Show, TerminalName, Terminals,
 };
+use tokio::time::Instant;
 
 use crate::client::Context;
 use crate::client::handed::{Places, UnusableDirectory, usable};
@@ -272,13 +273,16 @@ pub(in crate::client) async fn type_line<C: Context>(
     let pty = backend
         .connect(&pty_name(name))
         .map_err(|error| failed(error.to_string()))?;
-    let looks = SHELL_READS_WITHIN.div_duration_f32(SHELL_LOOKED_AT_EVERY) as usize;
+    // A look takes time too, so the time is what ends it, and not how many there were.
+    let began = Instant::now();
     let until_it_reads = ConstantBuilder::default()
         .with_delay(SHELL_LOOKED_AT_EVERY)
-        .with_max_times(looks);
+        .without_max_times();
     let typed = (|| async { pty.type_line(line) })
         .retry(until_it_reads)
-        .when(|error| matches!(**error, TypeError::NotReady))
+        .when(|error| {
+            matches!(**error, TypeError::NotReady) && began.elapsed() < SHELL_READS_WITHIN
+        })
         .await;
     typed.map_err(|error| failed(error.to_string()))
 }

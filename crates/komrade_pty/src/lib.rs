@@ -177,7 +177,7 @@ pub trait Pty: Debug {
 
     /// Type `line` as it is, and press Enter, in the pane that was its active one when this was first asked of the
     /// handle. Nothing is typed while no shell reads there, which is [`TypeError::NotReady`]: the shell would show the
-    /// line twice, or lose it.
+    /// line twice or lose it, or something else would take it.
     fn type_line(&self, line: &str) -> Result<(), TypeError>;
 
     /// Show the session called `to` in every terminal client that shows

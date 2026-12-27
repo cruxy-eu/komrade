@@ -8,7 +8,8 @@ use rustix::termios::{LocalModes, tcgetattr};
 /// What a program gets of what is typed in its terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Reads {
-    /// Each key as it comes, as a shell does while it waits for a command in its line editor.
+    /// Each key as it comes, as a shell does while it waits for a command in its line editor, and as a program does that
+    /// asks a question.
     EachKey,
     /// A line once it is ended. The terminal itself shows what is typed until then, as it does while a shell starts,
     /// which then shows it a second time.

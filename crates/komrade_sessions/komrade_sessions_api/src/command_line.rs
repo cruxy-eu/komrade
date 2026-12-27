@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 
 /// One line for my shell, as `npm run dev`, with no space around it. With `serde` it is that text.
 ///
-/// It is typed in a terminal, where a line break or another control character would be a key that I press, and where a
-/// line longer than [`LONGEST`](Self::LONGEST) may be cut before the shell reads it.
+/// It is typed in a terminal, where a line break or another control character would be a key that I press, and
+/// tmux, which types it, takes no more than [`LONGEST`](Self::LONGEST).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct CommandLine(String);
@@ -27,9 +27,8 @@ pub enum CommandLineError {
 }
 
 impl CommandLine {
-    /// How many bytes it has at most. A terminal holds 1,024 of a line that nobody reads yet, on macOS, and takes no
-    /// more: a longer command would never run.
-    pub const LONGEST: usize = 1_000;
+    /// How many bytes it has at most. tmux takes 16,384 in one command, which are the line and what says where it goes.
+    pub const LONGEST: usize = 16_000;
 
     pub fn new(line: &str) -> Result<Self, CommandLineError> {
         let line = line.trim();
@@ -83,10 +82,10 @@ mod tests {
     }
 
     #[test]
-    fn a_command_that_a_terminal_would_cut_is_refused_by_its_bytes() {
+    fn a_command_that_tmux_would_not_take_is_refused_by_its_bytes() {
         let longest = "x".repeat(CommandLine::LONGEST);
         assert_eq!(CommandLine::new(&longest).unwrap().as_str(), longest);
-        for line in [format!("{longest}x"), "\u{e9}".repeat(501)] {
+        for line in [format!("{longest}x"), "\u{e9}".repeat(8_001)] {
             let length = line.len();
             assert_eq!(
                 CommandLine::new(&line),

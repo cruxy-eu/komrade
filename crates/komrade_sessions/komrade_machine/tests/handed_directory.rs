@@ -71,7 +71,11 @@ async fn a_line_is_typed_once_when_the_shell_reads_and_a_failure_ends_nothing() 
     assert_eq!(typed(), [once]);
 
     pty.is_not_ready(usize::MAX);
+    let began = tokio::time::Instant::now();
     let never = client.type_line(&session.terminal(), line).await;
+    let waited = began.elapsed();
+    let ten = std::time::Duration::from_secs(10);
+    assert!(waited >= ten && waited < ten * 11 / 10, "{waited:?}");
     let reason = never.unwrap_err().to_string();
     assert!(reason.contains("does not read"), "{reason}");
     assert_eq!(typed().len(), 1);
