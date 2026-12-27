@@ -16,11 +16,11 @@ const MONO: [&str; 3] = ["JetBrains Mono", "SF Mono", "Menlo"];
 pub struct Theme {
     /// Behind the code.
     pub bg: Hsla,
-    /// The inbox, the title bar and the strip.
+    /// The list, the title bar and the files at the side.
     pub panel: Hsla,
     /// The header of a group, and a key cap.
     pub panel_2: Hsla,
-    /// A property of the strip, and a session.
+    /// A control under the pointer, and a session.
     pub raised: Hsla,
     /// A row under the pointer.
     pub hover: Hsla,

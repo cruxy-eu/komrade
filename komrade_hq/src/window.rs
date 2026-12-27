@@ -28,6 +28,7 @@ use crate::native_key;
 use crate::parts::{self, PalettePane};
 use crate::recent::RecentlyOpened;
 use crate::settings::Settings;
+use crate::sides::Sides;
 use crate::typed::{Held, TypedKey};
 
 /// What the view of a feature runs its commands `C` through.
@@ -150,9 +151,9 @@ pub struct HqWindow {
     change: ChangePane,
     palette: PalettePane,
     focus: FocusHandle,
-    /// How many columns of its font the code has room for, as the state was last told.
     /// Whether the key whose press the window handles comes again because I hold it down.
     is_held: fn() -> bool,
+    /// How many columns of its font the code has room for, as the state was last told.
     columns: Option<u32>,
     /// How wide one column of the font of the code is, at the zoom I chose.
     column: Pixels,
@@ -212,8 +213,8 @@ impl HqWindow {
             change: ChangePane::new(),
             palette,
             focus: cx.focus_handle(),
-            columns: None,
             is_held: native_key::is_held,
+            columns: None,
             column: px(0.),
             _subscriptions: subscriptions,
             _inputs: None,
@@ -284,22 +285,29 @@ impl HqWindow {
             return;
         };
         self.column = column;
-        let tree = match change.file_tree {
-            FileTree::Shown => komrade_hq_change::ui::FILES_WIDTH,
-            FileTree::Hidden => 0.,
-        };
-        let list = match self.hq.view().list {
-            Panel::Shown => komrade_hq_inbox::ui::WIDTH,
-            Panel::Hidden => 0.,
-        };
-        let beside = px(list + tree);
-        let room = (window.viewport_size().width - beside).max(px(0.));
+        let room = px(self
+            .sides(window)
+            .between(f32::from(window.viewport_size().width)));
         // A part of a column shows no character, and a window is nowhere near `u32::MAX` columns wide.
         let columns = (room / column).floor() as u32;
         if self.columns != Some(columns) {
             self.columns = Some(columns);
             self.arrive(Input::CodeResized { columns }, Utc::now(), window, cx);
         }
+    }
+
+    /// How wide the list and the files are drawn in the window as it is.
+    fn sides(&self, window: &Window) -> Sides {
+        let view = self.hq.view();
+        let list = match view.list {
+            Panel::Shown => komrade_hq_inbox::ui::WIDTH,
+            Panel::Hidden => 0.,
+        };
+        let files = match view.files {
+            FileTree::Shown => komrade_hq_change::ui::FILES_WIDTH,
+            FileTree::Hidden => 0.,
+        };
+        Sides::of(f32::from(window.viewport_size().width), list, files)
     }
 
     /// Takes in an input that comes from outside the features: what the daemon said, what happened to the window, or
@@ -442,6 +450,9 @@ impl HqWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if keystroke.key == "enter" && (self.is_held)() {
+            return true;
+        }
         if self.hq.focus() != Focus::Menu {
             return false;
         }
@@ -450,9 +461,6 @@ impl HqWindow {
             None => self.focus.is_focused(window),
         };
         if !has_the_keys {
-        if keystroke.key == "enter" && (self.is_held)() {
-            return true;
-        }
             self.place_the_keys(window, cx);
         }
         !has_the_keys || keystroke.key == "tab"
@@ -590,6 +598,7 @@ impl Render for HqWindow {
             let _ = this.update(cx, |this, cx| this.on_toast(id, input, window, cx));
         });
         let refreshing = self.hq.refreshing(Utc::now());
+        let sides = self.sides(window);
         let view = self.hq.view();
         let around = Around {
             connection: view.connection,
@@ -628,7 +637,7 @@ impl Render for HqWindow {
                     .flex()
                     .children(matches!(view.list, Panel::Shown).then(|| {
                         self.inbox
-                            .list(view.inbox, around, &theme, &run_in_the_inbox)
+                            .list(view.inbox, around, sides.list, &theme, &run_in_the_inbox)
                     }))
                     .child(self.change.change(
                         Shown {
@@ -641,10 +650,10 @@ impl Render for HqWindow {
                         &theme,
                         &run_in_the_change,
                     ))
-                    .children(
-                        matches!(view.files, FileTree::Shown)
-                            .then(|| self.change.files(view.change, &theme, &run_in_the_change)),
-                    ),
+                    .children(matches!(view.files, FileTree::Shown).then(|| {
+                        let run = &run_in_the_change;
+                        self.change.files(view.change, sides.files, &theme, run)
+                    })),
             )
             .children(view.palette.map(|palette| {
                 self.palette
@@ -865,15 +874,6 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_key_is_found_by_what_it_types_on_another_keyboard(cx: &mut TestAppContext) {
-        let (hq, mut cx) = window(cx);
-        let list = |cx: &mut VisualTestContext| cx.update(|_, cx| hq.read(cx).hq.view().list);
-        // `\` as gpui has it on a French keyboard, and on a German one.
-        cx.simulate_keystrokes("alt-/->\\");
-        assert_eq!(list(&mut cx), Panel::Hidden);
-        cx.simulate_keystrokes("alt-/->\\");
-        assert_eq!(list(&mut cx), Panel::Shown);
-    #[gpui::test]
     fn enter_that_is_held_chooses_nothing_in_the_palette_that_it_opened(cx: &mut TestAppContext) {
         let (hq, mut cx) = window(cx);
         let palette =
@@ -935,6 +935,15 @@ mod tests {
         assert_eq!(at(&mut cx), (Some(changes[1].clone()), Some(1)));
     }
 
+    #[gpui::test]
+    fn a_key_is_found_by_what_it_types_on_another_keyboard(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        let list = |cx: &mut VisualTestContext| cx.update(|_, cx| hq.read(cx).hq.view().list);
+        // `\` as gpui has it on a French keyboard, and on a German one.
+        cx.simulate_keystrokes("alt-/->\\");
+        assert_eq!(list(&mut cx), Panel::Hidden);
+        cx.simulate_keystrokes("alt-/->\\");
+        assert_eq!(list(&mut cx), Panel::Shown);
 
         // `⌘]` and `⌘[` on a German one.
         let open = |cx: &mut VisualTestContext| {

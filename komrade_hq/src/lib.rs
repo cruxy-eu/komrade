@@ -37,6 +37,8 @@ mod native_key;
 #[cfg(target_os = "macos")]
 mod parts;
 #[cfg(target_os = "macos")]
+mod sides;
+#[cfg(target_os = "macos")]
 mod window;
 
 #[cfg(target_os = "macos")]

@@ -132,14 +132,15 @@ impl InboxPane {
         tiles::show_the_selected(&self.rows, view);
     }
 
-    /// The list.
+    /// The list, `width` wide.
     pub fn list(
         &self,
         view: &InboxView,
         around: Around<'_>,
+        width: f32,
         theme: &Theme,
         run: &Run,
     ) -> impl IntoElement + use<> {
-        list::list(self, view, around, theme, run)
+        list::list(self, view, around, width, theme, run)
     }
 }

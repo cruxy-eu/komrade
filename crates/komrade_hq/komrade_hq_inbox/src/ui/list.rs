@@ -32,6 +32,7 @@ pub(super) fn list(
     pane: &InboxPane,
     inbox: &InboxView,
     around: Around<'_>,
+    width: f32,
     theme: &Theme,
     run: &Run,
 ) -> impl IntoElement + use<> {
@@ -46,7 +47,7 @@ pub(super) fn list(
     let rows = tiles::tiles(&pane.rows, inbox, around.now, theme, run);
     div()
         .relative()
-        .w(px(WIDTH))
+        .w(px(width))
         .flex_none()
         .flex()
         .flex_col()

@@ -216,9 +216,15 @@ impl ChangePane {
             .child(body)
     }
 
-    /// The files at the side of what `view` shows.
-    pub fn files(&self, view: &ChangeView, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
-        files::files(&self.files, view, theme, run)
+    /// The files at the side of what `view` shows, `width` wide.
+    pub fn files(
+        &self,
+        view: &ChangeView,
+        width: f32,
+        theme: &Theme,
+        run: &Run,
+    ) -> impl IntoElement + use<> {
+        files::files(&self.files, view, width, theme, run)
     }
 
     /// Paints the diff of one file that `view` shows. It is painted once for as long as the state shows it.

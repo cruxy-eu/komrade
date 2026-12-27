@@ -33,6 +33,7 @@ const PAST_THE_CHEVRON: f32 = 19.;
 pub(super) fn files(
     scroll: &UniformListScrollHandle,
     view: &ChangeView,
+    width: f32,
     theme: &Theme,
     run: &Run,
 ) -> impl IntoElement + use<> {
@@ -69,7 +70,7 @@ pub(super) fn files(
                 .child(head::files_button(FileTree::Shown, theme, run)),
         );
     div()
-        .w(px(WIDTH))
+        .w(px(width))
         .flex_none()
         .flex()
         .flex_col()
