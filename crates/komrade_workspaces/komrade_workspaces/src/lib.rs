@@ -41,12 +41,13 @@ mod workspaces;
 pub use kibernetika_apimachinery::{Finalizer, ObjectMeta};
 
 pub use contracts::{
-    AtPath, BranchAt, BranchStart, BuildDirectoriesError, BuildDirectory, Caller, Checkouts,
-    Cleaned, EnrollError, FindOutsideError, HeadAt, IfWorkIsLost, KeptWorkspaces, LeftBehind,
-    Lobby, MakeCloneError, MakeWorktreeError, MergedAt, Merges, Nested, Occupant, Occupants,
-    OutsideFactories, Premises, ReadOccupantsError, ReadTakenError, ReadWorktreeError,
-    RemoveWorktreeError, Taken, UnreadableWorkspace, VacateError, WorkAt, WorkToLose,
-    WorkspaceStore, WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
+    AtPath, BranchAt, BranchOfMade, BranchStart, BuildDirectoriesError, BuildDirectory, Caller,
+    Checkouts, Cleaned, EnrollError, FindOutsideError, HeadAt, IfOneFails, IfWorkIsLost,
+    KeptWorkspaces, LeftBehind, Lobby, MadeWorktree, MakeCloneError, MakeWorktreeError, MergedAt,
+    Merges, Nested, Occupant, Occupants, OutsideFactories, Premises, ReadOccupantsError,
+    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, TakeBackError, Taken,
+    UnreadableWorkspace, VacateError, WorkAt, WorkToLose, WorkspaceStore, WorkspaceStoreError,
+    WorkspaceStores, WorktreeToMake, WorktreesNotMade,
 };
 pub use discovered::{
     Discovered, FoundBareClone, FoundCheckouts, FoundWorktree, InProject, OutsideWorktree,

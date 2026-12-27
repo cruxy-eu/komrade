@@ -10,7 +10,7 @@ use super::{
     Answer, Consent, End, EndWorkspaceError, Ending, Factory, NotReady, Output, Request, RequestId,
     Step, Tried, Workspaces, not_ended, not_started,
 };
-use crate::contracts::{AtPath, BranchStart, IfWorkIsLost, Taken, WorktreeToMake};
+use crate::contracts::{AtPath, BranchStart, IfOneFails, IfWorkIsLost, Taken, WorktreeToMake};
 use crate::discovered::WorktreeKind;
 use crate::workspace::{Unfinished, Workspace};
 
@@ -276,6 +276,8 @@ impl Workspaces {
             directory: resuming.directory,
             worktrees,
             origins,
+            // Others of it were made before it was cut off.
+            if_one_fails: IfOneFails::Keep,
         })
     }
 }

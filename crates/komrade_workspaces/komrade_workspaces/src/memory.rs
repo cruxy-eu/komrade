@@ -7,10 +7,11 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use komrade_kernel::{BranchName, FactoryName, RemoteUrl, WorkspaceAddress};
 
 use crate::contracts::{
-    BuildDirectoriesError, BuildDirectory, Checkouts, Cleaned, FindOutsideError, HeadAt,
-    KeptWorkspaces, LeftBehind, MakeCloneError, MakeWorktreeError, OutsideFactories,
-    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, UnreadableWorkspace, WorkAt,
-    WorkToLose, WorkspaceStore, WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
+    BranchOfMade, BranchStart, BuildDirectoriesError, BuildDirectory, Checkouts, Cleaned,
+    FindOutsideError, HeadAt, KeptWorkspaces, LeftBehind, MadeWorktree, MakeCloneError,
+    MakeWorktreeError, OutsideFactories, ReadTakenError, ReadWorktreeError, RemoveWorktreeError,
+    TakeBackError, Taken, UnreadableWorkspace, WorkAt, WorkToLose, WorkspaceStore,
+    WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
 };
 use crate::discovered::{FoundCheckouts, FoundWorktree, OutsideWorktree, WorktreeKind};
 use crate::workspace::Workspace;
@@ -104,6 +105,12 @@ impl WorkspaceStore for MemoryWorkspaceStore {
         self.unreadable().retain(|it| &it.address != address);
         self.forgotten().remove(address);
         self.keep(address.clone(), None);
+        Ok(())
+    }
+
+    async fn withdraw(&self, address: &WorkspaceAddress) -> Result<(), WorkspaceStoreError> {
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.remove(address);
         Ok(())
     }
 
@@ -258,7 +265,7 @@ impl Checkouts for MemoryCheckouts {
         Ok(branch)
     }
 
-    async fn make(&self, worktree: &WorktreeToMake) -> Result<(), MakeWorktreeError> {
+    async fn make(&self, worktree: &WorktreeToMake) -> Result<MadeWorktree, MakeWorktreeError> {
         if self.at(&worktree.path).is_some() {
             return Err(MakeWorktreeError::PathTaken {
                 path: worktree.path.clone(),
@@ -276,6 +283,22 @@ impl Checkouts for MemoryCheckouts {
             branch: Some(worktree.branch.clone()),
             kind: WorktreeKind::Linked,
         });
+        Ok(MadeWorktree {
+            commit: "0".repeat(40),
+            branch: match worktree.start {
+                BranchStart::Existing => BranchOfMade::WasThere,
+                BranchStart::DefaultBranch | BranchStart::Branch { .. } => BranchOfMade::New,
+            },
+        })
+    }
+
+    async fn take_back(
+        &self,
+        worktree: &WorktreeToMake,
+        _: &MadeWorktree,
+        _: &Path,
+    ) -> Result<(), TakeBackError> {
+        self.worktrees().retain(|it| it.path != worktree.path);
         Ok(())
     }
 

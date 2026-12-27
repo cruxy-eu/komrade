@@ -19,6 +19,7 @@ mod cloning;
 mod cut_off;
 mod nested;
 mod partial;
+mod taking_back;
 mod whole_clone;
 mod worktrees_elsewhere;
 
@@ -32,10 +33,11 @@ use komrade_git::{
 };
 use komrade_kernel::{BranchName, RemoteUrl};
 use komrade_workspaces::{
-    AtPath, BranchStart, BuildDirectoriesError, BuildDirectory, Checkouts, Cleaned, CloneToRemove,
-    FoundBareClone, FoundCheckouts, FoundWorktree, HeadAt, IfWorkIsLost, LeftBehind,
-    MakeCloneError, MakeWorktreeError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError,
-    Taken, WorkAt, WorkToLose, WorktreeKind, WorktreeToMake, WorktreeToRemove,
+    AtPath, BranchOfMade, BranchStart, BuildDirectoriesError, BuildDirectory, Checkouts, Cleaned,
+    CloneToRemove, FoundBareClone, FoundCheckouts, FoundWorktree, HeadAt, IfWorkIsLost, LeftBehind,
+    MadeWorktree, MakeCloneError, MakeWorktreeError, ReadTakenError, ReadWorktreeError,
+    RemoveWorktreeError, TakeBackError, Taken, WorkAt, WorkToLose, WorktreeKind, WorktreeToMake,
+    WorktreeToRemove,
 };
 
 use crate::checked_out::checked_out_in;
@@ -94,11 +96,26 @@ impl Checkouts for GitCheckouts {
         }
     }
 
-    async fn make(&self, worktree: &WorktreeToMake) -> Result<(), MakeWorktreeError> {
+    async fn make(&self, worktree: &WorktreeToMake) -> Result<MadeWorktree, MakeWorktreeError> {
         let wanted = worktree.clone();
         tokio::task::spawn_blocking(move || make(&wanted))
             .await
             .unwrap_or_else(|error| Err(not_made(worktree, error)))
+    }
+
+    async fn take_back(
+        &self,
+        worktree: &WorktreeToMake,
+        made: &MadeWorktree,
+        within: &Path,
+    ) -> Result<(), TakeBackError> {
+        let (of, made, within) = (worktree.clone(), made.clone(), within.to_path_buf());
+        tokio::task::spawn_blocking(move || taking_back::take_back(&of, &made, &within))
+            .await
+            .unwrap_or_else(|error| {
+                let error = not_removed(&worktree.path, error);
+                Err(TakeBackError::Worktree { error })
+            })
     }
 
     async fn work_in(&self, path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
@@ -322,7 +339,7 @@ fn read(path: &Path) -> Result<FoundWorktree, GitError> {
     })
 }
 
-fn make(worktree: &WorktreeToMake) -> Result<(), MakeWorktreeError> {
+fn make(worktree: &WorktreeToMake) -> Result<MadeWorktree, MakeWorktreeError> {
     let WorktreeToMake {
         clone,
         path,
@@ -365,15 +382,19 @@ fn make(worktree: &WorktreeToMake) -> Result<(), MakeWorktreeError> {
 
     let base = match start {
         BranchStart::Existing => {
-            if commit_of(clone, &[&in_clone, &on_origin]).is_none() {
+            if let Some(commit) = commit_of(clone, &[&in_clone]) {
+                let branch_of_made = BranchOfMade::WasThere;
+                let args = ["--", target, branch.as_str()];
+                return add(worktree, at_work, &args, commit, branch_of_made);
+            }
+            let Some(commit) = commit_of(clone, &[&on_origin]) else {
                 return Err(MakeWorktreeError::NoBranch {
                     branch: branch.clone(),
                 });
-            }
-            // Git makes the branch from the one on `origin`, and has it follow that, when only `origin` has it.
-            return at_work
-                .add_worktree(clone, &["--", target, branch.as_str()])
-                .map_err(|error| not_made(worktree, error));
+            };
+            // By its whole name: git would guess, and take a tag or the branch of another remote for it.
+            let args = ["--track", "-b", branch.as_str(), "--", target, &on_origin];
+            return add(worktree, at_work, &args, commit, BranchOfMade::New);
         }
         BranchStart::DefaultBranch => open(clone)
             .and_then(|git| git.default_branch())
@@ -396,16 +417,34 @@ fn make(worktree: &WorktreeToMake) -> Result<(), MakeWorktreeError> {
     let Some(commit) = commit_of(clone, &bases) else {
         return Err(MakeWorktreeError::NoBranch { branch: base });
     };
-    let args = ["-b", branch.as_str(), "--", target, &commit];
-    at_work.add_worktree(clone, &args).map_err(|error| {
-        // Git makes the branch first, and leaves it when the worktree fails: a second try would find it taken.
-        if !path.exists()
-            && let Err(error) = run_git_at(clone, &["update-ref", "-d", &in_clone, &commit])
-        {
-            tracing::debug!(%error, %branch, "the branch of a worktree that was not made is not there");
-        }
-        not_made(worktree, error)
-    })
+    let args = ["-b", branch.as_str(), "--", target, &commit.clone()];
+    add(worktree, at_work, &args, commit, BranchOfMade::New)
+}
+
+/// Has git add `worktree` with `args`, which checks out `commit`.
+///
+/// Git makes the branch first, and leaves it when the worktree fails. It leaves both when a hook fails after that.
+fn add(
+    worktree: &WorktreeToMake,
+    at_work: AtWork,
+    args: &[&str],
+    commit: String,
+    branch: BranchOfMade,
+) -> Result<MadeWorktree, MakeWorktreeError> {
+    let made = MadeWorktree { commit, branch };
+    let added = at_work.add_worktree(&worktree.clone, args);
+    drop(at_work);
+    let Err(error) = added else {
+        return Ok(made);
+    };
+    match taking_back::clear_failed(worktree, &made) {
+        Ok(()) => Err(not_made(worktree, error)),
+        Err(left) => Err(MakeWorktreeError::HalfMade {
+            path: worktree.path.clone(),
+            reason: error.to_string(),
+            left: Box::new(left),
+        }),
+    }
 }
 
 /// Clears the way for `worktree`, whose own try to make it was cut off in the clone with the git directory `common`.

@@ -11,12 +11,12 @@ use komrade_kernel::{
 };
 
 use super::{
-    Factory, FactoryUnavailable, NotReady, Output, Request, RequestId, Step, Workspaces,
+    Factory, FactoryUnavailable, Kept, NotReady, Output, Request, RequestId, Step, Workspaces,
     WorkspacesEvent, not_started, owner_of,
 };
 use crate::contracts::{
-    AtPath, BranchStart, MakeCloneError, MakeWorktreeError, ReadTakenError, Taken,
-    WorkspaceStoreError, WorktreeToMake,
+    AtPath, BranchStart, IfOneFails, MakeCloneError, MakeWorktreeError, ReadTakenError, Taken,
+    WorkspaceStoreError, WorktreeToMake, WorktreesNotMade,
 };
 use crate::discovered::{self, FoundWorktree, WorktreeKind};
 use crate::workspace::{
@@ -129,11 +129,15 @@ pub enum StartWorkspaceError {
     BranchElsewhere { branch: BranchName, path: PathBuf },
     #[error("the workspace was not kept: {error}")]
     NotKept { error: WorkspaceStoreError },
-    /// The workspace is kept, with the worktrees that were made before the one that failed.
+    /// A worktree was not made. What was made before it was taken back, so nothing of the workspace is there.
+    #[error("the workspace was not made, and nothing of it is left: {error}")]
+    TakenBack { error: MakeWorktreeError },
+    /// The workspace is kept, because something of it is there: it was cut off once before, or not everything could be
+    /// taken back.
     #[error("the workspace `{workspace}` is there, and not all of its worktrees: {error}")]
     NotMade {
         workspace: WorkspaceAddress,
-        error: MakeWorktreeError,
+        error: Box<WorktreesNotMade>,
     },
     /// The next daemon that starts says that it was made.
     #[error(
@@ -215,6 +219,7 @@ pub(super) struct Making {
     pub(super) worktrees: Vec<WorktreeToMake>,
     /// The `origin` of each worktree.
     pub(super) origins: Vec<RemoteUrl>,
+    pub(super) if_one_fails: IfOneFails,
 }
 
 impl WantedBranch {
@@ -395,7 +400,11 @@ impl Workspaces {
     /// Has the worktrees of `making` made.
     fn make(&mut self, id: RequestId, making: Making) -> Output {
         let worktrees = making.worktrees.clone();
-        let output = Output::MakeWorktrees { id, worktrees };
+        let output = Output::MakeWorktrees {
+            id,
+            worktrees,
+            if_one_fails: making.if_one_fails.clone(),
+        };
         self.wait(id, Step::Making(making), output)
     }
 
@@ -421,13 +430,14 @@ impl Workspaces {
     pub(super) fn worktrees_made(
         &mut self,
         id: RequestId,
-        made: Result<(), MakeWorktreeError>,
+        made: Result<(), WorktreesNotMade>,
     ) -> Vec<Output> {
         let Making {
             workspace,
             directory,
             worktrees,
             origins,
+            if_one_fails,
         } = match self.take_step(id) {
             Some(Step::Making(making)) => making,
             step => return self.not_now(id, step),
@@ -435,14 +445,21 @@ impl Workspaces {
         for worktree in &worktrees {
             self.outdate(&worktree.path);
         }
-        if let Err(error) = made {
-            return vec![not_started(
-                id,
-                StartWorkspaceError::NotMade {
-                    workspace: workspace.address,
-                    error,
-                },
-            )];
+        if let Err(WorktreesNotMade { error, left }) = made {
+            let is_taken_back = matches!(if_one_fails, IfOneFails::TakeBack { .. })
+                && !matches!(error, MakeWorktreeError::HalfMade { .. })
+                && left.is_empty();
+            if is_taken_back {
+                let output = Output::Withdraw {
+                    id,
+                    workspace: workspace.address.clone(),
+                };
+                return vec![self.wait(id, Step::TakingBack { workspace, error }, output)];
+            }
+            let workspace = workspace.address;
+            let error = Box::new(WorktreesNotMade { error, left });
+            let error = StartWorkspaceError::NotMade { workspace, error };
+            return vec![not_started(id, error)];
         }
         // A search that ran meanwhile may have found them.
         self.found
@@ -462,6 +479,36 @@ impl Workspaces {
                     }),
             );
         vec![self.settle(id, workspace, directory)]
+    }
+
+    /// The record of `workspace` was withdrawn, whose worktrees were not made because of `error`, or that was not kept.
+    pub(super) fn withdrawn(
+        &mut self,
+        id: RequestId,
+        workspace: Workspace,
+        error: MakeWorktreeError,
+        withdrawn: Result<(), WorkspaceStoreError>,
+    ) -> Vec<Output> {
+        if withdrawn.is_err() {
+            // It is there again when the daemon starts, which tries to make it.
+            let workspace = workspace.address;
+            let left = Vec::new();
+            let error = Box::new(WorktreesNotMade { error, left });
+            let error = StartWorkspaceError::NotMade { workspace, error };
+            return vec![not_started(id, error)];
+        }
+        self.begun.remove(&workspace.address);
+        if let Some(Factory {
+            kept: Kept::Loaded { workspaces, .. },
+            ..
+        }) = self.factories.get_mut(&workspace.address.factory)
+        {
+            workspaces.remove(&workspace.address);
+        }
+        vec![
+            Output::Emit(WorkspacesEvent::WorkspaceWithdrawn { workspace }),
+            not_started(id, StartWorkspaceError::TakenBack { error }),
+        ]
     }
 
     /// What starting the workspace that is `asked` for takes, when it can start.
@@ -1063,11 +1110,17 @@ impl Workspaces {
                 at_path: AtPath::Nothing,
             })
             .collect();
+        let directory = workspace.directory.below(&factory);
+        let if_one_fails = IfOneFails::TakeBack {
+            within: factory,
+            directory_above: workspace.has_directory_above().then(|| directory.clone()),
+        };
         Ok(Making {
-            directory: workspace.directory.below(&factory),
+            directory,
             workspace,
             worktrees,
             origins,
+            if_one_fails,
         })
     }
 }

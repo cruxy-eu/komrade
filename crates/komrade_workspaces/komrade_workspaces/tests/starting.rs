@@ -10,11 +10,12 @@ use komrade_kernel::{
 };
 use komrade_workspaces::{
     Answer, AtPath, BranchNaming, BranchStart, BranchesToStartFrom, Consent, End, FirstSession,
-    FoundBareClone, FoundCheckouts, FoundWorktree, HubFactory, IfWorkIsLost, Input, KeptWorkspaces,
-    LeftInError, ListBranches, MakeCloneError, MakeWorktreeError, Output, Placement, Proposal,
-    ProposeWorkspace, Request, RequestId, StartOn, StartWorkspace, StartWorkspaceError, Taken,
-    Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, Workspaces,
-    WorkspacesEvent, WorktreeKind, WorktreeToMake, WorktreeToRemove,
+    FoundBareClone, FoundCheckouts, FoundWorktree, HubFactory, IfOneFails, IfWorkIsLost, Input,
+    KeptWorkspaces, LeftInError, ListBranches, MakeCloneError, MakeWorktreeError, Output,
+    Placement, Proposal, ProposeWorkspace, Request, RequestId, StartOn, StartWorkspace,
+    StartWorkspaceError, TakeBackError, Taken, Unfinished, WorkAt, WorkToLose, Workspace,
+    WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent,
+    WorktreeKind, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -319,6 +320,10 @@ fn a_workspace_is_named_kept_and_then_made() {
                     start: BranchStart::DefaultBranch,
                     at_path: AtPath::Nothing,
                 }],
+                if_one_fails: IfOneFails::TakeBack {
+                    within: "/git/kp".into(),
+                    directory_above: None,
+                },
             },
         ]
     );
@@ -627,6 +632,10 @@ fn a_workspace_of_several_repositories_has_one_branch_and_ends_with_the_director
                 worktree("/git/kp/docs", "/git/kp/fix-links-2/docs"),
                 worktree("/git/kp/platform", "/git/kp/fix-links-2/platform"),
             ],
+            if_one_fails: IfOneFails::TakeBack {
+                within: "/git/kp".into(),
+                directory_above: Some("/git/kp/fix-links-2".into()),
+            },
         }
     );
     assert_eq!(discovered, 2, "the clones alone");
@@ -788,37 +797,103 @@ fn removing_a_parent_leaves_its_children_with_none() {
     assert_eq!(parents(&after_a_restart), [None]);
 }
 
-#[test]
-fn a_workspace_whose_worktree_was_not_made_stays_and_says_so() {
+/// `kp/fix-inbox` in a hub that was told that its worktree was not made, and what follows from that.
+fn not_made(error: MakeWorktreeError, left: Vec<TakeBackError>) -> (Workspaces, Vec<Output>) {
     let mut hub = hub_with_a_clone();
-    let error = MakeWorktreeError::NotMade {
+    placed(&mut hub, asking("fix inbox"), &[], &[]).expect("a workspace");
+    let saved = Ok(());
+    hears(&mut hub, Input::Saved { id: ID, saved });
+    let made = Err(WorktreesNotMade { error, left });
+    let failed = hears(&mut hub, Input::WorktreesMade { id: ID, made });
+    (hub, failed)
+}
+
+fn disk_is_full() -> MakeWorktreeError {
+    MakeWorktreeError::NotMade {
         path: "/git/kp/fix-inbox".into(),
         reason: "the disk is full".into(),
-    };
+    }
+}
 
-    placed(&mut hub, asking("fix inbox"), &[], &[]).expect("a workspace");
-    hears(
-        &mut hub,
-        Input::Saved {
-            id: ID,
-            saved: Ok(()),
-        },
-    );
-    let failed = hears(
-        &mut hub,
-        Input::WorktreesMade {
-            id: ID,
-            made: Err(error.clone()),
-        },
-    );
+#[test]
+fn a_workspace_whose_worktree_was_not_made_is_withdrawn_and_can_be_asked_for_again() {
+    let (mut hub, withdrawing) = not_made(disk_is_full(), vec![]);
+    let forgotten = Ok(());
+    let answered = hears(&mut hub, Input::Forgotten { id: ID, forgotten });
+    let of_factory = hub.of_factory(&kp()).count();
+    let again = placed(&mut hub, asking("fix inbox"), &[], &[]);
 
     assert_eq!(
-        failed,
+        withdrawing,
+        [Output::Withdraw {
+            id: ID,
+            workspace: at("kp/fix-inbox"),
+        }]
+    );
+    let [
+        Output::Emit(WorkspacesEvent::WorkspaceWithdrawn { workspace }),
+        Output::Answer { answer, .. },
+    ] = answered.as_slice()
+    else {
+        panic!("not withdrawn: {answered:?}");
+    };
+    assert_eq!(workspace.address, at("kp/fix-inbox"));
+    let error = disk_is_full();
+    let taken_back = StartWorkspaceError::TakenBack { error };
+    assert_eq!(*answer, Answer::Started(Err(taken_back)));
+    assert_eq!(of_factory, 0);
+    assert_eq!(again.expect("the name is free").address, at("kp/fix-inbox"));
+}
+
+#[test]
+fn a_workspace_of_which_something_stays_is_kept_and_says_what() {
+    let left = TakeBackError::Branch {
+        branch: branch("fix/inbox"),
+        reason: "it moved on".into(),
+    };
+    let half_made = MakeWorktreeError::HalfMade {
+        path: "/git/kp/fix-inbox".into(),
+        reason: "a hook failed".into(),
+        left: Box::new(left.clone()),
+    };
+
+    for (error, left) in [(disk_is_full(), vec![left]), (half_made, vec![])] {
+        let (hub, failed) = not_made(error.clone(), left.clone());
+
+        let error = StartWorkspaceError::NotMade {
+            workspace: at("kp/fix-inbox"),
+            error: Box::new(WorktreesNotMade { error, left }),
+        };
+        assert!(error.to_string().contains("it moved on"), "{error}");
+        assert_eq!(
+            failed,
+            [Output::Answer {
+                id: ID,
+                answer: Answer::Started(Err(error)),
+            }]
+        );
+        assert_eq!(hub.of_factory(&kp()).count(), 1);
+    }
+}
+
+#[test]
+fn a_workspace_whose_record_was_not_withdrawn_is_still_kept() {
+    let (mut hub, _) = not_made(disk_is_full(), vec![]);
+    let reason = "the disk is full".into();
+    let forgotten = Err(WorkspaceStoreError { reason });
+
+    let answered = hears(&mut hub, Input::Forgotten { id: ID, forgotten });
+
+    assert_eq!(
+        answered,
         [Output::Answer {
             id: ID,
             answer: Answer::Started(Err(StartWorkspaceError::NotMade {
                 workspace: at("kp/fix-inbox"),
-                error,
+                error: Box::new(WorktreesNotMade {
+                    error: disk_is_full(),
+                    left: vec![],
+                }),
             })),
         }]
     );

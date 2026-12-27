@@ -2,7 +2,8 @@
 //! client.
 
 use std::collections::BTreeSet;
-use std::fs;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::slice;
@@ -17,7 +18,8 @@ use komrade_workspaces::{
     Occupants, Premises, VacateError, WorkspaceDir, WorkspaceStore, WorkspaceStores,
 };
 use komrade_workspaces_client::{
-    Consent, EndWorkspaceError, Ended, FactoryStatus, RemoveWorkspace, WorkspacesClient,
+    Consent, EndWorkspaceError, Ended, FactoryStatus, Placement, Proposal, ProposeWorkspace,
+    RemoveWorkspace, StartOn, StartWorkspace, StartWorkspaceError, WorkspacesClient,
 };
 use komrade_workspaces_git::GitCheckouts;
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
@@ -83,6 +85,10 @@ impl core::Merges for Nobody {
 }
 
 fn git(directory: &Path, args: &[&str]) {
+    git_says(directory, args);
+}
+
+fn git_says(directory: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .arg("-C")
         .arg(directory)
@@ -96,6 +102,7 @@ fn git(directory: &Path, args: &[&str]) {
         "git {args:?} failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
 /// The clone of `github.com/acme/<name>` in `factory`, with nothing that is on no remote, and its worktree on
@@ -324,4 +331,117 @@ fn nested(refused: Result<Ended, EndWorkspaceError>) -> Vec<PathBuf> {
         }
         other => panic!("not refused: {other:?}"),
     }
+}
+
+/// `kp/links` on `branch`, in the platform and the docs.
+fn links(branch: StartOn) -> StartWorkspace {
+    StartWorkspace {
+        factory: "kp".parse().expect("a factory name"),
+        folders: vec![],
+        prompt: "links".into(),
+        name: None,
+        branch: Some(branch),
+        repositories: vec![],
+        base: None,
+        parent: None,
+        placement: Placement::Anywhere,
+        first_session: None,
+    }
+}
+
+#[tokio::test]
+async fn a_workspace_of_which_one_worktree_fails_leaves_nothing_and_is_made_by_the_next_try() {
+    let directory = TempDir::new().expect("a temporary directory");
+    let root = directory.path().canonicalize().expect("a path");
+    let factory = root.join("kp");
+    clone_with_a_worktree(&factory, "platform");
+    clone_with_a_worktree(&factory, "docs");
+    let clones = [factory.join("docs"), factory.join("platform")];
+    let refs = || {
+        clones
+            .each_ref()
+            .map(|clone| git_says(clone, &["for-each-ref"]))
+    };
+    let (before, hooks) = (refs(), root.join("hooks"));
+    fs::create_dir_all(&hooks).expect("a directory");
+    // The last one that is made fails, once git made its branch and its files.
+    let platform = &clones[1];
+    git(
+        platform,
+        &["config", "core.hooksPath", hooks.to_str().expect("text")],
+    );
+    let hook = hooks.join("post-checkout");
+    fs::write(&hook, "#!/bin/sh\nexit 3\n").expect("written");
+    fs::set_permissions(&hook, Permissions::from_mode(0o755)).expect("it can run");
+    let served = Served::over(&root, &factory).await;
+    let start = || {
+        let branch = StartOn::New("fix/links".parse().expect("a branch"));
+        served.client.start_workspace(links(branch))
+    };
+
+    let failed = start().await.expect("answered");
+    let (after, is_there) = (refs(), factory.join("links").exists());
+    let tree = served.client.tree().await.expect("the tree");
+    fs::remove_file(&hook).expect("removed");
+    let made = start().await.expect("answered");
+
+    assert!(
+        matches!(failed, Err(StartWorkspaceError::NotStarted { .. })),
+        "{failed:?}"
+    );
+    assert_eq!(after, before);
+    assert!(!is_there);
+    assert_eq!(tree.factories[0].contents.workspaces.len(), 1);
+    let made = made.expect("made");
+    assert_eq!(made.address.to_string(), "kp/links");
+    assert_eq!(made.worktrees.len(), 2);
+}
+
+#[tokio::test]
+async fn a_branch_that_is_checked_out_outside_the_factory_is_proposed_as_that() {
+    let directory = TempDir::new().expect("a temporary directory");
+    let root = directory.path().canonicalize().expect("a path");
+    let factory = root.join("kp");
+    clone_with_a_worktree(&factory, "platform");
+    clone_with_a_worktree(&factory, "docs");
+    let away = root.join("away");
+    let (docs, path) = (factory.join("docs"), away.to_str().expect("text"));
+    git(
+        &docs,
+        &["worktree", "add", "--quiet", "-b", "fix/links", path],
+    );
+    git(&factory.join("platform"), &["branch", "fix/links"]);
+    let served = Served::over(&root, &factory).await;
+    let branch = || "fix/links".parse().expect("a branch");
+
+    let proposed = served.client.propose_workspace(ProposeWorkspace {
+        factory: "kp".parse().expect("a factory name"),
+        folders: vec![],
+        input: "fix/links".into(),
+        name: None,
+        branch: None,
+        repositories: vec![],
+        base: None,
+    });
+    let proposed = proposed.await.expect("answered").expect("proposed");
+    let on_it = links(StartOn::Existing(branch()));
+    let started = served
+        .client
+        .start_workspace(on_it)
+        .await
+        .expect("answered");
+
+    assert_eq!(
+        proposed.proposals[0],
+        Proposal::CheckedOutAt {
+            branch: branch(),
+            path: away.clone(),
+        }
+    );
+    let checked_out = StartWorkspaceError::CheckedOut {
+        branch: branch(),
+        path: away,
+    };
+    assert_eq!(started, Err(checked_out));
+    assert!(!factory.join("links").exists());
 }

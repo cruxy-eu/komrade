@@ -12,10 +12,10 @@ use komrade_kernel::{
 };
 
 use crate::contracts::{
-    BranchAt, Caller, EnrollError, FindOutsideError, IfWorkIsLost, KeptWorkspaces, LeftBehind,
-    MakeCloneError, MakeWorktreeError, MergedAt, Nested, Occupant, Premises, ReadOccupantsError,
-    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt, WorkToLose,
-    WorkspaceStoreError, WorktreeToMake,
+    BranchAt, Caller, EnrollError, FindOutsideError, IfOneFails, IfWorkIsLost, KeptWorkspaces,
+    LeftBehind, MakeCloneError, MakeWorktreeError, MergedAt, Nested, Occupant, Premises,
+    ReadOccupantsError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError,
+    WorkAt, WorkToLose, WorkspaceStoreError, WorktreeToMake, WorktreesNotMade,
 };
 use crate::discovered::{self, Discovered, FoundCheckouts, OutsideWorktree, WorktreeKind};
 use crate::naming::BranchNaming;
@@ -137,6 +137,11 @@ enum Step {
     Resuming(Resuming),
     /// Its worktrees are being made.
     Making(Making),
+    /// Its record is being withdrawn, because its worktrees were not made: nothing of them is left.
+    TakingBack {
+        workspace: Workspace,
+        error: MakeWorktreeError,
+    },
     /// That they were all made is being kept.
     Settling {
         workspace: Workspace,
@@ -694,10 +699,10 @@ pub enum Input {
         id: RequestId,
         taken: Result<Taken, ReadTakenError>,
     },
-    /// The worktrees of the request `id` were made, or the first that was not.
+    /// The worktrees of the request `id` were made, or not all of them.
     WorktreesMade {
         id: RequestId,
-        made: Result<(), MakeWorktreeError>,
+        made: Result<(), WorktreesNotMade>,
     },
     /// The work in each worktree that the request `id` asked about, or why that is not known.
     WorkRead {
@@ -750,7 +755,7 @@ pub enum Input {
         id: RequestId,
         failed: Vec<RemoveWorktreeError>,
     },
-    /// The record of the request `id` was removed, or was not.
+    /// The record of the request `id` was removed or withdrawn, or was not.
     Forgotten {
         id: RequestId,
         forgotten: Result<(), WorkspaceStoreError>,
@@ -782,10 +787,17 @@ pub enum Output {
         clones: Vec<PathBuf>,
         folder: PathBuf,
     },
-    /// Make `worktrees`, one after another up to the first that fails, and answer with [`Input::WorktreesMade`].
+    /// Make `worktrees`, one after another up to the first that fails, do with those before it what `if_one_fails`
+    /// says, and answer with [`Input::WorktreesMade`].
     MakeWorktrees {
         id: RequestId,
         worktrees: Vec<WorktreeToMake>,
+        if_one_fails: IfOneFails,
+    },
+    /// Forget `workspace` as though it was never kept, and answer with [`Input::Forgotten`].
+    Withdraw {
+        id: RequestId,
+        workspace: WorkspaceAddress,
     },
     /// Look at the work in each of `worktrees`, and answer with [`Input::WorkRead`].
     ReadWork {
@@ -874,6 +886,8 @@ pub enum Output {
 pub enum WorkspacesEvent {
     /// A workspace has its name and its machine, for good.
     WorkspacePlaced { workspace: Workspace },
+    /// Its worktrees were not made after all. Nothing of it is left, and its name is free again.
+    WorkspaceWithdrawn { workspace: Workspace },
     /// Its worktrees were made, and it is at `directory` on its machine: its first session can start.
     WorkspaceMade {
         workspace: Workspace,
@@ -1686,6 +1700,9 @@ impl Workspaces {
     ) -> Vec<Output> {
         let ending = match self.take_step(id) {
             Some(Step::Forgetting(ending)) => ending,
+            Some(Step::TakingBack { workspace, error }) => {
+                return self.withdrawn(id, workspace, error, forgotten);
+            }
             Some(Step::Dropping(workspace)) => {
                 return vec![self.record_dropped(id, workspace, forgotten)];
             }
