@@ -81,6 +81,16 @@ impl Subject {
     }
 }
 
+/// Whether I look at the window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Attention {
+    /// It is in front.
+    #[default]
+    InFront,
+    /// It is behind another one, or another app is in front.
+    Behind,
+}
+
 /// What reaches the state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChangeInput {
@@ -89,6 +99,9 @@ pub enum ChangeInput {
     /// The same changes at another one of them go to the first file of that one, unless I am in it already.
     /// While the row stays, the code stays where it is too, whatever changes join it or leave it.
     Show { subject: Subject, by: SelectedBy },
+    /// The window came to the front, or left it. Only a window in front reads a change: what I would have read in one
+    /// that is not is read when it comes back, if I am at it or see the whole of it then.
+    Window(Attention),
     /// These repositories of the shown row have a code. Review says it with the rows of the inbox, and not on the stream
     /// of a change.
     Coded(BTreeMap<Repository, RepositoryCode>),
@@ -137,7 +150,7 @@ pub enum ChangeCommand {
     InView { path: FilePath },
     /// The change `change`, which has no files to show, is what is in view, as I scrolled through every file.
     ChangeInView { change: ChangeRef },
-    /// Among every file, the whole of what each of `changes` does is in sight at once.
+    /// Among every file, the whole of what each of `changes` does is in sight at once, and of no other change.
     /// In a workspace that I selected that opens it, as coming to it does.
     WholeInSight { changes: Vec<ChangeRef> },
     /// Scroll the code `by` columns of its font to the right, or to the left when it is less than nothing.
@@ -350,6 +363,11 @@ pub struct ChangeState {
     opening: BTreeSet<ChangeRef>,
     /// The changes of the shown row that I opened since I selected it.
     opened: BTreeSet<ChangeRef>,
+    attention: Attention,
+    /// The changes whose whole is in sight in the code as it is laid out now.
+    in_sight: Vec<ChangeRef>,
+    /// The change that I came to among the files while the window was behind another one.
+    came_to_behind: Option<ChangeRef>,
     /// How I want the files shown.
     options: ChangeOptions,
     /// How many columns the code is scrolled sideways.
@@ -403,6 +421,9 @@ impl ChangeState {
             counting: UnreadCounts::default(),
             opening: BTreeSet::new(),
             opened: BTreeSet::new(),
+            attention: Attention::default(),
+            in_sight: Vec::new(),
+            came_to_behind: None,
             options,
             sideways: 0,
         }
@@ -418,6 +439,7 @@ impl ChangeState {
         let mut events = Vec::new();
         match input {
             ChangeInput::Show { subject, by } => self.show(subject, by),
+            ChangeInput::Window(attention) => self.window_is(attention),
             ChangeInput::Coded(codes) => self.codes = codes,
             ChangeInput::Content { change, message } => {
                 let shown = self.subject.changes().contains(&change);
@@ -480,6 +502,7 @@ impl ChangeState {
         if !same_row {
             self.opening.clear();
             self.opened.clear();
+            self.came_to_behind = None;
         }
         self.opening.retain(|change| changes.contains(change));
         self.opened.retain(|change| changes.contains(change));
@@ -515,6 +538,36 @@ impl ChangeState {
         }
     }
 
+    /// What came in sight, or what I came to, while the window was behind another one is opened when it is in front
+    /// again, as far as that is still so.
+    fn window_is(&mut self, attention: Attention) {
+        self.attention = attention;
+        if attention == Attention::Behind {
+            return;
+        }
+        let came_to = self.came_to_behind.take();
+        if let Some(change) = came_to.filter(|change| self.on.as_ref() == Some(change)) {
+            self.see(change);
+        }
+        self.see_what_is_in_sight();
+    }
+
+    /// The changes whose whole is in sight are opened, each once.
+    fn see_what_is_in_sight(&mut self) {
+        for change in self.in_sight.clone() {
+            if self.subject.changes().contains(&change) && !self.opened.contains(&change) {
+                self.see(change);
+            }
+        }
+    }
+
+    /// I see `change` among the others of its workspace, which opens it when I selected that workspace.
+    fn see(&mut self, change: ChangeRef) {
+        if self.selected_by == SelectedBy::Me {
+            self.open(change);
+        }
+    }
+
     /// I open `change`, which reads it.
     fn open(&mut self, change: ChangeRef) {
         self.opened.insert(change.clone());
@@ -523,8 +576,12 @@ impl ChangeState {
 
     /// The changes I opened, each read up to its head, once its stream says how I stand with it.
     /// A change that is read already, or has no head to read, is read by opening it too: nothing is said then.
+    /// While the window is behind another one, none is read.
     fn read_on_opening(&mut self) -> Vec<ChangeEvent> {
         let mut events = Vec::new();
+        if self.attention == Attention::Behind {
+            return events;
+        }
         let (held, counting) = (&self.held, self.counting);
         self.opening.retain(|change| {
             let Some(held) = held.get(change).filter(|held| held.said.is_some()) else {
@@ -551,8 +608,9 @@ impl ChangeState {
             return None;
         }
         *at = Some(on.clone());
-        if self.selected_by == SelectedBy::Me {
-            self.open(on.clone());
+        match self.attention {
+            Attention::InFront => self.see(on.clone()),
+            Attention::Behind => self.came_to_behind = Some(on.clone()),
         }
         Some(ChangeEvent::CameTo { change: on })
     }
@@ -720,6 +778,7 @@ impl ChangeState {
     /// When I stay, the code and what I selected of it are at the lines they were at, or at the nearest ones when the file
     /// they were in is another one now.
     fn renew(&mut self, jumping: Jumping) {
+        self.in_sight.clear();
         let was = self.shown.take();
         let before = match std::mem::replace(&mut self.view, ChangeView::NoSelection) {
             ChangeView::Files(files) if jumping == Jumping::Stays => Some(files),
@@ -803,6 +862,7 @@ impl ChangeState {
     /// Where the file I am at is in the tree, and what the code shows: the diff of that file alone, laid out under a
     /// key of its own, or every file, from where each starts.
     fn lay_out(&mut self) -> (Option<usize>, Code) {
+        self.in_sight.clear();
         let Some(read) = self.shown().cloned() else {
             return (None, Code::NoFile);
         };
@@ -946,14 +1006,9 @@ impl ChangeState {
             }
             ChangeCommand::ChangeInView { change } => self.come_to_no_files(change),
             ChangeCommand::WholeInSight { changes } => {
-                if self.selected_by == SelectedBy::Me {
-                    for change in changes {
-                        if self.subject.changes().contains(&change)
-                            && !self.opened.contains(&change)
-                        {
-                            self.open(change);
-                        }
-                    }
+                self.in_sight = changes;
+                if self.attention == Attention::InFront {
+                    self.see_what_is_in_sight();
                 }
             }
             ChangeCommand::LayOut { style } => {

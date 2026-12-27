@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_change::{
-    About, COMMANDS, ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeOptions,
-    ChangeState, ChangeView, Code, CodeCell, CodePoint, CodeRow, CodeZoom, DiffScope, DiffStyle,
-    DiffView, FetchFailure, FileStatus, FileView, FilesView, Fold, FolderPath,
-    HIGHLIGHTED_UP_TO_LINES, Layout, LineKind, LineRange, Missing, Part, Place, Press,
+    About, Attention, COMMANDS, ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage,
+    ChangeOptions, ChangeState, ChangeView, Code, CodeCell, CodePoint, CodeRow, CodeZoom,
+    DiffScope, DiffStyle, DiffView, FetchFailure, FileStatus, FileView, FilesView, Fold,
+    FolderPath, HIGHLIGHTED_UP_TO_LINES, Layout, LineKind, LineRange, Missing, Part, Place, Press,
     SPLIT_FROM_COLUMNS, Side, Subject, Syntax, TreeRow, UnseenLines, WholeDiff, WholeRow, fixtures,
 };
 use komrade_hq_shell::{ChangeRef, FilePath, Focus, Page, RowId, SelectedBy, Then, command_for};
@@ -1886,4 +1886,91 @@ fn the_head_has_the_code_of_the_repository_and_says_whose_it_is_and_where_it_goe
     change.handle(ChangeInput::Coded(codes.into()));
     let code = change.head().and_then(|head| head.code);
     assert_eq!(code.map(|it| it.to_string()).as_deref(), Some("w"));
+}
+
+fn window_is(change: &mut ChangeState, attention: Attention) -> Vec<ChangeEvent> {
+    change.handle(ChangeInput::Window(attention))
+}
+
+fn whole_in_sight(changes: &[&str]) -> ChangeCommand {
+    ChangeCommand::WholeInSight {
+        changes: changes.iter().map(|it| change_in(it)).collect(),
+    }
+}
+
+/// `gizmos` alone, which I selected and read, and then the window goes behind another one and `widgets` joins.
+fn with_one_that_joined_behind() -> ChangeState {
+    let mut change = ChangeState::with_options(every_file());
+    said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
+    let events = show(&mut change, workspace_of(&["gizmos"], Some("gizmos")));
+    assert_eq!(read_in(&events), [change_in("gizmos")]);
+    window_is(&mut change, Attention::Behind);
+    said_in(&mut change, "widgets", unread_at(HEAD, FAREWELL_PATCH));
+    let both = workspace_of(&["gizmos", "widgets"], Some("gizmos"));
+    assert_eq!(read_in(&show(&mut change, both)), []);
+    change
+}
+
+#[test]
+fn a_repository_that_comes_in_sight_behind_another_window_is_read_once_i_am_back() {
+    let mut change = with_one_that_joined_behind();
+    let both = whole_in_sight(&["gizmos", "widgets"]);
+    assert_eq!(command(&mut change, both), []);
+
+    let events = window_is(&mut change, Attention::InFront);
+    assert_eq!(
+        events,
+        [ChangeEvent::Read {
+            change: change_in("widgets"),
+            head: HEAD.to_owned()
+        }]
+    );
+    window_is(&mut change, Attention::Behind);
+    assert_eq!(window_is(&mut change, Attention::InFront), []);
+}
+
+#[test]
+fn a_repository_that_is_out_of_sight_again_when_i_am_back_stays_unread() {
+    let mut change = with_one_that_joined_behind();
+    command(&mut change, whole_in_sight(&["gizmos", "widgets"]));
+    command(&mut change, whole_in_sight(&["gizmos"]));
+    assert_eq!(window_is(&mut change, Attention::InFront), []);
+
+    // The code is laid out anew, and did not say yet what is in sight.
+    let mut change = with_one_that_joined_behind();
+    command(&mut change, whole_in_sight(&["gizmos", "widgets"]));
+    files_changed(&mut change, "gizmos", ready(LOCKED_PATCH));
+    assert_eq!(read_in(&window_is(&mut change, Attention::InFront)), []);
+    let events = command(&mut change, whole_in_sight(&["widgets"]));
+    assert_eq!(read_in(&events), [change_in("widgets")]);
+}
+
+#[test]
+fn a_file_that_i_scroll_to_behind_another_window_reads_its_change_when_i_am_back_at_it() {
+    let to = |path: &str| ChangeCommand::InView {
+        path: FilePath::new(path),
+    };
+    let mut change = with_one_that_joined_behind();
+    assert_eq!(read_in(&command(&mut change, to(GOODBYE))), []);
+    let events = window_is(&mut change, Attention::InFront);
+    assert_eq!(read_in(&events), [change_in("widgets")]);
+
+    let mut change = with_one_that_joined_behind();
+    command(&mut change, to(GOODBYE));
+    command(&mut change, to("gizmos/src/greeting.rs"));
+    let events = window_is(&mut change, Attention::InFront);
+    assert_eq!(read_in(&events), [change_in("gizmos")], "I am back at it");
+}
+
+#[test]
+fn a_change_that_i_opened_is_read_when_i_am_back_if_its_stream_spoke_behind_another_window() {
+    let mut change = ChangeState::new();
+    show(&mut change, workspace_of(&["gizmos"], Some("gizmos")));
+    window_is(&mut change, Attention::Behind);
+
+    let said = said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
+
+    assert_eq!(read_in(&said), []);
+    let events = window_is(&mut change, Attention::InFront);
+    assert_eq!(read_in(&events), [change_in("gizmos")]);
 }

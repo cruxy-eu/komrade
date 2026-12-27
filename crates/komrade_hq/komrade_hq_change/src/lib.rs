@@ -76,7 +76,9 @@ pub use files::{DiffStyle, SPLIT_FROM_COLUMNS, UnseenLines};
 pub use generated::{GENERATED, GeneratedPath, is_generated};
 pub use options::{ChangeOptions, CodeZoom, CodeZoomError, DiffScope, FileTree};
 pub use selection::{CodePoint, Gesture, Press, Selection, Side, bytes, column};
-pub use state::{ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, Subject};
+pub use state::{
+    Attention, ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, Subject,
+};
 pub use tree::{FolderPath, FolderView, TreeRow, TreeView};
 pub use view::{
     About, ChangeHead, ChangePart, ChangeView, ChecksMark, Code, CodeCell, CodeRow,

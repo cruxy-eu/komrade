@@ -431,6 +431,7 @@ impl WholeDiff {
     }
 
     /// Whether each row of it is what the same row of `other` is.
+    #[cfg(all(feature = "ui", target_os = "macos"))]
     pub(crate) fn has_the_rows_of(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.starts, &other.starts)
     }

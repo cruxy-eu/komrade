@@ -58,15 +58,16 @@ pub(super) fn files(
         .child(
             div()
                 .flex()
+                .flex_none()
                 .items_center()
                 .gap(px(5.))
                 .child("Changed")
                 .children(count),
         )
-        .children(files.map(|files| lines(files.added, files.removed, theme)))
+        .child(sum(files.map(Box::as_ref), theme))
         .child(
             div()
-                .ml_auto()
+                .flex_none()
                 .child(head::files_button(FileTree::Shown, theme, run)),
         );
     div()
@@ -79,6 +80,24 @@ pub(super) fn files(
         .bg(theme.panel)
         .child(head)
         .children(files.map(|files| tree(scroll, files, theme, run)))
+}
+
+/// The lines that the whole change gains and loses, or nothing where there is no room for both: they go to a line that is
+/// out of sight then, because half of a number reads as another one.
+fn sum(files: Option<&FilesView>, theme: &Theme) -> Div {
+    const LINE: f32 = 16.;
+    // Only what comes after something on a line goes to the next one.
+    let first = || div().w(px(0.)).h(px(LINE));
+    div()
+        .flex_1()
+        .min_w_0()
+        .h(px(LINE))
+        .line_height(px(LINE))
+        .overflow_hidden()
+        .flex()
+        .flex_wrap()
+        .child(first())
+        .children(files.map(|files| lines(files.added, files.removed, theme)))
 }
 
 /// The rows of the tree that are in sight. Only the ones on the screen are drawn, and every row is as high as every

@@ -189,9 +189,11 @@ impl HqWindow {
             cx.subscribe_in(inbox.field(), window, Self::search_changed),
             cx.subscribe_in(palette.field(), window, Self::palette_changed),
             cx.observe_window_activation(window, |this, window, cx| {
-                if window.is_window_active() {
-                    this.arrive(Input::WindowActivated, Utc::now(), window, cx);
-                }
+                let input = match window.is_window_active() {
+                    true => Input::WindowActivated,
+                    false => Input::WindowLeft,
+                };
+                this.arrive(input, Utc::now(), window, cx);
             }),
             cx.observe_window_bounds(window, Self::measure),
             cx.intercept_keystrokes(move |event, window, cx| {

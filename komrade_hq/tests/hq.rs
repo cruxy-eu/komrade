@@ -959,7 +959,9 @@ fn an_unread_change_is_marked_read_once_at_the_head_that_counts_when_i_select_it
         },
         morning(),
     );
-    let opened = hq.handle(select(), morning());
+    hq.handle(Input::WindowLeft, morning());
+    let behind = hq.handle(select(), morning());
+    let opened = hq.handle(Input::WindowActivated, morning());
     let again = hq.handle(select(), morning());
     let said_again = hq.handle(
         Input::Change {
@@ -970,6 +972,12 @@ fn an_unread_change_is_marked_read_once_at_the_head_that_counts_when_i_select_it
     );
 
     assert_eq!(shown, [], "the selection came to it by itself");
+    let reads = |effect: &Effect| matches!(effect, Effect::MarkRead { .. });
+    assert!(
+        !behind.iter().any(reads),
+        "the window is behind another one"
+    );
+    let opened: Vec<Effect> = opened.into_iter().filter(reads).collect();
     assert_eq!(
         opened,
         [Effect::MarkRead {

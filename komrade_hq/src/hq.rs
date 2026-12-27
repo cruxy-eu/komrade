@@ -8,8 +8,8 @@
 use std::collections::BTreeMap;
 
 use komrade_hq_change::{
-    ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMessage, ChangeState, ChangeView,
-    FileTree, Subject, UnseenLines,
+    Attention, ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMessage, ChangeState,
+    ChangeView, FileTree, Subject, UnseenLines,
 };
 use komrade_hq_inbox::{
     AdoptionOutcome, InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView,
@@ -33,6 +33,8 @@ pub enum Input {
     WindowOpened,
     /// The window came to the front.
     WindowActivated,
+    /// Another window, or another app, came to the front.
+    WindowLeft,
     /// Something I did, by a key or a click.
     Command(Command),
     /// The stream of review brought a message.
@@ -333,7 +335,11 @@ impl Hq {
     fn routed(&mut self, input: Input) -> Vec<Routed> {
         match input {
             Input::WindowOpened => vec![Routed::Shell(ShellInput::WindowOpened)],
-            Input::WindowActivated => vec![Routed::Shell(ShellInput::WindowActivated)],
+            Input::WindowActivated => vec![
+                Routed::Shell(ShellInput::WindowActivated),
+                Routed::Change(ChangeInput::Window(Attention::InFront)),
+            ],
+            Input::WindowLeft => vec![Routed::Change(ChangeInput::Window(Attention::Behind))],
             Input::Command(Command::Shell(command)) => {
                 vec![Routed::Shell(ShellInput::Command(command))]
             }

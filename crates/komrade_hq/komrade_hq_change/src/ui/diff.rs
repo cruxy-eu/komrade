@@ -417,8 +417,8 @@ pub(super) struct Sight {
     settled: Option<Settled>,
     /// What the code last said is in view, so that it says so once.
     said: Option<Place>,
-    /// The changes that the code last said are whole in sight.
-    said_whole: Vec<usize>,
+    /// The changes that the code last said are whole in sight, once it said so of the rows it has now.
+    said_whole: Option<Vec<usize>>,
 }
 
 /// Where the code has to scroll to for what it shows now.
@@ -460,12 +460,12 @@ impl Sight {
             self.jumped = Some(jump.key);
             self.settled = Some(Settled::Asked);
             self.said = whole.place();
-            self.said_whole.clear();
+            self.said_whole = None;
             return Some(ScrollTo::Row(jump.row));
         }
         let before = before.filter(|before| !whole.has_the_rows_of(before))?;
         self.said = whole.place();
-        self.said_whole.clear();
+        self.said_whole = None;
         let did_not_scroll = match self.settled {
             Some(Settled::Asked) => true,
             Some(Settled::At(settled)) => settled == offset,
@@ -529,11 +529,8 @@ impl Sight {
     /// The changes that are whole in sight while the code shows `rows`, when they are others than the code said last.
     fn whole_in_sight(&mut self, whole: &WholeDiff, rows: Range<usize>) -> Option<Vec<usize>> {
         let changes = whole.whole_in(rows);
-        if changes.is_empty() || changes == self.said_whole {
-            return None;
-        }
-        self.said_whole.clone_from(&changes);
-        Some(changes)
+        let is_said = self.said_whole.as_ref() == Some(&changes);
+        (!is_said).then(|| self.said_whole.insert(changes).clone())
     }
 }
 

@@ -5,7 +5,7 @@ const MAIN: f32 = 480.;
 
 /// How narrow the list and the files get, and no narrower: a name and what stands beside it are still read there.
 const LIST_AT_LEAST: f32 = 240.;
-const FILES_AT_LEAST: f32 = 180.;
+const FILES_AT_LEAST: f32 = 200.;
 
 /// How wide each side is drawn. One that is hidden has no width.
 #[derive(Debug, Clone, Copy, PartialEq)]

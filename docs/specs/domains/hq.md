@@ -373,6 +373,8 @@ Quietly behind the title it says who opened the pull request when I did not, and
   Until [A7](../plan.md#a7-the-terminal-in-hq) Changes is always in sight, so selecting a card reads its change.
   Of several repositories, the one I am at is read, and each other one when I come to it, or when the whole of what it changes is in sight at once.
   A repository that joins the workspace or leaves it changes nothing of that: the workspace that I chose stays chosen, and a repository that is selected by itself is not read.
+  Only a window that is in front reads: what arrived while it was behind another one stays unread, and is read when the window is in front again and I am at it, or see the whole of it.
+  New commits of a change that I read are not read by themselves, in front or not.
   The app sends `mark-read` with the commit of the head it follows the change with, or of the one head the change has.
 - **What is in the diff**, how it scrolls and how it is copied is in [files](#files).
 
