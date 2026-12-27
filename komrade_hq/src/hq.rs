@@ -15,8 +15,8 @@ use komrade_hq_change::{
     ChangeView, FileTree, Subject, UnseenLines,
 };
 use komrade_hq_inbox::{
-    AdoptionOutcome, InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView,
-    SessionsMessage,
+    AdditionOutcome, AdoptionOutcome, InboxCommand, InboxEvent, InboxInput, InboxMessage,
+    InboxState, InboxView, SessionsMessage,
 };
 use komrade_hq_shell::{
     ChangeRef, Connection, Focus, KeyLine, Offer, Over, PALETTE_KEYS, Page, PaletteCommand,
@@ -28,7 +28,7 @@ use komrade_hq_start::{
     NoAnswer, Outcome, Places, Question, SessionRuns, StartCommand, StartEvent, StartInput,
     StartState, StartView,
 };
-use komrade_kernel::{SessionId, WorkspaceAddress};
+use komrade_kernel::{Repository, SessionId, WorkspaceAddress};
 use komrade_workspaces_client::{
     BranchesToStartFrom, ListBranches, Proposal, ProposeWorkspace, StartWorkspace,
 };
@@ -74,6 +74,12 @@ pub enum Input {
     Unseen {
         change: ChangeRef,
         lines: Vec<UnseenLines>,
+    },
+    /// What came of adding `repository` to `workspace`, which [`Effect::AddRepository`] asked for.
+    Addition {
+        workspace: WorkspaceAddress,
+        repository: Repository,
+        outcome: AdditionOutcome,
     },
     /// What came of adopting the worktree of `row`, which [`Effect::AdoptWorktree`] asked for.
     Adoption {
@@ -174,6 +180,11 @@ pub enum Effect {
     Copy { text: String },
     /// Show `session` in my terminal, and bring the terminal to the front.
     OpenSession { session: SessionId },
+    /// Ask the workspaces to add `repository` to `workspace`. What comes of it comes back as [`Input::Addition`].
+    AddRepository {
+        workspace: WorkspaceAddress,
+        repository: Repository,
+    },
     /// Ask the workspaces to adopt the worktree at `directory`, under the name that they give it. What comes of it
     /// comes back as [`Input::Adoption`] of `row`.
     AdoptWorktree { row: RowId, directory: String },
@@ -273,6 +284,13 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Inbox(InboxEvent::WorktreeChosen { row, directory }) => {
             vec![Routed::Task(Effect::AdoptWorktree { row, directory })]
         }
+        Event::Inbox(InboxEvent::RepositoryChosen {
+            workspace,
+            repository,
+        }) => vec![Routed::Task(Effect::AddRepository {
+            workspace,
+            repository,
+        })],
         Event::Inbox(InboxEvent::Say(toast)) => vec![Routed::Shell(ShellInput::Say(toast))],
         Event::Inbox(InboxEvent::Unsay(about)) => vec![Routed::Shell(ShellInput::Unsay(about))],
         Event::Inbox(InboxEvent::ShowSelected) => vec![Routed::Task(Effect::ShowSelected)],
@@ -518,6 +536,15 @@ impl Hq {
             Input::Unseen { change, lines } => {
                 vec![Routed::Change(ChangeInput::Unseen { change, lines })]
             }
+            Input::Addition {
+                workspace,
+                repository,
+                outcome,
+            } => vec![Routed::Inbox(InboxInput::Addition {
+                workspace,
+                repository,
+                outcome,
+            })],
             Input::Adoption { row, outcome } => {
                 vec![Routed::Inbox(InboxInput::Adoption { row, outcome })]
             }

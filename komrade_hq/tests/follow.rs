@@ -32,9 +32,9 @@ use komrade_review_server::{ReviewContext, ReviewServer, Titled};
 use komrade_sessions_client::{OpenTerminal, OpenTerminalError, Opened, SessionId, TerminalOf};
 use komrade_sessions_server::{SessionsContext, SessionsServer};
 use komrade_workspaces_api::{
-    AdoptWorktree, AdoptWorktreeError, BranchesToStartFrom, ListBranches, Placement, Proposal,
-    Proposals, ProposeWorkspace, StartWorkspace, StartWorkspaceError, Tree, TreeChange, Workspace,
-    Workspaces, WorkspacesOperation,
+    AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, BranchesToStartFrom,
+    ListBranches, Placement, Proposal, Proposals, ProposeWorkspace, StartWorkspace,
+    StartWorkspaceError, Tree, TreeChange, Workspace, Workspaces, WorkspacesOperation,
 };
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -729,6 +729,7 @@ async fn a_row_says_what_its_session_is_about_and_t_asks_the_daemon_to_open_it()
 }
 
 /// Workspaces that answer every adoption with the refusal they hold, and tell the test which directory it was about.
+/// No repository joins a workspace of theirs.
 struct Refusing {
     refusal: AdoptWorktreeError,
     asked: tokio::sync::mpsc::UnboundedSender<AdoptWorktree>,
@@ -739,11 +740,16 @@ impl FeatureServer for Refusing {
     type Feature = Workspaces;
 
     async fn carry_out(&self, operation: WorkspacesOperation) -> Reply {
-        let WorkspacesOperation::AdoptWorktree(adopt) = operation else {
-            panic!("the app only adopts: {operation:?}");
-        };
-        let _ = self.asked.send(adopt);
-        Reply::of::<AdoptWorktree>(Err(self.refusal.clone()))
+        match operation {
+            WorkspacesOperation::AdoptWorktree(adopt) => {
+                let _ = self.asked.send(adopt);
+                Reply::of::<AdoptWorktree>(Err(self.refusal.clone()))
+            }
+            WorkspacesOperation::AddRepository(add) => {
+                Reply::of::<AddRepository>(Err(has_ended(&add)))
+            }
+            other => panic!("the app only adopts and adds: {other:?}"),
+        }
     }
 
     async fn snapshot(&self) -> SnapshotResult<Tree> {
@@ -759,9 +765,7 @@ impl FeatureServer for Refusing {
 
 /// Chooses the one worktree that is not adopted of the inbox that `plane` serves next to its features, and returns
 /// what the window says of its adoption.
-async fn said_of_an_adoption(mut plane: ControlPlane) -> Toast {
-    let dir = TempDir::new().unwrap();
-    let socket = dir.path().join("daemon.sock");
+async fn said_of_an_adoption(plane: ControlPlane) -> Toast {
     let not_adopted = StatedRow {
         adoption: Some(komrade_review_inbox::Adoption::NotAdopted),
         attachments: vec![Attachment::Worktree {
@@ -769,10 +773,30 @@ async fn said_of_an_adoption(mut plane: ControlPlane) -> Toast {
         }],
         ..row("fix_retry")
     };
+    let has_a_line = |view: &View| view.inbox.groups.iter().any(|it| it.not_adopted.is_some());
+    said_over(plane, not_adopted, has_a_line, |app| {
+        for key in ["u", "enter"] {
+            let command = app.hq.command_for(key).expect("the key runs a command");
+            app.take(Input::Command(command), nine());
+        }
+    })
+    .await
+}
+
+/// What the window says over the daemon that serves the one row `stated_row` next to the features of `plane`, once the
+/// window `shows` it and `act` did something there.
+async fn said_over(
+    mut plane: ControlPlane,
+    stated_row: StatedRow,
+    shows: impl Fn(&View) -> bool,
+    act: impl FnOnce(&mut App),
+) -> Toast {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
     let memory = Memory {
         row_sources: BTreeMap::from([(
             SourceId::new("rows"),
-            Titled::new("Rows", MemoryRows::new(stated(vec![not_adopted]))),
+            Titled::new("Rows", MemoryRows::new(stated(vec![stated_row]))),
         )]),
         forges: BTreeMap::new(),
         clones: MemoryClones::default(),
@@ -783,12 +807,8 @@ async fn said_of_an_adoption(mut plane: ControlPlane) -> Toast {
     plane.mount_subject(review.inboxes()).unwrap();
     let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
     let mut app = App::open(&socket);
-    let has_a_line = |view: &View| view.inbox.groups.iter().any(|it| it.not_adopted.is_some());
-    app.until(has_a_line).await;
-    for key in ["u", "enter"] {
-        let command = app.hq.command_for(key).expect("the key runs a command");
-        app.take(Input::Command(command), nine());
-    }
+    app.until(shows).await;
+    act(&mut app);
     let view = app.until(|view| !view.toasts.is_empty()).await;
     let toast = view.toasts[0].toast.clone();
     server.stop().await;
@@ -796,6 +816,49 @@ async fn said_of_an_adoption(mut plane: ControlPlane) -> Toast {
 }
 
 const DIRECTORY: &str = "/work/platform/0.19/fix_retry";
+
+fn has_ended(add: &AddRepository) -> AddRepositoryError {
+    AddRepositoryError::HasEnded {
+        workspace: add.workspace.clone(),
+    }
+}
+
+#[tokio::test]
+async fn a_repository_that_the_daemon_does_not_add_is_said_in_its_words() {
+    let add = AddRepository {
+        workspace: "platform/login".parse().unwrap(),
+        repository: widgets(),
+    };
+    let login = StatedRow {
+        full_title: Some(add.workspace.to_string()),
+        can_join: vec![add.repository.clone()],
+        ..row("login")
+    };
+    let (asked, _adoptions) = tokio::sync::mpsc::unbounded_channel();
+    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    plane
+        .mount(Refusing {
+            refusal: AdoptWorktreeError::UnknownWorktree {
+                path: DIRECTORY.into(),
+            },
+            asked,
+            changes: Publisher::new(),
+        })
+        .unwrap();
+    let command = InboxCommand::AddRepository {
+        workspace: add.workspace.clone(),
+        repository: add.repository.clone(),
+    };
+
+    let lists_it = |view: &View| view.inbox.groups.iter().any(|it| it.tiles().count() > 0);
+    let toast = said_over(plane, login, lists_it, |app| {
+        app.take(Input::Command(Command::Inbox(command)), nine());
+    })
+    .await;
+
+    assert_eq!(toast.tone, ToastTone::Failed);
+    assert_eq!(toast.reason, has_ended(&add).to_string());
+}
 
 #[tokio::test]
 async fn a_refused_adoption_says_why_in_the_words_of_the_daemon_and_an_unkept_session_is_a_warning()
@@ -944,6 +1007,7 @@ impl FeatureServer for Making {
                     parent: None,
                     first_session: None,
                     repositories: Vec::new(),
+                    can_join: Vec::new(),
                     worktrees: Vec::new(),
                     archived_at: None,
                     unfinished: None,

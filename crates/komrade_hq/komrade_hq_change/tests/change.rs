@@ -1430,7 +1430,7 @@ fn a_workspace_of_several_repositories_has_each_as_a_folder_with_the_paths_of_it
 
     assert_eq!(files.count, 5);
     let folders: Vec<&str> = tree_folders_at_the_root(&files);
-    assert_eq!(folders, ["gizmos", "widgets"]);
+    assert_eq!(folders, ["gizmos", "gadgets", "widgets"]);
     let code = files.code.file().expect("a file I am at");
     assert_eq!(code.head.path.as_str(), "widgets/src/farewell.rs");
     assert_eq!(code.head.path_in_repository.as_str(), FAREWELL);

@@ -1,6 +1,6 @@
 //! The tasks that do what the state asks of the daemon: they follow the inbox for the head that counts, the sessions
 //! and the stream of each change that the window looks at, send the operations of review, ask the sessions to open one, and ask
-//! the workspaces to adopt a worktree.
+//! the workspaces to adopt a worktree or to add a repository.
 //!
 //! They run on a Tokio runtime of their own thread, because the control plane's client speaks on Tokio and the
 //! window runs on gpui. Two channels join the two: effects go in, and inputs come out, each with its moment.
@@ -20,14 +20,16 @@ use komrade_control_client::{
 };
 use komrade_fleet_client::FleetClient;
 use komrade_hq_change::ChangeMessage;
-use komrade_hq_inbox::{AdoptionOutcome, InboxMessage, SessionsMessage};
+use komrade_hq_inbox::{AdditionOutcome, AdoptionOutcome, InboxMessage, SessionsMessage};
 use komrade_hq_shell::{ChangeRef, Refusal, UnreadCounts};
 use komrade_review_client::{
     ChangeName, ChangeStream, CountedInboxStream, MarkRead, Refresh, ReviewClient, Timestamp,
     Unread,
 };
 use komrade_sessions_client::{OpenTerminal, Sessions, SessionsClient, TerminalOf};
-use komrade_workspaces_client::{AdoptWorktree, AdoptWorktreeError, WorkspacesClient};
+use komrade_workspaces_client::{
+    AddRepository, AdoptWorktree, AdoptWorktreeError, WorkspacesClient,
+};
 use tokio::sync::mpsc as from_the_window;
 use tokio::task::JoinHandle;
 
@@ -110,8 +112,8 @@ pub fn start(
     Ok((Effects { sender: effects }, inputs))
 }
 
-/// How long the daemon may take to adopt a worktree or to make a workspace: it searches the directory of a project for a
-/// worktree that it does not know, and clones a repository that is not there.
+/// How long the daemon may take to adopt a worktree, to make a workspace or to add a repository to one: it searches the
+/// directory of a project for a worktree that it does not know, and clones a repository that is not there.
 const MAKING_TIMEOUT: Duration = Duration::from_hours(1);
 
 /// The features of the daemon that the app speaks to, on one socket.
@@ -344,6 +346,39 @@ async fn serve(
                     // A window that is gone needs no input.
                     let _ = arrived
                         .unbounded_send((Input::Adoption { row, outcome }, chrono::Utc::now()));
+                });
+            }
+            Effect::AddRepository {
+                workspace,
+                repository,
+            } => {
+                let workspaces = workspaces.clone();
+                let arrived = arrived.clone();
+                let socket = configuration.socket.clone();
+                tokio::spawn(async move {
+                    let add = AddRepository {
+                        workspace: workspace.clone(),
+                        repository: repository.clone(),
+                    };
+                    let refusal = match workspaces.add_repository(add).await {
+                        Ok(Ok(_)) => None,
+                        Ok(Err(refused)) => Some(refused.to_string()),
+                        Err(error) => Some(not_answered(&error, &socket, "add a repository")),
+                    };
+                    if let Some(reason) = &refusal {
+                        tracing::warn!(%workspace, %repository, "adding a repository: {reason}");
+                    }
+                    let outcome = match refusal {
+                        None => AdditionOutcome::Added,
+                        Some(reason) => AdditionOutcome::Refused { reason },
+                    };
+                    let addition = Input::Addition {
+                        workspace,
+                        repository,
+                        outcome,
+                    };
+                    // A window that is gone needs no input.
+                    let _ = arrived.unbounded_send((addition, chrono::Utc::now()));
                 });
             }
             Effect::OpenSession { session } => {

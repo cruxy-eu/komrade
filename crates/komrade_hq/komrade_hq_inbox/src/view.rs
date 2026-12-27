@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use komrade_hq_shell::{ChangeRef, RowId, Timestamp};
 use komrade_kernel::SessionId;
-use komrade_review_api::{Adoption, Checks, Group, ReadState, Row, Source};
+use komrade_review_api::{Adoption, Attachment, Checks, Group, ReadState, Row, Source};
 use komrade_sessions_api::{Session, TerminalState};
 
 use crate::adopting::Adoptions;
@@ -15,6 +15,7 @@ use crate::arrange::{
 };
 use crate::state::{InboxState, LEFT_OUT, SelectedRow};
 use crate::tiles::{self, Tile, Under};
+use crate::words;
 
 /// The list as the window shows it, and what it says of the selected row.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -212,7 +213,8 @@ pub struct UnderView {
     pub of: String,
 }
 
-/// One repository of a tile: its pull request, or its name when it has none.
+/// One repository of a tile: its pull request, or its name when it has none, with how it stands when the tile has
+/// several: `widgets, no pull request yet`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangeLine {
     /// What a click on it selects.
@@ -436,9 +438,35 @@ pub(crate) fn groups(
             {
                 tile.kind = TileKind::Adopting;
             }
+            if let LineView::Tile(tile) = line {
+                add_those_on_their_way(tile, inbox);
+            }
         }
     }
     groups
+}
+
+/// Gives `tile` a line for each repository that I am adding to it and that the inbox does not have yet. A click on it
+/// selects the tile.
+fn add_those_on_their_way(tile: &mut TileView, inbox: &InboxState) {
+    if !inbox.additions().is_adding() {
+        return;
+    }
+    let mut rows = arrange::every_row(inbox.inbox());
+    let Some(row) = rows.find(|row| row.id == tile.id.as_str()) else {
+        return;
+    };
+    for repository in inbox.additions().on_their_way_to(row) {
+        tile.lines.push(ChangeLine {
+            id: tile.id.clone(),
+            opened: false,
+            icon: RowIcon::Branch,
+            number: None,
+            title: words::repository(repository.name(), words::BEING_ADDED),
+            unread: false,
+            checks: None,
+        });
+    }
 }
 
 /// The line of `group` that its worktrees are behind that are not adopted. A search counts the ones it finds. None
@@ -603,19 +631,24 @@ fn tile_view(tile: &Tile<'_>, listing: Listing<'_>) -> TileView {
     let row = tile.row;
     let opened = listing.selected.and_then(|selected| tile.opened(selected));
     let has_no_workspace = tiles::has_no_workspace(row);
-    let has_a_line = |it: &&&Row| tile.repositories.len() > 1 || it.pull_request().is_some();
+    let has_a_pull_request = tile.opens().iter().any(|it| it.pull_request().is_some());
+    // The branch says it all while no repository has a pull request, but for one that is on its way.
+    let has_a_line = |it: &&&Row| {
+        it.pull_request().is_some()
+            || tile.repositories.len() > 1 && (has_a_pull_request || !it.badges.is_empty())
+    };
     let lines: Vec<ChangeLine> = tile
         .opens()
         .iter()
         .filter(has_a_line)
-        .map(|it| change_line(it, opened))
+        .map(|it| change_line(it, tile, opened))
         .collect();
     let unread = || tile.opens().iter().filter(|row| arrange::is_unread(row));
     let new = unread().filter_map(|row| match row.state {
         Some(ReadState::Unread { new }) => new,
         _ => None,
     });
-    // Without a line of its own, the one repository of a workspace says its branch as a worktree does.
+    // Every repository of a workspace is on its branch.
     let branch = tile.opens()[0].branch().map(|(branch, _)| branch);
     TileView {
         id: RowId::new(&row.id),
@@ -640,7 +673,7 @@ fn tile_view(tile: &Tile<'_>, listing: Listing<'_>) -> TileView {
             new: Some(new.sum()).filter(|new| *new > 0),
         }),
         branch: branch
-            .filter(|branch| lines.is_empty() && !has_no_workspace && *branch != row.title)
+            .filter(|branch| !has_a_pull_request && !has_no_workspace && *branch != row.title)
             .map(str::to_owned),
         lines,
         sessions: listing
@@ -652,7 +685,28 @@ fn tile_view(tile: &Tile<'_>, listing: Listing<'_>) -> TileView {
     }
 }
 
-fn change_line(row: &Row, opened: Option<&Row>) -> ChangeLine {
+/// What the line of `row` in `tile` says: its pull request, or its name, and next to others also how it stands.
+fn line_title(row: &Row, tile: &Tile<'_>) -> String {
+    if let Some(pull_request) = row.pull_request() {
+        return pull_request.title.clone();
+    }
+    let had_a_pull_request = row.attachments.iter().any(|it| {
+        matches!(
+            it,
+            Attachment::MergedPullRequest { .. } | Attachment::UnmergedPullRequest { .. }
+        )
+    });
+    let says = match row.badges.first() {
+        Some(badge) => Some(badge.as_str()),
+        None => (!had_a_pull_request).then_some(words::WITHOUT_PULL_REQUEST),
+    };
+    match says.filter(|_| tile.repositories.len() > 1) {
+        Some(says) => words::repository(&row.title, says),
+        None => row.title.clone(),
+    }
+}
+
+fn change_line(row: &Row, tile: &Tile<'_>, opened: Option<&Row>) -> ChangeLine {
     let pull_request = row.pull_request();
     ChangeLine {
         id: RowId::new(&row.id),
@@ -662,7 +716,7 @@ fn change_line(row: &Row, opened: Option<&Row>) -> ChangeLine {
             None => RowIcon::Branch,
         },
         number: pull_request.map(arrange::reference),
-        title: pull_request.map_or_else(|| row.title.clone(), |it| it.title.clone()),
+        title: line_title(row, tile),
         unread: arrange::is_unread(row),
         checks: pull_request.map(|it| mark(it.checks)),
     }

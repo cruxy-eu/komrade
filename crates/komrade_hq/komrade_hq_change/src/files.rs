@@ -186,7 +186,8 @@ impl ReadFiles {
         let paths = files
             .iter()
             .map(|(name, view, _)| (*name, view.path.as_str()));
-        let tree = Tree::grow_in_repositories(paths, |at, depth| {
+        let names = changes.iter().map(|(name, _)| name.as_str());
+        let tree = Tree::grow_in_repositories(names, paths, |at, depth| {
             let (name, view, _) = files[at];
             FileView {
                 path: below(name, &view.path),
