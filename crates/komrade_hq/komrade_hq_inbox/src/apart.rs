@@ -1,5 +1,5 @@
-//! The worktrees of a factory that nobody adopted and in which nothing goes on. A factory may have a hundred of them, so
-//! they are no tiles: they are behind one line of their factory.
+//! The worktrees of a project that nobody adopted and in which nothing goes on. A project may have a hundred of them, so
+//! they are no tiles: they are behind one line of their project.
 
 use std::collections::BTreeMap;
 
@@ -29,7 +29,7 @@ pub(crate) struct WorktreeLine {
     pub(crate) unread: bool,
 }
 
-/// A worktree behind the line of its factory.
+/// A worktree behind the line of its project.
 #[derive(Debug, Clone)]
 pub(crate) struct Worktree {
     pub(crate) line: WorktreeLine,

@@ -6,9 +6,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use komrade_fleet::{Factory, FactoryDir, FactoryDirError, FactoryError, FleetDirectory, Machine};
+use komrade_fleet::{FleetDirectory, Machine, Project, ProjectDir, ProjectDirError, ProjectError};
 use komrade_kernel::{
-    FactoryName, MachineName, NamedRepository, NamedRepositoryError, RepositoryCode,
+    MachineName, NamedRepository, NamedRepositoryError, ProjectName, RepositoryCode,
     RepositoryCodeError,
 };
 use serde::{Deserialize, Serialize};
@@ -31,31 +31,31 @@ pub(crate) fn write(directory: &FleetDirectory) -> Result<String, KeptDirectoryE
                 directories: machine
                     .directories()
                     .iter()
-                    .map(|(factory, directory)| (factory.clone(), directory.to_string()))
+                    .map(|(project, directory)| (project.clone(), directory.to_string()))
                     .collect(),
             })
             .collect(),
-        factories: directory
-            .factories()
-            .map(|factory| KeptFactory {
-                name: factory.name().clone(),
-                aliases: factory.aliases().clone(),
-                repositories: factory
+        projects: directory
+            .projects()
+            .map(|project| KeptProject {
+                name: project.name().clone(),
+                aliases: project.aliases().clone(),
+                repositories: project
                     .repositories()
                     .iter()
                     .map(ToString::to_string)
                     .collect(),
-                default_repositories: factory
+                default_repositories: project
                     .default_repositories()
                     .iter()
                     .map(ToString::to_string)
                     .collect(),
-                codes: factory
+                codes: project
                     .codes()
                     .iter()
                     .map(|(repository, code)| (repository.to_string(), code.to_string()))
                     .collect(),
-                hub: factory.hub().clone(),
+                hub: project.hub().clone(),
             })
             .collect(),
     };
@@ -64,14 +64,14 @@ pub(crate) fn write(directory: &FleetDirectory) -> Result<String, KeptDirectoryE
     })
 }
 
-/// A part of `factory` that was kept and that this build does not read.
+/// A part of `project` that was kept and that this build does not read.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct LeftOut {
-    pub(crate) factory: FactoryName,
+    pub(crate) project: ProjectName,
     pub(crate) error: LeftOutError,
 }
 
-/// Why a part of a factory is not read.
+/// Why a part of a project is not read.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum LeftOutError {
     #[error("a repository: {error}")]
@@ -87,8 +87,8 @@ pub(crate) fn read(document: &str) -> Result<(FleetDirectory, Vec<LeftOut>), Kep
     let document: KeptDirectory =
         serde_json::from_str(document).map_err(|error| unreadable(error.to_string()))?;
     let mut left_out = Vec::new();
-    let factories = document
-        .factories
+    let projects = document
+        .projects
         .into_iter()
         .map(|kept| {
             let mut readable = |texts: Vec<String>| {
@@ -97,7 +97,7 @@ pub(crate) fn read(document: &str) -> Result<(FleetDirectory, Vec<LeftOut>), Kep
                     match text.parse() {
                         Ok(repository) => repositories.push(repository),
                         Err(error) => left_out.push(LeftOut {
-                            factory: kept.name.clone(),
+                            project: kept.name.clone(),
                             error: LeftOutError::Repository { error },
                         }),
                     }
@@ -121,17 +121,17 @@ pub(crate) fn read(document: &str) -> Result<(FleetDirectory, Vec<LeftOut>), Kep
                         codes.insert(repository, code);
                     }
                     Err(error) => left_out.push(LeftOut {
-                        factory: kept.name.clone(),
+                        project: kept.name.clone(),
                         error,
                     }),
                 }
             }
-            let factory = Factory::new(kept.name, kept.aliases, repositories, kept.hub)?;
-            Ok(factory
+            let project = Project::new(kept.name, kept.aliases, repositories, kept.hub)?;
+            Ok(project
                 .with_default_repositories(default_repositories)
                 .with_codes(codes))
         })
-        .collect::<Result<Vec<_>, FactoryError>>()
+        .collect::<Result<Vec<_>, ProjectError>>()
         .map_err(|error| unreadable(error.to_string()))?;
     let machines = document
         .machines
@@ -140,13 +140,13 @@ pub(crate) fn read(document: &str) -> Result<(FleetDirectory, Vec<LeftOut>), Kep
             let directories = kept
                 .directories
                 .into_iter()
-                .map(|(factory, directory)| Ok((factory, FactoryDir::new(&directory)?)))
-                .collect::<Result<_, FactoryDirError>>()?;
+                .map(|(project, directory)| Ok((project, ProjectDir::new(&directory)?)))
+                .collect::<Result<_, ProjectDirError>>()?;
             Ok(Machine::with_directories(kept.name, directories))
         })
-        .collect::<Result<Vec<_>, FactoryDirError>>()
+        .collect::<Result<Vec<_>, ProjectDirError>>()
         .map_err(|error| unreadable(error.to_string()))?;
-    let directory = FleetDirectory::restore(document.this_machine, machines, factories)
+    let directory = FleetDirectory::restore(document.this_machine, machines, projects)
         .map_err(|error| unreadable(error.to_string()))?;
     Ok((directory, left_out))
 }
@@ -155,26 +155,26 @@ pub(crate) fn read(document: &str) -> Result<(FleetDirectory, Vec<LeftOut>), Kep
 struct KeptDirectory {
     this_machine: MachineName,
     machines: Vec<KeptMachine>,
-    factories: Vec<KeptFactory>,
+    projects: Vec<KeptProject>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct KeptMachine {
     name: MachineName,
-    /// The directory of each factory on it, by the factory's name.
-    directories: BTreeMap<FactoryName, String>,
+    /// The directory of each project on it, by the project's name.
+    directories: BTreeMap<ProjectName, String>,
 }
 
 #[derive(Serialize, Deserialize)]
-struct KeptFactory {
-    name: FactoryName,
-    aliases: BTreeSet<FactoryName>,
+struct KeptProject {
+    name: ProjectName,
+    aliases: BTreeSet<ProjectName>,
     /// Each by the URL it was named by, or as `host/owner/name`.
     repositories: Vec<String>,
-    /// Its default set, each written as those are. An earlier build kept none.
+    /// Its default set, each written as those are, and no such key when it is every repository.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     default_repositories: Vec<String>,
-    /// The code of each repository that has one, by `host/owner/name`. An earlier build kept none.
+    /// The code of each repository that has one, by `host/owner/name`, and no such key when none has.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     codes: BTreeMap<String, String>,
     hub: MachineName,
@@ -184,16 +184,16 @@ struct KeptFactory {
 mod tests {
     use super::*;
 
-    const DOCUMENT: &str = r#"{"this_machine":"laptop","machines":[{"name":"laptop","directories":{"komrade":"/git/komrade"}}],"factories":[{"name":"komrade","aliases":["kp"],"repositories":["github.com/cruxy-eu/docs","git@github.com:cruxy-eu/komrade.git"],"hub":"laptop"}]}"#;
+    const DOCUMENT: &str = r#"{"this_machine":"laptop","machines":[{"name":"laptop","directories":{"komrade":"/git/komrade"}}],"projects":[{"name":"komrade","aliases":["kp"],"repositories":["github.com/cruxy-eu/docs","git@github.com:cruxy-eu/komrade.git"],"hub":"laptop"}]}"#;
 
     fn directory() -> FleetDirectory {
         let laptop = MachineName::new("laptop").expect("a machine name");
         let mut directory = FleetDirectory::new(laptop.clone());
         directory
             .declare(
-                Factory::new(
-                    FactoryName::new("komrade").expect("a name"),
-                    BTreeSet::from([FactoryName::new("kp").expect("a name")]),
+                Project::new(
+                    ProjectName::new("komrade").expect("a name"),
+                    BTreeSet::from([ProjectName::new("kp").expect("a name")]),
                     [
                         "git@github.com:cruxy-eu/komrade.git",
                         "github.com/cruxy-eu/docs",
@@ -203,8 +203,8 @@ mod tests {
                     .collect(),
                     laptop,
                 )
-                .expect("a factory"),
-                Some(FactoryDir::new("/git/komrade").expect("a directory")),
+                .expect("a project"),
+                Some(ProjectDir::new("/git/komrade").expect("a directory")),
             )
             .expect("declared");
         directory
@@ -225,9 +225,9 @@ mod tests {
 
         let (directory, left_out) = read(&document).expect("read");
 
-        let factory = directory.factories().next().expect("a factory");
+        let project = directory.projects().next().expect("a project");
         assert_eq!(
-            factory.default_repositories(),
+            project.default_repositories(),
             &["git@github.com:cruxy-eu/komrade.git"]
                 .map(|text| text.parse::<NamedRepository>().expect("a repository"))
                 .into_iter()
@@ -280,7 +280,7 @@ mod tests {
         assert_eq!(
             left_out,
             [LeftOut {
-                factory: FactoryName::new("komrade").expect("a name"),
+                project: ProjectName::new("komrade").expect("a name"),
                 error: LeftOutError::Code {
                     error: RepositoryCodeError::Invalid { name: "D_1".into() }
                 },
@@ -289,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn a_repository_that_is_none_any_more_is_left_out_of_its_factory() {
+    fn a_repository_that_is_none_any_more_is_left_out_of_its_project() {
         // An earlier build took the path `../acme/widgets` for a repository on the host `..`, and `@`, `?` and `#`
         // for a part of a name.
         let earlier = DOCUMENT.replace(
@@ -314,7 +314,7 @@ mod tests {
         assert_eq!(
             left_out,
             errors.map(|error| LeftOut {
-                factory: FactoryName::new("komrade").expect("a name"),
+                project: ProjectName::new("komrade").expect("a name"),
                 error: LeftOutError::Repository { error },
             })
         );

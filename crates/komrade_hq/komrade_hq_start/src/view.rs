@@ -11,20 +11,20 @@ use crate::words;
 /// What the dialog shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StartView {
-    /// The daemon did not say yet which factories there are.
+    /// The daemon did not say yet which projects there are.
     Reading,
-    /// Nobody says which factories there are, and why.
+    /// Nobody says which projects there are, and why.
     Unavailable {
         reason: String,
     },
-    /// There is no factory to make a workspace in.
-    NoFactory(NoFactoryView),
+    /// There is no project to make a workspace in.
+    NoProject(NoProjectView),
     Form(Box<FormView>),
 }
 
-/// What a factory is, and how I make one.
+/// What a project is, and how I make one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NoFactoryView {
+pub struct NoProjectView {
     pub is: &'static str,
     pub keeps: &'static str,
     /// The command that makes one, which I can copy.
@@ -33,7 +33,7 @@ pub struct NoFactoryView {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FormView {
-    pub factory: String,
+    pub project: String,
     /// Its repositories, when it has several.
     pub repositories: Vec<RepositoryView>,
     /// None when it is in no folder.
@@ -59,7 +59,7 @@ pub struct FormView {
     pub menu: Option<MenuView>,
 }
 
-/// A repository of the factory, which one click leaves out.
+/// A repository of the project, which one click leaves out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepositoryView {
     pub name: String,
@@ -207,10 +207,10 @@ pub(crate) fn of(dialog: &Dialog, places: Option<&Places>) -> StartView {
             (Some(reason), _) => StartView::Unavailable {
                 reason: words::sentence(reason),
             },
-            (None, Some(_)) => StartView::NoFactory(NoFactoryView {
-                is: words::FACTORY_IS,
-                keeps: words::FACTORY_KEEPS,
-                command: words::MAKE_A_FACTORY,
+            (None, Some(_)) => StartView::NoProject(NoProjectView {
+                is: words::PROJECT_IS,
+                keeps: words::PROJECT_KEEPS,
+                command: words::MAKE_A_PROJECT,
             }),
             (None, None) => StartView::Reading,
         };
@@ -230,7 +230,7 @@ pub(crate) fn of(dialog: &Dialog, places: Option<&Places>) -> StartView {
         .map(|it| words::sentence(&it))
         .filter(|it| results.note.as_ref() != Some(it));
     StartView::Form(Box::new(FormView {
-        factory: form.factory.to_string(),
+        project: form.project.to_string(),
         repositories: repositories(&form.repositories),
         folder: (!form.folders.is_empty()).then(|| places::path(&form.folders)),
         base: base(dialog, form),

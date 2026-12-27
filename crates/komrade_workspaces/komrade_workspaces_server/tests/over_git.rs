@@ -13,11 +13,11 @@ use komrade_control_client::{ControlClient, ControlClientConfiguration};
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
 use komrade_kernel::{MachineName, SessionId, WorkspaceAddress};
 use komrade_workspaces::{
-    self as core, BranchNaming, EnrollError, HubFactory, MemoryOutside, MemoryWorkspaceStores,
+    self as core, BranchNaming, EnrollError, HubProject, MemoryOutside, MemoryWorkspaceStores,
     Occupants, Premises, VacateError, WorkspaceDir, WorkspaceStore, WorkspaceStores,
 };
 use komrade_workspaces_client::{
-    Consent, EndWorkspaceError, Ended, FactoryStatus, Placement, Proposal, ProposeWorkspace,
+    Consent, EndWorkspaceError, Ended, Placement, ProjectStatus, Proposal, ProposeWorkspace,
     RemoveWorkspace, StartOn, StartWorkspace, StartWorkspaceError, WorkspacesClient,
 };
 use komrade_workspaces_git::GitCheckouts;
@@ -104,10 +104,10 @@ fn git_says(directory: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-/// The clone of `github.com/acme/<name>` in `factory`, with nothing that is on no remote, and its worktree on
+/// The clone of `github.com/acme/<name>` in `project`, with nothing that is on no remote, and its worktree on
 /// `feat/authz` in the directory of the workspace `authz`.
-fn clone_with_a_worktree(factory: &Path, name: &str) -> PathBuf {
-    let (clone, worktree) = (factory.join(name), factory.join("authz").join(name));
+fn clone_with_a_worktree(project: &Path, name: &str) -> PathBuf {
+    let (clone, worktree) = (project.join(name), project.join("authz").join(name));
     fs::create_dir_all(&clone).expect("a directory");
     git(&clone, &["init", "--quiet", "--initial-branch", "main"]);
     git(
@@ -188,7 +188,7 @@ fn needed(refused: Result<Ended, EndWorkspaceError>) -> (Vec<PathBuf>, Vec<PathB
     }
 }
 
-/// The workspaces of a daemon with the factory `kp`, which has the workspace `kp/authz`.
+/// The workspaces of a daemon with the project `kp`, which has the workspace `kp/authz`.
 struct Served {
     client: WorkspacesClient,
     _server: ControlServer,
@@ -196,14 +196,14 @@ struct Served {
 }
 
 impl Served {
-    /// With the directory of the factory at `factory`, once that was searched.
-    async fn over(root: &Path, factory: &Path) -> Self {
+    /// With the directory of the project at `project`, once that was searched.
+    async fn over(root: &Path, project: &Path) -> Self {
         let stores = MemoryWorkspaceStores::default();
         stores.workspaces().save(&authz()).await.expect("kept");
-        let hub = HubFactory {
-            name: "kp".parse().expect("a factory name"),
+        let hub = HubProject {
+            name: "kp".parse().expect("a project name"),
             aliases: BTreeSet::new(),
-            directory: Some(factory.to_path_buf()),
+            directory: Some(project.to_path_buf()),
             repositories: BTreeSet::new(),
             default_repositories: BTreeSet::new(),
         };
@@ -225,14 +225,14 @@ impl Served {
             ControlClient::new(ControlClientConfiguration::new(socket)).expect("a client");
         let client = WorkspacesClient::new(control);
         let is_ready = async {
-            while client.tree().await.expect("the tree").factories[0].status != FactoryStatus::Ready
+            while client.tree().await.expect("the tree").projects[0].status != ProjectStatus::Ready
             {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         };
         tokio::time::timeout(LONG_ENOUGH, is_ready)
             .await
-            .expect("the factory was not searched");
+            .expect("the project was not searched");
         Self {
             client,
             _server: server,
@@ -245,18 +245,18 @@ impl Served {
 async fn work_that_comes_back_survives_the_consent_to_lose_that_of_another_worktree() {
     let directory = TempDir::new().expect("a temporary directory");
     let root = directory.path().canonicalize().expect("a path");
-    let factory = root.join("kp");
-    let platform = clone_with_a_worktree(&factory, "platform");
-    let docs = clone_with_a_worktree(&factory, "docs");
+    let project = root.join("kp");
+    let platform = clone_with_a_worktree(&project, "platform");
+    let docs = clone_with_a_worktree(&project, "docs");
     let away = root.join("away");
     let mine = |worktree: &Path| worktree.join("mine");
     fs::write(mine(&platform), "of the platform").expect("written");
     fs::write(mine(&docs), "of the docs").expect("written");
     fs::rename(&platform, &away).expect("moved");
-    // That one is gone has no proof while a clone in the factory cannot be read.
-    fs::create_dir_all(factory.join("unreadable/.git")).expect("a directory");
+    // That one is gone has no proof while a clone in the project cannot be read.
+    fs::create_dir_all(project.join("unreadable/.git")).expect("a directory");
 
-    let served = Served::over(&root, &factory).await;
+    let served = Served::over(&root, &project).await;
     let client = &served.client;
 
     let told = remove(client, &[], &[]).await;
@@ -265,10 +265,10 @@ async fn work_that_comes_back_survives_the_consent_to_lose_that_of_another_workt
     let to_forget_too = remove(client, &[&platform], &[&docs]).await;
     let survived = [&platform, &docs].map(|path| fs::read_to_string(mine(path)).ok());
     fs::rename(&platform, &away).expect("moved");
-    let factory_away = root.join("kp-away");
-    fs::rename(&factory, &factory_away).expect("moved");
+    let project_away = root.join("kp-away");
+    fs::rename(&project, &project_away).expect("moved");
     let without_directory = remove(client, &[&platform, &docs], &[&platform, &docs]).await;
-    fs::rename(&factory_away, &factory).expect("moved back");
+    fs::rename(&project_away, &project).expect("moved back");
     let ended = remove(client, &[&platform], &[&docs]).await;
 
     assert_eq!(needed(told), (vec![docs.clone()], vec![platform.clone()]));
@@ -287,16 +287,16 @@ async fn work_that_comes_back_survives_the_consent_to_lose_that_of_another_workt
     assert!(!docs.exists());
     assert!(mine(&away).exists());
     let after = client.tree().await.expect("the tree");
-    assert_eq!(after.factories[0].contents.workspaces, []);
+    assert_eq!(after.projects[0].contents.workspaces, []);
 }
 
 #[tokio::test]
 async fn a_nested_repository_that_came_after_i_was_told_is_told_too_and_nothing_goes() {
     let directory = TempDir::new().expect("a temporary directory");
     let root = directory.path().canonicalize().expect("a path");
-    let factory = root.join("kp");
-    let platform = clone_with_a_worktree(&factory, "platform");
-    let docs = clone_with_a_worktree(&factory, "docs");
+    let project = root.join("kp");
+    let platform = clone_with_a_worktree(&project, "platform");
+    let docs = clone_with_a_worktree(&project, "docs");
     let nested_at = |name: &str| {
         let path = docs.join(name);
         fs::create_dir_all(&path).expect("a directory");
@@ -304,7 +304,7 @@ async fn a_nested_repository_that_came_after_i_was_told_is_told_too_and_nothing_
         path
     };
     let first = nested_at("first");
-    let served = Served::over(&root, &factory).await;
+    let served = Served::over(&root, &project).await;
     let client = &served.client;
 
     let told = remove(client, &[], &[]).await;
@@ -335,7 +335,7 @@ fn nested(refused: Result<Ended, EndWorkspaceError>) -> Vec<PathBuf> {
 /// `kp/links` on `branch`, in the platform and the docs.
 fn links(branch: StartOn) -> StartWorkspace {
     StartWorkspace {
-        factory: "kp".parse().expect("a factory name"),
+        project: "kp".parse().expect("a project name"),
         folders: vec![],
         prompt: "links".into(),
         name: None,
@@ -352,10 +352,10 @@ fn links(branch: StartOn) -> StartWorkspace {
 async fn a_workspace_of_which_one_worktree_fails_leaves_nothing_and_is_made_by_the_next_try() {
     let directory = TempDir::new().expect("a temporary directory");
     let root = directory.path().canonicalize().expect("a path");
-    let factory = root.join("kp");
-    clone_with_a_worktree(&factory, "platform");
-    clone_with_a_worktree(&factory, "docs");
-    let clones = [factory.join("docs"), factory.join("platform")];
+    let project = root.join("kp");
+    clone_with_a_worktree(&project, "platform");
+    clone_with_a_worktree(&project, "docs");
+    let clones = [project.join("docs"), project.join("platform")];
     let refs = || {
         clones
             .each_ref()
@@ -379,14 +379,14 @@ async fn a_workspace_of_which_one_worktree_fails_leaves_nothing_and_is_made_by_t
         .status()
         .expect("sh runs");
     assert!(written.success(), "the hook was not written");
-    let served = Served::over(&root, &factory).await;
+    let served = Served::over(&root, &project).await;
     let start = || {
         let branch = StartOn::New("fix/links".parse().expect("a branch"));
         served.client.start_workspace(links(branch))
     };
 
     let failed = start().await.expect("answered");
-    let (after, is_there) = (refs(), factory.join("links").exists());
+    let (after, is_there) = (refs(), project.join("links").exists());
     let tree = served.client.tree().await.expect("the tree");
     fs::remove_file(&hook).expect("removed");
     let made = start().await.expect("answered");
@@ -397,31 +397,31 @@ async fn a_workspace_of_which_one_worktree_fails_leaves_nothing_and_is_made_by_t
     );
     assert_eq!(after, before);
     assert!(!is_there);
-    assert_eq!(tree.factories[0].contents.workspaces.len(), 1);
+    assert_eq!(tree.projects[0].contents.workspaces.len(), 1);
     let made = made.expect("made");
     assert_eq!(made.address.to_string(), "kp/links");
     assert_eq!(made.worktrees.len(), 2);
 }
 
 #[tokio::test]
-async fn a_branch_that_is_checked_out_outside_the_factory_is_proposed_as_that() {
+async fn a_branch_that_is_checked_out_outside_the_project_is_proposed_as_that() {
     let directory = TempDir::new().expect("a temporary directory");
     let root = directory.path().canonicalize().expect("a path");
-    let factory = root.join("kp");
-    clone_with_a_worktree(&factory, "platform");
-    clone_with_a_worktree(&factory, "docs");
+    let project = root.join("kp");
+    clone_with_a_worktree(&project, "platform");
+    clone_with_a_worktree(&project, "docs");
     let away = root.join("away");
-    let (docs, path) = (factory.join("docs"), away.to_str().expect("text"));
+    let (docs, path) = (project.join("docs"), away.to_str().expect("text"));
     git(
         &docs,
         &["worktree", "add", "--quiet", "-b", "fix/links", path],
     );
-    git(&factory.join("platform"), &["branch", "fix/links"]);
-    let served = Served::over(&root, &factory).await;
+    git(&project.join("platform"), &["branch", "fix/links"]);
+    let served = Served::over(&root, &project).await;
     let branch = || "fix/links".parse().expect("a branch");
 
     let proposed = served.client.propose_workspace(ProposeWorkspace {
-        factory: "kp".parse().expect("a factory name"),
+        project: "kp".parse().expect("a project name"),
         folders: vec![],
         input: "fix/links".into(),
         name: None,
@@ -449,5 +449,5 @@ async fn a_branch_that_is_checked_out_outside_the_factory_is_proposed_as_that() 
         path: away,
     };
     assert_eq!(started, Err(checked_out));
-    assert!(!factory.join("links").exists());
+    assert!(!project.join("links").exists());
 }

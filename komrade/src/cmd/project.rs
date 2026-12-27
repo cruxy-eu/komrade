@@ -1,4 +1,4 @@
-//! `komrade factory`: the factories declared in the fleet directory.
+//! `komrade project`: the projects declared in the fleet directory.
 //!
 //! Every command asks the local daemon, through the feature `fleet` of its control plane.
 
@@ -8,29 +8,29 @@ use std::path::{Path, PathBuf};
 use clap::Args;
 use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError, StreamError};
 use komrade_fleet_client::{
-    ChangeFactory, DeclareFactory, Factory, FactoryName, FleetClient, MachineName, NamedRepository,
-    RemoveFactory, Repository, RepositoryCode,
+    ChangeProject, DeclareProject, FleetClient, MachineName, NamedRepository, Project, ProjectName,
+    RemoveProject, Repository, RepositoryCode,
 };
 use komrade_machine::prelude::*;
 
 use crate::cmd::CmdError;
 use crate::cmd::local_daemon::{daemon_socket, no_daemon, silent, unanswered};
 
-/// Arguments every `komrade factory` command takes.
+/// Arguments every `komrade project` command takes.
 #[derive(Args)]
-pub struct FactoryArgs {
+pub struct ProjectArgs {
     /// The daemon's Unix socket [default: $XDG_RUNTIME_DIR/komrade/daemon.sock]
     #[arg(long, env = "KOMRADE_SOCKET")]
     pub socket: Option<PathBuf>,
 }
 
-/// Arguments for `komrade factory add`.
+/// Arguments for `komrade project add`.
 #[derive(Args)]
-pub struct FactoryAddArgs {
-    /// What to call the factory, as `komrade`
+pub struct ProjectAddArgs {
+    /// What to call the project, as `komrade`
     pub name: String,
 
-    /// Its directory on this machine, made when it is not there. Everything below it is the factory's
+    /// Its directory on this machine, made when it is not there. Everything below it is the project's
     /// [default: a directory of its name below `workspaces_root` in `[daemon]`]
     #[arg(long = "dir")]
     pub directory: Option<PathBuf>,
@@ -40,8 +40,8 @@ pub struct FactoryAddArgs {
     #[arg(long = "repo")]
     pub repositories: Vec<String>,
 
-    /// A repository that a new workspace takes when none is named, written as for --repo. It is the factory's too
-    /// [default: every repository of the factory]
+    /// A repository that a new workspace takes when none is named, written as for --repo. It is the project's too
+    /// [default: every repository of the project]
     #[arg(long = "default")]
     pub default_repositories: Vec<String>,
 
@@ -59,14 +59,14 @@ pub struct FactoryAddArgs {
     pub hub: Option<String>,
 
     #[command(flatten)]
-    pub daemon: FactoryArgs,
+    pub daemon: ProjectArgs,
 }
 
-/// Arguments for `komrade factory set`.
+/// Arguments for `komrade project set`.
 #[derive(Args)]
-pub struct FactorySetArgs {
-    /// The factory, by its name or an alias
-    pub factory: String,
+pub struct ProjectSetArgs {
+    /// The project, by its name or an alias
+    pub project: String,
 
     /// Its directory on this machine, made when it is not there. The one it had stays on disk
     #[arg(long = "dir")]
@@ -77,11 +77,11 @@ pub struct FactorySetArgs {
     pub repositories: Vec<String>,
 
     /// The repositories that a new workspace takes when none is named, in place of the ones it took. They are the
-    /// factory's too
+    /// project's too
     #[arg(long = "default", conflicts_with = "no_default")]
     pub default_repositories: Vec<String>,
 
-    /// Have a new workspace take every repository of the factory again
+    /// Have a new workspace take every repository of the project again
     #[arg(long)]
     pub no_default: bool,
 
@@ -103,17 +103,17 @@ pub struct FactorySetArgs {
     pub no_aliases: bool,
 
     #[command(flatten)]
-    pub daemon: FactoryArgs,
+    pub daemon: ProjectArgs,
 }
 
-/// Arguments for `komrade factory rm`.
+/// Arguments for `komrade project rm`.
 #[derive(Args)]
-pub struct FactoryRmArgs {
-    /// The factory, by its name or an alias
-    pub factory: String,
+pub struct ProjectRmArgs {
+    /// The project, by its name or an alias
+    pub project: String,
 
     #[command(flatten)]
-    pub daemon: FactoryArgs,
+    pub daemon: ProjectArgs,
 }
 
 /// The fleet of the daemon on `socket`, or on the default socket.
@@ -133,8 +133,8 @@ fn unsent(socket: &std::path::Path, error: &SendError) -> CmdError {
     }
 }
 
-fn factory_name(text: &str) -> Result<FactoryName, CmdError> {
-    FactoryName::new(text).or_raise(|| CmdError::failed(format!("`{text}` is no factory name")))
+fn project_name(text: &str) -> Result<ProjectName, CmdError> {
+    ProjectName::new(text).or_raise(|| CmdError::failed(format!("`{text}` is no project name")))
 }
 
 /// The repository that `text` names: the URL of a remote, or `host/owner/name`. A text that names none is not
@@ -148,8 +148,8 @@ fn repository(text: &str) -> Result<NamedRepository, CmdError> {
     })
 }
 
-fn names(texts: &[String]) -> Result<Vec<FactoryName>, CmdError> {
-    texts.iter().map(|text| factory_name(text)).collect()
+fn names(texts: &[String]) -> Result<Vec<ProjectName>, CmdError> {
+    texts.iter().map(|text| project_name(text)).collect()
 }
 
 fn repositories(texts: &[String]) -> Result<Vec<NamedRepository>, CmdError> {
@@ -189,36 +189,36 @@ fn absolute(directory: &Path) -> Result<PathBuf, CmdError> {
     Ok(path)
 }
 
-/// One line of a factory: its name, its aliases, its directory, its repositories, its hub, and its default set and the
+/// One line of a project: its name, its aliases, its directory, its repositories, its hub, and its default set and the
 /// codes of its repositories when it has any.
-fn line(factory: &Factory) -> String {
-    let mut line = factory.name.to_string();
-    if !factory.aliases.is_empty() {
-        let aliases: Vec<String> = factory.aliases.iter().map(ToString::to_string).collect();
+fn line(project: &Project) -> String {
+    let mut line = project.name.to_string();
+    if !project.aliases.is_empty() {
+        let aliases: Vec<String> = project.aliases.iter().map(ToString::to_string).collect();
         line.push_str(&format!(" ({})", aliases.join(", ")));
     }
-    if let Some(directory) = &factory.directory {
+    if let Some(directory) = &project.directory {
         line.push_str(&format!("  {}", directory.display()));
     }
-    if !factory.repositories.is_empty() {
-        let repositories: Vec<String> = factory
+    if !project.repositories.is_empty() {
+        let repositories: Vec<String> = project
             .repositories
             .iter()
             .map(ToString::to_string)
             .collect();
         line.push_str(&format!("  {}", repositories.join(", ")));
     }
-    line.push_str(&format!("  hub {}", factory.hub));
-    if !factory.default_repositories.is_empty() {
-        let default_set: Vec<String> = factory
+    line.push_str(&format!("  hub {}", project.hub));
+    if !project.default_repositories.is_empty() {
+        let default_set: Vec<String> = project
             .default_repositories
             .iter()
             .map(ToString::to_string)
             .collect();
         line.push_str(&format!("  default {}", default_set.join(", ")));
     }
-    if !factory.codes.is_empty() {
-        let codes: Vec<String> = factory
+    if !project.codes.is_empty() {
+        let codes: Vec<String> = project
             .codes
             .iter()
             .map(|(repository, code)| format!("{code}={repository}"))
@@ -229,9 +229,9 @@ fn line(factory: &Factory) -> String {
 }
 
 /// The operation that `args` ask for.
-fn declaration(args: &FactoryAddArgs) -> Result<DeclareFactory, CmdError> {
-    Ok(DeclareFactory {
-        name: factory_name(&args.name)?,
+fn declaration(args: &ProjectAddArgs) -> Result<DeclareProject, CmdError> {
+    Ok(DeclareProject {
+        name: project_name(&args.name)?,
         aliases: names(&args.aliases)?,
         repositories: repositories(&args.repositories)?,
         default_repositories: repositories(&args.default_repositories)?,
@@ -249,7 +249,7 @@ fn declaration(args: &FactoryAddArgs) -> Result<DeclareFactory, CmdError> {
 }
 
 /// The operation that `args` ask for, which changes something.
-fn change(args: &FactorySetArgs) -> Result<ChangeFactory, CmdError> {
+fn change(args: &ProjectSetArgs) -> Result<ChangeProject, CmdError> {
     let aliases = if args.no_aliases {
         Some(Vec::new())
     } else if args.aliases.is_empty() {
@@ -292,8 +292,8 @@ fn change(args: &FactorySetArgs) -> Result<ChangeFactory, CmdError> {
             "Nothing to change: name --dir, --repo, --default, --no-default, --code, --no-code, --alias or --no-aliases"
         ));
     }
-    Ok(ChangeFactory {
-        factory: factory_name(&args.factory)?,
+    Ok(ChangeProject {
+        project: project_name(&args.project)?,
         aliases,
         repositories,
         default_repositories,
@@ -302,66 +302,66 @@ fn change(args: &FactorySetArgs) -> Result<ChangeFactory, CmdError> {
     })
 }
 
-/// Declare a factory.
-pub async fn factory_add(args: FactoryAddArgs) -> Result<(), CmdError> {
+/// Declare a project.
+pub async fn project_add(args: ProjectAddArgs) -> Result<(), CmdError> {
     let declare = declaration(&args)?;
     let (fleet, socket) = fleet(args.daemon.socket)?;
     let declared = fleet
-        .declare_factory(declare)
+        .declare_project(declare)
         .await
         .map_err(|error| unsent(&socket, &error))?;
     match declared {
-        Ok(factory) => println!("Declared {}", line(&factory)),
+        Ok(project) => println!("Declared {}", line(&project)),
         Err(refused) => bail!(CmdError::failed(refused.to_string())),
     }
     Ok(())
 }
 
-/// Change a factory's directory, repositories, default set, codes or aliases.
-pub async fn factory_set(args: FactorySetArgs) -> Result<(), CmdError> {
+/// Change a project's directory, repositories, default set, codes or aliases.
+pub async fn project_set(args: ProjectSetArgs) -> Result<(), CmdError> {
     let change = change(&args)?;
     let (fleet, socket) = fleet(args.daemon.socket)?;
     let changed = fleet
-        .change_factory(change)
+        .change_project(change)
         .await
         .map_err(|error| unsent(&socket, &error))?;
     match changed {
-        Ok(factory) => println!("Changed {}", line(&factory)),
+        Ok(project) => println!("Changed {}", line(&project)),
         Err(refused) => bail!(CmdError::failed(refused.to_string())),
     }
     Ok(())
 }
 
-/// Print the factories of the fleet.
-pub async fn factory_list(args: FactoryArgs) -> Result<(), CmdError> {
+/// Print the projects of the fleet.
+pub async fn project_list(args: ProjectArgs) -> Result<(), CmdError> {
     let (fleet, socket) = fleet(args.socket)?;
     let directory = fleet.directory().await.map_err(|error| match error {
         StreamError::Unreachable => no_daemon(&socket),
         StreamError::Unanswered => silent(&socket),
         error => CmdError::failed(error.to_string()),
     })?;
-    if directory.factories.is_empty() {
-        println!("No factories. Declare one with `komrade factory add <name> --dir <path>`.");
+    if directory.projects.is_empty() {
+        println!("No projects. Declare one with `komrade project add <name> --dir <path>`.");
         return Ok(());
     }
-    for factory in &directory.factories {
-        println!("{}", line(factory));
+    for project in &directory.projects {
+        println!("{}", line(project));
     }
     Ok(())
 }
 
-/// Remove a factory.
-pub async fn factory_rm(args: FactoryRmArgs) -> Result<(), CmdError> {
-    let remove = RemoveFactory {
-        factory: factory_name(&args.factory)?,
+/// Remove a project.
+pub async fn project_rm(args: ProjectRmArgs) -> Result<(), CmdError> {
+    let remove = RemoveProject {
+        project: project_name(&args.project)?,
     };
     let (fleet, socket) = fleet(args.daemon.socket)?;
     let removed = fleet
-        .remove_factory(remove)
+        .remove_project(remove)
         .await
         .map_err(|error| unsent(&socket, &error))?;
     match removed {
-        Ok(factory) => println!("Removed {}", factory.name),
+        Ok(project) => println!("Removed {}", project.name),
         Err(refused) => bail!(CmdError::failed(refused.to_string())),
     }
     Ok(())
@@ -388,7 +388,7 @@ mod tests {
 
     /// What clap makes of `arguments`, as those of `T`.
     fn parsed<T: Args>(arguments: &[&str]) -> std::result::Result<T, clap::Error> {
-        let command = T::augment_args(clap::Command::new("factory").no_binary_name(true));
+        let command = T::augment_args(clap::Command::new("project").no_binary_name(true));
         T::from_arg_matches(&command.try_get_matches_from(arguments)?)
     }
 
@@ -397,7 +397,7 @@ mod tests {
     }
 
     #[test]
-    fn a_factory_is_declared_with_its_default_set() {
+    fn a_project_is_declared_with_its_default_set() {
         let docs = "git@github.com:acme/docs.git";
         let platform = "github.com/acme/platform";
         let with = |arguments: &[&str]| declaration(&parsed(arguments).unwrap()).unwrap();
@@ -435,7 +435,7 @@ mod tests {
             (None, Some(named(&[docs])))
         );
         assert!(change(&parsed(&["kp"]).unwrap()).is_err());
-        assert!(parsed::<FactorySetArgs>(&["kp", "--default", docs, "--no-default"]).is_err());
+        assert!(parsed::<ProjectSetArgs>(&["kp", "--default", docs, "--no-default"]).is_err());
     }
 
     #[test]
@@ -490,9 +490,9 @@ mod tests {
     }
 
     #[test]
-    fn a_line_says_what_a_factory_has() {
-        let bare = Factory {
-            name: FactoryName::new("kp").unwrap(),
+    fn a_line_says_what_a_project_has() {
+        let bare = Project {
+            name: ProjectName::new("kp").unwrap(),
             aliases: vec![],
             repositories: vec![],
             default_repositories: vec![],
@@ -500,14 +500,14 @@ mod tests {
             hub: MachineName::new("laptop").unwrap(),
             directory: None,
         };
-        let whole = Factory {
-            aliases: vec![FactoryName::new("platform").unwrap()],
+        let whole = Project {
+            aliases: vec![ProjectName::new("platform").unwrap()],
             repositories: vec!["github.com/acme/platform".parse().unwrap()],
             directory: Some("/git/kp".into()),
             ..bare.clone()
         };
 
-        let with_default_set = Factory {
+        let with_default_set = Project {
             default_repositories: vec![
                 "github.com/acme/docs".parse().unwrap(),
                 "github.com/acme/platform".parse().unwrap(),
@@ -515,7 +515,7 @@ mod tests {
             ..bare.clone()
         };
 
-        let with_codes = Factory {
+        let with_codes = Project {
             codes: codes(&[
                 "p=github.com/acme/platform".to_owned(),
                 "docs=git@github.com:acme/docs.git".to_owned(),
@@ -544,7 +544,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
 
-        let err = factory_list(FactoryArgs {
+        let err = project_list(ProjectArgs {
             socket: Some(socket.clone()),
         })
         .await

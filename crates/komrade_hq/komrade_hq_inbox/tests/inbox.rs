@@ -21,8 +21,8 @@ use komrade_review_api::{
 use komrade_sessions_api::{Place, Session, SessionList, SessionListChange, TerminalState};
 
 const WIDGETS: &str = "github.com/acme/widgets";
-const WIDGETS_GROUP: &str = "project:acme/widgets";
-const GADGETS_GROUP: &str = "project:acme/gadgets";
+const WIDGETS_GROUP: &str = "configured-project:acme/widgets";
+const GADGETS_GROUP: &str = "configured-project:acme/gadgets";
 
 /// The rows of [`login_and_scratch`], by their names, which are their titles too.
 const LOGIN: &str = "login";
@@ -323,7 +323,7 @@ fn toggle(path: &[&str]) -> InboxCommand {
 }
 
 #[test]
-fn workspaces_directly_in_a_factory_stand_under_its_name_first_and_each_folder_has_one_heading() {
+fn workspaces_directly_in_a_project_stand_under_its_name_first_and_each_folder_has_one_heading() {
     let mut inbox = with_folders();
 
     assert_eq!(
@@ -912,9 +912,9 @@ fn the_selection_goes_to_the_last_row_when_the_last_one_left_and_to_nothing_when
 }
 
 const OUTSIDE_GROUP: &str = "directory:/work";
-const FACTORY_GROUP: &str = "factory:platform";
+const PROJECT_GROUP: &str = "project:platform";
 
-/// The selection on `two` of the three rows of a group that comes before the one of the factory they go to.
+/// The selection on `two` of the three rows of a group that comes before the one of the project they go to.
 fn on_a_row_that_moves() -> InboxState {
     let mut inbox = holding(vec![group(
         OUTSIDE_GROUP,
@@ -934,16 +934,16 @@ fn group_removed(revision: u64, group: &str) -> InboxMessage {
     })
 }
 
-fn in_the_factory(revision: u64) -> InboxMessage {
+fn in_the_project(revision: u64) -> InboxMessage {
     let rows = vec![row("one"), row("two"), row("three")];
-    group_changed(revision, group(FACTORY_GROUP, "platform", rows))
+    group_changed(revision, group(PROJECT_GROUP, "platform", rows))
 }
 
 #[test]
 fn the_selection_follows_its_row_to_another_group_whichever_change_comes_first() {
     let mut inbox = on_a_row_that_moves();
     inbox.handle(
-        InboxInput::Review(in_the_factory(SECOND_REVISION)),
+        InboxInput::Review(in_the_project(SECOND_REVISION)),
         morning(),
     );
     let left = group_removed(THIRD_REVISION, OUTSIDE_GROUP);
@@ -963,7 +963,7 @@ fn the_selection_follows_its_row_to_another_group_whichever_change_comes_first()
     inbox.handle(InboxInput::Review(gone), morning());
     assert_eq!(selected(inbox.view()), None);
     let back = inbox.handle(
-        InboxInput::Review(in_the_factory(FOURTH_REVISION)),
+        InboxInput::Review(in_the_project(FOURTH_REVISION)),
         morning(),
     );
     assert_eq!(back, [selected_row("two", SelectedBy::Itself)]);
@@ -981,7 +981,7 @@ fn the_selection_does_not_go_back_to_a_row_when_i_selected_another_one_or_a_minu
     let mut inbox = on_a_row_that_moves();
     inbox.handle(without_it(), morning());
     command(&mut inbox, select("one"));
-    let moved = InboxInput::Review(in_the_factory(THIRD_REVISION));
+    let moved = InboxInput::Review(in_the_project(THIRD_REVISION));
     inbox.handle(moved.clone(), morning());
     assert_eq!(selected(inbox.view()), Some("one"));
 
@@ -1003,7 +1003,7 @@ fn the_selection_does_not_go_back_to_a_row_when_i_selected_another_one_or_a_minu
 }
 
 #[test]
-fn the_selection_follows_a_worktree_that_nobody_adopted_into_its_factory() {
+fn the_selection_follows_a_worktree_that_nobody_adopted_into_its_project() {
     let outside = Row {
         adoption: None,
         full_title: None,
@@ -1014,7 +1014,7 @@ fn the_selection_follows_a_worktree_that_nobody_adopted_into_its_factory() {
     let left = group_removed(SECOND_REVISION, OUTSIDE_GROUP);
     inbox.handle(InboxInput::Review(left), morning());
     let rows = vec![row("main"), not_adopted("spike", "spike", READ)];
-    let moved = group_changed(THIRD_REVISION, group(FACTORY_GROUP, "platform", rows));
+    let moved = group_changed(THIRD_REVISION, group(PROJECT_GROUP, "platform", rows));
     inbox.handle(InboxInput::Review(moved), morning());
 
     assert_eq!(selected(inbox.view()), Some(id.as_str()));
@@ -2275,10 +2275,10 @@ fn the_newest_item_comes_first_in_its_group_and_the_groups_are_in_the_order_of_t
 }
 
 #[test]
-fn the_factories_come_before_the_projects_and_what_is_in_neither_is_last() {
+fn the_projects_come_before_the_configured_projects_and_what_is_in_neither_is_last() {
     let platform = |number: u32, rows| {
         let name = format!("platform-{number}");
-        group(&format!("factory:{name}"), &name, rows)
+        group(&format!("project:{name}"), &name, rows)
     };
     let in_no_project = "directory:/work/spikes";
     let of_no_row = "repository:github.com/acme/gizmos";
@@ -2294,9 +2294,9 @@ fn the_factories_come_before_the_projects_and_what_is_in_neither_is_last() {
         inbox.view().groups.iter().map(|it| it.id.clone()).collect()
     };
     let in_order = [
-        "factory:platform-2",
-        "factory:platform-9",
-        "factory:platform-10",
+        "project:platform-2",
+        "project:platform-9",
+        "project:platform-10",
         WIDGETS_GROUP,
         in_no_project,
         of_no_row,
@@ -2307,7 +2307,7 @@ fn the_factories_come_before_the_projects_and_what_is_in_neither_is_last() {
     command(&mut inbox, InboxCommand::Show { filter });
     assert_eq!(
         ids(&inbox),
-        ["factory:platform-2"],
+        ["project:platform-2"],
         "the selected item stays, and the line of the worktrees goes"
     );
 }
@@ -2472,14 +2472,14 @@ fn links(repositories: Vec<Row>) -> Row {
     }
 }
 
-/// A factory with the workspace `links` between two others, in one folder.
+/// A project with the workspace `links` between two others, in one folder.
 fn with_links(repositories: Vec<Row>) -> InboxState {
     let beside = |name: &str, days: i64| Row {
         folders: vec!["0.19".to_owned()],
         ..aged(name, days, READ)
     };
     holding(vec![group(
-        "factory:platform",
+        "project:platform",
         "platform",
         vec![
             beside("before", 1),
@@ -2691,7 +2691,7 @@ fn a_tile_stays_selected_when_its_repository_leaves_and_the_other_one_is_not_min
         InboxInput::Review(group_changed(
             SECOND_REVISION,
             group(
-                "factory:platform",
+                "project:platform",
                 "platform",
                 vec![
                     aged("before", 1, READ),
@@ -2761,7 +2761,7 @@ fn a_tile_under_another_says_how_it_came_there() {
     );
 }
 
-/// A worktree of the factory `platform` that nobody adopted, at `name` below its directory, on `branch_name`.
+/// A worktree of the project `platform` that nobody adopted, at `name` below its directory, on `branch_name`.
 fn not_adopted(name: &str, branch_name: &str, state: Option<ReadState>) -> Row {
     let (folders, title) = match name.rsplit_once('/') {
         Some((folders, title)) => (folders.split('/').map(str::to_owned).collect(), title),
@@ -2795,7 +2795,7 @@ fn a_session() -> Attachment {
     }
 }
 
-/// A factory with a workspace, and with three worktrees that nobody adopted and in which nothing goes on, one of them
+/// A project with a workspace, and with three worktrees that nobody adopted and in which nothing goes on, one of them
 /// under the workspace.
 fn with_not_adopted() -> InboxState {
     let main = Row {
@@ -2803,7 +2803,7 @@ fn with_not_adopted() -> InboxState {
         ..aged("main", 1, READ)
     };
     holding(vec![group(
-        "factory:platform",
+        "project:platform",
         "platform",
         vec![
             main,
@@ -2827,13 +2827,13 @@ fn asked(events: Vec<InboxEvent>) -> (Page, String) {
     }
 }
 
-/// The page of the worktrees of the first factory that nobody adopted, opened by its key.
+/// The page of the worktrees of the first project that nobody adopted, opened by its key.
 fn page_of_the_key(inbox: &mut InboxState) -> Page {
     asked(command(inbox, InboxCommand::OpenNotAdoptedHere)).0
 }
 
 #[test]
-fn worktrees_that_nobody_adopted_are_behind_one_line_of_their_factory() {
+fn worktrees_that_nobody_adopted_are_behind_one_line_of_their_project() {
     let mut inbox = with_not_adopted();
 
     assert_eq!(drawn(inbox.view()), ["platform/", "main"]);
@@ -2866,7 +2866,7 @@ fn a_worktree_in_which_something_goes_on_is_a_tile_in_its_folder() {
         ..item
     });
     let inbox = holding(vec![group(
-        "factory:platform",
+        "project:platform",
         "platform",
         recent.collect(),
     )]);
@@ -2886,7 +2886,7 @@ fn a_tile_whose_session_ends_goes_behind_the_line_when_i_leave_it() {
             ..busy
         };
         group(
-            "factory:platform",
+            "project:platform",
             "platform",
             vec![recent, aged("then", 1, READ)],
         )
@@ -2963,7 +2963,7 @@ fn a_page_is_empty_when_the_last_worktree_behind_its_line_leaves() {
     let mut inbox = with_not_adopted();
     let page = page_of_the_key(&mut inbox);
 
-    let adopted = group("factory:platform", "platform", vec![aged("main", 1, READ)]);
+    let adopted = group("project:platform", "platform", vec![aged("main", 1, READ)]);
     inbox.handle(
         InboxInput::Review(group_changed(SECOND_REVISION, adopted)),
         morning(),
@@ -3028,7 +3028,7 @@ fn stated_as_adopted(inbox: &mut InboxState) -> Vec<InboxEvent> {
         workspace,
         not_adopted("notes", "notes", READ),
     ];
-    let group = group("factory:platform", "platform", rows);
+    let group = group("project:platform", "platform", rows);
     inbox.handle(
         InboxInput::Review(group_changed(SECOND_REVISION, group)),
         morning(),
@@ -3161,7 +3161,7 @@ fn the_copied_command_quotes_a_path_with_a_space() {
     let spaced = not_adopted("my notes", "notes", READ);
     let row = RowId::new(&spaced.id);
     let rows = vec![aged("main", 1, READ), spaced];
-    let platform = group("factory:platform", "platform", rows);
+    let platform = group("project:platform", "platform", rows);
     inbox.handle(InboxInput::Review(snapshot(vec![platform])), morning());
     command(
         &mut inbox,
@@ -3237,16 +3237,16 @@ fn a_worktree_that_nobody_was_asked_to_adopt_is_selected_as_it_is() {
 }
 
 #[test]
-fn a_refusal_stays_when_its_factory_is_removed() {
+fn a_refusal_stays_when_its_project_is_removed() {
     let mut inbox = adopting();
     let toast = refused(&mut inbox, "no daemon answers");
-    let in_no_factory = Row {
+    let in_no_project = Row {
         adoption: None,
         full_title: None,
         ..not_adopted("0.19/fix_retry", "fix/retry", UNREAD)
     };
-    let rows = vec![aged("main", 1, READ), in_no_factory];
-    let project = group("factory:platform", "platform", rows);
+    let rows = vec![aged("main", 1, READ), in_no_project];
+    let project = group("project:platform", "platform", rows);
     let events = inbox.handle(
         InboxInput::Review(group_changed(SECOND_REVISION, project)),
         morning(),
@@ -3264,7 +3264,7 @@ fn a_repository_that_joins_or_that_names_no_branch_changes_nothing_of_what_i_cho
     command(&mut inbox, select(WIDGETS_OF_LINKS));
     let mut stated = |revision, repositories: Vec<Row>| {
         let rows = vec![aged("before", 1, READ), links(repositories)];
-        let group = group("factory:platform", "platform", rows);
+        let group = group("project:platform", "platform", rows);
         let events = inbox.handle(
             InboxInput::Review(group_changed(revision, group)),
             morning(),
@@ -3329,14 +3329,14 @@ fn a_selected_row_says_the_code_of_each_of_its_repositories() {
     assert_eq!(codes, Some(expected));
 }
 
-fn work_asked(factory: Option<&str>, folders: &[&str]) -> InboxEvent {
+fn work_asked(project: Option<&str>, folders: &[&str]) -> InboxEvent {
     InboxEvent::WorkAsked {
-        factory: factory.map(|name| name.parse().unwrap()),
+        project: project.map(|name| name.parse().unwrap()),
         folders: folders.iter().map(|name| name.parse().unwrap()).collect(),
     }
 }
 
-/// `row` of the factory `platform`, in the folder `0.19`.
+/// `row` of the project `platform`, in the folder `0.19`.
 fn in_0_19(row: Row) -> Row {
     Row {
         folders: vec!["0.19".to_owned()],
@@ -3348,13 +3348,13 @@ fn in_0_19(row: Row) -> Row {
 #[test]
 fn work_starts_where_the_keys_are_and_with_command_next_to_the_open_workspace() {
     let mut inbox = holding(vec![group(
-        FACTORY_GROUP,
+        PROJECT_GROUP,
         "platform",
         vec![row("docs"), in_0_19(row("login"))],
     )]);
     command(&mut inbox, select("login"));
-    let of_the_factory = HeadingId {
-        group: FACTORY_GROUP.to_owned(),
+    let of_the_project = HeadingId {
+        group: PROJECT_GROUP.to_owned(),
         path: Vec::new(),
     };
     assert_eq!(
@@ -3362,7 +3362,7 @@ fn work_starts_where_the_keys_are_and_with_command_next_to_the_open_workspace() 
         [work_asked(Some("platform"), &["0.19"])]
     );
 
-    let heading = of_the_factory.clone();
+    let heading = of_the_project.clone();
     command(&mut inbox, InboxCommand::SelectHeading { heading });
     assert_eq!(
         command(&mut inbox, InboxCommand::StartWork),
@@ -3376,7 +3376,7 @@ fn work_starts_where_the_keys_are_and_with_command_next_to_the_open_workspace() 
         command(
             &mut inbox,
             InboxCommand::StartWorkUnder {
-                heading: of_the_factory
+                heading: of_the_project
             }
         ),
         [work_asked(Some("platform"), &[])]
@@ -3384,9 +3384,9 @@ fn work_starts_where_the_keys_are_and_with_command_next_to_the_open_workspace() 
 }
 
 #[test]
-fn only_the_heading_of_a_factory_has_a_plus_and_elsewhere_no_place_is_named() {
+fn only_the_heading_of_a_project_has_a_plus_and_elsewhere_no_place_is_named() {
     let mut inbox = holding(vec![
-        group(FACTORY_GROUP, "platform", vec![row("one")]),
+        group(PROJECT_GROUP, "platform", vec![row("one")]),
         group(OUTSIDE_GROUP, "/work", vec![row("two")]),
     ]);
     let starts_work = |group: &str| {
@@ -3396,7 +3396,7 @@ fn only_the_heading_of_a_factory_has_a_plus_and_elsewhere_no_place_is_named() {
             .unwrap()
             .starts_work
     };
-    assert!(starts_work(FACTORY_GROUP));
+    assert!(starts_work(PROJECT_GROUP));
     assert!(!starts_work(OUTSIDE_GROUP));
 
     command(&mut inbox, select("two"));
@@ -3418,24 +3418,24 @@ fn a_workspace_that_is_made_is_selected_once_the_inbox_has_it_unless_i_went_else
         let rows = vec![row("one"), row("two"), in_0_19(row("login"))];
         InboxInput::Review(group_changed(
             revision,
-            group(FACTORY_GROUP, "platform", rows),
+            group(PROJECT_GROUP, "platform", rows),
         ))
     };
     let rows = || vec![row("one"), row("two")];
-    let mut inbox = holding(vec![group(FACTORY_GROUP, "platform", rows())]);
+    let mut inbox = holding(vec![group(PROJECT_GROUP, "platform", rows())]);
     command(&mut inbox, select("one"));
     inbox.handle(made("platform/0.19/login"), morning());
     assert_eq!(selected(inbox.view()), Some("one"));
     inbox.handle(with_the_made(SECOND_REVISION), morning());
     assert_eq!(selected(inbox.view()), Some("login"));
 
-    let mut inbox = holding(vec![group(FACTORY_GROUP, "platform", rows())]);
+    let mut inbox = holding(vec![group(PROJECT_GROUP, "platform", rows())]);
     inbox.handle(made("platform/0.19/login"), morning());
     command(&mut inbox, select("two"));
     inbox.handle(with_the_made(SECOND_REVISION), morning());
     assert_eq!(selected(inbox.view()), Some("two"));
 
-    command(&mut inbox, toggle_in(FACTORY_GROUP, &["0.19"]));
+    command(&mut inbox, toggle_in(PROJECT_GROUP, &["0.19"]));
     inbox.handle(made("platform/0.19/login"), morning());
     assert_eq!(
         selected(inbox.view()),
@@ -3454,17 +3454,17 @@ fn toggle_in(group: &str, path: &[&str]) -> InboxCommand {
 }
 
 #[test]
-fn a_factory_with_nothing_in_it_has_its_heading_with_a_plus_among_the_workspaces_alone() {
+fn a_project_with_nothing_in_it_has_its_heading_with_a_plus_among_the_workspaces_alone() {
     let mut inbox = holding(vec![
-        group("factory:gadgets", "gadgets", Vec::new()),
-        group(FACTORY_GROUP, "platform", vec![row("one")]),
+        group("project:gadgets", "gadgets", Vec::new()),
+        group(PROJECT_GROUP, "platform", vec![row("one")]),
     ]);
     let listed = |inbox: &InboxState| -> Vec<String> {
         headings(inbox.view())
             .map(|it| it.id.group.clone())
             .collect()
     };
-    assert_eq!(listed(&inbox), ["factory:gadgets", FACTORY_GROUP]);
+    assert_eq!(listed(&inbox), ["project:gadgets", PROJECT_GROUP]);
 
     let heading = headings(inbox.view()).next().expect("its heading").clone();
     assert!(heading.starts_work);
@@ -3485,8 +3485,8 @@ fn a_factory_with_nothing_in_it_has_its_heading_with_a_plus_among_the_workspaces
 }
 
 #[test]
-fn the_first_factory_is_listed_while_nothing_else_is() {
-    let inbox = holding(vec![group("factory:gadgets", "gadgets", Vec::new())]);
+fn the_first_project_is_listed_while_nothing_else_is() {
+    let inbox = holding(vec![group("project:gadgets", "gadgets", Vec::new())]);
 
     assert_eq!(inbox.view().empty, None);
     assert_eq!(headings(inbox.view()).count(), 1);

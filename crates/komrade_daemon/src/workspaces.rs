@@ -1,4 +1,4 @@
-//! What the workspaces are told of the fleet, the factories that this daemon is the hub of, and what they and the
+//! What the workspaces are told of the fleet, the projects that this daemon is the hub of, and what they and the
 //! sessions tell each other.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -7,8 +7,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use komrade_control_server::FeatureServer;
-use komrade_fleet::{FactoryWorkspaces, FactoryWorkspacesError, FleetDirectory};
-use komrade_kernel::{FactoryName, SessionId, WorkspaceAddress};
+use komrade_fleet::{FleetDirectory, ProjectWorkspaces, ProjectWorkspacesError};
+use komrade_kernel::{ProjectName, SessionId, WorkspaceAddress};
 use komrade_review::{ChangeId, CommitId, MergedAt as ReviewSays};
 use komrade_review_server::ReviewServer;
 use komrade_sessions_api::{
@@ -17,46 +17,46 @@ use komrade_sessions_api::{
 };
 use komrade_sessions_server::{SessionsContext, SessionsServer};
 use komrade_workspaces::{
-    BranchAt, Caller, Contents, EnrollError, FirstSession, HubFactory, MergedAt, Merges, Occupant,
+    BranchAt, Caller, Contents, EnrollError, FirstSession, HubProject, MergedAt, Merges, Occupant,
     Occupants, Premises, ReadOccupantsError, Tree, VacateError, Workspace,
 };
 
 use crate::control::Mounted;
 
-/// Every factory of `directory` whose hub is this machine, with its directory here.
-pub(crate) fn hub_factories(directory: &FleetDirectory) -> Vec<HubFactory> {
+/// Every project of `directory` whose hub is this machine, with its directory here.
+pub(crate) fn hub_projects(directory: &FleetDirectory) -> Vec<HubProject> {
     directory
-        .factories()
-        .filter(|factory| factory.hub() == directory.this_machine())
-        .map(|factory| HubFactory {
-            name: factory.name().clone(),
-            aliases: factory.aliases().clone(),
+        .projects()
+        .filter(|project| project.hub() == directory.this_machine())
+        .map(|project| HubProject {
+            name: project.name().clone(),
+            aliases: project.aliases().clone(),
             directory: directory
-                .directory_of(factory.name())
+                .directory_of(project.name())
                 .map(|directory| directory.as_path().into()),
-            repositories: factory.repositories().iter().cloned().collect(),
-            default_repositories: factory.default_repositories().iter().cloned().collect(),
+            repositories: project.repositories().iter().cloned().collect(),
+            default_repositories: project.default_repositories().iter().cloned().collect(),
         })
         .collect()
 }
 
-/// The workspaces, as what is left in the factories of the fleet.
-pub(crate) struct WorkspacesInFactories(pub(crate) Arc<Mounted>);
+/// The workspaces, as what is left in the projects of the fleet.
+pub(crate) struct WorkspacesInProjects(pub(crate) Arc<Mounted>);
 
-impl FactoryWorkspaces for WorkspacesInFactories {
+impl ProjectWorkspaces for WorkspacesInProjects {
     async fn left_in(
         &self,
-        factory: &FactoryName,
-    ) -> Result<BTreeSet<WorkspaceAddress>, FactoryWorkspacesError> {
+        project: &ProjectName,
+    ) -> Result<BTreeSet<WorkspaceAddress>, ProjectWorkspacesError> {
         let left = match self.0.workspaces.get() {
-            Some(workspaces) => workspaces.left_in(factory).await,
+            Some(workspaces) => workspaces.left_in(project).await,
             None => None,
         };
         let Some(left) = left else {
             let reason = "the workspaces do not run in this daemon".to_owned();
-            return Err(FactoryWorkspacesError { reason });
+            return Err(ProjectWorkspacesError { reason });
         };
-        left.map_err(|error| FactoryWorkspacesError {
+        left.map_err(|error| ProjectWorkspacesError {
             reason: error.to_string(),
         })
     }
@@ -262,7 +262,7 @@ fn places_of(
 /// An archived workspace has no directory: what is there since is somebody else's.
 pub(crate) fn places(tree: &Tree) -> BTreeMap<PathBuf, Place> {
     let mut places = BTreeMap::new();
-    let mut rest: Vec<&Contents> = tree.factories.iter().map(|it| &it.contents).collect();
+    let mut rest: Vec<&Contents> = tree.projects.iter().map(|it| &it.contents).collect();
     while let Some(contents) = rest.pop() {
         for listed in &contents.workspaces {
             let Some(directory) = &listed.directory else {
@@ -310,21 +310,21 @@ pub(crate) fn first_session(workspace: &Workspace, directory: PathBuf) -> Option
 
 #[cfg(test)]
 mod tests {
-    use komrade_fleet::{Factory, FactoryDir, Machine, NamedRepositories};
+    use komrade_fleet::{Machine, NamedRepositories, Project, ProjectDir};
     use komrade_kernel::{MachineName, NamedRepository};
 
     use super::*;
 
     #[test]
-    fn the_factories_of_another_hub_are_left_out() {
+    fn the_projects_of_another_hub_are_left_out() {
         let laptop = MachineName::new("laptop").unwrap();
         let studio = MachineName::new("studio").unwrap();
         let platform: NamedRepository = "github.com/acme/platform".parse().unwrap();
         let docs: NamedRepository = "github.com/acme/docs".parse().unwrap();
         let named = |name: &str, hub: &MachineName| {
-            Factory::new(
-                FactoryName::new(name).unwrap(),
-                BTreeSet::from([FactoryName::new(&format!("{name}-too")).unwrap()]),
+            Project::new(
+                ProjectName::new(name).unwrap(),
+                BTreeSet::from([ProjectName::new(&format!("{name}-too")).unwrap()]),
                 NamedRepositories::from_iter([platform.clone()]),
                 hub.clone(),
             )
@@ -340,17 +340,17 @@ mod tests {
         directory
             .declare(
                 named("kp", &laptop),
-                Some(FactoryDir::new("/git/kp").unwrap()),
+                Some(ProjectDir::new("/git/kp").unwrap()),
             )
             .unwrap();
 
-        let stated = hub_factories(&directory);
+        let stated = hub_projects(&directory);
 
         assert_eq!(
             stated,
-            [HubFactory {
-                name: FactoryName::new("kp").unwrap(),
-                aliases: BTreeSet::from([FactoryName::new("kp-too").unwrap()]),
+            [HubProject {
+                name: ProjectName::new("kp").unwrap(),
+                aliases: BTreeSet::from([ProjectName::new("kp-too").unwrap()]),
                 directory: Some("/git/kp".into()),
                 repositories: BTreeSet::from([platform]),
                 default_repositories: BTreeSet::from([docs]),
@@ -361,8 +361,8 @@ mod tests {
     #[test]
     fn the_place_of_a_directory_is_the_workspace_that_is_there_and_an_archived_one_is_nowhere() {
         use komrade_workspaces::{
-            Discovered, FactoryStatus, FactoryTree, Folder, FoundWorktree, ListedUnreadable,
-            ListedWorkspace, Placement, WorkspaceDir, WorktreeKind,
+            Discovered, Folder, FoundWorktree, ListedUnreadable, ListedWorkspace, Placement,
+            ProjectStatus, ProjectTree, WorkspaceDir, WorktreeKind,
         };
         let kept = |address: &str| Workspace {
             metadata: Workspace::with_worktrees(),
@@ -396,7 +396,7 @@ mod tests {
                 branch: None,
                 kind: WorktreeKind::Linked,
             },
-            factory: FactoryName::new("kp").unwrap(),
+            project: ProjectName::new("kp").unwrap(),
             proposed: None,
         };
         let in_folder = Contents {
@@ -415,9 +415,9 @@ mod tests {
             ..listed(kept("kp/fix-links"), Some("/git/kp/fix-links"))
         };
         let tree = Tree {
-            factories: vec![FactoryTree {
-                name: FactoryName::new("kp").unwrap(),
-                status: FactoryStatus::Ready,
+            projects: vec![ProjectTree {
+                name: ProjectName::new("kp").unwrap(),
+                status: ProjectStatus::Ready,
                 contents: Contents {
                     workspaces: vec![
                         listed(archived, Some("/git/kp/old")),

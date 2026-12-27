@@ -7,15 +7,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use komrade_control_api::{Revision, RunId, Snapshot};
-use komrade_kernel::FactoryName;
+use komrade_kernel::ProjectName;
 use komrade_workspaces_api::{
     BuildDirectory, BuildSize, BuildSizeChange, BuildSizes, Contents, Tree,
 };
 
-/// What is known of the build directories in every factory, and, under no name, of those in none.
+/// What is known of the build directories in every project, and, under no name, of those in none.
 #[derive(Debug, Default)]
 pub(crate) struct Sizes {
-    factories: BTreeMap<Option<FactoryName>, OfFactory>,
+    projects: BTreeMap<Option<ProjectName>, OfProject>,
     /// The worktrees that are still to be measured.
     due: BTreeSet<PathBuf>,
     /// The one that is being measured, and whether that began before it was cleaned.
@@ -29,7 +29,7 @@ enum Measuring {
     Outdated,
 }
 
-/// Whether anybody looks at the build directories of a factory.
+/// Whether anybody looks at the build directories of a project.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Followed {
     BySomebody,
@@ -48,7 +48,7 @@ impl Followed {
 }
 
 #[derive(Debug, Default)]
-struct OfFactory {
+struct OfProject {
     is_in_tree: bool,
     followed: Followed,
     worktrees: BTreeSet<PathBuf>,
@@ -56,14 +56,14 @@ struct OfFactory {
     revision: Revision,
 }
 
-/// A change to publish: the factory it is of, its revision, and what it is.
-pub(crate) type Published = (Option<FactoryName>, Revision, BuildSizeChange);
+/// A change to publish: the project it is of, its revision, and what it is.
+pub(crate) type Published = (Option<ProjectName>, Revision, BuildSizeChange);
 
-impl OfFactory {
-    fn publish(&mut self, factory: &Option<FactoryName>, change: BuildSizeChange) -> Published {
+impl OfProject {
+    fn publish(&mut self, project: &Option<ProjectName>, change: BuildSizeChange) -> Published {
         self.sizes.apply(change.clone());
         self.revision = self.revision.next();
-        (factory.clone(), self.revision, change)
+        (project.clone(), self.revision, change)
     }
 
     fn known(&self, path: &Path) -> Option<&[BuildDirectory]> {
@@ -75,20 +75,20 @@ impl OfFactory {
 }
 
 impl Sizes {
-    /// Takes the worktrees that are in `tree` now. What went is published, and what came is measured when its factory
+    /// Takes the worktrees that are in `tree` now. What went is published, and what came is measured when its project
     /// is followed.
     pub(crate) fn listed(&mut self, tree: &Tree) -> Vec<Published> {
-        let factories = tree.factories.iter();
-        let mut now: BTreeMap<_, _> = factories
-            .map(|factory| (Some(factory.name.clone()), worktrees_in(&factory.contents)))
+        let projects = tree.projects.iter();
+        let mut now: BTreeMap<_, _> = projects
+            .map(|project| (Some(project.name.clone()), worktrees_in(&project.contents)))
             .collect();
         let outside = tree.outside.iter().map(|it| it.worktree.path.clone());
         now.insert(None, outside.collect());
         for name in now.keys() {
-            self.factories.entry(name.clone()).or_default();
+            self.projects.entry(name.clone()).or_default();
         }
         let mut published = Vec::new();
-        for (name, known) in &mut self.factories {
+        for (name, known) in &mut self.projects {
             let worktrees = now.remove(name);
             known.is_in_tree = worktrees.is_some();
             let worktrees = worktrees.unwrap_or_default();
@@ -109,9 +109,9 @@ impl Sizes {
         published
     }
 
-    /// Takes who follows the build directories of `factory` now. The first who does has all of them measured.
-    pub(crate) fn followed(&mut self, factory: &Option<FactoryName>, followed: Followed) {
-        let Some(known) = self.factories.get_mut(factory) else {
+    /// Takes who follows the build directories of `project` now. The first who does has all of them measured.
+    pub(crate) fn followed(&mut self, project: &Option<ProjectName>, followed: Followed) {
+        let Some(known) = self.projects.get_mut(project) else {
             return;
         };
         match followed {
@@ -126,8 +126,8 @@ impl Sizes {
 
     /// Some time went by: all that somebody follows is measured again.
     pub(crate) fn measure_again(&mut self) {
-        let factories = self.factories.values();
-        for known in factories.filter(|it| it.followed == Followed::BySomebody) {
+        let projects = self.projects.values();
+        for known in projects.filter(|it| it.followed == Followed::BySomebody) {
             self.due.extend(known.worktrees.iter().cloned());
         }
     }
@@ -165,7 +165,7 @@ impl Sizes {
             *how = Measuring::Outdated;
         }
         let is_followed = self
-            .factories
+            .projects
             .values()
             .any(|it| it.followed == Followed::BySomebody && it.worktrees.contains(path));
         if is_followed {
@@ -177,7 +177,7 @@ impl Sizes {
 
     fn take(&mut self, path: &Path, directories: Option<&[BuildDirectory]>) -> Vec<Published> {
         let mut published = Vec::new();
-        for (name, known) in &mut self.factories {
+        for (name, known) in &mut self.projects {
             if !known.worktrees.contains(path) || known.known(path) == directories {
                 continue;
             }
@@ -195,13 +195,13 @@ impl Sizes {
         published
     }
 
-    /// The build directories of `factory` as they are known now. None when the tree has no such factory.
+    /// The build directories of `project` as they are known now. None when the tree has no such project.
     pub(crate) fn snapshot(
         &self,
-        factory: &Option<FactoryName>,
+        project: &Option<ProjectName>,
         run: RunId,
     ) -> Option<Snapshot<BuildSizes>> {
-        let known = self.factories.get(factory).filter(|it| it.is_in_tree)?;
+        let known = self.projects.get(project).filter(|it| it.is_in_tree)?;
         Some(Snapshot {
             run,
             revision: known.revision,
@@ -225,15 +225,15 @@ pub(crate) fn worktrees_in(contents: &Contents) -> BTreeSet<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use komrade_workspaces_api::{Discovered, FactoryStatus, FactoryTree, Worktree, WorktreeKind};
+    use komrade_workspaces_api::{Discovered, ProjectStatus, ProjectTree, Worktree, WorktreeKind};
 
     use super::*;
 
     const MAIN: &str = "/git/kp/main";
     const AUTHZ: &str = "/git/kp/authz";
 
-    fn kp() -> Option<FactoryName> {
-        Some(FactoryName::new("kp").expect("a factory name"))
+    fn kp() -> Option<ProjectName> {
+        Some(ProjectName::new("kp").expect("a project name"))
     }
 
     fn target(bytes: u64) -> Option<Vec<BuildDirectory>> {
@@ -252,9 +252,9 @@ mod tests {
             proposed: None,
         });
         Tree {
-            factories: vec![FactoryTree {
+            projects: vec![ProjectTree {
                 name: kp().expect("a name"),
-                status: FactoryStatus::Ready,
+                status: ProjectStatus::Ready,
                 contents: Contents {
                     discovered: discovered.collect(),
                     ..Contents::default()

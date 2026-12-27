@@ -5,13 +5,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
-use komrade_kernel::{FactoryName, SessionId, WorkspaceAddress};
+use komrade_kernel::{ProjectName, SessionId, WorkspaceAddress};
 
 use super::claimed::HeldBack;
 use super::{
-    Answer, Consent, Factory, FactoryUnavailable, ForgetWorkspaceError, Kept, Looked, NotReady,
-    Output, RequestId, Step, ToGiveUp, Unknown, Workspaces, WorkspacesEvent, WorktreeToRemove,
-    not_removed, take_out_merged, to_ask,
+    Answer, Consent, ForgetWorkspaceError, Kept, Looked, NotReady, Output, Project,
+    ProjectUnavailable, RequestId, Step, ToGiveUp, Unknown, Workspaces, WorkspacesEvent,
+    WorktreeToRemove, not_removed, take_out_merged, to_ask,
 };
 use crate::contracts::{
     IfWorkIsLost, LeftBehind, MergedAt, Occupant, ReadOccupantsError, ReadWorktreeError,
@@ -63,15 +63,15 @@ pub enum RemoveCheckoutError {
     /// It may be there: `path` is it, or a directory around it.
     #[error("`{}` cannot be read: {reason}", path.display())]
     NotRead { path: PathBuf, reason: String },
-    #[error("`{}` is below the directory of no factory, and no worktree was found there", path.display())]
-    NoFactory { path: PathBuf },
-    #[error("the workspaces of the factory `{factory}` are still being read")]
-    NotLoaded { factory: FactoryName },
+    #[error("`{}` is below the directory of no project, and no worktree was found there", path.display())]
+    NoProject { path: PathBuf },
+    #[error("the workspaces of the project `{project}` are still being read")]
+    NotLoaded { project: ProjectName },
     /// It may be one of them.
-    #[error("the workspaces of the factory `{factory}` are not known: {error}")]
+    #[error("the workspaces of the project `{project}` are not known: {error}")]
     Unavailable {
-        factory: FactoryName,
-        error: FactoryUnavailable,
+        project: ProjectName,
+        error: ProjectUnavailable,
     },
     #[error("`{}` is the workspace `{workspace}`", path.display())]
     IsWorkspace {
@@ -110,11 +110,11 @@ pub enum RemoveCheckoutError {
     },
 }
 
-fn not_ready_to_remove(factory: &FactoryName, not_ready: NotReady) -> RemoveCheckoutError {
-    let factory = factory.clone();
+fn not_ready_to_remove(project: &ProjectName, not_ready: NotReady) -> RemoveCheckoutError {
+    let project = project.clone();
     match not_ready {
-        NotReady::Reading => RemoveCheckoutError::NotLoaded { factory },
-        NotReady::Unavailable { error } => RemoveCheckoutError::Unavailable { factory, error },
+        NotReady::Reading => RemoveCheckoutError::NotLoaded { project },
+        NotReady::Unavailable { error } => RemoveCheckoutError::Unavailable { project, error },
     }
 }
 
@@ -141,8 +141,8 @@ pub(super) struct Removing {
     path: PathBuf,
     pub(super) what: WhatToRemove,
     /// None when it is in none.
-    factory: Option<FactoryName>,
-    /// The directory of that factory, or of its project.
+    project: Option<ProjectName>,
+    /// The directory of that project, or of its configured project.
     within: PathBuf,
     lose_work: BTreeSet<PathBuf>,
     /// What may end.
@@ -195,23 +195,23 @@ impl Workspaces {
         lose_work: BTreeSet<PathBuf>,
         end: BTreeSet<SessionId>,
     ) -> Result<Removing, RemoveCheckoutError> {
-        let (factory, within, kind) = match self.factory_at(&path) {
-            Some((name, factory, _)) => {
-                let contents = factory.contents();
+        let (project, within, kind) = match self.project_at(&path) {
+            Some((name, project, _)) => {
+                let contents = project.contents();
                 contents.map_err(|not_ready| not_ready_to_remove(name, not_ready))?;
                 let mut found = self.found.worktrees.iter();
-                let within = factory.stated.directory.clone().unwrap_or_default();
+                let within = project.stated.directory.clone().unwrap_or_default();
                 let kind = found.find(|it| it.path == path).map(|it| it.kind);
                 (Some(name.clone()), within, kind)
             }
             None => {
                 let Some(outside) = self.outside().find(|it| it.worktree.path == path) else {
-                    return Err(RemoveCheckoutError::NoFactory { path });
+                    return Err(RemoveCheckoutError::NoProject { path });
                 };
                 (None, outside.within(), Some(outside.worktree.kind))
             }
         };
-        self.every_factory_is_loaded()?;
+        self.every_project_is_loaded()?;
         if let Some(workspace) = self.owner_at(&path) {
             let workspace = workspace.clone();
             return Err(RemoveCheckoutError::IsWorkspace { path, workspace });
@@ -238,7 +238,7 @@ impl Workspaces {
         Ok(Removing {
             path,
             what,
-            factory,
+            project,
             within,
             lose_work,
             end,
@@ -247,19 +247,19 @@ impl Workspaces {
         })
     }
 
-    /// The first factory of which it is not known what it keeps, so that nobody knows which worktrees are its
+    /// The first project of which it is not known what it keeps, so that nobody knows which worktrees are its
     /// workspaces. One with no directory on this machine has none here.
-    pub(super) fn first_not_loaded(&self) -> Option<(&FactoryName, NotReady)> {
+    pub(super) fn first_not_loaded(&self) -> Option<(&ProjectName, NotReady)> {
         let mut here = self
-            .factories
+            .projects
             .iter()
-            .filter(|(_, factory)| factory.stated.directory.is_some());
-        here.find_map(|(name, factory)| {
-            let not_ready = match &factory.kept {
+            .filter(|(_, project)| project.stated.directory.is_some());
+        here.find_map(|(name, project)| {
+            let not_ready = match &project.kept {
                 Kept::Loaded { .. } => return None,
                 Kept::Loading => NotReady::Reading,
                 Kept::Unavailable { error } => NotReady::Unavailable {
-                    error: FactoryUnavailable::NotKept {
+                    error: ProjectUnavailable::NotKept {
                         error: error.clone(),
                     },
                 },
@@ -268,7 +268,7 @@ impl Workspaces {
         })
     }
 
-    fn every_factory_is_loaded(&self) -> Result<(), RemoveCheckoutError> {
+    fn every_project_is_loaded(&self) -> Result<(), RemoveCheckoutError> {
         self.first_not_loaded().map_or(Ok(()), |(name, not_ready)| {
             Err(not_ready_to_remove(name, not_ready))
         })
@@ -346,7 +346,7 @@ impl Workspaces {
         self.wait(id, Step::ResolvingCheckout(removing, looked), output)
     }
 
-    /// Goes on when no workspace and no factory is where something would go, or lose its clone.
+    /// Goes on when no workspace and no project is where something would go, or lose its clone.
     pub(super) fn paths_resolved(
         &mut self,
         id: RequestId,
@@ -371,7 +371,7 @@ impl Workspaces {
         vec![self.wait(id, Step::AskingCheckout(removing, looked), output)]
     }
 
-    /// Whether nothing of a workspace, and no factory, is in the way of `removing`, by where each path really is.
+    /// Whether nothing of a workspace, and no project, is in the way of `removing`, by where each path really is.
     fn may_go(
         &self,
         removing: &Removing,
@@ -379,7 +379,7 @@ impl Workspaces {
         resolved: &BTreeMap<PathBuf, PathBuf>,
     ) -> Result<(), RemoveCheckoutError> {
         // One may have come since the request did.
-        self.every_factory_is_loaded()?;
+        self.every_project_is_loaded()?;
         let nested = looked.nested.iter().map(|it| &it.path);
         let others = nested.chain(&looked.worktrees).cloned().collect();
         let path = removing.path.clone();
@@ -573,9 +573,9 @@ impl Workspaces {
         let is_gone = |path: &Path| path.starts_with(&removing.path);
         self.found.retain(|path| !is_gone(path));
         self.outside.is_gone(&removing.path);
-        let factory = removing.factory.as_ref();
-        if let Some(factory) = factory.and_then(|name| self.factories.get_mut(name)) {
-            factory.is_cleared = true;
+        let project = removing.project.as_ref();
+        if let Some(project) = project.and_then(|name| self.projects.get_mut(name)) {
+            project.is_cleared = true;
         }
         let mut outputs = vec![
             Output::Emit(WorkspacesEvent::CheckoutRemoved {
@@ -599,13 +599,13 @@ impl Workspaces {
 
     /// Drops the record of `workspace`, when that is one that cannot be read.
     pub(super) fn forget(&mut self, id: RequestId, workspace: WorkspaceAddress) -> Output {
-        let refused = match self.factories.get(&workspace.factory).map(|it| &it.kept) {
+        let refused = match self.projects.get(&workspace.project).map(|it| &it.kept) {
             None => ForgetWorkspaceError::NoWorkspace { workspace },
             Some(Kept::Loading) => ForgetWorkspaceError::NotLoaded {
-                factory: workspace.factory,
+                project: workspace.project,
             },
             Some(Kept::Unavailable { error }) => ForgetWorkspaceError::Unavailable {
-                factory: workspace.factory,
+                project: workspace.project,
                 error: error.clone(),
             },
             Some(Kept::Loaded { unreadable, .. }) if unreadable.contains_key(&workspace) => {
@@ -634,10 +634,10 @@ impl Workspaces {
     ) -> Output {
         let forgotten = match forgotten {
             Ok(()) => {
-                if let Some(Factory {
+                if let Some(Project {
                     kept: Kept::Loaded { unreadable, .. },
                     ..
-                }) = self.factories.get_mut(&workspace.factory)
+                }) = self.projects.get_mut(&workspace.project)
                 {
                     unreadable.remove(&workspace);
                 }

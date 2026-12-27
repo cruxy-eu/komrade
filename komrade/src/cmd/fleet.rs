@@ -3,23 +3,23 @@
 use std::path::Path;
 
 use komrade_archive_sqlite::SqliteArchive;
-use komrade_daemon::{MachineFactoryDirs, MeshPairing, PollingHealth};
+use komrade_daemon::{MachineProjectDirs, MeshPairing, PollingHealth};
 use komrade_dirs::KomradeDirs;
-use komrade_fleet::{FactoryDir, FactoryDirError};
+use komrade_fleet::{ProjectDir, ProjectDirError};
 use komrade_fleet_server::FleetContext;
 use komrade_kernel::MachineName;
 use komrade_machine::config::DaemonConfig;
 use komrade_machine::worktree::expand_path;
 
 /// What the fleet of this daemon is handed: the archive, the directories on this machine's disk, its pairing with
-/// others, the health of the daemon, this machine's name, and where new directories of factories go.
+/// others, the health of the daemon, this machine's name, and where new directories of projects go.
 pub struct FleetParts {
     archive: SqliteArchive,
-    dirs: MachineFactoryDirs,
+    dirs: MachineProjectDirs,
     pairing: MeshPairing,
     health: PollingHealth,
     this_machine: MachineName,
-    workspaces_root: FactoryDir,
+    workspaces_root: ProjectDir,
 }
 
 /// What this machine is called when its host name is no name of a machine.
@@ -27,11 +27,11 @@ pub const FALLBACK_MACHINE: &str = "machine";
 
 impl FleetParts {
     /// The parts over `archive`, for the machine called `host_name`, with new directories of
-    /// factories in the `workspaces_root` of `config`, its `[daemon]`, or in the data directory of `dirs`.
+    /// projects in the `workspaces_root` of `config`, its `[daemon]`, or in the data directory of `dirs`.
     ///
     /// # Errors
     ///
-    /// [`FactoryDirError`] when `workspaces_root` is no absolute path.
+    /// [`ProjectDirError`] when `workspaces_root` is no absolute path.
     pub fn new(
         archive: SqliteArchive,
         pairing: MeshPairing,
@@ -39,7 +39,7 @@ impl FleetParts {
         host_name: &str,
         config: &DaemonConfig,
         dirs: &KomradeDirs,
-    ) -> Result<Self, FactoryDirError> {
+    ) -> Result<Self, ProjectDirError> {
         let workspaces_root = workspaces_root(config, dirs)?;
         let this_machine = MachineName::new(host_name).unwrap_or_else(|error| {
             tracing::warn!(
@@ -52,7 +52,7 @@ impl FleetParts {
         });
         Ok(Self {
             archive,
-            dirs: MachineFactoryDirs,
+            dirs: MachineProjectDirs,
             pairing,
             health,
             this_machine,
@@ -61,17 +61,17 @@ impl FleetParts {
     }
 }
 
-/// Where the directory of a factory is made that is declared with none.
+/// Where the directory of a project is made that is declared with none.
 fn workspaces_root(
     config: &DaemonConfig,
     dirs: &KomradeDirs,
-) -> Result<FactoryDir, FactoryDirError> {
+) -> Result<ProjectDir, ProjectDirError> {
     let path = match &config.workspaces_root {
         // A path that is neither `~/...` nor absolute stays as it is, and is refused.
         Some(root) => expand_path(root, Path::new("")),
-        None => dirs.factories(),
+        None => dirs.projects(),
     };
-    FactoryDir::new(&path.to_string_lossy())
+    ProjectDir::new(&path.to_string_lossy())
 }
 
 impl FleetContext for FleetParts {
@@ -82,9 +82,9 @@ impl FleetContext for FleetParts {
         &self.archive
     }
 
-    type Dirs = MachineFactoryDirs;
+    type Dirs = MachineProjectDirs;
 
-    fn dirs(&self) -> &MachineFactoryDirs {
+    fn dirs(&self) -> &MachineProjectDirs {
         &self.dirs
     }
 
@@ -100,7 +100,7 @@ impl FleetContext for FleetParts {
         &self.health
     }
 
-    fn workspaces_root(&self) -> FactoryDir {
+    fn workspaces_root(&self) -> ProjectDir {
         self.workspaces_root.clone()
     }
 
@@ -124,7 +124,7 @@ mod tests {
             workspaces_root(&config, &dirs).map(|root| root.to_string())
         };
 
-        assert_eq!(rooted(None), Ok("/k/data/factories".into()));
+        assert_eq!(rooted(None), Ok("/k/data/projects".into()));
         assert_eq!(rooted(Some("/srv/work")), Ok("/srv/work".into()));
         assert!(rooted(Some("work")).is_err());
     }

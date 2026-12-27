@@ -48,8 +48,8 @@ pub(crate) enum Feed {
     Fixtures,
     /// The same, with the change of its first row as large as a pull request gets.
     LargeFixtures,
-    /// The inbox that the state holds itself, on a machine with no factory.
-    FixturesWithoutFactory,
+    /// The inbox that the state holds itself, on a machine with no project.
+    FixturesWithoutProject,
     /// The inbox that the state holds itself, with this as what comes of adopting a worktree.
     FixturesAdopting(fixtures::Adopting),
     /// The inbox that the state holds itself, with this as what comes of creating a workspace.
@@ -231,8 +231,8 @@ impl HqWindow {
                     creating,
                     ..Default::default()
                 },
-                Feed::FixturesWithoutFactory => fixtures::MadeUp {
-                    factories: fixtures::Factories::None,
+                Feed::FixturesWithoutProject => fixtures::MadeUp {
+                    projects: fixtures::Projects::None,
                     ..Default::default()
                 },
                 _ => fixtures::MadeUp::default(),
@@ -260,12 +260,12 @@ impl HqWindow {
         match feed {
             Feed::Fixtures
             | Feed::LargeFixtures
-            | Feed::FixturesWithoutFactory
+            | Feed::FixturesWithoutProject
             | Feed::FixturesAdopting(_)
             | Feed::FixturesCreating(_) => {
                 let now = Utc::now();
                 let inbox = match feed {
-                    Feed::FixturesWithoutFactory => fixtures::snapshot_without_factory_at(now),
+                    Feed::FixturesWithoutProject => fixtures::snapshot_without_project_at(now),
                     _ => fixtures::snapshot_at(now),
                 };
                 this.arrive(Input::Review(inbox), now, window, cx);
@@ -816,7 +816,7 @@ mod tests {
         cx.update(|window, cx| {
             hq.update(cx, |hq, cx| {
                 let now = Utc::now();
-                let without_the_line = Input::Review(fixtures::snapshot_without_factory_at(now));
+                let without_the_line = Input::Review(fixtures::snapshot_without_project_at(now));
                 hq.arrive(without_the_line, now, window, cx);
                 assert_eq!(hq.hq.focus(), Focus::Commands);
                 assert!(hq.focus.is_focused(window));
@@ -917,7 +917,7 @@ mod tests {
             cx.simulate_keystrokes("escape");
             assert_eq!(inbox(&mut cx), behind, "{tab}");
 
-            // The worktrees of a factory, a page of its own.
+            // The worktrees of a project, a page of its own.
             cx.simulate_keystrokes("u");
             cx.simulate_keystrokes(tab);
             cx.simulate_keystrokes("j escape");

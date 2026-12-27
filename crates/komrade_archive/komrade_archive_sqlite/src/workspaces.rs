@@ -1,8 +1,8 @@
-//! The workspaces of each factory, in the table `workspaces`: one row for each address that was ever used.
+//! The workspaces of each project, in the table `workspaces`: one row for each address that was ever used.
 
 use std::path::Path;
 
-use komrade_kernel::{FactoryName, WorkspaceAddress};
+use komrade_kernel::{ProjectName, WorkspaceAddress};
 use komrade_workspaces::{
     KeptWorkspaces, UnreadableWorkspace, Workspace, WorkspaceStore, WorkspaceStoreError,
 };
@@ -13,7 +13,7 @@ use crate::kept_workspace;
 /// The table of this store: the document of each workspace under its address, and none where one was removed.
 pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS workspaces (
     address TEXT PRIMARY KEY,
-    factory TEXT NOT NULL,
+    project TEXT NOT NULL,
     root TEXT
 )";
 
@@ -21,7 +21,7 @@ pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS workspaces (
 /// address in `workspaces` holds nothing.
 pub(crate) const FORGOTTEN_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS workspaces_forgotten (
     address TEXT PRIMARY KEY,
-    factory TEXT NOT NULL,
+    project TEXT NOT NULL,
     directory TEXT NOT NULL
 )";
 
@@ -48,9 +48,9 @@ impl SqliteWorkspaceStore {
         let connection = self.database.connect().map_err(failed)?;
         connection
             .execute(
-                "INSERT INTO workspaces (address, factory, root) VALUES (?1, ?2, NULL) \
+                "INSERT INTO workspaces (address, project, root) VALUES (?1, ?2, NULL) \
                  ON CONFLICT(address) DO UPDATE SET root = NULL",
-                [address.to_string(), address.factory.to_string()],
+                [address.to_string(), address.project.to_string()],
             )
             .await
             .map_err(failed)?;
@@ -66,11 +66,11 @@ impl SqliteWorkspaceStore {
         let connection = self.database.connect().map_err(failed)?;
         connection
             .execute(
-                "INSERT INTO workspaces_forgotten (address, factory, directory) VALUES (?1, ?2, ?3) \
+                "INSERT INTO workspaces_forgotten (address, project, directory) VALUES (?1, ?2, ?3) \
                  ON CONFLICT(address) DO UPDATE SET directory = excluded.directory",
                 [
                     address.to_string(),
-                    address.factory.to_string(),
+                    address.project.to_string(),
                     directory.to_owned(),
                 ],
             )
@@ -87,12 +87,12 @@ fn failed(reason: impl ToString) -> WorkspaceStoreError {
 }
 
 impl WorkspaceStore for SqliteWorkspaceStore {
-    async fn load(&self, factory: &FactoryName) -> Result<KeptWorkspaces, WorkspaceStoreError> {
+    async fn load(&self, project: &ProjectName) -> Result<KeptWorkspaces, WorkspaceStoreError> {
         let connection = self.database.connect().map_err(failed)?;
         let mut rows = connection
             .query(
-                "SELECT address, root FROM workspaces WHERE factory = ?1 ORDER BY address",
-                [factory.to_string()],
+                "SELECT address, root FROM workspaces WHERE project = ?1 ORDER BY address",
+                [project.to_string()],
             )
             .await
             .map_err(failed)?;
@@ -105,7 +105,7 @@ impl WorkspaceStore for SqliteWorkspaceStore {
             let address = match address {
                 Ok(address) => address,
                 Err(reason) => {
-                    tracing::error!(%factory, reason, "a workspace that has no name is left out");
+                    tracing::error!(%project, reason, "a workspace that has no name is left out");
                     continue;
                 }
             };
@@ -132,8 +132,8 @@ impl WorkspaceStore for SqliteWorkspaceStore {
         }
         let mut rows = connection
             .query(
-                "SELECT address, directory FROM workspaces_forgotten WHERE factory = ?1",
-                [factory.to_string()],
+                "SELECT address, directory FROM workspaces_forgotten WHERE project = ?1",
+                [project.to_string()],
             )
             .await
             .map_err(failed)?;
@@ -154,11 +154,11 @@ impl WorkspaceStore for SqliteWorkspaceStore {
         let connection = self.database.connect().map_err(failed)?;
         connection
             .execute(
-                "INSERT INTO workspaces (address, factory, root) VALUES (?1, ?2, ?3) \
+                "INSERT INTO workspaces (address, project, root) VALUES (?1, ?2, ?3) \
                  ON CONFLICT(address) DO UPDATE SET root = excluded.root",
                 [
                     workspace.address.to_string(),
-                    workspace.address.factory.to_string(),
+                    workspace.address.project.to_string(),
                     root,
                 ],
             )
@@ -233,12 +233,12 @@ mod tests {
             .await
             .expect("the archive opens");
         let store = archive.workspaces();
-        let kp = FactoryName::new("kp").expect("a factory name");
+        let kp = ProjectName::new("kp").expect("a project name");
         let write = async |address: &str, root: Option<&str>| {
             let connection = store.database.connect().expect("a connection");
             connection
                 .execute(
-                    "INSERT INTO workspaces (address, factory, root) VALUES (?1, ?2, ?3)",
+                    "INSERT INTO workspaces (address, project, root) VALUES (?1, ?2, ?3)",
                     (address, "kp", root),
                 )
                 .await
@@ -292,7 +292,7 @@ mod tests {
             for (address, root) in [("kp/main", Some(document)), ("kp/old", None)] {
                 connection
                     .execute(
-                        "INSERT INTO workspaces (address, factory, root) VALUES (?1, 'kp', ?2)",
+                        "INSERT INTO workspaces (address, project, root) VALUES (?1, 'kp', ?2)",
                         (address, root),
                     )
                     .await
@@ -304,7 +304,7 @@ mod tests {
 
         let archive = SqliteArchive::open(&path).await.expect("the archive opens");
         let store = archive.workspaces();
-        let kp = FactoryName::new("kp").expect("a factory name");
+        let kp = ProjectName::new("kp").expect("a project name");
         let kept = store.load(&kp).await.expect("loaded");
         let directory = Path::new("/git/kp/main");
         store.forget(&main, directory).await.expect("forgotten");
@@ -326,12 +326,12 @@ mod tests {
             .await
             .expect("the archive opens");
         let store = archive.workspaces();
-        let kp = FactoryName::new("kp").expect("a factory name");
+        let kp = ProjectName::new("kp").expect("a project name");
         let main: WorkspaceAddress = kept_workspace::address("kp/main").expect("an address");
         let connection = store.database.connect().expect("a connection");
         connection
             .execute(
-                "INSERT INTO workspaces (address, factory, root) VALUES ('kp/main', 'kp', '{}')",
+                "INSERT INTO workspaces (address, project, root) VALUES ('kp/main', 'kp', '{}')",
                 (),
             )
             .await

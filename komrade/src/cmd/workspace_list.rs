@@ -6,7 +6,7 @@ use clap::Args;
 use komrade_machine::prelude::*;
 use komrade_sessions_client::{Place, Session, TerminalState};
 use komrade_workspaces_client::{
-    Contents, FactoryStatus, FactoryTree, Tree, UnfinishedWork, Workspace, WorkspaceAddress,
+    Contents, ProjectStatus, ProjectTree, Tree, UnfinishedWork, Workspace, WorkspaceAddress,
     Worktree, WorktreeKind,
 };
 
@@ -16,9 +16,9 @@ use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 /// Arguments for `komrade workspace list`.
 #[derive(Args)]
 pub struct WorkspaceListArgs {
-    /// Only those of this factory
+    /// Only those of this project
     #[arg(long)]
-    pub factory: Option<String>,
+    pub project: Option<String>,
 
     /// The archived ones too
     #[arg(long)]
@@ -28,15 +28,15 @@ pub struct WorkspaceListArgs {
     pub daemon: SocketArgs,
 }
 
-/// Print the workspaces of each factory, with their sessions, and the worktrees that nobody adopted.
+/// Print the workspaces of each project, with their sessions, and the worktrees that nobody adopted.
 pub async fn workspace_list(args: WorkspaceListArgs) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(args.daemon)?;
     let mut tree = daemon.tree().await?;
-    if let Some(factory) = &args.factory {
-        tree.factories.retain(|it| it.name.as_str() == factory);
+    if let Some(project) = &args.project {
+        tree.projects.retain(|it| it.name.as_str() == project);
         tree.outside.clear();
-        if tree.factories.is_empty() {
-            bail!(CmdError::failed(format!("There is no factory `{factory}`")));
+        if tree.projects.is_empty() {
+            bail!(CmdError::failed(format!("There is no project `{project}`")));
         }
     }
     let sessions = daemon.session_list().await?.sessions;
@@ -48,7 +48,7 @@ pub async fn workspace_list(args: WorkspaceListArgs) -> Result<(), CmdError> {
     let lines = lines(&tree, &sessions, archived);
     if lines.is_empty() {
         println!(
-            "No workspaces. Declare a factory with `komrade factory add <name> --dir <path>`."
+            "No workspaces. Declare a project with `komrade project add <name> --dir <path>`."
         );
     }
     for line in lines {
@@ -66,24 +66,24 @@ enum Archived {
 
 fn lines(tree: &Tree, sessions: &[Session], archived: Archived) -> Vec<String> {
     let mut lines = Vec::new();
-    for factory in &tree.factories {
-        lines.push(heading(factory));
-        push_contents(&factory.contents, sessions, archived, &mut lines);
+    for project in &tree.projects {
+        lines.push(heading(project));
+        push_contents(&project.contents, sessions, archived, &mut lines);
     }
     if !tree.outside.is_empty() {
-        lines.push("in no factory".to_owned());
+        lines.push("in no project".to_owned());
         let outside = tree.outside.iter().map(|it| worktree_line(&it.worktree));
         lines.extend(outside.map(|line| format!("  {line}")));
     }
     lines
 }
 
-fn heading(factory: &FactoryTree) -> String {
-    match &factory.status {
-        FactoryStatus::Ready => factory.name.to_string(),
-        FactoryStatus::Reading => format!("{}  (still being read)", factory.name),
-        FactoryStatus::Unavailable { reason } => {
-            format!("{}  (not everything is known: {reason})", factory.name)
+fn heading(project: &ProjectTree) -> String {
+    match &project.status {
+        ProjectStatus::Ready => project.name.to_string(),
+        ProjectStatus::Reading => format!("{}  (still being read)", project.name),
+        ProjectStatus::Unavailable { reason } => {
+            format!("{}  (not everything is known: {reason})", project.name)
         }
     }
 }
@@ -181,7 +181,7 @@ pub fn unfinished(workspace: &Workspace) -> Option<String> {
 
 /// Every workspace of `tree`.
 pub fn workspaces_of(tree: &Tree) -> impl Iterator<Item = &Workspace> {
-    let mut contents: Vec<&Contents> = tree.factories.iter().map(|it| &it.contents).collect();
+    let mut contents: Vec<&Contents> = tree.projects.iter().map(|it| &it.contents).collect();
     let mut at = 0;
     while let Some(here) = contents.get(at).copied() {
         contents.extend(here.folders.iter().map(|folder| &folder.contents));
@@ -254,9 +254,9 @@ pub fn named(tree: &Tree, words: &str, here: &Path) -> Result<Named, CmdError> {
 
 /// What a refusal adds while the daemon does not know every workspace yet.
 fn still_reading(tree: &Tree) -> &'static str {
-    let mut factories = tree.factories.iter();
-    if factories.any(|factory| factory.status == FactoryStatus::Reading) {
-        ". The daemon is still reading the factories: try again in a moment."
+    let mut projects = tree.projects.iter();
+    if projects.any(|project| project.status == ProjectStatus::Reading) {
+        ". The daemon is still reading the projects: try again in a moment."
     } else {
         ""
     }
@@ -293,12 +293,12 @@ pub mod tests {
         }
     }
 
-    /// The factory `kp` with `workspaces`.
+    /// The project `kp` with `workspaces`.
     pub fn tree_of(workspaces: Vec<Workspace>) -> Tree {
         Tree {
-            factories: vec![FactoryTree {
+            projects: vec![ProjectTree {
                 name: "kp".parse().unwrap(),
-                status: FactoryStatus::Ready,
+                status: ProjectStatus::Ready,
                 contents: Contents {
                     workspaces,
                     ..Contents::default()
@@ -313,7 +313,7 @@ pub mod tests {
         let mut tree = tree_of(vec![workspace("kp/main")]);
         let mut old = workspace("kp/old");
         old.archived_at = Some("2026-12-23T09:15:00Z".parse().unwrap());
-        let contents = &mut tree.factories[0].contents;
+        let contents = &mut tree.projects[0].contents;
         contents.workspaces.push(old);
         contents.folders.push(Folder {
             name: "0.19".parse().unwrap(),

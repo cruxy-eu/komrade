@@ -53,8 +53,8 @@ impl DirectoryStore for SqliteDirectoryStore {
             .as_text()
             .ok_or_else(|| failed("the directory is kept as no text"))?;
         let (directory, left_out) = kept_directory::read(root).map_err(failed)?;
-        for LeftOut { factory, error } in left_out {
-            tracing::warn!(%factory, %error, "a part that was kept of a factory is left out");
+        for LeftOut { project, error } in left_out {
+            tracing::warn!(%project, %error, "a part that was kept of a project is left out");
         }
         Ok(Some(directory))
     }

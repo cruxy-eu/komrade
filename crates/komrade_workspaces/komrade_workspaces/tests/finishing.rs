@@ -5,16 +5,16 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use komrade_kernel::{
-    Address, BranchName, FactoryName, MachineName, RemoteUrl, Repository, WorkspaceAddress,
+    Address, BranchName, MachineName, ProjectName, RemoteUrl, Repository, WorkspaceAddress,
 };
 use komrade_workspaces::{
     Answer, AtPath, BranchAt, BranchNaming, BranchStart, Caller, Consent, End, EndWorkspaceError,
-    FactoryUnavailable, FirstSession, FoundCheckouts, FoundWorktree, HeadAt, HubFactory,
-    IfOneFails, IfWorkIsLost, Input, KeptWorkspaces, Lobby, MakeWorktreeError, MergedAt, Nested,
-    Output, Placement, Premises, ReadWorktreeError, RemoveWorktreeError, Request, RequestId,
-    StartWorkspace, StartWorkspaceError, Taken, ToGiveUp, Unfinished, Unknown, VacateError, WorkAt,
-    WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces,
-    WorkspacesEvent, WorktreeKind, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
+    FirstSession, FoundCheckouts, FoundWorktree, HeadAt, HubProject, IfOneFails, IfWorkIsLost,
+    Input, KeptWorkspaces, Lobby, MakeWorktreeError, MergedAt, Nested, Output, Placement, Premises,
+    ProjectUnavailable, ReadWorktreeError, RemoveWorktreeError, Request, RequestId, StartWorkspace,
+    StartWorkspaceError, Taken, ToGiveUp, Unfinished, Unknown, VacateError, WorkAt, WorkToLose,
+    Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent,
+    WorktreeKind, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -33,8 +33,8 @@ fn hears(hub: &mut Workspaces, input: Input) -> Vec<Output> {
     outputs
 }
 
-fn kp() -> FactoryName {
-    FactoryName::new("kp").expect("a factory name")
+fn kp() -> ProjectName {
+    ProjectName::new("kp").expect("a project name")
 }
 
 fn laptop() -> MachineName {
@@ -122,8 +122,8 @@ fn starts(kept: &[Workspace]) -> Workspaces {
 }
 
 /// `kp`, with its `directory` on this machine.
-fn kp_in(directory: Option<&str>) -> HubFactory {
-    HubFactory {
+fn kp_in(directory: Option<&str>) -> HubProject {
+    HubProject {
         name: kp(),
         aliases: BTreeSet::new(),
         directory: directory.map(Into::into),
@@ -134,15 +134,15 @@ fn kp_in(directory: Option<&str>) -> HubFactory {
 
 /// `kp` is declared, at `/git/kp`, and has `kept`.
 fn declare(hub: &mut Workspaces, kept: &[Workspace]) {
-    let factories = vec![kp_in(Some("/git/kp"))];
-    hears(hub, Input::FactoriesStated { factories });
+    let projects = vec![kp_in(Some("/git/kp"))];
+    hears(hub, Input::ProjectsStated { projects });
     let loaded = Ok(KeptWorkspaces {
         workspaces: kept.to_vec(),
         retired: BTreeSet::new(),
         ..KeptWorkspaces::default()
     });
-    let factory = kp();
-    hears(hub, Input::Loaded { factory, loaded });
+    let project = kp();
+    hears(hub, Input::Loaded { project, loaded });
 }
 
 /// The hub of a daemon that started, and found the clones and `worktrees`.
@@ -263,7 +263,7 @@ fn vacates(premises: Premises) -> Output {
     }
 }
 
-/// What was read of the clone of the platform, which has `branches`, and of the directory of the factory.
+/// What was read of the clone of the platform, which has `branches`, and of the directory of the project.
 fn taken(branches: &[&str], entries: &[&str]) -> Input {
     let branches = branches.iter().copied().map(branch).collect();
     Input::TakenRead {
@@ -817,16 +817,16 @@ fn no_consent_ends_a_workspace_with_the_clone_of_another_one_in_it() {
 }
 
 #[test]
-fn a_workspace_with_another_repository_in_it_stays_while_a_factory_is_not_loaded() {
-    let docs = || FactoryName::new("docs").expect("a factory name");
+fn a_workspace_with_another_repository_in_it_stays_while_a_project_is_not_loaded() {
+    let docs = || ProjectName::new("docs").expect("a project name");
     let ends = |loaded: Option<Input>, at: WorkAt| {
         let mut hub = hub_of_links();
-        let of_docs = HubFactory {
+        let of_docs = HubProject {
             name: docs(),
             ..kp_in(Some("/work"))
         };
-        let factories = vec![kp_in(Some("/git/kp")), of_docs];
-        hears(&mut hub, Input::FactoriesStated { factories });
+        let projects = vec![kp_in(Some("/git/kp")), of_docs];
+        hears(&mut hub, Input::ProjectsStated { projects });
         if let Some(loaded) = loaded {
             hears(&mut hub, loaded);
         }
@@ -837,7 +837,7 @@ fn a_workspace_with_another_repository_in_it_stays_while_a_factory_is_not_loaded
         reason: "the disk failed".into(),
     };
     let failed = Input::Loaded {
-        factory: docs(),
+        project: docs(),
         loaded: Err(error.clone()),
     };
 
@@ -848,13 +848,13 @@ fn a_workspace_with_another_repository_in_it_stays_while_a_factory_is_not_loaded
     let refused = |error| [answer(Answer::Ended(Err(error)))];
     assert_eq!(
         loading,
-        refused(EndWorkspaceError::NotLoaded { factory: docs() })
+        refused(EndWorkspaceError::NotLoaded { project: docs() })
     );
     assert_eq!(
         unavailable,
         refused(EndWorkspaceError::Unavailable {
-            factory: docs(),
-            error: FactoryUnavailable::NotKept { error },
+            project: docs(),
+            error: ProjectUnavailable::NotKept { error },
         })
     );
     assert!(
@@ -884,7 +884,7 @@ fn a_forced_removal_that_failed_is_not_forced_when_it_is_tried_again() {
     let failed = hears(&mut first, Input::WorktreesRemoved { id: ID, failed });
     let answered = withdrawn(&mut first, &failed);
 
-    let kept = first.of_factory(&kp()).cloned().collect::<Vec<_>>();
+    let kept = first.of_project(&kp()).cloned().collect::<Vec<_>>();
     let mut next = hub(&kept, there());
     finish(&mut next, "kp/fix-links");
     let refused = work_read(&mut next, vec![work_at_links("fix/links", 1)]);
@@ -1060,7 +1060,7 @@ fn a_removal_that_finds_nothing_and_no_proof_ends_only_when_i_agree_to_forget() 
         "{removing:?}"
     );
     assert_eq!(unseen(&ended), [Path::new(LINKS)]);
-    assert_eq!(hub.of_factory(&kp()).count(), 0);
+    assert_eq!(hub.of_project(&kp()).count(), 0);
 }
 
 #[test]
@@ -1084,7 +1084,7 @@ fn what_i_agreed_to_forget_and_is_there_again_stays() {
             path: LINKS.into(),
         })))]
     );
-    let kept: Vec<_> = hub.of_factory(&kp()).cloned().collect();
+    let kept: Vec<_> = hub.of_project(&kp()).cloned().collect();
     assert_eq!(kept, [links(&[PLATFORM], None)]);
 }
 
@@ -1203,7 +1203,7 @@ fn work_that_i_was_not_told_of_stops_the_end_before_anything_goes() {
     );
     let both = refused_for(vec![work_at(platform, 1), work_at(docs, 2)]);
     assert_eq!(refused, [both.to_vec(), both.to_vec()]);
-    let kept: Vec<_> = hub.of_factory(&kp()).cloned().collect();
+    let kept: Vec<_> = hub.of_project(&kp()).cloned().collect();
     assert_eq!(kept, [links(&[PLATFORM, DOCS], None)]);
 }
 
@@ -1242,7 +1242,7 @@ fn the_consents_to_forget_one_and_to_lose_the_work_of_another_end_a_workspace_to
         }]
     );
     assert_eq!(unseen(&ended), [Path::new(platform)]);
-    assert_eq!(hub.of_factory(&kp()).count(), 0);
+    assert_eq!(hub.of_project(&kp()).count(), 0);
 }
 
 #[test]
@@ -1301,7 +1301,7 @@ fn one_worktree_that_cannot_go_keeps_the_others() {
             }
         )))]
     );
-    let kept: Vec<_> = hub.of_factory(&kp()).cloned().collect();
+    let kept: Vec<_> = hub.of_project(&kp()).cloned().collect();
     assert_eq!(kept, [links(&[PLATFORM, DOCS], None)]);
 }
 
@@ -1358,13 +1358,13 @@ fn archiving_forgets_what_is_not_found_too() {
     let ended = saved(&mut hub);
 
     assert_eq!(unseen(&ended), [Path::new(LINKS)]);
-    let kept: Vec<_> = hub.of_factory(&kp()).collect();
+    let kept: Vec<_> = hub.of_project(&kp()).collect();
     assert_eq!(kept[0].archived_at, Some(now()));
     assert_eq!(kept[0].unfinished, None);
 }
 
 #[test]
-fn an_adopted_clone_is_forgotten_while_its_factory_is_empty_and_refused_once_it_is_back() {
+fn an_adopted_clone_is_forgotten_while_its_project_is_empty_and_refused_once_it_is_back() {
     let clone = || vec![found(LINKS, PLATFORM, "fix/links", WorktreeKind::Clone)];
     let mut hub = hub(&[links(&[PLATFORM], None)], clone());
     let is_clone = |outputs: &[Output]| {
@@ -1394,7 +1394,7 @@ fn an_adopted_clone_is_forgotten_while_its_factory_is_empty_and_refused_once_it_
 }
 
 #[test]
-fn nothing_ends_while_the_directory_of_the_factory_cannot_be_read() {
+fn nothing_ends_while_the_directory_of_the_project_cannot_be_read() {
     let mut hub = starts(&[links(&[PLATFORM], None)]);
     let gone = "No such file or directory".to_owned();
     let checkouts = FoundCheckouts {
@@ -1410,8 +1410,8 @@ fn nothing_ends_while_the_directory_of_the_factory_cannot_be_read() {
         },
     );
     let refused = [answer(Answer::Ended(Err(EndWorkspaceError::Unavailable {
-        factory: kp(),
-        error: FactoryUnavailable::NotSearched {
+        project: kp(),
+        error: ProjectUnavailable::NotSearched {
             path: "/git/kp".into(),
             reason: gone,
         },
@@ -1420,7 +1420,7 @@ fn nothing_ends_while_the_directory_of_the_factory_cannot_be_read() {
     for consent in [Consent::default(), to_forget(&[LINKS]), to_lose(&[LINKS])] {
         assert_eq!(remove_links(&mut hub, consent), refused);
     }
-    assert_eq!(hub.of_factory(&kp()).count(), 1);
+    assert_eq!(hub.of_project(&kp()).count(), 1);
 }
 
 #[test]
@@ -1448,18 +1448,18 @@ fn a_forced_removal_that_was_cut_off_is_not_my_word_that_what_is_missing_is_gone
             ..ToGiveUp::default()
         }))))]
     );
-    assert_eq!(hub.of_factory(&kp()).count(), 1);
+    assert_eq!(hub.of_project(&kp()).count(), 1);
 }
 
 /// `kp` is asked for a workspace on the platform, which it names.
 fn start(hub: &mut Workspaces) -> Vec<Output> {
-    let factories = vec![HubFactory {
+    let projects = vec![HubProject {
         repositories: BTreeSet::from([PLATFORM.parse().expect("a repository")]),
         ..kp_in(Some("/git/kp"))
     }];
-    hears(hub, Input::FactoriesStated { factories });
+    hears(hub, Input::ProjectsStated { projects });
     let request = Request::Start(StartWorkspace {
-        factory: kp(),
+        project: kp(),
         folders: vec![],
         prompt: "fix inbox".into(),
         name: None,
@@ -1494,36 +1494,33 @@ fn looked(hub: &mut Workspaces, worktrees: Vec<FoundWorktree>) -> Vec<Output> {
 fn search_of_kp() -> [Output; 1] {
     [Output::Search {
         directory: "/git/kp".into(),
-        factories: vec!["/git/kp".into()],
+        projects: vec!["/git/kp".into()],
     }]
 }
 
 fn emptied() -> [Output; 1] {
     not_started(StartWorkspaceError::Unavailable {
-        factory: kp(),
-        error: FactoryUnavailable::Emptied {
+        project: kp(),
+        error: ProjectUnavailable::Emptied {
             path: "/git/kp".into(),
         },
     })
 }
 
 #[test]
-fn nothing_is_made_in_a_factory_that_is_empty_and_had_something() {
+fn nothing_is_made_in_a_project_that_is_empty_and_had_something() {
     let making = links(&[PLATFORM], Some(Unfinished::Making));
     let cut_off = starts(std::slice::from_ref(&making));
     let mut with_a_retired_name = Workspaces::new(laptop(), BranchNaming::default());
-    let factories = vec![kp_in(Some("/git/kp"))];
-    hears(
-        &mut with_a_retired_name,
-        Input::FactoriesStated { factories },
-    );
+    let projects = vec![kp_in(Some("/git/kp"))];
+    hears(&mut with_a_retired_name, Input::ProjectsStated { projects });
     let loaded = Ok(KeptWorkspaces {
         workspaces: vec![],
         retired: BTreeSet::from([at("kp/fix-links")]),
         ..KeptWorkspaces::default()
     });
-    let factory = kp();
-    hears(&mut with_a_retired_name, Input::Loaded { factory, loaded });
+    let project = kp();
+    hears(&mut with_a_retired_name, Input::Loaded { project, loaded });
 
     for mut hub in [cut_off, with_a_retired_name, hub(&[], vec![])] {
         search_that_finds_it_empty(&mut hub);
@@ -1568,7 +1565,7 @@ fn a_clone_is_made_only_after_a_look_whether_the_disk_is_still_there() {
 }
 
 #[test]
-fn a_factory_that_komrade_emptied_itself_goes_on() {
+fn a_project_that_komrade_emptied_itself_goes_on() {
     let mut hub = starts(&[links(&[PLATFORM], None)]);
     looked(&mut hub, vec![links_worktree(PLATFORM, "fix/links")]);
     remove_links(&mut hub, Consent::default());
@@ -1610,7 +1607,7 @@ fn what_could_not_be_finished_stays_unfinished_and_can_be_removed_around_what_is
         let mut hub = hub(std::slice::from_ref(&making), vec![in_the_way]);
         let failed = finish(&mut hub, "kp/fix-links");
         let listed = unfinished(&hub);
-        let kept = hub.of_factory(&kp()).cloned().collect::<Vec<_>>();
+        let kept = hub.of_project(&kp()).cloned().collect::<Vec<_>>();
         let request = Request::End {
             workspace: at("kp/fix-links"),
             how: End::Remove,
@@ -1770,7 +1767,7 @@ fn a_removal_that_was_cut_off_before_its_record_went_ends_with_that() {
             workspace: at("kp/fix-links"),
         }]
     );
-    assert_eq!(hub.of_factory(&kp()).count(), 0);
+    assert_eq!(hub.of_project(&kp()).count(), 0);
     assert_eq!(
         finish(&mut hub, "kp/fix-links"),
         [answer(Answer::NothingToFinish {
@@ -1875,7 +1872,7 @@ fn a_request_that_comes_before_the_search_leaves_what_was_cut_off_to_be_finished
  {
     let forced = going(IfWorkIsLost::LoseIt);
     let refused = [answer(Answer::Ended(Err(EndWorkspaceError::NotLoaded {
-        factory: kp(),
+        project: kp(),
     })))];
 
     for request in [
@@ -1912,8 +1909,8 @@ fn a_request_that_comes_before_the_search_leaves_what_was_cut_off_to_be_finished
 fn an_end_that_is_refused_before_anything_was_tried_leaves_what_was_cut_off_as_it_is() {
     let forced = going(IfWorkIsLost::LoseIt);
     let mut hub = starts(std::slice::from_ref(&forced));
-    let factories = vec![kp_in(None)];
-    hears(&mut hub, Input::FactoriesStated { factories });
+    let projects = vec![kp_in(None)];
+    hears(&mut hub, Input::ProjectsStated { projects });
 
     let request = Request::End {
         workspace: at("kp/fix-links"),
@@ -1926,15 +1923,15 @@ fn an_end_that_is_refused_before_anything_was_tried_leaves_what_was_cut_off_as_i
     assert_eq!(
         refused,
         [answer(Answer::Ended(Err(EndWorkspaceError::NoDirectory {
-            factory: kp(),
+            project: kp(),
         })))]
     );
     assert_eq!(unfinished(&hub), ["kp/fix-links"]);
-    assert_eq!(hub.of_factory(&kp()).collect::<Vec<_>>(), [&forced]);
+    assert_eq!(hub.of_project(&kp()).collect::<Vec<_>>(), [&forced]);
 }
 
 #[test]
-fn a_factory_that_comes_back_has_nothing_tried_a_second_time() {
+fn a_project_that_comes_back_has_nothing_tried_a_second_time() {
     let making = links(&[PLATFORM], Some(Unfinished::Making));
     let mut hub = hub(
         std::slice::from_ref(&making),
@@ -1942,7 +1939,7 @@ fn a_factory_that_comes_back_has_nothing_tried_a_second_time() {
     );
 
     finish(&mut hub, "kp/fix-links");
-    hears(&mut hub, Input::FactoriesStated { factories: vec![] });
+    hears(&mut hub, Input::ProjectsStated { projects: vec![] });
     declare(&mut hub, std::slice::from_ref(&making));
     search(&mut hub, vec![links_worktree(DOCS, "main")]);
 

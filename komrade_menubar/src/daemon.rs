@@ -266,8 +266,8 @@ mod tests {
     use komrade_control_api::RunId;
     use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
     use komrade_fleet::{
-        DaemonHealth, FactoryDir, MemoryDaemonHealth, MemoryFactoryDirs, MemoryFactoryWorkspaces,
-        MemoryFleetStores, MemoryPairing,
+        DaemonHealth, MemoryDaemonHealth, MemoryFleetStores, MemoryPairing, MemoryProjectDirs,
+        MemoryProjectWorkspaces, ProjectDir,
     };
     use komrade_fleet_server::{FleetContext, FleetServer};
     use komrade_kernel::MachineName;
@@ -277,14 +277,14 @@ mod tests {
     #[derive(Default)]
     struct Fleet {
         stores: MemoryFleetStores,
-        dirs: MemoryFactoryDirs,
+        dirs: MemoryProjectDirs,
         pairing: MemoryPairing,
         health: MemoryDaemonHealth,
     }
 
     impl FleetContext for Fleet {
         type Stores = MemoryFleetStores;
-        type Dirs = MemoryFactoryDirs;
+        type Dirs = MemoryProjectDirs;
         type Pairing = MemoryPairing;
         type Health = MemoryDaemonHealth;
 
@@ -292,7 +292,7 @@ mod tests {
             &self.stores
         }
 
-        fn dirs(&self) -> &MemoryFactoryDirs {
+        fn dirs(&self) -> &MemoryProjectDirs {
             &self.dirs
         }
 
@@ -304,8 +304,8 @@ mod tests {
             &self.health
         }
 
-        fn workspaces_root(&self) -> FactoryDir {
-            FactoryDir::new("/srv/factories").unwrap()
+        fn workspaces_root(&self) -> ProjectDir {
+            ProjectDir::new("/srv/projects").unwrap()
         }
 
         fn this_machine(&self) -> MachineName {
@@ -330,7 +330,7 @@ mod tests {
         let entered = runtime.enter();
         let fleet = Fleet::default();
         let health = fleet.health.clone();
-        let workspaces = MemoryFactoryWorkspaces::default();
+        let workspaces = MemoryProjectWorkspaces::default();
         let (fleet, _events) = FleetServer::start(fleet, workspaces, RunId::from_random_bits(7));
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
         plane.mount_subject(fleet.health()).unwrap();

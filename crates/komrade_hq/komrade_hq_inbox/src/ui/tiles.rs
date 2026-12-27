@@ -28,7 +28,7 @@ use crate::{ChangedIn, Filter, Folding, HeadingId, Show, words};
 /// The room at both sides of the list, and between its last line and the end.
 pub(super) const ROOM: f32 = 8.;
 
-/// The height of a heading and of the line of a factory that its worktrees are behind, and the room above and below a
+/// The height of a heading and of the line of a project that its worktrees are behind, and the room above and below a
 /// heading.
 const HEADING_HEIGHT: f32 = 26.;
 const ABOVE_A_HEADING: f32 = 6.;

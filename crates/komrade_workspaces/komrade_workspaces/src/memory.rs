@@ -4,12 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use komrade_kernel::{BranchName, FactoryName, RemoteUrl, WorkspaceAddress};
+use komrade_kernel::{BranchName, ProjectName, RemoteUrl, WorkspaceAddress};
 
 use crate::contracts::{
     BranchOfMade, BranchStart, BuildDirectoriesError, BuildDirectory, Checkouts, Cleaned,
     FindOutsideError, HeadAt, KeptWorkspaces, LeftBehind, MadeWorktree, MakeCloneError,
-    MakeWorktreeError, OutsideFactories, ReadTakenError, ReadWorktreeError, RemoveWorktreeError,
+    MakeWorktreeError, OutsideProjects, ReadTakenError, ReadWorktreeError, RemoveWorktreeError,
     Standing, TakeBackError, Taken, UnreadableWorkspace, WorkAt, WorkToLose, WorkspaceStore,
     WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
 };
@@ -71,17 +71,17 @@ impl MemoryWorkspaceStore {
 }
 
 impl WorkspaceStore for MemoryWorkspaceStore {
-    async fn load(&self, factory: &FactoryName) -> Result<KeptWorkspaces, WorkspaceStoreError> {
+    async fn load(&self, project: &ProjectName) -> Result<KeptWorkspaces, WorkspaceStoreError> {
         let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let mut loaded = KeptWorkspaces::default();
         let unreadable = self.unreadable();
-        let of_factory = unreadable
+        let of_project = unreadable
             .iter()
-            .filter(|it| &it.address.factory == factory);
-        loaded.unreadable.extend(of_factory.cloned());
+            .filter(|it| &it.address.project == project);
+        loaded.unreadable.extend(of_project.cloned());
         for (address, workspace) in kept
             .iter()
-            .filter(|(address, _)| &address.factory == factory)
+            .filter(|(address, _)| &address.project == project)
         {
             match workspace {
                 Some(workspace) => loaded.workspaces.push(workspace.clone()),
@@ -389,20 +389,20 @@ impl Checkouts for MemoryCheckouts {
     async fn remove_if_empty(&self, _: &Path) {}
 }
 
-/// The worktrees in no factory, in memory: none before some are told.
+/// The worktrees in no project, in memory: none before some are told.
 #[derive(Debug, Default)]
 pub struct MemoryOutside {
     found: Mutex<Vec<OutsideWorktree>>,
 }
 
 impl MemoryOutside {
-    /// `found` is what is in no factory now.
+    /// `found` is what is in no project now.
     pub fn hold(&self, found: Vec<OutsideWorktree>) {
         *self.found.lock().unwrap_or_else(PoisonError::into_inner) = found;
     }
 }
 
-impl OutsideFactories for MemoryOutside {
+impl OutsideProjects for MemoryOutside {
     async fn find(&self) -> Result<Vec<OutsideWorktree>, FindOutsideError> {
         let found = self.found.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(found.clone())

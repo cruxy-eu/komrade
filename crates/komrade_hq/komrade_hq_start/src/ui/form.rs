@@ -35,11 +35,11 @@ pub(super) fn form(pane: &StartPane, form: &FormView, theme: &Theme, run: &Run) 
         .flex()
         .gap(px(12.))
         .child(
-            labelled("Factory", theme)
+            labelled("Project", theme)
                 .flex_basis(gpui::relative(0.535))
                 .flex_grow(1.)
-                .child(factory(form, theme, run))
-                .children(menu::under(pane, form, MenuOf::Factory, theme, run)),
+                .child(project(form, theme, run))
+                .children(menu::under(pane, form, MenuOf::Project, theme, run)),
         )
         .child(
             labelled("Folder", theme)
@@ -146,21 +146,21 @@ fn chevron(theme: &Theme) -> Div {
         .child(Icon::ChevronDown.in_colour(theme.muted))
 }
 
-fn factory(form: &FormView, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
-    let is_here = has_the_keys(form, Field::Factory);
+fn project(form: &FormView, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
+    let is_here = has_the_keys(form, Field::Project);
     let letter: String = form
-        .factory
+        .project
         .chars()
         .take(1)
         .flat_map(char::to_uppercase)
         .collect();
-    opens("factory", MenuOf::Factory, is_here, theme, run)
+    opens("project", MenuOf::Project, is_here, theme, run)
         .child(menu::mark(letter, theme))
-        .child(div().truncate().child(form.factory.clone()))
+        .child(div().truncate().child(form.project.clone()))
         .child(chevron(theme))
 }
 
-/// The repositories of the factory, each of which one click takes or leaves out.
+/// The repositories of the project, each of which one click takes or leaves out.
 fn repositories(form: &FormView, theme: &Theme, run: &Run) -> Div {
     let all = form.repositories.iter().enumerate();
     let all = all.map(|(at, view)| repository(at, view, form, theme, run));

@@ -2,7 +2,6 @@ mod config;
 mod daemon;
 mod end_session;
 mod end_workspace;
-mod factory;
 mod fleet;
 mod global;
 mod init;
@@ -13,6 +12,7 @@ mod machine;
 mod menubar;
 mod open;
 mod pick;
+mod project;
 mod prune;
 mod review;
 mod rm;
@@ -31,10 +31,6 @@ mod workspaces;
 
 pub use config::{ConfigViewArgs, view};
 pub use daemon::{DaemonArgs, daemon, daemon_install, daemon_uninstall};
-pub use factory::{
-    FactoryAddArgs, FactoryArgs, FactoryRmArgs, FactorySetArgs, factory_add, factory_list,
-    factory_rm, factory_set,
-};
 pub use init::{InitArgs, init};
 pub use list::{ListArgs, list};
 pub use lobby::lobby;
@@ -44,6 +40,10 @@ pub use machine::{
 pub use menubar::{MenubarArgs, menubar_install, menubar_uninstall};
 pub use open::{OpenArgs, open};
 pub use pick::{PickArgs, pick};
+pub use project::{
+    ProjectAddArgs, ProjectArgs, ProjectRmArgs, ProjectSetArgs, project_add, project_list,
+    project_rm, project_set,
+};
 pub use prune::{PruneArgs, prune};
 pub use rm::{RmArgs, rm};
 pub use session_start::{SessionStartArgs, session_start};

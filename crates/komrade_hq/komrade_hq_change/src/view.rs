@@ -68,7 +68,7 @@ pub struct ChangeHead {
     pub change: ChangeRef,
     /// What its repository is called, when the workspace has several.
     pub repository: Option<String>,
-    /// The code of its repository, when a factory gives it one: `w`, which makes its pull request `w#12`.
+    /// The code of its repository, when a project gives it one: `w`, which makes its pull request `w#12`.
     pub code: Option<RepositoryCode>,
     pub about: About,
 }

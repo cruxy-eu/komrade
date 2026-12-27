@@ -48,7 +48,7 @@ pub(crate) fn asked(operation: WorkspacesOperation) -> Asked {
             end: end_sessions,
         },
         WorkspacesOperation::StartWorkspace(StartWorkspace {
-            factory,
+            project,
             folders,
             prompt,
             name,
@@ -59,7 +59,7 @@ pub(crate) fn asked(operation: WorkspacesOperation) -> Asked {
             placement,
             first_session,
         }) => Request::Start(core::StartWorkspace {
-            factory,
+            project,
             folders,
             prompt,
             name,
@@ -79,7 +79,7 @@ pub(crate) fn asked(operation: WorkspacesOperation) -> Asked {
             }),
         }),
         WorkspacesOperation::ProposeWorkspace(ProposeWorkspace {
-            factory,
+            project,
             folders,
             input,
             name,
@@ -87,7 +87,7 @@ pub(crate) fn asked(operation: WorkspacesOperation) -> Asked {
             repositories,
             base,
         }) => Request::Propose(core::ProposeWorkspace {
-            factory,
+            project,
             folders,
             input,
             name,
@@ -95,8 +95,8 @@ pub(crate) fn asked(operation: WorkspacesOperation) -> Asked {
             repositories,
             base,
         }),
-        WorkspacesOperation::ListBranches(ListBranches { factory, folders }) => {
-            Request::ListBranches(core::ListBranches { factory, folders })
+        WorkspacesOperation::ListBranches(ListBranches { project, folders }) => {
+            Request::ListBranches(core::ListBranches { project, folders })
         }
         WorkspacesOperation::AdoptWorktree(AdoptWorktree { path, name }) => {
             Request::Adopt { path, name }
@@ -143,19 +143,19 @@ fn consent_of(asked: api::Consent) -> core::Consent {
 /// The live state.
 pub(crate) fn tree(tree: &core::Tree) -> api::Tree {
     api::Tree {
-        factories: tree
-            .factories
+        projects: tree
+            .projects
             .iter()
-            .map(|factory| api::FactoryTree {
-                name: factory.name.clone(),
-                status: match &factory.status {
-                    core::FactoryStatus::Reading => api::FactoryStatus::Reading,
-                    core::FactoryStatus::Ready => api::FactoryStatus::Ready,
-                    core::FactoryStatus::Unavailable { error } => api::FactoryStatus::Unavailable {
+            .map(|project| api::ProjectTree {
+                name: project.name.clone(),
+                status: match &project.status {
+                    core::ProjectStatus::Reading => api::ProjectStatus::Reading,
+                    core::ProjectStatus::Ready => api::ProjectStatus::Ready,
+                    core::ProjectStatus::Unavailable { error } => api::ProjectStatus::Unavailable {
                         reason: unavailable(error.clone()),
                     },
                 },
-                contents: contents(&factory.contents),
+                contents: contents(&project.contents),
             })
             .collect(),
         outside: tree.outside.iter().filter_map(outside).collect(),
@@ -246,14 +246,15 @@ fn worktrees(found: &[core::FoundWorktree]) -> Vec<api::Worktree> {
     found.iter().filter_map(worktree).collect()
 }
 
-/// None for a path that is no text, as in [`worktree`]. A project whose directory has such a path is left out.
+/// None for a path that is no text, as in [`worktree`]. A configured project whose directory has such a path is left
+/// out.
 fn outside(found: &core::OutsideWorktree) -> Option<api::OutsideWorktree> {
-    let project = found.project.as_ref();
+    let project = found.configured_project.as_ref();
     Some(api::OutsideWorktree {
         worktree: worktree(&found.worktree)?,
-        project: project
+        configured_project: project
             .filter(|project| project.directory.to_str().is_some())
-            .map(|project| api::InProject {
+            .map(|project| api::InConfiguredProject {
                 name: project.name.clone(),
                 aliases: project.aliases.clone(),
                 directory: project.directory.clone(),
@@ -277,12 +278,12 @@ fn worktree(found: &core::FoundWorktree) -> Option<api::Worktree> {
     })
 }
 
-/// Why a factory is unavailable.
-fn unavailable(error: core::FactoryUnavailable) -> String {
+/// Why a project is unavailable.
+fn unavailable(error: core::ProjectUnavailable) -> String {
     match error {
-        core::FactoryUnavailable::NotKept { error } => error.reason,
-        error @ (core::FactoryUnavailable::NotSearched { .. }
-        | core::FactoryUnavailable::Emptied { .. }) => error.to_string(),
+        core::ProjectUnavailable::NotKept { error } => error.reason,
+        error @ (core::ProjectUnavailable::NotSearched { .. }
+        | core::ProjectUnavailable::Emptied { .. }) => error.to_string(),
     }
 }
 
@@ -369,31 +370,31 @@ pub(crate) fn start_error(error: core::StartWorkspaceError) -> api::StartWorkspa
     use api::StartWorkspaceError as Wire;
     use core::StartWorkspaceError as Core;
     match error {
-        Core::NoFactory { factory } => Wire::UnknownFactory { factory },
-        Core::NotLoaded { factory } => Wire::NotLoaded { factory },
-        Core::Unavailable { factory, error } => Wire::Unavailable {
-            factory,
+        Core::NoProject { project } => Wire::UnknownProject { project },
+        Core::NotLoaded { project } => Wire::NotLoaded { project },
+        Core::Unavailable { project, error } => Wire::Unavailable {
+            project,
             reason: unavailable(error),
         },
-        Core::NoDirectory { factory } => Wire::NoDirectory { factory },
+        Core::NoDirectory { project } => Wire::NoDirectory { project },
         Core::NoMachine { machine } => Wire::CannotPlace { machine },
         Core::InCheckout { path } => Wire::InCheckout {
             path: readable(&path),
         },
-        Core::NoRepository { factory } => Wire::NoRepository { factory },
-        Core::NotOfFactory {
+        Core::NoRepository { project } => Wire::NoRepository { project },
+        Core::NotOfProject {
             repository,
-            factory,
-        } => Wire::NotOfFactory {
+            project,
+        } => Wire::NotOfProject {
             repository,
-            factory,
+            project,
         },
         Core::NotCloned { machine, error } => Wire::NotCloned {
             machine,
             reason: error.to_string(),
         },
         Core::SameDirectory { name } => Wire::SameDirectory { name },
-        Core::NoParent { parent, factory } => Wire::UnknownParent { parent, factory },
+        Core::NoParent { parent, project } => Wire::UnknownParent { parent, project },
         Core::NoBase { branch } => Wire::UnknownBase { branch },
         Core::NoName => Wire::NoName,
         Core::NameTaken { workspace } => Wire::NameTaken { workspace },
@@ -442,16 +443,16 @@ pub(crate) fn adopt_error(error: core::AdoptError) -> api::AdoptWorktreeError {
             path: readable(&path),
             reason,
         },
-        Core::NoFactory { path } => Wire::NoFactory {
+        Core::NoProject { path } => Wire::NoProject {
             path: readable(&path),
         },
         Core::Adopted { path, workspace } => Wire::Adopted {
             path: readable(&path),
             workspace,
         },
-        Core::NotLoaded { factory } => Wire::NotLoaded { factory },
-        Core::Unavailable { factory, error } => Wire::Unavailable {
-            factory,
+        Core::NotLoaded { project } => Wire::NotLoaded { project },
+        Core::Unavailable { project, error } => Wire::Unavailable {
+            project,
             reason: unavailable(error),
         },
         Core::NoFolderName { directory } => Wire::NoFolderName { directory },
@@ -475,14 +476,14 @@ pub(crate) fn end_error(error: core::EndWorkspaceError) -> api::EndWorkspaceErro
     use core::EndWorkspaceError as Core;
     match error {
         Core::NoWorkspace { workspace } => Wire::UnknownWorkspace { workspace },
-        Core::NotLoaded { factory } => Wire::NotLoaded { factory },
-        Core::Unavailable { factory, error } => Wire::Unavailable {
-            factory,
+        Core::NotLoaded { project } => Wire::NotLoaded { project },
+        Core::Unavailable { project, error } => Wire::Unavailable {
+            project,
             reason: unavailable(error),
         },
         Core::Unreadable { workspace, reason } => Wire::Unreadable { workspace, reason },
         Core::OnOtherMachine { workspace, machine } => Wire::OnOtherMachine { workspace, machine },
-        Core::NoDirectory { factory } => Wire::NoDirectory { factory },
+        Core::NoDirectory { project } => Wire::NoDirectory { project },
         Core::IsClone { workspace, path } => Wire::IsClone {
             workspace,
             path: readable(&path),
@@ -530,9 +531,9 @@ pub(crate) fn forget_error(error: core::ForgetWorkspaceError) -> api::ForgetWork
     use core::ForgetWorkspaceError as Core;
     match error {
         Core::NoWorkspace { workspace } => Wire::UnknownWorkspace { workspace },
-        Core::NotLoaded { factory } => Wire::NotLoaded { factory },
-        Core::Unavailable { factory, error } => Wire::Unavailable {
-            factory,
+        Core::NotLoaded { project } => Wire::NotLoaded { project },
+        Core::Unavailable { project, error } => Wire::Unavailable {
+            project,
             reason: error.reason,
         },
         Core::Readable { workspace } => Wire::Readable { workspace },
@@ -581,12 +582,12 @@ pub(crate) fn remove_error(error: core::RemoveCheckoutError) -> api::RemoveWorkt
             path: readable(&path),
             reason,
         },
-        Core::NoFactory { path } => Wire::NoFactory {
+        Core::NoProject { path } => Wire::NoProject {
             path: readable(&path),
         },
-        Core::NotLoaded { factory } => Wire::NotLoaded { factory },
-        Core::Unavailable { factory, error } => Wire::Unavailable {
-            factory,
+        Core::NotLoaded { project } => Wire::NotLoaded { project },
+        Core::Unavailable { project, error } => Wire::Unavailable {
+            project,
             reason: unavailable(error),
         },
         Core::IsWorkspace { path, workspace } => Wire::IsWorkspace {

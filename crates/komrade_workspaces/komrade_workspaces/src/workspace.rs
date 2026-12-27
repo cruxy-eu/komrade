@@ -1,4 +1,4 @@
-//! What the hub of a factory keeps of a workspace.
+//! What the hub of a project keeps of a workspace.
 
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
@@ -17,11 +17,11 @@ use crate::workspaces::End;
 pub struct Workspace {
     /// When its removal was asked for, and what is to be cleaned up before it is gone.
     pub metadata: ObjectMeta,
-    /// Its identity: its factory, its folders and its name. It never changes, and is never used again.
+    /// Its identity: its project, its folders and its name. It never changes, and is never used again.
     pub address: WorkspaceAddress,
     /// The machine it is bound to, for good.
     pub machine: MachineName,
-    /// Where it is on that machine, below the directory of its factory there.
+    /// Where it is on that machine, below the directory of its project there.
     pub directory: WorkspaceDir,
     /// What it is called in a list. It starts as its prompt, shortened, or as its name.
     pub title: String,
@@ -29,7 +29,7 @@ pub struct Workspace {
     pub prompt: Option<String>,
     /// What it asked for. [`machine`](Self::machine) is what it got.
     pub placement: Placement,
-    /// The workspace it was started from, in the same factory. None once that one is removed.
+    /// The workspace it was started from, in the same project. None once that one is removed.
     pub parent: Option<WorkspaceAddress>,
     /// What its first session is started with, when it asks for one.
     pub first_session: Option<FirstSession>,
@@ -86,10 +86,10 @@ impl Workspace {
         metadata
     }
 
-    /// Where its worktrees are on a machine on which its factory is at `factory`: its directory itself, and one in
+    /// Where its worktrees are on a machine on which its project is at `project`: its directory itself, and one in
     /// it for each repository when it has several.
-    pub fn worktrees(&self, factory: &Path) -> Vec<PathBuf> {
-        let directory = self.directory.below(factory);
+    pub fn worktrees(&self, project: &Path) -> Vec<PathBuf> {
+        let directory = self.directory.below(project);
         if !self.has_directory_above() {
             return vec![directory];
         }
@@ -147,17 +147,17 @@ pub struct WorkspaceRepository {
     pub base: Option<BranchName>,
 }
 
-/// The directory of a workspace, from the directory of its factory: `0.19/feat_authz`.
+/// The directory of a workspace, from the directory of its project: `0.19/feat_authz`.
 ///
 /// It is kept, because an adopted worktree stays where it is, and its name need not be the one of its directory.
-/// It is empty for a workspace that is the directory of its factory itself.
+/// It is empty for a workspace that is the directory of its project itself.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct WorkspaceDir(PathBuf);
 
 /// What can be wrong with a [`WorkspaceDir`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum WorkspaceDirError {
-    #[error("the directory of a workspace is below the one of its factory: `{text}`")]
+    #[error("the directory of a workspace is below the one of its project: `{text}`")]
     NotBelow { text: String },
 }
 
@@ -189,13 +189,13 @@ impl WorkspaceDir {
         &self.0
     }
 
-    /// Where it is on a machine on which its factory is at `factory`.
-    pub fn below(&self, factory: &Path) -> PathBuf {
+    /// Where it is on a machine on which its project is at `project`.
+    pub fn below(&self, project: &Path) -> PathBuf {
         // Joining nothing would add a slash at the end.
         if self.0.as_os_str().is_empty() {
-            factory.to_path_buf()
+            project.to_path_buf()
         } else {
-            factory.join(&self.0)
+            project.join(&self.0)
         }
     }
 }
@@ -211,7 +211,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_directory_of_a_workspace_is_below_the_one_of_its_factory() {
+    fn the_directory_of_a_workspace_is_below_the_one_of_its_project() {
         let authz = WorkspaceDir::new(Path::new("0.19/feat_authz")).expect("a directory");
         let itself = WorkspaceDir::new(Path::new("")).expect("a directory");
 

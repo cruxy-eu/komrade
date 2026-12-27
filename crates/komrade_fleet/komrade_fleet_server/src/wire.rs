@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 
 use komrade_control_server::Reply;
 use komrade_fleet::{
-    self as fleet, FactoryChange, FactoryDir, FactoryError, Fleet, MeshState, Request,
+    self as fleet, Fleet, MeshState, ProjectChange, ProjectDir, ProjectError, Request,
 };
 use komrade_fleet_api::{
-    self as api, AddMachine, ChangeFactory, ChangePolling, DeclareFactory, Directory,
-    FleetOperation, ListMachines, PairMachine, RemoveFactory, RemoveMachine,
+    self as api, AddMachine, ChangePolling, ChangeProject, DeclareProject, Directory,
+    FleetOperation, ListMachines, PairMachine, RemoveMachine, RemoveProject,
 };
 use komrade_kernel::MachineName;
 
@@ -53,7 +53,7 @@ pub(crate) fn asked(operation: FleetOperation) -> Result<Asked, Reply> {
                 change,
             ))));
         }
-        FleetOperation::DeclareFactory(DeclareFactory {
+        FleetOperation::DeclareProject(DeclareProject {
             name,
             aliases,
             repositories,
@@ -61,45 +61,45 @@ pub(crate) fn asked(operation: FleetOperation) -> Result<Asked, Reply> {
             codes,
             hub,
             directory,
-        }) => Request::DeclareFactory {
+        }) => Request::DeclareProject {
             name,
             aliases: aliases.into_iter().collect(),
             repositories: repositories.into_iter().collect(),
             default_repositories: default_repositories.into_iter().collect(),
             codes,
             hub,
-            directory: factory_dir(directory).map_err(|(directory, reason)| {
-                Reply::of::<DeclareFactory>(Err(api::DeclareFactoryError::DirectoryUnusable {
+            directory: project_dir(directory).map_err(|(directory, reason)| {
+                Reply::of::<DeclareProject>(Err(api::DeclareProjectError::DirectoryUnusable {
                     directory,
                     reason,
                 }))
             })?,
         },
-        FleetOperation::ChangeFactory(ChangeFactory {
-            factory,
+        FleetOperation::ChangeProject(ChangeProject {
+            project,
             aliases,
             repositories,
             default_repositories,
             codes,
             directory,
-        }) => Request::ChangeFactory {
-            factory,
-            change: FactoryChange {
+        }) => Request::ChangeProject {
+            project,
+            change: ProjectChange {
                 aliases: aliases.map(|aliases| aliases.into_iter().collect()),
                 repositories: repositories.map(|repositories| repositories.into_iter().collect()),
                 default_repositories: default_repositories
                     .map(|repositories| repositories.into_iter().collect()),
                 codes,
-                directory: factory_dir(directory).map_err(|(directory, reason)| {
-                    Reply::of::<ChangeFactory>(Err(api::ChangeFactoryError::DirectoryUnusable {
+                directory: project_dir(directory).map_err(|(directory, reason)| {
+                    Reply::of::<ChangeProject>(Err(api::ChangeProjectError::DirectoryUnusable {
                         directory,
                         reason,
                     }))
                 })?,
             },
         },
-        FleetOperation::RemoveFactory(RemoveFactory { factory }) => {
-            Request::RemoveFactory { factory }
+        FleetOperation::RemoveProject(RemoveProject { project }) => {
+            Request::RemoveProject { project }
         }
     }))
 }
@@ -114,17 +114,17 @@ fn polling_change(change: api::PollingChange) -> fleet::PollingChange {
 }
 
 /// The directory that `path` is, or `path` again with why it is none.
-fn factory_dir(path: Option<PathBuf>) -> Result<Option<FactoryDir>, (PathBuf, String)> {
+fn project_dir(path: Option<PathBuf>) -> Result<Option<ProjectDir>, (PathBuf, String)> {
     let Some(path) = path else {
         return Ok(None);
     };
-    match FactoryDir::new(&path.to_string_lossy()) {
+    match ProjectDir::new(&path.to_string_lossy()) {
         Ok(directory) => Ok(Some(directory)),
         Err(error) => Err((path, error.to_string())),
     }
 }
 
-/// The live state: the directory of `fleet`, each factory with the repositories of the clones found for it, and how
+/// The live state: the directory of `fleet`, each project with the repositories of the clones found for it, and how
 /// this machine stands on the mesh.
 pub(crate) fn directory(fleet: &Fleet, mesh: &MeshState) -> Directory {
     let directory = fleet.directory();
@@ -136,151 +136,151 @@ pub(crate) fn directory(fleet: &Fleet, mesh: &MeshState) -> Directory {
                 name: machine.name().clone(),
             })
             .collect(),
-        factories: directory
-            .factories()
-            .map(|declared| factory(fleet, declared))
+        projects: directory
+            .projects()
+            .map(|declared| project(fleet, declared))
             .collect(),
         mesh: self::mesh(mesh),
     }
 }
 
-/// `factory` as `fleet` has it now.
-pub(crate) fn factory(fleet: &Fleet, factory: &fleet::Factory) -> api::Factory {
-    api::Factory {
-        name: factory.name().clone(),
-        aliases: factory.aliases().iter().cloned().collect(),
-        repositories: fleet.repositories_of(factory).into_iter().collect(),
-        default_repositories: factory
+/// `project` as `fleet` has it now.
+pub(crate) fn project(fleet: &Fleet, project: &fleet::Project) -> api::Project {
+    api::Project {
+        name: project.name().clone(),
+        aliases: project.aliases().iter().cloned().collect(),
+        repositories: fleet.repositories_of(project).into_iter().collect(),
+        default_repositories: project
             .default_repositories()
             .iter()
             .map(|named| named.repository().clone())
             .collect(),
-        codes: factory.codes().clone(),
-        hub: factory.hub().clone(),
+        codes: project.codes().clone(),
+        hub: project.hub().clone(),
         directory: fleet
             .directory()
-            .directory_of(factory.name())
-            .map(FactoryDir::as_path)
+            .directory_of(project.name())
+            .map(ProjectDir::as_path)
             .map(Path::to_path_buf),
     }
 }
 
-pub(crate) fn declare_error(error: fleet::DeclareFactoryError) -> api::DeclareFactoryError {
+pub(crate) fn declare_error(error: fleet::DeclareProjectError) -> api::DeclareProjectError {
     match error {
-        fleet::DeclareFactoryError::NameTaken { name, factory } => {
-            api::DeclareFactoryError::NameTaken { name, factory }
+        fleet::DeclareProjectError::NameTaken { name, project } => {
+            api::DeclareProjectError::NameTaken { name, project }
         }
-        fleet::DeclareFactoryError::UnknownHub { hub } => {
-            api::DeclareFactoryError::UnknownHub { hub }
+        fleet::DeclareProjectError::UnknownHub { hub } => {
+            api::DeclareProjectError::UnknownHub { hub }
         }
-        fleet::DeclareFactoryError::CodeTaken {
+        fleet::DeclareProjectError::CodeTaken {
             code,
             repository,
-            factory,
-        } => api::DeclareFactoryError::CodeTaken {
+            project,
+        } => api::DeclareProjectError::CodeTaken {
             code,
             repository: *repository,
-            factory,
+            project,
         },
-        fleet::DeclareFactoryError::CodedElsewhere {
+        fleet::DeclareProjectError::CodedElsewhere {
             repository,
             code,
-            factory,
-        } => api::DeclareFactoryError::CodedElsewhere {
+            project,
+        } => api::DeclareProjectError::CodedElsewhere {
             repository: *repository,
             code,
-            factory,
+            project,
         },
-        fleet::DeclareFactoryError::DirectoryTaken { directory, factory } => {
-            api::DeclareFactoryError::DirectoryTaken {
+        fleet::DeclareProjectError::DirectoryTaken { directory, project } => {
+            api::DeclareProjectError::DirectoryTaken {
                 directory: directory.as_path().to_path_buf(),
-                factory,
+                project,
             }
         }
-        fleet::DeclareFactoryError::DirectoryUnusable { directory, reason } => {
-            api::DeclareFactoryError::DirectoryUnusable {
+        fleet::DeclareProjectError::DirectoryUnusable { directory, reason } => {
+            api::DeclareProjectError::DirectoryUnusable {
                 directory: directory.as_path().to_path_buf(),
                 reason,
             }
         }
-        fleet::DeclareFactoryError::NotKept { error } => api::DeclareFactoryError::NotKept {
+        fleet::DeclareProjectError::NotKept { error } => api::DeclareProjectError::NotKept {
             reason: error.reason,
         },
-        fleet::DeclareFactoryError::Invalid {
-            error: FactoryError::AliasIsName { .. },
-        } => api::DeclareFactoryError::AliasIsName,
+        fleet::DeclareProjectError::Invalid {
+            error: ProjectError::AliasIsName { .. },
+        } => api::DeclareProjectError::AliasIsName,
     }
 }
 
-pub(crate) fn change_error(error: fleet::ChangeFactoryError) -> api::ChangeFactoryError {
+pub(crate) fn change_error(error: fleet::ChangeProjectError) -> api::ChangeProjectError {
     match error {
-        fleet::ChangeFactoryError::UnknownFactory { name } => {
-            api::ChangeFactoryError::UnknownFactory { name }
+        fleet::ChangeProjectError::UnknownProject { name } => {
+            api::ChangeProjectError::UnknownProject { name }
         }
-        fleet::ChangeFactoryError::NameTaken { name, factory } => {
-            api::ChangeFactoryError::NameTaken { name, factory }
+        fleet::ChangeProjectError::NameTaken { name, project } => {
+            api::ChangeProjectError::NameTaken { name, project }
         }
-        fleet::ChangeFactoryError::CodeTaken {
+        fleet::ChangeProjectError::CodeTaken {
             code,
             repository,
-            factory,
-        } => api::ChangeFactoryError::CodeTaken {
+            project,
+        } => api::ChangeProjectError::CodeTaken {
             code,
             repository: *repository,
-            factory,
+            project,
         },
-        fleet::ChangeFactoryError::CodedElsewhere {
+        fleet::ChangeProjectError::CodedElsewhere {
             repository,
             code,
-            factory,
-        } => api::ChangeFactoryError::CodedElsewhere {
+            project,
+        } => api::ChangeProjectError::CodedElsewhere {
             repository: *repository,
             code,
-            factory,
+            project,
         },
-        fleet::ChangeFactoryError::NoCode { repository } => api::ChangeFactoryError::NoCode {
+        fleet::ChangeProjectError::NoCode { repository } => api::ChangeProjectError::NoCode {
             repository: *repository,
         },
-        fleet::ChangeFactoryError::DirectoryTaken { directory, factory } => {
-            api::ChangeFactoryError::DirectoryTaken {
+        fleet::ChangeProjectError::DirectoryTaken { directory, project } => {
+            api::ChangeProjectError::DirectoryTaken {
                 directory: directory.as_path().to_path_buf(),
-                factory,
+                project,
             }
         }
-        fleet::ChangeFactoryError::DirectoryUnusable { directory, reason } => {
-            api::ChangeFactoryError::DirectoryUnusable {
+        fleet::ChangeProjectError::DirectoryUnusable { directory, reason } => {
+            api::ChangeProjectError::DirectoryUnusable {
                 directory: directory.as_path().to_path_buf(),
                 reason,
             }
         }
-        fleet::ChangeFactoryError::NotKept { error } => api::ChangeFactoryError::NotKept {
+        fleet::ChangeProjectError::NotKept { error } => api::ChangeProjectError::NotKept {
             reason: error.reason,
         },
-        fleet::ChangeFactoryError::Invalid {
-            error: FactoryError::AliasIsName { .. },
-        } => api::ChangeFactoryError::AliasIsName,
+        fleet::ChangeProjectError::Invalid {
+            error: ProjectError::AliasIsName { .. },
+        } => api::ChangeProjectError::AliasIsName,
     }
 }
 
-pub(crate) fn remove_error(error: fleet::RemoveFactoryError) -> api::RemoveFactoryError {
+pub(crate) fn remove_error(error: fleet::RemoveProjectError) -> api::RemoveProjectError {
     match error {
-        fleet::RemoveFactoryError::UnknownFactory { name } => {
-            api::RemoveFactoryError::UnknownFactory { name }
+        fleet::RemoveProjectError::UnknownProject { name } => {
+            api::RemoveProjectError::UnknownProject { name }
         }
-        fleet::RemoveFactoryError::HasWorkspaces {
-            factory,
+        fleet::RemoveProjectError::HasWorkspaces {
+            project,
             workspaces,
-        } => api::RemoveFactoryError::HasWorkspaces {
-            factory,
+        } => api::RemoveProjectError::HasWorkspaces {
+            project,
             workspaces: workspaces.into_iter().collect(),
         },
-        fleet::RemoveFactoryError::WorkspacesNotKnown { factory, error } => {
-            api::RemoveFactoryError::WorkspacesNotKnown {
-                factory,
+        fleet::RemoveProjectError::WorkspacesNotKnown { project, error } => {
+            api::RemoveProjectError::WorkspacesNotKnown {
+                project,
                 reason: error.reason,
             }
         }
-        fleet::RemoveFactoryError::NotKept { error } => api::RemoveFactoryError::NotKept {
+        fleet::RemoveProjectError::NotKept { error } => api::RemoveProjectError::NotKept {
             reason: error.reason,
         },
     }

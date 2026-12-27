@@ -19,7 +19,7 @@
 //! command = "npm run dev"
 //!
 //! [[start.repositories]]
-//! factory = "platform"
+//! project = "platform"
 //! folders = ["0.19"]
 //! take = ["github.com/acme/gizmos"]
 //! ```
@@ -34,7 +34,7 @@ use komrade_hq_change::{ChangeOptions, CodeZoom, DiffScope, FileTree};
 use komrade_hq_inbox::{ChangedIn, DisplayOptions, Show};
 use komrade_hq_shell::UnreadCounts;
 use komrade_hq_start::{FirstSession, StartPreferences, WorkPlace};
-use komrade_kernel::{FactoryName, FolderName, Repository};
+use komrade_kernel::{FolderName, ProjectName, Repository};
 use serde::{Deserialize, Serialize};
 
 /// The version of the file that this build writes.
@@ -198,7 +198,7 @@ struct KeptStart {
 /// The repositories that a new workspace takes in one place.
 #[derive(Serialize, Deserialize)]
 struct KeptRepositories {
-    factory: FactoryName,
+    project: ProjectName,
     #[serde(default)]
     folders: Vec<FolderName>,
     take: BTreeSet<Repository>,
@@ -208,7 +208,7 @@ impl From<KeptStart> for StartPreferences {
     fn from(kept: KeptStart) -> Self {
         let repositories = kept.repositories.into_iter().map(|it| {
             let place = WorkPlace {
-                factory: it.factory,
+                project: it.project,
                 folders: it.folders,
             };
             (place, it.take)
@@ -237,7 +237,7 @@ impl From<&StartPreferences> for KeptStart {
             command: preferences.command.clone(),
             repositories: repositories
                 .map(|(place, take)| KeptRepositories {
-                    factory: place.factory.clone(),
+                    project: place.project.clone(),
                     folders: place.folders.clone(),
                     take: take.clone(),
                 })
@@ -318,7 +318,7 @@ mod tests {
                 command: "npm run dev".to_owned(),
                 repositories: [(
                     WorkPlace {
-                        factory: "platform".parse().unwrap(),
+                        project: "platform".parse().unwrap(),
                         folders: vec!["0.19".parse().unwrap()],
                     },
                     ["example.com/acme/gizmos".parse().unwrap()].into(),
@@ -342,7 +342,7 @@ mod tests {
             "version = 2\n\n[display]\nchanged_in = \"last-month\"\nunread_counts = \"here\"\nshow = \"with-pull-request\"\n\n\
              [change]\nfile_tree = \"hidden\"\nfiles = \"all-files\"\nzoom = 125\n\n\
              [start]\nfirst_session = \"none\"\ncommand = \"npm run dev\"\n\n\
-             [[start.repositories]]\nfactory = \"platform\"\nfolders = [\"0.19\"]\n\
+             [[start.repositories]]\nproject = \"platform\"\nfolders = [\"0.19\"]\n\
              take = [\"example.com/acme/gizmos\"]\n"
         );
         assert_eq!(Settings::read(&text).unwrap(), settings);

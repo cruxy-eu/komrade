@@ -7,8 +7,8 @@
 
 use std::collections::BTreeSet;
 
-use komrade_fleet::{DirectoryStore, Factory, FactoryDir, FleetDirectory};
-use komrade_kernel::{FactoryName, MachineName, NamedRepository, RepositoryCode};
+use komrade_fleet::{DirectoryStore, FleetDirectory, Project, ProjectDir};
+use komrade_kernel::{MachineName, NamedRepository, ProjectName, RepositoryCode};
 
 /// A store to check, made empty for each part of the check.
 pub trait StoreUnderTest {
@@ -31,17 +31,17 @@ fn machine(name: &str) -> MachineName {
     MachineName::new(name).expect("a machine name")
 }
 
-fn name(text: &str) -> FactoryName {
-    FactoryName::new(text).expect("a factory name")
+fn name(text: &str) -> ProjectName {
+    ProjectName::new(text).expect("a project name")
 }
 
 fn repository(text: &str) -> NamedRepository {
     text.parse().expect("a repository")
 }
 
-/// The directory of `laptop`, with the factories `komrade`, known as `kp` too, on two repositories and with a
+/// The directory of `laptop`, with the projects `komrade`, known as `kp` too, on two repositories and with a
 /// directory, `gmq`, and `empty`, with neither. The default set of `komrade` is one of its two.
-/// The first repository of each has the name of its factory as its code.
+/// The first repository of each has the name of its project as its code.
 fn directory() -> FleetDirectory {
     let mut directory = FleetDirectory::new(machine("laptop"));
     for (called, aliases, repositories, default_repositories, held) in [
@@ -64,15 +64,15 @@ fn directory() -> FleetDirectory {
         ),
         ("empty", vec![], vec![], vec![], None),
     ] {
-        let factory = Factory::new(
+        let project = Project::new(
             name(called),
             aliases.into_iter().map(name).collect::<BTreeSet<_>>(),
             repositories.into_iter().map(repository).collect(),
             machine("laptop"),
         )
-        .expect("a factory")
+        .expect("a project")
         .with_default_repositories(default_repositories.into_iter().map(repository).collect());
-        let coded = factory.repositories().iter().next();
+        let coded = project.repositories().iter().next();
         let codes = coded
             .map(|named| {
                 (
@@ -82,9 +82,9 @@ fn directory() -> FleetDirectory {
             })
             .into_iter()
             .collect();
-        let factory = factory.with_codes(codes);
-        let held = held.map(|text| FactoryDir::new(text).expect("a directory"));
-        directory.declare(factory, held).expect("declared");
+        let project = project.with_codes(codes);
+        let held = held.map(|text| ProjectDir::new(text).expect("a directory"));
+        directory.declare(project, held).expect("declared");
     }
     directory
 }

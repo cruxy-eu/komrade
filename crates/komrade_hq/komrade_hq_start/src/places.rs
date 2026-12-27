@@ -1,14 +1,14 @@
-//! Where a workspace can be made: the factories of the fleet, with their repositories and the folders they have.
+//! Where a workspace can be made: the projects of the fleet, with their repositories and the folders they have.
 
 use std::collections::BTreeSet;
 
 use komrade_fleet_api::Directory;
-use komrade_kernel::{FactoryName, FolderName, Repository};
+use komrade_kernel::{FolderName, ProjectName, Repository};
 use komrade_workspaces_api::{Contents, Tree};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FactoryPlace {
-    pub name: FactoryName,
+pub struct ProjectPlace {
+    pub name: ProjectName,
     pub repositories: Vec<Repository>,
     /// Those of them that a new workspace takes when I choose none. All of them when there are none here.
     pub default_repositories: Vec<Repository>,
@@ -16,35 +16,35 @@ pub struct FactoryPlace {
     pub folders: BTreeSet<Vec<FolderName>>,
 }
 
-/// Every factory, by name.
+/// Every project, by name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Places {
-    pub factories: Vec<FactoryPlace>,
+    pub projects: Vec<ProjectPlace>,
 }
 
 impl Places {
-    /// What the fleet and the workspaces say of the factories.
+    /// What the fleet and the workspaces say of the projects.
     pub fn of(fleet: Directory, tree: &Tree) -> Self {
-        let folders_of = |name: &FactoryName| {
+        let folders_of = |name: &ProjectName| {
             let mut folders = BTreeSet::new();
-            if let Some(factory) = tree.factories.iter().find(|it| it.name == *name) {
-                collect(&factory.contents, &mut Vec::new(), &mut folders);
+            if let Some(project) = tree.projects.iter().find(|it| it.name == *name) {
+                collect(&project.contents, &mut Vec::new(), &mut folders);
             }
             folders
         };
-        let factories = fleet.factories.into_iter().map(|factory| FactoryPlace {
-            folders: folders_of(&factory.name),
-            name: factory.name,
-            repositories: factory.repositories,
-            default_repositories: factory.default_repositories,
+        let projects = fleet.projects.into_iter().map(|project| ProjectPlace {
+            folders: folders_of(&project.name),
+            name: project.name,
+            repositories: project.repositories,
+            default_repositories: project.default_repositories,
         });
         Self {
-            factories: factories.collect(),
+            projects: projects.collect(),
         }
     }
 
-    pub(crate) fn factory(&self, name: &FactoryName) -> Option<&FactoryPlace> {
-        self.factories.iter().find(|it| it.name == *name)
+    pub(crate) fn project(&self, name: &ProjectName) -> Option<&ProjectPlace> {
+        self.projects.iter().find(|it| it.name == *name)
     }
 }
 

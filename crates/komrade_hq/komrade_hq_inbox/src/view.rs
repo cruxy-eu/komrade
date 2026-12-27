@@ -40,7 +40,8 @@ pub struct InboxView {
     pub left_out: Option<LeftOut>,
     /// The search, while there is one.
     pub search: Option<SearchView>,
-    /// The groups that have something to list: the factories, then the projects, then the rest, each by its name.
+    /// The groups that have something to list: the projects, then the configured projects, then the rest, each by its
+    /// name.
     pub groups: Vec<GroupView>,
     /// Why no group is listed, when none is. That nothing needs me is also said over the selected item, which `Inbox`
     /// lists all the same.
@@ -97,7 +98,7 @@ pub struct GroupView {
     pub not_adopted: Option<NotAdoptedView>,
 }
 
-/// The line of a factory that its worktrees are behind that are not adopted. It is no tile: it is never selected.
+/// The line of a project that its worktrees are behind that are not adopted. It is no tile: it is never selected.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotAdoptedView {
     /// How many there are, or how many of them the search of the inbox finds.
@@ -151,7 +152,7 @@ pub struct HeadingView {
     pub folding: Option<Folding>,
     /// How many workspaces are under it, also while it is collapsed. A pull request with no workspace is none.
     pub count: usize,
-    /// Whether work can be started under it: it is of a factory.
+    /// Whether work can be started under it: it is of a project.
     pub starts_work: bool,
     /// The dot of a collapsed heading with something under it that needs me. Under an expanded one the tiles show their own.
     pub dot: Option<Dot>,
@@ -186,9 +187,9 @@ pub struct TileView {
 /// What a tile is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TileKind {
-    /// A workspace, or a worktree where there is no factory.
+    /// A workspace, or a worktree where there is no project.
     Workspace,
-    /// A worktree in a factory that nobody adopted, and in which something goes on.
+    /// A worktree in a project that nobody adopted, and in which something goes on.
     NotAdopted,
     /// One of those that is being adopted.
     Adopting,
@@ -398,7 +399,7 @@ pub(crate) fn groups(
             (*group, group_view)
         })
         .collect();
-    // A factory with no tile to list is there for its line, and one that holds nothing at all so that I can start there.
+    // A project with no tile to list is there for its line, and one that holds nothing at all so that I can start there.
     let shows_all = listing.filter == Filter::All && listing.words.is_empty();
     for group in &apart.inbox.groups {
         let line = lines.remove(group.id.as_str());

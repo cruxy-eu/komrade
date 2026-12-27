@@ -120,8 +120,8 @@ pub struct Row {
     /// there on [the inbox that counts a head](crate::CountedInbox) for a row that has something to read.
     #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
     pub state: Option<ReadState>,
-    /// `"not-adopted"` on a worktree that a factory has and that is no workspace of it. Missing on every other row, one
-    /// of a worktree in no factory among them, and from an older daemon. What this client does not know reads as missing.
+    /// `"not-adopted"` on a worktree that a project has and that is no workspace of it. Missing on every other row, one
+    /// of a worktree in no project among them, and from an older daemon. What this client does not know reads as missing.
     ///
     /// Its directory, which `adopt-worktree` takes, is in its [`Worktree`](Attachment::Worktree) attachment.
     #[serde(
@@ -142,11 +142,11 @@ pub struct Row {
     pub changed_at: Option<Timestamp>,
 }
 
-/// How the worktree of a row stands with the factory that it is in. With `serde`: `"not-adopted"`.
+/// How the worktree of a row stands with the project that it is in. With `serde`: `"not-adopted"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Adoption {
-    /// It is in the directory of a factory, and is no workspace: I may adopt it.
+    /// It is in the directory of a project, and is no workspace: I may adopt it.
     NotAdopted,
 }
 
@@ -247,7 +247,7 @@ pub enum Attachment {
     /// The pull request that merged the row's branch, on a row with a worktree and no open pull request alone.
     MergedPullRequest {
         number: u64,
-        /// The code of its repository, when a factory gives it one. No key when there is none.
+        /// The code of its repository, when a project gives it one. No key when there is none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         code: Option<RepositoryCode>,
         checkout: CheckoutAt,
@@ -259,7 +259,7 @@ pub enum Attachment {
     /// Only on a row with a worktree, and with neither of the two above.
     UnmergedPullRequest {
         number: u64,
-        /// The code of its repository, when a factory gives it one. No key when there is none.
+        /// The code of its repository, when a project gives it one. No key when there is none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         code: Option<RepositoryCode>,
         state: UnmergedState,
@@ -287,7 +287,7 @@ pub enum Attachment {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequest {
     pub number: u64,
-    /// The code of its repository, when a factory gives it one: `kp`, which makes it `kp#13`.
+    /// The code of its repository, when a project gives it one: `kp`, which makes it `kp#13`.
     /// Said on a row of the inbox alone. No key when there is none, or from an older daemon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<RepositoryCode>,
@@ -325,7 +325,7 @@ pub struct Checks {
 
 /// What one part of the inbox is now: a message of the live stream of review.
 ///
-/// With `serde`, its `change` key names it: `{ "change": "group-removed", "group": "project:acme/widgets" }`.
+/// With `serde`, its `change` key names it: `{ "change": "group-removed", "group": "project:widgets" }`.
 /// A change says the whole of its part, so one that repeats what a client holds changes nothing when it is applied.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "change", rename_all = "kebab-case")]

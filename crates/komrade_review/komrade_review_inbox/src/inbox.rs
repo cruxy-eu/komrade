@@ -28,7 +28,7 @@ pub struct Row {
     /// How I stand with the change of its branch, for the head that counts.
     /// `None` when the row names no branch, the change has no head to read, or no head counts.
     pub state: Option<ReadState>,
-    /// There for a worktree that a factory has and that is no workspace of it, and for no other row.
+    /// There for a worktree that a project has and that is no workspace of it, and for no other row.
     pub adoption: Option<Adoption>,
     /// Short words that are shown next to the title.
     pub badges: Vec<String>,
@@ -80,6 +80,7 @@ impl Inbox {
     ///   Which of them is below and which is stacked on it, their places say.
     /// - A change with a pull request that none of those rows names gets a row of a group of its own,
     ///   with its stack under it: in the first group, by name, that holds a row of its repository,
+    ///   one of a project of `[projects]` after every other,
     ///   and in a group named after its repository when there is none.
     ///   Of several such changes in one stack, the one nearest to the root gets the row.
     ///
@@ -505,7 +506,9 @@ impl Arranged<'_, '_> {
     fn list_the_changes_with_no_checkout(&self, groups: &mut BTreeMap<GroupId, Group>) {
         let mut homes: BTreeMap<Repository, GroupId> = BTreeMap::new();
         let mut listed: BTreeSet<ChangeId> = BTreeSet::new();
-        for group in groups.values() {
+        let mut in_order: Vec<&Group> = groups.values().collect();
+        in_order.sort_by_key(|group| group.id.is_of_configured_project());
+        for group in in_order {
             for change in with_the_rows_under(&group.rows).filter_map(named) {
                 homes
                     .entry(change.repository.clone())

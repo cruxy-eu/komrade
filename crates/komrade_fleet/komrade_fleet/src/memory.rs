@@ -1,4 +1,4 @@
-//! The stores of the fleet and the directories of its factories in memory: for tests, and for `komrade-dev`.
+//! The stores of the fleet and the directories of its projects in memory: for tests, and for `komrade-dev`.
 
 use std::collections::BTreeSet;
 use std::future::poll_fn;
@@ -6,19 +6,19 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Poll, Waker};
 use std::time::Duration;
 
-use komrade_kernel::{FactoryName, MachineName, WorkspaceAddress};
+use komrade_kernel::{MachineName, ProjectName, WorkspaceAddress};
 
 use crate::contracts::{
-    DirectoryStore, DirectoryStoreError, FactoryDirs, FactoryDirsError, FactoryWorkspaces,
-    FactoryWorkspacesError, FleetStores, FoundClone,
+    DirectoryStore, DirectoryStoreError, FleetStores, FoundClone, ProjectDirs, ProjectDirsError,
+    ProjectWorkspaces, ProjectWorkspacesError,
 };
 use crate::directory::FleetDirectory;
-use crate::factory_dir::FactoryDir;
 use crate::health::{Activity, DaemonHealth, Health, PollingChange};
 use crate::pairing::{
     AddMachineError, Invitation, ListMachinesError, MeshState, OffMesh, PairMachineError,
     PairedMachine, Pairing, PairingTicket, Reach, RemoveMachineError,
 };
+use crate::project_dir::ProjectDir;
 
 /// A [`DirectoryStore`] that keeps the directory in memory, for as long as it lives.
 #[derive(Debug, Default)]
@@ -128,12 +128,12 @@ impl FleetStores for MemoryFleetStores {
 
 /// Directories in memory: every one is there as soon as it is made, and holds the clones it is told of.
 #[derive(Debug, Default)]
-pub struct MemoryFactoryDirs {
+pub struct MemoryProjectDirs {
     clones: BTreeSet<FoundClone>,
-    refused: Option<FactoryDir>,
+    refused: Option<ProjectDir>,
 }
 
-impl MemoryFactoryDirs {
+impl MemoryProjectDirs {
     /// Directories that hold `clones`, each below the directories its path is below.
     pub fn holding(clones: impl IntoIterator<Item = FoundClone>) -> Self {
         Self {
@@ -144,7 +144,7 @@ impl MemoryFactoryDirs {
 
     /// The same directories, of which `directory` cannot be made.
     #[must_use]
-    pub fn refusing(self, directory: FactoryDir) -> Self {
+    pub fn refusing(self, directory: ProjectDir) -> Self {
         Self {
             refused: Some(directory),
             ..self
@@ -152,17 +152,17 @@ impl MemoryFactoryDirs {
     }
 }
 
-impl FactoryDirs for MemoryFactoryDirs {
-    async fn make(&self, directory: &FactoryDir) -> Result<FactoryDir, FactoryDirsError> {
+impl ProjectDirs for MemoryProjectDirs {
+    async fn make(&self, directory: &ProjectDir) -> Result<ProjectDir, ProjectDirsError> {
         if self.refused.as_ref() == Some(directory) {
-            return Err(FactoryDirsError {
+            return Err(ProjectDirsError {
                 reason: "the directory in memory was made to fail".into(),
             });
         }
         Ok(directory.clone())
     }
 
-    async fn clones_in(&self, directory: &FactoryDir) -> BTreeSet<FoundClone> {
+    async fn clones_in(&self, directory: &ProjectDir) -> BTreeSet<FoundClone> {
         self.clones
             .iter()
             .filter(|clone| directory.holds(&clone.path))
@@ -171,13 +171,13 @@ impl FactoryDirs for MemoryFactoryDirs {
     }
 }
 
-/// The workspaces of the factories in memory: none, until it is told of some.
+/// The workspaces of the projects in memory: none, until it is told of some.
 #[derive(Debug)]
-pub struct MemoryFactoryWorkspaces {
-    left: Mutex<Result<BTreeSet<WorkspaceAddress>, FactoryWorkspacesError>>,
+pub struct MemoryProjectWorkspaces {
+    left: Mutex<Result<BTreeSet<WorkspaceAddress>, ProjectWorkspacesError>>,
 }
 
-impl Default for MemoryFactoryWorkspaces {
+impl Default for MemoryProjectWorkspaces {
     fn default() -> Self {
         Self {
             left: Mutex::new(Ok(BTreeSet::new())),
@@ -185,26 +185,26 @@ impl Default for MemoryFactoryWorkspaces {
     }
 }
 
-impl MemoryFactoryWorkspaces {
-    /// From now on `left` are the workspaces of every factory, or they are not known.
-    pub fn state(&self, left: Result<BTreeSet<WorkspaceAddress>, FactoryWorkspacesError>) {
+impl MemoryProjectWorkspaces {
+    /// From now on `left` are the workspaces of every project, or they are not known.
+    pub fn state(&self, left: Result<BTreeSet<WorkspaceAddress>, ProjectWorkspacesError>) {
         *self.locked() = left;
     }
 
-    fn locked(&self) -> MutexGuard<'_, Result<BTreeSet<WorkspaceAddress>, FactoryWorkspacesError>> {
+    fn locked(&self) -> MutexGuard<'_, Result<BTreeSet<WorkspaceAddress>, ProjectWorkspacesError>> {
         self.left
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
-impl FactoryWorkspaces for MemoryFactoryWorkspaces {
+impl ProjectWorkspaces for MemoryProjectWorkspaces {
     async fn left_in(
         &self,
-        factory: &FactoryName,
-    ) -> Result<BTreeSet<WorkspaceAddress>, FactoryWorkspacesError> {
+        project: &ProjectName,
+    ) -> Result<BTreeSet<WorkspaceAddress>, ProjectWorkspacesError> {
         let mut left = self.locked().clone()?;
-        left.retain(|workspace| workspace.factory == *factory);
+        left.retain(|workspace| workspace.project == *project);
         Ok(left)
     }
 }

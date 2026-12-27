@@ -7,7 +7,7 @@ use komrade_kernel::{BranchName, RemoteUrl, WorkspaceAddress};
 
 use super::starting::{Making, StartWorkspaceError, name_in, not_within};
 use super::{
-    Answer, Consent, End, EndWorkspaceError, Ending, Factory, NotReady, Output, Request, RequestId,
+    Answer, Consent, End, EndWorkspaceError, Ending, NotReady, Output, Project, Request, RequestId,
     Step, Tried, Workspaces, not_ended, not_started,
 };
 use crate::contracts::{AtPath, BranchStart, IfOneFails, IfWorkIsLost, Taken, WorktreeToMake};
@@ -51,14 +51,14 @@ enum Resume {
 impl Workspaces {
     /// The workspaces of this machine that were cut off before this daemon started, and that it did not begin to finish
     /// or to end since: each is to be asked for with [`Request::Finish`], once. One is not listed any more from then
-    /// on, unless that request came to its turn when its factory was not searched, or could not be.
+    /// on, unless that request came to its turn when its project was not searched, or could not be.
     ///
-    /// Those of a factory are known once it was read, and its directory was searched after it was stated.
+    /// Those of a project are known once it was read, and its directory was searched after it was stated.
     /// One that cannot be finished stays [`Unfinished`]: the next daemon lists it again, and it can be ended.
     pub fn unfinished(&self) -> impl Iterator<Item = &Workspace> {
-        self.factories
+        self.projects
             .values()
-            .filter_map(|factory| factory.contents().ok())
+            .filter_map(|project| project.contents().ok())
             .flat_map(|(workspaces, _)| workspaces.values())
             .filter(|workspace| {
                 workspace.machine == self.this_machine
@@ -68,14 +68,14 @@ impl Workspaces {
     }
 
     pub(super) fn finish(&mut self, id: RequestId, address: WorkspaceAddress) -> Vec<Output> {
-        let factory = self.factories.get(&address.factory);
-        if factory.is_some_and(|factory| factory.contents().is_ok()) {
+        let project = self.projects.get(&address.project);
+        if project.is_some_and(|project| project.contents().is_ok()) {
             self.asked_about.insert(id, address.clone());
         } else {
             self.begun.remove(&address);
         }
-        let workspace = factory
-            .and_then(|factory| factory.loaded()?.get(&address))
+        let workspace = project
+            .and_then(|project| project.loaded()?.get(&address))
             .filter(|workspace| workspace.machine == self.this_machine)
             .cloned();
         match workspace {
@@ -125,12 +125,12 @@ impl Workspaces {
             Some(Unfinished::Ending { if_work_is_lost }) => if_work_is_lost,
             Some(Unfinished::Making) | None => IfWorkIsLost::Refuse,
         };
-        let factory = &workspace.address.factory;
-        let contents = self.factories.get(factory).map(Factory::contents);
+        let project = &workspace.address.project;
+        let contents = self.projects.get(project).map(Project::contents);
         // I may end it now, and nothing is tried by itself.
         if let Some(Err(NotReady::Unavailable { error })) = contents {
             return Err(EndWorkspaceError::Unavailable {
-                factory: factory.clone(),
+                project: project.clone(),
                 error,
             });
         }
@@ -144,19 +144,19 @@ impl Workspaces {
 
     /// What making the rest of `workspace` takes.
     fn resume(&self, workspace: &Workspace) -> Result<Resume, StartWorkspaceError> {
-        let name = &workspace.address.factory;
-        let (factory, _, _) = self.loaded_factory(name)?;
-        let of_factory = factory.stated.directory.as_deref().ok_or_else(|| {
+        let name = &workspace.address.project;
+        let (project, _, _) = self.loaded_project(name)?;
+        let of_project = project.stated.directory.as_deref().ok_or_else(|| {
             StartWorkspaceError::NoDirectory {
-                factory: name.clone(),
+                project: name.clone(),
             }
         })?;
-        let directory = workspace.directory.below(of_factory);
-        let within = directory.parent().unwrap_or(of_factory);
+        let directory = workspace.directory.below(of_project);
+        let within = directory.parent().unwrap_or(of_project);
         let mut missing = Vec::new();
         let mut clones = BTreeMap::new();
         for (path, touched) in workspace
-            .worktrees(of_factory)
+            .worktrees(of_project)
             .into_iter()
             .zip(&workspace.repositories)
         {
@@ -176,7 +176,7 @@ impl Workspaces {
                         if found.branch.as_ref() == Some(branch) =>
                     {
                         AtPath::HalfMade {
-                            within: of_factory.into(),
+                            within: of_project.into(),
                         }
                     }
                     WorktreeKind::HalfMade | WorktreeKind::HalfRemoved | WorktreeKind::Clone => {
@@ -198,11 +198,11 @@ impl Workspaces {
             let (clone, origin) = match self.clone_of(name, &touched.repository, within) {
                 Some((clone, origin)) => (clone.to_path_buf(), origin.clone()),
                 None => {
-                    let path = self.path_of_clone(name, of_factory, &touched.repository)?;
-                    let url = self.url_of(factory, &touched.repository);
+                    let path = self.path_of_clone(name, of_project, &touched.repository)?;
+                    let url = self.url_of(project, &touched.repository);
                     if clones.insert(path.clone(), url.clone()).is_some() {
                         return Err(StartWorkspaceError::SameDirectory {
-                            name: name_in(of_factory, &path).unwrap_or_default(),
+                            name: name_in(of_project, &path).unwrap_or_default(),
                         });
                     }
                     (path, url)

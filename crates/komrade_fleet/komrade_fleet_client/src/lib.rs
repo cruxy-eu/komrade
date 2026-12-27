@@ -5,13 +5,13 @@
 //!
 //! ```no_run
 //! use komrade_control_client::{ControlClient, ControlClientConfiguration};
-//! use komrade_fleet_client::{FleetClient, RemoveFactory};
+//! use komrade_fleet_client::{FleetClient, RemoveProject};
 //!
-//! # async fn remove(factory: komrade_fleet_client::FactoryName) {
+//! # async fn remove(project: komrade_fleet_client::ProjectName) {
 //! let configuration = ControlClientConfiguration::new("/run/user/1000/komrade/daemon.sock");
 //! let control = ControlClient::new(configuration).expect("a client");
 //! let fleet = FleetClient::new(control);
-//! match fleet.remove_factory(RemoveFactory { factory }).await {
+//! match fleet.remove_project(RemoveProject { project }).await {
 //!     Ok(Ok(removed)) => println!("removed {}", removed.name),
 //!     Ok(Err(refused)) => println!("{refused}"),
 //!     Err(unsent) => println!("{unsent}"),
@@ -29,14 +29,14 @@ use komrade_control_client::{
 };
 
 pub use komrade_fleet_api::{
-    Activity, AddMachine, AddMachineError, ChangeFactory, ChangeFactoryError, ChangePolling,
-    ChangePollingError, Daemon, DeclareFactory, DeclareFactoryError, Directory, DirectoryChange,
-    Factory, Fleet, Health, Invitation, ListMachines, ListMachinesError, ListedMachine, Machine,
-    Mesh, OffMesh, PairMachine, PairMachineError, PairedMachine, PairingTicket, PollingChange,
-    Reach, RemoveFactory, RemoveFactoryError, RemoveMachine, RemoveMachineError, ThisDaemon,
+    Activity, AddMachine, AddMachineError, ChangePolling, ChangePollingError, ChangeProject,
+    ChangeProjectError, Daemon, DeclareProject, DeclareProjectError, Directory, DirectoryChange,
+    Fleet, Health, Invitation, ListMachines, ListMachinesError, ListedMachine, Machine, Mesh,
+    OffMesh, PairMachine, PairMachineError, PairedMachine, PairingTicket, PollingChange, Project,
+    Reach, RemoveMachine, RemoveMachineError, RemoveProject, RemoveProjectError, ThisDaemon,
 };
 pub use komrade_fleet_api::{
-    FactoryName, MachineName, NamedRepository, Repository, RepositoryCode,
+    MachineName, NamedRepository, ProjectName, Repository, RepositoryCode,
 };
 
 /// A client of the fleet, over a client of the control plane. A clone shares its connections.
@@ -70,39 +70,39 @@ impl FleetClient {
         directory.map_err(|error| (*error).clone())
     }
 
-    /// Declares a factory, with the daemon's machine as its hub.
+    /// Declares a project, with the daemon's machine as its hub.
     ///
     /// # Errors
     ///
     /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
-    pub async fn declare_factory(
+    pub async fn declare_project(
         &self,
-        declare: DeclareFactory,
-    ) -> Result<Result<Factory, DeclareFactoryError>, SendError> {
+        declare: DeclareProject,
+    ) -> Result<Result<Project, DeclareProjectError>, SendError> {
         self.send(declare).await
     }
 
-    /// Changes a factory.
+    /// Changes a project.
     ///
     /// # Errors
     ///
     /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
-    pub async fn change_factory(
+    pub async fn change_project(
         &self,
-        change: ChangeFactory,
-    ) -> Result<Result<Factory, ChangeFactoryError>, SendError> {
+        change: ChangeProject,
+    ) -> Result<Result<Project, ChangeProjectError>, SendError> {
         self.send(change).await
     }
 
-    /// Removes a factory.
+    /// Removes a project.
     ///
     /// # Errors
     ///
     /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
-    pub async fn remove_factory(
+    pub async fn remove_project(
         &self,
-        remove: RemoveFactory,
-    ) -> Result<Result<Factory, RemoveFactoryError>, SendError> {
+        remove: RemoveProject,
+    ) -> Result<Result<Project, RemoveProjectError>, SendError> {
         self.send(remove).await
     }
 

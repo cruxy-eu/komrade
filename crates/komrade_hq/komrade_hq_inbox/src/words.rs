@@ -110,7 +110,7 @@ pub fn under(under: &UnderView) -> String {
     format!("{how} {}", under.of)
 }
 
-/// The line of a factory that its worktrees are behind that are not adopted: `96 not adopted`, and
+/// The line of a project that its worktrees are behind that are not adopted: `96 not adopted`, and
 /// `96 not adopted · adopting 0.19/fix_retry…` while one of them is.
 pub fn not_adopted(line: &NotAdoptedView) -> String {
     let adopting = match line.adopting.as_slice() {

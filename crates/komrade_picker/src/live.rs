@@ -22,7 +22,7 @@ use crate::rows::{
 /// A live state of the daemon that the picker follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Followed {
-    /// The factories, with their aliases and their directories.
+    /// The projects, with their aliases and their directories.
     Fleet,
     /// The worktrees.
     Tree,
@@ -155,16 +155,16 @@ impl Live {
         .find_map(|refused| refused.as_deref())
     }
 
-    /// Which build directories there are to follow: those of each factory, and those of the worktrees in none.
+    /// Which build directories there are to follow: those of each project, and those of the worktrees in none.
     pub(crate) fn to_measure(&self) -> Vec<BuildDirectoriesIn> {
         let Some(tree) = &self.tree.state else {
             return Vec::new();
         };
-        let factories = tree.factories.iter();
-        let factories = factories.map(|factory| Some(factory.name.clone()));
-        factories
+        let projects = tree.projects.iter();
+        let projects = projects.map(|project| Some(project.name.clone()));
+        projects
             .chain([None])
-            .map(|factory| BuildDirectoriesIn { factory })
+            .map(|project| BuildDirectoriesIn { project })
             .collect()
     }
 
@@ -197,13 +197,13 @@ impl Live {
         let sessions: Vec<PickerSession> = sessions.into_iter().map(PickerSession::from).collect();
 
         let mut found = Vec::new();
-        let mut projects = self.factories();
-        for factory in self.tree.state.iter().flat_map(|tree| &tree.factories) {
-            worktrees_in(&factory.contents, &mut found);
+        let mut projects = self.projects();
+        for project in self.tree.state.iter().flat_map(|tree| &tree.projects) {
+            worktrees_in(&project.contents, &mut found);
         }
         for outside in self.tree.state.iter().flat_map(|tree| &tree.outside) {
             found.push((&outside.worktree, None));
-            if let Some(project) = &outside.project
+            if let Some(project) = &outside.configured_project
                 && !projects.iter().any(|held| held.path == project.directory)
             {
                 projects.push(PickerProject {
@@ -249,15 +249,15 @@ impl Live {
         })
     }
 
-    /// The factories with a directory on this machine: each groups its worktrees as a project does.
-    fn factories(&self) -> Vec<PickerProject> {
-        let factories = self.fleet.state.iter().flat_map(|fleet| &fleet.factories);
-        factories
-            .filter_map(|factory| {
+    /// The projects with a directory on this machine: each groups its worktrees.
+    fn projects(&self) -> Vec<PickerProject> {
+        let projects = self.fleet.state.iter().flat_map(|fleet| &fleet.projects);
+        projects
+            .filter_map(|project| {
                 Some(PickerProject {
-                    path: factory.directory.clone()?,
-                    name: factory.name.to_string(),
-                    aliases: factory.aliases.iter().map(ToString::to_string).collect(),
+                    path: project.directory.clone()?,
+                    name: project.name.to_string(),
+                    aliases: project.aliases.iter().map(ToString::to_string).collect(),
                 })
             })
             .collect()
@@ -436,8 +436,8 @@ pub(crate) mod tests {
     use komrade_review_api::{CheckoutAt, Group};
     use komrade_sessions_api::{Place, Session, StartedBy, TerminalState, Window};
     use komrade_workspaces_api::{
-        BuildDirectory, BuildSize, Discovered, FactoryStatus, FactoryTree, InProject,
-        OutsideWorktree,
+        BuildDirectory, BuildSize, Discovered, InConfiguredProject, OutsideWorktree, ProjectStatus,
+        ProjectTree,
     };
 
     use super::*;
@@ -490,15 +490,15 @@ pub(crate) mod tests {
         }
     }
 
-    /// A tree with these worktrees outside every factory, in the project `gmq`.
+    /// A tree with these worktrees outside every project, in the configured project `gmq`.
     pub(crate) fn outside(paths: &[&str]) -> Tree {
         Tree {
-            factories: Vec::new(),
+            projects: Vec::new(),
             outside: paths
                 .iter()
                 .map(|path| OutsideWorktree {
                     worktree: worktree(path),
-                    project: Some(InProject {
+                    configured_project: Some(InConfiguredProject {
                         name: "gmq".to_owned(),
                         aliases: vec!["g".to_owned()],
                         directory: "/git/gmq".into(),
@@ -580,7 +580,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn without_a_factory_the_worktrees_are_listed_under_their_project() {
+    fn without_a_project_the_worktrees_are_listed_under_their_configured_project() {
         let live = live(
             outside(&["/git/gmq/main", "/git/gmq/login"]),
             SessionList {
@@ -615,7 +615,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_factory_lists_its_folders_too_and_knows_which_worktrees_are_adopted() {
+    fn a_project_lists_its_folders_too_and_knows_which_worktrees_are_adopted() {
         let mut contents = Contents::default();
         let discovered = |path: &str| Discovered {
             worktree: worktree(path),
@@ -629,9 +629,9 @@ pub(crate) mod tests {
             contents: below,
         });
         let tree = Tree {
-            factories: vec![FactoryTree {
+            projects: vec![ProjectTree {
                 name: "kp".parse().unwrap(),
-                status: FactoryStatus::Ready,
+                status: ProjectStatus::Ready,
                 contents,
             }],
             ..Tree::default()
@@ -651,7 +651,7 @@ pub(crate) mod tests {
         let measured: Vec<Option<String>> = live
             .to_measure()
             .into_iter()
-            .map(|of| of.factory.map(|name| name.to_string()))
+            .map(|of| of.project.map(|name| name.to_string()))
             .collect();
         assert_eq!(measured, [Some("kp".to_owned()), None]);
     }
@@ -731,7 +731,7 @@ pub(crate) mod tests {
             }],
         }));
         live.sizes(
-            BuildDirectoriesIn { factory: None },
+            BuildDirectoriesIn { project: None },
             snapshot(BuildSizes {
                 worktrees: vec![BuildSize {
                     path: "/git/gmq/login".into(),

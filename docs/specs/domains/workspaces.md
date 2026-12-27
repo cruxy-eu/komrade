@@ -6,7 +6,7 @@ Every workspace belongs to one project, and every project to one factory.
 No name of a workspace names a machine.
 
 This document describes the district "Workspaces": factories, projects, repositories, workspaces, worktrees and their addresses.
-Until [step P1](../plan.md#p1-a-project-is-called-a-project) the code calls a project a factory, and until [step P2](../plan.md#p2-a-factory-has-projects) it has nothing above a project.
+Until [step P2](../plan.md#p2-a-factory-has-projects) the code has nothing above a project.
 Where things run, and which machine keeps what, is in [the fleet](fleet.md).
 Sessions, the agents in them and their status are a district of their own: [sessions](sessions.md).
 

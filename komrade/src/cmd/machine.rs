@@ -167,8 +167,8 @@ mod tests {
         ControlPlane as Served, ControlServer, ControlServerConfiguration,
     };
     use komrade_fleet::{
-        FactoryDir, MemoryDaemonHealth, MemoryFactoryDirs, MemoryFactoryWorkspaces,
-        MemoryFleetStores, MemoryPairing, MeshState,
+        MemoryDaemonHealth, MemoryFleetStores, MemoryPairing, MemoryProjectDirs,
+        MemoryProjectWorkspaces, MeshState, ProjectDir,
     };
     use komrade_fleet_client::PairedMachine;
     use komrade_fleet_server::{FleetContext, FleetServer};
@@ -180,14 +180,14 @@ mod tests {
     /// A daemon in memory, with `pairing`.
     struct Daemon {
         stores: MemoryFleetStores,
-        dirs: MemoryFactoryDirs,
+        dirs: MemoryProjectDirs,
         pairing: MemoryPairing,
         health: MemoryDaemonHealth,
     }
 
     impl FleetContext for Daemon {
         type Stores = MemoryFleetStores;
-        type Dirs = MemoryFactoryDirs;
+        type Dirs = MemoryProjectDirs;
         type Pairing = MemoryPairing;
         type Health = MemoryDaemonHealth;
 
@@ -195,7 +195,7 @@ mod tests {
             &self.stores
         }
 
-        fn dirs(&self) -> &MemoryFactoryDirs {
+        fn dirs(&self) -> &MemoryProjectDirs {
             &self.dirs
         }
 
@@ -207,8 +207,8 @@ mod tests {
             &self.health
         }
 
-        fn workspaces_root(&self) -> FactoryDir {
-            FactoryDir::new("/srv/factories").unwrap()
+        fn workspaces_root(&self) -> ProjectDir {
+            ProjectDir::new("/srv/projects").unwrap()
         }
 
         fn this_machine(&self) -> MachineName {
@@ -220,11 +220,11 @@ mod tests {
     fn listen(socket: &Path, pairing: MemoryPairing) -> ControlServer {
         let daemon = Daemon {
             stores: MemoryFleetStores::new(),
-            dirs: MemoryFactoryDirs::default(),
+            dirs: MemoryProjectDirs::default(),
             pairing,
             health: MemoryDaemonHealth::default(),
         };
-        let workspaces = MemoryFactoryWorkspaces::default();
+        let workspaces = MemoryProjectWorkspaces::default();
         let (fleet, _events) = FleetServer::start(daemon, workspaces, RunId::from_random_bits(1));
         let mut plane = Served::new(ControlServerConfiguration::default());
         plane.mount(fleet).unwrap();

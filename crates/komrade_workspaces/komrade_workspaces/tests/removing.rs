@@ -4,12 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
-use komrade_kernel::{Address, FactoryName, MachineName, SessionId, WorkspaceAddress};
+use komrade_kernel::{Address, MachineName, ProjectName, SessionId, WorkspaceAddress};
 use komrade_workspaces::{
     AdoptError, Answer, BranchNaming, CloneToRemove, Consent, End, EndWorkspaceError, FilesLeft,
     FindOutsideError, ForgetWorkspaceError, FoundCheckouts, FoundWorktree, HeadAt, HeldBack,
-    HubFactory, IfWorkIsLost, InProject, Input, KeptWorkspaces, LeftInError, MergedAt, Nested,
-    Occupant, Output, OutsideWorktree, Placement, ReadOccupantsError, ReadWorktreeError,
+    HubProject, IfWorkIsLost, InConfiguredProject, Input, KeptWorkspaces, LeftInError, MergedAt,
+    Nested, Occupant, Output, OutsideWorktree, Placement, ReadOccupantsError, ReadWorktreeError,
     RemoveCheckoutError, RemoveWorktreeError, Removed, Request, RequestId, TreeSearch,
     UnreadableWorkspace, VacateError, WhatToRemove, WorkAt, WorkToLose, Workspace, WorkspaceDir,
     WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
@@ -28,8 +28,8 @@ fn hears(hub: &mut Workspaces, input: Input) -> Vec<Output> {
     outputs
 }
 
-fn kp() -> FactoryName {
-    FactoryName::new("kp").expect("a factory name")
+fn kp() -> ProjectName {
+    ProjectName::new("kp").expect("a project name")
 }
 
 fn laptop() -> MachineName {
@@ -85,8 +85,8 @@ fn keeps(workspaces: Vec<Workspace>) -> KeptWorkspaces {
 }
 
 fn stated() -> Input {
-    Input::FactoriesStated {
-        factories: vec![HubFactory {
+    Input::ProjectsStated {
+        projects: vec![HubProject {
             name: kp(),
             aliases: BTreeSet::new(),
             directory: Some("/git/kp".into()),
@@ -103,7 +103,7 @@ fn hub(kept: KeptWorkspaces) -> Workspaces {
     hears(
         &mut hub,
         Input::Loaded {
-            factory: kp(),
+            project: kp(),
             loaded: Ok(kept),
         },
     );
@@ -429,7 +429,7 @@ fn what_is_asked_for_has_to_be_what_is_there() {
     );
     assert_eq!(
         *refused(&outside),
-        RemoveCheckoutError::NoFactory {
+        RemoveCheckoutError::NoProject {
             path: "/home/notes".into()
         }
     );
@@ -759,25 +759,25 @@ fn a_worktree_goes_only_when_those_that_lose_their_clone_with_it_are_named_and_n
     assert_eq!(worktrees[0].named, ["/git/kp/lib-fix".into()].into());
 }
 
-/// The factories `kp`, at `/git/kp`, and `docs`, at `/work`.
-fn two_factories() -> Input {
-    let Input::FactoriesStated { mut factories } = stated() else {
+/// The projects `kp`, at `/git/kp`, and `docs`, at `/work`.
+fn two_projects() -> Input {
+    let Input::ProjectsStated { mut projects } = stated() else {
         unreachable!("it states them");
     };
-    factories.push(HubFactory {
+    projects.push(HubProject {
         name: docs(),
         directory: Some("/work".into()),
-        ..factories[0].clone()
+        ..projects[0].clone()
     });
-    Input::FactoriesStated { factories }
+    Input::ProjectsStated { projects }
 }
 
-fn docs() -> FactoryName {
-    FactoryName::new("docs").expect("a factory name")
+fn docs() -> ProjectName {
+    ProjectName::new("docs").expect("a project name")
 }
 
 #[test]
-fn nothing_is_removed_while_the_workspaces_of_another_factory_are_not_known() {
+fn nothing_is_removed_while_the_workspaces_of_another_project_are_not_known() {
     let mut hub = hub(KeptWorkspaces::default());
     let ask = || remove("/git/kp/authz", WhatToRemove::Worktree, &[]);
     let read = || Input::WorkRead {
@@ -786,26 +786,26 @@ fn nothing_is_removed_while_the_workspaces_of_another_factory_are_not_known() {
     };
 
     hears(&mut hub, ask());
-    hears(&mut hub, two_factories());
+    hears(&mut hub, two_projects());
     let came_meanwhile = looks(&mut hub, read());
     let loading = hears(&mut hub, ask());
     let error = WorkspaceStoreError {
         reason: "the disk failed".into(),
     };
     let loaded = Input::Loaded {
-        factory: docs(),
+        project: docs(),
         loaded: Err(error),
     };
     hears(&mut hub, loaded);
     let unavailable = hears(&mut hub, ask());
 
-    let not_loaded = RemoveCheckoutError::NotLoaded { factory: docs() };
+    let not_loaded = RemoveCheckoutError::NotLoaded { project: docs() };
     assert_eq!(*refused(&came_meanwhile), not_loaded);
     assert_eq!(*refused(&loading), not_loaded);
     assert!(
         matches!(
             refused(&unavailable),
-            RemoveCheckoutError::Unavailable { factory, .. } if *factory == docs()
+            RemoveCheckoutError::Unavailable { project, .. } if *project == docs()
         ),
         "{unavailable:?}"
     );
@@ -815,10 +815,10 @@ fn nothing_is_removed_while_the_workspaces_of_another_factory_are_not_known() {
 fn a_workspace_is_known_by_where_it_really_is() {
     let of_docs = || {
         let mut hub = hub(KeptWorkspaces::default());
-        hears(&mut hub, two_factories());
+        hears(&mut hub, two_projects());
         let loaded = Ok(keeps(vec![workspace("docs/authz")]));
-        let factory = docs();
-        hears(&mut hub, Input::Loaded { factory, loaded });
+        let project = docs();
+        hears(&mut hub, Input::Loaded { project, loaded });
         hub
     };
     let read = |worktree: &str| Input::CloneRead {
@@ -936,9 +936,9 @@ fn a_record_that_cannot_be_read_blocks_its_own_workspace_alone() {
             RemoveCheckoutError::IsWorkspace { .. }
         ));
         assert_eq!(hub.discovered().count(), 0);
-        assert_eq!(hub.of_factory(&kp()).count(), 1);
+        assert_eq!(hub.of_project(&kp()).count(), 1);
         let tree = hub.tree();
-        let listed = &tree.factories[0].contents.unreadable;
+        let listed = &tree.projects[0].contents.unreadable;
         assert_eq!(listed[0].address, address);
         assert_eq!(
             listed[0].directory.as_deref(),
@@ -1015,13 +1015,13 @@ fn forgetting_drops_the_record_alone_and_its_name_stays_taken() {
 }
 
 #[test]
-fn an_adopted_clone_holds_its_factory_back_only_until_it_is_found() {
+fn an_adopted_clone_holds_its_project_back_only_until_it_is_found() {
     let mut reading = Workspaces::new(laptop(), BranchNaming::default());
     hears(&mut reading, stated());
     hears(
         &mut reading,
         Input::Loaded {
-            factory: kp(),
+            project: kp(),
             loaded: Ok(keeps(vec![workspace("kp/main")])),
         },
     );
@@ -1032,7 +1032,7 @@ fn an_adopted_clone_holds_its_factory_back_only_until_it_is_found() {
 
     assert_eq!(
         before_the_search,
-        Err(LeftInError::NotLoaded { factory: kp() })
+        Err(LeftInError::NotLoaded { project: kp() })
     );
     assert_eq!(reading.left_in(&kp()), Ok(BTreeSet::new()));
     assert_eq!(with_a_worktree.left_in(&kp()), Ok([at("kp/authz")].into()));
@@ -1078,28 +1078,28 @@ fn a_forgotten_clone_gets_its_name_again_and_no_other_directory_does() {
 }
 
 #[test]
-fn the_clones_of_a_removed_factory_are_forgotten_and_nothing_else_of_them_goes() {
+fn the_clones_of_a_removed_project_are_forgotten_and_nothing_else_of_them_goes() {
     let mut hub = hub(keeps(vec![workspace("kp/main")]));
 
-    let drops = hears(&mut hub, Input::FactoryRemoved { factory: kp() });
+    let drops = hears(&mut hub, Input::ProjectRemoved { project: kp() });
     let left: Vec<_> = hub.discovered().map(|it| it.worktree.path).collect();
-    hears(&mut hub, Input::FactoriesStated { factories: vec![] });
+    hears(&mut hub, Input::ProjectsStated { projects: vec![] });
     let declared_again = hears(&mut hub, stated());
-    let loads = hears(&mut hub, Input::Dropped { factory: kp() });
+    let loads = hears(&mut hub, Input::Dropped { project: kp() });
 
     assert_eq!(
         drops,
         [Output::Drop {
-            factory: kp(),
+            project: kp(),
             workspaces: [(at("kp/main"), "/git/kp/main".into())].into(),
         }]
     );
     assert!(left.contains(&"/git/kp/main".into()));
     assert!(
-        !declared_again.contains(&Output::Load { factory: kp() }),
+        !declared_again.contains(&Output::Load { project: kp() }),
         "the record may still be there: {declared_again:?}"
     );
-    assert_eq!(loads, [Output::Load { factory: kp() }]);
+    assert_eq!(loads, [Output::Load { project: kp() }]);
 }
 
 /// Whether `path` may go by itself with `others`, where no symbolic link leads anywhere.
@@ -1115,7 +1115,7 @@ fn may_go(hub: &Workspaces, path: &str, others: &[&str]) -> Result<(), HeldBack>
 }
 
 #[test]
-fn a_worktree_goes_by_itself_unless_a_workspace_or_a_factory_would_go_or_lose_its_clone() {
+fn a_worktree_goes_by_itself_unless_a_workspace_or_a_project_would_go_or_lose_its_clone() {
     let hub = hub(keeps(vec![workspace("kp/authz")]));
     let authz = || at("kp/authz");
 
@@ -1136,7 +1136,7 @@ fn a_worktree_goes_by_itself_unless_a_workspace_or_a_factory_would_go_or_lose_it
 }
 
 #[test]
-fn while_the_workspaces_of_a_factory_are_not_known_only_what_is_elsewhere_goes_by_itself() {
+fn while_the_workspaces_of_a_project_are_not_known_only_what_is_elsewhere_goes_by_itself() {
     let mut hub = Workspaces::new(laptop(), BranchNaming::default());
     hears(&mut hub, stated());
 
@@ -1147,20 +1147,20 @@ fn while_the_workspaces_of_a_factory_are_not_known_only_what_is_elsewhere_goes_b
     ] {
         assert!(matches!(
             may_go(&hub, path, others),
-            Err(HeldBack::NotKnown { factory, .. }) if factory == kp()
+            Err(HeldBack::NotKnown { project, .. }) if project == kp()
         ));
     }
     assert_eq!(
         may_go(&hub, "/git", &[]),
-        Err(HeldBack::HoldsFactory { factory: kp() })
+        Err(HeldBack::HoldsProject { project: kp() })
     );
 }
 
-/// `authz` of the repository `notes`, which is in the project `notes`, at `/git/notes`.
+/// `authz` of the repository `notes`, which is in the configured project `notes`, at `/git/notes`.
 fn outside() -> OutsideWorktree {
     OutsideWorktree {
         worktree: found("/git/notes/authz", WorktreeKind::Linked),
-        project: Some(InProject {
+        configured_project: Some(InConfiguredProject {
             name: "notes".into(),
             aliases: vec![],
             directory: "/git/notes".into(),
@@ -1168,14 +1168,14 @@ fn outside() -> OutsideWorktree {
     }
 }
 
-/// The hub of [`hub`], which also looks for what is in no factory, and found [`outside`] there.
+/// The hub of [`hub`], which also looks for what is in no project, and found [`outside`] there.
 fn hub_that_looks_outside() -> Workspaces {
     let mut hub = Workspaces::new(laptop(), BranchNaming::default()).looking_outside();
     let started = hears(&mut hub, stated());
     assert!(started.contains(&Output::SearchOutside));
     let loaded = Ok(KeptWorkspaces::default());
-    let factory = kp();
-    hears(&mut hub, Input::Loaded { factory, loaded });
+    let project = kp();
+    hears(&mut hub, Input::Loaded { project, loaded });
     hears(&mut hub, search_found());
     let found = Ok(vec![outside()]);
     hears(&mut hub, Input::OutsideFound { found });
@@ -1183,7 +1183,7 @@ fn hub_that_looks_outside() -> Workspaces {
 }
 
 #[test]
-fn a_worktree_in_no_factory_goes_after_the_same_checks_within_its_project() {
+fn a_worktree_in_no_project_goes_after_the_same_checks_within_its_configured_project() {
     let mut hub = hub_that_looks_outside();
     let path = "/git/notes/authz";
     let asks = || remove(path, WhatToRemove::Worktree, &[]);
@@ -1221,7 +1221,7 @@ fn a_worktree_in_no_factory_goes_after_the_same_checks_within_its_project() {
 }
 
 #[test]
-fn one_in_no_factory_that_is_not_known_is_looked_for_once() {
+fn one_in_no_project_that_is_not_known_is_looked_for_once() {
     let mut hub = hub_that_looks_outside();
     let ask = || remove("/git/notes/new", WhatToRemove::Worktree, &[]);
 
@@ -1246,33 +1246,33 @@ fn one_in_no_factory_that_is_not_known_is_looked_for_once() {
 
     assert_eq!(
         *refused(&not_there),
-        RemoveCheckoutError::NoFactory {
+        RemoveCheckoutError::NoProject {
             path: "/git/notes/new".into()
         }
     );
     assert_eq!(hub.outside().collect::<Vec<_>>(), [outside()], "as known");
 }
 
-/// The factories of [`stated`], and `notes` around [`outside`].
+/// The projects of [`stated`], and `notes` around [`outside`].
 fn stated_with_notes() -> Input {
-    let Input::FactoriesStated { mut factories } = stated() else {
-        panic!("not the factories");
+    let Input::ProjectsStated { mut projects } = stated() else {
+        panic!("not the projects");
     };
-    factories.push(HubFactory {
-        name: "notes".parse().expect("a factory name"),
+    projects.push(HubProject {
+        name: "notes".parse().expect("a project name"),
         directory: Some("/git/notes".into()),
-        ..factories[0].clone()
+        ..projects[0].clone()
     });
-    Input::FactoriesStated { factories }
+    Input::ProjectsStated { projects }
 }
 
 #[test]
-fn what_a_factory_got_around_it_is_listed_in_none_until_that_one_lists_it() {
+fn what_a_project_got_around_it_is_listed_in_none_until_that_one_lists_it() {
     let path = Path::new("/git/notes/authz");
     let is_in_none = |hub: &Workspaces| hub.outside().any(|it| it.worktree.path == path);
     let is_discovered = |hub: &Workspaces| hub.discovered().any(|it| it.worktree.path == path);
     let loads = || Input::Loaded {
-        factory: "notes".parse().expect("a factory name"),
+        project: "notes".parse().expect("a project name"),
         loaded: Ok(KeptWorkspaces::default()),
     };
     let finds = || Input::Found {
@@ -1286,7 +1286,7 @@ fn what_a_factory_got_around_it_is_listed_in_none_until_that_one_lists_it() {
         let mut hub = hub_that_looks_outside();
 
         hears(&mut hub, stated_with_notes());
-        assert!(is_in_none(&hub), "nothing says yet what is in the factory");
+        assert!(is_in_none(&hub), "nothing says yet what is in the project");
         hears(&mut hub, stated_with_notes());
         let [first, second] = answers;
         hears(&mut hub, first);
@@ -1299,7 +1299,7 @@ fn what_a_factory_got_around_it_is_listed_in_none_until_that_one_lists_it() {
 }
 
 #[test]
-fn what_was_in_a_factory_from_the_start_is_never_listed_in_none() {
+fn what_was_in_a_project_from_the_start_is_never_listed_in_none() {
     let mut hub = Workspaces::new(laptop(), BranchNaming::default()).looking_outside();
     hears(&mut hub, stated_with_notes());
 
@@ -1316,8 +1316,8 @@ fn a_tree_says_that_it_is_not_whole_until_the_first_search_of_everything_ended()
 
     hears(&mut hub, stated());
     let loaded = Ok(KeptWorkspaces::default());
-    let factory = kp();
-    hears(&mut hub, Input::Loaded { factory, loaded });
+    let project = kp();
+    hears(&mut hub, Input::Loaded { project, loaded });
     let found = Ok(vec![outside()]);
     hears(&mut hub, Input::OutsideFound { found });
     assert_eq!(hub.tree().search, TreeSearch::First);

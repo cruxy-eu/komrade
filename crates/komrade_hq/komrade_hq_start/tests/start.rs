@@ -6,11 +6,11 @@ use komrade_hq_start::{
     Question, SessionRuns, StartCommand, StartEvent, StartInput, StartPreferences, StartState,
     StartView, repeats,
 };
-use komrade_kernel::{BranchName, FactoryName, FolderName, WorkspaceAddress};
+use komrade_kernel::{BranchName, FolderName, ProjectName, WorkspaceAddress};
 use komrade_sessions_api::CommandLine;
 use komrade_workspaces_api::{Proposal, ProposeWorkspace, StartOn, StartWorkspace};
 
-fn factory(name: &str) -> FactoryName {
+fn project(name: &str) -> ProjectName {
     name.parse().unwrap()
 }
 
@@ -35,7 +35,7 @@ struct Window {
 }
 
 impl Window {
-    /// A window whose dialog is open, in the folder `0.19` of the factory `platform`.
+    /// A window whose dialog is open, in the folder `0.19` of the project `platform`.
     fn in_0_19() -> Self {
         let mut window = Self::default();
         window.open(Some("platform"), &["0.19"]);
@@ -44,7 +44,7 @@ impl Window {
 
     fn open(&mut self, at: Option<&str>, folders: &[&str]) {
         self.take(StartInput::Open {
-            factory: at.map(factory),
+            project: at.map(project),
             folders: folders.iter().map(|it| folder(it)).collect(),
         });
     }
@@ -170,7 +170,7 @@ fn it_opens_at_my_place_and_says_what_it_will_make_before_i_create() {
     let mut window = Window::in_0_19();
     assert_eq!(window.said(), [StartEvent::Opened]);
     let form = window.form();
-    assert_eq!(form.factory, "platform");
+    assert_eq!(form.project, "platform");
     assert_eq!(form.folder.as_deref(), Some("0.19"));
     assert_eq!(form.base, BaseView::Chosen("release/0.19".to_owned()));
     assert_eq!(form.field, Field::StartFrom);
@@ -190,7 +190,7 @@ fn it_sends_the_name_and_the_branch_that_i_saw_and_sends_them_once() {
     let mut window = Window::in_0_19();
     window.type_in(Field::StartFrom, "Partition metrics");
     let (_, start, session) = window.create();
-    assert_eq!(start.factory, factory("platform"));
+    assert_eq!(start.project, project("platform"));
     assert_eq!(start.folders, [folder("0.19")]);
     assert_eq!(start.prompt, "Partition metrics");
     assert_eq!(start.name, Some("partition-metrics".parse().unwrap()));
@@ -268,7 +268,7 @@ fn a_number_is_refused_with_what_the_input_takes() {
 fn without_proposals() -> StartState {
     let mut start = StartState::default();
     let mut inputs = vec![StartInput::Open {
-        factory: Some(factory("platform")),
+        project: Some(project("platform")),
         folders: Vec::new(),
     }];
     while let Some(input) = inputs.pop() {
@@ -494,7 +494,7 @@ fn asks_the_branches_again(start: &mut StartState) -> Option<(Question, u64)> {
 fn what_the_daemon_cannot_answer_is_asked_ever_later_and_what_it_refuses_never_again() {
     let mut start = StartState::default();
     let opened = start.handle(StartInput::Open {
-        factory: Some(factory("platform")),
+        project: Some(project("platform")),
         folders: Vec::new(),
     });
     let [
@@ -505,7 +505,7 @@ fn what_the_daemon_cannot_answer_is_asked_ever_later_and_what_it_refuses_never_a
         StartEvent::BranchesAsked { question, .. },
     ] = opened.as_slice()
     else {
-        panic!("it asks for the factories and the branches: {opened:?}");
+        panic!("it asks for the projects and the branches: {opened:?}");
     };
     let mut question = *question;
     start.handle(StartInput::Places {
@@ -528,7 +528,7 @@ fn what_the_daemon_cannot_answer_is_asked_ever_later_and_what_it_refuses_never_a
     }
     assert_eq!(waited, [0, 1, 2, 4, 8, 16, 32, 60, 60]);
 
-    let reason = "there is no factory `platform`".to_owned();
+    let reason = "there is no project `platform`".to_owned();
     let answer = Err(NoAnswer::Refused { reason });
     start.handle(StartInput::Branches { question, answer });
     for _ in 0..50 {
@@ -554,7 +554,7 @@ fn a_proposal_that_is_waited_for_does_not_hold_up_what_i_type() {
 fn nothing_is_created_before_it_is_known_which_branch_it_starts_from() {
     let mut start = StartState::default();
     let opened = start.handle(StartInput::Open {
-        factory: Some(factory("platform")),
+        project: Some(project("platform")),
         folders: vec![folder("0.19")],
     });
     let [
@@ -565,7 +565,7 @@ fn nothing_is_created_before_it_is_known_which_branch_it_starts_from() {
         StartEvent::BranchesAsked { question, list, .. },
     ] = opened.as_slice()
     else {
-        panic!("it asks for the factories and the branches: {opened:?}");
+        panic!("it asks for the projects and the branches: {opened:?}");
     };
     start.handle(StartInput::Places {
         question: *places,
@@ -618,14 +618,14 @@ fn the_dialog_says_what_a_new_branch_starts_from_in_each_repository() {
 }
 
 #[test]
-fn without_a_factory_it_says_what_one_is_and_how_i_make_one() {
+fn without_a_project_it_says_what_one_is_and_how_i_make_one() {
     let mut start = StartState::default();
     let opened = start.handle(StartInput::Open {
-        factory: None,
+        project: None,
         folders: Vec::new(),
     });
     let [StartEvent::Opened, StartEvent::PlacesAsked { question, .. }] = opened.as_slice() else {
-        panic!("it opens and asks for the factories: {opened:?}");
+        panic!("it opens and asks for the projects: {opened:?}");
     };
     assert_eq!(start.view(), Some(&StartView::Reading));
     let nothing = start.handle(StartInput::Places {
@@ -633,11 +633,11 @@ fn without_a_factory_it_says_what_one_is_and_how_i_make_one() {
         answer: Ok(Places::default()),
     });
     assert_eq!(nothing, []);
-    let Some(StartView::NoFactory(says)) = start.view() else {
-        panic!("it says that there is no factory: {:?}", start.view());
+    let Some(StartView::NoProject(says)) = start.view() else {
+        panic!("it says that there is no project: {:?}", start.view());
     };
     let command = says.command;
-    assert!(command.starts_with("komrade factory add "), "{command}");
+    assert!(command.starts_with("komrade project add "), "{command}");
     let copy = StartInput::Command(StartCommand::CopyCommand);
     let text = command.to_owned();
     assert_eq!(start.handle(copy), [StartEvent::Copied { text }]);
@@ -646,14 +646,14 @@ fn without_a_factory_it_says_what_one_is_and_how_i_make_one() {
 }
 
 #[test]
-fn a_daemon_that_does_not_answer_is_no_missing_factory() {
+fn a_daemon_that_does_not_answer_is_no_missing_project() {
     let mut start = StartState::default();
     let opened = start.handle(StartInput::Open {
-        factory: None,
+        project: None,
         folders: Vec::new(),
     });
     let Some(StartEvent::PlacesAsked { question, .. }) = opened.last() else {
-        panic!("it asks for the factories: {opened:?}");
+        panic!("it asks for the projects: {opened:?}");
     };
     start.handle(StartInput::Places {
         question: *question,
@@ -668,10 +668,10 @@ fn a_daemon_that_does_not_answer_is_no_missing_factory() {
 }
 
 #[test]
-fn at_a_factory_that_is_gone_it_opens_at_the_first_one() {
+fn at_a_project_that_is_gone_it_opens_at_the_first_one() {
     let mut window = Window::default();
     window.open(Some("sprockets"), &["0.19"]);
-    assert_eq!(window.form().factory, "gadgets");
+    assert_eq!(window.form().project, "gadgets");
     assert_eq!(window.form().folder, None);
 }
 
@@ -715,19 +715,19 @@ fn a_folder_that_is_not_there_is_made_by_typing_its_name() {
 }
 
 #[test]
-fn a_factory_is_found_by_the_name_of_a_repository_of_it() {
+fn a_project_is_found_by_the_name_of_a_repository_of_it() {
     let mut window = Window::default();
     window.open(Some("gadgets"), &[]);
     assert_eq!(window.repositories(), [""; 0], "there is one alone");
     window.run(StartCommand::ToggleMenu {
-        of: MenuOf::Factory,
+        of: MenuOf::Project,
     });
     window.run(StartCommand::Search {
         query: "widg".to_owned(),
     });
     assert_eq!(window.lines(), ["platform"]);
     window.press("enter");
-    assert_eq!(window.form().factory, "platform");
+    assert_eq!(window.form().project, "platform");
     assert_eq!(window.repositories(), ["gizmos", "widgets"]);
 }
 
@@ -818,15 +818,15 @@ fn the_repositories_that_i_took_are_remembered_for_that_folder_once_i_made_one_t
     assert_eq!(
         *window.start.preferences(),
         StartPreferences::default(),
-        "what the factory takes by itself is no choice of mine"
+        "what the project takes by itself is no choice of mine"
     );
 }
 
 #[test]
-fn it_starts_with_the_repositories_that_the_factory_takes_by_itself() {
+fn it_starts_with_the_repositories_that_the_project_takes_by_itself() {
     let mut start = StartState::default();
     let opened = start.handle(StartInput::Open {
-        factory: Some(factory("platform")),
+        project: Some(project("platform")),
         folders: Vec::new(),
     });
     let question = opened.iter().find_map(|event| match event {
@@ -834,11 +834,11 @@ fn it_starts_with_the_repositories_that_the_factory_takes_by_itself() {
         _ => None,
     });
     let mut places = fixtures::places();
-    for place in &mut places.factories {
+    for place in &mut places.projects {
         place.default_repositories = place.repositories.iter().take(1).cloned().collect();
     }
     start.handle(StartInput::Places {
-        question: question.expect("it asks for the factories"),
+        question: question.expect("it asks for the projects"),
         answer: Ok(places),
     });
     let taken: Vec<bool> = form(&start)
@@ -1090,7 +1090,7 @@ fn tab_goes_round_the_fields_and_escape_closes_the_list_before_the_dialog() {
         [
             Field::Session,
             Field::Advanced,
-            Field::Factory,
+            Field::Project,
             Field::Folder,
             Field::Repository { at: 0 },
             Field::Repository { at: 1 },

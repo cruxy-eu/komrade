@@ -247,7 +247,7 @@ impl Worktree {
     }
 }
 
-/// The row of a seeded worktree, in the group of its repository.
+/// The row of a seeded worktree, in the group of a configured project that is called after its repository.
 fn worktree_row(worktree: &Worktree) -> StatedRow {
     let change = worktree.change();
     let repository = &change.repository;
@@ -267,7 +267,7 @@ fn worktree_row(worktree: &Worktree) -> StatedRow {
     });
     StatedRow {
         group: Some(StatedGroup {
-            id: GroupId::new(&format!("project:{project}")),
+            id: GroupId::new(&format!("configured-project:{project}")),
             title: Some(project),
         }),
         parent: worktree.under.map(row_id),

@@ -1,6 +1,6 @@
 //! What workspaces say over the control plane, as types of its own.
 //!
-//! The feature `workspaces` serves the tree of every factory as its live state, and starts, adopts, archives and
+//! The feature `workspaces` serves the tree of every project as its live state, and starts, adopts, archives and
 //! removes workspaces. It also removes worktrees and clones that are no workspace, and cleans build directories.
 //!
 //! | Type | Is |
@@ -42,7 +42,7 @@ pub use build::{
 };
 /// The names that workspaces speak of, which their types carry.
 pub use komrade_kernel::{
-    BranchName, FactoryName, FolderName, MachineName, Repository, WorkspaceAddress, WorkspaceName,
+    BranchName, FolderName, MachineName, ProjectName, Repository, WorkspaceAddress, WorkspaceName,
 };
 pub use operation::{
     AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BranchIn, BranchesToStartFrom, Caller,
@@ -54,7 +54,7 @@ pub use operation::{
     StartWorkspace, StartWorkspaceError, ToGiveUp, Unknown, WorkToLose, WorkspacesOperation,
 };
 pub use tree::{
-    Contents, Discovered, FactoryStatus, FactoryTree, Folder, InProject, OutsideWorktree,
+    Contents, Discovered, Folder, InConfiguredProject, OutsideWorktree, ProjectStatus, ProjectTree,
     Timestamp, Tree, TreeChange, TreeSearch, Unfinished, UnfinishedWork, UnreadableWorkspace,
     Workspace, WorkspaceRepository, Worktree, WorktreeKind,
 };

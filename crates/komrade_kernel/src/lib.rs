@@ -16,7 +16,7 @@ pub use branch::{BranchName, BranchNameError};
 pub use machine::{MachineName, MachineNameError};
 pub use named_repository::{NamedRepository, NamedRepositoryError};
 pub use names::{
-    FactoryName, FactoryNameError, FolderName, FolderNameError, KomradeName, KomradeNameError,
+    FolderName, FolderNameError, KomradeName, KomradeNameError, ProjectName, ProjectNameError,
     RepositoryCode, RepositoryCodeError, SessionName, SessionNameError, WorkspaceName,
     WorkspaceNameError,
 };

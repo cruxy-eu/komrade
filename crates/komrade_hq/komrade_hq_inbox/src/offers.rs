@@ -1,5 +1,5 @@
 //! What the palette offers of the inbox next to its commands: every workspace, session and pull request to go to, the
-//! lines of Display options that are the inbox's, and the worktrees of a factory to adopt.
+//! lines of Display options that are the inbox's, and the worktrees of a project to adopt.
 
 use std::borrow::Cow;
 

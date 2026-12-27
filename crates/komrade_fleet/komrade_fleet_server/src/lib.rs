@@ -3,14 +3,14 @@
 //! One task owns the fleet's state machine, `komrade_fleet::Fleet`: it hands it one request at a time and carries
 //! out what it returns. Before it takes anything, it loads the directory that the store of its context kept.
 //! When the store kept none, the daemon starts for the first time: the fleet makes the directory of this
-//! machine, with no factory in it, and the store has a directory from then on.
+//! machine, with no project in it, and the store has a directory from then on.
 //!
 //! It binds the operations of `komrade_fleet_api` to requests, maps the directory to the wire's, and publishes what
-//! is another one in it, each under the next revision. It makes the directory of a factory and saves the fleet
+//! is another one in it, each under the next revision. It makes the directory of a project and saves the fleet
 //! directory when the fleet says so, and hands back how that went: an operation is answered once its change is kept,
 //! and refused when it could not be.
-//! Before it removes a factory, it asks the [`FactoryWorkspaces`] it is handed what is left in it.
-//! It searches the directories of the factories for clones on tasks of their own, as it starts and when a factory
+//! Before it removes a project, it asks the [`ProjectWorkspaces`] it is handed what is left in it.
+//! It searches the directories of the projects for clones on tasks of their own, as it starts and when a project
 //! gets another directory, so nothing waits for a search. What one finds is published as it comes in.
 //! A store that cannot load leaves the directory unavailable: nothing about it is answered and no snapshot is given,
 //! so a directory that a store cannot read is never replaced by a new one.
@@ -21,7 +21,7 @@
 //!
 //! | Type | Is |
 //! |---|---|
-//! | [`FleetContext`] | The parts the fleet is handed: its stores, the directories of the factories on disk, the pairing with other machines, the health of the daemon, this machine's name, and where new directories go. |
+//! | [`FleetContext`] | The parts the fleet is handed: its stores, the directories of the projects on disk, the pairing with other machines, the health of the daemon, this machine's name, and where new directories go. |
 //! | [`FleetServer`] | The handle of the task: what the control server mounts. |
 //! | [`HealthServer`] | The health of the daemon: the subject that the control server mounts next to it. |
 //! | [`FleetEvents`] | What the fleet tells without being asked, for the daemon to put on its bus. |
@@ -43,12 +43,12 @@ use std::sync::Arc;
 use komrade_control_api::{Revision, RunId, Snapshot};
 use komrade_control_server::{FeatureServer, Publisher, Reply, SnapshotError, SnapshotResult};
 use komrade_fleet::{
-    Answer, DaemonHealth, DirectoryStore, FactoryDir, FactoryDirs, FactoryWorkspaces, Fleet,
-    FleetDirectory, FleetEvent, FleetStores, FoundClone, Input, MeshState, Output, Pairing,
+    Answer, DaemonHealth, DirectoryStore, Fleet, FleetDirectory, FleetEvent, FleetStores,
+    FoundClone, Input, MeshState, Output, Pairing, ProjectDir, ProjectDirs, ProjectWorkspaces,
     Request, RequestId,
 };
 use komrade_fleet_api::{
-    ChangeFactory, DeclareFactory, Directory, DirectoryChange, FleetOperation, RemoveFactory,
+    ChangeProject, DeclareProject, Directory, DirectoryChange, FleetOperation, RemoveProject,
 };
 use komrade_kernel::MachineName;
 use tokio::sync::{mpsc, oneshot};
@@ -62,8 +62,8 @@ pub trait FleetContext: Send + Sync + 'static {
     /// The stores of the fleet: the archive of the daemon, of which the fleet sees its own.
     type Stores: FleetStores + 'static;
 
-    /// The directories of the factories on this machine.
-    type Dirs: FactoryDirs + 'static;
+    /// The directories of the projects on this machine.
+    type Dirs: ProjectDirs + 'static;
 
     fn stores(&self) -> &Self::Stores;
 
@@ -79,8 +79,8 @@ pub trait FleetContext: Send + Sync + 'static {
 
     fn health(&self) -> &Self::Health;
 
-    /// Where the directory of a factory is made that is declared with none.
-    fn workspaces_root(&self) -> FactoryDir;
+    /// Where the directory of a project is made that is declared with none.
+    fn workspaces_root(&self) -> ProjectDir;
 
     /// What this machine is called, for the directory of a first start. A kept directory names its machine itself.
     fn this_machine(&self) -> MachineName;
@@ -125,7 +125,7 @@ impl FleetServer {
     /// Its events come out of the [`FleetEvents`] it returns.
     pub fn start<C: FleetContext>(
         context: C,
-        workspaces: impl FactoryWorkspaces + 'static,
+        workspaces: impl ProjectWorkspaces + 'static,
         run: RunId,
     ) -> (Self, FleetEvents) {
         let (messages, inbox) = mpsc::unbounded_channel();
@@ -214,7 +214,7 @@ struct Task<C, W> {
     workspaces: W,
     fleet: Fleet,
     mesh: MeshState,
-    searches: JoinSet<(FactoryDir, BTreeSet<FoundClone>)>,
+    searches: JoinSet<(ProjectDir, BTreeSet<FoundClone>)>,
     emitted: mpsc::UnboundedSender<FleetEvent>,
     publisher: Arc<Publisher<DirectoryChange>>,
     run: RunId,
@@ -227,7 +227,7 @@ struct Task<C, W> {
 
 /// Loads the fleet, then takes one message, the end of one search or another state on the mesh at a time, until every
 /// handle is gone.
-async fn run_fleet<C: FleetContext, W: FactoryWorkspaces>(
+async fn run_fleet<C: FleetContext, W: ProjectWorkspaces>(
     context: Arc<C>,
     workspaces: W,
     mut inbox: mpsc::UnboundedReceiver<Message>,
@@ -243,7 +243,7 @@ async fn run_fleet<C: FleetContext, W: FactoryWorkspaces>(
                 Fleet::founded(context.this_machine(), context.workspaces_root());
             tracing::info!(
                 machine = %fleet.directory().this_machine(),
-                "the fleet directory is made, with no factory in it"
+                "the fleet directory is made, with no project in it"
             );
             (fleet, outputs)
         }
@@ -283,7 +283,7 @@ async fn run_fleet<C: FleetContext, W: FactoryWorkspaces>(
                         task.take(Input::Searched { directory, clones }).await;
                     }
                     Err(error) => {
-                        tracing::error!(%error, "a search of the directory of a factory broke off");
+                        tracing::error!(%error, "a search of the directory of a project broke off");
                     }
                 }
                 continue;
@@ -308,7 +308,7 @@ async fn run_fleet<C: FleetContext, W: FactoryWorkspaces>(
     }
 }
 
-impl<C: FleetContext, W: FactoryWorkspaces> Task<C, W> {
+impl<C: FleetContext, W: ProjectWorkspaces> Task<C, W> {
     /// Carries out `request` to its end, and returns the reply to it.
     async fn ask(&mut self, request: Request) -> Reply {
         self.next_request += 1;
@@ -336,8 +336,8 @@ impl<C: FleetContext, W: FactoryWorkspaces> Task<C, W> {
                     let made = self.context.dirs().make(&directory).await;
                     outputs.extend(self.fleet.handle(Input::DirectoryMade { id, made }));
                 }
-                Output::AskWorkspaces { id, factory } => {
-                    let left = self.workspaces.left_in(&factory).await;
+                Output::AskWorkspaces { id, project } => {
+                    let left = self.workspaces.left_in(&project).await;
                     outputs.extend(self.fleet.handle(Input::WorkspacesTold { id, left }));
                 }
                 Output::Save { id, directory } => {
@@ -367,7 +367,7 @@ impl<C: FleetContext, W: FactoryWorkspaces> Task<C, W> {
         reply
     }
 
-    /// Publishes each factory that is another one than when this was last called: the one that changed, and those
+    /// Publishes each project that is another one than when this was last called: the one that changed, and those
     /// that a clone came to or went from with it. Publishes how this machine stands on the mesh when that changed.
     fn publish(&mut self) {
         let now = wire::directory(&self.fleet, &self.mesh);
@@ -382,19 +382,19 @@ impl<C: FleetContext, W: FactoryWorkspaces> Task<C, W> {
 /// The reply that an answer of the fleet is, in the words of its operation.
 fn answered(fleet: &Fleet, answer: Answer) -> Reply {
     match answer {
-        Answer::FactoryDeclared(declared) => Reply::of::<DeclareFactory>(
+        Answer::ProjectDeclared(declared) => Reply::of::<DeclareProject>(
             declared
-                .map(|factory| wire::factory(fleet, &factory))
+                .map(|project| wire::project(fleet, &project))
                 .map_err(wire::declare_error),
         ),
-        Answer::FactoryChanged(changed) => Reply::of::<ChangeFactory>(
+        Answer::ProjectChanged(changed) => Reply::of::<ChangeProject>(
             changed
-                .map(|factory| wire::factory(fleet, &factory))
+                .map(|project| wire::project(fleet, &project))
                 .map_err(wire::change_error),
         ),
-        Answer::FactoryRemoved(removed) => Reply::of::<RemoveFactory>(
+        Answer::ProjectRemoved(removed) => Reply::of::<RemoveProject>(
             removed
-                .map(|factory| wire::factory(fleet, &factory))
+                .map(|project| wire::project(fleet, &project))
                 .map_err(wire::remove_error),
         ),
     }

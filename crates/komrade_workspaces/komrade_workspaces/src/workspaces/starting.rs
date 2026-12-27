@@ -6,12 +6,12 @@ use std::mem;
 use std::path::{Path, PathBuf};
 
 use komrade_kernel::{
-    BranchName, BranchNameError, FactoryName, FolderName, MachineName, NamedRepository, RemoteUrl,
+    BranchName, BranchNameError, FolderName, MachineName, NamedRepository, ProjectName, RemoteUrl,
     Repository, WorkspaceAddress, WorkspaceName,
 };
 
 use super::{
-    Factory, FactoryUnavailable, Kept, NotReady, Output, Request, RequestId, Step, Workspaces,
+    Kept, NotReady, Output, Project, ProjectUnavailable, Request, RequestId, Step, Workspaces,
     WorkspacesEvent, not_started, owner_of,
 };
 use crate::contracts::{
@@ -29,15 +29,15 @@ const LONGEST_TITLE: usize = 60;
 /// A workspace that a client asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartWorkspace {
-    pub factory: FactoryName,
-    /// The folder of the factory that it goes in, from the top. None of them need be there.
+    pub project: ProjectName,
+    /// The folder of the project that it goes in, from the top. None of them need be there.
     pub folders: Vec<FolderName>,
     /// What it is for: its branch is named after it, and its name too when `name` sets none.
     pub prompt: String,
     pub name: Option<WorkspaceName>,
     /// The branch it is on. None for a new one that is named after `prompt`.
     pub branch: Option<StartOn>,
-    /// The repositories it touches: the default set of its factory when none is named, or every one when it has none.
+    /// The repositories it touches: the default set of its project when none is named, or every one when it has none.
     pub repositories: Vec<Repository>,
     /// The branch that its own starts from, in each repository that has it: the default branch in the others.
     /// It says nothing of a branch that is there already.
@@ -60,29 +60,29 @@ pub enum StartOn {
 /// Why a workspace was not started, or none is proposed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum StartWorkspaceError {
-    #[error("there is no factory `{factory}`")]
-    NoFactory { factory: FactoryName },
+    #[error("there is no project `{project}`")]
+    NoProject { project: ProjectName },
     /// Or its directory was not searched yet.
-    #[error("the workspaces of the factory `{factory}` are still being read")]
-    NotLoaded { factory: FactoryName },
-    #[error("the workspaces of the factory `{factory}` are not known: {error}")]
+    #[error("the workspaces of the project `{project}` are still being read")]
+    NotLoaded { project: ProjectName },
+    #[error("the workspaces of the project `{project}` are not known: {error}")]
     Unavailable {
-        factory: FactoryName,
-        error: FactoryUnavailable,
+        project: ProjectName,
+        error: ProjectUnavailable,
     },
-    #[error("the factory `{factory}` has no directory on this machine")]
-    NoDirectory { factory: FactoryName },
+    #[error("the project `{project}` has no directory on this machine")]
+    NoDirectory { project: ProjectName },
     #[error("nothing can be placed on the machine `{machine}`")]
     NoMachine { machine: MachineName },
     /// A worktree in a checkout is one that no search finds.
     #[error("a workspace cannot be made in the checkout `{}`", path.display())]
     InCheckout { path: PathBuf },
-    #[error("the factory `{factory}` has no repository yet")]
-    NoRepository { factory: FactoryName },
-    #[error("`{repository}` is no repository of the factory `{factory}`")]
-    NotOfFactory {
+    #[error("the project `{project}` has no repository yet")]
+    NoRepository { project: ProjectName },
+    #[error("`{repository}` is no repository of the project `{project}`")]
+    NotOfProject {
         repository: Repository,
-        factory: FactoryName,
+        project: ProjectName,
     },
     /// This machine had no clone of one of the repositories, and could not make it. Nothing of the workspace is there.
     #[error("the machine `{machine}` could not clone with its own keys: {error}")]
@@ -93,10 +93,10 @@ pub enum StartWorkspaceError {
     /// The worktree of each is named after its repository, and so is a clone that is made.
     #[error("two of the repositories would have one directory, called `{name}`")]
     SameDirectory { name: String },
-    #[error("there is no workspace `{parent}` in the factory `{factory}`")]
+    #[error("there is no workspace `{parent}` in the project `{project}`")]
     NoParent {
         parent: WorkspaceAddress,
-        factory: FactoryName,
+        project: ProjectName,
     },
     #[error("it is not known which names are taken: {error}")]
     NotRead { error: ReadTakenError },
@@ -154,8 +154,8 @@ pub enum StartWorkspaceError {
 pub(super) struct Starting {
     pub(super) asked: StartWorkspace,
     wanted: Wanted,
-    /// The directory of its factory.
-    factory: PathBuf,
+    /// The directory of its project.
+    project: PathBuf,
     /// The directory it goes in, below that.
     folder: PathBuf,
     checkouts: Vec<Checkout>,
@@ -241,7 +241,7 @@ impl Workspaces {
     pub(super) fn start(&mut self, id: RequestId, asked: StartWorkspace) -> Vec<Output> {
         let started = self.starting(&asked);
         if !self.was_looked_for.remove(&id)
-            && let Some(directory) = self.may_be_missing(&asked.factory, &started)
+            && let Some(directory) = self.may_be_missing(&asked.project, &started)
             && let Some(searching) = self.look_at(id, &directory, Request::Start(asked.clone()))
         {
             return searching;
@@ -255,7 +255,7 @@ impl Workspaces {
                         .iter()
                         .map(|checkout| checkout.clone.clone())
                         .collect(),
-                    folder: starting.factory.join(&starting.folder),
+                    folder: starting.project.join(&starting.folder),
                     // Whoever makes a branch compares the one it starts from.
                     compare: BTreeSet::new(),
                 };
@@ -266,23 +266,23 @@ impl Workspaces {
         }
     }
 
-    /// The directory of `factory`, when its disk may have gone or come back since the last search and nothing that
+    /// The directory of `project`, when its disk may have gone or come back since the last search and nothing that
     /// `started` does would notice: a clone is made in the empty directory where a disk was mounted as in any other.
     /// A worktree is not, because the branches of its clone, which is in the same directory, are read first.
     fn may_be_missing(
         &self,
-        factory: &FactoryName,
+        project: &ProjectName,
         started: &Result<Start, StartWorkspaceError>,
     ) -> Option<PathBuf> {
-        let factory = self.factories.get(factory)?;
+        let project = self.projects.get(project)?;
         let is_in_doubt = match started {
-            Ok(Start::Cloned(_)) => factory.had_something(&self.this_machine, &self.found),
+            Ok(Start::Cloned(_)) => project.had_something(&self.this_machine, &self.found),
             Err(StartWorkspaceError::Unavailable { error, .. }) => {
-                matches!(error, FactoryUnavailable::Emptied { .. })
+                matches!(error, ProjectUnavailable::Emptied { .. })
             }
             Ok(Start::Named(_)) | Err(_) => false,
         };
-        factory.stated.directory.clone().filter(|_| is_in_doubt)
+        project.stated.directory.clone().filter(|_| is_in_doubt)
     }
 
     /// Holds `request` until `clones` are there, and asks for those that are not being made yet.
@@ -500,10 +500,10 @@ impl Workspaces {
             return vec![not_started(id, error)];
         }
         self.begun.remove(&workspace.address);
-        if let Some(Factory {
+        if let Some(Project {
             kept: Kept::Loaded { workspaces, .. },
             ..
-        }) = self.factories.get_mut(&workspace.address.factory)
+        }) = self.projects.get_mut(&workspace.address.project)
         {
             workspaces.remove(&workspace.address);
         }
@@ -521,7 +521,7 @@ impl Workspaces {
             return Ok(Start::Named(Box::new(starting)));
         }
         // What is refused whatever is in the clones is refused before they are made.
-        let within = starting.factory.join(&starting.folder);
+        let within = starting.project.join(&starting.folder);
         not_within(&within, missing.keys())?;
         let taken = Taken {
             entries: missing
@@ -581,10 +581,10 @@ impl Workspaces {
         asked: &StartWorkspace,
         wanted: Wanted,
     ) -> Result<(Starting, BTreeMap<PathBuf, RemoteUrl>), StartWorkspaceError> {
-        let (factory, workspaces, _) = self.loaded_factory(&asked.factory)?;
-        let directory = factory.stated.directory.as_deref().ok_or_else(|| {
+        let (project, workspaces, _) = self.loaded_project(&asked.project)?;
+        let directory = project.stated.directory.as_deref().ok_or_else(|| {
             StartWorkspaceError::NoDirectory {
-                factory: asked.factory.clone(),
+                project: asked.project.clone(),
             }
         })?;
         if let Placement::Machine { machine } = &asked.placement
@@ -594,7 +594,7 @@ impl Workspaces {
                 machine: machine.clone(),
             });
         }
-        let folder = self.directory_of(&asked.factory, workspaces, &asked.folders);
+        let folder = self.directory_of(&asked.project, workspaces, &asked.folders);
         let within = directory.join(&folder);
         let found = self.found.worktrees.iter().map(|worktree| &worktree.path);
         not_within(&within, found.chain(self.cloning.keys()))?;
@@ -605,7 +605,7 @@ impl Workspaces {
                         .get(parent)
                         .ok_or_else(|| StartWorkspaceError::NoParent {
                             parent: parent.clone(),
-                            factory: asked.factory.clone(),
+                            project: asked.project.clone(),
                         })?,
                 )
             }
@@ -613,12 +613,12 @@ impl Workspaces {
         };
         let mut checkouts = Vec::new();
         let mut missing = BTreeMap::new();
-        for repository in self.repositories(asked, factory)? {
-            let (clone, origin) = match self.clone_of(&asked.factory, &repository, &within) {
+        for repository in self.repositories(asked, project)? {
+            let (clone, origin) = match self.clone_of(&asked.project, &repository, &within) {
                 Some((clone, origin)) => (clone.to_path_buf(), origin.clone()),
                 None => {
-                    let path = self.path_of_clone(&asked.factory, directory, &repository)?;
-                    let url = self.url_of(factory, &repository);
+                    let path = self.path_of_clone(&asked.project, directory, &repository)?;
+                    let url = self.url_of(project, &repository);
                     if missing.insert(path.clone(), url.clone()).is_some() {
                         return Err(StartWorkspaceError::SameDirectory {
                             name: name_in(directory, &path).unwrap_or_default(),
@@ -653,7 +653,7 @@ impl Workspaces {
             })
             .map(|parent| parent.address.clone());
         let starting = Starting {
-            factory: directory.to_path_buf(),
+            project: directory.to_path_buf(),
             folder,
             checkouts,
             parent,
@@ -680,13 +680,13 @@ impl Workspaces {
         self.named(starting, taken)
     }
 
-    /// Where `branch` of one of `clones` is checked out, each of which is one of `factory`, by its repository: in that
-    /// factory, or wherever git says in `taken` that a worktree of the clone is.
+    /// Where `branch` of one of `clones` is checked out, each of which is one of `project`, by its repository: in that
+    /// project, or wherever git says in `taken` that a worktree of the clone is.
     ///
-    /// One that was found comes first, because its path is the one that its factory has it under.
+    /// One that was found comes first, because its path is the one that its project has it under.
     pub(super) fn checked_out<'a>(
         &'a self,
-        factory: &FactoryName,
+        project: &ProjectName,
         branch: &BranchName,
         clones: impl Iterator<Item = (&'a Repository, &'a Path)> + Clone,
         taken: &'a Taken,
@@ -699,8 +699,8 @@ impl Workspaces {
                         .repository()
                         .is_some_and(|it| clones.clone().any(|(other, _)| other == it))
                     && self
-                        .factory_at(&worktree.path)
-                        .is_some_and(|(name, _, _)| name == factory)
+                        .project_at(&worktree.path)
+                        .is_some_and(|(name, _, _)| name == project)
             })
             .map(|worktree| worktree.path.as_path());
         let mut clones = clones;
@@ -711,45 +711,45 @@ impl Workspaces {
         })
     }
 
-    /// The factory `name` with its workspaces and the addresses that are not used again, once they were read.
-    #[expect(clippy::type_complexity, reason = "three views of one factory")]
-    pub(super) fn loaded_factory(
+    /// The project `name` with its workspaces and the addresses that are not used again, once they were read.
+    #[expect(clippy::type_complexity, reason = "three views of one project")]
+    pub(super) fn loaded_project(
         &self,
-        name: &FactoryName,
+        name: &ProjectName,
     ) -> Result<
         (
-            &Factory,
+            &Project,
             &BTreeMap<WorkspaceAddress, Workspace>,
             &BTreeSet<WorkspaceAddress>,
         ),
         StartWorkspaceError,
     > {
-        let factory = self
-            .factories
+        let project = self
+            .projects
             .get(name)
-            .ok_or_else(|| StartWorkspaceError::NoFactory {
-                factory: name.clone(),
+            .ok_or_else(|| StartWorkspaceError::NoProject {
+                project: name.clone(),
             })?;
         // A clone that was not found yet would be made once more.
-        match factory.contents() {
-            Ok((workspaces, retired)) => Ok((factory, workspaces, retired)),
+        match project.contents() {
+            Ok((workspaces, retired)) => Ok((project, workspaces, retired)),
             Err(NotReady::Reading) => Err(StartWorkspaceError::NotLoaded {
-                factory: name.clone(),
+                project: name.clone(),
             }),
             Err(NotReady::Unavailable { error }) => Err(StartWorkspaceError::Unavailable {
-                factory: name.clone(),
+                project: name.clone(),
                 error,
             }),
         }
     }
 
-    /// Every repository of `factory`: those that were named for it, and those it has a clone of.
+    /// Every repository of `project`: those that were named for it, and those it has a clone of.
     pub(super) fn repositories_of(
         &self,
-        name: &FactoryName,
-        factory: &Factory,
+        name: &ProjectName,
+        project: &Project,
     ) -> BTreeSet<Repository> {
-        let named = factory.named().map(|named| named.repository().clone());
+        let named = project.named().map(|named| named.repository().clone());
         let clones = self.clones(name);
         named
             .chain(clones.map(|(_, _, origin)| origin.repository().clone()))
@@ -760,15 +760,15 @@ impl Workspaces {
     fn repositories(
         &self,
         asked: &StartWorkspace,
-        factory: &Factory,
+        project: &Project,
     ) -> Result<Vec<Repository>, StartWorkspaceError> {
-        let known = self.repositories_of(&asked.factory, factory);
+        let known = self.repositories_of(&asked.project, project);
         let mut touched = Vec::<Repository>::new();
         for repository in &asked.repositories {
             if !known.contains(repository) {
-                return Err(StartWorkspaceError::NotOfFactory {
+                return Err(StartWorkspaceError::NotOfProject {
                     repository: repository.clone(),
-                    factory: asked.factory.clone(),
+                    project: asked.project.clone(),
                 });
             }
             if !touched.contains(repository) {
@@ -776,7 +776,7 @@ impl Workspaces {
             }
         }
         if touched.is_empty() {
-            let default_set: BTreeSet<Repository> = factory
+            let default_set: BTreeSet<Repository> = project
                 .stated
                 .default_repositories
                 .iter()
@@ -790,7 +790,7 @@ impl Workspaces {
         }
         if touched.is_empty() {
             return Err(StartWorkspaceError::NoRepository {
-                factory: asked.factory.clone(),
+                project: asked.project.clone(),
             });
         }
         for (index, one) in touched.iter().enumerate() {
@@ -806,11 +806,11 @@ impl Workspaces {
         Ok(touched)
     }
 
-    /// Every place below the directory of `factory` that a worktree can be made from, with its `origin`: the
+    /// Every place below the directory of `project` that a worktree can be made from, with its `origin`: the
     /// clones, and the worktrees of one, which may be elsewhere.
     fn clones(
         &self,
-        factory: &FactoryName,
+        project: &ProjectName,
     ) -> impl Iterator<Item = (&Path, WorktreeKind, &RemoteUrl)> {
         let bare = self
             .found
@@ -831,8 +831,8 @@ impl Workspaces {
                 ))
             });
         bare.chain(worktrees).filter(move |(path, _, _)| {
-            self.factory_at(path)
-                .is_some_and(|(name, _, _)| name == factory)
+            self.project_at(path)
+                .is_some_and(|(name, _, _)| name == project)
         })
     }
 
@@ -840,7 +840,7 @@ impl Workspaces {
     /// clone of its own, and of those the one nearest to the top. With its `origin`.
     pub(super) fn clone_of(
         &self,
-        factory: &FactoryName,
+        project: &ProjectName,
         repository: &Repository,
         within: &Path,
     ) -> Option<(&Path, &RemoteUrl)> {
@@ -850,7 +850,7 @@ impl Workspaces {
                 .take_while(|(one, other)| one == other)
                 .count()
         };
-        self.clones(factory)
+        self.clones(project)
             .filter(|(_, _, origin)| origin.repository() == repository)
             .min_by_key(|(path, kind, _)| {
                 (
@@ -863,23 +863,23 @@ impl Workspaces {
             .map(|(path, _, origin)| (path, origin))
     }
 
-    /// Where the clone of `repository` goes that this machine lacks: in `directory`, the one of `factory`.
+    /// Where the clone of `repository` goes that this machine lacks: in `directory`, the one of `project`.
     pub(super) fn path_of_clone(
         &self,
-        factory: &FactoryName,
+        project: &ProjectName,
         directory: &Path,
         repository: &Repository,
     ) -> Result<PathBuf, StartWorkspaceError> {
         // No search looks into a hidden directory.
         let path = directory.join(repository.name().trim_start_matches('.'));
-        let is_of_factory = self
-            .factory_at(&path)
-            .is_some_and(|(name, _, _)| name == factory);
+        let is_of_project = self
+            .project_at(&path)
+            .is_some_and(|(name, _, _)| name == project);
         let is_free = self
             .cloning
             .get(&path)
             .is_none_or(|other| other.repository() == repository);
-        if is_of_factory && is_free {
+        if is_of_project && is_free {
             Ok(path)
         } else {
             Err(StartWorkspaceError::NotCloned {
@@ -889,15 +889,15 @@ impl Workspaces {
         }
     }
 
-    /// The URL to clone `repository` from: the one it was named by for `factory`, or the `origin` of a clone
+    /// The URL to clone `repository` from: the one it was named by for `project`, or the `origin` of a clone
     /// elsewhere on this machine. Otherwise one in the form that most checkouts of its host have here, or over SSH.
-    pub(super) fn url_of(&self, factory: &Factory, repository: &Repository) -> RemoteUrl {
+    pub(super) fn url_of(&self, project: &Project, repository: &Repository) -> RemoteUrl {
         let origins = || {
             let bare = self.found.bare_clones.iter().map(|clone| &clone.origin);
             let worktrees = self.found.worktrees.iter();
             bare.chain(worktrees.filter_map(|worktree| worktree.origin.as_ref()))
         };
-        let real = factory
+        let real = project
             .named()
             .filter_map(NamedRepository::url)
             .chain(origins())
@@ -915,17 +915,17 @@ impl Workspaces {
             .map_or_else(|| RemoteUrl::ssh(repository), |(url, _)| url)
     }
 
-    /// The directory of `folders`, below the one of `factory`: the one that is there, whose name need not be the
+    /// The directory of `folders`, below the one of `project`: the one that is there, whose name need not be the
     /// folder's, and one called after the folder where none is.
     pub(super) fn directory_of(
         &self,
-        factory: &FactoryName,
+        project: &ProjectName,
         workspaces: &BTreeMap<WorkspaceAddress, Workspace>,
         folders: &[FolderName],
     ) -> PathBuf {
         let found = self.found.worktrees.iter().filter_map(|worktree| {
-            let (name, _, directory) = self.factory_at(&worktree.path)?;
-            (name == factory).then_some(directory)
+            let (name, _, directory) = self.project_at(&worktree.path)?;
+            (name == project).then_some(directory)
         });
         let known: Vec<WorkspaceDir> = workspaces
             .values()
@@ -959,12 +959,12 @@ impl Workspaces {
         let Starting {
             asked,
             wanted,
-            factory,
+            project,
             folder,
             checkouts,
             parent,
         } = starting;
-        let (_, workspaces, retired) = self.loaded_factory(&asked.factory)?;
+        let (_, workspaces, retired) = self.loaded_project(&asked.project)?;
 
         let mut branches: BTreeSet<&BranchName> = taken.branches.values().flatten().collect();
         // A workspace that is archived, or not made yet, has its branches too.
@@ -980,14 +980,14 @@ impl Workspaces {
                 .flat_map(|held| &held.branches),
         );
         let address = |name: WorkspaceName| WorkspaceAddress {
-            factory: asked.factory.clone(),
+            project: asked.project.clone(),
             folders: asked.folders.clone(),
             name,
         };
         let is_used = |address: &WorkspaceAddress| {
             workspaces.contains_key(address) || retired.contains(address)
         };
-        let within = factory.join(&folder);
+        let within = project.join(&folder);
         // A clone that is being made goes there, and one that was made may have come after `taken` was read.
         let bare = self.found.bare_clones.iter().map(|clone| &clone.path);
         let known: Vec<String> = self
@@ -1024,7 +1024,7 @@ impl Workspaces {
                 let clones = checkouts
                     .iter()
                     .map(|it| (it.repository(), it.clone.as_path()));
-                if let Some(path) = self.checked_out(&asked.factory, branch, clones, taken) {
+                if let Some(path) = self.checked_out(&asked.project, branch, clones, taken) {
                     return Err(StartWorkspaceError::BranchElsewhere {
                         branch: branch.clone(),
                         path: path.to_path_buf(),
@@ -1097,7 +1097,7 @@ impl Workspaces {
         };
         let origins = checkouts.iter().map(|it| it.origin.clone()).collect();
         let worktrees = workspace
-            .worktrees(&factory)
+            .worktrees(&project)
             .into_iter()
             .zip(checkouts)
             .map(|(path, checkout)| WorktreeToMake {
@@ -1112,9 +1112,9 @@ impl Workspaces {
                 at_path: AtPath::Nothing,
             })
             .collect();
-        let directory = workspace.directory.below(&factory);
+        let directory = workspace.directory.below(&project);
         let if_one_fails = IfOneFails::TakeBack {
-            within: factory,
+            within: project,
             directory_above: workspace.has_directory_above().then(|| directory.clone()),
         };
         Ok(Making {

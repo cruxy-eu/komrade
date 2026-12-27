@@ -3,32 +3,32 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use komrade_kernel::{FactoryName, MachineName, Repository, RepositoryCode, WorkspaceAddress};
+use komrade_kernel::{MachineName, ProjectName, Repository, RepositoryCode, WorkspaceAddress};
 
-use crate::contracts::{DirectoryStoreError, FactoryWorkspacesError};
-use crate::factory_dir::FactoryDir;
+use crate::contracts::{DirectoryStoreError, ProjectWorkspacesError};
 use crate::named_repositories::NamedRepositories;
+use crate::project_dir::ProjectDir;
 
-/// A machine of the fleet: a computer that runs a komrade daemon, with the directory of each factory on it.
+/// A machine of the fleet: a computer that runs a komrade daemon, with the directory of each project on it.
 ///
 /// It is an entity of the [`FleetDirectory`], by its name.
 /// Its key, its labels and its capacity come with the fleet of several machines, milestone F of the plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Machine {
     name: MachineName,
-    directories: BTreeMap<FactoryName, FactoryDir>,
+    directories: BTreeMap<ProjectName, ProjectDir>,
 }
 
 impl Machine {
-    /// The machine `name`, with no factory on it.
+    /// The machine `name`, with no project on it.
     pub fn new(name: MachineName) -> Self {
         Self::with_directories(name, BTreeMap::new())
     }
 
-    /// The machine `name`, with the directory of each factory on it, by the factory's name.
+    /// The machine `name`, with the directory of each project on it, by the project's name.
     pub fn with_directories(
         name: MachineName,
-        directories: BTreeMap<FactoryName, FactoryDir>,
+        directories: BTreeMap<ProjectName, ProjectDir>,
     ) -> Self {
         Self { name, directories }
     }
@@ -37,30 +37,30 @@ impl Machine {
         &self.name
     }
 
-    /// The directory of each factory that has one on this machine, by the factory's name.
-    pub fn directories(&self) -> &BTreeMap<FactoryName, FactoryDir> {
+    /// The directory of each project that has one on this machine, by the project's name.
+    pub fn directories(&self) -> &BTreeMap<ProjectName, ProjectDir> {
         &self.directories
     }
 
-    /// The factory that `path` belongs to on this machine: of those whose directory holds it, the deepest.
-    pub fn factory_at(&self, path: &Path) -> Option<&FactoryName> {
+    /// The project that `path` belongs to on this machine: of those whose directory holds it, the deepest.
+    pub fn project_at(&self, path: &Path) -> Option<&ProjectName> {
         self.directories
             .iter()
             .filter(|(_, directory)| directory.holds(path))
             .max_by_key(|(_, directory)| directory.as_path().components().count())
-            .map(|(factory, _)| factory)
+            .map(|(project, _)| project)
     }
 
-    /// The factory other than `except` that has `directory` on this machine.
-    fn owner_of(&self, directory: &FactoryDir, except: &FactoryName) -> Option<&FactoryName> {
+    /// The project other than `except` that has `directory` on this machine.
+    fn owner_of(&self, directory: &ProjectDir, except: &ProjectName) -> Option<&ProjectName> {
         self.directories
             .iter()
-            .find(|(factory, held)| *factory != except && *held == directory)
-            .map(|(factory, _)| factory)
+            .find(|(project, held)| *project != except && *held == directory)
+            .map(|(project, _)| project)
     }
 }
 
-/// A factory, as the fleet directory declares it: a name, its aliases, the repositories I named, the codes of
+/// A project, as the fleet directory declares it: a name, its aliases, the repositories I named, the codes of
 /// its repositories, and its hub.
 ///
 /// It is an entity of the [`FleetDirectory`], by its name.
@@ -69,38 +69,38 @@ impl Machine {
 /// [`Fleet::repositories_of`](crate::Fleet::repositories_of).
 /// Who works its board comes with Komrades, milestone E of the plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Factory {
-    name: FactoryName,
-    aliases: BTreeSet<FactoryName>,
+pub struct Project {
+    name: ProjectName,
+    aliases: BTreeSet<ProjectName>,
     repositories: NamedRepositories,
     default_repositories: NamedRepositories,
     codes: BTreeMap<Repository, RepositoryCode>,
     hub: MachineName,
 }
 
-/// What is wrong with the parts of a [`Factory`].
+/// What is wrong with the parts of a [`Project`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum FactoryError {
-    /// An alias is another name than the factory's own.
-    #[error("the factory `{name}` has its own name as an alias")]
-    AliasIsName { name: FactoryName },
+pub enum ProjectError {
+    /// An alias is another name than the project's own.
+    #[error("the project `{name}` has its own name as an alias")]
+    AliasIsName { name: ProjectName },
 }
 
-impl Factory {
-    /// The factory `name`, known by `aliases` too, on `repositories`, with its state at `hub`. A new workspace takes
+impl Project {
+    /// The project `name`, known by `aliases` too, on `repositories`, with its state at `hub`. A new workspace takes
     /// all of its repositories.
     ///
     /// # Errors
     ///
-    /// [`FactoryError`] when its own name is among its aliases.
+    /// [`ProjectError`] when its own name is among its aliases.
     pub fn new(
-        name: FactoryName,
-        aliases: BTreeSet<FactoryName>,
+        name: ProjectName,
+        aliases: BTreeSet<ProjectName>,
         repositories: NamedRepositories,
         hub: MachineName,
-    ) -> Result<Self, FactoryError> {
+    ) -> Result<Self, ProjectError> {
         if aliases.contains(&name) {
-            return Err(FactoryError::AliasIsName { name });
+            return Err(ProjectError::AliasIsName { name });
         }
         Ok(Self {
             name,
@@ -112,7 +112,7 @@ impl Factory {
         })
     }
 
-    /// The factory, with `repositories` as its default set, or with none when there are none.
+    /// The project, with `repositories` as its default set, or with none when there are none.
     pub fn with_default_repositories(self, repositories: NamedRepositories) -> Self {
         Self {
             default_repositories: repositories,
@@ -120,17 +120,17 @@ impl Factory {
         }
     }
 
-    /// The factory, with `codes` as the code of each repository that has one.
+    /// The project, with `codes` as the code of each repository that has one.
     pub fn with_codes(self, codes: BTreeMap<Repository, RepositoryCode>) -> Self {
         Self { codes, ..self }
     }
 
-    pub fn name(&self) -> &FactoryName {
+    pub fn name(&self) -> &ProjectName {
         &self.name
     }
 
     /// The other names that find it, in a search and in an address.
-    pub fn aliases(&self) -> &BTreeSet<FactoryName> {
+    pub fn aliases(&self) -> &BTreeSet<ProjectName> {
         &self.aliases
     }
 
@@ -140,14 +140,14 @@ impl Factory {
     }
 
     /// Its default set: the repositories that a new workspace takes when none is named. None means all of them.
-    /// Each is a repository of the factory, also when it is not among [`repositories`](Self::repositories).
+    /// Each is a repository of the project, also when it is not among [`repositories`](Self::repositories).
     pub fn default_repositories(&self) -> &NamedRepositories {
         &self.default_repositories
     }
 
     /// The code of each repository that it gives one, which a pull request is shown with: `kp#13`.
     ///
-    /// It makes no repository the factory's: a clone may come later, or be gone for a while, and its code stays.
+    /// It makes no repository the project's: a clone may come later, or be gone for a while, and its code stays.
     pub fn codes(&self) -> &BTreeMap<Repository, RepositoryCode> {
         &self.codes
     }
@@ -158,30 +158,30 @@ impl Factory {
     }
 
     /// Its name and its aliases: every name that finds it.
-    pub fn names(&self) -> impl Iterator<Item = &FactoryName> {
+    pub fn names(&self) -> impl Iterator<Item = &ProjectName> {
         std::iter::once(&self.name).chain(&self.aliases)
     }
 
     /// Whether `name` is its name or one of its aliases.
-    pub fn is_called(&self, name: &FactoryName) -> bool {
+    pub fn is_called(&self, name: &ProjectName) -> bool {
         self.names().any(|own| own == name)
     }
 }
 
-/// What changes of a factory: each part that is there replaces what the factory had.
+/// What changes of a project: each part that is there replaces what the project had.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct FactoryChange {
-    pub aliases: Option<BTreeSet<FactoryName>>,
+pub struct ProjectChange {
+    pub aliases: Option<BTreeSet<ProjectName>>,
     pub repositories: Option<NamedRepositories>,
     /// Its default set, which none in it takes away.
     pub default_repositories: Option<NamedRepositories>,
     /// The code that each of these repositories has from now on, or none. The others keep theirs.
     pub codes: BTreeMap<Repository, Option<RepositoryCode>>,
     /// Its directory on this machine.
-    pub directory: Option<FactoryDir>,
+    pub directory: Option<ProjectDir>,
 }
 
-/// The fleet directory: which machines exist, and which factories are declared, each with its hub.
+/// The fleet directory: which machines exist, and which projects are declared, each with its hub.
 ///
 /// It is the aggregate root of the fleet, and the copy that one daemon holds: the machine that holds it is
 /// [`this_machine`](Self::this_machine), and while the fleet is one machine it is the only machine there.
@@ -190,15 +190,15 @@ pub struct FactoryChange {
 /// Invariants:
 ///
 /// - this machine is one of its machines;
-/// - every factory names a hub that is one of its machines;
-/// - a name or an alias belongs to one factory at most, so a name finds one factory;
-/// - a code names one repository, and a repository has its code from one factory, so `kp#13` is one pull request;
-/// - a machine has directories of declared factories alone, and no two of them are one directory.
+/// - every project names a hub that is one of its machines;
+/// - a name or an alias belongs to one project at most, so a name finds one project;
+/// - a code names one repository, and a repository has its code from one project, so `kp#13` is one pull request;
+/// - a machine has directories of declared projects alone, and no two of them are one directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FleetDirectory {
     this_machine: MachineName,
     machines: BTreeMap<MachineName, Machine>,
-    factories: BTreeMap<FactoryName, Factory>,
+    projects: BTreeMap<ProjectName, Project>,
 }
 
 /// Why a fleet directory was not made again from what was kept.
@@ -210,160 +210,160 @@ pub enum FleetDirectoryError {
     /// Two machines have one name.
     #[error("the machine `{machine}` is in the directory twice")]
     MachineTwice { machine: MachineName },
-    /// A machine has a directory of a factory that is not declared.
-    #[error("the machine `{machine}` has a directory of `{factory}`, which is no factory")]
+    /// A machine has a directory of a project that is not declared.
+    #[error("the machine `{machine}` has a directory of `{project}`, which is no project")]
     DirectoryOfNone {
         machine: MachineName,
-        factory: FactoryName,
+        project: ProjectName,
     },
-    /// Two factories have one directory on a machine.
-    #[error("two factories have the directory `{directory}` on the machine `{machine}`")]
+    /// Two projects have one directory on a machine.
+    #[error("two projects have the directory `{directory}` on the machine `{machine}`")]
     DirectoryTwice {
         machine: MachineName,
-        directory: FactoryDir,
+        directory: ProjectDir,
     },
-    /// A factory could not be declared in it.
-    #[error("the factory `{factory}`: {error}")]
-    Factory {
-        factory: FactoryName,
-        error: DeclareFactoryError,
+    /// A project could not be declared in it.
+    #[error("the project `{project}`: {error}")]
+    Project {
+        project: ProjectName,
+        error: DeclareProjectError,
     },
 }
 
-/// Why a factory was not declared.
+/// Why a project was not declared.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum DeclareFactoryError {
-    /// A factory of the directory has that name, or the name of an alias, as its name or as an alias.
-    #[error("the name `{name}` is the factory `{factory}`'s")]
+pub enum DeclareProjectError {
+    /// A project of the directory has that name, or the name of an alias, as its name or as an alias.
+    #[error("the name `{name}` is the project `{project}`'s")]
     NameTaken {
-        name: FactoryName,
-        factory: FactoryName,
+        name: ProjectName,
+        project: ProjectName,
     },
-    /// Another repository has the code, in this factory or in another.
-    #[error("the code `{code}` is the repository `{repository}`'s, in the factory `{factory}`")]
+    /// Another repository has the code, in this project or in another.
+    #[error("the code `{code}` is the repository `{repository}`'s, in the project `{project}`")]
     CodeTaken {
         code: RepositoryCode,
         repository: Box<Repository>,
-        factory: FactoryName,
+        project: ProjectName,
     },
-    /// Another factory gives the repository its code.
-    #[error("the repository `{repository}` has the code `{code}` from the factory `{factory}`")]
+    /// Another project gives the repository its code.
+    #[error("the repository `{repository}` has the code `{code}` from the project `{project}`")]
     CodedElsewhere {
         repository: Box<Repository>,
         code: RepositoryCode,
-        factory: FactoryName,
+        project: ProjectName,
     },
     /// The hub is no machine of the directory.
     #[error("no machine of the fleet is called `{hub}`")]
     UnknownHub { hub: MachineName },
-    /// The directory is another factory's on this machine.
-    #[error("the directory `{directory}` is the factory `{factory}`'s")]
+    /// The directory is another project's on this machine.
+    #[error("the directory `{directory}` is the project `{project}`'s")]
     DirectoryTaken {
-        directory: FactoryDir,
-        factory: FactoryName,
+        directory: ProjectDir,
+        project: ProjectName,
     },
     /// The machine could not make the directory, or what is there is no directory.
-    #[error("the directory `{directory}` cannot be a factory's: {reason}")]
+    #[error("the directory `{directory}` cannot be a project's: {reason}")]
     DirectoryUnusable {
-        directory: FactoryDir,
+        directory: ProjectDir,
         reason: String,
     },
     /// The fleet directory could not be kept, so nothing changed.
     #[error("nothing changed: {error}")]
     NotKept { error: DirectoryStoreError },
-    /// The factory has its own name among its aliases.
-    #[error("the factory cannot be declared so: {error}")]
-    Invalid { error: FactoryError },
+    /// The project has its own name among its aliases.
+    #[error("the project cannot be declared so: {error}")]
+    Invalid { error: ProjectError },
 }
 
-/// Why a factory was not changed.
+/// Why a project was not changed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum ChangeFactoryError {
-    /// No factory has that name or alias.
-    #[error("no factory is called `{name}`")]
-    UnknownFactory { name: FactoryName },
-    /// Another factory has the name of an alias, as its name or as an alias.
-    #[error("the name `{name}` is the factory `{factory}`'s")]
+pub enum ChangeProjectError {
+    /// No project has that name or alias.
+    #[error("no project is called `{name}`")]
+    UnknownProject { name: ProjectName },
+    /// Another project has the name of an alias, as its name or as an alias.
+    #[error("the name `{name}` is the project `{project}`'s")]
     NameTaken {
-        name: FactoryName,
-        factory: FactoryName,
+        name: ProjectName,
+        project: ProjectName,
     },
-    /// Another repository has the code, in this factory or in another.
-    #[error("the code `{code}` is the repository `{repository}`'s, in the factory `{factory}`")]
+    /// Another repository has the code, in this project or in another.
+    #[error("the code `{code}` is the repository `{repository}`'s, in the project `{project}`")]
     CodeTaken {
         code: RepositoryCode,
         repository: Box<Repository>,
-        factory: FactoryName,
+        project: ProjectName,
     },
-    /// Another factory gives the repository its code.
-    #[error("the repository `{repository}` has the code `{code}` from the factory `{factory}`")]
+    /// Another project gives the repository its code.
+    #[error("the repository `{repository}` has the code `{code}` from the project `{project}`")]
     CodedElsewhere {
         repository: Box<Repository>,
         code: RepositoryCode,
-        factory: FactoryName,
+        project: ProjectName,
     },
-    /// The code of a repository is to be taken away, and no factory gives it one.
+    /// The code of a repository is to be taken away, and no project gives it one.
     #[error("the repository `{repository}` has no code")]
     NoCode { repository: Box<Repository> },
-    /// The directory is another factory's on this machine.
-    #[error("the directory `{directory}` is the factory `{factory}`'s")]
+    /// The directory is another project's on this machine.
+    #[error("the directory `{directory}` is the project `{project}`'s")]
     DirectoryTaken {
-        directory: FactoryDir,
-        factory: FactoryName,
+        directory: ProjectDir,
+        project: ProjectName,
     },
     /// The machine could not make the directory, or what is there is no directory.
-    #[error("the directory `{directory}` cannot be a factory's: {reason}")]
+    #[error("the directory `{directory}` cannot be a project's: {reason}")]
     DirectoryUnusable {
-        directory: FactoryDir,
+        directory: ProjectDir,
         reason: String,
     },
     /// The fleet directory could not be kept, so nothing changed.
     #[error("nothing changed: {error}")]
     NotKept { error: DirectoryStoreError },
-    /// The change leaves the factory with its own name among its aliases.
-    #[error("the factory cannot be changed so: {error}")]
-    Invalid { error: FactoryError },
+    /// The change leaves the project with its own name among its aliases.
+    #[error("the project cannot be changed so: {error}")]
+    Invalid { error: ProjectError },
 }
 
-/// Why a factory was not removed.
+/// Why a project was not removed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum RemoveFactoryError {
-    /// No factory has that name or alias.
-    #[error("no factory is called `{name}`")]
-    UnknownFactory { name: FactoryName },
+pub enum RemoveProjectError {
+    /// No project has that name or alias.
+    #[error("no project is called `{name}`")]
+    UnknownProject { name: ProjectName },
     /// Workspaces are left in it that are neither archived nor a clone.
     #[error(
-        "the factory `{factory}` still has workspaces, which `komrade workspace archive` or `komrade workspace rm` takes away first: {}",
+        "the project `{project}` still has workspaces, which `komrade workspace archive` or `komrade workspace rm` takes away first: {}",
         listed(workspaces)
     )]
     HasWorkspaces {
-        factory: FactoryName,
+        project: ProjectName,
         workspaces: BTreeSet<WorkspaceAddress>,
     },
     /// It is not known which workspaces are left in it.
-    #[error("the factory `{factory}` may still have workspaces: {error}")]
+    #[error("the project `{project}` may still have workspaces: {error}")]
     WorkspacesNotKnown {
-        factory: FactoryName,
-        error: FactoryWorkspacesError,
+        project: ProjectName,
+        error: ProjectWorkspacesError,
     },
     /// The fleet directory could not be kept, so nothing changed.
     #[error("nothing changed: {error}")]
     NotKept { error: DirectoryStoreError },
 }
 
-/// Why a factory cannot give a repository the code that it does.
+/// Why a project cannot give a repository the code that it does.
 enum CodeClash {
     /// `repository` has the code.
     Code {
         code: RepositoryCode,
         repository: Box<Repository>,
-        factory: FactoryName,
+        project: ProjectName,
     },
-    /// The repository has another code, from another factory.
+    /// The repository has another code, from another project.
     Repository {
         repository: Box<Repository>,
         code: RepositoryCode,
-        factory: FactoryName,
+        project: ProjectName,
     },
 }
 
@@ -373,12 +373,12 @@ fn listed(workspaces: &BTreeSet<WorkspaceAddress>) -> String {
 }
 
 impl FleetDirectory {
-    /// The directory of a daemon that starts for the first time: this machine, and no factory.
+    /// The directory of a daemon that starts for the first time: this machine, and no project.
     pub fn new(this_machine: MachineName) -> Self {
         Self {
             machines: BTreeMap::from([(this_machine.clone(), Machine::new(this_machine.clone()))]),
             this_machine,
-            factories: BTreeMap::new(),
+            projects: BTreeMap::new(),
         }
     }
 
@@ -390,12 +390,12 @@ impl FleetDirectory {
     pub fn restore(
         this_machine: MachineName,
         machines: impl IntoIterator<Item = Machine>,
-        factories: impl IntoIterator<Item = Factory>,
+        projects: impl IntoIterator<Item = Project>,
     ) -> Result<Self, FleetDirectoryError> {
         let mut directory = Self {
             this_machine,
             machines: BTreeMap::new(),
-            factories: BTreeMap::new(),
+            projects: BTreeMap::new(),
         };
         for machine in machines {
             let name = machine.name.clone();
@@ -408,24 +408,24 @@ impl FleetDirectory {
                 machine: directory.this_machine,
             });
         }
-        for factory in factories {
-            let name = factory.name.clone();
+        for project in projects {
+            let name = project.name.clone();
             directory
-                .declare(factory, None)
-                .map_err(|error| FleetDirectoryError::Factory {
-                    factory: name,
+                .declare(project, None)
+                .map_err(|error| FleetDirectoryError::Project {
+                    project: name,
                     error,
                 })?;
         }
         for machine in directory.machines.values() {
-            for (factory, held) in &machine.directories {
-                if !directory.factories.contains_key(factory) {
+            for (project, held) in &machine.directories {
+                if !directory.projects.contains_key(project) {
                     return Err(FleetDirectoryError::DirectoryOfNone {
                         machine: machine.name.clone(),
-                        factory: factory.clone(),
+                        project: project.clone(),
                     });
                 }
-                if machine.owner_of(held, factory).is_some() {
+                if machine.owner_of(held, project).is_some() {
                     return Err(FleetDirectoryError::DirectoryTwice {
                         machine: machine.name.clone(),
                         directory: held.clone(),
@@ -446,31 +446,31 @@ impl FleetDirectory {
         self.machines.values()
     }
 
-    /// Every factory, by name.
-    pub fn factories(&self) -> impl Iterator<Item = &Factory> {
-        self.factories.values()
+    /// Every project, by name.
+    pub fn projects(&self) -> impl Iterator<Item = &Project> {
+        self.projects.values()
     }
 
-    /// The factory that `name` finds: the one with that name, or with that alias.
-    pub fn factory(&self, name: &FactoryName) -> Option<&Factory> {
-        self.factories.get(name).or_else(|| {
-            self.factories
+    /// The project that `name` finds: the one with that name, or with that alias.
+    pub fn project(&self, name: &ProjectName) -> Option<&Project> {
+        self.projects.get(name).or_else(|| {
+            self.projects
                 .values()
-                .find(|factory| factory.is_called(name))
+                .find(|project| project.is_called(name))
         })
     }
 
-    /// The code of every repository that a factory gives one.
+    /// The code of every repository that a project gives one.
     pub fn codes(&self) -> BTreeMap<Repository, RepositoryCode> {
-        self.factories
+        self.projects
             .values()
-            .flat_map(|factory| factory.codes.clone())
+            .flat_map(|project| project.codes.clone())
             .collect()
     }
 
-    /// The directory on this machine of the factory whose own name is `factory`, when it has one here.
-    pub fn directory_of(&self, factory: &FactoryName) -> Option<&FactoryDir> {
-        self.here()?.directories.get(factory)
+    /// The directory on this machine of the project whose own name is `project`, when it has one here.
+    pub fn directory_of(&self, project: &ProjectName) -> Option<&ProjectDir> {
+        self.here()?.directories.get(project)
     }
 
     /// This machine's entry, which is always there.
@@ -478,79 +478,79 @@ impl FleetDirectory {
         self.machines.get(&self.this_machine)
     }
 
-    /// Declares `factory`, with `directory` as its directory on this machine when it has one here.
+    /// Declares `project`, with `directory` as its directory on this machine when it has one here.
     ///
     /// # Errors
     ///
-    /// [`DeclareFactoryError`] when one of its names or codes is taken, its hub is no machine of the directory, or
-    /// `directory` is another factory's. Nothing changes then.
+    /// [`DeclareProjectError`] when one of its names or codes is taken, its hub is no machine of the directory, or
+    /// `directory` is another project's. Nothing changes then.
     pub fn declare(
         &mut self,
-        factory: Factory,
-        directory: Option<FactoryDir>,
-    ) -> Result<(), DeclareFactoryError> {
-        if let Some((name, owner)) = self.taken(&factory, None) {
-            return Err(DeclareFactoryError::NameTaken {
+        project: Project,
+        directory: Option<ProjectDir>,
+    ) -> Result<(), DeclareProjectError> {
+        if let Some((name, owner)) = self.taken(&project, None) {
+            return Err(DeclareProjectError::NameTaken {
                 name,
-                factory: owner,
+                project: owner,
             });
         }
-        match self.code_clash(&factory) {
+        match self.code_clash(&project) {
             None => {}
             Some(CodeClash::Code {
                 code,
                 repository,
-                factory,
+                project,
             }) => {
-                return Err(DeclareFactoryError::CodeTaken {
+                return Err(DeclareProjectError::CodeTaken {
                     code,
                     repository,
-                    factory,
+                    project,
                 });
             }
             Some(CodeClash::Repository {
                 repository,
                 code,
-                factory,
+                project,
             }) => {
-                return Err(DeclareFactoryError::CodedElsewhere {
+                return Err(DeclareProjectError::CodedElsewhere {
                     repository,
                     code,
-                    factory,
+                    project,
                 });
             }
         }
-        if !self.machines.contains_key(&factory.hub) {
-            return Err(DeclareFactoryError::UnknownHub {
-                hub: factory.hub.clone(),
+        if !self.machines.contains_key(&project.hub) {
+            return Err(DeclareProjectError::UnknownHub {
+                hub: project.hub.clone(),
             });
         }
         if let Some(directory) = directory {
-            if let Some(owner) = self.directory_owner(&directory, &factory.name) {
-                return Err(DeclareFactoryError::DirectoryTaken {
+            if let Some(owner) = self.directory_owner(&directory, &project.name) {
+                return Err(DeclareProjectError::DirectoryTaken {
                     directory,
-                    factory: owner,
+                    project: owner,
                 });
             }
-            self.put(factory.name.clone(), directory);
+            self.put(project.name.clone(), directory);
         }
-        self.factories.insert(factory.name.clone(), factory);
+        self.projects.insert(project.name.clone(), project);
         Ok(())
     }
 
-    /// Changes the factory that `name` finds, and returns it as it is now.
+    /// Changes the project that `name` finds, and returns it as it is now.
     ///
     /// # Errors
     ///
-    /// [`ChangeFactoryError`] when no factory is called `name`, an alias, a code or the directory is taken, or the
-    /// factory would break its own rules. Nothing changes then.
+    /// [`ChangeProjectError`] when no project is called `name`, an alias, a code or the directory is taken, or the
+    /// project would break its own rules. Nothing changes then.
     pub fn change(
         &mut self,
-        name: &FactoryName,
-        change: FactoryChange,
-    ) -> Result<&Factory, ChangeFactoryError> {
-        let unknown = || ChangeFactoryError::UnknownFactory { name: name.clone() };
-        let current = self.factory(name).ok_or_else(unknown)?;
+        name: &ProjectName,
+        change: ProjectChange,
+    ) -> Result<&Project, ChangeProjectError> {
+        let unknown = || ChangeProjectError::UnknownProject { name: name.clone() };
+        let current = self.project(name).ok_or_else(unknown)?;
         let mut codes = current.codes.clone();
         for (repository, code) in change.codes {
             if let Some(code) = code {
@@ -559,7 +559,7 @@ impl FleetDirectory {
                 return Err(self.without_a_code_of_its_own(repository));
             }
         }
-        let changed = Factory::new(
+        let changed = Project::new(
             current.name.clone(),
             change.aliases.unwrap_or_else(|| current.aliases.clone()),
             change
@@ -567,7 +567,7 @@ impl FleetDirectory {
                 .unwrap_or_else(|| current.repositories.clone()),
             current.hub.clone(),
         )
-        .map_err(|error| ChangeFactoryError::Invalid { error })?
+        .map_err(|error| ChangeProjectError::Invalid { error })?
         .with_default_repositories(
             change
                 .default_repositories
@@ -575,9 +575,9 @@ impl FleetDirectory {
         )
         .with_codes(codes);
         if let Some((name, owner)) = self.taken(&changed, Some(&changed.name)) {
-            return Err(ChangeFactoryError::NameTaken {
+            return Err(ChangeProjectError::NameTaken {
                 name,
-                factory: owner,
+                project: owner,
             });
         }
         match self.code_clash(&changed) {
@@ -585,124 +585,124 @@ impl FleetDirectory {
             Some(CodeClash::Code {
                 code,
                 repository,
-                factory,
+                project,
             }) => {
-                return Err(ChangeFactoryError::CodeTaken {
+                return Err(ChangeProjectError::CodeTaken {
                     code,
                     repository,
-                    factory,
+                    project,
                 });
             }
             Some(CodeClash::Repository {
                 repository,
                 code,
-                factory,
+                project,
             }) => {
-                return Err(ChangeFactoryError::CodedElsewhere {
+                return Err(ChangeProjectError::CodedElsewhere {
                     repository,
                     code,
-                    factory,
+                    project,
                 });
             }
         }
         if let Some(directory) = change.directory {
             if let Some(owner) = self.directory_owner(&directory, &changed.name) {
-                return Err(ChangeFactoryError::DirectoryTaken {
+                return Err(ChangeProjectError::DirectoryTaken {
                     directory,
-                    factory: owner,
+                    project: owner,
                 });
             }
             self.put(changed.name.clone(), directory);
         }
         let key = changed.name.clone();
-        self.factories.insert(key.clone(), changed);
-        self.factories.get(&key).ok_or_else(unknown)
+        self.projects.insert(key.clone(), changed);
+        self.projects.get(&key).ok_or_else(unknown)
     }
 
-    /// Removes the factory that `name` finds, and its directory from every machine's entry, and returns it.
+    /// Removes the project that `name` finds, and its directory from every machine's entry, and returns it.
     /// What is on disk stays.
     ///
     /// # Errors
     ///
-    /// [`RemoveFactoryError::UnknownFactory`] when no factory is called `name`.
-    pub fn remove(&mut self, name: &FactoryName) -> Result<Factory, RemoveFactoryError> {
+    /// [`RemoveProjectError::UnknownProject`] when no project is called `name`.
+    pub fn remove(&mut self, name: &ProjectName) -> Result<Project, RemoveProjectError> {
         let key = self
-            .factory(name)
-            .map(|factory| factory.name.clone())
-            .ok_or_else(|| RemoveFactoryError::UnknownFactory { name: name.clone() })?;
+            .project(name)
+            .map(|project| project.name.clone())
+            .ok_or_else(|| RemoveProjectError::UnknownProject { name: name.clone() })?;
         for machine in self.machines.values_mut() {
             machine.directories.remove(&key);
         }
-        self.factories
+        self.projects
             .remove(&key)
-            .ok_or_else(|| RemoveFactoryError::UnknownFactory { name: name.clone() })
+            .ok_or_else(|| RemoveProjectError::UnknownProject { name: name.clone() })
     }
 
-    /// Why no code of `repository` is taken away from a factory that gives it none.
-    fn without_a_code_of_its_own(&self, repository: Repository) -> ChangeFactoryError {
-        let elsewhere = self.factories.values().find_map(|factory| {
-            let code = factory.codes.get(&repository)?;
-            Some((code.clone(), factory.name.clone()))
+    /// Why no code of `repository` is taken away from a project that gives it none.
+    fn without_a_code_of_its_own(&self, repository: Repository) -> ChangeProjectError {
+        let elsewhere = self.projects.values().find_map(|project| {
+            let code = project.codes.get(&repository)?;
+            Some((code.clone(), project.name.clone()))
         });
         let repository = Box::new(repository);
         match elsewhere {
-            Some((code, factory)) => ChangeFactoryError::CodedElsewhere {
+            Some((code, project)) => ChangeProjectError::CodedElsewhere {
                 repository,
                 code,
-                factory,
+                project,
             },
-            None => ChangeFactoryError::NoCode { repository },
+            None => ChangeProjectError::NoCode { repository },
         }
     }
 
-    /// The factory other than `except` that has `directory` on this machine.
-    fn directory_owner(&self, directory: &FactoryDir, except: &FactoryName) -> Option<FactoryName> {
+    /// The project other than `except` that has `directory` on this machine.
+    fn directory_owner(&self, directory: &ProjectDir, except: &ProjectName) -> Option<ProjectName> {
         self.here()?.owner_of(directory, except).cloned()
     }
 
-    /// Makes `directory` the one of `factory` on this machine.
-    fn put(&mut self, factory: FactoryName, directory: FactoryDir) {
+    /// Makes `directory` the one of `project` on this machine.
+    fn put(&mut self, project: ProjectName, directory: ProjectDir) {
         if let Some(here) = self.machines.get_mut(&self.this_machine) {
-            here.directories.insert(factory, directory);
+            here.directories.insert(project, directory);
         }
     }
 
-    /// The first code of `factory` that another repository has, in it or in another factory, or that is for a
-    /// repository with a code from another factory. What the directory holds of `factory` itself does not count.
-    fn code_clash(&self, factory: &Factory) -> Option<CodeClash> {
+    /// The first code of `project` that another repository has, in it or in another project, or that is for a
+    /// repository with a code from another project. What the directory holds of `project` itself does not count.
+    fn code_clash(&self, project: &Project) -> Option<CodeClash> {
         let others = || {
-            self.factories
+            self.projects
                 .values()
-                .filter(|other| other.name != factory.name)
-                .chain([factory])
+                .filter(|other| other.name != project.name)
+                .chain([project])
                 .flat_map(|of| of.codes.iter().map(move |(held, code)| (of, held, code)))
         };
-        factory.codes.iter().find_map(|(repository, code)| {
+        project.codes.iter().find_map(|(repository, code)| {
             others().find_map(|(of, held, taken)| {
                 if held != repository && taken == code {
                     return Some(CodeClash::Code {
                         code: code.clone(),
                         repository: Box::new(held.clone()),
-                        factory: of.name.clone(),
+                        project: of.name.clone(),
                     });
                 }
-                (held == repository && of.name != factory.name).then(|| CodeClash::Repository {
+                (held == repository && of.name != project.name).then(|| CodeClash::Repository {
                     repository: Box::new(repository.clone()),
                     code: taken.clone(),
-                    factory: of.name.clone(),
+                    project: of.name.clone(),
                 })
             })
         })
     }
 
-    /// The first name of `factory` that a factory other than `except` has, with that factory's name.
+    /// The first name of `project` that a project other than `except` has, with that project's name.
     fn taken(
         &self,
-        factory: &Factory,
-        except: Option<&FactoryName>,
-    ) -> Option<(FactoryName, FactoryName)> {
-        factory.names().find_map(|name| {
-            self.factories
+        project: &Project,
+        except: Option<&ProjectName>,
+    ) -> Option<(ProjectName, ProjectName)> {
+        project.names().find_map(|name| {
+            self.projects
                 .values()
                 .filter(|other| Some(&other.name) != except)
                 .find(|other| other.is_called(name))
@@ -715,8 +715,8 @@ impl FleetDirectory {
 mod tests {
     use super::*;
 
-    fn name(text: &str) -> FactoryName {
-        FactoryName::new(text).expect("a factory name")
+    fn name(text: &str) -> ProjectName {
+        ProjectName::new(text).expect("a project name")
     }
 
     fn machine(text: &str) -> MachineName {
@@ -727,18 +727,18 @@ mod tests {
         text.parse().expect("a repository")
     }
 
-    fn factory(called: &str, aliases: &[&str], repositories: &[&str]) -> Factory {
-        Factory::new(
+    fn project(called: &str, aliases: &[&str], repositories: &[&str]) -> Project {
+        Project::new(
             name(called),
             aliases.iter().copied().map(name).collect(),
             repositories.iter().copied().map(repository).collect(),
             machine("laptop"),
         )
-        .expect("a factory")
+        .expect("a project")
     }
 
     #[test]
-    fn a_new_directory_holds_this_machine_and_no_factory() {
+    fn a_new_directory_holds_this_machine_and_no_project() {
         let directory = FleetDirectory::new(machine("laptop"));
 
         assert_eq!(directory.this_machine(), "laptop");
@@ -746,22 +746,22 @@ mod tests {
             directory.machines().map(Machine::name).collect::<Vec<_>>(),
             [&machine("laptop")]
         );
-        assert_eq!(directory.factories().count(), 0);
+        assert_eq!(directory.projects().count(), 0);
     }
 
-    fn dir(text: &str) -> FactoryDir {
-        FactoryDir::new(text).expect("a directory")
+    fn dir(text: &str) -> ProjectDir {
+        ProjectDir::new(text).expect("a directory")
     }
 
     #[test]
-    fn a_factory_may_name_no_repository_and_never_itself_as_an_alias() {
-        let none = Factory::new(
+    fn a_project_may_name_no_repository_and_never_itself_as_an_alias() {
+        let none = Project::new(
             name("gmq"),
             BTreeSet::new(),
             NamedRepositories::default(),
             machine("laptop"),
         );
-        let itself = Factory::new(
+        let itself = Project::new(
             name("gmq"),
             BTreeSet::from([name("gmq")]),
             [repository("github.com/cruxy-eu/gmq")]
@@ -771,42 +771,42 @@ mod tests {
         );
 
         assert!(none.is_ok(), "{none:?}");
-        assert_eq!(itself, Err(FactoryError::AliasIsName { name: name("gmq") }));
+        assert_eq!(itself, Err(ProjectError::AliasIsName { name: name("gmq") }));
     }
 
     #[test]
-    fn a_name_or_an_alias_finds_one_factory_and_is_never_taken_twice() {
+    fn a_name_or_an_alias_finds_one_project_and_is_never_taken_twice() {
         let mut directory = FleetDirectory::new(machine("laptop"));
         directory
             .declare(
-                factory("komrade", &["kp"], &["github.com/cruxy-eu/komrade"]),
+                project("komrade", &["kp"], &["github.com/cruxy-eu/komrade"]),
                 None,
             )
             .expect("declared");
 
         let alias_as_name =
-            directory.declare(factory("kp", &[], &["github.com/cruxy-eu/kp"]), None);
+            directory.declare(project("kp", &[], &["github.com/cruxy-eu/kp"]), None);
         let name_as_alias = directory.declare(
-            factory("gmq", &["komrade"], &["github.com/cruxy-eu/gmq"]),
+            project("gmq", &["komrade"], &["github.com/cruxy-eu/gmq"]),
             None,
         );
 
         assert_eq!(
-            directory.factory(&name("kp")).map(Factory::name),
+            directory.project(&name("kp")).map(Project::name),
             Some(&name("komrade"))
         );
         assert_eq!(
             alias_as_name,
-            Err(DeclareFactoryError::NameTaken {
+            Err(DeclareProjectError::NameTaken {
                 name: name("kp"),
-                factory: name("komrade")
+                project: name("komrade")
             })
         );
         assert_eq!(
             name_as_alias,
-            Err(DeclareFactoryError::NameTaken {
+            Err(DeclareProjectError::NameTaken {
                 name: name("komrade"),
-                factory: name("komrade")
+                project: name("komrade")
             })
         );
     }
@@ -814,7 +814,7 @@ mod tests {
     #[test]
     fn a_hub_is_a_machine_of_the_directory() {
         let mut directory = FleetDirectory::new(machine("laptop"));
-        let elsewhere = Factory::new(
+        let elsewhere = Project::new(
             name("gmq"),
             BTreeSet::new(),
             [repository("github.com/cruxy-eu/gmq")]
@@ -822,11 +822,11 @@ mod tests {
                 .collect(),
             machine("minipc"),
         )
-        .expect("a factory");
+        .expect("a project");
 
         assert_eq!(
             directory.declare(elsewhere, None),
-            Err(DeclareFactoryError::UnknownHub {
+            Err(DeclareProjectError::UnknownHub {
                 hub: machine("minipc")
             })
         );
@@ -837,7 +837,7 @@ mod tests {
         let mut directory = FleetDirectory::new(machine("laptop"));
         directory
             .declare(
-                factory("komrade", &["kp"], &["github.com/cruxy-eu/komrade"]),
+                project("komrade", &["kp"], &["github.com/cruxy-eu/komrade"]),
                 None,
             )
             .expect("declared");
@@ -845,22 +845,22 @@ mod tests {
         let changed = directory
             .change(
                 &name("kp"),
-                FactoryChange {
+                ProjectChange {
                     aliases: Some(BTreeSet::from([name("cx")])),
-                    ..FactoryChange::default()
+                    ..ProjectChange::default()
                 },
             )
             .cloned();
 
         assert_eq!(
             changed,
-            Ok(factory(
+            Ok(project(
                 "komrade",
                 &["cx"],
                 &["github.com/cruxy-eu/komrade"]
             ))
         );
-        assert_eq!(directory.factory(&name("kp")), None);
+        assert_eq!(directory.project(&name("kp")), None);
     }
 
     #[test]
@@ -868,45 +868,45 @@ mod tests {
         let mut directory = FleetDirectory::new(machine("laptop"));
         directory
             .declare(
-                factory("komrade", &[], &["github.com/cruxy-eu/komrade"]),
+                project("komrade", &[], &["github.com/cruxy-eu/komrade"]),
                 None,
             )
             .expect("declared");
         directory
-            .declare(factory("gmq", &[], &["github.com/cruxy-eu/gmq"]), None)
+            .declare(project("gmq", &[], &["github.com/cruxy-eu/gmq"]), None)
             .expect("declared");
         let before = directory.clone();
 
         let taken = directory
             .change(
                 &name("gmq"),
-                FactoryChange {
+                ProjectChange {
                     aliases: Some(BTreeSet::from([name("komrade")])),
-                    ..FactoryChange::default()
+                    ..ProjectChange::default()
                 },
             )
             .cloned();
         let itself = directory
             .change(
                 &name("gmq"),
-                FactoryChange {
+                ProjectChange {
                     aliases: Some(BTreeSet::from([name("gmq")])),
-                    ..FactoryChange::default()
+                    ..ProjectChange::default()
                 },
             )
             .cloned();
 
         assert_eq!(
             taken,
-            Err(ChangeFactoryError::NameTaken {
+            Err(ChangeProjectError::NameTaken {
                 name: name("komrade"),
-                factory: name("komrade")
+                project: name("komrade")
             })
         );
         assert_eq!(
             itself,
-            Err(ChangeFactoryError::Invalid {
-                error: FactoryError::AliasIsName { name: name("gmq") }
+            Err(ChangeProjectError::Invalid {
+                error: ProjectError::AliasIsName { name: name("gmq") }
             })
         );
         assert_eq!(directory, before);
@@ -928,35 +928,35 @@ mod tests {
     #[test]
     fn a_code_names_one_repository_in_the_fleet_and_a_repository_has_one_code() {
         let mut directory = FleetDirectory::new(machine("laptop"));
-        let widgets = factory("widgets", &[], &[APP]).with_codes(codes(&[(PLATFORM, "wp")]));
+        let widgets = project("widgets", &[], &[APP]).with_codes(codes(&[(PLATFORM, "wp")]));
         directory.declare(widgets, None).expect("declared");
         let before = directory.clone();
         let mut declared = |of: &[(&str, &str)]| {
-            directory.declare(factory("docs", &[], &[]).with_codes(codes(of)), None)
+            directory.declare(project("docs", &[], &[]).with_codes(codes(of)), None)
         };
 
         assert_eq!(
             declared(&[(APP, "wp")]),
-            Err(DeclareFactoryError::CodeTaken {
+            Err(DeclareProjectError::CodeTaken {
                 code: code("wp"),
                 repository: Box::new(repository(PLATFORM)),
-                factory: name("widgets"),
+                project: name("widgets"),
             })
         );
         assert_eq!(
             declared(&[(PLATFORM, "p")]),
-            Err(DeclareFactoryError::CodedElsewhere {
+            Err(DeclareProjectError::CodedElsewhere {
                 repository: Box::new(repository(PLATFORM)),
                 code: code("wp"),
-                factory: name("widgets"),
+                project: name("widgets"),
             })
         );
         assert_eq!(
             declared(&[(APP, "w"), ("github.com/acme/docs", "w")]),
-            Err(DeclareFactoryError::CodeTaken {
+            Err(DeclareProjectError::CodeTaken {
                 code: code("w"),
                 repository: Box::new(repository(APP)),
-                factory: name("docs"),
+                project: name("docs"),
             })
         );
         assert_eq!(directory, before);
@@ -967,19 +967,19 @@ mod tests {
     fn a_change_gives_takes_and_swaps_the_codes_it_names_and_leaves_the_others() {
         let mut directory = FleetDirectory::new(machine("laptop"));
         directory
-            .declare(factory("widgets", &[], &[APP]), None)
+            .declare(project("widgets", &[], &[APP]), None)
             .expect("declared");
         let mut changed = |of: &[(&str, Option<&str>)]| {
-            let change = FactoryChange {
+            let change = ProjectChange {
                 codes: of
                     .iter()
                     .map(|(held, text)| (repository(held), text.map(code)))
                     .collect(),
-                ..FactoryChange::default()
+                ..ProjectChange::default()
             };
             directory
                 .change(&name("widgets"), change)
-                .map(|factory| factory.codes().clone())
+                .map(|project| project.codes().clone())
         };
 
         assert_eq!(changed(&[]), Ok(codes(&[])));
@@ -990,10 +990,10 @@ mod tests {
         );
         assert_eq!(
             changed(&[(APP, Some("wp"))]),
-            Err(ChangeFactoryError::CodeTaken {
+            Err(ChangeProjectError::CodeTaken {
                 code: code("wp"),
                 repository: Box::new(repository(PLATFORM)),
-                factory: name("widgets"),
+                project: name("widgets"),
             })
         );
         assert_eq!(
@@ -1004,57 +1004,57 @@ mod tests {
     }
 
     #[test]
-    fn a_code_that_the_factory_does_not_give_cannot_be_taken_away_from_it() {
+    fn a_code_that_the_project_does_not_give_cannot_be_taken_away_from_it() {
         let mut directory = FleetDirectory::new(machine("laptop"));
-        let widgets = factory("widgets", &[], &[]).with_codes(codes(&[(PLATFORM, "wp")]));
+        let widgets = project("widgets", &[], &[]).with_codes(codes(&[(PLATFORM, "wp")]));
         directory.declare(widgets, None).expect("declared");
         directory
-            .declare(factory("docs", &[], &[]), None)
+            .declare(project("docs", &[], &[]), None)
             .expect("declared");
         let before = directory.clone();
         let mut taken_away = |held: &str| {
-            let change = FactoryChange {
+            let change = ProjectChange {
                 codes: BTreeMap::from([(repository(held), None)]),
-                ..FactoryChange::default()
+                ..ProjectChange::default()
             };
             directory.change(&name("docs"), change).cloned()
         };
 
         assert_eq!(
             taken_away(APP),
-            Err(ChangeFactoryError::NoCode {
+            Err(ChangeProjectError::NoCode {
                 repository: Box::new(repository(APP)),
             })
         );
         assert_eq!(
             taken_away(PLATFORM),
-            Err(ChangeFactoryError::CodedElsewhere {
+            Err(ChangeProjectError::CodedElsewhere {
                 repository: Box::new(repository(PLATFORM)),
                 code: code("wp"),
-                factory: name("widgets"),
+                project: name("widgets"),
             })
         );
         assert_eq!(directory, before);
     }
 
     #[test]
-    fn a_factory_is_removed_by_its_name_or_an_alias() {
+    fn a_project_is_removed_by_its_name_or_an_alias() {
         let mut directory = FleetDirectory::new(machine("laptop"));
-        let komrade = factory("komrade", &["kp"], &["github.com/cruxy-eu/komrade"]);
+        let komrade = project("komrade", &["kp"], &["github.com/cruxy-eu/komrade"]);
         directory.declare(komrade.clone(), None).expect("declared");
 
         assert_eq!(directory.remove(&name("kp")), Ok(komrade));
         assert_eq!(
             directory.remove(&name("komrade")),
-            Err(RemoveFactoryError::UnknownFactory {
+            Err(RemoveProjectError::UnknownProject {
                 name: name("komrade")
             })
         );
     }
 
     #[test]
-    fn a_kept_factory_whose_hub_is_no_machine_of_the_directory_is_not_restored() {
-        let elsewhere = Factory::new(
+    fn a_kept_project_whose_hub_is_no_machine_of_the_directory_is_not_restored() {
+        let elsewhere = Project::new(
             name("gmq"),
             BTreeSet::new(),
             [repository("github.com/cruxy-eu/gmq")]
@@ -1062,7 +1062,7 @@ mod tests {
                 .collect(),
             machine("minipc"),
         )
-        .expect("a factory");
+        .expect("a project");
 
         let restored = FleetDirectory::restore(
             machine("laptop"),
@@ -1072,9 +1072,9 @@ mod tests {
 
         assert_eq!(
             restored,
-            Err(FleetDirectoryError::Factory {
-                factory: name("gmq"),
-                error: DeclareFactoryError::UnknownHub {
+            Err(FleetDirectoryError::Project {
+                project: name("gmq"),
+                error: DeclareProjectError::UnknownHub {
                     hub: machine("minipc")
                 },
             })
@@ -1092,8 +1092,8 @@ mod tests {
             machine("laptop"),
             [laptop],
             [
-                factory("komrade", &["kp"], &["github.com/cruxy-eu/komrade"]),
-                factory("kp", &[], &["github.com/cruxy-eu/kp"]),
+                project("komrade", &["kp"], &["github.com/cruxy-eu/komrade"]),
+                project("kp", &[], &["github.com/cruxy-eu/kp"]),
             ],
         );
 
@@ -1111,37 +1111,37 @@ mod tests {
         );
         assert_eq!(
             clash,
-            Err(FleetDirectoryError::Factory {
-                factory: name("kp"),
-                error: DeclareFactoryError::NameTaken {
+            Err(FleetDirectoryError::Project {
+                project: name("kp"),
+                error: DeclareProjectError::NameTaken {
                     name: name("kp"),
-                    factory: name("komrade")
+                    project: name("komrade")
                 }
             })
         );
     }
 
     #[test]
-    fn no_two_factories_have_one_directory_and_the_deepest_wins() {
+    fn no_two_projects_have_one_directory_and_the_deepest_wins() {
         let mut directory = FleetDirectory::new(machine("laptop"));
         directory
-            .declare(factory("cruxy", &[], &[]), Some(dir("/git/cruxy")))
+            .declare(project("cruxy", &[], &[]), Some(dir("/git/cruxy")))
             .expect("declared");
         directory
             .declare(
-                factory("komrade", &[], &[]),
+                project("komrade", &[], &[]),
                 Some(dir("/git/cruxy/komrade")),
             )
             .expect("declared below another");
         let before = directory.clone();
 
-        let declared = directory.declare(factory("gmq", &[], &[]), Some(dir("/git/cruxy")));
+        let declared = directory.declare(project("gmq", &[], &[]), Some(dir("/git/cruxy")));
         let changed = directory
             .change(
                 &name("komrade"),
-                FactoryChange {
+                ProjectChange {
                     directory: Some(dir("/git/cruxy")),
-                    ..FactoryChange::default()
+                    ..ProjectChange::default()
                 },
             )
             .cloned();
@@ -1149,41 +1149,41 @@ mod tests {
         let at = |path: &str| {
             before
                 .here()
-                .and_then(|here| here.factory_at(Path::new(path)))
+                .and_then(|here| here.project_at(Path::new(path)))
         };
         assert_eq!(at("/git/cruxy/komrade/main"), Some(&name("komrade")));
         assert_eq!(at("/git/cruxy/website"), Some(&name("cruxy")));
         assert_eq!(at("/git/cymo"), None);
         assert_eq!(
             declared,
-            Err(DeclareFactoryError::DirectoryTaken {
+            Err(DeclareProjectError::DirectoryTaken {
                 directory: dir("/git/cruxy"),
-                factory: name("cruxy"),
+                project: name("cruxy"),
             })
         );
         assert_eq!(
             changed,
-            Err(ChangeFactoryError::DirectoryTaken {
+            Err(ChangeProjectError::DirectoryTaken {
                 directory: dir("/git/cruxy"),
-                factory: name("cruxy"),
+                project: name("cruxy"),
             })
         );
         assert_eq!(directory, before);
     }
 
     #[test]
-    fn the_directory_of_a_factory_changes_and_goes_with_it() {
+    fn the_directory_of_a_project_changes_and_goes_with_it() {
         let mut directory = FleetDirectory::new(machine("laptop"));
         directory
-            .declare(factory("kp", &["platform"], &[]), Some(dir("/git/kp")))
+            .declare(project("kp", &["platform"], &[]), Some(dir("/git/kp")))
             .expect("declared");
 
         directory
             .change(
                 &name("platform"),
-                FactoryChange {
+                ProjectChange {
                     directory: Some(dir("/git/cymo/kp")),
-                    ..FactoryChange::default()
+                    ..ProjectChange::default()
                 },
             )
             .expect("changed");
@@ -1195,13 +1195,13 @@ mod tests {
     }
 
     #[test]
-    fn kept_directories_are_of_factories_and_each_of_one() {
+    fn kept_directories_are_of_projects_and_each_of_one() {
         let laptop = |directories: &[(&str, &str)]| {
             Machine::with_directories(
                 machine("laptop"),
                 directories
                     .iter()
-                    .map(|(factory, directory)| (name(factory), dir(directory)))
+                    .map(|(project, directory)| (name(project), dir(directory)))
                     .collect(),
             )
         };
@@ -1211,14 +1211,14 @@ mod tests {
         let twice = FleetDirectory::restore(
             machine("laptop"),
             [laptop(&[("kp", "/git/kp"), ("gmq", "/git/kp")])],
-            [factory("kp", &[], &[]), factory("gmq", &[], &[])],
+            [project("kp", &[], &[]), project("gmq", &[], &[])],
         );
 
         assert_eq!(
             of_none,
             Err(FleetDirectoryError::DirectoryOfNone {
                 machine: machine("laptop"),
-                factory: name("kp"),
+                project: name("kp"),
             })
         );
         assert_eq!(

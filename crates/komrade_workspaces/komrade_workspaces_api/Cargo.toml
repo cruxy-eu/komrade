@@ -5,7 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "What workspaces say over komrade's control plane: their operations, and the tree of every factory as live state"
+description = "What workspaces say over komrade's control plane: their operations, and the tree of every project as live state"
 
 [dependencies]
 chrono.workspace = true

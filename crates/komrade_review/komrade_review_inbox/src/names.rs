@@ -3,7 +3,8 @@
 use std::fmt;
 
 /// Declares a name that a source of rows chose for something it states: any text, which stays the same
-/// for as long as the thing is the same. The inbox compares it, and reads nothing in it.
+/// for as long as the thing is the same. The inbox compares it, and reads nothing in it but whether a group is of a
+/// configured project.
 macro_rules! chosen_name {
     ($(#[$doc:meta])* $name:ident) => {
         $(#[$doc])*
@@ -29,9 +30,23 @@ macro_rules! chosen_name {
 }
 
 chosen_name! {
-    /// What names a group of the inbox, as `project:cruxy/komrade`. The source of its rows chose it,
+    /// What names a group of the inbox, as `project:komrade`. The source of its rows chose it,
     /// and the inbox chooses one for the changes of a repository that no checkout is of.
     GroupId
+}
+
+/// What the group of a project of `[projects]` in the user's config starts with. It leaves with `[projects]`.
+const CONFIGURED_PROJECT: &str = "configured-project:";
+
+impl GroupId {
+    /// The group of the project `name` of `[projects]` in the user's config, which is no project of the fleet.
+    pub fn of_configured_project(name: &str) -> Self {
+        Self(format!("{CONFIGURED_PROJECT}{name}"))
+    }
+
+    pub(crate) fn is_of_configured_project(&self) -> bool {
+        self.0.starts_with(CONFIGURED_PROJECT)
+    }
 }
 
 chosen_name! {

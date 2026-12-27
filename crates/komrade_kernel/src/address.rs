@@ -6,7 +6,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 use crate::names::{
-    FactoryName, FactoryNameError, FolderName, FolderNameError, KomradeName, KomradeNameError,
+    FolderName, FolderNameError, KomradeName, KomradeNameError, ProjectName, ProjectNameError,
     SessionName, SessionNameError, WorkspaceName, WorkspaceNameError,
 };
 
@@ -21,8 +21,8 @@ use crate::names::{
 /// | [`Address::Session`] | `claude@komrade/fix-inbox`, `claude@kp/0.19/main` |
 ///
 /// Its text is what [`FromStr`] reads and what it is written as, also in its serde form.
-/// That is the full form, with its factory: the short form `claude@fix-inbox` is only typed,
-/// and whoever takes it fills in the factory and the folders before it is kept.
+/// That is the full form, with its project: the short form `claude@fix-inbox` is only typed,
+/// and whoever takes it fills in the project and the folders before it is kept.
 /// A free session has no address.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -39,14 +39,14 @@ pub enum Address {
     },
 }
 
-/// The address of a workspace, which is its identity: its factory, the folders it is in, the outermost first, and
+/// The address of a workspace, which is its identity: its project, the folders it is in, the outermost first, and
 /// its name, unique in the last of them. `komrade/fix-inbox` is in no folder, and `kp/0.19/main` in `0.19`.
 ///
 /// Its text is the one it has as an [`Address`], also in its serde form.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct WorkspaceAddress {
-    pub factory: FactoryName,
+    pub project: ProjectName,
     pub folders: Vec<FolderName>,
     pub name: WorkspaceName,
 }
@@ -66,10 +66,10 @@ pub enum AddressError {
         text: String,
         error: SessionNameError,
     },
-    #[error("the factory of `{text}`: {error}")]
-    Factory {
+    #[error("the project of `{text}`: {error}")]
+    Project {
         text: String,
-        error: FactoryNameError,
+        error: ProjectNameError,
     },
     #[error("a folder of `{text}`: {error}")]
     Folder {
@@ -81,20 +81,20 @@ pub enum AddressError {
         text: String,
         error: WorkspaceNameError,
     },
-    /// The short form of a session, which is only typed: whoever takes it fills in the factory.
+    /// The short form of a session, which is only typed: whoever takes it fills in the project.
     #[error(
-        "`{text}` names no factory: an address is written with it, as `claude@komrade/fix-inbox`"
+        "`{text}` names no project: an address is written with it, as `claude@komrade/fix-inbox`"
     )]
-    NoFactory { text: String },
+    NoProject { text: String },
 }
 
 impl Address {
-    /// The factory that the address is in: none for me and for a Komrade at home.
-    pub fn factory(&self) -> Option<&FactoryName> {
+    /// The project that the address is in: none for me and for a Komrade at home.
+    pub fn project(&self) -> Option<&ProjectName> {
         match self {
             Self::Name { .. } => None,
             Self::Workspace { workspace } | Self::Session { workspace, .. } => {
-                Some(&workspace.factory)
+                Some(&workspace.project)
             }
         }
     }
@@ -103,12 +103,12 @@ impl Address {
 /// The workspace at `path`, which is `text` or the part of it after the `@`.
 fn workspace_at(path: &str, text: &str) -> Result<WorkspaceAddress, AddressError> {
     let Some((above, name)) = path.rsplit_once('/') else {
-        return Err(AddressError::NoFactory { text: text.into() });
+        return Err(AddressError::NoProject { text: text.into() });
     };
     let mut above = above.split('/');
-    let factory = above.next().unwrap_or_default();
+    let project = above.next().unwrap_or_default();
     Ok(WorkspaceAddress {
-        factory: FactoryName::new(factory).map_err(|error| AddressError::Factory {
+        project: ProjectName::new(project).map_err(|error| AddressError::Project {
             text: text.into(),
             error,
         })?,
@@ -204,7 +204,7 @@ impl fmt::Display for Address {
 
 impl fmt::Display for WorkspaceAddress {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}/", self.factory)?;
+        write!(f, "{}/", self.project)?;
         for folder in &self.folders {
             write!(f, "{folder}/")?;
         }
@@ -216,13 +216,13 @@ impl fmt::Display for WorkspaceAddress {
 mod tests {
     use super::*;
 
-    fn factory(name: &str) -> FactoryName {
-        FactoryName::new(name).unwrap()
+    fn project(name: &str) -> ProjectName {
+        ProjectName::new(name).unwrap()
     }
 
     fn workspace(called: &str, folders: &[&str], name: &str) -> WorkspaceAddress {
         WorkspaceAddress {
-            factory: factory(called),
+            project: project(called),
             folders: folders
                 .iter()
                 .map(|folder| FolderName::new(folder).unwrap())
@@ -255,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn what_stands_between_the_factory_and_the_last_name_is_folders() {
+    fn what_stands_between_the_project_and_the_last_name_is_folders() {
         assert_eq!(
             "kp/0.19/main".parse::<Address>().unwrap(),
             Address::Workspace {
@@ -302,13 +302,13 @@ mod tests {
         assert_eq!("".parse::<WorkspaceAddress>(), Err(AddressError::Empty));
         assert_eq!(
             "yuri".parse::<WorkspaceAddress>(),
-            Err(AddressError::NoFactory {
+            Err(AddressError::NoProject {
                 text: "yuri".into()
             })
         );
         assert!(matches!(
             "claude@kp/0.19/main".parse::<WorkspaceAddress>(),
-            Err(AddressError::Factory { .. })
+            Err(AddressError::Project { .. })
         ));
     }
 
@@ -317,7 +317,7 @@ mod tests {
         for text in ["claude@fix-inbox", "claude@."] {
             assert_eq!(
                 text.parse::<Address>(),
-                Err(AddressError::NoFactory { text: text.into() })
+                Err(AddressError::NoProject { text: text.into() })
             );
         }
     }
@@ -341,7 +341,7 @@ mod tests {
         );
         assert!(matches!(
             "Komrade/fix-inbox".parse::<Address>(),
-            Err(AddressError::Factory { .. })
+            Err(AddressError::Project { .. })
         ));
         assert!(matches!(
             "kp/0.19/0.20".parse::<Address>(),
@@ -357,7 +357,7 @@ mod tests {
         ));
         assert!(matches!(
             "a@b@komrade/x".parse::<Address>(),
-            Err(AddressError::Factory { .. })
+            Err(AddressError::Project { .. })
         ));
         assert!(matches!(
             "Tom".parse::<Address>(),
@@ -367,9 +367,9 @@ mod tests {
     }
 
     #[test]
-    fn the_factory_of_an_address() {
+    fn the_project_of_an_address() {
         let session: Address = "claude@komrade/fix-inbox".parse().unwrap();
-        assert_eq!(session.factory(), Some(&factory("komrade")));
-        assert_eq!("yuri".parse::<Address>().unwrap().factory(), None);
+        assert_eq!(session.project(), Some(&project("komrade")));
+        assert_eq!("yuri".parse::<Address>().unwrap().project(), None);
     }
 }

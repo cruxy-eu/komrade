@@ -13,9 +13,9 @@ use crate::worktree::expand_path;
 /// The name I chose for a project: the `<name>` of `[projects.<name>]`.
 /// It is what a project is known by, so it is also what points at one.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ProjectName(String);
+pub struct ConfiguredProjectName(String);
 
-impl ProjectName {
+impl ConfiguredProjectName {
     pub fn new(name: impl Into<String>) -> Self {
         Self(name.into())
     }
@@ -28,14 +28,16 @@ impl ProjectName {
 /// A project, as it is configured under `[projects.<name>]`: its name and
 /// the other names it is found by.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Project {
-    pub name: ProjectName,
+pub struct ConfiguredProject {
+    pub name: ConfiguredProjectName,
     pub aliases: Vec<String>,
 }
 
-impl Project {
+impl ConfiguredProject {
     /// `projects`, each under its own name.
-    pub fn by_name(projects: impl IntoIterator<Item = Project>) -> BTreeMap<ProjectName, Project> {
+    pub fn by_name(
+        projects: impl IntoIterator<Item = ConfiguredProject>,
+    ) -> BTreeMap<ConfiguredProjectName, ConfiguredProject> {
         projects
             .into_iter()
             .map(|project| (project.name.clone(), project))
@@ -45,9 +47,9 @@ impl Project {
 
 /// A directory that one of a project's `paths` matches.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProjectDir {
+pub struct ConfiguredProjectDir {
     /// The project whose pattern matched it.
-    pub project: ProjectName,
+    pub project: ConfiguredProjectName,
     pub path: PathBuf,
     /// What a `*` of that pattern matched: `komrade` for `~/git/cruxy/*`,
     /// and nothing for a pattern without a `*`.
@@ -62,9 +64,12 @@ pub struct RepoCode {
     pub repo: GitRepoUrl,
 }
 
-impl ProjectDir {
+impl ConfiguredProjectDir {
     /// The deepest of `dirs` containing `path`, other than `path` itself.
-    pub fn containing<'a>(dirs: &'a [ProjectDir], path: &Path) -> Option<&'a ProjectDir> {
+    pub fn containing<'a>(
+        dirs: &'a [ConfiguredProjectDir],
+        path: &Path,
+    ) -> Option<&'a ConfiguredProjectDir> {
         dirs.iter()
             .filter(|dir| path != dir.path && path.starts_with(&dir.path))
             .max_by_key(|dir| dir.path.components().count())
@@ -99,9 +104,9 @@ impl ProjectDir {
 
 impl ProjectsConfig {
     /// The projects, each under its name.
-    pub fn projects(&self) -> BTreeMap<ProjectName, Project> {
-        Project::by_name(self.0.iter().map(|(name, project)| Project {
-            name: ProjectName::new(name),
+    pub fn projects(&self) -> BTreeMap<ConfiguredProjectName, ConfiguredProject> {
+        ConfiguredProject::by_name(self.0.iter().map(|(name, project)| ConfiguredProject {
+            name: ConfiguredProjectName::new(name),
             aliases: project.aliases.clone(),
         }))
     }
@@ -109,15 +114,15 @@ impl ProjectsConfig {
     /// Every directory a project's paths match, sorted, each listed once:
     /// it is a directory of the project with the most specific pattern
     /// matching it, the one whose part before any `*` is the longest.
-    pub fn dirs(&self) -> Vec<ProjectDir> {
-        let mut found: BTreeMap<PathBuf, (usize, ProjectDir)> = BTreeMap::new();
+    pub fn dirs(&self) -> Vec<ConfiguredProjectDir> {
+        let mut found: BTreeMap<PathBuf, (usize, ConfiguredProjectDir)> = BTreeMap::new();
         for (name, project) in &self.0 {
             for pattern in &project.paths {
                 let (base, matches) = Self::matching_dirs(pattern);
                 let specificity = base.components().count();
                 for path in matches {
-                    let dir = ProjectDir {
-                        project: ProjectName::new(name),
+                    let dir = ConfiguredProjectDir {
+                        project: ConfiguredProjectName::new(name),
                         below: path.strip_prefix(&base).unwrap_or(Path::new("")).into(),
                         path: path.clone(),
                     };
@@ -163,7 +168,7 @@ impl ProjectsConfig {
     /// `gmq/main`, or `None` when no project contains it.
     pub fn name_of(&self, path: &Path) -> Option<String> {
         let dirs = self.dirs();
-        ProjectDir::containing(&dirs, path).map(|dir| dir.name_of(path))
+        ConfiguredProjectDir::containing(&dirs, path).map(|dir| dir.name_of(path))
     }
 
     /// The part of `pattern` before any `*`, and the directories it
@@ -314,18 +319,18 @@ mod tests {
         );
     }
 
-    fn project(name: &str, aliases: &[&str]) -> Project {
-        Project {
-            name: ProjectName::new(name),
+    fn project(name: &str, aliases: &[&str]) -> ConfiguredProject {
+        ConfiguredProject {
+            name: ConfiguredProjectName::new(name),
             aliases: aliases.iter().map(|alias| alias.to_string()).collect(),
         }
     }
 
     /// The directory at `path` of the project `project`, where a `*`
     /// matched `below`.
-    fn dir(project: &str, path: PathBuf, below: &str) -> ProjectDir {
-        ProjectDir {
-            project: ProjectName::new(project),
+    fn dir(project: &str, path: PathBuf, below: &str) -> ConfiguredProjectDir {
+        ConfiguredProjectDir {
+            project: ConfiguredProjectName::new(project),
             path,
             below: PathBuf::from(below),
         }
@@ -357,7 +362,11 @@ mod tests {
                 dir("kp", root.join("kp/0.20"), "0.20")
             ]
         );
-        let names: Vec<String> = config.dirs().iter().map(ProjectDir::name).collect();
+        let names: Vec<String> = config
+            .dirs()
+            .iter()
+            .map(ConfiguredProjectDir::name)
+            .collect();
         assert_eq!(names, ["kp/0.19", "kp/0.20"]);
     }
 
@@ -430,7 +439,7 @@ mod tests {
                 dir("cruxy", root.join("cruxy/komrade"), "komrade"),
             ]
         );
-        let names: Vec<String> = dirs.iter().map(ProjectDir::name).collect();
+        let names: Vec<String> = dirs.iter().map(ConfiguredProjectDir::name).collect();
         assert_eq!(names, ["gmq", "cruxy/komrade"]);
         assert_eq!(dirs[1].called("cx"), "cx/komrade");
         assert_eq!(
@@ -446,7 +455,7 @@ mod tests {
 
         assert_eq!(
             config.projects(),
-            Project::by_name([project("cruxy", &["cx"]), project("gmq", &[])])
+            ConfiguredProject::by_name([project("cruxy", &["cx"]), project("gmq", &[])])
         );
     }
 }

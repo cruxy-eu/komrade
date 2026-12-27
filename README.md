@@ -77,7 +77,7 @@ komrade session prune
 # Preview what would be pruned without removing
 komrade session prune --dry-run
 
-# Make a worktree a workspace of its factory, and list the workspaces
+# Make a worktree a workspace of its project, and list the workspaces
 komrade workspace adopt
 komrade workspace list
 
@@ -146,8 +146,8 @@ idle_after = "15m"
 # User config only. Default: none
 relay_url = "https://relay.example.com"
 
-# Where `komrade factory add` makes the directory of a factory without --dir.
-# User config only. Default: `factories` in komrade's data directory
+# Where `komrade project add` makes the directory of a project without --dir.
+# User config only. Default: `projects` in komrade's data directory
 workspaces_root = "~/komrade"
 
 [picker]

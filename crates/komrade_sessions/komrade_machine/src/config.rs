@@ -80,6 +80,7 @@ pub const DEFAULT_CONFIG: &str = r#"# Komrade configuration
 # `*` matches one directory level, so "~/git/work/*" keeps picking up new
 # directories, each called after the project and its own directory:
 # "work/api". A match that is itself a worktree groups nothing.
+# They are not the projects of the fleet, which `komrade project add` declares.
 # The name is shown instead of the path; aliases are found by search too.
 # Read from the user config only.
 # [projects.gmq]
@@ -105,7 +106,7 @@ pub const DEFAULT_CONFIG: &str = r#"# Komrade configuration
 # connects to it.
 # relay_url = "https://relay.example.com"
 
-# Where `komrade factory add` makes the directory of a factory without --dir.
+# Where `komrade project add` makes the directory of a project without --dir.
 # Read from the user config only.
 # workspaces_root = "~/komrade"
 
@@ -239,7 +240,7 @@ pub struct DaemonConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay_url: Option<String>,
 
-    /// Where the directory of a factory is made that is declared with none,
+    /// Where the directory of a project is made that is declared with none,
     /// `~/...` or absolute. Without one it is komrade's own data directory.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspaces_root: Option<String>,

@@ -177,7 +177,7 @@ pub enum Effect {
     /// Ask the workspaces to adopt the worktree at `directory`, under the name that they give it. What comes of it
     /// comes back as [`Input::Adoption`] of `row`.
     AdoptWorktree { row: RowId, directory: String },
-    /// Ask which factories there are, with their folders. It comes back as [`Input::Places`].
+    /// Ask which projects there are, with their folders. It comes back as [`Input::Places`].
     /// Each question about starting work is asked once `after` is over.
     AskPlaces { question: Question, after: Duration },
     /// Ask which branches a workspace can start from. It comes back as [`Input::Branches`].
@@ -290,8 +290,8 @@ pub fn route(event: Event) -> Vec<Routed> {
                 Routed::Keep,
             ]
         }
-        Event::Inbox(InboxEvent::WorkAsked { factory, folders }) => {
-            vec![Routed::Start(StartInput::Open { factory, folders })]
+        Event::Inbox(InboxEvent::WorkAsked { project, folders }) => {
+            vec![Routed::Start(StartInput::Open { project, folders })]
         }
         Event::Start(StartEvent::Opened) => vec![Routed::Shell(ShellInput::DialogOpened)],
         Event::Start(StartEvent::Closed) => vec![Routed::Shell(ShellInput::DialogClosed)],
@@ -828,12 +828,12 @@ pub mod fixtures {
     pub struct MadeUp {
         pub adopting: Adopting,
         pub creating: Creating,
-        pub factories: Factories,
+        pub projects: Projects,
     }
 
-    /// Whether the made up machine has a factory.
+    /// Whether the made up machine has a project.
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-    pub enum Factories {
+    pub enum Projects {
         #[default]
         Some,
         None,
@@ -850,9 +850,9 @@ pub mod fixtures {
                 }
                 Effect::AskPlaces { question, .. } => Some(Input::Places {
                     question,
-                    answer: Ok(match self.factories {
-                        Factories::Some => fixtures::places(),
-                        Factories::None => Places::default(),
+                    answer: Ok(match self.projects {
+                        Projects::Some => fixtures::places(),
+                        Projects::None => Places::default(),
                     }),
                 }),
                 Effect::AskBranches { question, list, .. } => Some(Input::Branches {
@@ -888,9 +888,9 @@ pub mod fixtures {
         komrade_hq_inbox::fixtures::snapshot_at(now)
     }
 
-    /// The same, on a machine with no factory.
-    pub fn snapshot_without_factory_at(now: komrade_hq_shell::Timestamp) -> InboxMessage {
-        komrade_hq_inbox::fixtures::snapshot_without_factory_at(now)
+    /// The same, on a machine with no project.
+    pub fn snapshot_without_project_at(now: komrade_hq_shell::Timestamp) -> InboxMessage {
+        komrade_hq_inbox::fixtures::snapshot_without_project_at(now)
     }
 
     /// The sessions of the inbox as the first message of a stream, started so long before `now`.

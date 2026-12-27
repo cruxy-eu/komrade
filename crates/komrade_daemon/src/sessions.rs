@@ -1179,7 +1179,7 @@ pub(crate) mod tests {
         let sessions = machine(&dir, MockPtyBackend::new()).await;
         let workspace = api::Place::Workspace {
             workspace: api::WorkspaceAddress {
-                factory: "komrade".parse().unwrap(),
+                project: "komrade".parse().unwrap(),
                 folders: Vec::new(),
                 name: "one".parse().unwrap(),
             },

@@ -199,7 +199,7 @@ impl<C: Context, K: Checkouts> MadeWorktrees<C, K> {
         }
     }
 
-    /// Whether neither `path` nor one of `others` is a workspace's or a factory's, as the workspaces say now. The error
+    /// Whether neither `path` nor one of `others` is a workspace's or a project's, as the workspaces say now. The error
     /// is what holds it back, or why that is not known.
     async fn is_nobodys(
         &self,
@@ -398,7 +398,7 @@ mod tests {
         assert!(!covers(&vendor(0, None), &vendor(0, Some("denied"))));
     }
 
-    /// Workspaces of no factory.
+    /// Workspaces of no project.
     #[derive(Default)]
     struct NoWorkspaces {
         stores: MemoryWorkspaceStores,
@@ -422,8 +422,8 @@ mod tests {
         }
     }
 
-    /// The daemon's features with the workspaces of no factory.
-    fn with_no_factory() -> Arc<Mounted> {
+    /// The daemon's features with the workspaces of no project.
+    fn with_no_project() -> Arc<Mounted> {
         let mounted = Arc::new(Mounted::default());
         let (workspaces, _) = WorkspacesServer::start(
             NoWorkspaces::default(),
@@ -503,7 +503,7 @@ mod tests {
     async fn a_worktree_is_made_next_to_the_one_i_am_in_and_goes_with_what_i_agreed_to_alone() {
         let dir = tempfile::tempdir().unwrap();
         let main = repository(dir.path());
-        let sessions = sessions_in(dir.path()).next_to(with_no_factory());
+        let sessions = sessions_in(dir.path()).next_to(with_no_project());
 
         let started = sessions
             .start_in_worktree(start(main.join("src"), "the login", Some("feature/login")))
@@ -552,7 +552,7 @@ mod tests {
     async fn commits_that_the_forge_merged_where_the_worktree_is_are_no_work_and_files_are() {
         let dir = tempfile::tempdir().unwrap();
         let main = repository(dir.path());
-        let mounted = with_no_factory();
+        let mounted = with_no_project();
         let feed = MemoryFeed::new(forge(), []);
         mounted.review.get_or_init(|| review_with(feed.clone()));
         let sessions = sessions_in(dir.path()).next_to(mounted);
@@ -611,7 +611,7 @@ mod tests {
         let main = repository(dir.path());
         let elsewhere = dir.path().join("elsewhere");
         std::fs::create_dir(&elsewhere).unwrap();
-        let mounted = with_no_factory();
+        let mounted = with_no_project();
         let feed = MemoryFeed::new(forge(), []);
         mounted.review.get_or_init(|| review_with(feed.clone()));
         // The forge keeps it waiting, as a slow disk would, until the test lets it answer. When the test fails before
@@ -701,7 +701,7 @@ mod tests {
     async fn another_repository_in_the_worktree_is_named_before_it_goes() {
         let dir = tempfile::tempdir().unwrap();
         let main = repository(dir.path());
-        let sessions = sessions_in(dir.path()).next_to(with_no_factory());
+        let sessions = sessions_in(dir.path()).next_to(with_no_project());
         let started = sessions
             .start_in_worktree(start(main, "the login", Some("login")))
             .await

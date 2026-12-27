@@ -9,7 +9,7 @@ use komrade_hq_shell::{
     offered,
 };
 use komrade_kernel::{
-    FactoryName, FolderName, Repository, RepositoryCode, SessionId, WorkspaceAddress,
+    FolderName, ProjectName, Repository, RepositoryCode, SessionId, WorkspaceAddress,
 };
 use komrade_review_api::{Inbox, InboxChange, Row};
 use komrade_sessions_api::{SessionList, SessionListChange};
@@ -106,11 +106,11 @@ pub enum InboxCommand {
     Expand,
     /// Open the palette on the worktrees of `group` that are not adopted. The search of the inbox goes on in it.
     OpenNotAdopted { group: String },
-    /// Open it on those of the factory of the selected tile, or of the first factory that has some.
+    /// Open it on those of the project of the selected tile, or of the first project that has some.
     OpenNotAdoptedHere,
     /// Adopt the worktree that `row` names.
     ChooseWorktree { row: RowId },
-    /// Start work in the factory and the folder of the line that the keys are at.
+    /// Start work in the project and the folder of the line that the keys are at.
     StartWork,
     /// Start work in those of the open workspace, also while the keys are at a heading.
     StartWorkBesideTheOpen,
@@ -146,9 +146,9 @@ pub enum InboxEvent {
     /// I chose a worktree to adopt: the row that names it, and its directory on the daemon's machine. What comes of
     /// it is taken in as [`InboxInput::Adoption`].
     WorktreeChosen { row: RowId, directory: String },
-    /// I want to start work, in this place when I was at one: a factory, and a folder of it or none.
+    /// I want to start work, in this place when I was at one: a project, and a folder of it or none.
     WorkAsked {
-        factory: Option<FactoryName>,
+        project: Option<ProjectName>,
         folders: Vec<FolderName>,
     },
     /// Say this in a toast.
@@ -358,7 +358,7 @@ impl InboxState {
     }
 
     /// What the palette has of the inbox on `page` next to its commands: every workspace, session and pull request,
-    /// its lines of Display options, or the worktrees of one factory to adopt.
+    /// its lines of Display options, or the worktrees of one project to adopt.
     pub fn offers(&self, page: &Page) -> Vec<Offer<InboxCommand>> {
         offers::offers(self, page)
     }
@@ -398,7 +398,7 @@ impl InboxState {
         &self.adoptions
     }
 
-    /// The inbox, and apart from it the worktrees that are behind the line of their factory.
+    /// The inbox, and apart from it the worktrees that are behind the line of their project.
     pub(crate) fn apart(&self) -> &Apart {
         &self.apart
     }
@@ -893,13 +893,13 @@ impl InboxState {
         self.awaited = None;
     }
 
-    /// Says that I want to start work under `heading`. One that is no factory's names no place: work starts in a
-    /// factory.
+    /// Says that I want to start work under `heading`. One that is no project's names no place: work starts in a
+    /// project.
     fn start_work(heading: Option<HeadingId>, events: &mut Vec<InboxEvent>) {
         let place = heading.as_ref().and_then(arrange::place_of);
-        let (factory, folders) = place.unzip();
+        let (project, folders) = place.unzip();
         events.push(InboxEvent::WorkAsked {
-            factory,
+            project,
             folders: folders.unwrap_or_default(),
         });
     }

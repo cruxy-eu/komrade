@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use kibernetika_apimachinery::Finalizer;
 use komrade_kernel::{
-    BranchName, FactoryName, MachineName, NamedRepository, RemoteUrl, Repository, SessionId,
+    BranchName, MachineName, NamedRepository, ProjectName, RemoteUrl, Repository, SessionId,
     WorkspaceAddress, WorkspaceName,
 };
 
@@ -46,12 +46,12 @@ use searching::{LookedFor, Outside, Search, Searched};
 use starting::{Held, Making, Starting};
 pub use starting::{StartOn, StartWorkspace, StartWorkspaceError};
 
-/// The workspaces of the factories that this daemon is the hub of, and the worktrees that its machine found.
+/// The workspaces of the projects that this daemon is the hub of, and the worktrees that its machine found.
 ///
-/// It hears of every factory ([`Input::FactoriesStated`]), asks for what was kept of each ([`Output::Load`]), and
+/// It hears of every project ([`Input::ProjectsStated`]), asks for what was kept of each ([`Output::Load`]), and
 /// hands out no name in it before it knows that.
 ///
-/// It has the directory of a factory searched ([`Output::Search`]) once it is stated, each time that is due
+/// It has the directory of a project searched ([`Output::Search`]) once it is stated, each time that is due
 /// ([`Input::SearchDue`]) or asked for ([`Input::SearchNow`]), and when a worktree is to be adopted that no search found: that request waits for it.
 ///
 /// It carries out one request at a time, and the others wait: a workspace is there once it was kept
@@ -83,7 +83,7 @@ pub use starting::{StartOn, StartWorkspace, StartWorkspaceError};
 pub struct Workspaces {
     this_machine: MachineName,
     naming: BranchNaming,
-    factories: BTreeMap<FactoryName, Factory>,
+    projects: BTreeMap<ProjectName, Project>,
     /// What the last search of each directory found.
     found: FoundCheckouts,
     outside: Outside,
@@ -104,14 +104,14 @@ pub struct Workspaces {
     /// The workspaces that wait for some of those.
     held: Vec<Held>,
     /// Those that this daemon began to make or to end, or was asked to finish. What is unfinished and not among them
-    /// was cut off before it started. They stay when their factory goes, which may come back.
+    /// was cut off before it started. They stay when their project goes, which may come back.
     begun: BTreeSet<WorkspaceAddress>,
     /// The workspaces that are to be finished or to end, by the requests that are not answered yet.
     asked_about: BTreeMap<RequestId, WorkspaceAddress>,
     /// Why the last try did not finish a workspace, of those that are unfinished.
     not_finished: BTreeMap<WorkspaceAddress, String>,
-    /// The factories whose records of clones are being dropped. One that is declared again meanwhile is read after that.
-    dropping: BTreeSet<FactoryName>,
+    /// The projects whose records of clones are being dropped. One that is declared again meanwhile is read after that.
+    dropping: BTreeSet<ProjectName>,
     /// The tree that was said last, and its moment.
     stated: Option<(Tree, DateTime<Utc>)>,
 }
@@ -195,7 +195,7 @@ struct Ending {
     /// Where it is, but for its worktrees.
     directory: Option<PathBuf>,
     of_others: Vec<PathBuf>,
-    /// The directory of its factory.
+    /// The directory of its project.
     within: PathBuf,
     directory_above: Option<PathBuf>,
     consent: Consent,
@@ -276,11 +276,11 @@ pub enum End {
     Remove,
 }
 
-/// What is known of one factory.
+/// What is known of one project.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Factory {
+struct Project {
     /// As it was stated last.
-    stated: HubFactory,
+    stated: HubProject,
     searched: Searched,
     /// Whether komrade removed worktrees in its directory since a search found something there: when nothing else is
     /// known there, it is empty because of that.
@@ -288,9 +288,9 @@ struct Factory {
     kept: Kept,
 }
 
-/// Why what is in a factory is not known.
+/// Why what is in a project is not known.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum FactoryUnavailable {
+pub enum ProjectUnavailable {
     /// What was kept of it could not be read.
     #[error("{error}")]
     NotKept { error: WorkspaceStoreError },
@@ -299,23 +299,23 @@ pub enum FactoryUnavailable {
     NotSearched { path: PathBuf, reason: String },
     /// Nothing at all is in its directory, and it has, or had, workspaces or worktrees on this machine.
     #[error(
-        "`{}` is empty, and the factory has, or had, workspaces or worktrees on this machine: its disk may be missing. \
+        "`{}` is empty, and the project has, or had, workspaces or worktrees on this machine: its disk may be missing. \
          If it is not, put a clone there and ask again",
         path.display()
     )]
     Emptied { path: PathBuf },
 }
 
-/// Why nothing can be done in a factory now.
+/// Why nothing can be done in a project now.
 enum NotReady {
     /// Its workspaces are being read, or its directory was not searched yet.
     Reading,
     Unavailable {
-        error: FactoryUnavailable,
+        error: ProjectUnavailable,
     },
 }
 
-/// What was kept of the workspaces of a factory.
+/// What was kept of the workspaces of a project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Kept {
     /// It was asked for, and is on its way.
@@ -340,12 +340,12 @@ struct Unreadable {
     reason: String,
 }
 
-/// A factory whose hub this daemon is, with its directory on this machine, when it has one.
+/// A project whose hub this daemon is, with its directory on this machine, when it has one.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HubFactory {
-    pub name: FactoryName,
+pub struct HubProject {
+    pub name: ProjectName,
     /// Its other names, which find it in a request.
-    pub aliases: BTreeSet<FactoryName>,
+    pub aliases: BTreeSet<ProjectName>,
     pub directory: Option<PathBuf>,
     /// The repositories that were named for it. Those of the clones found below its directory are its own too.
     pub repositories: BTreeSet<NamedRepository>,
@@ -371,7 +371,7 @@ impl RequestId {
 /// What a client asks of the workspaces.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
-    /// Make the discovered worktree at `path` a workspace of the factory it is below, called `name`, or by the name
+    /// Make the discovered worktree at `path` a workspace of the project it is below, called `name`, or by the name
     /// that komrade proposes from its directory.
     Adopt {
         path: PathBuf,
@@ -441,11 +441,11 @@ pub enum Answer {
 pub enum ForgetWorkspaceError {
     #[error("there is no workspace `{workspace}`")]
     NoWorkspace { workspace: WorkspaceAddress },
-    #[error("the workspaces of the factory `{factory}` are still being read")]
-    NotLoaded { factory: FactoryName },
-    #[error("the workspaces of the factory `{factory}` are not known: {error}")]
+    #[error("the workspaces of the project `{project}` are still being read")]
+    NotLoaded { project: ProjectName },
+    #[error("the workspaces of the project `{project}` are not known: {error}")]
     Unavailable {
-        factory: FactoryName,
+        project: ProjectName,
         error: WorkspaceStoreError,
     },
     /// It is archived or removed as any other.
@@ -463,12 +463,12 @@ pub enum ForgetWorkspaceError {
 pub enum EndWorkspaceError {
     #[error("there is no workspace `{workspace}`")]
     NoWorkspace { workspace: WorkspaceAddress },
-    #[error("the workspaces of the factory `{factory}` are still being read")]
-    NotLoaded { factory: FactoryName },
-    #[error("the workspaces of the factory `{factory}` are not known: {error}")]
+    #[error("the workspaces of the project `{project}` are still being read")]
+    NotLoaded { project: ProjectName },
+    #[error("the workspaces of the project `{project}` are not known: {error}")]
     Unavailable {
-        factory: FactoryName,
-        error: FactoryUnavailable,
+        project: ProjectName,
+        error: ProjectUnavailable,
     },
     /// It can only be [forgotten](Request::Forget): where its worktrees are is not known for sure.
     #[error("the record of the workspace `{workspace}` cannot be read: {reason}")]
@@ -481,8 +481,8 @@ pub enum EndWorkspaceError {
         workspace: WorkspaceAddress,
         machine: MachineName,
     },
-    #[error("the factory `{factory}` has no directory on this machine")]
-    NoDirectory { factory: FactoryName },
+    #[error("the project `{project}` has no directory on this machine")]
+    NoDirectory { project: ProjectName },
     /// Every branch of the clone would go with it.
     #[error("the workspace `{workspace}` is the clone `{}` itself", path.display())]
     IsClone {
@@ -609,19 +609,19 @@ pub enum AdoptError {
     /// It may be there: `path` is it, or a directory around it.
     #[error("`{}` cannot be read: {reason}", path.display())]
     NotRead { path: PathBuf, reason: String },
-    #[error("`{}` is below the directory of no factory", path.display())]
-    NoFactory { path: PathBuf },
+    #[error("`{}` is below the directory of no project", path.display())]
+    NoProject { path: PathBuf },
     #[error("`{}` is the workspace `{workspace}` already", path.display())]
     Adopted {
         path: PathBuf,
         workspace: WorkspaceAddress,
     },
-    #[error("the workspaces of the factory `{factory}` are still being read")]
-    NotLoaded { factory: FactoryName },
-    #[error("the workspaces of the factory `{factory}` are not known: {error}")]
+    #[error("the workspaces of the project `{project}` are still being read")]
+    NotLoaded { project: ProjectName },
+    #[error("the workspaces of the project `{project}` are not known: {error}")]
     Unavailable {
-        factory: FactoryName,
-        error: FactoryUnavailable,
+        project: ProjectName,
+        error: ProjectUnavailable,
     },
     #[error("the directory `{directory}` gives no name of a folder")]
     NoFolderName { directory: String },
@@ -649,17 +649,17 @@ pub enum AdoptError {
 /// What the workspaces are handed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Input {
-    /// This daemon is the hub of `factories`, and of no other. It comes first, and again when one of them is another
-    /// one. The same factories again change nothing.
-    FactoriesStated { factories: Vec<HubFactory> },
-    /// `factory` was removed from the fleet, after [`Workspaces::left_in`] said that nothing holds it back. It comes
-    /// before the factories are stated without it.
-    FactoryRemoved { factory: FactoryName },
+    /// This daemon is the hub of `projects`, and of no other. It comes first, and again when one of them is another
+    /// one. The same projects again change nothing.
+    ProjectsStated { projects: Vec<HubProject> },
+    /// `project` was removed from the fleet, after [`Workspaces::left_in`] said that nothing holds it back. It comes
+    /// before the projects are stated without it.
+    ProjectRemoved { project: ProjectName },
     /// The records that [`Output::Drop`] named are gone, or one could not be removed.
-    Dropped { factory: FactoryName },
-    /// What was kept of `factory`, or why it could not be read.
+    Dropped { project: ProjectName },
+    /// What was kept of `project`, or why it could not be read.
     Loaded {
-        factory: FactoryName,
+        project: ProjectName,
         loaded: Result<KeptWorkspaces, WorkspaceStoreError>,
     },
     /// A search of `directory` found `checkouts`: every one there, in place of those found before.
@@ -667,13 +667,13 @@ pub enum Input {
         directory: PathBuf,
         checkouts: FoundCheckouts,
     },
-    /// The worktrees that are in no factory, or why they are not known.
+    /// The worktrees that are in no project, or why they are not known.
     OutsideFound {
         found: Result<Vec<OutsideWorktree>, FindOutsideError>,
     },
-    /// Some time went by since the worktrees that are in no factory were looked for.
+    /// Some time went by since the worktrees that are in no project were looked for.
     OutsideDue,
-    /// A worktree that is in no factory may have come or gone. A search that runs may have passed it.
+    /// A worktree that is in no project may have come or gone. A search that runs may have passed it.
     OutsideNow,
     /// Somebody began to look at the tree. What a search found before may be hours old, so all of it is searched, and the
     /// tree says that it is until then.
@@ -765,16 +765,16 @@ pub enum Input {
 /// What the edge does after the workspaces were handed an input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Output {
-    /// Read what was kept of `factory`, and answer with [`Input::Loaded`].
-    Load { factory: FactoryName },
+    /// Read what was kept of `project`, and answer with [`Input::Loaded`].
+    Load { project: ProjectName },
     /// Find every worktree in `directory` while everything else goes on, and answer with [`Input::Found`].
     ///
-    /// `factories` are the directories of factories in it, itself among them, each of which should be there.
+    /// `projects` are the directories of projects in it, itself among them, each of which should be there.
     Search {
         directory: PathBuf,
-        factories: Vec<PathBuf>,
+        projects: Vec<PathBuf>,
     },
-    /// Find every worktree that is in no factory while everything else goes on, and answer with
+    /// Find every worktree that is in no project while everything else goes on, and answer with
     /// [`Input::OutsideFound`].
     SearchOutside,
     /// Keep `workspace`, and answer with [`Input::Saved`].
@@ -805,14 +805,14 @@ pub enum Output {
     ReadWork {
         id: RequestId,
         worktrees: Vec<PathBuf>,
-        /// The directory of their factory.
+        /// The directory of their project.
         within: PathBuf,
     },
     /// Look at what would be lost with the whole clone at `path`, and answer with [`Input::CloneRead`].
     ReadClone {
         id: RequestId,
         path: PathBuf,
-        /// The directory of its factory.
+        /// The directory of its project.
         within: PathBuf,
     },
     /// Follow every symbolic link in each of `paths`, and answer with [`Input::PathsResolved`].
@@ -832,13 +832,13 @@ pub enum Output {
     RemoveClone {
         id: RequestId,
         clone: CloneToRemove,
-        /// The directory of its factory.
+        /// The directory of its project.
         within: PathBuf,
     },
-    /// Forget each of `workspaces`, which stays in its directory, because their `factory` was removed, and answer with
+    /// Forget each of `workspaces`, which stays in its directory, because their `project` was removed, and answer with
     /// [`Input::Dropped`] once each was tried.
     Drop {
-        factory: FactoryName,
+        project: ProjectName,
         workspaces: BTreeMap<WorkspaceAddress, PathBuf>,
     },
     /// Ask of each of `branches` whether it was merged, all at once, and answer with [`Input::MergedTold`]. Each is
@@ -867,7 +867,7 @@ pub enum Output {
     RemoveWorktrees {
         id: RequestId,
         worktrees: Vec<WorktreeToRemove>,
-        /// The directory of their factory.
+        /// The directory of their project.
         within: PathBuf,
         /// The directory that held them, when the workspace has several.
         directory_above: Option<PathBuf>,
@@ -901,20 +901,20 @@ pub enum WorkspacesEvent {
     WorkspaceRemoved { workspace: Workspace },
     /// A worktree or a whole clone that was no workspace is gone from `path`.
     CheckoutRemoved { path: PathBuf },
-    /// What is known of every factory is `tree` now. It comes before what else followed from the same input.
+    /// What is known of every project is `tree` now. It comes before what else followed from the same input.
     ///
     /// It is whole, so one that is missed is made up for by the next. Each has a later `as_of` than the one before.
     TreeStated { tree: Tree, as_of: DateTime<Utc> },
 }
 
 impl Workspaces {
-    /// The workspaces of a daemon on `this_machine`, which has heard of no factory yet, and calls the branches it
+    /// The workspaces of a daemon on `this_machine`, which has heard of no project yet, and calls the branches it
     /// makes as `naming` says.
     pub fn new(this_machine: MachineName, naming: BranchNaming) -> Self {
         Self {
             this_machine,
             naming,
-            factories: BTreeMap::new(),
+            projects: BTreeMap::new(),
             found: FoundCheckouts::default(),
             outside: Outside::NotLookedFor,
             searches: BTreeMap::new(),
@@ -934,28 +934,28 @@ impl Workspaces {
         }
     }
 
-    /// The workspaces of `factory`, by their addresses. None are known until they were read.
-    pub fn of_factory(&self, factory: &FactoryName) -> impl Iterator<Item = &Workspace> {
-        self.factories
-            .get(factory)
-            .and_then(Factory::loaded)
+    /// The workspaces of `project`, by their addresses. None are known until they were read.
+    pub fn of_project(&self, project: &ProjectName) -> impl Iterator<Item = &Workspace> {
+        self.projects
+            .get(project)
+            .and_then(Project::loaded)
             .into_iter()
             .flat_map(BTreeMap::values)
     }
 
-    /// The worktrees below the directory of a factory that no workspace has, in the order they were found.
-    /// Those of a factory whose workspaces are not known are not listed: one of them may be a workspace.
+    /// The worktrees below the directory of a project that no workspace has, in the order they were found.
+    /// Those of a project whose workspaces are not known are not listed: one of them may be a workspace.
     pub fn discovered(&self) -> impl Iterator<Item = Discovered> {
         self.found.worktrees.iter().filter_map(|worktree| {
-            let (name, factory, directory) = self.factory_at(&worktree.path)?;
-            factory.loaded()?;
+            let (name, project, directory) = self.project_at(&worktree.path)?;
+            project.loaded()?;
             if worktree.kind == WorktreeKind::HalfMade || self.owner_at(&worktree.path).is_some() {
                 return None;
             }
             Some(Discovered {
                 worktree: worktree.clone(),
-                factory: name.clone(),
-                proposed: factory
+                project: name.clone(),
+                proposed: project
                     .address_before(&worktree.path)
                     .cloned()
                     .or_else(|| address(name, &worktree.path, &directory, None).ok()),
@@ -963,7 +963,7 @@ impl Workspaces {
         })
     }
 
-    /// The same workspaces, which also look for the worktrees that are in no factory ([`Output::SearchOutside`]).
+    /// The same workspaces, which also look for the worktrees that are in no project ([`Output::SearchOutside`]).
     ///
     /// It leaves with `[projects]` of the user's config.
     #[must_use]
@@ -972,14 +972,14 @@ impl Workspaces {
         self
     }
 
-    /// The worktrees below the directory of no factory: they cannot be adopted. One that a factory got around it since
+    /// The worktrees below the directory of no project: they cannot be adopted. One that a project got around it since
     /// is among them until that was searched and what it keeps is known, so that it is always listed somewhere.
     pub fn outside(&self) -> impl Iterator<Item = OutsideWorktree> {
         let searched = self.found.worktrees.iter().map(|worktree| OutsideWorktree {
             worktree: worktree.clone(),
-            project: None,
+            configured_project: None,
         });
-        let is_in_none = |it: &OutsideWorktree| self.factory_at(&it.worktree.path).is_none();
+        let is_in_none = |it: &OutsideWorktree| self.project_at(&it.worktree.path).is_none();
         let outside = self.outside.found().iter().filter(move |it| {
             is_in_none(it)
                 || self.outside.is_held(&it.worktree.path) && !self.is_listed_in(&it.worktree.path)
@@ -1002,11 +1002,11 @@ impl Workspaces {
 
     fn decide(&mut self, input: Input, now: DateTime<Utc>) -> Vec<Output> {
         let mut outputs = match input {
-            Input::FactoriesStated { factories } => self.factories_stated(factories),
-            Input::FactoryRemoved { factory } => self.factory_removed(&factory),
-            Input::Dropped { factory } => self.dropped(&factory),
-            Input::Loaded { factory, loaded } => {
-                self.loaded(&factory, loaded);
+            Input::ProjectsStated { projects } => self.projects_stated(projects),
+            Input::ProjectRemoved { project } => self.project_removed(&project),
+            Input::Dropped { project } => self.dropped(&project),
+            Input::Loaded { project, loaded } => {
+                self.loaded(&project, loaded);
                 Vec::new()
             }
             Input::Found {
@@ -1020,7 +1020,7 @@ impl Workspaces {
                 self.search_outside().into_iter().collect()
             }
             Input::LookedAt => self.looked_at(),
-            Input::SearchDue => self.search_factories(),
+            Input::SearchDue => self.search_projects(),
             Input::SearchNow => {
                 self.outdate_all();
                 self.search_all()
@@ -1142,9 +1142,9 @@ impl Workspaces {
         self.wait(id, Step::Reading(ending), output)
     }
 
-    fn factory_stated(&mut self, stated: HubFactory) -> Option<Output> {
+    fn project_stated(&mut self, stated: HubProject) -> Option<Output> {
         let searched = Searched::before(stated.directory.as_deref());
-        if let Some(known) = self.factories.get_mut(&stated.name) {
+        if let Some(known) = self.projects.get_mut(&stated.name) {
             if known.stated.directory != stated.directory {
                 known.searched = searched;
                 known.is_cleared = false;
@@ -1153,30 +1153,30 @@ impl Workspaces {
             return None;
         }
         let name = stated.name.clone();
-        let factory = Factory {
+        let project = Project {
             stated,
             searched,
             is_cleared: false,
             kept: Kept::Loading,
         };
-        self.factories.insert(name.clone(), factory);
+        self.projects.insert(name.clone(), project);
         let is_read_later = self.dropping.contains(&name);
-        (!is_read_later).then_some(Output::Load { factory: name })
+        (!is_read_later).then_some(Output::Load { project: name })
     }
 
     fn loaded(
         &mut self,
-        factory: &FactoryName,
+        project: &ProjectName,
         loaded: Result<KeptWorkspaces, WorkspaceStoreError>,
     ) {
-        let Some(factory) = self.factories.get_mut(factory) else {
+        let Some(project) = self.projects.get_mut(project) else {
             return;
         };
         // What came before is what this daemon has kept since: a second answer says nothing new.
-        if factory.loaded().is_some() {
+        if project.loaded().is_some() {
             return;
         }
-        factory.kept = match loaded {
+        project.kept = match loaded {
             Ok(kept) => {
                 let mut workspaces: BTreeMap<_, _> = kept
                     .workspaces
@@ -1216,7 +1216,7 @@ impl Workspaces {
                     workspace: workspace.clone(),
                 });
                 let Some(directory) = self.listed(&workspace).directory else {
-                    // Its factory lost its directory since it was asked.
+                    // Its project lost its directory since it was asked.
                     return vec![placed, adopted(id, workspace)];
                 };
                 let output = Output::Enroll {
@@ -1443,9 +1443,9 @@ impl Workspaces {
         // What was cut off agrees to none of these, so it is refused below, and tried again once all is known.
         if ending.tried == Tried::AsAsked
             && holds_any
-            && let Some((factory, not_ready)) = self.first_not_loaded()
+            && let Some((project, not_ready)) = self.first_not_loaded()
         {
-            return Err(not_ready_to_end(factory, not_ready));
+            return Err(not_ready_to_end(project, not_ready));
         }
         Ok(())
     }
@@ -1547,9 +1547,9 @@ impl Workspaces {
             if_work_is_lost: IfWorkIsLost::LoseIt,
         };
         let kept = self
-            .factories
-            .get(&workspace.factory)
-            .and_then(|factory| factory.loaded()?.get(workspace))
+            .projects
+            .get(&workspace.project)
+            .and_then(|project| project.loaded()?.get(workspace))
             .filter(|kept| kept.machine == self.this_machine && kept.unfinished == Some(forced));
         let Some(mut workspace) = kept.cloned() else {
             return not_ended(id, error);
@@ -1669,9 +1669,9 @@ impl Workspaces {
         });
         if !ending.worktrees.is_empty()
             && ending.nothing_at.is_empty()
-            && let Some(factory) = self.factories.get_mut(&workspace.factory)
+            && let Some(project) = self.projects.get_mut(&workspace.project)
         {
-            factory.is_cleared = true;
+            project.is_cleared = true;
         }
         match ending.how {
             End::Archive => {
@@ -1718,7 +1718,7 @@ impl Workspaces {
             };
             return vec![self.give_up(id, &workspace.address, error)];
         }
-        if let Some(Factory {
+        if let Some(Project {
             kept:
                 Kept::Loaded {
                     workspaces,
@@ -1726,7 +1726,7 @@ impl Workspaces {
                     ..
                 },
             ..
-        }) = self.factories.get_mut(&workspace.address.factory)
+        }) = self.projects.get_mut(&workspace.address.project)
         {
             workspaces.remove(&workspace.address);
             leave_children(workspaces, &workspace.address);
@@ -1750,7 +1750,7 @@ impl Workspaces {
 
     /// Holds `workspace` as it was kept.
     fn keep(&mut self, workspace: &Workspace) {
-        if let Some(Factory {
+        if let Some(Project {
             kept:
                 Kept::Loaded {
                     workspaces,
@@ -1759,7 +1759,7 @@ impl Workspaces {
                     ..
                 },
             ..
-        }) = self.factories.get_mut(&workspace.address.factory)
+        }) = self.projects.get_mut(&workspace.address.project)
         {
             retired.remove(&workspace.address);
             forgotten.remove(&workspace.address);
@@ -1777,16 +1777,16 @@ impl Workspaces {
         let unknown = || EndWorkspaceError::NoWorkspace {
             workspace: address.clone(),
         };
-        let factory = self.factories.get(&address.factory).ok_or_else(unknown)?;
+        let project = self.projects.get(&address.project).ok_or_else(unknown)?;
         // Before the search, what is at the places of its worktrees may be somebody else's.
         // In a directory that is empty now nothing is, and what was there is proven or not where it is removed.
-        let is_emptied = factory.searched == Searched::Emptied;
-        let workspaces = match (factory.contents(), factory.loaded()) {
+        let is_emptied = project.searched == Searched::Emptied;
+        let workspaces = match (project.contents(), project.loaded()) {
             (Ok((workspaces, _)), _) => workspaces,
             (Err(_), Some(workspaces)) if is_emptied => workspaces,
-            (Err(not_ready), _) => return Err(not_ready_to_end(&address.factory, not_ready)),
+            (Err(not_ready), _) => return Err(not_ready_to_end(&address.project, not_ready)),
         };
-        if let Some(unreadable) = factory.unreadable().and_then(|all| all.get(address)) {
+        if let Some(unreadable) = project.unreadable().and_then(|all| all.get(address)) {
             return Err(EndWorkspaceError::Unreadable {
                 workspace: address.clone(),
                 reason: unreadable.reason.clone(),
@@ -1800,12 +1800,12 @@ impl Workspaces {
             });
         }
         let directory =
-            factory
+            project
                 .stated
                 .directory
                 .as_deref()
                 .ok_or_else(|| EndWorkspaceError::NoDirectory {
-                    factory: address.factory.clone(),
+                    project: address.project.clone(),
                 })?;
         let Premises {
             directory: own,
@@ -1840,14 +1840,14 @@ impl Workspaces {
         })
     }
 
-    /// Where `workspace` is below the directory `of_factory`, and what is its own there.
-    fn premises(&self, workspace: &Workspace, of_factory: &Path) -> Premises {
+    /// Where `workspace` is below the directory `of_project`, and what is its own there.
+    fn premises(&self, workspace: &Workspace, of_project: &Path) -> Premises {
         if !workspace.may_have_worktrees() {
             return Premises::default();
         }
-        let directory = workspace.directory.below(of_factory);
+        let directory = workspace.directory.below(of_project);
         let (mut of_others, worktrees): (Vec<_>, Vec<_>) = workspace
-            .worktrees(of_factory)
+            .worktrees(of_project)
             .into_iter()
             .partition(|path| self.is_in_the_way(workspace, path));
         let is_checkout = self.found.worktrees.iter().any(|it| it.path == directory);
@@ -1878,15 +1878,15 @@ impl Workspaces {
 
     /// The workspace that the worktree at `path` becomes, called `name` when one is set.
     fn adopt(&self, path: &Path, name: Option<WorkspaceName>) -> Result<Workspace, AdoptError> {
-        let (factory_name, factory, directory) = self
-            .factory_at(path)
-            .ok_or_else(|| AdoptError::NoFactory { path: path.into() })?;
-        let (workspaces, retired) = factory.contents().map_err(|not_ready| match not_ready {
+        let (project_name, project, directory) = self
+            .project_at(path)
+            .ok_or_else(|| AdoptError::NoProject { path: path.into() })?;
+        let (workspaces, retired) = project.contents().map_err(|not_ready| match not_ready {
             NotReady::Reading => AdoptError::NotLoaded {
-                factory: factory_name.clone(),
+                project: project_name.clone(),
             },
             NotReady::Unavailable { error } => AdoptError::Unavailable {
-                factory: factory_name.clone(),
+                project: project_name.clone(),
                 error,
             },
         })?;
@@ -1902,10 +1902,10 @@ impl Workspaces {
                 workspace: workspace.clone(),
             });
         }
-        let before = factory.address_before(path);
+        let before = project.address_before(path);
         let address = match (before, name) {
             (Some(before), None) => before.clone(),
-            (_, name) => address(factory_name, path, &directory, name)?,
+            (_, name) => address(project_name, path, &directory, name)?,
         };
         let is_retired = retired.contains(&address) && before != Some(&address);
         if workspaces.contains_key(&address) || is_retired {
@@ -1967,22 +1967,22 @@ impl Workspaces {
             .or_else(|| self.found.unreadable_at(path))
     }
 
-    /// The factory with the deepest directory around `path`, and where `path` is below it.
-    fn factory_at(&self, path: &Path) -> Option<(&FactoryName, &Factory, WorkspaceDir)> {
-        self.factories
+    /// The project with the deepest directory around `path`, and where `path` is below it.
+    fn project_at(&self, path: &Path) -> Option<(&ProjectName, &Project, WorkspaceDir)> {
+        self.projects
             .iter()
-            .filter_map(|(name, factory)| {
-                let directory = factory.stated.directory.as_deref()?;
+            .filter_map(|(name, project)| {
+                let directory = project.stated.directory.as_deref()?;
                 let below = WorkspaceDir::new(path.strip_prefix(directory).ok()?).ok()?;
-                Some((name, factory, below))
+                Some((name, project, below))
             })
             .min_by_key(|(_, _, below)| below.as_path().components().count())
     }
 
-    /// Whether the factory around `path` says which worktrees are in it.
+    /// Whether the project around `path` says which worktrees are in it.
     fn is_listed_in(&self, path: &Path) -> bool {
-        self.factory_at(path).is_some_and(|(_, factory, _)| {
-            factory.searched != Searched::NotYet && factory.loaded().is_some()
+        self.project_at(path).is_some_and(|(_, project, _)| {
+            project.searched != Searched::NotYet && project.loaded().is_some()
         })
     }
 
@@ -1996,16 +1996,16 @@ impl Workspaces {
     }
 
     /// Where the workspaces are on this machine: every worktree of each that is not archived, and the directory of each
-    /// whose record cannot be read. Of a factory that was not loaded, none is known.
+    /// whose record cannot be read. Of a project that was not loaded, none is known.
     fn places(&self) -> impl Iterator<Item = Place<'_>> {
-        let of_factories = || {
-            self.factories
+        let of_projects = || {
+            self.projects
                 .values()
-                .filter_map(|factory| Some((factory, factory.stated.directory.as_deref()?)))
+                .filter_map(|project| Some((project, project.stated.directory.as_deref()?)))
         };
-        let worktrees = of_factories()
-            .flat_map(|(factory, directory)| {
-                let workspaces = factory.loaded().into_iter().flat_map(BTreeMap::values);
+        let worktrees = of_projects()
+            .flat_map(|(project, directory)| {
+                let workspaces = project.loaded().into_iter().flat_map(BTreeMap::values);
                 workspaces.map(move |workspace| (workspace, directory))
             })
             .filter(|(workspace, _)| {
@@ -2019,11 +2019,11 @@ impl Workspaces {
                     holds: Holds::Itself,
                 })
             });
-        let unreadable = of_factories().flat_map(|(factory, of_factory)| {
-            let unreadable = factory.unreadable().into_iter().flatten();
+        let unreadable = of_projects().flat_map(|(project, of_project)| {
+            let unreadable = project.unreadable().into_iter().flatten();
             unreadable.map(move |(workspace, it)| {
-                let path = it.directory.below(of_factory);
-                let holds = if path == of_factory {
+                let path = it.directory.below(of_project);
+                let holds = if path == of_project {
                     Holds::Itself
                 } else {
                     Holds::WhatIsInIt
@@ -2069,11 +2069,11 @@ impl Holds {
     }
 }
 
-fn not_ready_to_end(factory: &FactoryName, not_ready: NotReady) -> EndWorkspaceError {
-    let factory = factory.clone();
+fn not_ready_to_end(project: &ProjectName, not_ready: NotReady) -> EndWorkspaceError {
+    let project = project.clone();
     match not_ready {
-        NotReady::Reading => EndWorkspaceError::NotLoaded { factory },
-        NotReady::Unavailable { error } => EndWorkspaceError::Unavailable { factory, error },
+        NotReady::Reading => EndWorkspaceError::NotLoaded { project },
+        NotReady::Unavailable { error } => EndWorkspaceError::Unavailable { project, error },
     }
 }
 
@@ -2136,7 +2136,7 @@ impl Ending {
     }
 }
 
-impl Factory {
+impl Project {
     /// The address that the directory at `path` had until it was forgotten as a workspace, and may have again.
     fn address_before(&self, path: &Path) -> Option<&WorkspaceAddress> {
         let Kept::Loaded { forgotten, .. } = &self.kept else {
@@ -2163,7 +2163,7 @@ impl Factory {
             Kept::Loading => return Err(NotReady::Reading),
             Kept::Unavailable { error } => {
                 return Err(NotReady::Unavailable {
-                    error: FactoryUnavailable::NotKept {
+                    error: ProjectUnavailable::NotKept {
                         error: error.clone(),
                     },
                 });
@@ -2178,12 +2178,12 @@ impl Factory {
             Searched::Whole => Ok((workspaces, retired)),
             Searched::NotYet | Searched::Empty => Err(NotReady::Reading),
             Searched::Emptied => Err(NotReady::Unavailable {
-                error: FactoryUnavailable::Emptied {
+                error: ProjectUnavailable::Emptied {
                     path: self.stated.directory.clone().unwrap_or_default(),
                 },
             }),
             Searched::Unreadable { path, reason } => Err(NotReady::Unavailable {
-                error: FactoryUnavailable::NotSearched {
+                error: ProjectUnavailable::NotSearched {
                     path: path.clone(),
                     reason: reason.clone(),
                 },
@@ -2365,10 +2365,10 @@ fn not_removed(id: RequestId, error: RemoveCheckoutError) -> Output {
     }
 }
 
-/// The address of a workspace of `factory` at `path`, which is `directory` below the factory's: its folders from
+/// The address of a workspace of `project` at `path`, which is `directory` below the project's: its folders from
 /// the directories in between, and `name`, or the one its own directory gives.
 fn address(
-    factory: &FactoryName,
+    project: &ProjectName,
     path: &Path,
     directory: &WorkspaceDir,
     name: Option<WorkspaceName>,
@@ -2379,7 +2379,7 @@ fn address(
         .or_else(|| discovered::proposed_name(&path.file_name()?.to_string_lossy()))
         .ok_or_else(|| AdoptError::NoName { path: path.into() })?;
     Ok(WorkspaceAddress {
-        factory: factory.clone(),
+        project: project.clone(),
         folders,
         name,
     })
