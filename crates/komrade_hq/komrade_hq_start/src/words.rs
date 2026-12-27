@@ -1,0 +1,236 @@
+//! What the dialog says.
+
+use std::path::Path;
+
+use komrade_hq_shell::{Toast, ToastSubject, ToastTone};
+use komrade_kernel::{BranchName, FactoryName, Repository, WorkspaceAddress, WorkspaceName};
+
+use crate::menu::MenuOf;
+use crate::state::{FirstSession, Outcome};
+
+pub(crate) const ALL_REPOSITORIES: &str = "all repositories";
+pub(crate) const NEW_FOLDER: &str = "new folder";
+pub(crate) const NO_FOLDER: &str = "No folder";
+pub(crate) const DEFAULT_BRANCH: &str = "default branch";
+pub(crate) const BRANCHES_ARE_READ: &str = "The branches are being read.";
+pub(crate) const NOTHING_FOUND: &str = "Nothing has these words.";
+
+pub(crate) const A_NAME: &str = "A name";
+pub(crate) const NO_SUCH_BRANCH: &str = "No branch has this name yet";
+pub(crate) const IS_THERE: &str = "This workspace exists already";
+pub(crate) const FROM_THE_INPUT: &str = "from the input";
+
+pub(crate) const CREATE: &str = "Create";
+pub(crate) const CREATING: &str = "Creating…";
+pub(crate) const OPEN: &str = "Open workspace";
+pub(crate) const START_AGAIN: &str = "Start the session again";
+
+/// What the input takes, while it is empty.
+pub(crate) const TAKES: &str = "A name, as partition metrics, or a branch, as fix/offset-overflow";
+
+pub(crate) const FACTORY_IS: &str = "A factory is a directory on this machine for repositories \
+     that belong together. komrade makes a workspace in it: a worktree of each repository, on a \
+     branch of its own. No factory is declared yet, so there is nowhere to make one.";
+pub(crate) const FACTORY_KEEPS: &str = "Your own worktrees and projects stay as they are. In \
+     your terminal, with a name, a directory and a repository of your own:";
+pub(crate) const MAKE_A_FACTORY: &str =
+    "komrade factory add gadgets --dir ~/git/gadgets --repo github.com/acme/gadgets";
+
+pub(crate) fn session(session: FirstSession) -> &'static str {
+    match session {
+        FirstSession::Shell => "Plain shell",
+        FirstSession::None => "No session",
+    }
+}
+
+/// What a session does once the workspace is there.
+pub(crate) fn session_does(session: FirstSession) -> &'static str {
+    match session {
+        FirstSession::Shell => "opens in your terminal",
+        FirstSession::None => "only the workspace is made",
+    }
+}
+
+pub(crate) fn new_workspace(name: &WorkspaceName) -> String {
+    format!("New workspace “{name}”")
+}
+
+pub(crate) fn new_branch(branch: &BranchName) -> String {
+    format!("New branch {branch}")
+}
+
+pub(crate) fn branch_in(repositories: &[Repository]) -> String {
+    format!("Branch in {}", self::repositories(repositories))
+}
+
+/// A branch is checked out once: `path` is where it is, outside every workspace.
+pub(crate) fn checked_out_at(path: &Path) -> String {
+    format!(
+        "Checked out at {}. Adopt that worktree, with U in the list.",
+        path.display()
+    )
+}
+
+pub(crate) fn new_in(repositories: &[Repository]) -> String {
+    format!("new in {}", self::repositories(repositories))
+}
+
+pub(crate) fn checked_out_in(repositories: &[Repository]) -> String {
+    format!("checked out in {}", self::repositories(repositories))
+}
+
+pub(crate) fn asks(menu: MenuOf) -> &'static str {
+    match menu {
+        MenuOf::Factory => "Search factories",
+        MenuOf::Folder => "Search or name a new one",
+        MenuOf::Base => "Search branches",
+        MenuOf::Session => "Search",
+    }
+}
+
+pub(crate) fn more_lines(count: usize) -> String {
+    format!("{count} more. Type to find one.")
+}
+
+pub(crate) fn in_factory(factory: &FactoryName) -> String {
+    format!("in {factory}")
+}
+
+pub(crate) fn in_repositories<'a>(names: impl Iterator<Item = &'a str>) -> String {
+    format!("in {}", listed(names))
+}
+
+/// `gizmos`, `gizmos and widgets`, `gadgets, gizmos and widgets`.
+fn listed<'a>(names: impl Iterator<Item = &'a str>) -> String {
+    let names: Vec<&str> = names.collect();
+    match names.as_slice() {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [before @ .., last] => format!("{} and {last}", before.join(", ")),
+    }
+}
+
+fn repositories(repositories: &[Repository]) -> String {
+    listed(repositories.iter().map(Repository::name))
+}
+
+pub(crate) fn cloned_first(to_clone: &[Repository]) -> String {
+    let verb = if to_clone.len() == 1 { "is" } else { "are" };
+    format!(
+        "{} {verb} cloned first, which may take minutes.",
+        repositories(to_clone)
+    )
+}
+
+/// `reason`, which others write as a part of a sentence, as one of its own.
+pub(crate) fn sentence(reason: &str) -> String {
+    let mut letters = reason.chars();
+    let Some(first) = letters.next() else {
+        return String::new();
+    };
+    let mut sentence: String = first.to_uppercase().chain(letters).collect();
+    if !sentence.ends_with(['.', '…']) {
+        sentence.push('.');
+    }
+    sentence
+}
+
+/// What is there after a failure half way, why the rest is not, and how to go on.
+pub(crate) struct HalfWay {
+    pub(crate) title: String,
+    pub(crate) reason: String,
+    pub(crate) go_on: &'static str,
+}
+
+/// What to say of `outcome`, or none when it left nothing or everything.
+pub(crate) fn half_way(outcome: &Outcome) -> Option<HalfWay> {
+    match outcome {
+        Outcome::Unfinished { workspace, reason } => Some(HalfWay {
+            title: format!("{workspace} is there, and not all of its worktrees"),
+            reason: sentence(reason),
+            go_on: "The daemon tries to finish it when it starts again. Or remove the workspace, \
+                    and create it anew under another name.",
+        }),
+        Outcome::SessionNotStarted {
+            workspace, reason, ..
+        } => Some(HalfWay {
+            title: format!("{workspace} is made, and its session did not start"),
+            reason: sentence(reason),
+            go_on: "Start the session again, or go to the workspace as it is.",
+        }),
+        Outcome::SessionNotAnswered { workspace, reason } => Some(HalfWay {
+            title: format!("{workspace} is made, and it is not known whether its session started"),
+            reason: sentence(reason),
+            go_on: "Go to the workspace: its card says which sessions it has.",
+        }),
+        Outcome::SessionNotShown { workspace, reason } => Some(HalfWay {
+            title: format!("{workspace} is made, and its session runs"),
+            reason: format!("Your terminal does not show it: {}", sentence(reason)),
+            go_on: "Go to the workspace, and press T there to open the session.",
+        }),
+        Outcome::Made { .. } | Outcome::NotMade { .. } | Outcome::NotAnswered { .. } => None,
+    }
+}
+
+/// The toast about a workspace that ended other than I asked, once its dialog is closed.
+pub(crate) fn toast(workspace: &WorkspaceAddress, outcome: &Outcome) -> Option<Toast> {
+    let (tone, title, reason) = match outcome {
+        Outcome::Made { .. } => return None,
+        Outcome::NotMade { reason } => (
+            ToastTone::Failed,
+            format!("{workspace} was not made"),
+            sentence(reason),
+        ),
+        Outcome::NotAnswered { reason } => (
+            ToastTone::Failed,
+            format!("It is not known whether {workspace} was made"),
+            sentence(reason),
+        ),
+        Outcome::Unfinished { .. }
+        | Outcome::SessionNotStarted { .. }
+        | Outcome::SessionNotAnswered { .. }
+        | Outcome::SessionNotShown { .. } => {
+            let said = half_way(outcome)?;
+            (
+                ToastTone::Failed,
+                said.title,
+                format!("{} {}", said.reason, said.go_on),
+            )
+        }
+    };
+    Some(Toast {
+        about: ToastSubject::new(format!("start:{workspace}")),
+        tone,
+        title,
+        reason,
+        button: None,
+    })
+}
+
+pub(crate) fn not_answered(reason: &str) -> String {
+    format!(
+        "Whether it was made is not known: {} When it was, it is offered above to be opened.",
+        sentence(reason)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reason_starts_as_a_sentence_does() {
+        assert_eq!(sentence("the disk is full"), "The disk is full.");
+        assert_eq!(sentence("`main` is taken."), "`main` is taken.");
+        assert_eq!(sentence(""), "");
+    }
+
+    #[test]
+    fn several_names_are_listed_as_i_would_say_them() {
+        assert_eq!(listed(["gizmos"].into_iter()), "gizmos");
+        assert_eq!(
+            listed(["gadgets", "gizmos", "widgets"].into_iter()),
+            "gadgets, gizmos and widgets"
+        );
+    }
+}

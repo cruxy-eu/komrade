@@ -1,0 +1,949 @@
+//! What I filled in, what the daemon proposes for it, and what came of making it.
+
+use std::path::PathBuf;
+
+use komrade_hq_shell::{Focus, Toast, bound_to};
+use komrade_kernel::{
+    BranchName, FactoryName, FolderName, Repository, WorkspaceAddress, WorkspaceName,
+};
+use komrade_workspaces_api::{
+    BranchesToStartFrom, ListBranches, Placement, Proposal, ProposeWorkspace, StartOn,
+    StartWorkspace,
+};
+
+use crate::keys::KEYS;
+use crate::menu::{self, Choice, Menu, MenuOf};
+use crate::places::Places;
+use crate::view::{self, StartView};
+use crate::words;
+
+/// What names a question to the daemon. Its answer comes back with it, and is left out when another one was asked since.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Question(u64);
+
+/// Who starts in a new workspace.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FirstSession {
+    /// A plain shell.
+    #[default]
+    Shell,
+    /// Nobody: only the workspace is made.
+    None,
+}
+
+impl FirstSession {
+    pub(crate) const ALL: [Self; 2] = [Self::Shell, Self::None];
+}
+
+/// Where the keys are in the dialog, while no list is open over it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    Factory,
+    Folder,
+    /// What the workspace starts from: a name, or a branch.
+    StartFrom,
+    Base,
+    Session,
+    /// The line that shows the name and the branch, or hides them.
+    Advanced,
+    Name,
+    Branch,
+}
+
+impl Field {
+    /// The list that drops down from it.
+    fn menu(self) -> Option<MenuOf> {
+        match self {
+            Self::Factory => Some(MenuOf::Factory),
+            Self::Folder => Some(MenuOf::Folder),
+            Self::Base => Some(MenuOf::Base),
+            Self::Session => Some(MenuOf::Session),
+            Self::StartFrom | Self::Advanced | Self::Name | Self::Branch => None,
+        }
+    }
+}
+
+impl MenuOf {
+    /// The field that it drops down from.
+    fn field(self) -> Field {
+        match self {
+            Self::Factory => Field::Factory,
+            Self::Folder => Field::Folder,
+            Self::Base => Field::Base,
+            Self::Session => Field::Session,
+        }
+    }
+}
+
+/// Something I did in the dialog, by a key or a click.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartCommand {
+    /// Close the list that is open, or the dialog when none is.
+    Leave,
+    /// Close the dialog. What is being made goes on.
+    Close,
+    /// Do what the button says.
+    Create,
+    /// Choose the line that I am at, or open what the keys are at.
+    Enter,
+    Next,
+    Previous,
+    NextField,
+    PreviousField,
+    /// The keys came to a field, by a click.
+    GoTo {
+        field: Field,
+    },
+    /// The text of a field is another one.
+    Type {
+        field: Field,
+        text: String,
+    },
+    /// Open a list, or close it when it is open.
+    ToggleMenu {
+        of: MenuOf,
+    },
+    /// List the lines of the open list that have every word of `query`.
+    Search {
+        query: String,
+    },
+    /// Choose this line of the open list.
+    ChooseLine {
+        at: usize,
+    },
+    /// Make this one of what my words were read as.
+    ChooseProposal {
+        at: usize,
+    },
+    ToggleAdvanced,
+    /// Go to the workspace that is there although not all of it was done.
+    OpenWorkspace,
+    /// Copy the command that makes a factory.
+    CopyCommand,
+}
+
+/// What came of making a workspace and its first session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// Everything that I asked for is there.
+    Made { workspace: WorkspaceAddress },
+    /// Nothing was made. `reason` is why, in the words of the daemon, or why the daemon was not asked.
+    NotMade { reason: String },
+    /// The daemon was asked, and did not say what came of it.
+    NotAnswered { reason: String },
+    /// The workspace is there, and not all of its worktrees are.
+    Unfinished {
+        workspace: WorkspaceAddress,
+        reason: String,
+    },
+    /// The workspace is made at `directory`, and no session started in it.
+    SessionNotStarted {
+        workspace: WorkspaceAddress,
+        /// None when the daemon did not say where it is: no session can be started there from here.
+        directory: Option<PathBuf>,
+        reason: String,
+    },
+    /// The workspace is made, and the daemon did not say whether its session started. A second one is not started, as
+    /// there would be two.
+    SessionNotAnswered {
+        workspace: WorkspaceAddress,
+        reason: String,
+    },
+    /// The workspace is made and its session runs, and my terminal does not show it.
+    SessionNotShown {
+        workspace: WorkspaceAddress,
+        reason: String,
+    },
+}
+
+/// What reaches the dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartInput {
+    /// I want to start work, in this place when I was at one.
+    Open {
+        factory: Option<FactoryName>,
+        folders: Vec<FolderName>,
+    },
+    Command(StartCommand),
+    /// The answer to [`StartEvent::PlacesAsked`], or why there is none.
+    Places {
+        question: Question,
+        answer: Result<Places, String>,
+    },
+    /// The answer to [`StartEvent::BranchesAsked`], or why there is none.
+    Branches {
+        question: Question,
+        answer: Result<BranchesToStartFrom, String>,
+    },
+    /// The answer to [`StartEvent::ProposalsAsked`], or why there is none.
+    Proposals {
+        question: Question,
+        answer: Result<Vec<Proposal>, String>,
+    },
+    /// What came of [`StartEvent::WorkspaceAsked`] or [`StartEvent::SessionAsked`].
+    Ended {
+        question: Question,
+        outcome: Outcome,
+    },
+}
+
+/// What the dialog asks for, and what happened in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartEvent {
+    /// The dialog is open, and takes the keys.
+    Opened,
+    Closed,
+    /// Which factories are there?
+    PlacesAsked {
+        question: Question,
+    },
+    /// Which branches can a workspace start from?
+    BranchesAsked {
+        question: Question,
+        list: ListBranches,
+    },
+    /// What would be made of my words? One is asked at a time.
+    ProposalsAsked {
+        question: Question,
+        propose: ProposeWorkspace,
+    },
+    /// Make this workspace, and then start `session` in it.
+    WorkspaceAsked {
+        question: Question,
+        start: Box<StartWorkspace>,
+        session: FirstSession,
+    },
+    /// Start a plain shell in a workspace that is there.
+    SessionAsked {
+        question: Question,
+        workspace: WorkspaceAddress,
+        directory: PathBuf,
+    },
+    /// Go to this workspace, once the list has it.
+    WorkspaceChosen {
+        workspace: WorkspaceAddress,
+    },
+    /// I chose another first session: the next dialog starts with it.
+    SessionPreferred(FirstSession),
+    Say(Toast),
+    /// Put `text` on the clipboard.
+    Copied {
+        text: String,
+    },
+}
+
+/// The branch that I chose to start from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BaseChoice {
+    Default,
+    Branch(BranchName),
+}
+
+/// What I filled in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Form {
+    pub(crate) factory: FactoryName,
+    pub(crate) folders: Vec<FolderName>,
+    /// The one repository that I chose of the factory, or none for those that it takes by itself.
+    pub(crate) repository: Option<Repository>,
+    pub(crate) input: String,
+    pub(crate) name: String,
+    pub(crate) branch: String,
+    /// None until I choose one: the daemon says which one the folder starts from.
+    pub(crate) chosen_base: Option<BaseChoice>,
+    /// None until the daemon said them for this place.
+    pub(crate) branches: Option<BranchesToStartFrom>,
+    pub(crate) session: FirstSession,
+}
+
+impl Form {
+    fn at(factory: FactoryName, folders: Vec<FolderName>, session: FirstSession) -> Self {
+        Self {
+            factory,
+            folders,
+            repository: None,
+            input: String::new(),
+            name: String::new(),
+            branch: String::new(),
+            chosen_base: None,
+            branches: None,
+            session,
+        }
+    }
+
+    /// The branch that a new one starts from, or none for the default branch.
+    pub(crate) fn base(&self) -> Option<BranchName> {
+        match &self.chosen_base {
+            Some(BaseChoice::Branch(branch)) => Some(branch.clone()),
+            Some(BaseChoice::Default) => None,
+            None => self.branches.as_ref()?.base.clone(),
+        }
+    }
+
+    /// What to ask of the daemon for what is filled in: nothing while that is nothing, or while it is not known which
+    /// branch it starts from.
+    pub(crate) fn proposal(&self) -> Result<Option<ProposeWorkspace>, String> {
+        let (name, branch) = (self.name.trim(), self.branch.trim());
+        let name = (!name.is_empty()).then(|| WorkspaceName::new(name));
+        let branch = (!branch.is_empty()).then(|| BranchName::new(branch));
+        let name = name.transpose().map_err(|error| error.to_string())?;
+        let branch = branch.transpose().map_err(|error| error.to_string())?;
+        let is_empty = self.input.trim().is_empty() && name.is_none() && branch.is_none();
+        if is_empty || self.branches.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(ProposeWorkspace {
+            factory: self.factory.clone(),
+            folders: self.folders.clone(),
+            input: self.input.trim().to_owned(),
+            name,
+            branch,
+            repositories: self.repository.iter().cloned().collect(),
+            base: self.base(),
+        }))
+    }
+}
+
+/// What the daemon proposed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Proposed {
+    of: ProposeWorkspace,
+    pub(crate) answer: Result<Vec<Proposal>, String>,
+    /// Which one I am at.
+    pub(crate) at: usize,
+}
+
+/// How far the dialog is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Stage {
+    Filling,
+    /// `workspace` is being made, or its session started.
+    Making {
+        question: Question,
+        workspace: WorkspaceAddress,
+    },
+    /// Not all of it was done. What is there stays, and making it again is not offered.
+    HalfWay(Outcome),
+}
+
+/// The dialog while it is open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Dialog {
+    /// The questions whose answers it waits for.
+    asked_places: Question,
+    asked_branches: Option<Question>,
+    asked_proposals: Option<(Question, ProposeWorkspace)>,
+    /// Why the factories are not known.
+    pub(crate) no_places: Option<String>,
+    /// None until a factory is known.
+    pub(crate) form: Option<Form>,
+    pub(crate) proposed: Option<Proposed>,
+    /// Why nothing was made when I last asked for it, until I change something.
+    pub(crate) problem: Option<String>,
+    pub(crate) stage: Stage,
+    pub(crate) field: Field,
+    pub(crate) menu: Option<Menu>,
+    pub(crate) shows_advanced: bool,
+}
+
+impl Dialog {
+    /// The proposal that I am at, when it is about what is filled in now.
+    pub(crate) fn chosen(&self) -> Option<&Proposal> {
+        let proposed = self.current()?;
+        proposed.answer.as_ref().ok()?.get(proposed.at)
+    }
+
+    /// What was proposed for what is filled in now.
+    fn current(&self) -> Option<&Proposed> {
+        let wanted = self.form.as_ref()?.proposal().ok()??;
+        self.proposed.as_ref().filter(|it| it.of == wanted)
+    }
+
+    fn fields(&self) -> Vec<Field> {
+        let mut fields = vec![
+            Field::Factory,
+            Field::Folder,
+            Field::Base,
+            Field::StartFrom,
+            Field::Session,
+            Field::Advanced,
+        ];
+        if self.shows_advanced {
+            fields.extend([Field::Name, Field::Branch]);
+        }
+        fields
+    }
+}
+
+/// The state of the dialog that starts work, open or not.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StartState {
+    dialog: Option<Dialog>,
+    /// The factories as they were last said. A dialog that opens starts with them.
+    places: Option<Places>,
+    /// The workspaces that are being made with no dialog about them any more.
+    in_the_background: Vec<(Question, WorkspaceAddress)>,
+    session: FirstSession,
+    asked: u64,
+    view: Option<StartView>,
+}
+
+impl StartState {
+    /// No dialog, with `session` as the first session that I chose last.
+    pub fn preferring(session: FirstSession) -> Self {
+        Self {
+            session,
+            ..Self::default()
+        }
+    }
+
+    /// Takes in one input, and returns what the dialog asks for and what happened in it.
+    pub fn handle(&mut self, input: StartInput) -> Vec<StartEvent> {
+        let mut events = Vec::new();
+        match input {
+            StartInput::Open { factory, folders } => self.open(factory, folders, &mut events),
+            StartInput::Command(command) => self.run(command, &mut events),
+            StartInput::Places { question, answer } => self.take_places(question, answer),
+            StartInput::Branches { question, answer } => {
+                if let Some(dialog) = &mut self.dialog
+                    && dialog.asked_branches == Some(question)
+                    && let Some(form) = &mut dialog.form
+                {
+                    // Without them there is the default branch to start from.
+                    form.branches = Some(answer.unwrap_or_else(|reason| {
+                        dialog.problem = Some(reason);
+                        BranchesToStartFrom::default()
+                    }));
+                }
+            }
+            StartInput::Proposals { question, answer } => self.take_proposals(question, answer),
+            StartInput::Ended { question, outcome } => self.end(question, outcome, &mut events),
+        }
+        self.ask_what_is_missing(&mut events);
+        self.view = self
+            .dialog
+            .as_ref()
+            .map(|dialog| view::of(dialog, self.places.as_ref()));
+        events
+    }
+
+    /// What the window shows of the dialog, while it is open.
+    pub fn view(&self) -> Option<&StartView> {
+        self.view.as_ref()
+    }
+
+    /// What `key` does in the dialog, while it is open.
+    pub fn command_for(&self, key: &str) -> Option<StartCommand> {
+        self.dialog.as_ref()?;
+        bound_to(&KEYS, key, Focus::Menu)
+    }
+
+    /// The first session that I chose last.
+    pub fn preferred(&self) -> FirstSession {
+        self.session
+    }
+
+    fn ask(&mut self) -> Question {
+        self.asked += 1;
+        Question(self.asked)
+    }
+
+    fn open(
+        &mut self,
+        factory: Option<FactoryName>,
+        folders: Vec<FolderName>,
+        events: &mut Vec<StartEvent>,
+    ) {
+        if self.dialog.is_some() {
+            return;
+        }
+        let question = self.ask();
+        let session = self.session;
+        self.dialog = Some(Dialog {
+            asked_places: question,
+            asked_branches: None,
+            asked_proposals: None,
+            no_places: None,
+            form: factory.map(|factory| Form::at(factory, folders, session)),
+            proposed: None,
+            problem: None,
+            stage: Stage::Filling,
+            field: Field::StartFrom,
+            menu: None,
+            shows_advanced: false,
+        });
+        self.fit_the_form_to_the_places();
+        events.push(StartEvent::Opened);
+        events.push(StartEvent::PlacesAsked { question });
+    }
+
+    fn take_places(&mut self, question: Question, answer: Result<Places, String>) {
+        let Some(dialog) = &mut self.dialog else {
+            return;
+        };
+        if dialog.asked_places != question {
+            return;
+        }
+        match answer {
+            Ok(places) => {
+                self.places = Some(places);
+                self.fit_the_form_to_the_places();
+            }
+            Err(reason) => dialog.no_places = Some(reason),
+        }
+    }
+
+    /// Has the form at a factory that is there, when one is.
+    fn fit_the_form_to_the_places(&mut self) {
+        let (Some(dialog), Some(places)) = (&mut self.dialog, &self.places) else {
+            return;
+        };
+        let is_there = |form: &Form| places.factory(&form.factory).is_some();
+        if dialog.form.as_ref().is_some_and(is_there) || dialog.stage != Stage::Filling {
+            return;
+        }
+        let first = places.factories.first().map(|it| it.name.clone());
+        dialog.form = first.map(|factory| {
+            let before = dialog.form.take();
+            dialog.asked_branches = None;
+            // The folders were those of the other factory.
+            let form = Form::at(factory, Vec::new(), self.session);
+            match before {
+                Some(before) => Form {
+                    input: before.input,
+                    name: before.name,
+                    branch: before.branch,
+                    ..form
+                },
+                None => form,
+            }
+        });
+    }
+
+    fn take_proposals(&mut self, question: Question, answer: Result<Vec<Proposal>, String>) {
+        let Some(dialog) = &mut self.dialog else {
+            return;
+        };
+        let Some((_, of)) = dialog
+            .asked_proposals
+            .take_if(|(asked, _)| *asked == question)
+        else {
+            return;
+        };
+        // The one I chose stays chosen, for as long as it is proposed.
+        let before = dialog
+            .proposed
+            .take()
+            .and_then(|it| it.answer.ok()?.into_iter().nth(it.at));
+        let at = match (&answer, before) {
+            (Ok(proposals), Some(before)) => proposals.iter().position(|it| *it == before),
+            _ => None,
+        };
+        dialog.proposed = Some(Proposed {
+            of,
+            answer,
+            at: at.unwrap_or(0),
+        });
+    }
+
+    /// Asks the daemon for what the dialog needs and has not asked for. One proposal is asked at a time, so that fast
+    /// typing asks for no more than the daemon answers.
+    fn ask_what_is_missing(&mut self, events: &mut Vec<StartEvent>) {
+        let needs_branches = self.dialog.as_ref().is_some_and(|dialog| {
+            dialog.form.as_ref().is_some_and(|it| it.branches.is_none())
+                && dialog.asked_branches.is_none()
+        });
+        if needs_branches {
+            let question = self.ask();
+            if let Some(dialog) = &mut self.dialog
+                && let Some(form) = &dialog.form
+            {
+                dialog.asked_branches = Some(question);
+                events.push(StartEvent::BranchesAsked {
+                    question,
+                    list: ListBranches {
+                        factory: form.factory.clone(),
+                        folders: form.folders.clone(),
+                    },
+                });
+            }
+        }
+        let propose = self.dialog.as_ref().and_then(|dialog| {
+            let asks = dialog.stage == Stage::Filling
+                && dialog.asked_proposals.is_none()
+                && dialog.current().is_none();
+            asks.then(|| dialog.form.as_ref()?.proposal().ok()?)?
+        });
+        if let Some(propose) = propose {
+            let question = self.ask();
+            if let Some(dialog) = &mut self.dialog {
+                dialog.asked_proposals = Some((question, propose.clone()));
+                events.push(StartEvent::ProposalsAsked { question, propose });
+            }
+        }
+    }
+
+    fn run(&mut self, command: StartCommand, events: &mut Vec<StartEvent>) {
+        let Some(dialog) = &mut self.dialog else {
+            return;
+        };
+        match command {
+            StartCommand::Leave if dialog.menu.is_some() => dialog.menu = None,
+            StartCommand::Leave | StartCommand::Close => self.close(events),
+            StartCommand::CopyCommand => events.push(StartEvent::Copied {
+                text: words::MAKE_A_FACTORY.to_owned(),
+            }),
+            StartCommand::Create => self.create(events),
+            StartCommand::OpenWorkspace => self.open_the_workspace(events),
+            command => {
+                // What is being made is what was filled in, and what is half done is not made again.
+                if dialog.stage == Stage::Filling && dialog.form.is_some() {
+                    self.fill_in(command, events);
+                }
+            }
+        }
+    }
+
+    fn fill_in(&mut self, command: StartCommand, events: &mut Vec<StartEvent>) {
+        let Some(dialog) = &mut self.dialog else {
+            return;
+        };
+        match command {
+            StartCommand::Enter => match (&dialog.menu, dialog.field) {
+                (Some(menu), _) => {
+                    let at = menu.at;
+                    self.choose_line(at, events);
+                }
+                (None, Field::Advanced) => self.toggle_advanced(),
+                (None, field) => self.open_menu_of(field),
+            },
+            StartCommand::ChooseLine { at } => self.choose_line(at, events),
+            StartCommand::Next => self.step(1),
+            StartCommand::Previous => self.step(-1),
+            StartCommand::NextField => self.step_over_the_fields(1),
+            StartCommand::PreviousField => self.step_over_the_fields(-1),
+            StartCommand::GoTo { field } => {
+                dialog.menu = None;
+                dialog.field = field;
+            }
+            StartCommand::ToggleMenu { of } => {
+                dialog.field = of.field();
+                match dialog.menu.take() {
+                    Some(open) if open.of == of => {}
+                    Some(_) | None => self.open_menu_of(of.field()),
+                }
+            }
+            StartCommand::Search { query } => {
+                if let Some(menu) = &mut dialog.menu {
+                    menu.query = query;
+                    menu.at = 0;
+                }
+            }
+            StartCommand::ChooseProposal { at } => {
+                if let Some(proposed) = &mut dialog.proposed {
+                    let count = proposed.answer.as_ref().map_or(0, Vec::len);
+                    proposed.at = at.min(count.saturating_sub(1));
+                }
+            }
+            StartCommand::Type { field, text } => {
+                if let Some(form) = &mut dialog.form {
+                    let typed = match field {
+                        Field::Name => &mut form.name,
+                        Field::Branch => &mut form.branch,
+                        _ => &mut form.input,
+                    };
+                    if *typed != text {
+                        *typed = text;
+                        dialog.problem = None;
+                    }
+                }
+            }
+            StartCommand::ToggleAdvanced => self.toggle_advanced(),
+            StartCommand::Leave
+            | StartCommand::Close
+            | StartCommand::Create
+            | StartCommand::OpenWorkspace
+            | StartCommand::CopyCommand => {}
+        }
+    }
+
+    fn toggle_advanced(&mut self) {
+        let Some(dialog) = &mut self.dialog else {
+            return;
+        };
+        dialog.menu = None;
+        dialog.shows_advanced = !dialog.shows_advanced;
+        dialog.field = if dialog.shows_advanced {
+            Field::Name
+        } else {
+            Field::Advanced
+        };
+        // A name that is hidden decides nothing.
+        if !dialog.shows_advanced
+            && let Some(form) = &mut dialog.form
+        {
+            form.name.clear();
+            form.branch.clear();
+        }
+    }
+
+    /// Opens the list of `field`, at the line that is chosen in it.
+    fn open_menu_of(&mut self, field: Field) {
+        let places = self.places.clone().unwrap_or_default();
+        let Some(dialog) = &mut self.dialog else {
+            return;
+        };
+        let (Some(of), Some(form)) = (field.menu(), &dialog.form) else {
+            return;
+        };
+        if of == MenuOf::Base && dialog.starts_on_one_that_is_there() {
+            return;
+        }
+        let mut menu = Menu {
+            of,
+            query: String::new(),
+            at: 0,
+        };
+        let (lines, _) = menu::lines(&menu, form, &places);
+        menu.at = lines
+            .iter()
+            .position(|line| line.shown.is_chosen)
+            .unwrap_or(0);
+        dialog.menu = Some(menu);
+    }
+
+    /// Goes `by` lines on in the open list, or among what was proposed.
+    fn step(&mut self, by: isize) {
+        let places = self.places.clone().unwrap_or_default();
+        let Some(dialog) = &mut self.dialog else {
+            return;
+        };
+        let to =
+            |at: usize, count: usize| at.saturating_add_signed(by).min(count.saturating_sub(1));
+        match (&mut dialog.menu, &dialog.form) {
+            (Some(menu), Some(form)) => {
+                let count = menu::lines(menu, form, &places).0.len();
+                menu.at = to(menu.at, count);
+            }
+            _ if dialog.field.menu().is_some() => {
+                let field = dialog.field;
+                self.open_menu_of(field);
+            }
+            _ => {
+                if let Some(proposed) = &mut dialog.proposed {
+                    let count = proposed.answer.as_ref().map_or(0, Vec::len);
+                    proposed.at = to(proposed.at, count);
+                }
+            }
+        }
+    }
+
+    fn step_over_the_fields(&mut self, by: isize) {
+        let Some(dialog) = &mut self.dialog else {
+            return;
+        };
+        dialog.menu = None;
+        let fields = dialog.fields();
+        let at = fields.iter().position(|it| *it == dialog.field);
+        let count = fields.len() as isize;
+        let next = (at.unwrap_or(0) as isize + by).rem_euclid(count);
+        dialog.field = fields[next as usize];
+    }
+
+    fn choose_line(&mut self, at: usize, events: &mut Vec<StartEvent>) {
+        let places = self.places.clone().unwrap_or_default();
+        let Some(dialog) = &mut self.dialog else {
+            return;
+        };
+        let (Some(menu), Some(form)) = (&dialog.menu, &mut dialog.form) else {
+            return;
+        };
+        let Some(line) = menu::lines(menu, form, &places).0.into_iter().nth(at) else {
+            return;
+        };
+        dialog.problem = None;
+        // After a choice I go on where I type.
+        dialog.menu = None;
+        dialog.field = Field::StartFrom;
+        let place = (form.factory.clone(), form.folders.clone());
+        match line.choice {
+            Choice::Factory(factory, repository) => {
+                if factory != form.factory {
+                    form.folders.clear();
+                    form.factory = factory;
+                }
+                form.repository = repository;
+            }
+            Choice::Folder(folders) => form.folders = folders,
+            Choice::Base(base) => form.chosen_base = Some(base),
+            Choice::Session(session) => {
+                form.session = session;
+                self.session = session;
+                events.push(StartEvent::SessionPreferred(session));
+            }
+        }
+        if place != (form.factory.clone(), form.folders.clone()) {
+            // Another place has other branches, and may start from another one.
+            form.chosen_base = None;
+            form.branches = None;
+            dialog.asked_branches = None;
+        }
+    }
+
+    fn create(&mut self, events: &mut Vec<StartEvent>) {
+        let Some(dialog) = &self.dialog else {
+            return;
+        };
+        match &dialog.stage {
+            Stage::Making { .. } => {}
+            Stage::HalfWay(Outcome::SessionNotStarted {
+                workspace,
+                directory: Some(directory),
+                ..
+            }) => {
+                let (workspace, directory) = (workspace.clone(), directory.clone());
+                let question = self.ask();
+                self.make(question, workspace.clone());
+                events.push(StartEvent::SessionAsked {
+                    question,
+                    workspace,
+                    directory,
+                });
+            }
+            Stage::HalfWay(_) => self.open_the_workspace(events),
+            Stage::Filling => {
+                let (Some(form), Some(chosen)) = (&dialog.form, dialog.chosen()) else {
+                    return;
+                };
+                let (workspace, branch, repositories, base) = match chosen.clone() {
+                    Proposal::New {
+                        workspace,
+                        branch,
+                        repositories,
+                        ..
+                    } => (workspace, StartOn::New(branch), repositories, form.base()),
+                    Proposal::Checkout {
+                        workspace,
+                        branch,
+                        repositories,
+                    } => (workspace, StartOn::Existing(branch), repositories, None),
+                    Proposal::Open { .. } => return self.open_the_workspace(events),
+                    Proposal::CheckedOutAt { .. } => return,
+                };
+                let input = form.input.trim();
+                let prompt = match input.is_empty() {
+                    true => workspace.name.to_string(),
+                    false => input.to_owned(),
+                };
+                // The name and the branch are the ones that I saw, so a second time is refused and makes no other.
+                let start = Box::new(StartWorkspace {
+                    factory: workspace.factory.clone(),
+                    folders: workspace.folders.clone(),
+                    prompt,
+                    name: Some(workspace.name.clone()),
+                    branch: Some(branch),
+                    repositories,
+                    base,
+                    parent: None,
+                    placement: Placement::default(),
+                    first_session: None,
+                });
+                let session = form.session;
+                let question = self.ask();
+                self.make(question, workspace);
+                events.push(StartEvent::WorkspaceAsked {
+                    question,
+                    start,
+                    session,
+                });
+            }
+        }
+    }
+
+    fn make(&mut self, question: Question, workspace: WorkspaceAddress) {
+        if let Some(dialog) = &mut self.dialog {
+            dialog.menu = None;
+            dialog.problem = None;
+            dialog.stage = Stage::Making {
+                question,
+                workspace,
+            };
+        }
+    }
+
+    /// Goes to the workspace that is there: the one that was proposed to open, or the one that was made half.
+    fn open_the_workspace(&mut self, events: &mut Vec<StartEvent>) {
+        let Some(dialog) = &self.dialog else {
+            return;
+        };
+        let workspace = match (&dialog.stage, dialog.chosen()) {
+            (
+                Stage::HalfWay(
+                    Outcome::Unfinished { workspace, .. }
+                    | Outcome::SessionNotStarted { workspace, .. }
+                    | Outcome::SessionNotAnswered { workspace, .. }
+                    | Outcome::SessionNotShown { workspace, .. },
+                ),
+                _,
+            )
+            | (Stage::Filling, Some(Proposal::Open { workspace, .. })) => workspace.clone(),
+            _ => return,
+        };
+        self.close(events);
+        events.push(StartEvent::WorkspaceChosen { workspace });
+    }
+
+    fn close(&mut self, events: &mut Vec<StartEvent>) {
+        if let Some(dialog) = self.dialog.take() {
+            if let Stage::Making {
+                question,
+                workspace,
+            } = dialog.stage
+            {
+                self.in_the_background.push((question, workspace));
+            }
+            events.push(StartEvent::Closed);
+        }
+    }
+
+    fn end(&mut self, question: Question, outcome: Outcome, events: &mut Vec<StartEvent>) {
+        let is_it = |(asked, _): &(Question, _)| *asked == question;
+        if let Some(at) = self.in_the_background.iter().position(is_it) {
+            let (_, workspace) = self.in_the_background.remove(at);
+            events.extend(words::toast(&workspace, &outcome).map(StartEvent::Say));
+            return;
+        }
+        let Some(dialog) = &mut self.dialog else {
+            return;
+        };
+        if !matches!(&dialog.stage, Stage::Making { question: it, .. } if *it == question) {
+            return;
+        }
+        match outcome {
+            Outcome::Made { workspace } => {
+                dialog.stage = Stage::Filling;
+                self.close(events);
+                events.push(StartEvent::WorkspaceChosen { workspace });
+            }
+            Outcome::NotMade { reason } => dialog.fill_in_again(reason),
+            Outcome::NotAnswered { reason } => {
+                dialog.fill_in_again(words::not_answered(&reason));
+            }
+            half_way => dialog.stage = Stage::HalfWay(half_way),
+        }
+    }
+}
+
+impl Dialog {
+    /// Goes back to what I filled in, with why it was not made. What is there may be other than it was proposed.
+    fn fill_in_again(&mut self, problem: String) {
+        self.stage = Stage::Filling;
+        self.problem = Some(problem);
+        self.proposed = None;
+    }
+
+    /// Whether what I am at checks a branch out that is there, which starts from nothing else.
+    pub(crate) fn starts_on_one_that_is_there(&self) -> bool {
+        matches!(self.chosen(), Some(Proposal::Checkout { .. }))
+    }
+}

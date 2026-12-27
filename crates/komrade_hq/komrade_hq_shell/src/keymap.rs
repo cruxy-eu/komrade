@@ -10,7 +10,7 @@ pub enum Focus {
     Commands,
     /// A text field: a key is text, but for the ones that leave the field.
     Text,
-    /// What is open over the window, the palette or the list of every key: it has them until it closes.
+    /// What is open over the window, the palette, a dialog or the list of every key: it has them until it closes.
     Menu,
 }
 

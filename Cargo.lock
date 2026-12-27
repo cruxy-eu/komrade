@@ -6443,9 +6443,11 @@ dependencies = [
  "komrade_control_client",
  "komrade_control_server",
  "komrade_dirs",
+ "komrade_fleet_client",
  "komrade_hq_change",
  "komrade_hq_inbox",
  "komrade_hq_shell",
+ "komrade_hq_start",
  "komrade_hq_theme",
  "komrade_kernel",
  "komrade_logging",
@@ -6505,6 +6507,19 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "komrade_kernel",
+]
+
+[[package]]
+name = "komrade_hq_start"
+version = "0.1.0"
+dependencies = [
+ "gpui-component",
+ "gpui-pre",
+ "komrade_fleet_api",
+ "komrade_hq_shell",
+ "komrade_hq_theme",
+ "komrade_kernel",
+ "komrade_workspaces_api",
 ]
 
 [[package]]

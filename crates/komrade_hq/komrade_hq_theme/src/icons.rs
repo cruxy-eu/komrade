@@ -34,10 +34,14 @@ pub enum Icon {
     Columns,
     /// Dismiss what is said.
     Cross,
+    /// Make a new one.
+    Plus,
+    /// It is the one that is chosen.
+    Tick,
 }
 
 /// Every icon, with the path it is asked for by and what it draws.
-const ICONS: [(Icon, &str, &[u8]); 21] = [
+const ICONS: [(Icon, &str, &[u8]); 23] = [
     (
         Icon::PullRequest,
         "icons/pull-request.svg",
@@ -142,6 +146,16 @@ const ICONS: [(Icon, &str, &[u8]); 21] = [
         Icon::Cross,
         "icons/cross.svg",
         include_bytes!("../assets/icons/cross.svg"),
+    ),
+    (
+        Icon::Plus,
+        "icons/plus.svg",
+        include_bytes!("../assets/icons/plus.svg"),
+    ),
+    (
+        Icon::Tick,
+        "icons/tick.svg",
+        include_bytes!("../assets/icons/tick.svg"),
     ),
 ];
 
