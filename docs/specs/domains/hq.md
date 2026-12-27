@@ -113,7 +113,9 @@ Each workspace is a card, always drawn as one, with a border.
 - **A pull request has a line of its own**: its number, its title and its checks.
   It is called by the code of its repository, `w#13`, and `#13` when its project gives that none.
   A workspace whose branch has none shows the branch, when that is not called as the workspace is.
-- *Assumed*: **a repository of the workspace that changed nothing yet has a line too**, when the workspace has several: "widgets, no changes yet".
+- *Assumed*: **a repository of the workspace that changed nothing yet has a line too**, next to the pull request of another: "widgets, no changes yet".
+  A workspace with no pull request shows its branch alone, however many repositories it has.
+  Nothing says yet whether a branch has commits of its own, so the line can be wrong: it is there until a pull request was opened, also when something was committed.
   So I see on the card that [a repository joined](workspaces.md#adding-a-repository).
 - **Checks are a sign at the end of that line**: a green check, a red cross, a yellow dashed ring that turns while they run, and a dash when there are none.
   Today the ring stands still.
@@ -332,7 +334,8 @@ The main area is the open workspace, as tabs.
   The card then has a line for it, and the files at the side a folder.
   While it is made the line says so, and when it cannot be made a [toast](#toasts) says why, in the words of the daemon.
   It is a command of the palette too, and until [A7](../plan.md#a7-the-terminal-in-hq), when the tabs come, only there.
-- *Assumed*: **it is not offered where it would be [refused](workspaces.md#adding-a-repository)**: for a pull request with no workspace, and for a workspace whose directory is a worktree itself.
+- *Assumed*: **it is not offered where it would be [refused](workspaces.md#adding-a-repository)**: for a pull request with no workspace, and for a workspace whose directory is a worktree itself, that is archived, or whose worktrees are not all made.
+  The daemon says [which can join](../architecture/control-plane.md#the-live-state-of-workspaces).
 - *Assumed*: **closing a tab leaves its session running.**
   The menu of the "+" brings it back.
   [Ending a session](#ending-a-session) is a command of its own.

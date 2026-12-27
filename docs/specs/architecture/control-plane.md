@@ -442,7 +442,7 @@ Its state holds them all before the first goes out, so a snapshot never shows ha
 Content is no part of the inbox.
 It is the live state of the change that a client has open.
 
-A row has six fields beside its title, its badges and its attachments, and each is there only when it says something:
+A row has seven fields beside its title, its badges and its attachments, and each is there only when it says something:
 
 | On the row | Holds | There when |
 |---|---|---|
@@ -451,6 +451,7 @@ A row has six fields beside its title, its badges and its attachments, and each 
 | `folders` | The folders of its group that it is listed in, the outermost first: `["0.19"]`. | The row is an item, and is in one. |
 | `full_title` | What it is called where it stands alone: `platform/0.19/authz`. | Its title does not say it all. |
 | `adoption` | `not-adopted`: its worktree is in the directory of a project and is no workspace. | The worktree is [discovered](../domains/workspaces.md#made-by-komrade-or-adopted). One in no project has no such key. Its directory, which `adopt-worktree` takes, is in its `worktree` attachment. |
+| `can_join` | The [repositories that can join](#the-live-state-of-workspaces) its workspace now. | The row is a workspace, and there is one. |
 | `changed_at` | The moment of the last activity of the row and everything under it. | The row is a row of a group, an item, and something is known of it. From [step 30](../plan.md#what-is-built). |
 
 A folder is no part of the state by itself: a client draws a line for it, once, above the items that are in it.
@@ -619,7 +620,7 @@ The stream carries review's state to its clients, and the bus carries what happe
 | `propose-workspace` | Says what a few words would be as a workspace, up to three things, the best first, and changes nothing: `new` with its address, its branch, its repositories and [what it starts from](#the-operations-of-workspaces) in each, `checkout` of a branch that is there, with how it stands in each, `open` for a workspace that is there, and `checked-out-at` for a worktree that nobody adopted. It waits for no other request. | As `start-workspace`, `number-or-link` for [what is not read yet](../plan.md#h4-the-dialog), and `no-branch-name` for a name that git refuses. |
 | `list-branches` | The branches of every repository of a project, as last fetched, and the base of a workspace in a folder of it when I name none. | As `start-workspace`. |
 | `start-workspace` | Starts a workspace in a project, or in a folder of it, from a prompt, on a branch named after that, on a `new` one that I name, or on an `existing` one as it is. It answers once the worktrees are made, which takes minutes when a repository is cloned first. | What cannot be started, and why. `not-started` left nothing: what was made is taken back. After `not-finished` the workspace is there and unfinished, and the reason says what is left. |
-| `add-repository` | Adds [another repository](../domains/workspaces.md#adding-a-repository) of the project to a workspace: a worktree next to the others, on the branch of the workspace. It answers once that is made, which takes minutes when the repository is cloned first. Not built: [step P4](../plan.md#p4-a-repository-joins-a-workspace). | `unknown-repository` for one that is not the project's, `has-repository`, `is-worktree` when the directory of the workspace is a worktree itself, `checked-out-at` for a branch that another worktree has, and `not-started` and `not-finished` as `start-workspace`. |
+| `add-repository` | Adds [another repository](../domains/workspaces.md#adding-a-repository) of the project to a workspace: a worktree next to the others, on the branch of the workspace. It answers once that is made, which takes minutes when the repository is cloned first. | `unknown-workspace`, `unreadable`, `on-other-machine`, `has-ended`, and `is-unfinished` while something else is being made there. `unknown-repository` for one that is not the project's, `has-repository`, `is-worktree` when the directory of the workspace is a worktree itself, `checked-out-at` for a branch that another worktree has, and `path-taken` when something is where the worktree goes. After `not-started` the workspace is as it was. After `not-finished` it has the repository without its worktree, and the same operation goes on with it. |
 | `adopt-worktree` | Makes a discovered worktree, by its path, a workspace, under the name I set or the proposed one. One that is not known is [looked for](../domains/workspaces.md#how-a-worktree-is-found) first, which takes as long as the search. | What cannot be adopted, and why: a name that is taken, a path that gives no name. `unknown-worktree` when there is none, and `not-read` when a directory there cannot be read. After `sessions-not-kept` the workspace is there, and it was not kept yet that its sessions are part of it. |
 | `archive-workspace` | Removes the worktrees of a workspace, and keeps its branches and its record. | `consent-needed`, with each worktree that holds work that would be lost, or that holds another git repository, or whose work cannot be read, or that is not found while it is [not certain](../domains/workspaces.md#what-was-cut-off) that it is gone. `found-again`, or `not-ended`. |
 | `remove-workspace` | Removes the worktrees and the record. | The same. |
@@ -732,8 +733,12 @@ The live state is the tree of every project that the daemon is the hub of.
 - **The `status` of a project is `reading`, `ready` or `unavailable`**, the last with why: what was kept of it could not be read, or its directory cannot be, or is empty and had something.
 - **`repositories` is what was kept, and `worktrees` what was found.**
   A worktree that I deleted by hand is not in it.
+- **`can_join` lists the repositories of the project that [can join](../domains/workspaces.md#adding-a-repository) the workspace now**: `["github.com/acme/widgets"]`.
+  It is missing when there is none, as in a workspace whose directory is a worktree itself, one that is archived, and one that is unfinished.
+  Where adding one failed halfway it lists that one alone.
+  A client offers what it lists, and works out nothing itself.
 - **`archived_at` is on an archived workspace**, which a client leaves out of its list.
-- **`unfinished` says what is being done to the worktrees**: `making`, `archiving` or `removing`, with a `reason` once a try failed.
+- **`unfinished` says what is being done to the worktrees**: `making`, also while a repository joins, `archiving` or `removing`, with a `reason` once a try failed.
 - **`unreadable` lists the records that cannot be read**, each with its `address`, its `directory` when that is known, and the `reason`.
   It is missing when there is none.
 - **`outside` lists [the worktrees in no project](../domains/workspaces.md#the-worktrees-in-no-project)**, each with its `configured_project`: the entry of `[projects]` it is of, which is no project of the fleet, and is missing when it is in none.

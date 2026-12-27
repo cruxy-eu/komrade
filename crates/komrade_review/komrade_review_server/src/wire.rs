@@ -290,6 +290,7 @@ fn row(row: &Row) -> api::Row {
         adoption: row.adoption.map(|adoption| match adoption {
             Adoption::NotAdopted => api::Adoption::NotAdopted,
         }),
+        can_join: row.can_join.clone(),
         badges: row.badges.clone(),
         attachments: row.attachments.iter().map(attachment).collect(),
         children: row.children.iter().map(self::row).collect(),

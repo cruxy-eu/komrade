@@ -3,7 +3,8 @@
 //!
 //! A folder that holds one folder and no file is one row with that folder, as on a forge: `api/src` is one row while
 //! `api` holds nothing else.
-//! A tree of several repositories has each as a folder at its root, which is a row of its own whatever it holds.
+//! A tree of several repositories has each as a folder at its root, which is a row of its own whatever it holds, also
+//! when that is nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -74,13 +75,16 @@ impl TreeView {
     /// The row that is `at` among the rows in sight, and, for a folder, whether what it holds is shown.
     pub fn in_sight(&self, at: usize) -> Option<(&TreeRow, Fold)> {
         let row = *self.shown.get(at)?;
-        // A folder always holds a row, which comes right after it when the folder is expanded.
-        let fold = if self.shown.get(at + 1) == Some(&(row + 1)) {
+        let drawn = self.rows.get(row)?;
+        // A repository in which nothing changed holds no row, so it hides none.
+        let is_empty = matches!(drawn, TreeRow::Folder(folder) if folder.end == row + 1);
+        // The first row that a folder holds comes right after it when the folder is expanded.
+        let fold = if is_empty || self.shown.get(at + 1) == Some(&(row + 1)) {
             Fold::Expanded
         } else {
             Fold::Collapsed
         };
-        Some((self.rows.get(row)?, fold))
+        Some((drawn, fold))
     }
 
     /// Where `row` is among the rows in sight, or the collapsed folder that holds it when it is not in sight.
@@ -230,13 +234,17 @@ impl Tree {
         Self::laid(&root, Roots::Folders, file)
     }
 
-    /// The same of several repositories, each path with the name of its repository: a repository is a folder at the
-    /// root, and the paths of its files start with its name.
+    /// The same of several `repositories`, each path with the name of its repository: a repository is a folder at the
+    /// root, also without any file, and the paths of its files start with its name.
     pub(crate) fn grow_in_repositories<'a>(
+        repositories: impl IntoIterator<Item = &'a str>,
         paths: impl IntoIterator<Item = (&'a str, &'a str)>,
         file: impl FnMut(usize, usize) -> FileView,
     ) -> Self {
         let mut root = Growing::default();
+        for repository in repositories {
+            root.folder(repository);
+        }
         for (at, (repository, path)) in paths.into_iter().enumerate() {
             root.folder(repository).add(at, path);
         }
@@ -414,20 +422,21 @@ mod tests {
             ("api", "src/v1/two.rs"),
             ("web", "a.ts"),
         ];
-        let tree = Tree::grow_in_repositories(paths, |at, depth| {
-            let (repository, path) = paths[at];
-            FileView {
-                path: FilePath::new(format!("{repository}/{path}")),
-                path_in_repository: FilePath::new(path),
-                name: path.rsplit('/').next().unwrap_or_default().to_owned(),
-                depth,
-                status: FileStatus::Modified,
-                added: 0,
-                removed: 0,
-                unseen: false,
-                generated: false,
-            }
-        });
+        let tree =
+            Tree::grow_in_repositories(["api", "docs", "web", "tools"], paths, |at, depth| {
+                let (repository, path) = paths[at];
+                FileView {
+                    path: FilePath::new(format!("{repository}/{path}")),
+                    path_in_repository: FilePath::new(path),
+                    name: path.rsplit('/').next().unwrap_or_default().to_owned(),
+                    depth,
+                    status: FileStatus::Modified,
+                    added: 0,
+                    removed: 0,
+                    unseen: false,
+                    generated: false,
+                }
+            });
         assert_eq!(
             drawn(&tree.view(&BTreeSet::new())),
             [
@@ -435,9 +444,12 @@ mod tests {
                 "1 v src/v1/",
                 "2 one.rs",
                 "2 two.rs",
+                "0 v docs/",
                 "0 v web/",
                 "1 a.ts",
-            ]
+                "0 v tools/",
+            ],
+            "one in which nothing changed hides nothing"
         );
         assert!(tree.has(&FolderPath::new("api/src/v1")));
     }

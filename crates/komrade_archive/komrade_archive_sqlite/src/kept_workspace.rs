@@ -41,15 +41,19 @@ pub(crate) fn write(workspace: &Workspace) -> Result<String, KeptWorkspaceError>
             .map(ToString::to_string)
             .collect(),
         archived_at: workspace.archived_at,
-        unfinished: workspace.unfinished.map(|unfinished| match unfinished {
-            Unfinished::Making => KeptUnfinished::Making,
-            Unfinished::Ending {
-                if_work_is_lost: IfWorkIsLost::Refuse,
-            } => KeptUnfinished::Ending,
-            Unfinished::Ending {
-                if_work_is_lost: IfWorkIsLost::LoseIt,
-            } => KeptUnfinished::EndingLosingWork,
-        }),
+        unfinished: workspace
+            .unfinished
+            .as_ref()
+            .map(|unfinished| match unfinished {
+                Unfinished::Making => KeptUnfinished::Making,
+                Unfinished::Adding { repository } => KeptUnfinished::Adding(repository.to_string()),
+                Unfinished::Ending {
+                    if_work_is_lost: IfWorkIsLost::Refuse,
+                } => KeptUnfinished::Ending,
+                Unfinished::Ending {
+                    if_work_is_lost: IfWorkIsLost::LoseIt,
+                } => KeptUnfinished::EndingLosingWork,
+            }),
         title: workspace.title.clone(),
         prompt: workspace.prompt.clone(),
         placement: match &workspace.placement {
@@ -130,6 +134,21 @@ pub(crate) fn read(
             })
         })
         .collect::<Result<_, _>>()?;
+    let unfinished = match document.unfinished {
+        None => None,
+        Some(KeptUnfinished::Making) => Some(Unfinished::Making),
+        Some(KeptUnfinished::Adding(repository)) => Some(Unfinished::Adding {
+            repository: repository
+                .parse::<Repository>()
+                .map_err(|failed| error(failed.to_string()))?,
+        }),
+        Some(KeptUnfinished::Ending) => Some(Unfinished::Ending {
+            if_work_is_lost: IfWorkIsLost::Refuse,
+        }),
+        Some(KeptUnfinished::EndingLosingWork) => Some(Unfinished::Ending {
+            if_work_is_lost: IfWorkIsLost::LoseIt,
+        }),
+    };
     Ok(Workspace {
         metadata: ObjectMeta {
             deletion_timestamp: document.deletion_requested_at,
@@ -140,15 +159,7 @@ pub(crate) fn read(
                 .collect(),
         },
         archived_at: document.archived_at,
-        unfinished: document.unfinished.map(|unfinished| match unfinished {
-            KeptUnfinished::Making => Unfinished::Making,
-            KeptUnfinished::Ending => Unfinished::Ending {
-                if_work_is_lost: IfWorkIsLost::Refuse,
-            },
-            KeptUnfinished::EndingLosingWork => Unfinished::Ending {
-                if_work_is_lost: IfWorkIsLost::LoseIt,
-            },
-        }),
+        unfinished,
         address,
         title: document.title,
         prompt: document.prompt,
@@ -235,6 +246,8 @@ enum KeptFirstSession {
 #[serde(rename_all = "kebab-case")]
 enum KeptUnfinished {
     Making,
+    /// The repository that joins it.
+    Adding(String),
     Ending,
     EndingLosingWork,
 }
@@ -294,6 +307,12 @@ mod tests {
 
         for (kept, unfinished) in [
             (json!("making"), Some(Unfinished::Making)),
+            (
+                json!({ "adding": "github.com/acme/platform" }),
+                Some(Unfinished::Adding {
+                    repository: "github.com/acme/platform".parse().expect("a repository"),
+                }),
+            ),
             (json!("ending"), ending(IfWorkIsLost::Refuse)),
             (json!("ending-losing-work"), ending(IfWorkIsLost::LoseIt)),
         ] {
@@ -349,6 +368,7 @@ mod tests {
             ("directory", json!("../kp")),
             ("layout", json!("somehow")),
             ("placement", json!("somewhere")),
+            ("unfinished", json!({ "adding": "platform" })),
             ("parent", json!("yuri")),
             (
                 "repositories",

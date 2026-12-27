@@ -7,7 +7,7 @@ use clap::Args;
 use komrade_api_client::{ApiClient, RequestError};
 use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError, StreamError};
 use komrade_dirs::KomradeDirs;
-use komrade_fleet_client::FleetClient;
+use komrade_fleet_client::{Directory, FleetClient};
 use komrade_machine::prelude::*;
 use komrade_review_client::ReviewClient;
 use komrade_sessions_client::{SessionList, SessionsClient};
@@ -134,6 +134,12 @@ impl ControlPlane {
     pub async fn session_list(&self) -> Result<SessionList, CmdError> {
         let list = self.sessions().list().await;
         list.map_err(|error| self.unread(&error).into())
+    }
+
+    /// The factories and the projects, as they are now.
+    pub async fn fleet_directory(&self) -> Result<Directory, CmdError> {
+        let directory = self.fleet().directory().await;
+        directory.map_err(|error| self.unread(&error).into())
     }
 
     /// The workspaces, as they are now.

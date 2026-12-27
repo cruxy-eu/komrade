@@ -140,11 +140,6 @@ fn change(args: &FactorySetArgs) -> Result<ChangeFactory, CmdError> {
     })
 }
 
-async fn directory(daemon: &ControlPlane) -> Result<Directory, CmdError> {
-    let directory = daemon.fleet().directory().await;
-    directory.map_err(|error| daemon.unread(&error).into())
-}
-
 /// Declare a factory.
 pub async fn factory_add(args: FactoryAddArgs) -> Result<(), CmdError> {
     let declare = declaration(&args)?;
@@ -166,7 +161,7 @@ pub async fn factory_set(args: FactorySetArgs) -> Result<(), CmdError> {
 /// Print the factories of the fleet, each with its projects.
 pub async fn factory_list(args: SocketArgs) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(args)?;
-    let directory = directory(&daemon).await?;
+    let directory = daemon.fleet_directory().await?;
     if directory.factories.is_empty() {
         println!("No factories. Declare one with `komrade factory add <name>`.");
     }
@@ -180,7 +175,7 @@ pub async fn factory_list(args: SocketArgs) -> Result<(), CmdError> {
 pub async fn factory_show(args: FactoryShowArgs) -> Result<(), CmdError> {
     let name = factory_name(&args.factory)?;
     let daemon = ControlPlane::at(args.daemon)?;
-    let directory = directory(&daemon).await?;
+    let directory = daemon.fleet_directory().await?;
     let Some(factory) = directory.factory(&name) else {
         bail!(CmdError::failed(format!("no factory is called `{name}`")));
     };

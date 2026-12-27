@@ -9,13 +9,14 @@ use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeOptions, ChangeView, DiffScope, FileTree,
     Subject, TreeRow,
 };
-use komrade_hq_inbox::{DisplayOptions, InboxCommand, InboxEvent, SelectedRow};
+use komrade_hq_inbox::{AdditionOutcome, DisplayOptions, InboxCommand, InboxEvent, SelectedRow};
 use komrade_hq_shell::{
     ChangeRef, Connection, FilePath, Focus, NEXT_KEY_WITHIN, Named, Page, PaletteCommand,
     PaletteView, Panel, Refreshing, Refusal, RowId, SelectedBy, ShellCommand, ShellInput,
     Timestamp, ToastCommand, UnreadCounts,
 };
 use komrade_hq_start::{Field, FirstSession, MenuOf, NoAnswer, StartCommand, StartView};
+use komrade_kernel::{Repository, WorkspaceAddress};
 
 fn morning() -> Timestamp {
     "2026-01-01T09:00:00Z".parse().unwrap()
@@ -1097,6 +1098,49 @@ fn a_worktree_that_i_choose_is_adopted_and_selecting_it_then_reads_nothing() {
     assert!(effects.contains(&Effect::ShowSelected), "{effects:?}");
     let reads = |effect: &Effect| matches!(effect, Effect::MarkRead { .. });
     assert!(!effects.iter().any(reads), "{effects:?}");
+}
+
+#[test]
+fn a_repository_that_i_choose_is_added_by_the_workspaces_and_a_refusal_is_shown() {
+    let workspace: WorkspaceAddress = "platform/login".parse().unwrap();
+    let repository: Repository = "example.com/acme/docs".parse().unwrap();
+    let mut hq = Hq::new();
+    let mut snapshot = komrade_hq::hq::fixtures::snapshot();
+    let StreamMessage::Snapshot(holds) = &mut snapshot else {
+        panic!("the fixtures begin with a snapshot");
+    };
+    let row = &mut holds.state.groups[0].rows[0];
+    row.adoption = None;
+    row.full_title = Some(workspace.to_string());
+    row.can_join = vec![repository.clone()];
+    hq.handle(Input::Review(snapshot), morning());
+    let add = InboxCommand::AddRepository {
+        workspace: workspace.clone(),
+        repository: repository.clone(),
+    };
+
+    let asked = hq.handle(Input::Command(Command::Inbox(add)), morning());
+    let answer = Input::Addition {
+        workspace: workspace.clone(),
+        repository: repository.clone(),
+        outcome: AdditionOutcome::Refused {
+            reason: "the disk is full".to_owned(),
+        },
+    };
+    hq.handle(answer, morning());
+
+    let add = Effect::AddRepository {
+        workspace,
+        repository,
+    };
+    assert_eq!(asked, [add]);
+    let view = hq.view();
+    let reasons: Vec<&str> = view
+        .toasts
+        .iter()
+        .map(|it| it.toast.reason.as_str())
+        .collect();
+    assert_eq!(reasons, ["the disk is full"]);
 }
 
 #[test]

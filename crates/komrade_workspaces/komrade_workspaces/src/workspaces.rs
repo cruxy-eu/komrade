@@ -24,6 +24,7 @@ use crate::workspace::{
     Layout, Placement, Unfinished, WORKTREES, Workspace, WorkspaceDir, WorkspaceRepository,
 };
 
+mod adding;
 mod claimed;
 mod finishing;
 mod leaving;
@@ -33,6 +34,8 @@ mod searching;
 mod starting;
 mod stating;
 
+pub use adding::{AddRepository, AddRepositoryError};
+use adding::{Joining, not_made};
 pub use claimed::{Claimed, HeldBack};
 use finishing::Resuming;
 pub use leaving::LeftInError;
@@ -62,6 +65,9 @@ pub use starting::{StartOn, StartWorkspace, StartWorkspaceError};
 ///
 /// Starting one first asks which names are taken, then keeps the workspace, and only then has its worktrees made.
 /// When one is not, the workspace stays as it was kept. That all were made is kept too.
+///
+/// A repository that joins a workspace goes the same way ([`Request::AddRepository`]), and the worktrees that are there
+/// are not touched: when the new one is not made, the workspace is kept as it was.
 ///
 /// Archiving and removing first look at the work in every worktree. Where commits are on no remote, they ask whether
 /// the branch was merged at the commit that is checked out ([`Output::AskMerged`]), which makes them no work to lose.
@@ -137,6 +143,17 @@ enum Step {
     Resuming(Resuming),
     /// Its worktrees are being made.
     Making(Making),
+    /// Which names are taken is being read, for a repository that joins a workspace, and nothing changed yet.
+    Joining(Box<Joining>),
+    /// The workspace is being kept with that repository.
+    Extending(Making),
+    /// The workspace is being kept without that repository again, because its worktree was not made: nothing of that is
+    /// left.
+    LeavingOut {
+        workspace: Workspace,
+        repository: Repository,
+        error: MakeWorktreeError,
+    },
     /// Its record is being withdrawn, because its worktrees were not made: nothing of them is left.
     TakingBack {
         workspace: Workspace,
@@ -146,6 +163,8 @@ enum Step {
     Settling {
         workspace: Workspace,
         directory: PathBuf,
+        /// What was finished.
+        made: Option<Unfinished>,
     },
     /// The worktrees are looked at, and nothing changed yet.
     Reading(Ending),
@@ -383,6 +402,8 @@ pub enum Request {
     Propose(ProposeWorkspace),
     /// List the branches that one can start from. It waits for no other request.
     ListBranches(ListBranches),
+    /// Add a repository to a workspace.
+    AddRepository(AddRepository),
     /// Archive or remove `workspace`. One that was asked for before, and did not end, goes on.
     End {
         workspace: WorkspaceAddress,
@@ -392,7 +413,8 @@ pub enum Request {
         caller: Option<Caller>,
     },
     /// Finish `workspace`, one of the [unfinished](Workspaces::unfinished): make the worktrees that are missing, or
-    /// remove those that are left. It is answered as what was begun: [`Answer::Started`] or [`Answer::Ended`].
+    /// remove those that are left. It is answered as what was begun: [`Answer::Started`],
+    /// [`Answer::RepositoryAdded`] or [`Answer::Ended`].
     Finish { workspace: WorkspaceAddress },
     /// Drop the record of `workspace`, which cannot be read. Nothing else of it is touched, and its name stays taken.
     Forget { workspace: WorkspaceAddress },
@@ -417,6 +439,8 @@ pub enum Answer {
     /// The best first. None when nothing was asked for.
     Proposed(Result<Vec<Proposal>, StartWorkspaceError>),
     Branches(Result<BranchesToStartFrom, StartWorkspaceError>),
+    /// The workspace, with the worktree of its new repository made.
+    RepositoryAdded(Result<Workspace, AddRepositoryError>),
     /// The workspace as it was last.
     Ended(Result<Workspace, EndWorkspaceError>),
     /// The workspace as it was last, which ended, with what I may want to know of its worktrees.
@@ -1081,6 +1105,10 @@ impl Workspaces {
                 }
                 Request::Propose(asked) => self.propose(id, asked),
                 Request::ListBranches(asked) => self.list_branches(id, asked),
+                Request::AddRepository(asked) => {
+                    outputs.extend(self.add_repository(id, asked));
+                    continue;
+                }
                 Request::End {
                     workspace,
                     how,
@@ -1234,14 +1262,37 @@ impl Workspaces {
             (Some(Step::Placing(_)), Err(error)) => {
                 vec![not_started(id, StartWorkspaceError::NotKept { error })]
             }
+            (Some(Step::Extending(making)), Ok(())) => {
+                self.keep(&making.workspace);
+                vec![self.make(id, making)]
+            }
+            (Some(Step::Extending(making)), Err(error)) => {
+                let error = StartWorkspaceError::NotKept { error };
+                vec![not_made(id, &making.workspace, error)]
+            }
+            (
+                Some(Step::LeavingOut {
+                    workspace,
+                    repository,
+                    error,
+                }),
+                saved,
+            ) => vec![self.left_out(id, workspace, repository, error, saved)],
             (
                 Some(Step::Settling {
                     workspace,
                     directory,
+                    made,
                 }),
                 Ok(()),
             ) => {
                 self.keep(&workspace);
+                if let Some(Unfinished::Adding { .. }) = made {
+                    return vec![Output::Answer {
+                        id,
+                        answer: Answer::RepositoryAdded(Ok(workspace)),
+                    }];
+                }
                 vec![
                     Output::Emit(WorkspacesEvent::WorkspaceMade {
                         workspace: workspace.clone(),
@@ -1253,12 +1304,20 @@ impl Workspaces {
                     },
                 ]
             }
-            (Some(Step::Settling { workspace, .. }), Err(error)) => {
-                let workspace = workspace.address;
-                vec![not_started(
-                    id,
-                    StartWorkspaceError::MadeNotKept { workspace, error },
-                )]
+            (
+                Some(Step::Settling {
+                    mut workspace,
+                    made,
+                    ..
+                }),
+                Err(error),
+            ) => {
+                workspace.unfinished = made;
+                let error = StartWorkspaceError::MadeNotKept {
+                    workspace: workspace.address.clone(),
+                    error,
+                };
+                vec![not_made(id, &workspace, error)]
             }
             (Some(Step::Archiving(ending)), Ok(())) => {
                 self.keep(&ending.workspace);

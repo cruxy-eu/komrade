@@ -5,8 +5,8 @@ use komrade_kernel::{ProjectName, WorkspaceAddress};
 
 use super::searching::Searched;
 use super::{
-    Answer, Kept, NotReady, Output, Project, Request, StartWorkspaceError, Workspaces,
-    WorkspacesEvent,
+    AddRepository, AddRepositoryError, Answer, Kept, NotReady, Output, Project, Request,
+    StartWorkspaceError, Workspaces, WorkspacesEvent,
 };
 use crate::discovered::{self, WorktreeKind};
 use crate::tree::{
@@ -124,6 +124,7 @@ impl Workspaces {
             directory: of_project.map(|directory| workspace.directory.below(directory)),
             worktrees,
             of_others,
+            can_join: self.can_join(workspace),
             not_finished: self.not_finished.get(&workspace.address).cloned(),
             workspace: workspace.clone(),
         }
@@ -164,6 +165,21 @@ impl Workspaces {
                     });
                     (workspace, error.to_string())
                 }
+                Answer::RepositoryAdded(Err(error)) => {
+                    let added = match error {
+                        AddRepositoryError::NotMade { workspace, .. }
+                        | AddRepositoryError::MadeNotKept { workspace, .. } => {
+                            Some(workspace.clone())
+                        }
+                        _ => None,
+                    };
+                    let workspace = asked.or(added).filter(|workspace| {
+                        self.kept(workspace).is_some_and(|it| {
+                            matches!(it.unfinished, Some(Unfinished::Adding { .. }))
+                        })
+                    });
+                    (workspace, error.to_string())
+                }
                 Answer::Ended(Err(error)) => {
                     let workspace = asked
                         .filter(|workspace| self.kept(workspace).is_some_and(Workspace::is_ending));
@@ -199,7 +215,8 @@ impl Workspaces {
             }
             Request::Propose(asked) => self.name_project(&mut asked.project),
             Request::ListBranches(asked) => self.name_project(&mut asked.project),
-            Request::End { workspace, .. }
+            Request::AddRepository(AddRepository { workspace, .. })
+            | Request::End { workspace, .. }
             | Request::Finish { workspace }
             | Request::Forget { workspace } => {
                 self.name_project(&mut workspace.project);
@@ -221,7 +238,7 @@ impl Workspaces {
         }
     }
 
-    fn kept(&self, address: &WorkspaceAddress) -> Option<&Workspace> {
+    pub(super) fn kept(&self, address: &WorkspaceAddress) -> Option<&Workspace> {
         self.projects.get(&address.project)?.loaded()?.get(address)
     }
 }

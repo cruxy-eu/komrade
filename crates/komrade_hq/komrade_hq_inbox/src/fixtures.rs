@@ -634,6 +634,7 @@ impl Change {
             folders: Vec::new(),
             state: Some(self.state),
             adoption: None,
+            can_join: Vec::new(),
             badges: Vec::new(),
             attachments,
             children: Vec::new(),
@@ -677,6 +678,7 @@ impl Change {
             folders: Vec::new(),
             state: Some(self.state),
             adoption: None,
+            can_join: Vec::new(),
             badges: Vec::new(),
             attachments: self.attachments(stack),
             children: Vec::new(),
@@ -703,6 +705,7 @@ fn worktree(repository: &str, name: &str, branch: &str) -> Row {
         folders: Vec::new(),
         state: Some(ReadState::Read),
         adoption: None,
+        can_join: Vec::new(),
         badges: Vec::new(),
         attachments: vec![
             Attachment::Worktree { path },

@@ -30,17 +30,17 @@ use komrade_control_client::{
 
 pub use komrade_control_api::StreamMessage;
 pub use komrade_workspaces_api::{
-    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BranchIn, BranchesToStartFrom,
-    BuildDirectories, BuildDirectoriesIn, BuildDirectory, BuildSize, BuildSizeChange, BuildSizes,
-    Caller, CleanBuildDirectories, CleanBuildDirectoriesError, Cleaned, Consent, Contents,
-    Discovered, EndWorkspaceError, Ended, FirstSession, Folder, ForgetWorkspace,
-    ForgetWorkspaceError, Forgotten, InConfiguredProject, ListBranches, Lobby, MergedAt,
-    MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Placement, ProjectStatus,
-    ProjectTree, Proposal, Proposals, ProposeWorkspace, RemoveClone, RemoveWorkspace,
-    RemoveWorktree, RemoveWorktreeError, Removed, RepositoryBranches, SessionThere, Standing,
-    StartOn, StartWorkspace, StartWorkspaceError, Timestamp, ToGiveUp, Tree, TreeChange,
-    TreeSearch, Unfinished, UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose, Workspace,
-    WorkspaceRepository, Workspaces, Worktree, WorktreeKind,
+    AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace,
+    BranchIn, BranchesToStartFrom, BuildDirectories, BuildDirectoriesIn, BuildDirectory, BuildSize,
+    BuildSizeChange, BuildSizes, Caller, CleanBuildDirectories, CleanBuildDirectoriesError,
+    Cleaned, Consent, Contents, Discovered, EndWorkspaceError, Ended, FirstSession, Folder,
+    ForgetWorkspace, ForgetWorkspaceError, Forgotten, InConfiguredProject, ListBranches, Lobby,
+    MergedAt, MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Placement,
+    ProjectStatus, ProjectTree, Proposal, Proposals, ProposeWorkspace, RemoveClone,
+    RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed, RepositoryBranches,
+    SessionThere, Standing, StartOn, StartWorkspace, StartWorkspaceError, Timestamp, ToGiveUp,
+    Tree, TreeChange, TreeSearch, Unfinished, UnfinishedWork, Unknown, UnreadableWorkspace,
+    WorkToLose, Workspace, WorkspaceRepository, Workspaces, Worktree, WorktreeKind,
 };
 pub use komrade_workspaces_api::{
     BranchName, FolderName, MachineName, ProjectName, Repository, WorkspaceAddress, WorkspaceName,
@@ -130,6 +130,22 @@ impl WorkspacesClient {
     ) -> Result<Result<BranchesToStartFrom, StartWorkspaceError>, SendError> {
         self.control
             .send(list)
+            .await
+            .map_err(|error| (*error).clone())
+    }
+
+    /// Adds another repository of its project to a workspace, and waits until its worktree is made: for as long as
+    /// [`start_workspace`](Self::start_workspace) does.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn add_repository(
+        &self,
+        add: AddRepository,
+    ) -> Result<Result<Workspace, AddRepositoryError>, SendError> {
+        self.control
+            .send(add)
             .await
             .map_err(|error| (*error).clone())
     }

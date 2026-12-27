@@ -110,6 +110,19 @@ pub fn under(under: &UnderView) -> String {
     format!("{how} {}", under.of)
 }
 
+/// The line of a repository that has no pull request, next to others in its workspace, and what is said of it:
+/// `widgets, being added`.
+pub(crate) fn repository(name: &str, says: &str) -> String {
+    format!("{name}, {says}")
+}
+
+/// What is said of a repository that is on its way to its workspace.
+pub(crate) const BEING_ADDED: &str = "being added";
+
+/// What is said of a repository that no pull request was ever opened for on the branch of its workspace. No source knows
+/// that nothing changed there: it may have commits that are not pushed.
+pub const WITHOUT_PULL_REQUEST: &str = "no changes yet";
+
 /// The line of a project that its worktrees are behind that are not adopted: `96 not adopted`, and
 /// `96 not adopted · adopting 0.19/fix_retry…` while one of them is.
 pub fn not_adopted(line: &NotAdoptedView) -> String {
@@ -132,7 +145,23 @@ pub(crate) fn not_adopted_because(about: ToastSubject, worktree: &str, reason: &
     }
 }
 
-/// The same when its name is taken, with the command to copy that adopts it, at `directory`, under a name I write
+/// What is said when `repository` was not added to `workspace`, for this `reason`.
+pub(crate) fn not_added_because(
+    about: ToastSubject,
+    repository: &str,
+    workspace: &str,
+    reason: &str,
+) -> Toast {
+    Toast {
+        about,
+        tone: ToastTone::Failed,
+        title: format!("{repository} was not added to {workspace}"),
+        reason: reason.to_owned(),
+        button: None,
+    }
+}
+
+/// What is said of `worktree` when it was not adopted because its name is taken, with the command to copy that adopts it, at `directory`, under a name I write
 /// after it.
 pub(crate) fn name_taken(
     about: ToastSubject,

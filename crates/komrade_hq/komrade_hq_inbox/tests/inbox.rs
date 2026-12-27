@@ -4,10 +4,11 @@ use std::collections::BTreeMap;
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_inbox::{
-    AdoptionOutcome, COMMANDS, ChangedIn, ChecksMark, DisplayOptions, Dot, Empty, FIELD_KEYS,
-    Filter, Folding, Hangs, HeadingId, HeadingView, InboxCommand, InboxEvent, InboxInput,
-    InboxMessage, InboxState, InboxView, LEFT_OUT, LeftOut, LineView, RowIcon, SearchView,
-    SelectedRow, SessionsMessage, Show, TerminalView, TileKind, TileView, fixtures,
+    AdditionOutcome, AdoptionOutcome, COMMANDS, ChangedIn, ChecksMark, DisplayOptions, Dot, Empty,
+    FIELD_KEYS, Filter, Folding, Hangs, HeadingId, HeadingView, InboxCommand, InboxEvent,
+    InboxInput, InboxMessage, InboxState, InboxView, LEFT_OUT, LeftOut, LineView, RowIcon,
+    SearchView, SelectedRow, SessionsMessage, Show, TerminalView, TileKind, TileView, fixtures,
+    words,
 };
 use komrade_hq_shell::{
     ChangeRef, Focus, Mark, Offer, Page, RowId, SelectedBy, Symbol, Then, Toast, ToastTone,
@@ -61,6 +62,7 @@ fn row(id: &str) -> Row {
         folders: Vec::new(),
         state: None,
         adoption: None,
+        can_join: Vec::new(),
         badges: Vec::new(),
         attachments: Vec::new(),
         children: Vec::new(),
@@ -1006,6 +1008,7 @@ fn the_selection_does_not_go_back_to_a_row_when_i_selected_another_one_or_a_minu
 fn the_selection_follows_a_worktree_that_nobody_adopted_into_its_project() {
     let outside = Row {
         adoption: None,
+        can_join: Vec::new(),
         full_title: None,
         ..not_adopted("spike", "spike", READ)
     };
@@ -2522,6 +2525,7 @@ fn a_workspace_with_several_repositories_is_one_tile_with_a_line_for_each() {
     assert_eq!(listed(view), ["before", "links", "then"]);
     assert_eq!(counts(view), [3]);
     let tile = tiles(view).nth(1).expect("the workspace");
+    let notes = format!("notes, {}", words::WITHOUT_PULL_REQUEST);
     let lines: Vec<_> = tile
         .lines
         .iter()
@@ -2532,7 +2536,7 @@ fn a_workspace_with_several_repositories_is_one_tile_with_a_line_for_each() {
         [
             (Some("#20"), "Links name the version", false),
             (Some("#21"), "Links name the version", true),
-            (None, "notes", false),
+            (None, notes.as_str(), false),
         ]
     );
     assert_eq!(
@@ -3063,6 +3067,7 @@ fn answered(inbox: &mut InboxState, outcome: AdoptionOutcome) -> Vec<InboxEvent>
 fn stated_as_adopted(inbox: &mut InboxState) -> Vec<InboxEvent> {
     let workspace = Row {
         adoption: None,
+        can_join: Vec::new(),
         ..not_adopted("0.19/fix_retry", "fix/retry", UNREAD)
     };
     let rows = vec![
@@ -3284,6 +3289,7 @@ fn a_refusal_stays_when_its_project_is_removed() {
     let toast = refused(&mut inbox, "no daemon answers");
     let in_no_project = Row {
         adoption: None,
+        can_join: Vec::new(),
         full_title: None,
         ..not_adopted("0.19/fix_retry", "fix/retry", UNREAD)
     };
@@ -3532,4 +3538,203 @@ fn the_first_project_is_listed_while_nothing_else_is() {
 
     assert_eq!(inbox.view().empty, None);
     assert_eq!(headings(inbox.view()).count(), 1);
+}
+
+/// The workspace `links` with `gizmos`, which `can_join` can join.
+fn links_that_can_take(can_join: &[&str]) -> Row {
+    let can_join = can_join.iter();
+    Row {
+        can_join: can_join
+            .map(|name| format!("example.com/acme/{name}").parse().unwrap())
+            .collect(),
+        ..links(vec![repository_of_links("gizmos", Some(20), READ)])
+    }
+}
+
+fn holding_links(links: Row) -> InboxState {
+    holding(vec![group("project:platform", "platform", vec![links])])
+}
+
+/// The commands of the palette that add a repository.
+fn additions(inbox: &InboxState) -> Vec<Offer<InboxCommand>> {
+    let offers = inbox.commands().into_iter();
+    offers
+        .filter(|offer| matches!(offer.command, InboxCommand::AddRepository { .. }))
+        .collect()
+}
+
+/// Adds the first repository that the palette offers to add.
+fn add_the_first(inbox: &mut InboxState) -> Vec<InboxEvent> {
+    let first = additions(inbox).remove(0);
+    command(inbox, first.command)
+}
+
+fn addition(outcome: AdditionOutcome) -> InboxInput {
+    InboxInput::Addition {
+        workspace: "platform/0.19/links".parse().unwrap(),
+        repository: "example.com/acme/widgets".parse().unwrap(),
+        outcome,
+    }
+}
+
+fn lines_of_links(inbox: &InboxState) -> Vec<String> {
+    let links = tiles(inbox.view()).find(|tile| tile.title == "links");
+    let lines = links.expect("the workspace").lines.iter();
+    lines.map(|line| line.title.clone()).collect()
+}
+
+fn state_links(inbox: &mut InboxState, revision: u64, links: Row) -> Vec<InboxEvent> {
+    let platform = group("project:platform", "platform", vec![links]);
+    let changed = group_changed(revision, platform);
+    inbox.handle(InboxInput::Review(changed), morning())
+}
+
+#[test]
+fn a_repository_is_offered_to_the_open_workspace_that_can_take_it_and_to_no_other() {
+    let mut inbox = holding(vec![group(
+        "project:platform",
+        "platform",
+        vec![
+            links_that_can_take(&["tools", "widgets"]),
+            Row {
+                full_title: Some("platform/other".to_owned()),
+                changed_at: None,
+                ..row("other")
+            },
+        ],
+    )]);
+    command(&mut inbox, select("links"));
+    let offers = additions(&inbox);
+    assert_eq!(titles(&offers), ["Add tools", "Add widgets"]);
+    assert_eq!(offers[0].beside, "to links");
+
+    command(&mut inbox, select("other"));
+    assert_eq!(additions(&inbox), []);
+}
+
+#[test]
+fn two_repositories_of_one_name_are_offered_with_their_owner() {
+    let mut links = links_that_can_take(&["widgets"]);
+    links
+        .can_join
+        .push("example.com/other/widgets".parse().unwrap());
+    let inbox = holding_links(links);
+
+    assert_eq!(
+        titles(&additions(&inbox)),
+        ["Add acme/widgets", "Add other/widgets"]
+    );
+}
+
+#[test]
+fn a_repository_that_i_add_has_a_line_at_once_and_is_asked_for_once() {
+    let mut inbox = holding_links(links_that_can_take(&["widgets"]));
+    let twice = additions(&inbox).remove(0).command;
+
+    assert_eq!(
+        add_the_first(&mut inbox),
+        [InboxEvent::RepositoryChosen {
+            workspace: "platform/0.19/links".parse().unwrap(),
+            repository: "example.com/acme/widgets".parse().unwrap(),
+        }]
+    );
+    assert_eq!(
+        lines_of_links(&inbox),
+        ["Links name the version", "widgets, being added"]
+    );
+    assert_eq!(additions(&inbox), []);
+    assert_eq!(command(&mut inbox, twice), []);
+
+    // The daemon answers before the inbox says that it is there.
+    assert_eq!(
+        inbox.handle(addition(AdditionOutcome::Added), morning()),
+        []
+    );
+    assert_eq!(additions(&inbox), []);
+    let widgets = repository_of_links("widgets", None, None);
+    let both = links(vec![repository_of_links("gizmos", Some(20), READ), widgets]);
+    state_links(&mut inbox, SECOND_REVISION, both);
+    let widgets = format!("widgets, {}", words::WITHOUT_PULL_REQUEST);
+    assert_eq!(
+        lines_of_links(&inbox),
+        ["Links name the version", widgets.as_str()]
+    );
+}
+
+#[test]
+fn a_workspace_with_no_pull_request_shows_its_branch_and_only_the_repository_that_joins() {
+    let gizmos = || repository_of_links("gizmos", None, READ);
+    let widgets = |badges: &[&str]| Row {
+        badges: badges.iter().map(|it| (*it).to_owned()).collect(),
+        ..repository_of_links("widgets", None, None)
+    };
+    let mut before = links_that_can_take(&["widgets"]);
+    before.children = vec![gizmos()];
+    let mut inbox = holding_links(before);
+    let branch = |inbox: &InboxState| {
+        let links = tiles(inbox.view()).find(|tile| tile.title == "links");
+        links.expect("the workspace").branch.clone()
+    };
+    let fix_links = Some("fix/links".to_owned());
+
+    add_the_first(&mut inbox);
+    assert_eq!(lines_of_links(&inbox), ["widgets, being added"]);
+    assert_eq!(branch(&inbox), fix_links);
+
+    let joins = links(vec![gizmos(), widgets(&["being made"])]);
+    state_links(&mut inbox, SECOND_REVISION, joins);
+    assert_eq!(lines_of_links(&inbox), ["widgets, being made"]);
+    assert_eq!(branch(&inbox), fix_links);
+
+    let both = links(vec![gizmos(), widgets(&[])]);
+    state_links(&mut inbox, THIRD_REVISION, both);
+    assert_eq!(lines_of_links(&inbox), [""; 0]);
+    assert_eq!(branch(&inbox), fix_links);
+}
+
+#[test]
+fn a_repository_that_was_not_added_is_said_in_the_words_of_the_daemon_and_offered_again() {
+    let mut inbox = holding_links(links_that_can_take(&["widgets"]));
+    add_the_first(&mut inbox);
+    let reason = "the branch `fix/links` is checked out at `/work/widgets`".to_owned();
+    let refused = AdditionOutcome::Refused {
+        reason: reason.clone(),
+    };
+
+    let toast = said(inbox.handle(addition(refused), morning()));
+    assert_eq!(toast.title, "widgets was not added to platform/0.19/links");
+    assert_eq!(toast.reason, reason);
+    assert_eq!(lines_of_links(&inbox), ["Links name the version"]);
+
+    let again = add_the_first(&mut inbox);
+    assert_eq!(again[0], InboxEvent::Unsay(toast.about));
+    assert!(matches!(again[1], InboxEvent::RepositoryChosen { .. }));
+}
+
+#[test]
+fn a_refusal_to_add_is_over_once_the_repository_is_there_after_all() {
+    let mut inbox = holding_links(links_that_can_take(&["widgets"]));
+    add_the_first(&mut inbox);
+    let refused = AdditionOutcome::Refused {
+        reason: "the disk is full".to_owned(),
+    };
+    let about = said(inbox.handle(addition(refused), morning())).about;
+    let with_widgets = |badges: &[&str]| {
+        let widgets = Row {
+            badges: badges.iter().map(|it| (*it).to_owned()).collect(),
+            ..repository_of_links("widgets", None, None)
+        };
+        links(vec![repository_of_links("gizmos", Some(20), READ), widgets])
+    };
+
+    // What was cut off is not there yet, and the line says so.
+    let events = state_links(&mut inbox, SECOND_REVISION, with_widgets(&["not finished"]));
+    assert!(!events.contains(&InboxEvent::Unsay(about.clone())));
+    assert_eq!(
+        lines_of_links(&inbox),
+        ["Links name the version", "widgets, not finished"]
+    );
+
+    let events = state_links(&mut inbox, THIRD_REVISION, with_widgets(&[]));
+    assert!(events.contains(&InboxEvent::Unsay(about)));
 }

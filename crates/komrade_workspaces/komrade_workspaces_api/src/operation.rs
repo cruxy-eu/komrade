@@ -21,6 +21,7 @@ pub enum WorkspacesOperation {
     StartWorkspace(StartWorkspace),
     ProposeWorkspace(ProposeWorkspace),
     ListBranches(ListBranches),
+    AddRepository(AddRepository),
     AdoptWorktree(AdoptWorktree),
     ArchiveWorkspace(ArchiveWorkspace),
     RemoveWorkspace(RemoveWorkspace),
@@ -35,6 +36,7 @@ impl AnyOperation for WorkspacesOperation {
         StartWorkspace::NAME,
         ProposeWorkspace::NAME,
         ListBranches::NAME,
+        AddRepository::NAME,
         AdoptWorktree::NAME,
         ArchiveWorkspace::NAME,
         RemoveWorkspace::NAME,
@@ -249,6 +251,25 @@ pub enum Placement {
 pub enum FirstSession {
     /// My shell alone.
     Shell,
+}
+
+/// `add-repository`: add another repository of its project to `workspace`: a worktree next to the others, on the branch
+/// of the workspace. Answered with the workspace once that is made, which takes minutes when the machine has to clone the
+/// repository first. The worktrees that are there stay as they are.
+///
+/// `{ "operation": "add-repository", "workspace": "kp/0.19/authz", "repository": "github.com/acme/widgets" }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddRepository {
+    pub workspace: WorkspaceAddress,
+    /// One of those that the workspace [can take](Workspace::can_join).
+    pub repository: Repository,
+}
+
+impl Operation for AddRepository {
+    type Feature = Workspaces;
+    const NAME: &'static str = "add-repository";
+    type Answer = Workspace;
+    type Error = AddRepositoryError;
 }
 
 /// `adopt-worktree`: make the discovered worktree at `path` a workspace of the project it is in. Answered with the
@@ -693,6 +714,61 @@ pub enum StartWorkspaceError {
     /// The workspace is there, and unfinished: it can be archived or removed, and the next start of the daemon tries to
     /// finish it.
     #[error("the workspace `{workspace}` is there, and is not finished: {reason}")]
+    NotFinished {
+        workspace: WorkspaceAddress,
+        reason: String,
+    },
+}
+
+/// Why a repository was not added to a workspace.
+///
+/// With `serde`: `{ "error": "is-worktree", "workspace": "kp/main" }`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum AddRepositoryError {
+    #[error("there is no workspace `{workspace}`")]
+    UnknownWorkspace { workspace: WorkspaceAddress },
+    #[error("the record of the workspace `{workspace}` cannot be read: {reason}")]
+    Unreadable {
+        workspace: WorkspaceAddress,
+        reason: String,
+    },
+    #[error("the workspace `{workspace}` is on the machine `{machine}`")]
+    OnOtherMachine {
+        workspace: WorkspaceAddress,
+        machine: MachineName,
+    },
+    #[error("the workspace `{workspace}` is archived, or is being removed")]
+    HasEnded { workspace: WorkspaceAddress },
+    /// Something else is being made there. Asking again for the repository whose worktree was not made goes on with it.
+    #[error("the worktrees of the workspace `{workspace}` are not all made yet")]
+    IsUnfinished { workspace: WorkspaceAddress },
+    #[error("`{repository}` is no repository of the project `{project}`")]
+    UnknownRepository {
+        repository: Repository,
+        project: ProjectName,
+    },
+    #[error("the workspace `{workspace}` has `{repository}` already")]
+    HasRepository {
+        workspace: WorkspaceAddress,
+        repository: Box<Repository>,
+    },
+    #[error(
+        "the directory of the workspace `{workspace}` is a worktree itself, so another has no place there: archive it, \
+         and start a workspace from its branch"
+    )]
+    IsWorktree { workspace: WorkspaceAddress },
+    /// Git checks out no branch twice.
+    #[error("the branch `{branch}` is checked out at `{}`", path.display())]
+    CheckedOutAt { branch: BranchName, path: PathBuf },
+    #[error("there is something at `{}` already, where the worktree goes", path.display())]
+    PathTaken { path: PathBuf },
+    /// For a reason that says itself. The workspace is as it was.
+    #[error("the repository was not added: {reason}")]
+    NotStarted { reason: String },
+    /// The workspace has the repository, and its worktree is not made or not kept as made: asking again goes on with it,
+    /// and so does the next start of the daemon.
+    #[error("the workspace `{workspace}` has the repository, and that is not finished: {reason}")]
     NotFinished {
         workspace: WorkspaceAddress,
         reason: String,

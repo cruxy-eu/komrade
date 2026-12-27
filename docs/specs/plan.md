@@ -549,10 +549,14 @@ Depends on: P1.
 
 #### P4. A repository joins a workspace
 
-Delivers:
+Built.
+
+It delivers:
 
 - [`add-repository`](domains/workspaces.md#adding-a-repository) in `komrade_workspaces` and on the control plane: a worktree next to the others, on the branch of the workspace, with the clone made first when there is none.
   It is refused in a workspace whose directory is a worktree itself.
+  The repository that joins is kept before anything is made, so the next daemon goes on with that one, and with no worktree that I removed by hand.
+- `can_join`, on a workspace in its live state and on its row in the inbox: the repositories that can join it now, which is what a client offers.
 - `komrade workspace add-repo`, for me and for an agent in its own workspace.
 - In HQ, "Add <repo>" as a command of the palette, a line for the repository on the [card](domains/hq.md#cards), also while nothing in it changed, and its folder in the files at the side.
   The "+" of the tabs has it with [A7](#a7-the-terminal-in-hq).

@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 
 use komrade_workspaces::{self as core, End, Request, WhatToRemove};
 use komrade_workspaces_api::{
-    self as api, AdoptWorktree, ArchiveWorkspace, CleanBuildDirectories, ForgetWorkspace,
-    ListBranches, ProposeWorkspace, RemoveClone, RemoveWorkspace, RemoveWorktree, StartWorkspace,
-    WorkspacesOperation,
+    self as api, AddRepository, AdoptWorktree, ArchiveWorkspace, CleanBuildDirectories,
+    ForgetWorkspace, ListBranches, ProposeWorkspace, RemoveClone, RemoveWorkspace, RemoveWorktree,
+    StartWorkspace, WorkspacesOperation,
 };
 
 /// What a client asks.
@@ -98,6 +98,13 @@ pub(crate) fn asked(operation: WorkspacesOperation) -> Asked {
         WorkspacesOperation::ListBranches(ListBranches { project, folders }) => {
             Request::ListBranches(core::ListBranches { project, folders })
         }
+        WorkspacesOperation::AddRepository(AddRepository {
+            workspace,
+            repository,
+        }) => Request::AddRepository(core::AddRepository {
+            workspace,
+            repository,
+        }),
         WorkspacesOperation::AdoptWorktree(AdoptWorktree { path, name }) => {
             Request::Adopt { path, name }
         }
@@ -225,6 +232,7 @@ pub(crate) fn workspace(listed: &core::ListedWorkspace) -> api::Workspace {
                 base: touched.base.clone(),
             })
             .collect(),
+        can_join: listed.can_join.clone(),
         worktrees: worktrees(&listed.worktrees),
         archived_at: kept.archived_at,
         unfinished: unfinished_work(kept).map(|work| api::Unfinished {
@@ -238,7 +246,10 @@ fn unfinished_work(workspace: &core::Workspace) -> Option<api::UnfinishedWork> {
     match workspace.how_it_ends() {
         Some(End::Archive) => Some(api::UnfinishedWork::Archiving),
         Some(End::Remove) => Some(api::UnfinishedWork::Removing),
-        None => workspace.unfinished.map(|_| api::UnfinishedWork::Making),
+        None => workspace
+            .unfinished
+            .as_ref()
+            .map(|_| api::UnfinishedWork::Making),
     }
 }
 
@@ -426,6 +437,63 @@ pub(crate) fn start_error(error: core::StartWorkspaceError) -> api::StartWorkspa
             reason: error.to_string(),
         },
         Core::MadeNotKept { workspace, error } => Wire::NotFinished {
+            workspace,
+            reason: error.to_string(),
+        },
+    }
+}
+
+pub(crate) fn add_error(error: core::AddRepositoryError) -> api::AddRepositoryError {
+    use api::AddRepositoryError as Wire;
+    use core::{AddRepositoryError as Core, StartWorkspaceError as Start};
+    match error {
+        Core::NoWorkspace { workspace } => Wire::UnknownWorkspace { workspace },
+        Core::Unreadable { workspace, reason } => Wire::Unreadable { workspace, reason },
+        Core::OnOtherMachine { workspace, machine } => Wire::OnOtherMachine { workspace, machine },
+        Core::Ended { workspace } => Wire::HasEnded { workspace },
+        Core::Unfinished { workspace } => Wire::IsUnfinished { workspace },
+        Core::HasRepository {
+            workspace,
+            repository,
+        } => Wire::HasRepository {
+            workspace,
+            repository,
+        },
+        Core::IsWorktree { workspace } => Wire::IsWorktree { workspace },
+        Core::PathTaken { path } => Wire::PathTaken {
+            path: readable(&path),
+        },
+        Core::Refused { error } => match *error {
+            Start::NotOfProject {
+                repository,
+                project,
+            } => Wire::UnknownRepository {
+                repository,
+                project,
+            },
+            Start::BranchElsewhere { branch, path } => Wire::CheckedOutAt {
+                branch,
+                path: readable(&path),
+            },
+            error => Wire::NotStarted {
+                reason: error.to_string(),
+            },
+        },
+        Core::NotKept { error, .. } => Wire::NotStarted {
+            reason: error.to_string(),
+        },
+        Core::TakenBack { error, .. } => Wire::NotStarted {
+            reason: error.to_string(),
+        },
+        Core::NotMade {
+            workspace, error, ..
+        } => Wire::NotFinished {
+            workspace,
+            reason: error.to_string(),
+        },
+        Core::MadeNotKept {
+            workspace, error, ..
+        } => Wire::NotFinished {
             workspace,
             reason: error.to_string(),
         },

@@ -8,14 +8,15 @@ use std::path::{Path, PathBuf};
 use clap::Args;
 use komrade_machine::prelude::*;
 use komrade_workspaces_client::{
-    AdoptWorktree, AdoptWorktreeError, ForgetWorkspace, WorkspaceAddress, WorkspaceName,
+    AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, ForgetWorkspace,
+    WorkspaceAddress, WorkspaceName,
 };
 
 use crate::cmd::CmdError;
 use crate::cmd::end_workspace::{How, Outcome, WhenSomethingIsLost, end_workspace};
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::tmux::Here;
-use crate::cmd::workspace_list::{Named, line, named};
+use crate::cmd::workspace_list::{Named, line, named, repository_named};
 use crate::prompt;
 
 /// Arguments for `komrade workspace adopt`.
@@ -28,6 +29,19 @@ pub struct WorkspaceAdoptArgs {
     /// What to call the workspace in its folder [default: the name of its directory]
     #[arg(long)]
     pub name: Option<String>,
+
+    #[command(flatten)]
+    pub daemon: SocketArgs,
+}
+
+/// Arguments for `komrade workspace add-repo`.
+#[derive(Args)]
+pub struct WorkspaceAddRepoArgs {
+    /// The workspace: its address, as `kp/0.19/authz`, `.` for the one I am in, or words that only it has
+    pub workspace: String,
+
+    /// The repository: its name, as `widgets`, its code, as `w`, or `github.com/acme/widgets`
+    pub repo: String,
 
     #[command(flatten)]
     pub daemon: SocketArgs,
@@ -94,6 +108,42 @@ pub async fn workspace_adopt(args: WorkspaceAdoptArgs) -> Result<(), CmdError> {
         Err(refused) => bail!(CmdError::failed(refusal(&refused))),
     }
     Ok(())
+}
+
+/// Add another repository of its project to a workspace.
+pub async fn workspace_add_repo(args: WorkspaceAddRepoArgs) -> Result<(), CmdError> {
+    let daemon = ControlPlane::at(args.daemon)?;
+    let here = std::env::current_dir()
+        .and_then(|here| here.canonicalize())
+        .or_raise(|| CmdError::failed("The directory you are in cannot be read"))?;
+    let tree = daemon.tree().await?;
+    let (Named::Exactly(workspace) | Named::Loosely(workspace)) =
+        named(&tree, &args.workspace, &here)?;
+    let fleet = daemon.fleet_directory().await?;
+    let repository = repository_named(&tree, &fleet, &workspace, &args.repo)?;
+    let added = daemon
+        .patient_workspaces()
+        .add_repository(AddRepository {
+            workspace,
+            repository: repository.clone(),
+        })
+        .await
+        .map_err(|error| daemon.unsent(&error))?;
+    match added {
+        Ok(workspace) => println!("Added {repository} to {}", line(&workspace)),
+        Err(refused) => bail!(CmdError::failed(not_added(&refused))),
+    }
+    Ok(())
+}
+
+/// Why the repository was not added, with what to do about it.
+fn not_added(refused: &AddRepositoryError) -> String {
+    match refused {
+        AddRepositoryError::NotFinished { .. } => {
+            format!("{refused}. The same command goes on with it.")
+        }
+        other => other.to_string(),
+    }
 }
 
 /// Archive a workspace: its worktrees go, and its branches and its record stay.

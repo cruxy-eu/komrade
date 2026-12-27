@@ -65,9 +65,10 @@ pub use workspace::{
     WorkspaceDirError, WorkspaceRepository,
 };
 pub use workspaces::{
-    AdoptError, Answer, BranchIn, BranchesToStartFrom, Claimed, CloneToRemove, Consent, End,
-    EndWorkspaceError, FilesLeft, ForgetWorkspaceError, HeldBack, HubProject, Input, LeftInError,
-    ListBranches, Output, ProjectUnavailable, Proposal, ProposeWorkspace, RemoveCheckoutError,
-    Removed, RepositoryBranches, Request, RequestId, StartOn, StartWorkspace, StartWorkspaceError,
-    ToGiveUp, Unknown, WhatToRemove, Workspaces, WorkspacesEvent, WorktreeToRemove,
+    AddRepository, AddRepositoryError, AdoptError, Answer, BranchIn, BranchesToStartFrom, Claimed,
+    CloneToRemove, Consent, End, EndWorkspaceError, FilesLeft, ForgetWorkspaceError, HeldBack,
+    HubProject, Input, LeftInError, ListBranches, Output, ProjectUnavailable, Proposal,
+    ProposeWorkspace, RemoveCheckoutError, Removed, RepositoryBranches, Request, RequestId,
+    StartOn, StartWorkspace, StartWorkspaceError, ToGiveUp, Unknown, WhatToRemove, Workspaces,
+    WorkspacesEvent, WorktreeToRemove,
 };

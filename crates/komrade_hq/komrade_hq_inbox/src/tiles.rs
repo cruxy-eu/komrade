@@ -70,7 +70,7 @@ fn add<'a>(row: &'a Row, parent: Option<&'a Row>, tiles: &mut Vec<Tile<'a>>) {
 
 /// Whether `child` is a repository of the workspace `row`. A workspace of several repositories names no branch, and the
 /// row of each is called as the repository, below the address of the workspace.
-fn is_repository_of(child: &Row, row: &Row) -> bool {
+pub(crate) fn is_repository_of(child: &Row, row: &Row) -> bool {
     let (Some(address), Some(own)) = (&row.full_title, &child.full_title) else {
         return false;
     };

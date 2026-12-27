@@ -393,6 +393,7 @@ mod tests {
             directory: directory.map(Into::into),
             worktrees: vec![],
             of_others: vec![],
+            can_join: vec![],
             not_finished: None,
         };
         let archived = Workspace {

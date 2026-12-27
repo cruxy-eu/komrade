@@ -55,10 +55,12 @@ pub enum Layout {
 
 /// What a machine does to the worktrees of a workspace. It is kept before the first is touched, so that a daemon
 /// which starts knows what was cut off.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unfinished {
     /// They are being made.
     Making,
+    /// The one of `repository`, which joins the workspace, is being made. The others are none of its business.
+    Adding { repository: Repository },
     /// They are being removed, because the workspace is archived or removed.
     Ending {
         /// What was asked for the work in them that is nowhere else.
@@ -108,6 +110,22 @@ impl Workspace {
             .iter()
             .map(|touched| directory.join(touched.repository.name()))
             .collect()
+    }
+
+    /// Whether it has a worktree of `repository`, or is to have one.
+    pub fn touches(&self, repository: &Repository) -> bool {
+        self.repositories
+            .iter()
+            .any(|touched| touched.repository == *repository)
+    }
+
+    /// Whether the directory of a worktree of `repository` in it is the one of a repository that it touches. The file
+    /// system may take two names for one that differ in case alone.
+    pub fn has_directory_for(&self, repository: &Repository) -> bool {
+        self.repositories.iter().any(|touched| {
+            let name = touched.repository.name();
+            name.eq_ignore_ascii_case(repository.name())
+        })
     }
 
     /// Whether its worktrees are to go, and that was not finished.

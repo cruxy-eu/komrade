@@ -389,6 +389,10 @@ impl<'a> Known<'a> {
                 full_title: Some(format!("{address}/{name}")),
                 attachments: worktree.into_iter().chain(branch).collect(),
                 head: local,
+                badges: is_joining(listed, touched)
+                    .map(str::to_owned)
+                    .into_iter()
+                    .collect(),
                 ..StatedRow::new(id, name)
             });
         }
@@ -401,6 +405,7 @@ impl<'a> Known<'a> {
         Drawn {
             row: StatedRow {
                 badges: unfinished(listed).map(str::to_owned).into_iter().collect(),
+                can_join: listed.can_join.clone(),
                 attachments,
                 head,
                 started_at: sessions.iter().map(|session| session.started_at).max(),
@@ -496,12 +501,26 @@ fn base_of(touched: &WorkspaceRepository, branch: &BranchName) -> Option<BranchN
 
 /// What a workspace says of itself while its worktrees are not all made, or not all gone.
 fn unfinished(listed: &ListedWorkspace) -> Option<&'static str> {
-    let unfinished = listed.workspace.unfinished?;
+    let unfinished = listed.workspace.unfinished.as_ref()?;
     Some(match (unfinished, &listed.not_finished) {
         (_, Some(_)) => "not finished",
         (Unfinished::Making, None) => "being made",
+        (Unfinished::Adding { .. }, None) => "a repository joins",
         (Unfinished::Ending { .. }, None) => "being removed",
     })
+}
+
+/// What the row of `touched` says while it joins the workspace of `listed`.
+fn is_joining(listed: &ListedWorkspace, touched: &WorkspaceRepository) -> Option<&'static str> {
+    match &listed.workspace.unfinished {
+        Some(Unfinished::Adding { repository }) if *repository == touched.repository => {
+            Some(match listed.not_finished {
+                Some(_) => "not finished",
+                None => "being made",
+            })
+        }
+        _ => None,
+    }
 }
 
 /// Says of each of `drawn` what it is listed under.
@@ -650,6 +669,7 @@ mod tests {
             workspace,
             worktrees: vec![],
             of_others: vec![],
+            can_join: vec![],
             not_finished: None,
         }
     }
@@ -1076,6 +1096,44 @@ mod tests {
         assert_eq!(badges(listed(workspace("login"))), Vec::<String>::new());
         assert_eq!(badges(making(None)), ["being made"]);
         assert_eq!(badges(making(Some("no space left"))), ["not finished"]);
+    }
+
+    #[test]
+    fn a_workspace_says_what_can_join_it_and_which_repository_does() {
+        let joining = |not_finished: Option<&str>| ListedWorkspace {
+            not_finished: not_finished.map(str::to_owned),
+            can_join: vec![GIZMOS.parse().unwrap()],
+            ..listed(Workspace {
+                layout: Layout::HoldsWorktrees,
+                repositories: vec![
+                    touched(WIDGETS, &["login"], None),
+                    touched(GIZMOS, &["login"], None),
+                ],
+                unfinished: Some(Unfinished::Adding {
+                    repository: GIZMOS.parse().unwrap(),
+                }),
+                ..workspace("login")
+            })
+        };
+        let rows = |listed| with(vec![], &[], &platform(vec![listed], vec![]));
+        let badges = |listed| -> Vec<Vec<String>> {
+            let rows = rows(listed).into_iter();
+            rows.map(|row| row.badges).collect()
+        };
+
+        let can_join: Vec<_> = rows(joining(None))
+            .into_iter()
+            .map(|it| it.can_join)
+            .collect();
+        assert_eq!(can_join, [vec![GIZMOS.parse().unwrap()], vec![], vec![]]);
+        assert_eq!(
+            badges(joining(None)),
+            [vec!["a repository joins"], vec![], vec!["being made"]]
+        );
+        assert_eq!(
+            badges(joining(Some("no space left"))),
+            [vec!["not finished"], vec![], vec!["not finished"]]
+        );
     }
 
     #[test]

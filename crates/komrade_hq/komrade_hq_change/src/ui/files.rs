@@ -38,7 +38,7 @@ pub(super) fn files(
     run: &Run,
 ) -> impl IntoElement + use<> {
     let files = match view {
-        ChangeView::Files(files) if files.count > 0 => Some(files),
+        ChangeView::Files(files) if !files.tree.rows.is_empty() => Some(files),
         _ => None,
     };
     let count = files.map(|files| {

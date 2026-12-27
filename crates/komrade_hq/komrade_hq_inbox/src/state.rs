@@ -14,6 +14,7 @@ use komrade_kernel::{
 use komrade_review_api::{Inbox, InboxChange, Row};
 use komrade_sessions_api::{SessionList, SessionListChange};
 
+use crate::adding::{self, AdditionOutcome, Additions};
 use crate::adopting::{AdoptionOutcome, Adoptions, Answered};
 use crate::apart::{Apart, Worktree};
 use crate::arrange::{
@@ -45,6 +46,12 @@ pub enum InboxInput {
     Adoption {
         row: RowId,
         outcome: AdoptionOutcome,
+    },
+    /// What came of adding `repository` to `workspace`, which [`InboxEvent::RepositoryChosen`] said I chose.
+    Addition {
+        workspace: WorkspaceAddress,
+        repository: Repository,
+        outcome: AdditionOutcome,
     },
     /// `workspace` is made, or was chosen elsewhere. The selection goes to it as soon as it is in the inbox, unless I
     /// select something else before.
@@ -110,6 +117,11 @@ pub enum InboxCommand {
     OpenNotAdoptedHere,
     /// Adopt the worktree that `row` names.
     ChooseWorktree { row: RowId },
+    /// Add `repository`, which can join it, to `workspace`.
+    AddRepository {
+        workspace: WorkspaceAddress,
+        repository: Repository,
+    },
     /// Start work in the project and the folder of the line that the keys are at.
     StartWork,
     /// Start work in those of the open workspace, also while the keys are at a heading.
@@ -146,6 +158,11 @@ pub enum InboxEvent {
     /// I chose a worktree to adopt: the row that names it, and its directory on the daemon's machine. What comes of
     /// it is taken in as [`InboxInput::Adoption`].
     WorktreeChosen { row: RowId, directory: String },
+    /// I chose a repository to add to a workspace. What comes of it is taken in as [`InboxInput::Addition`].
+    RepositoryChosen {
+        workspace: WorkspaceAddress,
+        repository: Repository,
+    },
     /// I want to start work, in this place when I was at one: a project, and a folder of it or none.
     WorkAsked {
         project: Option<ProjectName>,
@@ -216,6 +233,7 @@ pub struct InboxState {
     /// The inbox as it is listed, worked out again when the inbox changes and not for each input.
     apart: Apart,
     adoptions: Adoptions,
+    additions: Additions,
     /// The workspace that the selection goes to once the inbox has it.
     awaited: Option<WorkspaceAddress>,
     /// The headings that I collapsed, for as long as the window is open. The selected tile may be under one.
@@ -257,6 +275,7 @@ impl InboxState {
             display,
             apart: Apart::default(),
             adoptions: Adoptions::default(),
+            additions: Additions::default(),
             awaited: None,
             collapsed: BTreeSet::new(),
             now: Timestamp::default(),
@@ -274,7 +293,10 @@ impl InboxState {
         let mut events = Vec::new();
         if matches!(
             input,
-            InboxInput::Command(_) | InboxInput::Adoption { .. } | InboxInput::SessionsEnded
+            InboxInput::Command(_)
+                | InboxInput::Adoption { .. }
+                | InboxInput::Addition { .. }
+                | InboxInput::SessionsEnded
         ) {
             self.keeping_the_selection(|inbox| inbox.now = now);
         }
@@ -299,6 +321,14 @@ impl InboxState {
             }
             InboxInput::WorkspaceMade { workspace } => self.awaited = Some(workspace),
             InboxInput::Command(command) => self.run(command, &mut events),
+            InboxInput::Addition {
+                workspace,
+                repository,
+                outcome,
+            } => {
+                let toast = self.additions.answer(workspace, repository, outcome);
+                events.extend(toast.map(InboxEvent::Say));
+            }
             InboxInput::Adoption { row, outcome } => {
                 match self.adoptions.answer(row.as_str(), outcome) {
                     Answered::Select(row) => self.select_the_chosen(row, &mut events),
@@ -307,6 +337,8 @@ impl InboxState {
                 }
             }
         }
+        let added = self.additions.settle(&self.inbox);
+        events.extend(added.into_iter().map(InboxEvent::Unsay));
         let settled = self.adoptions.settle(&self.inbox);
         events.extend(settled.unsay.into_iter().map(InboxEvent::Unsay));
         if let Some(adopted) = settled.select {
@@ -354,7 +386,9 @@ impl InboxState {
 
     /// The commands of the inbox that can be done now, as the palette offers them.
     pub fn commands(&self) -> Vec<Offer<InboxCommand>> {
-        offered(COMMANDS, self)
+        let mut commands = offered(COMMANDS, self);
+        commands.extend(adding::commands(self));
+        commands
     }
 
     /// What the palette has of the inbox on `page` next to its commands: every workspace, session and pull request,
@@ -396,6 +430,22 @@ impl InboxState {
 
     pub(crate) fn adoptions(&self) -> &Adoptions {
         &self.adoptions
+    }
+
+    pub(crate) fn additions(&self) -> &Additions {
+        &self.additions
+    }
+
+    /// The row of the selected tile.
+    pub(crate) fn open_tile(&self) -> Option<&Row> {
+        let selected = self.selected()?;
+        let mut items = self.apart.inbox.groups.iter().flat_map(|it| &it.rows);
+        items.find_map(|item| {
+            let mut tiles = tiles::of_item(item).into_iter();
+            tiles
+                .find(|tile| tile.opened(selected).is_some())
+                .map(|tile| tile.row)
+        })
     }
 
     /// The inbox, and apart from it the worktrees that are behind the line of their project.
@@ -713,6 +763,19 @@ impl InboxState {
             InboxCommand::ChooseWorktree { row } => {
                 if let Some(chosen) = self.apart.worktree(row.as_str()) {
                     self.adopt(chosen, events);
+                }
+            }
+            InboxCommand::AddRepository {
+                workspace,
+                repository,
+            } => {
+                if adding::may_add(self, &workspace, &repository) {
+                    let over = self.additions.ask(workspace.clone(), repository.clone());
+                    events.extend(over.map(InboxEvent::Unsay));
+                    events.push(InboxEvent::RepositoryChosen {
+                        workspace,
+                        repository,
+                    });
                 }
             }
             InboxCommand::ShowItems { show } => {

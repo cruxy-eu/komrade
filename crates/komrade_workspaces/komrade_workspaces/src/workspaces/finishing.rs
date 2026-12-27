@@ -5,10 +5,11 @@ use std::path::PathBuf;
 
 use komrade_kernel::{BranchName, RemoteUrl, WorkspaceAddress};
 
+use super::adding::not_made;
 use super::starting::{Making, StartWorkspaceError, name_in, not_within};
 use super::{
     Answer, Consent, End, EndWorkspaceError, Ending, NotReady, Output, Project, Request, RequestId,
-    Step, Tried, Workspaces, not_ended, not_started,
+    Step, Tried, Workspaces, not_ended,
 };
 use crate::contracts::{AtPath, BranchStart, IfOneFails, IfWorkIsLost, Taken, WorktreeToMake};
 use crate::discovered::WorktreeKind;
@@ -17,7 +18,7 @@ use crate::workspace::{Unfinished, Workspace};
 /// A workspace whose missing worktrees are made.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Resuming {
-    workspace: Workspace,
+    pub(super) workspace: Workspace,
     directory: PathBuf,
     missing: Vec<Missing>,
 }
@@ -90,29 +91,37 @@ impl Workspaces {
                     Err(error) => self.give_up(id, &address, error),
                 }]
             }
-            Some(workspace) if workspace.unfinished == Some(Unfinished::Making) => {
-                match self.resume(&workspace) {
-                    Ok(Resume::Made { directory }) => vec![self.settle(id, workspace, directory)],
-                    Ok(Resume::Cloned(clones)) => {
-                        self.hold(id, Request::Finish { workspace: address }, clones)
-                    }
-                    Ok(Resume::Named { resuming, folder }) => {
-                        let clones = resuming.missing.iter().map(|it| it.clone.clone()).collect();
-                        let output = Output::ReadTaken {
-                            id,
-                            clones,
-                            folder,
-                            compare: BTreeSet::new(),
-                        };
-                        vec![self.wait(id, Step::Resuming(*resuming), output)]
-                    }
-                    Err(error) => vec![not_started(id, error)],
-                }
+            Some(workspace) if workspace.unfinished.is_some() => {
+                self.make_the_rest(id, workspace, Request::Finish { workspace: address })
             }
             _ => vec![Output::Answer {
                 id,
                 answer: Answer::NothingToFinish { workspace: address },
             }],
+        }
+    }
+
+    /// Makes what is missing of `workspace`, one that is not ending, for `request`.
+    pub(super) fn make_the_rest(
+        &mut self,
+        id: RequestId,
+        workspace: Workspace,
+        request: Request,
+    ) -> Vec<Output> {
+        match self.resume(&workspace) {
+            Ok(Resume::Made { directory }) => vec![self.settle(id, workspace, directory)],
+            Ok(Resume::Cloned(clones)) => self.hold(id, request, clones),
+            Ok(Resume::Named { resuming, folder }) => {
+                let clones = resuming.missing.iter().map(|it| it.clone.clone()).collect();
+                let output = Output::ReadTaken {
+                    id,
+                    clones,
+                    folder,
+                    compare: BTreeSet::new(),
+                };
+                vec![self.wait(id, Step::Resuming(*resuming), output)]
+            }
+            Err(error) => vec![not_made(id, &workspace, error)],
         }
     }
 
@@ -123,7 +132,7 @@ impl Workspaces {
         let how = workspace.how_it_ends().unwrap_or(End::Remove);
         let if_work_is_lost = match workspace.unfinished {
             Some(Unfinished::Ending { if_work_is_lost }) => if_work_is_lost,
-            Some(Unfinished::Making) | None => IfWorkIsLost::Refuse,
+            Some(Unfinished::Making | Unfinished::Adding { .. }) | None => IfWorkIsLost::Refuse,
         };
         let project = &workspace.address.project;
         let contents = self.projects.get(project).map(Project::contents);
@@ -160,6 +169,12 @@ impl Workspaces {
             .into_iter()
             .zip(&workspace.repositories)
         {
+            // Another one that is missing was removed by hand.
+            if let Some(Unfinished::Adding { repository }) = &workspace.unfinished
+                && touched.repository != *repository
+            {
+                continue;
+            }
             let is_of_repository = |repository: Option<&_>| repository == Some(&touched.repository);
             let Some(branch) = touched.branches.last() else {
                 continue;

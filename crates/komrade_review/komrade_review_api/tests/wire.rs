@@ -118,6 +118,7 @@ fn widgets() -> Group {
                 new: Some(NEW_COMMITS),
             }),
             adoption: None,
+            can_join: Vec::new(),
             badges: Vec::new(),
             attachments: vec![
                 Attachment::Worktree {
@@ -146,6 +147,7 @@ fn widgets() -> Group {
                 folders: Vec::new(),
                 state: Some(ReadState::Read),
                 adoption: None,
+                can_join: Vec::new(),
                 badges: vec!["new".into()],
                 attachments: vec![
                     Attachment::Branch {
@@ -217,6 +219,22 @@ fn pull_request_attachment_json(number: u64, branch: &str, draft: bool) -> Value
 }
 
 #[test]
+fn a_row_says_which_repositories_can_join_its_workspace_and_nothing_when_none_can() {
+    let with_none = notes().rows.remove(0);
+    let row = Row {
+        can_join: vec![repository(WIDGETS)],
+        ..with_none.clone()
+    };
+
+    let json = serde_json::to_value(&row).unwrap();
+
+    assert_eq!(json["can_join"], json!([WIDGETS]));
+    assert_eq!(serde_json::from_value::<Row>(json).unwrap(), row);
+    let json = serde_json::to_value(&with_none).unwrap();
+    assert!(json.get("can_join").is_none(), "{json}");
+}
+
+#[test]
 fn a_row_says_that_its_worktree_is_not_adopted_and_nothing_otherwise() {
     let with_nothing = notes().rows.remove(0);
     let not_adopted = Row {
@@ -278,6 +296,7 @@ fn notes() -> Group {
             folders: Vec::new(),
             state: None,
             adoption: None,
+            can_join: Vec::new(),
             badges: Vec::new(),
             attachments: Vec::new(),
             children: Vec::new(),

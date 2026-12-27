@@ -43,6 +43,7 @@
 //!
 //! Without the feature `ui` this crate is sans-IO. The feature adds the module `ui`, which draws with gpui.
 
+mod adding;
 mod adopting;
 mod apart;
 mod arrange;
@@ -57,6 +58,7 @@ pub mod words;
 #[cfg(all(feature = "ui", target_os = "macos"))]
 pub mod ui;
 
+pub use adding::AdditionOutcome;
 pub use adopting::AdoptionOutcome;
 pub use arrange::{ChangedIn, DisplayOptions, Filter, Folding, HeadingId, Show};
 pub use commands::{COMMANDS, FIELD_KEYS};

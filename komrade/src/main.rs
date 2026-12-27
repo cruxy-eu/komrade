@@ -203,6 +203,11 @@ enum WorkspaceCommands {
         #[command(flatten)]
         args: cmd::WorkspaceAdoptArgs,
     },
+    /// Add another repository of its project to a workspace: a worktree next to the others, on the same branch
+    AddRepo {
+        #[command(flatten)]
+        args: cmd::WorkspaceAddRepoArgs,
+    },
     /// List the workspaces of each project, with their sessions, and the worktrees that nobody adopted
     #[command(alias = "ls")]
     List {
@@ -341,6 +346,7 @@ async fn carry_out(cli: Cli) -> ExitCode {
         },
         Commands::Workspace { command } => match command {
             WorkspaceCommands::Adopt { args } => run(cmd::workspace_adopt(args).await),
+            WorkspaceCommands::AddRepo { args } => run(cmd::workspace_add_repo(args).await),
             WorkspaceCommands::List { args } => run(cmd::workspace_list(args).await),
             WorkspaceCommands::Archive { args } => run(cmd::workspace_archive(args).await),
             WorkspaceCommands::Rm { args } => run(cmd::workspace_rm(args).await),
