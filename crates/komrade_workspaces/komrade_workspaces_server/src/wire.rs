@@ -268,7 +268,9 @@ fn worktree(found: &core::FoundWorktree) -> Option<api::Worktree> {
         path: found.path.clone(),
         kind: match found.kind {
             core::WorktreeKind::Clone => api::WorktreeKind::Clone,
-            core::WorktreeKind::Linked | core::WorktreeKind::HalfMade => api::WorktreeKind::Linked,
+            core::WorktreeKind::Linked
+            | core::WorktreeKind::HalfMade
+            | core::WorktreeKind::HalfRemoved => api::WorktreeKind::Linked,
         },
         repository: found.repository().cloned(),
         branch: found.branch.clone(),

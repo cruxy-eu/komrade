@@ -497,6 +497,25 @@ fn a_worktree_that_git_was_cut_off_while_making_is_made_in_its_place_when_it_is_
 }
 
 #[test]
+fn a_worktree_whose_taking_back_was_cut_off_is_not_finished_and_is_made_again() {
+    let making = [links(&[PLATFORM], Some(Unfinished::Making))];
+    let half_removed = found(LINKS, PLATFORM, "fix/links", WorktreeKind::HalfRemoved);
+    let mut hub = hub(&making, vec![half_removed]);
+
+    finish(&mut hub, "kp/fix-links");
+    let made = hears(
+        &mut hub,
+        taken(&["main", "fix/links"], &["main", "fix-links"]),
+    );
+
+    let [Output::MakeWorktrees { worktrees, .. }] = made.as_slice() else {
+        panic!("it is made again: {made:?}");
+    };
+    let within = "/git/kp".into();
+    assert_eq!(worktrees[0].at_path, AtPath::HalfMade { within });
+}
+
+#[test]
 fn a_worktree_that_was_made_and_removed_by_hand_is_not_made_again() {
     let mut hub = hub(&[links(&[PLATFORM], None)], vec![]);
 

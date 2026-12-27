@@ -285,7 +285,9 @@ HQ asks for it in [one input](hq.md#the-smart-input).
 - **A workspace that was proposed is not made twice.**
   It is started under the name and on the branch that were proposed, and both are refused once they are taken.
 - **A start that fails takes back what it made**: its worktrees, the branches that it made, and the name.
-  What something came into meanwhile stays, and then the workspace stays too, as unfinished, and the refusal says what is left.
+  When it is not certain that something is as komrade made it, it stays, and then the workspace stays too, as unfinished, and the refusal says what is left.
+  So a worktree stays with any file in it that git did not check out, also one that git ignores, as `.env`.
+  A branch goes only when this start made it, it is at the same commit still, and no worktree has it checked out.
 
 Today komrade reads a name and a branch, and not an issue or a pull request: see [step H5](../plan.md).
 
@@ -542,7 +544,8 @@ What it began is kept before it touches the first one, and the daemon that start
 - **Nothing is removed through a symbolic link**, at the path of a worktree or between it and the directory of its factory: it may lead to a worktree that I moved.
 - **What is in the way stays as it is.**
   A directory at the path of a worktree, a worktree of another repository there, and a branch that is checked out elsewhere are neither overwritten nor removed.
-- **A worktree that git was cut off while making is cleared away, and made again.**
+- **A worktree that was cut off while it was made or taken back is cleared away, and made again.**
+  One that has every file by then is kept as it is, and one that was being taken back stays when a file came into it.
   Git locks a worktree while it makes it, and komrade takes one for its own only when that lock is there, at the path, in the clone and on the branch of the workspace.
   No git that komrade started may still work in that clone, also none that outlived its daemon, and every file there must be one that git put there, whole or cut off, with nothing else staged.
   A file of the commit that I shortened or emptied there looks like one that git cut off, and is made whole again.

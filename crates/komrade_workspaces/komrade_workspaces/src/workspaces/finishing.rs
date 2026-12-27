@@ -171,12 +171,15 @@ impl Workspaces {
                 }
                 Some(found) => match found.kind {
                     WorktreeKind::Linked => continue,
-                    WorktreeKind::HalfMade if found.branch.as_ref() == Some(branch) => {
+                    // Taking it back was cut off.
+                    WorktreeKind::HalfMade | WorktreeKind::HalfRemoved
+                        if found.branch.as_ref() == Some(branch) =>
+                    {
                         AtPath::HalfMade {
                             within: of_factory.into(),
                         }
                     }
-                    WorktreeKind::HalfMade | WorktreeKind::Clone => {
+                    WorktreeKind::HalfMade | WorktreeKind::HalfRemoved | WorktreeKind::Clone => {
                         return Err(StartWorkspaceError::PathTaken { path });
                     }
                 },

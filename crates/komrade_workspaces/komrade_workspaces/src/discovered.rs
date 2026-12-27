@@ -129,6 +129,8 @@ pub enum WorktreeKind {
     Linked,
     /// A linked worktree that git began and did not finish: it still works on it, or was cut off.
     HalfMade,
+    /// A linked worktree whose removal began and was cut off: some of its files may be gone. It can be removed.
+    HalfRemoved,
 }
 
 /// A worktree below the directory of a factory that is no workspace: I may adopt it, and nothing of it is kept.

@@ -26,6 +26,7 @@ mod worktrees_elsewhere;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use komrade_git::command::{self, run_git_at};
 use komrade_git::{
@@ -41,7 +42,7 @@ use komrade_workspaces::{
 };
 
 use crate::checked_out::checked_out_in;
-use crate::cut_off::{AtWork, Begun, CutOff, Gone, real, remove_all_but_its_link};
+use crate::cut_off::{AtWork, Begun, CutOff, Gone, NotAdded, real, remove_all_but_its_link};
 use crate::nested::{first_not_named, read_nested, search};
 use crate::worktrees_elsewhere::worktrees_elsewhere;
 
@@ -146,7 +147,7 @@ impl Checkouts for GitCheckouts {
     ) -> Result<(), RemoveWorktreeError> {
         let within = within.to_path_buf();
         let to_remove = worktree.clone();
-        tokio::task::spawn_blocking(move || remove(&to_remove, &within))
+        tokio::task::spawn_blocking(move || remove(&to_remove, &within, GoesWith::WhatGitIgnores))
             .await
             .unwrap_or_else(|error| Err(not_removed(&worktree.path, error)))
     }
@@ -368,10 +369,12 @@ fn read(path: &Path) -> Result<FoundWorktree, GitError> {
             .and_then(|branch| BranchName::new(&branch).ok()),
         kind: if path.join(".git").is_dir() {
             WorktreeKind::Clone
-        } else if CutOff::at(path).is_some_and(|it| it.begun() == Begun::Making) {
-            WorktreeKind::HalfMade
         } else {
-            WorktreeKind::Linked
+            match CutOff::at(path).map(|it| it.begun()) {
+                Some(Begun::Making) => WorktreeKind::HalfMade,
+                Some(Begun::Removing) => WorktreeKind::HalfRemoved,
+                None => WorktreeKind::Linked,
+            }
         },
     })
 }
@@ -406,23 +409,20 @@ fn make(worktree: &WorktreeToMake) -> Result<MadeWorktree, MakeWorktreeError> {
                 return Err(not_made(worktree, is_a_link(&link)));
             }
             let at_work = AtWork::alone(&common).map_err(|error| not_made(worktree, error))?;
-            clear_for(worktree, &common)?;
+            if let Some(made) = clear_for(worktree, &common)? {
+                return Ok(made);
+            }
             Ok(at_work)
         }
     }
     .map_err(|error| not_made(worktree, error))?;
-    let target = path
-        .to_str()
-        .ok_or_else(|| not_made(worktree, "its path is no UTF-8 text"))?;
     let in_clone = format!("refs/heads/{branch}");
     let on_origin = format!("refs/remotes/origin/{branch}");
 
     let base = match start {
         BranchStart::Existing => {
             if let Some(commit) = commit_of(clone, &[&in_clone]) {
-                let branch_of_made = BranchOfMade::WasThere;
-                let args = ["--", target, branch.as_str()];
-                return add(worktree, at_work, &args, commit, branch_of_made);
+                return add(worktree, at_work, commit, BranchOfMade::WasThere);
             }
             let Some(commit) = commit_of(clone, &[&on_origin]) else {
                 return Err(MakeWorktreeError::NoBranch {
@@ -430,8 +430,8 @@ fn make(worktree: &WorktreeToMake) -> Result<MadeWorktree, MakeWorktreeError> {
                 });
             };
             // By its whole name: git would guess, and take a tag or the branch of another remote for it.
-            let args = ["--track", "-b", branch.as_str(), "--", target, &on_origin];
-            return add(worktree, at_work, &args, commit, BranchOfMade::New);
+            make_branch(worktree, &["--track", branch.as_str(), &on_origin])?;
+            return add(worktree, at_work, commit, BranchOfMade::New);
         }
         BranchStart::DefaultBranch => open(clone)
             .and_then(|git| git.default_branch())
@@ -458,52 +458,108 @@ fn make(worktree: &WorktreeToMake) -> Result<MadeWorktree, MakeWorktreeError> {
     let Some(commit) = commit_of(clone, &bases) else {
         return Err(MakeWorktreeError::NoBranch { branch: base });
     };
-    let args = ["-b", branch.as_str(), "--", target, &commit.clone()];
-    add(worktree, at_work, &args, commit, BranchOfMade::New)
+    make_branch(worktree, &["--no-track", branch.as_str(), &commit])?;
+    add(worktree, at_work, commit, BranchOfMade::New)
 }
 
-/// Has git add `worktree` with `args`, which checks out `commit`.
-///
-/// Git makes the branch first, and leaves it when the worktree fails. It leaves both when a hook fails after that.
+/// Makes the branch of `worktree` with `args`, by itself: git refuses when there is one, so that one that it made is
+/// known to be ours.
+fn make_branch(worktree: &WorktreeToMake, args: &[&str]) -> Result<(), MakeWorktreeError> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(&worktree.clone)
+        .arg("branch")
+        .args(args)
+        .env("LANGUAGE", "en")
+        .output()
+        .map_err(|error| not_made(worktree, error))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let branch = &worktree.branch;
+    // Somebody made it since we looked.
+    if commit_of(&worktree.clone, &[&format!("refs/heads/{branch}")]).is_some() {
+        return Err(MakeWorktreeError::BranchTaken {
+            branch: branch.clone(),
+        });
+    }
+    let reason = format!(
+        "git did not make the branch `{branch}`: {}",
+        cut_off::said(&output)
+    );
+    Err(not_made(worktree, reason))
+}
+
+/// Has git add `worktree`, which checks out `commit`, and takes back what is there of it when that fails.
 fn add(
     worktree: &WorktreeToMake,
     at_work: AtWork,
-    args: &[&str],
     commit: String,
     branch: BranchOfMade,
 ) -> Result<MadeWorktree, MakeWorktreeError> {
     let made = MadeWorktree { commit, branch };
-    let added = at_work.add_worktree(&worktree.clone, args);
+    let path = &worktree.path;
+    let added = at_work.add_worktree(&worktree.clone, path, &worktree.branch);
     drop(at_work);
-    let Err(error) = added else {
-        return Ok(made);
+    let (reason, taken_back) = match added {
+        Ok(()) => return Ok(made),
+        Err(NotAdded::Nothing { reason }) => {
+            (reason, taking_back::take_back_branch(worktree, &made))
+        }
+        Err(NotAdded::Whole { reason }) => {
+            let within = path.parent().unwrap_or(path);
+            (reason, taking_back::take_back(worktree, &made, within))
+        }
+        Err(NotAdded::CutOff { reason }) => {
+            let error = not_removed(path, "git did not finish it");
+            (reason, Err(TakeBackError::Worktree { error }))
+        }
     };
-    match taking_back::clear_failed(worktree, &made) {
-        Ok(()) => Err(not_made(worktree, error)),
+    match taken_back {
+        Ok(()) => Err(not_made(worktree, reason)),
         Err(left) => Err(MakeWorktreeError::HalfMade {
-            path: worktree.path.clone(),
-            reason: error.to_string(),
+            path: path.clone(),
+            reason,
             error: Box::new(left),
         }),
     }
 }
 
-/// Clears the way for `worktree`, whose own try to make it was cut off in the clone with the git directory `common`.
+/// Clears the way for `worktree`, whose own try to make it, or to take it back, was cut off in the clone with the git
+/// directory `common`. One that was made whole by then is returned, and stays.
 ///
 /// Anything else at its path stays, and so does one with a file in it that git did not put there.
-fn clear_for(worktree: &WorktreeToMake, common: &Path) -> Result<(), MakeWorktreeError> {
+fn clear_for(
+    worktree: &WorktreeToMake,
+    common: &Path,
+) -> Result<Option<MadeWorktree>, MakeWorktreeError> {
     let path = &worktree.path;
     let is_ours = |found: &FoundWorktree| {
         found.branch.as_ref() == Some(&worktree.branch)
             && clone_of(path).is_ok_and(|of_path| of_path == common)
     };
-    let half_made = CutOff::at(path)
-        .filter(|it| it.begun() == Begun::Making && read(path).as_ref().is_ok_and(is_ours))
+    let cut_off = CutOff::at(path)
+        .filter(|_| read(path).as_ref().is_ok_and(is_ours))
         .ok_or_else(|| MakeWorktreeError::PathTaken { path: path.clone() })?;
-    match half_made.files_of_others() {
-        Ok(0) => half_made
+    let not_cleared = |error| not_made(worktree, error);
+    if cut_off.begun() == Begun::Removing {
+        // Nobody asked to remove it but komrade, so whatever came into it stays.
+        nothing_came(path).map_err(|error| not_made(worktree, error))?;
+        let cleared = cut_off.clear_what_git_made(&worktree.clone);
+        return cleared.map(|()| None).map_err(not_cleared);
+    }
+    if cut_off.is_made()
+        && let Some(commit) = commit_of(path, &["HEAD"])
+    {
+        cut_off.unlock(&worktree.clone).map_err(not_cleared)?;
+        let branch = BranchOfMade::WasThere;
+        return Ok(Some(MadeWorktree { commit, branch }));
+    }
+    match cut_off.files_of_others() {
+        Ok(0) => cut_off
             .clear(&worktree.clone)
-            .map_err(|error| not_made(worktree, error)),
+            .map(|()| None)
+            .map_err(not_cleared),
         Ok(count) => {
             let reason = format!(
                 "git was cut off while making it, and did not make {count} of the files there"
@@ -828,7 +884,36 @@ fn remove_empty(path: &Path) -> Result<(), RemoveWorktreeError> {
     }
 }
 
-fn remove(worktree: &WorktreeToRemove, within: &Path) -> Result<(), RemoveWorktreeError> {
+/// Which files go with a worktree whose work is not to be lost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GoesWith {
+    /// Also what git ignores, as what a build leaves.
+    WhatGitIgnores,
+    /// What git checked out alone: nobody asked to remove anything.
+    WhatGitCheckedOut,
+}
+
+/// Refuses when a file is in the worktree at `path` that git did not check out.
+fn nothing_came(path: &Path) -> Result<(), RemoveWorktreeError> {
+    let came = cut_off::files_that_came(path).map_err(|error| not_removed(path, error))?;
+    let Some(first) = came.first() else {
+        return Ok(());
+    };
+    let first = first.display();
+    Err(not_removed(
+        path,
+        match came.len() {
+            1 => format!("git did not check out `{first}`, which is in it"),
+            count => format!("git did not check out {count} of the files in it, as `{first}`"),
+        },
+    ))
+}
+
+fn remove(
+    worktree: &WorktreeToRemove,
+    within: &Path,
+    goes: GoesWith,
+) -> Result<(), RemoveWorktreeError> {
     let WorktreeToRemove {
         path,
         if_work_is_lost,
@@ -880,6 +965,11 @@ fn remove(worktree: &WorktreeToRemove, within: &Path) -> Result<(), RemoveWorktr
     if if_work_is_lost == IfWorkIsLost::Refuse {
         is_none_lost(path, work_to_lose(path), merged_at)?;
     }
+    let none_came = || match goes {
+        GoesWith::WhatGitIgnores => Ok(()),
+        GoesWith::WhatGitCheckedOut => nothing_came(path),
+    };
+    none_came()?;
     let was_whole = cut_off.is_none();
     let begun = cut_off
         .map_or_else(|| CutOff::begin_removal(&clone, path), Ok)
@@ -888,17 +978,20 @@ fn remove(worktree: &WorktreeToRemove, within: &Path) -> Result<(), RemoveWorktr
         if was_whole && if_work_is_lost == IfWorkIsLost::Refuse {
             is_none_lost(path, work_in_whole(path), merged_at)?;
         }
+        none_came()?;
         is_all_named(path, within, named)
     };
     if let Err(refused) = looked_again() {
-        if was_whole && let Err(error) = begun.take_back(&clone) {
+        if was_whole && let Err(error) = begun.unlock(&clone) {
             tracing::warn!(%error, path = %path.display(), "a worktree that stays is still locked");
         }
         return Err(refused);
     }
-    begun
-        .clear(&clone)
-        .map_err(|error| half_removed(path, error))
+    let cleared = match goes {
+        GoesWith::WhatGitIgnores => begun.clear(&clone),
+        GoesWith::WhatGitCheckedOut => begun.clear_what_git_made(&clone),
+    };
+    cleared.map_err(|error| half_removed(path, error))
 }
 
 /// Whether everything that would go with the worktree or the clone at `path`, or lose its clone, is among `named`.

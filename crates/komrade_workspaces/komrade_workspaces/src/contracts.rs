@@ -141,7 +141,8 @@ pub trait Checkouts: Send + Sync {
     ///
     /// # Errors
     ///
-    /// [`TakeBackError`] when something came into the worktree since, or its branch moved on: that stays.
+    /// [`TakeBackError`] when any file is in the worktree that git did not check out, also one that git ignores, and
+    /// when its branch moved on or is checked out elsewhere: that stays.
     fn take_back(
         &self,
         worktree: &WorktreeToMake,
@@ -487,7 +488,7 @@ pub struct WorktreeToMake {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AtPath {
     Nothing,
-    /// The same worktree, which git was cut off while making, with no symbolic link between it and `within`, the
+    /// The same worktree, which was cut off while it was made or taken back, with no symbolic link between it and `within`, the
     /// directory of its factory.
     HalfMade {
         within: PathBuf,

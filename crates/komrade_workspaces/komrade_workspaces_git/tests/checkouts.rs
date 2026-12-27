@@ -1544,10 +1544,12 @@ async fn a_worktree_whose_hook_fails_leaves_nothing() {
             .make(&machine.worktree(path, branch, start))
             .await;
 
-        assert!(
-            matches!(failed, Err(MakeWorktreeError::NotMade { .. })),
-            "{failed:?}"
-        );
+        let Err(MakeWorktreeError::NotMade { reason, .. }) = failed else {
+            panic!("not made, and nothing of it is there: {failed:?}");
+        };
+        assert!(reason.contains("`post-checkout` failed"), "{reason}");
+        assert!(reason.contains("exit status: 3"), "{reason}");
+        assert!(!reason.contains("Preparing"), "{reason}");
         assert!(!machine.at(path).exists());
         assert_eq!(branches(&machine), before);
     }
@@ -1598,6 +1600,187 @@ async fn a_worktree_is_taken_back_with_its_branch_unless_something_came_into_it(
         "{committed:?}"
     );
     assert!(new.path.exists());
+}
+
+/// Has `script` run as the hook `name` of the clone `main`.
+fn write_hook(machine: &Machine, name: &str, script: &str) {
+    let (main, hooks) = (machine.at("main"), machine.at("main/.git/hooks"));
+    fs::create_dir_all(&hooks).expect("a directory");
+    let path = hooks.to_str().expect("text");
+    git(&main, &["config", "core.hooksPath", path]);
+    let unset = "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX";
+    let hook = hooks.join(name);
+    fs::write(&hook, format!("#!/bin/sh\n{unset}\n{script}\n")).expect("written");
+    fs::set_permissions(&hook, Permissions::from_mode(0o755)).expect("it can run");
+}
+
+#[tokio::test]
+async fn a_worktree_that_somebody_makes_first_is_theirs_with_its_branch() {
+    let machine = Machine::new();
+    let (main, new) = (machine.at("main"), machine.at("new"));
+    // As soon as our branch is there, and before we have git add the worktree.
+    let script = format!(
+        "[ \"$1\" = committed ] && [ ! -e '{seen}' ] && grep -q refs/heads/feat/new || exit 0\n\
+         touch '{seen}'\n\
+         git -C '{main}' worktree add --quiet '{new}' feat/new\n\
+         echo mine > '{new}/mine'",
+        seen = machine.at("seen").display(),
+        main = main.display(),
+        new = new.display(),
+    );
+    write_hook(&machine, "reference-transaction", &script);
+
+    let failed = GitCheckouts
+        .make(&machine.worktree("new", "feat/new", BranchStart::DefaultBranch))
+        .await;
+
+    let Err(MakeWorktreeError::HalfMade { error, .. }) = &failed else {
+        panic!("it says what stays: {failed:?}");
+    };
+    assert!(
+        matches!(**error, TakeBackError::Branch { .. }),
+        "{failed:?}"
+    );
+    assert!(new.join("mine").exists());
+    assert_eq!(head(&new), head(&main));
+    assert_eq!(git(&new, &["branch", "--show-current"]), "feat/new");
+}
+
+#[tokio::test]
+async fn a_branch_that_is_checked_out_a_second_time_stays_when_ours_is_taken_back() {
+    let machine = Machine::new();
+    let second = machine.at("second");
+    let script = format!(
+        "[ -e '{second}' ] && exit 0\n\
+         git -C '{main}' worktree add --quiet --force '{second}' feat/new\n\
+         exit 3",
+        main = machine.at("main").display(),
+        second = second.display(),
+    );
+    write_hook(&machine, "post-checkout", &script);
+
+    let failed = GitCheckouts
+        .make(&machine.worktree("new", "feat/new", BranchStart::DefaultBranch))
+        .await;
+
+    let Err(MakeWorktreeError::HalfMade { error, .. }) = &failed else {
+        panic!("it says what stays: {failed:?}");
+    };
+    let error = error.to_string();
+    assert!(error.contains(second.to_str().expect("text")), "{error}");
+    assert!(!machine.at("new").exists());
+    assert_eq!(head(&second), head(&machine.at("main")));
+}
+
+#[tokio::test]
+async fn a_worktree_with_any_file_that_git_did_not_check_out_is_not_taken_back() {
+    let machine = machine_that_ignores();
+    for (name, file) in [
+        ("one", ".env"),
+        ("two", "ignored/deep/file"),
+        ("three", "mine"),
+    ] {
+        let branch = format!("feat/{name}");
+        let worktree = machine.worktree(name, &branch, BranchStart::DefaultBranch);
+        let made = GitCheckouts.make(&worktree).await.expect("made");
+        let file = worktree.path.join(file);
+        fs::create_dir_all(file.parent().expect("a directory")).expect("a directory");
+        fs::write(&file, "mine").expect("written");
+
+        let refused = GitCheckouts
+            .take_back(&worktree, &made, &machine.factory)
+            .await;
+
+        let Err(TakeBackError::Worktree { error }) = &refused else {
+            panic!("the worktree stays: {refused:?}");
+        };
+        assert!(error.to_string().contains("did not check out"), "{error}");
+        assert!(file.exists());
+        assert_eq!(
+            git(&worktree.path, &["status", "--porcelain"]).is_empty(),
+            name != "three"
+        );
+        let locked = machine.at(&format!("main/.git/worktrees/{name}/locked"));
+        assert!(!locked.exists());
+
+        fs::remove_file(&file).expect("removed");
+        let taken_back = GitCheckouts
+            .take_back(&worktree, &made, &machine.factory)
+            .await;
+        assert_eq!(taken_back, Ok(()), "an empty directory is no file");
+        assert!(!worktree.path.exists());
+    }
+}
+
+#[tokio::test]
+async fn a_worktree_whose_taking_back_was_cut_off_is_not_whole_and_is_made_again() {
+    let machine = Machine::new();
+    fs::create_dir_all(machine.origin.join("held")).expect("a directory");
+    for file in ["held/file", "a"] {
+        fs::write(machine.origin.join(file), "text").expect("written");
+    }
+    fs::write(machine.origin.join(".gitignore"), ".env\n").expect("written");
+    git(&machine.origin, &["add", "--all"]);
+    commit(&machine.origin, "files");
+    git(&machine.at("main"), &["fetch", "--quiet"]);
+    let worktree = machine.worktree("new", "feat/new", BranchStart::DefaultBranch);
+    let made = GitCheckouts.make(&worktree).await.expect("made");
+    let held = worktree.path.join("held");
+    fs::set_permissions(&held, Permissions::from_mode(0o555)).expect("read-only");
+    let stopped = GitCheckouts
+        .take_back(&worktree, &made, &machine.factory)
+        .await;
+    fs::set_permissions(&held, Permissions::from_mode(0o755)).expect("writable");
+    assert!(stopped.is_err() && !worktree.path.join("a").exists());
+
+    let found = GitCheckouts.find(&machine.factory, &[]).await.worktrees;
+    let new = found.iter().find(|it| it.path == worktree.path);
+    assert_eq!(new.map(|it| it.kind), Some(WorktreeKind::HalfRemoved));
+
+    let again = WorktreeToMake {
+        start: BranchStart::Existing,
+        at_path: AtPath::HalfMade {
+            within: machine.factory.clone(),
+        },
+        ..worktree.clone()
+    };
+    let env = worktree.path.join(".env");
+    fs::write(&env, "mine").expect("written");
+    let refused = GitCheckouts.make(&again).await;
+    assert!(
+        matches!(refused, Err(MakeWorktreeError::NotMade { .. })),
+        "{refused:?}"
+    );
+    assert!(env.exists());
+
+    fs::remove_file(&env).expect("removed");
+    let made = GitCheckouts.make(&again).await;
+    assert!(made.is_ok(), "{made:?}");
+    assert!(worktree.path.join("a").exists() && held.join("file").exists());
+    let found = GitCheckouts.find(&machine.factory, &[]).await.worktrees;
+    let new = found.iter().find(|it| it.path == worktree.path);
+    assert_eq!(new.map(|it| it.kind), Some(WorktreeKind::Linked));
+}
+
+#[tokio::test]
+async fn a_worktree_that_was_whole_when_its_daemon_ended_is_kept_as_it_is() {
+    let machine = Machine::new();
+    let path = machine.make("new", "feat/new").await;
+    let lock = machine.at("main/.git/worktrees/new/locked");
+    fs::write(&lock, "komrade is making it: 1").expect("written");
+    fs::write(path.join("of-a-hook"), "text").expect("written");
+    let again = WorktreeToMake {
+        at_path: AtPath::HalfMade {
+            within: machine.factory.clone(),
+        },
+        ..machine.worktree("new", "feat/new", BranchStart::Existing)
+    };
+
+    let made = GitCheckouts.make(&again).await;
+
+    let (commit, branch) = (head(&path), BranchOfMade::WasThere);
+    assert_eq!(made, Ok(MadeWorktree { commit, branch }));
+    assert!(path.join("of-a-hook").exists() && !lock.exists());
 }
 
 #[tokio::test]
