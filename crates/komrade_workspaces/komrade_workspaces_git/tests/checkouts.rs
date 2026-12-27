@@ -81,6 +81,18 @@ fn git(directory: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
+/// Writes the program `text` to `path`, from a process of its own: one that another test starts would have a file that is
+/// open here for a moment, and Linux runs no program that is open for writing.
+fn write_program(path: &Path, text: &str) {
+    let written = Command::new("sh")
+        .args(["-c", "printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(path)
+        .arg(text)
+        .status()
+        .expect("sh runs");
+    assert!(written.success(), "`{}` was not written", path.display());
+}
+
 fn commit(directory: &Path, message: &str) {
     git(
         directory,
@@ -1530,8 +1542,7 @@ async fn a_worktree_whose_hook_fails_leaves_nothing() {
     );
     let hook = hooks.join("post-checkout");
     let write_hook = |text: &str| {
-        fs::write(&hook, text).expect("written");
-        fs::set_permissions(&hook, Permissions::from_mode(0o755)).expect("it can run");
+        write_program(&hook, text);
     };
 
     write_hook("#!/bin/sh\nexit 3\n");
@@ -1609,9 +1620,8 @@ fn write_hook(machine: &Machine, name: &str, script: &str) {
     let path = hooks.to_str().expect("text");
     git(&main, &["config", "core.hooksPath", path]);
     let unset = "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX";
-    let hook = hooks.join(name);
-    fs::write(&hook, format!("#!/bin/sh\n{unset}\n{script}\n")).expect("written");
-    fs::set_permissions(&hook, Permissions::from_mode(0o755)).expect("it can run");
+    let hook = format!("#!/bin/sh\n{unset}\n{script}\n");
+    write_program(&hooks.join(name), &hook);
 }
 
 #[tokio::test]
@@ -1675,10 +1685,11 @@ async fn a_branch_that_is_checked_out_a_second_time_stays_when_ours_is_taken_bac
 #[tokio::test]
 async fn a_worktree_with_any_file_that_git_did_not_check_out_is_not_taken_back() {
     let machine = machine_that_ignores();
-    for (name, file) in [
-        ("one", ".env"),
-        ("two", "ignored/deep/file"),
-        ("three", "mine"),
+    for (name, file, reason) in [
+        ("one", ".env", "did not check out"),
+        ("two", "ignored/deep/file", "did not check out"),
+        // Git does not ignore it, so it is work that nobody committed.
+        ("three", "mine", "1 files not committed"),
     ] {
         let branch = format!("feat/{name}");
         let worktree = machine.worktree(name, &branch, BranchStart::DefaultBranch);
@@ -1694,7 +1705,7 @@ async fn a_worktree_with_any_file_that_git_did_not_check_out_is_not_taken_back()
         let Err(TakeBackError::Worktree { error }) = &refused else {
             panic!("the worktree stays: {refused:?}");
         };
-        assert!(error.to_string().contains("did not check out"), "{error}");
+        assert!(error.to_string().contains(reason), "{error}");
         assert!(file.exists());
         assert_eq!(
             git(&worktree.path, &["status", "--porcelain"]).is_empty(),

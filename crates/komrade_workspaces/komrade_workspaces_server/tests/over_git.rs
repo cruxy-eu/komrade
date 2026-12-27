@@ -2,8 +2,7 @@
 //! client.
 
 use std::collections::BTreeSet;
-use std::fs::{self, Permissions};
-use std::os::unix::fs::PermissionsExt;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::slice;
@@ -371,8 +370,15 @@ async fn a_workspace_of_which_one_worktree_fails_leaves_nothing_and_is_made_by_t
         &["config", "core.hooksPath", hooks.to_str().expect("text")],
     );
     let hook = hooks.join("post-checkout");
-    fs::write(&hook, "#!/bin/sh\nexit 3\n").expect("written");
-    fs::set_permissions(&hook, Permissions::from_mode(0o755)).expect("it can run");
+    // A process that another test starts would have a file that is open here for a moment, and Linux runs no program that
+    // is open for writing. So another process writes it.
+    let write = "printf '#!/bin/sh\\nexit 3\\n' > \"$1\" && chmod 755 \"$1\"";
+    let written = Command::new("sh")
+        .args(["-c", write, "sh"])
+        .arg(&hook)
+        .status()
+        .expect("sh runs");
+    assert!(written.success(), "the hook was not written");
     let served = Served::over(&root, &factory).await;
     let start = || {
         let branch = StartOn::New("fix/links".parse().expect("a branch"));

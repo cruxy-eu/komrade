@@ -421,10 +421,10 @@ fn a_prompt_with_no_words_needs_a_name_which_is_the_branch_then() {
         ..asking("")
     };
 
-    let unnamed = placed(&mut hub_with_a_clone(), asking("fix the"), &[], &[]);
+    let unnamed = refused(&mut hub_with_a_clone(), asking("fix the"));
     let named = placed(&mut hub_with_a_clone(), silent, &[], &[]).expect("a workspace");
 
-    assert_eq!(unnamed, Err(StartWorkspaceError::NoName));
+    assert_eq!(unnamed, StartWorkspaceError::NoName);
     assert_eq!(names(&named), ("kp/spike".into(), "spike".into()));
     assert_eq!(named.title, "spike");
 }

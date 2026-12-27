@@ -398,6 +398,8 @@ fn the_operations_are_read_by_their_name() {
         WorkspacesOperation::NAMES,
         [
             "start-workspace",
+            "propose-workspace",
+            "list-branches",
             "adopt-worktree",
             "archive-workspace",
             "remove-workspace",
