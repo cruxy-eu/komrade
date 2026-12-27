@@ -11,7 +11,7 @@ use gpui::{
     Svg, div, point, prelude::*, px,
 };
 use komrade_hq_shell::{RowId, Timestamp};
-use komrade_hq_theme::bits::kbd;
+use komrade_hq_theme::bits::{kbd, letter_mark};
 use komrade_hq_theme::{Icon, Theme};
 use komrade_sessions_api::TerminalState;
 
@@ -570,21 +570,11 @@ fn heading(heading: &HeadingView, theme: &Theme, run: &Run) -> Stateful<Div> {
                 run(InboxCommand::SelectHeading { heading }, window, cx);
             }
         })
-        .children(heading.mark.map(|letter| {
-            div()
-                .size(px(18.))
-                .mr(px(8.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(5.))
-                .bg(theme.select)
-                .text_size(px(10.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.text_2)
-                .child(letter.to_string())
-        }))
+        .children(
+            heading
+                .mark
+                .map(|letter| letter_mark(letter.to_string(), theme).mr(px(8.))),
+        )
         .child(path(&heading.path, theme))
         .children(
             heading

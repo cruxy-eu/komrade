@@ -10,7 +10,8 @@
 //! | Module | Holds |
 //! |---|---|
 //! | [`hq`] | The app as one state: the shell and every feature, and the one place that routes their events. |
-//! | [`follow`] | The tasks that follow the live stream of review and send its operations. |
+//! | [`factories`] | The switch of factories: which factory the list is about. |
+//! | [`follow`] | The tasks that follow the live streams of the daemon and send its operations. |
 //! | `starting` | What those tasks ask of the daemon for the dialog that starts work. |
 //! | [`settings`] | The settings of the app, as it keeps them in `hq.toml`. |
 //! | [`recent`] | The workspaces that I opened last, as the app keeps them. |
@@ -22,11 +23,12 @@
 //! # IO
 //!
 //! This crate is part of the IO edge: it opens a window, and reaches the daemon's Unix socket on a Tokio runtime
-//! of its own thread. [`hq`], [`recent`], [`settings`] and
+//! of its own thread. [`factories`], [`hq`], [`recent`], [`settings`] and
 //! [`typed`] are sans-IO.
 
 #[cfg(all(target_os = "macos", feature = "screenshot"))]
 mod draw;
+pub mod factories;
 pub mod follow;
 pub mod hq;
 pub mod recent;

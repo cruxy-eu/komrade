@@ -33,6 +33,9 @@ use komrade_workspaces_client::{
     BranchesToStartFrom, ListBranches, Proposal, ProposeWorkspace, StartWorkspace,
 };
 
+use crate::factories::{
+    Factories, FactoriesCommand, FactoriesEvent, FactoriesInput, FleetMessage, SwitchView,
+};
 use crate::recent::{Opening, RecentlyOpened};
 use crate::settings::Settings;
 
@@ -59,6 +62,12 @@ pub enum Input {
     SessionsRefused(Refusal),
     /// The stream of the sessions ended after it was open.
     SessionsEnded,
+    /// The stream of the fleet brought a message.
+    Fleet(FleetMessage),
+    /// The stream of the fleet did not open. The tasks try again, and say so each time.
+    FleetRefused(Refusal),
+    /// The stream of the fleet ended after it was open.
+    FleetEnded,
     /// The stream of `change` brought a message. A message is far larger than any other input, so it is kept
     /// apart.
     Change {
@@ -120,6 +129,8 @@ pub enum Command {
     Change(ChangeCommand),
     /// Something I did in the dialog that starts work.
     Start(StartCommand),
+    /// Something I did with the switch of factories.
+    Factories(FactoriesCommand),
     /// Something I did in the command palette.
     Palette(PaletteCommand),
 }
@@ -160,6 +171,9 @@ pub enum Effect {
     /// Open the stream of the sessions, in the place of the one that is followed, and try until it opens. Each try
     /// that fails comes back as [`Input::SessionsRefused`], and each message as [`Input::Sessions`].
     FollowSessions,
+    /// Open the stream of the fleet, in the place of the one that is followed, and try until it opens. Each try that
+    /// fails comes back as [`Input::FleetRefused`], and each message as [`Input::Fleet`].
+    FollowFleet,
     /// Ask review to ask its forges now.
     Refresh,
     /// Follow the stream of each of these changes, with the head `unread`, and of no other. One that is open with that
@@ -228,6 +242,7 @@ pub enum Event {
     Inbox(InboxEvent),
     Change(ChangeEvent),
     Start(StartEvent),
+    Factories(FactoriesEvent),
 }
 
 /// An input of the shell or of one feature, or what the tasks of the app do.
@@ -237,6 +252,7 @@ pub enum Routed {
     Inbox(InboxInput),
     Change(ChangeInput),
     Start(StartInput),
+    Factories(FactoriesInput),
     Task(Effect),
     /// Keep the settings as the shell and the features hold them now.
     Keep,
@@ -310,6 +326,15 @@ pub fn route(event: Event) -> Vec<Routed> {
         }
         Event::Inbox(InboxEvent::WorkAsked { project, folders }) => {
             vec![Routed::Start(StartInput::Open { project, folders })]
+        }
+        Event::Inbox(InboxEvent::WentOutside { project }) => {
+            vec![Routed::Factories(FactoriesInput::WentOutside { project })]
+        }
+        Event::Factories(FactoriesEvent::ListWithin(within)) => {
+            vec![Routed::Inbox(InboxInput::ListWithin(within))]
+        }
+        Event::Factories(FactoriesEvent::Gone) => {
+            vec![Routed::Shell(ShellInput::FactoriesClosed)]
         }
         Event::Start(StartEvent::Opened) => vec![Routed::Shell(ShellInput::DialogOpened)],
         Event::Start(StartEvent::Closed) => vec![Routed::Shell(ShellInput::DialogClosed)],
@@ -403,6 +428,10 @@ pub struct View<'a> {
     pub toasts: &'a [ShownToast],
     /// Whether the list at the left is drawn.
     pub list: Panel,
+    /// The switch of factories, when there are several.
+    pub switch: Option<SwitchView>,
+    /// Whether the list of the factories is open under it.
+    pub factories: Panel,
     /// The command palette, while it is open.
     pub palette: Option<&'a PaletteView<Command>>,
     /// The dialog that starts work, while it is open.
@@ -418,6 +447,7 @@ pub struct Hq {
     inbox: InboxState,
     change: ChangeState,
     start: StartState,
+    factories: Factories,
     /// The workspaces that I opened last.
     opening: Opening,
     /// What the window shows of the palette, while it is open.
@@ -441,6 +471,7 @@ impl Hq {
             inbox: InboxState::with_display(settings.display),
             change,
             start: StartState::preferring(settings.start),
+            factories: Factories::default(),
             opening: Opening::default(),
             palette: None,
             last_key: LastKey::default(),
@@ -489,6 +520,10 @@ impl Hq {
             Input::Command(Command::Inbox(command)) => {
                 vec![Routed::Inbox(InboxInput::Command(command))]
             }
+            Input::Command(Command::Factories(command)) => vec![
+                Routed::Shell(ShellInput::FactoriesClosed),
+                Routed::Factories(FactoriesInput::Command(command)),
+            ],
             Input::Command(Command::Palette(command)) => {
                 let shown = self.palette.take();
                 let chosen = shown.and_then(|shown| self.shell.in_the_palette(command, &shown));
@@ -520,6 +555,15 @@ impl Hq {
                 Routed::Shell(ShellInput::Ended(Stream::Sessions)),
                 Routed::Inbox(InboxInput::SessionsEnded),
             ],
+            Input::Fleet(message) => vec![
+                Routed::Shell(ShellInput::Heard(Stream::Fleet)),
+                Routed::Factories(FactoriesInput::Fleet(message)),
+            ],
+            Input::FleetRefused(refusal) => vec![Routed::Shell(ShellInput::Refused {
+                stream: Stream::Fleet,
+                refusal,
+            })],
+            Input::FleetEnded => vec![Routed::Shell(ShellInput::Ended(Stream::Fleet))],
             // The change holds what every change said. The shell knows which streams the window follows: a message of one
             // that it followed before says nothing of those.
             Input::Change { change, message } => vec![
@@ -574,7 +618,7 @@ impl Hq {
     fn show_the_palette(&mut self) {
         let offers = match self.shell.over() {
             Over::Palette(palette) => self.offers(palette.page(), palette.query()),
-            Over::Nothing | Over::Keys | Over::Dialog => {
+            Over::Nothing | Over::Keys | Over::Factories | Over::Dialog => {
                 self.palette = None;
                 return;
             }
@@ -594,11 +638,13 @@ impl Hq {
         if *page != Page::EVERYTHING {
             return places;
         }
+        let of_the_switch = self.factories.offers().into_iter();
         let of_the_inbox = self.inbox.commands().into_iter();
         let of_the_shell = offered(komrade_hq_shell::COMMANDS, &self.shell).into_iter();
         let of_the_change = self.change.commands().into_iter();
-        let mut commands: Vec<Offer<Command>> = of_the_inbox
-            .map(|offer| offer.map(Command::Inbox))
+        let mut commands: Vec<Offer<Command>> = of_the_switch
+            .map(|offer| offer.map(Command::Factories))
+            .chain(of_the_inbox.map(|offer| offer.map(Command::Inbox)))
             .chain(of_the_shell.map(|offer| offer.map(Command::Shell)))
             .chain(of_the_change.map(|offer| offer.map(Command::Change)))
             .collect();
@@ -638,6 +684,7 @@ impl Hq {
                 effects.extend(asked.into_iter().map(|effect| match effect {
                     ShellEffect::Follow(Stream::Inbox) => Effect::Follow { unread },
                     ShellEffect::Follow(Stream::Sessions) => Effect::FollowSessions,
+                    ShellEffect::Follow(Stream::Fleet) => Effect::FollowFleet,
                     ShellEffect::Follow(Stream::Change(_)) => Effect::LookAt {
                         changes: self.shell.looking().cloned().collect(),
                         unread,
@@ -670,7 +717,22 @@ impl Hq {
                 let events = self.change.handle(input);
                 events.into_iter().map(Event::Change).collect()
             }
+            Routed::Factories(input) => {
+                let events = self.factories.handle(input);
+                events.into_iter().map(Event::Factories).collect()
+            }
             Routed::Start(input) => {
+                let input = match input {
+                    // Work that is started nowhere starts in the factory that the list is about.
+                    StartInput::Open {
+                        project: None,
+                        folders,
+                    } => StartInput::Open {
+                        project: self.factories.first_project(),
+                        folders,
+                    },
+                    input => input,
+                };
                 let events = self.start.handle(input);
                 events.into_iter().map(Event::Start).collect()
             }
@@ -699,6 +761,11 @@ impl Hq {
             files: self.change.options().file_tree,
             toasts: self.shell.toasts(),
             list: self.shell.list(),
+            switch: self.factories.view(&self.inbox.view().waiting),
+            factories: match self.shell.over() {
+                Over::Factories => Panel::Shown,
+                _ => Panel::Hidden,
+            },
             palette: self.palette.as_ref(),
             start: self.start.view(),
             keys: matches!(self.shell.over(), Over::Keys).then(every_key),
@@ -799,6 +866,7 @@ pub(crate) fn repeats_when_held(command: &Command) -> bool {
         Command::Inbox(command) => repeats(komrade_hq_inbox::COMMANDS, command),
         Command::Change(command) => repeats(komrade_hq_change::COMMANDS, command),
         Command::Start(command) => komrade_hq_start::repeats(command),
+        Command::Factories(_) => false,
         Command::Palette(command) => command.repeats(),
     }
 }
@@ -816,12 +884,16 @@ fn every_key() -> Vec<KeyLine> {
 /// What the app shows without a daemon: the inbox that the inbox holds itself, and what the changes that its
 /// rows name hold, as the change holds it.
 pub mod fixtures {
+    use std::collections::BTreeMap;
+
+    use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
+    use komrade_fleet_client::{Directory, Factory, MachineName, Mesh, Project};
     use komrade_hq_inbox::{AdoptionOutcome, InboxMessage, SessionsMessage};
     use komrade_hq_shell::ChangeRef;
     use komrade_hq_start::Places;
     pub use komrade_hq_start::fixtures::Creating;
 
-    use super::{Effect, Input};
+    use super::{Effect, FleetMessage, Input};
 
     /// What comes of adopting a worktree without a daemon.
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -903,6 +975,37 @@ pub mod fixtures {
                 _ => None,
             }
         }
+    }
+
+    /// The fleet as the first message of a stream: the factories and the projects that the dialog has.
+    pub fn fleet() -> FleetMessage {
+        let places = komrade_hq_start::fixtures::places();
+        let here: MachineName = "here".parse().expect("a name");
+        let factories = places.factories.into_iter().map(|name| Factory {
+            name,
+            aliases: Vec::new(),
+            hub: here.clone(),
+        });
+        let projects = places.projects.into_iter().map(|project| Project {
+            name: project.name,
+            factory: project.factory,
+            aliases: Vec::new(),
+            repositories: project.repositories,
+            default_repositories: project.default_repositories,
+            codes: BTreeMap::new(),
+            directory: None,
+        });
+        StreamMessage::Snapshot(Snapshot {
+            run: RunId::from_random_bits(0),
+            revision: Revision::new(1),
+            state: Directory {
+                this_machine: here.clone(),
+                machines: Vec::new(),
+                factories: factories.collect(),
+                projects: projects.collect(),
+                mesh: Mesh::Local,
+            },
+        })
     }
 
     /// The inbox as the first message of a stream.

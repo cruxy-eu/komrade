@@ -237,6 +237,7 @@ pub fn empty(empty: Empty, search: Option<&SearchView>) -> &'static str {
     match empty {
         _ if is_searching => "Nothing has these words.",
         Empty::NoRows => "No workspace is known.",
+        Empty::NothingHere => "No workspace is here.",
         Empty::NoneKept => "Display options leave everything out.",
         Empty::NothingNeedsMe => "Nothing needs you, Komrade.",
     }

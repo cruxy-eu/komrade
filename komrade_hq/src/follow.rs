@@ -1,5 +1,5 @@
-//! The tasks that do what the state asks of the daemon: they follow the inbox for the head that counts, the sessions
-//! and the stream of each change that the window looks at, send the operations of review, ask the sessions to open one, and ask
+//! The tasks that do what the state asks of the daemon: they follow the inbox for the head that counts, the sessions,
+//! the fleet and the stream of each change that the window looks at, send the operations of review, ask the sessions to open one, and ask
 //! the workspaces to adopt a worktree or to add a repository.
 //!
 //! They run on a Tokio runtime of their own thread, because the control plane's client speaks on Tokio and the
@@ -14,19 +14,20 @@ use exn::{Exn, ResultExt};
 use futures::FutureExt;
 use futures::channel::mpsc as to_the_window;
 use futures::future::BoxFuture;
+use komrade_control_api::{Feature, StreamMessage};
 use komrade_control_client::{
     ControlClient, ControlClientConfiguration, ControlClientError, LiveStream, SendError,
     StreamError, SubjectStreamError,
 };
 use komrade_fleet_client::FleetClient;
 use komrade_hq_change::ChangeMessage;
-use komrade_hq_inbox::{AdditionOutcome, AdoptionOutcome, InboxMessage, SessionsMessage};
+use komrade_hq_inbox::{AdditionOutcome, AdoptionOutcome, InboxMessage};
 use komrade_hq_shell::{ChangeRef, Refusal, UnreadCounts};
 use komrade_review_client::{
     ChangeName, ChangeStream, CountedInboxStream, MarkRead, Refresh, ReviewClient, Timestamp,
     Unread,
 };
-use komrade_sessions_client::{OpenTerminal, Sessions, SessionsClient, TerminalOf};
+use komrade_sessions_client::{OpenTerminal, SessionsClient, TerminalOf};
 use komrade_workspaces_client::{
     AddRepository, AdoptWorktree, AdoptWorktreeError, WorkspacesClient,
 };
@@ -169,6 +170,7 @@ async fn serve(
     };
     let mut following: Option<JoinHandle<()>> = None;
     let mut following_sessions: Option<JoinHandle<()>> = None;
+    let mut following_fleet: Option<JoinHandle<()>> = None;
     let mut looking: HashMap<Looked, JoinHandle<()>> = HashMap::new();
     while let Some(effect) = asked.recv().await {
         match effect {
@@ -211,8 +213,36 @@ async fn serve(
                 if let Some(stream) = following_sessions.take() {
                     stream.abort();
                 }
-                following_sessions = Some(tokio::spawn(follow_sessions(
-                    sessions.clone(),
+                let sessions = sessions.clone();
+                following_sessions = Some(tokio::spawn(follow_state(
+                    move || {
+                        let sessions = sessions.clone();
+                        async move { sessions.follow().await }
+                    },
+                    Says {
+                        message: Input::Sessions,
+                        refused: Input::SessionsRefused,
+                        ended: Input::SessionsEnded,
+                    },
+                    configuration.clone(),
+                    arrived.clone(),
+                )));
+            }
+            Effect::FollowFleet => {
+                if let Some(stream) = following_fleet.take() {
+                    stream.abort();
+                }
+                let fleet = starting.fleet.clone();
+                following_fleet = Some(tokio::spawn(follow_state(
+                    move || {
+                        let fleet = fleet.clone();
+                        async move { Ok(fleet.follow().await?) }
+                    },
+                    Says {
+                        message: Input::Fleet,
+                        refused: Input::FleetRefused,
+                        ended: Input::FleetEnded,
+                    },
                     configuration.clone(),
                     arrived.clone(),
                 )));
@@ -415,7 +445,8 @@ async fn serve(
             }
         }
     }
-    let one_each = [following, following_sessions].into_iter().flatten();
+    let one_each = [following, following_sessions, following_fleet];
+    let one_each = one_each.into_iter().flatten();
     for stream in one_each.chain(looking.into_values()) {
         stream.abort();
     }
@@ -621,13 +652,23 @@ fn refusal(error: &SubjectStreamError) -> Refusal {
     }
 }
 
-/// Opens the stream of the sessions, trying until it brings its first message, and hands on every message until it
-/// ends.
-async fn follow_sessions(
-    sessions: SessionsClient,
+/// What the live state of the feature `F` becomes for the window.
+struct Says<F: Feature> {
+    message: fn(StreamMessage<F::State, F::Change>) -> Input,
+    refused: fn(Refusal) -> Input,
+    ended: Input,
+}
+
+/// Opens the stream of the live state of `F` with `open`, trying until it brings its first message, and hands on every
+/// message until it ends.
+async fn follow_state<F: Feature, Opening>(
+    open: impl Fn() -> Opening,
+    says: Says<F>,
     configuration: FollowConfiguration,
     arrived: to_the_window::UnboundedSender<Arrived>,
-) {
+) where
+    Opening: Future<Output = exn::Result<LiveStream<F>, StreamError>>,
+{
     let say = |input: Input| {
         // A window that is gone needs no input.
         let _ = arrived.unbounded_send((input, chrono::Utc::now()));
@@ -636,40 +677,35 @@ async fn follow_sessions(
         .with_min_delay(configuration.first_wait)
         .with_max_delay(configuration.longest_wait)
         .without_max_times();
-    let opened = (|| open_sessions(&sessions))
-        .retry(waits)
-        .notify(|error: &Exn<StreamError>, _| {
-            tracing::debug!("the stream of the sessions did not open: {error:?}");
-            say(Input::SessionsRefused(sessions_refusal(error)));
-        })
-        .await;
+    let opened = (|| async {
+        let mut stream = open().await?;
+        let first = stream.next().await?;
+        Ok((stream, first))
+    })
+    .retry(waits)
+    .notify(|error: &Exn<StreamError>, _| {
+        tracing::debug!(feature = F::NAME, "a stream did not open: {error:?}");
+        say((says.refused)(state_refusal(error)));
+    })
+    .await;
     let Ok((mut stream, first)) = opened else {
         return;
     };
-    say(Input::Sessions(first));
+    say((says.message)(first));
     loop {
         match stream.next().await {
-            Ok(message) => say(Input::Sessions(message)),
+            Ok(message) => say((says.message)(message)),
             Err(error) => {
-                tracing::info!("the stream of the sessions ended: {error:?}");
-                say(Input::SessionsEnded);
+                tracing::info!(feature = F::NAME, "a stream ended: {error:?}");
+                say(says.ended);
                 return;
             }
         }
     }
 }
 
-/// The stream of the sessions that is open, with its first message.
-async fn open_sessions(
-    sessions: &SessionsClient,
-) -> exn::Result<(LiveStream<Sessions>, SessionsMessage), StreamError> {
-    let mut stream = sessions.follow().await?;
-    let first = stream.next().await?;
-    Ok((stream, first))
-}
-
-/// Why the stream of the sessions did not open, as the state reads it.
-fn sessions_refusal(error: &StreamError) -> Refusal {
+/// Why the stream of a live state did not open, as the state reads it.
+fn state_refusal(error: &StreamError) -> Refusal {
     match error {
         StreamError::Unreachable | StreamError::Unanswered | StreamError::Stopped => {
             Refusal::Unreachable

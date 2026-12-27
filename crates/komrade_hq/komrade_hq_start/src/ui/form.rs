@@ -3,6 +3,7 @@
 use gpui::{Div, ElementId, Entity, FontWeight, SharedString, Stateful, div, prelude::*, px};
 use gpui_component::input::{Input, InputState};
 use gpui_component::tooltip::Tooltip;
+use komrade_hq_theme::bits::letter_mark;
 use komrade_hq_theme::{Icon, Theme};
 
 use super::{Run, StartPane, menu, runs};
@@ -141,7 +142,7 @@ fn project(form: &FormView, theme: &Theme, run: &Run) -> impl IntoElement + use<
         .flat_map(char::to_uppercase)
         .collect();
     opens("project", MenuOf::Project, is_here, theme, run)
-        .child(menu::mark(letter, theme))
+        .child(letter_mark(letter, theme))
         .child(div().truncate().child(form.project.clone()))
         .child(chevron(theme))
 }

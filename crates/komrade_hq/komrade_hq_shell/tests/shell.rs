@@ -22,12 +22,12 @@ fn live() -> Shell {
 }
 
 #[test]
-fn a_window_that_opens_follows_the_inbox_and_the_sessions_and_heard_nothing_yet() {
+fn a_window_that_opens_follows_the_inbox_the_sessions_and_the_fleet_and_heard_nothing_yet() {
     let mut shell = Shell::new();
 
     let effects = shell.handle(ShellInput::WindowOpened, morning());
 
-    let streams = [Stream::Inbox, Stream::Sessions];
+    let streams = [Stream::Inbox, Stream::Sessions, Stream::Fleet];
     assert_eq!(effects, streams.map(ShellEffect::Follow));
     assert_eq!(shell.connection(&Stream::Inbox), Connection::Connecting);
     assert_eq!(shell.heard_at(&Stream::Inbox), None);
@@ -60,6 +60,42 @@ fn the_stream_of_the_sessions_stands_by_itself_and_is_followed_again_when_it_end
     let ended = shell.handle(ShellInput::Ended(Stream::Sessions), noon());
     assert_eq!(ended, [ShellEffect::Follow(Stream::Sessions)]);
     assert_eq!(shell.connection(&Stream::Sessions), Connection::Connecting);
+}
+
+#[test]
+fn the_list_of_the_factories_has_the_keys_until_it_closes() {
+    let toggle = || ShellInput::Command(ShellCommand::ToggleFactories);
+    let mut shell = live();
+    shell.handle(toggle(), morning());
+    assert_eq!(shell.over(), &Over::Factories);
+    assert_eq!(shell.focus(), Focus::Menu);
+    assert_eq!(shell.command_for("\\"), None);
+    assert_eq!(
+        shell.command_for("escape"),
+        Some(ShellCommand::ToggleFactories)
+    );
+
+    shell.handle(toggle(), morning());
+    assert_eq!(shell.over(), &Over::Nothing);
+    assert_eq!(shell.focus(), Focus::Commands);
+
+    shell.handle(toggle(), morning());
+    shell.handle(ShellInput::FactoriesClosed, morning());
+    assert_eq!(shell.over(), &Over::Nothing);
+
+    shell.handle(ShellInput::DialogOpened, morning());
+    shell.handle(ShellInput::FactoriesClosed, morning());
+    assert_eq!(shell.over(), &Over::Dialog, "it closes itself alone");
+}
+
+#[test]
+fn the_stream_of_the_fleet_is_followed_again_when_it_ends() {
+    let mut shell = live();
+    shell.handle(ShellInput::Heard(Stream::Fleet), noon());
+    let ended = shell.handle(ShellInput::Ended(Stream::Fleet), noon());
+    assert_eq!(ended, [ShellEffect::Follow(Stream::Fleet)]);
+    assert_eq!(shell.connection(&Stream::Fleet), Connection::Connecting);
+    assert_eq!(shell.connection(&Stream::Inbox), Connection::Live);
 }
 
 #[test]

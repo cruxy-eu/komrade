@@ -79,6 +79,27 @@ impl ChangedIn {
     }
 }
 
+/// Which projects the list is about.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Within {
+    /// Every one, and what is in no project.
+    #[default]
+    Everything,
+    /// These alone. What is in no project is not listed.
+    Projects(BTreeSet<ProjectName>),
+}
+
+impl Within {
+    pub(crate) fn has(&self, group: &Group) -> bool {
+        match self {
+            Self::Everything => true,
+            Self::Projects(projects) => {
+                project_of(&group.id).is_some_and(|it| projects.contains(&it))
+            }
+        }
+    }
+}
+
 /// The lines of Display options: settings of the app, which it keeps from one run to the next.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DisplayOptions {
@@ -250,6 +271,7 @@ pub(crate) fn has_words(
 /// What decides which items are listed.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Listing<'a> {
+    pub(crate) within: &'a Within,
     pub(crate) filter: Filter,
     pub(crate) show: Show,
     pub(crate) changed_in: ChangedIn,
@@ -340,7 +362,7 @@ pub(crate) fn arranged<'a>(inbox: &'a Inbox, listing: Listing<'_>) -> Arranged<'
         need_me: 0,
         all: 0,
     };
-    for group in &inbox.groups {
+    for group in inbox.groups.iter().filter(|it| listing.within.has(it)) {
         let mut items: Vec<&Row> = Vec::new();
         for item in &group.rows {
             let Some(kept) = listing.keeps(group, item) else {
@@ -372,6 +394,38 @@ pub(crate) fn arranged<'a>(inbox: &'a Inbox, listing: Listing<'_>) -> Arranged<'
     arranged
 }
 
+/// How many items need me, whatever the list is about: what `Inbox` says without a search.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Waiting {
+    /// All of them, also those in no project.
+    pub everywhere: usize,
+    /// Those of each project that has one.
+    pub in_projects: BTreeMap<ProjectName, usize>,
+}
+
+/// Counts what needs me in every project, with Display options as `listing` has them.
+pub(crate) fn waiting(inbox: &Inbox, listing: Listing<'_>) -> Waiting {
+    let listing = Listing {
+        words: &[],
+        ..listing
+    };
+    let mut waiting = Waiting::default();
+    for group in &inbox.groups {
+        let kept = group
+            .rows
+            .iter()
+            .filter_map(|item| listing.keeps(group, item));
+        let need_me = kept.filter(|it| it.in_time && it.needs_me).count();
+        waiting.everywhere += need_me;
+        if need_me > 0
+            && let Some(project) = project_of(&group.id)
+        {
+            waiting.in_projects.insert(project, need_me);
+        }
+    }
+    waiting
+}
+
 /// The order of two groups: the projects first, then the configured projects, then those of what is in neither, and
 /// each by its name, in which a number counts as one.
 pub(crate) fn by_name(one: &Group, other: &Group) -> Ordering {
@@ -395,13 +449,17 @@ pub struct HeadingId {
     pub path: Vec<String>,
 }
 
+/// The project that the group `id` is of, when it is one's. The daemon names the group of a project after it.
+pub(crate) fn project_of(id: &str) -> Option<ProjectName> {
+    ProjectName::new(id.strip_prefix("project:")?).ok()
+}
+
 /// The project that `heading` is of, and the folders of it that lead there, or none when it is of a configured project
-/// or of a repository. The daemon names the group of a project after it.
+/// or of a repository.
 pub(crate) fn place_of(heading: &HeadingId) -> Option<(ProjectName, Vec<FolderName>)> {
-    let project = heading.group.strip_prefix("project:")?;
     let folders = heading.path.iter().map(|name| FolderName::new(name));
     Some((
-        ProjectName::new(project).ok()?,
+        project_of(&heading.group)?,
         folders.collect::<Result<_, _>>().ok()?,
     ))
 }

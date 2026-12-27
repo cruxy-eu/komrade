@@ -11,7 +11,7 @@ use crate::adopting::Adoptions;
 use crate::apart::Apart;
 use crate::arrange::{
     self, Arranged, Attached, ChangedIn, DisplayOptions, Filter, Folding, HeadingId, Listing,
-    Section, Sessions, Show,
+    Section, Sessions, Show, Waiting,
 };
 use crate::state::{InboxState, LEFT_OUT, SelectedRow};
 use crate::tiles::{self, Tile, Under};
@@ -20,9 +20,6 @@ use crate::words;
 /// The list as the window shows it, and what it says of the selected row.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InboxView {
-    /// Where the selection is, from the list down: `Workspaces`, the title of its group, the folders it is in, and
-    /// what its tile is called.
-    pub crumbs: Vec<String>,
     /// The session of the selected row, which `T` opens.
     pub session: Option<SessionView>,
     /// How many repositories the selected tile has to go through. One that is the row of the one it has counts none.
@@ -31,6 +28,8 @@ pub struct InboxView {
     /// How many items need me, with the search and Display options as they are. `Inbox` lists them, and the selected
     /// one.
     pub need_me: usize,
+    /// How many need me in every project, also in those that the list is not about.
+    pub waiting: Waiting,
     /// How many items `All` lists, with the search and Display options as they are.
     pub all: usize,
     /// Display options, as they are now.
@@ -83,6 +82,8 @@ pub struct SearchView {
 pub enum Empty {
     /// The inbox has no row. Its sources say why.
     NoRows,
+    /// There are rows, and none in the projects that the list is about.
+    NothingHere,
     /// There are rows, and the search or Display options keep none.
     NoneKept,
     /// There are rows, and none of them needs me: `Inbox` lists the selected item, or nothing.
@@ -297,44 +298,42 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
     let (items_left_out, unread_left_out) = arranged.left_out;
     let groups = groups(inbox, &arranged, listing);
     let rows_in_the_inbox = arrange::every_row(inbox.inbox()).count();
-    let is_behind_a_line = |group: &Group| apart.count(&group.id) > 0;
-    let some_are_behind = apart.inbox.groups.iter().any(is_behind_a_line);
+    let within = inbox.within();
+    let mut listed_groups = apart.inbox.groups.iter().filter(|it| within.has(it));
+    let some_are_behind = listed_groups.any(|group| apart.count(&group.id) > 0);
+    let mut listed_groups = inbox.inbox().groups.iter().filter(|it| within.has(it));
+    let nothing_is_here = listed_groups.all(|group| group.rows.is_empty());
     // The search and Display options keep something, or a line would, and they leave out nothing that needs me.
     let nothing_needs_me = inbox.filter() == Filter::Inbox
         && arranged.need_me == 0
         && items_left_out == 0
-        && (arranged.all > 0 || some_are_behind);
+        && (arranged.all > 0 || some_are_behind || nothing_is_here);
     let empty = match rows_in_the_inbox {
         0 if groups.is_empty() => Some(Empty::NoRows),
         _ if nothing_needs_me && (groups.is_empty() || words.is_empty()) => {
             Some(Empty::NothingNeedsMe)
         }
+        _ if groups.is_empty() && nothing_is_here => Some(Empty::NothingHere),
         _ if groups.is_empty() => Some(Empty::NoneKept),
         _ => None,
     };
     let selected = inbox.selected().and_then(|selected| {
-        listed.iter().find_map(|(group, items)| {
-            items.iter().find_map(|item| {
-                tiles::of_item(item).into_iter().find_map(|tile| {
-                    let row = tile.opened(selected)?;
-                    Some(Selected {
-                        group,
-                        item,
-                        tile,
-                        row,
-                    })
-                })
+        let mut items = listed.iter().flat_map(|(_, items)| items);
+        items.find_map(|item| {
+            tiles::of_item(item).into_iter().find_map(|tile| {
+                let row = tile.opened(selected)?;
+                Some(Selected { tile, row })
             })
         })
     });
     let open = selected.as_ref().map(|it| &it.tile);
     let open = open.filter(|tile| !tiles::has_no_workspace(tile.row));
     let view = InboxView {
-        crumbs: crumbs(selected.as_ref()),
         session: selected.as_ref().and_then(session),
         repositories: selected.as_ref().map_or(0, |it| it.tile.repositories.len()),
         filter: inbox.filter(),
         need_me: arranged.need_me,
+        waiting: arrange::waiting(&apart.inbox, listing),
         all: arranged.all,
         display,
         open: open.map(|tile| RowId::new(&tile.row.id)),
@@ -403,7 +402,12 @@ pub(crate) fn groups(
         .collect();
     // A project with no tile to list is there for its line, and one that holds nothing at all so that I can start there.
     let shows_all = listing.filter == Filter::All && listing.words.is_empty();
-    for group in &apart.inbox.groups {
+    for group in apart
+        .inbox
+        .groups
+        .iter()
+        .filter(|it| listing.within.has(it))
+    {
         let line = lines.remove(group.id.as_str());
         let holds_nothing = group.rows.is_empty() && apart.count(&group.id) == 0;
         if line.is_some() || (shows_all && holds_nothing) {
@@ -509,21 +513,11 @@ pub(crate) fn group_of_the_key(groups: &[GroupView]) -> Option<&GroupView> {
         .or_else(|| with_a_line.next())
 }
 
-/// The selected row, and where it is.
+/// The selected row, and its tile.
 struct Selected<'a> {
-    group: &'a Group,
-    /// The item it is, or is under.
-    item: &'a Row,
     tile: Tile<'a>,
     /// What the tile is at: itself, or one of its repositories.
     row: &'a Row,
-}
-
-fn crumbs(selected: Option<&Selected<'_>>) -> Vec<String> {
-    let place = selected.map(|it| tiles::place_of(it.group, it.item, &it.tile));
-    std::iter::once("Workspaces".to_owned())
-        .chain(place.unwrap_or_default())
-        .collect()
 }
 
 fn group_view(group: &Group, items: &[&Row], listing: Listing<'_>) -> GroupView {

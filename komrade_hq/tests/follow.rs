@@ -918,7 +918,7 @@ fn first_snapshot<S>(state: S) -> Snapshot<S> {
     }
 }
 
-/// A fleet of one machine with the project `gadgets`.
+/// A fleet of one machine with the project `gadgets`, and a second factory that has none.
 struct OneProject(Publisher<DirectoryChange>);
 
 impl FeatureServer for OneProject {
@@ -938,14 +938,15 @@ impl FeatureServer for OneProject {
             codes: BTreeMap::new(),
             directory: Some("/work/gadgets".into()),
         };
+        let factory = |name: &str| Factory {
+            name: name.parse().unwrap(),
+            aliases: Vec::new(),
+            hub: "here".parse().unwrap(),
+        };
         Ok(first_snapshot(Directory {
             this_machine: "here".parse().unwrap(),
             machines: Vec::new(),
-            factories: vec![Factory {
-                name: "acme".parse().unwrap(),
-                aliases: Vec::new(),
-                hub: "here".parse().unwrap(),
-            }],
+            factories: vec![factory("acme"), factory("workshop")],
             projects: vec![project],
             mesh: Mesh::Local,
         }))
@@ -1088,5 +1089,25 @@ async fn a_workspace_is_made_once_and_a_session_that_does_not_start_in_it_is_sai
     let start = asked.recv().await.expect("a workspace is asked for");
     assert_eq!(start.name, Some("login".parse().unwrap()));
     assert!(asked.try_recv().is_err(), "it is asked for once");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn the_switch_of_factories_follows_the_fleet() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let changes = Publisher::new();
+    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    plane.mount(OneProject(changes.clone())).unwrap();
+    let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
+    let mut app = App::open(&socket);
+
+    let view = app.until(|view| view.switch.is_some()).await;
+    let lines = view.switch.map(|it| it.lines.len());
+    assert_eq!(lines, Some(3), "all of them, and each");
+
+    let name = "workshop".parse().unwrap();
+    changes.publish(Revision::new(2), DirectoryChange::FactoryRemoved { name });
+    app.until(|view| view.switch.is_none()).await;
     server.stop().await;
 }

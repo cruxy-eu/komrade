@@ -27,6 +27,8 @@ pub enum Stream {
     Inbox,
     /// The sessions of the machine.
     Sessions,
+    /// The factories of the fleet and their projects.
+    Fleet,
     /// A change that the window looks at: one that the open workspace names. A workspace of several repositories names
     /// several. Each is followed for as long as the window looks at it.
     Change(ChangeRef),
@@ -93,6 +95,8 @@ pub enum ShellCommand {
     ToggleKeys,
     /// Hide the list at the left, or show it.
     ToggleList,
+    /// Open the list of the factories that drops from their switch, or close it.
+    ToggleFactories,
     /// Do something with a toast that is shown.
     Toast { id: ToastId, command: ToastCommand },
 }
@@ -113,6 +117,8 @@ pub enum Over {
     Palette(Palette),
     /// The list of every key.
     Keys,
+    /// The list of the factories.
+    Factories,
     /// A dialog, which its feature holds and draws.
     Dialog,
 }
@@ -212,6 +218,8 @@ pub enum ShellInput {
     DialogOpened,
     /// The dialog closed.
     DialogClosed,
+    /// The list of the factories has nothing more to do: I chose one, or there is no switch any more.
+    FactoriesClosed,
     /// Open the palette on `page`, with `query` typed in it.
     Open { page: Page, query: String },
     /// The window looks at these changes now, or at none: the selection came to a workspace that names them, or left it.
@@ -257,6 +265,7 @@ pub struct Shell {
     first_key: Option<FirstKey>,
     inbox: Followed,
     sessions: Followed,
+    fleet: Followed,
     /// The changes that the window looks at, and how the stream of each stands.
     looking: Vec<(ChangeRef, Followed)>,
     /// The head that the streams are followed with.
@@ -297,6 +306,7 @@ impl Shell {
             first_key: None,
             inbox: OPENING,
             sessions: OPENING,
+            fleet: OPENING,
             looking: Vec::new(),
             counting: UnreadCounts::default(),
             refresh_asked: None,
@@ -353,9 +363,16 @@ impl Shell {
                 Vec::new()
             }
             ShellInput::Command(ShellCommand::ToggleKeys) => {
-                match self.over {
-                    Over::Keys => self.close(),
-                    Over::Nothing | Over::Palette(_) | Over::Dialog => self.open(Over::Keys),
+                self.toggle(Over::Keys);
+                Vec::new()
+            }
+            ShellInput::Command(ShellCommand::ToggleFactories) => {
+                self.toggle(Over::Factories);
+                Vec::new()
+            }
+            ShellInput::FactoriesClosed => {
+                if self.over == Over::Factories {
+                    self.close();
                 }
                 Vec::new()
             }
@@ -373,6 +390,7 @@ impl Shell {
             ShellInput::WindowOpened => vec![
                 ShellEffect::Follow(Stream::Inbox),
                 ShellEffect::Follow(Stream::Sessions),
+                ShellEffect::Follow(Stream::Fleet),
             ],
             ShellInput::WindowActivated | ShellInput::Command(ShellCommand::Refresh) => {
                 self.refresh(now)
@@ -410,6 +428,10 @@ impl Shell {
                 self.sessions.connection = Connection::Connecting;
                 vec![ShellEffect::Follow(Stream::Sessions)]
             }
+            ShellInput::Ended(Stream::Fleet) => {
+                self.fleet.connection = Connection::Connecting;
+                vec![ShellEffect::Follow(Stream::Fleet)]
+            }
             ShellInput::Ended(stream @ Stream::Change(_)) => {
                 // A stream that ended while the window looks at its change is opened again.
                 // One that ended because the window looks elsewhere is the one of another change.
@@ -427,7 +449,9 @@ impl Shell {
                 match self.over {
                     Over::Nothing => self.focus = focus,
                     // What is open keeps them until it closes.
-                    Over::Palette(_) | Over::Keys | Over::Dialog => self.beneath = focus,
+                    Over::Palette(_) | Over::Keys | Over::Factories | Over::Dialog => {
+                        self.beneath = focus;
+                    }
                 }
                 Vec::new()
             }
@@ -469,6 +493,15 @@ impl Shell {
         }
         self.over = over;
         self.focus = Focus::Menu;
+    }
+
+    /// Closes `over` when it is open, and opens it otherwise.
+    fn toggle(&mut self, over: Over) {
+        if self.over == over {
+            self.close();
+        } else {
+            self.open(over);
+        }
     }
 
     /// Closes what is open, and gives the keys back to where they were.
@@ -586,15 +619,16 @@ impl Shell {
         })
     }
 
-    /// The command that `key` runs that no feature has: in the list of every key, the ones that close it, and those of
-    /// [`COMMANDS`] elsewhere.
+    /// The command that `key` runs that no feature has: in the list of every key and in the one of the factories, the
+    /// ones that close it, and those of [`COMMANDS`] elsewhere.
     pub fn command_for(&self, key: &str) -> Option<ShellCommand> {
         let named = |focus| command_for(COMMANDS, key, focus);
         match &self.over {
             Over::Nothing => named(self.focus),
             Over::Palette(_) | Over::Dialog => None,
             Over::Keys if key == "escape" => Some(ShellCommand::ToggleKeys),
-            Over::Keys => named(Focus::Commands).filter(|command| {
+            Over::Factories if key == "escape" => Some(ShellCommand::ToggleFactories),
+            Over::Keys | Over::Factories => named(Focus::Commands).filter(|command| {
                 matches!(command, ShellCommand::ToggleKeys | ShellCommand::Open(_))
             }),
         }
@@ -639,6 +673,7 @@ impl Shell {
         match stream {
             Stream::Inbox => Some(&self.inbox),
             Stream::Sessions => Some(&self.sessions),
+            Stream::Fleet => Some(&self.fleet),
             Stream::Change(change) => {
                 let mut looking = self.looking.iter();
                 looking.find(|(it, _)| it == change).map(|(_, it)| it)
@@ -650,6 +685,7 @@ impl Shell {
         match stream {
             Stream::Inbox => Some(&mut self.inbox),
             Stream::Sessions => Some(&mut self.sessions),
+            Stream::Fleet => Some(&mut self.fleet),
             Stream::Change(change) => {
                 let mut looking = self.looking.iter_mut();
                 looking.find(|(it, _)| it == change).map(|(_, it)| it)

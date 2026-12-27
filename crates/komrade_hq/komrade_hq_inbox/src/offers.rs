@@ -7,7 +7,7 @@ use komrade_hq_shell::{Mark, Offer, Page, RowId, Symbol, Then, UnreadCounts};
 use komrade_review_api::{Group, PullRequest, Row};
 
 use crate::apart::Worktree;
-use crate::arrange::{self, Attached, ChangedIn, Filter, Listing, Show};
+use crate::arrange::{self, Attached, ChangedIn, Filter, Listing, Show, Within};
 use crate::state::{InboxCommand, InboxState};
 use crate::tiles::{self, Tile};
 use crate::view::{self, ChecksMark};
@@ -44,6 +44,7 @@ pub(crate) fn offers(inbox: &InboxState, page: &Page) -> Vec<Offer<InboxCommand>
 /// Every workspace, session and pull request, whatever the list leaves out: each goes to its tile.
 fn places(inbox: &InboxState) -> Vec<Offer<InboxCommand>> {
     let listing = Listing {
+        within: &Within::Everything,
         filter: Filter::All,
         show: Show::Everything,
         changed_in: ChangedIn::AnyTime,

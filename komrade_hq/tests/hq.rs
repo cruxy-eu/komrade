@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
+use komrade_hq::factories::FactoriesCommand;
 use komrade_hq::hq::{Command, Effect, Event, Hq, Input, Pressed, Routed, fixtures, route};
 use komrade_hq::recent::RecentlyOpened;
 use komrade_hq_change::{
@@ -276,7 +277,7 @@ fn option_f_hides_and_shows_the_files_and_command_1_does_nothing() {
 }
 
 #[test]
-fn a_window_that_opens_follows_review_and_the_sessions_and_refreshes_when_it_comes_to_the_front_while_live()
+fn a_window_that_opens_follows_review_the_sessions_and_the_fleet_and_refreshes_when_it_comes_to_the_front_while_live()
  {
     let mut hq = Hq::new();
 
@@ -287,6 +288,7 @@ fn a_window_that_opens_follows_review_and_the_sessions_and_refreshes_when_it_com
                 unread: UnreadCounts::Pushed
             },
             Effect::FollowSessions,
+            Effect::FollowFleet,
         ]
     );
     assert_eq!(hq.handle(Input::WindowActivated, morning()), []);
@@ -1440,4 +1442,82 @@ fn what_the_next_dialog_starts_with_is_kept_once_a_workspace_is_made() {
         ),
         "{effects:?}"
     );
+}
+
+fn choose_factory(hq: &mut Hq, factory: Option<&str>) -> Vec<Effect> {
+    let factory = factory.map(|it| it.parse().unwrap());
+    let choose = Command::Factories(FactoriesCommand::Choose { factory });
+    hq.handle(Input::Command(choose), morning())
+}
+
+/// The names of the groups that are listed.
+fn groups(hq: &Hq) -> Vec<&str> {
+    let groups = hq.view().inbox.groups.iter();
+    groups.map(|group| group.id.as_str()).collect()
+}
+
+/// The factory that the list is about.
+fn factory(hq: &Hq) -> Option<String> {
+    let switch = hq.view().switch.expect("there are two factories");
+    switch.chosen.map(|it| it.to_string())
+}
+
+#[test]
+fn a_factory_that_i_choose_lists_its_projects_and_says_that_another_one_needs_me() {
+    let mut hq = over_the_fixtures();
+    assert_eq!(hq.view().switch, None, "the fleet said nothing yet");
+    hq.handle(Input::Fleet(fixtures::fleet()), morning());
+    assert_eq!(groups(&hq), ["project:gadgets", "project:platform"]);
+    let all = hq.view().inbox.need_me;
+    let switch = hq.view().switch.expect("there are two factories");
+    assert!(!switch.another_needs_me);
+    let need_me: Vec<usize> = switch.lines.iter().map(|it| it.need_me).collect();
+    assert_eq!(need_me[0], all);
+    assert_eq!(need_me[1] + need_me[2], all);
+
+    let toggle = Command::Shell(ShellCommand::ToggleFactories);
+    hq.handle(Input::Command(toggle), morning());
+    assert_eq!(hq.view().factories, Panel::Shown);
+    let effects = choose_factory(&mut hq, Some("workshop"));
+    assert_eq!(hq.view().factories, Panel::Hidden);
+    assert_eq!(hq.focus(), Focus::Commands);
+    assert_eq!(groups(&hq), ["project:platform"]);
+    assert_eq!(hq.view().inbox.need_me, need_me[2]);
+    assert!(hq.view().switch.is_some_and(|it| it.another_needs_me));
+    let reads = |effect: &Effect| matches!(effect, Effect::MarkRead { .. });
+    assert!(!effects.iter().any(reads), "a switch reads nothing");
+}
+
+#[test]
+fn opening_something_of_another_factory_in_the_palette_switches_there() {
+    let mut hq = over_the_fixtures();
+    hq.handle(Input::Fleet(fixtures::fleet()), morning());
+    choose_factory(&mut hq, Some("acme"));
+
+    press(&mut hq, "cmd-k");
+    typed(&mut hq, "factory:");
+    assert_eq!(
+        under(&hq, "Commands"),
+        ["Factory: all", "Factory: workshop"]
+    );
+    typed(&mut hq, "backup-resume");
+    assert_eq!(under(&hq, "Workspaces"), ["backup-resume"]);
+    press(&mut hq, "enter");
+
+    assert_eq!(factory(&hq).as_deref(), Some("workshop"));
+    assert_eq!(groups(&hq), ["project:platform"]);
+    let mut tiles = hq.view().inbox.groups.iter().flat_map(|it| it.tiles());
+    let selected = tiles.find(|tile| tile.selected);
+    assert_eq!(selected.map(|it| it.title.as_str()), Some("backup-resume"));
+}
+
+#[test]
+fn work_that_i_start_nowhere_starts_in_the_factory_that_the_list_is_about() {
+    let mut hq = Hq::new();
+    hq.handle(Input::Fleet(fixtures::fleet()), morning());
+    choose_factory(&mut hq, Some("workshop"));
+    let effects = press(&mut hq, "n");
+    let made_up = fixtures::MadeUp::default();
+    assert_eq!(answered(&mut hq, effects, made_up), []);
+    assert_eq!(dialog(&hq).project, "platform");
 }
