@@ -11,8 +11,7 @@ use crate::menu::MenuOf;
 use crate::preferences::FirstSession;
 use crate::state::Outcome;
 
-pub(crate) const NEW_FOLDER: &str = "new folder";
-pub(crate) const NO_FOLDER: &str = "No folder";
+pub(crate) const NEW_FOLDER: &str = "New folder";
 pub(crate) const DEFAULT_BRANCH: &str = "default branch";
 pub(crate) const NO_BRANCHES_YET: &str = "The branches are not known yet.";
 pub(crate) const NOTHING_FOUND: &str = "Nothing has these words.";
@@ -178,8 +177,7 @@ pub(crate) fn checked_out_in(repositories: &[Repository]) -> String {
 
 pub(crate) fn asks(menu: MenuOf) -> &'static str {
     match menu {
-        MenuOf::Project => "Search projects",
-        MenuOf::Folder => "Search or name a new one",
+        MenuOf::Project => "Search, or name a new folder",
         MenuOf::Base => "Search branches",
         MenuOf::Session => "Search",
     }

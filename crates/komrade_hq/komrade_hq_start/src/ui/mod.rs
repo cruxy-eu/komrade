@@ -129,12 +129,7 @@ impl StartPane {
             Field::Name => Some(&self.name),
             Field::Branch => Some(&self.branch),
             Field::Command => Some(&self.command),
-            Field::Project
-            | Field::Folder
-            | Field::Repository { .. }
-            | Field::Base
-            | Field::Session
-            | Field::Advanced => None,
+            Field::Project | Field::Base | Field::Session | Field::Advanced => None,
         }
     }
 
@@ -174,11 +169,9 @@ impl StartPane {
     /// Has the half of the dialog in sight that `field` is in.
     fn scroll_to(&self, field: Field) {
         match field {
-            Field::Project
-            | Field::Folder
-            | Field::Repository { .. }
-            | Field::Base
-            | Field::StartFrom => self.scrolled.set_offset(point(px(0.), px(0.))),
+            Field::Project | Field::Base | Field::StartFrom => {
+                self.scrolled.set_offset(point(px(0.), px(0.)))
+            }
             Field::Session | Field::Command | Field::Advanced | Field::Name | Field::Branch => {
                 self.scrolled.scroll_to_bottom();
             }

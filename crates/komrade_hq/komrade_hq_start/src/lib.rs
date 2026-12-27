@@ -35,11 +35,11 @@ pub mod ui;
 pub use keys::{KEYS, repeats};
 pub use menu::MenuOf;
 pub use places::{Places, ProjectPlace};
-pub use preferences::{FirstSession, SessionRuns, StartPreferences, WorkPlace};
+pub use preferences::{FirstSession, SessionRuns, StartPreferences};
 pub use state::{
     Field, NoAnswer, Outcome, Question, StartCommand, StartEvent, StartInput, StartState,
 };
 pub use view::{
     AdvancedView, BaseView, ButtonView, CommandView, FormView, HalfWayView, MadeView, MenuLine,
-    MenuView, NoProjectView, RepositoryView, ResultLine, ResultsView, StartView, Symbol,
+    MenuView, NoProjectView, ResultLine, ResultsView, StartView, Symbol,
 };

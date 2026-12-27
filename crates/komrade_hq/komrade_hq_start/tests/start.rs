@@ -3,8 +3,8 @@
 use komrade_hq_start::fixtures::{self, Creating};
 use komrade_hq_start::{
     BaseView, ButtonView, Field, FirstSession, FormView, MenuOf, NoAnswer, Outcome, Places,
-    ProjectPlace, Question, SessionRuns, StartCommand, StartEvent, StartInput, StartPreferences,
-    StartState, StartView, repeats,
+    ProjectPlace, Question, SessionRuns, StartCommand, StartEvent, StartInput, StartState,
+    StartView, Symbol, repeats,
 };
 use komrade_kernel::{BranchName, FolderName, ProjectName, WorkspaceAddress};
 use komrade_sessions_api::CommandLine;
@@ -124,22 +124,29 @@ impl Window {
         self.take(StartInput::Ended { question, outcome });
     }
 
-    /// The repositories in the dialog, `-` before one that is left out.
-    fn repositories(&self) -> Vec<String> {
-        let all = self.form().repositories.iter();
-        all.map(|it| match it.is_taken {
-            true => it.name.clone(),
-            false => format!("-{}", it.name),
-        })
-        .collect()
-    }
-
     fn choose_session(&mut self, label: &str) {
         self.run(StartCommand::ToggleMenu {
             of: MenuOf::Session,
         });
         let at = self.lines().iter().position(|it| *it == label);
         let at = at.expect("it is offered");
+        self.run(StartCommand::ChooseLine { at });
+    }
+
+    /// Opens the list of the projects, with `query` in its search.
+    fn look_for(&mut self, query: &str) {
+        self.run(StartCommand::ToggleMenu {
+            of: MenuOf::Project,
+        });
+        let query = query.to_owned();
+        self.run(StartCommand::Search { query });
+    }
+
+    /// Chooses the project, or the folder of one, whose path is `path`.
+    fn choose(&mut self, path: &str) {
+        self.look_for("");
+        let at = self.lines().iter().position(|it| *it == path);
+        let at = at.expect("it is listed");
         self.run(StartCommand::ChooseLine { at });
     }
 
@@ -170,8 +177,7 @@ fn it_opens_at_my_place_and_says_what_it_will_make_before_i_create() {
     let mut window = Window::in_0_19();
     assert_eq!(window.said(), [StartEvent::Opened]);
     let form = window.form();
-    assert_eq!(form.project, "platform");
-    assert_eq!(form.folder.as_deref(), Some("0.19"));
+    assert_eq!(form.project, "platform/0.19");
     assert_eq!(form.base, BaseView::Chosen("release/0.19".to_owned()));
     assert_eq!(form.field, Field::StartFrom);
     assert_eq!(form.makes, None);
@@ -756,7 +762,6 @@ fn at_a_project_that_is_gone_it_opens_at_the_first_one() {
     let mut window = Window::default();
     window.open(Some("sprockets"), &["0.19"]);
     assert_eq!(window.form().project, "gadgets");
-    assert_eq!(window.form().folder, None);
 }
 
 #[test]
@@ -774,11 +779,9 @@ fn another_folder_starts_from_its_own_branch_and_keeps_what_i_typed() {
         BaseView::Chosen("fix/retry-timeout".to_owned())
     );
 
-    window.run(StartCommand::ToggleMenu { of: MenuOf::Folder });
-    assert_eq!(window.lines(), ["No folder", "0.19", "0.20", "0.20/fixes"]);
-    window.run(StartCommand::ChooseLine { at: 2 });
+    window.choose("platform/0.20");
     let form = window.form();
-    assert_eq!(form.folder.as_deref(), Some("0.20"));
+    assert_eq!(form.project, "platform/0.20");
     assert_eq!(form.base, BaseView::Chosen("default branch".to_owned()));
     assert_eq!(form.input, "login");
     let makes = form.makes.as_ref().expect("a workspace to make");
@@ -786,151 +789,190 @@ fn another_folder_starts_from_its_own_branch_and_keeps_what_i_typed() {
 }
 
 #[test]
-fn a_folder_that_is_not_there_is_made_by_typing_its_name() {
+fn the_list_has_every_project_with_its_folders_below_it_each_as_its_whole_path() {
     let mut window = Window::in_0_19();
-    window.run(StartCommand::ToggleMenu { of: MenuOf::Folder });
-    window.run(StartCommand::Search {
-        query: "0.21".to_owned(),
-    });
-    assert_eq!(window.lines(), ["0.21"]);
+    window.look_for("");
+    let menu = window.form().menu.as_ref().expect("the list is open");
+    assert_eq!(menu.asks, "Search, or name a new folder");
+    let lines: Vec<_> = menu
+        .lines
+        .iter()
+        .map(|it| (it.label.as_str(), it.symbol, it.is_chosen))
+        .collect();
+    let folder = Some(Symbol::Folder);
+    assert_eq!(
+        lines,
+        [
+            ("gadgets", None, false),
+            ("platform", None, false),
+            ("platform/0.19", folder, true),
+            ("platform/0.20", folder, false),
+            ("platform/0.20/fixes", folder, false),
+        ]
+    );
+}
+
+#[test]
+fn a_project_alone_means_no_folder() {
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "login");
+    window.choose("platform");
+    assert_eq!(window.form().project, "platform");
+    assert_eq!(
+        window.form().base,
+        BaseView::Chosen("default branch".to_owned())
+    );
+    let (_, start, _) = window.create();
+    assert_eq!(start.folders, Vec::<FolderName>::new());
+}
+
+/// The lines under "New folder" for `query`.
+fn new_folders(window: &mut Window, query: &str) -> Vec<String> {
+    window.look_for(query);
+    let menu = window.form().menu.as_ref().expect("the list is open");
+    let new = menu
+        .lines
+        .iter()
+        .skip_while(|it| it.heading.as_deref() != Some("New folder"))
+        .map(|it| it.label.clone())
+        .collect();
+    window.press("escape");
+    new
+}
+
+#[test]
+fn a_folder_that_is_not_there_is_made_by_typing_its_name() {
+    let mut window = Window::default();
+    window.open(Some("gadgets"), &[]);
+    assert_eq!(new_folders(&mut window, "0.21"), ["gadgets/0.21"]);
+    assert_eq!(new_folders(&mut window, "platform/0.21"), ["platform/0.21"]);
+    assert_eq!(
+        new_folders(&mut window, " my ideas/ "),
+        ["gadgets/my-ideas"]
+    );
+    assert_eq!(new_folders(&mut window, "0.20"), ["gadgets/0.20"]);
+    assert_eq!(
+        new_folders(&mut window, "platform/0.20"),
+        [""; 0],
+        "it is there"
+    );
+    assert_eq!(
+        new_folders(&mut window, "plat"),
+        [""; 0],
+        "it may become a project"
+    );
+    assert_eq!(
+        new_folders(&mut window, "acm"),
+        [""; 0],
+        "it may become a factory"
+    );
+    assert_eq!(new_folders(&mut window, "platform/"), [""; 0]);
+
+    window.look_for("platform/0.21");
+    assert_eq!(window.lines(), ["platform/0.21"]);
     window.press("enter");
-    assert_eq!(window.form().folder.as_deref(), Some("0.21"));
+    assert_eq!(window.form().project, "platform/0.21");
     assert_eq!(window.form().field, Field::StartFrom);
+    window.type_in(Field::StartFrom, "login");
+    let (_, start, _) = window.create();
+    assert_eq!(start.project, project("platform"));
+    assert_eq!(start.folders, [folder("0.21")]);
+}
+
+#[test]
+fn a_folder_that_can_not_be_made_says_why() {
+    let mut window = Window::in_0_19();
+    window.look_for("Ideas");
+    assert_eq!(window.lines(), [""; 0]);
+    let menu = window.form().menu.as_ref().expect("the list is open");
+    let note = menu.note.as_deref().expect("why there is none");
+    assert!(note.starts_with("a folder name starts with"), "{note}");
 }
 
 #[test]
 fn a_project_is_found_by_the_name_of_a_repository_of_it() {
     let mut window = Window::default();
     window.open(Some("gadgets"), &[]);
-    assert_eq!(window.repositories(), [""; 0], "there is one alone");
-    window.run(StartCommand::ToggleMenu {
-        of: MenuOf::Project,
-    });
-    window.run(StartCommand::Search {
-        query: "widg".to_owned(),
-    });
-    assert_eq!(window.lines(), ["platform"]);
+    window.look_for("widg");
+    assert_eq!(window.lines()[0], "platform");
     window.press("enter");
     assert_eq!(window.form().project, "platform");
-    assert_eq!(window.repositories(), ["gizmos", "widgets"]);
 }
 
-#[test]
-fn one_click_leaves_a_repository_out_and_the_last_one_stays() {
-    let mut window = Window::in_0_19();
-    window.type_in(Field::StartFrom, "login");
-    window.run(StartCommand::ToggleRepository { at: 0 });
-    assert_eq!(window.repositories(), ["-gizmos", "widgets"]);
-    assert_eq!(window.form().field, Field::StartFrom, "I go on typing");
-    let makes = window.form().makes.as_ref().expect("a workspace to make");
-    assert_eq!(makes.in_repositories, "new in widgets");
-
-    window.run(StartCommand::ToggleRepository { at: 1 });
-    assert_eq!(window.repositories(), ["-gizmos", "widgets"]);
-    assert!(window.form().repositories[1].is_last);
-
-    let (_, start, _) = window.create();
-    let repositories: Vec<&str> = start.repositories.iter().map(|it| it.name()).collect();
-    assert_eq!(repositories, ["widgets"]);
-}
-
-#[test]
-fn a_repository_is_left_out_with_the_keys_too_which_stay_there() {
-    let mut window = Window::in_0_19();
-    for _ in 0..2 {
-        window.press("shift-tab");
-    }
-    assert_eq!(window.form().field, Field::Repository { at: 1 });
-    window.press("enter");
-    assert_eq!(window.repositories(), ["gizmos", "-widgets"]);
-    assert_eq!(window.form().field, Field::Repository { at: 1 });
-    window.press("enter");
-    assert_eq!(window.repositories(), ["gizmos", "widgets"]);
-}
-
-#[test]
-fn a_branch_is_checked_out_only_in_a_repository_that_i_took() {
-    let mut window = Window::in_0_19();
-    window.run(StartCommand::ToggleRepository { at: 0 });
-    window.type_in(Field::StartFrom, "feat/live-tail");
-    let makes = window.form().makes.as_ref().expect("a workspace to make");
-    assert_eq!(
-        makes.in_repositories, "new in widgets",
-        "only gizmos has that branch"
-    );
-}
-
-/// Makes a workspace in the folder that the dialog is at, and closes the dialog.
-fn make(window: &mut Window, name: &str) {
-    window.type_in(Field::StartFrom, name);
-    window.create();
-    window.press("escape");
-}
-
-#[test]
-fn the_repositories_that_i_took_are_remembered_for_that_folder_once_i_made_one_there() {
-    let mut window = Window::in_0_19();
-    window.run(StartCommand::ToggleRepository { at: 0 });
-    window.press("escape");
-    window.open(Some("platform"), &["0.19"]);
-    assert_eq!(
-        window.repositories(),
-        ["gizmos", "widgets"],
-        "none was made"
-    );
-
-    window.run(StartCommand::ToggleRepository { at: 0 });
-    make(&mut window, "login");
-    let kept = window.start.preferences().clone();
-    let mut window = Window {
-        start: StartState::preferring(kept),
-        ..Window::default()
-    };
-    window.open(Some("platform"), &["0.19"]);
-    assert_eq!(window.repositories(), ["-gizmos", "widgets"]);
-
-    window.run(StartCommand::ToggleMenu { of: MenuOf::Folder });
-    window.run(StartCommand::ChooseLine { at: 2 });
-    assert_eq!(window.form().folder.as_deref(), Some("0.20"));
-    assert_eq!(window.repositories(), ["gizmos", "widgets"]);
-    window.run(StartCommand::ToggleMenu { of: MenuOf::Folder });
-    window.run(StartCommand::ChooseLine { at: 1 });
-    assert_eq!(window.repositories(), ["-gizmos", "widgets"]);
-
-    window.run(StartCommand::ToggleRepository { at: 0 });
-    make(&mut window, "logout");
-    assert_eq!(
-        *window.start.preferences(),
-        StartPreferences::default(),
-        "what the project takes by itself is no choice of mine"
-    );
-}
-
-#[test]
-fn it_starts_with_the_repositories_that_the_project_takes_by_itself() {
+/// The dialog in `folder` of `platform`, whose new workspaces take the repository `default` alone.
+fn taking_one_alone(folder: &str, default: &str) -> StartState {
     let mut start = StartState::default();
-    let opened = start.handle(StartInput::Open {
+    let mut inputs = vec![StartInput::Open {
         project: Some(project("platform")),
-        folders: Vec::new(),
-    });
-    let question = opened.iter().find_map(|event| match event {
-        StartEvent::PlacesAsked { question, .. } => Some(*question),
-        _ => None,
-    });
-    let mut places = fixtures::places();
-    for place in &mut places.projects {
-        place.default_repositories = place.repositories.iter().take(1).cloned().collect();
+        folders: vec![self::folder(folder)],
+    }];
+    while let Some(input) = inputs.pop() {
+        for event in start.handle(input) {
+            match event {
+                StartEvent::PlacesAsked { question, .. } => {
+                    let mut places = fixtures::places();
+                    for place in &mut places.projects {
+                        let all = place.repositories.iter();
+                        place.default_repositories =
+                            all.filter(|it| it.name() == default).cloned().collect();
+                    }
+                    inputs.push(StartInput::Places {
+                        question,
+                        answer: Ok(places),
+                    });
+                }
+                StartEvent::BranchesAsked { question, list, .. } => {
+                    let mut branches = fixtures::branches(&list);
+                    // The release was made in `gizmos` alone.
+                    for it in &mut branches.repositories {
+                        if it.repository.name() == "widgets" {
+                            it.branches.remove(&branch("release/0.19"));
+                        }
+                    }
+                    inputs.push(StartInput::Branches {
+                        question,
+                        answer: Ok(branches),
+                    });
+                }
+                _ => {}
+            }
+        }
     }
-    start.handle(StartInput::Places {
-        question: question.expect("it asks for the projects"),
-        answer: Ok(places),
-    });
-    let taken: Vec<bool> = form(&start)
-        .repositories
-        .iter()
-        .map(|it| it.is_taken)
-        .collect();
-    assert_eq!(taken, [true, false]);
+    start
+}
+
+#[test]
+fn it_starts_from_a_branch_that_a_repository_of_the_default_set_has() {
+    let with_the_release = taking_one_alone("0.19", "gizmos");
+    let without = taking_one_alone("0.19", "widgets");
+    let base = |start: &StartState| form(start).base.clone();
+    let chosen = |name: &str| BaseView::Chosen(name.to_owned());
+    assert_eq!(base(&with_the_release), chosen("release/0.19"));
+    assert_eq!(base(&without), chosen("default branch"));
+
+    let mut start = without;
+    start.handle(StartInput::Command(StartCommand::ToggleMenu {
+        of: MenuOf::Base,
+    }));
+    let menu = form(&start).menu.as_ref().expect("the list is open");
+    let listed: Vec<&str> = menu.lines.iter().map(|it| it.label.as_str()).collect();
+    assert_eq!(
+        listed,
+        [
+            "default branch",
+            "fix/retry-timeout",
+            "main",
+            "release/0.18"
+        ],
+        "those of `gizmos` are no start for `widgets`"
+    );
+}
+
+#[test]
+fn it_names_no_repository_when_it_asks_what_would_be_made() {
+    let mut start = without_proposals();
+    let (_, propose) = asked(&typed(&mut start, "login"));
+    assert_eq!(propose.repositories, []);
 }
 
 #[test]
@@ -1165,7 +1207,7 @@ fn a_dialog_that_i_close_goes_on_making_and_a_toast_says_only_what_went_wrong() 
 fn tab_goes_round_the_fields_and_escape_closes_the_list_before_the_dialog() {
     let mut window = Window::in_0_19();
     let mut fields = Vec::new();
-    for _ in 0..8 {
+    for _ in 0..5 {
         window.press("tab");
         fields.push(window.form().field);
     }
@@ -1175,9 +1217,6 @@ fn tab_goes_round_the_fields_and_escape_closes_the_list_before_the_dialog() {
             Field::Session,
             Field::Advanced,
             Field::Project,
-            Field::Folder,
-            Field::Repository { at: 0 },
-            Field::Repository { at: 1 },
             Field::Base,
             Field::StartFrom,
         ]

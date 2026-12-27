@@ -18,6 +18,33 @@ pub struct ProjectPlace {
     pub folders: BTreeSet<Vec<FolderName>>,
 }
 
+impl ProjectPlace {
+    /// The repositories that a new workspace takes.
+    pub(crate) fn default_set(&self) -> &[Repository] {
+        match self.default_repositories.as_slice() {
+            [] => &self.repositories,
+            default_set => default_set,
+        }
+    }
+}
+
+/// A folder of a project, or the project itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WorkPlace {
+    pub(crate) project: ProjectName,
+    /// Its names from the top, none for the project itself.
+    pub(crate) folders: Vec<FolderName>,
+}
+
+impl WorkPlace {
+    /// `platform/0.19`, or `platform` for the project itself.
+    pub(crate) fn path(&self) -> String {
+        let folders = self.folders.iter().map(FolderName::as_str);
+        let names: Vec<&str> = [self.project.as_str()].into_iter().chain(folders).collect();
+        names.join("/")
+    }
+}
+
 /// Every project, by name, and every factory that one can be made in.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Places {
@@ -62,15 +89,9 @@ fn collect(contents: &Contents, at: &mut Vec<FolderName>, folders: &mut BTreeSet
     }
 }
 
-/// The path of `folders`: `0.19` or `releases/0.19`.
-pub(crate) fn path(folders: &[FolderName]) -> String {
-    let names: Vec<&str> = folders.iter().map(FolderName::as_str).collect();
-    names.join("/")
-}
-
 /// The folders that `path` names, or why it names none.
 pub(crate) fn folders(path: &str) -> Result<Vec<FolderName>, String> {
-    let names = path.trim().trim_matches('/').split('/');
+    let names = path.split('/');
     names
         .map(|name| FolderName::new(name).map_err(|error| error.to_string()))
         .collect()

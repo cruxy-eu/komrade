@@ -4,17 +4,19 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use komrade_hq_shell::{Focus, Toast, bound_to};
-use komrade_kernel::{BranchName, FolderName, ProjectName, WorkspaceAddress, WorkspaceName};
+use komrade_kernel::{
+    BranchName, FolderName, ProjectName, Repository, WorkspaceAddress, WorkspaceName,
+};
 use komrade_sessions_api::{CommandLine, CommandLineError};
 use komrade_workspaces_api::{
-    BranchesToStartFrom, ListBranches, Placement, Proposal, ProposeWorkspace, StartOn,
-    StartWorkspace,
+    BranchesToStartFrom, ListBranches, Placement, Proposal, ProposeWorkspace, RepositoryBranches,
+    StartOn, StartWorkspace,
 };
 
 use crate::keys::KEYS;
 use crate::menu::{self, Choice, Menu, MenuOf};
-use crate::places::Places;
-use crate::preferences::{FirstSession, Repositories, SessionRuns, StartPreferences, WorkPlace};
+use crate::places::{Places, WorkPlace};
+use crate::preferences::{FirstSession, SessionRuns, StartPreferences};
 use crate::view::{self, StartView};
 use crate::words;
 
@@ -25,12 +27,8 @@ pub struct Question(u64);
 /// Where the keys are in the dialog, while no list is open over it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {
+    /// The project and the folder in it, as one path.
     Project,
-    Folder,
-    /// One of the repositories of the project, when it has several.
-    Repository {
-        at: usize,
-    },
     /// What the workspace starts from: a name, or a branch.
     StartFrom,
     Base,
@@ -48,15 +46,9 @@ impl Field {
     fn menu(self) -> Option<MenuOf> {
         match self {
             Self::Project => Some(MenuOf::Project),
-            Self::Folder => Some(MenuOf::Folder),
             Self::Base => Some(MenuOf::Base),
             Self::Session => Some(MenuOf::Session),
-            Self::Repository { .. }
-            | Self::StartFrom
-            | Self::Command
-            | Self::Advanced
-            | Self::Name
-            | Self::Branch => None,
+            Self::StartFrom | Self::Command | Self::Advanced | Self::Name | Self::Branch => None,
         }
     }
 }
@@ -66,7 +58,6 @@ impl MenuOf {
     fn field(self) -> Field {
         match self {
             Self::Project => Field::Project,
-            Self::Folder => Field::Folder,
             Self::Base => Field::Base,
             Self::Session => Field::Session,
         }
@@ -111,10 +102,6 @@ pub enum StartCommand {
     },
     /// Make this one of what my words were read as.
     ChooseProposal {
-        at: usize,
-    },
-    /// Take this repository of the project, or leave it out.
-    ToggleRepository {
         at: usize,
     },
     ToggleAdvanced,
@@ -273,9 +260,9 @@ pub(crate) enum BaseChoice {
 /// What I filled in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Form {
-    pub(crate) project: ProjectName,
-    pub(crate) folders: Vec<FolderName>,
-    pub(crate) repositories: Repositories,
+    pub(crate) place: WorkPlace,
+    /// The repositories that a new name takes in that project, empty while they are not known.
+    default_set: Vec<Repository>,
     pub(crate) input: String,
     pub(crate) name: String,
     pub(crate) branch: String,
@@ -290,11 +277,9 @@ pub(crate) struct Form {
 
 impl Form {
     fn at(place: WorkPlace, preferences: &StartPreferences) -> Self {
-        let chosen = preferences.repositories.get(&place).cloned();
         Self {
-            project: place.project,
-            folders: place.folders,
-            repositories: Repositories::chosen_before(chosen),
+            place,
+            default_set: Vec::new(),
             input: String::new(),
             name: String::new(),
             branch: String::new(),
@@ -305,11 +290,10 @@ impl Form {
         }
     }
 
-    fn place(&self) -> WorkPlace {
-        WorkPlace {
-            project: self.project.clone(),
-            folders: self.folders.clone(),
-        }
+    /// The branches of each repository that a new name takes, as far as they are known.
+    pub(crate) fn branches_of_the_default_set(&self) -> impl Iterator<Item = &RepositoryBranches> {
+        let known = self.branches.iter().flat_map(|it| &it.repositories);
+        known.filter(|it| self.default_set.is_empty() || self.default_set.contains(&it.repository))
     }
 
     /// What the first session runs, or none when nobody starts.
@@ -328,7 +312,12 @@ impl Form {
         match &self.chosen_base {
             Some(BaseChoice::Branch(branch)) => Some(branch.clone()),
             Some(BaseChoice::Default) => None,
-            None => self.branches.as_ref()?.base.clone(),
+            None => {
+                let base = self.branches.as_ref()?.base.as_ref()?;
+                let mut all = self.branches_of_the_default_set();
+                all.any(|it| it.branches.contains(base))
+                    .then(|| base.clone())
+            }
         }
     }
 
@@ -353,12 +342,13 @@ impl Form {
             return Ok(None);
         }
         Ok(Some(ProposeWorkspace {
-            project: self.project.clone(),
-            folders: self.folders.clone(),
+            project: self.place.project.clone(),
+            folders: self.place.folders.clone(),
             input: self.input.trim().to_owned(),
             name,
             branch,
-            repositories: self.repositories.taken().into_iter().collect(),
+            // The daemon knows which ones a new name takes, and which ones have a branch that is there.
+            repositories: Vec::new(),
             base: self.base(),
         }))
     }
@@ -449,14 +439,17 @@ impl Dialog {
     }
 
     fn fields(&self) -> Vec<Field> {
-        let form = self.form.as_ref();
-        let repositories = form.map_or(0, |it| it.repositories.all().len());
-        let mut fields = vec![Field::Project, Field::Folder];
-        if repositories > 1 {
-            fields.extend((0..repositories).map(|at| Field::Repository { at }));
-        }
-        fields.extend([Field::Base, Field::StartFrom, Field::Session]);
-        if form.is_some_and(|it| it.session == FirstSession::Command) {
+        let mut fields = vec![
+            Field::Project,
+            Field::Base,
+            Field::StartFrom,
+            Field::Session,
+        ];
+        if self
+            .form
+            .as_ref()
+            .is_some_and(|it| it.session == FirstSession::Command)
+        {
             fields.push(Field::Command);
         }
         fields.push(Field::Advanced);
@@ -624,9 +617,9 @@ impl StartState {
             return;
         }
         if let Some(form) = &mut dialog.form
-            && let Some(project) = places.project(&form.project)
+            && let Some(project) = places.project(&form.place.project)
         {
-            form.repositories.know(project.clone());
+            form.default_set = project.default_set().to_vec();
             return;
         }
         dialog.form = places.projects.first().map(|project| {
@@ -639,7 +632,7 @@ impl StartState {
                 folders: Vec::new(),
             };
             let mut form = Form::at(place, &self.preferences);
-            form.repositories.know(project.clone());
+            form.default_set = project.default_set().to_vec();
             match before {
                 Some(before) => Form {
                     input: before.input,
@@ -728,8 +721,8 @@ impl StartState {
             events.push(StartEvent::BranchesAsked {
                 question,
                 list: ListBranches {
-                    project: form.project.clone(),
-                    folders: form.folders.clone(),
+                    project: form.place.project.clone(),
+                    folders: form.place.folders.clone(),
                 },
                 after,
             });
@@ -826,7 +819,6 @@ impl StartState {
                     self.choose_line(at);
                 }
                 (None, Field::Advanced) => self.toggle_advanced(),
-                (None, Field::Repository { at }) => self.toggle_repository(at),
                 (None, field) => self.open_menu_of(field),
             },
             StartCommand::ChooseLine { at } => self.choose_line(at),
@@ -871,27 +863,12 @@ impl StartState {
                     }
                 }
             }
-            StartCommand::ToggleRepository { at } => {
-                // After a click I go on where I type.
-                dialog.menu = None;
-                dialog.field = Field::StartFrom;
-                self.toggle_repository(at);
-            }
             StartCommand::ToggleAdvanced => self.toggle_advanced(),
             StartCommand::Leave
             | StartCommand::Close
             | StartCommand::Create
             | StartCommand::OpenWorkspace
             | StartCommand::CopyCommand => {}
-        }
-    }
-
-    fn toggle_repository(&mut self, at: usize) {
-        if let Some(dialog) = &mut self.dialog
-            && let Some(form) = &mut dialog.form
-        {
-            form.repositories.toggle(at);
-            dialog.problem = None;
         }
     }
 
@@ -993,15 +970,17 @@ impl StartState {
         // After a choice I go on where I type.
         dialog.menu = None;
         dialog.field = Field::StartFrom;
-        let place = form.place();
         match line.choice {
-            Choice::Project(project) => {
-                if project != form.project {
-                    form.folders.clear();
-                    form.project = project;
-                }
+            Choice::Place(place) if place == form.place => {}
+            Choice::Place(place) => {
+                let project = places.project(&place.project);
+                form.default_set = project.map_or_else(Vec::new, |it| it.default_set().to_vec());
+                form.place = place;
+                // Another place has other branches, and may start from another one.
+                form.chosen_base = None;
+                form.branches = None;
+                dialog.forget_the_branches();
             }
-            Choice::Folder(folders) => form.folders = folders,
             Choice::Base(base) => form.chosen_base = Some(base),
             Choice::Session(session) => {
                 form.session = session;
@@ -1009,18 +988,6 @@ impl StartState {
                     dialog.field = Field::Command;
                 }
             }
-        }
-        let chosen = form.place();
-        if place != chosen {
-            let preferred = self.preferences.repositories.get(&chosen).cloned();
-            form.repositories = Repositories::chosen_before(preferred);
-            if let Some(project) = places.project(&chosen.project) {
-                form.repositories.know(project.clone());
-            }
-            // Another place has other branches, and may start from another one.
-            form.chosen_base = None;
-            form.branches = None;
-            dialog.forget_the_branches();
         }
     }
 
@@ -1154,10 +1121,6 @@ impl StartState {
         if let Ok(Some(SessionRuns::Command { command })) = form.runs() {
             preferences.command = command.to_string();
         }
-        match form.repositories.preferred() {
-            Some(taken) => preferences.repositories.insert(form.place(), taken),
-            None => preferences.repositories.remove(&form.place()),
-        };
         if preferences != self.preferences {
             self.preferences = preferences;
             events.push(StartEvent::PreferencesChanged);

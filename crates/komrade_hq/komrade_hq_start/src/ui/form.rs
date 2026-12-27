@@ -8,8 +8,8 @@ use super::{Run, StartPane, menu, runs};
 use crate::menu::MenuOf;
 use crate::state::{Field, StartCommand};
 use crate::view::{
-    AdvancedView, BaseView, ButtonView, CommandView, FormView, HalfWayView, MadeView,
-    RepositoryView, ResultLine, Symbol,
+    AdvancedView, BaseView, ButtonView, CommandView, FormView, HalfWayView, MadeView, ResultLine,
+    Symbol,
 };
 
 /// The height of a control of the mockup, and of one under "Advanced".
@@ -31,23 +31,9 @@ pub(super) fn icon(symbol: Symbol) -> Icon {
 }
 
 pub(super) fn form(pane: &StartPane, form: &FormView, theme: &Theme, run: &Run) -> Div {
-    let place = div()
-        .flex()
-        .gap(px(12.))
-        .child(
-            labelled("Project", theme)
-                .flex_basis(gpui::relative(0.535))
-                .flex_grow(1.)
-                .child(project(form, theme, run))
-                .children(menu::under(pane, form, MenuOf::Project, theme, run)),
-        )
-        .child(
-            labelled("Folder", theme)
-                .flex_basis(gpui::relative(0.465))
-                .flex_grow(1.)
-                .child(folder(form, theme, run))
-                .children(menu::under(pane, form, MenuOf::Folder, theme, run)),
-        );
+    let place = labelled("Project", theme)
+        .child(project(form, theme, run))
+        .children(menu::under_the_project(pane, form, theme, run));
     if let Some(half_way) = &form.half_way {
         return div()
             .flex()
@@ -59,7 +45,6 @@ pub(super) fn form(pane: &StartPane, form: &FormView, theme: &Theme, run: &Run) 
         .flex()
         .flex_col()
         .child(place)
-        .children((!form.repositories.is_empty()).then(|| repositories(form, theme, run)))
         .child(start_from(pane, form, theme, run))
         .child(results(form, theme, run))
         .child(
@@ -160,64 +145,6 @@ fn project(form: &FormView, theme: &Theme, run: &Run) -> impl IntoElement + use<
         .child(chevron(theme))
 }
 
-/// The repositories of the project, each of which one click takes or leaves out.
-fn repositories(form: &FormView, theme: &Theme, run: &Run) -> Div {
-    let all = form.repositories.iter().enumerate();
-    let all = all.map(|(at, view)| repository(at, view, form, theme, run));
-    labelled("Repositories", theme)
-        .mt(px(14.))
-        .child(div().flex().flex_wrap().gap(px(8.)).children(all))
-}
-
-fn repository(
-    at: usize,
-    view: &RepositoryView,
-    form: &FormView,
-    theme: &Theme,
-    run: &Run,
-) -> impl IntoElement + use<> {
-    let hover = theme.hover;
-    let is_here = has_the_keys(form, Field::Repository { at });
-    let (colour, tick) = if view.is_taken {
-        (theme.text, theme.accent)
-    } else {
-        (theme.faint, gpui::transparent_black())
-    };
-    div()
-        .id(("repository", at))
-        .h(px(30.))
-        .max_w_full()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .px(px(10.))
-        .rounded(px(8.))
-        .border_1()
-        .border_color(if is_here { theme.accent } else { theme.line_2 })
-        .when(view.is_taken, |this| this.bg(theme.raised))
-        .text_color(colour)
-        .whitespace_nowrap()
-        .when(!view.is_last, |this| {
-            this.cursor_pointer()
-                .hover(move |style| style.bg(hover))
-                .on_click(runs(run, StartCommand::ToggleRepository { at }))
-        })
-        .child(Icon::Tick.in_colour(tick))
-        .child(div().min_w_0().truncate().child(view.name.clone()))
-}
-
-fn folder(form: &FormView, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
-    let is_here = has_the_keys(form, Field::Folder);
-    let name = match &form.folder {
-        Some(folder) => div().child(folder.clone()),
-        None => div().text_color(theme.muted).child("No folder"),
-    };
-    opens("folder", MenuOf::Folder, is_here, theme, run)
-        .child(Icon::Folder.in_colour(theme.muted))
-        .child(name.truncate())
-        .child(chevron(theme))
-}
-
 fn start_from(pane: &StartPane, form: &FormView, theme: &Theme, run: &Run) -> Div {
     div()
         .relative()
@@ -250,6 +177,7 @@ fn input(field: &Entity<InputState>, form: &FormView) -> Div {
     let input = Input::new(field)
         .appearance(false)
         .bordered(false)
+        .px_0()
         .disabled(matches!(form.button, ButtonView::Running(_)));
     div().flex_1().min_w_0().child(input)
 }
