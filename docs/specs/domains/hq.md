@@ -135,7 +135,7 @@ Each workspace is a card, always drawn as one, with a border.
   A session with no agent is a plain shell, and has no status.
   Until [B1](../plan.md#b1-hooks-and-status) the line says how its terminal stands, `runs` or `stopped`, and its age is the time since it started.
 - **The lines of the sessions come from the [stream of the sessions](#connection)**, joined to the card by the ID of each.
-  While nobody says them, because the daemon does not serve them or the stream ended, the cards stand without them, and a line below the list says why.
+  While nobody says them, because the daemon does not serve them or the stream ended, the cards stand without them, and a line below the list says why, unless the notice of a daemon that does not answer says it already.
 - **A card under another is one step to the right, on a line that comes down from the first**, and says how it came there: `on fail-fetch` when its branch is stacked on the one of the other, and `from fail-fetch` when it was started from a session of it.
   A card deeper in the tree is not further to the right: its words name the one it belongs to.
   A child workspace from another folder than its parent is under its parent.

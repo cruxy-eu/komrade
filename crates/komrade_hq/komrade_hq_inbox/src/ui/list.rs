@@ -39,6 +39,17 @@ pub(super) fn list(
     run: &Run,
 ) -> impl IntoElement + use<> {
     let rows = tiles::tiles(&pane.rows, inbox, around.now, theme, run);
+    let notice = notice(around, theme);
+    // The notice says it of the daemon, which has the sessions too.
+    let sessions_missing = match notice {
+        Some(_) => None,
+        None => words::sessions_missing(
+            around.sessions,
+            around.sessions_as_of,
+            around.now,
+            around.zone,
+        ),
+    };
     div()
         .relative()
         .w(px(width))
@@ -51,12 +62,15 @@ pub(super) fn list(
         .child(top)
         .child(search(pane, inbox, around.focus, theme, run))
         .child(views(inbox, theme, run))
-        .children(notice(around, theme))
+        .children(notice)
         .child(match inbox.empty {
             None => rows.into_any_element(),
             Some(Empty::NoRows) => {
-                nothing("No workspace is known", "The sources below say why.", theme)
-                    .into_any_element()
+                let under = match inbox.sources.is_empty() {
+                    true => "",
+                    false => "The sources below say why.",
+                };
+                nothing("No workspace is known", under, theme).into_any_element()
             }
             // The selected tile is under it, when there is one.
             Some(empty @ (Empty::NothingHere | Empty::NoneKept | Empty::NothingNeedsMe)) => div()
@@ -77,7 +91,7 @@ pub(super) fn list(
                 .child(rows)
                 .into_any_element(),
         })
-        .children(last_lines(inbox, around, theme))
+        .children(last_lines(inbox, sessions_missing, around, theme))
 }
 
 /// The two views of the list, every workspace and what needs me.
@@ -255,11 +269,11 @@ pub(super) fn checks_icon(mark: ChecksMark, colour: Hsla) -> Svg {
 /// that are on no tile.
 fn last_lines(
     inbox: &InboxView,
+    missing: Option<String>,
     around: Around<'_>,
     theme: &Theme,
 ) -> Option<impl IntoElement + use<>> {
     let Around { now, zone, .. } = around;
-    let missing = words::sessions_missing(around.sessions, around.sessions_as_of, now, zone);
     let is_waiting = around.sessions == Connection::Connecting && around.sessions_as_of.is_none();
     let missing_colour = if is_waiting {
         theme.faint
