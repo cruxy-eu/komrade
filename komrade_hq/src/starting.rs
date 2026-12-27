@@ -10,7 +10,7 @@ use std::time::Duration;
 use backon::{ExponentialBuilder, Retryable};
 use komrade_control_client::{SendError, StreamError};
 use komrade_fleet_client::FleetClient;
-use komrade_hq_start::{Outcome, Places, SessionRuns};
+use komrade_hq_start::{NoAnswer, Outcome, Places, SessionRuns};
 use komrade_sessions_client::{
     OpenTerminal, Place, SessionsClient, StartSession, StartSessionError, TerminalOf,
 };
@@ -56,7 +56,10 @@ impl Starting {
         Ok(Places::of(fleet, &tree))
     }
 
-    pub(crate) async fn branches(&self, list: ListBranches) -> Result<BranchesToStartFrom, String> {
+    pub(crate) async fn branches(
+        &self,
+        list: ListBranches,
+    ) -> Result<BranchesToStartFrom, NoAnswer> {
         let ask = || async {
             match self.asking.list_branches(list.clone()).await {
                 Ok(Ok(branches)) => Ok(branches),
@@ -65,13 +68,13 @@ impl Starting {
             }
         };
         let answered = ask.retry(while_it_reads()).when(is_reading).await;
-        answered.map_err(|error| self.reason(&error))
+        answered.map_err(|error| self.no_answer(&error))
     }
 
     pub(crate) async fn proposals(
         &self,
         propose: ProposeWorkspace,
-    ) -> Result<Vec<Proposal>, String> {
+    ) -> Result<Vec<Proposal>, NoAnswer> {
         let ask = || async {
             match self.asking.propose_workspace(propose.clone()).await {
                 Ok(Ok(proposed)) => Ok(proposed.proposals),
@@ -80,13 +83,23 @@ impl Starting {
             }
         };
         let answered = ask.retry(while_it_reads()).when(is_reading).await;
-        answered.map_err(|error| self.reason(&error))
+        answered.map_err(|error| self.no_answer(&error))
     }
 
-    fn reason(&self, error: &Unasked) -> String {
+    fn no_answer(&self, error: &Unasked) -> NoAnswer {
         match error {
-            Unasked::Refused(refused) => refused.to_string(),
-            Unasked::NotSent(error) => not_answered(error, &self.socket, "start a workspace"),
+            Unasked::Refused(
+                refused @ (StartWorkspaceError::NotLoaded { .. }
+                | StartWorkspaceError::Unavailable { .. }),
+            ) => NoAnswer::NotNow {
+                reason: refused.to_string(),
+            },
+            Unasked::Refused(refused) => NoAnswer::Refused {
+                reason: refused.to_string(),
+            },
+            Unasked::NotSent(error) => NoAnswer::NotNow {
+                reason: not_answered(error, &self.socket, "start a workspace"),
+            },
         }
     }
 

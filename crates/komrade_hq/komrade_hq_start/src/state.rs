@@ -162,6 +162,23 @@ pub enum Outcome {
     },
 }
 
+/// Why a question has no answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoAnswer {
+    /// The daemon answered that it does not do it: the same question has the same answer.
+    Refused { reason: String },
+    /// The daemon is not there, or cannot say it now.
+    NotNow { reason: String },
+}
+
+impl NoAnswer {
+    pub(crate) fn reason(&self) -> &str {
+        match self {
+            Self::Refused { reason } | Self::NotNow { reason } => reason,
+        }
+    }
+}
+
 /// What reaches the dialog.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StartInput {
@@ -171,6 +188,8 @@ pub enum StartInput {
         folders: Vec<FolderName>,
     },
     Command(StartCommand),
+    /// The daemon said something, so it is there: what it did not answer is asked again.
+    DaemonHeard,
     /// The answer to [`StartEvent::PlacesAsked`], or why there is none.
     Places {
         question: Question,
@@ -179,12 +198,12 @@ pub enum StartInput {
     /// The answer to [`StartEvent::BranchesAsked`], or why there is none.
     Branches {
         question: Question,
-        answer: Result<BranchesToStartFrom, String>,
+        answer: Result<BranchesToStartFrom, NoAnswer>,
     },
     /// The answer to [`StartEvent::ProposalsAsked`], or why there is none.
     Proposals {
         question: Question,
-        answer: Result<Vec<Proposal>, String>,
+        answer: Result<Vec<Proposal>, NoAnswer>,
     },
     /// What came of [`StartEvent::WorkspaceAsked`] or [`StartEvent::SessionAsked`].
     Ended {
@@ -311,13 +330,21 @@ impl Form {
     /// What to ask of the daemon for what is filled in: nothing while that is nothing, or while it is not known which
     /// branch it starts from.
     pub(crate) fn proposal(&self) -> Result<Option<ProposeWorkspace>, String> {
+        if self.branches.is_none() {
+            return Ok(None);
+        }
+        self.wanted()
+    }
+
+    /// The same, whether or not it is known which branch it starts from.
+    fn wanted(&self) -> Result<Option<ProposeWorkspace>, String> {
         let (name, branch) = (self.name.trim(), self.branch.trim());
         let name = (!name.is_empty()).then(|| WorkspaceName::new(name));
         let branch = (!branch.is_empty()).then(|| BranchName::new(branch));
         let name = name.transpose().map_err(|error| error.to_string())?;
         let branch = branch.transpose().map_err(|error| error.to_string())?;
         let is_empty = self.input.trim().is_empty() && name.is_none() && branch.is_none();
-        if is_empty || self.branches.is_none() {
+        if is_empty {
             return Ok(None);
         }
         Ok(Some(ProposeWorkspace {
@@ -336,7 +363,7 @@ impl Form {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Proposed {
     of: ProposeWorkspace,
-    pub(crate) answer: Result<Vec<Proposal>, String>,
+    pub(crate) answer: Result<Vec<Proposal>, NoAnswer>,
     /// Which one I am at.
     pub(crate) at: usize,
 }
@@ -358,16 +385,20 @@ pub(crate) enum Stage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Dialog {
     /// The questions whose answers it waits for.
-    asked_places: Question,
+    asked_places: Option<Question>,
     asked_branches: Option<Question>,
     asked_proposals: Option<(Question, ProposeWorkspace)>,
     /// Why the factories are not known.
     pub(crate) no_places: Option<String>,
+    /// Why it is not known which branches there are, and so not which one it starts from.
+    pub(crate) no_branches: Option<String>,
     /// None until a factory is known.
     pub(crate) form: Option<Form>,
     pub(crate) proposed: Option<Proposed>,
     /// Why nothing was made when I last asked for it, until I change something.
     pub(crate) problem: Option<String>,
+    /// Whether I asked to create what is filled in before it was proposed.
+    pub(crate) creates_once_proposed: bool,
     pub(crate) stage: Stage,
     pub(crate) field: Field,
     pub(crate) menu: Option<Menu>,
@@ -434,20 +465,15 @@ impl StartState {
         match input {
             StartInput::Open { factory, folders } => self.open(factory, folders, &mut events),
             StartInput::Command(command) => self.run(command, &mut events),
+            StartInput::DaemonHeard => self.ask_again(&mut events),
             StartInput::Places { question, answer } => self.take_places(question, answer),
             StartInput::Branches { question, answer } => {
-                if let Some(dialog) = &mut self.dialog
-                    && dialog.asked_branches == Some(question)
-                    && let Some(form) = &mut dialog.form
-                {
-                    // Without them there is the default branch to start from.
-                    form.branches = Some(answer.unwrap_or_else(|reason| {
-                        dialog.problem = Some(reason);
-                        BranchesToStartFrom::default()
-                    }));
-                }
+                self.take_branches(question, answer);
             }
-            StartInput::Proposals { question, answer } => self.take_proposals(question, answer),
+            StartInput::Proposals { question, answer } => {
+                self.take_proposals(question, answer);
+                self.create_what_i_waited_for(&mut events);
+            }
             StartInput::Ended { question, outcome } => self.end(question, outcome, &mut events),
         }
         self.ask_what_is_missing(&mut events);
@@ -491,13 +517,15 @@ impl StartState {
         let question = self.ask();
         let place = factory.map(|factory| WorkPlace { factory, folders });
         self.dialog = Some(Dialog {
-            asked_places: question,
+            asked_places: Some(question),
             asked_branches: None,
             asked_proposals: None,
             no_places: None,
+            no_branches: None,
             form: place.map(|place| Form::at(place, &self.preferences)),
             proposed: None,
             problem: None,
+            creates_once_proposed: false,
             stage: Stage::Filling,
             field: Field::StartFrom,
             menu: None,
@@ -512,15 +540,42 @@ impl StartState {
         let Some(dialog) = &mut self.dialog else {
             return;
         };
-        if dialog.asked_places != question {
+        if dialog.asked_places.take_if(|it| *it == question).is_none() {
             return;
         }
         match answer {
             Ok(places) => {
+                dialog.no_places = None;
                 self.places = Some(places);
                 self.fit_the_form_to_the_places();
             }
             Err(reason) => dialog.no_places = Some(reason),
+        }
+    }
+
+    fn take_branches(&mut self, question: Question, answer: Result<BranchesToStartFrom, NoAnswer>) {
+        let Some(dialog) = &mut self.dialog else {
+            return;
+        };
+        if dialog
+            .asked_branches
+            .take_if(|it| *it == question)
+            .is_none()
+        {
+            return;
+        }
+        let Some(form) = &mut dialog.form else {
+            return;
+        };
+        match answer {
+            Ok(branches) => {
+                form.branches = Some(branches);
+                dialog.no_branches = None;
+            }
+            Err(no_answer) => {
+                dialog.no_branches = Some(no_answer.reason().to_owned());
+                dialog.creates_once_proposed = false;
+            }
         }
     }
 
@@ -540,7 +595,8 @@ impl StartState {
         }
         dialog.form = places.factories.first().map(|factory| {
             let before = dialog.form.take();
-            dialog.asked_branches = None;
+            dialog.forget_the_branches();
+            dialog.creates_once_proposed = false;
             // The folders were those of the other factory.
             let place = WorkPlace {
                 factory: factory.name.clone(),
@@ -560,7 +616,7 @@ impl StartState {
         });
     }
 
-    fn take_proposals(&mut self, question: Question, answer: Result<Vec<Proposal>, String>) {
+    fn take_proposals(&mut self, question: Question, answer: Result<Vec<Proposal>, NoAnswer>) {
         let Some(dialog) = &mut self.dialog else {
             return;
         };
@@ -591,27 +647,66 @@ impl StartState {
         });
     }
 
+    /// Asks again for what the daemon did not answer.
+    fn ask_again(&mut self, events: &mut Vec<StartEvent>) {
+        let Some(dialog) = &self.dialog else {
+            return;
+        };
+        let places = dialog.no_places.is_some() && dialog.asked_places.is_none();
+        let branches = dialog.no_branches.is_some() && dialog.asked_branches.is_none();
+        let not_proposed = |it: &&Proposed| matches!(it.answer, Err(NoAnswer::NotNow { .. }));
+        let asks = dialog.stage == Stage::Filling && dialog.asked_proposals.is_none();
+        let proposed = dialog.current().filter(not_proposed).filter(|_| asks);
+        let propose = proposed.map(|it| it.of.clone());
+        if places {
+            let question = self.ask();
+            if let Some(dialog) = &mut self.dialog {
+                dialog.asked_places = Some(question);
+            }
+            events.push(StartEvent::PlacesAsked { question });
+        }
+        if branches {
+            self.ask_branches(events);
+        }
+        if let Some(propose) = propose {
+            self.ask_proposals(propose, events);
+        }
+    }
+
+    fn ask_branches(&mut self, events: &mut Vec<StartEvent>) {
+        let question = self.ask();
+        if let Some(dialog) = &mut self.dialog
+            && let Some(form) = &dialog.form
+        {
+            dialog.asked_branches = Some(question);
+            events.push(StartEvent::BranchesAsked {
+                question,
+                list: ListBranches {
+                    factory: form.factory.clone(),
+                    folders: form.folders.clone(),
+                },
+            });
+        }
+    }
+
+    fn ask_proposals(&mut self, propose: ProposeWorkspace, events: &mut Vec<StartEvent>) {
+        let question = self.ask();
+        if let Some(dialog) = &mut self.dialog {
+            dialog.asked_proposals = Some((question, propose.clone()));
+            events.push(StartEvent::ProposalsAsked { question, propose });
+        }
+    }
+
     /// Asks the daemon for what the dialog needs and has not asked for. One proposal is asked at a time, so that fast
     /// typing asks for no more than the daemon answers.
     fn ask_what_is_missing(&mut self, events: &mut Vec<StartEvent>) {
         let needs_branches = self.dialog.as_ref().is_some_and(|dialog| {
             dialog.form.as_ref().is_some_and(|it| it.branches.is_none())
                 && dialog.asked_branches.is_none()
+                && dialog.no_branches.is_none()
         });
         if needs_branches {
-            let question = self.ask();
-            if let Some(dialog) = &mut self.dialog
-                && let Some(form) = &dialog.form
-            {
-                dialog.asked_branches = Some(question);
-                events.push(StartEvent::BranchesAsked {
-                    question,
-                    list: ListBranches {
-                        factory: form.factory.clone(),
-                        folders: form.folders.clone(),
-                    },
-                });
-            }
+            self.ask_branches(events);
         }
         let propose = self.dialog.as_ref().and_then(|dialog| {
             let asks = dialog.stage == Stage::Filling
@@ -620,11 +715,7 @@ impl StartState {
             asks.then(|| dialog.form.as_ref()?.proposal().ok()?)?
         });
         if let Some(propose) = propose {
-            let question = self.ask();
-            if let Some(dialog) = &mut self.dialog {
-                dialog.asked_proposals = Some((question, propose.clone()));
-                events.push(StartEvent::ProposalsAsked { question, propose });
-            }
+            self.ask_proposals(propose, events);
         }
     }
 
@@ -643,7 +734,14 @@ impl StartState {
             command => {
                 // What is being made is what was filled in, and what is half done is not made again.
                 if dialog.stage == Stage::Filling && dialog.form.is_some() {
+                    let before = dialog.form.clone();
                     self.fill_in(command);
+                    // What I asked to create is what was filled in then.
+                    if let Some(dialog) = &mut self.dialog
+                        && dialog.form != before
+                    {
+                        dialog.creates_once_proposed = false;
+                    }
                 }
             }
         }
@@ -854,7 +952,7 @@ impl StartState {
             // Another place has other branches, and may start from another one.
             form.chosen_base = None;
             form.branches = None;
-            dialog.asked_branches = None;
+            dialog.forget_the_branches();
         }
     }
 
@@ -884,7 +982,7 @@ impl StartState {
             Stage::HalfWay(_) => self.open_the_workspace(events),
             Stage::Filling => {
                 let (Some(form), Some(chosen)) = (&dialog.form, dialog.chosen()) else {
-                    return;
+                    return self.create_once_it_is_proposed();
                 };
                 let (workspace, branch, repositories, base) = match chosen.clone() {
                     Proposal::New {
@@ -897,6 +995,7 @@ impl StartState {
                         workspace,
                         branch,
                         repositories,
+                        ..
                     } => (workspace, StartOn::Existing(branch), repositories, None),
                     Proposal::Open { .. } => return self.open_the_workspace(events),
                     Proposal::CheckedOutAt { .. } => return,
@@ -932,6 +1031,39 @@ impl StartState {
                     session,
                 });
             }
+        }
+    }
+
+    /// Remembers that I want what is filled in, while the daemon was not yet heard about it.
+    fn create_once_it_is_proposed(&mut self) {
+        let Some(dialog) = &mut self.dialog else {
+            return;
+        };
+        let Some(form) = &dialog.form else {
+            return;
+        };
+        let is_filled_in = matches!(form.wanted(), Ok(Some(_)));
+        let is_answered = dialog.no_branches.is_some() || dialog.current().is_some();
+        if !is_filled_in || is_answered {
+            return;
+        }
+        match form.runs() {
+            Ok(_) => dialog.creates_once_proposed = true,
+            Err(error) => self.ask_for_the_command(&error),
+        }
+    }
+
+    /// Creates what I asked for before it was proposed, when it is what I would expect without having seen it.
+    fn create_what_i_waited_for(&mut self, events: &mut Vec<StartEvent>) {
+        let Some(dialog) = &mut self.dialog else {
+            return;
+        };
+        if !dialog.creates_once_proposed || dialog.current().is_none() {
+            return;
+        }
+        dialog.creates_once_proposed = false;
+        if dialog.is_as_i_typed() {
+            self.create(events);
         }
     }
 
@@ -1045,6 +1177,30 @@ impl Dialog {
         self.stage = Stage::Filling;
         self.problem = Some(problem);
         self.proposed = None;
+    }
+
+    /// Has the branches of another place asked for.
+    fn forget_the_branches(&mut self) {
+        self.asked_branches = None;
+        self.no_branches = None;
+    }
+
+    /// Whether I am at a new workspace that is proposed first, or at the branch that is called exactly what I typed.
+    fn is_as_i_typed(&self) -> bool {
+        let (Some(form), Some(chosen)) = (&self.form, self.chosen()) else {
+            return false;
+        };
+        match chosen {
+            Proposal::New { .. } => self.current().is_some_and(|it| it.at == 0),
+            Proposal::Checkout { branch, .. } => {
+                let typed = match form.branch.trim() {
+                    "" => form.input.trim(),
+                    typed => typed,
+                };
+                branch.as_str() == typed
+            }
+            Proposal::Open { .. } | Proposal::CheckedOutAt { .. } => false,
+        }
     }
 
     /// Whether what I am at checks a branch out that is there, which starts from nothing else.

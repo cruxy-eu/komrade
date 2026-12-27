@@ -103,11 +103,13 @@ pub trait Checkouts: Send + Sync {
     ) -> impl Future<Output = FoundCheckouts> + Send;
 
     /// What a new workspace in the directory `folder` cannot be called: the branches of each of `clones`, with where git
-    /// has them checked out, and what is in `folder`, which need not be there.
+    /// has them checked out, and what is in `folder`, which need not be there. Those of `compare` are compared with the
+    /// ones of `origin`.
     fn taken(
         &self,
         clones: &[PathBuf],
         folder: &Path,
+        compare: &BTreeSet<BranchName>,
     ) -> impl Future<Output = Result<Taken, ReadTakenError>> + Send;
 
     /// Makes a clone of `url` at `path`, as the user's own git does but never asking for anything, and returns the
@@ -416,8 +418,29 @@ pub struct Taken {
     /// Those of them that are checked out, by the same path, each with where: in a worktree of that clone, whatever
     /// directory it is in, or in the clone itself.
     pub checked_out: BTreeMap<PathBuf, BTreeMap<BranchName, PathBuf>>,
+    /// Those of them that were to be compared, by the same path.
+    pub standings: BTreeMap<PathBuf, BTreeMap<BranchName, Standing>>,
     /// The names of everything in the directory it goes in.
     pub entries: BTreeSet<String>,
+}
+
+/// How a branch of a clone and the one of its `origin`, as last fetched, stand to each other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// The clone alone has it.
+    NotOnOrigin,
+    /// `origin` alone has it.
+    OnOriginAlone,
+    /// `ahead` commits are on the one of the clone alone, and `behind` on the one of `origin` alone.
+    Both { ahead: usize, behind: usize },
+}
+
+impl Standing {
+    /// Whether what starts from the branch starts from the one of `origin`: the one of the clone may be old, and it
+    /// counts only for commits of its own.
+    pub fn starts_from_origin(self) -> bool {
+        matches!(self, Self::OnOriginAlone | Self::Both { ahead: 0, .. })
+    }
 }
 
 /// Why it is not known which names are taken.
@@ -480,7 +503,8 @@ pub enum BranchStart {
     /// It is new, from the default branch: as `origin` had it when last fetched, because the one in the clone is
     /// often behind.
     DefaultBranch,
-    /// It is new, from `base`: as the clone has it, because a branch it is stacked on may not be pushed yet.
+    /// It is new, from `base`: as `origin` had it when last fetched, unless the one in the clone
+    /// [has commits of its own](Standing::starts_from_origin), as one that it is stacked on may.
     Branch { base: BranchName },
 }
 
@@ -549,12 +573,12 @@ pub enum MakeWorktreeError {
     PathTaken { path: PathBuf },
     #[error("the worktree `{}` was not made: {reason}", path.display())]
     NotMade { path: PathBuf, reason: String },
-    /// Something of it is there all the same: `left` says what.
-    #[error("the worktree `{}` was not made whole: {reason}: {left}", path.display())]
+    /// Something of it is there all the same: `error` says what.
+    #[error("the worktree `{}` was not made whole: {reason}: {error}", path.display())]
     HalfMade {
         path: PathBuf,
         reason: String,
-        left: Box<TakeBackError>,
+        error: Box<TakeBackError>,
     },
 }
 

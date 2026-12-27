@@ -149,12 +149,18 @@ pub enum Proposal {
         /// Those of them that the machine has to clone first.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         to_clone: Vec<Repository>,
+        /// What the branch starts from in each of them that has the `base`. In the others, that is the default branch.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        starts_from: Vec<BranchIn>,
     },
     /// A new workspace on a branch that is there.
     Checkout {
         workspace: WorkspaceAddress,
         branch: BranchName,
         repositories: Vec<Repository>,
+        /// How that branch stands in each of them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        stands: Vec<BranchIn>,
     },
     /// A workspace that is there.
     Open {
@@ -165,6 +171,31 @@ pub enum Proposal {
     },
     /// A worktree that is no workspace has the branch checked out: it may be adopted.
     CheckedOutAt { branch: BranchName, path: PathBuf },
+}
+
+/// A branch in one repository.
+///
+/// With `serde`: `{ "repository": "github.com/acme/platform", "branch": "release/0.19", "standing": "on-origin-alone" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchIn {
+    pub repository: Repository,
+    pub branch: BranchName,
+    pub standing: Standing,
+}
+
+/// How a branch of a clone and the one of its `origin`, as last fetched, stand to each other. What starts from it starts
+/// from the one of `origin`, unless the one of the clone has commits of its own.
+///
+/// With `serde`: `"not-on-origin"`, `"on-origin-alone"`, or `{ "both": { "ahead": 0, "behind": 3 } }`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Standing {
+    /// The clone alone has it.
+    NotOnOrigin,
+    /// `origin` alone has it.
+    OnOriginAlone,
+    /// `ahead` commits are on the one of the clone alone, and `behind` on the one of `origin` alone.
+    Both { ahead: usize, behind: usize },
 }
 
 /// `list-branches`: which branches a new workspace in a folder of `factory` can start from. Answered with

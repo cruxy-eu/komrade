@@ -435,9 +435,14 @@ One dialog starts a workspace.
 - **What I chose is remembered once I create**: the first session, its command, and the repositories for that factory and that folder.
   A dialog that I close leaves nothing behind.
 - **The dialog shows what it will make before I say so**: the address of the workspace, its branch, and in which repositories that is new.
+  It says from which branch a new one starts too, and whether that is the one of `origin` or mine, with commits of its own.
   The [workspaces](workspaces.md#what-it-starts-from) say what that is, and not the dialog, so the CLI and the picker can say the same.
 - **`⌘⏎` creates it**, by exactly the name and the branch that the dialog showed.
   A second time is refused by the daemon and never makes another one.
+  Pressed before the proposal is there, it is remembered, and carried out when that is a plain new workspace or the branch that is called exactly what I typed.
+  Anything else is only shown, and typing on forgets it.
+- **What the daemon could not answer is asked again by itself**, as soon as the daemon is heard again.
+  While it is not known which branch a new one starts from, the dialog says so and creates nothing.
 - **The dialog stays open until the daemon answers**, so what cannot be made is said in it, in the words of the daemon, and nothing I typed is lost.
   Then it closes, the card is selected as soon as the list has it, its heading is expanded, and its first session is in front.
   Until [A7](../plan.md#a7-the-terminal-in-hq) that session opens in my terminal, as opening one does today.

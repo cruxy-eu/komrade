@@ -97,8 +97,13 @@ impl Checkouts for Disk {
         found
     }
 
-    async fn taken(&self, clones: &[PathBuf], folder: &Path) -> Result<Taken, ReadTakenError> {
-        self.checkouts.taken(clones, folder).await
+    async fn taken(
+        &self,
+        clones: &[PathBuf],
+        folder: &Path,
+        compare: &BTreeSet<BranchName>,
+    ) -> Result<Taken, ReadTakenError> {
+        self.checkouts.taken(clones, folder, compare).await
     }
 
     async fn make_clone(

@@ -11,6 +11,7 @@
 //! | [`StartView`] | What the window shows of it, as plain values. |
 //! | [`Places`] | The factories that a workspace can be made in, with their repositories and folders. |
 //! | [`Question`] | What names a question to the daemon, so that a late answer is not taken for a new one. |
+//! | [`NoAnswer`] | Why a question has none, and whether asking again may do. |
 //! | [`Outcome`] | What came of making a workspace and its first session. |
 //! | [`FirstSession`], [`SessionRuns`] | Who starts in a new workspace, and what that session runs. |
 //! | [`StartPreferences`] | What the next dialog starts with. The app keeps it. |
@@ -35,7 +36,9 @@ pub use keys::{KEYS, repeats};
 pub use menu::MenuOf;
 pub use places::{FactoryPlace, Places};
 pub use preferences::{FirstSession, SessionRuns, StartPreferences, WorkPlace};
-pub use state::{Field, Outcome, Question, StartCommand, StartEvent, StartInput, StartState};
+pub use state::{
+    Field, NoAnswer, Outcome, Question, StartCommand, StartEvent, StartInput, StartState,
+};
 pub use view::{
     AdvancedView, BaseView, ButtonView, CommandView, FormView, HalfWayView, MadeView, MenuLine,
     MenuView, NoFactoryView, RepositoryView, ResultLine, ResultsView, StartView, Symbol,

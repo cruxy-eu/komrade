@@ -333,6 +333,7 @@ fn a_start_that_was_cut_off_between_two_worktrees_makes_the_other_one_once() {
             id: ID,
             clones: vec!["/git/kp/docs".into()],
             folder: LINKS.into(),
+            compare: BTreeSet::new(),
         }]
     );
     assert_eq!(
@@ -537,6 +538,7 @@ fn a_clone_that_is_gone_is_made_before_the_missing_worktree() {
             id: ID,
             clones: vec![path],
             folder: "/git/kp".into(),
+            compare: BTreeSet::new(),
         }]
     );
 }

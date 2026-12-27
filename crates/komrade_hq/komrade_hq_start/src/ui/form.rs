@@ -272,6 +272,7 @@ fn base(form: &FormView, theme: &Theme, run: &Run) -> Stateful<Div> {
     let raised = theme.raised;
     match &form.base {
         BaseView::Reading => line,
+        BaseView::NotKnown => line.text_color(theme.faint).child("not known"),
         BaseView::AsItIs => line.text_color(theme.faint).child("as it is"),
         BaseView::Chosen(base) => line
             .cursor_pointer()
@@ -357,6 +358,12 @@ fn makes(made: &MadeView, theme: &Theme) -> Div {
             .text_color(theme.text_2)
             .child(name.to_owned())
     };
+    let said = |words: &str| {
+        div()
+            .min_w_0()
+            .text_color(theme.text_2)
+            .child(words.to_owned())
+    };
     div()
         .px(px(12.))
         .pt(px(10.))
@@ -374,14 +381,8 @@ fn makes(made: &MadeView, theme: &Theme) -> Div {
                     .child(made.in_repositories.clone()),
             ),
         )
-        .children(made.first.as_ref().map(|first| {
-            line("First").child(
-                div()
-                    .min_w_0()
-                    .text_color(theme.text_2)
-                    .child(first.clone()),
-            )
-        }))
+        .children(made.from.as_ref().map(|it| line("From").child(said(it))))
+        .children(made.first.as_ref().map(|it| line("First").child(said(it))))
 }
 
 fn session(form: &FormView, theme: &Theme, run: &Run) -> impl IntoElement + use<> {

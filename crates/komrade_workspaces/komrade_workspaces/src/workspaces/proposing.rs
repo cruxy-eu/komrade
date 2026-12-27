@@ -4,7 +4,7 @@
 //! Every client asks here, so that all of them read my words in one way.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use komrade_kernel::{
     BranchName, BranchNameError, FactoryName, FolderName, Repository, WorkspaceAddress,
@@ -13,7 +13,7 @@ use komrade_kernel::{
 
 use super::starting::{Wanted, WantedBranch, WantedName, name_of_branch};
 use super::{Answer, Output, RequestId, StartWorkspace, StartWorkspaceError, Workspaces};
-use crate::contracts::{ReadTakenError, Taken};
+use crate::contracts::{ReadTakenError, Standing, Taken};
 use crate::naming::slugify;
 use crate::workspace::{Placement, Workspace};
 
@@ -49,12 +49,16 @@ pub enum Proposal {
         repositories: Vec<Repository>,
         /// Those of them that this machine has to clone first.
         to_clone: Vec<Repository>,
+        /// What the branch starts from in each of them that has the base. In the others, that is the default branch.
+        starts_from: Vec<BranchIn>,
     },
     /// A new workspace on a branch that is there.
     Checkout {
         workspace: WorkspaceAddress,
         branch: BranchName,
         repositories: Vec<Repository>,
+        /// How that branch stands in each of them.
+        stands: Vec<BranchIn>,
     },
     /// A workspace that is there.
     Open {
@@ -64,6 +68,14 @@ pub enum Proposal {
     },
     /// A worktree that is no workspace has the branch checked out: it may be adopted.
     CheckedOutAt { branch: BranchName, path: PathBuf },
+}
+
+/// A branch in one repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchIn {
+    pub repository: Repository,
+    pub branch: BranchName,
+    pub standing: Standing,
 }
 
 /// Which branches a workspace in a folder of a factory can start from.
@@ -92,7 +104,8 @@ pub struct RepositoryBranches {
 /// What waits until it is known which names are taken.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Proposing {
-    Workspace(ProposeWorkspace, Clones),
+    /// With the branches that are compared with the ones of `origin`.
+    Workspace(ProposeWorkspace, Clones, BTreeSet<BranchName>),
     Branches(ListBranches, Clones),
 }
 
@@ -115,18 +128,28 @@ impl Workspaces {
         if is_number_or_link(&asked.input) {
             return proposed(id, Err(StartWorkspaceError::NumberOrLink));
         }
-        match self.read_branches(id, &asked.factory, &asked.folders) {
-            Ok((clones, output)) => {
-                self.proposing
-                    .insert(id, Proposing::Workspace(asked, clones));
-                output
-            }
-            Err(error) => proposed(id, Err(error)),
-        }
+        let typed = read(&asked).ok().map(|read| read.branch);
+        let compare: BTreeSet<_> = typed.into_iter().chain(asked.base.clone()).collect();
+        self.read_for(id, asked, compare)
+            .unwrap_or_else(|error| proposed(id, Err(error)))
+    }
+
+    /// Asks for what is taken, and for how each branch of `compare` stands, to say what `asked` may mean.
+    fn read_for(
+        &mut self,
+        id: RequestId,
+        asked: ProposeWorkspace,
+        compare: BTreeSet<BranchName>,
+    ) -> Result<Output, StartWorkspaceError> {
+        let (clones, output) =
+            self.read_branches(id, &asked.factory, &asked.folders, compare.clone())?;
+        self.proposing
+            .insert(id, Proposing::Workspace(asked, clones, compare));
+        Ok(output)
     }
 
     pub(super) fn list_branches(&mut self, id: RequestId, asked: ListBranches) -> Output {
-        match self.read_branches(id, &asked.factory, &asked.folders) {
+        match self.read_branches(id, &asked.factory, &asked.folders, BTreeSet::new()) {
             Ok((clones, output)) => {
                 self.proposing
                     .insert(id, Proposing::Branches(asked, clones));
@@ -139,22 +162,29 @@ impl Workspaces {
         }
     }
 
-    /// The answer to what was `proposing`, now that it is known what is `taken`.
+    /// The answer to what was `proposing`, now that it is known what is `taken`, or what has to be read for it still.
     pub(super) fn proposed(
-        &self,
+        &mut self,
         id: RequestId,
-        proposing: &Proposing,
+        proposing: Proposing,
         taken: Result<Taken, ReadTakenError>,
     ) -> Output {
         let taken = taken.map_err(|error| StartWorkspaceError::NotRead { error });
         match proposing {
-            Proposing::Workspace(asked, clones) => proposed(
-                id,
-                taken.and_then(|taken| self.proposals(asked, clones, &taken)),
-            ),
+            Proposing::Workspace(asked, clones, mut compared) => {
+                let proposals = taken.and_then(|taken| self.proposals(&asked, &clones, &taken));
+                let before = compared.len();
+                compared.extend(proposals.iter().flatten().filter_map(Proposal::checks_out));
+                if compared.len() == before {
+                    return proposed(id, proposals);
+                }
+                // Which branches have my words in their names is known only now.
+                self.read_for(id, asked, compared)
+                    .unwrap_or_else(|error| proposed(id, Err(error)))
+            }
             Proposing::Branches(asked, clones) => Output::Answer {
                 id,
-                answer: Answer::Branches(taken.map(|taken| to_start_from(asked, clones, &taken))),
+                answer: Answer::Branches(taken.map(|taken| to_start_from(&asked, &clones, &taken))),
             },
         }
     }
@@ -165,6 +195,7 @@ impl Workspaces {
         id: RequestId,
         name: &FactoryName,
         folders: &[FolderName],
+        compare: BTreeSet<BranchName>,
     ) -> Result<(Clones, Output), StartWorkspaceError> {
         let (factory, workspaces, _) = self.loaded_factory(name)?;
         let directory = factory.stated.directory.as_deref().ok_or_else(|| {
@@ -186,6 +217,7 @@ impl Workspaces {
             id,
             clones: clones.values().flatten().cloned().collect(),
             folder: within,
+            compare,
         };
         Ok((clones, output))
     }
@@ -320,8 +352,14 @@ impl Workspaces {
             ..to_start(asked)
         };
         let (starting, _) = self.prepared(&start, wanted)?;
-        let made = self.placed_among(starting, taken)?.workspace;
+        let made = self.placed_among(starting, taken)?;
+        let stands = made.worktrees.iter().zip(&made.workspace.repositories);
+        let stands = stands
+            .filter_map(|(it, of)| branch_in(&of.repository, branch, &it.clone, taken))
+            .collect();
+        let made = made.workspace;
         Ok(Proposal::Checkout {
+            stands,
             repositories: repositories_of(&made),
             workspace: made.address,
             branch: branch.clone(),
@@ -351,10 +389,15 @@ impl Workspaces {
         } else {
             self.named(starting, taken)?
         };
+        let starts_from = made.worktrees.iter().zip(&made.workspace.repositories);
+        let starts_from = starts_from
+            .filter_map(|(it, of)| branch_in(&of.repository, of.base.as_ref()?, &it.clone, taken))
+            .collect();
         let made = made.workspace;
         let branches = made.repositories.first().map(|it| &it.branches);
         let branch = branches.and_then(|branches| branches.first()).cloned();
         Ok(Proposal::New {
+            starts_from,
             repositories: repositories_of(&made),
             to_clone: missing
                 .values()
@@ -367,6 +410,14 @@ impl Workspaces {
 }
 
 impl Proposal {
+    /// The branch that is there and that it checks out.
+    fn checks_out(&self) -> Option<BranchName> {
+        match self {
+            Self::Checkout { branch, .. } => Some(branch.clone()),
+            Self::New { .. } | Self::Open { .. } | Self::CheckedOutAt { .. } => None,
+        }
+    }
+
     /// Whether choosing either comes to the same.
     fn is_same_as(&self, other: &Self) -> bool {
         match (self, other) {
@@ -396,6 +447,20 @@ fn to_start(asked: &ProposeWorkspace) -> StartWorkspace {
         placement: Placement::Anywhere,
         first_session: None,
     }
+}
+
+/// How `branch` stands in the clone of `repository`, when that was compared.
+fn branch_in(
+    repository: &Repository,
+    branch: &BranchName,
+    clone: &Path,
+    taken: &Taken,
+) -> Option<BranchIn> {
+    Some(BranchIn {
+        repository: repository.clone(),
+        branch: branch.clone(),
+        standing: *taken.standings.get(clone)?.get(branch)?,
+    })
 }
 
 fn repositories_of(workspace: &Workspace) -> Vec<Repository> {

@@ -23,8 +23,8 @@ use komrade_hq_shell::{
     key_lines, offered, repeats,
 };
 use komrade_hq_start::{
-    Outcome, Places, Question, SessionRuns, StartCommand, StartEvent, StartInput, StartState,
-    StartView,
+    NoAnswer, Outcome, Places, Question, SessionRuns, StartCommand, StartEvent, StartInput,
+    StartState, StartView,
 };
 use komrade_kernel::{SessionId, WorkspaceAddress};
 use komrade_workspaces_client::{
@@ -86,12 +86,12 @@ pub enum Input {
     /// The answer to [`Effect::AskBranches`], or why there is none.
     Branches {
         question: Question,
-        answer: Result<BranchesToStartFrom, String>,
+        answer: Result<BranchesToStartFrom, NoAnswer>,
     },
     /// The answer to [`Effect::AskProposals`], or why there is none.
     Proposals {
         question: Question,
-        answer: Result<Vec<Proposal>, String>,
+        answer: Result<Vec<Proposal>, NoAnswer>,
     },
     /// What came of [`Effect::StartWorkspace`] or [`Effect::StartSession`].
     WorkStarted {
@@ -461,6 +461,7 @@ impl Hq {
             Input::Review(message) => vec![
                 Routed::Shell(ShellInput::Heard(Stream::Inbox)),
                 Routed::Inbox(InboxInput::Review(message)),
+                Routed::Start(StartInput::DaemonHeard),
             ],
             Input::StreamRefused(refusal) => vec![Routed::Shell(ShellInput::Refused {
                 stream: Stream::Inbox,
@@ -470,6 +471,7 @@ impl Hq {
             Input::Sessions(message) => vec![
                 Routed::Shell(ShellInput::Heard(Stream::Sessions)),
                 Routed::Inbox(InboxInput::Sessions(message)),
+                Routed::Start(StartInput::DaemonHeard),
             ],
             Input::SessionsRefused(refusal) => vec![Routed::Shell(ShellInput::Refused {
                 stream: Stream::Sessions,

@@ -45,7 +45,7 @@ pub use contracts::{
     Checkouts, Cleaned, EnrollError, FindOutsideError, HeadAt, IfOneFails, IfWorkIsLost,
     KeptWorkspaces, LeftBehind, Lobby, MadeWorktree, MakeCloneError, MakeWorktreeError, MergedAt,
     Merges, Nested, Occupant, Occupants, OutsideFactories, Premises, ReadOccupantsError,
-    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, TakeBackError, Taken,
+    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Standing, TakeBackError, Taken,
     UnreadableWorkspace, VacateError, WorkAt, WorkToLose, WorkspaceStore, WorkspaceStoreError,
     WorkspaceStores, WorktreeToMake, WorktreesNotMade,
 };
@@ -65,7 +65,7 @@ pub use workspace::{
     WorkspaceRepository,
 };
 pub use workspaces::{
-    AdoptError, Answer, BranchesToStartFrom, Claimed, CloneToRemove, Consent, End,
+    AdoptError, Answer, BranchIn, BranchesToStartFrom, Claimed, CloneToRemove, Consent, End,
     EndWorkspaceError, FactoryUnavailable, FilesLeft, ForgetWorkspaceError, HeldBack, HubFactory,
     Input, LeftInError, ListBranches, Output, Proposal, ProposeWorkspace, RemoveCheckoutError,
     Removed, RepositoryBranches, Request, RequestId, StartOn, StartWorkspace, StartWorkspaceError,

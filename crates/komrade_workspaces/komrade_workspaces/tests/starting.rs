@@ -9,13 +9,13 @@ use komrade_kernel::{
     Repository, WorkspaceAddress, WorkspaceName,
 };
 use komrade_workspaces::{
-    Answer, AtPath, BranchNaming, BranchStart, BranchesToStartFrom, Consent, End, FirstSession,
-    FoundBareClone, FoundCheckouts, FoundWorktree, HubFactory, IfOneFails, IfWorkIsLost, Input,
-    KeptWorkspaces, LeftInError, ListBranches, MakeCloneError, MakeWorktreeError, Output,
-    Placement, Proposal, ProposeWorkspace, Request, RequestId, StartOn, StartWorkspace,
-    StartWorkspaceError, TakeBackError, Taken, Unfinished, WorkAt, WorkToLose, Workspace,
-    WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent,
-    WorktreeKind, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
+    Answer, AtPath, BranchIn, BranchNaming, BranchStart, BranchesToStartFrom, Consent, End,
+    FirstSession, FoundBareClone, FoundCheckouts, FoundWorktree, HubFactory, IfOneFails,
+    IfWorkIsLost, Input, KeptWorkspaces, LeftInError, ListBranches, MakeCloneError,
+    MakeWorktreeError, Output, Placement, Proposal, ProposeWorkspace, Request, RequestId, Standing,
+    StartOn, StartWorkspace, StartWorkspaceError, TakeBackError, Taken, Unfinished, WorkAt,
+    WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces,
+    WorkspacesEvent, WorktreeKind, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -295,6 +295,7 @@ fn a_workspace_is_named_kept_and_then_made() {
             id: ID,
             clones: vec!["/git/kp/main".into()],
             folder: "/git/kp".into(),
+            compare: BTreeSet::new(),
         }]
     );
     assert_eq!(
@@ -524,6 +525,7 @@ fn a_clone_with_no_checkout_is_one_to_share() {
             id: ID,
             clones: vec!["/git/kp".into()],
             folder: "/git/kp".into(),
+            compare: BTreeSet::new(),
         }]
     );
 }
@@ -854,7 +856,7 @@ fn a_workspace_of_which_something_stays_is_kept_and_says_what() {
     let half_made = MakeWorktreeError::HalfMade {
         path: "/git/kp/fix-inbox".into(),
         reason: "a hook failed".into(),
-        left: Box::new(left.clone()),
+        error: Box::new(left.clone()),
     };
 
     for (error, left) in [(disk_is_full(), vec![left]), (half_made, vec![])] {
@@ -1059,6 +1061,7 @@ fn a_repository_with_no_clone_is_cloned_while_other_requests_go_on() {
             id: first,
             clones: vec![docs.clone(), "/git/kp/main".into()],
             folder: "/git/kp".into(),
+            compare: BTreeSet::new(),
         }]
     );
     assert_eq!(
@@ -1067,6 +1070,7 @@ fn a_repository_with_no_clone_is_cloned_while_other_requests_go_on() {
             id: second,
             clones: vec![docs.clone()],
             folder: "/git/kp".into(),
+            compare: BTreeSet::new(),
         }],
         "each that waited goes on"
     );
@@ -1611,7 +1615,8 @@ fn proposals(
 ) -> Result<Vec<Proposal>, StartWorkspaceError> {
     let request = Request::Propose(asked);
     let mut outputs = hears(hub, Input::Asked { id: ID, request });
-    if let [Output::ReadTaken { .. }] = outputs.as_slice() {
+    // Once more when one is found that is to be compared.
+    while let [Output::ReadTaken { .. }] = outputs.as_slice() {
         outputs = hears(hub, taken(&[("/git/kp/main", branches)], &["main"]));
     }
     match outputs.as_slice() {
@@ -1631,6 +1636,7 @@ fn new_workspace(address: &str, on: &str) -> Proposal {
         branch: branch(on),
         repositories: vec![repository(PLATFORM)],
         to_clone: vec![],
+        starts_from: vec![],
     }
 }
 
@@ -1725,6 +1731,7 @@ fn a_branch_that_is_there_is_checked_out_as_it_is() {
                 workspace: at("kp/offset-overflow"),
                 branch: branch("fix/offset-overflow"),
                 repositories: vec![repository(PLATFORM)],
+                stands: vec![],
             },
             new_workspace("kp/offset-overflow-2", "fix/offset-overflow-2"),
         ])
@@ -1922,6 +1929,77 @@ fn a_branch_that_git_has_checked_out_anywhere_is_not_checked_out_once_more() {
 }
 
 #[test]
+fn a_proposal_says_how_the_branch_stands_that_it_starts_from_or_checks_out() {
+    let mut hub = hub_with_a_clone();
+    let asked = ProposeWorkspace {
+        base: Some(branch("release/0.19")),
+        ..thinking_of("offset")
+    };
+    let behind = Standing::Both {
+        ahead: 0,
+        behind: 3,
+    };
+    let in_platform = |name: &str| BranchIn {
+        repository: repository(PLATFORM),
+        branch: branch(name),
+        standing: behind,
+    };
+    let request = Request::Propose(asked);
+    let mut outputs = hears(&mut hub, Input::Asked { id: ID, request });
+    let mut compared = Vec::new();
+    // What is compared is only what was asked for.
+    while let [Output::ReadTaken { compare, .. }] = outputs.as_slice() {
+        let main = "/git/kp/main";
+        let taken = Taken {
+            standings: [(
+                main.into(),
+                compare.iter().map(|it| (it.clone(), behind)).collect(),
+            )]
+            .into(),
+            ..names_taken(&[(main, &["main", "release/0.19", "fix/offset-a"])], &[])
+        };
+        compared.push(compare.iter().map(ToString::to_string).collect::<Vec<_>>());
+        let taken = Ok(taken);
+        outputs = hears(&mut hub, Input::TakenRead { id: ID, taken });
+    }
+
+    let [
+        Output::Answer {
+            answer: Answer::Proposed(Ok(proposed)),
+            ..
+        },
+    ] = outputs.as_slice()
+    else {
+        panic!("nothing proposed: {outputs:?}");
+    };
+    assert_eq!(
+        compared,
+        [
+            vec!["offset", "release/0.19"],
+            vec!["fix/offset-a", "offset", "release/0.19"]
+        ]
+    );
+    assert_eq!(
+        *proposed,
+        [
+            Proposal::New {
+                workspace: at("kp/offset"),
+                branch: branch("offset"),
+                repositories: vec![repository(PLATFORM)],
+                to_clone: vec![],
+                starts_from: vec![in_platform("release/0.19")],
+            },
+            Proposal::Checkout {
+                workspace: at("kp/offset-a"),
+                branch: branch("fix/offset-a"),
+                repositories: vec![repository(PLATFORM)],
+                stands: vec![in_platform("fix/offset-a")],
+            },
+        ]
+    );
+}
+
+#[test]
 fn a_word_that_git_takes_for_no_branch_is_refused_and_made_into_no_other() {
     let mut hub = hub_with_a_clone();
 
@@ -1981,6 +2059,7 @@ fn what_my_words_are_a_part_of_is_offered_up_to_three_in_all() {
                 workspace: at("kp/offset-a"),
                 branch: branch("fix/offset-a"),
                 repositories: vec![repository(PLATFORM)],
+                stands: vec![],
             },
         ]
     );

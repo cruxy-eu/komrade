@@ -10,7 +10,7 @@ use crate::contracts::{
     BranchOfMade, BranchStart, BuildDirectoriesError, BuildDirectory, Checkouts, Cleaned,
     FindOutsideError, HeadAt, KeptWorkspaces, LeftBehind, MadeWorktree, MakeCloneError,
     MakeWorktreeError, OutsideFactories, ReadTakenError, ReadWorktreeError, RemoveWorktreeError,
-    TakeBackError, Taken, UnreadableWorkspace, WorkAt, WorkToLose, WorkspaceStore,
+    Standing, TakeBackError, Taken, UnreadableWorkspace, WorkAt, WorkToLose, WorkspaceStore,
     WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
 };
 use crate::discovered::{FoundCheckouts, FoundWorktree, OutsideWorktree, WorktreeKind};
@@ -219,7 +219,12 @@ impl Checkouts for MemoryCheckouts {
         }
     }
 
-    async fn taken(&self, clones: &[PathBuf], folder: &Path) -> Result<Taken, ReadTakenError> {
+    async fn taken(
+        &self,
+        clones: &[PathBuf],
+        folder: &Path,
+        compare: &BTreeSet<BranchName>,
+    ) -> Result<Taken, ReadTakenError> {
         let mut taken = Taken::default();
         for clone in clones {
             let origin = self.at(clone).and_then(|it| it.origin);
@@ -229,7 +234,10 @@ impl Checkouts for MemoryCheckouts {
                 .filter(|worktree| worktree.origin == origin)
                 .filter_map(|worktree| Some((worktree.branch.clone()?, worktree.path.clone())))
                 .collect();
-            let branches = checked_out.keys().cloned().collect();
+            let branches: BTreeSet<_> = checked_out.keys().cloned().collect();
+            let compared = branches.intersection(compare);
+            let standings = compared.map(|branch| (branch.clone(), Standing::NotOnOrigin));
+            taken.standings.insert(clone.clone(), standings.collect());
             taken.branches.insert(clone.clone(), branches);
             taken.checked_out.insert(clone.clone(), checked_out);
         }

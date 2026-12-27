@@ -5,6 +5,7 @@ use std::path::Path;
 use komrade_hq_shell::{Toast, ToastSubject, ToastTone};
 use komrade_kernel::{BranchName, Repository, WorkspaceAddress, WorkspaceName};
 use komrade_sessions_api::CommandLineError;
+use komrade_workspaces_api::{BranchIn, Standing};
 
 use crate::menu::MenuOf;
 use crate::preferences::FirstSession;
@@ -13,7 +14,7 @@ use crate::state::Outcome;
 pub(crate) const NEW_FOLDER: &str = "new folder";
 pub(crate) const NO_FOLDER: &str = "No folder";
 pub(crate) const DEFAULT_BRANCH: &str = "default branch";
-pub(crate) const BRANCHES_ARE_READ: &str = "The branches are being read.";
+pub(crate) const NO_BRANCHES_YET: &str = "The branches are not known yet.";
 pub(crate) const NOTHING_FOUND: &str = "Nothing has these words.";
 
 pub(crate) const A_NAME: &str = "A name";
@@ -77,8 +78,74 @@ pub(crate) fn new_branch(branch: &BranchName) -> String {
     format!("New branch {branch}")
 }
 
-pub(crate) fn branch_in(repositories: &[Repository]) -> String {
-    format!("Branch in {}", self::repositories(repositories))
+/// A branch that is checked out as the clone has it, with where that is behind its remote.
+pub(crate) fn branch_in(repositories: &[Repository], stands: &[BranchIn]) -> String {
+    let behind = |repository: &Repository| {
+        let it = stands.iter().find(|it| it.repository == *repository)?;
+        match it.standing {
+            Standing::Both { behind: 0, .. } | Standing::NotOnOrigin | Standing::OnOriginAlone => {
+                None
+            }
+            Standing::Both { behind, .. } => Some(format!("{} behind origin", commits(behind))),
+        }
+    };
+    let named = repositories.iter().map(|it| match behind(it) {
+        Some(behind) => format!("{} ({behind})", it.name()),
+        None => it.name().to_owned(),
+    });
+    let named: Vec<String> = named.collect();
+    format!("Branch in {}", listed(named.iter().map(String::as_str)))
+}
+
+/// What a new branch starts from in each of `repositories`: `release/0.19 of origin`. What it is in one that is cloned
+/// first is not known. None when that is the default branch everywhere.
+pub(crate) fn starts_from(
+    starts_from: &[BranchIn],
+    repositories: &[Repository],
+    to_clone: &[Repository],
+) -> Option<String> {
+    if starts_from.is_empty() {
+        return None;
+    }
+    let mut said: Vec<(String, Vec<&str>)> = Vec::new();
+    for repository in repositories.iter().filter(|it| !to_clone.contains(it)) {
+        let of = starts_from.iter().find(|it| it.repository == *repository);
+        let base = of.map_or_else(|| format!("the {DEFAULT_BRANCH}"), base);
+        match said.iter_mut().find(|(it, _)| *it == base) {
+            Some((_, names)) => names.push(repository.name()),
+            None => said.push((base, vec![repository.name()])),
+        }
+    }
+    if let [(base, _)] = said.as_slice() {
+        return Some(base.clone());
+    }
+    let said = said.into_iter();
+    let said = said.map(|(base, names)| format!("{base} in {}", listed(names.into_iter())));
+    Some(said.collect::<Vec<_>>().join("; "))
+}
+
+/// Which of the two branches of one name a new one starts from: the daemon takes the one of `origin`, unless the one
+/// here has commits of its own.
+fn base(of: &BranchIn) -> String {
+    let branch = &of.branch;
+    match of.standing {
+        Standing::OnOriginAlone | Standing::Both { ahead: 0, .. } => format!("{branch} of origin"),
+        Standing::NotOnOrigin => format!("your {branch}, which is not on origin"),
+        Standing::Both { ahead, behind: 0 } => {
+            format!("your {branch}, {} ahead of origin", commits(ahead))
+        }
+        Standing::Both { ahead, behind } => format!(
+            "your {branch}, {} ahead of origin and {behind} behind",
+            commits(ahead)
+        ),
+    }
+}
+
+fn commits(count: usize) -> String {
+    match count {
+        1 => "1 commit".to_owned(),
+        _ => format!("{count} commits"),
+    }
 }
 
 /// A branch is checked out once: `path` is where it is, outside every workspace.
@@ -243,6 +310,55 @@ mod tests {
         assert_eq!(sentence("the disk is full"), "The disk is full.");
         assert_eq!(sentence("`main` is taken."), "`main` is taken.");
         assert_eq!(sentence(""), "");
+    }
+
+    #[test]
+    fn a_base_is_said_as_it_is_used_and_a_branch_behind_its_remote_says_so() {
+        let [gizmos, widgets]: [Repository; 2] =
+            ["gizmos", "widgets"].map(|it| format!("example.com/acme/{it}").parse().unwrap());
+        let both = [gizmos.clone(), widgets.clone()];
+        let on = |repository: &Repository, standing| BranchIn {
+            repository: repository.clone(),
+            branch: "release/0.19".parse().unwrap(),
+            standing,
+        };
+        let old = Standing::Both {
+            ahead: 0,
+            behind: 3,
+        };
+        let mine = Standing::Both {
+            ahead: 1,
+            behind: 2,
+        };
+        let from = |bases: &[BranchIn], to_clone: &[Repository]| {
+            starts_from(bases, &both, to_clone).unwrap_or_default()
+        };
+
+        assert_eq!(starts_from(&[], &both, &[]), None);
+        assert_eq!(
+            from(
+                &[on(&gizmos, Standing::OnOriginAlone), on(&widgets, old)],
+                &[]
+            ),
+            "release/0.19 of origin"
+        );
+        assert_eq!(
+            from(&[on(&gizmos, mine)], &[]),
+            "your release/0.19, 1 commit ahead of origin and 2 behind in gizmos; the default \
+             branch in widgets"
+        );
+        let cloned = std::slice::from_ref(&widgets);
+        assert_eq!(
+            from(&[on(&gizmos, Standing::NotOnOrigin)], cloned),
+            "your release/0.19, which is not on origin"
+        );
+        assert_eq!(
+            branch_in(
+                &both,
+                &[on(&gizmos, old), on(&widgets, Standing::NotOnOrigin)]
+            ),
+            "Branch in gizmos (3 commits behind origin) and widgets"
+        );
     }
 
     #[test]

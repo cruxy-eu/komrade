@@ -2,13 +2,13 @@
 
 use komrade_kernel::{BranchName, FactoryName, Repository, WorkspaceAddress, WorkspaceName};
 use komrade_workspaces_api::{
-    BranchesToStartFrom, ListBranches, Proposal, ProposeWorkspace, RepositoryBranches,
-    StartWorkspace,
+    BranchIn, BranchesToStartFrom, ListBranches, Proposal, ProposeWorkspace, RepositoryBranches,
+    Standing, StartWorkspace,
 };
 
 use crate::places::{FactoryPlace, Places};
 use crate::preferences::SessionRuns;
-use crate::state::Outcome;
+use crate::state::{NoAnswer, Outcome};
 
 /// What comes of creating a workspace without a daemon.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -120,7 +120,11 @@ pub fn branches(list: &ListBranches) -> BranchesToStartFrom {
 /// # Errors
 ///
 /// Why nothing is proposed, as a daemon says it.
-pub fn proposals(asked: &ProposeWorkspace) -> Result<Vec<Proposal>, String> {
+pub fn proposals(asked: &ProposeWorkspace) -> Result<Vec<Proposal>, NoAnswer> {
+    proposed(asked).map_err(|reason| NoAnswer::Refused { reason })
+}
+
+fn proposed(asked: &ProposeWorkspace) -> Result<Vec<Proposal>, String> {
     let words: Vec<&str> = asked.input.split_whitespace().collect();
     let is_number = |it: &str| {
         let digits = it.trim_start_matches('#');
@@ -161,24 +165,54 @@ pub fn proposals(asked: &ProposeWorkspace) -> Result<Vec<Proposal>, String> {
         .map(|it| it.repository.clone())
         .collect();
     if !having.is_empty() {
+        let is_behind = |it: &&Repository| it.name() == "widgets";
+        let behind = having.iter().filter(is_behind).map(|it| BranchIn {
+            repository: it.clone(),
+            branch: branch.clone(),
+            standing: Standing::Both {
+                ahead: 0,
+                behind: 3,
+            },
+        });
         return Ok(vec![Proposal::Checkout {
+            stands: behind.collect(),
             workspace: address(name),
             branch,
             repositories: having,
         }]);
     }
-    let repositories = match asked.repositories.is_empty() {
+    let repositories: Vec<Repository> = match asked.repositories.is_empty() {
         true => known
             .repositories
-            .into_iter()
-            .map(|it| it.repository)
+            .iter()
+            .map(|it| it.repository.clone())
             .collect(),
         false => asked.repositories.clone(),
     };
+    let bases = |repository: &Repository| {
+        let known = known.repositories.iter();
+        let mut of_it = known.filter(|it| it.repository == *repository);
+        let base = asked.base.as_ref()?;
+        of_it
+            .any(|it| it.branches.contains(base))
+            .then(|| BranchIn {
+                repository: repository.clone(),
+                branch: base.clone(),
+                standing: match repository.name() {
+                    "widgets" => Standing::Both {
+                        ahead: 2,
+                        behind: 0,
+                    },
+                    _ => Standing::OnOriginAlone,
+                },
+            })
+    };
+    let starts_from: Vec<BranchIn> = repositories.iter().filter_map(bases).collect();
     let new = |name: WorkspaceName, branch: BranchName| Proposal::New {
+        starts_from: starts_from.clone(),
         workspace: address(name),
         branch,
-        repositories,
+        repositories: repositories.clone(),
         to_clone: Vec::new(),
     };
     if name.as_str() != "scratch" {

@@ -1,6 +1,6 @@
 //! Finishing what was cut off: a workspace whose worktrees were being made, or removed, when its daemon ended.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use komrade_kernel::{BranchName, RemoteUrl, WorkspaceAddress};
@@ -98,7 +98,12 @@ impl Workspaces {
                     }
                     Ok(Resume::Named { resuming, folder }) => {
                         let clones = resuming.missing.iter().map(|it| it.clone.clone()).collect();
-                        let output = Output::ReadTaken { id, clones, folder };
+                        let output = Output::ReadTaken {
+                            id,
+                            clones,
+                            folder,
+                            compare: BTreeSet::new(),
+                        };
                         vec![self.wait(id, Step::Resuming(*resuming), output)]
                     }
                     Err(error) => vec![not_started(id, error)],

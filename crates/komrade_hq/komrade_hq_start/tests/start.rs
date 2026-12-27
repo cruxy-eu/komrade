@@ -2,9 +2,9 @@
 
 use komrade_hq_start::fixtures::{self, Creating};
 use komrade_hq_start::{
-    BaseView, ButtonView, Field, FirstSession, FormView, MenuOf, Outcome, Places, Question,
-    SessionRuns, StartCommand, StartEvent, StartInput, StartPreferences, StartState, StartView,
-    repeats,
+    BaseView, ButtonView, Field, FirstSession, FormView, MenuOf, NoAnswer, Outcome, Places,
+    Question, SessionRuns, StartCommand, StartEvent, StartInput, StartPreferences, StartState,
+    StartView, repeats,
 };
 use komrade_kernel::{BranchName, FactoryName, FolderName, WorkspaceAddress};
 use komrade_sessions_api::CommandLine;
@@ -317,9 +317,6 @@ fn one_proposal_is_asked_at_a_time_and_an_old_one_can_not_be_created() {
     assert_eq!(form(&start).results.lines, [], "it is about an older text");
     assert_eq!(form(&start).makes, None);
     assert_eq!(form(&start).button, ButtonView::Off("Create"));
-    let create = StartInput::Command(StartCommand::Create);
-    assert_eq!(start.handle(create), []);
-
     assert_eq!(start.handle(answer), [], "a late answer is left out");
     start.handle(StartInput::Proposals {
         question: second,
@@ -332,6 +329,176 @@ fn one_proposal_is_asked_at_a_time_and_an_old_one_can_not_be_created() {
     typed(&mut start, "logins");
     assert_eq!(form(&start).results, of_login, "nothing flickers");
     assert_eq!(form(&start).button, ButtonView::Off("Create"));
+}
+
+fn create(start: &mut StartState) -> Vec<StartEvent> {
+    start.handle(StartInput::Command(StartCommand::Create))
+}
+
+/// What is proposed for `text` when I pressed the button before it was, `then` did something, and it came.
+fn created_early(text: &str, then: impl FnOnce(&mut StartState)) -> (StartState, Vec<StartEvent>) {
+    let mut start = without_proposals();
+    let (question, propose) = asked(&typed(&mut start, text));
+    assert_eq!(create(&mut start), []);
+    assert_eq!(form(&start).button, ButtonView::Off("Creating…"));
+    then(&mut start);
+    let answer = fixtures::proposals(&propose);
+    let mut events = start.handle(StartInput::Proposals { question, answer });
+    events.retain(|it| *it != StartEvent::PreferencesChanged);
+    (start, events)
+}
+
+#[test]
+fn a_create_before_the_proposal_is_done_when_that_is_what_i_typed() {
+    let new = StartOn::New(branch("login"));
+    let there = StartOn::Existing(branch("feat/live-tail"));
+    for (text, on) in [("login", new), ("feat/live-tail", there)] {
+        let (start, events) = created_early(text, |_| {});
+        let [StartEvent::WorkspaceAsked { start: made, .. }] = events.as_slice() else {
+            panic!("`{text}` is made: {events:?}");
+        };
+        assert_eq!(made.branch, Some(on));
+        assert_eq!(form(&start).button, ButtonView::Running("Creating…"));
+    }
+
+    // One that is there already is only shown.
+    let (mut start, events) = created_early("scratch", |_| {});
+    assert_eq!(events, []);
+    assert_eq!(form(&start).button, ButtonView::On("Open workspace"));
+    assert_eq!(start.handle(StartInput::DaemonHeard), []);
+}
+
+#[test]
+fn a_checkout_of_another_branch_than_i_typed_waits_for_me() {
+    let mut start = without_proposals();
+    let (question, mut propose) = asked(&typed(&mut start, "live-tail"));
+    create(&mut start);
+    propose.input = "feat/live-tail".to_owned();
+    let answer = fixtures::proposals(&propose);
+    let events = start.handle(StartInput::Proposals { question, answer });
+    assert_eq!(events, []);
+    assert_eq!(form(&start).button, ButtonView::On("Create"));
+}
+
+#[test]
+fn a_create_before_the_proposal_is_forgotten_when_i_type_on_or_close() {
+    let mut start = without_proposals();
+    let (first, propose) = asked(&typed(&mut start, "login"));
+    create(&mut start);
+    typed(&mut start, "logins");
+    assert_eq!(form(&start).button, ButtonView::Off("Create"));
+    let answer = fixtures::proposals(&propose);
+    let question = first;
+    let (question, propose) = asked(&start.handle(StartInput::Proposals { question, answer }));
+    let answer = fixtures::proposals(&propose);
+    assert_eq!(start.handle(StartInput::Proposals { question, answer }), []);
+    assert_eq!(form(&start).button, ButtonView::On("Create"));
+
+    let mut start = without_proposals();
+    let (question, propose) = asked(&typed(&mut start, "login"));
+    create(&mut start);
+    start.handle(StartInput::Command(StartCommand::Close));
+    let answer = fixtures::proposals(&propose);
+    assert_eq!(start.handle(StartInput::Proposals { question, answer }), []);
+}
+
+fn no_daemon() -> NoAnswer {
+    let reason = "no daemon answers".to_owned();
+    NoAnswer::NotNow { reason }
+}
+
+#[test]
+fn a_failed_proposal_is_asked_again_once_the_daemon_is_heard_and_a_refusal_is_not() {
+    let mut start = without_proposals();
+    let (question, propose) = asked(&typed(&mut start, "login"));
+    create(&mut start);
+    let answer = Err(no_daemon());
+    assert_eq!(start.handle(StartInput::Proposals { question, answer }), []);
+    let note = form(&start).results.note.as_deref();
+    assert_eq!(note, Some("No daemon answers."));
+    assert_eq!(form(&start).button, ButtonView::Off("Create"));
+
+    let (question, again) = asked(&start.handle(StartInput::DaemonHeard));
+    assert_eq!(again, propose);
+    assert_eq!(
+        start.handle(StartInput::DaemonHeard),
+        [],
+        "it is asked once"
+    );
+    let answer = fixtures::proposals(&again);
+    let events = start.handle(StartInput::Proposals { question, answer });
+    assert_eq!(events, [], "a create does not outlive a failure");
+    assert_eq!(form(&start).button, ButtonView::On("Create"));
+
+    let (question, propose) = asked(&typed(&mut start, "#123"));
+    let answer = fixtures::proposals(&propose);
+    start.handle(StartInput::Proposals { question, answer });
+    assert_eq!(start.handle(StartInput::DaemonHeard), []);
+}
+
+#[test]
+fn nothing_is_created_before_it_is_known_which_branch_it_starts_from() {
+    let mut start = StartState::default();
+    let opened = start.handle(StartInput::Open {
+        factory: Some(factory("platform")),
+        folders: vec![folder("0.19")],
+    });
+    let [
+        StartEvent::Opened,
+        StartEvent::PlacesAsked { question: places },
+        StartEvent::BranchesAsked { question, list },
+    ] = opened.as_slice()
+    else {
+        panic!("it asks for the factories and the branches: {opened:?}");
+    };
+    start.handle(StartInput::Places {
+        question: *places,
+        answer: Ok(fixtures::places()),
+    });
+    let failed = start.handle(StartInput::Branches {
+        question: *question,
+        answer: Err(no_daemon()),
+    });
+    assert_eq!(failed, []);
+    assert_eq!(typed(&mut start, "login"), [], "nothing is proposed");
+    assert_eq!(create(&mut start), []);
+    assert_eq!(form(&start).base, BaseView::NotKnown);
+    assert_eq!(form(&start).button, ButtonView::Off("Create"));
+    let problem = form(&start).problem.as_deref();
+    assert_eq!(problem, Some("No daemon answers."));
+
+    let heard = start.handle(StartInput::DaemonHeard);
+    let [StartEvent::BranchesAsked { question, .. }] = heard.as_slice() else {
+        panic!("the branches are asked again: {heard:?}");
+    };
+    let answered = start.handle(StartInput::Branches {
+        question: *question,
+        answer: Ok(fixtures::branches(list)),
+    });
+    let (_, propose) = asked(&answered);
+    assert_eq!(propose.base, Some(branch("release/0.19")));
+    assert_eq!(form(&start).problem, None);
+    let base = BaseView::Chosen("release/0.19".to_owned());
+    assert_eq!(form(&start).base, base);
+}
+
+#[test]
+fn the_dialog_says_what_a_new_branch_starts_from_in_each_repository() {
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "login");
+    let from = window.form().makes.as_ref().and_then(|it| it.from.clone());
+    assert_eq!(
+        from.as_deref(),
+        Some(
+            "release/0.19 of origin in gizmos; your release/0.19, 2 commits ahead of origin in \
+             widgets"
+        )
+    );
+    window.type_in(Field::StartFrom, "fix/retry-timeout");
+    assert_eq!(
+        window.form().results.lines[0].under,
+        "Branch in widgets (3 commits behind origin)"
+    );
 }
 
 #[test]

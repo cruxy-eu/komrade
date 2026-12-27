@@ -15,7 +15,7 @@ use komrade_hq_shell::{
     PaletteView, Panel, Refreshing, Refusal, RowId, SelectedBy, ShellCommand, ShellInput,
     Timestamp, ToastCommand, UnreadCounts,
 };
-use komrade_hq_start::{Field, FirstSession, MenuOf, StartCommand, StartView};
+use komrade_hq_start::{Field, FirstSession, MenuOf, NoAnswer, StartCommand, StartView};
 
 fn morning() -> Timestamp {
     "2026-01-01T09:00:00Z".parse().unwrap()
@@ -1294,6 +1294,38 @@ fn n_opens_the_dialog_at_my_place_and_it_has_every_key_until_it_closes() {
     press(&mut hq, "escape");
     assert_eq!(hq.view().start, None);
     assert_eq!(hq.focus(), Focus::Commands);
+}
+
+#[test]
+fn what_the_daemon_did_not_answer_the_dialog_is_asked_again_when_a_stream_says_something() {
+    let made_up = fixtures::MadeUp::default();
+    let mut hq = over_the_fixtures();
+    let effects = press(&mut hq, "n");
+    answered(&mut hq, effects, made_up);
+    let typed = Command::Start(StartCommand::Type {
+        field: Field::StartFrom,
+        text: "login".to_owned(),
+    });
+    let asked = hq.handle(Input::Command(typed), morning());
+    let [Effect::AskProposals { question, .. }] = asked.as_slice() else {
+        panic!("one proposal is asked for: {asked:?}");
+    };
+    let reason = "no daemon answers".to_owned();
+    let failed = Input::Proposals {
+        question: *question,
+        answer: Err(NoAnswer::NotNow { reason }),
+    };
+    assert_eq!(hq.handle(failed, morning()), []);
+
+    let heard = hq.handle(Input::Review(fixtures::snapshot()), morning());
+    assert!(
+        heard
+            .iter()
+            .any(|it| matches!(it, Effect::AskProposals { .. })),
+        "{heard:?}"
+    );
+    answered(&mut hq, heard, made_up);
+    assert!(dialog(&hq).makes.is_some());
 }
 
 #[test]

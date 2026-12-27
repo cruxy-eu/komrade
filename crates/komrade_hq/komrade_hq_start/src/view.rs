@@ -81,6 +81,8 @@ pub struct CommandView {
 pub enum BaseView {
     /// The daemon did not say yet which one.
     Reading,
+    /// The daemon could not say it, and is asked again.
+    NotKnown,
     /// I can choose another one.
     Chosen(String),
     /// The branch is there already, and is checked out as it is.
@@ -110,6 +112,8 @@ pub struct MadeView {
     pub branch: String,
     /// Where that branch is made or checked out.
     pub in_repositories: String,
+    /// What a new one starts from, when that is not the default branch everywhere.
+    pub from: Option<String>,
     /// What is done first.
     pub first: Option<String>,
 }
@@ -219,7 +223,8 @@ pub(crate) fn of(dialog: &Dialog, places: Option<&Places>) -> StartView {
     };
     let results = results(dialog, form);
     // It is said once, when it is also why there are no results.
-    let problem = dialog.problem.clone().or_else(|| dialog.no_places.clone());
+    let not_read = dialog.no_branches.as_ref().or(dialog.no_places.as_ref());
+    let problem = dialog.problem.clone().or_else(|| not_read.cloned());
     let problem = problem
         .map(|it| words::sentence(&it))
         .filter(|it| results.note.as_ref() != Some(it));
@@ -279,7 +284,10 @@ fn base(dialog: &Dialog, form: &Form) -> BaseView {
         return BaseView::AsItIs;
     }
     if form.branches.is_none() {
-        return BaseView::Reading;
+        return match dialog.no_branches {
+            Some(_) => BaseView::NotKnown,
+            None => BaseView::Reading,
+        };
     }
     let base = form.base().map(|it| it.to_string());
     BaseView::Chosen(base.unwrap_or_else(|| words::DEFAULT_BRANCH.to_owned()))
@@ -301,7 +309,7 @@ fn results(dialog: &Dialog, form: &Form) -> ResultsView {
         return ResultsView::default();
     };
     match &proposed.answer {
-        Err(reason) => note(reason.clone()),
+        Err(no_answer) => note(no_answer.reason().to_owned()),
         Ok(proposals) => ResultsView {
             lines: proposals
                 .iter()
@@ -333,11 +341,12 @@ fn line(proposal: &Proposal, form: &Form, is_chosen: bool) -> ResultLine {
         Proposal::Checkout {
             branch,
             repositories,
+            stands,
             ..
         } => (
             Symbol::Branch,
             branch.to_string(),
-            words::branch_in(repositories),
+            words::branch_in(repositories, stands),
         ),
         Proposal::Open { workspace, .. } => (
             Symbol::Workspace,
@@ -365,20 +374,24 @@ fn makes(proposal: &Proposal) -> Option<MadeView> {
             branch,
             repositories,
             to_clone,
+            starts_from,
         } => Some(MadeView {
             workspace: workspace.to_string(),
             branch: branch.to_string(),
             in_repositories: words::new_in(repositories),
+            from: words::starts_from(starts_from, repositories, to_clone),
             first: (!to_clone.is_empty()).then(|| words::cloned_first(to_clone)),
         }),
         Proposal::Checkout {
             workspace,
             branch,
             repositories,
+            ..
         } => Some(MadeView {
             workspace: workspace.to_string(),
             branch: branch.to_string(),
             in_repositories: words::checked_out_in(repositories),
+            from: None,
             first: None,
         }),
         Proposal::Open { .. } | Proposal::CheckedOutAt { .. } => None,
@@ -435,6 +448,7 @@ fn button(dialog: &Dialog) -> ButtonView {
         Stage::Filling => match dialog.chosen() {
             Some(Proposal::Open { .. }) => ButtonView::On(words::OPEN),
             Some(Proposal::New { .. } | Proposal::Checkout { .. }) => ButtonView::On(words::CREATE),
+            None if dialog.creates_once_proposed => ButtonView::Off(words::CREATING),
             Some(Proposal::CheckedOutAt { .. }) | None => ButtonView::Off(words::CREATE),
         },
     }

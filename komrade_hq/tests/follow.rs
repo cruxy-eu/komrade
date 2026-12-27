@@ -921,6 +921,7 @@ impl FeatureServer for Making {
                     branch: propose.input.parse().unwrap(),
                     repositories: vec![widgets()],
                     to_clone: Vec::new(),
+                    starts_from: Vec::new(),
                 };
                 Reply::of::<ProposeWorkspace>(Ok(Proposals {
                     proposals: vec![proposal],

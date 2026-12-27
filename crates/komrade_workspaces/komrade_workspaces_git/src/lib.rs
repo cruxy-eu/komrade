@@ -36,8 +36,8 @@ use komrade_workspaces::{
     AtPath, BranchOfMade, BranchStart, BuildDirectoriesError, BuildDirectory, Checkouts, Cleaned,
     CloneToRemove, FoundBareClone, FoundCheckouts, FoundWorktree, HeadAt, IfWorkIsLost, LeftBehind,
     MadeWorktree, MakeCloneError, MakeWorktreeError, ReadTakenError, ReadWorktreeError,
-    RemoveWorktreeError, TakeBackError, Taken, WorkAt, WorkToLose, WorktreeKind, WorktreeToMake,
-    WorktreeToRemove,
+    RemoveWorktreeError, Standing, TakeBackError, Taken, WorkAt, WorkToLose, WorktreeKind,
+    WorktreeToMake, WorktreeToRemove,
 };
 
 use crate::checked_out::checked_out_in;
@@ -65,9 +65,15 @@ impl Checkouts for GitCheckouts {
             })
     }
 
-    async fn taken(&self, clones: &[PathBuf], folder: &Path) -> Result<Taken, ReadTakenError> {
+    async fn taken(
+        &self,
+        clones: &[PathBuf],
+        folder: &Path,
+        compare: &BTreeSet<BranchName>,
+    ) -> Result<Taken, ReadTakenError> {
         let (clones, directory) = (clones.to_vec(), folder.to_path_buf());
-        tokio::task::spawn_blocking(move || taken(clones, &directory))
+        let compare = compare.clone();
+        tokio::task::spawn_blocking(move || taken(clones, &directory, &compare))
             .await
             .unwrap_or_else(|error| Err(not_read(folder, error)))
     }
@@ -273,7 +279,11 @@ fn origin_of(git: &GitoxideBackend) -> Result<Option<RemoteUrl>, GitError> {
     Ok(git.origin_url()?.and_then(|url| url.parse().ok()))
 }
 
-fn taken(clones: Vec<PathBuf>, folder: &Path) -> Result<Taken, ReadTakenError> {
+fn taken(
+    clones: Vec<PathBuf>,
+    folder: &Path,
+    compare: &BTreeSet<BranchName>,
+) -> Result<Taken, ReadTakenError> {
     let mut taken = Taken::default();
     for clone in clones {
         let branches = branches_of(&clone).map_err(|error| not_read(&clone, error))?;
@@ -282,6 +292,12 @@ fn taken(clones: Vec<PathBuf>, folder: &Path) -> Result<Taken, ReadTakenError> {
             .and_then(|common| checked_out_in(&common).map_err(|error| error.to_string()))
             .map_err(|error| not_read(&clone, error))?;
         taken.checked_out.insert(clone.clone(), checked_out);
+        let mut standings = BTreeMap::new();
+        for branch in branches.intersection(compare) {
+            let standing = standing_of(&clone, branch).map_err(|error| not_read(&clone, error))?;
+            standings.extend(standing.map(|standing| (branch.clone(), standing)));
+        }
+        taken.standings.insert(clone.clone(), standings);
         taken.branches.insert(clone, branches);
     }
     match std::fs::read_dir(folder) {
@@ -319,6 +335,27 @@ fn branches_of(path: &Path) -> Result<BTreeSet<BranchName>, GitError> {
         .filter(|name| *name != "HEAD")
         .filter_map(|name| BranchName::new(name).ok())
         .collect())
+}
+
+/// How `branch` of the clone at `path` stands to the one of `origin`. None when neither is there.
+fn standing_of(path: &Path, branch: &BranchName) -> Result<Option<Standing>, GitError> {
+    let in_clone = commit_of(path, &[&format!("refs/heads/{branch}")]);
+    let on_origin = commit_of(path, &[&format!("refs/remotes/origin/{branch}")]);
+    let (ours, theirs) = match (in_clone, on_origin) {
+        (None, None) => return Ok(None),
+        (Some(_), None) => return Ok(Some(Standing::NotOnOrigin)),
+        (None, Some(_)) => return Ok(Some(Standing::OnOriginAlone)),
+        (Some(ours), Some(theirs)) => (ours, theirs),
+    };
+    let range = format!("{ours}...{theirs}");
+    let counted = run_git_at(path, &["rev-list", "--left-right", "--count", &range])?;
+    let mut counts = counted.split_whitespace().map(str::parse);
+    match (counts.next(), counts.next()) {
+        (Some(Ok(ahead)), Some(Ok(behind))) => Ok(Some(Standing::Both { ahead, behind })),
+        _ => Err(GitError::CommandError(format!(
+            "git counted no commits of `{branch}`: {counted}"
+        ))),
+    }
 }
 
 fn read(path: &Path) -> Result<FoundWorktree, GitError> {
@@ -409,9 +446,13 @@ fn make(worktree: &WorktreeToMake) -> Result<MadeWorktree, MakeWorktreeError> {
     }
     let base_in_clone = format!("refs/heads/{base}");
     let base_on_origin = format!("refs/remotes/origin/{base}");
-    let bases = match start {
-        BranchStart::Branch { .. } => [&*base_in_clone, &*base_on_origin],
-        BranchStart::DefaultBranch | BranchStart::Existing => [&*base_on_origin, &*base_in_clone],
+    let is_of_clone = matches!(start, BranchStart::Branch { .. })
+        && standing_of(clone, &base)
+            .map_err(|error| not_made(worktree, error))?
+            .is_some_and(|standing| !standing.starts_from_origin());
+    let bases = match is_of_clone {
+        true => [&*base_in_clone, &*base_on_origin],
+        false => [&*base_on_origin, &*base_in_clone],
     };
     // From a commit and not from a branch, so that the new branch follows none.
     let Some(commit) = commit_of(clone, &bases) else {
@@ -442,7 +483,7 @@ fn add(
         Err(left) => Err(MakeWorktreeError::HalfMade {
             path: worktree.path.clone(),
             reason: error.to_string(),
-            left: Box::new(left),
+            error: Box::new(left),
         }),
     }
 }

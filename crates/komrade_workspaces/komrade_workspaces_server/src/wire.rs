@@ -305,20 +305,24 @@ pub(crate) fn proposals(proposals: Vec<core::Proposal>) -> api::Proposals {
             branch,
             repositories,
             to_clone,
+            starts_from,
         } => api::Proposal::New {
             workspace,
             branch,
             repositories,
             to_clone,
+            starts_from: branches_in(starts_from),
         },
         core::Proposal::Checkout {
             workspace,
             branch,
             repositories,
+            stands,
         } => api::Proposal::Checkout {
             workspace,
             branch,
             repositories,
+            stands: branches_in(stands),
         },
         core::Proposal::Open { workspace, branch } => api::Proposal::Open { workspace, branch },
         core::Proposal::CheckedOutAt { branch, path } => api::Proposal::CheckedOutAt {
@@ -329,6 +333,19 @@ pub(crate) fn proposals(proposals: Vec<core::Proposal>) -> api::Proposals {
     api::Proposals {
         proposals: proposals.collect(),
     }
+}
+
+fn branches_in(branches: Vec<core::BranchIn>) -> Vec<api::BranchIn> {
+    let branches = branches.into_iter().map(|it| api::BranchIn {
+        repository: it.repository,
+        branch: it.branch,
+        standing: match it.standing {
+            core::Standing::NotOnOrigin => api::Standing::NotOnOrigin,
+            core::Standing::OnOriginAlone => api::Standing::OnOriginAlone,
+            core::Standing::Both { ahead, behind } => api::Standing::Both { ahead, behind },
+        },
+    });
+    branches.collect()
 }
 
 pub(crate) fn branches(branches: core::BranchesToStartFrom) -> api::BranchesToStartFrom {

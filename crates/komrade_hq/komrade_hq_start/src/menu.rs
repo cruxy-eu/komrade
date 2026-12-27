@@ -81,7 +81,7 @@ pub(crate) fn lines(menu: &Menu, form: &Form, places: &Places) -> (Vec<Line>, Op
         }
         MenuOf::Base => {
             if form.branches.is_none() {
-                note = Some(words::BRANCHES_ARE_READ.to_owned());
+                note = Some(words::NO_BRANCHES_YET.to_owned());
             }
             bases(form, is_found)
         }

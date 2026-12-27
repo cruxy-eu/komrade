@@ -970,12 +970,22 @@ fn a_proposal_is_asked_for_and_answered_as_documented() {
                 "workspace": "kp/0.19/partition-metrics",
                 "branch": "partition-metrics",
                 "repositories": ["github.com/acme/platform"],
+                "starts_from": [{
+                    "repository": "github.com/acme/platform",
+                    "branch": "release/0.19",
+                    "standing": "on-origin-alone",
+                }],
             },
             {
                 "kind": "checkout",
                 "workspace": "kp/0.19/metrics",
                 "branch": "fix/metrics",
                 "repositories": ["github.com/acme/platform"],
+                "stands": [{
+                    "repository": "github.com/acme/platform",
+                    "branch": "fix/metrics",
+                    "standing": { "both": { "ahead": 0, "behind": 3 } },
+                }],
             },
             { "kind": "open", "workspace": "kp/0.19/authz" },
             { "kind": "checked-out-at", "branch": "main", "path": "/git/kp/main" },
@@ -1015,5 +1025,13 @@ fn the_branches_to_start_from_are_listed_by_repository() {
     assert_eq!(
         serde_json::to_value(StartWorkspaceError::NumberOrLink).expect("written"),
         json!({ "error": "number-or-link" })
+    );
+    let reason = "git takes no branch name that has `..`: `a..b`".to_owned();
+    assert_eq!(
+        serde_json::to_value(StartWorkspaceError::NoBranchName { reason }).expect("written"),
+        json!({
+            "error": "no-branch-name",
+            "reason": "git takes no branch name that has `..`: `a..b`",
+        })
     );
 }

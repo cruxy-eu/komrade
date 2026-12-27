@@ -8,11 +8,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use komrade_kernel::BranchName;
 use komrade_workspaces::{
     AtPath, BranchOfMade, BranchStart, BuildDirectory, Checkouts, Cleaned, CloneToRemove,
     FoundBareClone, FoundWorktree, HeadAt, IfWorkIsLost, MadeWorktree, MakeCloneError,
-    MakeWorktreeError, Nested, ReadWorktreeError, RemoveWorktreeError, TakeBackError, Taken,
-    WorkAt, WorkToLose, WorktreeKind, WorktreeToMake, WorktreeToRemove,
+    MakeWorktreeError, Nested, ReadWorktreeError, RemoveWorktreeError, Standing, TakeBackError,
+    Taken, WorkAt, WorkToLose, WorktreeKind, WorktreeToMake, WorktreeToRemove,
 };
 use komrade_workspaces_git::GitCheckouts;
 use rustix::process::{Pid, Signal, kill_process_group};
@@ -1406,6 +1407,53 @@ async fn a_branch_stacked_on_another_starts_where_the_clone_has_that_one() {
 }
 
 #[tokio::test]
+async fn a_named_base_is_the_one_of_origin_unless_the_one_of_the_clone_has_commits_of_its_own() {
+    let machine = Machine::new();
+    let clone = machine.at("main");
+    let at_first = head(&clone);
+    commit(&machine.origin, "second");
+    let second = head(&machine.origin);
+    for name in ["even", "old", "apart", "theirs"] {
+        git(&machine.origin, &["branch", name]);
+    }
+    git(&clone, &["fetch", "--quiet"]);
+    git(&clone, &["branch", "--no-track", "even", &second]);
+    git(&clone, &["branch", "--no-track", "old", &at_first]);
+    git(&clone, &["branch", "--no-track", "even-longer", &second]);
+    commit(&clone, "mine");
+    let mine = head(&clone);
+    git(&clone, &["branch", "--no-track", "apart", &mine]);
+    let both = |ahead, behind| Standing::Both { ahead, behind };
+    let expected = [
+        ("even", both(0, 0), &second),
+        ("old", both(0, 1), &second),
+        ("apart", both(1, 1), &mine),
+        ("theirs", Standing::OnOriginAlone, &second),
+        ("even-longer", Standing::NotOnOrigin, &second),
+    ];
+    let names = expected.map(|(name, ..)| name.parse::<BranchName>().expect("a branch"));
+
+    let taken = GitCheckouts
+        .taken(
+            std::slice::from_ref(&clone),
+            &machine.factory,
+            &names.into(),
+        )
+        .await
+        .expect("read");
+
+    assert_eq!(taken.standings[&clone].len(), expected.len());
+    for (name, standing, commit) in expected {
+        let base: BranchName = name.parse().expect("a branch");
+        assert_eq!(taken.standings[&clone][&base], standing, "{name}");
+        let from = format!("from-{name}");
+        let worktree = machine.worktree(&from, &from, BranchStart::Branch { base });
+        GitCheckouts.make(&worktree).await.expect("made");
+        assert_eq!(head(&worktree.path), *commit, "{name}");
+    }
+}
+
+#[tokio::test]
 async fn a_branch_that_only_origin_has_is_checked_out() {
     let machine = Machine::new();
     git(&machine.origin, &["branch", "feat/theirs"]);
@@ -1767,12 +1815,18 @@ async fn the_branches_of_a_clone_and_of_its_origin_are_taken_and_what_is_in_the_
     let names = |names: BTreeSet<String>| names.into_iter().collect::<Vec<_>>();
 
     let taken = GitCheckouts
-        .taken(std::slice::from_ref(&clone), &machine.factory)
+        .taken(
+            std::slice::from_ref(&clone),
+            &machine.factory,
+            &BTreeSet::new(),
+        )
         .await
         .expect("read");
-    let no_folder = GitCheckouts.taken(&[], &machine.at("0.20")).await;
+    let no_folder = GitCheckouts
+        .taken(&[], &machine.at("0.20"), &BTreeSet::new())
+        .await;
     let no_clone = GitCheckouts
-        .taken(&[machine.at("gone")], &machine.factory)
+        .taken(&[machine.at("gone")], &machine.factory, &BTreeSet::new())
         .await;
 
     assert_eq!(
@@ -1812,10 +1866,14 @@ async fn a_branch_is_checked_out_wherever_its_worktree_is_and_one_whose_worktree
     );
 
     let clones = [away.clone(), bare.clone()];
-    let there = GitCheckouts.taken(&clones, &machine.factory).await;
+    let there = GitCheckouts
+        .taken(&clones, &machine.factory, &BTreeSet::new())
+        .await;
     fs::remove_dir_all(&away).expect("removed");
     let clones = [clone.clone()];
-    let gone = GitCheckouts.taken(&clones, &machine.factory).await;
+    let gone = GitCheckouts
+        .taken(&clones, &machine.factory, &BTreeSet::new())
+        .await;
 
     let expected = [("a", away.clone()), ("main", clone.clone())]
         .map(|(name, path)| (name.parse().expect("a branch"), path))

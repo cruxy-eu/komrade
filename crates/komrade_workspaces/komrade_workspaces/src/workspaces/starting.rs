@@ -256,6 +256,8 @@ impl Workspaces {
                         .map(|checkout| checkout.clone.clone())
                         .collect(),
                     folder: starting.factory.join(&starting.folder),
+                    // Whoever makes a branch compares the one it starts from.
+                    compare: BTreeSet::new(),
                 };
                 vec![self.wait(id, Step::Naming(*starting), output)]
             }
@@ -360,7 +362,7 @@ impl Workspaces {
         taken: Result<Taken, ReadTakenError>,
     ) -> Vec<Output> {
         if let Some(proposing) = self.proposing.remove(&id) {
-            return vec![self.proposed(id, &proposing, taken)];
+            return vec![self.proposed(id, proposing, taken)];
         }
         let making = match self.take_step(id) {
             Some(Step::Naming(starting)) => taken

@@ -30,15 +30,15 @@ use komrade_control_client::{
 
 pub use komrade_control_api::StreamMessage;
 pub use komrade_workspaces_api::{
-    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BranchesToStartFrom, BuildDirectories,
-    BuildDirectoriesIn, BuildDirectory, BuildSize, BuildSizeChange, BuildSizes, Caller,
-    CleanBuildDirectories, CleanBuildDirectoriesError, Cleaned, Consent, Contents, Discovered,
-    EndWorkspaceError, Ended, FactoryStatus, FactoryTree, FirstSession, Folder, ForgetWorkspace,
-    ForgetWorkspaceError, Forgotten, InProject, ListBranches, Lobby, MergedAt, MergedWorktree,
-    NestedRepository, NestedWork, OutsideWorktree, Placement, Proposal, Proposals,
+    AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, BranchIn, BranchesToStartFrom,
+    BuildDirectories, BuildDirectoriesIn, BuildDirectory, BuildSize, BuildSizeChange, BuildSizes,
+    Caller, CleanBuildDirectories, CleanBuildDirectoriesError, Cleaned, Consent, Contents,
+    Discovered, EndWorkspaceError, Ended, FactoryStatus, FactoryTree, FirstSession, Folder,
+    ForgetWorkspace, ForgetWorkspaceError, Forgotten, InProject, ListBranches, Lobby, MergedAt,
+    MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Placement, Proposal, Proposals,
     ProposeWorkspace, RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed,
-    RepositoryBranches, SessionThere, StartOn, StartWorkspace, StartWorkspaceError, Timestamp,
-    ToGiveUp, Tree, TreeChange, TreeSearch, Unfinished, UnfinishedWork, Unknown,
+    RepositoryBranches, SessionThere, Standing, StartOn, StartWorkspace, StartWorkspaceError,
+    Timestamp, ToGiveUp, Tree, TreeChange, TreeSearch, Unfinished, UnfinishedWork, Unknown,
     UnreadableWorkspace, WorkToLose, Workspace, WorkspaceRepository, Workspaces, Worktree,
     WorktreeKind,
 };

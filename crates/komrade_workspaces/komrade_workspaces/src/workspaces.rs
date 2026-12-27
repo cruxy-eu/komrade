@@ -38,7 +38,7 @@ use finishing::Resuming;
 pub use leaving::LeftInError;
 use proposing::Proposing;
 pub use proposing::{
-    BranchesToStartFrom, ListBranches, Proposal, ProposeWorkspace, RepositoryBranches,
+    BranchIn, BranchesToStartFrom, ListBranches, Proposal, ProposeWorkspace, RepositoryBranches,
 };
 use removing::Removing;
 pub use removing::{CloneToRemove, FilesLeft, RemoveCheckoutError, Removed, WhatToRemove};
@@ -781,11 +781,13 @@ pub enum Output {
     Save { id: RequestId, workspace: Workspace },
     /// Clone `url` to `path` while everything else goes on, and answer with [`Input::Cloned`].
     Clone { url: RemoteUrl, path: PathBuf },
-    /// Read which names are taken in `clones` and in `folder`, and answer with [`Input::TakenRead`].
+    /// Read which names are taken in `clones` and in `folder`, compare each branch of `compare` with the one of
+    /// `origin`, and answer with [`Input::TakenRead`].
     ReadTaken {
         id: RequestId,
         clones: Vec<PathBuf>,
         folder: PathBuf,
+        compare: BTreeSet<BranchName>,
     },
     /// Make `worktrees`, one after another up to the first that fails, do with those before it what `if_one_fails`
     /// says, and answer with [`Input::WorktreesMade`].

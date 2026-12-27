@@ -755,8 +755,13 @@ where
                 let cloned = context.checkouts().make_clone(&url, &path).await;
                 Input::Cloned { path, cloned }
             }),
-            Output::ReadTaken { id, clones, folder } => self.spawn(async move {
-                let taken = context.checkouts().taken(&clones, &folder).await;
+            Output::ReadTaken {
+                id,
+                clones,
+                folder,
+                compare,
+            } => self.spawn(async move {
+                let taken = context.checkouts().taken(&clones, &folder, &compare).await;
                 Input::TakenRead { id, taken }
             }),
             Output::MakeWorktrees {
