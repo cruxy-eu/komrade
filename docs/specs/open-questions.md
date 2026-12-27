@@ -168,14 +168,14 @@ It is due with [step B4](plan.md#b4-the-walkie-talkie-in-hq), which builds the f
 
 #### Issues of a forge
 
-The dialog that starts a workspace takes the number, the title or the link of an issue.
-komrade reads no issue today, and [tasks from a tracker](plan.md#d7-tasks-from-a-tracker) come much later.
+The dialog that starts a workspace takes the number or the link of an issue, and its title later.
+komrade keeps no issue, and [tasks from a tracker](plan.md#d7-tasks-from-a-tracker) come much later.
 
-**Recommendation: review looks it up, as one operation over the adapters of its forges, and keeps nothing of an issue.**
+**Assumed: review looks it up, as one operation over the adapters of its forges, and keeps nothing of an issue.**
 Review is what speaks to the forges already, with their hosts, their access and whether they are switched off.
 An issue is then looked up when I type it, and is not known without its forge.
 A task that is linked to an issue stays the matter of orchestration.
-It is due with [step H5](plan.md#h5-the-smart-input).
+It is built so with [step H5](plan.md#h5-the-smart-input).
 
 #### The terminal emulator
 
@@ -274,6 +274,7 @@ A pull request from a fork has its head branch in another repository, so no base
 
 **Recommendation: leave it out until it is needed.**
 The repositories here are worked on with branches, not forks.
+The dialog that starts a workspace shows one with its title, and says that its branch is not checked out.
 Its diff would be no problem: a forge keeps the head of every pull request in the repository it merges into.
 What is open is how it is named, since a change is a repository and a branch.
 

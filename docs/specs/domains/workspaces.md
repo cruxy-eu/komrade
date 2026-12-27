@@ -327,6 +327,7 @@ HQ asks for the rest in [one input](hq.md#the-smart-input).
 - **A branch that only `origin` has is made from it, and follows it.**
   A tag or another remote with that name changes nothing.
   One that the clone has is checked out as it is there, and when it is behind `origin`, that is said before.
+  The branch of a pull request that was never fetched is fetched first, when the workspace is started.
 - **A name that git takes for no branch is refused** when it is typed: `-lead`, `a..b`, `x.lock` and `HEAD` are none.
 - **A branch that a worktree has checked out is not checked out twice.**
   When a workspace has it, that workspace is opened instead, and when a worktree has it that nobody adopted, that one can be adopted.
@@ -341,8 +342,9 @@ HQ asks for the rest in [one input](hq.md#the-smart-input).
   When it is not certain that something is as komrade made it, it stays, and then the workspace stays too, as unfinished, and the refusal says what is left.
   So a worktree stays with any file in it that git did not check out, also one that git ignores, as `.env`.
   A branch goes only when this start made it, it is at the same commit still, and no worktree has it checked out.
-
-Today komrade reads a name and a branch, and not an issue or a pull request: see [step H5](../plan.md).
+- **A number is looked up by [review](changes.md)**, on the forge of each repository of the project, and nothing of the answer is kept.
+  The number of a repository that I name, `gizmos#1234` or its code, is looked up there alone.
+- **A pull request from a fork starts no workspace**: its branch is in another repository.
 
 ### Placement
 
