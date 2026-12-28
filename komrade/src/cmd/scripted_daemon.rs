@@ -10,9 +10,10 @@ use komrade_control_server::{
 };
 use komrade_fleet_client::{Directory, DirectoryChange, Fleet, Mesh};
 use komrade_sessions_api::{
-    EndSession, EndSessionError, EndSessionWithWorktree, Place, ReadTerminal, RenameSession,
-    Screen, Session, SessionId, SessionList, SessionListChange, Sessions, SessionsOperation,
-    StartSession, TerminalState, Timestamp, WorkToLose,
+    EndSession, EndSessionError, EndSessionWithWorktree, OpenTerminal, Opened, Place, ReadTerminal,
+    RenameSession, Screen, Session, SessionId, SessionList, SessionListChange, Sessions,
+    SessionsOperation, StartSession, StartSessionInWorktree, TerminalOf, TerminalState, Timestamp,
+    WorkToLose,
 };
 use komrade_workspaces_api::{
     EndWorkspaceError, Ended, Proposals, ProposeWorkspace, RemoveWorkspace, RenameWorkspace,
@@ -135,6 +136,18 @@ impl FeatureServer for ScriptedSessions {
                     Terminals::Start => Reply::of::<StartSession>(Ok(session)),
                     Terminals::Unavailable => Reply::unavailable(),
                 }
+            }
+            SessionsOperation::StartSessionInWorktree(start) => {
+                let prompt = start.prompt.unwrap_or_default();
+                self.0.ask(format!("a worktree for `{prompt}`"));
+                Reply::of::<StartSessionInWorktree>(Ok(session))
+            }
+            SessionsOperation::OpenTerminal(open) => {
+                let TerminalOf::Session { id } = open.of else {
+                    panic!("the script shows sessions alone, and not {:?}", open.of)
+                };
+                self.0.ask(format!("show the session `{id}`"));
+                Reply::of::<OpenTerminal>(Ok(Opened::Shown))
             }
             SessionsOperation::RenameSession(rename) => {
                 self.0

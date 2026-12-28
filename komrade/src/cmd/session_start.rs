@@ -6,12 +6,14 @@ use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::sessions::{here, short_id};
 use crate::cmd::tmux;
 use crate::cmd::workspace::workspace_meant;
+use crate::cmd::workspace_list::workspaces_of;
 use crate::cmd::workspace_open::started_in;
 use clap::Args;
 use komrade_machine::prelude::*;
 use komrade_sessions_client::{
     OpenTerminal, Session, SessionName, StartSession, StartSessionInWorktree, TerminalOf,
 };
+use komrade_workspaces_client::WorkspaceAddress;
 use std::path::Path;
 
 /// Arguments for `komrade session start`.
@@ -45,7 +47,13 @@ pub async fn session_start(args: SessionStartArgs) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(args.daemon)?;
     let session = match args.name {
         Some(name) => start_named(&daemon, &args.description, name, &here()?).await?,
-        None => start_for(&daemon, &args.description, args.branch).await?,
+        None => {
+            // A script calls it with `--switch` and what I typed, and nobody would see it refused.
+            if !args.switch {
+                refuse_workspace(&daemon, &args.description).await?;
+            }
+            start_for(&daemon, &args.description, args.branch).await?
+        }
     };
     println!("Created session at: {}", session.directory.display());
     println!("Session ID: {}", short_id(&session));
@@ -120,7 +128,11 @@ async fn start_for(
             prompt,
             branch,
         };
-        sessions.start_session_in_worktree(start).await
+        let started = sessions.start_session_in_worktree(start).await;
+        if let Ok(Ok(session)) = &started {
+            eprintln!("{}", made_worktree(session));
+        }
+        started
     } else if branch.is_some() {
         bail!(CmdError::failed(format!(
             "`{}` is in no repository, so there is no branch to make.",
@@ -143,13 +155,45 @@ async fn start_for(
     }
 }
 
+/// Refuses `description` when it is `.` or the address of a workspace that exists: whoever types that means a session
+/// there, and not a worktree that is named after it. Every other text is a description.
+async fn refuse_workspace(daemon: &ControlPlane, description: &[String]) -> Result<(), CmdError> {
+    let text = description.join(" ");
+    let text = text.trim();
+    let is_workspace = if text == "." {
+        true
+    } else if let Ok(address) = text.parse::<WorkspaceAddress>() {
+        // A daemon whose workspaces do not run still makes a worktree, and what was made is said.
+        let tree = daemon.tree().await;
+        tree.is_ok_and(|tree| workspaces_of(&tree).any(|it| it.address == address))
+    } else {
+        false
+    };
+    if is_workspace {
+        bail!(CmdError::failed(format!(
+            "`{text}` names a workspace, and without `--name` a session starts for a description. Name the session to \
+             start it there: `komrade session start {text} --name <name>`."
+        )));
+    }
+    Ok(())
+}
+
+/// That a worktree was made for `session`, and on which branch.
+fn made_worktree(session: &Session) -> String {
+    match &session.branch {
+        Some(branch) => format!("A worktree was made for it, on the branch `{branch}`."),
+        None => "A worktree was made for it.".to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use komrade_sessions_client::Place;
     use serde_json::{Value, json};
 
     use super::*;
     use crate::cmd::local_daemon::tests::{OlderDaemon, at, soon};
-    use crate::cmd::scripted_daemon::{Scripted, ScriptedDaemon};
+    use crate::cmd::scripted_daemon::{Scripted, ScriptedDaemon, session_in};
     use crate::cmd::workspace_list::tests::{tree_of, workspace};
 
     #[tokio::test]
@@ -172,6 +216,70 @@ mod tests {
         let said = started.unwrap_err().to_string();
         assert!(said.starts_with("The daemon is older"), "{said}");
         assert!(older.asked().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_workspace_without_a_name_is_refused_but_with_switch_every_text_is_a_description() {
+        let daemon = ScriptedDaemon::with(Scripted {
+            tree: tree_of(vec![workspace("kp/login")]),
+            ..Scripted::default()
+        });
+        let words = |text: &str| -> Vec<String> { text.split(' ').map(str::to_owned).collect() };
+
+        let args = |text: &str, switch: bool| SessionStartArgs {
+            description: words(text),
+            branch: None,
+            name: None,
+            switch,
+            daemon: daemon.socket(),
+        };
+
+        for text in [".", "kp/login"] {
+            let refused = soon(session_start(args(text, false))).await;
+            let said = refused.unwrap_err().to_string();
+            let instead = format!("`komrade session start {text} --name <name>`");
+            assert!(said.contains(&instead), "{said}");
+        }
+        for text in ["login", "kp/gone", "fix kp/login", "fixing api login-bug"] {
+            let taken = soon(refuse_workspace(&daemon.plane, &words(text))).await;
+            assert!(taken.is_ok(), "{text}: {taken:?}");
+        }
+        assert!(daemon.asked().is_empty());
+
+        // The tests run in the repository of komrade.
+        for text in [".", "kp/login"] {
+            let started = soon(session_start(args(text, true))).await;
+            assert!(started.is_ok(), "{text}: {started:?}");
+        }
+        assert_eq!(
+            daemon.asked(),
+            [
+                "a worktree for `.`",
+                "show the session `a1b2c3d4`",
+                "a worktree for `kp/login`",
+                "show the session `a1b2c3d4`",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_address_is_a_description_where_the_workspaces_are_not_served() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let _server = OlderDaemon::default().listen(&socket);
+        let daemon = ControlPlane::at(at(&socket)).unwrap();
+
+        let taken = soon(refuse_workspace(&daemon, &["fix/login".to_owned()])).await;
+
+        assert!(taken.is_ok(), "{taken:?}");
+    }
+
+    #[test]
+    fn a_worktree_that_was_made_is_said_with_its_branch() {
+        assert_eq!(
+            made_worktree(&session_in(Place::Free)),
+            "A worktree was made for it, on the branch `login`."
+        );
     }
 
     #[tokio::test]

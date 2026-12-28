@@ -118,7 +118,7 @@ fn meant_in(tree: &Tree, of: &WorkspaceArg) -> Result<Named, CmdError> {
 }
 
 /// The workspace of `tree` at `address`.
-fn workspace_at(tree: &Tree, address: &WorkspaceAddress) -> Result<Workspace, CmdError> {
+pub fn workspace_at(tree: &Tree, address: &WorkspaceAddress) -> Result<Workspace, CmdError> {
     workspaces_of(tree)
         .find(|it| it.address == *address)
         .cloned()

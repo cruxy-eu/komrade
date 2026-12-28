@@ -1,9 +1,10 @@
 use crate::cmd::CmdError;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::sessions::here;
-use crate::cmd::workspace::workspace_meant;
+use crate::cmd::workspace::workspace_at;
+use crate::cmd::workspace_list::{Named, named};
 use crate::fmt::output::OutputFormat;
-use crate::fmt::session::{Checks, Listed};
+use crate::fmt::session::{Checks, Listed, Names};
 use clap::Args;
 use komrade_machine::prelude::*;
 use komrade_sessions_client::{Place, Session};
@@ -30,9 +31,16 @@ pub struct ListArgs {
 
 pub async fn list(args: ListArgs) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(args.daemon)?;
-    let sessions = match args.workspace.as_slice() {
-        [] => daemon.session_list().await?.sessions,
-        words => sessions_of(&daemon, &words.join(" "), &here()?).await?,
+    let (sessions, names) = match args.workspace.as_slice() {
+        [] => (daemon.session_list().await?.sessions, Names::LeftOut),
+        words => {
+            let words = words.join(" ");
+            let of = sessions_of(&daemon, &words, &here()?).await?;
+            if let Named::Loosely(workspace) = &of.workspace {
+                eprintln!("`{words}` is the workspace `{workspace}`.");
+            }
+            (of.sessions, Names::Shown)
+        }
     };
     let checks = if args.skip_checks {
         Checks::Skipped
@@ -40,8 +48,18 @@ pub async fn list(args: ListArgs) -> Result<(), CmdError> {
         Checks::Shown
     };
     args.output
-        .print(&Listed { sessions, checks })
+        .print(&Listed {
+            sessions,
+            checks,
+            names,
+        })
         .or_raise(|| CmdError::failed("Failed to print sessions"))
+}
+
+/// The sessions of a workspace, and how that was named.
+struct SessionsOf {
+    workspace: Named,
+    sessions: Vec<Session>,
 }
 
 /// The sessions of the workspace that `words` name in `here`.
@@ -49,12 +67,17 @@ async fn sessions_of(
     daemon: &ControlPlane,
     words: &str,
     here: &Path,
-) -> Result<Vec<Session>, CmdError> {
-    let workspace = workspace_meant(&daemon.tree().await?, words, here)?.address;
+) -> Result<SessionsOf, CmdError> {
+    let tree = daemon.tree().await?;
+    let workspace = named(&tree, words, here)?;
+    let (Named::Exactly(address) | Named::Loosely(address)) = &workspace;
+    workspace_at(&tree, address)?;
     let mut sessions = daemon.session_list().await?.sessions;
-    sessions
-        .retain(|it| matches!(&it.place, Place::Workspace { workspace: of } if *of == workspace));
-    Ok(sessions)
+    sessions.retain(|it| matches!(&it.place, Place::Workspace { workspace: of } if of == address));
+    Ok(SessionsOf {
+        workspace,
+        sessions,
+    })
 }
 
 #[cfg(test)]
@@ -89,17 +112,24 @@ mod tests {
         });
         let listed = async |words: &str, here: &str| {
             let sessions = soon(sessions_of(&daemon.plane, words, Path::new(here))).await;
-            let ids = |it: Vec<Session>| -> Vec<String> {
-                it.iter().map(|session| session.id.to_string()).collect()
+            let ids = |it: SessionsOf| {
+                let ids = it.sessions.iter().map(|session| session.id.to_string());
+                (it.workspace, ids.collect::<Vec<_>>())
             };
             sessions.map(ids).map_err(|error| error.to_string())
         };
-        let of_login = Ok(vec!["a1b2c3d4".to_owned(), "d1b2c3d4".to_owned()]);
+        let login = "kp/login".parse().unwrap();
+        let ids = vec!["a1b2c3d4".to_owned(), "d1b2c3d4".to_owned()];
+        let exactly = Ok((Named::Exactly(login), ids.clone()));
+        let loosely = Ok((Named::Loosely("kp/login".parse().unwrap()), ids));
 
-        assert_eq!(listed("kp/login", "/").await, of_login);
-        assert_eq!(listed("login", "/").await, of_login);
-        assert_eq!(listed(".", "/git/kp/login/src").await, of_login);
-        assert_eq!(listed("kp/empty", "/").await, Ok(vec![]));
+        assert_eq!(listed("kp/login", "/").await, exactly);
+        assert_eq!(listed("login", "/").await, loosely);
+        assert_eq!(listed(".", "/git/kp/login/src").await, exactly);
+        assert_eq!(
+            listed("kp/empty", "/").await,
+            Ok((Named::Exactly("kp/empty".parse().unwrap()), vec![]))
+        );
         assert_eq!(
             listed("kp/gone", "/").await,
             Err("There is no workspace `kp/gone`".to_owned())

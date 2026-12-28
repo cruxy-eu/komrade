@@ -9,6 +9,14 @@ use std::path::{Path, PathBuf};
 pub struct Listed {
     pub sessions: Vec<Session>,
     pub checks: Checks,
+    pub names: Names,
+}
+
+/// Whether the table says the name of each session, which tells the sessions of one workspace apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Names {
+    Shown,
+    LeftOut,
 }
 
 /// Whether the list says of each session if its tmux session runs.
@@ -35,6 +43,9 @@ impl Output for Listed {
         if self.checks == Checks::Shown {
             headers.push("PTY");
         }
+        if self.names == Names::Shown {
+            headers.insert(1, "NAME");
+        }
         let mut table = Table::new().headers(headers);
         for (session, record) in self.sessions.iter().zip(self.records()) {
             let mut row = vec![
@@ -50,6 +61,9 @@ impl Output for Listed {
                 format!("\"{}\"", record.prompt),
             ];
             row.extend(record.checks.into_iter().map(|check| check.value));
+            if self.names == Names::Shown {
+                row.insert(1, session.name.clone());
+            }
             table = table.row(row);
         }
         table
@@ -167,12 +181,38 @@ mod tests {
     use komrade_sessions_client::Place;
 
     #[test]
-    fn session_record_json() {
-        let mut listed = Listed {
+    fn the_table_says_the_name_of_a_session_only_when_it_is_shown() {
+        let mut listed = listed();
+        let row = |table: &Table| table.rows[0].join(" | ");
+
+        let with_names = listed.table();
+        listed.names = Names::LeftOut;
+        let without = listed.table();
+
+        assert_eq!(
+            with_names.headers,
+            ["ID", "NAME", "PATH", "BRANCH", "STATUS", "PROMPT", "PTY"]
+        );
+        assert_eq!(
+            row(&with_names),
+            "a1b2c3d4 | claude | /tmp/feat-login | feat/login | ok | \"add login form\" | up"
+        );
+        assert_eq!(
+            without.headers,
+            ["ID", "PATH", "BRANCH", "STATUS", "PROMPT", "PTY"]
+        );
+        assert_eq!(
+            row(&without),
+            "a1b2c3d4 | /tmp/feat-login | feat/login | ok | \"add login form\" | up"
+        );
+    }
+
+    fn listed() -> Listed {
+        Listed {
             sessions: vec![Session {
                 id: "a1b2c3d4".into(),
                 place: Place::Free,
-                name: "feat-login".into(),
+                name: "claude".into(),
                 terminal: "feat-login".into(),
                 state: TerminalState::Live,
                 directory: "/tmp/feat-login".into(),
@@ -181,7 +221,13 @@ mod tests {
                 started_at: "2026-06-25T14:32:00Z".parse().unwrap(),
             }],
             checks: Checks::Shown,
-        };
+            names: Names::Shown,
+        }
+    }
+
+    #[test]
+    fn session_record_json() {
+        let mut listed = listed();
         let json = |listed: &Listed| serde_json::to_value(Output::records(listed)).unwrap();
         let printed = |checks| {
             serde_json::json!([{

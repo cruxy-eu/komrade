@@ -133,10 +133,14 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 - **`attach` does what `session open` does**, until the sessions of other machines can be reached, in [step F6](plan.md#f6-attach-from-anywhere).
 - **`pick` and `session pick` are one command**, and `--new` opens it on the dialog that starts a session for now.
 - **`session list <workspace>` takes a workspace as `workspace show` does**: its address, `.`, or words that only it has.
+  For words it says on stderr which workspace they mean, and its table has the name of each session.
 - **`session start` takes a workspace only with `--name`, for now**: `komrade session start fix-inbox --name claude`.
   Then it makes no worktree, and a name that is taken in the workspace gets a number, `claude-2`.
   With no workspace named, it starts in the directory I am in.
   Without `--name` its words are a description, and in a repository it makes a worktree for them, until [step D6](plan.md#d6-the-old-factory-leaves).
+  It says on stderr that it made one, and on which branch.
+  `.` and the address of a workspace that exists are no description: without `--name` they are refused.
+  With `--switch` nothing is refused, because a script passes on what I typed.
 - *Not built yet*: `session start --agent`, `--model` and `--brief`, which come with [step B1](plan.md#b1-hooks-and-status), and leaving the session out inside a session.
 
 ## The Walkie Talkie
