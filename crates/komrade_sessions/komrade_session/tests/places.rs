@@ -10,8 +10,8 @@ use komrade_session::{
     Answer, Called, Caller, Conversation, EndAllError, EndTerminalError, FoundTerminal, Input,
     KeepPlacesError, LiveTerminal, LiveTerminals, Lobby, Output, Place, PlaceNotKept,
     RenameSessionError, RenameTerminalError, Request, Runs, Session, SessionName,
-    SessionStoreError, Sessions, Show, Sight, StartSession, StartTerminal, StartedBy, TerminalName,
-    TerminalState, TerminalWindow, Ticket,
+    SessionStoreError, Sessions, SessionsEvent, Show, Sight, StartSession, StartTerminal,
+    StartedBy, TerminalName, TerminalState, TerminalWindow, Ticket,
 };
 
 const TICKET: Ticket = Ticket(1);
@@ -994,15 +994,21 @@ fn a_place_that_is_not_kept_keeps_no_other_from_it_and_is_tried_again() {
     assert!(!removed_by_the_daemon, "what was stated does");
     assert_eq!(
         answer,
-        [Output::Answer {
-            ticket: TICKET,
-            answer: Answer::PlacesKept(Err(KeepPlacesError::NotSaved {
-                sessions: vec![PlaceNotKept {
-                    session: kept(one.clone()),
-                    reason: "the disk is full".to_owned(),
-                }],
-            })),
-        }]
+        [
+            Output::Event(SessionsEvent::SessionsPlaced {
+                ids: vec![one.id.clone(), two.id.clone()],
+            }),
+            Output::Answer {
+                ticket: TICKET,
+                answer: Answer::PlacesKept(Err(KeepPlacesError::NotSaved {
+                    sessions: vec![PlaceNotKept {
+                        session: kept(one.clone()),
+                        reason: "the disk is full".to_owned(),
+                    }],
+                })),
+            }
+        ],
+        "both have another address, also the one that is not kept"
     );
     assert_eq!(again, [saves(&one)]);
 }

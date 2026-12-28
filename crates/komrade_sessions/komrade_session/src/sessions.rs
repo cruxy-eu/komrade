@@ -378,6 +378,10 @@ pub enum SessionsEvent {
     ConversationKept {
         id: SessionId,
     },
+    /// These are in another place now, and so have another address. It is not kept yet of each of them.
+    SessionsPlaced {
+        ids: Vec<SessionId>,
+    },
 }
 
 /// How the terminal of a session stands.
@@ -709,8 +713,9 @@ enum About {
     EndAll {
         ended: Vec<Session>,
     },
-    /// The sessions whose places could not be kept so far.
     KeepPlaces {
+        moved: Vec<SessionId>,
+        /// Those whose places could not be kept so far.
         not_kept: Vec<PlaceNotKept>,
     },
     Orphan {
@@ -1547,6 +1552,7 @@ impl Sessions {
             .map(|(session, place)| (place, self.name_of(session)))
             .collect();
         let mut moved = Vec::new();
+        let mut steps = Vec::new();
         for (session, place) in coming {
             let is_anothers =
                 |name: &SessionName| names.contains(&(place.clone(), name.as_str().to_owned()));
@@ -1565,12 +1571,14 @@ impl Sessions {
                 ..session.clone()
             };
             names.insert((place, self.name_of(&session)));
-            moved.push(Step::SavePlace { session, renamed });
+            moved.push(session.id.clone());
+            steps.push(Step::SavePlace { session, renamed });
         }
         let about = About::KeepPlaces {
+            moved,
             not_kept: Vec::new(),
         };
-        Plan::steps(Pending::of(about, moved))
+        Plan::steps(Pending::of(about, steps))
     }
 
     fn orphan(&self, id: &SessionId) -> Plan {
@@ -1662,7 +1670,7 @@ impl Sessions {
                 self.advance(ticket)
             }
             Err(reason) if let Step::SavePlace { session, .. } = &step => {
-                if let About::KeepPlaces { not_kept } = &mut pending.about {
+                if let About::KeepPlaces { not_kept, .. } = &mut pending.about {
                     let session = session.clone();
                     not_kept.push(PlaceNotKept { session, reason });
                 }
@@ -1885,13 +1893,18 @@ impl About {
                 outputs.push(answer(Answer::EndedAll(Ok(gone))));
                 outputs
             }
-            About::KeepPlaces { not_kept } if not_kept.is_empty() => {
-                vec![answer(Answer::PlacesKept(Ok(())))]
-            }
-            About::KeepPlaces { not_kept: sessions } => {
-                vec![answer(Answer::PlacesKept(Err(KeepPlacesError::NotSaved {
-                    sessions,
-                })))]
+            About::KeepPlaces { moved, not_kept } => {
+                let kept = match not_kept.is_empty() {
+                    true => Ok(()),
+                    false => Err(KeepPlacesError::NotSaved { sessions: not_kept }),
+                };
+                let mut outputs = Vec::new();
+                if !moved.is_empty() {
+                    let placed = SessionsEvent::SessionsPlaced { ids: moved };
+                    outputs.push(Output::Event(placed));
+                }
+                outputs.push(answer(Answer::PlacesKept(kept)));
+                outputs
             }
             About::Orphan { session } => vec![answer(Answer::Orphaned(Ok(session)))],
             About::KeepConversation { id } => vec![
