@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use komrade_kernel::{Address, SessionId};
+use komrade_kernel::{SessionAddress, SessionId};
 use serde::{Deserialize, Serialize};
 
 /// Who asks something of a feature. The control server says it, from the proof that came with the request, and never the
@@ -20,7 +20,7 @@ pub enum Actor {
         id: SessionId,
         /// Its address as it is now. A free session has none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        address: Option<Address>,
+        address: Option<SessionAddress>,
     },
 }
 

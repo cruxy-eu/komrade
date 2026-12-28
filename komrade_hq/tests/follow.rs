@@ -1469,7 +1469,7 @@ impl FeatureServer for OneProject {
         };
         Ok(first_snapshot(Directory {
             this_machine: "here".parse().unwrap(),
-            me: None,
+            me: "tom".parse().unwrap(),
             machines: Vec::new(),
             factories: vec![factory("acme"), factory("workshop")],
             projects: vec![project],

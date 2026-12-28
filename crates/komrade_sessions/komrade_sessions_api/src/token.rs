@@ -1,7 +1,7 @@
 //! What a session proves with that a request comes from it, and what the daemon takes the one who asks for.
 
 use komrade_control_api::{Actor, Operation, Token};
-use komrade_kernel::{Address, SessionId};
+use komrade_kernel::{SessionAddress, SessionId};
 use serde::{Deserialize, Serialize};
 
 use crate::Sessions;
@@ -21,7 +21,7 @@ pub struct SessionToken {
     pub token: Token,
     /// The address of the session as it is now. A free session has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub address: Option<Address>,
+    pub address: Option<SessionAddress>,
 }
 
 /// Why a session got no token. With `serde`, a map with an `error` key that names the variant.

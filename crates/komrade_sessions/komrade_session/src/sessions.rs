@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, FixedOffset, Utc};
-use komrade_kernel::{Address, SessionId, SessionName, WorkspaceAddress};
+use komrade_kernel::{SessionAddress, SessionId, SessionName, WorkspaceAddress};
 
 use crate::agent::Conversation;
 use crate::contracts::{
@@ -851,12 +851,12 @@ impl Sessions {
     }
 
     /// The address of `session` as it is now. One that is in no workspace has none.
-    pub fn address_of(&self, session: &Session) -> Option<Address> {
+    pub fn address_of(&self, session: &Session) -> Option<SessionAddress> {
         let Place::Workspace { workspace } = self.place_of(session) else {
             return None;
         };
         let session = self.own_name_of(session)?;
-        Some(Address::Session { session, workspace })
+        Some(SessionAddress { session, workspace })
     }
 
     /// The terminals that are no session's, by name. The lobby is none.

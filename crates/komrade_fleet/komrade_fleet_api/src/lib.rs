@@ -70,10 +70,8 @@ impl Feature for Fleet {
 pub struct Directory {
     /// The machine of the daemon that serves it.
     pub this_machine: MachineName,
-    /// What I am called in the fleet: my address. It stays the same while a daemon runs, and an older daemon leaves it
-    /// out.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub me: Option<KomradeName>,
+    /// What I am called in the fleet: my address. It stays the same while a daemon runs.
+    pub me: KomradeName,
     /// Every machine, by name. One that this machine is only [paired](PairedMachine) with is not among them.
     pub machines: Vec<Machine>,
     /// Every factory, by name.

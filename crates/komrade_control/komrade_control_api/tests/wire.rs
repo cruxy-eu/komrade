@@ -241,6 +241,10 @@ mod who_asks {
             assert_eq!(serde_json::to_value(&actor).expect("a form"), form);
             assert_eq!(serde_json::from_value::<Actor>(form).expect("read"), actor);
         }
+        for of_none in ["tom", "komrade/fix-inbox"] {
+            let form = json!({ "actor": "session", "id": "a1b2c3d4", "address": of_none });
+            assert!(serde_json::from_value::<Actor>(form).is_err(), "{of_none}");
+        }
     }
 
     #[test]

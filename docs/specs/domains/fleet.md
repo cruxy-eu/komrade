@@ -102,8 +102,8 @@ The fleet directory says who is where.
 - **Any machine may write an entry, and the later write of an entry wins.**
   Copies are settled entry by entry, so two machines that wrote two different entries both keep theirs.
 - **My name is my login name**, made a name: `Tom.Verelst` becomes `tom-verelst`, and one that cannot be a name becomes `me`.
-  The daemon that makes the directory writes it, and a directory from before it held my name gets it at the next start.
-  When a part of that directory is one that this build does not read, my name is saved with the next change: a start never drops what I declared.
+  The daemon that makes the directory writes it, and a start saves nothing in a directory that is kept.
+  A directory without my name is one that cannot be read: the daemon says so in its log, serves no fleet, and never replaces it.
   What is kept stays, also when the login name is another one later.
   No command changes it yet.
 - **It is small and changes rarely.**

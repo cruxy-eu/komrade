@@ -763,7 +763,7 @@ pub mod tests {
         };
         let fleet = Directory {
             this_machine: "laptop".parse().unwrap(),
-            me: None,
+            me: "tom".parse().unwrap(),
             machines: vec![],
             factories: vec![
                 factory("acme", &["ac"]),
@@ -868,7 +868,7 @@ pub mod tests {
             });
         let fleet = Directory {
             this_machine: "laptop".parse().unwrap(),
-            me: None,
+            me: "tom".parse().unwrap(),
             machines: vec![],
             factories: vec![],
             projects: vec![Project {

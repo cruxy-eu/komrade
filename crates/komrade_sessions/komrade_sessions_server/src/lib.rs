@@ -455,6 +455,22 @@ impl<C: SessionsContext, T> SessionsServer<C, T> {
     pub fn handle(&self) -> SessionsHandle {
         SessionsHandle::over(Arc::clone(&self.shared))
     }
+
+    /// Ends the session `id` for the host itself: no actor asks for it, and no terminal client is in it that would have
+    /// to go elsewhere first.
+    ///
+    /// # Errors
+    ///
+    /// The case of [`EndSessionError`] that kept it from being ended.
+    pub async fn end_session(&self, id: SessionId) -> Result<Session, EndSessionError> {
+        let ended = self
+            .shared
+            .context
+            .end(EndSession { id, caller: None })
+            .await;
+        self.shared.changed().await;
+        ended
+    }
 }
 
 impl<C: SessionsContext> Shared<C> {

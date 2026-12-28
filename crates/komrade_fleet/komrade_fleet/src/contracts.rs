@@ -21,21 +21,6 @@ pub struct FoundClone {
     pub repository: Repository,
 }
 
-/// The directory as a store read it back.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LoadedDirectory {
-    pub directory: FleetDirectory,
-    pub read: ReadBack,
-}
-
-/// How much of what was kept is in what was read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReadBack {
-    Whole,
-    /// Some of it is kept that this build does not read. Saving the directory loses that.
-    InPart,
-}
-
 /// Where a daemon keeps its copy of the fleet directory, whole.
 pub trait DirectoryStore: Send + Sync {
     /// The directory that was kept, or `None` when none ever was: the daemon starts for the first time.
@@ -46,7 +31,7 @@ pub trait DirectoryStore: Send + Sync {
     /// reads: a store never takes a directory it cannot read for none, so a first start never replaces it.
     fn load(
         &self,
-    ) -> impl Future<Output = Result<Option<LoadedDirectory>, DirectoryStoreError>> + Send;
+    ) -> impl Future<Output = Result<Option<FleetDirectory>, DirectoryStoreError>> + Send;
 
     /// Keeps `directory`, in place of the one that was kept.
     fn save(

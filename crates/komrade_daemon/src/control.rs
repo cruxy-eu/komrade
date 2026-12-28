@@ -1737,7 +1737,7 @@ pub(crate) mod tests {
         };
         assert_eq!(of, id);
         assert_eq!(address, taken.address);
-        let Some(komrade_kernel::Address::Session { workspace, .. }) = address else {
+        let Some(komrade_kernel::SessionAddress { workspace, .. }) = address else {
             panic!("a session in a workspace has an address, and not {address:?}")
         };
         assert_eq!(workspace, adopted);

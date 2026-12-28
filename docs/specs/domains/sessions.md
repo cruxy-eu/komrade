@@ -456,6 +456,21 @@ Invariants:
 - A workspace has one main session at most.
 - A free session has no address.
 
+### The key of the tokens
+
+| | |
+|---|---|
+| **Root** | `TokenKey`, in `komrade_session`: a root of its own, and no part of a `Session`. |
+| **Identifier** | None: a machine has one. |
+| **Entities** | None. |
+| **Value objects** | Its 32 random bytes. |
+| **Store** | `TokenKeyStore`, a contract of `komrade_session`: load the key, or none, and save the first one. The [archive](reviewing.md#the-archive) of the daemon fills it. |
+
+Invariants:
+
+- It is made once, on the first start of the daemon, and is never replaced or removed: every [token](../architecture/agents.md#who-asks) that is out would stop to hold.
+- One that cannot be read is an error, and never none.
+
 ### What is found and not kept
 
 | Thing | Why |

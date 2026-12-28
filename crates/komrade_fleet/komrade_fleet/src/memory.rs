@@ -9,9 +9,8 @@ use std::time::Duration;
 use komrade_kernel::{MachineName, ProjectName, WorkspaceAddress};
 
 use crate::contracts::{
-    DirectoryStore, DirectoryStoreError, FleetStores, FoundClone, LoadedDirectory, PollingStore,
-    PollingStoreError, ProjectDirs, ProjectDirsError, ProjectWorkspaces, ProjectWorkspacesError,
-    ReadBack,
+    DirectoryStore, DirectoryStoreError, FleetStores, FoundClone, PollingStore, PollingStoreError,
+    ProjectDirs, ProjectDirsError, ProjectWorkspaces, ProjectWorkspacesError,
 };
 use crate::directory::FleetDirectory;
 use crate::health::{Activity, DaemonHealth, Health, PollingChange, PollingChoice};
@@ -79,18 +78,14 @@ impl MemoryDirectoryStore {
 const UNAVAILABLE: &str = "the store in memory was made to fail";
 
 impl DirectoryStore for MemoryDirectoryStore {
-    async fn load(&self) -> Result<Option<LoadedDirectory>, DirectoryStoreError> {
+    async fn load(&self) -> Result<Option<FleetDirectory>, DirectoryStoreError> {
         let kept = self.locked();
         if kept.unavailable {
             return Err(DirectoryStoreError {
                 reason: UNAVAILABLE.into(),
             });
         }
-        let directory = kept.directory.clone();
-        Ok(directory.map(|directory| LoadedDirectory {
-            directory,
-            read: ReadBack::Whole,
-        }))
+        Ok(kept.directory.clone())
     }
 
     async fn save(&self, directory: &FleetDirectory) -> Result<(), DirectoryStoreError> {

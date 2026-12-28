@@ -50,7 +50,7 @@ fn me() -> KomradeName {
 pub fn directory() -> FleetDirectory {
     let name = |text: &str| ProjectName::new(text).expect("a project name");
     let factory = FactoryName::new(FACTORY).expect("a factory name");
-    let mut directory = FleetDirectory::new(machine()).with_me(me());
+    let mut directory = FleetDirectory::new(machine(), me());
     directory
         .declare_factory(
             Factory::new(factory.clone(), BTreeSet::new(), machine()).expect("a factory"),

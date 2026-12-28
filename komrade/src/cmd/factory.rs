@@ -228,7 +228,7 @@ mod tests {
     fn a_factory_is_listed_and_shown_with_its_projects() {
         let directory = Directory {
             this_machine: "laptop".parse().unwrap(),
-            me: None,
+            me: "tom".parse().unwrap(),
             machines: vec![],
             factories: vec![factory("acme", &["ac"]), factory("home", &[])],
             projects: vec![project("gadgets", "acme"), project("platform", "acme")],

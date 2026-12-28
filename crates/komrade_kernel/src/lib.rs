@@ -12,7 +12,7 @@ mod remote_url;
 mod repository;
 mod session;
 
-pub use address::{Address, AddressError, WorkspaceAddress};
+pub use address::{Address, AddressError, SessionAddress, WorkspaceAddress};
 pub use branch::{BranchName, BranchNameError};
 pub use item_reference::{ItemNumber, ItemNumberError, ItemReference, ItemReferenceError};
 pub use machine::{MachineName, MachineNameError};

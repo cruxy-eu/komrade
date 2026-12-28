@@ -69,14 +69,15 @@ The sketch shows the shape of the interface, not its final names.
 ## Who asks
 
 Every request says who asks: its **actor**.
-The actor is an [address](../domains/workspaces.md#address), a [free session](../domains/sessions.md#the-free-session), or a machine.
+The actor is me, a [session](../domains/sessions.md#session), a Komrade, or a machine.
+A session is named by its ID, and comes with the [address](../domains/workspaces.md#address) it has now, when it is in a workspace.
 
 | Actor | Example | Asks from | Proves it by |
 |---|---|---|---|
 | Me | `tom` | HQ, the picker, the CLI and the menu bar item, on the Unix socket of my machine. | The owner of the Unix socket: only I can connect to it. |
 | A session | `claude@komrade/fix-inbox` | `komrade hook` and `komrade radio`, run in the session, on the Unix socket of its machine. | The token it was started with, which komrade put in its environment. |
-| A free session | `notes` on `laptop` | `komrade hook`, run in the session, on the Unix socket of its machine. It has no address, so it only reports what its agent does. | The token it was started with, which names it on its machine. |
-| A Komrade | `yuri` | Its own session, on the Unix socket of its home machine. | The token of its session, which names the Komrade. |
+| A free session | `notes` on `laptop` | `komrade hook`, run in the session, on the Unix socket of its machine. It has no address, so it only reports what its agent does. | The token it was started with. As for every session, that is its ID, signed: it names no address and no machine. |
+| A Komrade | `yuri` | Its own session, on the Unix socket of its home machine. | The token of its session, which is the ID of that session, signed. The session is in the home of the Komrade, so its machine knows who that is. |
 | A machine | `minipc` | Another daemon, [over the mesh](#over-the-mesh). | The key of its daemon, which the trust list holds. |
 
 - **A feature receives the actor with every operation.**

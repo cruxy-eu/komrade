@@ -127,7 +127,7 @@ struct Who {
     #[serde(skip_serializing_if = "Option::is_none")]
     factory: Option<FactoryName>,
     /// What the user of the machine is called.
-    me: Option<KomradeName>,
+    me: KomradeName,
 }
 
 async fn who_asks(daemon: &ControlPlane) -> Result<Who, CmdError> {
@@ -140,15 +140,15 @@ async fn who_asks(daemon: &ControlPlane) -> Result<Who, CmdError> {
 
 impl Who {
     fn of(actor: Actor, fleet: Directory) -> Self {
-        let address = match actor {
-            Actor::Me => fleet.me.clone().map(|name| Address::Name { name }),
-            Actor::Session { address, .. } => address,
-        };
-        let workspace = match &address {
-            Some(Address::Session { workspace, .. } | Address::Workspace { workspace }) => {
-                Some(workspace.clone())
+        let (address, workspace) = match actor {
+            Actor::Me => {
+                let name = fleet.me.clone();
+                (Some(Address::Name { name }), None)
             }
-            Some(Address::Name { .. }) | None => None,
+            Actor::Session { address, .. } => {
+                let workspace = address.as_ref().map(|it| it.workspace.clone());
+                (address.map(Address::from), workspace)
+            }
         };
         let project = workspace.as_ref().map(|it| it.project.clone());
         let factory = project
@@ -188,8 +188,8 @@ impl Who {
             lines.push(format!("  project    {project}{}", of.unwrap_or_default()));
         }
         let is_me = matches!(self.address, Some(Address::Name { .. }));
-        if let Some(me) = self.me.as_ref().filter(|_| !is_me) {
-            lines.push(format!("  the user   {me}"));
+        if !is_me {
+            lines.push(format!("  the user   {}", self.me));
         }
         lines.join("\n")
     }
@@ -211,7 +211,6 @@ mod tests {
 
     fn fleet() -> Directory {
         Directory {
-            me: Some("tom".parse().unwrap()),
             projects: vec![Project {
                 name: "kp".parse().unwrap(),
                 factory: "acme".parse().unwrap(),

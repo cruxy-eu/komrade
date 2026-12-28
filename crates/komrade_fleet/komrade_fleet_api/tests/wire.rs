@@ -67,7 +67,7 @@ fn devbox() -> PairedMachine {
 fn the_directory_is_its_machines_its_factories_and_its_projects() {
     let directory = Directory {
         this_machine: laptop(),
-        me: Some("tom".parse().expect("a name")),
+        me: "tom".parse().expect("a name"),
         machines: vec![Machine { name: laptop() }],
         factories: vec![factory("acme", &["ac"])],
         projects: vec![Project {
@@ -166,7 +166,7 @@ fn a_change_of_the_directory_says_which_factory_it_is_about() {
 fn changes_keep_the_projects_by_name() {
     let mut directory = Directory {
         this_machine: laptop(),
-        me: None,
+        me: "tom".parse().expect("a name"),
         machines: vec![Machine { name: laptop() }],
         factories: vec![factory("acme", &[])],
         projects: vec![project("komrade", &[], "github.com/cruxy-eu/komrade")],
@@ -195,7 +195,7 @@ fn changes_keep_the_projects_by_name() {
 fn the_changes_to_a_later_directory_make_it() {
     let earlier = Directory {
         this_machine: laptop(),
-        me: None,
+        me: "tom".parse().expect("a name"),
         machines: vec![Machine { name: laptop() }],
         factories: vec![factory("acme", &[]), factory("home", &[])],
         projects: vec![

@@ -7,10 +7,7 @@ use komrade_kernel::{
     WorkspaceAddress,
 };
 
-use crate::contracts::{
-    DirectoryStoreError, FoundClone, LoadedDirectory, ProjectDirsError, ProjectWorkspacesError,
-    ReadBack,
-};
+use crate::contracts::{DirectoryStoreError, FoundClone, ProjectDirsError, ProjectWorkspacesError};
 use crate::directory::{
     ChangeProjectError, DeclareProjectError, FleetDirectory, Project, ProjectChange,
     RemoveProjectError,
@@ -221,29 +218,11 @@ pub enum FleetEvent {
 }
 
 impl Fleet {
-    /// The fleet over the directory that was kept, with the directories of new projects below `workspaces_root`.
+    /// The fleet over the `directory` that was kept, with the directories of new projects below `workspaces_root`.
     ///
-    /// A name that was kept for me stays. In a directory without one I am called `me` from now on, and the first output
-    /// saves that, unless the directory was read in part: nobody asked for a change that loses the rest. The others ask for a search of the directory of each project.
-    pub fn kept(
-        loaded: LoadedDirectory,
-        me: KomradeName,
-        workspaces_root: ProjectDir,
-    ) -> (Self, Vec<Output>) {
-        let LoadedDirectory { directory, read } = loaded;
-        let (directory, save) = if directory.me().is_some() {
-            (directory, None)
-        } else {
-            let directory = directory.with_me(me);
-            let save = match read {
-                ReadBack::Whole => Some(Output::Save {
-                    id: None,
-                    directory: directory.clone(),
-                }),
-                ReadBack::InPart => None,
-            };
-            (directory, save)
-        };
+    /// The outputs ask for a search of the directory of each project. None saves: a start changes nothing of what was
+    /// kept.
+    pub fn kept(directory: FleetDirectory, workspaces_root: ProjectDir) -> (Self, Vec<Output>) {
         let fleet = Self {
             directory,
             workspaces_root,
@@ -254,9 +233,9 @@ impl Fleet {
         let searches = fleet
             .directories()
             .into_iter()
-            .map(|directory| Output::Search { directory });
-        let outputs = save.into_iter().chain(searches).collect();
-        (fleet, outputs)
+            .map(|directory| Output::Search { directory })
+            .collect();
+        (fleet, searches)
     }
 
     /// The fleet of a daemon that starts for the first time: `this_machine` in the directory, in which I am called
@@ -268,11 +247,14 @@ impl Fleet {
         me: KomradeName,
         workspaces_root: ProjectDir,
     ) -> (Self, Vec<Output>) {
-        let made = LoadedDirectory {
-            directory: FleetDirectory::new(this_machine),
-            read: ReadBack::Whole,
+        let directory = FleetDirectory::new(this_machine, me);
+        let save = Output::Save {
+            id: None,
+            directory: directory.clone(),
         };
-        Self::kept(made, me, workspaces_root)
+        // It has no project, so there is nothing to search.
+        let (fleet, _) = Self::kept(directory, workspaces_root);
+        (fleet, vec![save])
     }
 
     /// The directory as it is now: as it was last kept.

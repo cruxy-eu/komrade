@@ -7,20 +7,20 @@ use std::time::Duration;
 
 use komrade_control_api::{Actor, Token};
 use komrade_control_server::{AttachError, NotProven, Output};
-use komrade_kernel::{Address, SessionId, WorkspaceAddress};
+use komrade_kernel::{SessionId, WorkspaceAddress};
 use komrade_machine::agent_files::{AgentFiles, now};
 use komrade_machine::attached::AttachedPty;
 use komrade_machine::{
-    Caller, Client, Context, EndSessionError, Lobby, OpenSessionError, OpenSessionOutput,
-    OpenShellError, OpenTerminalError, PruneSessionsError, RenameSessionError, RunningSession,
-    ShowIn, StartInDirectoryError, StartInDirectoryOpts,
+    Caller, Client, Context, EndSessionError, KeptSession, Lobby, OpenSessionError,
+    OpenSessionOutput, OpenShellError, OpenTerminalError, PruneSessionsError, RenameSessionError,
+    RunningSession, ShowIn, StartInDirectoryError, StartInDirectoryOpts,
 };
 use komrade_session::{
     AttachEnd, AttachTerminalError, AttachedTerminal as _, ClientName,
     EndSessionError as EndRefusal, ForgetSessionsError, FromTerminal, OpenSessionError as Refusal,
     OpenShellError as ShellRefusal, OpenTerminalError as TerminalRefusal, OpenedShell, Place,
     ReadTerminalError, RenameSessionError as RenameRefusal, Session, Sessions, Sizing, StartedBy,
-    TerminalName, TerminalSize, TerminalState, TokenKey,
+    TerminalName, TerminalSize, TerminalState, TokenKey, proven_by,
 };
 use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::{
@@ -351,11 +351,11 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
 }
 
 impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions<C, K> {
-    /// The address of the session `id`, when it is in a workspace, or `None` when no such session is kept.
-    async fn address_of(&self, id: SessionId) -> Result<Option<Option<Address>>, String> {
+    /// The session `id` as it is kept, or `None` when no such session is.
+    async fn kept(&self, id: SessionId) -> Result<Option<KeptSession>, String> {
         self.carry_out(|client| async move {
-            let address = client.address_kept(&id).await;
-            address.map_err(|error| error.reason)
+            let kept = client.session_kept(&id).await;
+            kept.map_err(|error| error.reason)
         })
         .await?
     }
@@ -601,8 +601,8 @@ where
             .token_key
             .as_ref()
             .ok_or_else(|| not_given(NO_TOKEN_KEY.to_owned()))?;
-        let address = self
-            .address_of(id.clone())
+        let KeptSession { address, .. } = self
+            .kept(id.clone())
             .await
             .map_err(not_given)?
             .ok_or(api::TakeSessionTokenError::UnknownSession)?;
@@ -611,19 +611,17 @@ where
     }
 
     async fn prove(&self, token: Token) -> Result<Actor, NotProven> {
-        let not_proven = |reason: &str| NotProven {
-            reason: reason.to_owned(),
-        };
+        let not_proven = |reason: String| NotProven { reason };
         let key = self.token_key.as_ref();
-        let id = key
-            .ok_or_else(|| not_proven(NO_TOKEN_KEY))?
-            .session_of(token.reveal())
-            .ok_or_else(|| not_proven("this daemon did not give out this token"))?;
-        let address = self
-            .address_of(id.clone())
-            .await
-            .map_err(|reason| not_proven(&reason))?
-            .ok_or_else(|| not_proven("this session ended"))?;
+        let key = key.ok_or_else(|| not_proven(NO_TOKEN_KEY.to_owned()))?;
+        let kept = match key.session_of(token.reveal()) {
+            Some(id) => self.kept(id).await.map_err(not_proven)?,
+            None => None,
+        };
+        let record = kept.as_ref().map(|kept| &kept.session);
+        let id = proven_by(key, token.reveal(), record)
+            .map_err(|refused| not_proven(refused.to_string()))?;
+        let address = kept.and_then(|kept| kept.address);
         Ok(Actor::Session { id, address })
     }
 

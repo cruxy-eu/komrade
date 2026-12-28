@@ -242,7 +242,7 @@ async fn run_fleet<C: FleetContext, W: ProjectWorkspaces>(
 ) {
     let _closing = publisher.close_on_drop();
     let (fleet, outputs) = match context.stores().directory().load().await {
-        Ok(Some(loaded)) => Fleet::kept(loaded, context.me(), context.workspaces_root()),
+        Ok(Some(directory)) => Fleet::kept(directory, context.workspaces_root()),
         Ok(None) => {
             let (fleet, outputs) = Fleet::founded(
                 context.this_machine(),

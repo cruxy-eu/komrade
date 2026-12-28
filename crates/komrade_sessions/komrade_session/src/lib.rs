@@ -54,4 +54,4 @@ pub use sessions::{
     Ticket,
 };
 pub use terminal::{ClientName, TerminalName};
-pub use token::TokenKey;
+pub use token::{TokenKey, TokenRefused, proven_by};

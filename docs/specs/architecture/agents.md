@@ -404,9 +404,9 @@ Every operation of the [control plane](control-plane.md) says who asks, and a fe
 | Actor | How it proves itself |
 |---|---|
 | Me | A request on the Unix socket with no session token: the socket's owner is me. HQ, the picker, the CLI in my own shell. |
-| A session, by its address | A request on the Unix socket with the token it was started with. `komrade hook`, and the CLI run by its agent. |
-| A free session, by its machine and its name | The same, with a token that names it on its machine. It only reports what its agent does. |
-| A Komrade | The token of its home session, which names the Komrade. |
+| A session, by its ID, with the address it has now | A request on the Unix socket with the token it was started with. `komrade hook`, and the CLI run by its agent. |
+| A free session, by its ID, with no address | The same: its token is made as that of every session. It only reports what its agent does. |
+| A Komrade | The token of its home session, which is the ID of that session, signed. Its machine knows whose home that session is in. |
 | A machine | Its key on the mesh. |
 
 - **The token is the session's ID, signed by its machine's daemon.**

@@ -586,7 +586,7 @@ mod tests {
         };
         let directory = Directory {
             this_machine: "laptop".parse().unwrap(),
-            me: None,
+            me: "tom".parse().unwrap(),
             machines: vec![],
             factories: vec![factory("acme"), factory("empty"), factory("home")],
             projects: vec![

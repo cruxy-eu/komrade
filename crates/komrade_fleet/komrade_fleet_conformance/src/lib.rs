@@ -7,10 +7,10 @@
 
 use std::collections::BTreeSet;
 
-use komrade_fleet::{
-    DirectoryStore, Factory, FleetDirectory, LoadedDirectory, Project, ProjectDir, ReadBack,
+use komrade_fleet::{DirectoryStore, Factory, FleetDirectory, Project, ProjectDir};
+use komrade_kernel::{
+    FactoryName, KomradeName, MachineName, NamedRepository, ProjectName, RepositoryCode,
 };
-use komrade_kernel::{FactoryName, MachineName, NamedRepository, ProjectName, RepositoryCode};
 
 /// A store to check, made empty for each part of the check.
 pub trait StoreUnderTest {
@@ -50,7 +50,8 @@ fn repository(text: &str) -> NamedRepository {
 /// directory, `gmq`, and `empty`, with neither. The default set of `komrade` is one of its two.
 /// The first repository of each has the name of its project as its code.
 fn directory() -> FleetDirectory {
-    let mut directory = FleetDirectory::new(machine("laptop"));
+    let mut directory =
+        FleetDirectory::new(machine("laptop"), KomradeName::new("tom").expect("a name"));
     for (called, aliases) in [("acme", vec!["ac"]), ("home", vec![])] {
         let factory = Factory::new(
             factory_name(called),
@@ -117,13 +118,6 @@ async fn an_empty_store_holds_no_directory<T: StoreUnderTest>() {
     assert_eq!(loaded, None, "an empty store holds no directory");
 }
 
-fn whole(directory: FleetDirectory) -> LoadedDirectory {
-    LoadedDirectory {
-        directory,
-        read: ReadBack::Whole,
-    }
-}
-
 async fn a_saved_directory_is_loaded_whole<T: StoreUnderTest>() {
     let under_test = T::new().await;
     let store = under_test.store();
@@ -131,11 +125,7 @@ async fn a_saved_directory_is_loaded_whole<T: StoreUnderTest>() {
     store.save(&directory()).await.expect("saved");
     let loaded = store.load().await.expect("loaded");
 
-    assert_eq!(
-        loaded,
-        Some(whole(directory())),
-        "the directory is loaded whole"
-    );
+    assert_eq!(loaded, Some(directory()), "the directory is loaded whole");
 }
 
 async fn saving_again_replaces_the_directory<T: StoreUnderTest>() {
@@ -150,7 +140,7 @@ async fn saving_again_replaces_the_directory<T: StoreUnderTest>() {
 
     assert_eq!(
         loaded,
-        Some(whole(later)),
+        Some(later),
         "the later directory replaces the one before"
     );
 }

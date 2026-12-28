@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 
 use chrono::Utc;
-use komrade_kernel::Address;
+use komrade_kernel::SessionAddress;
 use komrade_session::{
     Answer, EndTerminalError, EnterLobby, Input, LiveTerminals, Output, Place, Request, Session,
     SessionId, SessionStore, SessionStoreError, Sessions, Sight, Terminals, Ticket,
@@ -44,15 +44,22 @@ fn resolved_of<'a>(sessions: impl IntoIterator<Item = &'a Session>) -> BTreeMap<
         .collect()
 }
 
-/// The address of the session `id` by its record, when it is in a workspace, or `None` when no such session is kept.
+/// What is kept of a session, with its address when it is in a workspace.
+#[derive(Debug, Clone)]
+pub struct KeptSession {
+    pub session: Session,
+    pub address: Option<SessionAddress>,
+}
+
+/// The session `id` by its record, or `None` when no such session is kept.
 ///
 /// The disk is only asked when the record names no place, and only for the directory of that session: another one may
 /// be on a disk that does not answer.
-pub(crate) async fn address_kept<C: Context>(
+pub(crate) async fn session_kept<C: Context>(
     context: &C,
     places: BTreeMap<PathBuf, Place>,
     id: &SessionId,
-) -> Result<Option<Option<Address>>, SessionStoreError> {
+) -> Result<Option<KeptSession>, SessionStoreError> {
     let mut sessions = loaded(context, places).await?;
     let Some(session) = sessions.records().iter().find(|it| it.id == *id).cloned() else {
         return Ok(None);
@@ -67,7 +74,8 @@ pub(crate) async fn address_kept<C: Context>(
         };
         sessions.handle(Input::Seen { sight }, Utc::now());
     }
-    Ok(Some(sessions.address_of(&session)))
+    let address = sessions.address_of(&session);
+    Ok(Some(KeptSession { session, address }))
 }
 
 impl<'a, C: Context> Run<'a, C> {

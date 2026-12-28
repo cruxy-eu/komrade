@@ -9,7 +9,7 @@ use komrade_control_server::{
     Proofs, Publisher, Reply, SnapshotError,
 };
 use komrade_fleet_client::{Directory, DirectoryChange, Fleet, Mesh};
-use komrade_kernel::Address;
+use komrade_kernel::SessionAddress;
 use komrade_review_api::{
     Inbox, InboxChange, ItemText, ReadItemText, ReadItemTextError, Review, ReviewOperation,
 };
@@ -66,7 +66,7 @@ pub fn holding(uncommitted: usize) -> EndSessionError {
 pub fn empty_fleet() -> Directory {
     Directory {
         this_machine: "laptop".parse().unwrap(),
-        me: None,
+        me: "tom".parse().unwrap(),
         machines: Vec::new(),
         factories: Vec::new(),
         projects: Vec::new(),
@@ -137,11 +137,11 @@ impl Script {
 struct ScriptedSessions(Arc<Script>, Publisher<SessionListChange>);
 
 /// The address of `session`, when it is in a workspace.
-fn address_of(session: &Session) -> Option<Address> {
+fn address_of(session: &Session) -> Option<SessionAddress> {
     let Place::Workspace { workspace } = &session.place else {
         return None;
     };
-    Some(Address::Session {
+    Some(SessionAddress {
         session: session.name.parse().unwrap(),
         workspace: workspace.clone(),
     })
