@@ -112,6 +112,18 @@ impl Server {
         assert!(ran.status.success(), "{args:?}: {ran:?}");
     }
 
+    /// The options of its status line that `session` has of its own.
+    fn status_of(&self, session: &str) -> Vec<String> {
+        let own = Client::with_backend(self.tmux.backend())
+            .show_options()
+            .target(&format!("={session}:"))
+            .execute()
+            .unwrap();
+        let mut lines = own.lines;
+        lines.retain(|line| line.starts_with("status"));
+        lines
+    }
+
     fn says(&self, session: &str, format: &str) -> String {
         Client::with_backend(self.tmux.backend())
             .display_message(format)
@@ -552,7 +564,9 @@ fn what_i_type_while_a_shell_starts_is_not_in_front_of_the_line_that_is_typed_fo
                 server.run(&[&["send-keys", "-t", "=shell:"], keys].concat());
             };
 
-            pty.keep_keys_out().unwrap();
+            pty.keep_keys_out("it starts").unwrap();
+            let status = server.status_of("shell").join("\n");
+            assert!(status.contains("it starts"), "{status}");
             assert_eq!(server.says("shell", "#{pane_input_off}").trim(), "1");
             i_type(&["touch wrong "]);
             i_type(&["Escape"]);
@@ -565,6 +579,7 @@ fn what_i_type_while_a_shell_starts_is_not_in_front_of_the_line_that_is_typed_fo
                 }
             });
 
+            assert!(server.status_of("shell").is_empty());
             until("the line runs", || is_there("right"));
             assert!(!is_there("wrong"), "{shell}, {vi:?}");
             assert_eq!(server.says("shell", "#{pane_input_off}").trim(), "0");
@@ -585,12 +600,25 @@ fn keys_that_nobody_lets_in_again_come_in_by_themselves() {
     // tmux may take it for the client of whoever keeps them out, and it closes before they come in.
     let window = server.window("fix");
 
-    gone.keep_keys_out().unwrap();
-    session.keep_keys_out().unwrap();
+    gone.keep_keys_out("it starts").unwrap();
+    session.keep_keys_out("it starts").unwrap();
     gone.kill().unwrap();
     drop(window);
 
     let is_off = || server.says("fix", "#{pane_input_off}").trim() == "1";
     assert!(is_off());
     until("tmux lets them in", || !is_off());
+    until("it says so no more", || server.status_of("fix").is_empty());
+}
+
+#[test]
+fn a_status_line_that_a_session_has_of_its_own_stays() {
+    let server = Server::with(&["fix"]);
+    server.run(&["set-option", "-t", "=fix:", "status", "off"]);
+    let session = server.session("fix");
+
+    session.keep_keys_out("it starts").unwrap();
+    assert_eq!(server.status_of("fix"), ["status off"]);
+    session.let_keys_in().unwrap();
+    assert_eq!(server.status_of("fix"), ["status off"]);
 }

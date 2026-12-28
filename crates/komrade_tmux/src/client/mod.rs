@@ -54,6 +54,7 @@ pub trait Operations<B: Backend> {
     fn select_pane(&self, input: PaneInput) -> SelectPane<'_, B>;
     fn select_window(&self) -> SelectWindow<'_, B>;
     fn send_keys(&self) -> SendKeys<'_, B>;
+    fn sequence(&self) -> Sequence<'_, B>;
     fn set_option(&self, option: &str) -> SetOption<'_, B>;
     fn show_options(&self) -> ShowOptions<'_, B>;
     fn split_window(&self) -> SplitWindow<'_, B>;
@@ -153,6 +154,10 @@ impl<B: Backend> Operations<B> for Client<B> {
 
     fn send_keys(&self) -> SendKeys<'_, B> {
         SendKeys::new(&self.backend)
+    }
+
+    fn sequence(&self) -> Sequence<'_, B> {
+        Sequence::new(&self.backend)
     }
 
     fn set_option(&self, option: &str) -> SetOption<'_, B> {

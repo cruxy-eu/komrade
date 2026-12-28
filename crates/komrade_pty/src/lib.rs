@@ -196,8 +196,9 @@ pub trait Pty: Debug {
     fn type_line(&self, line: &str) -> Result<(), TypeError>;
 
     /// Let no key into the pane that [`type_line`](Self::type_line) types in, so that nothing I type meanwhile is in
-    /// front of the line. They are lost. They come in again after some seconds, also when this program ends.
-    fn keep_keys_out(&self) -> Result<(), TypeError>;
+    /// front of the line. They are lost, and the status line says `why`, unless the session has one of its own. They come
+    /// in again after some seconds, also when this program ends, and the status line is as it was.
+    fn keep_keys_out(&self, why: &str) -> Result<(), TypeError>;
 
     /// Let the keys in again that were kept out.
     fn let_keys_in(&self) -> Result<(), TypeError>;

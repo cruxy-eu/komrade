@@ -291,6 +291,7 @@ enum Keys {
 pub(in crate::client) fn hold_terminal<C: Context>(
     ctx: &C,
     name: &TerminalName,
+    why: &str,
 ) -> Result<HeldTerminal<<C::Pty as PtyBackend>::Pty>, TypeLineError> {
     let failed = |reason: String| TypeLineError {
         name: name.clone(),
@@ -300,7 +301,7 @@ pub(in crate::client) fn hold_terminal<C: Context>(
     let pty = backend
         .connect(&pty_name(name))
         .map_err(|error| failed(error.to_string()))?;
-    pty.keep_keys_out()
+    pty.keep_keys_out(why)
         .map_err(|error| failed(error.to_string()))?;
     Ok(HeldTerminal {
         name: name.clone(),

@@ -420,23 +420,15 @@ impl<C: Context> Client<C> {
         terminal::attach_terminal(&self.context, name, size, sizing).await
     }
 
-    /// Type `line`, which is one line, in the terminal that is called `name`, and press Enter, once the shell in it
-    /// reads what is typed.
-    pub async fn type_line(
-        &self,
-        name: &komrade_session::TerminalName,
-        line: &str,
-    ) -> std::result::Result<(), TypeLineError> {
-        self.hold_terminal(name)?.type_line(line).await
-    }
-
-    /// The terminal that is called `name` now, to type in. My keys do not reach it before that.
+    /// The terminal that is called `name` now, to type in. My keys do not reach it before that, and
+    /// its status line says `why`.
     pub fn hold_terminal(
         &self,
         name: &komrade_session::TerminalName,
+        why: &str,
     ) -> std::result::Result<HeldTerminal<<C::Pty as komrade_pty::PtyBackend>::Pty>, TypeLineError>
     {
-        terminal::hold_terminal(&self.context, name)
+        terminal::hold_terminal(&self.context, name, why)
     }
 
     /// List the sessions, the newest first, with their status checks.

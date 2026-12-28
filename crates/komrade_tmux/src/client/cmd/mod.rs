@@ -47,6 +47,8 @@ mod select_window;
 pub use select_window::SelectWindow;
 mod send_keys;
 pub use send_keys::SendKeys;
+mod sequence;
+pub use sequence::Sequence;
 mod set_option;
 pub use set_option::SetOption;
 mod show_options;
@@ -55,8 +57,6 @@ mod split_window;
 pub use split_window::{SplitWindow, SplitWindowOutput};
 mod switch_client;
 pub use switch_client::SwitchClient;
-mod then;
-pub use then::Then;
 
 pub mod test_helpers;
 

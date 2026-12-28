@@ -62,6 +62,7 @@ pub enum MockPtyCall {
     },
     KeepKeysOut {
         name: PtyName,
+        why: String,
     },
     LetKeysIn {
         name: PtyName,
@@ -643,9 +644,10 @@ impl Pty for MockPty {
         Ok(())
     }
 
-    fn keep_keys_out(&self) -> Result<(), TypeError> {
+    fn keep_keys_out(&self, why: &str) -> Result<(), TypeError> {
         self.record(MockPtyCall::KeepKeysOut {
             name: self.name.clone(),
+            why: why.to_owned(),
         });
         Ok(())
     }

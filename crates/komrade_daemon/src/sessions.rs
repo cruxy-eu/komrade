@@ -128,6 +128,11 @@ fn started_again(started: &Result<RunningSession, OpenSessionError>) -> Option<&
     }
 }
 
+/// What the terminal says while `what` waits for the shell in it.
+fn starts_here(what: &str) -> String {
+    format!("komrade starts {what} here. Until then, ten seconds at most, no key gets through.")
+}
+
 /// Has the agent of `session`, whose terminal was just started again, go on with its last conversation in the shell
 /// there. `komrade` is this program, as words of a shell.
 ///
@@ -146,13 +151,14 @@ fn go_on<C: Context + Send + Sync + 'static>(
         return;
     };
     let not_there = "an agent does not go on with its conversation";
-    let mut terminal = match client.hold_terminal(&session.terminal()) {
-        Ok(terminal) => terminal,
-        Err(error) => {
-            tracing::warn!(%error, "{not_there}");
-            return;
-        }
-    };
+    let mut terminal =
+        match client.hold_terminal(&session.terminal(), &starts_here(last.cli.name())) {
+            Ok(terminal) => terminal,
+            Err(error) => {
+                tracing::warn!(%error, "{not_there}");
+                return;
+            }
+        };
     let agent = format!("agent {} --resume", last.cli.name());
     let line = format!("{komrade} {agent}");
     let runtime = tokio::runtime::Handle::current();
@@ -353,8 +359,15 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
                     let started = client.start_in_directory(opts).await;
                     started.map(|started| {
                         let terminal = started.session.terminal();
-                        let held = (!matches!(runs, RunsFirst::Nothing))
-                            .then(|| client.hold_terminal(&terminal));
+                        let what = match &runs {
+                            RunsFirst::Nothing => None,
+                            RunsFirst::Command(_) => Some("your command"),
+                            RunsFirst::Agent { agent, .. } => {
+                                Some(cli_from(agent.cli).map_or("an agent", |cli| cli.name()))
+                            }
+                        };
+                        let held =
+                            what.map(|what| client.hold_terminal(&terminal, &starts_here(what)));
                         (started, held)
                     })
                 };

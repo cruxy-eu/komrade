@@ -346,6 +346,7 @@ Those that are built are described in [the control plane](../architecture/contro
 - **What I type in the terminal meanwhile is dropped.**
   Otherwise it would stand in front of the command and run with it, and no key empties the line in every shell, with the keys of vi too.
   So tmux takes no key for that pane until it types the command, in one step, and at most the ten seconds after which nothing is typed.
+  The status line of the terminal says so meanwhile, and is then again as I configured it; a session with a status line of its own keeps that, and says nothing.
   The terminal opens again whatever ends meanwhile, the daemon and my own window included: before tmux drops a key, its server is told to take them again fifteen seconds later, and that needs nobody else.
 - **A question that the shell's own configuration asks can still get the command.**
   I cannot answer it before those ten seconds are over, and in zsh, where a program that asks is waited for, nothing is typed then.
