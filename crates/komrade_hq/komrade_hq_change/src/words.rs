@@ -3,7 +3,7 @@
 use komrade_hq_shell::{Connection, FilePath, Refusal, Zoom};
 use komrade_kernel::RepositoryCode;
 use komrade_review_api::{FetchFailure, FileAtHead, ReadFileError};
-use komrade_review_diff::{FileStatus, LineRange};
+use komrade_review_diff::{FileStatus, LineRange, OnlySide};
 
 use crate::options::{DiffScope, FileTree};
 use crate::side::{Listing, SideNote};
@@ -262,16 +262,16 @@ pub fn does_not_open(path: &FilePath) -> String {
     format!("{path} does not open whole")
 }
 
-/// Why there is no more of a file than its diff has, when what became of it says so.
-pub fn is_all_there(status: &FileStatus) -> Option<&'static str> {
-    match status {
-        FileStatus::Added => Some("The change made this file, so its diff has every line."),
-        FileStatus::Deleted => {
-            Some("The change deleted this file. Its diff has every line that it had.")
-        }
-        FileStatus::Modified | FileStatus::Renamed { .. } | FileStatus::Copied { .. } => None,
+/// Why there is no more of a file that is on `side` alone than its diff has.
+pub fn is_all_there(side: OnlySide) -> &'static str {
+    match side {
+        OnlySide::New => "The change made this file, so its diff has every line.",
+        OnlySide::Old => "The change deleted this file. Its diff has every line that it had.",
     }
 }
+
+/// Why a text does not open whole when git shows no lines of what the change does to it.
+pub const WAS_BINARY: &str = "It was binary before the change, so its diff has no lines.";
 
 /// Why a file that is not text does not open whole. Of a text there is nothing to say.
 pub fn no_text(file: &FileAtHead) -> String {

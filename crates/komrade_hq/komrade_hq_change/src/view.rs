@@ -174,19 +174,15 @@ pub struct FilesView {
     pub sideways: u32,
     /// What I selected of the code. Laying the code out another way ends it, and opening a file whole does not.
     pub selection: Option<Selection>,
-    /// What stays at its height on the screen, when the code shows the whole of a file or its diff again since it was
-    /// laid out.
-    pub stays: Option<Stays>,
+    /// The line that I clicked last to open a file whole or to go back to its diff.
+    pub clicked: Option<ClickedLine>,
 }
 
-/// What stays where it is on the screen when a file is shown whole, and when its diff is shown again.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Stays {
-    /// What the code showed before.
-    pub(crate) before: Arc<Code>,
-    /// The row of the line which stays: the one under the header that I clicked. With none, it is the first line in sight
-    /// that the code shows before and after.
-    pub(crate) row: Option<usize>,
+/// A line of the code, in the layout that it had when I clicked it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClickedLine {
+    pub(crate) of: DiffKey,
+    pub(crate) row: usize,
 }
 
 /// The part of the code that is in sight, in points: how far it is scrolled down, and how high it is.
@@ -196,26 +192,69 @@ pub struct InSight {
     pub height: f32,
 }
 
-impl Stays {
-    /// How far `now` has to be scrolled down, in lines that are `line` high, when `in_sight` was what I saw of the code
-    /// before it.
-    pub fn scrolled(&self, now: &Code, in_sight: InSight, line: f32) -> f32 {
-        let InSight { scrolled, height } = in_sight;
-        let rows = row_at(scrolled, line)..row_at(scrolled + height, line);
-        let shared = match self.row {
-            Some(_) => None,
-            None => self.before.first_shared_line(now, rows.clone()),
-        };
-        let (row, now) = shared.unwrap_or_else(|| {
-            let row = self.row.unwrap_or(rows.start);
-            let point = CodePoint {
-                row,
-                side: Side::New,
-                column: 0,
-            };
-            (row, now.row_from(&self.before, point).unwrap_or(row))
+impl FilesView {
+    /// How far the code has to be scrolled down, in lines that are `line` high, for what I saw of `drawn` to be at the same
+    /// height. `drawn` is the code that was scrolled so far, which may be older than the one the state had before this one.
+    ///
+    /// The line that I clicked in it stays. With none it is the first line in sight, and when a file in sight was opened
+    /// whole or closed since, the first one in sight that is in both.
+    pub fn scrolled_from(&self, drawn: &Code, in_sight: InSight, line: f32) -> f32 {
+        let scrolled = in_sight.scrolled;
+        let clicked = self.clicked.filter(|it| Some(it.of) == drawn.key());
+        let clicked = clicked.and_then(|ClickedLine { row, .. }| {
+            Some((row, self.code.row_from(drawn, on_the_new_side(row))?))
         });
-        (scrolled + line * (now as f32 - row as f32)).max(0.)
+        let kept = clicked.or_else(|| {
+            let rows = in_sight.rows(line);
+            let is_opened = self.code.opens_or_closes(drawn, rows.clone());
+            is_opened.then(|| self.code.first_shared_line(drawn, rows))?
+        });
+        match (kept, &self.code, drawn) {
+            (Some((before, now)), ..) => (scrolled + line * (now as f32 - before as f32)).max(0.),
+            (None, Code::AllFiles(now), Code::AllFiles(drawn)) => {
+                now.scrolled_from(drawn, scrolled, line)
+            }
+            // I am at the start of the file, and see what comes there.
+            (None, Code::File(now), Code::File(drawn))
+                if scrolled <= 0. && now.head.extent == drawn.head.extent =>
+            {
+                0.
+            }
+            (None, now, drawn) => {
+                let first = row_at(scrolled, line);
+                let there = now.row_from(drawn, on_the_new_side(first));
+                (scrolled + line * (there.unwrap_or(first) as f32 - first as f32)).max(0.)
+            }
+        }
+    }
+}
+
+impl FilesView {
+    /// Whether a file that was in sight in `drawn` was opened whole since, or shows its diff again.
+    #[cfg(all(feature = "ui", target_os = "macos"))]
+    pub(crate) fn opens_or_closes_in_sight(
+        &self,
+        drawn: &Code,
+        in_sight: InSight,
+        line: f32,
+    ) -> bool {
+        self.code.opens_or_closes(drawn, in_sight.rows(line))
+    }
+}
+
+impl InSight {
+    /// The rows that are in sight, of lines that are `line` high.
+    pub(crate) fn rows(self, line: f32) -> Range<usize> {
+        row_at(self.scrolled, line)..row_at(self.scrolled + self.height, line)
+    }
+}
+
+/// The start of the line at `row`, on the new side.
+fn on_the_new_side(row: usize) -> CodePoint {
+    CodePoint {
+        row,
+        side: Side::New,
+        column: 0,
     }
 }
 
@@ -225,7 +264,7 @@ pub enum Code {
     /// The change has no file.
     NoFile,
     /// The diff of the file I am at, alone. It holds the lines of a file, so it is kept apart.
-    File(Box<DiffView>),
+    File(Arc<DiffView>),
     /// The diff of every file, one after the other, laid out a file at a time as it comes in sight.
     AllFiles(AllFiles),
 }
@@ -256,14 +295,22 @@ impl Code {
         }
     }
 
-    /// The first line of `rows` that `now`, the same files with other lines of them, shows too: its row, and the one that it
-    /// has there.
-    fn first_shared_line(&self, now: &Self, rows: Range<usize>) -> Option<(usize, usize)> {
-        match (self, now) {
-            (Self::File(before), Self::File(now)) => {
+    /// Whether a file that `rows` of `before` show was opened whole since, or shows its diff again.
+    fn opens_or_closes(&self, before: &Self, rows: Range<usize>) -> bool {
+        match (self, before) {
+            (Self::File(now), Self::File(before)) => now.head.extent != before.head.extent,
+            (Self::AllFiles(now), Self::AllFiles(before)) => now.opens_or_closes(before, rows),
+            _ => false,
+        }
+    }
+
+    /// The first line of `rows` of `before` that this shows too: its row there, and the one that it has here.
+    fn first_shared_line(&self, before: &Self, rows: Range<usize>) -> Option<(usize, usize)> {
+        match (self, before) {
+            (Self::File(now), Self::File(before)) => {
                 selection::first_shared_line(before, now, rows)
             }
-            (Self::AllFiles(before), Self::AllFiles(now)) => before.first_shared_line(now, rows),
+            (Self::AllFiles(now), Self::AllFiles(before)) => now.first_shared_line(before, rows),
             _ => None,
         }
     }

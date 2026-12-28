@@ -883,6 +883,7 @@ The choice is a [setting](#settings), kept in `hq.toml`.
 - **The code stays where I read it when a change moves on**, mine or that of another repository.
   The first line that I see under the head at the top stays where it is, or the nearest one when its file is another one now; when the file is gone, the next file of its change comes there.
   The files at the head before stay until the commits of the new one are there.
+  One file alone stays in the same way, and at its start when I am there.
 - **A click in the tree scrolls to the head of a file**, and the tree follows the file at the top as I scroll, or the last file once I am at the end.
   `X` shows or hides the lines of the file at the top, and the code scrolls to its head; a click on a head further down leaves the scroll where it is.
 - **Unified and split both work**, and so does split when the code is wide enough.
@@ -905,13 +906,15 @@ The same key goes back to the diff.
 - **The whole file is one hunk**, so it has one `@@` row, at its top, and a click on that goes back too.
   The `@@` rows of a diff look as they did, and nothing offers to show a few lines more.
 - **It works in one column and in two, for one file and among every file**, and the head of the file says "whole file".
-- *Assumed*: **a selection stays on its lines when a file opens, and ends when it closes**: the diff may not have them.
+- *Assumed*: **a selection within one hunk stays on its lines when a file opens.**
+  One over several hunks ends, as lines that I never selected come between them, and each ends when the file closes: the diff may not have its lines.
 - *Assumed*: **a collapsed file is expanded when I open it whole.**
 - *Assumed*: **a file stays whole** while I look at other files and other workspaces, until its change has another head.
   Then it is its diff again, at the nearest line.
+  Of the workspaces that I do not look at, the last 16 files that I opened keep their lines, and any other is read again when I come back.
 - **A large file opens too, up to what review reads.**
   Only the rows in sight are drawn, and over `HIGHLIGHTED_UP_TO_LINES` lines it has one colour, which its head says.
-- **When a file does not open, its diff stays and a [toast](#toasts) says why**: it is binary, too large, a symbolic link or a submodule, the head has no file there, review let go of the head, or the daemon is older than the app.
+- **When a file does not open, its diff stays and a [toast](#toasts) says why**: it is or was binary, too large, a symbolic link or a submodule, the head has no file there, review let go of the head, or the daemon is older than the app.
   A file that the change made or deleted is not asked for: its diff has every line, and the toast says that.
 - **It is the head of the change**, so an edit that is not committed is not in it.
 

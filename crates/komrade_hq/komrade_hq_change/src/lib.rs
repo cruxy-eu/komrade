@@ -87,9 +87,9 @@ pub use state::{
 };
 pub use tree::{FolderPath, FolderView, Holds, TreeRow, TreeView, UnchangedFile};
 pub use view::{
-    About, ChangeHead, ChangePart, ChangeView, ChecksMark, Code, CodeCell, CodeRow,
+    About, ChangeHead, ChangePart, ChangeView, ChecksMark, ClickedLine, Code, CodeCell, CodeRow,
     DEFAULT_BRANCHES, DiffKey, DiffView, Extent, FileHead, FileView, FilesView, Fold, Gutter,
-    HIGHLIGHTED_UP_TO_LINES, HunkView, InSight, Missing, Stays, Syntax,
+    HIGHLIGHTED_UP_TO_LINES, HunkView, InSight, Missing, Syntax,
 };
 
 /// The words of a diff that the view is made of: they are `komrade_review_diff`'s.

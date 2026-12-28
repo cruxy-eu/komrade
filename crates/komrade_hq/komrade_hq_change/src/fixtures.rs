@@ -250,7 +250,7 @@ pub fn about(mut message: ChangeMessage, summary: ChangeSummary) -> ChangeMessag
 }
 
 /// The first message of the stream of a change whose diff is `patch`.
-fn snapshot(patch: &str) -> ChangeMessage {
+pub(crate) fn snapshot(patch: &str) -> ChangeMessage {
     let files = Patch::split(patch).expect("a patch").into_iter();
     let files = files.map(|(file, patch)| {
         let (status, old_path) = match file.status() {

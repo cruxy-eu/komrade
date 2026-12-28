@@ -275,7 +275,8 @@ fn line_of_every_file(
 }
 
 /// Where the line `at` of the diff `before` of a file is in `now`, another diff of that file in the same layout: the line
-/// that is the same on `side`, and the nearest one when there is none. Nothing while `now` shows no line.
+/// that is the same on `side`, and the nearest one when there is none. When only one of them is the whole file, and they are
+/// of the same lines, its number alone says which: another line may have the same text. Nothing while `now` shows no line.
 pub(crate) fn line_from(before: &DiffView, now: &DiffView, at: usize, side: Side) -> Option<usize> {
     // The header of a hunk is where the first line of its hunk is.
     let (skipped, was) = before
@@ -283,10 +284,11 @@ pub(crate) fn line_from(before: &DiffView, now: &DiffView, at: usize, side: Side
         .skip(at)
         .enumerate()
         .find_map(|(skipped, row)| Some((skipped, cell_near(row?, side)?)))?;
+    let is_by_number = before.head.extent != now.head.extent && have_the_same_lines(before, now);
     let near = |(place, row): (usize, Option<&CodeRow>)| {
         let (old_or_new, cell) = cell_near(row?, side)?;
         (old_or_new == was.0).then(|| {
-            let is_other = cell.text != was.1.text;
+            let is_other = !is_by_number && cell.text != was.1.text;
             (is_other, cell.number.abs_diff(was.1.number), place)
         })
     };
@@ -310,16 +312,46 @@ pub(crate) fn first_shared_line(
     now: &DiffView,
     lines: Range<usize>,
 ) -> Option<(usize, usize)> {
-    let name = |row: Option<&CodeRow>| {
-        let (side, cell) = cell_near(row?, Side::New)?;
-        Some((side == Side::New, cell.number))
-    };
     let named = now.lines().enumerate();
     let there: HashMap<_, _> = named
-        .filter_map(|(place, row)| Some((name(row)?, place)))
+        .filter_map(|(place, row)| Some((name_of(row?)?.0, place)))
         .collect();
     let mut seen = before.lines().enumerate().take(lines.end).skip(lines.start);
-    seen.find_map(|(place, row)| Some((place, *there.get(&name(row)?)?)))
+    seen.find_map(|(place, row)| Some((place, *there.get(&name_of(row?)?.0)?)))
+}
+
+/// Whether each line that both `before` and `now` have, two diffs of one file, has the same text in both. After a push
+/// that moved the lines, the same number is another line.
+pub(crate) fn have_the_same_lines(before: &DiffView, now: &DiffView) -> bool {
+    let there: HashMap<_, _> = now.lines().flatten().filter_map(name_of).collect();
+    let mut lines = before.lines().flatten().filter_map(name_of);
+    lines.all(|(name, text)| there.get(&name).is_none_or(|now| *now == text))
+}
+
+/// What names the line of `row` in its file, whether it is one of the new side and its number, and its text.
+fn name_of(row: &CodeRow) -> Option<((bool, u32), &str)> {
+    let (side, cell) = cell_near(row, Side::New)?;
+    Some(((side == Side::New, cell.number), &cell.text))
+}
+
+/// Whether a selection of `rows` of `code` holds the same text once the listed file `file` is opened whole: it holds
+/// nothing of that file, or lines of one hunk of it alone. Lines come in around each hunk.
+pub(crate) fn outlasts_the_opening(code: &Code, rows: Range<usize>, file: usize) -> bool {
+    let is_in_one_hunk = |diff: &DiffView, rows: Range<usize>| {
+        let mut held = diff.lines().skip(rows.start).take(rows.len());
+        held.all(|row| row.is_some())
+    };
+    match code {
+        Code::NoFile => true,
+        Code::File(diff) => is_in_one_hunk(diff, rows),
+        Code::AllFiles(all) => match all.lines_in(file, &rows) {
+            None => true,
+            Some(lines) => {
+                let diff = all.lay_out(file).filter(|_| all.holds_all_of(file, &rows));
+                diff.is_some_and(|diff| !diff.hunks.is_empty() && is_in_one_hunk(&diff, lines))
+            }
+        },
+    }
 }
 
 /// The line that `row` shows on `side`, or on the other one when it has none there, with the side it is on.

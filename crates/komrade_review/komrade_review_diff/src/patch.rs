@@ -56,6 +56,24 @@ pub enum FileStatus {
     Copied { from: String },
 }
 
+/// The one side of a change that a file is on, when it is on one alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnlySide {
+    Old,
+    New,
+}
+
+impl FileStatus {
+    /// The side that the file is on, when the other one has none. Its patch has every line of it then.
+    pub fn only_side(&self) -> Option<OnlySide> {
+        match self {
+            Self::Added => Some(OnlySide::New),
+            Self::Deleted => Some(OnlySide::Old),
+            Self::Modified | Self::Renamed { .. } | Self::Copied { .. } => None,
+        }
+    }
+}
+
 /// A run of lines of a file: where it starts, counted from 1, and how many lines it has.
 ///
 /// An empty run has no first line, and git writes its start as the line before it: 0 in a file that is not there.

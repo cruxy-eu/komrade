@@ -11,8 +11,10 @@ use std::sync::Arc;
 use komrade_hq_shell::ChangeRef;
 use komrade_review_diff::Layout;
 
-use crate::files::{ListedFile, ReadFiles};
-use crate::selection::{Side, first_shared_line as line_that_both_have, line_from};
+use crate::files::ReadFiles;
+use crate::selection::{
+    Side, first_shared_line as line_that_both_have, have_the_same_lines, line_from,
+};
 use crate::view::{self, DiffKey, DiffView, FileHead, Fold};
 
 /// The diff of every file of a change, one after the other, each under its head.
@@ -307,16 +309,26 @@ impl AllFiles {
         first.min(self.rows().saturating_sub(1))
     }
 
-    /// The first line of `rows` that `now`, which has the same files, shows too: its row, and the one that it has there.
-    /// The head of a file that stays at the top hides the first of them.
+    /// Whether a file that `rows` of `before` show was opened whole since, or shows its diff again.
+    pub(crate) fn opens_or_closes(&self, before: &Self, rows: Range<usize>) -> bool {
+        let extent = |all: &Self, file| all.files.file(file).map(|file| file.extent);
+        before.files_in(rows).any(|file| {
+            let now = self.where_the_file_is(before, file);
+            now.is_some_and(|now| extent(self, now) != extent(before, file))
+        })
+    }
+
+    /// The first line of `rows` of `before` that this shows too: its row there, and the one that it has here. The head of a
+    /// file that stays at the top hides the first of them. A file with no lines to show stays where its head is.
     pub(crate) fn first_shared_line(
         &self,
-        now: &Self,
+        before: &Self,
         rows: Range<usize>,
     ) -> Option<(usize, usize)> {
-        let at_the_top = self.row(rows.start)?.file();
-        self.files_in(rows.clone()).find_map(|file| {
-            let (first, first_now) = (self.first_row(file)?, now.first_row(file)?);
+        let at_the_top = before.row(rows.start)?.file();
+        for file in before.files_in(rows.clone()) {
+            let there = self.where_the_file_is(before, file)?;
+            let (first, first_now) = (before.first_row(file)?, self.first_row(there)?);
             let hidden = match at_the_top == Some(file) && first < rows.start {
                 true => rows.start + HEAD_ROWS,
                 false => rows.start,
@@ -324,9 +336,29 @@ impl AllFiles {
             let lines = first + HEAD_ROWS;
             let from = hidden.saturating_sub(lines);
             let to = rows.end.saturating_sub(lines);
-            let shared = line_that_both_have(&self.lay_out(file)?, &now.lay_out(file)?, from..to)?;
-            Some((lines + shared.0, first_now + HEAD_ROWS + shared.1))
-        })
+            let (was, now) = (before.lay_out(file)?, self.lay_out(there)?);
+            if was.hunks.is_empty() || !have_the_same_lines(&was, &now) {
+                return None;
+            }
+            if let Some((was, now)) = line_that_both_have(&was, &now, from..to) {
+                return Some((lines + was, first_now + HEAD_ROWS + now));
+            }
+        }
+        None
+    }
+
+    /// The part of `rows` that the lines of the listed file `file` take, counted from the first of them.
+    pub(crate) fn lines_in(&self, file: usize, rows: &Range<usize>) -> Option<Range<usize>> {
+        let of_the_file = self.rows_of(file)?;
+        let lines = of_the_file.start + HEAD_ROWS;
+        let is_apart = rows.end <= of_the_file.start || of_the_file.end <= rows.start;
+        (!is_apart).then(|| rows.start.saturating_sub(lines)..rows.end.saturating_sub(lines))
+    }
+
+    /// Whether `rows` start and end among the rows of the listed file `file`, under its head.
+    pub(crate) fn holds_all_of(&self, file: usize, rows: &Range<usize>) -> bool {
+        self.rows_of(file)
+            .is_some_and(|it| it.start + HEAD_ROWS <= rows.start && rows.end <= it.end)
     }
 
     /// How far the code has to be scrolled down now to show what I saw first in `before`, scrolled down by `scrolled`, at
@@ -473,12 +505,15 @@ impl AllFiles {
         let Some(file) = before.row(row).and_then(AllFilesRow::file) else {
             return true;
         };
+        self.where_the_file_is(before, file).is_some()
+    }
+
+    /// Where the listed file `file` of `before` is among the listed files, when it is still there.
+    fn where_the_file_is(&self, before: &Self, file: usize) -> Option<usize> {
         let change = &before.changes[before.files.change_of(file)];
-        let now = self.changes.iter().position(|now| now == change);
-        let path = |listed: ListedFile<'_>| listed.view.path_in_repository.clone();
-        let path = before.files.file(file).map(path);
-        now.zip(path)
-            .is_some_and(|(change, path)| self.files.position_in(change, &path).is_some())
+        let change = self.changes.iter().position(|now| now == change)?;
+        let path = &before.files.file(file)?.view.path_in_repository;
+        self.files.position_in(change, path)
     }
 
     /// Whether the listed file `now` has the path that `file` has in `before`. Both are of the same change.

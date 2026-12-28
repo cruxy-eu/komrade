@@ -19,14 +19,14 @@ use crate::all_files::{AllFiles, At, Place};
 use crate::commands::{self, COMMANDS};
 use crate::files::{DiffStyle, Files, ReadFiles, UnseenLines};
 use crate::options::{ChangeOptions, DiffScope, FileTree};
-use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side};
+use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side, outlasts_the_opening};
 use crate::side::{
     ChangedView, FilesMessage, FolderOwner, Folds, Listing, Showing, Side as Beside, SideView,
 };
 use crate::tree::{FolderPath, FolderView, TreeRow, TreeView};
 use crate::view::{
-    self, About, ChangeHead, ChangePart, ChangeView, Code, DiffKey, Extent, FilesView, Fold,
-    Missing, Stays,
+    self, About, ChangeHead, ChangePart, ChangeView, ClickedLine, Code, DiffKey, Extent, FilesView,
+    Fold, Missing,
 };
 use crate::words;
 
@@ -297,13 +297,24 @@ enum HeldFiles {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum WholeFile {
     /// Its text is on its way.
-    Asked {
-        /// The header that I clicked: the code as it was laid out then, and the row of the line under it.
-        clicked: Option<(DiffKey, usize)>,
-    },
-    /// The change of the file, with every line around it.
-    Open(Arc<FilePatch>),
+    Asked(Asking),
+    /// The change of the file, with every line around it. A file with a higher `opened` was opened later.
+    Open { patch: Arc<FilePatch>, opened: u64 },
+    /// It is whole, and its lines were let go of: they are read again when its change is shown.
+    LetGo,
 }
+
+/// Why the text of a file was asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asking {
+    /// I opened it, by a click on the header above the line `clicked` or by the key.
+    ToOpen { clicked: Option<ClickedLine> },
+    /// It was whole, and its change is shown again.
+    Again,
+}
+
+/// How many files of changes that are not shown keep the lines that I opened.
+const WHOLE_FILES_KEPT: usize = 16;
 
 impl Held {
     /// Takes in a message of the stream of the change. A change that is not later than what is held is left out,
@@ -429,6 +440,8 @@ pub struct ChangeState {
     /// The files that I asked for the whole of, by their change and their path in its repository. Each is of the files
     /// that are held of its change: when other ones come, its diff is shown again.
     whole_files: BTreeMap<(ChangeRef, FilePath), WholeFile>,
+    /// How many files were opened whole.
+    opened_whole: u64,
     /// The folders at the side that I collapsed or expanded. Any other one is expanded when something in it changed.
     folders: Folds,
     /// The files at the side.
@@ -508,6 +521,7 @@ impl ChangeState {
             codes: BTreeMap::new(),
             folds: BTreeMap::new(),
             whole_files: BTreeMap::new(),
+            opened_whole: 0,
             folders: Folds::new(),
             beside: Beside::default(),
             side: SideView::default(),
@@ -604,6 +618,8 @@ impl ChangeState {
                 }
             }
         }
+        events.extend(self.read_again());
+        self.let_go_of_whole_files();
         events.extend(self.read_on_opening());
         self.keep_the_lines_in_sight();
         self.head_the_parts();
@@ -942,7 +958,7 @@ impl ChangeState {
     fn with_whole_files(&self, read: Arc<ReadFiles>) -> Arc<ReadFiles> {
         let changes = self.subject.changes();
         let open = self.whole_files.iter().filter_map(|((of, path), file)| {
-            let WholeFile::Open(patch) = file else {
+            let WholeFile::Open { patch, .. } = file else {
                 return None;
             };
             let change = changes.iter().position(|it| it == of)?;
@@ -1069,6 +1085,7 @@ impl ChangeState {
         }
         self.shown = Some(Arc::clone(&read));
         let (at, mut code) = self.lay_out();
+        let clicked = before.as_ref().and_then(|before| before.clicked);
         let selection = before.and_then(|before| {
             if let (Code::AllFiles(all), Code::AllFiles(before)) = (&mut code, &before.code) {
                 all.keep_the_jump_of(before);
@@ -1088,7 +1105,7 @@ impl ChangeState {
             code,
             sideways: self.sideways,
             selection,
-            stays: None,
+            clicked,
             row,
         }));
     }
@@ -1123,7 +1140,6 @@ impl ChangeState {
         files.code = code;
         files.options = self.options;
         files.selection = None;
-        files.stays = None;
     }
 
     /// Shows the whole of the file at `position` among the listed files, or its diff when the whole of it is shown. `row`
@@ -1132,40 +1148,88 @@ impl ChangeState {
         let read = Arc::clone(self.shown()?);
         let file = self.in_its_repository(&read, position)?;
         let listed = read.file(position)?;
-        if let Some(why) = words::is_all_there(listed.patch.status()) {
-            return Some(self.does_not_open(&file, ToastTone::Warning, why.to_owned()));
+        if let Some(side) = listed.patch.status().only_side() {
+            let why = words::is_all_there(side).to_owned();
+            return Some(self.does_not_open(&file, ToastTone::Warning, why));
         }
         let is_shown = self.fold_of(&read, position) == Fold::Expanded;
+        let key = match &self.view {
+            ChangeView::Files(files) => files.code.key(),
+            _ => None,
+        };
+        let clicked = key.zip(row).map(|(of, row)| ClickedLine { of, row });
         match self.whole_files.get(&file) {
             // I changed my mind before its text came.
-            Some(WholeFile::Asked { .. }) => {
+            Some(WholeFile::Asked(_) | WholeFile::LetGo) => {
                 self.whole_files.remove(&file);
                 None
             }
-            Some(WholeFile::Open(_)) if is_shown => {
+            Some(WholeFile::Open { .. }) if is_shown => {
                 self.whole_files.remove(&file);
-                self.renew_the_extent(row, Extent::Changes);
+                self.renew_the_extent(position, clicked, Extent::Changes);
                 None
             }
-            Some(WholeFile::Open(_)) => {
+            Some(WholeFile::Open { .. }) => {
                 self.folds.insert(file, Fold::Expanded);
-                self.renew_the_extent(row, Extent::Whole);
+                self.renew_the_extent(position, clicked, Extent::Whole);
                 None
             }
             None => {
-                let HeldFiles::At { head, .. } = &self.held.get(&file.0)?.files else {
-                    return None;
-                };
-                let head = head.clone();
-                let ChangeView::Files(files) = &self.view else {
-                    return None;
-                };
-                let clicked = files.code.key().zip(row);
-                self.whole_files
-                    .insert(file.clone(), WholeFile::Asked { clicked });
-                let (change, path) = file;
-                Some(ChangeEvent::WholeFileAsked { change, head, path })
+                let asks = self.asks_for(&file)?;
+                let asked = WholeFile::Asked(Asking::ToOpen { clicked });
+                self.whole_files.insert(file, asked);
+                Some(asks)
             }
+        }
+    }
+
+    /// Asks for the text of `file` at the head that is held of its change.
+    fn asks_for(&self, (change, path): &(ChangeRef, FilePath)) -> Option<ChangeEvent> {
+        let HeldFiles::At { head, .. } = &self.held.get(change)?.files else {
+            return None;
+        };
+        Some(ChangeEvent::WholeFileAsked {
+            change: change.clone(),
+            head: head.clone(),
+            path: path.clone(),
+        })
+    }
+
+    /// Asks again for the text of each file of the shown changes that was let go of.
+    fn read_again(&mut self) -> Vec<ChangeEvent> {
+        let changes = self.subject.changes();
+        let is_let_go = |((change, _), file): &(&(ChangeRef, FilePath), &WholeFile)| {
+            **file == WholeFile::LetGo && changes.contains(change)
+        };
+        let files = self.whole_files.iter().filter(is_let_go);
+        let files: Vec<_> = files.map(|(file, _)| file.clone()).collect();
+        let mut events = Vec::new();
+        for file in files {
+            if let Some(asks) = self.asks_for(&file) {
+                self.whole_files
+                    .insert(file, WholeFile::Asked(Asking::Again));
+                events.push(asks);
+            }
+        }
+        events
+    }
+
+    /// Lets go of the lines of the files that were opened first, beyond [`WHOLE_FILES_KEPT`]. The ones of the shown changes
+    /// are drawn, and stay.
+    fn let_go_of_whole_files(&mut self) {
+        let changes = self.subject.changes();
+        let files = self.whole_files.iter_mut();
+        let mut out_of_sight: Vec<_> = files
+            .filter_map(|((change, _), file)| match file {
+                WholeFile::Open { opened, .. } if !changes.contains(change) => {
+                    Some((*opened, file))
+                }
+                _ => None,
+            })
+            .collect();
+        out_of_sight.sort_unstable_by_key(|(opened, _)| std::cmp::Reverse(*opened));
+        for (_, file) in out_of_sight.into_iter().skip(WHOLE_FILES_KEPT) {
+            *file = WholeFile::LetGo;
         }
     }
 
@@ -1178,10 +1242,10 @@ impl ChangeState {
         read: Result<FileAtHead, NotRead>,
     ) -> Option<ChangeEvent> {
         let file = (change, path);
-        let Some(WholeFile::Asked { clicked }) = self.whole_files.get(&file) else {
+        let Some(WholeFile::Asked(asking)) = self.whole_files.get(&file) else {
             return None;
         };
-        let clicked = *clicked;
+        let asking = *asking;
         let held = self.held.get(&file.0)?;
         if !matches!(&held.files, HeldFiles::At { head: here, .. } if here == head) {
             return None;
@@ -1199,27 +1263,40 @@ impl ChangeState {
                 return Some(self.does_not_open(&file, ToastTone::Failed, why));
             }
         };
-        let whole = held.read().ok().and_then(|read| {
+        let patch = held.read().ok().and_then(|read| {
             let position = read.position_in(0, &file.1)?;
-            read.file(position)?.patch.whole(text.as_str()).ok()
+            Some(read.file(position)?.patch)
         });
-        let Some(patch) = whole else {
+        if patch.is_some_and(FilePatch::is_binary) {
+            self.whole_files.remove(&file);
+            let why = words::WAS_BINARY.to_owned();
+            return Some(self.does_not_open(&file, ToastTone::Warning, why));
+        }
+        let Some(patch) = patch.and_then(|patch| patch.whole(text.as_str()).ok()) else {
             self.whole_files.remove(&file);
             let why = words::NOT_THE_FILE.to_owned();
             return Some(self.does_not_open(&file, ToastTone::Failed, why));
         };
         let about = about_the_whole_of(&file);
-        let is_shown = self.subject.changes().contains(&file.0);
-        self.folds.insert(file.clone(), Fold::Expanded);
-        self.whole_files
-            .insert(file, WholeFile::Open(Arc::new(patch)));
-        if is_shown {
-            let here = match &self.view {
-                ChangeView::Files(files) => files.code.key(),
-                _ => None,
-            };
-            let row = clicked.filter(|(key, _)| Some(*key) == here);
-            self.renew_the_extent(row.map(|(_, row)| row), Extent::Whole);
+        let clicked = match asking {
+            Asking::ToOpen { clicked } => {
+                self.folds.insert(file.clone(), Fold::Expanded);
+                clicked
+            }
+            Asking::Again => None,
+        };
+        self.opened_whole += 1;
+        let open = WholeFile::Open {
+            patch: Arc::new(patch),
+            opened: self.opened_whole,
+        };
+        let shown = self.shown().and_then(|read| {
+            let change = self.subject.changes().iter().position(|it| *it == file.0)?;
+            read.position_in(change, &file.1)
+        });
+        self.whole_files.insert(file, open);
+        if let Some(position) = shown {
+            self.renew_the_extent(position, clicked, Extent::Whole);
         }
         Some(ChangeEvent::Unsay(about))
     }
@@ -1240,9 +1317,9 @@ impl ChangeState {
         })
     }
 
-    /// Works out the code after a file was opened whole, or its diff is shown again. The line at `row` stays where it is on
-    /// the screen, or the first one in sight. What I selected stays selected while every line of it is still there.
-    fn renew_the_extent(&mut self, row: Option<usize>, extent: Extent) {
+    /// Works out the code after the file at `position` was opened whole, or its diff is shown again: by a click on the
+    /// header above the line `clicked`, or by the key. What I selected stays selected while it is the same text.
+    fn renew_the_extent(&mut self, position: usize, clicked: Option<ClickedLine>, extent: Extent) {
         let Ok(read) = self.read_the_shown() else {
             return;
         };
@@ -1254,15 +1331,16 @@ impl ChangeState {
         if let (Code::AllFiles(all), Code::AllFiles(before)) = (&mut code, &files.code) {
             all.keep_the_jump_of(before);
         }
-        let before = Arc::new(std::mem::replace(&mut files.code, code));
+        let before = std::mem::replace(&mut files.code, code);
         files.selection = match extent {
             Extent::Whole => files
                 .selection
+                .filter(|it| outlasts_the_opening(&before, it.rows(), position))
                 .and_then(|it| it.moved(|point| files.code.row_from(&before, point))),
             Extent::Changes => None,
         };
         files.at = at;
-        files.stays = Some(Stays { before, row });
+        files.clicked = clicked;
     }
 
     /// Where the file I am at is in the tree, and what the code shows: the diff of that file alone, laid out under a
@@ -1285,7 +1363,7 @@ impl ChangeState {
                 };
                 let fold = self.fold_of(&read, position);
                 let unseen = read.unseen_in(&file.view.path);
-                Code::File(Box::new(view::diff_view(
+                Code::File(Arc::new(view::diff_view(
                     file,
                     unseen,
                     self.layout(),
