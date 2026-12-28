@@ -1,19 +1,23 @@
-//! Archiving and removing the open workspace: the question before it, and once more with what would be lost.
+//! Archiving and removing the open workspace: the question before it, and once more with what would be lost and the
+//! agents that work.
 //!
 //! Only the daemon knows what a workspace holds, and it says so by not ending it. So the first yes agrees to lose
-//! nothing, and what the daemon says then is asked about by its paths.
+//! nothing and to cut off no agent, and what the daemon says then is asked about by its paths and its sessions.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use komrade_hq_shell::{Binding, Failure, Focus, ToastSubject};
+use komrade_hq_shell::{Binding, Failure, Focus, Symbol, ToastSubject};
 use komrade_kernel::WorkspaceAddress;
+use komrade_sessions_api::AgentState;
 use komrade_workspaces_api::{Consent, LeftBehind, ToGiveUp};
 
 use crate::adding;
+use crate::offers;
+use crate::signs::Sign;
 use crate::state::{InboxCommand, InboxEvent, InboxState};
 use crate::tiles;
-use crate::view::{self, TileSession};
+use crate::view::{self, Stands, TileSession, Tone};
 use crate::words::{self, SessionsAreSaid};
 
 /// What becomes of a workspace that ends.
@@ -34,7 +38,7 @@ pub enum EndOutcome {
         /// Where nothing was found of it, though it may be somewhere that cannot be read.
         nothing_at: Vec<PathBuf>,
     },
-    /// It did not end: it holds this, and I did not agree to lose it.
+    /// It did not end: it holds this, and I did not agree to give it up.
     Holds(Box<ToGiveUp>),
     /// It did not end for another reason, or nobody knows whether it did.
     Failed(Failure),
@@ -105,9 +109,10 @@ const fn key(key: &'static str, command: QuestionCommand) -> Binding<InboxComman
 pub struct QuestionView {
     pub asks: String,
     /// What becomes of the workspace, a sentence for each.
-    pub says: Vec<&'static str>,
-    /// The sessions that end with it.
-    pub sessions: Vec<TileSession>,
+    pub says: Vec<String>,
+    /// The sessions that end with it, with what their agents do as the daemon said it when it held them back, and
+    /// with those first whose agents work since I agreed.
+    pub sessions: Vec<EndingSession>,
     /// How much would be lost with it, when something would.
     pub loses: Option<String>,
     /// What that is, with what came since I agreed first.
@@ -115,6 +120,14 @@ pub struct QuestionView {
     pub answers: Vec<AnswerView>,
     /// The place among them of the one I am at.
     pub at: usize,
+}
+
+/// A session that ends with its workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EndingSession {
+    pub session: TileSession,
+    /// When its agent came to hold the workspace back, which is before for one that does not.
+    pub came: Came,
 }
 
 /// Something that a workspace holds and that goes with it.
@@ -128,12 +141,12 @@ pub struct Held {
     pub came: Came,
 }
 
-/// When something came that would be lost.
+/// When something came that holds a workspace back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Came {
-    /// Since I agreed to lose the rest, or it is more than it was then.
+    /// Since I agreed to give up the rest, or it is more than it was then.
     Since,
-    /// Before I was asked, or I agreed to lose it.
+    /// Before I was asked, or I agreed to give it up.
     Before,
 }
 
@@ -149,15 +162,15 @@ pub(crate) enum Stage {
     Asks,
     /// The daemon was asked, and did not answer yet.
     Runs,
-    /// It asks whether this may be lost.
+    /// It asks whether this may be given up.
     Holds(Holding),
 }
 
-/// What a workspace holds that would be lost.
+/// What a workspace holds that has to be given up.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Holding {
     now: Box<ToGiveUp>,
-    /// What I agreed to lose before, when there is more now.
+    /// What I agreed to give up before, when there is more now.
     agreed: Option<Box<ToGiveUp>>,
 }
 
@@ -166,22 +179,88 @@ impl Holding {
         self.agreed.is_some()
     }
 
+    /// Whether anything but the work of agents goes with it.
+    pub(crate) fn loses_work(&self) -> bool {
+        words::loses_work(&self.now)
+    }
+
+    /// When `one` came, which is a part of what the workspace holds now.
+    fn came(&self, one: &ToGiveUp) -> Came {
+        let is_new = self.agreed.as_ref().is_some_and(|it| !it.covers(one));
+        match is_new {
+            true => Came::Since,
+            false => Came::Before,
+        }
+    }
+
     fn held(&self) -> Vec<Held> {
-        let held = path_by_path(&self.now).into_iter().flat_map(|one| {
-            let is_new = self.agreed.as_ref().is_some_and(|it| !it.covers(&one));
-            let came = match is_new {
-                true => Came::Since,
-                false => Came::Before,
-            };
-            words::held(&one, came)
-        });
+        let held = path_by_path(&self.now)
+            .into_iter()
+            .flat_map(|one| words::held(&one, self.came(&one)));
         let mut held: Vec<Held> = held.collect();
         held.sort_by_key(|it| it.came);
         held
     }
+
+    /// `sessions`, and each that the daemon named, which says what its agent does.
+    fn sessions(&self, sessions: Vec<TileSession>) -> Vec<EndingSession> {
+        let works = Stands {
+            says: words::agent(AgentState::Working),
+            tone: Tone::Sign(Sign::Works),
+            since: None,
+        };
+        let may_work = Stands {
+            says: Some(words::MAY_WORK),
+            tone: Tone::Quiet,
+            since: None,
+        };
+        let working = self.now.working.iter().map(|it| {
+            let one = ToGiveUp {
+                working: vec![it.clone()],
+                ..ToGiveUp::default()
+            };
+            (it, works, self.came(&one))
+        });
+        let may_work = self.now.may_work.iter().map(|it| {
+            let one = ToGiveUp {
+                may_work: vec![it.clone()],
+                ..ToGiveUp::default()
+            };
+            (it, may_work, self.came(&one))
+        });
+        let mut ending = known_before(sessions);
+        for (there, stands, came) in working.chain(may_work) {
+            match ending.iter_mut().find(|it| it.session.id == there.id) {
+                Some(known) => {
+                    known.session.stands = Some(stands);
+                    known.came = came;
+                }
+                None => ending.push(EndingSession {
+                    session: TileSession {
+                        id: there.id.clone(),
+                        name: there.terminal.clone(),
+                        about: None,
+                        stands: Some(stands),
+                        terminal: None,
+                    },
+                    came,
+                }),
+            }
+        }
+        ending.sort_by_key(|it| it.came);
+        ending
+    }
 }
 
-/// Each path of `all` by itself.
+fn known_before(sessions: Vec<TileSession>) -> Vec<EndingSession> {
+    let before = sessions.into_iter().map(|session| EndingSession {
+        session,
+        came: Came::Before,
+    });
+    before.collect()
+}
+
+/// Each path of `all` by itself, and no session.
 fn path_by_path(all: &ToGiveUp) -> Vec<ToGiveUp> {
     let ToGiveUp {
         work,
@@ -189,6 +268,8 @@ fn path_by_path(all: &ToGiveUp) -> Vec<ToGiveUp> {
         worktrees,
         not_read,
         not_found,
+        working: _,
+        may_work: _,
     } = all.clone();
     let nothing = ToGiveUp::default;
     let work = work.into_iter().map(|it| ToGiveUp {
@@ -250,9 +331,9 @@ impl Question {
 enum Asked {
     /// With nothing to lose.
     Plainly,
-    /// The same once more, after I agreed to lose this: something may have come while I read what it is.
+    /// The same once more, after I agreed to give this up: something may have come while I read what it is.
     Again(Box<ToGiveUp>),
-    /// With my consent to lose this.
+    /// With my consent to give this up.
     WithConsent(Box<ToGiveUp>),
 }
 
@@ -383,7 +464,12 @@ impl Endings {
                     self.question = Some(Question::at_stage(workspace, end, holds));
                     return vec![InboxEvent::QuestionScrolled(Toward::Top)];
                 }
-                Some(words::holds_work(subject(&workspace), &workspace, end))
+                Some(words::holds_back(
+                    subject(&workspace),
+                    &workspace,
+                    end,
+                    &now,
+                ))
             }
             EndOutcome::Ended { left, nothing_at } => {
                 let about = subject(&workspace);
@@ -435,10 +521,14 @@ pub(crate) fn view(inbox: &InboxState) -> Option<QuestionView> {
         .map(|row| view::tile_sessions(row, inbox.listing(&[]).sessions))
         .unwrap_or_default();
     let (sessions, holds) = match &question.stage {
-        Stage::Asks => (sessions, Vec::new()),
-        Stage::Holds(holding) => (sessions, holding.held()),
+        Stage::Asks => (known_before(sessions), Vec::new()),
+        Stage::Holds(holding) => (holding.sessions(sessions), holding.held()),
         Stage::Runs => (Vec::new(), Vec::new()),
     };
+    let mut says = words::becomes(&question.stage, end, knows);
+    if let Stage::Holds(holding) = &question.stage {
+        says.extend(words::agents(&holding.now, who_works(inbox, &holding.now)));
+    }
     let answers = question.answers().iter().map(|answer| AnswerView {
         answer: *answer,
         title: words::answer(*answer, &question.stage, end, holds.len()),
@@ -446,7 +536,7 @@ pub(crate) fn view(inbox: &InboxState) -> Option<QuestionView> {
     let answers = answers.collect();
     Some(QuestionView {
         asks: words::asks(&question.workspace, &question.stage, end),
-        says: words::becomes(&question.stage, end, knows),
+        says,
         sessions,
         loses: words::loses(&holds),
         holds,
@@ -457,4 +547,14 @@ pub(crate) fn view(inbox: &InboxState) -> Option<QuestionView> {
             .position(|it| *it == question.at)
             .unwrap_or_default(),
     })
+}
+
+/// The agent that works in the sessions that `to_give_up` names, by its name when each is known to be that one.
+fn who_works(inbox: &InboxState, to_give_up: &ToGiveUp) -> &'static str {
+    let said = inbox.listing(&[]).said_sessions;
+    let is_claude = |id| offers::symbol(said.and_then(|said| said.get(id))) == Symbol::Claude;
+    match to_give_up.working.iter().all(|it| is_claude(&it.id)) {
+        true => "Claude",
+        false => "An agent",
+    }
 }

@@ -13,7 +13,7 @@ use komrade_hq_shell::{
 use komrade_kernel::WorkspaceAddress;
 use komrade_review_api::{ForgeError, Source, SourceStatus};
 use komrade_sessions_api::{Agent, AgentState, BlockedOn, TerminalState};
-use komrade_workspaces_api::{LeftBehind, NestedWork, ToGiveUp};
+use komrade_workspaces_api::{LeftBehind, NestedWork, SessionThere, ToGiveUp};
 
 use crate::arrange::{ChangedIn, Show};
 use crate::asked::Asked;
@@ -253,41 +253,65 @@ pub(crate) fn asks(workspace: &WorkspaceAddress, stage: &Stage, end: WorkspaceEn
     match (stage, end) {
         (Stage::Asks, WorkspaceEnd::Archive) => format!("Archive {workspace}?"),
         (Stage::Asks, WorkspaceEnd::Remove) => format!("Remove {workspace}?"),
-        (Stage::Holds(_), WorkspaceEnd::Archive) => format!("Archive {workspace}, and lose this?"),
-        (Stage::Holds(_), WorkspaceEnd::Remove) => format!("Remove {workspace}, and lose this?"),
+        (Stage::Holds(held), WorkspaceEnd::Archive) if held.loses_work() => {
+            format!("Archive {workspace}, and lose this?")
+        }
+        (Stage::Holds(held), WorkspaceEnd::Remove) if held.loses_work() => {
+            format!("Remove {workspace}, and lose this?")
+        }
+        (Stage::Holds(_), WorkspaceEnd::Archive) => format!("Archive {workspace} all the same?"),
+        (Stage::Holds(_), WorkspaceEnd::Remove) => format!("Remove {workspace} all the same?"),
         (Stage::Runs, WorkspaceEnd::Archive) => format!("Archiving {workspace}…"),
         (Stage::Runs, WorkspaceEnd::Remove) => format!("Removing {workspace}…"),
     }
 }
 
 /// What becomes of a workspace that ends, while the daemon says what its sessions do or not.
-pub(crate) fn becomes(
-    stage: &Stage,
-    end: WorkspaceEnd,
-    sessions: SessionsAreSaid,
-) -> Vec<&'static str> {
+pub(crate) fn becomes(stage: &Stage, end: WorkspaceEnd, sessions: SessionsAreSaid) -> Vec<String> {
     let mut says = match (stage, end) {
-        (Stage::Runs, _) => return vec!["It goes on when you close this."],
+        (Stage::Runs, _) => return vec!["It goes on when you close this.".to_owned()],
         (Stage::Holds(holding), _) if holding.is_more_than_agreed() => vec![
             "More came since you agreed, so it did not end. What is new is marked, and all of this would go with it.",
         ],
-        (Stage::Holds(_), _) => {
+        (Stage::Holds(holding), _) if holding.loses_work() => {
             vec!["It did not end yet. This would go with it."]
         }
+        (Stage::Holds(_), _) => vec!["It did not end yet."],
         (Stage::Asks, WorkspaceEnd::Archive) => vec![
             "Its worktrees go, with the files that git ignores. Its branches stay, and komrade keeps its record.",
-            "When work would be lost, you are asked about that before anything goes.",
+            "When work would be lost, or an agent works, you are asked about that before anything goes.",
         ],
         (Stage::Asks, WorkspaceEnd::Remove) => vec![
             "Its worktrees go, with the files that git ignores, and so does its record. Its branches stay, and its \
              name stays taken.",
-            "When work would be lost, you are asked about that before anything goes.",
+            "When work would be lost, or an agent works, you are asked about that before anything goes.",
         ],
     };
     if sessions == SessionsAreSaid::No {
         says.push("What its sessions do is not known now. They end too.");
     }
-    says
+    says.into_iter().map(str::to_owned).collect()
+}
+
+/// Whether anything but the work of agents goes with what `to_give_up` names.
+pub(crate) fn loses_work(to_give_up: &ToGiveUp) -> bool {
+    !held(to_give_up, Came::Before).is_empty()
+}
+
+/// What the line of a session says whose agent may work: nothing was heard of it, or it exited.
+pub(crate) const MAY_WORK: &str = "may be working";
+
+/// In how many sessions `who` works, and in how many an agent may.
+pub(crate) fn agents(to_give_up: &ToGiveUp, who: &str) -> Vec<String> {
+    let sessions = |there: &[SessionThere]| count(there.len(), "session", "sessions");
+    let (working, may_work) = (&to_give_up.working, &to_give_up.may_work);
+    let works = || format!("{who} is still working in {}.", sessions(working));
+    let may = || format!("An agent may be working in {}.", sessions(may_work));
+    let works = (!working.is_empty()).then(works);
+    works
+        .into_iter()
+        .chain((!may_work.is_empty()).then(may))
+        .collect()
 }
 
 /// What the question says over the sessions of the workspace.
@@ -312,7 +336,8 @@ pub(crate) fn answer(answer: Answer, stage: &Stage, end: WorkspaceEnd, holds: us
         (Answer::Close, Stage::Runs) => "Close".to_owned(),
         (Answer::Close, Stage::Asks | Stage::Holds(_)) => "Keep it".to_owned(),
         (Answer::End, Stage::Holds(_)) if holds > 1 => format!("{ends} and lose all {holds}"),
-        (Answer::End, Stage::Holds(_)) => format!("{ends} and lose this"),
+        (Answer::End, Stage::Holds(_)) if holds == 1 => format!("{ends} and lose this"),
+        (Answer::End, Stage::Holds(_)) => format!("{ends} all the same"),
         (Answer::End, Stage::Asks | Stage::Runs) => ends.to_owned(),
     }
 }
@@ -328,7 +353,7 @@ pub(crate) fn loses(holds: &[Held]) -> Option<String> {
     }
 }
 
-/// What marks a path that came since I agreed.
+/// What marks a path or a session that came since I agreed.
 #[cfg(all(feature = "ui", target_os = "macos"))]
 pub(crate) const NEW: &str = "new";
 
@@ -430,13 +455,19 @@ fn done(end: WorkspaceEnd) -> &'static str {
     }
 }
 
-/// What is said when `workspace` holds work, and the question is closed.
-pub(crate) fn holds_work(
+/// What is said when `workspace` holds what `to_give_up` names, and the question is closed.
+pub(crate) fn holds_back(
     about: ToastSubject,
     workspace: &WorkspaceAddress,
     end: WorkspaceEnd,
+    to_give_up: &ToGiveUp,
 ) -> Toast {
-    let reason = "It holds work that would be lost. Ask for it again to see what.".to_owned();
+    let holds = match (loses_work(to_give_up), to_give_up.working.is_empty()) {
+        (true, true) => "It holds work that would be lost",
+        (true, false) => "It holds work that would be lost, and an agent works in it",
+        (false, _) => "An agent works in it",
+    };
+    let reason = format!("{holds}. Ask for it again to see more.");
     did_not_end(about, workspace, end, Failure::NotDone { reason })
 }
 
