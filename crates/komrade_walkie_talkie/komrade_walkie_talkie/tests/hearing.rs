@@ -58,7 +58,7 @@ async fn an_address_means_whoever_has_it_and_what_a_workspace_heard() {
     let main = "kp/0.19/main".parse().unwrap();
 
     for (address, full, scope, expected) in [
-        ("claude@main", MAIN, session(MAIN), vec![1, 2]),
+        ("claude@api", API, session(API), vec![1, 2]),
         ("tom", "tom", Scope::Of(Writer::Me), vec![3, 4]),
         (
             "platform/0.19/main",

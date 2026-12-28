@@ -664,29 +664,30 @@ mod who_asks {
 
     #[tokio::test]
     async fn a_subject_that_is_mine_alone_opens_for_no_session() {
-        let mut plane = ControlPlane::new(ControlServerConfiguration::default());
-        plane.prove_with(OneSession);
-        let notes = NotesServer {
-            for_sessions: MayFollow::No,
-            ..NotesServer::new()
-        };
-        plane.mount_subject(notes.clone()).expect("they mount");
-        let served = Asked::serving(notes, plane);
-        let follow = async |token| {
-            let client = served.client(token);
-            let opened = client.follow_subject::<Note>(&named("first")).await;
-            opened.map(|_| ()).map_err(|error| (*error).clone())
-        };
+        for (for_sessions, theirs) in [
+            (MayFollow::No, Err(SubjectStreamError::NotAllowed)),
+            (MayFollow::Yes, Ok(())),
+        ] {
+            let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+            plane.prove_with(OneSession);
+            let notes = NotesServer {
+                for_sessions,
+                ..NotesServer::new()
+            };
+            let served = Asked::serving(notes, plane);
+            let follow = async |token| {
+                let client = served.client(token);
+                let opened = client.follow_subject::<Note>(&named("first")).await;
+                opened.map(|_| ()).map_err(|error| (*error).clone())
+            };
 
-        assert_eq!(
-            follow(Some(HOLDS)).await,
-            Err(SubjectStreamError::NotAllowed)
-        );
-        assert_eq!(follow(None).await, Ok(()));
-        assert_eq!(
-            follow(Some("another")).await,
-            Err(SubjectStreamError::NotProven)
-        );
+            assert_eq!(follow(Some(HOLDS)).await, theirs);
+            assert_eq!(follow(None).await, Ok(()));
+            assert_eq!(
+                follow(Some("another")).await,
+                Err(SubjectStreamError::NotProven)
+            );
+        }
     }
 
     #[tokio::test]
