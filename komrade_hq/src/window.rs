@@ -27,7 +27,7 @@ use komrade_hq_start::ui::StartPane;
 use komrade_hq_terminal::TerminalInput;
 use komrade_hq_terminal::ui::TerminalPane;
 use komrade_hq_theme::Theme;
-use komrade_hq_theme::toast::{self, Card, CardInput, OnCardInput, Tone};
+use komrade_hq_theme::toast::{self, Card, CardInput, Corner, OnCardInput, Tone};
 use komrade_review_client::Timestamp;
 
 use crate::follow::{Arrived, Effects};
@@ -1151,6 +1151,11 @@ impl Render for HqWindow {
             .children(says.map(|says| parts::message(says, &theme)))
             .child(toast::toasts(
                 view.toasts.iter().map(card).collect(),
+                // The answers of a question are at its bottom, which a low window has where the toasts are.
+                match view.question {
+                    Some(_) => Corner::Top,
+                    None => Corner::Bottom,
+                },
                 &theme,
                 &on_toast,
             ))
@@ -1304,6 +1309,48 @@ mod tests {
             cx.simulate_keystrokes("up");
         }
         assert!(!is_in_sight(&mut cx, last));
+    }
+
+    #[gpui::test]
+    fn a_toast_leaves_the_answers_of_an_open_question_free_in_a_low_window(
+        cx: &mut TestAppContext,
+    ) {
+        let much = Feed::FixturesEnding(fixtures::Ending::HoldsMuch);
+        let (hq, mut cx) = window_over(much, KeptIn::Nowhere, cx);
+        cx.simulate_resize(size(px(800.), px(400.)));
+        let toast: &'static str = cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                let chosen = ["u", "enter"].map(|key| {
+                    let command = hq.hq.command_for(key).expect("the key runs a command");
+                    hq.hq.handle(Input::Command(command), Utc::now())
+                });
+                let [_, asked] = chosen;
+                let [Effect::AdoptWorktree { row, .. }] = asked.as_slice() else {
+                    panic!("the worktree is adopted, and nothing else: {asked:?}");
+                };
+                let row = row.clone();
+                let reason = "git does not answer".to_owned();
+                let outcome = AdoptionOutcome::Refused { reason };
+                hq.arrive(Input::Adoption { row, outcome }, Utc::now(), window, cx);
+                let id = hq.hq.view().toasts[0].id.as_u64();
+                format!("toast:{id}").leak()
+            })
+        });
+        cx.run_until_parked();
+        let below = cx.debug_bounds(toast).expect("it is drawn");
+        assert!(below.top() > px(200.), "{below:?}");
+
+        cx.simulate_keystrokes("cmd-k");
+        cx.simulate_input("links");
+        cx.simulate_keystrokes("enter cmd-k");
+        cx.simulate_input("remove the workspace");
+        cx.simulate_keystrokes("enter tab enter");
+        cx.run_until_parked();
+
+        let end = cx.debug_bounds("End").expect("it is an answer");
+        let above = cx.debug_bounds(toast).expect("it is still there");
+        assert!(above.top() < px(20.), "{above:?}");
+        assert!(!above.intersects(&end), "{above:?} is over {end:?}");
     }
 
     #[gpui::test]
