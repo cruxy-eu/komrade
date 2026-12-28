@@ -17,7 +17,8 @@ use crate::requests::{Actor, Reaches};
 pub struct AddressBook {
     pub me: KomradeName,
     pub projects: Vec<KnownProject>,
-    /// The sessions that are there and have no address now. Each reads its mail once it has one again.
+    /// The sessions that are there and have no address now, those of a project that was removed among them. Each reads its
+    /// mail once it has one again.
     pub without_address: BTreeSet<SessionId>,
     /// The sessions whose record cannot be read, so that nothing is known of them but that they did not end.
     pub not_read: BTreeSet<SessionId>,
@@ -506,13 +507,19 @@ impl AddressBook {
         let (Writer::Session { id }, Address::Session { workspace, .. }) = (by, from) else {
             return false;
         };
-        let is_there = self.session(id).is_some() || self.without_address.contains(id);
-        if is_there || self.not_read.contains(id) {
+        if self.session(id).is_some() || self.without_address.contains(id) {
             return false;
         }
-        // A session of a project that was not read, or that was removed, is nowhere in this book while it goes on.
-        let project = self.project(&workspace.project).map(|it| &it.workspaces);
-        matches!(project, Some(KnownWorkspaces::Read(_)))
+        let may_be_there = self.not_read.contains(id);
+        match self.project(&workspace.project).map(|it| &it.workspaces) {
+            // A session of it is nowhere in this book while it goes on.
+            Some(KnownWorkspaces::NotRead { .. }) => false,
+            Some(KnownWorkspaces::Read(_)) => {
+                let workspace = self.by_name_of_project(workspace.clone());
+                !may_be_there || self.living_at(&workspace).is_none()
+            }
+            None => !may_be_there,
+        }
     }
 
     fn project(&self, called: &ProjectName) -> Option<&KnownProject> {

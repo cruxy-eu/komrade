@@ -41,8 +41,10 @@ impl Addresses for AddressesHere {
             None => None,
         };
         let tree = tree.ok_or_else(|| not_running("feature `workspaces`"))?;
-        let (mut known, without_address) = known_workspaces(&tree.state, sessions.of);
-        let projects = hub_projects(&directory).into_iter().map(|project| {
+        let declared = hub_projects(&directory);
+        let names = declared.iter().map(|it| it.name.clone()).collect();
+        let (mut known, without_address) = known_workspaces(&names, &tree.state, sessions.of);
+        let projects = declared.into_iter().map(|project| {
             let workspaces = known.remove(&project.name);
             KnownProject {
                 // The workspaces hear of a new project a moment after the fleet has it.
@@ -67,8 +69,10 @@ fn being_read() -> KnownWorkspaces {
     }
 }
 
-/// The workspaces of each project of `tree`, each with those of `sessions` that are in it, and those that are nowhere now.
+/// The workspaces of each project of `tree` that is `declared`, each with those of `sessions` that are in it, and those
+/// that are nowhere now.
 fn known_workspaces(
+    declared: &BTreeSet<ProjectName>,
     tree: &Tree,
     sessions: BTreeMap<SessionId, Option<SessionAddress>>,
 ) -> (BTreeMap<ProjectName, KnownWorkspaces>, BTreeSet<SessionId>) {
@@ -96,10 +100,14 @@ fn known_workspaces(
     };
     let mut known = known;
     let projects = tree.projects.iter();
+    let projects = projects.filter(|it| declared.contains(&it.name));
     let known: BTreeMap<_, _> = projects.map(|it| (it.name.clone(), known(it))).collect();
-    // The sessions hear of a new workspace before the tree has it. Of one that was not read, nothing is said here.
+    // The sessions hear of a new workspace before the tree has it, and they go on in a clone whose project was removed.
+    // Of a project that was not read, nothing is said here.
     for (workspace, sessions) in within {
-        if let Some(KnownWorkspaces::Read(_)) = known.get(&workspace.project) {
+        let project = &workspace.project;
+        let is_read = matches!(known.get(project), Some(KnownWorkspaces::Read(_)));
+        if is_read || !declared.contains(project) {
             without_address.extend(sessions.into_values());
         }
     }
@@ -198,6 +206,8 @@ mod tests {
             "claude@kp/torn",
             "claude@kp/not-listed-yet",
             "claude@gmq/being-read",
+            "claude@new/not-in-the-tree",
+            "claude@removed/clone",
         ];
 
         let id = |of: &str| SessionId::from(format!("the ID of {of}"));
@@ -205,9 +215,14 @@ mod tests {
         let mut sessions = BTreeMap::from(sessions);
         sessions.insert(id("a free one"), None);
 
-        let (known, without_address) = known_workspaces(&tree, sessions);
+        let declared = ["kp", "gmq", "ui", "new"].map(|it| it.parse().unwrap());
+        let (known, without_address) = known_workspaces(&declared.into(), &tree, sessions);
 
-        let nowhere = ["a free one", "claude@kp/not-listed-yet"];
+        let nowhere = [
+            "a free one",
+            "claude@kp/not-listed-yet",
+            "claude@removed/clone",
+        ];
         assert_eq!(without_address, nowhere.map(id).into());
 
         let is_not_read = |project: &str| {
