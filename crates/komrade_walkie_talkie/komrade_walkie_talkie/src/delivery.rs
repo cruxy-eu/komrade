@@ -1,0 +1,362 @@
+//! What an agent is handed without asking for it, as it works.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use chrono::{DateTime, TimeDelta, Utc};
+use komrade_kernel::{Address, MessageId, SessionId};
+
+use crate::requests::{CheckError, HandedMessage};
+
+/// One start of an agent in a session, by the process that says something for it.
+///
+/// Whatever an agent runs has the token of its session too, another agent among them, so the token alone does not say
+/// that it is the agent who asks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentProcess {
+    pub run: String,
+    pub process: u32,
+}
+
+/// Whether a process is the agent of a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Speaks {
+    ForTheAgent,
+    /// It is one that the agent runs, or one of an earlier start.
+    ForAnother,
+    NotKnown {
+        reason: String,
+    },
+}
+
+/// Who is the agent of a session, which other features know.
+pub trait Agents: Send + Sync {
+    fn speaks(
+        &self,
+        session: &SessionId,
+        agent: &AgentProcess,
+    ) -> impl Future<Output = Speaks> + Send;
+}
+
+/// From a prompt to the end of what the agent does with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Turn {
+    pub conversation: String,
+    pub prompt: String,
+}
+
+/// What an agent is at when it can be handed mail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Moment {
+    /// I sent it a prompt, which it did not read yet.
+    Prompt,
+    /// Its tools are done, and it goes on with what they brought.
+    ToolBoundary,
+    /// It is done. It is handed nothing here: this says that it read what it was given before.
+    TurnEnd,
+}
+
+/// Asks for the mail of the agent that says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TakeDelivery {
+    pub agent: AgentProcess,
+    pub turn: Turn,
+    pub moment: Moment,
+    /// When this was, by a clock that every process of the machine reads and that nobody sets. It names the delivery.
+    pub order: u64,
+    /// How much text the agent takes at once.
+    pub characters: usize,
+}
+
+/// Says that a delivery was printed for the agent, which does not say that it read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeliveryPrinted {
+    pub agent: AgentProcess,
+    /// The [`order`](TakeDelivery::order) with which it was taken.
+    pub taken: u64,
+    pub order: u64,
+}
+
+/// What an agent is handed. It is unread until the agent is seen to go on with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Delivery {
+    pub address: Address,
+    pub messages: Vec<HandedMessage>,
+    /// Those that it was given before, as often as one is, and was never seen to go on with. They wait for a check.
+    pub given_before: Vec<MessageId>,
+    /// Those that this build cannot read.
+    pub unreadable: Vec<MessageId>,
+    pub rest: Rest,
+    /// Why the mail to its workspace is not among this.
+    pub workspace_not_known: Option<String>,
+}
+
+impl Delivery {
+    /// There is nothing for the agent at `address`.
+    pub fn nothing(address: Address) -> Self {
+        Self {
+            address,
+            messages: Vec::new(),
+            given_before: Vec::new(),
+            unreadable: Vec::new(),
+            rest: Rest::Nothing,
+            workspace_not_known: None,
+        }
+    }
+}
+
+/// What is unread and in no delivery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rest {
+    Nothing,
+    /// The next delivery has it, or some of it.
+    ComesNext {
+        messages: usize,
+    },
+    /// The agent was given as much as one turn is. It is told so once in that turn.
+    WaitsForACheck {
+        messages: usize,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DeliveryError {
+    #[error("only the agent of a session is handed its mail")]
+    NotASession,
+    #[error("this is not the agent of the session")]
+    NotItsAgent,
+    #[error("it is not known whether this is the agent of the session: {reason}")]
+    AgentNotKnown { reason: String },
+    #[error("{error}")]
+    Mail { error: CheckError },
+}
+
+/// How much one agent is given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeliveryLimits {
+    pub messages_in_a_turn: usize,
+    /// It is looked at before each delivery, so the last one may go past it.
+    pub characters_in_a_turn: usize,
+    /// How often one message is given in one conversation.
+    pub times: usize,
+    /// How long a delivery may be on its way. A prompt of mine makes none void that may be: the agent works then, and is
+    /// about to read it.
+    pub under_way: TimeDelta,
+}
+
+impl Default for DeliveryLimits {
+    fn default() -> Self {
+        Self {
+            messages_in_a_turn: 20,
+            characters_in_a_turn: 27_000,
+            times: 2,
+            under_way: TimeDelta::seconds(2),
+        }
+    }
+}
+
+/// What the agent of one session was given, as far as that is not kept yet.
+///
+/// It is in memory alone: what a restart forgets was not read as far as anybody knows, and comes again.
+#[derive(Debug)]
+pub(crate) struct Given {
+    agent: AgentProcess,
+    turn: Turn,
+    /// The order of the last hook that took something. One that began before it is late, and says nothing.
+    last: u64,
+    unconfirmed: Vec<Unconfirmed>,
+    /// What the agent went on with, and is not kept as read yet. It is never given again.
+    seen: BTreeSet<MessageId>,
+    /// How often each message was given in this conversation.
+    times: BTreeMap<MessageId, usize>,
+    in_this_turn: InThisTurn,
+}
+
+#[derive(Debug)]
+struct Unconfirmed {
+    taken: u64,
+    turn: Turn,
+    at: DateTime<Utc>,
+    /// The order of when its hook said that it printed it.
+    printed: Option<u64>,
+    messages: BTreeSet<MessageId>,
+}
+
+#[derive(Debug, Default)]
+struct InThisTurn {
+    messages: usize,
+    characters: usize,
+    /// The messages that were named without their text.
+    named: BTreeSet<MessageId>,
+    told_of_rest: bool,
+    told_of_workspace: bool,
+}
+
+/// What of the unread mail an agent is given now.
+#[derive(Debug, Default)]
+pub(crate) struct ToGive {
+    pub(crate) messages: Vec<MessageId>,
+    pub(crate) given_before: Vec<MessageId>,
+    /// Those for which there is no room in this turn.
+    pub(crate) waiting: usize,
+}
+
+impl Given {
+    pub(crate) fn new(agent: AgentProcess, turn: Turn) -> Self {
+        Self {
+            agent,
+            turn,
+            last: 0,
+            unconfirmed: Vec::new(),
+            seen: BTreeSet::new(),
+            times: BTreeMap::new(),
+            in_this_turn: InThisTurn::default(),
+        }
+    }
+
+    /// Whether `take` began before one that was heard already.
+    pub(crate) fn is_late(&self, take: &TakeDelivery) -> bool {
+        self.agent == take.agent && take.order <= self.last
+    }
+
+    /// Works out what `take` says of the deliveries before it.
+    pub(crate) fn hear(
+        &mut self,
+        take: &TakeDelivery,
+        limits: &DeliveryLimits,
+        now: DateTime<Utc>,
+    ) {
+        if self.agent != take.agent || self.turn.conversation != take.turn.conversation {
+            self.unconfirmed.clear();
+            self.times.clear();
+        }
+        self.agent = take.agent.clone();
+        self.last = take.order;
+        if self.turn != take.turn {
+            self.turn = take.turn.clone();
+            self.in_this_turn = InThisTurn::default();
+        }
+        let goes_on = match take.moment {
+            Moment::ToolBoundary | Moment::TurnEnd => true,
+            // I may have stopped it before it read anything.
+            Moment::Prompt => false,
+        };
+        for delivery in std::mem::take(&mut self.unconfirmed) {
+            let is_read = goes_on
+                && delivery.turn == take.turn
+                && delivery.printed.is_some_and(|it| it < take.order);
+            let is_open = delivery.printed.is_some() && delivery.turn == take.turn;
+            if is_read {
+                self.seen.extend(delivery.messages);
+            } else if is_open || now - delivery.at < limits.under_way {
+                self.unconfirmed.push(delivery);
+            }
+        }
+    }
+
+    pub(crate) fn printed(&mut self, printed: &DeliveryPrinted) {
+        if self.agent != printed.agent {
+            return;
+        }
+        let delivery = self.unconfirmed.iter_mut();
+        for delivery in delivery.filter(|it| it.taken == printed.taken) {
+            delivery.printed.get_or_insert(printed.order);
+        }
+    }
+
+    /// Lets go of what is not `unread` any more: the agent checked its mail itself.
+    pub(crate) fn keep_unread(&mut self, unread: &BTreeSet<&MessageId>) {
+        self.seen.retain(|it| unread.contains(it));
+        self.times.retain(|it, _| unread.contains(it));
+        for delivery in &mut self.unconfirmed {
+            delivery.messages.retain(|it| unread.contains(it));
+        }
+        self.unconfirmed.retain(|it| !it.messages.is_empty());
+        if unread.is_empty() {
+            self.in_this_turn.told_of_rest = false;
+        }
+    }
+
+    pub(crate) fn seen(&self) -> &BTreeSet<MessageId> {
+        &self.seen
+    }
+
+    /// `read` is kept as read now.
+    pub(crate) fn kept(&mut self, read: &[MessageId]) {
+        for id in read {
+            self.seen.remove(id);
+            self.times.remove(id);
+        }
+    }
+
+    /// Whether its agent has `message` in front of it, as far as is known: it was printed.
+    pub(crate) fn was_printed(&self, message: &MessageId) -> bool {
+        let mut printed = self.unconfirmed.iter().filter(|it| it.printed.is_some());
+        self.seen.contains(message) || printed.any(|it| it.messages.contains(message))
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.seen.is_empty() && self.unconfirmed.is_empty()
+    }
+
+    pub(crate) fn to_give(&self, unread: &[&MessageId], limits: &DeliveryLimits) -> ToGive {
+        let mut give = ToGive::default();
+        let turn = &self.in_this_turn;
+        let room = match turn.characters < limits.characters_in_a_turn {
+            true => limits.messages_in_a_turn.saturating_sub(turn.messages),
+            false => 0,
+        };
+        let is_given = |id| self.unconfirmed.iter().any(|it| it.messages.contains(id));
+        for &id in unread {
+            if self.seen.contains(id) || is_given(id) || turn.named.contains(id) {
+                continue;
+            }
+            if self.times.get(id).is_some_and(|it| *it >= limits.times) {
+                give.given_before.push(id.clone());
+            } else if give.messages.len() < room {
+                give.messages.push(id.clone());
+            } else {
+                give.waiting += 1;
+            }
+        }
+        give
+    }
+
+    /// Remembers that `delivery`, of so many `characters`, answers `take`, and leaves out what the agent was told before.
+    pub(crate) fn give(
+        &mut self,
+        take: &TakeDelivery,
+        delivery: &mut Delivery,
+        characters: usize,
+        now: DateTime<Utc>,
+    ) {
+        let messages = delivery.messages.iter().map(|it| it.message.id.clone());
+        let messages: BTreeSet<_> = messages.collect();
+        for id in &messages {
+            *self.times.entry(id.clone()).or_default() += 1;
+        }
+        let turn = &mut self.in_this_turn;
+        turn.messages += messages.len();
+        turn.characters += characters;
+        let named = delivery.given_before.iter().chain(&delivery.unreadable);
+        turn.named.extend(named.cloned());
+        if let Rest::WaitsForACheck { .. } = delivery.rest
+            && std::mem::replace(&mut turn.told_of_rest, true)
+        {
+            delivery.rest = Rest::Nothing;
+        }
+        if delivery.workspace_not_known.is_some()
+            && std::mem::replace(&mut turn.told_of_workspace, true)
+        {
+            delivery.workspace_not_known = None;
+        }
+        if !messages.is_empty() {
+            self.unconfirmed.push(Unconfirmed {
+                taken: take.order,
+                turn: take.turn.clone(),
+                at: now,
+                printed: None,
+                messages,
+            });
+        }
+    }
+}

@@ -222,8 +222,37 @@ The mechanics, hooks and the terminal, are in [agents, hooks and status](../arch
 - **Waking is the mailbox's decision, and the machine's act.**
   The hub knows the [status](sessions.md#status) of each of its sessions from the live state of `sessions` on their machines, and decides whether a message is handed over now.
   The machine that runs the session hands it over.
-- **A message is delivered once.**
-  An agent that was handed a message is not handed it again, also after its machine restarts.
+- **A message is read once its agent went on with it.**
+  See [below](#when-a-message-handed-over-counts-as-read).
+
+### When a message handed over counts as read
+
+A hook can print a message and its agent never see it: I press `Esc`, or the agent CLI crashes.
+So a message that was handed over stays unread until the agent is seen to go on.
+
+- **It is read when a later hook of the same turn shows that the agent went on.**
+  The hook that printed the message says so first.
+  Then the next tool boundary, or the end of the turn, confirms it.
+  My prompt confirms nothing, because I may have stopped the agent before it read anything.
+- **Twice rather than lost.**
+  A new prompt, another conversation and another start of the agent make what is not confirmed void, and it is handed over again.
+  What is not confirmed is in the memory of the daemon alone, so a daemon that restarts hands it over again too.
+- **Twice at most in one conversation.**
+  After that only the ID of the message is named, once in a turn, and `komrade radio check` prints it.
+- **What the agent went on with is never handed over again by this daemon,** also while it cannot be kept as read, as on a full disk.
+  That is tried again with each hook.
+- **A turn is handed 20 messages and about 27,000 characters at most.**
+  Beyond that the agent is told once how many wait for a check.
+- **Only the agent itself is handed its mail.**
+  What an agent runs has the token of its session too, another agent among it.
+  So whoever takes mail names the start of the agent and its process, and the [sessions](sessions.md) say whether that is the agent.
+- **A wait passes over what was just printed for the agent.**
+  A `check` prints it all the same, and marks it read.
+- **An agent with no mail costs next to nothing.**
+  The daemon remembers for whom nothing is unread, and forgets that when mail arrives for them, and when the addresses change.
+
+A message that was printed right before a compaction may be read by the summary alone, and counts as read.
+No hook tells the two apart.
 
 ### Handing mail to another machine
 
@@ -507,6 +536,7 @@ Invariants:
 
 Mail between the sessions and the workspaces of one daemon and me: the feature `walkie-talkie`, and `komrade radio send`, `ask`, `reply`, `check`, `list`, `show` and `listen`.
 [Step B2](../plan.md#b2-mail) says what comes next.
+Handing mail over to an agent that works is built in the state machine and in the server, and no hook asks for it yet.
 
 | Part | Today |
 |---|---|

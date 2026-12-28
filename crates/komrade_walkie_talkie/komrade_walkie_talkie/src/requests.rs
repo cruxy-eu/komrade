@@ -11,9 +11,11 @@ use komrade_kernel::{
 
 use crate::addresses::FindAddressError;
 use crate::contracts::{KeptSafehouse, ScopePage, Since};
+use crate::delivery::{Delivery, DeliveryError, DeliveryPrinted, TakeDelivery};
 use crate::message::{Message, MessageSummary, Says};
 use crate::scope::Scope;
 use crate::text::{Body, Options, Question, ReplyBody, RequestId, Subject};
+use crate::walkie_talkie::AddressesAsOf;
 
 /// Who asks, as it was proven.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +37,13 @@ pub enum Request {
     Check(CheckMail),
     /// Whether that mail is there. It changes nothing, so whoever waits for mail and leaves took none.
     LookFor(Sought),
+    /// The mail of an agent that works, which counts as read once it is seen to go on.
+    Take {
+        take: TakeDelivery,
+        /// What [`mail_of`](crate::WalkieTalkie::mail_of) said before the addresses were asked for.
+        addresses: AddressesAsOf,
+    },
+    Printed(DeliveryPrinted),
     List(ListSafehouses),
     Read(Reference),
     /// The messages of a scope one after the other, for me alone. It marks nothing.
@@ -48,6 +57,9 @@ pub enum Answer {
     Sent(Result<Sent, SendError>),
     Checked(Result<CheckedMail, CheckError>),
     LookedFor(Result<Arrived, CheckError>),
+    Delivered(Result<Delivery, DeliveryError>),
+    /// To [`Request::Printed`], also when nothing is known of that delivery any more.
+    PrintedNoted,
     Listed(Result<ListedSafehouses, ListError>),
     Read(Result<ReadSafehouse, ReadError>),
     Heard(Result<HeardMail, HearError>),

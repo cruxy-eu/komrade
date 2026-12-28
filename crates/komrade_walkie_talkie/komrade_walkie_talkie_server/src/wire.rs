@@ -191,7 +191,8 @@ pub(crate) fn answered(answer: Answer) -> Option<Reply> {
         Answer::Heard(heard) => {
             Reply::of::<wire::ListMessages>(heard.map(heard_to).map_err(hear_error))
         }
-        Answer::Mine(_) => return None,
+        // No operation asks for these.
+        Answer::Mine(_) | Answer::Delivered(_) | Answer::PrintedNoted => return None,
     })
 }
 

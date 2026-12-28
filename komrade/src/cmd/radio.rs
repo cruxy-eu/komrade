@@ -1184,8 +1184,8 @@ mod tests {
     };
     use komrade_sessions_client::Place;
     use komrade_walkie_talkie::{
-        AddressBook, Addresses, AddressesError, KnownProject, KnownWorkspace, KnownWorkspaces,
-        MailStores, MemoryMailStore, Placed, Stands,
+        AddressBook, Addresses, AddressesError, AgentProcess, Agents, KnownProject, KnownWorkspace,
+        KnownWorkspaces, MailStores, MemoryMailStore, Placed, Speaks, Stands,
     };
     use komrade_walkie_talkie_api::{MyMail, MyMailChange, WalkieTalkie, WalkieTalkieOperation};
     use komrade_walkie_talkie_client::{Kind, ListError, NotMarked};
@@ -1873,6 +1873,13 @@ mod tests {
                 not_read: BTreeSet::new(),
                 mains: self.mains.clone(),
             })
+        }
+    }
+
+    /// None of these agents takes its mail by itself.
+    impl Agents for Known {
+        async fn speaks(&self, _: &SessionId, _: &AgentProcess) -> Speaks {
+            Speaks::ForAnother
         }
     }
 

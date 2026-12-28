@@ -6,6 +6,7 @@
 
 mod addresses;
 mod contracts;
+mod delivery;
 mod events;
 mod mailbox;
 #[cfg(feature = "memory")]
@@ -23,6 +24,10 @@ pub use addresses::{
 pub use contracts::{
     Among, InList, KeptAt, KeptSafehouse, ListFilter, MailBook, MailChanges, MailOf, MailStore,
     MailStoreError, MailStores, NewMessage, ScopePage, Since,
+};
+pub use delivery::{
+    AgentProcess, Agents, Delivery, DeliveryError, DeliveryLimits, DeliveryPrinted, Moment, Rest,
+    Speaks, TakeDelivery, Turn,
 };
 pub use events::{Moved, MovedKind, WalkieTalkieEvent};
 pub use mailbox::{Entry, Handed, Mailbox, MailboxError, Read, Wants};
@@ -45,6 +50,6 @@ pub use text::{
     RequestId, RequestIdError, Subject, SubjectError,
 };
 pub use walkie_talkie::{
-    Input, Loaded, LoadedMailbox, LoadedMessage, LoadedSummary, MailConfig, Output, Ticket, ToSend,
-    WalkieTalkie, Wanted,
+    AddressesAsOf, Input, KnownMail, Loaded, LoadedMailbox, LoadedMessage, LoadedSummary,
+    MailConfig, Output, Ticket, ToSend, WalkieTalkie, Wanted,
 };

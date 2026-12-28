@@ -1,6 +1,7 @@
 //! The mail of a daemon as a state machine.
 
 mod checking;
+mod delivering;
 mod hearing;
 mod listing;
 mod my_mail;
@@ -15,6 +16,9 @@ use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::{
     Among, InList, ListFilter, MailBook, MailChanges, MailOf, MailStoreError, ScopePage, Since,
 };
+use crate::delivery::{
+    AgentProcess, Delivery, DeliveryError, DeliveryLimits, Given, Speaks, ToGive,
+};
 use crate::events::{Moved, WalkieTalkieEvent};
 use crate::mailbox::Mailbox;
 use crate::message::{Holder, Message, MessageSummary, Reader, Safehouse, Writer};
@@ -25,6 +29,8 @@ use crate::requests::{
 use crate::scope::{Filed, Scope};
 use crate::text::RequestId;
 use checking::{Checking, Handing, Mailboxes, begin_check, begin_look, looked, looked_for_answers};
+pub use delivering::{AddressesAsOf, KnownMail};
+use delivering::{Delivering, Leaves, begin_delivery, proven};
 use hearing::Hearing;
 use listing::{Left, Listing, begin_read, list, listed, read};
 use my_mail::{MyMailbox, Waits, begin_mine, mine_that_wait, mine_to_do, my_mail};
@@ -56,6 +62,7 @@ pub struct MailConfig {
     pub heard: usize,
     /// How long the bodies of those are together, but for the first one.
     pub heard_bytes: usize,
+    pub delivery: DeliveryLimits,
 }
 
 impl Default for MailConfig {
@@ -73,6 +80,7 @@ impl Default for MailConfig {
             newest_of_mine: 50,
             heard: 100,
             heard_bytes: 1024 * 1024,
+            delivery: DeliveryLimits::default(),
         }
     }
 }
@@ -100,10 +108,20 @@ pub enum Input {
         ticket: Ticket,
         saved: Result<(), MailStoreError>,
     },
+    /// What [`Output::AskAgent`] asked.
+    AgentTold { ticket: Ticket, speaks: Speaks },
+    /// Who reads the mail of whom may be another one.
+    AddressesChanged,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Output {
+    /// Ask [`Agents`](crate::Agents) whether this is the agent of the session. [`Input::AgentTold`] brings it.
+    AskAgent {
+        ticket: Ticket,
+        session: SessionId,
+        agent: AgentProcess,
+    },
     /// Read this. [`Input::Loaded`] brings it.
     Load {
         ticket: Ticket,
@@ -226,6 +244,11 @@ pub struct WalkieTalkie {
     fresh: MailMark,
     /// When each session sent its last messages.
     sends: BTreeMap<SessionId, VecDeque<DateTime<Utc>>>,
+    /// What the agent of each session was given and is not known to have read.
+    given: BTreeMap<SessionId, Given>,
+    /// The sessions for whom nothing is unread, each with whose mail it reads.
+    nothing_for: BTreeMap<SessionId, BTreeSet<Holder>>,
+    addresses: AddressesAsOf,
     waiting: VecDeque<Asked>,
     doing: Option<(Ticket, Box<Stage>)>,
 }
@@ -261,7 +284,9 @@ enum Stage {
         checking: Checking,
         mailboxes: Mailboxes,
     },
-    ToLook,
+    ToLook {
+        by: Writer,
+    },
     ToLookForAnswers {
         question: MessageId,
         by: Writer,
@@ -276,6 +301,19 @@ enum Stage {
         checked: CheckedMail,
         /// Those that were unread: an answer may have been read before.
         first: BTreeSet<MessageId>,
+    },
+    ToProveAgent(Delivering),
+    ToDeliver(Delivering),
+    ToDeliverMessages {
+        delivering: Delivering,
+        mailboxes: Mailboxes,
+        give: ToGive,
+    },
+    KeepDelivered {
+        delivering: Delivering,
+        delivery: Delivery,
+        read: Vec<MessageId>,
+        leaves: Leaves,
     },
     ToList(Listing),
     List {
@@ -318,6 +356,7 @@ enum Mine {
 enum Step {
     Load(Box<Stage>, Wanted),
     Save(Box<Stage>, Box<MailChanges>),
+    AskAgent(Box<Stage>, SessionId, AgentProcess),
     /// With what is said before the answer.
     Done(Answer, Vec<Output>),
 }
@@ -341,6 +380,9 @@ impl WalkieTalkie {
             config,
             fresh,
             sends: BTreeMap::new(),
+            given: BTreeMap::new(),
+            nothing_for: BTreeMap::new(),
+            addresses: AddressesAsOf::default(),
             waiting: VecDeque::new(),
             doing: None,
         }
@@ -375,6 +417,22 @@ impl WalkieTalkie {
                     self.take(ticket, step, &mut outputs);
                 }
             }
+            Input::AgentTold { ticket, speaks } => match self.stage_of(ticket) {
+                Some(Stage::ToProveAgent(delivering)) => {
+                    self.take(ticket, proven(delivering, speaks), &mut outputs);
+                }
+                Some(stage) => {
+                    let error = MailStoreError::Unavailable {
+                        reason: "an agent was named that nobody asked about".to_owned(),
+                    };
+                    self.take(ticket, Step::done(stage.failed(&error)), &mut outputs);
+                }
+                None => {}
+            },
+            Input::AddressesChanged => {
+                self.addresses.0 += 1;
+                self.nothing_for.clear();
+            }
         }
         while self.doing.is_none()
             && let Some(asked) = self.waiting.pop_front()
@@ -402,6 +460,14 @@ impl WalkieTalkie {
                 self.doing = Some((ticket, stage));
                 outputs.push(Output::Save { ticket, changes });
             }
+            Step::AskAgent(stage, session, agent) => {
+                self.doing = Some((ticket, stage));
+                outputs.push(Output::AskAgent {
+                    ticket,
+                    session,
+                    agent,
+                });
+            }
             Step::Done(answer, said) => {
                 outputs.extend(said);
                 outputs.push(Output::Answer { ticket, answer });
@@ -409,7 +475,7 @@ impl WalkieTalkie {
         }
     }
 
-    fn begin(&self, asked: Asked) -> Step {
+    fn begin(&mut self, asked: Asked) -> Step {
         let Asked {
             actor,
             addresses,
@@ -437,6 +503,11 @@ impl WalkieTalkie {
             }),
             Request::Check(check) => begin_check(actor, addresses, check),
             Request::LookFor(sought) => begin_look(actor, addresses, sought),
+            Request::Take {
+                take,
+                addresses: as_of,
+            } => begin_delivery(actor, addresses, take, as_of),
+            Request::Printed(printed) => self.printed(&actor, &printed),
             Request::List(list) => self.begin_list(actor, addresses, list),
             Request::Read(named) => begin_read(actor, addresses, named),
             Request::Hear(hear) => self.begin_hear(actor, addresses, hear),
@@ -471,8 +542,23 @@ impl WalkieTalkie {
                 },
                 Loaded::Safehouse(safehouse),
             ) => self.hand_over_answers(&question, checking, mailboxes, safehouse.as_deref()),
-            (Stage::ToLook, Loaded::Mailboxes(mailboxes)) => {
-                Step::done(Answer::LookedFor(looked(&mailboxes)))
+            (Stage::ToDeliver(delivering), Loaded::Mailboxes(mailboxes)) => {
+                self.deliver(delivering, mailboxes, now)
+            }
+            (
+                Stage::ToDeliverMessages {
+                    delivering,
+                    mailboxes,
+                    give,
+                },
+                Loaded::Messages(messages),
+            ) => self.delivered(delivering, mailboxes, give, messages, now),
+            (Stage::ToLook { by }, Loaded::Mailboxes(mailboxes)) => {
+                let given = match &by {
+                    Writer::Me => None,
+                    Writer::Session { id } => self.given.get(id),
+                };
+                Step::done(Answer::LookedFor(looked(&mailboxes, given)))
             }
             (Stage::ToLookForAnswers { question, by }, Loaded::Safehouse(safehouse)) => {
                 let looked = looked_for_answers(&question, &by, safehouse.as_deref());
@@ -558,6 +644,7 @@ impl WalkieTalkie {
                 if let Writer::Session { id } = by {
                     self.sends.entry(id).or_default().push_back(now);
                 }
+                self.arrived_for(&filed.ends[1]);
                 let mut said = vec![
                     Output::Event(WalkieTalkieEvent::MessageSent(moved.clone())),
                     Output::Event(WalkieTalkieEvent::MessageArrived(moved)),
@@ -595,6 +682,19 @@ impl WalkieTalkie {
                     said.push(Output::MyMailChanged);
                 }
                 Step::Done(Answer::Checked(Ok(checked)), said)
+            }
+            (
+                Stage::KeepDelivered {
+                    delivering,
+                    delivery,
+                    read,
+                    leaves,
+                },
+                Ok(()),
+            ) => self.kept_delivered(&delivering, delivery, read, leaves, now),
+            // What the agent read is not given again, and is tried to be kept with its next delivery.
+            (Stage::KeepDelivered { delivery, .. }, Err(_)) => {
+                Step::done(Answer::Delivered(Ok(delivery)))
             }
             // The mail was read all the same, and it comes again.
             (Stage::KeepRead { checked, .. }, Err(error)) => {
@@ -650,7 +750,13 @@ impl Stage {
             | Self::ToHandOverAnswers { .. }
             | Self::ToHandOver { .. }
             | Self::KeepRead { .. } => Answer::Checked(Err(not_checked(reason))),
-            Self::ToLook | Self::ToLookForAnswers { .. } => {
+            Self::ToProveAgent(_)
+            | Self::ToDeliver(_)
+            | Self::ToDeliverMessages { .. }
+            | Self::KeepDelivered { .. } => Answer::Delivered(Err(DeliveryError::Mail {
+                error: not_checked(reason),
+            })),
+            Self::ToLook { .. } | Self::ToLookForAnswers { .. } => {
                 Answer::LookedFor(Err(not_checked(reason)))
             }
             Self::ToList(_) | Self::List { .. } => {

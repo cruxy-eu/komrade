@@ -1,0 +1,302 @@
+//! What an agent is handed as it works, and when that counts as read.
+
+use std::collections::BTreeSet;
+
+use chrono::{DateTime, Utc};
+use komrade_kernel::{Address, MessageId, SessionId};
+
+use super::checking::{Looks, Mailboxes, characters_of, looks, mailboxes_of};
+use super::{LoadedMailbox, LoadedMessage, Output, Stage, Step, WalkieTalkie, Wanted};
+use crate::addresses::{AddressBook, AddressesError};
+use crate::contracts::{MailChanges, MailOf};
+use crate::delivery::{
+    Delivery, DeliveryError, DeliveryPrinted, Given, Moment, Rest, Speaks, TakeDelivery, ToGive,
+};
+use crate::events::WalkieTalkieEvent;
+use crate::message::{Holder, Message, Writer};
+use crate::requests::{Actor, Answer, HandedMessage};
+use crate::text::Body;
+
+/// Names the addresses of one moment: a later one has other ones, or may have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AddressesAsOf(pub(super) u64);
+
+/// What is known of the mail of a session without reading any.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KnownMail {
+    /// Nothing is unread, and nothing that its agent was given waits to be confirmed.
+    Nothing,
+    /// Look, with addresses that are asked for after this.
+    NotKnown { addresses: AddressesAsOf },
+}
+
+#[derive(Debug)]
+pub(super) struct Delivering {
+    take: TakeDelivery,
+    addresses: AddressesAsOf,
+    session: SessionId,
+    address: Address,
+    holders: Vec<Holder>,
+    workspace_not_known: Option<String>,
+}
+
+fn refused(error: DeliveryError) -> Step {
+    Step::done(Answer::Delivered(Err(error)))
+}
+
+pub(super) fn begin_delivery(
+    actor: Actor,
+    addresses: Result<AddressBook, AddressesError>,
+    take: TakeDelivery,
+    as_of: AddressesAsOf,
+) -> Step {
+    let looks = match looks(&actor, addresses) {
+        Ok(looks) => looks,
+        Err(error) => return refused(DeliveryError::Mail { error }),
+    };
+    let Looks {
+        address,
+        by,
+        holders,
+        workspace_not_known,
+        ..
+    } = looks;
+    let Writer::Session { id: session } = by else {
+        return refused(DeliveryError::NotASession);
+    };
+    let agent = take.agent.clone();
+    let delivering = Delivering {
+        take,
+        addresses: as_of,
+        session: session.clone(),
+        address,
+        holders,
+        workspace_not_known,
+    };
+    Step::AskAgent(Box::new(Stage::ToProveAgent(delivering)), session, agent)
+}
+
+/// Goes on once it is known whether it is the agent who asks.
+pub(super) fn proven(delivering: Delivering, speaks: Speaks) -> Step {
+    match speaks {
+        Speaks::ForTheAgent => {
+            let of = MailOf::Holders(delivering.holders.clone());
+            let stage = Stage::ToDeliver(delivering);
+            Step::Load(Box::new(stage), Wanted::Mailboxes { of })
+        }
+        Speaks::ForAnother => refused(DeliveryError::NotItsAgent),
+        Speaks::NotKnown { reason } => refused(DeliveryError::AgentNotKnown { reason }),
+    }
+}
+
+impl WalkieTalkie {
+    /// What is known of the mail of `session` now, for an agent that asks again and again.
+    pub fn mail_of(&self, session: &SessionId) -> KnownMail {
+        match self.nothing_for.contains_key(session) {
+            true => KnownMail::Nothing,
+            false => KnownMail::NotKnown {
+                addresses: self.addresses,
+            },
+        }
+    }
+
+    /// Whoever reads the mail of `holder` has some now.
+    pub(super) fn arrived_for(&mut self, holder: &Holder) {
+        self.nothing_for
+            .retain(|_, holders| !holders.contains(holder));
+    }
+
+    pub(super) fn printed(&mut self, actor: &Actor, printed: &DeliveryPrinted) -> Step {
+        let Actor::Session { id, .. } = actor else {
+            return refused(DeliveryError::NotASession);
+        };
+        if let Some(given) = self.given.get_mut(id) {
+            given.printed(printed);
+        }
+        Step::done(Answer::PrintedNoted)
+    }
+
+    pub(super) fn deliver(
+        &mut self,
+        mut delivering: Delivering,
+        loaded: Vec<LoadedMailbox>,
+        now: DateTime<Utc>,
+    ) -> Step {
+        let by = Writer::Session {
+            id: delivering.session.clone(),
+        };
+        let mailboxes = match mailboxes_of(&by, loaded) {
+            Ok((mailboxes, not_read)) => {
+                delivering.workspace_not_known = not_read.or(delivering.workspace_not_known);
+                mailboxes
+            }
+            Err(error) => return refused(DeliveryError::Mail { error }),
+        };
+        let take = &delivering.take;
+        let given = self.given.entry(delivering.session.clone());
+        let given = given.or_insert_with(|| Given::new(take.agent.clone(), take.turn.clone()));
+        if given.is_late(take) {
+            let nothing = Delivery::nothing(delivering.address);
+            return Step::done(Answer::Delivered(Ok(nothing)));
+        }
+        given.hear(take, &self.config.delivery, now);
+        let unread = mailboxes.unread();
+        // What is not read now of the workspace may be unread still.
+        if delivering.workspace_not_known.is_none() {
+            given.keep_unread(&unread.iter().copied().collect());
+        }
+        let give = match take.moment {
+            Moment::Prompt | Moment::ToolBoundary => given.to_give(&unread, &self.config.delivery),
+            Moment::TurnEnd => ToGive::default(),
+        };
+        if give.messages.is_empty() {
+            return self.delivered(delivering, mailboxes, give, Vec::new(), now);
+        }
+        let ids = give.messages.clone();
+        let stage = Stage::ToDeliverMessages {
+            delivering,
+            mailboxes,
+            give,
+        };
+        Step::Load(Box::new(stage), Wanted::Messages { ids })
+    }
+
+    /// Answers with what there is to give, once what the agent went on with was kept as read.
+    pub(super) fn delivered(
+        &mut self,
+        delivering: Delivering,
+        mailboxes: Mailboxes,
+        give: ToGive,
+        loaded: Vec<LoadedMessage>,
+        now: DateTime<Utc>,
+    ) -> Step {
+        let mut delivery = Delivery {
+            given_before: give.given_before,
+            workspace_not_known: delivering.workspace_not_known.clone(),
+            ..Delivery::nothing(delivering.address.clone())
+        };
+        let room = delivering.take.characters.min(self.config.check_characters);
+        let mut taken = 0;
+        let mut comes_next = 0;
+        for loaded in loaded {
+            let message = match loaded {
+                LoadedMessage::Read(message) => *message,
+                LoadedMessage::Unreadable { id } => {
+                    delivery.unreadable.push(id);
+                    continue;
+                }
+            };
+            if comes_next > 0 {
+                comes_next += 1;
+                continue;
+            }
+            // The first one is cut to what the agent takes, or it would never come.
+            let handed = match delivery.messages.is_empty() {
+                true => self.cut_to(message, room),
+                false => self.shortened(message),
+            };
+            let characters = characters_of(&handed);
+            if taken + characters > room && !delivery.messages.is_empty() {
+                comes_next = 1;
+                continue;
+            }
+            taken += characters;
+            delivery.messages.push(handed);
+        }
+        delivery.rest = match (comes_next, give.waiting) {
+            (0, 0) => Rest::Nothing,
+            (0, messages) => Rest::WaitsForACheck { messages },
+            (next, waiting) => Rest::ComesNext {
+                messages: next + waiting,
+            },
+        };
+        let Some(given) = self.given.get_mut(&delivering.session) else {
+            return Step::done(Answer::Delivered(Ok(delivery)));
+        };
+        given.give(&delivering.take, &mut delivery, taken, now);
+        let unread = mailboxes.unread();
+        let read = unread.iter().filter(|it| given.seen().contains(**it));
+        let read: Vec<MessageId> = read.map(|it| (*it).clone()).collect();
+        let is_all = read.len() == unread.len() && delivering.workspace_not_known.is_none();
+        let leaves = match is_all {
+            true => Leaves::Nothing,
+            false => Leaves::Mail,
+        };
+        if read.is_empty() {
+            self.remember_nothing(&delivering, leaves);
+            return Step::done(Answer::Delivered(Ok(delivery)));
+        }
+        let changes = MailChanges {
+            sent: None,
+            mailboxes: mailboxes.mark_read(&read),
+        };
+        let stage = Stage::KeepDelivered {
+            delivering,
+            delivery,
+            read,
+            leaves,
+        };
+        Step::Save(Box::new(stage), Box::new(changes))
+    }
+
+    /// What the agent read is kept as read now.
+    pub(super) fn kept_delivered(
+        &mut self,
+        delivering: &Delivering,
+        delivery: Delivery,
+        read: Vec<MessageId>,
+        leaves: Leaves,
+        now: DateTime<Utc>,
+    ) -> Step {
+        if let Some(given) = self.given.get_mut(&delivering.session) {
+            given.kept(&read);
+        }
+        self.remember_nothing(delivering, leaves);
+        let said = read.into_iter().map(|message| {
+            Output::Event(WalkieTalkieEvent::MessageHandedOver {
+                message,
+                to: delivering.address.clone(),
+                session: Some(delivering.session.clone()),
+                at: now,
+            })
+        });
+        Step::Done(Answer::Delivered(Ok(delivery)), said.collect())
+    }
+
+    fn remember_nothing(&mut self, delivering: &Delivering, leaves: Leaves) {
+        let session = &delivering.session;
+        let is_settled = self.given.get(session).is_none_or(Given::is_empty);
+        // With addresses of before, it may read the mail of a workspace by now.
+        let is_current = delivering.addresses == self.addresses;
+        if leaves == Leaves::Nothing && is_settled && is_current {
+            let holders: BTreeSet<_> = delivering.holders.iter().cloned().collect();
+            self.nothing_for.insert(session.clone(), holders);
+        }
+    }
+
+    /// `message` with as much of its body as there is room for, all that komrade writes around it included.
+    fn cut_to(&self, message: Message, room: usize) -> HandedMessage {
+        let characters = message.body.characters();
+        let mut handed = HandedMessage {
+            message: Message {
+                body: Body::default(),
+                ..message.clone()
+            },
+            cut_of: None,
+        };
+        let most = room.saturating_sub(characters_of(&handed));
+        let beginning = message
+            .body
+            .beginning(most.min(self.config.body_characters));
+        handed.cut_of = (beginning.characters() < characters).then_some(characters);
+        handed.message.body = beginning;
+        handed
+    }
+}
+
+/// Whether something is unread after a delivery and what it confirmed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Leaves {
+    Nothing,
+    Mail,
+}

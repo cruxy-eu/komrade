@@ -120,6 +120,14 @@ pub struct SessionAddresses {
     pub mains: BTreeMap<WorkspaceAddress, SessionId>,
 }
 
+/// Whether a process is the agent of a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Speaks {
+    ForTheAgent,
+    ForAnother,
+    NotKnown { reason: String },
+}
+
 /// The sessions of a machine, as the feature reaches them.
 pub trait SessionsContext: Send + Sync + 'static {
     /// What one follower of a terminal is attached to.
@@ -282,6 +290,17 @@ pub trait SessionsContext: Send + Sync + 'static {
         _report: ReportAgent,
     ) -> impl Future<Output = Result<Reported, ReportAgentError>> + Send {
         std::future::ready(Ok(Reported::Unchanged))
+    }
+
+    /// Whether `process`, which `run` is said to have started, is the agent of the session `id`. The children of an agent
+    /// have the token of its session too. A context whose sessions run nowhere has no agents.
+    fn speaks(
+        &self,
+        _id: SessionId,
+        _run: String,
+        _process: u32,
+    ) -> impl Future<Output = Speaks> + Send {
+        std::future::ready(Speaks::ForAnother)
     }
 
     /// Hands out, once, what the agent of a new session is started with. A context that starts none has nothing to hand
@@ -548,6 +567,11 @@ impl<C: SessionsContext, T> SessionsServer<C, T> {
     /// [`ListSessionsError`] when the sessions that are kept cannot be read.
     pub async fn addresses(&self) -> Result<SessionAddresses, ListSessionsError> {
         self.shared.context.addresses().await
+    }
+
+    /// Whether a process is the agent of a session, for the host itself: see [`SessionsContext::speaks`].
+    pub async fn speaks(&self, id: SessionId, run: String, process: u32) -> Speaks {
+        self.shared.context.speaks(id, run, process).await
     }
 
     /// Ends the session `id` for the host itself: no actor asks for it, and no terminal client is in it that would have

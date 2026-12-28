@@ -9,6 +9,7 @@ use super::{
 };
 use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::{MailChanges, MailOf};
+use crate::delivery::Given;
 use crate::mailbox::Mailbox;
 use crate::message::{Holder, Kind, Message, Reader, Safehouse, Writer};
 use crate::requests::{
@@ -37,30 +38,48 @@ pub(super) struct Checking {
 
 impl Checking {
     /// The mailboxes that they read, of those that were `loaded`, their own first. What is said of the others is kept
-    /// here: a damaged one never keeps them from their own.
-    pub(super) fn take(&mut self, loaded: Vec<LoadedMailbox>) -> Result<Mailboxes, CheckError> {
-        let mut loaded = loaded.into_iter();
-        let own = match loaded.next() {
-            Some(LoadedMailbox::Read(own)) => own,
-            Some(LoadedMailbox::Unreadable { reason, .. }) => {
-                return Err(CheckError::NotRead { reason });
-            }
-            None => Mailbox::empty((&self.by).into()),
+    /// here.
+    pub(super) fn take(&mut self, mut loaded: Vec<LoadedMailbox>) -> Result<Mailboxes, CheckError> {
+        let is_without_main = |it: &mut LoadedMailbox| match it {
+            LoadedMailbox::Read(mailbox) => self.without_main.as_ref() == Some(mailbox.holder()),
+            LoadedMailbox::Unreadable { .. } => false,
         };
-        let mut of_workspace = Vec::new();
-        for mailbox in loaded {
-            match mailbox {
-                LoadedMailbox::Read(mailbox)
-                    if self.without_main.as_ref() == Some(mailbox.holder()) =>
-                {
-                    self.waits_for_main = waits_for_main(&mailbox);
-                }
-                LoadedMailbox::Read(mailbox) => of_workspace.push(mailbox),
-                LoadedMailbox::Unreadable { reason, .. } => self.workspace_not_known = Some(reason),
+        for mailbox in loaded.extract_if(.., is_without_main) {
+            if let LoadedMailbox::Read(mailbox) = mailbox {
+                self.waits_for_main = waits_for_main(&mailbox);
             }
         }
-        Ok(Mailboxes { own, of_workspace })
+        let (mailboxes, not_read) = mailboxes_of(&self.by, loaded)?;
+        if not_read.is_some() {
+            self.workspace_not_known = not_read;
+        }
+        Ok(mailboxes)
     }
+}
+
+/// The mailboxes that `by` reads, their own first, and why one of a workspace could not be read: a damaged one never
+/// keeps them from their own.
+pub(super) fn mailboxes_of(
+    by: &Writer,
+    loaded: Vec<LoadedMailbox>,
+) -> Result<(Mailboxes, Option<String>), CheckError> {
+    let mut loaded = loaded.into_iter();
+    let own = match loaded.next() {
+        Some(LoadedMailbox::Read(own)) => own,
+        Some(LoadedMailbox::Unreadable { reason, .. }) => {
+            return Err(CheckError::NotRead { reason });
+        }
+        None => Mailbox::empty(by.into()),
+    };
+    let mut of_workspace = Vec::new();
+    let mut not_read = None;
+    for mailbox in loaded {
+        match mailbox {
+            LoadedMailbox::Read(mailbox) => of_workspace.push(mailbox),
+            LoadedMailbox::Unreadable { reason, .. } => not_read = Some(reason),
+        }
+    }
+    Ok((Mailboxes { own, of_workspace }, not_read))
 }
 
 fn waits_for_main(mailbox: &Mailbox) -> Option<WaitsForMain> {
@@ -84,11 +103,21 @@ pub(super) struct Mailboxes {
 
 impl Mailboxes {
     /// What is unread in them, in the order in which it was kept.
-    fn unread(&self) -> Vec<&MessageId> {
+    pub(super) fn unread(&self) -> Vec<&MessageId> {
         let all = std::iter::once(&self.own).chain(&self.of_workspace);
         let mut unread: Vec<_> = all.flat_map(Mailbox::unread).collect();
         unread.sort_by_key(|it| it.position);
         unread.into_iter().map(|it| &it.message).collect()
+    }
+
+    pub(super) fn mark_read(mut self, messages: &[MessageId]) -> Vec<Mailbox> {
+        self.own.mark_read(messages);
+        for mailbox in &mut self.of_workspace {
+            mailbox.mark_read(messages);
+        }
+        let mut all = vec![self.own];
+        all.extend(self.of_workspace);
+        all
     }
 
     fn hand_over(mut self, request: RequestId, messages: Vec<MessageId>) -> Vec<Mailbox> {
@@ -281,7 +310,7 @@ impl WalkieTalkie {
     }
 
     /// `message` with as much of its body as one check has of it.
-    fn shortened(&self, message: Message) -> HandedMessage {
+    pub(super) fn shortened(&self, message: Message) -> HandedMessage {
         let beginning = message.body.beginning(self.config.body_characters);
         let characters = message.body.characters();
         HandedMessage {
@@ -295,17 +324,17 @@ impl WalkieTalkie {
 }
 
 /// Whoever looks at their mail.
-struct Looks {
-    address: Address,
-    by: Writer,
-    holders: Vec<Holder>,
+pub(super) struct Looks {
+    pub(super) address: Address,
+    pub(super) by: Writer,
+    pub(super) holders: Vec<Holder>,
     /// As in [`Checking`].
-    workspace_not_known: Option<String>,
+    pub(super) workspace_not_known: Option<String>,
     /// As in [`Checking`]. It is none of the `holders`.
     without_main: Option<Holder>,
 }
 
-fn looks(
+pub(super) fn looks(
     actor: &Actor,
     addresses: Result<AddressBook, AddressesError>,
 ) -> Result<Looks, CheckError> {
@@ -374,7 +403,7 @@ pub(super) fn begin_look(
     match sought {
         Sought::Unread => {
             let of = MailOf::Holders(holders);
-            Step::Load(Box::new(Stage::ToLook), Wanted::Mailboxes { of })
+            Step::Load(Box::new(Stage::ToLook { by }), Wanted::Mailboxes { of })
         }
         Sought::AnswersTo(question) => {
             let wanted = safehouse_of(&question, &by);
@@ -383,16 +412,21 @@ pub(super) fn begin_look(
     }
 }
 
-/// Whether something is unread in the mailboxes that were `loaded`, their own first. A damaged one of the workspace
+/// Whether something is unread in the mailboxes that were `loaded`, their own first, but what the agent was just
+/// `given`: whoever waits for mail waits for more than that. A damaged one of the workspace
 /// brings nothing, and a check says that of it.
-pub(super) fn looked(loaded: &[LoadedMailbox]) -> Result<Arrived, CheckError> {
+pub(super) fn looked(
+    loaded: &[LoadedMailbox],
+    given: Option<&Given>,
+) -> Result<Arrived, CheckError> {
     if let Some(LoadedMailbox::Unreadable { reason, .. }) = loaded.first() {
         return Err(CheckError::NotRead {
             reason: reason.clone(),
         });
     }
+    let is_new = |id: &MessageId| given.is_none_or(|it| !it.was_printed(id));
     let has_unread = |it: &LoadedMailbox| match it {
-        LoadedMailbox::Read(mailbox) => mailbox.unread().next().is_some(),
+        LoadedMailbox::Read(mailbox) => mailbox.unread().any(|it| is_new(&it.message)),
         LoadedMailbox::Unreadable { .. } => false,
     };
     Ok(match loaded.iter().any(has_unread) {
@@ -441,7 +475,7 @@ fn answers_to(
 }
 
 /// As many characters as a message takes at most in what is printed of a check.
-fn characters_of(handed: &HandedMessage) -> usize {
+pub(super) fn characters_of(handed: &HandedMessage) -> usize {
     let message = &handed.message;
     let options = match &message.kind {
         Kind::Question {

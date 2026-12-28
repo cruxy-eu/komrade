@@ -1,0 +1,411 @@
+//! What an agent is handed as it works, how often, and when that counts as read.
+
+mod common;
+
+use chrono::TimeDelta;
+use common::{API, MAIN, Mail, REVIEWER, agent, at, checking, message_id, note, numbers};
+use komrade_walkie_talkie::{
+    Actor, Arrived, Body, Delivery, DeliveryError, DeliveryLimits, Holder, KnownMail, MailConfig,
+    Moment, Request, Rest, SendMessage, Sought, Speaks, TakeDelivery, Turn, WalkieTalkieEvent,
+};
+
+const WORKSPACE: &str = "kp/0.19/main";
+
+fn given(delivery: &Delivery) -> Vec<u64> {
+    let messages = delivery.messages.iter();
+    messages.map(|it| it.message.id.number().get()).collect()
+}
+
+async fn sent(mail: &mut Mail, request: &str) {
+    mail.send(agent(API), note(request, MAIN, "Something"))
+        .await
+        .unwrap();
+}
+
+async fn take(mail: &mut Mail, moment: Moment, prompt: &str, order: u64) -> Delivery {
+    let take = at(moment, prompt, order);
+    mail.take(agent(MAIN), take).await.unwrap()
+}
+
+/// Takes, and says that it was printed.
+async fn take_and_print(mail: &mut Mail, moment: Moment, prompt: &str, order: u64) -> Delivery {
+    let delivery = take(mail, moment, prompt, order).await;
+    mail.printed(agent(MAIN), order, order + 1).await;
+    delivery
+}
+
+fn handed_over(mail: &Mail) -> Vec<u64> {
+    let ids = mail.events.iter().filter_map(|event| match event {
+        WalkieTalkieEvent::MessageHandedOver {
+            message, session, ..
+        } if session.as_ref() == Some(&MAIN.into()) => Some(message.number().get()),
+        _ => None,
+    });
+    ids.collect()
+}
+
+fn what_is_known(mail: &Mail) -> KnownMail {
+    mail.walkie_talkie.mail_of(&MAIN.into())
+}
+
+fn long(request: &str, characters: usize) -> SendMessage {
+    SendMessage {
+        body: Body::new(&"a".repeat(characters)).unwrap(),
+        ..note(request, MAIN, "Long")
+    }
+}
+
+#[tokio::test]
+async fn a_message_counts_as_read_once_the_agent_went_on_with_it() {
+    for goes_on in [Moment::ToolBoundary, Moment::TurnEnd] {
+        let mut mail = Mail::new();
+        sent(&mut mail, "1").await;
+
+        let first = take_and_print(&mut mail, Moment::ToolBoundary, "p", 10).await;
+        let before = handed_over(&mail);
+        let next = take(&mut mail, goes_on, "p", 20).await;
+
+        assert_eq!(given(&first), [1]);
+        assert_eq!(before, [], "printed is not read");
+        assert_eq!(given(&next), []);
+        assert_eq!(handed_over(&mail), [1]);
+        let checked = mail.check(agent(MAIN), checking("a")).await.unwrap();
+        assert_eq!(numbers(&checked), [], "{goes_on:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_end_of_a_turn_hands_over_nothing() {
+    let mut mail = Mail::new();
+    sent(&mut mail, "1").await;
+
+    let end = take(&mut mail, Moment::TurnEnd, "p", 10).await;
+    let next = take(&mut mail, Moment::Prompt, "q", 20).await;
+
+    assert_eq!((given(&end), end.rest), (vec![], Rest::Nothing));
+    assert_eq!(given(&next), [1]);
+}
+
+#[tokio::test]
+async fn what_i_stopped_the_agent_from_reading_comes_with_my_next_prompt() {
+    let mut mail = Mail::new();
+    sent(&mut mail, "1").await;
+
+    take_and_print(&mut mail, Moment::ToolBoundary, "p", 10).await;
+    mail.wait(1);
+    let next = take_and_print(&mut mail, Moment::Prompt, "q", 20).await;
+    let again = take(&mut mail, Moment::Prompt, "q", 30).await;
+
+    assert_eq!(given(&next), [1]);
+    assert_eq!(given(&again), [], "a prompt says nothing of what was read");
+    assert_eq!(handed_over(&mail), []);
+}
+
+#[tokio::test]
+async fn a_hook_that_did_not_say_that_it_printed_confirms_nothing() {
+    let mut mail = Mail::new();
+    sent(&mut mail, "1").await;
+
+    let first = take(&mut mail, Moment::ToolBoundary, "p", 10).await;
+    mail.wait(1);
+    let second = take(&mut mail, Moment::ToolBoundary, "p", 20).await;
+    mail.wait(1);
+    let third = take(&mut mail, Moment::ToolBoundary, "p", 30).await;
+    mail.wait(1);
+    let fourth = take(&mut mail, Moment::ToolBoundary, "p", 40).await;
+    let next_turn = take(&mut mail, Moment::Prompt, "q", 50).await;
+
+    assert_eq!((given(&first), given(&second)), (vec![1], vec![1]));
+    assert_eq!(given(&third), [], "twice in one conversation at most");
+    assert_eq!(third.given_before, [message_id(1)]);
+    assert_eq!(fourth.given_before, [], "it is named once in a turn");
+    assert_eq!(next_turn.given_before, [message_id(1)]);
+    assert_eq!(handed_over(&mail), []);
+}
+
+#[tokio::test]
+async fn printed_after_the_next_hook_began_confirms_nothing_by_that_hook() {
+    let mut mail = Mail::new();
+    sent(&mut mail, "1").await;
+
+    take(&mut mail, Moment::ToolBoundary, "p", 10).await;
+    mail.printed(agent(MAIN), 10, 25).await;
+    let next = take(&mut mail, Moment::ToolBoundary, "p", 20).await;
+
+    assert_eq!(given(&next), []);
+    assert_eq!(handed_over(&mail), []);
+}
+
+#[tokio::test]
+async fn another_conversation_reads_what_the_one_before_was_given() {
+    let mut mail = Mail::new();
+    sent(&mut mail, "1").await;
+    let in_another = |moment, order| TakeDelivery {
+        turn: Turn {
+            conversation: "conversation-2".to_owned(),
+            prompt: "p".to_owned(),
+        },
+        ..at(moment, "p", order)
+    };
+
+    take_and_print(&mut mail, Moment::ToolBoundary, "p", 10).await;
+    let after_clear = in_another(Moment::ToolBoundary, 20);
+    let after_clear = mail.take(agent(MAIN), after_clear).await.unwrap();
+
+    assert_eq!(given(&after_clear), [1]);
+    assert_eq!(handed_over(&mail), []);
+}
+
+#[tokio::test]
+async fn a_hook_that_was_overtaken_gets_nothing() {
+    let mut mail = Mail::new();
+    sent(&mut mail, "1").await;
+    take_and_print(&mut mail, Moment::Prompt, "q", 20).await;
+    sent(&mut mail, "2").await;
+
+    let late = take(&mut mail, Moment::ToolBoundary, "p", 15).await;
+    let next = take(&mut mail, Moment::ToolBoundary, "q", 30).await;
+
+    assert_eq!(given(&late), []);
+    assert_eq!(given(&next), [2]);
+    assert_eq!(handed_over(&mail), [1]);
+}
+
+#[tokio::test]
+async fn only_the_agent_of_the_session_is_handed_its_mail() {
+    let mut mail = Mail::new();
+    sent(&mut mail, "1").await;
+    let boundary = || at(Moment::ToolBoundary, "p", 10);
+
+    mail.speaks = Speaks::ForAnother;
+    let another = mail.take(agent(MAIN), boundary()).await;
+    let reason = "its record is torn".to_owned();
+    mail.speaks = Speaks::NotKnown {
+        reason: reason.clone(),
+    };
+    let not_known = mail.take(agent(MAIN), boundary()).await;
+    let me = mail.take(Actor::Me, boundary()).await;
+    mail.speaks = Speaks::ForTheAgent;
+    let agents = mail.take(agent(MAIN), boundary()).await.unwrap();
+
+    assert_eq!(another, Err(DeliveryError::NotItsAgent));
+    assert_eq!(not_known, Err(DeliveryError::AgentNotKnown { reason }));
+    assert_eq!(me, Err(DeliveryError::NotASession));
+    assert_eq!(given(&agents), [1]);
+}
+
+#[tokio::test]
+async fn what_the_agent_read_never_comes_again_when_that_cannot_be_kept() {
+    let mut mail = Mail::new();
+    sent(&mut mail, "1").await;
+    take_and_print(&mut mail, Moment::ToolBoundary, "p", 10).await;
+
+    mail.store.fail_saves();
+    let next = take(&mut mail, Moment::ToolBoundary, "p", 20).await;
+    mail.wait(1);
+    let next_turn = take(&mut mail, Moment::Prompt, "q", 30).await;
+    let before = handed_over(&mail);
+    mail.store.keep_saves();
+    let kept = take(&mut mail, Moment::ToolBoundary, "q", 40).await;
+
+    assert_eq!((given(&next), given(&next_turn)), (vec![], vec![]));
+    assert_eq!(before, []);
+    assert_eq!(given(&kept), []);
+    assert_eq!(handed_over(&mail), [1], "it is tried again");
+}
+
+#[tokio::test]
+async fn a_batch_and_a_prompt_at_the_same_time_are_not_both_given_one_message() {
+    let mut mail = Mail::new();
+    sent(&mut mail, "1").await;
+
+    let batch = take(&mut mail, Moment::ToolBoundary, "p", 10).await;
+    let prompt = take(&mut mail, Moment::Prompt, "q", 11).await;
+    mail.now += TimeDelta::seconds(3);
+    let later = take(&mut mail, Moment::ToolBoundary, "q", 20).await;
+
+    assert_eq!((given(&batch), given(&prompt)), (vec![1], vec![]));
+    assert_eq!(given(&later), [1], "nobody said that it was printed");
+}
+
+#[tokio::test]
+async fn one_turn_is_given_so_much_and_is_told_once_that_more_waits() {
+    let mut mail = Mail::with(MailConfig {
+        delivery: DeliveryLimits {
+            messages_in_a_turn: 2,
+            ..DeliveryLimits::default()
+        },
+        ..MailConfig::default()
+    });
+    for request in ["1", "2", "3", "4"] {
+        sent(&mut mail, request).await;
+    }
+
+    let first = take_and_print(&mut mail, Moment::ToolBoundary, "p", 10).await;
+    let second = take_and_print(&mut mail, Moment::ToolBoundary, "p", 20).await;
+    let next_turn = take(&mut mail, Moment::Prompt, "q", 30).await;
+
+    assert_eq!(given(&first), [1, 2]);
+    assert_eq!(first.rest, Rest::WaitsForACheck { messages: 2 });
+    assert_eq!((given(&second), second.rest), (vec![], Rest::Nothing));
+    assert_eq!(given(&next_turn), [3, 4]);
+}
+
+#[tokio::test]
+async fn a_long_message_is_cut_to_what_the_agent_takes_and_the_next_one_comes_after_it() {
+    let mut mail = Mail::with(MailConfig {
+        body_characters: 20_000,
+        ..MailConfig::default()
+    });
+    for request in ["1", "2"] {
+        mail.send(agent(API), long(request, 12_000)).await.unwrap();
+    }
+
+    let first = take_and_print(&mut mail, Moment::ToolBoundary, "p", 10).await;
+    let second = take(&mut mail, Moment::ToolBoundary, "p", 20).await;
+
+    assert_eq!((given(&first), given(&second)), (vec![1], vec![2]));
+    let cut = &first.messages[0];
+    let body = cut.message.body.characters();
+    assert_eq!(cut.cut_of, Some(12_000));
+    assert!((8_000..9_000).contains(&body), "{body}");
+    assert_eq!(first.rest, Rest::ComesNext { messages: 1 });
+}
+
+#[tokio::test]
+async fn a_message_that_cannot_be_read_is_named_once_and_keeps_none_from_coming() {
+    let mut mail = Mail::new();
+    sent(&mut mail, "1").await;
+    sent(&mut mail, "2").await;
+    mail.store.make_unreadable(message_id(1));
+
+    let first = take_and_print(&mut mail, Moment::ToolBoundary, "p", 10).await;
+    let second = take(&mut mail, Moment::ToolBoundary, "p", 20).await;
+
+    assert_eq!(first.unreadable, [message_id(1)]);
+    assert_eq!(given(&first), [2]);
+    assert_eq!(second.unreadable, []);
+    assert_eq!(handed_over(&mail), [2], "it stays unread");
+}
+
+#[tokio::test]
+async fn whoever_waits_for_mail_waits_for_more_than_the_agent_was_just_given() {
+    let mut mail = Mail::new();
+    sent(&mut mail, "1").await;
+
+    take(&mut mail, Moment::ToolBoundary, "p", 10).await;
+    let not_printed = mail.look_for(agent(MAIN), Sought::Unread).await;
+    mail.printed(agent(MAIN), 10, 11).await;
+    let printed = mail.look_for(agent(MAIN), Sought::Unread).await;
+    sent(&mut mail, "2").await;
+    let more = mail.look_for(agent(MAIN), Sought::Unread).await;
+    let checked = mail.check(agent(MAIN), checking("a")).await.unwrap();
+
+    assert_eq!(not_printed, Ok(Arrived::Yes));
+    assert_eq!(printed, Ok(Arrived::NotYet));
+    assert_eq!(more, Ok(Arrived::Yes));
+    assert_eq!(numbers(&checked), [1, 2], "a check prints both");
+}
+
+#[tokio::test]
+async fn what_the_agent_checked_itself_does_not_come_again() {
+    let mut mail = Mail::new();
+    sent(&mut mail, "1").await;
+    take_and_print(&mut mail, Moment::ToolBoundary, "p", 10).await;
+    mail.check(agent(MAIN), checking("a")).await.unwrap();
+    mail.wait(1);
+
+    let next = take(&mut mail, Moment::Prompt, "q", 20).await;
+
+    assert_eq!((given(&next), next.given_before), (vec![], vec![]));
+    assert_eq!(handed_over(&mail), [1], "and is handed over once");
+}
+
+#[tokio::test]
+async fn the_mail_of_a_workspace_comes_to_its_main_session_alone() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), note("1", WORKSPACE, "One"))
+        .await
+        .unwrap();
+
+    let reviewer = at(Moment::ToolBoundary, "p", 10);
+    let reviewer = mail.take(agent(REVIEWER), reviewer).await.unwrap();
+    let main = take_and_print(&mut mail, Moment::ToolBoundary, "p", 10).await;
+    take(&mut mail, Moment::TurnEnd, "p", 20).await;
+
+    assert_eq!((given(&reviewer), given(&main)), (vec![], vec![1]));
+    assert_eq!(handed_over(&mail), [1]);
+}
+
+#[tokio::test]
+async fn a_damaged_mailbox_of_the_workspace_is_said_once_in_a_turn() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), note("1", WORKSPACE, "One"))
+        .await
+        .unwrap();
+    sent(&mut mail, "2").await;
+    let workspace = mail.filed[0].1.ends[1].clone();
+    assert!(matches!(workspace, Holder::Workspace { .. }));
+    mail.store.make_mailbox_unreadable(workspace);
+
+    let first = take_and_print(&mut mail, Moment::ToolBoundary, "p", 10).await;
+    let second = take(&mut mail, Moment::ToolBoundary, "p", 20).await;
+
+    assert_eq!(given(&first), [2]);
+    assert!(first.workspace_not_known.is_some());
+    assert_eq!(second.workspace_not_known, None);
+    assert_ne!(what_is_known(&mail), KnownMail::Nothing);
+}
+
+#[tokio::test]
+async fn an_agent_with_no_mail_is_known_to_have_none_until_some_arrives() {
+    let mut mail = Mail::new();
+    assert_ne!(what_is_known(&mail), KnownMail::Nothing);
+
+    take(&mut mail, Moment::ToolBoundary, "p", 10).await;
+    let without_mail = what_is_known(&mail);
+    mail.send(agent(API), note("1", REVIEWER, "For somebody else"))
+        .await
+        .unwrap();
+    let for_another = what_is_known(&mail);
+    mail.send(agent(API), note("2", WORKSPACE, "For its workspace"))
+        .await
+        .unwrap();
+    let with_mail = what_is_known(&mail);
+    take_and_print(&mut mail, Moment::ToolBoundary, "p", 20).await;
+    let unconfirmed = what_is_known(&mail);
+    take(&mut mail, Moment::ToolBoundary, "p", 30).await;
+
+    assert_eq!(without_mail, KnownMail::Nothing);
+    assert_eq!(for_another, KnownMail::Nothing);
+    assert_ne!(with_mail, KnownMail::Nothing);
+    assert_ne!(unconfirmed, KnownMail::Nothing);
+    assert_eq!(what_is_known(&mail), KnownMail::Nothing);
+}
+
+#[tokio::test]
+async fn that_there_is_no_mail_is_known_only_for_the_addresses_of_now() {
+    let mut mail = Mail::new();
+    take(&mut mail, Moment::ToolBoundary, "p", 10).await;
+
+    let now = mail.now;
+    let changed = komrade_walkie_talkie::Input::AddressesChanged;
+    mail.walkie_talkie.handle(changed, now);
+    let KnownMail::NotKnown { addresses } = what_is_known(&mail) else {
+        panic!("it may read the mail of another workspace by now");
+    };
+    let changed = komrade_walkie_talkie::Input::AddressesChanged;
+    mail.walkie_talkie.handle(changed, now);
+    let request = Request::Take {
+        take: at(Moment::ToolBoundary, "p", 20),
+        addresses,
+    };
+    let (_, outputs) = mail.asked(agent(MAIN), request);
+    mail.carry_out(outputs).await;
+
+    assert_ne!(
+        what_is_known(&mail),
+        KnownMail::Nothing,
+        "it looked with addresses of before"
+    );
+}
