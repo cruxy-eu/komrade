@@ -345,7 +345,7 @@ pub struct ListedSafehouse {
 pub enum ListError {
     #[error("this session is in no workspace, so it has no address and no mail")]
     NoAddress,
-    #[error("{}", not_known(address, nearest))]
+    #[error("nobody is at `{address}`{}", listed(". There is: ", nearest))]
     UnknownAddress {
         address: String,
         nearest: Vec<Address>,
