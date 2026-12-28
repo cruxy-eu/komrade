@@ -226,7 +226,7 @@ pub(super) fn left_in<'a>(
 ) -> Left {
     let mut left = Left::new();
     let entries = mailboxes.into_iter().flat_map(Mailbox::entries);
-    for entry in entries.filter(|it| *by == Writer::Me || it.by != *by) {
+    for entry in entries.filter(|it| *by == Writer::Me || it.is_for(by)) {
         let left = left.entry(entry.safehouse.clone()).or_default();
         left.unread += usize::from(entry.read == Read::Unread);
         let waits = addresses.map_or_else(|| entry.waits(), |it| it.waits(entry));
