@@ -13,12 +13,15 @@ use std::sync::atomic::AtomicBool;
 
 use exn::{OptionExt, ResultExt};
 use gix::bstr::ByteSlice;
+use gix::objs::tree::EntryKind;
 use gix::refs::transaction::PreviousValue;
 use gix::remote::Direction;
 use gix::revision::walk::Sorting;
 use gix::traverse::commit::simple::CommitTimeOrder;
 
-use crate::clone::{Access, CommitInfo, FetchError, FetchRef, GitClone, GitCloneError, OwnAccess};
+use crate::clone::{
+    Access, CommitInfo, FetchError, FetchRef, GitClone, GitCloneError, GitFile, OwnAccess,
+};
 
 /// A bare clone on disk, through gitoxide. See [`GitClone`] for what it does.
 #[derive(Debug, Clone)]
@@ -327,6 +330,54 @@ impl GitClone for GitoxideClone {
         let (old, new) = (tree(base)?, tree(head)?);
         patch::between(&repo, &old, &new).or_raise(failed)
     }
+
+    fn file(
+        &self,
+        commit: &str,
+        path: &str,
+        most_bytes: u64,
+    ) -> exn::Result<Option<GitFile>, GitCloneError> {
+        let failed = || self.failed();
+        let repo = self.reading()?;
+        let id = self.held(&repo, commit)?.ok_or_raise(failed)?;
+        let commit = repo.find_commit(id).map_err(said).or_raise(failed)?;
+        let mut tree = commit.tree().map_err(said).or_raise(failed)?;
+        let mut parts: Vec<&str> = path.split('/').collect();
+        let name = parts.pop().unwrap_or_default();
+        for directory in parts {
+            let entry = tree.find_entry(directory);
+            let Some(entry) = entry.filter(|entry| entry.mode().is_tree()) else {
+                return Ok(None);
+            };
+            let id = entry.object_id();
+            tree = repo.find_tree(id).map_err(said).or_raise(failed)?;
+        }
+        let Some((kind, id)) = tree
+            .find_entry(name)
+            .map(|entry| (entry.mode().kind(), entry.object_id()))
+        else {
+            return Ok(None);
+        };
+        match kind {
+            EntryKind::Tree => return Ok(None),
+            EntryKind::Commit => {
+                return Ok(Some(GitFile::Submodule {
+                    commit: id.to_string(),
+                }));
+            }
+            EntryKind::Blob | EntryKind::BlobExecutable | EntryKind::Link => {}
+        }
+        let bytes = repo.find_header(id).map_err(said).or_raise(failed)?.size();
+        if bytes > most_bytes {
+            return Ok(Some(GitFile::TooLarge { bytes }));
+        }
+        let mut blob = repo.find_blob(id).map_err(said).or_raise(failed)?;
+        let content = blob.take_data();
+        Ok(Some(match kind {
+            EntryKind::Link => GitFile::SymbolicLink(content),
+            _ => GitFile::Content(content),
+        }))
+    }
 }
 
 /// Whether both names of a ref to fetch are refs in full, which nothing reads as anything else.
@@ -633,6 +684,67 @@ mod tests {
         );
         assert_eq!(clone.commits_between(&third, &third).expect("read"), []);
         assert_eq!(clone.diff(&third, &third).expect("read"), "");
+    }
+
+    #[test]
+    fn a_file_is_read_as_a_commit_has_it_and_a_path_leads_nowhere_else() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let remote = Remote::new();
+        let here = remote.directory.path();
+        std::fs::create_dir(here.join("src")).expect("a directory");
+        std::fs::write(here.join("src/lib.rs"), "one\r\ntwo").expect("written");
+        std::fs::write(here.join("latin.txt"), b"caf\xe9\n").expect("written");
+        std::os::unix::fs::symlink("../../secret", here.join("link")).expect("linked");
+        std::os::unix::fs::symlink("src", here.join("to_src")).expect("linked");
+        let first = remote.commit("gone.txt", "to go\n", "first");
+        let submodule = format!("160000,{first},vendor");
+        remote.git(&["rm", "--quiet", "gone.txt"]);
+        remote.git(&["update-index", "--add", "--cacheinfo", &submodule]);
+        remote.git(&["commit", "--quiet", "--message", "second"]);
+        let head = remote.git(&["rev-parse", "HEAD"]);
+        let clone = clone_in(&directory);
+        clone
+            .fetch(&remote.address(), &[branch("main", None)])
+            .expect("fetched");
+        let read = |commit: &str, path: &str| clone.file(commit, path, 8).expect("read");
+
+        let content = |text: &[u8]| Some(GitFile::Content(text.to_vec()));
+        assert_eq!(read(&head, "src/lib.rs"), content(b"one\r\ntwo"));
+        assert_eq!(read(&head, "latin.txt"), content(b"caf\xe9\n"));
+        assert_eq!(read(&first, "gone.txt"), content(b"to go\n"));
+        assert_eq!(
+            clone.file(&head, "src/lib.rs", 7).expect("read"),
+            Some(GitFile::TooLarge { bytes: 8 })
+        );
+        assert_eq!(
+            clone.file(&head, "link", 100).expect("read"),
+            Some(GitFile::SymbolicLink(b"../../secret".to_vec()))
+        );
+        assert_eq!(
+            read(&head, "vendor"),
+            Some(GitFile::Submodule {
+                commit: first.clone()
+            })
+        );
+        let absolute = here.join("latin.txt").display().to_string();
+        for nowhere in [
+            "gone.txt",
+            "src",
+            "src/",
+            "",
+            "/",
+            "/latin.txt",
+            "src//lib.rs",
+            "src/../latin.txt",
+            "./latin.txt",
+            "../latin.txt",
+            "latin.txt/more",
+            "to_src/lib.rs",
+            "vendor/gone.txt",
+            &absolute,
+        ] {
+            assert_eq!(read(&head, nowhere), None, "{nowhere}");
+        }
     }
 
     /// A patch without what gitoxide leaves out of it: the function that git names after the header of a hunk.

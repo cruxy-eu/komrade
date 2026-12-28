@@ -5,11 +5,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use exn::{OptionExt, ResultExt};
-use komrade_git::{Access, CommitInfo, FetchRef, GitBackend, GitClone};
+use komrade_git::{Access, CommitInfo, FetchRef, GitBackend, GitClone, GitFile};
 use komrade_kernel::Repository;
 use komrade_review::{
-    ChangeDiff, Clones, Commit, CommitId, CommitRange, CommitsSince, FetchError, ForgeHost,
-    HeadToFetch, ReadError,
+    ChangeDiff, Clones, Commit, CommitId, CommitRange, CommitsSince, FetchError, FileAtHead,
+    ForgeHost, HeadToFetch, ReadError,
 };
 
 use crate::layout;
@@ -125,6 +125,19 @@ impl<G: GitBackend + Send + Sync + 'static> Clones for GitClones<G> {
             to.clone(),
         );
         tokio::task::spawn_blocking(move || shared.count(&repository, &from, &to))
+            .await
+            .or_raise(|| ReadError::Failed)?
+    }
+
+    async fn file(
+        &self,
+        repository: &Repository,
+        head: &CommitId,
+        path: &str,
+    ) -> exn::Result<Option<FileAtHead>, ReadError> {
+        let shared = Arc::clone(&self.shared);
+        let (repository, head, path) = (repository.clone(), head.clone(), path.to_owned());
+        tokio::task::spawn_blocking(move || shared.file(&repository, &head, &path))
             .await
             .or_raise(|| ReadError::Failed)?
     }
@@ -250,6 +263,27 @@ impl<G: GitBackend> Shared<G> {
         Ok(CommitsSince::Counted(
             u32::try_from(past).unwrap_or(u32::MAX),
         ))
+    }
+
+    fn file(
+        &self,
+        repository: &Repository,
+        head: &CommitId,
+        path: &str,
+    ) -> exn::Result<Option<FileAtHead>, ReadError> {
+        let kept = layout::head_ref(head);
+        let clone = self.holding(repository, [kept.as_str()])?;
+        let file = clone
+            .file(head.as_str(), path, FileAtHead::MOST_BYTES)
+            .or_raise(|| ReadError::Failed)?;
+        Ok(file.map(|file| match file {
+            GitFile::Content(content) => FileAtHead::of(content),
+            GitFile::TooLarge { bytes } => FileAtHead::TooLarge { bytes },
+            GitFile::SymbolicLink(target) => FileAtHead::SymbolicLink {
+                target: String::from_utf8_lossy(&target).into_owned(),
+            },
+            GitFile::Submodule { commit } => FileAtHead::Submodule { commit },
+        }))
     }
 
     /// The clone of `repository`, once it is known to hold each of `commits`.
@@ -480,5 +514,32 @@ mod tests {
         let titles: Vec<_> = diff.commits.iter().map(|commit| &commit.title).collect();
         assert_eq!(titles, ["feat: a timeout"]);
         assert_eq!(diff.commits[0].id, commit_id(HEAD));
+    }
+
+    #[tokio::test]
+    async fn a_file_is_read_whole_at_a_head_that_was_fetched_and_at_no_other_commit() {
+        let text = GitFile::Content(b"one\ntwo\n".to_vec());
+        let clones = clones(
+            git()
+                .with_file(HEAD, "one.txt", text.clone())
+                .with_file(MAIN, "one.txt", text),
+        );
+        let file = async |commit: &str, path: &str| {
+            let read = clones.file(&repository(), &commit_id(commit), path).await;
+            read.map_err(|error| (*error).clone())
+        };
+
+        let before = file(HEAD, "one.txt").await;
+        clones
+            .fetch(&wanted(ADDRESS, 7, HEAD))
+            .await
+            .expect("fetched");
+
+        assert_eq!(before, Err(ReadError::NotFetched));
+        let text = FileAtHead::Text("one\ntwo\n".to_owned());
+        assert_eq!(file(HEAD, "one.txt").await, Ok(Some(text)));
+        assert_eq!(file(HEAD, "gone.txt").await, Ok(None));
+        // The clone holds the commit of the base branch, which is the head of no change.
+        assert_eq!(file(MAIN, "one.txt").await, Err(ReadError::NotFetched));
     }
 }

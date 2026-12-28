@@ -1,6 +1,7 @@
 use crate::mock_clone::{MockClones, MockFetch, MockGitClone};
 use crate::{
-    Access, BranchHead, BranchHeadsError, CommitInfo, GitBackend, GitCloneError, GitError, Worktree,
+    Access, BranchHead, BranchHeadsError, CommitInfo, GitBackend, GitCloneError, GitError, GitFile,
+    Worktree,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -63,6 +64,13 @@ impl MockGitBackend {
         locked(&self.clones)
             .merge_bases
             .push((one.to_owned(), other.to_owned(), base.to_owned()));
+        self
+    }
+
+    /// What every clone that holds `commit` reads at `path` in it.
+    pub fn with_file(self, commit: &str, path: &str, file: GitFile) -> Self {
+        let at = (commit.to_owned(), path.to_owned());
+        locked(&self.clones).files.insert(at, file);
         self
     }
 

@@ -20,7 +20,7 @@ use komrade_review::{
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
-    MarkRead, MarkUnread, ReadItemText, Refresh, ReviewOperation,
+    MarkRead, MarkUnread, ReadFile, ReadItemText, Refresh, ReviewOperation,
 };
 use komrade_review_inbox::{InboxProjection, RowSource, RowsStated};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -81,6 +81,8 @@ enum Message {
     InboxSnapshot(ChangeHead, oneshot::Sender<Snapshot<Inbox>>),
     /// Every branch that review knows a merged pull request of.
     Merges(oneshot::Sender<Vec<MergedBranch>>),
+    /// What a head has at a path. It is read in the clones, and review is not asked: a commit never changes.
+    ReadFile(Repository, CommitId, String, oneshot::Sender<Reply>),
     /// Whether a change was merged at a commit.
     MergedAt(ChangeId, CommitId, oneshot::Sender<MergedAt>),
     /// What has a number in each of these repositories.
@@ -382,6 +384,18 @@ impl FeatureServer for ReviewServer {
             ReviewOperation::ReadItemText(ReadItemText { repository, number }) => {
                 self.ask(Request::ReadItemText { repository, number }).await
             }
+            ReviewOperation::ReadFile(ReadFile {
+                repository,
+                head,
+                path,
+            }) => {
+                let Ok(commit) = CommitId::new(&head) else {
+                    return Reply::of::<ReadFile>(Err(api::ReadFileError::NotHeld { head }));
+                };
+                let (answer, answered) = oneshot::channel();
+                self.send(Message::ReadFile(repository, commit, path, answer));
+                answered.await.unwrap_or_else(|_| Reply::unavailable())
+            }
             ReviewOperation::MarkUnread(mark) => match wire::marked_unread(&mark) {
                 Some(change) => self.ask(Request::MarkUnread { change }).await,
                 None => Reply::of::<MarkUnread>(Err(api::MarkError::UnknownChange {
@@ -535,6 +549,19 @@ impl<C: ReviewContext> Task<C> {
                     continue;
                 }
                 Message::BringUpToDate => Input::BringUpToDate,
+                Message::ReadFile(repository, head, path, answer) => {
+                    let context = Arc::clone(&self.context);
+                    tokio::spawn(async move {
+                        let read = context.clones().file(&repository, &head, &path).await;
+                        if let Err(error) = &read {
+                            tracing::warn!(%repository, %head, ?error, "a file was not read");
+                        }
+                        let read = read.map_err(|error| (*error).clone());
+                        let read = wire::file_at_head(read, &head, path);
+                        let _ = answer.send(Reply::of::<ReadFile>(read));
+                    });
+                    continue;
+                }
                 Message::Followers(followers) => {
                     self.followers = followers;
                     self.feeds_followed().await;

@@ -12,9 +12,9 @@ use komrade_control_server::{
 use komrade_kernel::{ItemNumber, Repository, SessionId};
 use komrade_review::{
     AskForge, BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern,
-    FeedError, FetchSource, ForgeHost, ForgeItem, ForgeSwitch, IssueState, ItemKind, LookedUp,
-    MergedAt, MergedBranch, MergedPullRequest, PullRequestNumber, PullRequestSummary, ReviewEvent,
-    SourceId, Timestamp,
+    FeedError, FetchSource, FileAtHead, ForgeHost, ForgeItem, ForgeSwitch, IssueState, ItemKind,
+    LookedUp, MergedAt, MergedBranch, MergedPullRequest, PullRequestNumber, PullRequestSummary,
+    ReviewEvent, SourceId, Timestamp,
 };
 use komrade_review_client::{self as wire, InboxStream, ReviewClient};
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
@@ -1388,6 +1388,54 @@ mod changes {
         follower
             .until(|follower| ready_at(follower, NEXT_HEAD).is_some())
             .await;
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_file_is_read_whole_at_the_head_it_is_asked_at_also_when_the_branch_moved_on() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), [pull_request(NEXT_HEAD)]);
+        let clones = MemoryClones::new([held(HEAD), held(NEXT_HEAD)]);
+        for head in [HEAD, NEXT_HEAD] {
+            let commit = CommitId::new(head).unwrap();
+            let text = FileAtHead::Text(format!("{head}\n"));
+            clones.hold_file(&widgets(), &commit, "HEAD.txt", text);
+            let film = FileAtHead::TooLarge { bytes: 9_000_000 };
+            clones.hold_file(&widgets(), &commit, "film.mov", film);
+        }
+        let served = Served::start(Memory::of(&rows, &feed).with_clones(&clones)).await;
+        let read = async |head: &str, path: &str| {
+            let read = wire::ReadFile {
+                repository: widgets(),
+                head: head.into(),
+                path: path.into(),
+            };
+            served.client.read_file(read).await.unwrap()
+        };
+
+        let text = |head: &str| {
+            Ok(wire::FileAtHead::Text {
+                text: wire::FileText::new(format!("{head}\n")),
+            })
+        };
+        assert_eq!(read(HEAD, "HEAD.txt").await, text(HEAD));
+        assert_eq!(read(NEXT_HEAD, "HEAD.txt").await, text(NEXT_HEAD));
+        assert_eq!(
+            read(HEAD, "film.mov").await,
+            Ok(wire::FileAtHead::TooLarge {
+                bytes: 9_000_000,
+                most: 4 * 1024 * 1024,
+            })
+        );
+        let path = "gone.txt".to_owned();
+        assert_eq!(
+            read(HEAD, "gone.txt").await,
+            Err(wire::ReadFileError::NoSuchFile { path })
+        );
+        for head in [MERGE_BASE, "main"] {
+            let not_held = wire::ReadFileError::NotHeld { head: head.into() };
+            assert_eq!(read(head, "HEAD.txt").await, Err(not_held));
+        }
         served.server.stop().await;
     }
 

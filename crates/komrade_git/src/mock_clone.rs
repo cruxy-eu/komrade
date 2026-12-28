@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use crate::mock::locked;
-use crate::{Access, CommitInfo, FetchError, FetchRef, GitClone, GitCloneError, OwnAccess};
+use crate::{
+    Access, CommitInfo, FetchError, FetchRef, GitClone, GitCloneError, GitFile, OwnAccess,
+};
 
 /// One fetch that a mock clone made.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +28,8 @@ pub(crate) struct MockClones {
     pub(crate) merge_bases: Vec<(String, String, String)>,
     /// The commits and the patch from one commit to another.
     pub(crate) diffs: HashMap<(String, String), (Vec<CommitInfo>, String)>,
+    /// What each commit has at a path.
+    pub(crate) files: HashMap<(String, String), GitFile>,
     pub(crate) fetches: Vec<MockFetch>,
     held: HashMap<PathBuf, Held>,
 }
@@ -165,5 +169,24 @@ impl GitClone for MockGitClone {
             Some((_, patch)) => Ok(patch.clone()),
             None => exn::bail!(self.failed()),
         }
+    }
+
+    fn file(
+        &self,
+        commit: &str,
+        path: &str,
+        most_bytes: u64,
+    ) -> exn::Result<Option<GitFile>, GitCloneError> {
+        let clones = locked(&self.clones);
+        if clones.commit(&self.path, commit).is_none() {
+            exn::bail!(self.failed());
+        }
+        let file = clones.files.get(&(commit.to_owned(), path.to_owned()));
+        Ok(file.map(|file| match file {
+            GitFile::Content(content) if content.len() as u64 > most_bytes => GitFile::TooLarge {
+                bytes: content.len() as u64,
+            },
+            file => file.clone(),
+        }))
     }
 }

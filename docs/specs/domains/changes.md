@@ -163,6 +163,7 @@ Review reaches its clones through a contract, `Clones`, and `komrade_review_git`
 |---|---|
 | Fetch this head: its repository, the address and the ref its forge names, its commit, and the branch it merges into. | The commit that the head is compared with: the merge base of the head and that branch. Or why the head is not there. |
 | Read this range, from that commit to the head. | Its commits, the oldest first, and its diff as one patch. |
+| Read the file at this path as that head has it. | [The whole of it](#the-whole-of-one-file), or that no file is there. |
 | Count the commits from this commit to that head. | How many commits the head holds that the first one does not. Or that the first is no ancestor of the head: the branch was pushed again. |
 
 - **A head that the clone holds is not fetched again.**
@@ -194,6 +195,29 @@ A fetch fails in the ways that review says something about:
 | Not configured | komrade is to reach the forge by itself, and holds nothing to get in with. |
 | No merge base | The head and its base branch share no history. |
 | Failed | The clone could not be made, written or read. |
+
+### The whole of one file
+
+From a diff I open a whole file, and it is read in review's own clone when I do, never before and never with the diff.
+
+- **The commit names the version.**
+  The file is asked for by the head and the path that the diff on the screen has, so each line has the number it has in the patch.
+  When the branch is pushed again in between, the old head is still read, and still fits the old diff.
+- **Only a head that was fetched is read**, and no other commit of the clone.
+- **A head that review let go of is not held**, also while its diff is still on a screen.
+  The answer says so, and HQ then keeps the diff as it is and says why the file does not open.
+  Nothing is fetched for it: the newest head comes with the stream of the change.
+- **It is the new side, whole**: what was removed is in the patch.
+  A file that the change deleted is not there, and one that it moved is at its new path.
+  A file that the change does not touch is read too.
+- **The text is as git has it, with its line ends.**
+  What is not UTF-8 is replaced, as in the diff.
+- **What is no text says what it is**: a binary file, by the rule of the diff, a symbolic link with what it points at, and a submodule with its commit.
+- *Assumed*: a file of more than 4 MiB is not read, and says how large it is.
+- **A path leads nowhere else.**
+  It is looked up in the commit and never on the disk, and no link is followed.
+- **Nothing of it is kept**: not in the archive, and not in the log.
+- **An edit that is not committed is in no file here**, as it is in no diff.
 
 ### A branch with no pull request
 

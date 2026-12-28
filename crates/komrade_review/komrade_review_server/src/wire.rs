@@ -3,8 +3,9 @@
 use komrade_review::{
     BranchName, ChangeContent, ChangeFiles, ChangeHead, ChangeHeads, ChangeId, ChangeSummary,
     ChangeUpdate, ChangedFile, CheckedBranch, CheckedPullRequest, Commit, CommitId, Concern,
-    FeedError, FetchError, FileStatus, FilesAtHead, HeadAt, ItemText, ItemTextError, MarkError,
-    PullRequestSummary, ReadState, RefreshError, Source, SourceStatus, StackPlace, UnmergedState,
+    FeedError, FetchError, FileAtHead, FileStatus, FilesAtHead, HeadAt, ItemText, ItemTextError,
+    MarkError, PullRequestSummary, ReadError, ReadState, RefreshError, Source, SourceStatus,
+    StackPlace, UnmergedState,
 };
 use komrade_review_api as api;
 use komrade_review_inbox::{Adoption, Attachment, CheckoutAt, Group, Inbox, Row};
@@ -13,6 +14,34 @@ pub(crate) fn inbox(inbox: &Inbox) -> api::Inbox {
     api::Inbox {
         sources: inbox.sources.iter().map(source).collect(),
         groups: inbox.groups.iter().map(group).collect(),
+    }
+}
+
+pub(crate) fn file_at_head(
+    read: Result<Option<FileAtHead>, ReadError>,
+    head: &CommitId,
+    path: String,
+) -> Result<api::FileAtHead, api::ReadFileError> {
+    match read {
+        Ok(Some(FileAtHead::Text(text))) => Ok(api::FileAtHead::Text {
+            text: api::FileText::new(text),
+        }),
+        Ok(Some(FileAtHead::Binary { bytes })) => Ok(api::FileAtHead::Binary { bytes }),
+        Ok(Some(FileAtHead::TooLarge { bytes })) => Ok(api::FileAtHead::TooLarge {
+            bytes,
+            most: FileAtHead::MOST_BYTES,
+        }),
+        Ok(Some(FileAtHead::SymbolicLink { target })) => {
+            Ok(api::FileAtHead::SymbolicLink { target })
+        }
+        Ok(Some(FileAtHead::Submodule { commit })) => Ok(api::FileAtHead::Submodule { commit }),
+        Ok(None) => Err(api::ReadFileError::NoSuchFile { path }),
+        Err(ReadError::NotFetched) => Err(api::ReadFileError::NotHeld {
+            head: head.to_string(),
+        }),
+        Err(error @ ReadError::Failed) => Err(api::ReadFileError::NotRead {
+            reason: error.to_string(),
+        }),
     }
 }
 
