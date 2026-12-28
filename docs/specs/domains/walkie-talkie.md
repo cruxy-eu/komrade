@@ -120,8 +120,12 @@ Each has one, and an address is what they are called now.
 - **It waits while no main session is known there**, and the first one gets it.
   A `check` of any other session in the workspace says how much waits for that, and hands none of it over.
 - **When another session becomes the main one, that one reads it from then on.**
-  What the one before read does not come again.
+  What the one before read does not come again, but for the questions that it leaves open.
   It no longer lists or reads the safehouses of the workspace, but for those that it wrote in.
+- **A question that a main session read and did not answer before it ended goes to the next one.**
+  It is unread again from then on, so the next one is handed it, once.
+  While the one that read it goes on, it may still answer, so nobody else is handed the question.
+  A question whose asker is gone is handed to nobody.
 - **A mailbox belongs to its workspace, and not to the address of it.**
   A workspace is known by its address and by when it was placed there, so the next one with that address has none of its mail.
 - **When the workspace ends, nobody but me reads what is left.**

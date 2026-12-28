@@ -787,7 +787,7 @@ Delivers:
 - A session with no agent keeps its mail.
 - What [the skill](architecture/agents.md#the-skill) says of when to check changes with it: that nothing tells an agent of mail, and that an answer is there the next time it checks.
 - A question to a workspace that its main session was handed, and that this session ended without answering, is handed to the next main session.
-  Until then only a list shows it.
+  Built.
 - Proposed: the agent's [own send-message tool](open-questions.md#the-agents-own-send-message-tool) is caught by a hook.
 
 Depends on: B1 and B2, and on A7 for the typed line.
