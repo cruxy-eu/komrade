@@ -326,7 +326,7 @@ The mechanics, hooks and the terminal, are in [agents, hooks and status](../arch
 | The recipient | What happens to the message |
 |---|---|
 | An agent that works | It is handed over at its next tool boundary, and the agent reads it before its next step. |
-| An agent whose turn ends | The end of the turn is held, the message is handed over, and the agent goes on. |
+| An agent whose turn ends | The end of the turn is held, the message is handed over, and the agent goes on. It is [held once in a row](../architecture/agents.md#how-mail-reaches-an-agent). |
 | An agent that is idle or done | It is woken with the message, when the type wakes. A note waits for its next turn. |
 | An agent blocked on a permission, or one I am typing in | The message waits until the agent is working or idle again. |
 | A session with no agent | The message waits in the mailbox, until an agent starts in that session. |
@@ -410,7 +410,7 @@ The [skills](../architecture/agents.md#the-skills) that komrade ships teach ever
   A question gets an `answer`, in its safehouse.
 - **Ask, then end the turn.**
   The answer wakes the asker.
-  Until [an idle agent is woken](../plan.md#b3-delivery) nothing does, and the skills say so: mail comes by itself while the agent works, and it checks before it ends its turn.
+  Until [an idle agent is woken](../plan.md#b3-delivery) nothing does, and the skills say so: mail comes by itself while the agent works and as its turn ends, and it checks before it ends its turn.
   When it can do nothing without the answer, it waits for a moment with `--wait --timeout`.
 - **What may have been sent is sent once more with the request ID that was printed**, and never without it.
   When that fails too, the agent tells me.
@@ -734,7 +734,7 @@ An agent that works is handed its mail by its hooks, at a tool boundary and with
 | `mark` | As read. As unread again is not there. HQ asks for it when I [read a safehouse](hq.md#reading-a-safehouse). |
 | The skills | Whole for what is built of mail. |
 | A session that is renamed | Whole: its mail follows it, and the next session with its old name has none of it. |
-| `take-delivery`, `delivery-printed` | Whole, for Claude Code. At the end of a turn an agent is handed nothing yet, and an idle one is not woken. |
+| `take-delivery`, `delivery-printed` | Whole, for Claude Code. An idle agent is not woken yet. |
 | Mail between machines, Komrades | Not there. |
 
 ## Decided and open

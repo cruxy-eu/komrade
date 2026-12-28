@@ -789,10 +789,10 @@ Depends on: A5.
 Delivers:
 
 - Mail [reaches an agent](architecture/agents.md#how-mail-reaches-an-agent) through its hooks: at a tool boundary, when its turn ends, or by waking it.
-  Built at a tool boundary and with my prompt.
+  Built at a tool boundary, at the end of a turn and with my prompt.
 - A session with no agent keeps its mail.
 - What [the skills](architecture/agents.md#the-skills) say of when to check changes with it: that nothing tells an agent of mail, and that an answer is there the next time it checks.
-  Built for an agent that works. Until mail reaches it at the end of a turn too, the skill `mail` says to check there.
+  Built for an agent that works. Until an idle agent is woken, the skill `mail` says to check before the end of a turn.
 - A question to a workspace that its main session was handed and left open is handed to the next main session.
   Built.
 - A wait for mail looks at once when a message was kept although its save failed.
