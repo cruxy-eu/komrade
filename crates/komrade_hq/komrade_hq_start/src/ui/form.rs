@@ -11,8 +11,7 @@ use super::{Around, Run, StartPane, menu, runs};
 use crate::menu::MenuOf;
 use crate::state::{Field, StartCommand};
 use crate::view::{
-    AdvancedView, BaseView, ButtonView, CommandView, FormView, HalfWayView, MadeView, ResultLine,
-    Symbol,
+    AdvancedView, BaseView, ButtonView, FormView, HalfWayView, MadeView, ResultLine, Symbol,
 };
 
 /// The height of a control of the mockup, and of one under "Advanced".
@@ -31,8 +30,9 @@ pub(super) fn icon(symbol: Symbol) -> Icon {
         Symbol::PullRequest => Icon::PullRequest,
         Symbol::Issue => Icon::Issue,
         Symbol::Alert => Icon::Alert,
+        Symbol::Claude => Icon::Claude,
         Symbol::Shell => Icon::Session,
-        Symbol::Nothing => Icon::NoChecks,
+        Symbol::Nothing => Icon::Cross,
     }
 }
 
@@ -62,12 +62,7 @@ pub(super) fn form(
         .child(
             labelled("First session", theme)
                 .child(session(form, theme, run))
-                .children(menu::above(pane, form, MenuOf::Session, theme, run)),
-        )
-        .children(
-            form.command
-                .as_ref()
-                .map(|it| command(pane, it, form, theme)),
+                .children(menu::above_the_session(pane, form, theme, run)),
         )
         .child(advanced_line(form, theme, run))
         .children(
@@ -145,14 +140,8 @@ fn chevron(theme: &Theme) -> Div {
 
 fn project(form: &FormView, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
     let is_here = has_the_keys(form, Field::Project);
-    let letter: String = form
-        .project
-        .chars()
-        .take(1)
-        .flat_map(char::to_uppercase)
-        .collect();
     opens("project", MenuOf::Project, is_here, theme, run)
-        .child(letter_mark(letter, theme))
+        .child(letter_mark(menu::letter(&form.project), theme))
         .child(div().truncate().child(form.project.clone()))
         .child(chevron(theme))
 }
@@ -397,18 +386,6 @@ fn session(form: &FormView, theme: &Theme, run: &Run) -> impl IntoElement + use<
         .child(chevron(theme))
 }
 
-fn command(pane: &StartPane, _: &CommandView, form: &FormView, theme: &Theme) -> Stateful<Div> {
-    control(
-        "command",
-        LOW_CONTROL_HEIGHT,
-        has_the_keys(form, Field::Command),
-        theme,
-    )
-    .mt(px(8.))
-    .font_family(theme.mono.clone())
-    .child(input(&pane.command, form))
-}
-
 fn advanced_line(form: &FormView, theme: &Theme, run: &Run) -> Div {
     let bright = theme.text;
     let chevron = match form.advanced {
@@ -473,7 +450,7 @@ fn half_way(half_way: &HalfWayView, theme: &Theme) -> Div {
                 .text_color(theme.text_2)
                 .child(half_way.reason.clone()),
         )
-        .child(div().text_color(theme.muted).child(half_way.go_on))
+        .child(div().text_color(theme.muted).child(half_way.go_on.clone()))
 }
 
 fn buttons(form: &FormView, theme: &Theme, run: &Run) -> Div {

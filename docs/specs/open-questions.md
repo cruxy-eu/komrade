@@ -116,6 +116,8 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | The keys, as one table. `⌘L` leaves a session, and every key without `⌘` is typed into it. | [The keys](domains/hq.md#the-keys) |
 | An issue gets a branch in its own repository alone. | [The smart input](domains/hq.md#the-smart-input) |
 | An agent gets the text of the issue or the pull request as its first message, and I can switch that off. | [The first session](domains/hq.md#the-first-session) |
+| When a workspace starts from my own words, an agent gets those as its first message, and nothing when they are one word. | [The first session](domains/hq.md#the-first-session) |
+| The largest model of Claude is what Claude Code calls `opus`, and the fastest `haiku`. | [The first session](domains/hq.md#the-first-session) |
 | A change is read only once Changes is in sight, and not while I work in a session of its workspace. | [Changes](domains/hq.md#changes) |
 | A session is attached to once it was in front for a quarter of a second. | [Terminal panes](domains/hq.md#terminal-panes) |
 | `⌥` types the character that the keyboard has there, and `esc` serves as Meta. | [Who gets the keys](domains/hq.md#who-gets-the-keys) |

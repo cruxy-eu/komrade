@@ -2,17 +2,18 @@
 
 use std::path::Path;
 
+use komrade_agents::AgentCli;
 use komrade_hq_shell::{Toast, ToastSubject, ToastTone};
 use komrade_kernel::{
     BranchName, FactoryName, ItemNumber, Repository, WorkspaceAddress, WorkspaceName,
 };
-use komrade_sessions_api::CommandLineError;
 use komrade_workspaces_api::{
     BranchIn, ForgeItem, IssueState, ItemKind, PullRequestState, Standing, StartWorkspaceError,
 };
 
-use crate::menu::MenuOf;
-use crate::preferences::FirstSession;
+use crate::menu::ListOf;
+use crate::preferences::{FirstSession, Model, Told};
+use crate::sessions::{StartsFrom, Unfit};
 use crate::state::Outcome;
 
 pub(crate) const NEW_FOLDER: &str = "New folder";
@@ -37,18 +38,20 @@ pub(crate) const TAKES: &str = "Name, #1234, branch or link";
 pub(crate) const HINT: &str = "A name, a number like #1234, a branch,\n\
      or a GitHub link to a pull request or an issue";
 
-/// What the command of the first session is, while there is none.
-pub(crate) const A_COMMAND: &str = "What your shell runs first, as npm run dev";
+/// Above the command of a plain shell, and in it while there is none.
+pub(crate) const RUNS_FIRST: &str = "Runs first, if you want";
+pub(crate) const A_COMMAND: &str = "a command";
 
-/// Why the first session does not start with what I typed as its command.
-pub(crate) fn no_command(error: &CommandLineError) -> String {
-    match error {
-        CommandLineError::Empty => {
-            "the first session has no command yet: type one, or start a plain shell".to_owned()
-        }
-        CommandLineError::HasControlCharacter { .. } | CommandLineError::TooLong { .. } => {
-            error.to_string()
-        }
+pub(crate) const MODEL: &str = "Model";
+pub(crate) const FIRST_MESSAGE: &str = "First message";
+pub(crate) const ONLY_A_NAME: &str = "only a name";
+pub(crate) const ONLY_THE_WORKSPACE: &str = "Only the workspace is made.";
+
+/// Why the first session does not start with what is filled in.
+pub(crate) fn unfit(why: &Unfit) -> String {
+    match why {
+        Unfit::Command(error) => error.to_string(),
+        Unfit::Message(error) => error.to_string(),
     }
 }
 
@@ -74,18 +77,54 @@ pub(crate) fn make_a_project(factories: &[FactoryName]) -> String {
 
 pub(crate) fn session(session: FirstSession) -> &'static str {
     match session {
+        FirstSession::Claude => "Claude",
         FirstSession::Shell => "Plain shell",
-        FirstSession::Command => "Command",
         FirstSession::None => "No session",
     }
 }
 
-/// What a session does once the workspace is there, where its name does not say it.
-pub(crate) fn session_does(session: FirstSession) -> &'static str {
-    match session {
-        FirstSession::Shell => "",
-        FirstSession::Command => "runs in your shell, which stays",
-        FirstSession::None => "only the workspace is made",
+pub(crate) fn runs(command: &str) -> String {
+    format!("runs {command}")
+}
+
+pub(crate) fn model(model: Model) -> &'static str {
+    match model {
+        Model::ItsDefault => "Its default",
+        Model::Largest => "Largest",
+        Model::Fastest => "Fastest",
+    }
+}
+
+/// With which model an agent starts, unless that is its own choice.
+pub(crate) fn with_model(model: Model) -> Option<&'static str> {
+    match model {
+        Model::ItsDefault => None,
+        Model::Largest => Some("largest model"),
+        Model::Fastest => Some("fastest model"),
+    }
+}
+
+/// What an agent can be told first.
+pub(crate) fn told(told: Told, from: StartsFrom<'_>) -> &'static str {
+    match (told, from) {
+        (Told::Nothing, _) => "Nothing",
+        (Told::WhatItStartsFrom, StartsFrom::Item(item)) => match item.kind {
+            ItemKind::PullRequest { .. } => "Title of the pull request",
+            ItemKind::Issue { .. } => "Title of the issue",
+        },
+        (Told::WhatItStartsFrom, _) => "What it starts from",
+    }
+}
+
+/// What an agent gets of what the workspace starts from, or none when that says nothing to do.
+pub(crate) fn gets(from: StartsFrom<'_>) -> Option<&'static str> {
+    match from {
+        StartsFrom::Item(item) => Some(match item.kind {
+            ItemKind::PullRequest { .. } => "gets the title of the pull request",
+            ItemKind::Issue { .. } => "gets the title of the issue",
+        }),
+        StartsFrom::Words => Some("gets your words"),
+        StartsFrom::Name | StartsFrom::Nothing => None,
     }
 }
 
@@ -329,11 +368,10 @@ pub(crate) fn checked_out_in(repositories: &[Repository]) -> String {
     format!("checked out in {}", self::repositories(repositories))
 }
 
-pub(crate) fn asks(menu: MenuOf) -> &'static str {
+pub(crate) fn asks(menu: ListOf) -> &'static str {
     match menu {
-        MenuOf::Project => "Search, or name a new folder",
-        MenuOf::Base => "Search branches",
-        MenuOf::Session => "Search",
+        ListOf::Project => "Search, or name a new folder",
+        ListOf::Base => "Search branches",
     }
 }
 
@@ -384,7 +422,7 @@ pub(crate) fn sentence(reason: &str) -> String {
 pub(crate) struct HalfWay {
     pub(crate) title: String,
     pub(crate) reason: String,
-    pub(crate) go_on: &'static str,
+    pub(crate) go_on: String,
 }
 
 /// What to say of `outcome`, or none when it left nothing or everything.
@@ -394,26 +432,35 @@ pub(crate) fn half_way(outcome: &Outcome) -> Option<HalfWay> {
             title: format!("{workspace} is there, and not all of its worktrees"),
             reason: sentence(reason),
             go_on: "The daemon tries to finish it when it starts again. Or remove the workspace, \
-                    and create it anew under another name.",
+                    and create it anew under another name."
+                .to_owned(),
         }),
         Outcome::SessionNotStarted {
             workspace, reason, ..
         } => Some(HalfWay {
             title: format!("{workspace} is made, and its session did not start"),
             reason: sentence(reason),
-            go_on: "Start the session again, or go to the workspace as it is.",
+            go_on: "Start the session again, or go to the workspace as it is.".to_owned(),
         }),
         Outcome::SessionNotAnswered { workspace, reason } => Some(HalfWay {
             title: format!("{workspace} is made, and it is not known whether its session started"),
             reason: sentence(reason),
-            go_on: "Go to the workspace: its card says which sessions it has.",
+            go_on: "Go to the workspace: its card says which sessions it has.".to_owned(),
         }),
         Outcome::CommandNotStarted {
             workspace, reason, ..
         } => Some(HalfWay {
             title: format!("{workspace} is made, and its command was not started"),
             reason: format!("Its session runs with a plain shell: {}", sentence(reason)),
-            go_on: "Go to the workspace, whose session is open there, and type the command.",
+            go_on: "Go to the workspace, whose session is open there, and type the command."
+                .to_owned(),
+        }),
+        Outcome::AgentNotStarted {
+            workspace, reason, ..
+        } => Some(HalfWay {
+            title: format!("{workspace} is made, and Claude did not start"),
+            reason: format!("Its session runs with a plain shell: {}", sentence(reason)),
+            go_on: AgentCli::Claude.by_hand(),
         }),
         Outcome::Made { .. } | Outcome::NotMade { .. } | Outcome::NotAnswered { .. } => None,
     }
@@ -436,7 +483,8 @@ pub(crate) fn toast(workspace: &WorkspaceAddress, outcome: &Outcome) -> Option<T
         Outcome::Unfinished { .. }
         | Outcome::SessionNotStarted { .. }
         | Outcome::SessionNotAnswered { .. }
-        | Outcome::CommandNotStarted { .. } => {
+        | Outcome::CommandNotStarted { .. }
+        | Outcome::AgentNotStarted { .. } => {
             let said = half_way(outcome)?;
             (
                 ToastTone::Failed,

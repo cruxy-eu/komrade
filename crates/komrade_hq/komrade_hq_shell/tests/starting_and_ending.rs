@@ -3,9 +3,9 @@
 use std::collections::BTreeMap;
 
 use komrade_hq_shell::{
-    Failure, Focus, MenuAt, MenuCommand, MenuLine, OpenWorkspace, Over, Page, RowId, SessionName,
-    Shell, ShellCommand, ShellEffect, ShellInput, ShellStart, TOLD_FOR, Tab, TabCommand, TabsEvent,
-    Timestamp, WorkspaceKind,
+    Failure, Focus, MenuAt, MenuCommand, MenuLine, NewSession, OpenWorkspace, Over, Page, RowId,
+    SessionName, SessionStart, Shell, ShellCommand, ShellEffect, ShellInput, StartAnswer, TOLD_FOR,
+    Tab, TabCommand, TabsEvent, Timestamp, WorkspaceKind,
 };
 use komrade_kernel::SessionId;
 
@@ -25,9 +25,13 @@ fn not_done<T>(reason: &str) -> Result<T, Failure> {
     Err(Failure::NotDone { reason })
 }
 
-fn not_known<T>() -> Result<T, Failure> {
+fn no_answer() -> Failure {
     let reason = "no answer came".to_owned();
-    Err(Failure::NotKnown { reason })
+    Failure::NotKnown { reason }
+}
+
+fn not_known<T>() -> Result<T, Failure> {
+    Err(no_answer())
 }
 
 fn workspace(sessions: &[&str]) -> OpenWorkspace {
@@ -90,17 +94,20 @@ fn menu(shell: &Shell) -> Vec<String> {
 }
 
 /// Asks for a plain shell, and returns what is to be started.
-fn ask_for_a_shell(shell: &mut Shell) -> ShellStart {
-    let events = run(shell, ShellCommand::Tabs(TabCommand::StartShell));
+fn ask_for_a_shell(shell: &mut Shell) -> SessionStart {
+    let events = run(
+        shell,
+        ShellCommand::Tabs(TabCommand::Start(NewSession::Shell)),
+    );
     match events.as_slice() {
-        [TabsEvent::ShellAsked(start)] => start.clone(),
+        [TabsEvent::StartAsked(start)] => start.clone(),
         other => panic!("a shell is asked for, and nothing else: {other:?}"),
     }
 }
 
-fn started(shell: &mut Shell, start: ShellStart, session: &str) {
-    let answer = Ok(SessionId::from(session));
-    shell.handle(ShellInput::ShellAnswered { start, answer }, now());
+fn started(shell: &mut Shell, start: SessionStart, session: &str) {
+    let answer = StartAnswer::Started(SessionId::from(session));
+    shell.handle(ShellInput::StartAnswered { start, answer }, now());
 }
 
 #[test]
@@ -128,6 +135,7 @@ fn a_shell_stays_behind_once_i_went_elsewhere() {
     let elsewhere = [
         ShellInput::WentToTheList,
         ShellInput::Focused(Focus::Text),
+        ShellInput::TypedInASession,
         ShellInput::Command(ShellCommand::Tabs(TabCommand::Enter)),
     ];
     for input in elsewhere {
@@ -161,14 +169,14 @@ fn a_workspace_starts_one_shell_at_a_time_and_offers_none_until_that_is_answered
     let offers_one = |shell: &Shell| {
         let offers = shell.new_tab_offers();
         let is_there = offers.iter().any(|it| it.title == "Plain shell");
-        assert_eq!(is_there, shell.tabs().can_start_a_shell);
+        assert_eq!(is_there, shell.tabs().can_start_a_session);
         is_there
     };
     let mut shell = with(&["a"]);
     assert!(offers_one(&shell));
     let start = ask_for_a_shell(&mut shell);
     assert!(!offers_one(&shell));
-    let again = ShellCommand::Tabs(TabCommand::StartShell);
+    let again = ShellCommand::Tabs(TabCommand::Start(NewSession::Shell));
     assert_eq!(run(&mut shell, again), []);
 
     // It is about that workspace alone, also when I come back to it.
@@ -192,8 +200,8 @@ fn a_workspace_starts_one_shell_at_a_time_and_offers_none_until_that_is_answered
 fn a_shell_without_an_answer_is_said_to_be_unknown_unless_its_workspace_has_another_session() {
     let mut shell = with(&["a"]);
     let start = ask_for_a_shell(&mut shell);
-    let answer = not_known();
-    shell.handle(ShellInput::ShellAnswered { start, answer }, now());
+    let answer = StartAnswer::Failed(no_answer());
+    shell.handle(ShellInput::StartAnswered { start, answer }, now());
     let toast = &shell.toasts()[0].toast;
     assert_eq!(
         toast.title,
@@ -203,22 +211,71 @@ fn a_shell_without_an_answer_is_said_to_be_unknown_unless_its_workspace_has_anot
         toast.reason,
         "no answer came. Look at its sessions before you start another one."
     );
-    assert!(shell.tabs().can_start_a_shell);
+    assert!(shell.tabs().can_start_a_session);
 
     let mut shell = with(&["a"]);
     let start = ask_for_a_shell(&mut shell);
     open(&mut shell, workspace(&["a", "b"]));
-    let answer = not_known();
-    shell.handle(ShellInput::ShellAnswered { start, answer }, now());
+    let answer = StartAnswer::Failed(no_answer());
+    shell.handle(ShellInput::StartAnswered { start, answer }, now());
     assert!(shell.toasts().is_empty(), "its tab says it");
+}
+
+#[test]
+fn a_claude_without_an_answer_is_said_to_be_unknown_though_its_session_is_there() {
+    let mut shell = with(&["a"]);
+    let claude = ShellCommand::Tabs(TabCommand::Start(NewSession::Claude));
+    let events = run(&mut shell, claude);
+    let [TabsEvent::StartAsked(start)] = events.as_slice() else {
+        panic!("Claude is asked for, and nothing else: {events:?}");
+    };
+    let start = start.clone();
+    open(&mut shell, workspace(&["a", "b"]));
+    let answer = StartAnswer::Failed(no_answer());
+    shell.handle(ShellInput::StartAnswered { start, answer }, now());
+    let titles: Vec<_> = shell
+        .toasts()
+        .iter()
+        .map(|it| it.toast.title.clone())
+        .collect();
+    assert_eq!(titles, ["It is not known whether Claude started in one"]);
+}
+
+#[test]
+fn a_session_whose_agent_did_not_start_comes_all_the_same_and_a_toast_says_how_i_start_it() {
+    let mut shell = with(&["a"]);
+    let claude = ShellCommand::Tabs(TabCommand::Start(NewSession::Claude));
+    let events = run(&mut shell, claude);
+    let [TabsEvent::StartAsked(start)] = events.as_slice() else {
+        panic!("Claude is asked for, and nothing else: {events:?}");
+    };
+    let again = ShellCommand::Tabs(TabCommand::Start(NewSession::Claude));
+    assert_eq!(run(&mut shell, again), [], "one is starting");
+    assert_eq!(start.runs, NewSession::Claude);
+    let start = start.clone();
+    let answer = StartAnswer::WithoutItsAgent {
+        session: SessionId::from("b"),
+        reason: "`claude` is not there.".to_owned(),
+    };
+    shell.handle(ShellInput::StartAnswered { start, answer }, now());
+    open(&mut shell, workspace(&["a", "b"]));
+    assert_eq!(tabs(&shell), "the a [the b]");
+    let toast = &shell.toasts()[0].toast;
+    assert_eq!(toast.title, "Claude did not start in one");
+    assert_eq!(
+        toast.reason,
+        "`claude` is not there. Its session is there with a plain shell. Start it with \
+         `komrade agent claude \"<what it is to do>\"` in its terminal."
+    );
 }
 
 #[test]
 fn a_shell_that_does_not_start_is_said_and_a_pull_request_alone_starts_none() {
     let mut shell = with(&[]);
     let start = ask_for_a_shell(&mut shell);
-    let answer = not_done("the directory is gone");
-    shell.handle(ShellInput::ShellAnswered { start, answer }, now());
+    let reason = "the directory is gone".to_owned();
+    let answer = StartAnswer::Failed(Failure::NotDone { reason });
+    shell.handle(ShellInput::StartAnswered { start, answer }, now());
     let toast = &shell.toasts()[0].toast;
     assert_eq!(toast.title, "A shell did not start in one");
     assert_eq!(toast.reason, "the directory is gone");
@@ -228,7 +285,7 @@ fn a_shell_that_does_not_start_is_said_and_a_pull_request_alone_starts_none() {
         ..workspace(&[])
     };
     open(&mut shell, alone);
-    let start = ShellCommand::Tabs(TabCommand::StartShell);
+    let start = ShellCommand::Tabs(TabCommand::Start(NewSession::Shell));
     assert_eq!(run(&mut shell, start), []);
     assert!(shell.new_tab_offers().is_empty());
 }
@@ -247,6 +304,7 @@ fn the_plus_offers_the_sessions_without_a_tab_a_shell_and_changes() {
         lines,
         [
             ("Runs without a tab", "the a"),
+            ("New session", "Claude"),
             ("New session", "Plain shell"),
             ("Open", "Changes"),
         ]
@@ -319,7 +377,7 @@ fn a_session_that_i_end_leaves_at_once_and_comes_back_behind_when_it_does_not_en
     assert_eq!(events.last(), Some(&TabsEvent::EndAsked(named("a"))));
     assert_eq!(tabs(&shell), "[the b]");
     assert_eq!(shell.focus(), Focus::Session, "the next tab has the keys");
-    assert_eq!(shell.new_tab_offers()[0].title, "Plain shell");
+    assert_eq!(shell.new_tab_offers()[0].title, "Claude");
 
     // The workspace has it until the daemon says otherwise.
     open(&mut shell, workspace(&["a", "b"]));

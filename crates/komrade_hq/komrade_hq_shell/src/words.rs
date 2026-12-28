@@ -3,9 +3,10 @@
 //! A moment is written in the zone of the offset that is handed in: the window knows the zone, and this does not.
 
 use chrono::{DateTime, FixedOffset};
+use komrade_agents::AgentCli;
 
 use crate::shell::{Connection, Timestamp};
-use crate::tabs::{Failure, SessionName, ShellStart};
+use crate::tabs::{Failure, NewSession, SessionName, SessionStart};
 use crate::toasts::{Toast, ToastSubject, ToastTone};
 
 /// What the window says above an inbox that is not live, or nothing while it is.
@@ -45,19 +46,42 @@ pub fn moment(at: Timestamp, now: Timestamp, zone: FixedOffset) -> String {
 
 pub(crate) const NO_ROOM_FOR_A_PANE: &str = "No room for another pane";
 
-pub(crate) fn no_shell(start: &ShellStart, failure: Failure) -> Toast {
+pub(crate) fn no_session(start: &SessionStart, failure: Failure) -> Toast {
     let workspace = &start.workspace;
+    let what = match start.runs {
+        NewSession::Claude => "Claude",
+        NewSession::Shell => "a shell",
+    };
     let (title, reason) = match failure {
-        Failure::NotDone { reason } => (format!("A shell did not start in {workspace}"), reason),
+        Failure::NotDone { reason } => (no_start(start), reason),
         Failure::NotKnown { reason } => (
-            format!("It is not known whether a shell started in {workspace}"),
+            format!("It is not known whether {what} started in {workspace}"),
             and_then(
                 &reason,
                 "Look at its sessions before you start another one.",
             ),
         ),
     };
-    failed(format!("shell:{workspace}"), title, reason)
+    failed(about(start), title, reason)
+}
+
+/// The session of `start` is there, and its agent is not.
+pub(crate) fn no_agent(start: &SessionStart, reason: &str) -> Toast {
+    let by_hand = AgentCli::Claude.by_hand();
+    let then = format!("Its session is there with a plain shell. {by_hand}");
+    failed(about(start), no_start(start), and_then(reason, &then))
+}
+
+fn no_start(start: &SessionStart) -> String {
+    let what = match start.runs {
+        NewSession::Claude => "Claude",
+        NewSession::Shell => "A shell",
+    };
+    format!("{what} did not start in {}", start.workspace)
+}
+
+fn about(start: &SessionStart) -> String {
+    format!("start:{}", start.workspace)
 }
 
 pub(crate) fn did_not_end(session: &SessionName, failure: Failure) -> Toast {

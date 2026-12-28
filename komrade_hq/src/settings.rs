@@ -18,7 +18,9 @@
 //! zoom = 125
 //!
 //! [start]
-//! first_session = "command"
+//! first_session = "claude"
+//! model = "largest"
+//! first_message = "nothing"
 //! command = "npm run dev"
 //! ```
 //!
@@ -30,7 +32,7 @@ use exn::ResultExt;
 use komrade_hq_change::{ChangeOptions, DiffScope, FileTree};
 use komrade_hq_inbox::{ChangedIn, DisplayOptions, Show};
 use komrade_hq_shell::{UnreadCounts, Zoom, ZoomError};
-use komrade_hq_start::{FirstSession, StartPreferences};
+use komrade_hq_start::{FirstSession, Model, StartPreferences, Told};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -248,6 +250,10 @@ impl From<KeptZoom> for Zoom {
 struct KeptStart {
     #[serde(deserialize_with = "or_default")]
     first_session: KeptFirstSession,
+    #[serde(deserialize_with = "or_default")]
+    model: KeptModel,
+    #[serde(deserialize_with = "or_default")]
+    first_message: KeptTold,
     #[serde(
         skip_serializing_if = "String::is_empty",
         deserialize_with = "or_default"
@@ -259,9 +265,18 @@ impl From<KeptStart> for StartPreferences {
     fn from(kept: KeptStart) -> Self {
         Self {
             session: match kept.first_session {
+                KeptFirstSession::Claude => FirstSession::Claude,
                 KeptFirstSession::Shell => FirstSession::Shell,
-                KeptFirstSession::Command => FirstSession::Command,
                 KeptFirstSession::None => FirstSession::None,
+            },
+            model: match kept.model {
+                KeptModel::Default => Model::ItsDefault,
+                KeptModel::Largest => Model::Largest,
+                KeptModel::Fastest => Model::Fastest,
+            },
+            told: match kept.first_message {
+                KeptTold::WhatItStartsFrom => Told::WhatItStartsFrom,
+                KeptTold::Nothing => Told::Nothing,
             },
             command: kept.command,
         }
@@ -272,9 +287,18 @@ impl From<&StartPreferences> for KeptStart {
     fn from(preferences: &StartPreferences) -> Self {
         Self {
             first_session: match preferences.session {
+                FirstSession::Claude => KeptFirstSession::Claude,
                 FirstSession::Shell => KeptFirstSession::Shell,
-                FirstSession::Command => KeptFirstSession::Command,
                 FirstSession::None => KeptFirstSession::None,
+            },
+            model: match preferences.model {
+                Model::ItsDefault => KeptModel::Default,
+                Model::Largest => KeptModel::Largest,
+                Model::Fastest => KeptModel::Fastest,
+            },
+            first_message: match preferences.told {
+                Told::WhatItStartsFrom => KeptTold::WhatItStartsFrom,
+                Told::Nothing => KeptTold::Nothing,
             },
             command: preferences.command.clone(),
         }
@@ -285,9 +309,26 @@ impl From<&StartPreferences> for KeptStart {
 #[serde(rename_all = "kebab-case")]
 enum KeptFirstSession {
     #[default]
+    Claude,
     Shell,
-    Command,
     None,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptModel {
+    #[default]
+    Default,
+    Largest,
+    Fastest,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptTold {
+    #[default]
+    WhatItStartsFrom,
+    Nothing,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -351,6 +392,8 @@ mod tests {
             terminal_zoom: Zoom::try_from(90).unwrap(),
             start: StartPreferences {
                 session: FirstSession::None,
+                model: Model::Largest,
+                told: Told::Nothing,
                 command: "npm run dev".to_owned(),
             },
         }
@@ -370,7 +413,7 @@ mod tests {
             "version = 2\n\n[display]\nchanged_in = \"last-month\"\nunread_counts = \"here\"\nshow = \"with-pull-request\"\n\n\
              [change]\nfile_tree = \"hidden\"\nfiles = \"all-files\"\nzoom = 125\n\n\
              [terminal]\nzoom = 90\n\n\
-             [start]\nfirst_session = \"none\"\ncommand = \"npm run dev\"\n"
+             [start]\nfirst_session = \"none\"\nmodel = \"largest\"\nfirst_message = \"nothing\"\ncommand = \"npm run dev\"\n"
         );
         assert_eq!(Settings::read(&text).unwrap(), settings);
     }
@@ -414,6 +457,19 @@ mod tests {
         let mut without_counts = here_with_pull_requests();
         without_counts.display.unread_counts = UnreadCounts::default();
         assert_eq!(with("\"here\"", "\"somewhere\""), without_counts);
+
+        let mut without_session = here_with_pull_requests();
+        without_session.start.session = FirstSession::default();
+        assert_eq!(with("\"none\"", "\"codex\""), without_session);
+        let mut without_model = here_with_pull_requests();
+        without_model.start.model = Model::default();
+        assert_eq!(with("\"largest\"", "\"huge\""), without_model);
+        let mut without_message = here_with_pull_requests();
+        without_message.start.told = Told::default();
+        assert_eq!(with("\"nothing\"", "\"all\""), without_message);
+        let mut without_command = here_with_pull_requests();
+        without_command.start.command = String::new();
+        assert_eq!(with("\"npm run dev\"", "3"), without_command);
 
         let mut without_display = here_with_pull_requests();
         without_display.display = DisplayOptions::default();

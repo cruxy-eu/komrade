@@ -878,9 +878,10 @@ fn the_plus_has_what_can_be_opened_with_how_it_stands_and_a_search_finds_it() {
         .map(|it| (it.title.as_str(), it.right.as_str()))
         .collect();
     assert_eq!(lines[0], ("gadgets/operations", "works"));
-    assert_eq!(lines[1], ("Plain shell", ""));
-    assert_eq!(lines[2].0, "Changes");
-    assert!(lines[2].1.ends_with(" files"), "{lines:?}");
+    assert_eq!(lines[1], ("Claude", ""));
+    assert_eq!(lines[2], ("Plain shell", ""));
+    assert_eq!(lines[3].0, "Changes");
+    assert!(lines[3].1.ends_with(" files"), "{lines:?}");
     let last = lines.len() - 1;
     press(&mut hq, "up");
     assert_eq!(palette(&hq).at, Some(last), "around the ends");
@@ -888,7 +889,7 @@ fn the_plus_has_what_can_be_opened_with_how_it_stands_and_a_search_finds_it() {
     typed(&mut hq, "new shell");
     assert_eq!(under(&hq, "New session"), ["Plain shell"]);
     let effects = press(&mut hq, "enter");
-    let [Effect::StartShell(start)] = effects.as_slice() else {
+    let [Effect::StartInTabs(start)] = effects.as_slice() else {
         panic!("a shell is started, and nothing else: {effects:?}");
     };
     assert!(start.directory.starts_with("/work/"), "{start:?}");
@@ -956,17 +957,29 @@ fn with_the_new_workspace(session: &SessionId) -> komrade_hq_inbox::InboxMessage
 #[test]
 fn the_first_session_of_a_new_workspace_is_in_front_with_the_keys_once_the_list_has_it() {
     let session = SessionId::from("b2c3d4e5");
-    for closed_before in [false, true] {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Meanwhile {
+        Waits,
+        ClosesTheDialog,
+        TypesInAnother,
+    }
+    for meanwhile in [
+        Meanwhile::Waits,
+        Meanwhile::ClosesTheDialog,
+        Meanwhile::TypesInAnother,
+    ] {
         let mut hq = over_the_fixtures();
         let made_up = fixtures::MadeUp::default();
-        let effects = press(&mut hq, "n");
+        // From the session in front, so that the keys are there again once the dialog closes.
+        press(&mut hq, "t");
+        let effects = press(&mut hq, "cmd-n");
         answered(&mut hq, effects, &made_up);
         type_a_name(&mut hq, "login", &made_up);
         let effects = press(&mut hq, "cmd-enter");
         let [Effect::StartWorkspace { question, .. }] = effects.as_slice() else {
             panic!("a workspace is made: {effects:?}");
         };
-        if closed_before {
+        if meanwhile == Meanwhile::ClosesTheDialog {
             press(&mut hq, "escape");
         }
         let before = open(&hq);
@@ -978,11 +991,16 @@ fn the_first_session_of_a_new_workspace_is_in_front_with_the_keys_once_the_list_
         let made = Input::WorkStarted { question, outcome };
         assert_eq!(hq.handle(made, morning()), []);
         assert_eq!(open(&hq), before);
+        if meanwhile == Meanwhile::TypesInAnother {
+            assert_eq!(hq.focus(), Focus::Session);
+            typed_to(&mut hq, "y");
+        }
+        let focus = hq.focus();
 
         hq.handle(Input::Review(with_the_new_workspace(&session)), morning());
-        if closed_before {
-            assert_eq!(open(&hq), before, "I went on with something else");
-            assert_eq!(hq.focus(), Focus::Commands);
+        if meanwhile != Meanwhile::Waits {
+            assert_eq!(open(&hq), before, "{meanwhile:?}");
+            assert_eq!(hq.focus(), focus, "{meanwhile:?}");
         } else {
             assert_eq!(open(&hq), RowId::new("worktree:/work/gadgets/login"));
             let tab = Tab::Session(session.clone());

@@ -2,12 +2,12 @@
 
 use komrade_hq_start::fixtures::{self, Creating};
 use komrade_hq_start::{
-    BaseView, ButtonView, Field, FirstSession, FormView, MenuOf, NoAnswer, Outcome, Places,
-    ProjectPlace, Question, SessionRuns, StartCommand, StartEvent, StartInput, StartState,
-    StartView, Symbol, repeats,
+    BaseView, BesideView, ButtonView, Field, FirstSession, FormView, MenuOf, Model, NoAnswer,
+    Outcome, Places, ProjectPlace, Question, SessionRuns, SessionsView, Setting, StartCommand,
+    StartEvent, StartInput, StartState, StartView, Symbol, repeats,
 };
 use komrade_kernel::{BranchName, FolderName, ProjectName, SessionId, WorkspaceAddress};
-use komrade_sessions_api::CommandLine;
+use komrade_sessions_api::{AgentCli, AgentToStart, CommandLine, FirstMessage, ModelName};
 use komrade_workspaces_api::{AskForge, Proposal, ProposeWorkspace, StartOn, StartWorkspace};
 
 fn project(name: &str) -> ProjectName {
@@ -20,6 +20,15 @@ fn folder(name: &str) -> FolderName {
 
 fn branch(name: &str) -> BranchName {
     BranchName::new(name).unwrap()
+}
+
+/// Claude, as it is asked for.
+fn claude(model: Option<&str>, message: Option<&str>) -> AgentToStart {
+    AgentToStart {
+        cli: AgentCli::Claude,
+        model: model.map(|it| ModelName::new(it).unwrap()),
+        message: message.map(|it| FirstMessage::new(it).unwrap()),
+    }
 }
 
 fn address(workspace: &str) -> WorkspaceAddress {
@@ -124,13 +133,42 @@ impl Window {
         self.take(StartInput::Ended { question, outcome });
     }
 
-    fn choose_session(&mut self, label: &str) {
-        self.run(StartCommand::ToggleMenu {
-            of: MenuOf::Session,
+    fn choose_session(&mut self, session: FirstSession) {
+        self.run(StartCommand::ChooseSession { session });
+        self.press("enter");
+    }
+
+    fn type_a_command(&mut self, text: &str) {
+        let text = text.to_owned();
+        self.run(StartCommand::TypeCommand { text });
+    }
+
+    /// The agent of the workspace that is created now.
+    fn create_with_an_agent(&mut self) -> AgentToStart {
+        match self.create() {
+            (.., Some(SessionRuns::Agent { agent })) => agent,
+            (.., other) => panic!("an agent starts, and not {other:?}"),
+        }
+    }
+
+    fn sessions(&self) -> &SessionsView {
+        let sessions = self.form().sessions.as_ref();
+        sessions.expect("the list of the sessions is open")
+    }
+
+    /// The settings of the agent in the open list: `[x]` is chosen, and `>` where the keys are.
+    fn settings(&self) -> Vec<String> {
+        let BesideView::Agent(settings) = &self.sessions().beside else {
+            panic!("an agent is chosen");
+        };
+        let said = settings.iter().map(|(_, line)| {
+            let at = if line.is_at { "> " } else { "" };
+            match line.is_chosen {
+                true => format!("{at}[{}]", line.label),
+                false => format!("{at}{}", line.label),
+            }
         });
-        let at = self.lines().iter().position(|it| *it == label);
-        let at = at.expect("it is offered");
-        self.run(StartCommand::ChooseLine { at });
+        said.collect()
     }
 
     /// Opens the list of the projects, with `query` in its search.
@@ -210,7 +248,8 @@ fn it_sends_the_name_and_the_branch_that_i_saw_and_sends_them_once() {
         Some(StartOn::New(branch("partition-metrics")))
     );
     assert_eq!(start.base, Some(branch("release/0.19")));
-    assert_eq!(session, Some(SessionRuns::Shell));
+    let agent = claude(None, Some("Partition metrics"));
+    assert_eq!(session, Some(SessionRuns::Agent { agent }));
     assert_eq!(window.form().button, ButtonView::Running("Creating…"));
 
     window.press("cmd-enter");
@@ -623,12 +662,14 @@ fn a_create_before_the_proposal_is_done_when_that_is_what_i_typed() {
     let new = StartOn::New(branch("login"));
     let there = StartOn::Existing(branch("feat/live-tail"));
     for (text, on) in [("login", new), ("feat/live-tail", there)] {
-        let (start, events) = created_early(text, |_| {});
+        let press_again = |start: &mut StartState| assert_eq!(create(start), []);
+        let (mut start, events) = created_early(text, press_again);
         let [StartEvent::WorkspaceAsked { start: made, .. }] = events.as_slice() else {
             panic!("`{text}` is made: {events:?}");
         };
         assert_eq!(made.branch, Some(on));
         assert_eq!(form(&start).button, ButtonView::Running("Creating…"));
+        assert_eq!(create(&mut start), [], "one is being made");
     }
 
     // One that is there already is only shown.
@@ -1240,22 +1281,21 @@ fn it_names_no_repository_when_it_asks_what_would_be_made() {
 fn the_next_dialog_starts_with_the_session_and_the_command_of_the_last_one() {
     let mut window = Window::in_0_19();
     window.type_in(Field::StartFrom, "login");
-    window.choose_session("Command");
-    assert_eq!(window.form().field, Field::Command);
+    window.choose_session(FirstSession::Shell);
+    window.type_a_command("npm run dev\nrm notes");
     window.said();
-    window.press("cmd-enter");
-    assert_eq!(window.said(), [], "it is not said which command");
-    let problem = window.form().problem.as_deref();
-    assert!(problem.is_some_and(|it| it.contains("no command yet")));
-
-    window.type_in(Field::Command, "npm run dev\nrm notes");
     window.press("cmd-enter");
     assert_eq!(window.said(), [], "it is more than one line");
     let problem = window.form().problem.as_deref();
     assert!(problem.is_some_and(|it| it.contains("one line")));
+    let BesideView::Command(command) = &window.sessions().beside else {
+        panic!("a shell is chosen");
+    };
+    assert!(command.has_the_keys, "I am where I can change it");
 
-    window.type_in(Field::Command, " npm run dev ");
+    window.type_a_command(" npm run dev ");
     assert_eq!(window.form().problem, None);
+    assert_eq!(window.form().session.hint, "runs npm run dev");
     window.press("cmd-enter");
     let said = window.said();
     assert_eq!(said.first(), Some(&StartEvent::PreferencesChanged));
@@ -1275,18 +1315,132 @@ fn the_next_dialog_starts_with_the_session_and_the_command_of_the_last_one() {
     window.press("escape");
 
     window.open(Some("gadgets"), &[]);
-    window.choose_session("No session");
-    assert_eq!(window.form().command, None);
+    window.choose_session(FirstSession::None);
     window.type_in(Field::StartFrom, "signup");
     let (.., session) = window.create();
     assert_eq!(session, None);
     window.press("escape");
-    assert_eq!(window.start.preferences().session, FirstSession::None);
+    let preferences = window.start.preferences();
+    assert_eq!(preferences.session, FirstSession::None);
+    assert_eq!(preferences.command, "npm run dev", "it is the last one");
 
     window.open(Some("gadgets"), &[]);
-    window.choose_session("Command");
-    let command = window.form().command.as_ref().expect("its field");
-    assert_eq!(command.command, "npm run dev", "the last one is filled in");
+    window.choose_session(FirstSession::Shell);
+    window.type_a_command(" ");
+    window.type_in(Field::StartFrom, "signin");
+    let (.., session) = window.create();
+    assert_eq!(session, Some(SessionRuns::Shell));
+    assert_eq!(window.start.preferences().command, "");
+}
+
+#[test]
+fn claude_is_told_what_the_workspace_starts_from_unless_that_is_only_a_name() {
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "widgets#34");
+    let hint = &window.form().session.hint;
+    assert_eq!(hint, "gets the title of the pull request");
+    let told = "example.com/acme/widgets#34: fix(client): retry after a timeout";
+    assert_eq!(
+        window.create_with_an_agent(),
+        claude(None, Some(told)),
+        "as `komrade workspace start` tells it"
+    );
+
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, " Partition metrics ");
+    assert_eq!(window.form().session.hint, "gets your words");
+    let words = claude(None, Some("Partition metrics"));
+    assert_eq!(window.create_with_an_agent(), words);
+
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "login");
+    assert_eq!(window.form().session.hint, "");
+    assert_eq!(window.create_with_an_agent(), claude(None, None));
+}
+
+#[test]
+fn how_claude_starts_is_chosen_with_the_keys_and_kept_for_the_next_dialog() {
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "Partition metrics");
+    assert_eq!(window.start.command_for("right"), None, "the field has it");
+    window.press("tab");
+    window.press("enter");
+    let names = window.sessions().sessions.iter();
+    let names: Vec<&str> = names.map(|(_, it)| it.label.as_str()).collect();
+    assert_eq!(names, ["Claude", "Plain shell", "No session"]);
+
+    window.press("right");
+    window.press("down");
+    window.press("enter");
+    let of_the_model = ["Its default", "> [Largest]", "Fastest"];
+    let of_the_message = ["[What it starts from]", "Nothing"];
+    assert_eq!(
+        window.settings(),
+        [&of_the_model[..], &of_the_message[..]].concat()
+    );
+    window.press("up");
+    window.press("up");
+    window.press("enter");
+    assert_eq!(
+        window.settings()[3..],
+        ["What it starts from", "> [Nothing]"]
+    );
+    window.press("left");
+    window.press("enter");
+    assert_eq!(window.form().sessions, None);
+    assert_eq!(window.form().field, Field::Session);
+    assert_eq!(window.form().session.hint, "largest model");
+
+    let agent = window.create_with_an_agent();
+    assert_eq!(agent, claude(Some("opus"), None));
+    window.press("escape");
+
+    window.open(Some("gadgets"), &[]);
+    window.type_in(Field::StartFrom, "Log me out");
+    window.run(StartCommand::Set(Setting::Model(Model::Fastest)));
+    let agent = window.create_with_an_agent();
+    assert_eq!(agent, claude(Some("haiku"), None), "nothing is told again");
+}
+
+#[test]
+fn up_and_down_choose_who_starts_and_the_command_keeps_the_keys_that_move_in_it() {
+    let mut window = Window::in_0_19();
+    window.press("tab");
+    window.press("enter");
+    window.press("up");
+    assert_eq!(window.form().session.label, "No session", "it goes round");
+    window.press("right");
+    let beside = BesideView::Nothing("Only the workspace is made.");
+    assert_eq!(window.sessions().beside, beside);
+
+    window.press("up");
+    window.press("right");
+    assert_eq!(window.start.command_for("left"), None, "it moves the caret");
+    window.press("down");
+    assert_eq!(window.form().session.label, "No session");
+    window.press("escape");
+    assert_eq!(window.form().sessions, None);
+    assert!(window.start.view().is_some(), "only the list is closed");
+}
+
+#[test]
+fn a_workspace_whose_agent_did_not_start_says_why_and_how_i_start_it_there() {
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "login");
+    let (question, start, session) = window.create();
+    let outcome = Creating::AgentNotStarted.outcome(&start, session.as_ref());
+    window.end(question, outcome.expect("it is answered"));
+    let half_way = window.form().half_way.as_ref().expect("what is there");
+    assert_eq!(
+        half_way.title,
+        "platform/0.19/login is made, and Claude did not start"
+    );
+    assert!(half_way.reason.contains("is not on the PATH"));
+    assert_eq!(
+        half_way.go_on,
+        "Start it with `komrade agent claude \"<what it is to do>\"` in its terminal."
+    );
+    assert_eq!(half_way.second_button, None, "it has its session");
 }
 
 #[test]
@@ -1359,8 +1513,8 @@ fn everything_made_closes_the_dialog_and_goes_to_the_workspace() {
 fn a_session_that_did_not_start_is_started_again_and_the_workspace_is_not_made_twice() {
     let mut window = Window::in_0_19();
     window.type_in(Field::StartFrom, "login");
-    window.choose_session("Command");
-    window.type_in(Field::Command, "npm run dev");
+    window.choose_session(FirstSession::Shell);
+    window.type_a_command("npm run dev");
     let (question, start, session) = window.create();
     let outcome = Creating::SessionNotStarted.outcome(&start, session.as_ref());
     window.end(question, outcome.expect("it is answered"));
@@ -1422,14 +1576,24 @@ fn after_any_other_failure_half_way_the_button_goes_to_the_workspace() {
     ]
     .map(|outcome| (outcome, None))
     .into_iter()
-    .chain([(
-        Outcome::CommandNotStarted {
-            workspace: workspace(),
-            session: session(),
-            reason: reason(),
-        },
-        Some(session()),
-    )]) {
+    .chain([
+        (
+            Outcome::CommandNotStarted {
+                workspace: workspace(),
+                session: session(),
+                reason: reason(),
+            },
+            Some(session()),
+        ),
+        (
+            Outcome::AgentNotStarted {
+                workspace: workspace(),
+                session: session(),
+                reason: reason(),
+            },
+            Some(session()),
+        ),
+    ]) {
         let (mut window, question) = making("login");
         window.end(question, outcome.clone());
         assert_eq!(window.form().button, ButtonView::On("Open workspace"));

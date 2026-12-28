@@ -16,6 +16,7 @@ io_features = ["ui"]
 ui = ["dep:chrono", "dep:gpui", "dep:gpui-component", "dep:komrade_hq_theme"]
 
 [dependencies]
+komrade_agents.workspace = true
 komrade_fleet_api.workspace = true
 komrade_hq_shell.workspace = true
 komrade_kernel.workspace = true

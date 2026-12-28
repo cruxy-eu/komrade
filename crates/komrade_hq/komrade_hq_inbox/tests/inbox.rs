@@ -3672,6 +3672,19 @@ fn a_workspace_that_is_made_is_selected_once_the_inbox_has_it_unless_i_went_else
     inbox.handle(with_the_made(SECOND_REVISION), morning());
     assert_eq!(selected(inbox.view()), Some("two"));
 
+    let query = "o".to_owned();
+    let search = InboxInput::Command(InboxCommand::Search { query });
+    for types in [InboxInput::TypedInASession, search] {
+        let mut inbox = holding(vec![group(PROJECT_GROUP, "platform", rows())]);
+        command(&mut inbox, select("one"));
+        inbox.handle(made("platform/0.19/login"), morning());
+        assert!(inbox.is_to_select());
+        inbox.handle(types.clone(), morning());
+        assert!(!inbox.is_to_select());
+        inbox.handle(with_the_made(SECOND_REVISION), morning());
+        assert_eq!(selected(inbox.view()), Some("one"), "{types:?}");
+    }
+
     command(&mut inbox, toggle_in(PROJECT_GROUP, &["0.19"]));
     inbox.handle(made("platform/0.19/login"), morning());
     assert_eq!(

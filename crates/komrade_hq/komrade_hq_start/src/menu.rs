@@ -6,7 +6,7 @@ use komrade_hq_shell::by_path;
 use komrade_kernel::{BranchName, FolderName};
 
 use crate::places::{self, Places, ProjectPlace, WorkPlace};
-use crate::preferences::FirstSession;
+use crate::sessions::InSessions;
 use crate::state::{BaseChoice, Form};
 use crate::view::{MenuLine, MenuView, Symbol};
 use crate::words;
@@ -20,13 +20,28 @@ pub enum MenuOf {
     /// The projects, each with its folders.
     Project,
     Base,
+    /// Who starts first, and with what.
     Session,
+}
+
+/// Which list with a search is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListOf {
+    Project,
+    Base,
+}
+
+/// What is open over the dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Menu {
+    List(List),
+    Sessions(InSessions),
 }
 
 /// A list that is open: what I typed in its search, and the line I am at.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Menu {
-    pub(crate) of: MenuOf,
+pub(crate) struct List {
+    pub(crate) of: ListOf,
     pub(crate) query: String,
     pub(crate) at: usize,
 }
@@ -36,7 +51,6 @@ pub(crate) struct Menu {
 pub(crate) enum Choice {
     Place(WorkPlace),
     Base(BaseChoice),
-    Session(FirstSession),
 }
 
 /// One line of an open list.
@@ -46,7 +60,7 @@ pub(crate) struct Line {
 }
 
 /// The lines of `menu` over `form`, and what is said under them.
-pub(crate) fn lines(menu: &Menu, form: &Form, places: &Places) -> (Vec<Line>, Option<String>) {
+pub(crate) fn lines(menu: &List, form: &Form, places: &Places) -> (Vec<Line>, Option<String>) {
     let words: Vec<String> = menu
         .query
         .split_whitespace()
@@ -58,7 +72,7 @@ pub(crate) fn lines(menu: &Menu, form: &Form, places: &Places) -> (Vec<Line>, Op
     };
     let mut note = None;
     let lines = match menu.of {
-        MenuOf::Project => {
+        ListOf::Project => {
             let mut lines = projects(form, places, is_found);
             match new_folder(&menu.query, form, places) {
                 Some(Ok(place)) => lines.push(Line {
@@ -74,7 +88,7 @@ pub(crate) fn lines(menu: &Menu, form: &Form, places: &Places) -> (Vec<Line>, Op
             }
             lines
         }
-        MenuOf::Base => {
+        ListOf::Base => {
             if form.branches.is_none() {
                 note = Some(words::NO_BRANCHES_YET.to_owned());
             }
@@ -85,17 +99,6 @@ pub(crate) fn lines(menu: &Menu, form: &Form, places: &Places) -> (Vec<Line>, Op
             }
             lines
         }
-        MenuOf::Session => FirstSession::ALL
-            .into_iter()
-            .map(|session| Line {
-                shown: MenuLine {
-                    symbol: Some(Symbol::of(session)),
-                    is_chosen: form.session == session,
-                    ..MenuLine::of(words::session(session).to_owned())
-                },
-                choice: Choice::Session(session),
-            })
-            .collect(),
     };
     if lines.is_empty() && note.is_none() {
         note = Some(words::NOTHING_FOUND.to_owned());
@@ -220,7 +223,7 @@ fn bases(form: &Form, is_found: impl Fn(&str) -> bool) -> Vec<Line> {
 }
 
 /// What the window shows of `menu`.
-pub(crate) fn view(menu: &Menu, form: &Form, places: &Places) -> MenuView {
+pub(crate) fn view(menu: &List, form: &Form, places: &Places) -> MenuView {
     let (lines, note) = lines(menu, form, places);
     MenuView {
         of: menu.of,

@@ -21,7 +21,7 @@ use komrade_hq::hq::{Command, Effect, Hq, Input, View};
 use komrade_hq_change::{ChangeView, FetchFailure};
 use komrade_hq_inbox::InboxCommand;
 use komrade_hq_shell::{
-    Connection, Focus, Refusal, ShellCommand, Tab, TabCommand, Toast, ToastTone,
+    Connection, Focus, NewSession, Refusal, ShellCommand, Tab, TabCommand, Toast, ToastTone,
 };
 use komrade_hq_start::{ButtonView, Field, FormView, StartCommand, StartView};
 use komrade_hq_terminal::{End, Stand, TerminalCommand, TerminalInput};
@@ -35,8 +35,9 @@ use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, 
 use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows, MemoryStores};
 use komrade_review_server::{ReviewContext, ReviewServer, Titled};
 use komrade_sessions_client::{
-    EndSession, EndSessionError, OpenTerminal, OpenTerminalError, Opened, SessionId, Sizing,
-    StartSession, TerminalEnd, TerminalOf, TerminalSize, TerminalView,
+    AgentCli, AgentToStart, EndSession, EndSessionError, OpenTerminal, OpenTerminalError, Opened,
+    SessionId, Sizing, StartSession, StartSessionWithAgent, TerminalEnd, TerminalOf, TerminalSize,
+    TerminalView,
 };
 use komrade_sessions_server::{AttachedTerminal, SessionsContext, SessionsServer};
 use komrade_workspaces_api::{
@@ -567,6 +568,7 @@ enum Did {
     LetGo,
     Started,
     AskedToStart(StartSession),
+    AskedToStartAgent(StartSessionWithAgent),
     AskedToEnd(SessionId),
 }
 
@@ -720,6 +722,26 @@ impl SessionsContext for Opening {
         Err(komrade_sessions_client::StartSessionError::NotStarted {
             reason: "these sessions are only opened".to_owned(),
         })
+    }
+
+    /// The session starts, and its agent never does.
+    async fn start_with_agent(
+        &self,
+        start: StartSessionWithAgent,
+    ) -> Result<komrade_sessions_client::Session, komrade_sessions_client::StartSessionError> {
+        self.session.tell(Did::AskedToStartAgent(start));
+        let Some(rows) = &self.rows else {
+            return Err(komrade_sessions_client::StartSessionError::NotStarted {
+                reason: "these sessions are only opened".to_owned(),
+            });
+        };
+        rows.state(stated_with(&["a1b2c3d4", ANOTHER], 1));
+        Err(
+            komrade_sessions_client::StartSessionError::AgentNotStarted {
+                id: SessionId::from(ANOTHER),
+                reason: "`claude` is not on the PATH".to_owned(),
+            },
+        )
     }
 
     async fn rename(
@@ -937,7 +959,10 @@ async fn a_shell_starts_in_front_and_a_session_that_does_not_end_comes_back_with
         app.take(Input::Command(Command::Shell(command)), nine());
     };
 
-    run(&mut app, ShellCommand::Tabs(TabCommand::StartShell));
+    run(
+        &mut app,
+        ShellCommand::Tabs(TabCommand::Start(NewSession::Shell)),
+    );
     app.until(is_in_front(ANOTHER)).await;
     assert_eq!(app.hq.focus(), Focus::Session);
     let start = StartSession {
@@ -976,6 +1001,38 @@ async fn a_shell_starts_in_front_and_a_session_that_does_not_end_comes_back_with
         toast.reason
     );
     assert!(is_in_front("a1b2c3d4")(&view), "it is the only one");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn an_agent_that_does_not_start_leaves_its_session_in_front_with_why_in_a_toast() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let (opened, _asked) = tokio::sync::mpsc::unbounded_channel();
+    let (session, mut did) = Echoing::start();
+    let server = serve_a_session(&socket, FIRST_RUN, session, opened);
+    let mut app = App::open(&socket);
+    app.until(|view| view.tabs.front().is_some()).await;
+
+    let start = ShellCommand::Tabs(TabCommand::Start(NewSession::Claude));
+    app.take(Input::Command(Command::Shell(start)), nine());
+    let another = Tab::Session(SessionId::from(ANOTHER));
+    let is_said = |view: &View| view.tabs.front() == Some(&another) && !view.toasts.is_empty();
+    let view = app.until(is_said).await;
+    let toast = &view.toasts[0].toast;
+    assert!(toast.title.starts_with("Claude did not start in "));
+    assert!(toast.reason.starts_with("`claude` is not on the PATH. "));
+    let start = StartSessionWithAgent {
+        directory: "/work/one".into(),
+        place: None,
+        name: None,
+        agent: AgentToStart {
+            cli: AgentCli::Claude,
+            model: None,
+            message: None,
+        },
+    };
+    assert_eq!(next(&mut did).await, Did::AskedToStartAgent(start));
     server.stop().await;
 }
 

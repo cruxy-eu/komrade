@@ -22,6 +22,12 @@ pub const KEYS: [Binding<StartCommand>; 7] = [
     key("shift-tab", StartCommand::PreviousField),
 ];
 
+/// The keys that go from one side of the list of the sessions to the other. In a field they move the caret.
+pub const SIDE_KEYS: [Binding<StartCommand>; 2] = [
+    key("right", StartCommand::GoToSettings),
+    key("left", StartCommand::GoToSessions),
+];
+
 /// Whether `command` goes on while I hold its key: only one that goes one further does.
 pub fn repeats(command: &StartCommand) -> bool {
     matches!(command, StartCommand::Next | StartCommand::Previous)

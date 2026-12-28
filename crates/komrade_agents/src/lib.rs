@@ -3,6 +3,8 @@
 //! | Type | Is |
 //! |---|---|
 //! | [`AgentCli`] | An agent CLI, with its [program](AgentCli::program), its [arguments](AgentCli::arguments) and the [files](AgentCli::plugin) that hand it komrade's hooks. |
+//! | [`ModelSize`] | The largest or the fastest model of an agent CLI, for [`AgentCli::model`]. |
+//! | [`first_message`] | What an agent is told first about the work that a workspace is for, which may be a [`ForgeItem`]. |
 //! | [`AgentState`], [`BlockedOn`] | What an agent does: the states and the kinds of the Program Status Protocol. |
 //! | [`ConversationId`] | What an agent CLI calls one of its conversations. [`AgentCli::read_conversation`] reads it, and [`AgentCli::resume`] goes on with it. |
 //! | [`AgentEvent`] | What happened to an agent. [`AgentCli::read_hook`] reads one from what a hook is told. |
@@ -25,16 +27,25 @@
 
 mod claude;
 mod conversation;
+mod first_message;
 
 use std::path::Path;
 
 pub use conversation::{ConversationId, ConversationIdError};
+pub use first_message::{ForgeItem, first_message};
 
 /// An agent CLI that komrade starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentCli {
     /// Claude Code.
     Claude,
+}
+
+/// Which of the models of an agent CLI, when that is not the one that it takes by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelSize {
+    Largest,
+    Fastest,
 }
 
 /// What an agent does. These are the states of the Program Status Protocol, OSC 7501.
@@ -111,6 +122,19 @@ impl AgentCli {
         match self {
             Self::Claude => "claude",
         }
+    }
+
+    /// What it calls its model of this size. The name stays while the model behind it is replaced by a newer one.
+    pub const fn model(self, size: ModelSize) -> &'static str {
+        match self {
+            Self::Claude => claude::model(size),
+        }
+    }
+
+    /// How I get it into the terminal of a session that is there without it, as a sentence.
+    pub fn by_hand(self) -> String {
+        let cli = self.name();
+        format!("Start it with `komrade agent {cli} \"<what it is to do>\"` in its terminal.")
     }
 
     /// The files of its plugin, the same for every session. Its hooks run the program that `KOMRADE_BIN` names.

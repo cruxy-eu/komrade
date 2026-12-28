@@ -6539,6 +6539,7 @@ name = "komrade_hq_shell"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "komrade_agents",
  "komrade_kernel",
  "thiserror 2.0.17",
 ]
@@ -6550,6 +6551,7 @@ dependencies = [
  "chrono",
  "gpui-component",
  "gpui-pre",
+ "komrade_agents",
  "komrade_fleet_api",
  "komrade_hq_shell",
  "komrade_hq_theme",

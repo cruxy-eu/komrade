@@ -3,9 +3,10 @@
 use komrade_hq_shell::Timestamp;
 use komrade_workspaces_api::{ForgeItem, ItemKind, Proposal, StartWorkspaceError};
 
-use crate::menu::{self, MenuOf};
+use crate::menu::{self, ListOf, Menu};
 use crate::places::Places;
-use crate::preferences::FirstSession;
+use crate::preferences::{FirstSession, Setting};
+use crate::sessions::{self, StartsFrom};
 use crate::state::{Dialog, Field, Form, NoAnswer, Outcome, Stage};
 use crate::words;
 
@@ -43,9 +44,8 @@ pub struct FormView {
     pub results: ResultsView,
     /// What will be made, or none while nothing is chosen.
     pub makes: Option<MadeView>,
+    /// Who starts first, and with what.
     pub session: MenuLine,
-    /// What the first session runs, when that is a command.
-    pub command: Option<CommandView>,
     pub advanced: Option<AdvancedView>,
     /// Why nothing was made.
     pub problem: Option<String>,
@@ -55,13 +55,34 @@ pub struct FormView {
     /// Where the keys are, while no list is open.
     pub field: Field,
     pub menu: Option<MenuView>,
+    /// The list of who starts first, while that is open.
+    pub sessions: Option<SessionsView>,
+}
+
+/// The list of who starts first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionsView {
+    pub sessions: Vec<(FirstSession, MenuLine)>,
+    /// What the one that is chosen starts with.
+    pub beside: BesideView,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BesideView {
+    Agent(Vec<(Setting, MenuLine)>),
+    Command(CommandView),
+    /// Nobody starts, which this says.
+    Nothing(&'static str),
+}
+
+/// What a plain shell runs first.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandView {
+    pub caption: &'static str,
     pub command: String,
     /// What it is, while it is empty.
     pub takes: &'static str,
+    pub has_the_keys: bool,
 }
 
 /// The branch that a new one starts from.
@@ -134,7 +155,7 @@ pub struct AdvancedView {
 pub struct HalfWayView {
     pub title: String,
     pub reason: String,
-    pub go_on: &'static str,
+    pub go_on: String,
     /// Whether the button does something else than going to the workspace, which a second one then does.
     pub second_button: Option<&'static str>,
 }
@@ -152,7 +173,7 @@ pub enum ButtonView {
 /// A list that is open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuView {
-    pub of: MenuOf,
+    pub of: ListOf,
     /// What its search says while it is empty.
     pub asks: &'static str,
     pub query: String,
@@ -199,17 +220,9 @@ pub enum Symbol {
     Issue,
     /// Something that is not there, or not known.
     Alert,
+    Claude,
     Shell,
     Nothing,
-}
-
-impl Symbol {
-    pub(crate) fn of(session: FirstSession) -> Self {
-        match session {
-            FirstSession::Shell | FirstSession::Command => Self::Shell,
-            FirstSession::None => Self::Nothing,
-        }
-    }
 }
 
 pub(crate) fn of(dialog: &Dialog, places: Option<&Places>) -> StartView {
@@ -227,11 +240,7 @@ pub(crate) fn of(dialog: &Dialog, places: Option<&Places>) -> StartView {
         };
     };
     let empty = Places::default();
-    let session = MenuLine {
-        symbol: Some(Symbol::of(form.session)),
-        hint: words::session_does(form.session).to_owned(),
-        ..MenuLine::of(words::session(form.session).to_owned())
-    };
+    let from = StartsFrom::of(&form.input, dialog.chosen_item());
     let results = results(dialog, form);
     // It is said once, when it is also why there are no results.
     let no_branches = dialog.no_branches.as_ref().map(|it| it.reason().to_owned());
@@ -247,11 +256,7 @@ pub(crate) fn of(dialog: &Dialog, places: Option<&Places>) -> StartView {
         takes: words::TAKES,
         results,
         makes: dialog.current_one().and_then(makes),
-        session,
-        command: (form.session == FirstSession::Command).then(|| CommandView {
-            command: form.command.clone(),
-            takes: words::A_COMMAND,
-        }),
+        session: sessions::chosen(form, from),
         advanced: dialog.shows_advanced.then(|| advanced(dialog, form)),
         problem,
         half_way: match &dialog.stage {
@@ -260,10 +265,14 @@ pub(crate) fn of(dialog: &Dialog, places: Option<&Places>) -> StartView {
         },
         button: button(dialog),
         field: dialog.field,
-        menu: dialog
-            .menu
-            .as_ref()
-            .map(|it| menu::view(it, form, places.unwrap_or(&empty))),
+        menu: match &dialog.menu {
+            Some(Menu::List(list)) => Some(menu::view(list, form, places.unwrap_or(&empty))),
+            Some(Menu::Sessions(_)) | None => None,
+        },
+        sessions: match dialog.menu {
+            Some(Menu::Sessions(at)) => Some(sessions::view(at, form, from)),
+            Some(Menu::List(_)) | None => None,
+        },
     }))
 }
 

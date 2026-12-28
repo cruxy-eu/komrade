@@ -52,14 +52,24 @@ pub struct SessionName {
     pub name: String,
 }
 
-/// What names one shell that I asked for, until it is answered.
+/// What names one session that I asked for, until it is answered.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StartId(u64);
 
-/// A plain shell to start in a workspace.
+/// What a session that I start from its workspace runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewSession {
+    /// Claude, in my shell, with the model that it takes by itself. It waits for my prompt.
+    Claude,
+    /// My shell alone.
+    Shell,
+}
+
+/// A session to start in a workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ShellStart {
+pub struct SessionStart {
     pub id: StartId,
+    pub runs: NewSession,
     /// What the workspace is called.
     pub workspace: String,
     pub directory: String,
@@ -72,6 +82,18 @@ pub enum Failure {
     NotDone { reason: String },
     /// No answer came, so it may be done, or be done still.
     NotKnown { reason: String },
+}
+
+/// What came of a session that I started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartAnswer {
+    Started(SessionId),
+    /// The session is there with my shell in it, and its agent did not start.
+    WithoutItsAgent {
+        session: SessionId,
+        reason: String,
+    },
+    Failed(Failure),
 }
 
 /// Something I did with the tabs of the open workspace.
@@ -102,9 +124,10 @@ pub enum TabCommand {
     GoToTheList,
     /// Open the session in front in my terminal, or the first one of the workspace.
     OpenInMyTerminal,
-    /// Start a plain shell in the workspace, unless one that I asked for there is not answered yet. It comes to the front with the keys, unless I went elsewhere meanwhile.
-    StartShell,
-    /// The same, in a new pane at the right of the one I am in. With no tab in that, it comes there.
+    /// Start a session in the workspace, unless one that I asked for there is not answered yet. It comes to the front
+    /// with the keys, unless I went elsewhere or typed in a session meanwhile.
+    Start(NewSession),
+    /// The same with a plain shell, in a new pane at the right of the one I am in. With no tab in that, it comes there.
     StartShellBeside,
 }
 
@@ -149,8 +172,8 @@ pub enum TabsEvent {
     KeysTaken,
     /// I want this session in my terminal.
     TerminalAsked(SessionName),
-    /// I want this shell.
-    ShellAsked(ShellStart),
+    /// I want this session.
+    StartAsked(SessionStart),
     /// I want this session to end, and what runs in it to stop.
     EndAsked(SessionName),
 }
@@ -168,8 +191,8 @@ pub struct TabsView<'a> {
     pub dragged: Option<DraggedTab<'a>>,
     /// The sessions of the workspace that have none, in the order of its card, but for those that I am ending.
     pub without_a_tab: Vec<&'a SessionName>,
-    /// Whether a plain shell can start in the workspace now: not while one that I asked for there is not answered.
-    pub can_start_a_shell: bool,
+    /// Whether a session can start in the workspace now: not while one that I asked for there is not answered.
+    pub can_start_a_session: bool,
 }
 
 impl<'a> TabsView<'a> {
@@ -286,7 +309,7 @@ pub(crate) struct AllTabs {
     /// None once I did something else: what I went to stays in front.
     coming: Option<Coming>,
     last_start: StartId,
-    /// The shells that are not answered yet, by the row of their workspace.
+    /// The sessions that I asked for and that are not answered yet, by the row of their workspace.
     starting: BTreeMap<RowId, Starting>,
     dragged: Option<Dragged>,
 }
@@ -317,7 +340,7 @@ impl Default for AllTabs {
     }
 }
 
-/// A shell that I asked for.
+/// A session that I asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Starting {
     id: StartId,
@@ -433,7 +456,7 @@ impl AllTabs {
         }
     }
 
-    /// I went somewhere else: a session that I started before has a tab, and stays behind.
+    /// I went somewhere else, or typed in the session in front: a session that I started before has a tab, and stays behind.
     pub fn stay_here(&mut self) {
         self.coming = None;
     }
@@ -452,8 +475,8 @@ impl AllTabs {
         (events, keys)
     }
 
-    /// The shell of `start` is `session`, or did not start.
-    pub fn shell_answered(
+    /// What I asked for with `start` is `session`, or did not start.
+    pub fn start_answered(
         &mut self,
         start: StartId,
         session: Option<SessionId>,
@@ -507,7 +530,7 @@ impl AllTabs {
         at.map(|(id, _)| id.clone()).collect()
     }
 
-    fn can_start_a_shell(&self) -> bool {
+    fn can_start_a_session(&self) -> bool {
         self.open.as_ref().is_some_and(|open| {
             open.kind == WorkspaceKind::Workspace
                 && open.directory.is_some()
@@ -522,11 +545,12 @@ impl AllTabs {
         })
     }
 
-    fn start_a_shell(&mut self, to: ComesTo) -> Option<TabsEvent> {
+    fn start(&mut self, runs: NewSession, to: ComesTo) -> Option<TabsEvent> {
         let open = self.open.as_ref()?;
         let id = StartId(self.last_start.0 + 1);
-        let start = ShellStart {
+        let start = SessionStart {
             id,
+            runs,
             workspace: open.name.clone(),
             directory: open.directory.clone()?,
         };
@@ -536,7 +560,7 @@ impl AllTabs {
         self.last_start = id;
         let session = Awaited::Asked(id);
         self.coming = Some(Coming { session, to });
-        Some(TabsEvent::ShellAsked(start))
+        Some(TabsEvent::StartAsked(start))
     }
 
     /// The session `id` of the open workspace, with its name.
@@ -565,12 +589,13 @@ impl AllTabs {
     }
 
     pub fn run(&mut self, command: TabCommand) -> (Vec<TabsEvent>, KeysGo) {
-        let starts = matches!(
-            command,
-            TabCommand::StartShell | TabCommand::StartShellBeside
-        );
+        let starts = match command {
+            TabCommand::Start(runs) => Some(runs),
+            TabCommand::StartShellBeside => Some(NewSession::Shell),
+            _ => None,
+        };
         // The one that I wait for still comes to the front.
-        if starts && !self.can_start_a_shell() {
+        if starts.is_some() && !self.can_start_a_session() {
             return (Vec::new(), KeysGo::Nowhere);
         }
         let has_no_pane_there = self.shown().is_some_and(|(_, panes)| match command {
@@ -589,14 +614,14 @@ impl AllTabs {
             TabCommand::GoTo(tab) => self.is_there(tab),
             _ => false,
         };
-        if starts {
+        if let Some(runs) = starts {
             let beside = self.shown().filter(|(_, panes)| {
                 command == TabCommand::StartShellBeside && panes.front().is_some()
             });
             let to = beside.map_or(ComesTo::ThePaneIAmIn, |(_, panes)| {
                 ComesTo::RightOf(panes.at())
             });
-            events.extend(self.start_a_shell(to));
+            events.extend(self.start(runs, to));
             return (events, KeysGo::Nowhere);
         }
         let (room, new) = (self.room, self.last_pane.next());
@@ -659,7 +684,7 @@ impl AllTabs {
                 return (events, KeysGo::Nowhere);
             }
             TabCommand::GoToTheList => return (events, KeysGo::ToTheList),
-            TabCommand::StartShell | TabCommand::StartShellBeside => {
+            TabCommand::Start(_) | TabCommand::StartShellBeside => {
                 return (events, KeysGo::Nowhere);
             }
         };
@@ -818,7 +843,7 @@ impl AllTabs {
                 lines: Vec::new(),
                 dragged: None,
                 without_a_tab: Vec::new(),
-                can_start_a_shell: false,
+                can_start_a_session: false,
             };
         };
         let laid = panes.laid_out(self.room);
@@ -856,7 +881,7 @@ impl AllTabs {
                     lands_at: panes.lands_at(&it.tab, it.at, &it.tabs, self.room),
                 }),
             without_a_tab: open.sessions.iter().filter(has_no_tab).collect(),
-            can_start_a_shell: self.can_start_a_shell(),
+            can_start_a_session: self.can_start_a_session(),
         }
     }
 }

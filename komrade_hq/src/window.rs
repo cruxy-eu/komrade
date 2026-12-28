@@ -1132,6 +1132,27 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_command_of_a_first_shell_takes_what_i_type_once_i_click_it(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        cx.simulate_keystrokes("n tab enter down");
+        cx.run_until_parked();
+        let field = cx.debug_bounds("the command").expect("a shell has one");
+        click(&mut cx, field.center(), 1);
+        cx.run_until_parked();
+        cx.simulate_input("npm start");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let Some(StartView::Form(form)) = hq.read(cx).hq.view().start else {
+                panic!("the dialog is open");
+            };
+            assert_eq!(form.sessions, None, "the list is closed");
+            assert_eq!(form.session.hint, "runs npm start");
+            assert_eq!(form.input, "");
+        });
+    }
+
+    #[gpui::test]
     fn the_dialog_that_starts_work_has_the_keys_until_it_closes(cx: &mut TestAppContext) {
         let (hq, mut cx) = window(cx);
         cx.simulate_keystrokes("n");
@@ -1464,7 +1485,7 @@ mod tests {
         assert_eq!(cx.debug_bounds("start a shell"), None, "one is on its way");
         let mut starts = Vec::new();
         while let Ok(effect) = asked.try_recv() {
-            if let Effect::StartShell(start) = effect {
+            if let Effect::StartInTabs(start) = effect {
                 starts.push(start);
             }
         }
@@ -1472,8 +1493,8 @@ mod tests {
 
         let session = komrade_kernel::SessionId::from("b2c3d4e5");
         let start = starts.remove(0);
-        let answer = Ok(session.clone());
-        arrives(&mut cx, Input::ShellAnswered { start, answer });
+        let answer = komrade_hq_shell::StartAnswer::Started(session.clone());
+        arrives(&mut cx, Input::StartAnswered { start, answer });
         let InboxMessage::Snapshot(mut snapshot) = fixtures::snapshot() else {
             panic!("the fixtures are a snapshot");
         };
