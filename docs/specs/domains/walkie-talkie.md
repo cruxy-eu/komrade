@@ -102,8 +102,8 @@ Each has one, and an address is what they are called now.
 - **A mailbox belongs to its session, and not to the address of it.**
   A session that is renamed keeps its mail, its safehouses and the questions that wait for it.
   The next session with that name has none of it: it neither checks, lists nor reads what the one before sent or received.
-- **Mail to a former name reaches the session that was renamed**, as long as no other session has that name.
-  The answer to `send` says the address that it has now.
+- **Mail to a name that nobody has now is refused**, also when a session had it and was renamed.
+  Who had a name last is not kept, and another session may have had it since, so the refusal names the sessions that are there.
 - **A mailbox outlives the session it belongs to.**
   What a session that ended did not read stays kept, and I alone see it, with `komrade radio list --address`.
   No session gets it, also not one of the same name.

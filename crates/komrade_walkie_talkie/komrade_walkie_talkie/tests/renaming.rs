@@ -6,8 +6,8 @@ mod common;
 use common::{API, MAIN, Mail, agent, checking, message_id, note, numbers, safehouse_id};
 use komrade_kernel::SessionId;
 use komrade_walkie_talkie::{
-    Actor, FindAddressError, KnownWorkspace, KnownWorkspaces, ListError, Only, ReadError,
-    Reference, Says, SendError, SendMessage,
+    Actor, FindAddressError, KnownWorkspace, KnownWorkspaces, ListError, MailStore, Only,
+    ReadError, Reference, Says, SendError, SendMessage,
 };
 
 /// What the session at `MAIN` is called once it was renamed.
@@ -162,60 +162,62 @@ async fn a_check_of_the_one_before_is_not_repeated_for_the_next() {
     assert_eq!(numbers(&same_request), []);
 }
 
+/// Who had a name last is not kept, so nothing is sent by a name that nobody has now.
 #[tokio::test]
-async fn mail_to_a_former_name_reaches_the_renamed_session_until_another_has_that_name() {
-    let mut mail = Mail::new();
-    mail.send(agent(API), note("1", MAIN, "One")).await.unwrap();
-    rename(&mut mail);
+async fn mail_to_a_name_that_nobody_has_now_reaches_nobody() {
+    for before in [
+        "renamed",
+        "ended",
+        "another one had it since, and got no mail",
+    ] {
+        let mut mail = Mail::new();
+        let first = note("1", "claude@main", "One");
+        let sent = mail.send(agent(API), first.clone()).await;
+        match before {
+            "ended" => end(&mut mail, "claude"),
+            "renamed" => rename(&mut mail),
+            _ => {
+                rename(&mut mail);
+                start_the_next(&mut mail);
+                end(&mut mail, "claude");
+            }
+        }
 
-    let to_the_former = mail
-        .send(agent(API), note("2", "claude@main", "Two"))
-        .await
-        .unwrap();
-    assert_eq!(to_the_former.to.to_string(), WORKER, "the answer says so");
-    let to_itself = mail.send(renamed(), note("1", MAIN, "Three")).await;
-    assert!(matches!(to_itself, Err(SendError::ToYourself { .. })));
-
-    start_the_next(&mut mail);
-    let to_the_next = mail
-        .send(agent(API), note("3", "claude@main", "Four"))
-        .await
-        .unwrap();
-    assert_eq!(to_the_next.to.to_string(), MAIN);
-    let again = mail.send(agent(API), note("2", "claude@main", "Two")).await;
-    assert_eq!(again, Ok(to_the_former), "the first answer stands");
-
-    assert_eq!(
-        numbers(&mail.check(renamed(), checking("a")).await.unwrap()),
-        [1, 2]
-    );
-    assert_eq!(
-        numbers(&mail.check(next(), checking("a")).await.unwrap()),
-        [3]
-    );
+        let refused = mail.send(agent(API), note("2", "claude@main", "Two"));
+        let refused = refused.await;
+        assert!(
+            matches!(
+                refused,
+                Err(SendError::Address {
+                    error: FindAddressError::Unknown { .. }
+                })
+            ),
+            "{before}: {refused:?}"
+        );
+        assert_eq!(mail.send(agent(API), first).await, sent, "{before}");
+        let book = mail.store.book().await.unwrap().unwrap();
+        assert_eq!(book.last.get(), 1, "{before}: nothing more was sent");
+        if before != "ended" {
+            let checked = mail.check(renamed(), checking("a")).await.unwrap();
+            assert_eq!(numbers(&checked), [1], "{before}");
+        }
+    }
 }
 
 #[tokio::test]
-async fn mail_to_the_name_of_a_session_that_ended_is_refused() {
+async fn the_next_session_with_a_name_gets_the_mail_to_it() {
     let mut mail = Mail::new();
     mail.send(agent(API), note("1", MAIN, "One")).await.unwrap();
-    // The one before it had the name too, and lives under another one.
     rename(&mut mail);
     start_the_next(&mut mail);
-    mail.send(agent(API), note("2", MAIN, "Two")).await.unwrap();
-    end(&mut mail, "claude");
 
-    let refused = mail.send(agent(API), note("3", MAIN, "Three")).await;
+    let sent = mail.send(agent(API), note("2", "claude@main", "Two")).await;
 
-    assert!(
-        matches!(
-            refused,
-            Err(SendError::Address {
-                error: FindAddressError::Unknown { .. }
-            })
-        ),
-        "{refused:?}"
-    );
+    assert_eq!(sent.unwrap().to.to_string(), MAIN);
+    let of_the_renamed = mail.check(renamed(), checking("a")).await.unwrap();
+    let of_the_next = mail.check(next(), checking("a")).await.unwrap();
+    assert_eq!(numbers(&of_the_renamed), [1]);
+    assert_eq!(numbers(&of_the_next), [2]);
 }
 
 #[tokio::test]

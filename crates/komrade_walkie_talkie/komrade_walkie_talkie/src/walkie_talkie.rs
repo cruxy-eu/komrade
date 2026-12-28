@@ -117,12 +117,10 @@ pub enum Wanted {
     SentBefore { by: Writer, request: RequestId },
     /// Answered with [`Loaded::ToSend`].
     ToSend {
-        /// Whose mailbox: none when nobody was found.
-        to: Option<Holder>,
+        /// Whose mailbox.
+        to: Holder,
         within: Option<SafehouseId>,
     },
-    /// Everybody who had an address before. Answered with [`Loaded::Holders`].
-    HoldersAt { address: Address },
     /// Answered with [`Loaded::Mailbox`].
     Mailbox { holder: Holder },
     /// The mailbox of everybody whose mail this is. Answered with [`Loaded::Mailboxes`].
@@ -141,8 +139,6 @@ pub enum Wanted {
 pub enum Loaded {
     SentBefore(Option<Box<Message>>),
     ToSend(Box<ToSend>),
-    /// The one of the newest message last.
-    Holders(Vec<Holder>),
     Mailbox(Mailbox),
     Mailboxes(Vec<Mailbox>),
     Messages(Vec<LoadedMessage>),
@@ -154,7 +150,8 @@ pub enum Loaded {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToSend {
     pub book: Option<MailBook>,
-    pub mailbox: Option<Mailbox>,
+    /// The one of whoever it goes to.
+    pub mailbox: Mailbox,
     pub within: Option<Safehouse>,
 }
 
@@ -204,8 +201,6 @@ struct Asked {
 enum Stage {
     /// Whether it was sent before is looked at first: nothing that fails later may say that nothing was sent.
     BeforeSending(Unsent),
-    /// Nobody has the address now. Whoever had it last may be called something else.
-    ToFind(Sending),
     ToSend(Sending),
     KeepSent {
         request: RequestId,
@@ -295,7 +290,7 @@ struct Sending {
     message: SendMessage,
     from: Address,
     by: Writer,
-    to: Result<Recipient, FindAddressError>,
+    to: Recipient,
     /// The senders whose workspace ended are found in it.
     addresses: AddressBook,
 }
@@ -460,7 +455,6 @@ impl WalkieTalkie {
                 Some(before) => Step::done(Answer::Sent(sent_before(&before, &unsent.message))),
                 None => send_new(unsent),
             },
-            (Stage::ToFind(sending), Loaded::Holders(before)) => find_renamed(sending, &before),
             (Stage::ToSend(sending), Loaded::ToSend(found)) => {
                 match self.send(sending, *found, now) {
                     Ok(step) => step,
@@ -587,7 +581,6 @@ impl WalkieTalkie {
             to,
             addresses,
         } = sending;
-        let to = to.map_err(|error| SendError::Address { error })?;
         let sender = Holder::from(&by);
         if to.holder == sender {
             return Err(SendError::ToYourself {
@@ -607,7 +600,7 @@ impl WalkieTalkie {
                 })?)
             }
         };
-        let mut mailbox = (found.mailbox).unwrap_or_else(|| Mailbox::empty(to.holder.clone()));
+        let mut mailbox = found.mailbox;
         if let Writer::Session { id } = &by {
             let most = self.config.messages_in_a_safehouse;
             if (found.within.as_ref()).is_some_and(|safehouse| safehouse.count() >= most) {
@@ -881,11 +874,7 @@ impl Stage {
                     reason,
                 }))
             }
-            Self::ToFind(Sending {
-                message: SendMessage { request, .. },
-                ..
-            })
-            | Self::ToSend(Sending {
+            Self::ToSend(Sending {
                 message: SendMessage { request, .. },
                 ..
             })
@@ -985,46 +974,24 @@ fn send_new(unsent: Unsent) -> Step {
         Err(AddressesError { reason }) => return refused(SendError::AddressesNotKnown { reason }),
     };
     let near = workspace_of(&from).or_else(|| message.near.clone());
-    let to = recipient(&addresses, &message.to, near.as_ref());
-    let absent = match &to {
-        Ok(_) => None,
-        Err(_) => addresses.absent(&message.to, near.as_ref()),
-    };
-    let sending = Sending {
-        message,
-        from,
-        by: writer(&actor),
-        to,
-        addresses,
-    };
-    match absent {
-        Some(address) => Step::Load(
-            Box::new(Stage::ToFind(sending)),
-            Wanted::HoldersAt { address },
-        ),
-        None => load_to_send(sending),
+    match recipient(&addresses, &message.to, near.as_ref()) {
+        Ok(to) => load_to_send(Sending {
+            message,
+            from,
+            by: writer(&actor),
+            to,
+            addresses,
+        }),
+        Err(error) => refused(SendError::Address { error }),
     }
 }
 
 fn load_to_send(sending: Sending) -> Step {
     let wanted = Wanted::ToSend {
-        to: sending.to.as_ref().ok().map(|to| to.holder.clone()),
+        to: sending.to.holder.clone(),
         within: sending.message.within.clone(),
     };
     Step::Load(Box::new(Stage::ToSend(sending)), wanted)
-}
-
-/// Sends to the last one of those who had the address `before`, when that session is called something else now.
-fn find_renamed(sending: Sending, before: &[Holder]) -> Step {
-    let renamed = before.last().and_then(|holder| {
-        let address = sending.addresses.address_of(holder)?;
-        let holder = holder.clone();
-        Some(Recipient { holder, address })
-    });
-    load_to_send(Sending {
-        to: renamed.map_or(sending.to, Ok),
-        ..sending
-    })
 }
 
 /// Whom mail to `typed` is for. A workspace has no session yet that gets its mail.

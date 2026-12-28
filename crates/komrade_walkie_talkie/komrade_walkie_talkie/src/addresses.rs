@@ -191,17 +191,6 @@ impl AddressBook {
         }
     }
 
-    /// The address that `typed` means when it is one that no session has now, in a workspace that is there.
-    pub(crate) fn absent(&self, typed: &str, near: Option<&WorkspaceAddress>) -> Option<Address> {
-        match self.place(typed, near) {
-            Ok(Place::In {
-                workspace,
-                session: Some(session),
-            }) if !workspace.sessions.contains_key(&session) => Some(at(workspace, &session)),
-            _ => None,
-        }
-    }
-
     /// Where `typed` points: at me, or in a workspace that did not end.
     fn place(
         &self,

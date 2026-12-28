@@ -283,16 +283,12 @@ async fn load(store: &MemoryMailStore, wanted: Wanted) -> Result<Loaded, MailSto
         }
         Wanted::ToSend { to, within } => Loaded::ToSend(Box::new(ToSend {
             book: store.book().await?,
-            mailbox: match to {
-                Some(to) => Some(store.mailbox(&to).await?),
-                None => None,
-            },
+            mailbox: store.mailbox(&to).await?,
             within: match within {
                 Some(id) => store.safehouse(&id).await?,
                 None => None,
             },
         })),
-        Wanted::HoldersAt { address } => Loaded::Holders(store.holders_at(&address).await?),
         Wanted::Mailbox { holder } => Loaded::Mailbox(store.mailbox(&holder).await?),
         Wanted::Mailboxes { of } => {
             let holders = match of {
