@@ -271,7 +271,7 @@ pub(super) fn begin_check(
     let (mut holders, workspace_not_known, without_main) = match addresses {
         Ok(addresses) => {
             let reads = addresses.read_by(&by);
-            match addresses.without_main(&by) {
+            match addresses.without_main(&actor) {
                 Ok(without_main) => (reads.holders, reads.not_known, without_main),
                 Err(reason) => (reads.holders, Some(reason), None),
             }

@@ -10,7 +10,7 @@ use komrade_kernel::{
 
 use crate::mailbox::{Entry, Wants};
 use crate::message::{Holder, Reader, Writer};
-use crate::requests::Reaches;
+use crate::requests::{Actor, Reaches};
 
 /// Every address that this daemon knows now.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -349,18 +349,27 @@ impl AddressBook {
         reads
     }
 
-    /// The workspace that `writer` is in, when no main session is known there.
+    /// The workspace that `actor` is in, when no main session is known there.
     ///
     /// # Errors
     ///
     /// Why it is not known which workspace that is.
-    pub(crate) fn without_main(&self, writer: &Writer) -> Result<Option<Holder>, String> {
-        let Writer::Session { id } = writer else {
+    pub(crate) fn without_main(&self, actor: &Actor) -> Result<Option<Holder>, String> {
+        let Actor::Session { id, address } = actor else {
             return Ok(None);
         };
-        let address = self.session(id).map(|it| it.workspace);
-        let address = address.filter(|it| !self.mains.contains_key(it));
-        let workspace = address.and_then(|it| self.living_at(&it));
+        // Its session proves where it is, also while the workspaces of the project are not read.
+        let address = self.session(id).or_else(|| address.clone());
+        let address = address.map(|it| it.workspace);
+        let Some(address) = address.filter(|it| !self.mains.contains_key(it)) else {
+            return Ok(None);
+        };
+        if let Some(KnownWorkspaces::NotRead { reason }) =
+            self.project(&address.project).map(|it| &it.workspaces)
+        {
+            return Err(not_read(&address.project, reason));
+        }
+        let workspace = self.living_at(&address);
         workspace.map(KnownWorkspace::holder).transpose()
     }
 

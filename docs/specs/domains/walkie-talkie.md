@@ -127,6 +127,7 @@ Each has one, and an address is what they are called now.
   Mail to it is refused from then on, and a question that a session of it asked waits no more.
 - **When its record or its mailbox cannot be read, its mail is not known now.**
   Its main session is told so, and is handed its own mail all the same.
+  While no main session is known there, and the workspaces of the project cannot be read, whoever checks in it is told.
 
 ## Safehouse
 

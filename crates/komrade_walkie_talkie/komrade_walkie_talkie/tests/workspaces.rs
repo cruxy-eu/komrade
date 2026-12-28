@@ -161,6 +161,24 @@ async fn a_main_session_writes_no_mail_to_its_own_workspace_and_the_others_there
 }
 
 #[tokio::test]
+async fn while_the_workspaces_are_not_read_a_session_hears_so_unless_another_one_is_the_main_one() {
+    let mut mail = Mail::new();
+    mail.addresses.as_mut().unwrap().projects[0].workspaces = KnownWorkspaces::NotRead {
+        reason: "the disk is away".to_owned(),
+    };
+
+    let without_main = checked(&mut mail, WRITER, "a").await;
+    let main = checked(&mut mail, MAIN, "a").await;
+    let next_to_main = checked(&mut mail, REVIEWER, "a").await;
+
+    for told in [without_main, main] {
+        let reason = told.workspace_not_known.unwrap();
+        assert!(reason.contains("the disk is away"), "{reason}");
+    }
+    assert_eq!(next_to_main.workspace_not_known, None);
+}
+
+#[tokio::test]
 async fn while_it_is_not_known_which_workspace_it_is_nothing_is_sent_there_and_its_main_session_hears_of_it()
  {
     let mut mail = Mail::new();
