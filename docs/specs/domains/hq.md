@@ -159,15 +159,17 @@ Each workspace is a card, always drawn as one, with a border.
 | Working | An orange ring that turns. |
 | Blocked | A red dot. |
 | Waiting | A blue dot in a blue ring. |
+| Error | A red dot, as for blocked: the word `failed` on the line of its session tells them apart, and the tooltip of the dot. |
 | Done | A green check. |
 | Idle, or none | The sign of a branch. |
 
-The sign of a workspace is that of the session that needs me most: blocked before waiting, then done, then working.
+The sign of a workspace is that of the session that needs me most: blocked before waiting, then failed, then done, then working.
 It is the sign of its own sessions, and a card under it has its own.
 A ring turns without drawing a view again: the window moves it in what it drew before, and shows that again 15 times a second at most, however many turn.
 It stops when no ring is in sight, and when the window is covered, minimised or hidden.
 It stands still when macOS is set to reduce motion, which the app reads when it starts and each time that I come to its window or leave it.
-What the sign of a turn that failed is, is [open](../open-questions.md#what-a-failed-turn-asks-of-me): until then its line says `failed` in grey, the card has the sign of a branch, and nothing else follows from it.
+A turn that failed asks for me until I [looked at its session](../architecture/agents.md#status), which the daemon says.
+The card that I am on keeps its place in the list when I looked at what failed or is done in it, until I leave it.
 
 ### The inbox is a filter
 
@@ -179,7 +181,7 @@ What the sign of a turn that failed is, is [open](../open-questions.md#what-a-fa
   | From | It keeps a card with |
   |---|---|
   | [H1](../plan.md#h1-the-list) | An unread change, or a check that failed. Also a pull request that has no workspace here, by itself or under a workspace. |
-  | [B1](../plan.md#b1-hooks-and-status) | A session that is blocked or waits for me. |
+  | [B1](../plan.md#b1-hooks-and-status) | A session that is blocked or waits for me, or whose turn failed and I did not look since. |
   | [B4](../plan.md#b4-the-walkie-talkie-in-hq) | A question to me from one of its sessions. |
   | [D4](../plan.md#d4-the-board-in-hq) | A [gate](orchestration.md#gate) that waits for me. |
 
@@ -421,7 +423,7 @@ The tab of a session has the icon of what runs in it, Claude's or that of a plai
 |---|---|
 | Working | A ring around the icon that turns. |
 | Waiting | A dot in the accent colour at its corner. |
-| Blocked | A red dot there. |
+| Blocked, or error | A red dot there. |
 | Done, idle, or none | The icon alone, in grey. |
 
 The mouse on the tab says it in words: "Claude, waits for you", or "Claude" alone for one that is idle.

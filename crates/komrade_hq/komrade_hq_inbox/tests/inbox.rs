@@ -4137,9 +4137,11 @@ fn a_workspace_has_the_sign_of_the_session_that_needs_me_most() {
     assert_eq!(sign(1, &[("one", AgentState::Idle)]), None);
     assert_eq!(sign(2, &[works]), Some(Sign::Works));
     assert_eq!(sign(3, &[works, done]), Some(Sign::Done));
-    assert_eq!(sign(4, &[works, ("two", ASKED)]), Some(Sign::Waits));
+    let failed = ("three", AgentState::Error);
+    assert_eq!(sign(4, &[works, done, failed]), Some(Sign::Failed));
+    assert_eq!(sign(5, &[works, ("two", ASKED), failed]), Some(Sign::Waits));
     let all = [("one", ASKED), done, ("three", NOT_ALLOWED)];
-    assert_eq!(sign(5, &all), Some(Sign::Blocked));
+    assert_eq!(sign(6, &all), Some(Sign::Blocked));
 
     inbox.handle(InboxInput::SessionsEnded, morning());
     let tile = tiles(inbox.view()).next().expect("a tile");
@@ -4181,7 +4183,7 @@ fn what_needs_me_comes_first_then_what_is_done_then_what_works_and_then_the_newe
     let mut inbox = at_work_in_every_way();
 
     let in_order = [
-        "asked", "blocked", "done", "works", "quiet", "idle", "failed",
+        "failed", "asked", "blocked", "done", "works", "quiet", "idle",
     ];
     assert_eq!(listed(inbox.view()), in_order);
 
@@ -4213,7 +4215,7 @@ fn what_the_agents_did_is_dropped_when_the_sessions_stay_away_and_not_when_they_
     let (listed_now, need_me) = by_the_agents(&inbox);
     assert_eq!(
         (listed_now, need_me),
-        (in_order.iter().map(String::as_str).collect(), 2)
+        (in_order.iter().map(String::as_str).collect(), 3)
     );
 
     let agents = [("asked", ASKED), ("blocked", NOT_ALLOWED)];
@@ -4289,7 +4291,7 @@ fn the_line_of_a_session_says_first_that_its_directory_is_gone() {
     assert_eq!(live(Some(AgentState::Done)), with_sign("done", Sign::Done));
     assert_eq!(live(Some(ASKED)), with_sign("waits for you", Sign::Waits));
     assert_eq!(live(Some(NOT_ALLOWED)), with_sign("blocked", Sign::Blocked));
-    let failed = (Some("failed"), Tone::Quiet, true);
+    let failed = with_sign("failed", Sign::Failed);
     assert_eq!(live(Some(AgentState::Error)), failed);
     assert_eq!(live(Some(AgentState::Idle)), (None, Tone::Quiet, true));
     assert_eq!(live(None), (None, Tone::Quiet, true));
@@ -4310,16 +4312,19 @@ fn a_session_that_cannot_go_on_without_me_is_in_the_inbox_whatever_display_optio
     );
     let show = Show::WithPullRequest;
     command(&mut inbox, InboxCommand::ShowItems { show });
-    assert_eq!(listed(inbox.view()), ["asked", "blocked"]);
+    assert_eq!(listed(inbox.view()), ["failed", "asked", "blocked"]);
 
     let filter = Filter::Inbox;
     let show = Show::Everything;
     command(&mut inbox, InboxCommand::ShowItems { show });
     command(&mut inbox, select("quiet"));
     command(&mut inbox, InboxCommand::Show { filter });
-    assert_eq!(listed(inbox.view()), ["asked", "blocked", "quiet"]);
-    assert_eq!(inbox.view().need_me, 2, "the last one is only selected");
-    assert_eq!(inbox.view().waiting.everywhere, 2);
+    assert_eq!(
+        listed(inbox.view()),
+        ["failed", "asked", "blocked", "quiet"]
+    );
+    assert_eq!(inbox.view().need_me, 3, "the last one is only selected");
+    assert_eq!(inbox.view().waiting.everywhere, 3);
 
     command(&mut inbox, toggle(&[]));
     let has_a_dot = headings(inbox.view()).any(|heading| heading.dot.is_some());
@@ -4356,4 +4361,29 @@ fn a_workspace_that_i_looked_at_moves_with_a_message_once_i_left_it_and_never_un
     let works = [("done", AgentState::Working)];
     inbox.handle(doing(FOURTH_REVISION, &works), morning());
     assert_eq!(listed(inbox.view()), ["done", "new", "old"], "it does more");
+}
+
+#[test]
+fn a_workspace_whose_agent_failed_needs_me_until_i_looked_and_stays_where_i_am() {
+    let rows = vec![
+        at_work(aged("new", 0, READ)),
+        at_work(aged("failed", 2, READ)),
+        at_work(aged("old", 3, READ)),
+    ];
+    let mut inbox = holding(vec![group(WIDGETS_GROUP, "widgets", rows)]);
+    let failed = [("failed", AgentState::Error)];
+    inbox.handle(doing(FIRST_REVISION, &failed), morning());
+    let first = ["failed", "new", "old"];
+    assert_eq!(by_the_agents(&inbox), (first.to_vec(), 1));
+
+    command(&mut inbox, select("failed"));
+    let looked = [("failed", AgentState::Idle)];
+    inbox.handle(doing(SECOND_REVISION, &looked), morning());
+    assert_eq!(by_the_agents(&inbox), (first.to_vec(), 0));
+    let tile = tiles(inbox.view()).next().expect("a tile");
+    assert_eq!(tile.sign, None);
+
+    command(&mut inbox, select("new"));
+    inbox.handle(doing(THIRD_REVISION, &looked), morning());
+    assert_eq!(listed(inbox.view()), ["new", "failed", "old"]);
 }

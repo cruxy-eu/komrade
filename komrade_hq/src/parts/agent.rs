@@ -21,7 +21,7 @@ pub(super) fn agent_icon(agent: Option<Agent>, behind: Hsla, theme: &Theme) -> D
     let sign = agent.and_then(|it| Sign::of(it.status));
     let (colour, size) = match sign {
         Some(Sign::Works) => (theme.text, 11.),
-        Some(Sign::Waits | Sign::Blocked) => (theme.text, 14.),
+        Some(Sign::Waits | Sign::Blocked | Sign::Failed) => (theme.text, 14.),
         Some(Sign::Done) | None => (theme.muted, 14.),
     };
     // `past` is how far its edge is past the corner of the icon.
@@ -42,7 +42,7 @@ pub(super) fn agent_icon(agent: Option<Agent>, behind: Hsla, theme: &Theme) -> D
         }
         // What is behind the icon goes around the dot, so the icon does not touch it.
         Some(Sign::Waits) => vec![dot(11., 3., behind), dot(7., 1., theme.accent)],
-        Some(Sign::Blocked) => vec![dot(7., 1., theme.red)],
+        Some(Sign::Blocked | Sign::Failed) => vec![dot(7., 1., theme.red)],
         Some(Sign::Done) | None => Vec::new(),
     };
     div()

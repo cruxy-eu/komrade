@@ -194,15 +194,6 @@ A subagent that runs several tools next to each other shows as working once one 
 A hook on every `PreToolUse` would not help, because it runs before the permission is asked, and it changes what Claude Code does in plan mode.
 tmux 3.9 reads what a program says of itself, which may close the gap once Claude Code says it.
 
-#### What a failed turn asks of me
-
-A turn that failed is error, and the lists say `failed`.
-The mockup of HQ has no sign for it, and [the roll-up](domains/sessions.md#status) does not say where it stands.
-
-**Recommendation: a red dot, and in `Inbox` as what is done and not looked at.**
-Until it is decided HQ says the word `failed` in grey on the line of the session, and nothing else follows from it: no sign, no place in the order of the list, and nothing in `Inbox`.
-The answer has one place in HQ, `Sign::of` in `komrade_hq_inbox`.
-
 #### Where a free session that needs me shows
 
 A free session is on no card yet, so one whose agent is blocked or waits for me shows only by its name, in the line below the list of HQ.
@@ -379,6 +370,7 @@ It is due with [step 28](plan.md#28-forgejo).
 | The window I am in always fits: a session has the size of its tab while HQ is in front, and HQ gives up its say when it is behind. | Tom decided. | [Terminal panes](domains/hq.md#terminal-panes) |
 | tmux's status line is shown in the tab for now. | Tom decided. | [Terminal panes](domains/hq.md#terminal-panes) |
 | The daemon keeps how the tabs of a workspace are laid out, with the workspace and in the archive, and every HQ shows the same. Which tab is in front is of each HQ, which remembers it in a file of its own. | Tom decided. | [Its tabs and panes](domains/workspaces.md#its-tabs-and-panes) |
+| A turn that failed has a red dot and the word `failed` in red, and needs me as a blocked one does, until I looked at its session. | Tom decided. | [Cards](domains/hq.md#cards) |
 | komrade does not support Codex. | Tom does not use it. | [B1](plan.md#b1-hooks-and-status) |
 
 ### By Tom, on 2026-12-27

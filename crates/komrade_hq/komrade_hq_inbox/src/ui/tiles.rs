@@ -11,6 +11,7 @@ use gpui::{
     AnyElement, Div, FontWeight, Hsla, IntoElement, MouseButton, ScrollHandle, SharedString,
     Stateful, Svg, div, point, prelude::*, px,
 };
+use gpui_component::tooltip::Tooltip;
 use komrade_hq_shell::{Area, RowId, Timestamp};
 use komrade_hq_theme::bits::{kbd, letter_mark, turning};
 use komrade_hq_theme::{Icon, Theme};
@@ -787,7 +788,7 @@ fn sign_icon(sign: Sign, theme: &Theme) -> AnyElement {
             .border_color(theme.blue)
             .child(round(5., theme.blue))
             .into_any_element(),
-        Sign::Blocked => div()
+        Sign::Blocked | Sign::Failed => div()
             .relative()
             .size(px(9.))
             .flex_none()
@@ -898,7 +899,14 @@ fn first_line(tile: &TileView, theme: &Theme) -> Div {
         None => (theme.text_2, FontWeight::MEDIUM),
     };
     let icon = match tile.sign {
-        Some(sign) => Some(sign_icon(sign, theme)),
+        Some(sign) => {
+            let says = words::sign(sign);
+            let icon = div()
+                .id(SharedString::from(format!("sign:{}", tile.id)))
+                .tooltip(move |window, cx| Tooltip::new(says).build(window, cx))
+                .child(sign_icon(sign, theme));
+            Some(icon.into_any_element())
+        }
         None => row_icon(tile.icon, theme).map(IntoElement::into_any_element),
     };
     line(icon, theme)
@@ -1029,7 +1037,7 @@ fn change_line(change: &ChangeLine, tile: &TileView, theme: &Theme, run: &Run) -
 fn session_line(session: &TileSession, now: Timestamp, theme: &Theme) -> Div {
     let quiet = |text: String| div().flex_none().child(text);
     let colour = |tone| match tone {
-        Tone::Sign(Sign::Blocked) | Tone::Lost => theme.red,
+        Tone::Sign(Sign::Blocked | Sign::Failed) | Tone::Lost => theme.red,
         Tone::Sign(Sign::Waits) => theme.blue,
         Tone::Sign(Sign::Done) => theme.green,
         Tone::Sign(Sign::Works) => theme.orange,

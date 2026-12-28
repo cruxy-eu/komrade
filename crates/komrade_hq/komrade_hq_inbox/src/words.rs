@@ -13,6 +13,7 @@ use komrade_sessions_api::{Agent, AgentState, BlockedOn, TerminalState};
 
 use crate::arrange::{ChangedIn, Show};
 use crate::asked::Asked;
+use crate::signs::Sign;
 use crate::tiles::Under;
 use crate::view::{Empty, LeftOut, NotAdoptedView, SearchView, UnderView};
 
@@ -104,6 +105,17 @@ pub fn agent(state: AgentState) -> Option<&'static str> {
         } => Some("waits for you"),
         AgentState::Blocked { .. } => Some("blocked"),
         AgentState::Error => Some("failed"),
+    }
+}
+
+/// What a sign means. A blocked agent and one that failed have the same one.
+pub fn sign(sign: Sign) -> &'static str {
+    match sign {
+        Sign::Blocked => "blocked",
+        Sign::Waits => "waits for you",
+        Sign::Failed => "failed",
+        Sign::Done => "done",
+        Sign::Works => "works",
     }
 }
 
