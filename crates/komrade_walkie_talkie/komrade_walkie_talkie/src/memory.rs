@@ -6,10 +6,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use komrade_kernel::{Address, MessageId, SafehouseId};
 
 use crate::contracts::{
-    Among, KeptSafehouse, ListFilter, MailBook, MailChanges, MailStore, MailStoreError,
+    Among, InList, KeptSafehouse, ListFilter, MailBook, MailChanges, MailStore, MailStoreError,
 };
 use crate::mailbox::Mailbox;
-use crate::message::{Message, Safehouse};
+use crate::message::{Message, MessageSummary, Safehouse, Writer};
 use crate::text::RequestId;
 
 /// A [`MailStore`] that forgets everything when its last clone is dropped. A clone is the same store.
@@ -23,6 +23,7 @@ struct Mail {
     book: Option<MailBook>,
     messages: Vec<Message>,
     mailboxes: BTreeMap<Address, Mailbox>,
+    unreadable: BTreeSet<MessageId>,
     saves: Saves,
 }
 
@@ -48,6 +49,11 @@ impl MemoryMailStore {
         self.mail().saves = Saves::Kept;
     }
 
+    /// Has `message` be nothing that this build reads from now on.
+    pub fn make_unreadable(&self, message: MessageId) {
+        self.mail().unreadable.insert(message);
+    }
+
     fn mail(&self) -> MutexGuard<'_, Mail> {
         self.mail.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -58,6 +64,16 @@ impl Mail {
         let messages = self.messages.iter();
         messages.filter(|it| it.safehouse == *id).collect()
     }
+
+    fn read(&self, message: &Message) -> Result<Message, MailStoreError> {
+        if self.unreadable.contains(&message.id) {
+            return Err(MailStoreError::Unreadable {
+                what: format!("the message `{}`", message.id),
+                reason: "a test made it so".to_owned(),
+            });
+        }
+        Ok(message.clone())
+    }
 }
 
 impl MailStore for MemoryMailStore {
@@ -67,11 +83,21 @@ impl MailStore for MemoryMailStore {
 
     async fn message(&self, id: &MessageId) -> Result<Option<Message>, MailStoreError> {
         let mail = self.mail();
-        Ok(mail.messages.iter().find(|it| it.id == *id).cloned())
+        let message = mail.messages.iter().find(|it| it.id == *id);
+        message.map(|it| mail.read(it)).transpose()
+    }
+
+    async fn summary(&self, id: &MessageId) -> Result<Option<MessageSummary>, MailStoreError> {
+        let message = self.message(id).await?;
+        Ok(message.as_ref().map(MessageSummary::from))
     }
 
     async fn safehouse(&self, id: &SafehouseId) -> Result<Option<Safehouse>, MailStoreError> {
-        let messages: Vec<_> = self.mail().safehouse(id).into_iter().cloned().collect();
+        let messages = {
+            let mail = self.mail();
+            let messages = mail.safehouse(id).into_iter().map(|it| mail.read(it));
+            messages.collect::<Result<Vec<_>, _>>()?
+        };
         if messages.is_empty() {
             return Ok(None);
         }
@@ -86,13 +112,13 @@ impl MailStore for MemoryMailStore {
 
     async fn sent_with(
         &self,
-        from: &Address,
+        by: &Writer,
         request: &RequestId,
     ) -> Result<Option<Message>, MailStoreError> {
         let mail = self.mail();
         let mut messages = mail.messages.iter();
-        let sent = messages.find(|it| it.from == *from && it.request == *request);
-        Ok(sent.cloned())
+        let sent = messages.find(|it| it.by == *by && it.request == *request);
+        sent.map(|it| mail.read(it)).transpose()
     }
 
     async fn mailbox(&self, address: &Address) -> Result<Mailbox, MailStoreError> {
@@ -100,7 +126,7 @@ impl MailStore for MemoryMailStore {
         Ok(kept.unwrap_or_else(|| Mailbox::empty(address.clone())))
     }
 
-    async fn list(&self, filter: &ListFilter) -> Result<Vec<KeptSafehouse>, MailStoreError> {
+    async fn list(&self, filter: &ListFilter) -> Result<Vec<InList>, MailStoreError> {
         let mail = self.mail();
         let mut seen = BTreeSet::new();
         let newest_first = mail.messages.iter().rev();
@@ -112,15 +138,24 @@ impl MailStore for MemoryMailStore {
             })
             .map(|newest| (newest, mail.safehouse(&newest.safehouse)))
             .filter(|(_, messages)| messages.iter().any(|it| it.concerns(&filter.of)))
-            .map(|(newest, messages)| KeptSafehouse {
-                id: newest.safehouse.clone(),
-                subject: messages[0].subject.clone(),
-                with: messages
+            .map(|(newest, messages)| {
+                let id = newest.safehouse.clone();
+                if [&newest.id, &messages[0].id]
                     .iter()
-                    .flat_map(|it| [it.from.clone(), it.to.clone()])
-                    .collect(),
-                messages: messages.len(),
-                last_at: newest.sent_at,
+                    .any(|it| mail.unreadable.contains(it))
+                {
+                    return InList::Unreadable { id };
+                }
+                InList::Safehouse(KeptSafehouse {
+                    id,
+                    subject: messages[0].subject.clone(),
+                    with: messages
+                        .iter()
+                        .flat_map(|it| [it.from.clone(), it.to.clone()])
+                        .collect(),
+                    messages: messages.len(),
+                    last_at: newest.sent_at,
+                })
             });
         Ok(listed.take(filter.most).collect())
     }

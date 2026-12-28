@@ -20,14 +20,14 @@ pub use addresses::{
     KnownWorkspaces, Stands,
 };
 pub use contracts::{
-    Among, KeptSafehouse, ListFilter, MailBook, MailChanges, MailStore, MailStoreError, MailStores,
-    NewMessage,
+    Among, InList, KeptSafehouse, ListFilter, MailBook, MailChanges, MailStore, MailStoreError,
+    MailStores, NewMessage,
 };
 pub use events::{Moved, MovedKind, WalkieTalkieEvent};
 pub use mailbox::{Entry, Handed, Mailbox, MailboxError, Read, Wants};
 #[cfg(feature = "memory")]
 pub use memory::MemoryMailStore;
-pub use message::{Kind, Message, Safehouse, SafehouseError, Writer};
+pub use message::{Kind, Message, MessageSummary, Safehouse, SafehouseError, Writer};
 pub use requests::{
     Actor, Answer, CheckError, CheckMail, CheckedMail, HandedMessage, ListError, ListSafehouses,
     ListedSafehouse, ListedSafehouses, MyMail, MyMailError, Only, Reaches, ReadError,
@@ -37,5 +37,6 @@ pub use text::{
     Body, BodyError, Options, OptionsError, RequestId, RequestIdError, Subject, SubjectError,
 };
 pub use walkie_talkie::{
-    Input, Loaded, LoadedMessage, MailConfig, Output, Ticket, ToSend, WalkieTalkie, Wanted,
+    Input, Loaded, LoadedMessage, LoadedSummary, MailConfig, Output, Ticket, ToSend, WalkieTalkie,
+    Wanted,
 };

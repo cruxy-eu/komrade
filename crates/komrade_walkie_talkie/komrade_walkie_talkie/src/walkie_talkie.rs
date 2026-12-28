@@ -10,26 +10,27 @@ use komrade_kernel::{
 
 use crate::addresses::{AddressBook, AddressesError, FindAddressError};
 use crate::contracts::{
-    Among, KeptSafehouse, ListFilter, MailBook, MailChanges, MailStoreError, NewMessage,
+    Among, InList, KeptSafehouse, ListFilter, MailBook, MailChanges, MailStoreError, NewMessage,
 };
 use crate::events::{Moved, MovedKind, WalkieTalkieEvent};
 use crate::mailbox::{Entry, Mailbox, Read, Wants};
-use crate::message::{Kind, Message, Safehouse, Writer};
+use crate::message::{Kind, Message, MessageSummary, Safehouse, Writer};
 use crate::requests::{
     Actor, Answer, CheckError, CheckMail, CheckedMail, HandedMessage, ListError, ListSafehouses,
     ListedSafehouse, ListedSafehouses, MyMail, MyMailError, Only, Reaches, ReadError,
     ReadSafehouse, Reference, Request, SendError, SendMessage, Sent, Then, Whose,
 };
-use crate::text::RequestId;
+use crate::text::{RequestId, printed};
 
 /// How much there may be of what. I am held by none of the counts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MailConfig {
     /// The characters of one check at most, with those of komrade around each message.
     pub check_characters: usize,
-    /// The characters of a body in a check, of which only the beginning is there when it has more.
+    /// The characters of a body in a check, as it is printed, of which only the beginning is there when it has more.
     pub body_characters: usize,
     pub messages_in_a_safehouse: usize,
+    /// Mine takes more: nobody but me makes room in it.
     pub entries_in_a_mailbox: usize,
     /// How many messages a session sends in [`sends_within`](Self::sends_within).
     pub sends: usize,
@@ -56,8 +57,11 @@ impl Default for MailConfig {
     }
 }
 
-/// What komrade writes around a message in a check, in characters, and rather more than less.
-const AROUND_A_MESSAGE: usize = 200;
+/// What komrade writes around a message in a check but its names, in characters: as text, or as JSON, which is longer.
+const AROUND_A_MESSAGE: usize = 400;
+
+/// The same around an answer to choose from.
+const AROUND_AN_OPTION: usize = 16;
 
 /// Names a request until it is answered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -94,22 +98,24 @@ pub enum Output {
     /// Keep this, whole or not at all. [`Input::Saved`] says how it went.
     Save {
         ticket: Ticket,
-        changes: MailChanges,
+        changes: Box<MailChanges>,
     },
     Answer {
         ticket: Ticket,
         answer: Answer,
     },
     Event(WalkieTalkieEvent),
+    /// What [`Request::Mine`] is answered may be another one now.
+    MyMailChanged,
 }
 
 /// What a request needs to know of the mail that is kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Wanted {
+    /// What was sent with a request before. Answered with [`Loaded::SentBefore`].
+    SentBefore { by: Writer, request: RequestId },
     /// Answered with [`Loaded::ToSend`].
     ToSend {
-        from: Address,
-        request: RequestId,
         /// Whose mailbox: none when nobody was found.
         to: Option<Address>,
         within: Option<SafehouseId>,
@@ -118,6 +124,8 @@ pub enum Wanted {
     Mailbox { address: Address },
     /// Answered with [`Loaded::Messages`], in this order.
     Messages { ids: Vec<MessageId> },
+    /// Answered with [`Loaded::Summaries`], in this order.
+    Summaries { ids: Vec<MessageId> },
     /// Answered with [`Loaded::Safehouses`].
     Safehouses { filter: ListFilter },
     /// Answered with [`Loaded::Safehouse`].
@@ -126,18 +134,18 @@ pub enum Wanted {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Loaded {
+    SentBefore(Option<Box<Message>>),
     ToSend(Box<ToSend>),
     Mailbox(Mailbox),
     Messages(Vec<LoadedMessage>),
-    Safehouses(Vec<KeptSafehouse>),
+    Summaries(Vec<LoadedSummary>),
+    Safehouses(Vec<InList>),
     Safehouse(Option<Box<Safehouse>>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToSend {
     pub book: Option<MailBook>,
-    /// What the sender sent with the same request before.
-    pub before: Option<Message>,
     pub mailbox: Option<Mailbox>,
     pub within: Option<Safehouse>,
 }
@@ -145,6 +153,15 @@ pub struct ToSend {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoadedMessage {
     Read(Box<Message>),
+    /// It is not there, or it is nothing that this build reads.
+    Unreadable {
+        id: MessageId,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoadedSummary {
+    Read(MessageSummary),
     /// It is not there, or it is nothing that this build reads.
     Unreadable {
         id: MessageId,
@@ -177,11 +194,14 @@ struct Asked {
 /// What the request that is carried out waits for.
 #[derive(Debug)]
 enum Stage {
+    /// Whether it was sent before is looked at first: nothing that fails later may say that nothing was sent.
+    BeforeSending(Unsent),
     ToSend(Sending),
     KeepSent {
         sent: Sent,
         moved: Moved,
-        sender: Option<SessionId>,
+        by: Writer,
+        mine: Mine,
     },
     ToCheck(Checking),
     ToHandOver {
@@ -210,14 +230,35 @@ enum Stage {
         mailbox: Mailbox,
     },
     MineToDo {
+        waits: Waits,
         mailbox: Mailbox,
-        waits: Vec<Message>,
     },
     MineNewest {
+        waits: Waits,
         mailbox: Mailbox,
-        waits: Vec<Message>,
-        to_do: Vec<KeptSafehouse>,
+        to_do: Vec<InList>,
     },
+}
+
+/// Whether a request changed what my mail is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mine {
+    Changed,
+    Untouched,
+}
+
+/// The messages that wait for me, and the safehouses of those that cannot be read.
+#[derive(Debug)]
+struct Waits {
+    messages: Vec<MessageSummary>,
+    unreadable: BTreeSet<SafehouseId>,
+}
+
+#[derive(Debug)]
+struct Unsent {
+    message: SendMessage,
+    actor: Actor,
+    addresses: Result<AddressBook, AddressesError>,
 }
 
 #[derive(Debug)]
@@ -225,7 +266,6 @@ struct Sending {
     message: SendMessage,
     from: Address,
     by: Writer,
-    sender: Option<SessionId>,
     to: Result<Address, FindAddressError>,
     /// The senders whose workspace ended are found in it.
     addresses: AddressBook,
@@ -264,8 +304,9 @@ enum Reader {
 /// How a request goes on.
 enum Step {
     Load(Box<Stage>, Wanted),
-    Save(Box<Stage>, MailChanges),
-    Done(Answer, Vec<WalkieTalkieEvent>),
+    Save(Box<Stage>, Box<MailChanges>),
+    /// With what is said before the answer.
+    Done(Answer, Vec<Output>),
 }
 
 impl Step {
@@ -348,8 +389,8 @@ impl WalkieTalkie {
                 self.doing = Some((ticket, stage));
                 outputs.push(Output::Save { ticket, changes });
             }
-            Step::Done(answer, events) => {
-                outputs.extend(events.into_iter().map(Output::Event));
+            Step::Done(answer, said) => {
+                outputs.extend(said);
                 outputs.push(Output::Answer { ticket, answer });
             }
         }
@@ -363,7 +404,11 @@ impl WalkieTalkie {
             ..
         } = asked;
         match request {
-            Request::Send(message) => begin_send(actor, addresses, *message),
+            Request::Send(message) => begin_send(Unsent {
+                message: *message,
+                actor,
+                addresses,
+            }),
             Request::Check(check) => begin_check(actor, addresses, check),
             Request::List(list) => self.begin_list(actor, addresses, list),
             Request::Read(named) => begin_read(actor, addresses, named),
@@ -373,6 +418,10 @@ impl WalkieTalkie {
 
     fn loaded(&mut self, stage: Stage, loaded: Loaded, now: DateTime<Utc>) -> Step {
         match (stage, loaded) {
+            (Stage::BeforeSending(unsent), Loaded::SentBefore(before)) => match before {
+                Some(before) => Step::done(Answer::Sent(sent_before(&before, &unsent))),
+                None => send_new(unsent),
+            },
             (Stage::ToSend(sending), Loaded::ToSend(found)) => {
                 match self.send(sending, *found, now) {
                     Ok(step) => step,
@@ -407,12 +456,8 @@ impl WalkieTalkie {
             (Stage::ToMine { addresses }, Loaded::Mailbox(mailbox)) => {
                 mine_that_wait(&addresses, mailbox)
             }
-            (Stage::MineThatWait { mailbox }, Loaded::Messages(messages)) => {
-                let waits = messages.into_iter().filter_map(|loaded| match loaded {
-                    LoadedMessage::Read(message) => Some(*message),
-                    LoadedMessage::Unreadable { .. } => None,
-                });
-                mine_to_do(mailbox, waits.collect())
+            (Stage::MineThatWait { mailbox }, Loaded::Summaries(summaries)) => {
+                mine_to_do(mailbox, summaries)
             }
             (Stage::MineToDo { mailbox, waits }, Loaded::Safehouses(to_do)) => {
                 self.mine_newest(mailbox, waits, to_do)
@@ -445,29 +490,38 @@ impl WalkieTalkie {
                 Stage::KeepSent {
                     sent,
                     moved,
-                    sender,
+                    by,
+                    mine,
                 },
                 Ok(()),
             ) => {
-                if let Some(session) = sender {
-                    self.sends.entry(session).or_default().push_back(now);
+                if let Writer::Session { id } = by {
+                    self.sends.entry(id).or_default().push_back(now);
                 }
-                let events = vec![
-                    WalkieTalkieEvent::MessageSent(moved.clone()),
-                    WalkieTalkieEvent::MessageArrived(moved),
+                let mut said = vec![
+                    Output::Event(WalkieTalkieEvent::MessageSent(moved.clone())),
+                    Output::Event(WalkieTalkieEvent::MessageArrived(moved)),
                 ];
-                Step::Done(Answer::Sent(Ok(sent)), events)
+                if mine == Mine::Changed {
+                    said.push(Output::MyMailChanged);
+                }
+                Step::Done(Answer::Sent(Ok(sent)), said)
             }
             (Stage::KeepRead { checking, checked }, Ok(())) => {
                 let events = checked.messages.iter();
-                let events = events.map(|handed| WalkieTalkieEvent::MessageHandedOver {
-                    message: handed.message.id.clone(),
-                    to: checked.address.clone(),
-                    session: checking.session.clone(),
-                    at: now,
+                let events = events.map(|handed| {
+                    Output::Event(WalkieTalkieEvent::MessageHandedOver {
+                        message: handed.message.id.clone(),
+                        to: checked.address.clone(),
+                        session: checking.session.clone(),
+                        at: now,
+                    })
                 });
-                let events = events.collect();
-                Step::Done(Answer::Checked(Ok(checked)), events)
+                let mut said: Vec<_> = events.collect();
+                if checking.session.is_none() {
+                    said.push(Output::MyMailChanged);
+                }
+                Step::Done(Answer::Checked(Ok(checked)), said)
             }
             // The mail was read all the same, and it comes again.
             (Stage::KeepRead { checked, .. }, Err(error)) => {
@@ -484,8 +538,7 @@ impl WalkieTalkie {
         }
     }
 
-    /// Decides on a message, in the order that lets a request that comes again have its first answer, whatever became
-    /// of the recipient and of the limits since.
+    /// Decides on a message that was not sent before.
     fn send(
         &mut self,
         sending: Sending,
@@ -496,19 +549,9 @@ impl WalkieTalkie {
             message,
             from,
             by,
-            sender,
             to,
             addresses,
         } = sending;
-        if let Some(before) = found.before {
-            return if is_the_same(&before, &message, to.as_ref().ok()) {
-                Ok(Step::done(Answer::Sent(Ok(sent(&before)))))
-            } else {
-                Err(SendError::RequestUsed {
-                    request: message.request,
-                })
-            };
-        }
         let to = to.map_err(|error| SendError::Address { error })?;
         if to == from {
             return Err(SendError::ToYourself { address: to });
@@ -527,20 +570,25 @@ impl WalkieTalkie {
             }
         };
         let mut mailbox = found.mailbox.unwrap_or_else(|| Mailbox::empty(to.clone()));
-        if let Some(session) = &sender {
+        let me = addresses.my_address();
+        if let Writer::Session { id } = &by {
             let most = self.config.messages_in_a_safehouse;
             if (found.within.as_ref()).is_some_and(|safehouse| safehouse.count() >= most) {
                 return Err(SendError::SafehouseFull { most });
             }
-            self.check_sends(session, now)?;
+            self.check_sends(id, now)?;
             let most = self.config.entries_in_a_mailbox;
             if mailbox.entries().len() >= most {
                 mailbox.drop_questions_of(|asker| addresses.is_gone(asker));
             }
-            if mailbox.entries().len() >= most {
+            if to != me && mailbox.entries().len() >= most {
                 return Err(SendError::MailboxFull { address: to, most });
             }
         }
+        let is_mine = from == me
+            || to == me
+            || (found.within.as_ref())
+                .is_some_and(|safehouse| safehouse.messages().any(|it| it.concerns(&me)));
         let book = match found.book {
             Some(book) => book.next(),
             None => MailBook {
@@ -553,7 +601,7 @@ impl WalkieTalkie {
             safehouse: (message.within).unwrap_or_else(|| SafehouseId::opened_by(&id)),
             id,
             from,
-            by,
+            by: by.clone(),
             to,
             kind: message.says.into(),
             subject: message.subject,
@@ -573,20 +621,26 @@ impl WalkieTalkie {
         let stage = Stage::KeepSent {
             sent: sent(&message),
             moved: moved(&message),
-            sender,
+            by,
+            mine: if is_mine {
+                Mine::Changed
+            } else {
+                Mine::Untouched
+            },
         };
         let changes = MailChanges {
             sent: Some(NewMessage { book, message }),
             mailboxes: vec![mailbox],
         };
-        Ok(Step::Save(Box::new(stage), changes))
+        Ok(Step::Save(Box::new(stage), Box::new(changes)))
     }
 
     /// Whether `session` may send one more now.
     fn check_sends(&mut self, session: &SessionId, now: DateTime<Utc>) -> Result<(), SendError> {
         let within = self.config.sends_within;
         self.sends.retain(|_, sends| {
-            sends.retain(|sent| now.signed_duration_since(sent) < within);
+            // A clock that was set back leaves moments that are still to come: they would hold the session for as long.
+            sends.retain(|sent| *sent <= now && now.signed_duration_since(sent) < within);
             !sends.is_empty()
         });
         let most = self.config.sends;
@@ -650,7 +704,7 @@ impl WalkieTalkie {
                 }
             };
             let handed = self.shortened(message);
-            taken += characters_of(&handed.message);
+            taken += characters_of(&handed);
             if again == Again::New && taken > room && !messages.is_empty() {
                 break;
             }
@@ -676,24 +730,22 @@ impl WalkieTalkie {
             sent: None,
             mailboxes: vec![mailbox],
         };
-        Step::Save(Box::new(Stage::KeepRead { checking, checked }), changes)
+        Step::Save(
+            Box::new(Stage::KeepRead { checking, checked }),
+            Box::new(changes),
+        )
     }
 
     /// `message` with as much of its body as one check has of it.
     fn shortened(&self, message: Message) -> HandedMessage {
-        let (characters, most) = (message.body.characters(), self.config.body_characters);
-        if characters <= most {
-            return HandedMessage {
-                message,
-                cut_of: None,
-            };
-        }
+        let beginning = message.body.beginning(self.config.body_characters);
+        let characters = message.body.characters();
         HandedMessage {
+            cut_of: (beginning.characters() < characters).then_some(characters),
             message: Message {
-                body: message.body.beginning(most),
+                body: beginning,
                 ..message
             },
-            cut_of: Some(characters),
         }
     }
 
@@ -715,12 +767,7 @@ impl WalkieTalkie {
         }
     }
 
-    fn mine_newest(
-        &self,
-        mailbox: Mailbox,
-        waits: Vec<Message>,
-        to_do: Vec<KeptSafehouse>,
-    ) -> Step {
+    fn mine_newest(&self, mailbox: Mailbox, waits: Waits, to_do: Vec<InList>) -> Step {
         let filter = ListFilter {
             of: mailbox.address().clone(),
             among: Among::All,
@@ -781,6 +828,12 @@ impl Stage {
     fn failed(self, error: &MailStoreError) -> Answer {
         let reason = error.to_string();
         match self {
+            Self::BeforeSending(Unsent { message, .. }) => {
+                Answer::Sent(Err(SendError::EarlierNotRead {
+                    request: message.request,
+                    reason,
+                }))
+            }
             Self::ToSend(_) | Self::KeepSent { .. } => {
                 Answer::Sent(Err(SendError::NotKept { reason }))
             }
@@ -835,11 +888,44 @@ fn workspace_of(address: &Address) -> Option<WorkspaceAddress> {
     }
 }
 
-fn begin_send(
-    actor: Actor,
-    addresses: Result<AddressBook, AddressesError>,
-    message: SendMessage,
-) -> Step {
+fn begin_send(unsent: Unsent) -> Step {
+    let wanted = Wanted::SentBefore {
+        by: writer(&unsent.actor),
+        request: unsent.message.request.clone(),
+    };
+    Step::Load(Box::new(Stage::BeforeSending(unsent)), wanted)
+}
+
+fn writer(actor: &Actor) -> Writer {
+    match actor {
+        Actor::Me => Writer::Me,
+        Actor::Session { id, .. } => Writer::Session { id: id.clone() },
+    }
+}
+
+/// The first answer to a request that comes again, whatever became of the sender, the recipient and the limits since.
+fn sent_before(before: &Message, unsent: &Unsent) -> Result<Sent, SendError> {
+    let Unsent {
+        message, addresses, ..
+    } = unsent;
+    let near = workspace_of(&before.from).or_else(|| message.near.clone());
+    let to = addresses.as_ref().ok();
+    let to = to.and_then(|book| recipient(book, &message.to, near.as_ref()).ok());
+    if is_the_same(before, message, to.as_ref()) {
+        Ok(sent(before))
+    } else {
+        Err(SendError::RequestUsed {
+            request: message.request.clone(),
+        })
+    }
+}
+
+fn send_new(unsent: Unsent) -> Step {
+    let Unsent {
+        message,
+        actor,
+        addresses,
+    } = unsent;
     let refused = |error| Step::done(Answer::Sent(Err(error)));
     let from = match address_of(&actor, &addresses) {
         Ok(from) => from,
@@ -855,20 +941,13 @@ fn begin_send(
     let near = workspace_of(&from).or_else(|| message.near.clone());
     let to = recipient(&addresses, &message.to, near.as_ref());
     let wanted = Wanted::ToSend {
-        from: from.clone(),
-        request: message.request.clone(),
         to: to.as_ref().ok().cloned(),
         within: message.within.clone(),
-    };
-    let by = match actor {
-        Actor::Me => Writer::Me,
-        Actor::Session { .. } => Writer::Session,
     };
     let sending = Sending {
         message,
         from,
-        by,
-        sender: session_of(actor),
+        by: writer(&actor),
         to,
         addresses,
     };
@@ -964,16 +1043,20 @@ fn begin_check(
     )
 }
 
-/// How much of a check `message` takes.
-fn characters_of(message: &Message) -> usize {
+/// As many characters as a message takes at most in what is printed of a check.
+fn characters_of(handed: &HandedMessage) -> usize {
+    let message = &handed.message;
     let options = match &message.kind {
         Kind::Question {
             options: Some(options),
-        } => options.iter().map(|it| it.chars().count()).sum(),
+        } => (options.iter().map(|it| AROUND_AN_OPTION + printed(it))).sum(),
         Kind::Question { options: None } | Kind::Note | Kind::Answer | Kind::Escalation => 0,
     };
-    let subject = message.subject.as_str().chars().count();
-    AROUND_A_MESSAGE + subject + message.body.characters() + options
+    let id = message.id.to_string().len();
+    let names = message.from.to_string().len() + message.to.to_string().len();
+    // Its own ID stands there again when it is cut, and it may name the one that it answers, whose ID is as long.
+    let around = AROUND_A_MESSAGE + names + 4 * id;
+    around + printed(message.subject.as_str()) + printed(message.body.as_str()) + options
 }
 
 fn list(listing: Listing, mailbox: Mailbox) -> Step {
@@ -1018,28 +1101,43 @@ fn listed(
     listing: Listing,
     mailbox: &Mailbox,
     among: &Among,
-    kept: Vec<KeptSafehouse>,
+    kept: Vec<InList>,
 ) -> Result<ListedSafehouses, ListError> {
     if kept.is_empty()
         && let Some(error) = listing.missing
     {
         return Err(ListError::Address { error });
     }
-    let mut safehouses: Vec<_> = kept
+    let mut kept: Vec<_> = kept
         .into_iter()
         .filter(|it| match among {
             Among::All => true,
-            Among::Only(ids) => ids.contains(&it.id),
+            Among::Only(ids) => ids.contains(id_of(it)),
         })
-        .map(|safehouse| in_mailbox(mailbox, safehouse))
         .collect();
-    let more = safehouses.len() > listing.most;
-    safehouses.truncate(listing.most);
+    let more = kept.len() > listing.most;
+    kept.truncate(listing.most);
+    let mut safehouses = Vec::new();
+    let mut unreadable = Vec::new();
+    for place in kept {
+        match place {
+            InList::Safehouse(safehouse) => safehouses.push(in_mailbox(mailbox, safehouse)),
+            InList::Unreadable { id } => unreadable.push(id),
+        }
+    }
     Ok(ListedSafehouses {
         of: listing.of,
         safehouses,
+        unreadable,
         more,
     })
+}
+
+fn id_of(place: &InList) -> &SafehouseId {
+    match place {
+        InList::Safehouse(safehouse) => &safehouse.id,
+        InList::Unreadable { id } => id,
+    }
 }
 
 /// `safehouse` as whoever has `mailbox` has it.
@@ -1078,11 +1176,26 @@ fn mine_that_wait(addresses: &AddressBook, mailbox: Mailbox) -> Step {
     let ids = waits.map(|it| it.message.clone()).collect();
     Step::Load(
         Box::new(Stage::MineThatWait { mailbox }),
-        Wanted::Messages { ids },
+        Wanted::Summaries { ids },
     )
 }
 
-fn mine_to_do(mailbox: Mailbox, waits: Vec<Message>) -> Step {
+fn mine_to_do(mailbox: Mailbox, summaries: Vec<LoadedSummary>) -> Step {
+    let mut waits = Waits {
+        messages: Vec::new(),
+        unreadable: BTreeSet::new(),
+    };
+    for summary in summaries {
+        match summary {
+            LoadedSummary::Read(summary) => waits.messages.push(summary),
+            LoadedSummary::Unreadable { id } => {
+                let entry = mailbox.entries().iter().find(|it| it.message == id);
+                waits
+                    .unreadable
+                    .extend(entry.map(|it| it.safehouse.clone()));
+            }
+        }
+    }
     let entries = mailbox.entries().iter();
     let ids: BTreeSet<_> = entries.map(|it| it.safehouse.clone()).collect();
     let filter = ListFilter {
@@ -1098,20 +1211,27 @@ fn mine_to_do(mailbox: Mailbox, waits: Vec<Message>) -> Step {
 
 fn my_mail(
     mailbox: &Mailbox,
-    waits: Vec<Message>,
-    to_do: Vec<KeptSafehouse>,
-    newest: Vec<KeptSafehouse>,
+    waits: Waits,
+    to_do: Vec<InList>,
+    newest: Vec<InList>,
     most: usize,
 ) -> MyMail {
-    let ids: BTreeSet<_> = to_do.iter().map(|it| it.id.clone()).collect();
-    let others = newest.into_iter().filter(|it| !ids.contains(&it.id));
-    let safehouses = to_do.into_iter().chain(others.take(most));
-    MyMail {
+    let ids: BTreeSet<_> = to_do.iter().map(|it| id_of(it).clone()).collect();
+    let others = newest.into_iter().filter(|it| !ids.contains(id_of(it)));
+    let mut mine = MyMail {
         me: mailbox.address().clone(),
         unread: mailbox.unread().count(),
-        waits,
-        safehouses: safehouses.map(|it| in_mailbox(mailbox, it)).collect(),
+        waits: waits.messages,
+        safehouses: Vec::new(),
+        unreadable: waits.unreadable,
+    };
+    for place in to_do.into_iter().chain(others.take(most)) {
+        match place {
+            InList::Safehouse(safehouse) => mine.safehouses.push(in_mailbox(mailbox, safehouse)),
+            InList::Unreadable { id } => drop(mine.unreadable.insert(id)),
+        }
     }
+    mine
 }
 
 fn begin_read(

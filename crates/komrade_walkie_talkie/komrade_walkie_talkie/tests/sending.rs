@@ -5,7 +5,7 @@ mod common;
 use common::{API, MAIN, Mail, REVIEWER, agent, checking, message_id, note, numbers, safehouse_id};
 use komrade_walkie_talkie::{
     Actor, AddressesError, Body, FindAddressError, Kind, MailConfig, MailStore, MovedKind, Options,
-    Reaches, Reference, Says, SendError, SendMessage, Sent, WalkieTalkieEvent, Writer,
+    Reaches, Reference, Says, SendError, SendMessage, Sent, WalkieTalkieEvent, Wanted, Writer,
 };
 
 #[tokio::test]
@@ -27,7 +27,8 @@ async fn a_message_opens_a_safehouse_and_waits_for_its_recipient() {
     );
     let kept = mail.store.message(&message_id(1)).await.unwrap().unwrap();
     assert_eq!(kept.from.to_string(), MAIN);
-    assert_eq!((kept.by, kept.kind), (Writer::Session, Kind::Note));
+    let writer = Writer::Session { id: MAIN.into() };
+    assert_eq!((kept.by, kept.kind), (writer, Kind::Note));
     let checked = mail.check(agent(API), checking("a")).await.unwrap();
     assert_eq!(numbers(&checked), [1]);
     let kinds: Vec<_> = mail
@@ -147,6 +148,58 @@ async fn a_request_that_comes_again_sends_nothing_and_gets_the_first_answer() {
     }
     // Another sender may choose the same ID.
     assert!(mail_of_others.send(agent(REVIEWER), message).await.is_ok());
+}
+
+/// Whatever cannot be read now, a message that was sent is never said not to be.
+#[tokio::test]
+async fn a_request_that_comes_again_has_its_answer_when_nothing_else_can_be_read() {
+    let mut mail = Mail::new();
+    mail.send(agent(MAIN), note("1", API, "The port"))
+        .await
+        .unwrap();
+    let message = SendMessage {
+        within: Some(safehouse_id(1)),
+        ..note("2", API, "It is 7001")
+    };
+    let first = mail.send(agent(MAIN), message.clone()).await;
+    assert!(first.is_ok());
+
+    // Neither the mailbox of the recipient nor the safehouse.
+    mail.unreadable = |wanted| matches!(wanted, Wanted::ToSend { .. });
+    assert_eq!(mail.send(agent(MAIN), message.clone()).await, first);
+    let book = std::mem::replace(
+        &mut mail.addresses,
+        Err(AddressesError {
+            reason: "the fleet was not read".to_owned(),
+        }),
+    );
+    assert_eq!(mail.send(agent(MAIN), message.clone()).await, first);
+
+    mail.addresses = book;
+    mail.unreadable = |wanted| matches!(wanted, Wanted::SentBefore { .. });
+    let not_known = mail.send(agent(MAIN), message).await;
+    assert!(
+        matches!(not_known, Err(SendError::EarlierNotRead { .. })),
+        "{not_known:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_session_that_is_renamed_between_two_tries_sends_once() {
+    let mut mail = Mail::new();
+    let at = |address: &str| Actor::Session {
+        id: "a1b2c3d4".into(),
+        address: Some(address.parse().unwrap()),
+    };
+    let first = mail.send(at(MAIN), note("1", API, "One")).await;
+
+    let again = mail.send(at(REVIEWER), note("1", API, "One")).await;
+    // Another session has its former address, and chose the same ID.
+    let other = mail.send(agent(MAIN), note("1", API, "One")).await;
+
+    assert_eq!(again, first);
+    assert_eq!(first.unwrap().id, message_id(1));
+    assert_eq!(other.unwrap().id, message_id(2));
 }
 
 #[tokio::test]
@@ -306,6 +359,71 @@ async fn a_session_sends_so_many_in_a_time_and_i_send_as_many_as_i_like() {
             .await
             .is_ok()
     );
+}
+
+#[tokio::test]
+async fn a_clock_that_is_set_back_holds_no_session() {
+    let mut mail = Mail::with(small());
+    for request in ["1", "2"] {
+        mail.send(agent(API), note(request, "tom", "Hello"))
+            .await
+            .unwrap();
+    }
+
+    mail.wait(-60);
+    let sent = mail.send(agent(API), note("3", "tom", "Hello")).await;
+
+    assert!(sent.is_ok(), "{sent:?}");
+}
+
+#[tokio::test]
+async fn my_mailbox_is_never_full() {
+    let mut mail = Mail::with(small());
+    let question = |request: &str| SendMessage {
+        says: Says::Question { options: None },
+        ..note(request, "tom", "What now?")
+    };
+
+    // They were read, and nothing answers them.
+    for request in ["1", "2", "3", "4"] {
+        let sent = mail.send(agent(API), question(request)).await;
+        assert!(sent.is_ok(), "{sent:?}");
+        mail.check(Actor::Me, checking(request)).await.unwrap();
+        mail.wait(10);
+    }
+
+    assert_eq!(mail.mine().await.unwrap().waits.len(), 4);
+}
+
+#[tokio::test]
+async fn my_mail_is_another_one_only_when_a_request_changed_something_of_it() {
+    let mut mail = Mail::new();
+    let mut changed = 0;
+    let mut has_changed = |mail: &Mail| {
+        let before = std::mem::replace(&mut changed, mail.mine_changed);
+        mail.mine_changed > before
+    };
+    let within = |request: &str, to: &str| SendMessage {
+        within: Some(safehouse_id(2)),
+        ..note(request, to, "Go on")
+    };
+
+    mail.send(agent(API), note("1", MAIN, "One")).await.unwrap();
+    assert!(!has_changed(&mail), "between two agents");
+    mail.check(agent(MAIN), checking("a")).await.unwrap();
+    assert!(!has_changed(&mail), "an agent read its mail");
+    mail.send(agent(API), note("2", "tom", "Two"))
+        .await
+        .unwrap();
+    assert!(has_changed(&mail), "to me");
+    mail.send(agent(API), within("3", MAIN)).await.unwrap();
+    assert!(has_changed(&mail), "in a safehouse that I am in");
+    mail.check(Actor::Me, checking("a")).await.unwrap();
+    assert!(has_changed(&mail), "I read mine");
+    mail.check(Actor::Me, checking("b")).await.unwrap();
+    assert!(!has_changed(&mail), "there was nothing to read");
+    mail.send(Actor::Me, note("1", API, "Mine")).await.unwrap();
+    assert!(has_changed(&mail), "from me");
 }
 
 #[tokio::test]

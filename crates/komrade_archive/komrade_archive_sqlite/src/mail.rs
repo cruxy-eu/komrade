@@ -5,21 +5,24 @@ use std::num::NonZeroU64;
 
 use komrade_kernel::{Address, MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
-    Among, KeptSafehouse, ListFilter, MailBook, MailChanges, MailStore, MailStoreError, Mailbox,
-    Message, NewMessage, RequestId, Safehouse,
+    Among, InList, KeptSafehouse, ListFilter, MailBook, MailChanges, MailStore, MailStoreError,
+    Mailbox, Message, MessageSummary, NewMessage, RequestId, Safehouse, Writer,
 };
 use turso::transaction::TransactionBehavior;
 use turso::{Connection, Row, Value};
 
 use crate::connection::SharedDatabase;
-use crate::kept_message::MessageRow;
+use crate::kept_message::{MessageRow, SummaryRow};
 use crate::{kept_mailbox, kept_message};
 
 /// The `id` of the row that holds the book: a daemon has one.
 const ROW: i64 = 1;
 
 /// The columns of a [`MessageRow`], in its order.
-const COLUMNS: &str = "id, safehouse, sender, recipient, request, message";
+const COLUMNS: &str = "id, safehouse, sender, message, writer, recipient, request, body";
+
+/// The columns of a [`SummaryRow`], in its order, which are the first ones of [`COLUMNS`].
+const SUMMARY_COLUMNS: &str = "id, safehouse, sender, message";
 
 /// [`MailStore`] in the database of the archive: one row for each message and one for each mailbox.
 ///
@@ -78,19 +81,46 @@ async fn rows(
     let mut messages = Vec::new();
     while let Some(row) = rows.next().await.map_err(failed)? {
         messages.push(MessageRow {
-            id: text(&row, 0)?,
-            safehouse: text(&row, 1)?,
-            sender: text(&row, 2)?,
-            recipient: text(&row, 3)?,
-            request: text(&row, 4)?,
-            message: text(&row, 5)?,
+            summary: summary_row(&row)?,
+            writer: text(&row, 4)?,
+            recipient: text(&row, 5)?,
+            request: text(&row, 6)?,
+            body: text(&row, 7)?,
         });
     }
     Ok(messages)
 }
 
+fn summary_row(row: &Row) -> Result<SummaryRow, MailStoreError> {
+    Ok(SummaryRow {
+        id: text(row, 0)?,
+        safehouse: text(row, 1)?,
+        sender: text(row, 2)?,
+        message: text(row, 3)?,
+    })
+}
+
+/// What a list says of the message whose column `named` is `value`.
+async fn summary_where(
+    connection: &Connection,
+    named: &str,
+    value: Value,
+) -> Result<Option<MessageSummary>, MailStoreError> {
+    let query = format!("SELECT {SUMMARY_COLUMNS} FROM mail_messages WHERE {named} = ?1");
+    let mut rows = connection.query(&query, [value]).await.map_err(failed)?;
+    let Some(row) = rows.next().await.map_err(failed)? else {
+        return Ok(None);
+    };
+    let row = summary_row(&row)?;
+    let summary = kept_message::read_summary(&row);
+    summary
+        .map(Some)
+        .map_err(|error| unreadable(format!("the message `{}`", row.id), error))
+}
+
 fn read(row: &MessageRow) -> Result<Message, MailStoreError> {
-    kept_message::read(row).map_err(|error| unreadable(format!("the message `{}`", row.id), error))
+    kept_message::read(row)
+        .map_err(|error| unreadable(format!("the message `{}`", row.summary.id), error))
 }
 
 fn safehouse_of(id: &str, rows: &[MessageRow]) -> Result<Safehouse, MailStoreError> {
@@ -131,6 +161,11 @@ impl MailStore for SqliteMailStore {
         rows.first().map(read).transpose()
     }
 
+    async fn summary(&self, id: &MessageId) -> Result<Option<MessageSummary>, MailStoreError> {
+        let connection = self.database.connect().map_err(failed)?;
+        summary_where(&connection, "id", Value::Text(id.to_string())).await
+    }
+
     async fn safehouse(&self, id: &SafehouseId) -> Result<Option<Safehouse>, MailStoreError> {
         let id = id.to_string();
         let rows = self.rows("safehouse = ?1", &id).await?;
@@ -142,12 +177,12 @@ impl MailStore for SqliteMailStore {
 
     async fn sent_with(
         &self,
-        from: &Address,
+        by: &Writer,
         request: &RequestId,
     ) -> Result<Option<Message>, MailStoreError> {
         let connection = self.database.connect().map_err(failed)?;
-        let values = vec![from.to_string(), request.to_string()];
-        let rows = rows(&connection, "sender = ?1 AND request = ?2", values).await?;
+        let values = vec![kept_message::write_writer(by), request.to_string()];
+        let rows = rows(&connection, "writer = ?1 AND request = ?2", values).await?;
         rows.first().map(read).transpose()
     }
 
@@ -167,28 +202,32 @@ impl MailStore for SqliteMailStore {
             .map_err(|error| unreadable(format!("the mailbox of `{address}`"), error))
     }
 
-    /// A safehouse of which a message cannot be read is left out and logged: reading that one says why.
-    async fn list(&self, filter: &ListFilter) -> Result<Vec<KeptSafehouse>, MailStoreError> {
+    async fn list(&self, filter: &ListFilter) -> Result<Vec<InList>, MailStoreError> {
         let connection = self.database.connect().map_err(failed)?;
         let mut listed = Vec::new();
-        for id in safehouses_of(&connection, &filter.of).await? {
+        for spans in safehouses_of(&connection, &filter.of).await? {
             if listed.len() >= filter.most {
                 break;
             }
+            let Ok(id) = spans.id.parse::<SafehouseId>() else {
+                tracing::warn!("a safehouse whose ID is none is left out of a list");
+                continue;
+            };
             let is_among = match &filter.among {
                 Among::All => true,
-                Among::Only(ids) => ids.iter().any(|it| it.to_string() == id),
+                Among::Only(ids) => ids.contains(&id),
             };
             if !is_among {
                 continue;
             }
-            let rows = rows(&connection, "safehouse = ?1", vec![id.clone()]).await?;
-            match safehouse_of(&id, &rows) {
-                Ok(safehouse) => listed.push(summary(&safehouse)),
-                Err(error) => {
-                    tracing::warn!(safehouse = id, %error, "a safehouse is left out of a list");
+            listed.push(match kept_safehouse(&connection, &id, &spans).await {
+                Ok(safehouse) => InList::Safehouse(safehouse),
+                Err(error @ MailStoreError::Unreadable { .. }) => {
+                    tracing::warn!(safehouse = %id, %error, "a safehouse in a list cannot be read");
+                    InList::Unreadable { id }
                 }
-            }
+                Err(error @ MailStoreError::Unavailable { .. }) => return Err(error),
+            });
         }
         Ok(listed)
     }
@@ -208,15 +247,23 @@ impl MailStore for SqliteMailStore {
     }
 }
 
+/// Where the messages of a safehouse are.
+struct Spans {
+    id: String,
+    messages: i64,
+    first: i64,
+    last: i64,
+}
+
 /// The safehouses in which `address` sent or received a message, the one with the newest message first.
 async fn safehouses_of(
     connection: &Connection,
     address: &Address,
-) -> Result<Vec<String>, MailStoreError> {
+) -> Result<Vec<Spans>, MailStoreError> {
     let mut rows = connection
         .query(
-            "SELECT safehouse, MAX(position) AS newest FROM mail_messages WHERE safehouse IN \
-             (SELECT safehouse FROM mail_messages WHERE sender = ?1 \
+            "SELECT safehouse, COUNT(*), MIN(position), MAX(position) AS newest FROM mail_messages \
+             WHERE safehouse IN (SELECT safehouse FROM mail_messages WHERE sender = ?1 \
              UNION SELECT safehouse FROM mail_messages WHERE recipient = ?1) \
              GROUP BY safehouse ORDER BY newest DESC",
             [address.to_string()],
@@ -225,26 +272,55 @@ async fn safehouses_of(
         .map_err(failed)?;
     let mut safehouses = Vec::new();
     while let Some(row) = rows.next().await.map_err(failed)? {
-        safehouses.push(text(&row, 0)?);
+        safehouses.push(Spans {
+            id: text(&row, 0)?,
+            messages: number(&row, 1)?,
+            first: number(&row, 2)?,
+            last: number(&row, 3)?,
+        });
     }
     Ok(safehouses)
 }
 
-fn summary(safehouse: &Safehouse) -> KeptSafehouse {
+/// What a list says of a safehouse: from the columns of its messages, and the documents of the first and the last one.
+async fn kept_safehouse(
+    connection: &Connection,
+    id: &SafehouseId,
+    spans: &Spans,
+) -> Result<KeptSafehouse, MailStoreError> {
+    let at = async |position: i64| {
+        let summary = summary_where(connection, "position", Value::Integer(position)).await?;
+        summary.ok_or_else(|| failed("a message is gone from where it was"))
+    };
+    let first = at(spans.first).await?;
+    let last_at = if spans.last == spans.first {
+        first.sent_at
+    } else {
+        at(spans.last).await?.sent_at
+    };
     let mut with = BTreeSet::new();
-    let mut last_at = None;
-    for message in safehouse.messages() {
-        with.insert(message.from.clone());
-        with.insert(message.to.clone());
-        last_at = Some(message.sent_at);
+    let mut rows = connection
+        .query(
+            "SELECT sender, recipient FROM mail_messages WHERE safehouse = ?1",
+            [id.to_string()],
+        )
+        .await
+        .map_err(failed)?;
+    while let Some(row) = rows.next().await.map_err(failed)? {
+        for column in [0, 1] {
+            let address = text(&row, column)?.parse::<Address>();
+            with.insert(
+                address.map_err(|error| unreadable(format!("the safehouse `{id}`"), error))?,
+            );
+        }
     }
-    KeptSafehouse {
-        id: safehouse.id().clone(),
-        subject: safehouse.subject().clone(),
+    Ok(KeptSafehouse {
+        id: id.clone(),
+        subject: first.subject,
         with,
-        messages: safehouse.count(),
-        last_at: last_at.expect("a safehouse has a message"),
-    }
+        messages: usize::try_from(spans.messages).map_err(failed)?,
+        last_at,
+    })
 }
 
 /// The statements of a save, in the transaction that `connection` is.
@@ -287,16 +363,18 @@ async fn keep_message(connection: &Connection, sent: &NewMessage) -> Result<(), 
     connection
         .execute(
             &format!(
-                "INSERT INTO mail_messages (position, {COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
+                "INSERT INTO mail_messages (position, {COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
             ),
             (
                 position,
-                row.id,
-                row.safehouse,
-                row.sender,
+                row.summary.id,
+                row.summary.safehouse,
+                row.summary.sender,
+                row.summary.message,
+                row.writer,
                 row.recipient,
                 row.request,
-                row.message,
+                row.body,
             ),
         )
         .await
@@ -316,7 +394,9 @@ mod tests {
         let message = Message {
             safehouse: SafehouseId::opened_by(&id),
             from: "claude@kp/api".parse().unwrap(),
-            by: Writer::Session,
+            by: Writer::Session {
+                id: "a1b2c3d4".into(),
+            },
             to: "tom".parse().unwrap(),
             kind: Kind::Note,
             subject: Subject::new("The port").unwrap(),
@@ -361,6 +441,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_save_that_fails_after_its_message_was_written_leaves_nothing() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let archive = SqliteArchive::open(directory.path().join("archive.db"))
+            .await
+            .expect("it opens");
+        let store = archive.mail();
+        store.save(&note(1)).await.expect("kept");
+        let book = store.book().await;
+        write(store, "DROP TABLE mailboxes").await;
+
+        let second = MailChanges {
+            mailboxes: vec![Mailbox::empty("tom".parse().unwrap())],
+            ..note(2)
+        };
+        let refused = store.save(&second).await;
+
+        assert!(refused.is_err(), "the mailbox has no table");
+        let id = "msg-7f3a9c-2".parse().unwrap();
+        assert_eq!(store.message(&id).await, Ok(None));
+        assert_eq!(store.book().await, book);
+        store.save(&note(2)).await.expect("its number is free");
+    }
+
+    #[tokio::test]
     async fn what_cannot_be_read_is_an_error_and_holds_up_nothing_else() {
         let directory = tempfile::tempdir().expect("a temporary directory");
         let archive = SqliteArchive::open(directory.path().join("archive.db"))
@@ -400,7 +504,10 @@ mod tests {
         assert!(is_unreadable(message.err()));
         assert!(is_unreadable(safehouse.err()));
         assert!(is_unreadable(mailbox.err()), "it is no empty mailbox");
-        let ids: Vec<_> = listed.iter().map(|it| it.id.to_string()).collect();
-        assert_eq!(ids, ["sh-7f3a9c-2"]);
+        let [InList::Safehouse(second), InList::Unreadable { id }] = listed.as_slice() else {
+            panic!("the one that cannot be read is named: {listed:?}")
+        };
+        assert_eq!(second.id.to_string(), "sh-7f3a9c-2");
+        assert_eq!(id.to_string(), "sh-7f3a9c-1");
     }
 }

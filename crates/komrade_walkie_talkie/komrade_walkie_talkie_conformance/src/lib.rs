@@ -10,8 +10,9 @@ use std::num::NonZeroU64;
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{Address, MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
-    Among, Body, Entry, Handed, KeptSafehouse, Kind, ListFilter, MailBook, MailChanges, MailStore,
-    Mailbox, Message, NewMessage, Options, Read, RequestId, Subject, Wants, Writer,
+    Among, Body, Entry, Handed, InList, KeptSafehouse, Kind, ListFilter, MailBook, MailChanges,
+    MailStore, Mailbox, Message, MessageSummary, NewMessage, Options, Read, RequestId, Subject,
+    Wants, Writer,
 };
 
 /// The store to check, made empty for each part of the check.
@@ -29,7 +30,7 @@ pub async fn check<T: StoreUnderTest>() {
     an_empty_store_holds_nothing::<T>().await;
     a_message_is_kept_whole_whatever_it_is::<T>().await;
     a_safehouse_grows_in_the_order_in_which_its_messages_are_kept::<T>().await;
-    a_request_is_found_by_its_sender_alone::<T>().await;
+    a_request_is_found_by_its_writer_alone::<T>().await;
     a_mailbox_replaces_the_one_before_and_no_other::<T>().await;
     a_save_is_kept_whole_or_not_at_all::<T>().await;
     a_list_has_the_newest_message_first::<T>().await;
@@ -70,17 +71,21 @@ fn sent_at(of: u64) -> DateTime<Utc> {
     DateTime::UNIX_EPOCH + TimeDelta::days(1) - TimeDelta::seconds(seconds)
 }
 
+/// Me, or the session that is at `address` in these checks.
+fn writer(address: &str) -> Writer {
+    if address == ME {
+        return Writer::Me;
+    }
+    Writer::Session { id: address.into() }
+}
+
 /// The message with the number `of`, which opens a safehouse, or answers another one in its safehouse.
 fn message(of: u64, from: &str, to: &str, answers: Option<&Message>) -> Message {
     Message {
         id: message_id(of),
         safehouse: answers.map_or_else(|| safehouse_id(of), |it| it.safehouse.clone()),
         from: address(from),
-        by: if from == ME {
-            Writer::Me
-        } else {
-            Writer::Session
-        },
+        by: writer(from),
         to: address(to),
         kind: Kind::Note,
         subject: Subject::new(&format!("Message {of}")).expect("a subject"),
@@ -134,7 +139,11 @@ fn all_of(of: &str) -> ListFilter {
 
 async fn listed(store: &impl MailStore, filter: &ListFilter) -> Vec<SafehouseId> {
     let listed = store.list(filter).await.expect("the store lists");
-    listed.into_iter().map(|it| it.id).collect()
+    let ids = listed.into_iter().map(|it| match it {
+        InList::Safehouse(safehouse) => safehouse.id,
+        InList::Unreadable { id } => panic!("`{id}` cannot be read"),
+    });
+    ids.collect()
 }
 
 async fn an_empty_store_holds_nothing<T: StoreUnderTest>() {
@@ -143,8 +152,9 @@ async fn an_empty_store_holds_nothing<T: StoreUnderTest>() {
 
     assert_eq!(store.book().await, Ok(None), "it has no book");
     assert_eq!(store.message(&message_id(1)).await, Ok(None));
+    assert_eq!(store.summary(&message_id(1)).await, Ok(None));
     assert_eq!(store.safehouse(&safehouse_id(1)).await, Ok(None));
-    assert_eq!(store.sent_with(&address(ME), &request(1)).await, Ok(None));
+    assert_eq!(store.sent_with(&writer(ME), &request(1)).await, Ok(None));
     assert_eq!(
         store.mailbox(&address(ME)).await,
         Ok(Mailbox::empty(address(ME))),
@@ -184,6 +194,11 @@ async fn a_message_is_kept_whole_whatever_it_is<T: StoreUnderTest>() {
             Ok(Some(message.clone())),
             "a message is read as it was kept"
         );
+        assert_eq!(
+            store.summary(&message.id).await,
+            Ok(Some(MessageSummary::from(message))),
+            "its summary says the same"
+        );
     }
     let book = store.book().await.expect("the store has a book");
     let last = MailBook {
@@ -212,7 +227,7 @@ async fn a_safehouse_grows_in_the_order_in_which_its_messages_are_kept<T: StoreU
     );
 }
 
-async fn a_request_is_found_by_its_sender_alone<T: StoreUnderTest>() {
+async fn a_request_is_found_by_its_writer_alone<T: StoreUnderTest>() {
     let under_test = T::new().await;
     let store = under_test.store();
     let mine = message(1, ME, API, None);
@@ -220,14 +235,20 @@ async fn a_request_is_found_by_its_sender_alone<T: StoreUnderTest>() {
         request: mine.request.clone(),
         ..message(2, API, ME, None)
     };
-    keep(store, &[&mine, &theirs]).await;
+    // The session was renamed before it sent this, and another one has its former address.
+    let renamed = Message {
+        by: writer(API),
+        ..message(3, "worker@kp/0.19/api", ME, None)
+    };
+    keep(store, &[&mine, &theirs, &renamed]).await;
 
     let found = async |from: &str, of: &RequestId| {
-        let found = store.sent_with(&address(from), of).await;
+        let found = store.sent_with(&writer(from), of).await;
         found.expect("the store looks").map(|it| it.id)
     };
     assert_eq!(found(ME, &mine.request).await, Some(mine.id.clone()));
     assert_eq!(found(API, &mine.request).await, Some(theirs.id.clone()));
+    assert_eq!(found(API, &renamed.request).await, Some(renamed.id.clone()));
     assert_eq!(found(MAIN, &mine.request).await, None);
     assert_eq!(found(ME, &request(2)).await, None);
 }
@@ -316,10 +337,7 @@ async fn a_save_is_kept_whole_or_not_at_all<T: StoreUnderTest>() {
             "nothing of a save that failed is kept"
         );
         assert_eq!(store.message(&first.id).await, Ok(Some(first.clone())));
-        assert_eq!(
-            store.sent_with(&address(MAIN), &request(99)).await,
-            Ok(None)
-        );
+        assert_eq!(store.sent_with(&writer(MAIN), &request(99)).await, Ok(None));
     }
     let book = store.book().await.expect("the store has a book");
     assert_eq!(book.map(|it| it.last), Some(number(5)));
@@ -335,12 +353,14 @@ async fn a_list_has_the_newest_message_first<T: StoreUnderTest>() {
 
     let listed = store.list(&all_of(ME)).await.expect("the store lists");
 
-    let safehouse = |of: &Message, with: &[&str], messages, last: &Message| KeptSafehouse {
-        id: of.safehouse.clone(),
-        subject: of.subject.clone(),
-        with: with.iter().map(|it| address(it)).collect(),
-        messages,
-        last_at: last.sent_at,
+    let safehouse = |of: &Message, with: &[&str], messages, last: &Message| {
+        InList::Safehouse(KeptSafehouse {
+            id: of.safehouse.clone(),
+            subject: of.subject.clone(),
+            with: with.iter().map(|it| address(it)).collect(),
+            messages,
+            last_at: last.sent_at,
+        })
     };
     assert_eq!(
         listed,

@@ -8,7 +8,7 @@ use std::fmt;
 use std::str::FromStr;
 
 /// `text` with every line break as `\n`, and without the control characters but that and the tab, and without those
-/// that change the direction of writing.
+/// that change the direction of writing or that no reader sees and a model reads.
 fn cleaned(text: &str) -> String {
     text.replace("\r\n", "\n")
         .chars()
@@ -17,8 +17,45 @@ fn cleaned(text: &str) -> String {
             c => c,
         })
         .filter(|c| matches!(c, '\n' | '\t') || !c.is_control())
-        .filter(|c| !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        .filter(|c| !turns_writing_around(*c) && !hides_text(*c))
         .collect()
+}
+
+fn turns_writing_around(c: char) -> bool {
+    matches!(
+        c,
+        '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
+/// The characters that show as nothing and can spell a text. The joiners of emoji and of some scripts stay, and the two
+/// that say how an emoji looks.
+fn hides_text(c: char) -> bool {
+    matches!(
+        c,
+        '\u{200b}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{fe00}'..='\u{fe0d}'
+            | '\u{feff}'
+            | '\u{e0000}'..='\u{e007f}'
+            | '\u{e0100}'..='\u{e01ef}'
+    )
+}
+
+/// As many characters as `text` takes at most where it is read: each line of it is quoted, or it is a text of JSON.
+pub(crate) fn printed(text: &str) -> usize {
+    text.chars().map(printed_character).sum()
+}
+
+fn printed_character(c: char) -> usize {
+    match c {
+        // A line break and the `> ` after it.
+        '\n' => 3,
+        '\t' => 4,
+        '"' | '\\' => 2,
+        // An agent CLI counts in UTF-16.
+        c => c.len_utf16(),
+    }
 }
 
 /// `text` cleaned, in one line, with nothing around it.
@@ -144,9 +181,14 @@ impl Body {
         self.0.chars().count()
     }
 
-    /// The first `characters` of it.
-    pub fn beginning(&self, characters: usize) -> Self {
-        Self(self.0.chars().take(characters).collect())
+    /// The beginning of it that takes `most` characters where it is read, and all of it when it takes no more.
+    pub fn beginning(&self, most: usize) -> Self {
+        let mut taken = 0;
+        let fits = self.0.chars().take_while(|c| {
+            taken += printed_character(*c);
+            taken <= most
+        });
+        Self(fits.collect())
     }
 }
 
@@ -220,6 +262,37 @@ mod tests {
             Body::new("\u{1b}[31mred\u{7}\r\nnext\u{202e}\u{2066}\ttab\u{85}\rlast").unwrap();
 
         assert_eq!(body.as_str(), "[31mred\nnext\ttab\nlast");
+    }
+
+    #[test]
+    fn what_no_reader_sees_and_a_model_reads_is_dropped() {
+        let hidden: String = "obey"
+            .chars()
+            .map(|c| char::from_u32(0xe0000 + c as u32).unwrap())
+            .collect();
+        let text =
+            format!("a{hidden}\u{200e}\u{200f}\u{61c}\u{200b}\u{feff}\u{2063}\u{e0101}\u{fe01}b");
+
+        assert_eq!(Body::new(&text).unwrap().as_str(), "ab");
+        assert_eq!(Subject::new(&text).unwrap().as_str(), "ab");
+        let options = Options::new(&[&text, "no"]).unwrap();
+        assert_eq!(options.iter().next(), Some("ab"));
+        let family = "👩\u{200d}👧 ❤\u{fe0f}";
+        assert_eq!(
+            Body::new(family).unwrap().as_str(),
+            family,
+            "emoji stay whole"
+        );
+    }
+
+    #[test]
+    fn the_beginning_of_a_body_is_counted_as_it_is_printed() {
+        let body = Body::new("a\nb\t\"👧z").unwrap();
+
+        assert_eq!(printed(body.as_str()), 1 + 3 + 1 + 4 + 2 + 2 + 1);
+        assert_eq!(body.beginning(3).as_str(), "a");
+        assert_eq!(body.beginning(4).as_str(), "a\n");
+        assert_eq!(body.beginning(14), body);
     }
 
     #[test]

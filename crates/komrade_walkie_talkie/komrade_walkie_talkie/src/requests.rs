@@ -11,7 +11,7 @@ use komrade_kernel::{
 
 use crate::addresses::FindAddressError;
 use crate::contracts::KeptSafehouse;
-use crate::message::{Kind, Message};
+use crate::message::{Kind, Message, MessageSummary};
 use crate::text::{Body, Options, RequestId, Subject};
 
 /// Who asks, as it was proven.
@@ -96,7 +96,7 @@ pub enum Reaches {
     NobodyYet,
 }
 
-/// Why nothing was sent.
+/// Why nothing was sent now.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SendError {
     #[error("this session is in no workspace, so it has no address and sends no mail")]
@@ -132,6 +132,9 @@ pub enum SendError {
     },
     #[error("it could not be kept: {reason}")]
     NotKept { reason: String },
+    /// Alone of these, it may have been sent: by an earlier try.
+    #[error("whether it was sent with the request `{request}` before could not be read: {reason}")]
+    EarlierNotRead { request: RequestId, reason: String },
 }
 
 /// Hands over the unread mail of whoever asks.
@@ -213,6 +216,8 @@ pub enum Only {
 pub struct ListedSafehouses {
     pub of: Address,
     pub safehouses: Vec<ListedSafehouse>,
+    /// Those among them that are there and that this build cannot read.
+    pub unreadable: Vec<SafehouseId>,
     /// Whether there are more than were asked for.
     pub more: bool,
 }
@@ -287,9 +292,11 @@ pub struct MyMail {
     pub unread: usize,
     /// The messages that want an answer or an action of me, the oldest first. One from a workspace that ended is not among
     /// them: nobody waits there.
-    pub waits: Vec<Message>,
+    pub waits: Vec<MessageSummary>,
     /// Those with something unread or a question to me, and the newest of the others.
     pub safehouses: Vec<ListedSafehouse>,
+    /// Those with something in them that belongs above, and that this build cannot read.
+    pub unreadable: BTreeSet<SafehouseId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

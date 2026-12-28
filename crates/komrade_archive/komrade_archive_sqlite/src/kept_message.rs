@@ -3,9 +3,13 @@
 //! What a message is looked up by stands in columns next to the document, and nowhere in it.
 //! No error here says anything of what was written.
 
+use std::fmt;
+
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MessageId, SafehouseId};
-use komrade_walkie_talkie::{Body, Kind, Message, Options, RequestId, Subject, Writer};
+use komrade_walkie_talkie::{
+    Body, Kind, Message, MessageSummary, Options, RequestId, Subject, Writer,
+};
 use serde::{Deserialize, Serialize};
 
 /// What is kept is no message that this build reads, or a message could not be written.
@@ -18,34 +22,47 @@ pub(crate) enum KeptMessageError {
 }
 
 /// The columns of a message, but its position.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct MessageRow {
+    pub(crate) summary: SummaryRow,
+    /// `me`, or `session:` and its ID.
+    pub(crate) writer: String,
+    pub(crate) recipient: String,
+    pub(crate) request: String,
+    pub(crate) body: String,
+}
+
+/// The columns that a list needs.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct SummaryRow {
     pub(crate) id: String,
     pub(crate) safehouse: String,
     pub(crate) sender: String,
-    pub(crate) recipient: String,
-    pub(crate) request: String,
+    /// The document.
     pub(crate) message: String,
+}
+
+impl fmt::Debug for MessageRow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "MessageRow({})", self.summary.id)
+    }
+}
+
+impl fmt::Debug for SummaryRow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "SummaryRow({})", self.id)
+    }
 }
 
 #[derive(Serialize, Deserialize)]
 struct KeptMessage {
-    by: KeptWriter,
     kind: KeptKind,
     /// The answers that a question gives to choose from, when it gives any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     options: Option<Vec<String>>,
     subject: String,
-    body: String,
     in_reply_to: Option<MessageId>,
     sent_at: DateTime<Utc>,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-enum KeptWriter {
-    Me,
-    Session,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -57,6 +74,25 @@ enum KeptKind {
     Escalation,
 }
 
+/// What the column `writer` has of `by`.
+pub(crate) fn write_writer(by: &Writer) -> String {
+    match by {
+        Writer::Me => "me".to_owned(),
+        Writer::Session { id } => format!("{SESSION}{id}"),
+    }
+}
+
+const SESSION: &str = "session:";
+
+fn read_writer(column: &str) -> Result<Writer, KeptMessageError> {
+    if column == "me" {
+        return Ok(Writer::Me);
+    }
+    let id = column.strip_prefix(SESSION).filter(|id| !id.is_empty());
+    let id = id.ok_or_else(|| not_a_message("nobody that this build knows wrote it"))?;
+    Ok(Writer::Session { id: id.into() })
+}
+
 /// The row of `message`.
 pub(crate) fn write(message: &Message) -> Result<MessageRow, KeptMessageError> {
     let (kind, options) = match &message.kind {
@@ -66,49 +102,68 @@ pub(crate) fn write(message: &Message) -> Result<MessageRow, KeptMessageError> {
         Kind::Escalation => (KeptKind::Escalation, None),
     };
     let document = KeptMessage {
-        by: match message.by {
-            Writer::Me => KeptWriter::Me,
-            Writer::Session => KeptWriter::Session,
-        },
         kind,
         options: options.map(|options| options.iter().map(str::to_owned).collect()),
         subject: message.subject.as_str().to_owned(),
-        body: message.body.as_str().to_owned(),
         in_reply_to: message.in_reply_to.clone(),
         sent_at: message.sent_at,
     };
     let document = serde_json::to_string(&document);
     Ok(MessageRow {
-        id: message.id.to_string(),
-        safehouse: message.safehouse.to_string(),
-        sender: message.from.to_string(),
+        summary: SummaryRow {
+            id: message.id.to_string(),
+            safehouse: message.safehouse.to_string(),
+            sender: message.from.to_string(),
+            message: document.map_err(|error| KeptMessageError::NotWritten {
+                id: message.id.clone(),
+                reason: place_of(&error),
+            })?,
+        },
+        writer: write_writer(&message.by),
         recipient: message.to.to_string(),
         request: message.request.to_string(),
-        message: document.map_err(|error| KeptMessageError::NotWritten {
-            id: message.id.clone(),
-            reason: place_of(&error),
-        })?,
+        body: message.body.as_str().to_owned(),
     })
 }
 
 /// The message that `row` is.
 pub(crate) fn read(row: &MessageRow) -> Result<Message, KeptMessageError> {
+    let (summary, in_reply_to) = read_document(&row.summary)?;
+    Ok(Message {
+        id: summary.id,
+        safehouse: summary.safehouse,
+        from: summary.from,
+        by: read_writer(&row.writer)?,
+        to: row.recipient.parse::<Address>().map_err(not_a_message)?,
+        kind: summary.kind,
+        subject: summary.subject,
+        body: Body::new(&row.body).map_err(not_a_message)?,
+        in_reply_to,
+        request: RequestId::new(&row.request).map_err(not_a_message)?,
+        sent_at: summary.sent_at,
+    })
+}
+
+/// What a list says of the message that `row` is.
+pub(crate) fn read_summary(row: &SummaryRow) -> Result<MessageSummary, KeptMessageError> {
+    read_document(row).map(|(summary, _)| summary)
+}
+
+/// With what the message answers.
+fn read_document(
+    row: &SummaryRow,
+) -> Result<(MessageSummary, Option<MessageId>), KeptMessageError> {
     let document: KeptMessage =
         serde_json::from_str(&row.message).map_err(|error| not_a_message(place_of(&error)))?;
     let options = document.options.map(|options| Options::new(&options));
     let options = options.transpose().map_err(not_a_message)?;
-    Ok(Message {
+    let summary = MessageSummary {
         id: row.id.parse().map_err(not_a_message)?,
         safehouse: row
             .safehouse
             .parse::<SafehouseId>()
             .map_err(not_a_message)?,
         from: row.sender.parse::<Address>().map_err(not_a_message)?,
-        by: match document.by {
-            KeptWriter::Me => Writer::Me,
-            KeptWriter::Session => Writer::Session,
-        },
-        to: row.recipient.parse::<Address>().map_err(not_a_message)?,
         kind: match document.kind {
             KeptKind::Note => Kind::Note,
             KeptKind::Question => Kind::Question { options },
@@ -116,11 +171,9 @@ pub(crate) fn read(row: &MessageRow) -> Result<Message, KeptMessageError> {
             KeptKind::Escalation => Kind::Escalation,
         },
         subject: Subject::new(&document.subject).map_err(not_a_message)?,
-        body: Body::new(&document.body).map_err(not_a_message)?,
-        in_reply_to: document.in_reply_to,
-        request: RequestId::new(&row.request).map_err(not_a_message)?,
         sent_at: document.sent_at,
-    })
+    };
+    Ok((summary, document.in_reply_to))
 }
 
 fn not_a_message(reason: impl ToString) -> KeptMessageError {
@@ -149,7 +202,9 @@ mod tests {
             id: "msg-7f3a9c-815".parse().unwrap(),
             safehouse: "sh-7f3a9c-813".parse().unwrap(),
             from: "claude@kp/0.19/api".parse().unwrap(),
-            by: Writer::Session,
+            by: Writer::Session {
+                id: "a1b2c3d4".into(),
+            },
             to: "tom".parse().unwrap(),
             kind: Kind::Question {
                 options: Some(Options::new(&["release/0.19", "main"]).unwrap()),
@@ -169,20 +224,26 @@ mod tests {
         assert_eq!(
             row,
             MessageRow {
-                id: "msg-7f3a9c-815".to_owned(),
-                safehouse: "sh-7f3a9c-813".to_owned(),
-                sender: "claude@kp/0.19/api".to_owned(),
+                summary: SummaryRow {
+                    id: "msg-7f3a9c-815".to_owned(),
+                    safehouse: "sh-7f3a9c-813".to_owned(),
+                    sender: "claude@kp/0.19/api".to_owned(),
+                    message: concat!(
+                        r#"{"kind":"question","options":["release/0.19","main"],"#,
+                        r#""subject":"Which base?","#,
+                        r#""in_reply_to":"msg-7f3a9c-813","sent_at":"1970-01-01T00:00:00Z"}"#
+                    )
+                    .to_owned(),
+                },
+                writer: "session:a1b2c3d4".to_owned(),
                 recipient: "tom".to_owned(),
                 request: "r-8f2k1q9z".to_owned(),
-                message: concat!(
-                    r#"{"by":"session","kind":"question","options":["release/0.19","main"],"#,
-                    r#""subject":"Which base?","body":"Release\nor main?","#,
-                    r#""in_reply_to":"msg-7f3a9c-813","sent_at":"1970-01-01T00:00:00Z"}"#
-                )
-                .to_owned(),
+                body: "Release\nor main?".to_owned(),
             }
         );
         assert_eq!(read(&row), Ok(question()));
+        let summary = MessageSummary::from(&question());
+        assert_eq!(read_summary(&row.summary), Ok(summary));
     }
 
     #[test]
@@ -197,9 +258,10 @@ mod tests {
         let row = write(&note).unwrap();
 
         assert_eq!(
-            row.message,
-            r#"{"by":"me","kind":"note","subject":"Which base?","body":"","in_reply_to":null,"sent_at":"1970-01-01T00:00:00Z"}"#
+            row.summary.message,
+            r#"{"kind":"note","subject":"Which base?","in_reply_to":null,"sent_at":"1970-01-01T00:00:00Z"}"#
         );
+        assert_eq!(row.writer, "me");
         assert_eq!(read(&row), Ok(note));
     }
 
@@ -208,21 +270,44 @@ mod tests {
         let row = write(&question()).unwrap();
         let documents = [
             r#""secret""#.to_owned(),
-            r#"{"by":"secret""#.to_owned(),
-            row.message.replace("question", "secret"),
-            row.message.replace("815", "secret"),
-            row.message.replace("\"Which base?\"", "[\"secret\"]"),
-            row.message.replace("Which base?", ""),
+            r#"{"kind":"secret""#.to_owned(),
+            row.summary.message.replace("question", "secret"),
+            row.summary.message.replace("813", "secret"),
+            (row.summary.message).replace("\"Which base?\"", "[\"secret\"]"),
+            row.summary.message.replace("Which base?", ""),
         ];
 
         for message in documents {
             let row = MessageRow {
+                summary: SummaryRow {
+                    message,
+                    ..row.summary.clone()
+                },
                 request: "secret".to_owned(),
-                message,
                 ..row.clone()
             };
             let refused = read(&row).expect_err("it is no message");
             assert!(!refused.to_string().contains("secret"), "{refused}");
         }
+        for writer in ["secret", "session:"] {
+            let row = MessageRow {
+                writer: writer.to_owned(),
+                ..row.clone()
+            };
+            let refused = read(&row).expect_err("nobody wrote it");
+            assert!(!refused.to_string().contains("secret"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn no_debug_says_what_was_written() {
+        let row = write(&question()).unwrap();
+
+        let said = format!("{row:?} {:?}", row.summary);
+
+        assert_eq!(
+            said,
+            "MessageRow(msg-7f3a9c-815) SummaryRow(msg-7f3a9c-815)"
+        );
     }
 }

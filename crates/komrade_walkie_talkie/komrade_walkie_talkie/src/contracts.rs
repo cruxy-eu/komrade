@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MailMark, MessageId, SafehouseId};
 
 use crate::mailbox::Mailbox;
-use crate::message::{Message, Safehouse};
+use crate::message::{Message, MessageSummary, Safehouse, Writer};
 use crate::text::{RequestId, Subject};
 
 /// What the IDs of the messages of a daemon are made from.
@@ -73,6 +73,16 @@ pub struct KeptSafehouse {
     pub last_at: DateTime<Utc>,
 }
 
+/// One place in a list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InList {
+    Safehouse(KeptSafehouse),
+    /// It is there, and what a list says of it is nothing that this build reads.
+    Unreadable {
+        id: SafehouseId,
+    },
+}
+
 /// Where a daemon keeps the mail of its addresses. Nothing is ever removed.
 pub trait MailStore: Send + Sync {
     /// `None` before the first message.
@@ -83,16 +93,22 @@ pub trait MailStore: Send + Sync {
         id: &MessageId,
     ) -> impl Future<Output = Result<Option<Message>, MailStoreError>> + Send;
 
+    /// What a list says of the message `id`, without reading its body.
+    fn summary(
+        &self,
+        id: &MessageId,
+    ) -> impl Future<Output = Result<Option<MessageSummary>, MailStoreError>> + Send;
+
     /// The safehouse with every message in it. One of which a message cannot be read is an error.
     fn safehouse(
         &self,
         id: &SafehouseId,
     ) -> impl Future<Output = Result<Option<Safehouse>, MailStoreError>> + Send;
 
-    /// What `from` sent with `request`, when it did.
+    /// What `by` sent with `request`, when they did, whatever their address was.
     fn sent_with(
         &self,
-        from: &Address,
+        by: &Writer,
         request: &RequestId,
     ) -> impl Future<Output = Result<Option<Message>, MailStoreError>> + Send;
 
@@ -107,11 +123,11 @@ pub trait MailStore: Send + Sync {
         address: &Address,
     ) -> impl Future<Output = Result<Mailbox, MailStoreError>> + Send;
 
-    /// The safehouses that `filter` lets through, the one with the newest message first.
+    /// The safehouses that `filter` lets through, the one with the newest message first. It reads no body.
     fn list(
         &self,
         filter: &ListFilter,
-    ) -> impl Future<Output = Result<Vec<KeptSafehouse>, MailStoreError>> + Send;
+    ) -> impl Future<Output = Result<Vec<InList>, MailStoreError>> + Send;
 
     /// Keeps all of `changes`, or none of it.
     ///

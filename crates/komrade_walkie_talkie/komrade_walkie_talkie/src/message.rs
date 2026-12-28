@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
-use komrade_kernel::{Address, MessageId, SafehouseId};
+use komrade_kernel::{Address, MessageId, SafehouseId, SessionId};
 
 use crate::text::{Body, Options, RequestId, Subject};
 
@@ -21,11 +21,13 @@ pub enum Kind {
 }
 
 /// Who wrote a message. It is kept with it, because who an address is may change later.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Writer {
     Me,
-    /// The agent of a session.
-    Session,
+    /// The agent of a session, which stays the same one when its address changes.
+    Session {
+        id: SessionId,
+    },
 }
 
 /// One thing that one address says to another. It never changes.
@@ -43,6 +45,30 @@ pub struct Message {
     /// What its sender calls the request that sent it.
     pub request: RequestId,
     pub sent_at: DateTime<Utc>,
+}
+
+/// What a list or a window says of a message: all but what it says at length.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageSummary {
+    pub id: MessageId,
+    pub safehouse: SafehouseId,
+    pub from: Address,
+    pub kind: Kind,
+    pub subject: Subject,
+    pub sent_at: DateTime<Utc>,
+}
+
+impl From<&Message> for MessageSummary {
+    fn from(message: &Message) -> Self {
+        Self {
+            id: message.id.clone(),
+            safehouse: message.safehouse.clone(),
+            from: message.from.clone(),
+            kind: message.kind.clone(),
+            subject: message.subject.clone(),
+            sent_at: message.sent_at,
+        }
+    }
 }
 
 impl Message {

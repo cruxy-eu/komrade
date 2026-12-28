@@ -134,6 +134,60 @@ async fn a_check_has_as_much_text_as_its_reader_takes_and_says_what_is_left() {
 }
 
 #[tokio::test]
+async fn text_is_counted_as_it_is_printed() {
+    let mut mail = Mail::new();
+    let lines = |request: &str, body: &str| SendMessage {
+        body: Body::new(body).unwrap(),
+        ..note(request, "tom", "Lines")
+    };
+    // Each line break is printed with a `> ` after it, so of 8,000 no more than 2,666 fit in a message.
+    for request in ["1", "2", "3"] {
+        mail.send(agent(API), lines(request, &"\n".repeat(8_000)))
+            .await
+            .unwrap();
+    }
+
+    let checked = mail.check(Actor::Me, checking("a")).await.unwrap();
+
+    assert_eq!((numbers(&checked), checked.left), (vec![1, 2], 1));
+    let first = &checked.messages[0];
+    assert_eq!(first.message.body.characters(), 2_666);
+    assert_eq!(first.cut_of, Some(8_000));
+}
+
+#[tokio::test]
+async fn what_a_list_cannot_read_is_named() {
+    let mut mail = Mail::new();
+    let question = SendMessage {
+        says: Says::Question { options: None },
+        ..note("1", "tom", "Which base?")
+    };
+    mail.send(agent(API), question).await.unwrap();
+    mail.send(agent(API), note("2", "tom", "Two"))
+        .await
+        .unwrap();
+    mail.store.make_unreadable(message_id(1));
+
+    let listed = mail.list(Actor::Me, None, &[]).await.unwrap();
+    let unread = mail.list(Actor::Me, None, &[Only::Unread]).await.unwrap();
+    let mine = mail.mine().await.unwrap();
+
+    for listed in [listed, unread] {
+        assert_eq!(listed.safehouses.len(), 1);
+        assert_eq!(listed.unreadable, [safehouse_id(1)]);
+        assert!(!listed.more);
+    }
+    assert_eq!(
+        (mine.unread, mine.waits, mine.safehouses.len()),
+        (2, vec![], 1)
+    );
+    assert_eq!(
+        mine.unreadable.into_iter().collect::<Vec<_>>(),
+        [safehouse_id(1)]
+    );
+}
+
+#[tokio::test]
 async fn of_a_long_message_the_beginning_is_there_and_the_rest_can_be_read() {
     let mut mail = Mail::new();
     mail.send(agent(API), long("1", 8_000)).await.unwrap();

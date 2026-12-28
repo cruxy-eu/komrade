@@ -49,6 +49,7 @@ It never changes once it is sent.
   The control plane knows [who asks](../architecture/agents.md#who-asks), and a session can only send as its own address.
 - **A text is cleaned when it is sent.**
   Control characters but line breaks and tabs are dropped, and so are those that turn the direction of writing around, so nothing that is kept can move a cursor or colour a terminal.
+  Characters that show as nothing and that a model reads are dropped too, so nobody hides an order from me in a message that an agent gets.
 - **What a message says is in no log**, in no error and in no event.
 - **A message names no machine.**
   An address names no machine, and neither does anything a message holds.
@@ -220,7 +221,10 @@ Every operation that changes mail carries a request ID, which the sender chooses
 
 - **The same request again gives the same answer, and does nothing else.**
   A `send` that is sent twice, because the first answer was lost, keeps one message and answers both with its ID.
-  That holds also when the recipient is gone since, or a [limit](#limits) is reached.
+  That holds also when the recipient is gone since, a [limit](#limits) is reached, or something else cannot be read: what was sent before is looked at first.
+  When that cannot be read itself, the answer says that it may have been sent.
+- **A request belongs to the session, not to its address.**
+  A session that is renamed between two tries sends once.
 - **The same request ID with other content is refused.**
 - **A sender never retries with a new request ID.**
   That would send the message twice.
@@ -231,13 +235,15 @@ Every operation that changes mail carries a request ID, which the sender chooses
 | Limit | Value | Reason |
 |---|---|---|
 | Messages in a safehouse | 200 | It ends two agents that go on answering each other. |
-| What is left to do in a mailbox | 500 messages | Questions that were read, and whose asker's workspace is archived or removed, make room first. |
+| What is left to do in a mailbox, but in mine | 500 messages | Questions that were read, and whose asker's workspace is archived or removed, make room first. |
 | What a session sends | 60 messages in 10 minutes | A loop is stopped, and a coordinator with ten workers is not. |
 | Answers to choose from | 2 to 8, of 80 characters each | |
-| The text of one `check` | 24,000 characters, and at least one message | An agent CLI keeps about 30,000 of what a command prints. |
-| One message in a `check` | 8,000 characters of its body, and how long it is | One long message leaves room for the others, and `read` has all of it. |
+| The text of one `check` | 24,000 characters as they are printed, and at least one message | An agent CLI keeps about 30,000 of what a command prints. What it drops counts as read, so a line break counts with the `> ` after it, and what JSON writes longer counts as it is written. |
+| One message in a `check` | 8,000 characters of its body, counted in the same way, and how long it is | One long message leaves room for the others, and `read` has all of it. |
 
 - **I am held by the sizes, and by none of the counts.**
+  My mailbox takes every message, because an agent that cannot reach me stands still.
+- **A clock that is set back holds nobody.**
 - **A refusal says the limit and what works instead.**
 - *Assumed*: all of these numbers, and that no setting changes them.
 
@@ -339,7 +345,7 @@ Invariants:
 - A message never changes once it is kept.
 - It has a message, and each one after the first answers one before it in the same safehouse.
 - A message is in one safehouse.
-- A request ID of a sender gives one message, always the same one.
+- A request ID of a session, or of mine, gives one message, always the same one.
 - A `done` and an `escalation` about a dispatch name a dispatch of that factory.
 
 ### What is no aggregate

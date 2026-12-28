@@ -48,7 +48,8 @@ pub(crate) const STEPS: &[Step] = &[
             MAIL_MESSAGES,
             "CREATE INDEX mail_messages_by_id ON mail_messages (id)",
             "CREATE INDEX mail_messages_by_safehouse ON mail_messages (safehouse)",
-            "CREATE INDEX mail_messages_by_sender ON mail_messages (sender, request)",
+            "CREATE INDEX mail_messages_by_request ON mail_messages (writer, request)",
+            "CREATE INDEX mail_messages_by_sender ON mail_messages (sender)",
             "CREATE INDEX mail_messages_by_recipient ON mail_messages (recipient)",
             MAILBOXES,
         ],
@@ -136,15 +137,18 @@ const MAIL_BOOK: &str = "CREATE TABLE mail_book (
 )";
 
 /// The document of each message, with what it is looked up by, in the order in which this daemon kept them. That is not
-/// the number in its ID once a message comes from another daemon.
+/// the number in its ID once a message comes from another daemon. The writer is whoever sent it, whose address may change.
+/// The body is the last column, so whoever reads the others does not read it.
 const MAIL_MESSAGES: &str = "CREATE TABLE mail_messages (
     position INTEGER PRIMARY KEY,
     id TEXT NOT NULL,
     safehouse TEXT NOT NULL,
+    writer TEXT NOT NULL,
     sender TEXT NOT NULL,
     recipient TEXT NOT NULL,
     request TEXT NOT NULL,
-    message TEXT NOT NULL
+    message TEXT NOT NULL,
+    body TEXT NOT NULL
 )";
 
 /// The document of each mailbox, under its address.

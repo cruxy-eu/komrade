@@ -10,10 +10,10 @@ use komrade_kernel::{MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
     Actor, AddressBook, AddressesError, Answer, Body, CheckError, CheckMail, CheckedMail, Ended,
     Input, KnownProject, KnownWorkspace, KnownWorkspaces, ListError, ListSafehouses,
-    ListedSafehouses, Loaded, LoadedMessage, MailBook, MailConfig, MailStore, MailStoreError,
-    MemoryMailStore, MyMail, MyMailError, Only, Output, ReadError, ReadSafehouse, Reference,
-    Request, RequestId, Says, SendError, SendMessage, Sent, Stands, Subject, Then, Ticket, ToSend,
-    WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
+    ListedSafehouses, Loaded, LoadedMessage, LoadedSummary, MailBook, MailConfig, MailStore,
+    MailStoreError, MemoryMailStore, MyMail, MyMailError, Only, Output, ReadError, ReadSafehouse,
+    Reference, Request, RequestId, Says, SendError, SendMessage, Sent, Stands, Subject, Then,
+    Ticket, ToSend, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
 };
 
 pub const API: &str = "claude@kp/0.19/api";
@@ -128,6 +128,10 @@ pub struct Mail {
     pub addresses: Result<AddressBook, AddressesError>,
     pub now: DateTime<Utc>,
     pub events: Vec<WalkieTalkieEvent>,
+    /// How often my mail was said to be another one.
+    pub mine_changed: usize,
+    /// Fails to read what this says.
+    pub unreadable: fn(&Wanted) -> bool,
     tickets: u64,
 }
 
@@ -143,6 +147,8 @@ impl Mail {
             addresses: Ok(book()),
             now: DateTime::UNIX_EPOCH,
             events: Vec::new(),
+            mine_changed: 0,
+            unreadable: |_| false,
             tickets: 0,
         }
     }
@@ -169,6 +175,16 @@ impl Mail {
         let mut outputs = std::collections::VecDeque::from(outputs);
         while let Some(output) = outputs.pop_front() {
             let input = match output {
+                Output::Load { ticket, wanted } if (self.unreadable)(&wanted) => Input::Loaded {
+                    ticket,
+                    loaded: Err(MailStoreError::Unavailable {
+                        reason: "the disk is gone".to_owned(),
+                    }),
+                },
+                Output::MyMailChanged => {
+                    self.mine_changed += 1;
+                    continue;
+                }
                 Output::Load { ticket, wanted } => Input::Loaded {
                     ticket,
                     loaded: load(&self.store, wanted).await,
@@ -257,14 +273,11 @@ impl Mail {
 
 async fn load(store: &MemoryMailStore, wanted: Wanted) -> Result<Loaded, MailStoreError> {
     Ok(match wanted {
-        Wanted::ToSend {
-            from,
-            request,
-            to,
-            within,
-        } => Loaded::ToSend(Box::new(ToSend {
+        Wanted::SentBefore { by, request } => {
+            Loaded::SentBefore(store.sent_with(&by, &request).await?.map(Box::new))
+        }
+        Wanted::ToSend { to, within } => Loaded::ToSend(Box::new(ToSend {
             book: store.book().await?,
-            before: store.sent_with(&from, &request).await?,
             mailbox: match to {
                 Some(to) => Some(store.mailbox(&to).await?),
                 None => None,
@@ -284,6 +297,16 @@ async fn load(store: &MemoryMailStore, wanted: Wanted) -> Result<Loaded, MailSto
                 });
             }
             Loaded::Messages(messages)
+        }
+        Wanted::Summaries { ids } => {
+            let mut summaries = Vec::new();
+            for id in ids {
+                summaries.push(match store.summary(&id).await {
+                    Ok(Some(summary)) => LoadedSummary::Read(summary),
+                    _ => LoadedSummary::Unreadable { id },
+                });
+            }
+            Loaded::Summaries(summaries)
         }
         Wanted::Safehouses { filter } => Loaded::Safehouses(store.list(&filter).await?),
         Wanted::Safehouse { named } => {
