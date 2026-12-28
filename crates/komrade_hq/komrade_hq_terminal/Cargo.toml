@@ -1,0 +1,14 @@
+[package]
+name = "komrade_hq_terminal"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The terminal of a session in komrade HQ: bytes in and a grid of cells out, and keys, paste and mouse to bytes"
+
+[dependencies]
+alacritty_terminal.workspace = true
+komrade_hq_shell.workspace = true
+komrade_kernel.workspace = true
+thiserror.workspace = true

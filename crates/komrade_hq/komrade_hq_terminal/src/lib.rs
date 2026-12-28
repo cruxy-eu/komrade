@@ -1,0 +1,72 @@
+//! The terminal of a session, as a feature of komrade HQ.
+//!
+//! `docs/specs/domains/hq.md` describes the app, and `docs/specs/architecture/fleet.md` how HQ is one more client of
+//! tmux. [`TerminalState`] is told which session is in front, attaches to it, reads what its terminal writes, and
+//! turns what I do into the bytes that the session gets. What the window shows is its [`TerminalView`]: a grid of
+//! cells with the colours to draw. It names no other feature, and knows nothing of tmux's daemon: bytes, sizes and ends
+//! are types of its own, which the app maps to those of the stream.
+//!
+//! | Type | Is |
+//! |---|---|
+//! | [`TerminalState`] | The state: [`TerminalState::handle`] takes a [`TerminalInput`] and returns [`TerminalEvent`]s. |
+//! | [`AttachId`], [`StreamSaid`] | One attach to a session, and what its stream says. |
+//! | [`TerminalConfig`], [`Palette`], [`Rgb`] | The colours that a program means by a number, and that it is told when it asks. |
+//! | [`Size`], [`SizeWeight`] | How many cells there are, and whether the session gets that size: it does while the window is in front. |
+//! | [`KeyPress`], [`Key`], [`Modifiers`] | A key that I pressed. |
+//! | [`OPTION_KEY`], [`OptionKey`] | What the option key does, in one place. |
+//! | [`MouseInput`], [`MouseDid`], [`Pointed`] | What the mouse did, and where. |
+//! | [`TerminalCommand`], [`COMMANDS`] | What I do that is no key for the session, with its names and its keys. |
+//! | [`TerminalView`], [`ShownTerminal`], [`Stand`], [`End`] | What the window shows, and how the stream stands. |
+//! | [`Screen`], [`Row`], [`Cell`], [`Cursor`], [`Selected`] | The grid. |
+//! | [`words`] | What the window says of a terminal that is not live. |
+//! | [`fixtures`] | Sessions to show without a daemon. |
+//!
+//! ```
+//! use komrade_hq_terminal::{Size, TerminalView, fixtures::Fixture};
+//!
+//! let now = "2026-01-01T09:00:00Z".parse().expect("a moment");
+//! let size = Size::new(80, 24).expect("a size");
+//! let state = Fixture::Shell.state(size, now);
+//!
+//! let TerminalView::Terminal(terminal) = state.view() else {
+//!     panic!("the session is in front");
+//! };
+//! assert_eq!(terminal.screen.rows[1].text(), "❯ cargo check");
+//! ```
+//!
+//! # Many bytes
+//!
+//! The rows are drawn once for each input, whatever number of bytes it brings, and a row that did not change is the
+//! same `Arc` as before. So the app hands over what waits on the stream as one input before each frame, and a build
+//! that writes a million lines costs the view one screen a frame.
+//!
+//! # IO
+//!
+//! This crate is sans-IO. The emulator that it is built on can run a process, and is only used for its grid and its
+//! parser: the clock that it would ask is [`TerminalEvent::WakeAt`] here.
+
+mod colour;
+mod commands;
+mod emulator;
+pub mod fixtures;
+mod keys;
+mod modes;
+mod mouse;
+mod size;
+mod state;
+mod view;
+pub mod words;
+
+pub use colour::{Palette, Rgb};
+pub use commands::COMMANDS;
+pub use keys::{Key, KeyPress, Modifiers, OPTION_KEY, OptionKey};
+pub use mouse::{Half, MouseButton, MouseDid, MouseInput, Pointed};
+pub use size::{Size, SizeError, SizeWeight};
+pub use state::{
+    AttachId, Attention, KeysAt, StreamSaid, TerminalCommand, TerminalConfig, TerminalEvent,
+    TerminalInput, TerminalState,
+};
+pub use view::{
+    Cell, Cursor, CursorShape, End, Place, Row, Screen, Selected, ShownTerminal, Stand, Style,
+    TerminalView, Underline, UnderlineShape, Width,
+};
