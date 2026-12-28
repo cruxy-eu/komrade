@@ -595,17 +595,10 @@ mod tests {
             panic!("komrade has one skill")
         };
         let (lines, spans) = code_in(skill.text);
-        // Another komrade may be on the `PATH`, so what an agent copies names the one that started it.
-        let copied = lines
-            .iter()
-            .filter_map(|it| it.strip_prefix("\"$KOMRADE_BIN\" "));
-        let copied: Vec<_> = copied.map(|it| format!("komrade {it}")).collect();
-        assert!(!lines.iter().any(|it| it.starts_with("komrade")));
-        let named = spans.iter().filter(|it| it.starts_with("komrade "));
-        let commands: Vec<_> = copied
-            .into_iter()
-            .chain(named.map(|it| (*it).to_owned()))
-            .collect();
+        // A permission rule matches the text of a command, so one for `komrade` allows none that starts with a variable.
+        assert!(!lines.iter().any(|it| it.contains("KOMRADE_BIN")));
+        let commands = lines.into_iter().chain(spans.iter().copied());
+        let commands: Vec<_> = commands.filter(|it| it.starts_with("komrade ")).collect();
 
         let radio = options_of(Cli::command().find_subcommand("radio").unwrap());
         for option in spans.iter().filter(|it| it.starts_with("--")) {

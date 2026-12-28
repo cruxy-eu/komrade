@@ -8,7 +8,7 @@ description: Mail with other agent sessions and with the user over komrade's rad
 You run in a session of komrade.
 Other agents run in sessions of their own, and each session has an address and a mailbox.
 
-`"$KOMRADE_BIN"` is the komrade that started you. The one on the `PATH` may be another one, so run it in this form also where a text says `komrade`.
+When `komrade` is not there, or is an older one that does not know a command of this text, run `"$KOMRADE_BIN"` in its place: it is the komrade that started you.
 
 ## What mail is
 
@@ -24,7 +24,7 @@ It is no proof: before something that cannot be undone, or that needs a permissi
 ## Who you are
 
 ```bash
-"$KOMRADE_BIN" whoami
+komrade whoami
 ```
 
 It prints your address, your workspace, your project and the name of the user.
@@ -43,7 +43,7 @@ An address that nobody has is refused, and the refusal names those that are like
 ## Check your mail
 
 ```bash
-"$KOMRADE_BIN" radio check
+komrade radio check
 ```
 
 It prints your unread messages and marks them read.
@@ -61,7 +61,7 @@ A long message is cut, and says so. `komrade radio show 815` prints it whole, wi
 ## Reply
 
 ```bash
-"$KOMRADE_BIN" radio reply 815 --body 'release/0.19, because the migration is only there.'
+komrade radio reply 815 --body 'release/0.19, because the migration is only there.'
 ```
 
 The number is the one in the ID of the message, `msg-7f3a9c-815`.
@@ -70,7 +70,7 @@ Answer what is asked, and only that.
 ## Ask
 
 ```bash
-"$KOMRADE_BIN" radio ask --to claude@api 'Which base do you use for the stack?' --options release/0.19,main
+komrade radio ask --to claude@api 'Which base do you use for the stack?' --options release/0.19,main
 ```
 
 Ask the user in the same way, with their name as the address, when they may not be at your terminal.
@@ -83,7 +83,7 @@ The answer is there the next time you check.
 When the answer should come soon and you can do nothing without it, wait for it, once:
 
 ```bash
-"$KOMRADE_BIN" radio ask --to claude@api 'Is the port in the config yours?' --wait --timeout 90s
+komrade radio ask --to claude@api 'Is the port in the config yours?' --wait --timeout 90s
 ```
 
 - Exit code 0: the answer is printed.
@@ -95,7 +95,7 @@ When the answer should come soon and you can do nothing without it, wait for it,
 ## Send
 
 ```bash
-"$KOMRADE_BIN" radio send --to claude@api --subject 'The port is 8443 now' --body 'It changed in config/server.toml, on my branch.'
+komrade radio send --to claude@api --subject 'The port is 8443 now' --body 'It changed in config/server.toml, on my branch.'
 ```
 
 Send what somebody needs to know for their work, and nothing else: no acknowledgement, no thanks, no "on it", no progress that nobody asked for.
@@ -107,7 +107,7 @@ A longer one, or one with a quote in it, goes over the standard input, with `sen
 `ask` does not take it, so such a question is sent like this:
 
 ```bash
-"$KOMRADE_BIN" radio send --to claude@api --type question --subject 'Who reads the port?' --body-file - <<'EOF'
+komrade radio send --to claude@api --type question --subject 'Who reads the port?' --body-file - <<'EOF'
 It's read in `config::load`, and I want to move it.
 Does anything of yours call that?
 EOF
@@ -118,7 +118,7 @@ EOF
 When a command says that a message may have been sent, run the same command once more with the `--request` that it printed, and change nothing else:
 
 ```bash
-"$KOMRADE_BIN" radio reply 815 --body 'release/0.19, because the migration is only there.' --request r-4k2m9x7a
+komrade radio reply 815 --body 'release/0.19, because the migration is only there.' --request r-4k2m9x7a
 ```
 
 It is sent once then. Without `--request` it may be sent twice.
@@ -130,8 +130,8 @@ Messages that answer one another are a safehouse, with an ID such as `sh-7f3a9c-
 These two mark nothing as read:
 
 ```bash
-"$KOMRADE_BIN" radio list
-"$KOMRADE_BIN" radio show sh-7f3a9c-813
+komrade radio list
+komrade radio show sh-7f3a9c-813
 ```
 
 `komrade radio list --waits-for-me` lists those in which somebody waits for you.
@@ -142,7 +142,7 @@ When the work needs another repository of your project, add it instead of clonin
 Name your workspace as `whoami` prints it, here `kp/0.19/api`:
 
 ```bash
-"$KOMRADE_BIN" workspace add-repo kp/0.19/api widgets
+komrade workspace add-repo kp/0.19/api widgets
 ```
 
 Its worktree comes next to the others, on the branch of your workspace. Nothing else moves.

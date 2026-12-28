@@ -194,7 +194,7 @@ What komrade hands the agent, in both cases:
 | What | How |
 |---|---|
 | Its address | `KOMRADE_ADDRESS` in its environment: `claude@komrade/fix-inbox`. It is for reading, and that of the start: `komrade whoami` says the one of now. A [free session](../domains/sessions.md#the-free-session) has none, and its agent gets no mail. |
-| Its session, today | `KOMRADE_SESSION` in its environment, the ID of the session, `KOMRADE_AGENT_RUN`, the ID of this start, and `KOMRADE_BIN`, the komrade that its hooks run, and that the skill has it run. |
+| Its session, today | `KOMRADE_SESSION` in its environment, the ID of the session, `KOMRADE_AGENT_RUN`, the ID of this start, and `KOMRADE_BIN`, the komrade that its hooks run, and that the skill names for when the one on the `PATH` is older. |
 | A token | `KOMRADE_TOKEN` in its environment. It proves which session asks; see [who asks](#who-asks). |
 | Its hooks | Installed for that session alone. For Claude Code, the plugin that `--plugin-dir` names, whose hooks merge with my own. |
 | komrade's one skill | In the same plugin. See [the skill](#the-skill). |
@@ -407,7 +407,8 @@ What the skill says of mail is in [the Walkie Talkie](../domains/walkie-talkie.m
   Claude Code shows an agent its description from the start, which names the situations, and the rest once one of them is there.
 - **It teaches what is built, and nothing else.**
   A test reads each command in it as the CLI does.
-- **Its commands run `"$KOMRADE_BIN"`**, because another komrade may be on the `PATH`.
+- **Its commands are plain `komrade`**, because a [permission rule of Claude Code](https://code.claude.com/docs/en/permissions) matches the text of a command as the agent writes it: one that allows `komrade radio` would not allow the same behind a variable.
+  One line says that `"$KOMRADE_BIN"` takes its place when the `komrade` on the `PATH` is missing or older.
 - *Built*: who am I, mail, and adding a repository, as `skills/komrade/SKILL.md` of the plugin.
   Reporting done comes with [orchestration](../plan.md), and so does what is for a coordinator.
 
