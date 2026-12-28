@@ -24,6 +24,9 @@ pub struct Agent {
 pub enum AgentCli {
     /// Claude Code.
     Claude,
+    /// One that this client does not know, as a newer daemon may name.
+    #[serde(other)]
+    Unknown,
 }
 
 /// What an agent does: the states of the Program Status Protocol, OSC 7501. With `serde`: `{ "state": "working" }`.
@@ -90,6 +93,11 @@ pub enum AgentEvent {
     /// `who` is in another state now:
     /// `{ "kind": "became", "status": { "state": "working" }, "who": { "helper": "a7" } }`.
     Became { status: AgentState, who: Speaker },
+    /// It is there and waits for a prompt, unless it said something already: `{ "kind": "opened" }`.
+    Opened,
+    /// Something waits for me, and whether the agent or a helper of it is not said. It counts when nothing is blocked:
+    /// `{ "kind": "waits", "on": "permission" }`.
+    Waits { on: BlockedOn },
     /// It exited: `{ "kind": "ended" }`.
     Ended,
 }

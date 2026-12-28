@@ -45,6 +45,8 @@ An agent is started in one of two ways, and only these two give it hooks, and th
 Today only the second is built, for Claude Code: `komrade agent claude [<brief>] [--model <m>] [-- <arguments>...]`.
 It needs a daemon, refuses outside a session of komrade's, and refuses while an agent that it started runs in the session.
 What follows `--` goes on to `claude` as it is.
+The brief is always the prompt, also when it begins with a dash: `claude` gets it last, after two dashes of its own.
+A brief of one word is refused, because `claude update` is a command, and Claude Code does not document that two dashes change that; `/review` is no such word.
 
 - **`komrade agent` becomes the agent.**
   It replaces itself with `claude`, so the agent is the job of my shell: `Ctrl-C`, `Ctrl-Z`, a new size, every signal and the exit code go between the two as if komrade were not there.
@@ -79,8 +81,12 @@ What komrade hands the agent, in both cases:
   A `claude` that a script or the agent starts has no hooks of komrade's, because the plugin is an argument and not a setting.
   Where Claude Code hands its arguments on, as to the sessions it runs in the background, the hooks say which process they are of, `CLAUDE_PID`.
   The first process that reports is the agent, since it speaks before it can run another one, and no other is heard.
+  A session in the background also has `CLAUDE_JOB_DIR`, and a hook that finds it says nothing: such a copy, as `/fork` makes, is in no terminal.
   A Claude Code before 2.1.214 does not say its process, and then only the first of the two holds.
   `komrade agent` typed inside an agent is refused, because one runs in the session.
+  Two cases stay open.
+  When `/background` moves the conversation out of the terminal, the session keeps the status it had until its `claude` says something or exits, and so it does while I look at a copy from there.
+  A Claude Code that sets neither variable is not told from its copies.
 - **The agent's own session id is reported, never chosen.**
   Its first hook event says the id the agent CLI gave its conversation, which is what resuming needs.
   How a session is resumed is in [the sessions' domain](../domains/sessions.md#agent).
@@ -96,6 +102,7 @@ Every hook of every agent CLI runs one command: `komrade hook <cli>`.
 
 Today it answers nothing: it prints nothing, always succeeds, and gives up after a second.
 Claude Code waits for none of them but the one at an interrupt, because the others run in the background.
+It holds those to no `timeout`, so the second of `komrade hook` is the only limit there is.
 
 - **What was said never leaves the hook.**
   An agent CLI hands its hooks my prompt, what a tool is called with, what it answered and what the agent said.
@@ -132,15 +139,18 @@ For Claude Code, the hook events set it so:
 
 | Hook event | Status after it | Why |
 |---|---|---|
-| `SessionStart` | idle | The agent started, or resumed, and has no turn yet. One after its context was compacted changes nothing: the turn goes on. |
+| `SessionStart`, at the start of `claude` | idle, when nothing was said yet | The agent has no turn yet, unless it was started with a brief: the hook of that prompt runs next to this one, and counts. |
+| `SessionStart`, resumed, cleared or forked | idle | It has no turn yet. One after its context was compacted changes nothing: the turn goes on. |
 | `UserPromptSubmit` | working | A turn began. |
 | `PreToolUse` of `AskUserQuestion` | blocked, on a question | It waits for my answer in its terminal. |
 | `PermissionRequest` | blocked, on a permission | It cannot go on until a permission is granted. |
-| `Notification`, a permission prompt | blocked, on a permission | The same, for a prompt with no `PermissionRequest`. |
-| `Notification`, a dialog of an MCP server | blocked, on a question | It waits for what I fill in. |
-| `PostToolUse`, `PostToolUseFailure` | working | The tool ran: a permission was granted, or a question answered. |
+| `Notification`, a permission prompt | blocked, on a permission, when nothing is blocked | For a prompt with no `PermissionRequest`, as that of a sandboxed command for the network. After any other it comes too, some six seconds later, and does not say which subagent asks. |
+| `Notification`, a dialog of an MCP server | blocked, on a question, when nothing is blocked | It waits for what I fill in. |
+| `PostToolBatch` | working | Every tool that ran next to another is through: a permission was granted or denied, or a question answered. |
 | `Stop` | done | The turn ended. |
+| `Stop`, while a subagent or a workflow works on in the background | working | What it reports begins the next turn. A teammate and a shell do not count: they may be there for ever. |
 | `StopFailure` | error | The turn ended with an error. |
+| `StopFailure` of a login or a credential | blocked, on a login | `authentication_failed`, `oauth_org_not_allowed` and `cloud_credential_error`. It is so until my next prompt. An account on hold is an error, because logging in does not help. |
 | `Interrupt` | idle | I stopped it, so I know. |
 | `Notification`, idle | unchanged | It says nothing that `Stop` did not. |
 
@@ -149,7 +159,8 @@ For Claude Code, the hook events set it so:
 - **There is no hook at the end of a session**: the process next to the agent sees it exit.
   What it was doing is gone then, and done and error stay until I look.
 - **A subagent that waits for me makes the session blocked**, also while the agent itself works or is done, until that subagent goes on or ends.
-  One that vanished without a word holds nothing up for long: my next prompt, an interrupt, a new conversation, the end of a turn with no subagent running, and the exit of the agent clear it.
+  One that vanished without a word holds nothing up for long: an interrupt, a new conversation, the end of a turn with no subagent running, and the exit of the agent clear it.
+  A prompt does not, because Claude Code submits one itself when a subagent reports back, while another may still wait for me.
   Whatever else a subagent does says nothing of the agent.
 - **A session has no status until its agent said something**, and an agent that I started by hand never does.
   No status is shown as nothing, and never as idle.

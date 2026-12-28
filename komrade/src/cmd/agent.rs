@@ -42,7 +42,8 @@ const PROGRAM: &str = "KOMRADE_BIN";
 /// Arguments for `komrade agent claude`.
 #[derive(Args)]
 pub struct AgentClaudeArgs {
-    /// What the agent is to do: its first prompt
+    /// What the agent is to do: its first prompt, of more than one word
+    #[arg(allow_hyphen_values = true)]
     pub brief: Option<String>,
 
     /// The model, as Claude Code names it
@@ -83,6 +84,14 @@ pub struct AgentWatchArgs {
 /// Becomes Claude Code, so it returns only why it did not.
 pub async fn agent_claude(args: AgentClaudeArgs) -> Result<(), CmdError> {
     let cli = AgentCli::Claude;
+    if let Some(brief) = &args.brief
+        && cli.may_be_a_command(brief)
+    {
+        let program = cli.program();
+        bail!(CmdError::failed(format!(
+            "`{program}` may take `{brief}` for a command of its own. Say it in more than one word."
+        )));
+    }
     let socket = daemon_socket(args.daemon.socket.clone())?;
     let session = session_here(&ControlPlane::at(args.daemon.clone())?).await?;
     let dirs = KomradeDirs::from_env().or_raise(|| CmdError::failed("No home directory"))?;
@@ -133,6 +142,8 @@ pub async fn agent_claude(args: AgentClaudeArgs) -> Result<(), CmdError> {
         .env(RUN, run.as_str())
         .env(PROGRAM, komrade)
         .env("KOMRADE_SOCKET", socket)
+        // It has a terminal, also when a session in the background was what started its shell.
+        .env_remove(cli.background_variable())
         .exec();
     let program = cli.program();
     bail!(CmdError::failed(match error.kind() {
@@ -173,14 +184,16 @@ async fn exit_of(parent: u32) {
     }
 }
 
-/// The arguments of the agent. The brief comes before mine: one of those may take every word that follows it.
+/// The arguments of the agent. The brief comes last, where it is never read as an option or as the value of one.
 fn arguments(cli: AgentCli, plugin: &Path, args: AgentClaudeArgs) -> Vec<OsString> {
     let mut arguments = cli.arguments(plugin);
     if let Some(model) = args.model {
         arguments.extend(["--model".into(), model.into()]);
     }
-    arguments.extend(args.brief.map(OsString::from));
     arguments.extend(args.arguments);
+    if let Some(brief) = &args.brief {
+        arguments.extend(cli.brief(brief));
+    }
     arguments
 }
 
@@ -245,9 +258,9 @@ mod tests {
     use crate::cmd::scripted_daemon::session_in as session_of;
 
     #[test]
-    fn the_brief_comes_before_what_i_pass_on() {
+    fn the_brief_comes_after_what_i_pass_on_and_is_no_option() {
         let args = AgentClaudeArgs {
-            brief: Some("fix the inbox".to_owned()),
+            brief: Some("--bg: fix it".to_owned()),
             model: Some("opus".to_owned()),
             arguments: vec!["--allowedTools".into(), "Bash".into()],
             daemon: SocketArgs::default(),
@@ -259,9 +272,10 @@ mod tests {
                 "--plugin-dir=/k",
                 "--model",
                 "opus",
-                "fix the inbox",
                 "--allowedTools",
-                "Bash"
+                "Bash",
+                "--",
+                "--bg: fix it"
             ]
         );
     }

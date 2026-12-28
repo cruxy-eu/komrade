@@ -18,7 +18,7 @@
 //!
 //! let told = r#"{ "hook_event_name": "UserPromptSubmit", "prompt": "fix the inbox" }"#;
 //! let event = AgentCli::Claude.read_hook(told);
-//! let working = AgentEvent::Became { state: AgentState::Working, who: Speaker::AgentAlone };
+//! let working = AgentEvent::Became { state: AgentState::Working, who: Speaker::Agent };
 //! assert_eq!(event, Some(working));
 //! ```
 
@@ -64,8 +64,13 @@ pub enum BlockedOn {
 pub enum AgentEvent {
     /// komrade starts it. What it does is not known until it says so.
     Started,
+    /// It is there and waits for a prompt, unless it said something already: it may have one from its start.
+    Opened,
     /// `who` is in `state` now.
     Became { state: AgentState, who: Speaker },
+    /// Something waits for me, and whether the agent or a helper of it is not said. It is often said a second time, of
+    /// what was said to be blocked before.
+    Waits { on: BlockedOn },
     /// It exited.
     Ended,
 }
@@ -122,6 +127,28 @@ impl AgentCli {
     pub const fn process_variable(self) -> &'static str {
         match self {
             Self::Claude => "CLAUDE_PID",
+        }
+    }
+
+    /// The variable that it sets for a session that it runs in the background, which is in no terminal, and for whatever
+    /// that session runs.
+    pub const fn background_variable(self) -> &'static str {
+        match self {
+            Self::Claude => "CLAUDE_JOB_DIR",
+        }
+    }
+
+    /// What hands it `brief` as its first prompt, whatever it begins with. It comes after every other argument.
+    pub fn brief(self, brief: &str) -> Vec<std::ffi::OsString> {
+        match self {
+            Self::Claude => claude::brief(brief),
+        }
+    }
+
+    /// Whether it may take `brief` for a command of its own, and not for a prompt.
+    pub fn may_be_a_command(self, brief: &str) -> bool {
+        match self {
+            Self::Claude => claude::may_be_a_command(brief),
         }
     }
 

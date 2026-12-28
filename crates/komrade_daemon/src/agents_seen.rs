@@ -113,10 +113,12 @@ impl AgentsSeen {
     }
 }
 
-pub(crate) fn report_from(report: api::ReportAgent) -> (SessionId, AgentReport) {
+/// `None` for an agent CLI that this daemon does not know.
+pub(crate) fn report_from(report: api::ReportAgent) -> Option<(SessionId, AgentReport)> {
     let taken = AgentReport {
         cli: match report.cli {
             api::AgentCli::Claude => AgentCli::Claude,
+            api::AgentCli::Unknown => return None,
         },
         run: AgentRun::new(report.run),
         process: report.process,
@@ -134,10 +136,12 @@ pub(crate) fn report_from(report: api::ReportAgent) -> (SessionId, AgentReport) 
                     api::Speaker::Helper(id) => Speaker::Helper { id },
                 },
             },
+            api::AgentEvent::Opened => AgentEvent::Opened,
+            api::AgentEvent::Waits { on } => AgentEvent::Waits { on: on_from(on) },
             api::AgentEvent::Ended => AgentEvent::Ended,
         },
     };
-    (report.session, taken)
+    Some((report.session, taken))
 }
 
 fn cli_to(cli: AgentCli) -> api::AgentCli {
@@ -168,13 +172,17 @@ fn state_from(state: api::AgentState) -> AgentState {
         api::AgentState::Working => AgentState::Working,
         api::AgentState::Done => AgentState::Done,
         api::AgentState::Blocked { on } => AgentState::Blocked {
-            on: on.map(|on| match on {
-                api::BlockedOn::Permission => BlockedOn::Permission,
-                api::BlockedOn::Question => BlockedOn::Question,
-                api::BlockedOn::Auth => BlockedOn::Auth,
-            }),
+            on: on.map(on_from),
         },
         api::AgentState::Error => AgentState::Error,
+    }
+}
+
+fn on_from(on: api::BlockedOn) -> BlockedOn {
+    match on {
+        api::BlockedOn::Permission => BlockedOn::Permission,
+        api::BlockedOn::Question => BlockedOn::Question,
+        api::BlockedOn::Auth => BlockedOn::Auth,
     }
 }
 

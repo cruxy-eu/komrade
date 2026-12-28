@@ -49,6 +49,12 @@ pub struct AgentStatus {
     pub since: DateTime<Utc>,
 }
 
+impl AgentStatus {
+    fn is_blocked(self) -> bool {
+        matches!(self.state, AgentState::Blocked { .. })
+    }
+}
+
 /// What is known of a helper of an agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HelperStanding {
@@ -112,6 +118,8 @@ impl AgentStanding {
         match event {
             AgentEvent::Started => return Some(standing),
             AgentEvent::Ended => standing.ended = Some(moment.order),
+            AgentEvent::Opened => standing.open(moment),
+            AgentEvent::Waits { on } => standing.wait(on, moment),
             AgentEvent::Became { state, who } => match who {
                 Speaker::Agent => standing.hear(state, moment),
                 Speaker::AgentAlone => {
@@ -200,6 +208,21 @@ impl AgentStanding {
         self.helpers.retain(|_, helper| helper.heard > order);
     }
 
+    /// It takes no place in the order: the prompt that the agent was started with may be said first, with an earlier one.
+    fn open(&mut self, moment: Moment) {
+        let state = AgentState::Idle;
+        let since = moment.at;
+        self.own.get_or_insert(AgentStatus { state, since });
+    }
+
+    /// Nothing says who waits, so it counts as the agent, and only when it says something new.
+    fn wait(&mut self, on: BlockedOn, moment: Moment) {
+        let is_known = self.status().is_some_and(|now| now.is_blocked());
+        if !is_known && moment.order > self.last {
+            self.hear(AgentState::Blocked { on: Some(on) }, moment);
+        }
+    }
+
     fn hear(&mut self, state: AgentState, moment: Moment) {
         if moment.order <= self.heard {
             return;
@@ -236,8 +259,7 @@ impl AgentStanding {
 
     /// What the agent does, or `None` when it did not say or runs no more.
     pub fn status(&self) -> Option<AgentStatus> {
-        let is_blocked = |own: &AgentStatus| matches!(own.state, AgentState::Blocked { .. });
-        if self.own.as_ref().is_some_and(is_blocked) {
+        if self.own.is_some_and(|own| own.is_blocked()) {
             return self.own;
         }
         let blocked = self.helpers.values().filter_map(|helper| helper.blocked);
@@ -318,6 +340,45 @@ mod tests {
         let events = [(1, AgentEvent::Started), (2, working.clone()), (3, working)];
 
         assert_eq!(status(&events), Some((AgentState::Working, 2)));
+    }
+
+    #[test]
+    fn an_agent_that_was_started_with_a_prompt_works_in_whatever_order_it_says_so() {
+        let working = own(AgentState::Working);
+        for events in [
+            [(3, AgentEvent::Opened), (2, working.clone())],
+            [(2, working.clone()), (3, AgentEvent::Opened)],
+            [(2, AgentEvent::Opened), (3, working)],
+        ] {
+            let mut said = vec![(1, AgentEvent::Started)];
+            said.extend(events);
+            assert_eq!(status(&said).unwrap().0, AgentState::Working, "{said:?}");
+        }
+        let opened = [(1, AgentEvent::Started), (2, AgentEvent::Opened)];
+        assert_eq!(status(&opened), Some((AgentState::Idle, 2)));
+    }
+
+    #[test]
+    fn what_waits_for_me_and_was_said_before_is_not_said_of_the_agent_too() {
+        let waits = AgentEvent::Waits {
+            on: BlockedOn::Permission,
+        };
+        let mut events = vec![
+            (1, AgentEvent::Started),
+            (2, own(AgentState::Working)),
+            (3, of_helper(PERMISSION)),
+            (9, waits.clone()),
+        ];
+        assert_eq!(status(&events), Some((PERMISSION, 3)));
+        events.push((10, of_helper(AgentState::Working)));
+        // It arrives again, as what is left on disk and what is told do.
+        events.push((9, waits.clone()));
+        assert_eq!(status(&events), Some((AgentState::Working, 2)));
+
+        events.push((20, waits));
+        assert_eq!(status(&events), Some((PERMISSION, 20)));
+        events.push((21, own(AgentState::Working)));
+        assert_eq!(status(&events), Some((AgentState::Working, 21)));
     }
 
     #[test]

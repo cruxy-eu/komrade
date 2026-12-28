@@ -276,10 +276,12 @@ where
         report: api::ReportAgent,
     ) -> Result<api::Reported, api::ReportAgentError> {
         let agents = Arc::clone(&self.agents);
-        let (session, report) = report_from(report);
+        let not_taken = |reason| api::ReportAgentError::NotTaken { reason };
+        let (session, report) = report_from(report)
+            .ok_or_else(|| not_taken("the daemon does not know this agent CLI".to_owned()))?;
         self.carry_out(move |_| async move { agents.take(session, report) })
             .await
-            .map_err(|reason| api::ReportAgentError::NotTaken { reason })
+            .map_err(not_taken)
     }
 
     async fn start(

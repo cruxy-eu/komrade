@@ -537,6 +537,25 @@ mod tests {
     }
 
     #[test]
+    fn a_brief_may_begin_with_a_dash() {
+        for line in [
+            &["--model", "opus", "- fix the inbox"][..],
+            &["--model", "opus", "--bg is slow: find out why"],
+        ] {
+            let line = ["komrade", "agent", "claude"].iter().chain(line);
+            let cli = Cli::try_parse_from(line).unwrap();
+            let Commands::Agent {
+                command: AgentCommands::Claude { args },
+            } = cli.command
+            else {
+                panic!("it is another command")
+            };
+            assert_eq!(args.model.as_deref(), Some("opus"));
+            assert!(args.brief.unwrap().starts_with('-'));
+        }
+    }
+
+    #[test]
     fn stop_forces_with_f() {
         let cli = Cli::try_parse_from(["komrade", "stop", "-f"]).unwrap();
         assert!(matches!(cli.command, Commands::Stop { args } if args.force));

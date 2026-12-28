@@ -7,8 +7,7 @@
           {
             "type": "command",
             "command": "\"$KOMRADE_BIN\" hook claude >/dev/null 2>&1 || true",
-            "async": true,
-            "timeout": 5
+            "async": true
           }
         ]
       }
@@ -19,8 +18,7 @@
           {
             "type": "command",
             "command": "\"$KOMRADE_BIN\" hook claude >/dev/null 2>&1 || true",
-            "async": true,
-            "timeout": 5
+            "async": true
           }
         ]
       }
@@ -32,8 +30,7 @@
           {
             "type": "command",
             "command": "\"$KOMRADE_BIN\" hook claude >/dev/null 2>&1 || true",
-            "async": true,
-            "timeout": 5
+            "async": true
           }
         ]
       }
@@ -44,8 +41,7 @@
           {
             "type": "command",
             "command": "\"$KOMRADE_BIN\" hook claude >/dev/null 2>&1 || true",
-            "async": true,
-            "timeout": 5
+            "async": true
           }
         ]
       }
@@ -57,32 +53,18 @@
           {
             "type": "command",
             "command": "\"$KOMRADE_BIN\" hook claude >/dev/null 2>&1 || true",
-            "async": true,
-            "timeout": 5
+            "async": true
           }
         ]
       }
     ],
-    "PostToolUse": [
+    "PostToolBatch": [
       {
         "hooks": [
           {
             "type": "command",
             "command": "\"$KOMRADE_BIN\" hook claude >/dev/null 2>&1 || true",
-            "async": true,
-            "timeout": 5
-          }
-        ]
-      }
-    ],
-    "PostToolUseFailure": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"$KOMRADE_BIN\" hook claude >/dev/null 2>&1 || true",
-            "async": true,
-            "timeout": 5
+            "async": true
           }
         ]
       }
@@ -93,8 +75,7 @@
           {
             "type": "command",
             "command": "\"$KOMRADE_BIN\" hook claude >/dev/null 2>&1 || true",
-            "async": true,
-            "timeout": 5
+            "async": true
           }
         ]
       }
@@ -105,8 +86,7 @@
           {
             "type": "command",
             "command": "\"$KOMRADE_BIN\" hook claude >/dev/null 2>&1 || true",
-            "async": true,
-            "timeout": 5
+            "async": true
           }
         ]
       }
@@ -117,8 +97,7 @@
           {
             "type": "command",
             "command": "\"$KOMRADE_BIN\" hook claude >/dev/null 2>&1 || true",
-            "async": true,
-            "timeout": 5
+            "async": true
           }
         ]
       }

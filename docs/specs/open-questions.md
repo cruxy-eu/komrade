@@ -168,9 +168,13 @@ Codex reads those above the directory it started in, and does not.
 
 #### Blocked until a granted command ends
 
-Claude Code says when it asks for a permission, and when the command that it asked for has ended, and nothing when I grant it.
-So a session shows blocked while a command runs that I granted, for as long as that takes.
-The other way around, when one of several tools that run next to each other ends while another waits for my permission, the session shows working.
+Claude Code says when it asks for a permission, and when all the tools that it ran next to each other are through, and nothing when I grant one.
+So a session shows blocked while a command runs that I granted, and while a slower one next to it does, for as long as that takes.
+
+Three smaller gaps are of the same kind.
+A prompt of which Claude Code does not say that a subagent asks, as for the network, holds the session blocked until the agent itself goes on.
+A subagent in the background that I stop may leave the session working until my next prompt.
+A subagent that is ended while it waits for me counts as blocked for as long as another one works on.
 
 **For now it is shown so.**
 A hook on every `PreToolUse` would not help, because it runs before the permission is asked, and it changes what Claude Code does in plan mode.

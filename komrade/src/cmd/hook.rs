@@ -15,7 +15,8 @@ use crate::cmd::agent::{RUN, SESSION};
 use crate::cmd::agent_report::Reports;
 use crate::cmd::local_daemon::daemon_socket;
 
-/// How long a hook may take, with what it is told read. Claude Code waits for the one at an interrupt.
+/// How long a hook may take, with what it is told read. Claude Code waits for the one at an interrupt, and holds one
+/// that runs in the background to no limit, not even to a `timeout` of its own, so this is the only one there is.
 const DONE_WITHIN: Duration = Duration::from_secs(1);
 
 /// An agent CLI, as a hook of it names it.
@@ -42,6 +43,10 @@ pub async fn hook(cli: HookCli) -> ExitCode {
 
 /// `None` when there is nothing to say.
 async fn say(cli: AgentCli, moment: Moment) -> Option<()> {
+    // It is a copy of the agent, or was moved out of the terminal of the session.
+    if std::env::var_os(cli.background_variable()).is_some() {
+        return None;
+    }
     let session = std::env::var(SESSION).ok()?;
     let run = AgentRun::new(std::env::var(RUN).ok()?);
     let process = std::env::var(cli.process_variable()).ok();

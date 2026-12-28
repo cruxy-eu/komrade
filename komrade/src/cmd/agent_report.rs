@@ -71,6 +71,8 @@ fn as_told(session: SessionId, report: AgentReport) -> ReportAgent {
                     Speaker::Helper { id } => wire::Speaker::Helper(id),
                 },
             },
+            AgentEvent::Opened => wire::AgentEvent::Opened,
+            AgentEvent::Waits { on } => wire::AgentEvent::Waits { on: on_as_told(on) },
             AgentEvent::Ended => wire::AgentEvent::Ended,
         },
     }
@@ -82,13 +84,17 @@ fn state_as_told(state: AgentState) -> wire::AgentState {
         AgentState::Working => wire::AgentState::Working,
         AgentState::Done => wire::AgentState::Done,
         AgentState::Blocked { on } => wire::AgentState::Blocked {
-            on: on.map(|on| match on {
-                BlockedOn::Permission => wire::BlockedOn::Permission,
-                BlockedOn::Question => wire::BlockedOn::Question,
-                BlockedOn::Auth => wire::BlockedOn::Auth,
-            }),
+            on: on.map(on_as_told),
         },
         AgentState::Error => wire::AgentState::Error,
+    }
+}
+
+fn on_as_told(on: BlockedOn) -> wire::BlockedOn {
+    match on {
+        BlockedOn::Permission => wire::BlockedOn::Permission,
+        BlockedOn::Question => wire::BlockedOn::Question,
+        BlockedOn::Auth => wire::BlockedOn::Auth,
     }
 }
 

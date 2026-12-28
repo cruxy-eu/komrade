@@ -165,6 +165,13 @@ fn a_report_says_what_happened_to_the_agent_of_a_session() {
     is_written_as(Speaker::AgentAlone, json!("agent-alone"));
     is_written_as(AgentEvent::Started, json!({ "kind": "started" }));
     is_written_as(AgentEvent::Ended, json!({ "kind": "ended" }));
+    is_written_as(AgentEvent::Opened, json!({ "kind": "opened" }));
+    is_written_as(
+        AgentEvent::Waits {
+            on: BlockedOn::Permission,
+        },
+        json!({ "kind": "waits", "on": "permission" }),
+    );
     is_written_as(Reported::Changed, json!("changed"));
     is_written_as(Reported::Unchanged, json!("unchanged"));
     is_written_as(
@@ -173,6 +180,14 @@ fn a_report_says_what_happened_to_the_agent_of_a_session() {
         },
         json!({ "error": "not-taken", "reason": "it stops" }),
     );
+}
+
+#[test]
+fn an_agent_cli_of_a_newer_daemon_is_read_as_one_that_is_not_known() {
+    let agent =
+        json!({ "cli": "another", "status": { "state": "idle" }, "since": "2026-12-28T09:15:00Z" });
+    let agent: Agent = serde_json::from_value(agent).unwrap();
+    assert_eq!(agent.cli, AgentCli::Unknown);
 }
 
 #[test]
