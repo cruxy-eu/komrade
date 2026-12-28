@@ -11,6 +11,7 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
+use backon::{BlockingRetryable, ConstantBuilder};
 use komrade_pty::{
     PtySize, PtyStream, ResizeStreamError, SetSizingError, Sizing, StreamEnd, StreamError,
     Streamed, WriteStreamError,
@@ -22,8 +23,8 @@ use rustix::process::{Pid, Signal, kill_process_group};
 use rustix::pty::{grantpt, ptsname, unlockpt};
 use rustix::termios::{OptionalActions, OutputModes, Winsize, tcgetattr, tcsetattr, tcsetwinsize};
 
-use crate::Context;
 use crate::client::{Backend, Client, Execute, FollowSession, Operations};
+use crate::{Context, TmuxError};
 
 use super::clients;
 
@@ -34,7 +35,7 @@ const TERM: &str = "xterm-256color";
 /// How much is read at once, at most.
 const CHUNK: usize = 16 * 1024;
 
-/// How often it is looked, while something is drawn, whether the client still shows its session.
+/// How often it is looked, while something is drawn or tmux does not say, whether the client still shows its session.
 const LOOKED_AT_EVERY: Duration = Duration::from_millis(500);
 
 /// How long something typed waits for room in the PTY, before it is looked whether the stream ended.
@@ -231,19 +232,35 @@ fn winsize(size: PtySize) -> Winsize {
 /// A key of the user may switch it, a script may, and tmux itself does when the session ends and the option
 /// `detach-on-destroy` is off. What is typed would then go to that other session. `C-b C-z` suspends the client, and a
 /// lock takes its terminal: here nobody can bring it back. tmux draws something each time, so the client is only looked
-/// at after that, and by then it was attached.
+/// at after that, and by then it was attached. A look that fails is taken again without waiting for more: a client that
+/// is suspended draws nothing any more.
 fn let_go_when_elsewhere<C: Context>(client: &Weak<StreamClient<C>>, was_drawn: &Receiver<()>) {
     while was_drawn.recv().is_ok() {
-        let Some(client) = client.upgrade() else {
-            return;
-        };
-        if client.is_elsewhere() {
-            client.let_go();
+        // The stream may be dropped between two looks, so none of them keeps the client.
+        let looked = (|| match client.upgrade() {
+            Some(client) if !client.is_over() => client.let_go_if_elsewhere(),
+            _ => Ok(Watched::Over),
+        })
+        .retry(
+            ConstantBuilder::default()
+                .with_delay(LOOKED_AT_EVERY)
+                .without_max_times(),
+        )
+        .notify(|error, _| tracing::debug!(%error, "could not look at a tmux client"))
+        .call();
+        if !matches!(looked, Ok(Watched::Shows)) {
             return;
         }
-        drop(client);
         std::thread::sleep(LOOKED_AT_EVERY);
     }
+}
+
+/// What a look at the client of a stream came to.
+enum Watched {
+    /// It shows its session.
+    Shows,
+    /// The stream ended, or was let go.
+    Over,
 }
 
 impl<C: Context> StreamClient<C> {
@@ -256,12 +273,19 @@ impl<C: Context> StreamClient<C> {
     }
 
     /// Whether tmux lists the client with another session, or not at all, as one that is suspended.
-    fn is_elsewhere(&self) -> bool {
-        clients::all(&self.tmux()).is_ok_and(|clients| {
-            !clients
-                .iter()
-                .any(|client| client.name == self.tty && client.session == self.session)
-        })
+    fn is_elsewhere(&self) -> Result<bool, TmuxError> {
+        let clients = clients::all(&self.tmux())?;
+        Ok(!clients
+            .iter()
+            .any(|client| client.name == self.tty && client.session == self.session))
+    }
+
+    fn let_go_if_elsewhere(&self) -> Result<Watched, TmuxError> {
+        if !self.is_elsewhere()? {
+            return Ok(Watched::Shows);
+        }
+        self.let_go();
+        Ok(Watched::Over)
     }
 
     fn let_go(&self) {
@@ -633,6 +657,25 @@ mod tests {
 
         stream.detach();
 
+        assert_eq!(rest(&stream).1, StreamEnd::Detached);
+    }
+
+    #[test]
+    fn a_client_that_could_not_be_looked_at_is_looked_at_again_when_it_draws_nothing_more() {
+        let tmux = MockBackend::new()
+            .with_responses(vec!["", "$3"])
+            .with_client("exec sleep 1000")
+            .with_failed_lists(1);
+        let ctx = Arc::new(MockContext::new(tmux));
+        let stream = TmuxStream::open("=fix:", SIZE, Sizing::Fits, &ctx).unwrap();
+        // Nobody reads the stream, so its own watch does not look.
+        let (drawn, was_drawn) = sync_channel(1);
+        drawn.send(()).unwrap();
+        drop(drawn);
+
+        let_go_when_elsewhere(&Arc::downgrade(&stream.client), &was_drawn);
+
+        assert!(stream.client.is_let_go.load(Ordering::Relaxed));
         assert_eq!(rest(&stream).1, StreamEnd::Detached);
     }
 

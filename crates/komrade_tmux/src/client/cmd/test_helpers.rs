@@ -9,6 +9,8 @@ pub struct MockBackend {
     responses: Mutex<VecDeque<String>>,
     /// What runs in place of a tmux client, as a line for `sh`.
     client: Option<String>,
+    /// How many times more the clients cannot be listed.
+    failed_lists: Mutex<usize>,
 }
 
 impl Default for MockBackend {
@@ -18,6 +20,7 @@ impl Default for MockBackend {
             stdout_response: Mutex::new(String::new()),
             responses: Mutex::new(VecDeque::new()),
             client: None,
+            failed_lists: Mutex::new(0),
         }
     }
 }
@@ -39,13 +42,22 @@ impl MockBackend {
     /// Have the shell line `client` run where a tmux client would. It is none, so the clients cannot be listed then.
     pub fn with_client(mut self, client: &str) -> Self {
         self.client = Some(client.to_string());
+        self.with_failed_lists(usize::MAX)
+    }
+
+    /// Have the clients not be listed the first `times`.
+    pub fn with_failed_lists(self, times: usize) -> Self {
+        *self.failed_lists.lock().unwrap() = times;
         self
     }
 
-    fn capture<A: Args>(&self, args: &A) {
+    /// Writes the arguments down, and says whether they list the clients.
+    fn capture<A: Args>(&self, args: &A) -> bool {
         let mut builder = ArgCapture::new();
         args.apply(&mut builder);
+        let lists = builder.args.first().is_some_and(|a| a == "list-clients");
         self.captured_args.lock().unwrap().push(builder.args);
+        lists
     }
 
     pub fn last_args(&self) -> Vec<String> {
@@ -72,14 +84,12 @@ impl Backend for MockBackend {
     }
 
     fn call<A: Args>(&self, args: &A) -> Result<CmdProcess, TmuxError> {
-        self.capture(args);
-        if self.client.is_some()
-            && self
-                .last_args()
-                .first()
-                .is_some_and(|a| a == "list-clients")
-        {
-            return Err(TmuxError::CommandFailed);
+        if self.capture(args) {
+            let mut failed_lists = self.failed_lists.lock().unwrap();
+            if let Some(left) = failed_lists.checked_sub(1) {
+                *failed_lists = left;
+                return Err(TmuxError::CommandFailed);
+            }
         }
 
         let response = {

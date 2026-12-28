@@ -8,6 +8,7 @@ rust-version.workspace = true
 description = "Tmux integration for komrade"
 
 [dependencies]
+backon.workspace = true
 komrade_pty.workspace = true
 exn.workspace = true
 rustix = { workspace = true, features = ["event", "fs", "pty", "termios"] }
@@ -16,5 +17,4 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-backon.workspace = true
 tempfile.workspace = true
