@@ -12,7 +12,7 @@ use komrade_kernel::{Address, MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
     Among, Body, Comes, Entry, Handed, Holder, InList, KeptSafehouse, Kind, ListFilter, MailBook,
     MailChanges, MailOf, MailStore, MailStoreError, Mailbox, Message, MessageSummary, NewMessage,
-    Options, Read, Reader, RequestId, Subject, Wants, Writer,
+    Options, Read, Reader, RequestId, Scope, ScopePage, Since, Subject, Wants, Writer,
 };
 
 /// The store to check, made empty for each part of the check.
@@ -46,6 +46,7 @@ pub async fn check<T: StoreUnderTest>() {
     a_workspace_holds_mail_apart_from_the_one_that_had_its_address::<T>().await;
     a_reply_is_kept_with_both_mailboxes_or_not_at_all::<T>().await;
     what_is_damaged_is_an_error_and_holds_up_nothing_else::<T>().await;
+    the_messages_of_a_scope_follow_one_another::<T>().await;
 }
 
 const API: &str = "claude@kp/0.19/api";
@@ -672,6 +673,92 @@ async fn what_is_damaged_is_an_error_and_holds_up_nothing_else<T: StoreUnderTest
         panic!("the one that cannot be read is named: {listed:?}")
     };
     assert_eq!((&readable.id, id), (&second.safehouse, &first.safehouse));
+}
+
+/// The positions in `page`, of those that can be read and of those that cannot.
+fn positions(page: &ScopePage) -> Vec<(u64, bool)> {
+    let messages = page.messages.iter();
+    messages
+        .map(|it| (it.position, it.message.is_some()))
+        .collect()
+}
+
+async fn the_messages_of_a_scope_follow_one_another<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let nothing = store.page(&Scope::Everything, Since::Last(3), 10).await;
+    let nothing = nothing.expect("an empty store has a page");
+    assert_eq!((nothing.after, nothing.newest, nothing.left), (0, None, 0));
+    assert_eq!(positions(&nothing), []);
+
+    let first = message(1, API, MAIN, None);
+    let to_me = message(2, API, ME, None);
+    let reply = message(3, MAIN, API, Some(&first));
+    let to_workspace = Message {
+        to: address("kp/0.19/main"),
+        holder: Holder::Workspace {
+            address: "kp/0.19/main".parse().expect("a workspace"),
+            placed_at: None,
+        },
+        ..message(5, ME, MAIN, None)
+    };
+    // The session at `MAIN` was renamed, and a workspace has a name that ends as another one does.
+    let renamed = Message {
+        by: writer(MAIN),
+        ..message(6, "worker@kp/0.19/main", ME, None)
+    };
+    let elsewhere = message(9, "claude@other/kp/0.19/main", ME, None);
+    let all = [&first, &to_me, &reply, &to_workspace, &renamed, &elsewhere];
+    keep(store, &all).await;
+    under_test.damage_message(&reply.id).await;
+
+    let session = |at: &str| Scope::Of(writer(at));
+    let workspace = |at: &str| Scope::In(at.parse().expect("a workspace"));
+    for (scope, expected) in [
+        (Scope::Everything, vec![1, 2, 3, 5, 6, 9]),
+        (session(ME), vec![2, 5, 6, 9]),
+        (session(MAIN), vec![1, 3, 6]),
+        (session(API), vec![1, 2, 3]),
+        (workspace("kp/0.19/main"), vec![1, 3, 5, 6]),
+        (workspace("kp/0.19/api"), vec![1, 2, 3]),
+        (workspace("kp/main"), vec![]),
+        (Scope::Called(address(MAIN)), vec![1, 3]),
+        (Scope::Safehouse(first.safehouse.clone()), vec![1, 3]),
+        (Scope::Safehouse(safehouse_id(77)), vec![]),
+    ] {
+        let page = store.page(&scope, Since::After(0), 10).await;
+        let page = page.expect("the store has a page");
+        let expected: Vec<_> = expected.into_iter().map(|it| (it, it != 3)).collect();
+        assert_eq!(positions(&page), expected, "{scope:?}");
+        assert_eq!(page.newest, expected.last().map(|it| it.0), "{scope:?}");
+        assert_eq!(page.left, 0, "{scope:?}");
+    }
+
+    let everything = Scope::Everything;
+    for (since, most, after, expected, left) in [
+        (Since::After(1), 2, 1, vec![2, 3], 3),
+        (Since::After(4), 10, 4, vec![5, 6, 9], 0),
+        (Since::After(9), 10, 9, vec![], 0),
+        (Since::After(40), 10, 40, vec![], 0),
+        (Since::After(1), 0, 1, vec![], 5),
+        (Since::Last(2), 10, 5, vec![6, 9], 0),
+        (Since::Last(4), 2, 2, vec![3, 5], 2),
+        (Since::Last(6), 1, 0, vec![1], 5),
+        (Since::Last(100), 1, 0, vec![1], 5),
+        (Since::Last(0), 10, 9, vec![], 0),
+    ] {
+        let page = store.page(&everything, since, most).await;
+        let page = page.expect("the store has a page");
+        let found: Vec<_> = page.messages.iter().map(|it| it.position).collect();
+        assert_eq!(
+            (page.after, found, page.left, page.newest),
+            (after, expected, left, Some(9)),
+            "{since:?}, {most} at most"
+        );
+    }
+    let page = store.page(&everything, Since::Last(1), 1).await;
+    let page = page.expect("the store has a page");
+    assert_eq!(page.messages[0].message.as_ref(), Some(&elsewhere));
 }
 
 #[cfg(test)]

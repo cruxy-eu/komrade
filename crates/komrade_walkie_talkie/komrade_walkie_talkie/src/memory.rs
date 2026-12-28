@@ -6,11 +6,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use komrade_kernel::{Address, MessageId, SafehouseId};
 
 use crate::contracts::{
-    Among, InList, KeptSafehouse, ListFilter, MailBook, MailChanges, MailOf, MailStore,
-    MailStoreError,
+    Among, InList, KeptAt, KeptSafehouse, ListFilter, MailBook, MailChanges, MailOf, MailStore,
+    MailStoreError, ScopePage, Since,
 };
 use crate::mailbox::Mailbox;
 use crate::message::{Holder, Message, MessageSummary, Reader, Safehouse, Writer};
+use crate::scope::{Filed, Scope};
 use crate::text::RequestId;
 
 /// A [`MailStore`] that forgets everything when its last clone is dropped. A clone is the same store.
@@ -234,6 +235,36 @@ impl MailStore for MemoryMailStore {
                 })
             });
         Ok(listed.take(filter.most).collect())
+    }
+
+    async fn page(
+        &self,
+        scope: &Scope,
+        since: Since,
+        most: usize,
+    ) -> Result<ScopePage, MailStoreError> {
+        let mail = self.mail();
+        let held = mail.messages.iter();
+        let held: Vec<_> = held.filter(|it| scope.holds(&Filed::from(*it))).collect();
+        let position = |message: &Message| message.id.number().get();
+        let after = match since {
+            Since::After(after) => after,
+            Since::Last(count) => match held.len().checked_sub(count.saturating_add(1)) {
+                Some(before) => position(held[before]),
+                None => 0,
+            },
+        };
+        let following: Vec<_> = held.iter().filter(|it| position(it) > after).collect();
+        let messages = following.iter().take(most).map(|it| KeptAt {
+            position: position(it),
+            message: mail.read(it).ok(),
+        });
+        Ok(ScopePage {
+            after,
+            messages: messages.collect(),
+            left: following.len().saturating_sub(most),
+            newest: held.last().map(|it| position(it)),
+        })
     }
 
     async fn save(&self, changes: &MailChanges) -> Result<(), MailStoreError> {

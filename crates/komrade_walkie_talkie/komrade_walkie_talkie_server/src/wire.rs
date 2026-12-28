@@ -60,6 +60,42 @@ pub(crate) fn asked(operation: WalkieTalkieOperation) -> Result<Request, Reply> 
             MailReference::Message(id) => mail::Reference::Message(id),
             MailReference::Number(number) => mail::Reference::Number(number),
         })),
+        WalkieTalkieOperation::Messages(list) => Ok(Request::Hear(mail::HearMail {
+            what: match list.of {
+                wire::MessagesOf::Typed { typed, near } => mail::ToHear::Address {
+                    address: typed,
+                    near,
+                },
+                wire::MessagesOf::Scope(scope) => mail::ToHear::Within(scope_from(scope)),
+            },
+            since: match list.since {
+                wire::Since::After(after) => mail::Since::After(after),
+                wire::Since::Last(count) => mail::Since::Last(count),
+            },
+            most: list.most,
+        })),
+    }
+}
+
+pub(crate) fn scope_from(scope: wire::Scope) -> mail::Scope {
+    match scope {
+        wire::Scope::Everything => mail::Scope::Everything,
+        wire::Scope::Mine => mail::Scope::Of(mail::Writer::Me),
+        wire::Scope::Session { id } => mail::Scope::Of(mail::Writer::Session { id }),
+        wire::Scope::Workspace { address } => mail::Scope::In(address),
+        wire::Scope::Address { address } => mail::Scope::Called(address),
+        wire::Scope::Safehouse { id } => mail::Scope::Safehouse(id),
+    }
+}
+
+fn scope_to(scope: mail::Scope) -> wire::Scope {
+    match scope {
+        mail::Scope::Everything => wire::Scope::Everything,
+        mail::Scope::Of(mail::Writer::Me) => wire::Scope::Mine,
+        mail::Scope::Of(mail::Writer::Session { id }) => wire::Scope::Session { id },
+        mail::Scope::In(address) => wire::Scope::Workspace { address },
+        mail::Scope::Called(address) => wire::Scope::Address { address },
+        mail::Scope::Safehouse(id) => wire::Scope::Safehouse { id },
     }
 }
 
@@ -152,6 +188,9 @@ pub(crate) fn answered(answer: Answer) -> Option<Reply> {
             Reply::of::<wire::ListSafehouses>(listed.map(listed_to).map_err(list_error))
         }
         Answer::Read(read) => Reply::of::<wire::Read>(read.map(read_to).map_err(read_error)),
+        Answer::Heard(heard) => {
+            Reply::of::<wire::ListMessages>(heard.map(heard_to).map_err(hear_error))
+        }
         Answer::Mine(_) => return None,
     })
 }
@@ -282,6 +321,27 @@ fn safehouse_to(listed: mail::ListedSafehouse) -> wire::ListedSafehouse {
     }
 }
 
+fn heard_to(heard: mail::HeardMail) -> wire::ListedMessages {
+    let mail::ScopePage {
+        after,
+        messages,
+        left,
+        newest,
+    } = heard.page;
+    let messages = messages.into_iter().map(|kept| wire::KeptMessage {
+        position: kept.position,
+        message: kept.message.map(message_to),
+    });
+    wire::ListedMessages {
+        scope: scope_to(heard.scope),
+        address: heard.address,
+        after,
+        messages: messages.collect(),
+        left,
+        newest,
+    }
+}
+
 fn read_to(read: mail::ReadSafehouse) -> wire::ReadSafehouse {
     wire::ReadSafehouse {
         id: read.id,
@@ -408,6 +468,36 @@ fn list_error(error: mail::ListError) -> wire::ListError {
         }
         mail::ListError::NotYours { address } => wire::ListError::NotYours { address },
         mail::ListError::NotRead { reason } => wire::ListError::NotRead { reason },
+    }
+}
+
+fn hear_error(error: mail::HearError) -> wire::MessagesError {
+    match error {
+        mail::HearError::NotYours => wire::MessagesError::NotYours,
+        mail::HearError::Address { error } => match error {
+            FindAddressError::Unknown { address, nearest } => {
+                wire::MessagesError::UnknownAddress { address, nearest }
+            }
+            FindAddressError::Ambiguous { address, matches } => {
+                wire::MessagesError::AmbiguousAddress { address, matches }
+            }
+            FindAddressError::NotKnownNow { reason, .. } => {
+                wire::MessagesError::AddressesNotKnown { reason }
+            }
+            FindAddressError::WorkspaceGone { workspace, how } => {
+                wire::MessagesError::WorkspaceGone {
+                    workspace,
+                    how: ended_to(how),
+                }
+            }
+        },
+        mail::HearError::AddressesNotKnown { reason } => {
+            wire::MessagesError::AddressesNotKnown { reason }
+        }
+        mail::HearError::NoSuchSafehouse { safehouse } => {
+            wire::MessagesError::NoSuchSafehouse { safehouse }
+        }
+        mail::HearError::NotRead { reason } => wire::MessagesError::NotRead { reason },
     }
 }
 

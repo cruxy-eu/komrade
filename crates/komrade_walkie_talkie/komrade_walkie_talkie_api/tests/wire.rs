@@ -5,10 +5,11 @@ use std::fmt::Debug;
 
 use komrade_control_api::{AnyOperation, Operation, OperationRequest};
 use komrade_walkie_talkie_api::{
-    Ask, Check, CheckError, Checked, Cut, Ended, Field, Kind, ListError, ListSafehouses,
-    ListedSafehouse, ListedSafehouses, MailText, Message, MyMail, MyMailChange, NotMarked, Only,
-    Opener, Reaches, Read, ReadError, ReadSafehouse, Reply, Send, SendError, SendKind, Sent, Then,
-    Timestamp, WaitForMail, Waited, Waiting, WaitsForMain, WalkieTalkieOperation,
+    Ask, Check, CheckError, Checked, Cut, Ended, Field, KeptMessage, Kind, ListError, ListMessages,
+    ListSafehouses, ListedMessages, ListedSafehouse, ListedSafehouses, MailText, Message,
+    MessagesError, MessagesOf, MyMail, MyMailChange, Newest, NewestChange, NotMarked, Only, Opener,
+    Reaches, Read, ReadError, ReadSafehouse, Reply, Scope, Send, SendError, SendKind, Sent, Since,
+    Then, Timestamp, WaitForMail, Waited, Waiting, WaitsForMain, WalkieTalkieOperation,
     WorkspaceNotKnown, Writer,
 };
 use serde::Serialize;
@@ -101,6 +102,7 @@ fn name(operation: &WalkieTalkieOperation) -> &'static str {
         WalkieTalkieOperation::WaitForMail(_) => WaitForMail::NAME,
         WalkieTalkieOperation::Safehouses(_) => ListSafehouses::NAME,
         WalkieTalkieOperation::Read(_) => Read::NAME,
+        WalkieTalkieOperation::Messages(_) => ListMessages::NAME,
     }
 }
 
@@ -189,6 +191,30 @@ fn every_operation_is_its_name_and_its_keys() {
             }),
             json!({ "operation": "read", "of": "813" }),
         ),
+        (
+            request(&ListMessages {
+                of: MessagesOf::Typed {
+                    typed: "claude@api".to_owned(),
+                    near: Some("kp/0.19/main".parse().unwrap()),
+                },
+                since: Since::Last(10),
+                most: 100,
+            }),
+            json!({
+                "operation": "messages", "of": { "typed": "claude@api", "near": "kp/0.19/main" },
+                "since": { "last": 10 }, "most": 100,
+            }),
+        ),
+        (
+            request(&ListMessages {
+                of: MessagesOf::Scope(Scope::Everything),
+                since: Since::After(871),
+                most: 100,
+            }),
+            json!({
+                "operation": "messages", "of": { "scope": "everything" }, "since": { "after": 871 }, "most": 100,
+            }),
+        ),
     ];
 
     let mut names = BTreeSet::new();
@@ -201,6 +227,91 @@ fn every_operation_is_its_name_and_its_keys() {
     assert_eq!(
         names,
         WalkieTalkieOperation::NAMES.iter().copied().collect()
+    );
+}
+
+#[test]
+fn a_scope_travels_as_json_and_as_the_query_of_its_stream() {
+    let every = [
+        (
+            Scope::Everything,
+            json!({ "scope": "everything" }),
+            "scope=everything",
+        ),
+        (Scope::Mine, json!({ "scope": "mine" }), "scope=mine"),
+        (
+            Scope::Session {
+                id: "12345678".into(),
+            },
+            json!({ "scope": "session", "id": "12345678" }),
+            "scope=session&id=12345678",
+        ),
+        (
+            Scope::Workspace {
+                address: "kp/0.19/main".parse().unwrap(),
+            },
+            json!({ "scope": "workspace", "address": "kp/0.19/main" }),
+            "scope=workspace&address=kp%2F0.19%2Fmain",
+        ),
+        (
+            Scope::Address {
+                address: "claude@kp/api".parse().unwrap(),
+            },
+            json!({ "scope": "address", "address": "claude@kp/api" }),
+            "scope=address&address=claude%40kp%2Fapi",
+        ),
+        (
+            Scope::Safehouse {
+                id: "sh-7f3a9c-813".parse().unwrap(),
+            },
+            json!({ "scope": "safehouse", "id": "sh-7f3a9c-813" }),
+            "scope=safehouse&id=sh-7f3a9c-813",
+        ),
+    ];
+    for (scope, json, query) in every {
+        travels(&scope, json);
+        assert_eq!(serde_urlencoded::to_string(&scope).expect("written"), query);
+        let read: Scope = serde_urlencoded::from_str(query).expect("read");
+        assert_eq!(read, scope);
+    }
+}
+
+#[test]
+fn messages_say_where_they_are_and_a_damaged_one_says_nothing_else() {
+    travels(
+        &ListedMessages {
+            scope: Scope::Everything,
+            address: None,
+            after: 813,
+            messages: vec![
+                KeptMessage {
+                    position: 814,
+                    message: None,
+                },
+                KeptMessage {
+                    position: 815,
+                    message: Some(message()),
+                },
+            ],
+            left: 2,
+            newest: Some(819),
+        },
+        json!({
+            "scope": { "scope": "everything" }, "after": 813, "left": 2, "newest": 819,
+            "messages": [{ "position": 814 }, { "position": 815, "message": message_json() }],
+        }),
+    );
+    travels(&MessagesError::NotYours, json!({ "error": "not-yours" }));
+    travels(
+        &Newest {
+            position: Some(905),
+        },
+        json!({ "position": 905 }),
+    );
+    travels(&Newest { position: None }, json!({}));
+    travels(
+        &NewestChange::Newest { position: 905 },
+        json!({ "change": "newest", "position": 905 }),
     );
 }
 

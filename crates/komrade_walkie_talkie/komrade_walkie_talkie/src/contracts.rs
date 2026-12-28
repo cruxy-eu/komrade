@@ -10,6 +10,7 @@ use komrade_kernel::{Address, MailMark, MessageId, SafehouseId};
 
 use crate::mailbox::Mailbox;
 use crate::message::{Holder, Message, MessageSummary, Reader, Safehouse, Writer};
+use crate::scope::Scope;
 use crate::text::{RequestId, Subject};
 
 /// What the IDs of the messages of a daemon are made from.
@@ -100,6 +101,35 @@ pub enum InList {
     },
 }
 
+/// From where on the messages of a scope are read. The position of a message is its number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Since {
+    /// After this position, which is 0 for all of them.
+    After(u64),
+    /// As many of the last ones.
+    Last(usize),
+}
+
+/// A message where it is kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptAt {
+    pub position: u64,
+    /// None when this build cannot read it.
+    pub message: Option<Message>,
+}
+
+/// Messages of a scope that follow one another: none between them is left out, nor between the first one and `after`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScopePage {
+    pub after: u64,
+    /// The oldest first.
+    pub messages: Vec<KeptAt>,
+    /// How many more come after these.
+    pub left: usize,
+    /// The position of the newest message in the scope, in the page or not. None when there is none.
+    pub newest: Option<u64>,
+}
+
 /// Where a daemon keeps its mail. Nothing is ever removed.
 pub trait MailStore: Send + Sync {
     /// `None` before the first message.
@@ -164,6 +194,14 @@ pub trait MailStore: Send + Sync {
         &self,
         filter: &ListFilter,
     ) -> impl Future<Output = Result<Vec<InList>, MailStoreError>> + Send;
+
+    /// At most `most` messages that `scope` holds, from `since` on. One that cannot be read is among them.
+    fn page(
+        &self,
+        scope: &Scope,
+        since: Since,
+        most: usize,
+    ) -> impl Future<Output = Result<ScopePage, MailStoreError>> + Send;
 
     /// Keeps all of `changes`, or none of it.
     ///

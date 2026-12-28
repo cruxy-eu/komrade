@@ -1,6 +1,7 @@
 //! The mail of a daemon as a state machine.
 
 mod checking;
+mod hearing;
 mod listing;
 mod my_mail;
 mod sending;
@@ -11,16 +12,20 @@ use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{Address, MailMark, MessageId, SafehouseId, SessionId};
 
 use crate::addresses::{AddressBook, AddressesError};
-use crate::contracts::{Among, InList, ListFilter, MailBook, MailChanges, MailOf, MailStoreError};
+use crate::contracts::{
+    Among, InList, ListFilter, MailBook, MailChanges, MailOf, MailStoreError, ScopePage, Since,
+};
 use crate::events::{Moved, WalkieTalkieEvent};
 use crate::mailbox::Mailbox;
 use crate::message::{Holder, Message, MessageSummary, Reader, Safehouse, Writer};
 use crate::requests::{
-    Actor, Answer, CheckError, CheckedMail, ListError, MyMailError, ReadError, Reference, Request,
-    SendError, Sent,
+    Actor, Answer, CheckError, CheckedMail, HearError, ListError, MyMailError, ReadError,
+    Reference, Request, SendError, Sent,
 };
+use crate::scope::{Filed, Scope};
 use crate::text::RequestId;
 use checking::{Checking, Handing, Mailboxes, begin_check, begin_look, looked, looked_for_answers};
+use hearing::Hearing;
 use listing::{Left, Listing, begin_read, list, listed, read};
 use my_mail::{MyMailbox, Waits, begin_mine, mine_that_wait, mine_to_do, my_mail};
 use sending::{
@@ -47,6 +52,10 @@ pub struct MailConfig {
     pub listed: usize,
     /// How many of my safehouses in which nothing is left to do are in my mail, the newest ones.
     pub newest_of_mine: usize,
+    /// How many messages a listener is told at once at most.
+    pub heard: usize,
+    /// How long the bodies of those are together, but for the first one.
+    pub heard_bytes: usize,
 }
 
 impl Default for MailConfig {
@@ -62,6 +71,8 @@ impl Default for MailConfig {
             sends_within: TimeDelta::minutes(10),
             listed: 200,
             newest_of_mine: 50,
+            heard: 100,
+            heard_bytes: 1024 * 1024,
         }
     }
 }
@@ -108,6 +119,11 @@ pub enum Output {
         answer: Answer,
     },
     Event(WalkieTalkieEvent),
+    /// A message was kept at `position`. Whoever follows a scope that holds it has something to read.
+    Filed {
+        position: u64,
+        filed: Box<Filed>,
+    },
     /// What [`Request::Mine`] is answered may be another one now.
     MyMailChanged,
 }
@@ -140,6 +156,12 @@ pub enum Wanted {
     /// The safehouse, or that of the message, as far as it is there for `reader`: one of somebody else is not, also when
     /// it cannot be read. Answered with [`Loaded::Safehouse`].
     Safehouse { named: Reference, reader: Reader },
+    /// Answered with [`Loaded::Page`].
+    Page {
+        scope: Scope,
+        since: Since,
+        most: usize,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,6 +175,7 @@ pub enum Loaded {
     Summaries(Vec<LoadedSummary>),
     Safehouses(Vec<InList>),
     Safehouse(Option<Box<Safehouse>>),
+    Page(ScopePage),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -227,6 +250,8 @@ enum Stage {
         request: RequestId,
         sent: Sent,
         moved: Moved,
+        position: u64,
+        filed: Box<Filed>,
         by: Writer,
         mine: Mine,
     },
@@ -264,6 +289,7 @@ enum Stage {
         /// Why more may be there for the one who reads.
         not_known: Option<String>,
     },
+    ToHear(Hearing),
     ToMine {
         addresses: AddressBook,
     },
@@ -413,6 +439,7 @@ impl WalkieTalkie {
             Request::LookFor(sought) => begin_look(actor, addresses, sought),
             Request::List(list) => self.begin_list(actor, addresses, list),
             Request::Read(named) => begin_read(actor, addresses, named),
+            Request::Hear(hear) => self.begin_hear(actor, addresses, hear),
             Request::Mine => begin_mine(addresses),
         }
     }
@@ -487,6 +514,9 @@ impl WalkieTalkie {
                     None => error,
                 })))
             }
+            (Stage::ToHear(hearing), Loaded::Page(page)) => {
+                Step::done(Answer::Heard(self.heard(hearing, page)))
+            }
             (Stage::ToMine { addresses }, Loaded::Mailbox(mailbox)) => {
                 mine_that_wait(addresses, mailbox)
             }
@@ -517,6 +547,8 @@ impl WalkieTalkie {
                 Stage::KeepSent {
                     sent,
                     moved,
+                    position,
+                    filed,
                     by,
                     mine,
                     ..
@@ -529,6 +561,7 @@ impl WalkieTalkie {
                 let mut said = vec![
                     Output::Event(WalkieTalkieEvent::MessageSent(moved.clone())),
                     Output::Event(WalkieTalkieEvent::MessageArrived(moved)),
+                    Output::Filed { position, filed },
                 ];
                 if mine == Mine::Changed {
                     said.push(Output::MyMailChanged);
@@ -624,6 +657,7 @@ impl Stage {
                 Answer::Listed(Err(ListError::NotRead { reason }))
             }
             Self::ToRead { .. } => Answer::Read(Err(ReadError::NotRead { reason })),
+            Self::ToHear(_) => Answer::Heard(Err(HearError::NotRead { reason })),
             Self::ToMine { .. }
             | Self::MineThatWait { .. }
             | Self::MineToDo { .. }

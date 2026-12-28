@@ -18,6 +18,7 @@ use crate::message::{
 use crate::requests::{
     Actor, Answer, AskQuestion, Reaches, ReplyToMessage, SendError, SendMessage, Sent,
 };
+use crate::scope::Filed;
 use crate::text::RequestId;
 
 #[derive(Debug)]
@@ -231,6 +232,8 @@ impl WalkieTalkie {
             request: message.request.clone(),
             sent,
             moved: moved(&message),
+            position: book.last.get(),
+            filed: Box::new(Filed::from(&message)),
             by,
             mine: if is_mine {
                 Mine::Changed

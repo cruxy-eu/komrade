@@ -355,6 +355,9 @@ impl Control {
             feature: <WalkieTalkieFeature as komrade_control_api::Feature>::NAME,
         };
         self.plane.mount(mail.clone()).or_raise(not_mounted)?;
+        self.plane
+            .mount_subject(mail.clone())
+            .or_raise(not_mounted)?;
         self.mounted.mail.get_or_init(|| mail);
         tokio::spawn(put_mail_on_bus(events, bus));
         Ok(self)

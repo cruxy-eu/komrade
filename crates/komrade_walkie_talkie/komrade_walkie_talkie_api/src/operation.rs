@@ -5,6 +5,7 @@ use komrade_control_api::{AnyOperation, Operation};
 use komrade_kernel::{Address, MessageId, SafehouseId, SessionAddress, WorkspaceAddress};
 use serde::{Deserialize, Serialize};
 
+use crate::messages::ListMessages;
 use crate::{MailReference, MailText, MessageReference, Timestamp, WalkieTalkie};
 
 /// Every operation of the Walkie Talkie, as one value: what a server reads.
@@ -18,6 +19,7 @@ pub enum WalkieTalkieOperation {
     WaitForMail(WaitForMail),
     Safehouses(ListSafehouses),
     Read(Read),
+    Messages(ListMessages),
 }
 
 impl AnyOperation for WalkieTalkieOperation {
@@ -29,6 +31,7 @@ impl AnyOperation for WalkieTalkieOperation {
         WaitForMail::NAME,
         ListSafehouses::NAME,
         Read::NAME,
+        ListMessages::NAME,
     ];
 }
 
@@ -595,11 +598,11 @@ fn not_known(address: &str, nearest: &[Address]) -> String {
     format!("mail cannot be sent to `{address}`{nearest}")
 }
 
-fn several(address: &str, matches: &[Address]) -> String {
+pub(crate) fn several(address: &str, matches: &[Address]) -> String {
     format!("`{address}` can mean several{}", listed(": ", matches))
 }
 
-fn gone(workspace: &WorkspaceAddress, how: Ended) -> String {
+pub(crate) fn gone(workspace: &WorkspaceAddress, how: Ended) -> String {
     let how = match how {
         Ended::Archived => "archived",
         Ended::Removed => "removed",
@@ -607,7 +610,7 @@ fn gone(workspace: &WorkspaceAddress, how: Ended) -> String {
     format!("the workspace `{workspace}` was {how}, so nobody reads mail there")
 }
 
-fn listed(before: &str, addresses: &[Address]) -> String {
+pub(crate) fn listed(before: &str, addresses: &[Address]) -> String {
     if addresses.is_empty() {
         return String::new();
     }
