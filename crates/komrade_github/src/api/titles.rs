@@ -56,15 +56,17 @@ const QUERY: &str = "query ($search: String!, $first: Int!) {
 /// GitHub refuses a search of more text than this, qualifiers left out.
 const LONGEST: usize = 256;
 
-/// The question which open titles in `repositories` have every one of `words`, for the `first` ones. `None` when nothing can be searched
-/// for: no word has a letter or a digit, or they are more than a title and than GitHub takes.
+/// The question which open titles in `repositories` have the first ones of `words`, as many as GitHub takes, for the
+/// `first` titles. `None` when nothing can be searched for, as no word has a letter or a digit.
+///
+/// It may find more than has every word, and never less.
 pub(super) fn question(
     words: &[String],
     repositories: &[RepositoryName],
     first: u32,
 ) -> Option<Value> {
     // In quotes a word is no qualifier and no operator, and GitHub documents no way to have a quote in one.
-    let words: Vec<String> = words
+    let quoted = words
         .iter()
         .map(|word| word.replace(['"', '\\'], " "))
         .flat_map(|word| {
@@ -72,12 +74,21 @@ pub(super) fn question(
             parts.collect::<Vec<_>>()
         })
         .filter(|word| word.contains(char::is_alphanumeric))
-        .map(|word| format!("\"{word}\""))
-        .collect();
-    let words = words.join(" ");
-    if words.is_empty() || words.chars().count() > LONGEST || repositories.is_empty() {
+        .map(|word| format!("\"{word}\""));
+    let mut words = Vec::new();
+    let mut length = 0;
+    for word in quoted {
+        // The space before it counts too.
+        length += word.chars().count() + usize::from(!words.is_empty());
+        if length > LONGEST {
+            break;
+        }
+        words.push(word);
+    }
+    if words.is_empty() || repositories.is_empty() {
         return None;
     }
+    let words = words.join(" ");
     let within: Vec<String> = repositories.iter().map(|it| format!("repo:{it}")).collect();
     let search = format!(
         "{words} in:title is:open {} sort:updated-desc",
@@ -121,6 +132,14 @@ struct InRepository {
 #[derive(Deserialize)]
 struct Owner {
     login: String,
+}
+
+/// What is known when there is no [`question`]: nothing was searched, so there may be titles.
+pub(super) fn not_searched() -> TitlesPage {
+    TitlesPage {
+        titled: Vec::new(),
+        has_more: true,
+    }
 }
 
 /// What `data` says of `repositories`, each named as it was asked about: GitHub may write its name in another case.
@@ -177,9 +196,20 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_asked_for_no_word_or_for_more_than_github_takes() {
-        assert_eq!(search(&["-", "\""]), None);
-        assert_eq!(search(&["word"; 50]), None);
+    fn more_words_than_github_takes_are_searched_without_the_last_ones() {
+        let searched = search(&["word"; 50]).expect("it is searched");
+        let words = searched.split(" in:title").next().expect("the words");
+
+        // Each is six characters in its quotes, with a space between two.
+        assert_eq!(words, [r#""word""#; 36].join(" "));
+        assert_eq!(words.len(), 251);
+    }
+
+    #[test]
+    fn nothing_is_asked_for_no_word_and_that_is_not_said_to_be_everything() {
+        assert_eq!(search(&["---", "\""]), None);
+        assert_eq!(search(&[&"w".repeat(300)]), None);
+        assert!(not_searched().has_more);
     }
 
     #[test]

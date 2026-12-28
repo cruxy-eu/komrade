@@ -48,7 +48,8 @@ pub trait GitHubApi: Send + Sync {
     ) -> impl Future<Output = exn::Result<Vec<NumberIn>, AskError>> + Send;
 
     /// The open pull requests and issues of `repositories` whose titles have every one of `words`, what changed last
-    /// first, as whole words. A repository that is not there, or that the login may not read, has none.
+    /// first, as whole words. Of more words than GitHub takes the last ones are left out, so a title may lack them. A
+    /// repository that is not there, or that the login may not read, has none.
     fn titles(
         &self,
         words: &[String],
@@ -81,6 +82,7 @@ pub enum NumberIn {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TitlesPage {
     pub titled: Vec<Titled>,
+    /// Whether there may be more than these, as when the words cannot be searched for.
     pub has_more: bool,
 }
 

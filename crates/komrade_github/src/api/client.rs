@@ -264,7 +264,7 @@ impl GitHubApi for GitHubClient {
     ) -> exn::Result<TitlesPage, AskError> {
         let Some(question) = titles::question(words, repositories, self.config.titles_per_search)
         else {
-            return Ok(TitlesPage::default());
+            return Ok(titles::not_searched());
         };
         let response = self.post(&question).await?;
         let read = response.data(chrono::Utc::now(), self.config.wait_when_unsaid);
