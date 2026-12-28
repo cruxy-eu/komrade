@@ -41,6 +41,19 @@ pub(crate) const STEPS: &[Step] = &[
         version: 5,
         statements: &[SESSIONS_TOKEN_KEY],
     },
+    Step {
+        version: 6,
+        statements: &[
+            MAIL_BOOK,
+            MAIL_MESSAGES,
+            "CREATE INDEX mail_messages_by_id ON mail_messages (id)",
+            "CREATE INDEX mail_messages_by_safehouse ON mail_messages (safehouse)",
+            "CREATE INDEX mail_messages_by_request ON mail_messages (writer, request)",
+            "CREATE INDEX mail_messages_by_sender ON mail_messages (sender)",
+            "CREATE INDEX mail_messages_by_recipient ON mail_messages (recipient)",
+            MAILBOXES,
+        ],
+    },
 ];
 
 /// The version that has the sessions. The step to it also takes over those that were kept in files before, in the same
@@ -114,6 +127,34 @@ const WORKSPACE_LAYOUTS: &str = "CREATE TABLE workspace_layouts (
 const SESSIONS_TOKEN_KEY: &str = "CREATE TABLE sessions_token_key (
     id INTEGER PRIMARY KEY,
     key BLOB NOT NULL
+)";
+
+/// What the IDs of the messages are made from, in one row.
+const MAIL_BOOK: &str = "CREATE TABLE mail_book (
+    id INTEGER PRIMARY KEY,
+    mark TEXT NOT NULL,
+    last_number INTEGER NOT NULL
+)";
+
+/// The document of each message, with what it is looked up by, in the order in which this daemon kept them. That is not
+/// the number in its ID once a message comes from another daemon. The writer is whoever sent it, whose address may change.
+/// The body is the last column, so whoever reads the others does not read it.
+const MAIL_MESSAGES: &str = "CREATE TABLE mail_messages (
+    position INTEGER PRIMARY KEY,
+    id TEXT NOT NULL,
+    safehouse TEXT NOT NULL,
+    writer TEXT NOT NULL,
+    sender TEXT NOT NULL,
+    recipient TEXT NOT NULL,
+    request TEXT NOT NULL,
+    message TEXT NOT NULL,
+    body TEXT NOT NULL
+)";
+
+/// The document of each mailbox, under its address.
+const MAILBOXES: &str = "CREATE TABLE mailboxes (
+    address TEXT PRIMARY KEY,
+    mailbox TEXT NOT NULL
 )";
 
 #[cfg(test)]

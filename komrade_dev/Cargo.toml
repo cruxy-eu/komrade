@@ -26,6 +26,7 @@ komrade_review_inbox.workspace = true
 komrade_review_memory.workspace = true
 komrade_review_server.workspace = true
 komrade_session = { workspace = true, features = ["memory"] }
+komrade_walkie_talkie = { workspace = true, features = ["memory"] }
 komrade_sessions_api.workspace = true
 komrade_sessions_server.workspace = true
 komrade_workspaces_server.workspace = true

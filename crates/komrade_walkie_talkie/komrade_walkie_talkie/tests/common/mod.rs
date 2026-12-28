@@ -1,0 +1,331 @@
+//! A daemon's mail over a store in memory, with some addresses.
+
+// Each test binary compiles this module, and none uses all of it.
+#![allow(dead_code)]
+
+use std::collections::BTreeSet;
+
+use chrono::{DateTime, TimeDelta, Utc};
+use komrade_kernel::{MailMark, MessageId, SafehouseId};
+use komrade_walkie_talkie::{
+    Actor, AddressBook, AddressesError, Answer, Body, CheckError, CheckMail, CheckedMail, Ended,
+    Input, KnownProject, KnownWorkspace, KnownWorkspaces, ListError, ListSafehouses,
+    ListedSafehouses, Loaded, LoadedMessage, LoadedSummary, MailBook, MailConfig, MailStore,
+    MailStoreError, MemoryMailStore, MyMail, MyMailError, Only, Output, ReadError, ReadSafehouse,
+    Reference, Request, RequestId, Says, SendError, SendMessage, Sent, Stands, Subject, Then,
+    Ticket, ToSend, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
+};
+
+pub const API: &str = "claude@kp/0.19/api";
+pub const MAIN: &str = "claude@kp/0.19/main";
+pub const REVIEWER: &str = "reviewer@kp/0.19/main";
+
+pub fn workspace(address: &str, stands: Stands, sessions: &[&str]) -> KnownWorkspace {
+    KnownWorkspace {
+        address: address.parse().unwrap(),
+        stands,
+        sessions: sessions.iter().map(|it| it.parse().unwrap()).collect(),
+    }
+}
+
+pub fn project(name: &str, alias: &str, workspaces: KnownWorkspaces) -> KnownProject {
+    KnownProject {
+        name: name.parse().unwrap(),
+        aliases: BTreeSet::from([alias.parse().unwrap()]),
+        workspaces,
+    }
+}
+
+/// `tom`, the projects `kp` and `gadgets`, and `far`, whose workspaces are not known.
+pub fn book() -> AddressBook {
+    let (living, archived, removed) = (
+        Stands::Living,
+        Stands::Ended(Ended::Archived),
+        Stands::Ended(Ended::Removed),
+    );
+    AddressBook {
+        me: "tom".parse().unwrap(),
+        projects: vec![
+            project(
+                "kp",
+                "platform",
+                KnownWorkspaces::Read(vec![
+                    workspace("kp/0.19/api", living, &["claude"]),
+                    workspace("kp/0.19/main", living, &["claude", "reviewer"]),
+                    workspace("kp/0.20/main", living, &["claude"]),
+                    workspace("kp/0.20/docs", living, &["writer"]),
+                    workspace("kp/0.18/main", archived, &["claude"]),
+                    workspace("kp/old", removed, &[]),
+                ]),
+            ),
+            project(
+                "gadgets",
+                "gd",
+                KnownWorkspaces::Read(vec![
+                    workspace("gadgets/login", living, &["claude"]),
+                    workspace("gadgets/docs", living, &["claude"]),
+                ]),
+            ),
+        ],
+    }
+}
+
+/// A project whose workspaces are not known now.
+pub fn not_read() -> KnownProject {
+    let reason = "its disk is not there".to_owned();
+    project("far", "fr", KnownWorkspaces::NotRead { reason })
+}
+
+/// The agent of the session at `address`.
+pub fn agent(address: &str) -> Actor {
+    Actor::Session {
+        id: address.into(),
+        address: Some(address.parse().unwrap()),
+    }
+}
+
+pub fn request_id(id: &str) -> RequestId {
+    RequestId::new(&format!("request-{id}")).unwrap()
+}
+
+pub fn note(request: &str, to: &str, subject: &str) -> SendMessage {
+    SendMessage {
+        request: request_id(request),
+        to: to.to_owned(),
+        near: None,
+        says: Says::Note,
+        subject: Subject::new(subject).unwrap(),
+        body: Body::default(),
+        within: None,
+    }
+}
+
+pub fn checking(request: &str) -> CheckMail {
+    CheckMail {
+        request: request_id(request),
+        then: Then::MarkRead,
+        characters: 24_000,
+    }
+}
+
+pub fn message_id(number: u64) -> MessageId {
+    format!("msg-7f3a9c-{number}").parse().unwrap()
+}
+
+pub fn safehouse_id(number: u64) -> SafehouseId {
+    format!("sh-7f3a9c-{number}").parse().unwrap()
+}
+
+/// The numbers of the messages that were handed over.
+pub fn numbers(checked: &CheckedMail) -> Vec<u64> {
+    let messages = checked.messages.iter();
+    messages.map(|it| it.message.id.number().get()).collect()
+}
+
+pub struct Mail {
+    pub walkie_talkie: WalkieTalkie,
+    pub store: MemoryMailStore,
+    pub addresses: Result<AddressBook, AddressesError>,
+    pub now: DateTime<Utc>,
+    pub events: Vec<WalkieTalkieEvent>,
+    /// How often my mail was said to be another one.
+    pub mine_changed: usize,
+    /// Fails to read what this says.
+    pub unreadable: fn(&Wanted) -> bool,
+    tickets: u64,
+}
+
+impl Mail {
+    pub fn new() -> Self {
+        Self::with(MailConfig::default())
+    }
+
+    pub fn with(config: MailConfig) -> Self {
+        Self {
+            walkie_talkie: WalkieTalkie::new(config, MailMark::new("7f3a9c").unwrap()),
+            store: MemoryMailStore::new(),
+            addresses: Ok(book()),
+            now: DateTime::UNIX_EPOCH,
+            events: Vec::new(),
+            mine_changed: 0,
+            unreadable: |_| false,
+            tickets: 0,
+        }
+    }
+
+    pub fn wait(&mut self, minutes: i64) {
+        self.now += TimeDelta::minutes(minutes);
+    }
+
+    pub fn asked(&mut self, actor: Actor, request: Request) -> (Ticket, Vec<Output>) {
+        self.tickets += 1;
+        let ticket = Ticket(self.tickets);
+        let input = Input::Asked {
+            ticket,
+            actor,
+            addresses: self.addresses.clone(),
+            request,
+        };
+        (ticket, self.walkie_talkie.handle(input, self.now))
+    }
+
+    /// Reads and keeps what `outputs` say, and all that follows, and returns every answer.
+    pub async fn carry_out(&mut self, outputs: Vec<Output>) -> Vec<(Ticket, Answer)> {
+        let mut answers = Vec::new();
+        let mut outputs = std::collections::VecDeque::from(outputs);
+        while let Some(output) = outputs.pop_front() {
+            let input = match output {
+                Output::Load { ticket, wanted } if (self.unreadable)(&wanted) => Input::Loaded {
+                    ticket,
+                    loaded: Err(MailStoreError::Unavailable {
+                        reason: "the disk is gone".to_owned(),
+                    }),
+                },
+                Output::MyMailChanged => {
+                    self.mine_changed += 1;
+                    continue;
+                }
+                Output::Load { ticket, wanted } => Input::Loaded {
+                    ticket,
+                    loaded: load(&self.store, wanted).await,
+                },
+                Output::Save { ticket, changes } => Input::Saved {
+                    ticket,
+                    saved: self.store.save(&changes).await,
+                },
+                Output::Event(event) => {
+                    self.events.push(event);
+                    continue;
+                }
+                Output::Answer { ticket, answer } => {
+                    answers.push((ticket, answer));
+                    continue;
+                }
+            };
+            outputs.extend(self.walkie_talkie.handle(input, self.now));
+        }
+        answers
+    }
+
+    async fn ask(&mut self, actor: Actor, request: Request) -> Answer {
+        let (_, outputs) = self.asked(actor, request);
+        let mut answers = self.carry_out(outputs).await;
+        assert_eq!(answers.len(), 1, "one request has one answer");
+        answers.remove(0).1
+    }
+
+    pub async fn send(&mut self, actor: Actor, message: SendMessage) -> Result<Sent, SendError> {
+        match self.ask(actor, Request::Send(Box::new(message))).await {
+            Answer::Sent(sent) => sent,
+            other => panic!("another answer: {other:?}"),
+        }
+    }
+
+    pub async fn check(
+        &mut self,
+        actor: Actor,
+        check: CheckMail,
+    ) -> Result<CheckedMail, CheckError> {
+        match self.ask(actor, Request::Check(check)).await {
+            Answer::Checked(checked) => checked,
+            other => panic!("another answer: {other:?}"),
+        }
+    }
+
+    pub async fn list(
+        &mut self,
+        actor: Actor,
+        of: Option<&str>,
+        only: &[Only],
+    ) -> Result<ListedSafehouses, ListError> {
+        let list = ListSafehouses {
+            of: of.map_or(Whose::Own, |address| Whose::Of {
+                address: address.to_owned(),
+                near: None,
+            }),
+            only: only.iter().copied().collect(),
+            most: 2,
+        };
+        match self.ask(actor, Request::List(list)).await {
+            Answer::Listed(listed) => listed,
+            other => panic!("another answer: {other:?}"),
+        }
+    }
+
+    pub async fn mine(&mut self) -> Result<MyMail, MyMailError> {
+        match self.ask(Actor::Me, Request::Mine).await {
+            Answer::Mine(mine) => mine,
+            other => panic!("another answer: {other:?}"),
+        }
+    }
+
+    pub async fn read(
+        &mut self,
+        actor: Actor,
+        named: Reference,
+    ) -> Result<ReadSafehouse, ReadError> {
+        match self.ask(actor, Request::Read(named)).await {
+            Answer::Read(read) => read,
+            other => panic!("another answer: {other:?}"),
+        }
+    }
+}
+
+async fn load(store: &MemoryMailStore, wanted: Wanted) -> Result<Loaded, MailStoreError> {
+    Ok(match wanted {
+        Wanted::SentBefore { by, request } => {
+            Loaded::SentBefore(store.sent_with(&by, &request).await?.map(Box::new))
+        }
+        Wanted::ToSend { to, within } => Loaded::ToSend(Box::new(ToSend {
+            book: store.book().await?,
+            mailbox: match to {
+                Some(to) => Some(store.mailbox(&to).await?),
+                None => None,
+            },
+            within: match within {
+                Some(id) => store.safehouse(&id).await?,
+                None => None,
+            },
+        })),
+        Wanted::Mailbox { address } => Loaded::Mailbox(store.mailbox(&address).await?),
+        Wanted::Messages { ids } => {
+            let mut messages = Vec::new();
+            for id in ids {
+                messages.push(match store.message(&id).await? {
+                    Some(message) => LoadedMessage::Read(Box::new(message)),
+                    None => LoadedMessage::Unreadable { id },
+                });
+            }
+            Loaded::Messages(messages)
+        }
+        Wanted::Summaries { ids } => {
+            let mut summaries = Vec::new();
+            for id in ids {
+                summaries.push(match store.summary(&id).await {
+                    Ok(Some(summary)) => LoadedSummary::Read(summary),
+                    _ => LoadedSummary::Unreadable { id },
+                });
+            }
+            Loaded::Summaries(summaries)
+        }
+        Wanted::Safehouses { filter } => Loaded::Safehouses(store.list(&filter).await?),
+        Wanted::Safehouse { named } => {
+            let id = match named {
+                Reference::Safehouse(id) => Some(id),
+                Reference::Message(id) => store.message(&id).await?.map(|it| it.safehouse),
+                Reference::Number(number) => match store.book().await? {
+                    Some(MailBook { mark, .. }) => {
+                        let id = MessageId::new(mark, number);
+                        store.message(&id).await?.map(|it| it.safehouse)
+                    }
+                    None => None,
+                },
+            };
+            let safehouse = match id {
+                Some(id) => store.safehouse(&id).await?,
+                None => None,
+            };
+            Loaded::Safehouse(safehouse.map(Box::new))
+        }
+    })
+}

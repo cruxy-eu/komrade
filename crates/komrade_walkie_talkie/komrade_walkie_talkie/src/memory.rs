@@ -1,0 +1,184 @@
+//! The mail of a daemon in memory, for tests and for `komrade-dev`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use komrade_kernel::{Address, MessageId, SafehouseId};
+
+use crate::contracts::{
+    Among, InList, KeptSafehouse, ListFilter, MailBook, MailChanges, MailStore, MailStoreError,
+};
+use crate::mailbox::Mailbox;
+use crate::message::{Message, MessageSummary, Safehouse, Writer};
+use crate::text::RequestId;
+
+/// A [`MailStore`] that forgets everything when its last clone is dropped. A clone is the same store.
+#[derive(Debug, Clone, Default)]
+pub struct MemoryMailStore {
+    mail: Arc<Mutex<Mail>>,
+}
+
+#[derive(Debug, Default)]
+struct Mail {
+    book: Option<MailBook>,
+    messages: Vec<Message>,
+    mailboxes: BTreeMap<Address, Mailbox>,
+    unreadable: BTreeSet<MessageId>,
+    saves: Saves,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Saves {
+    #[default]
+    Kept,
+    Failing,
+}
+
+impl MemoryMailStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Fails each save from now on.
+    pub fn fail_saves(&self) {
+        self.mail().saves = Saves::Failing;
+    }
+
+    /// Keeps what is saved again.
+    pub fn keep_saves(&self) {
+        self.mail().saves = Saves::Kept;
+    }
+
+    /// Has `message` be nothing that this build reads from now on.
+    pub fn make_unreadable(&self, message: MessageId) {
+        self.mail().unreadable.insert(message);
+    }
+
+    fn mail(&self) -> MutexGuard<'_, Mail> {
+        self.mail.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Mail {
+    fn safehouse(&self, id: &SafehouseId) -> Vec<&Message> {
+        let messages = self.messages.iter();
+        messages.filter(|it| it.safehouse == *id).collect()
+    }
+
+    fn read(&self, message: &Message) -> Result<Message, MailStoreError> {
+        if self.unreadable.contains(&message.id) {
+            return Err(MailStoreError::Unreadable {
+                what: format!("the message `{}`", message.id),
+                reason: "a test made it so".to_owned(),
+            });
+        }
+        Ok(message.clone())
+    }
+}
+
+impl MailStore for MemoryMailStore {
+    async fn book(&self) -> Result<Option<MailBook>, MailStoreError> {
+        Ok(self.mail().book.clone())
+    }
+
+    async fn message(&self, id: &MessageId) -> Result<Option<Message>, MailStoreError> {
+        let mail = self.mail();
+        let message = mail.messages.iter().find(|it| it.id == *id);
+        message.map(|it| mail.read(it)).transpose()
+    }
+
+    async fn summary(&self, id: &MessageId) -> Result<Option<MessageSummary>, MailStoreError> {
+        let message = self.message(id).await?;
+        Ok(message.as_ref().map(MessageSummary::from))
+    }
+
+    async fn safehouse(&self, id: &SafehouseId) -> Result<Option<Safehouse>, MailStoreError> {
+        let messages = {
+            let mail = self.mail();
+            let messages = mail.safehouse(id).into_iter().map(|it| mail.read(it));
+            messages.collect::<Result<Vec<_>, _>>()?
+        };
+        if messages.is_empty() {
+            return Ok(None);
+        }
+        let safehouse = Safehouse::new(messages);
+        safehouse
+            .map(Some)
+            .map_err(|error| MailStoreError::Unreadable {
+                what: format!("the safehouse `{id}`"),
+                reason: error.to_string(),
+            })
+    }
+
+    async fn sent_with(
+        &self,
+        by: &Writer,
+        request: &RequestId,
+    ) -> Result<Option<Message>, MailStoreError> {
+        let mail = self.mail();
+        let mut messages = mail.messages.iter();
+        let sent = messages.find(|it| it.by == *by && it.request == *request);
+        sent.map(|it| mail.read(it)).transpose()
+    }
+
+    async fn mailbox(&self, address: &Address) -> Result<Mailbox, MailStoreError> {
+        let kept = self.mail().mailboxes.get(address).cloned();
+        Ok(kept.unwrap_or_else(|| Mailbox::empty(address.clone())))
+    }
+
+    async fn list(&self, filter: &ListFilter) -> Result<Vec<InList>, MailStoreError> {
+        let mail = self.mail();
+        let mut seen = BTreeSet::new();
+        let newest_first = mail.messages.iter().rev();
+        let listed = newest_first
+            .filter(|it| seen.insert(&it.safehouse))
+            .filter(|it| match &filter.among {
+                Among::All => true,
+                Among::Only(ids) => ids.contains(&it.safehouse),
+            })
+            .map(|newest| (newest, mail.safehouse(&newest.safehouse)))
+            .filter(|(_, messages)| messages.iter().any(|it| it.concerns(&filter.of)))
+            .map(|(newest, messages)| {
+                let id = newest.safehouse.clone();
+                if [&newest.id, &messages[0].id]
+                    .iter()
+                    .any(|it| mail.unreadable.contains(it))
+                {
+                    return InList::Unreadable { id };
+                }
+                InList::Safehouse(KeptSafehouse {
+                    id,
+                    subject: messages[0].subject.clone(),
+                    with: messages
+                        .iter()
+                        .flat_map(|it| [it.from.clone(), it.to.clone()])
+                        .collect(),
+                    messages: messages.len(),
+                    last_at: newest.sent_at,
+                })
+            });
+        Ok(listed.take(filter.most).collect())
+    }
+
+    async fn save(&self, changes: &MailChanges) -> Result<(), MailStoreError> {
+        let mut mail = self.mail();
+        let failed = |reason: &str| MailStoreError::Unavailable {
+            reason: reason.to_owned(),
+        };
+        if mail.saves == Saves::Failing {
+            return Err(failed("the disk is full"));
+        }
+        if let Some(sent) = &changes.sent {
+            if (mail.book.as_ref()).is_some_and(|kept| kept.last >= sent.book.last) {
+                return Err(failed("the number of the message was used before"));
+            }
+            mail.book = Some(sent.book.clone());
+            mail.messages.push(sent.message.clone());
+        }
+        for mailbox in &changes.mailboxes {
+            let address = mailbox.address().clone();
+            mail.mailboxes.insert(address, mailbox.clone());
+        }
+        Ok(())
+    }
+}

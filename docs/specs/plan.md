@@ -759,8 +759,30 @@ Depends on: A5, on [H4](#h4-the-dialog) and [A7](#a7-the-terminal-in-hq) for its
 Delivers:
 
 - `komrade_walkie_talkie`, its `_api`, `_server`, `_client` and `_conformance`: messages, mailboxes, safehouses and read state, kept in the archive.
+  Built: the core, its conformance check and the store of the archive, for mail to a session and to me.
 - [`komrade radio`](cli.md#the-walkie-talkie): send, ask, reply, check, list.
 - The part of komrade's skill that teaches an agent its mail, and how to [add a repository](domains/workspaces.md#adding-a-repository) to its workspace.
+
+What is left to build starts with these, and may not leave the first one out:
+
+- **Mail follows a session that is renamed.**
+  Today its mail stays at its old address, and the next session with that name can read it.
+  A mailbox keeps its former addresses, and the core and `ListFilter` take a set of addresses, so a renamed session lists and reads its own safehouses, and nobody else does.
+- **`Safehouse::open` and `Safehouse::answer` make a message**, and hold what must be true of it, where `send` of the state machine does so today.
+  This is the first commit, because `reply` and `ask` build on it.
+- **Requests wait in one queue.**
+  They wait twice today, in the core and in the task of the server, which asks for one after the other.
+  `--wait` needs answers that are kept by ticket, with the queue of the core as the only one.
+- **`reply` comes early**, because nothing else closes a question.
+  Until then my mailbox only grows: each message to me writes the whole document again, and `list --unread` compares every entry with every other one.
+- **Messages that cannot be read do not block those after them.**
+  Today 61 of them in front of a mailbox keep every later one from being handed over.
+- **A message that is damaged for good is said to be so.**
+  Today a `send` that finds one under its request advises the same request again, which fails each time.
+- **`MyMailChange` reads a change that it does not know as `Unknown`**, before HQ follows it.
+- **The characters that a text loses are looked at once more.**
+  U+00AD, U+034F, U+115F, U+1160, U+3164, U+206A to U+206F and U+FFF9 to U+FFFB still hide text, and a subject of such characters alone does not count as empty.
+  The flags of England, Scotland and Wales and the variants of Japanese names (U+E0100 to U+E01EF) are damaged, and should not be.
 
 Depends on: A5.
 

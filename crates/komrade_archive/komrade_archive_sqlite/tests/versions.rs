@@ -444,6 +444,9 @@ async fn an_archive_with_no_sessions_yet_takes_them_over_and_is_copied_first() {
         "DROP TABLE polling",
         "DROP TABLE workspace_layouts",
         "DROP TABLE sessions_token_key",
+        "DROP TABLE mail_book",
+        "DROP TABLE mail_messages",
+        "DROP TABLE mailboxes",
         "PRAGMA user_version = 1",
     ];
     write_to_the_file(&data.file("archive.db"), &without).await;
@@ -481,6 +484,9 @@ async fn what_was_polled_is_taken_over_once_and_an_archive_with_the_sessions_is_
         "DROP TABLE polling",
         "DROP TABLE workspace_layouts",
         "DROP TABLE sessions_token_key",
+        "DROP TABLE mail_book",
+        "DROP TABLE mail_messages",
+        "DROP TABLE mailboxes",
         "PRAGMA user_version = 2",
     ];
     write_to_the_file(&data.file("archive.db"), &without).await;
@@ -505,6 +511,9 @@ async fn an_archive_of_before_panes_were_laid_out_is_copied_and_keeps_layouts_fr
         "INSERT INTO workspaces (address, project, root) VALUES ('kp/main', 'kp', '{}')",
         "DROP TABLE workspace_layouts",
         "DROP TABLE sessions_token_key",
+        "DROP TABLE mail_book",
+        "DROP TABLE mail_messages",
+        "DROP TABLE mailboxes",
         "PRAGMA user_version = 3",
     ];
     write_to_the_file(&data.file("archive.db"), &without).await;

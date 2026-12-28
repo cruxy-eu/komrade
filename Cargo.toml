@@ -24,6 +24,7 @@ members = [
     "crates/komrade_sessions/*",
     "crates/komrade_archive/*",
     "crates/komrade_fleet/*",
+    "crates/komrade_walkie_talkie/*",
     "crates/komrade_workspaces/*",
     "xtask",
 ]
@@ -52,6 +53,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 reqwest = { version = "0.12", features = ["json"] }
 tokio-tungstenite = "0.29"
 nanoid = "0.4"
+strsim = "0.11"
 dirs = "6"
 chrono = { version = "0.4", features = ["serde"] }
 tempfile = "3"
@@ -116,6 +118,8 @@ komrade_fleet_api = { path = "crates/komrade_fleet/komrade_fleet_api" }
 komrade_fleet_client = { path = "crates/komrade_fleet/komrade_fleet_client" }
 komrade_fleet_conformance = { path = "crates/komrade_fleet/komrade_fleet_conformance" }
 komrade_fleet_server = { path = "crates/komrade_fleet/komrade_fleet_server" }
+komrade_walkie_talkie = { path = "crates/komrade_walkie_talkie/komrade_walkie_talkie" }
+komrade_walkie_talkie_conformance = { path = "crates/komrade_walkie_talkie/komrade_walkie_talkie_conformance" }
 komrade_workspaces = { path = "crates/komrade_workspaces/komrade_workspaces" }
 komrade_workspaces_api = { path = "crates/komrade_workspaces/komrade_workspaces_api" }
 komrade_workspaces_client = { path = "crates/komrade_workspaces/komrade_workspaces_client" }

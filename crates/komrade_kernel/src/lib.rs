@@ -6,6 +6,7 @@ mod address;
 mod branch;
 mod item_reference;
 mod machine;
+mod message;
 mod named_repository;
 mod names;
 mod remote_url;
@@ -16,6 +17,9 @@ pub use address::{Address, AddressError, SessionAddress, WorkspaceAddress};
 pub use branch::{BranchName, BranchNameError};
 pub use item_reference::{ItemNumber, ItemNumberError, ItemReference, ItemReferenceError};
 pub use machine::{MachineName, MachineNameError};
+pub use message::{
+    MailMark, MailMarkError, MessageId, MessageIdError, SafehouseId, SafehouseIdError,
+};
 pub use named_repository::{NamedRepository, NamedRepositoryError};
 pub use names::{
     FactoryName, FactoryNameError, FolderName, FolderNameError, KomradeName, KomradeNameError,
