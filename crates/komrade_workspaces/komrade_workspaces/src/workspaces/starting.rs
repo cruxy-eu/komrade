@@ -25,7 +25,7 @@ use crate::workspace::{
 };
 
 /// The most characters of a prompt in a title.
-const LONGEST_TITLE: usize = 60;
+pub(super) const LONGEST_TITLE: usize = 60;
 
 /// A workspace that a client asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1362,13 +1362,21 @@ fn numbered_name(name: &WorkspaceName, number: usize) -> Option<WorkspaceName> {
     WorkspaceName::new(&format!("{}{suffix}", text.trim_end_matches('-'))).ok()
 }
 
-/// The first line of `prompt` that says something, cut after a word when it is long.
+/// The first line of `prompt` that says something, without its control characters, cut after a word when it is long:
+/// a title that a rename takes.
 fn title_of(prompt: &str) -> Option<String> {
-    let line = prompt.lines().find(|line| !line.trim().is_empty())?;
-    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
-    let Some((end, _)) = line.char_indices().nth(LONGEST_TITLE) else {
+    let line = prompt
+        .lines()
+        .map(|line| {
+            let line = line.replace(|it: char| it.is_control() && !it.is_whitespace(), "");
+            line.split_whitespace().collect::<Vec<_>>().join(" ")
+        })
+        .find(|line| !line.is_empty())?;
+    if line.chars().count() <= LONGEST_TITLE {
         return Some(line);
-    };
+    }
+    // The `…` counts too.
+    let (end, _) = line.char_indices().nth(LONGEST_TITLE - 1)?;
     let cut = &line[..end];
     let cut = match cut.rfind(' ') {
         Some(space) if !line[end..].starts_with(' ') => &cut[..space],
@@ -1388,11 +1396,19 @@ mod tests {
             Some("fix the inbox")
         );
         assert_eq!(title_of(" \n "), None);
+        assert_eq!(
+            title_of("\u{7}\n\u{1b}[31mfix\tthe \u{1b} inbox\u{7}").as_deref(),
+            Some("[31mfix the inbox")
+        );
         let long = title_of(&"word ".repeat(30)).expect("a title");
         assert_eq!(long, format!("{}…", ["word"; 12].join(" ")));
         assert_eq!(
+            title_of(&"é".repeat(LONGEST_TITLE)),
+            Some("é".repeat(LONGEST_TITLE))
+        );
+        assert_eq!(
             title_of(&"é".repeat(80)).expect("a title").chars().count(),
-            LONGEST_TITLE + 1
+            LONGEST_TITLE
         );
     }
 

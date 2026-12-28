@@ -8,6 +8,7 @@
 //! | [`Workspaces`] | The feature, as the types that travel for it. |
 //! | [`WorkspacesOperation`] | Every operation of workspaces, as one value. |
 //! | [`StartWorkspace`], [`AddRepository`], [`AdoptWorktree`], [`ArchiveWorkspace`], [`RemoveWorkspace`] | The operations, each answered with the [`Workspace`] it is about. |
+//! | [`RenameWorkspace`] | Gives a workspace another title, and nothing else. |
 //! | [`ForgetWorkspace`] | Drops the record of a workspace that cannot be read. |
 //! | [`RemoveWorktree`], [`RemoveClone`] | Remove a worktree, or a whole clone, that is no workspace. |
 //! | [`CleanBuildDirectories`], [`BuildDirectories`] | Removes the build directories of a worktree, and the subject that says how much disk they take. |
@@ -51,9 +52,9 @@ pub use operation::{
     FirstSession, ForgeItem, ForgetWorkspace, ForgetWorkspaceError, Forgotten, IssueState,
     ItemKind, LeftBehind, ListBranches, Lobby, MergedAt, MergedWorktree, NestedRepository,
     NestedWork, Placement, Proposal, Proposals, ProposeWorkspace, PullRequestState, RemoveClone,
-    RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed, RepositoryBranches,
-    SessionThere, Standing, StartOn, StartWorkspace, StartWorkspaceError, ToGiveUp, Unknown,
-    WorkToLose, WorkspacesOperation,
+    RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed, RenameWorkspace,
+    RenameWorkspaceError, RepositoryBranches, SessionThere, Standing, StartOn, StartWorkspace,
+    StartWorkspaceError, ToGiveUp, Unknown, WorkToLose, WorkspacesOperation,
 };
 pub use tree::{
     Contents, Discovered, Folder, InConfiguredProject, OutsideWorktree, ProjectStatus, ProjectTree,

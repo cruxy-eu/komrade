@@ -38,10 +38,11 @@ pub use komrade_workspaces_api::{
     InConfiguredProject, IssueState, ItemKind, LeftBehind, ListBranches, Lobby, MergedAt,
     MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Placement, ProjectStatus,
     ProjectTree, Proposal, Proposals, ProposeWorkspace, PullRequestState, RemoveClone,
-    RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed, RepositoryBranches,
-    SessionThere, Standing, StartOn, StartWorkspace, StartWorkspaceError, Timestamp, ToGiveUp,
-    Tree, TreeChange, TreeSearch, Unfinished, UnfinishedWork, Unknown, UnreadableWorkspace,
-    WorkToLose, Workspace, WorkspaceRepository, Workspaces, Worktree, WorktreeKind,
+    RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed, RenameWorkspace,
+    RenameWorkspaceError, RepositoryBranches, SessionThere, Standing, StartOn, StartWorkspace,
+    StartWorkspaceError, Timestamp, ToGiveUp, Tree, TreeChange, TreeSearch, Unfinished,
+    UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose, Workspace, WorkspaceRepository,
+    Workspaces, Worktree, WorktreeKind,
 };
 pub use komrade_workspaces_api::{
     BranchName, FolderName, MachineName, ProjectName, Repository, WorkspaceAddress, WorkspaceName,
@@ -162,6 +163,21 @@ impl WorkspacesClient {
     ) -> Result<Result<Workspace, AdoptWorktreeError>, SendError> {
         self.control
             .send(adopt)
+            .await
+            .map_err(|error| (*error).clone())
+    }
+
+    /// Gives a workspace another title. Its name stays.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn rename_workspace(
+        &self,
+        rename: RenameWorkspace,
+    ) -> Result<Result<Workspace, RenameWorkspaceError>, SendError> {
+        self.control
+            .send(rename)
             .await
             .map_err(|error| (*error).clone())
     }

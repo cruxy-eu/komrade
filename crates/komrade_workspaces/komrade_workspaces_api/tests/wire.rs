@@ -10,9 +10,10 @@ use komrade_workspaces_api::{
     ForgetWorkspaceError, InConfiguredProject, LeftBehind, Lobby, MergedAt, MergedWorktree,
     NestedRepository, NestedWork, OutsideWorktree, Placement, ProjectStatus, ProjectTree,
     Proposals, ProposeWorkspace, RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError,
-    Removed, SessionThere, StartOn, StartWorkspace, StartWorkspaceError, ToGiveUp, Tree,
-    TreeChange, TreeSearch, Unfinished, UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose,
-    Workspace, WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
+    Removed, RenameWorkspace, RenameWorkspaceError, SessionThere, StartOn, StartWorkspace,
+    StartWorkspaceError, ToGiveUp, Tree, TreeChange, TreeSearch, Unfinished, UnfinishedWork,
+    Unknown, UnreadableWorkspace, WorkToLose, Workspace, WorkspaceRepository, WorkspacesOperation,
+    Worktree, WorktreeKind,
 };
 use serde_json::json;
 
@@ -496,6 +497,7 @@ fn the_operations_are_read_by_their_name() {
             "list-branches",
             "add-repository",
             "adopt-worktree",
+            "rename-workspace",
             "archive-workspace",
             "remove-workspace",
             "forget-workspace",
@@ -770,6 +772,13 @@ fn removing_what_is_no_workspace_says_whether_a_whole_clone_goes_and_what_is_agr
             json!({ "operation": "remove-clone", "path": "/git/kp/main" }),
         ),
         (
+            WorkspacesOperation::RenameWorkspace(RenameWorkspace {
+                workspace: "kp/main".parse().expect("an address"),
+                title: "The platform".into(),
+            }),
+            json!({ "operation": "rename-workspace", "workspace": "kp/main", "title": "The platform" }),
+        ),
+        (
             WorkspacesOperation::ForgetWorkspace(ForgetWorkspace {
                 workspace: "kp/main".parse().expect("an address"),
             }),
@@ -966,6 +975,21 @@ fn what_removing_a_worktree_or_a_clone_is_answered_with() {
     assert_eq!(
         serde_json::to_value(readable).expect("written"),
         json!({ "error": "readable", "workspace": "kp/main" })
+    );
+    let too_long = RenameWorkspaceError::TitleTooLong {
+        length: 61,
+        longest: 60,
+    };
+    assert_eq!(
+        serde_json::to_value(too_long).expect("written"),
+        json!({ "error": "title-too-long", "length": 61, "longest": 60 })
+    );
+    let control = RenameWorkspaceError::ControlCharacter {
+        title: "a\u{7}".into(),
+    };
+    assert_eq!(
+        serde_json::to_value(control).expect("written"),
+        json!({ "error": "control-character", "title": "a\u{7}" })
     );
 }
 

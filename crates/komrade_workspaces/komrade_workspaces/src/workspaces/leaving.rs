@@ -22,8 +22,8 @@ pub enum LeftInError {
         project: ProjectName,
         error: WorkspaceStoreError,
     },
-    /// It has no name yet, or is not kept yet.
-    #[error("a workspace of the project `{project}` is being started or adopted")]
+    /// It has no name yet, or is not kept yet, or is being kept with another title.
+    #[error("a workspace of the project `{project}` is being started, adopted or renamed")]
     BeingMade { project: ProjectName },
 }
 
@@ -144,10 +144,13 @@ impl Workspaces {
         load.into_iter().collect()
     }
 
-    /// Whether a request makes a workspace in `project` that is not kept yet.
+    /// Whether a request makes a workspace in `project` that is not kept yet, or is keeping one again under another
+    /// title: a clone that is forgotten meanwhile would be there again.
     fn is_to_get_one(&self, project: &ProjectName) -> bool {
         let made_in = match self.pending.as_ref().map(|pending| &pending.step) {
-            Some(Step::Adopting(workspace)) => Some(&workspace.address.project),
+            Some(Step::Adopting(workspace) | Step::Renaming(workspace)) => {
+                Some(&workspace.address.project)
+            }
             Some(Step::Naming(starting)) => Some(&starting.asked.project),
             Some(Step::Placing(making)) => Some(&making.workspace.address.project),
             // The workspace of every other step is kept.
@@ -171,6 +174,7 @@ impl Workspaces {
             Request::Propose(_)
             | Request::ListBranches(_)
             | Request::AddRepository(_)
+            | Request::Rename { .. }
             | Request::End { .. }
             | Request::Finish { .. }
             | Request::Forget { .. }

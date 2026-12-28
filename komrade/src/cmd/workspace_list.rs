@@ -99,7 +99,8 @@ fn push_contents(
         if workspace.archived_at.is_some() && archived == Archived::LeftOut {
             continue;
         }
-        lines.push(format!("  {}", line(workspace)));
+        let title = title(workspace).map_or(String::new(), |title| format!("  \"{title}\""));
+        lines.push(format!("  {}{title}", line(workspace)));
         if let Some(says) = unfinished(workspace) {
             lines.push(format!("    {says}"));
         }
@@ -162,6 +163,12 @@ pub fn line(workspace: &Workspace) -> String {
         line.push_str("  (archived)");
     }
     line
+}
+
+/// The title of `workspace`, when that is not its name.
+fn title(workspace: &Workspace) -> Option<&str> {
+    let title = workspace.title.as_str();
+    (title != workspace.address.name.as_str()).then_some(title)
 }
 
 /// What still has to be done to the worktrees of `workspace`, or why it could not be, on one line.
@@ -439,6 +446,25 @@ pub mod tests {
         assert!(
             lines(&tree, &[], Archived::Shown)
                 .contains(&"  kp/old  /git/kp/old  feat/old  (archived)".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_title_is_listed_when_it_is_not_the_name() {
+        let mut login = workspace("kp/login");
+        login.title = "Log in again".to_owned();
+
+        assert_eq!(
+            lines(
+                &tree_of(vec![login, workspace("kp/main")]),
+                &[],
+                Archived::LeftOut
+            ),
+            [
+                "kp",
+                "  kp/login  /git/kp/login  feat/login  \"Log in again\"",
+                "  kp/main  /git/kp/main  feat/main",
+            ]
         );
     }
 

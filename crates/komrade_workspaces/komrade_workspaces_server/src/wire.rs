@@ -7,7 +7,7 @@ use komrade_workspaces::{self as core, End, Request, WhatToRemove};
 use komrade_workspaces_api::{
     self as api, AddRepository, AdoptWorktree, ArchiveWorkspace, CleanBuildDirectories,
     ForgetWorkspace, ListBranches, ProposeWorkspace, RemoveClone, RemoveWorkspace, RemoveWorktree,
-    StartWorkspace, WorkspacesOperation,
+    RenameWorkspace, StartWorkspace, WorkspacesOperation,
 };
 
 /// What a client asks.
@@ -23,6 +23,9 @@ pub(crate) fn asked(operation: WorkspacesOperation) -> Asked {
     let request = match operation {
         WorkspacesOperation::CleanBuildDirectories(CleanBuildDirectories { path }) => {
             return Asked::Clean { path };
+        }
+        WorkspacesOperation::RenameWorkspace(RenameWorkspace { workspace, title }) => {
+            Request::Rename { workspace, title }
         }
         WorkspacesOperation::ForgetWorkspace(ForgetWorkspace { workspace }) => {
             Request::Forget { workspace }
@@ -677,6 +680,27 @@ pub(crate) fn end_error(error: core::EndWorkspaceError) -> api::EndWorkspaceErro
             workspace,
             reason: error.to_string(),
             worktrees: left.iter().map(|path| readable(path)).collect(),
+        },
+    }
+}
+
+pub(crate) fn rename_error(error: core::RenameWorkspaceError) -> api::RenameWorkspaceError {
+    use api::RenameWorkspaceError as Wire;
+    use core::RenameWorkspaceError as Core;
+    match error {
+        Core::NoWorkspace { workspace } => Wire::UnknownWorkspace { workspace },
+        Core::NotLoaded { project } => Wire::NotLoaded { project },
+        Core::Unavailable { project, error } => Wire::Unavailable {
+            project,
+            reason: error.reason,
+        },
+        Core::Unreadable { workspace, reason } => Wire::Unreadable { workspace, reason },
+        Core::NoTitle => Wire::NoTitle,
+        Core::TitleTooLong { length, longest } => Wire::TitleTooLong { length, longest },
+        Core::ControlCharacter { title } => Wire::ControlCharacter { title },
+        Core::NotKept { workspace, error } => Wire::NotKept {
+            workspace,
+            reason: error.reason,
         },
     }
 }

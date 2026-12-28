@@ -377,7 +377,8 @@ Built so far, of the CLI of workspaces and sessions:
 - `komrade start` made an issue of the old factory, with a `--description`, and no command does that any more.
   Nothing in the workspace uses `komrade-api-client` since.
 - `komrade workspace show` and `open`.
-  `komrade workspace rename` waits for an operation that changes the title of a workspace, which the daemon does not have.
+- [`rename-workspace`](architecture/control-plane.md#the-operations-of-workspaces), which changes the title of a workspace alone, with `komrade workspace rename` over it.
+  `komrade workspace list` shows a title that is not the name; HQ and the picker show the name.
 - [`komrade session end`, `rename` and `read`](cli.md#sessions), `komrade attach`, which reaches this machine alone until [step F6](#f6-attach-from-anywhere), and `komrade pick`.
   `komrade session open`, `rm` and `pick` stay as they were.
 

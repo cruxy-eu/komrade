@@ -63,8 +63,8 @@ pub use stop::{StopArgs, stop};
 pub use stop_ask::{StopAskArgs, stop_ask};
 pub use workspace::{
     WorkspaceAddRepoArgs, WorkspaceAdoptArgs, WorkspaceArchiveArgs, WorkspaceForgetArgs,
-    WorkspaceRmArgs, workspace_add_repo, workspace_adopt, workspace_archive, workspace_forget,
-    workspace_rm,
+    WorkspaceRenameArgs, WorkspaceRmArgs, workspace_add_repo, workspace_adopt, workspace_archive,
+    workspace_forget, workspace_rename, workspace_rm,
 };
 pub use workspace_list::{WorkspaceListArgs, workspace_list};
 pub use workspace_open::{WorkspaceOpenArgs, workspace_open};

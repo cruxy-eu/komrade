@@ -70,13 +70,13 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 
 | Command | Does |
 |---|---|
-| `komrade workspace list [--factory <f>] [--project <p>] [--archived] [--needs-me]` | Lists workspaces as a tree: factory, project, workspace, sessions with their status. The discovered worktrees of each project follow its workspaces. `--archived` lists the archived ones too. |
+| `komrade workspace list [--factory <f>] [--project <p>] [--archived] [--needs-me]` | Lists workspaces as a tree: factory, project, workspace, sessions with their status. The discovered worktrees of each project follow its workspaces. `--archived` lists the archived ones too. The title of a workspace follows it, in quotes, when it is not its name. |
 | `komrade workspace show <workspace>` | One workspace: its worktrees, its stack, its pull requests, its sessions, its parent. |
 | `komrade workspace start [<project>[/<folder>]] <prompt>... [--name <n>] [--repo <r>]... [--base <branch>] [--parent <workspace>] [--on <machine> \| --label <l>] [--agent <cli> \| --terminal] [--model <m>]` | Makes a workspace from a prompt: a name, a branch, a worktree for each repository, and a first session. The repositories are the [default set](domains/workspaces.md#the-default-set) of the project unless `--repo` names others. The project and the folder are those of the directory I am in when none is named. It is placed anywhere unless `--on` or `--label` says otherwise. `--parent` stacks it on another workspace. |
 | `komrade workspace adopt [<path>] [--name <n>]` | Takes a worktree I made by hand, the one around the path, or around the directory I am in, as a workspace of the project whose directory it is below. It prints the address, the directory and the branch of the workspace. Its name is made from its directory unless `--name` says one; a name that is taken is refused. |
 | `komrade workspace add-repo <workspace> <repo>` | Adds [another repository](domains/workspaces.md#adding-a-repository) of its project to a workspace, on the branch of the workspace: `komrade workspace add-repo . widgets`. The repository is named by its name, with its owner, by its [code](domains/workspaces.md#a-code-for-a-repository), or in full. A word that is the code of one and the name of another is refused, with both. An agent uses it for its own workspace. It is refused when the directory of the workspace is a worktree itself. |
 | `komrade workspace open <workspace>` | Switches my terminal to its last session, and starts a terminal session when it has none. Outside tmux it attaches. The last is the one that was started last, one that runs before one that does not: komrade does not know which one I used last. |
-| `komrade workspace rename <workspace> --title <t>` | Changes what it is shown as. Its name stays. *Not built yet*: the daemon has no operation for it. |
+| `komrade workspace rename <workspace> --title <t>` | Changes its title, of 60 characters at most and with no control character, and says the one it had. Its name, its address and its directory stay. |
 | `komrade workspace archive <workspace>` | Removes its directory and keeps its branches, so it can be restored. It ends all its sessions, busy or not. |
 | `komrade workspace rm <workspace> [--force]` | Removes it, and ends all its sessions, busy or not. It asks before work is lost or a worktree is forgotten; `--force` does not ask. |
 | `komrade workspace forget <workspace>` | Drops the record of a workspace that [cannot be read](domains/workspaces.md#a-record-that-cannot-be-read), by its address. Nothing on a disk changes. |
@@ -109,6 +109,7 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 - **They ask in my terminal, or in a tmux popup when they run in a tmux session without one**, as an agent runs them.
   When nobody can be asked, nothing goes, and `rm` names `--force`.
 - **A workspace that I name by words of it is asked about first**, unless I force it.
+  `rename` asks too, and in no terminal it is refused.
 - **No consent ends a workspace while the directory of its project is missing or cannot be read**, and `--force` does not either.
 
 ## Sessions
@@ -119,13 +120,13 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 | `komrade session start [<workspace>] [--name <n>] [--agent <cli> [--model <m>] [--brief <text>]]` | Starts a session: a terminal, or a terminal with an agent in it. With no workspace named, it starts in the workspace of the directory I am in, and in a plain directory it starts a [free session](domains/sessions.md#the-free-session) there. |
 | `komrade session open <session>` | Switches my terminal to it, on this machine. |
 | `komrade attach <session>` | Opens it wherever it runs: on another machine, its terminal comes over the mesh. |
-| `komrade session rename <session> <name>` | Renames it. |
+| `komrade session rename <session> <name>` | Renames it, and says the name it had. |
 | `komrade session end <session>` | Ends it. Its workspace, or its directory, stays. |
 | `komrade session read <session> [--lines <n>]` | Prints what is on its screen, or the last lines of that. |
 
-- **`session end` asks first when I name the session by its directory, its branch, its prompt or fewer than 8 characters of its ID**, and in no terminal it is refused.
-  By its address, its ID or the name of a free one, it ends at once.
-- **`claude@main` is the one in the project I am in when several workspaces are called `main`**, and `session end` asks first then too.
+- **`session end` and `session rename` ask first when I name the session by its directory, its branch, its prompt or fewer than 8 characters of its ID**, and in no terminal they refuse.
+  By its address, its ID or the name of a free one, they ask nothing.
+- **`claude@main` is the one in the project I am in when several workspaces are called `main`**, and both ask first then too.
   `session rm` does not look where I am, and refuses.
 - **`attach` does what `session open` does**, until the sessions of other machines can be reached, in [step F6](plan.md#f6-attach-from-anywhere).
 - **`pick` and `session pick` are one command**, and `--new` opens it on the dialog that starts a session for now.

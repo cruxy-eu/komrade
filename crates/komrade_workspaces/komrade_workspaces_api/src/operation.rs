@@ -23,6 +23,7 @@ pub enum WorkspacesOperation {
     ListBranches(ListBranches),
     AddRepository(AddRepository),
     AdoptWorktree(AdoptWorktree),
+    RenameWorkspace(RenameWorkspace),
     ArchiveWorkspace(ArchiveWorkspace),
     RemoveWorkspace(RemoveWorkspace),
     ForgetWorkspace(ForgetWorkspace),
@@ -38,6 +39,7 @@ impl AnyOperation for WorkspacesOperation {
         ListBranches::NAME,
         AddRepository::NAME,
         AdoptWorktree::NAME,
+        RenameWorkspace::NAME,
         ArchiveWorkspace::NAME,
         RemoveWorkspace::NAME,
         ForgetWorkspace::NAME,
@@ -411,6 +413,24 @@ impl Operation for AdoptWorktree {
     const NAME: &'static str = "adopt-worktree";
     type Answer = Workspace;
     type Error = AdoptWorktreeError;
+}
+
+/// `rename-workspace`: call `workspace` by another `title`. Its name, its address and its directory stay. Answered with
+/// the workspace.
+///
+/// `{ "operation": "rename-workspace", "workspace": "komrade/fix-inbox", "title": "Fix the inbox" }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RenameWorkspace {
+    pub workspace: WorkspaceAddress,
+    /// It is kept on one line.
+    pub title: String,
+}
+
+impl Operation for RenameWorkspace {
+    type Feature = Workspaces;
+    const NAME: &'static str = "rename-workspace";
+    type Answer = Workspace;
+    type Error = RenameWorkspaceError;
 }
 
 /// `archive-workspace`: remove the worktrees of `workspace`, and keep its branches and its record. Answered with the
@@ -1088,6 +1108,40 @@ fn still_there(worktrees: &[PathBuf]) -> String {
         ". Its sessions ended, and these worktrees were not removed: {}",
         paths.join(", ")
     )
+}
+
+/// Why a workspace has the title that it had.
+///
+/// With `serde`: `{ "error": "title-too-long", "length": 61, "longest": 60 }`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum RenameWorkspaceError {
+    #[error("there is no workspace `{workspace}`")]
+    UnknownWorkspace { workspace: WorkspaceAddress },
+    /// Asking again a moment later may do.
+    #[error("the workspaces of the project `{project}` are still being read")]
+    NotLoaded { project: ProjectName },
+    #[error("the workspaces of the project `{project}` are not known: {reason}")]
+    Unavailable {
+        project: ProjectName,
+        reason: String,
+    },
+    #[error("the record of the workspace `{workspace}` cannot be read: {reason}")]
+    Unreadable {
+        workspace: WorkspaceAddress,
+        reason: String,
+    },
+    #[error("a title says something")]
+    NoTitle,
+    #[error("a title has {longest} characters at most, and this one has {length}")]
+    TitleTooLong { length: usize, longest: usize },
+    #[error("a title has no control character: {title:?}")]
+    ControlCharacter { title: String },
+    #[error("the title of the workspace `{workspace}` was not kept: {reason}")]
+    NotKept {
+        workspace: WorkspaceAddress,
+        reason: String,
+    },
 }
 
 /// Why the record of a workspace was not dropped.
