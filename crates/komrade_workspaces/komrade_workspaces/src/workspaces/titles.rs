@@ -102,10 +102,9 @@ impl Workspaces {
         if repositories.is_empty() {
             return None;
         }
-        // The first one is what I typed itself. What gives no name leaves room.
-        let others = MOST_PROPOSALS - 1;
-        let is_full = gives_a_name(asked)
-            && asked.name.is_none()
+        // The first one is what I typed itself, when that gives a name.
+        let others = MOST_PROPOSALS - usize::from(gives_a_name(asked));
+        let is_full = asked.name.is_none()
             && asked.branch.is_none()
             && alike(asked, workspaces.values()).take(others).count() == others;
         let search = TitleSearch {

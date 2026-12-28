@@ -308,8 +308,8 @@ fn an_issue_gets_a_branch_with_its_number_in_its_repository_and_in_those_i_add()
     assert_eq!(one(both), new(&[WIDGETS, GIZMOS], &[GIZMOS]));
 }
 
-/// The hub with a workspace called `name`, which has the branch `on` of the widgets checked out.
-fn hub_with_one_on(name: &str, on: &str) -> Workspaces {
+/// The hub with a workspace called `name`, of that `title`, which has the branch `on` of the widgets checked out.
+fn hub_with_one_on(name: &str, title: &str, on: &str) -> Workspaces {
     let laptop = MachineName::new("laptop").expect("a machine name");
     let there = Workspace {
         metadata: Workspace::with_worktrees(),
@@ -317,7 +317,7 @@ fn hub_with_one_on(name: &str, on: &str) -> Workspaces {
         machine: laptop,
         directory: WorkspaceDir::new(name.as_ref()).expect("a directory"),
         layout: Layout::IsWorktree,
-        title: name.into(),
+        title: title.into(),
         prompt: None,
         placement: Placement::Anywhere,
         parent: None,
@@ -354,7 +354,7 @@ fn hub_with_one_on(name: &str, on: &str) -> Workspaces {
 
 #[test]
 fn an_issue_that_has_a_workspace_is_opened_there_by_its_number_and_not_listed_for_its_title() {
-    let mut hub = hub_with_one_on("uploads", "fix/88-uploads");
+    let mut hub = hub_with_one_on("uploads", "uploads", "fix/88-uploads");
 
     let (_, proposed) = proposed(
         &mut hub,
@@ -972,7 +972,7 @@ fn a_workspace_on_a_branch_that_has_my_words_stays_when_its_pull_request_is_foun
     ];
     let everything = Some(Extent::Everything);
     let lines = |found: &[ForgeItem], extent| {
-        let mut hub = hub_with_one_on("lost-files", on);
+        let mut hub = hub_with_one_on("lost-files", "lost files", on);
         let words = thinking_of("failed uploads");
         let found = titles(found, extent);
         let (_, proposals) = proposed_for_words(&mut hub, words, found, &branches, moment());
@@ -1058,4 +1058,17 @@ fn what_cannot_be_started_comes_after_what_can() {
             "checkout spike/failed-uploads"
         ]
     );
+}
+
+#[test]
+fn words_that_give_no_name_list_the_workspace_that_has_them_in_its_title() {
+    let title = "panic: metrics are gone";
+    let mut hub = hub_with_one_on("metrics", title, "7-metrics-are-gone");
+    let found = titles(&[issue_called(title, 7)], Some(Extent::Everything));
+    let branches = ["main", "7-metrics-are-gone"];
+
+    let words = thinking_of("panic:");
+    let (_, proposals) = proposed_for_words(&mut hub, words, found, &branches, moment());
+
+    assert_eq!(in_short(&proposals), ["open kp/metrics"]);
 }

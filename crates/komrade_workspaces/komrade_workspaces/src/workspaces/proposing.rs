@@ -316,12 +316,20 @@ impl Workspaces {
         let is_there = |workspace: &&Workspace| workspace.archived_at.is_none();
         let branches = branches_of(asked, clones, taken);
         let mut proposals = Vec::new();
+        let alike = alike(asked, workspaces.values()).map(|it| Proposal::Open {
+            workspace: it.address.clone(),
+            branch: None,
+        });
+        // With a name or a branch that I set, what else my words may mean is nothing I ask for, but for an item: the name
+        // may be for the one that I chose.
+        let is_open = asked.name.is_none() && asked.branch.is_none();
+        let alike = is_open.then_some(alike).into_iter().flatten();
         let read = match read(asked) {
             Ok(read) => read,
             Err(error) => {
                 // What gives no name may still be words of a title.
                 let (of_items, not_to_start) = self.of_titles(asked, items, clones, taken);
-                add(&mut proposals, of_items.into_iter().chain(not_to_start));
+                add(&mut proposals, alike.chain(of_items).chain(not_to_start));
                 return match proposals.is_empty() {
                     true => Err(error),
                     false => Ok(Proposals {
@@ -378,10 +386,6 @@ impl Workspaces {
             }
         }
 
-        let alike = alike(asked, workspaces.values()).map(|it| Proposal::Open {
-            workspace: it.address.clone(),
-            branch: None,
-        });
         let words = words_of(&asked.input);
         let branches_alike = branches
             .iter()
@@ -391,10 +395,6 @@ impl Workspaces {
                 let proposal = self.on_branch(asked, branch, name, having, clones, taken);
                 Some((branch, proposal.ok()?))
             });
-        // With a name or a branch that I set, what else my words may mean is nothing I ask for, but for an item: the name
-        // may be for the one that I chose.
-        let is_open = asked.name.is_none() && asked.branch.is_none();
-        let alike = is_open.then_some(alike).into_iter().flatten();
         let branches_alike = is_open.then_some(branches_alike).into_iter().flatten();
         let (with_a_workspace, to_check_out): (Vec<_>, Vec<_>) =
             branches_alike.partition(|(_, proposal)| proposal.is_there());
