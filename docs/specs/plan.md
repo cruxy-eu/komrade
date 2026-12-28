@@ -776,6 +776,9 @@ Delivers:
 - **The main session of a workspace is kept once I can name one** (`set-main-session`).
   Until then it is worked out, so an older session that runs its first agent takes over the mail of the workspace.
   So does another session while the record of the main one cannot be read.
+- **What a feature does after the bus of the daemon dropped events** is one question for all of them.
+  Until then the mail only logs it.
+  When it misses that a session ended, it still remembers that nothing is unread for an agent, so the hooks bring that agent nothing until the addresses change again, and `check` finds its mail.
 
 Depends on: A5.
 
@@ -786,8 +789,8 @@ Delivers:
 - Mail [reaches an agent](architecture/agents.md#how-mail-reaches-an-agent) through its hooks: at a tool boundary, when its turn ends, or by waking it. An agent CLI without hooks gets one line typed into its terminal when it is idle.
 - A session with no agent keeps its mail.
 - What [the skill](architecture/agents.md#the-skill) says of when to check changes with it: that nothing tells an agent of mail, and that an answer is there the next time it checks.
-- A question to a workspace that its main session was handed, and that this session ended without answering, is handed to the next main session.
-  Until then only a list shows it.
+- A question to a workspace that its main session was handed and left open is handed to the next main session.
+  Built.
 - Proposed: the agent's [own send-message tool](open-questions.md#the-agents-own-send-message-tool) is caught by a hook.
 
 Depends on: B1 and B2, and on A7 for the typed line.

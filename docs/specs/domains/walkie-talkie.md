@@ -120,8 +120,14 @@ Each has one, and an address is what they are called now.
 - **It waits while no main session is known there**, and the first one gets it.
   A `check` of any other session in the workspace says how much waits for that, and hands none of it over.
 - **When another session becomes the main one, that one reads it from then on.**
-  What the one before read does not come again.
+  What the one before read does not come again, but for the questions that it leaves open.
   It no longer lists or reads the safehouses of the workspace, but for those that it wrote in.
+- **A question that a main session read and left open goes to the next one**, whether the one before ended or was replaced.
+  Whoever is not the main session any more reads the mail there no more, and so cannot answer it.
+  It goes on from one main session to the next until one answers it, or its asker is gone.
+- **It stays with a session that may be the main one again**: one whose record cannot be read, or that has no address now.
+- **Nobody is handed what they wrote themselves**, by a check, a wait or a hook.
+  A session that wrote to its workspace and then became the main one there leaves that to the next one, and its list shows it as sent.
 - **A mailbox belongs to its workspace, and not to the address of it.**
   A workspace is known by its address and by when it was placed there, so the next one with that address has none of its mail.
 - **When the workspace ends, nobody but me reads what is left.**
@@ -494,7 +500,7 @@ Nothing is ever removed.
 | **Root** | `Mailbox` |
 | **Identifier** | Its `Holder`, on the daemon that keeps it: me, a session by its ID, or a workspace by its address and when it was placed. |
 | **Entities** | An `Entry` for each message to it with which something is left to do: it is unread, or it is a question that nobody answered. |
-| **Value objects** | `Holder`, `MessageId`, `SafehouseId`, whether an entry is read, what it wants (nothing, an action, an answer), its position among all that the daemon kept, and what the last eight `check` requests were handed. |
+| **Value objects** | `Holder`, `MessageId`, `SafehouseId`, whether an entry is read and by whom, what it wants (nothing, an action, an answer), its position among all that the daemon kept, and what the last eight `check` requests were handed. |
 
 Invariants:
 

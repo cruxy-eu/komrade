@@ -8,7 +8,7 @@ use komrade_kernel::{
     WorkspaceAddress, WorkspaceName,
 };
 
-use crate::mailbox::{Entry, Wants};
+use crate::mailbox::{Entry, Mailbox, Wants};
 use crate::message::{Holder, Reader, Writer};
 use crate::requests::{Actor, Reaches};
 
@@ -504,6 +504,27 @@ impl AddressBook {
             Wants::AnAnswer => !self.is_gone(&entry.by, &entry.from),
             Wants::Action | Wants::Nothing => entry.waits(),
         }
+    }
+
+    /// Has the main session of a workspace be handed the questions that another one read and left open: it reads the mail
+    /// there no more, so it cannot answer them. One whose record is not read, or that has no address now, may be the main
+    /// one again. Nothing comes again of a workspace that ended, which nobody reads.
+    pub(crate) fn hand_on(&self, mailbox: &mut Mailbox) {
+        let holder = mailbox.holder();
+        let Holder::Workspace { address, .. } = holder else {
+            return;
+        };
+        if self.address_of(holder).is_none() {
+            return;
+        }
+        let main = self.mains.get(address);
+        mailbox.hand_on(|question, reader| {
+            let Writer::Session { id } = reader else {
+                return false;
+            };
+            let may_be_back = self.without_address.contains(id) || self.not_read.contains(id);
+            main != Some(id) && !may_be_back && self.waits(question)
+        });
     }
 
     /// Whether whoever wrote something, as `from` then, never reads an answer: their session ended, or the workspace that

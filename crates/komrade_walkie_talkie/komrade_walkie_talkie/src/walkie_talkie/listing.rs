@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use komrade_kernel::{Address, MessageId, SafehouseId};
 
+use super::checking::hand_on;
 use super::sending::workspace_of;
 use super::{LoadedMailbox, NoSender, Stage, Step, WalkieTalkie, Wanted, address_of, writer};
 use crate::addresses::{AddressBook, AddressesError, FindAddressError};
@@ -28,6 +29,7 @@ pub(super) struct LeftIn {
 
 #[derive(Debug)]
 pub(super) struct Listing {
+    by: Writer,
     /// What was asked for, in full.
     pub(super) address: Address,
     pub(super) of: MailOf,
@@ -42,7 +44,11 @@ pub(super) struct Listing {
 
 impl Listing {
     /// The mailboxes that were `loaded`, but a damaged one of the workspace of whoever lists their own: that one is said.
-    pub(super) fn take(&mut self, loaded: Vec<LoadedMailbox>) -> Result<Vec<Mailbox>, ListError> {
+    pub(super) fn take(
+        &mut self,
+        mut loaded: Vec<LoadedMailbox>,
+    ) -> Result<Vec<Mailbox>, ListError> {
+        hand_on(&mut loaded, self.addresses.as_ref());
         let mut mailboxes = Vec::new();
         for (at, mailbox) in loaded.into_iter().enumerate() {
             match (mailbox, &mut self.of) {
@@ -132,6 +138,7 @@ impl WalkieTalkie {
             }
         };
         Ok(Listing {
+            by,
             address,
             of,
             only: list.only,
@@ -143,14 +150,17 @@ impl WalkieTalkie {
     }
 }
 
-/// What is left to do in the safehouses of `mailboxes`. A session that ended waits for no answer any more, as
+/// What is left to do in the safehouses of `mailboxes`, as `by` lists them. What a session wrote to its own workspace is
+/// left to the next main session, and not to that one. A session that ended waits for no answer any more, as
 /// `addresses` say.
 pub(super) fn left_in<'a>(
     mailboxes: impl IntoIterator<Item = &'a Mailbox>,
     addresses: Option<&AddressBook>,
+    by: &Writer,
 ) -> Left {
     let mut left = Left::new();
-    for entry in mailboxes.into_iter().flat_map(Mailbox::entries) {
+    let entries = mailboxes.into_iter().flat_map(Mailbox::entries);
+    for entry in entries.filter(|it| *by == Writer::Me || it.by != *by) {
         let left = left.entry(entry.safehouse.clone()).or_default();
         left.unread += usize::from(entry.read == Read::Unread);
         let waits = addresses.map_or_else(|| entry.waits(), |it| it.waits(entry));
@@ -164,7 +174,7 @@ pub(super) fn left_in<'a>(
 }
 
 pub(super) fn list(listing: Listing, mailboxes: &[Mailbox]) -> Step {
-    let left = left_in(mailboxes, listing.addresses.as_ref());
+    let left = left_in(mailboxes, listing.addresses.as_ref(), &listing.by);
     let holds = |only: &Only, left: &LeftIn| match only {
         Only::Unread => left.unread > 0,
         Only::Waiting => left.waits,
