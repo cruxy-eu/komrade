@@ -135,10 +135,9 @@ impl SqliteArchive {
         let database = database.as_ref();
         make_directory(database)?;
         let (former, backups) = (former.as_ref(), backups.as_ref());
-        let before = if former::is_to_be_moved(former, database) {
+        let before = if former::is_to_be_moved(former, database)? {
             former::copy_and_move(schema::STEPS, former, database, backups).await?
         } else {
-            former::set_aside_log_without_database(database)?;
             Before::look(schema::STEPS, database, backups).await?
         };
         Self::open_looked_at(before).await

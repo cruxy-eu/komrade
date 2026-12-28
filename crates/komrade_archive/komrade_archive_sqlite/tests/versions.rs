@@ -392,19 +392,34 @@ async fn a_move_that_was_cut_off_with_half_the_log_copied_is_made_again() {
     let data = Data::new();
     data.left_behind("workspace.db", &V0_1_0).await;
     let log = std::fs::read(data.file("workspace.db-wal")).expect("the log");
-    std::fs::write(data.file("archive.db-wal"), &log[..log.len() / 2]).expect("half of it");
+    let half = data.file("archive.db-wal.copying");
+    std::fs::write(&half, &log[..log.len() / 2]).expect("half of it");
 
     let archive = data.open().await.expect("the archive opens");
 
     assert_holds_what_v0_1_0_wrote(&archive).await;
     assert!(!data.file("workspace.db").exists());
+    assert!(!half.exists());
 }
 
 #[tokio::test]
-async fn a_log_that_no_archive_has_is_not_read_into_the_database_that_is_moved_there() {
+async fn a_move_that_was_cut_off_with_the_log_copied_is_made_again_and_leaves_nothing() {
+    let data = Data::new();
+    data.left_behind("workspace.db", &V0_1_0).await;
+    std::fs::copy(data.file("workspace.db-wal"), data.file("archive.db-wal")).expect("copied");
+
+    let archive = data.open().await.expect("the archive opens");
+
+    assert_holds_what_v0_1_0_wrote(&archive).await;
+    assert!(!data.file("archive.db-wal.without-database").exists());
+}
+
+#[tokio::test]
+async fn a_log_without_its_database_is_set_aside_and_joined_to_none() {
     let data = Data::new();
     data.left_behind("archive.db", &V0_1_0).await;
     std::fs::remove_file(data.file("archive.db")).expect("removed");
+    let log = std::fs::read(data.file("archive.db-wal")).expect("the log");
     drop(connect(&data.file("workspace.db")).await);
 
     let archive = data.open().await.expect("the archive opens");
@@ -412,6 +427,52 @@ async fn a_log_that_no_archive_has_is_not_read_into_the_database_that_is_moved_t
     let known = archive.known_pull_requests().load().await.expect("loaded");
     assert!(known.is_empty(), "{known:?}");
     assert!(!data.file("workspace.db").exists());
+    let aside = std::fs::read(data.file("archive.db-wal.without-database"));
+    assert_eq!(aside.expect("the log is aside"), log);
+}
+
+#[tokio::test]
+async fn a_log_of_before_that_is_another_one_than_that_of_the_archive_is_set_aside() {
+    let data = Data::new();
+    drop(data.open().await.expect("the archive opens"));
+    data.left_behind("workspace.db", &V0_1_0).await;
+    std::fs::remove_file(data.file("workspace.db")).expect("removed");
+    let log = std::fs::read(data.file("workspace.db-wal")).expect("the log");
+
+    data.open().await.expect("the archive opens");
+
+    let aside = std::fs::read(data.file("workspace.db-wal.without-database"));
+    assert_eq!(aside.expect("the log is aside"), log);
+    assert!(!data.file("workspace.db-wal").exists());
+}
+
+#[tokio::test]
+async fn a_link_that_leads_nowhere_is_not_taken_for_a_file_that_is_not_there() {
+    for name in [
+        "archive.db",
+        "archive.db-wal",
+        "workspace.db",
+        "workspace.db-wal",
+    ] {
+        let data = Data::new();
+        if name.ends_with("-wal") {
+            let database = name.trim_end_matches("-wal");
+            drop(connect(&data.file(database)).await);
+            let _ = std::fs::remove_file(data.file(name));
+        }
+        let elsewhere = data.file("not-mounted").join(name);
+        std::os::unix::fs::symlink(&elsewhere, data.file(name)).expect("a link");
+
+        let refused = data.open().await.err().expect("it is not opened");
+
+        assert!(
+            matches!(&refused, OpenArchiveError::Unusable { database, .. } if *database == data.file(name)),
+            "{refused:?}"
+        );
+        let link = std::fs::read_link(data.file(name)).expect("the link stays");
+        assert_eq!(link, elsewhere);
+        assert_eq!(data.copies(), Vec::<PathBuf>::new());
+    }
 }
 
 #[tokio::test]

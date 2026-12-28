@@ -14,55 +14,92 @@ use std::sync::Arc;
 use turso::core::{self, IO, LimboError, OpenFlags, SyscallIO};
 
 use crate::OpenArchiveError;
-use crate::migration::{Before, LOG, has_a_log, next_to, sync_directory_of};
+use crate::migration::{Before, LOG, is_there, next_to, sync_directory_of};
 use crate::schema::Step;
 
+/// What the name of a log has while it is copied, so that no half of one ever has the name of a whole.
+const COPYING: &str = ".copying";
+
 /// Whether the database at `former` is still to be moved to `database`: it is there, and `database` is not.
-/// What a move that was cut off after that left of `former` is removed.
-pub(crate) fn is_to_be_moved(former: &Path, database: &Path) -> bool {
-    match (former.exists(), database.exists()) {
-        (true, false) => return true,
+/// A log that is there without its database is cleared.
+///
+/// # Errors
+///
+/// [`OpenArchiveError::Unusable`] when it cannot be told whether one of them is there, and
+/// [`OpenArchiveError::NotMoved`] about a log.
+pub(crate) fn is_to_be_moved(former: &Path, database: &Path) -> Result<bool, OpenArchiveError> {
+    match (is_there(former)?, is_there(database)?) {
+        (true, false) => return Ok(true),
         (true, true) => tracing::warn!(
             former = %former.display(),
             database = %database.display(),
             "the archive is there, so the database of before it is left behind, and nothing reads it"
         ),
-        (false, true) => remove_log_of_before(former, database),
-        (false, false) => {}
+        // A move that was cut off after the database was renamed leaves the log that was copied.
+        (false, true) => clear_log(&next_to(former, LOG), &next_to(database, LOG))?,
+        (false, false) => set_aside_log_without_database(database)?,
     }
-    false
+    Ok(false)
 }
 
-/// Moves a log that is at `database` with no database aside, under a name that says so, and never over another one.
-/// It may be the last of what somebody had, and it would be read into the archive that is made there.
+/// Moves a log that is at `database` with no database aside: it would be read into the archive that is made there.
 ///
 /// # Errors
 ///
-/// [`OpenArchiveError::NotMoved`], about the log.
+/// [`OpenArchiveError::Unusable`] when it cannot be told what is there, and [`OpenArchiveError::NotMoved`].
 pub(crate) fn set_aside_log_without_database(database: &Path) -> Result<(), OpenArchiveError> {
-    if database.exists() || !has_a_log(database) {
+    if is_there(database)? {
         return Ok(());
     }
     let log = next_to(database, LOG);
-    let mut aside = next_to(&log, ".without-database");
-    let mut earlier = 1;
-    while aside.exists() {
-        earlier += 1;
-        aside = next_to(&log, &format!(".without-database-{earlier}"));
+    if is_filled(&log)? {
+        set_aside(&log)?;
     }
-    fs::rename(&log, &aside)
+    Ok(())
+}
+
+/// Clears away `log`, whose database is not there. It is removed when `other` holds the same, and set aside when not:
+/// it may be the last of what somebody had, and it may be of any database, so it is joined to none.
+fn clear_log(log: &Path, other: &Path) -> Result<(), OpenArchiveError> {
+    if !is_filled(log)? {
+        return Ok(());
+    }
+    if !matches!((fs::read(log), fs::read(other)), (Ok(log), Ok(other)) if log == other) {
+        return set_aside(log);
+    }
+    if let Err(error) = sync_directory_of(other).and_then(|()| remove_if_there(log)) {
+        tracing::warn!(log = %log.display(), %error, "a second copy of a log is left behind");
+    }
+    Ok(())
+}
+
+/// Renames `log` to a name that says that it has no database, and never over another one.
+fn set_aside(log: &Path) -> Result<(), OpenArchiveError> {
+    let mut aside = next_to(log, ".without-database");
+    let mut nth = 1;
+    // Also a link that leads nowhere has the name.
+    while !matches!(fs::symlink_metadata(&aside), Err(error) if error.kind() == ErrorKind::NotFound)
+    {
+        nth += 1;
+        aside = next_to(log, &format!(".without-database-{nth}"));
+    }
+    fs::rename(log, &aside)
         .and_then(|()| sync_directory_of(&aside))
-        .map_err(|error| not_moved(&log, &aside, error.to_string()))?;
+        .map_err(|error| not_moved(log, &aside, error.to_string()))?;
     tracing::warn!(
         log = %log.display(),
         aside = %aside.display(),
-        "a log of the archive was there without its database, and was moved aside"
+        "a log was there without its database, and was moved aside"
     );
     Ok(())
 }
 
+fn is_filled(log: &Path) -> Result<bool, OpenArchiveError> {
+    Ok(is_there(log)? && fs::metadata(log).is_ok_and(|log| log.len() > 0))
+}
+
 /// Copies the database at `former` to `backups` when `steps` are going to change it, and then moves it and its log to
-/// `database`, where nothing is. It answers the archive as it is there, before this process opens it.
+/// `database`, where none is. It answers the archive as it is there, before this process opens it.
 ///
 /// # Errors
 ///
@@ -79,6 +116,7 @@ pub(crate) async fn copy_and_move<'a>(
     let mut before = Before::look(steps, former, backups).await?;
     let locked = lock(former, database)?;
     before.keep_copy()?;
+    clear_log(&next_to(database, LOG), &next_to(former, LOG))?;
     move_files(former, database).map_err(|error| not_moved(former, database, error.to_string()))?;
     let moved = before.moved_to(database);
     drop(locked);
@@ -92,42 +130,41 @@ pub(crate) async fn copy_and_move<'a>(
 
 /// The log is copied, and then the database is renamed, in one step of the file system. Before that step `former` is
 /// whole, also for the daemon that kept it, and after it `database` is. An error is one of before that step.
+///
+/// No log is at `database` yet.
 fn move_files(former: &Path, database: &Path) -> io::Result<()> {
-    let log = next_to(database, LOG);
-    let moved = copy_log(&next_to(former, LOG), &log)
+    let (former_log, log) = (next_to(former, LOG), next_to(database, LOG));
+    let copying = next_to(&log, COPYING);
+    let moved = copy_log(&former_log, &copying, &log)
         // The log is there for good before the database is, or a crash of the machine could leave it without one.
         .and_then(|()| sync_directory_of(database))
         .and_then(|()| fs::rename(former, database));
     if let Err(error) = moved {
-        if let Err(error) = remove_if_there(&log) {
-            tracing::warn!(log = %log.display(), %error, "a log that belongs to no database is left behind");
+        for left in [&copying, &log] {
+            if let Err(error) = remove_if_there(left) {
+                tracing::warn!(log = %left.display(), %error, "a copy of a log is left behind");
+            }
         }
         return Err(error);
     }
-    remove_log_of_before(former, database);
-    Ok(())
-}
-
-/// Copies the log at `from` to `to`. A log at `to` that no database has is replaced, and removed when there is none at
-/// `from`: it would be read as if it belonged to the database that comes there.
-fn copy_log(from: &Path, to: &Path) -> io::Result<()> {
-    remove_if_there(to)?;
-    if fs::metadata(from).is_ok_and(|log| log.len() > 0) {
-        fs::copy(from, to)?;
-        File::open(to)?.sync_all()?;
+    // The old log goes only once the database is sure to stay where it is.
+    if let Err(error) = sync_directory_of(database).and_then(|()| remove_if_there(&former_log)) {
+        tracing::warn!(log = %former_log.display(), %error, "the log of the database of before the archive is left behind");
     }
     Ok(())
 }
 
-/// Removes the log that `former` had, now that `database` is there with a copy of it, once that is sure to last.
-fn remove_log_of_before(former: &Path, database: &Path) {
-    let log = next_to(former, LOG);
-    if !log.exists() {
-        return;
+/// Copies the log at `from`, if there is one, to `to`, by the name `copying`.
+fn copy_log(from: &Path, copying: &Path, to: &Path) -> io::Result<()> {
+    remove_if_there(copying)?;
+    match fs::metadata(from) {
+        Ok(log) if log.len() > 0 => {}
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+        Ok(_) | Err(_) => return Ok(()),
     }
-    if let Err(error) = sync_directory_of(database).and_then(|()| remove_if_there(&log)) {
-        tracing::warn!(log = %log.display(), %error, "the log of the database of before the archive is left behind");
-    }
+    fs::copy(from, copying)?;
+    File::open(copying)?.sync_all()?;
+    fs::rename(copying, to)
 }
 
 fn remove_if_there(file: &Path) -> io::Result<()> {

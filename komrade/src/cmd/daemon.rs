@@ -281,8 +281,8 @@ async fn open_archive(
 
 fn another_daemon_has(database: &Path) -> CmdError {
     CmdError::failed(format!(
-        "Another komrade daemon still runs, and has `{}` open. If it runs as a service, `komrade daemon install` stops \
-         it and starts this komrade in its place. If it was started by hand, stop it with ctrl-c and start this one \
+        "Another komrade daemon still runs, and has `{}` open. If it runs as a service, `komrade daemon install`, \
+         with the options it had, stops it and starts this komrade in its place. If it was started by hand, stop it with ctrl-c and start this one \
          again.",
         database.display()
     ))
@@ -370,6 +370,7 @@ mod tests {
             assert!(said.contains("Another komrade daemon still runs"), "{said}");
             assert!(said.contains(database), "{said}");
             assert!(said.contains("komrade daemon install"), "{said}");
+            assert!(said.contains("with the options it had"), "{said}");
         }
         assert!(open_store(&file("komrade.db")).await.is_ok());
     }

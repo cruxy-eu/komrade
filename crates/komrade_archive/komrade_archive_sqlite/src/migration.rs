@@ -48,6 +48,27 @@ pub(crate) fn sync_directory_of(path: &Path) -> io::Result<()> {
     File::open(directory)?.sync_all()
 }
 
+/// Whether `file` is there. Only what the system says is not there is not: a link to a disk that is not mounted, or a
+/// file that cannot be looked at, may be the archive, and nothing is made or moved in its place.
+///
+/// # Errors
+///
+/// [`OpenArchiveError::Unusable`] when it cannot be told.
+pub(crate) fn is_there(file: &Path) -> Result<bool, OpenArchiveError> {
+    match fs::symlink_metadata(file) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(unusable(file, error.to_string())),
+        Ok(_) => {}
+    }
+    match fs::metadata(file) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            Err(unusable(file, "it is a link that leads nowhere".to_owned()))
+        }
+        Err(error) => Err(unusable(file, error.to_string())),
+    }
+}
+
 /// An archive as it is before this process opens it.
 pub(crate) struct Before<'a> {
     steps: &'a [Step],
@@ -124,6 +145,9 @@ impl<'a> Before<'a> {
         database: &'a Path,
         backups: &'a Path,
     ) -> Result<Self, OpenArchiveError> {
+        for suffix in ["", LOG] {
+            is_there(&next_to(database, suffix))?;
+        }
         remove_abandoned(backups);
         let known = schema::newest(steps);
         let mut before = Self {
@@ -332,7 +356,7 @@ fn remove(path: &Path) -> io::Result<()> {
 }
 
 /// Whether the log next to `database` holds something.
-pub(crate) fn has_a_log(database: &Path) -> bool {
+fn has_a_log(database: &Path) -> bool {
     fs::metadata(next_to(database, LOG)).is_ok_and(|log| log.len() > 0)
 }
 
