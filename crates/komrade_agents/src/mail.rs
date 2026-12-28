@@ -115,6 +115,13 @@ pub fn mail_text(heading: &str, messages: &[MailToRead<'_>], width: LineWidth) -
     lines.join("\n")
 }
 
+/// One message, as [`mail_text`] has it.
+pub fn message_text(message: &MailToRead<'_>, width: LineWidth) -> String {
+    let mut lines = Vec::new();
+    message_lines(message, width, &mut lines);
+    lines.join("\n")
+}
+
 fn message_lines(message: &MailToRead<'_>, width: LineWidth, lines: &mut Vec<String>) {
     let mut kind = message.kind.clone();
     if let Some(answered) = &message.in_reply_to {

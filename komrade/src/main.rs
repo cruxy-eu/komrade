@@ -162,6 +162,11 @@ enum RadioCommands {
         #[command(flatten)]
         args: cmd::RadioListArgs,
     },
+    /// Print each message as it is sent, of everybody on this daemon or of one of them, and mark nothing. For the user alone
+    Listen {
+        #[command(flatten)]
+        args: cmd::RadioListenArgs,
+    },
     /// Print every message of a safehouse, and mark nothing
     Show {
         #[command(flatten)]
@@ -475,6 +480,7 @@ async fn carry_out(cli: Cli) -> ExitCode {
             RadioCommands::Reply { args } => run(cmd::radio_reply(args).await),
             RadioCommands::Check { args } => run_waiting(cmd::radio_check(args).await),
             RadioCommands::List { args } => run(cmd::radio_list(args).await),
+            RadioCommands::Listen { args } => run(cmd::radio_listen(args).await),
             RadioCommands::Show { args } => run(cmd::radio_show(args).await),
         },
         Commands::AgentWatch { args } => run(cmd::agent_watch(args).await),
