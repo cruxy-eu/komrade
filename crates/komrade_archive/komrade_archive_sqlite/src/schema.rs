@@ -74,9 +74,13 @@ pub(crate) const STEPS: &[Step] = &[
     },
     Step {
         version: 8,
-        // The entries of a mailbox did not say when each message was sent, and an answer could have a subject: such a
-        // mailbox and such an answer would count as damaged for ever. So that mail is let go, as in the step before.
-        statements: &["DELETE FROM mail_messages", "DELETE FROM mailboxes"],
+        // The entries of a mailbox did not say who wrote each message, and an answer could have a subject: such a mailbox
+        // and such an answer would count as damaged for ever. So that mail is let go, as in the step before.
+        statements: &[
+            "DELETE FROM mail_messages",
+            "DELETE FROM mailboxes",
+            WORKSPACES_FORGOTTEN_PLACED_AT,
+        ],
     },
 ];
 
@@ -127,6 +131,10 @@ pub(crate) const WORKSPACES_FORGOTTEN: &str = "CREATE TABLE IF NOT EXISTS worksp
     project TEXT NOT NULL,
     directory TEXT NOT NULL
 )";
+
+/// When each was placed. Those that were forgotten before hold nothing there, and neither did their records.
+pub(crate) const WORKSPACES_FORGOTTEN_PLACED_AT: &str =
+    "ALTER TABLE workspaces_forgotten ADD COLUMN placed_at TEXT";
 
 /// The record of each session of this machine, under its ID.
 const SESSIONS: &str = "CREATE TABLE sessions (

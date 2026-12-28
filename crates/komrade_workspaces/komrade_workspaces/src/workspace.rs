@@ -20,8 +20,8 @@ pub struct Workspace {
     /// Its identity: its project, its folders and its name. It never changes, and is never used again.
     pub address: WorkspaceAddress,
     /// When it was started or adopted, for good. It tells two workspaces apart that had one address: that of one which
-    /// was not made after all, or was only forgotten, can be another one's later. None on one that was kept before
-    /// this was.
+    /// was not made after all can be another one's later. A clone that was forgotten with its project has it again when
+    /// it is adopted again. None on one that was kept before this was.
     pub placed_at: Option<DateTime<Utc>>,
     /// The machine it is bound to, for good.
     pub machine: MachineName,

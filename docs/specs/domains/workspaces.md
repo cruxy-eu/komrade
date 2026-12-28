@@ -161,6 +161,7 @@ What is in its directory stays.
   When only clones are left, the project goes, and komrade forgets them as workspaces.
   Nothing on a disk is touched: neither the clone nor a worktree of it.
   When I declare the project again, each is discovered, and komrade proposes the name it had: the same directory may have it again, and no other.
+  It is the same workspace then, so its mail and the questions of its sessions are there as before.
 - **A workspace that is started just as its project goes is kept**, but not listed.
   It comes back when I declare the project again with the same directory.
 - **An archived workspace does not hold it back**, because it has nothing on a disk.
@@ -293,7 +294,7 @@ Its identity is its project, its folders and its name: `komrade/fix-inbox`.
 | Rule | Why |
 |---|---|
 | It is unique in its folder of its project. | The project, the folders and the name are its identity, and its address. |
-| It is never reused, but by a clone that was [forgotten with its project](#removing-a-project), in the same directory. | Mail, the journal and old reviews name it, and must not reach a new workspace by mistake. That clone is no new one: it never went. |
+| It is never reused, but by a clone that was [forgotten with its project](#removing-a-project), in the same directory. | Mail, the journal and old reviews name it, and must not reach a new workspace by mistake. That clone is no new one: it never went, and keeps when it was placed. |
 | It names no machine. | A workspace is found by what it is for, wherever it runs. |
 | Its hub hands it out. | A project has one writer, so two machines never hand out one name. |
 

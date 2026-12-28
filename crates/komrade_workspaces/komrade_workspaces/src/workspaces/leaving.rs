@@ -7,7 +7,7 @@ use komrade_kernel::{ProjectName, WorkspaceAddress};
 
 use super::searching::Searched;
 use super::{Kept, Output, Project, Request, Step, Workspaces, leave_children};
-use crate::contracts::WorkspaceStoreError;
+use crate::contracts::{ForgottenClone, WorkspaceStoreError};
 use crate::discovered::WorktreeKind;
 use crate::workspace::Workspace;
 
@@ -101,7 +101,13 @@ impl Workspaces {
         let clones: BTreeMap<_, _> = self
             .of_project(project)
             .filter(|it| it.may_have_worktrees() && self.is_clone(known, it))
-            .map(|it| (it.address.clone(), it.directory.below(directory)))
+            .map(|it| {
+                let clone = ForgottenClone {
+                    directory: it.directory.below(directory),
+                    placed_at: it.placed_at,
+                };
+                (it.address.clone(), clone)
+            })
             .collect();
         if clones.is_empty() {
             return Vec::new();

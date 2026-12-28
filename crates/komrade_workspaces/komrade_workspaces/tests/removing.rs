@@ -7,13 +7,13 @@ use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MachineName, ProjectName, SessionId, WorkspaceAddress};
 use komrade_workspaces::{
     AdoptError, Answer, BranchNaming, CloneToRemove, Consent, End, EndOccupantsError,
-    EndWorkspaceError, FilesLeft, FindOutsideError, ForgetWorkspaceError, FoundCheckouts,
-    FoundWorktree, HeadAt, HeldBack, HubProject, IfWorkIsLost, InConfiguredProject, Input,
-    KeptWorkspaces, Layout, LeftInError, MergedAt, Nested, Occupant, Output, OutsideWorktree,
-    Placement, ReadOccupantsError, ReadWorktreeError, RemoveCheckoutError, RemoveWorktreeError,
-    Removed, Request, RequestId, TreeSearch, UnreadableWorkspace, WhatToRemove, WorkAt, WorkToLose,
-    Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent,
-    WorktreeKind, WorktreeToRemove,
+    EndWorkspaceError, FilesLeft, FindOutsideError, ForgetWorkspaceError, ForgottenClone,
+    FoundCheckouts, FoundWorktree, HeadAt, HeldBack, HubProject, IfWorkIsLost, InConfiguredProject,
+    Input, KeptWorkspaces, Layout, LeftInError, MergedAt, Nested, Occupant, Output,
+    OutsideWorktree, Placement, ReadOccupantsError, ReadWorktreeError, RemoveCheckoutError,
+    RemoveWorktreeError, Removed, Request, RequestId, TreeSearch, UnreadableWorkspace,
+    WhatToRemove, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
+    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToRemove,
 };
 
 const ID: RequestId = RequestId::new(1);
@@ -1053,10 +1053,15 @@ fn an_adopted_clone_holds_its_project_back_only_until_it_is_found() {
 }
 
 #[test]
-fn a_forgotten_clone_gets_its_name_again_and_no_other_directory_does() {
+fn a_forgotten_clone_is_its_workspace_again_and_no_other_directory_is() {
+    let long_ago = DateTime::from_timestamp(1_800_000_000, 0);
+    let clone = || ForgottenClone {
+        directory: "/git/kp/main".into(),
+        placed_at: long_ago,
+    };
     let forgotten = || KeptWorkspaces {
         retired: [at("kp/platform"), at("kp/old")].into(),
-        forgotten: [(at("kp/platform"), "/git/kp/main".into())].into(),
+        forgotten: [(at("kp/platform"), clone())].into(),
         ..KeptWorkspaces::default()
     };
     let adopts = |path: &str, name: Option<&str>| {
@@ -1082,7 +1087,13 @@ fn a_forgotten_clone_gets_its_name_again_and_no_other_directory_does() {
             panic!("it is not adopted: {saves:?}");
         };
         assert_eq!(workspace.address, at("kp/platform"));
+        assert_eq!(workspace.placed_at, long_ago, "it never went");
     }
+    let renamed = adopts("/git/kp/main", Some("gizmos"));
+    let [Output::Save { workspace, .. }] = renamed.as_slice() else {
+        panic!("it is not adopted: {renamed:?}");
+    };
+    assert_eq!(workspace.placed_at, Some(now()), "it is another one");
     for (refused, workspace) in [(another, at("kp/platform")), (removed, at("kp/old"))] {
         assert_eq!(
             *answered(&refused),
@@ -1093,7 +1104,12 @@ fn a_forgotten_clone_gets_its_name_again_and_no_other_directory_does() {
 
 #[test]
 fn the_clones_of_a_removed_project_are_forgotten_and_nothing_else_of_them_goes() {
-    let mut hub = hub(keeps(vec![workspace("kp/main")]));
+    let main = workspace("kp/main");
+    let clone = ForgottenClone {
+        directory: "/git/kp/main".into(),
+        placed_at: main.placed_at,
+    };
+    let mut hub = hub(keeps(vec![main]));
 
     let drops = hears(&mut hub, Input::ProjectRemoved { project: kp() });
     let left: Vec<_> = hub.discovered().map(|it| it.worktree.path).collect();
@@ -1105,7 +1121,7 @@ fn the_clones_of_a_removed_project_are_forgotten_and_nothing_else_of_them_goes()
         drops,
         [Output::Drop {
             project: kp(),
-            workspaces: [(at("kp/main"), "/git/kp/main".into())].into(),
+            workspaces: [(at("kp/main"), clone)].into(),
         }]
     );
     assert!(left.contains(&"/git/kp/main".into()));

@@ -1241,9 +1241,9 @@ pub(crate) mod tests {
         async fn forget(
             &self,
             address: &komrade_kernel::WorkspaceAddress,
-            directory: &std::path::Path,
+            clone: &komrade_workspaces::ForgottenClone,
         ) -> Result<(), komrade_workspaces::WorkspaceStoreError> {
-            self.kept.workspaces().forget(address, directory).await
+            self.kept.workspaces().forget(address, clone).await
         }
     }
 

@@ -11,9 +11,14 @@ use komrade_review::{ChangeMarksStore, KnownPullRequestsStore, ReviewStores};
 use komrade_session::{Session, SessionStore, SessionStores};
 use komrade_session_files::read_left_in;
 use komrade_walkie_talkie::{Holder, MailStore, MailStores, Mailbox};
-use komrade_workspaces::{LayoutStore, PaneLayout, WorkspaceStores};
+use komrade_workspaces::{
+    ForgottenClone, LayoutStore, PaneLayout, WorkspaceStore, WorkspaceStores,
+};
 use tempfile::TempDir;
 use turso::{Builder, Connection};
+
+/// Takes the archive of this build back to one of before a forgotten clone kept when it was placed.
+const WITHOUT_PLACED_AT: &str = "ALTER TABLE workspaces_forgotten DROP COLUMN placed_at";
 
 /// The version that a later komrade gives an archive.
 const LATER: i64 = 1000;
@@ -448,6 +453,7 @@ async fn an_archive_with_no_sessions_yet_takes_them_over_and_is_copied_first() {
         "DROP TABLE mail_book",
         "DROP TABLE mail_messages",
         "DROP TABLE mailboxes",
+        WITHOUT_PLACED_AT,
         "PRAGMA user_version = 1",
     ];
     write_to_the_file(&data.file("archive.db"), &without).await;
@@ -488,6 +494,7 @@ async fn what_was_polled_is_taken_over_once_and_an_archive_with_the_sessions_is_
         "DROP TABLE mail_book",
         "DROP TABLE mail_messages",
         "DROP TABLE mailboxes",
+        WITHOUT_PLACED_AT,
         "PRAGMA user_version = 2",
     ];
     write_to_the_file(&data.file("archive.db"), &without).await;
@@ -515,6 +522,7 @@ async fn an_archive_of_before_panes_were_laid_out_is_copied_and_keeps_layouts_fr
         "DROP TABLE mail_book",
         "DROP TABLE mail_messages",
         "DROP TABLE mailboxes",
+        WITHOUT_PLACED_AT,
         "PRAGMA user_version = 3",
     ];
     write_to_the_file(&data.file("archive.db"), &without).await;
@@ -779,6 +787,7 @@ async fn mail_that_does_not_say_whose_it_is_is_let_go_and_its_numbers_are_not_us
         "INSERT INTO mail_messages VALUES (7, 'msg-7f3a9c-7', 'sh-7f3a9c-7', 'me', 'tom', 'claude@kp/main', \
          'r-00000001', '{}', '')",
         "INSERT INTO mailboxes VALUES ('claude@kp/main', '{}')",
+        WITHOUT_PLACED_AT,
         "PRAGMA user_version = 6",
     ];
     write_to_the_file(&data.file("archive.db"), &of_before).await;
@@ -792,7 +801,31 @@ async fn mail_that_does_not_say_whose_it_is_is_let_go_and_its_numbers_are_not_us
     assert_eq!(data.copies(), [data.file("backups/archive-schema-6.db")]);
 }
 
-/// The entries of a mailbox did not say when each message was sent, so a mailbox of then would count as damaged for ever.
+#[tokio::test]
+async fn a_clone_that_was_forgotten_before_it_kept_when_it_was_placed_does_not_say_so() {
+    let data = Data::new();
+    drop(data.open().await.expect("the archive opens"));
+    let of_version_7 = [
+        WITHOUT_PLACED_AT,
+        "INSERT INTO workspaces (address, project, root) VALUES ('kp/main', 'kp', NULL)",
+        "INSERT INTO workspaces_forgotten (address, project, directory) VALUES ('kp/main', 'kp', '/git/kp/main')",
+        "PRAGMA user_version = 7",
+    ];
+    write_to_the_file(&data.file("archive.db"), &of_version_7).await;
+
+    let archive = data.open().await.expect("the archive opens");
+
+    let kp = "kp".parse().expect("a name");
+    let kept = archive.workspaces().load(&kp).await.expect("loaded");
+    let clone = ForgottenClone {
+        directory: "/git/kp/main".into(),
+        placed_at: None,
+    };
+    let main = "kp/main".parse().expect("an address");
+    assert_eq!(kept.forgotten, [(main, clone)].into());
+}
+
+/// The entries of a mailbox did not say who wrote each message, so a mailbox of then would count as damaged for ever.
 /// The rows are what komrade wrote at version 7: a question to me, its answer, which repeated the subject in the first
 /// builds of that version, and a note.
 #[tokio::test]
@@ -813,6 +846,7 @@ async fn mail_of_version_7_is_let_go_and_leaves_no_mailbox_damaged() {
         r#"INSERT INTO mailboxes (holder, mailbox) VALUES
             ('me', '{"entries":[{"message":"msg-7f3a9c-3","safehouse":"sh-7f3a9c-3","from":"claude@kp/api","position":3,"read":"unread","wants":"nothing"}],"checks":[]}'),
             ('session:a1b2c3d4', '{"entries":[{"message":"msg-7f3a9c-2","safehouse":"sh-7f3a9c-1","from":"tom","position":2,"read":"unread","wants":"nothing"}],"checks":[]}')"#,
+        WITHOUT_PLACED_AT,
         "PRAGMA user_version = 7",
     ];
     write_to_the_file(&data.file("archive.db"), &of_version_7).await;

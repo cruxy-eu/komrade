@@ -1,10 +1,10 @@
 //! The workspaces of each project, in the table `workspaces`: one row for each address that was ever used.
 
-use std::path::Path;
-
+use chrono::{DateTime, Utc};
 use komrade_kernel::{ProjectName, WorkspaceAddress};
 use komrade_workspaces::{
-    KeptWorkspaces, UnreadableWorkspace, Workspace, WorkspaceStore, WorkspaceStoreError,
+    ForgottenClone, KeptWorkspaces, UnreadableWorkspace, Workspace, WorkspaceStore,
+    WorkspaceStoreError,
 };
 use turso::transaction::TransactionBehavior;
 use turso::{Connection, Row};
@@ -15,7 +15,7 @@ use crate::kept_workspace;
 /// [`WorkspaceStore`] in the database of the archive: one row for each workspace.
 ///
 /// A save replaces its row whole, in one statement. A removed workspace leaves its row with no document, so its
-/// address is never handed out again. One that was only forgotten leaves its directory too, in a table of its own.
+/// address is never handed out again. One that was only forgotten leaves its clone too, in a table of its own.
 /// How its panes are laid out goes in the same transaction, however it goes.
 /// A row that this build cannot read stays as it is, and is said by its address with why: the others are not held up,
 /// and its name is not free again. Removing it empties it as any other.
@@ -84,7 +84,7 @@ impl WorkspaceStore for SqliteWorkspaceStore {
         }
         let mut rows = connection
             .query(
-                "SELECT address, directory FROM workspaces_forgotten WHERE project = ?1",
+                "SELECT address, directory, placed_at FROM workspaces_forgotten WHERE project = ?1",
                 [project.to_string()],
             )
             .await
@@ -94,8 +94,14 @@ impl WorkspaceStore for SqliteWorkspaceStore {
             if let (Ok(Some(address)), Ok(Some(directory))) = (address, directory)
                 && let Ok(address) = kept_workspace::address(&address)
                 && kept.retired.contains(&address)
+                && let Ok(placed_at) = placed_at(&row, 2)
             {
-                kept.forgotten.insert(address, directory.into());
+                let directory = directory.into();
+                let clone = ForgottenClone {
+                    directory,
+                    placed_at,
+                };
+                kept.forgotten.insert(address, clone);
             }
         }
         Ok(kept)
@@ -130,10 +136,13 @@ impl WorkspaceStore for SqliteWorkspaceStore {
     async fn forget(
         &self,
         address: &WorkspaceAddress,
-        directory: &Path,
+        clone: &ForgottenClone,
     ) -> Result<(), WorkspaceStoreError> {
-        let left = match directory.to_str() {
-            Some(directory) => LeavesBehind::ItsNameFor { directory },
+        let left = match clone.directory.to_str() {
+            Some(directory) => LeavesBehind::ItsNameFor {
+                directory,
+                placed_at: clone.placed_at,
+            },
             None => LeavesBehind::ItsName,
         };
         self.let_go(address, left).await
@@ -147,8 +156,11 @@ enum LeavesBehind<'a> {
     Nothing,
     /// No other gets its name.
     ItsName,
-    /// None does but one in `directory`.
-    ItsNameFor { directory: &'a str },
+    /// None does but the clone in `directory`, which is the workspace again then.
+    ItsNameFor {
+        directory: &'a str,
+        placed_at: Option<DateTime<Utc>>,
+    },
 }
 
 impl SqliteWorkspaceStore {
@@ -199,13 +211,20 @@ async fn let_go(
             )
             .await?;
         }
-        LeavesBehind::ItsNameFor { directory } => {
-            run(
-                "INSERT INTO workspaces_forgotten (address, project, directory) VALUES (?1, ?2, ?3) \
-                 ON CONFLICT(address) DO UPDATE SET directory = excluded.directory",
-                vec![name.clone(), project.clone(), directory.to_owned()],
-            )
-            .await?;
+        LeavesBehind::ItsNameFor {
+            directory,
+            placed_at,
+        } => {
+            let placed_at = placed_at.map(|it| it.to_rfc3339());
+            connection
+                .execute(
+                    "INSERT INTO workspaces_forgotten (address, project, directory, placed_at) \
+                     VALUES (?1, ?2, ?3, ?4) ON CONFLICT(address) DO UPDATE \
+                     SET directory = excluded.directory, placed_at = excluded.placed_at",
+                    (name.as_str(), project.as_str(), directory, placed_at),
+                )
+                .await
+                .map_err(failed)?;
         }
     }
     run(
@@ -214,6 +233,14 @@ async fn let_go(
         vec![name, project],
     )
     .await
+}
+
+/// When a workspace was placed, as the column `index` of `row` says, or none where nothing says it.
+fn placed_at(row: &Row, index: usize) -> Result<Option<DateTime<Utc>>, String> {
+    let said = text(row, index)?;
+    let said = said.map(|it| DateTime::parse_from_rfc3339(&it));
+    let said = said.transpose().map_err(|error| error.to_string())?;
+    Ok(said.map(|it| it.to_utc()))
 }
 
 /// The text in the column `index` of `row`, or none where the column holds nothing.
@@ -317,8 +344,11 @@ mod tests {
         let store = archive.workspaces();
         let kp = ProjectName::new("kp").expect("a project name");
         let kept = store.load(&kp).await.expect("loaded");
-        let directory = Path::new("/git/kp/main");
-        store.forget(&main, directory).await.expect("forgotten");
+        let clone = ForgottenClone {
+            directory: "/git/kp/main".into(),
+            placed_at: DateTime::from_timestamp(1_800_000_000, 120_000_000),
+        };
+        store.forget(&main, &clone).await.expect("forgotten");
         let after = store.load(&kp).await.expect("loaded again");
 
         let expected = KeptWorkspaces {
@@ -327,7 +357,7 @@ mod tests {
             ..KeptWorkspaces::default()
         };
         assert_eq!(kept, expected);
-        assert_eq!(after.forgotten, [(main, directory.into())].into());
+        assert_eq!(after.forgotten, [(main, clone)].into());
     }
 
     #[tokio::test]
@@ -352,13 +382,20 @@ mod tests {
             .execute("DROP TABLE workspaces_forgotten", ())
             .await
             .expect("dropped");
-        let not_kept = store.forget(&main, Path::new("/git/kp/main")).await;
-        connection
-            .execute(schema::WORKSPACES_FORGOTTEN, ())
-            .await
-            .expect("made again");
+        let clone = ForgottenClone {
+            directory: "/git/kp/main".into(),
+            placed_at: None,
+        };
+        let not_kept = store.forget(&main, &clone).await;
+        for statement in [
+            schema::WORKSPACES_FORGOTTEN,
+            schema::WORKSPACES_FORGOTTEN_PLACED_AT,
+        ] {
+            let made = connection.execute(statement, ()).await;
+            made.expect("made again");
+        }
         let after_the_failure = store.load(&kp).await.expect("loaded");
-        let forgotten = store.forget(&main, Path::new("/git/kp/main")).await;
+        let forgotten = store.forget(&main, &clone).await;
         let after = store.load(&kp).await.expect("loaded");
 
         let kept = after_the_failure;
@@ -367,6 +404,6 @@ mod tests {
         assert!(kept.forgotten.is_empty());
         assert!(not_kept.is_err());
         assert_eq!(forgotten, Ok(()));
-        assert_eq!(after.forgotten, [(main, "/git/kp/main".into())].into());
+        assert_eq!(after.forgotten, [(main, clone)].into());
     }
 }

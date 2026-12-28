@@ -9,10 +9,11 @@ use komrade_kernel::{BranchName, ProjectName, RemoteUrl, WorkspaceAddress};
 
 use crate::contracts::{
     BranchOfMade, BranchStart, BuildDirectoriesError, BuildDirectory, Checkouts, Cleaned,
-    FetchBranchError, FindOutsideError, HeadAt, KeptWorkspaces, LayoutStore, LayoutStoreError,
-    LeftBehind, MadeWorktree, MakeCloneError, MakeWorktreeError, OutsideProjects, ReadTakenError,
-    ReadWorktreeError, RemoveWorktreeError, Standing, TakeBackError, Taken, UnreadableWorkspace,
-    WorkAt, WorkToLose, WorkspaceStore, WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
+    FetchBranchError, FindOutsideError, ForgottenClone, HeadAt, KeptWorkspaces, LayoutStore,
+    LayoutStoreError, LeftBehind, MadeWorktree, MakeCloneError, MakeWorktreeError, OutsideProjects,
+    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Standing, TakeBackError, Taken,
+    UnreadableWorkspace, WorkAt, WorkToLose, WorkspaceStore, WorkspaceStoreError, WorkspaceStores,
+    WorktreeToMake,
 };
 use crate::discovered::{FoundCheckouts, FoundWorktree, OutsideWorktree, WorktreeKind};
 use crate::files::{TrackedFiles, TrackedFilesError, WorktreeIndex};
@@ -27,8 +28,7 @@ pub struct MemoryWorkspaceStore {
     kept: Mutex<BTreeMap<WorkspaceAddress, Option<Workspace>>>,
     /// Those whose records cannot be read.
     unreadable: Mutex<Vec<UnreadableWorkspace>>,
-    /// The directory of each that was forgotten.
-    forgotten: Mutex<BTreeMap<WorkspaceAddress, PathBuf>>,
+    forgotten: Mutex<BTreeMap<WorkspaceAddress, ForgottenClone>>,
     layouts: Mutex<BTreeMap<WorkspaceAddress, PaneLayout>>,
     /// Why no layout can be read or written, when none can.
     layouts_unavailable: Mutex<Option<String>>,
@@ -94,7 +94,7 @@ impl MemoryWorkspaceStore {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn forgotten(&self) -> MutexGuard<'_, BTreeMap<WorkspaceAddress, PathBuf>> {
+    fn forgotten(&self) -> MutexGuard<'_, BTreeMap<WorkspaceAddress, ForgottenClone>> {
         self.forgotten
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -125,8 +125,8 @@ impl WorkspaceStore for MemoryWorkspaceStore {
                 Some(workspace) => loaded.workspaces.push(workspace.clone()),
                 None => {
                     loaded.retired.insert(address.clone());
-                    if let Some(directory) = self.forgotten().get(address) {
-                        loaded.forgotten.insert(address.clone(), directory.clone());
+                    if let Some(clone) = self.forgotten().get(address) {
+                        loaded.forgotten.insert(address.clone(), clone.clone());
                     }
                 }
             }
@@ -157,10 +157,10 @@ impl WorkspaceStore for MemoryWorkspaceStore {
     async fn forget(
         &self,
         address: &WorkspaceAddress,
-        directory: &Path,
+        clone: &ForgottenClone,
     ) -> Result<(), WorkspaceStoreError> {
         self.remove(address).await?;
-        self.forgotten().insert(address.clone(), directory.into());
+        self.forgotten().insert(address.clone(), clone.clone());
         Ok(())
     }
 }
