@@ -95,24 +95,36 @@ impl LeftInFront {
         in_front.collect()
     }
 
-    fn put_first(&mut self, left: Left) {
-        self.workspaces.retain(|it| it.workspace != left.workspace);
-        self.workspaces.insert(0, left);
-        self.workspaces.truncate(KEPT);
+    /// The same with `newer` in front of it, in the place of what this has of those workspaces. Another window may have
+    /// kept something since this one read it.
+    #[must_use]
+    pub fn with(self, newer: Self) -> Self {
+        let mut workspaces = newer.workspaces;
+        for left in self.workspaces {
+            if workspaces.iter().all(|it| it.workspace != left.workspace) {
+                workspaces.push(left);
+            }
+        }
+        workspaces.truncate(KEPT);
+        Self { workspaces }
     }
 }
 
 /// What I left in front, kept current with what the window shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Fronts {
-    left: LeftInFront,
+    /// What this window kept last, or found first.
+    last: Option<Left>,
     /// What is in front now and is not kept yet, and when it is.
     now: Option<(Left, Timestamp)>,
 }
 
 impl Fronts {
     pub(crate) fn after(left: LeftInFront) -> Self {
-        Self { left, now: None }
+        Self {
+            last: left.workspaces.into_iter().next(),
+            now: None,
+        }
     }
 
     /// The window has `in_front` in front at `now`, or nothing that I went to.
@@ -122,7 +134,7 @@ impl Fronts {
             at: written(&it.at),
             shown: it.shown.iter().map(written).collect(),
         });
-        let is_kept = shown.as_ref() == self.left.workspaces.first();
+        let is_kept = shown.as_ref() == self.last.as_ref();
         let waiting = self.now.take();
         self.now = shown.filter(|_| !is_kept).map(|shown| match waiting {
             Some((waits, at)) if waits == shown => (shown, at),
@@ -134,17 +146,19 @@ impl Fronts {
         self.now.as_ref().map(|(_, at)| *at)
     }
 
-    /// What to keep at `now`, when that is something else than before.
+    /// What to keep at `now` [with](LeftInFront::with) what is kept, when that is something else than before.
     pub(crate) fn time_passed(&mut self, now: Timestamp) -> Option<LeftInFront> {
         self.wakes_at().filter(|at| *at <= now)?;
         self.closes()
     }
 
-    /// What to keep when the window closes, when that is something else than before.
+    /// The same when the window closes.
     pub(crate) fn closes(&mut self) -> Option<LeftInFront> {
         let (shown, _) = self.now.take()?;
-        self.left.put_first(shown);
-        Some(self.left.clone())
+        self.last = Some(shown.clone());
+        Some(LeftInFront {
+            workspaces: vec![shown],
+        })
     }
 }
 
@@ -215,14 +229,31 @@ mod tests {
     }
 
     #[test]
+    fn two_windows_keep_what_each_left_in_front() {
+        let (mut one, mut other) = (Fronts::default(), Fronts::default());
+        one.shows(Some(in_front("main", session("a1"))), morning());
+        other.shows(Some(in_front("fix", session("b2"))), morning());
+        let kept = LeftInFront::default().with(one.closes().unwrap());
+        let kept = kept.with(other.closes().unwrap());
+        one.shows(Some(in_front("main", Tab::Changes)), morning());
+        let kept = kept.with(one.closes().unwrap());
+        let (main, fix) = (
+            in_front("main", Tab::Changes),
+            in_front("fix", session("b2")),
+        );
+        assert_eq!(kept.all(), [main, fix]);
+    }
+
+    #[test]
     fn the_workspaces_that_i_was_in_longest_ago_go() {
         let mut fronts = Fronts::default();
+        let mut left = LeftInFront::default();
         for number in 0..=KEPT {
             let workspace = format!("w{number}");
             fronts.shows(Some(in_front(&workspace, Tab::Changes)), morning());
-            fronts.closes();
+            left = left.with(fronts.closes().unwrap());
         }
-        let left = fronts.left.all();
+        let left = left.all();
         assert_eq!(left.len(), KEPT);
         assert_eq!(left[0], in_front(&format!("w{KEPT}"), Tab::Changes));
         assert!(!left.contains(&in_front("w0", Tab::Changes)));

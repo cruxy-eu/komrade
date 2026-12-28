@@ -4,10 +4,10 @@ use std::collections::BTreeSet;
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_shell::{
-    DragCommand, Failure, InFront, LOADS_QUIETLY_FOR, LayoutAnswer, LayoutRequest, LineId, Loading,
-    MenuAt, MenuCommand, NewSession, OpenWorkspace, PanePlace, Pointer, Refusal, Room, RowId,
-    SessionName, SessionStart, Shell, ShellCommand, ShellEffect, ShellInput, StartAnswer, Stream,
-    Tab, TabCommand, TabsEvent, Timestamp, WorkspaceKind,
+    DragCommand, Failure, Focus, InFront, LOADS_QUIETLY_FOR, LayoutAnswer, LayoutRequest, LineId,
+    Loading, MenuAt, MenuCommand, NewSession, OpenWorkspace, PanePlace, Pointer, Refusal, Room,
+    RowId, SessionName, SessionStart, Shell, ShellCommand, ShellEffect, ShellInput, StartAnswer,
+    Stream, Tab, TabCommand, TabsEvent, Timestamp, WorkspaceKind,
 };
 use komrade_kernel::{SessionId, WorkspaceAddress};
 use komrade_workspaces_api::{
@@ -111,6 +111,15 @@ fn told(shell: &mut Shell, input: ShellInput) -> Vec<TabsEvent> {
 }
 
 fn open(shell: &mut Shell, sessions: &[&str]) -> Vec<TabsEvent> {
+    open_at(shell, Some(address()), sessions)
+}
+
+/// Opens the workspace at `address`, or a worktree that nobody adopted, always at the same row.
+fn open_at(
+    shell: &mut Shell,
+    address: Option<WorkspaceAddress>,
+    sessions: &[&str],
+) -> Vec<TabsEvent> {
     let row = RowId::new("one");
     let named = |name: &&str| SessionName {
         id: id(name),
@@ -118,7 +127,7 @@ fn open(shell: &mut Shell, sessions: &[&str]) -> Vec<TabsEvent> {
     };
     let open = Some(OpenWorkspace {
         row: row.clone(),
-        address: Some(address()),
+        address,
         name: "one".to_owned(),
         kind: WorkspaceKind::Workspace,
         sessions: sessions.iter().map(named).collect(),
@@ -610,4 +619,183 @@ fn layouts_that_the_daemon_could_not_read_are_said_until_it_could() {
     told(&mut shell, ShellInput::Layouts(read));
     assert!(shell.toasts().is_empty());
     assert_eq!(panes(&shell), "*b [a]");
+}
+
+#[test]
+fn a_session_that_the_daemon_dropped_has_no_tab_while_the_rows_still_have_it() {
+    let split = || layout(across(3, pane(1, &["a"]), pane(2, &["b", "c"])));
+    let without_b = || layout(across(3, pane(1, &["a"]), pane(2, &["c"])));
+    let resync = |revision| {
+        ShellInput::Layouts(StreamMessage::Resync(Snapshot {
+            run: RunId::from_random_bits(1),
+            revision: Revision::new(revision),
+            state: LayoutList {
+                layouts: vec![without_b()],
+                not_read: None,
+            },
+        }))
+    };
+    for says_so in [says(1, without_b()), resync(1)] {
+        let mut shell = with(&["a", "b", "c"], split().root);
+        press(&mut shell, "alt-cmd-right");
+        assert_eq!(panes(&shell), "[a] | *[b] c");
+
+        let events = told(&mut shell, says_so);
+        assert!(events.contains(&TabsEvent::SessionLeft(id("b"))));
+        assert_eq!(panes(&shell), "[a] | *[c]");
+        assert!(shell.tabs().without_a_tab.is_empty());
+        assert_eq!(shell.focus(), Focus::Commands, "I did not go to c");
+        open(&mut shell, &["a", "c"]);
+        assert_eq!(panes(&shell), "[a] | *[c]");
+    }
+
+    // One whose tab was closed counts too, and an answer says so as the stream does.
+    let mut shell = Shell::new();
+    told(&mut shell, ShellInput::Resized(ROOM));
+    let closed = WorkspaceLayout {
+        closed: [id("b")].into(),
+        ..layout(pane(1, &["a", "c"]))
+    };
+    told(&mut shell, snapshot(vec![closed]));
+    open(&mut shell, &["a", "b", "c"]);
+    press(&mut shell, "cmd-shift-right");
+    let after = layout(across(3, pane(1, &["c"]), pane(2, &["a"])));
+    told(&mut shell, made(2, after));
+    assert_eq!(panes(&shell), "[c] | *[a]");
+    assert!(shell.tabs().without_a_tab.is_empty());
+
+    // Another run may have forgotten what was done last: that says nothing of a session.
+    let forgot = StreamMessage::Snapshot(Snapshot {
+        run: RunId::from_random_bits(2),
+        revision: Revision::INITIAL,
+        state: LayoutList {
+            layouts: vec![layout(pane(1, &["a"]))],
+            not_read: None,
+        },
+    });
+    told(&mut shell, ShellInput::Layouts(forgot));
+    assert_eq!(panes(&shell), "*[a] c");
+}
+
+#[test]
+fn a_worktree_that_is_adopted_while_i_type_in_it_keeps_its_tab_in_front_with_the_keys() {
+    let mut shell = Shell::new();
+    told(&mut shell, ShellInput::Resized(ROOM));
+    told(&mut shell, snapshot(Vec::new()));
+    open_at(&mut shell, None, &["a", "b", "c"]);
+    press(&mut shell, "cmd-2");
+    assert_eq!(shell.focus(), Focus::Session);
+    let start = ask_for(&mut shell, TabCommand::Start(NewSession::Shell));
+
+    assert_eq!(open(&mut shell, &["a", "b", "c"]), []);
+    assert_eq!(panes(&shell), "*a [b] c");
+    assert_eq!(shell.focus(), Focus::Session);
+    // The session that I asked for before is still placed where I am.
+    let LayoutRequest::Place(place) = asked(&started(&mut shell, start, "d")) else {
+        panic!("it is placed");
+    };
+    assert_eq!((place.workspace, place.tab), (address(), kept("d")));
+    open(&mut shell, &["a", "b", "c", "d"]);
+    assert_eq!(panes(&shell), "*a b c [d]");
+}
+
+#[test]
+fn a_tab_in_front_that_the_daemon_has_none_for_is_placed_when_its_worktree_is_adopted() {
+    let mut shell = Shell::new();
+    told(&mut shell, ShellInput::Resized(ROOM));
+    told(&mut shell, snapshot(Vec::new()));
+    open_at(&mut shell, None, &["a"]);
+    press(&mut shell, "cmd-shift-d");
+    assert_eq!(panes(&shell), "*a [Changes]");
+
+    let events = open(&mut shell, &["a"]);
+    assert_eq!(events.len(), 1, "no terminal is let go of: {events:?}");
+    let LayoutRequest::Place(place) = asked(&events) else {
+        panic!("Changes is placed: {events:?}");
+    };
+    assert_eq!(place.tab, PaneTab::Changes);
+    assert_eq!(panes(&shell), "*a [Changes]");
+    assert_eq!(shell.focus(), Focus::Tab);
+}
+
+#[test]
+fn a_worktree_that_is_adopted_before_the_layouts_are_there_stays_drawn_until_they_are() {
+    let mut shell = Shell::new();
+    told(&mut shell, ShellInput::Resized(ROOM));
+    open_at(&mut shell, None, &["a", "b"]);
+    press(&mut shell, "cmd-2");
+    assert_eq!(open(&mut shell, &["a", "b"]), []);
+    assert_eq!(shell.tabs().loading, Loading::Done);
+    assert_eq!(panes(&shell), "*a [b]");
+
+    let kept = layout(across(3, pane(1, &["b"]), pane(2, &["a"])));
+    told(&mut shell, snapshot(vec![kept]));
+    assert_eq!(panes(&shell), "*[b] | [a]");
+    assert_eq!(shell.focus(), Focus::Session);
+}
+
+#[test]
+fn what_i_go_to_before_the_layouts_are_there_comes_to_the_front_with_them() {
+    let kept = || snapshot(vec![layout(pane(1, &["a", "b"]))]);
+    let goes = [
+        ShellInput::SessionComes(id("b")),
+        ShellInput::Command(ShellCommand::Tabs(TabCommand::GoTo(session("b")))),
+    ];
+    for go in goes {
+        let mut shell = Shell::new();
+        told(&mut shell, ShellInput::Resized(ROOM));
+        open(&mut shell, &["a", "b"]);
+        assert_eq!(told(&mut shell, go.clone()), []);
+        assert_eq!(shell.focus(), Focus::Commands, "there is no tab yet");
+        told(&mut shell, kept());
+        assert_eq!(panes(&shell), "*a [b]");
+        assert_eq!(shell.focus(), Focus::Session);
+
+        // I went back to the list before they came.
+        let mut shell = Shell::new();
+        told(&mut shell, ShellInput::Resized(ROOM));
+        open(&mut shell, &["a", "b"]);
+        told(&mut shell, go);
+        told(&mut shell, ShellInput::WentToTheList);
+        told(&mut shell, kept());
+        assert_eq!(panes(&shell), "*[a] b");
+        assert_eq!(shell.focus(), Focus::Commands);
+    }
+}
+
+#[test]
+fn an_older_resync_undoes_no_newer_answer_and_a_change_of_the_new_pane_is_asked_still() {
+    let resync = |revision, tree| {
+        ShellInput::Layouts(StreamMessage::Resync(Snapshot {
+            run: RunId::from_random_bits(1),
+            revision: Revision::new(revision),
+            state: LayoutList {
+                layouts: vec![layout(tree)],
+                not_read: None,
+            },
+        }))
+    };
+    let mut shell = with(&["a", "b"], pane(1, &["a", "b"]));
+    press(&mut shell, "cmd-shift-right");
+    let split = || across(8, pane(1, &["b"]), pane(7, &["a"]));
+    told(&mut shell, made(5, layout(split())));
+    let before = drawn(&shell);
+
+    assert_eq!(told(&mut shell, resync(3, pane(1, &["a", "b"]))), []);
+    assert_eq!(drawn(&shell), before);
+    let events = press(&mut shell, "cmd-shift-d");
+    let LayoutRequest::Place(place) = asked(&events) else {
+        panic!("Changes is placed: {events:?}");
+    };
+    let into = TabPlace::In {
+        pane: PaneId(7),
+        before: None,
+    };
+    assert_eq!(place.at, into);
+
+    let mut shell = with(&["a", "b"], pane(1, &["a", "b"]));
+    press(&mut shell, "cmd-shift-right");
+    told(&mut shell, made(5, layout(split())));
+    told(&mut shell, resync(5, pane(1, &["a", "b"])));
+    assert_eq!(panes(&shell), "*[a] b", "that one is as new");
 }

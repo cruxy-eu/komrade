@@ -235,6 +235,41 @@ impl Laid {
         self.address.as_ref()
     }
 
+    /// It has another address from now on, because I adopted it. I stay at the tab in front, when that `is_there`: it gets
+    /// a tab where the daemon has none for it. What else I laid out while it was a worktree is not kept.
+    /// Returns what to ask of the daemon.
+    #[must_use]
+    pub fn moves_to(
+        &mut self,
+        address: Option<WorkspaceAddress>,
+        is_there: impl Fn(&Tab) -> bool,
+        kept: &Kept,
+        names: &mut Names,
+    ) -> Option<LayoutRequest> {
+        self.address = address;
+        self.names.clear();
+        self.lines.clear();
+        self.edits.clear();
+        self.asking = Asking::Nothing;
+        self.answered = None;
+        self.line = None;
+        let front = self.panes.front().filter(|tab| is_there(tab)).cloned()?;
+        let mut layout = self.base(kept, names);
+        layout.settle(&self.settled());
+        if layout.root.holder_of(&front).is_some() {
+            return None;
+        }
+        let edit = Edit::Place {
+            tab: front,
+            at: Place::In {
+                pane: layout.root.first_pane(),
+                before: None,
+            },
+            new: names.new_pane(),
+        };
+        self.edit(edit, kept)
+    }
+
     /// Whether the daemon keeps its layout, and did not say it yet.
     pub fn is_loading(&self, kept: &Kept) -> bool {
         self.address.is_some() && *kept == Kept::Loading
@@ -467,9 +502,35 @@ impl Laid {
             .take_if(|answered| answered.revision <= revision);
     }
 
-    /// The daemon says anew what every layout is, whatever it answered before.
-    pub fn heard_anew(&mut self) {
-        self.answered = None;
+    /// The daemon says anew what every layout is, as `run` has it at `revision`. What it answered later than that stays.
+    /// Returns the sessions that ended since its answer, as [`dropped`] says, with `list` as what it says.
+    pub fn heard_anew(
+        &mut self,
+        list: &wire::LayoutList,
+        run: RunId,
+        revision: Revision,
+    ) -> BTreeSet<SessionId> {
+        let is_over =
+            |answered: &mut wire::LaidOut| answered.run != run || answered.revision <= revision;
+        let over = self.answered.take_if(is_over);
+        let of_this_run = over.filter(|answered| answered.run == run);
+        of_this_run.map_or_else(BTreeSet::new, |answered| {
+            let now = list.of(&answered.layout.workspace);
+            now.map_or_else(BTreeSet::new, |now| dropped(&answered.layout, now))
+        })
+    }
+
+    /// The sessions that ended, as `answer` says.
+    pub fn ended_by(&self, answer: &wire::LaidOut, kept: &Kept) -> BTreeSet<SessionId> {
+        let Kept::Daemon { list, run, .. } = kept else {
+            return BTreeSet::new();
+        };
+        if *run != answer.run || is_said(answer, kept) {
+            return BTreeSet::new();
+        }
+        let answered = self.answered.as_ref().map(|it| &it.layout);
+        let before = answered.or(list.of(&answer.layout.workspace));
+        before.map_or_else(BTreeSet::new, |before| dropped(before, &answer.layout))
     }
 
     /// The change that is asked came to `answer`. Returns the next one to ask for.
@@ -494,9 +555,7 @@ impl Laid {
                     self.name_the_new(&answer.layout.root, &kept_tab(tab), *new);
                 }
             }
-            let is_said = matches!(kept, Kept::Daemon { run, revision, .. }
-                if *run == answer.run && *revision >= answer.revision);
-            if !is_said {
+            if !is_said(&answer, kept) {
                 self.answered = Some(answer);
             }
         }
@@ -520,6 +579,41 @@ impl Laid {
             }
         }
     }
+}
+
+/// Whether the stream says already what `answer` does.
+fn is_said(answer: &wire::LaidOut, kept: &Kept) -> bool {
+    matches!(kept, Kept::Daemon { run, revision, .. }
+        if *run == answer.run && *revision >= answer.revision)
+}
+
+/// The sessions that `before` names or has closed and `after`, a later layout of the same run, does not. They ended: the
+/// daemon lets go of a session for nothing else.
+fn dropped(before: &wire::WorkspaceLayout, after: &wire::WorkspaceLayout) -> BTreeSet<SessionId> {
+    let sessions = |layout: &wire::WorkspaceLayout| {
+        let mut sessions = layout.closed.clone();
+        let panes = layout.root.panes().into_iter();
+        for tab in panes.flat_map(|pane| &pane.tabs) {
+            if let wire::PaneTab::Session { id } = tab {
+                sessions.insert(id.clone());
+            }
+        }
+        sessions
+    };
+    &sessions(before) - &sessions(after)
+}
+
+/// The sessions that ended between two lists of the same run, each as [`dropped`] says. A layout that was removed with its
+/// workspace says nothing of them.
+pub(crate) fn ended_between(
+    before: &wire::LayoutList,
+    after: &wire::LayoutList,
+) -> BTreeSet<SessionId> {
+    let both = before.layouts.iter().filter_map(|layout| {
+        let after = after.of(&layout.workspace)?;
+        Some(dropped(layout, after))
+    });
+    both.flatten().collect()
 }
 
 fn splits_of(tree: &wire::PaneTree) -> Vec<&wire::Split> {

@@ -114,17 +114,20 @@ impl KeptIn {
         read_from(in_front, read)
     }
 
-    /// Keeps `left`, in the place of what was kept.
-    fn keep_in_front(&self, left: &LeftInFront) {
+    /// Keeps `left` with what is kept, also by another window since this one opened.
+    fn keep_in_front(&self, left: LeftInFront) {
         if let KeptIn::Files { in_front, .. } = self {
-            write_to(in_front, left.write().map_err(|error| error.to_string()));
+            let left = self.in_front().with(left);
+            let text = left.write().map_err(|error| error.to_string());
+            write_to(in_front, text, put_in_its_place);
         }
     }
 
     /// Keeps `settings`, in the place of the ones that were kept.
     fn keep(&self, settings: Settings) {
         if let KeptIn::Files { settings: file, .. } = self {
-            write_to(file, settings.write().map_err(|error| format!("{error:?}")));
+            let text = settings.write().map_err(|error| format!("{error:?}"));
+            write_to(file, text, |file, text| std::fs::write(file, text));
         }
     }
 
@@ -135,7 +138,9 @@ impl KeptIn {
         } = self
         {
             let text = recently.write().map_err(|error| error.to_string());
-            write_to(recently_opened, text);
+            write_to(recently_opened, text, |file, text| {
+                std::fs::write(file, text)
+            });
         }
     }
 }
@@ -153,12 +158,27 @@ fn read_from<T: Default>(file: &Path, read: impl FnOnce(String) -> Result<T, Str
     })
 }
 
-/// Puts `text` in `file`, and makes its directory when that is not there.
-fn write_to(file: &Path, text: Result<String, String>) {
+/// Puts `text` in `file` in one step, so that another window never reads a half of it.
+fn put_in_its_place(file: &Path, text: String) -> std::io::Result<()> {
+    let next = file.with_extension(format!("{}.new", std::process::id()));
+    let put = std::fs::write(&next, text).and_then(|()| std::fs::rename(&next, file));
+    if put.is_err() {
+        // The disk may be full: what is half written goes.
+        let _ = std::fs::remove_file(&next);
+    }
+    put
+}
+
+/// Puts `text` in `file` with `write`, and makes its directory when that is not there.
+fn write_to(
+    file: &Path,
+    text: Result<String, String>,
+    write: impl FnOnce(&Path, String) -> std::io::Result<()>,
+) {
     let written = text.and_then(|text| {
         file.parent()
             .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(file, text))
+            .and_then(|()| write(file, text))
             .map_err(|error| error.to_string())
     });
     if let Err(reason) = written {
@@ -385,7 +405,7 @@ impl HqWindow {
     /// Keeps what is in front, which it does not wait for any more.
     fn closes(&mut self) {
         if let Some(left) = self.hq.closes() {
-            self.kept.keep_in_front(&left);
+            self.kept.keep_in_front(left);
         }
     }
 
@@ -494,7 +514,7 @@ impl HqWindow {
             match effect {
                 Effect::Keep(settings) => self.kept.keep(settings),
                 Effect::KeepRecentlyOpened(recently) => self.kept.keep_recently_opened(&recently),
-                Effect::KeepInFront(left) => self.kept.keep_in_front(&left),
+                Effect::KeepInFront(left) => self.kept.keep_in_front(left),
                 Effect::Copy { text } => cx.write_to_clipboard(ClipboardItem::new_string(text)),
                 Effect::Paste => {
                     let text = cx.read_from_clipboard().and_then(|it| it.text());
@@ -1785,8 +1805,14 @@ mod tests {
         assert_eq!(kept.in_front(), LeftInFront::default());
         let text = "[[workspaces]]\nworkspace = \"platform/main\"\nat = \"changes\"\nshown = []";
         let left = LeftInFront::read(text).expect("it reads");
-        kept.keep_in_front(&left);
+        kept.keep_in_front(left.clone());
         assert_eq!(kept.in_front(), left);
+        // Another window kept that, and this one keeps its own next to it.
+        let mine = LeftInFront::read(&text.replace("main", "fix")).expect("it reads");
+        kept.keep_in_front(mine.clone());
+        assert_eq!(kept.in_front(), left.with(mine));
+        let files = std::fs::read_dir(directory.path().join("data")).expect("it is there");
+        assert_eq!(files.count(), 2, "no other file is left there");
 
         let mut settings = Settings::default();
         settings.change.file_tree = FileTree::Hidden;

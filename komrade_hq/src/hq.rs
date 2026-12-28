@@ -253,7 +253,7 @@ pub enum Effect {
     Keep(Settings),
     /// Keep the workspaces that I opened last, in the place of the ones that are kept.
     KeepRecentlyOpened(RecentlyOpened),
-    /// Keep what is in front in each workspace, in the place of what is kept.
+    /// Keep this of what is in front, [with](LeftInFront::with) what is kept of the other workspaces.
     KeepInFront(LeftInFront),
     /// Put `text` on the clipboard, in the place of what is there.
     Copy { text: String },

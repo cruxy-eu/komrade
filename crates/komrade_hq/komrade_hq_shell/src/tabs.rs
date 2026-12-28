@@ -10,13 +10,25 @@ use komrade_control_api::StreamMessage;
 use komrade_kernel::{SessionId, WorkspaceAddress};
 use komrade_workspaces_api::LaidOut;
 
-use crate::layout::{ComesTo, Edit, InFront, Kept, Laid, LayoutMessage, LayoutRequest, Starting};
+use crate::layout::{
+    ComesTo, Edit, InFront, Kept, Laid, LayoutMessage, LayoutRequest, Starting, ended_between,
+};
 use crate::names::RowId;
 use crate::panes::{
     LandsAt, LineId, LineView, Names, PaneId, PanePlace, Panes, Place, Pointer, Room, Share,
     TabPlace, Way,
 };
 use crate::shell::SelectedBy;
+
+impl OpenWorkspace {
+    /// Whether it has what `tab` shows. A session that is `ending` it has no more.
+    fn has(&self, tab: &Tab, ending: &BTreeSet<SessionId>) -> bool {
+        match tab {
+            Tab::Session(id) => !ending.contains(id) && self.sessions.iter().any(|it| it.id == *id),
+            Tab::Changes => self.has_changes,
+        }
+    }
+}
 
 /// What a tab shows.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -288,12 +300,15 @@ pub(crate) enum KeysGo {
     ToTheList,
 }
 
-/// The session that I started and that comes to the front with the keys once its workspace has it.
+/// What comes to the front with the keys as soon as it can.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Coming {
-    /// The daemon did not answer yet.
+    /// A session that I started, and the daemon did not answer yet.
     Asked(StartId),
+    /// The same, which comes once the open workspace has it.
     Started(SessionId),
+    /// The tab that I went to before the daemon said how those of the workspace at `row` are laid out.
+    Chosen { row: RowId, tab: Tab },
 }
 
 /// What is in sight: the row of the open workspace, the tab that each pane shows, and the one I am at.
@@ -314,6 +329,8 @@ pub(crate) struct AllTabs {
     sessions_at: BTreeMap<SessionId, RowId>,
     /// The sessions that I chose to end, which have no tab. One that ended stays here: no other session has its ID.
     ending: BTreeSet<SessionId>,
+    /// Those of them of which the daemon says that they ended, whoever ended them. The rows may have them still.
+    ended: BTreeSet<SessionId>,
     /// None once I did something else: what I went to stays in front.
     coming: Option<Coming>,
     last_start: StartId,
@@ -339,6 +356,7 @@ impl Default for AllTabs {
             room: Room::UNTIL_TOLD,
             sessions_at: BTreeMap::new(),
             ending: BTreeSet::new(),
+            ended: BTreeSet::new(),
             coming: None,
             last_start: StartId::default(),
             dragged: None,
@@ -366,6 +384,8 @@ impl AllTabs {
             if let Some(laid) = self.shown_mut() {
                 laid.let_go_of_the_line();
             }
+            self.coming
+                .take_if(|coming| matches!(coming, Coming::Chosen { .. }));
         }
         self.open = open;
         let were_at = std::mem::replace(&mut self.sessions_at, sessions_at);
@@ -373,13 +393,8 @@ impl AllTabs {
             .into_keys()
             .filter(|id| !self.sessions_at.contains_key(id));
         let mut events: Vec<TabsEvent> = left.map(TabsEvent::SessionLeft).collect();
-        // A worktree that I adopt is a workspace from then on, whose layout the daemon keeps.
-        let is_opened = |open: &OpenWorkspace| {
-            let laid = self.of.get(&open.row);
-            laid.is_some_and(|laid| laid.address() == open.address.as_ref())
-        };
         if let Some(open) = &self.open
-            && !is_opened(open)
+            && !self.of.contains_key(&open.row)
         {
             let has_changes_alone =
                 open.kind == WorkspaceKind::PullRequestAlone && open.has_changes;
@@ -390,7 +405,9 @@ impl AllTabs {
             self.of.insert(open.row.clone(), laid);
         }
         self.follow_the_sessions();
+        let asked = self.follow_the_address();
         self.draw_every_one(&mut events);
+        events.extend(asked);
         let keys = self.show_what_comes(before, &mut events);
         (events, keys)
     }
@@ -409,11 +426,23 @@ impl AllTabs {
     pub fn hear(&mut self, message: LayoutMessage) -> (Vec<TabsEvent>, KeysGo) {
         match message {
             StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
-                self.of.values_mut().for_each(Laid::heard_anew);
+                let (list, run, revision) = (snapshot.state, snapshot.run, snapshot.revision);
+                let mut ended = match &self.kept {
+                    Kept::Daemon {
+                        list: before,
+                        run: run_before,
+                        ..
+                    } if *run_before == run => ended_between(before, &list),
+                    _ => BTreeSet::new(),
+                };
+                for laid in self.of.values_mut() {
+                    ended.extend(laid.heard_anew(&list, run, revision));
+                }
+                self.they_ended(ended);
                 self.kept = Kept::Daemon {
-                    list: snapshot.state,
-                    run: snapshot.run,
-                    revision: snapshot.revision,
+                    list,
+                    run,
+                    revision,
                 };
             }
             StreamMessage::Change(change) => {
@@ -427,7 +456,10 @@ impl AllTabs {
                 for laid in self.of.values_mut() {
                     laid.heard(change.revision);
                 }
+                let before = list.clone();
                 list.apply(change.change);
+                let ended = ended_between(&before, list);
+                self.they_ended(ended);
             }
         }
         self.draw_what_changed()
@@ -448,24 +480,51 @@ impl AllTabs {
         workspace: &WorkspaceAddress,
         answer: Option<LaidOut>,
     ) -> (Vec<TabsEvent>, KeysGo) {
-        let mut asked = Vec::new();
+        let (mut asked, mut ended) = (Vec::new(), BTreeSet::new());
         for laid in self
             .of
             .values_mut()
             .filter(|it| it.address() == Some(workspace))
         {
+            if let Some(answer) = &answer {
+                ended.extend(laid.ended_by(answer, &self.kept));
+            }
             let next = laid.answered(answer.clone(), &self.kept, &mut self.names);
             asked.extend(next.map(TabsEvent::LayoutAsked));
         }
+        self.they_ended(ended);
         let (mut events, keys) = self.draw_what_changed();
         events.extend(asked);
         (events, keys)
     }
 
+    fn they_ended(&mut self, sessions: BTreeSet<SessionId>) {
+        self.ending.extend(sessions.iter().cloned());
+        self.ended.extend(sessions);
+    }
+
+    /// The open workspace has the address that it is said to have: a worktree that I adopt is a workspace from then on,
+    /// whose layout the daemon keeps. Until that said one, it stays drawn as it is. Returns what to ask of the daemon.
+    fn follow_the_address(&mut self) -> Option<TabsEvent> {
+        let open = self.open.as_ref()?;
+        let laid = self.of.get_mut(&open.row)?;
+        let is_adopted = laid.address().is_none() && open.address.is_some();
+        if laid.address() == open.address.as_ref() || (is_adopted && self.kept == Kept::Loading) {
+            return None;
+        }
+        let ending = &self.ending;
+        let is_there = |tab: &Tab| open.has(tab, ending);
+        let address = open.address.clone();
+        let asked = laid.moves_to(address, is_there, &self.kept, &mut self.names);
+        asked.map(TabsEvent::LayoutAsked)
+    }
+
     fn draw_what_changed(&mut self) -> (Vec<TabsEvent>, KeysGo) {
         let before = self.in_sight();
+        let asked = self.follow_the_address();
         let mut events = Vec::new();
         self.draw_every_one(&mut events);
+        events.extend(asked);
         let keys = self.show_what_comes(before, &mut events);
         (events, keys)
     }
@@ -540,14 +599,16 @@ impl AllTabs {
         }
     }
 
-    /// Brings the session that comes to the front when the open workspace has it. Says what is in sight when that is
+    /// Brings what comes to the front when the open workspace has it and its tabs are laid out. Says what is in sight when that is
     /// something else than `before`.
     fn show_what_comes(&mut self, before: InSight, events: &mut Vec<TabsEvent>) -> KeysGo {
         let came = match &self.coming {
             Some(Coming::Started(session)) => Some(Tab::Session(session.clone())),
+            Some(Coming::Chosen { tab, .. }) => Some(tab.clone()),
             Some(Coming::Asked(_)) | None => None,
         };
-        if let Some(tab) = came.filter(|tab| self.is_there(tab)) {
+        let came = came.filter(|tab| self.is_there(tab) && !self.is_loading());
+        if let Some(tab) = came {
             self.coming = None;
             self.go_to(tab, events);
             self.say_what_is_in_sight(before, SelectedBy::Me, events);
@@ -645,7 +706,9 @@ impl AllTabs {
 
     /// `session` did not end: it has its tab again, where it was.
     pub fn did_not_end(&mut self, session: &SessionId) -> (Vec<TabsEvent>, KeysGo) {
-        self.ending.remove(session);
+        if !self.ended.contains(session) {
+            self.ending.remove(session);
+        }
         self.draw_what_changed()
     }
 
@@ -718,12 +781,8 @@ impl AllTabs {
     }
 
     fn is_there(&self, tab: &Tab) -> bool {
-        self.open.as_ref().is_some_and(|open| match tab {
-            Tab::Session(id) => {
-                !self.ending.contains(id) && open.sessions.iter().any(|it| it.id == *id)
-            }
-            Tab::Changes => open.has_changes,
-        })
+        let open = self.open.as_ref();
+        open.is_some_and(|open| open.has(tab, &self.ending))
     }
 
     pub fn run(&mut self, command: TabCommand) -> (Vec<TabsEvent>, KeysGo) {
@@ -733,6 +792,13 @@ impl AllTabs {
             TabCommand::GoToTheList | TabCommand::OpenInMyTerminal
         );
         if self.is_loading() && !needs_no_tab {
+            // I come to it once its place is known.
+            if let (TabCommand::GoTo(tab), Some(open)) = (command, &self.open)
+                && self.is_there(&tab)
+            {
+                let row = open.row.clone();
+                self.coming = Some(Coming::Chosen { row, tab });
+            }
             return nothing;
         }
         let starts = match command {

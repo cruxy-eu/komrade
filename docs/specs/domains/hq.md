@@ -389,10 +389,15 @@ The main area is the open workspace, as tabs.
   *Assumed*: after 0.3 seconds the main area says "Loading the tabs…", and until then it is empty.
   A daemon that keeps no layouts is no reason to wait: HQ then lays the tabs out itself, and nothing is kept.
   The same holds for a pull request with no workspace and for a free session, which no daemon keeps a layout of.
+  A session or Changes that I go to in that moment, or a session that I started, comes to the front once the tabs are there.
+- **A worktree that is adopted while I am in it keeps the tab in front, and the keys stay there.**
+  From then on the daemon keeps its layout.
+  The panes that I made in it before and the tabs that I closed are not kept: each session has a tab again, in one pane.
 - **Each HQ remembers what I left in front**: in each workspace the tab that each pane showed, and the pane I was in.
   That is of this HQ alone, and no daemon hears of it.
   A tab that is gone is passed over, and then the first one of its pane is in front.
   *Assumed*: it is written once I stayed there for 2 seconds and when the window closes, for the 100 workspaces that I was in last.
+  Two HQs share the file, and each writes only what it left in front itself.
   Which workspace was open does not come back.
 - **A workspace that is opened for the first time has a tab for each of its sessions.**
   Changes has none until I ask for it.
