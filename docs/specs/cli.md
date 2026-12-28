@@ -199,6 +199,7 @@ The [skill](architecture/agents.md#the-skill) teaches an agent these.
 
 - **`--wait` waits as long as it takes, or as long as `--timeout` says**, such as `90s` or `5m`.
   It goes on while the daemon starts again, and says once that it gives no answer.
+  So it does while the mail cannot be read now, and it says once on standard error what is not known.
 - **A command that is stopped while it waits took no mail.**
 - **The exit code is 3 when the time was over first**, 1 when something failed, and 0 when the mail is there.
   A question stays open then, and its answer comes with the next `check`.

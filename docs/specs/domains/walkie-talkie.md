@@ -317,6 +317,10 @@ A command can [wait](../cli.md#the-walkie-talkie) for mail, or for the answer to
   The other mail stays unread, and how much there is of it is said.
   An answer that another command of the same session took meanwhile is handed over all the same.
 - **Mail that cannot be read ends a wait too**, because it is there, and more waiting does not mend it.
+  Mail that cannot be read now, or addresses that are not known now, end none: the daemon is asked again.
+- **A read that failed is never said to be no mail.**
+  A command says that it is not known whether mail came.
+- **What a wait does not hear of is said before it**: that the mail of the workspace is not known now, or waits for a main session.
 
 ### The text around a message
 

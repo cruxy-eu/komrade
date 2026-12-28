@@ -768,6 +768,8 @@ Delivers:
   Built: a mailbox and a message name their holder by the ID of the session, so the next session with that name has nothing of it.
 - **Requests wait in one queue**, that of the core, and an answer finds whoever waits by its ticket.
   Built. A wait is none of them: it looks, and looks again when something arrived.
+- **Whoever waits is woken by the holder of what arrived**, before many agents wait at once.
+  Until then every message wakes everybody who waits, and each of them has the addresses worked out again.
 - **The main session of a workspace is kept once I can name one** (`set-main-session`).
   Until then it is worked out, so an older session that runs its first agent takes over the mail of the workspace.
 
