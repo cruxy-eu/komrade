@@ -1,90 +1,155 @@
 //! Moves the database that a daemon kept before the archive had its name, `workspace.db`, to where the archive is.
 //!
-//! A daemon of that time may still run, so the database is locked first, with the lock that turso takes on an open
-//! database. It is not opened as one: that makes a log where there is none, and the log may have been moved already.
-//! The lock goes when this process closes any other handle on the database, so nothing here reads it.
+//! It is copied first, as every archive that is brought to a later version, so where no copy can be made nothing moves.
+//!
+//! A daemon of that time may still run, so the database is locked while it is moved, with the lock that turso takes on
+//! an open database. It is not opened as one: that makes a log where there is none.
+//! The lock goes when this process closes any other handle on the database, so nothing reads it while it is locked.
 
 use std::fs::{self, File};
+use std::io::{self, ErrorKind};
 use std::path::Path;
 use std::sync::Arc;
 
 use turso::core::{self, IO, LimboError, OpenFlags, SyscallIO};
 
 use crate::OpenArchiveError;
-use crate::migration::{LOG, next_to};
+use crate::migration::{Before, LOG, next_to, sync_directory_of};
+use crate::schema::Step;
 
-/// Moves the database at `former` and its log to `database`, unless `database` is there.
-///
-/// The log is copied, and then the database is renamed, in one step of the file system. Before that step `former` is
-/// whole, also for the daemon that kept it, and after it `database` is. What a move that was cut off left is
-/// overwritten or removed.
-pub(crate) fn move_former(former: &Path, database: &Path) -> Result<(), OpenArchiveError> {
-    let former_log = next_to(former, LOG);
-    if !former.exists() {
-        if database.exists() {
-            remove_left_behind(&former_log);
-        }
-        return Ok(());
-    }
-    if database.exists() {
-        tracing::warn!(
+/// Whether the database at `former` is still to be moved to `database`: it is there, and `database` is not.
+/// What a move that was cut off after that left of `former` is removed.
+pub(crate) fn is_to_be_moved(former: &Path, database: &Path) -> bool {
+    match (former.exists(), database.exists()) {
+        (true, false) => return true,
+        (true, true) => tracing::warn!(
             former = %former.display(),
             database = %database.display(),
             "the archive is there, so the database of before it is left behind, and nothing reads it"
-        );
-        return Ok(());
+        ),
+        (false, true) => remove_log_of_before(former, database),
+        (false, false) => {}
     }
-    let not_moved = |reason: String| OpenArchiveError::NotMoved {
-        former: former.to_path_buf(),
-        database: database.to_path_buf(),
-        reason,
-    };
-    let locked = lock(former).map_err(|error| match error {
-        LimboError::LockingError(_) => OpenArchiveError::FormerInUse {
-            former: former.to_path_buf(),
-            database: database.to_path_buf(),
-        },
-        error => not_moved(error.to_string()),
-    })?;
-    let log = next_to(database, LOG);
-    // With no log here, one that is at `database` was moved there before the database could be.
-    let has_log = fs::metadata(&former_log).is_ok_and(|file| file.len() > 0);
-    let moved = if has_log {
-        fs::copy(&former_log, &log).and_then(|_| File::open(&log)?.sync_all())
-    } else {
-        Ok(())
-    }
-    .and_then(|()| fs::rename(former, database));
-    if let Err(error) = moved {
-        if has_log {
-            remove_left_behind(&log);
-        }
-        return Err(not_moved(error.to_string()));
-    }
-    remove_left_behind(&former_log);
+    false
+}
+
+/// Copies the database at `former` to `backups` when `steps` are going to change it, and then moves it and its log to
+/// `database`, where nothing is. It answers the archive as it is there, before this process opens it.
+///
+/// # Errors
+///
+/// [`OpenArchiveError::FormerInUse`], [`OpenArchiveError::NotMoved`], and the errors of [`Before::look`] and
+/// [`Before::keep_copy`] about `former`. Each leaves `former` as it is, and where it is.
+pub(crate) async fn copy_and_move<'a>(
+    steps: &'a [Step],
+    former: &'a Path,
+    database: &'a Path,
+    backups: &'a Path,
+) -> Result<Before<'a>, OpenArchiveError> {
+    // Copying reads the database, which would drop the lock, so it is only asked for here, and held further on.
+    drop(lock(former, database)?);
+    let mut before = Before::look(steps, former, backups).await?;
+    let locked = lock(former, database)?;
+    before.keep_copy()?;
+    move_files(former, database).map_err(|error| not_moved(former, database, error.to_string()))?;
+    let moved = before.moved_to(database);
     drop(locked);
     tracing::info!(
         former = %former.display(),
         database = %database.display(),
         "the database of before the archive was moved to it"
     );
+    Ok(moved)
+}
+
+/// The log is copied, and then the database is renamed, in one step of the file system. Before that step `former` is
+/// whole, also for the daemon that kept it, and after it `database` is. An error is one of before that step.
+fn move_files(former: &Path, database: &Path) -> io::Result<()> {
+    let log = next_to(database, LOG);
+    let moved = copy_log(&next_to(former, LOG), &log)
+        // The log is there for good before the database is, or a crash of the machine could leave it without one.
+        .and_then(|()| sync_directory_of(database))
+        .and_then(|()| fs::rename(former, database));
+    if let Err(error) = moved {
+        if let Err(error) = remove_if_there(&log) {
+            tracing::warn!(log = %log.display(), %error, "a log that belongs to no database is left behind");
+        }
+        return Err(error);
+    }
+    remove_log_of_before(former, database);
     Ok(())
 }
 
-/// Takes the lock that turso has on a database that is open, until what this answers is dropped.
-fn lock(database: &Path) -> core::Result<Arc<dyn core::File>> {
-    let path = database
-        .to_str()
-        .ok_or_else(|| LimboError::InvalidArgument("its path is not UTF-8".to_owned()))?;
-    // Without `Create`, so a file that is gone meanwhile is not made.
-    SyscallIO::new()?.open_file(path, OpenFlags::None, false)
+/// Copies the log at `from` to `to`. A log at `to` that no database has is replaced, and removed when there is none at
+/// `from`: it would be read as if it belonged to the database that comes there.
+fn copy_log(from: &Path, to: &Path) -> io::Result<()> {
+    remove_if_there(to)?;
+    if fs::metadata(from).is_ok_and(|log| log.len() > 0) {
+        fs::copy(from, to)?;
+        File::open(to)?.sync_all()?;
+    }
+    Ok(())
 }
 
-fn remove_left_behind(log: &Path) {
-    match fs::remove_file(log) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            tracing::warn!(log = %log.display(), %error, "a log that belongs to no database is left behind");
+/// Removes the log that `former` had, now that `database` is there with a copy of it, once that is sure to last.
+fn remove_log_of_before(former: &Path, database: &Path) {
+    let log = next_to(former, LOG);
+    if !log.exists() {
+        return;
+    }
+    if let Err(error) = sync_directory_of(database).and_then(|()| remove_if_there(&log)) {
+        tracing::warn!(log = %log.display(), %error, "the log of the database of before the archive is left behind");
+    }
+}
+
+fn remove_if_there(file: &Path) -> io::Result<()> {
+    match fs::remove_file(file) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+        Ok(()) | Err(_) => Ok(()),
+    }
+}
+
+/// Takes the lock that turso has on a database that is open, until what this answers is dropped.
+fn lock(former: &Path, database: &Path) -> Result<Arc<dyn core::File>, OpenArchiveError> {
+    let locked = former
+        .to_str()
+        .ok_or_else(|| LimboError::InvalidArgument("its path is not UTF-8".to_owned()))
+        // Without `Create`, so a file that is gone meanwhile is not made.
+        .and_then(|path| SyscallIO::new()?.open_file(path, OpenFlags::None, false));
+    locked.map_err(|error| {
+        if is_held(&error) {
+            return OpenArchiveError::FormerInUse {
+                former: former.to_path_buf(),
+                database: database.to_path_buf(),
+            };
         }
-        Ok(()) | Err(_) => {}
+        not_moved(former, database, error.to_string())
+    })
+}
+
+/// Whether another process has the lock. Turso says only in words what kept it from locking a file.
+fn is_held(error: &LimboError) -> bool {
+    matches!(error, LimboError::LockingError(said) if said.ends_with("File is locked by another process"))
+}
+
+fn not_moved(former: &Path, database: &Path, reason: String) -> OpenArchiveError {
+    OpenArchiveError::NotMoved {
+        former: former.to_path_buf(),
+        database: database.to_path_buf(),
+        reason,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lock_that_the_system_has_none_left_of_is_not_held_by_another() {
+        let error = LimboError::LockingError(
+            "Failed locking file 'workspace.db', No locks available (os error 77)".to_owned(),
+        );
+
+        assert!(!is_held(&error));
     }
 }

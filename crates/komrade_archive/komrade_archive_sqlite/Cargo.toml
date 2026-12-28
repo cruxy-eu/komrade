@@ -19,6 +19,7 @@ komrade_kernel.workspace = true
 komrade_review.workspace = true
 komrade_archive.workspace = true
 komrade_workspaces.workspace = true
+rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

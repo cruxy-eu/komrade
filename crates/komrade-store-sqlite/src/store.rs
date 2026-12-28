@@ -8,7 +8,7 @@
 //! `busy_timeout` so a second writer WAITS for the lock instead of returning
 //! `SQLITE_BUSY` — no application-level lock or retry loop is required.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use turso::{Builder, Connection, Database};
@@ -39,6 +39,10 @@ pub enum StoreError {
     /// The database rejected an operation (open, connect, migrate).
     #[error("database error: {0}")]
     Database(String),
+
+    /// Another process has the database open, and one at a time can.
+    #[error("another process has `{}` open", database.display())]
+    InUse { database: PathBuf },
 }
 
 /// A shared handle to komrade's embedded database.
@@ -71,8 +75,17 @@ impl SqliteStore {
             .as_ref()
             .to_str()
             .ok_or_else(|| StoreError::Database("database path is not valid UTF-8".into()))?;
-        let db = Builder::new_local(path).build().await.map_err(db_err)?;
-        let conn = db.connect().map_err(db_err)?;
+        let not_opened = |err: turso::Error| match db_err(err) {
+            // Turso says only in words what kept it from locking a file.
+            StoreError::Database(said) if said.ends_with("File is locked by another process") => {
+                StoreError::InUse {
+                    database: path.into(),
+                }
+            }
+            err => err,
+        };
+        let db = Builder::new_local(path).build().await.map_err(not_opened)?;
+        let conn = db.connect().map_err(not_opened)?;
         migrate(&conn).await?;
         drop(conn);
         Ok(Self { db })

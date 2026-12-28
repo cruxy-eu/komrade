@@ -319,10 +319,14 @@ They were kept in the archive of the daemon I review on, the one the app talks t
 
 ### The move from `workspace.db`
 
-- **The database is locked before it is moved.**
-  When a daemon of `v0.1.0` still runs, nothing is moved or changed, and the new daemon does not start, and says how to stop the older one.
-- **A move that was cut off is finished by the next start.**
+- **A second daemon does not start while another one runs**, one of `v0.1.0` too.
+  It stops at `komrade.db`, which every daemon opens first, before it looks at the archive, and says how to take the place of the other: `komrade daemon install` stops the service and starts this komrade as it, and ctrl-c stops a daemon that was started by hand.
+- **The database is copied before it is moved**, as [every archive of an earlier version](#the-version-of-the-archive) is.
+  Where no copy can be made, with a full disk for example, `workspace.db` stays where it is.
+- **It is locked while it is moved**, so it is safe by itself once `komrade.db` is gone.
+- **A move that was cut off is made again or finished by the next start.**
   The log next to the database is copied first, and then the database is renamed, so `workspace.db` is whole until `archive.db` is.
+  A log that is at `archive.db-wal` with no `archive.db` belongs to nothing, and is removed.
 
 ### The version of the archive
 
@@ -344,13 +348,19 @@ An archive with no version, which counts as 0, is what [`v0.1.0`](../plan.md#a0-
 
 To put a copy back:
 
-1. Stop the daemon.
-2. Remove `archive.db` and `archive.db-wal`.
-   The log has to go too, or it is read as if it belonged to the copy.
+1. Stop the daemon with `komrade daemon uninstall`, or with ctrl-c where it was started by hand.
+   Killing it is not enough: the service starts it again.
+   It is gone when `pgrep -fl "komrade daemon"` lists nothing.
+2. Move `archive.db` to `archive-later.db`, and `archive.db-wal`, when it is there, to `archive-later.db-wal`.
+   They hold everything since the copy was made, so they are not removed, and they belong together.
+   The log may not stay, or it is read as if it belonged to the copy.
 3. Copy `backups/archive-schema-<version>.db` to `archive.db`.
-4. Start a komrade of that version. A later one brings the archive up to date again.
+4. Run `komrade daemon install` of a komrade of that version, with the options that the service had.
+   It also makes the daemon start at login again, which step 1 ended.
+   A later komrade brings the archive up to date again.
 
-`v0.1.0` reads `workspace.db` instead: copy `archive-schema-0.db` there, and remove `workspace.db-wal`.
+For `v0.1.0`, which reads `workspace.db`, step 3 is another: copy `backups/archive-schema-0.db` to `workspace.db`, and remove a `workspace.db-wal` that is there.
+No `archive.db` may stay then: a later komrade that finds one never looks at `workspace.db`, and what `v0.1.0` wrote would be left out.
 
 ## Aggregates
 

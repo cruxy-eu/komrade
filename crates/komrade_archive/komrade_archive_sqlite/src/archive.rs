@@ -9,7 +9,7 @@ use komrade_workspaces::WorkspaceStores;
 
 use crate::change_marks::SqliteChangeMarksStore;
 use crate::fleet_directory::SqliteDirectoryStore;
-use crate::former::move_former;
+use crate::former;
 use crate::known_pull_requests::SqliteKnownPullRequestsStore;
 use crate::migration::Before;
 use crate::schema;
@@ -43,10 +43,10 @@ pub enum OpenArchiveError {
         database: PathBuf,
         reason: String,
     },
-    /// The database of before the archive is there, and another process has it open. Nothing was moved or changed.
+    /// The database of before the archive is there, and another process has it open: an older daemon still runs.
+    /// Nothing was moved or changed.
     #[error(
-        "`{}` was not moved to `{}`, because an older komrade daemon still runs and has it open: stop that daemon with \
-         `komrade daemon uninstall`, or with ctrl-c where it was started by hand, and start this one again",
+        "`{}` was not moved to `{}`, because another process has it open",
         former.display(),
         database.display()
     )]
@@ -98,8 +98,8 @@ impl SqliteArchive {
     /// is one copy for each version that an archive was brought from, and none is ever removed. A step that is tried
     /// again replaces the copy of its version, but only with one that passes the integrity check of the database.
     ///
-    /// To put one back, stop the daemon, remove the database *and the `-wal` next to it*, and copy the file to where
-    /// the database was: a log that stays is read as if it belonged to the copy.
+    /// To put one back, stop the daemon, move the database away *with the `-wal` next to it*, and copy the file to
+    /// where the database was: a log that stays is read as if it belonged to the copy.
     ///
     /// # Errors
     ///
@@ -108,7 +108,8 @@ impl SqliteArchive {
     pub async fn open(database: impl AsRef<Path>) -> Result<Self, OpenArchiveError> {
         let database = database.as_ref();
         make_directory(database)?;
-        Self::open_made(database, &database.with_file_name("backups")).await
+        let backups = database.with_file_name("backups");
+        Self::open_looked_at(Before::look(schema::STEPS, database, &backups).await?).await
     }
 
     /// Opens the archive at `database` as [`open`](Self::open) does, with its copies in `backups`, after moving the
@@ -116,8 +117,9 @@ impl SqliteArchive {
     /// the files next to it.
     ///
     /// It moves the database once: when `former` is there and `database` is not.
+    /// It is copied to `backups` first, so where no copy can be made, nothing is moved.
     /// It is locked while it is moved, and the database file itself is moved last: until then `former` is whole, and a
-    /// move that was cut off is finished by the next opening.
+    /// move that was cut off is made again or finished by the next opening.
     ///
     /// # Errors
     ///
@@ -130,15 +132,17 @@ impl SqliteArchive {
     ) -> Result<Self, OpenArchiveError> {
         let database = database.as_ref();
         make_directory(database)?;
-        move_former(former.as_ref(), database)?;
-        Self::open_made(database, backups.as_ref()).await
+        let (former, backups) = (former.as_ref(), backups.as_ref());
+        let before = if former::is_to_be_moved(former, database) {
+            former::copy_and_move(schema::STEPS, former, database, backups).await?
+        } else {
+            Before::look(schema::STEPS, database, backups).await?
+        };
+        Self::open_looked_at(before).await
     }
 
-    async fn open_made(database: &Path, backups: &Path) -> Result<Self, OpenArchiveError> {
-        let opened = Before::look(schema::STEPS, database, backups)
-            .await?
-            .open()
-            .await?;
+    async fn open_looked_at(before: Before<'_>) -> Result<Self, OpenArchiveError> {
+        let opened = before.open().await?;
         Ok(Self {
             known_pull_requests: SqliteKnownPullRequestsStore::new(opened.clone()),
             change_marks: SqliteChangeMarksStore::new(opened.clone()),

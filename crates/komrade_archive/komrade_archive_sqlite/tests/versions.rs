@@ -242,7 +242,9 @@ async fn a_copy_that_a_killed_daemon_left_half_made_is_made_again() {
     let data = Data::new();
     data.left_behind("archive.db", &V0_1_0).await;
     std::fs::create_dir(data.file("backups")).expect("made");
-    for half in ["archive.db.copying", "archive.db.copying-wal"] {
+    // It had the ID that this process has now.
+    let half = format!("archive.db.copying-{}", std::process::id());
+    for half in [format!("{half}-wal"), half] {
         std::fs::write(data.file("backups").join(half), "half a copy").expect("written");
     }
 
@@ -250,6 +252,47 @@ async fn a_copy_that_a_killed_daemon_left_half_made_is_made_again() {
 
     assert_holds_what_v0_1_0_wrote(&archive).await;
     assert_eq!(data.copies(), [data.file("backups/archive-schema-0.db")]);
+}
+
+#[tokio::test]
+async fn a_database_of_before_that_cannot_be_copied_is_not_moved() {
+    let data = Data::new();
+    data.left_behind("workspace.db", &V0_1_0).await;
+    std::fs::write(data.file("backups"), "a file where the copies would be").expect("written");
+    let before = data.files();
+
+    let refused = data.open().await.err().expect("it is not opened");
+
+    assert!(
+        matches!(&refused, OpenArchiveError::NotCopied { database, .. } if *database == data.file("workspace.db")),
+        "{refused:?}"
+    );
+    assert_eq!(data.files(), before);
+}
+
+#[tokio::test]
+async fn a_file_that_is_no_database_is_unusable_whatever_is_next_to_it() {
+    let text = "this is a text file, and no database\n";
+    let (short, long, with_a_log) = (Data::new(), Data::new(), Data::new());
+    with_a_log.left_behind("archive.db", &V0_1_0).await;
+    std::fs::write(with_a_log.file("archive.db-wal"), "and no log").expect("written");
+    std::fs::write(short.file("archive.db"), text).expect("written");
+    for data in [&long, &with_a_log] {
+        std::fs::write(data.file("archive.db"), text.repeat(200)).expect("written");
+    }
+
+    for data in [short, long, with_a_log] {
+        let before = data.files();
+
+        let refused = data.open().await.err().expect("it is not opened");
+
+        assert!(
+            matches!(&refused, OpenArchiveError::Unusable { .. }),
+            "{refused:?}"
+        );
+        assert_eq!(data.files(), before);
+        assert_eq!(data.copies(), Vec::<PathBuf>::new());
+    }
 }
 
 /// The variable that tells [`another_daemon`] which database to hold.
@@ -337,10 +380,6 @@ async fn a_database_that_an_older_daemon_has_open_is_not_moved() {
         matches!(&refused, OpenArchiveError::FormerInUse { .. }),
         "{refused:?}"
     );
-    assert!(
-        refused.to_string().contains("komrade daemon uninstall"),
-        "{refused}"
-    );
     assert_eq!(after, before);
     assert_eq!(copies, Vec::<PathBuf>::new());
     assert_holds_what_v0_1_0_wrote(&archive).await;
@@ -358,6 +397,20 @@ async fn a_move_that_was_cut_off_with_half_the_log_copied_is_made_again() {
     let archive = data.open().await.expect("the archive opens");
 
     assert_holds_what_v0_1_0_wrote(&archive).await;
+    assert!(!data.file("workspace.db").exists());
+}
+
+#[tokio::test]
+async fn a_log_that_no_archive_has_is_not_read_into_the_database_that_is_moved_there() {
+    let data = Data::new();
+    data.left_behind("archive.db", &V0_1_0).await;
+    std::fs::remove_file(data.file("archive.db")).expect("removed");
+    drop(connect(&data.file("workspace.db")).await);
+
+    let archive = data.open().await.expect("the archive opens");
+
+    let known = archive.known_pull_requests().load().await.expect("loaded");
+    assert!(known.is_empty(), "{known:?}");
     assert!(!data.file("workspace.db").exists());
 }
 
