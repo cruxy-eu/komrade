@@ -1016,6 +1016,21 @@ These come with what they are about, and are not on the main screen yet:
 | `M` | Write a message |
 | `G` `W` | Go from a place to the workspace it is about |
 
+### The menu bar
+
+The app has two menus in the menu bar of macOS.
+
+| Menu | Has |
+|---|---|
+| Its own | The services of macOS, "Hide komrade HQ" `⌘H`, "Hide Others" `⌥⌘H`, "Show All" and "Quit komrade HQ" `⌘Q` |
+| View | "Refresh" `⌘R` and "Display options", and what macOS adds, such as full screen |
+
+- **`⌘Q` quits at once and asks nothing.**
+  [It ends no session](#terminal-panes), and what each workspace had in front is kept first.
+- **A menu takes no key from the window**: macOS offers it a key only when the window did nothing with it.
+  So `⌘W`, `⌘C`, `⌘V` and every key in a session do what they did.
+- *Assumed*: **"Refresh" and "Display options" are grey while something is open over the window**, such as the palette or a dialog, and "Refresh" also while [review does not answer](#connection).
+
 ## Undo and redo
 
 `⌘Z` takes back the last thing I set in this window, and `⇧⌘Z` sets it again.

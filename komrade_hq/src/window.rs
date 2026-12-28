@@ -32,6 +32,7 @@ use komrade_review_client::Timestamp;
 use crate::follow::{Arrived, Effects};
 use crate::fronts::LeftInFront;
 use crate::hq::{Command, Effect, Hq, Input, Pressed, fixtures, repeats_when_held};
+use crate::menu_bar;
 use crate::native_key;
 use crate::parts::{self, Beside, PalettePane, RowOfTabs};
 use crate::recent::RecentlyOpened;
@@ -1007,6 +1008,16 @@ impl Render for HqWindow {
             .line_height(relative(1.45))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
+            .map(|it| {
+                let items = menu_bar::of_the_shell().into_iter();
+                let offered = items.filter(|(_, command)| self.hq.offers_in_a_menu(command));
+                offered.fold(it, |it, (item, command)| {
+                    let run = Rc::clone(&run_in_the_shell);
+                    it.on_boxed_action(&*item, move |_, window, cx| {
+                        run(command.clone(), window, cx);
+                    })
+                })
+            })
             .child(parts::follow_the_mouse(
                 &self.hand,
                 sides.list,
@@ -1186,6 +1197,40 @@ mod tests {
         cx.simulate_keystrokes("j");
         let after = cx.update(|_, cx| list(hq.read(cx)));
         assert_ne!(before, after, "a key is a command again");
+    }
+
+    #[gpui::test]
+    fn a_menu_runs_a_command_of_the_shell_and_is_grey_while_something_is_open(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = window(cx);
+        cx.update(|_, cx| menu_bar::install(cx));
+        let offered = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                [
+                    window.is_action_available(&menu_bar::Refresh, cx),
+                    window.is_action_available(&menu_bar::DisplayOptions, cx),
+                ]
+            })
+        };
+        assert_eq!(offered(&mut cx), [true, true]);
+
+        cx.dispatch_action(menu_bar::DisplayOptions);
+        cx.update(|_, cx| {
+            let palette = hq.read(cx).hq.view().palette.expect("it is open");
+            assert_eq!(palette.page, Page::DISPLAY_OPTIONS);
+        });
+        assert_eq!(offered(&mut cx), [false, false]);
+
+        cx.simulate_keystrokes("escape");
+        assert_eq!(offered(&mut cx), [true, true]);
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                hq.arrive(Input::StreamEnded, Utc::now(), window, cx);
+            });
+        });
+        assert_eq!(offered(&mut cx), [false, true], "nobody can be asked");
     }
 
     #[gpui::test]

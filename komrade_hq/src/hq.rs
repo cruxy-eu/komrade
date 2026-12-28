@@ -1283,6 +1283,11 @@ impl Hq {
         Pressed::Nothing
     }
 
+    /// Whether a menu of macOS may run `command` now.
+    pub fn offers_in_a_menu(&self, command: &ShellCommand) -> bool {
+        self.shell.offers_in_a_menu(command)
+    }
+
     /// When the app has to be told that [time passed](Input::TimePassed), if it has to.
     pub fn wakes_at(&self) -> Option<Timestamp> {
         let wakes = [
