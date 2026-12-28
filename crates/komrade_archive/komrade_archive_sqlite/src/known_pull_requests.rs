@@ -8,12 +8,6 @@ use turso::{Database, Row};
 
 use crate::kept;
 
-/// The table of this store: the document of each root, under the host of its forge.
-pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS review_known_pull_requests (
-    host TEXT PRIMARY KEY,
-    root TEXT NOT NULL
-)";
-
 /// [`KnownPullRequestsStore`] in the database of the archive: what each forge last said, one row for each forge.
 ///
 /// A root is one row, so a save replaces it whole in one statement.

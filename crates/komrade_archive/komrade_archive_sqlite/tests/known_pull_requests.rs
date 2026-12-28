@@ -236,7 +236,10 @@ async fn a_file_that_is_no_database_is_not_opened_as_an_archive() {
 
     let opened = SqliteArchive::open(&database).await;
 
-    assert!(opened.is_err());
+    assert!(matches!(
+        opened.err(),
+        Some(OpenArchiveError::Unusable { .. })
+    ));
     assert_eq!(
         std::fs::read_to_string(&database).expect("the file is still there"),
         not_a_database
@@ -258,7 +261,7 @@ async fn the_database_of_before_the_archive_is_moved_to_it_once() {
             .expect("the root is saved");
     }
 
-    let moved = SqliteArchive::open_moving(&database, &former)
+    let moved = SqliteArchive::open_moving(&database, &former, directory.path().join("backups"))
         .await
         .expect("the archive opens");
 
@@ -282,7 +285,7 @@ async fn an_archive_that_is_there_is_not_replaced_by_the_database_of_before_it()
             .expect("the root is saved");
     }
 
-    let opened = SqliteArchive::open_moving(&database, &former)
+    let opened = SqliteArchive::open_moving(&database, &former, directory.path().join("backups"))
         .await
         .expect("the archive opens");
 
@@ -322,27 +325,7 @@ async fn what_the_log_of_the_database_of_before_held_is_moved_with_it() {
     let former = former_with_its_log_holding(directory.path(), &said).await;
     let database = directory.path().join("archive.db");
 
-    let moved = SqliteArchive::open_moving(&database, &former)
-        .await
-        .expect("the archive opens");
-
-    assert_eq!(kept(&moved).await, [said]);
-    assert!(!former.exists());
-}
-
-#[tokio::test]
-async fn a_move_that_was_cut_off_is_finished_by_the_next_opening() {
-    let directory = tempfile::tempdir().expect("a temporary directory");
-    let said = delivered(FORGE, vec![pull_request(FORGE, 1)]);
-    let former = former_with_its_log_holding(directory.path(), &said).await;
-    let database = directory.path().join("archive.db");
-    std::fs::rename(
-        format!("{}-wal", former.display()),
-        format!("{}-wal", database.display()),
-    )
-    .expect("the log alone is moved");
-
-    let moved = SqliteArchive::open_moving(&database, &former)
+    let moved = SqliteArchive::open_moving(&database, &former, directory.path().join("backups"))
         .await
         .expect("the archive opens");
 

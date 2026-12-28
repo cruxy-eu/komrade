@@ -16,23 +16,29 @@
 //! An implementation returns only the errors of its contract, and no error here names the database behind it:
 //! what the database said travels below the error, as its cause.
 //!
+//! The archive has a version, and `schema` holds the steps from each to the next. An archive of an earlier version is
+//! copied, and then brought to the version of this build; one of a later version is refused and left as it is.
+//!
 //! It does not build on `komrade-store-sqlite`, the factory's database of issues and counters:
 //! the two stand side by side, and neither depends on the other.
 //!
 //! # IO
 //!
-//! This crate is part of the IO edge: it reads and writes one database file.
+//! This crate is part of the IO edge: it reads and writes one database file, and the copies of it.
 //! What a root is as a document, and how one is read back, is sans-IO code, in `kept`, `kept_marks`,
-//! `kept_directory` and `kept_workspace`.
+//! `kept_directory` and `kept_workspace`, and which tables each version has is in `schema`.
 
 mod archive;
 mod change_marks;
 mod fleet_directory;
+mod former;
 mod kept;
 mod kept_directory;
 mod kept_marks;
 mod kept_workspace;
 mod known_pull_requests;
+mod migration;
+mod schema;
 mod workspaces;
 
 pub use archive::{OpenArchiveError, SqliteArchive};

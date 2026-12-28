@@ -1,9 +1,9 @@
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use clap::Args;
-use komrade_archive_sqlite::SqliteArchive;
+use komrade_archive_sqlite::{OpenArchiveError, SqliteArchive};
 use komrade_daemon::{
     AgentDirs, ClientIn, CoreServer, MeshPairing, MeshPlace, RepoCodesFile, ServeOpts, Service,
     ServiceKind,
@@ -13,6 +13,7 @@ use komrade_events::MemoryBus;
 use komrade_machine::prelude::*;
 use komrade_machine::{Client, ConfigResolver, DefaultContext};
 use komrade_net::{Identity, Machines, Mesh, MeshOpts};
+use komrade_store_sqlite::{SqliteStore, StoreError};
 use komrade_workspaces_git::GitCheckouts;
 
 use crate::cmd::CmdError;
@@ -158,9 +159,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     let branch_config = config.branch.clone();
     let client = Client::from_config(config, &dirs)
         .or_raise(|| CmdError::failed("Failed to create client"))?;
-    let store = komrade_store_sqlite::SqliteStore::open(dirs.database())
-        .await
-        .or_raise(|| CmdError::failed("Failed to open the store"))?;
+    let store = open_store(&dirs.database()).await?;
     // The repository's agents override the user's.
     let mut agent_dirs = vec![dirs.agents()];
     if let Ok(root) = client
@@ -205,10 +204,12 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         .or_raise(|| CmdError::failed("The daemon cannot listen"))?;
     // An archive that cannot be opened is an error: the daemon does not run with nowhere to keep what it must not
     // lose.
-    let archive =
-        SqliteArchive::open_moving(dirs.archive_database(), dirs.former_workspace_database())
-            .await
-            .or_raise(|| CmdError::failed("The archive cannot be opened"))?;
+    let archive = open_archive(
+        &dirs.archive_database(),
+        &dirs.former_workspace_database(),
+        &dirs.archive_backups(),
+    )
+    .await?;
     let fleet = FleetParts::new(
         archive.clone(),
         MeshPairing::new(mesh.clone()),
@@ -259,6 +260,34 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     served.or_raise(|| CmdError::failed("Server failed"))
 }
 
+/// Opens the database that every daemon opens first, so a second daemon stops here.
+async fn open_store(database: &Path) -> Result<SqliteStore, CmdError> {
+    match SqliteStore::open(database).await {
+        Err(StoreError::InUse { database }) => bail!(another_daemon_has(&database)),
+        opened => opened.or_raise(|| CmdError::failed("Failed to open the store")),
+    }
+}
+
+async fn open_archive(
+    database: &Path,
+    former: &Path,
+    backups: &Path,
+) -> Result<SqliteArchive, CmdError> {
+    match SqliteArchive::open_moving(database, former, backups).await {
+        Err(OpenArchiveError::FormerInUse { former, .. }) => bail!(another_daemon_has(&former)),
+        opened => opened.or_raise(|| CmdError::failed("The archive cannot be opened")),
+    }
+}
+
+fn another_daemon_has(database: &Path) -> CmdError {
+    CmdError::failed(format!(
+        "Another komrade daemon still runs, and has `{}` open. If it runs as a service, `komrade daemon install`, \
+         with the options it had, stops it and starts this komrade in its place. If it was started by hand, stop it with ctrl-c and start this one \
+         again.",
+        database.display()
+    ))
+}
+
 /// The client for a repository, with its own configuration over the user's.
 fn client_in() -> ClientIn<DefaultContext> {
     Arc::new(|repository| {
@@ -286,7 +315,65 @@ async fn stopped() {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{BufRead, BufReader, Read};
+    use std::process::{Child, Command, Stdio};
+
     use super::*;
+
+    /// The variable that tells [`another_daemon`] which database to hold.
+    const HELD: &str = "KOMRADE_TEST_DAEMON_HELD";
+
+    /// The other process of [`holding`]: it has the database open until its input ends.
+    #[tokio::test]
+    #[ignore = "another test runs it in a process of its own"]
+    async fn another_daemon() {
+        let Some(database) = std::env::var_os(HELD) else {
+            return;
+        };
+        let _store = SqliteStore::open(&database).await.unwrap();
+        println!("\nopen");
+        std::io::stdin().read_to_end(&mut Vec::new()).unwrap();
+    }
+
+    /// Another process, which has `database` open.
+    fn holding(database: &Path) -> Child {
+        let mut process = Command::new(std::env::current_exe().unwrap())
+            .args(["cmd::daemon::tests::another_daemon", "--exact"])
+            .args(["--ignored", "--nocapture"])
+            .env(HELD, database)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let said = BufReader::new(process.stdout.take().unwrap());
+        assert!(said.lines().any(|line| line.unwrap().trim() == "open"));
+        process
+    }
+
+    #[tokio::test]
+    async fn a_second_daemon_says_that_another_one_runs_and_how_to_take_its_place() {
+        let data = tempfile::tempdir().unwrap();
+        let file = |name: &str| data.path().join(name);
+        let mut others = [holding(&file("komrade.db")), holding(&file("workspace.db"))];
+
+        let store = open_store(&file("komrade.db")).await.err();
+        let archive = open_archive(&file("archive.db"), &file("workspace.db"), &file("backups"))
+            .await
+            .err();
+        for other in &mut others {
+            drop(other.stdin.take());
+            other.wait().unwrap();
+        }
+
+        for (refused, database) in [(store, "komrade.db"), (archive, "workspace.db")] {
+            let said = refused.unwrap().to_string();
+            assert!(said.contains("Another komrade daemon still runs"), "{said}");
+            assert!(said.contains(database), "{said}");
+            assert!(said.contains("komrade daemon install"), "{said}");
+            assert!(said.contains("with the options it had"), "{said}");
+        }
+        assert!(open_store(&file("komrade.db")).await.is_ok());
+    }
 
     fn args() -> DaemonArgs {
         DaemonArgs {

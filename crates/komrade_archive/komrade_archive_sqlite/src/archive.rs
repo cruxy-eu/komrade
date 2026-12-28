@@ -6,12 +6,14 @@ use komrade_archive::ArchiveContext;
 use komrade_fleet::FleetStores;
 use komrade_review::ReviewStores;
 use komrade_workspaces::WorkspaceStores;
-use turso::Builder;
 
-use crate::change_marks::{self, SqliteChangeMarksStore};
-use crate::fleet_directory::{self, SqliteDirectoryStore};
-use crate::known_pull_requests::{self, SqliteKnownPullRequestsStore};
-use crate::workspaces::{self, SqliteWorkspaceStore};
+use crate::change_marks::SqliteChangeMarksStore;
+use crate::fleet_directory::SqliteDirectoryStore;
+use crate::former;
+use crate::known_pull_requests::SqliteKnownPullRequestsStore;
+use crate::migration::Before;
+use crate::schema;
+use crate::workspaces::SqliteWorkspaceStore;
 
 /// The archive of a daemon in one SQLite database: the stores of every feature, over one file.
 ///
@@ -41,83 +43,108 @@ pub enum OpenArchiveError {
         database: PathBuf,
         reason: String,
     },
+    /// The database of before the archive is there, and another process has it open: an older daemon still runs.
+    /// Nothing was moved or changed.
+    #[error(
+        "`{}` was not moved to `{}`, because another process has it open",
+        former.display(),
+        database.display()
+    )]
+    FormerInUse { former: PathBuf, database: PathBuf },
     /// The file could not be opened as a database: it is no database, it is damaged, it cannot be read or written,
     /// or another process has it open.
     #[error("the archive `{}` could not be opened: {reason}", database.display())]
     Unusable { database: PathBuf, reason: String },
-    /// The database was opened, and the tables of the stores could not be made in it.
-    #[error("the archive `{}` could not be laid out: {reason}", database.display())]
-    NotLaidOut { database: PathBuf, reason: String },
+    /// A later komrade wrote the archive, and this one does not know its version. Nothing was written to it.
+    #[error(
+        "the archive `{}` has version {version}, and this komrade knows versions up to {known}: a newer komrade wrote \
+         it, and it is left as it is",
+        database.display()
+    )]
+    Newer {
+        database: PathBuf,
+        version: i64,
+        known: i64,
+    },
+    /// The archive has an earlier version, and no sound copy of it could be kept, so it was not changed. A copy that was
+    /// kept before is still there.
+    #[error(
+        "the archive `{}` is left as it is, because it could not be copied to `{}` before its tables change: {reason}",
+        database.display(),
+        backups.display()
+    )]
+    NotCopied {
+        database: PathBuf,
+        backups: PathBuf,
+        reason: String,
+    },
+    /// The archive could not be brought from one version to the next. It still has the version `from`, whole.
+    #[error("the archive `{}` could not be brought from version {from} to {to}: {reason}", database.display())]
+    NotMigrated {
+        database: PathBuf,
+        from: i64,
+        to: i64,
+        reason: String,
+    },
 }
 
-/// The files that SQLite keeps next to a database, by what it adds to its name: the log of what was written
-/// and is not in the database yet, and what the connections to it share.
-const NEXT_TO_A_DATABASE: [&str; 2] = ["-wal", "-tshm"];
-
 impl SqliteArchive {
-    /// Opens the archive in the database file at `database`, as `archive.db` in komrade's data directory.
+    /// Opens the archive in the database file at `database`, as `archive.db` in komrade's data directory, and keeps
+    /// its copies in the directory `backups` next to it.
     ///
-    /// A file that is not there is made, with its directory, and holds nothing.
-    /// The tables of every store are made when they are not there, so a database of an earlier build opens.
+    /// A file that is not there is made, with its directory, and holds nothing. A log that is there without its
+    /// database is moved aside first, to its name with `.without-database`, and never removed.
+    /// An archive of an earlier version is brought to the version of this build in steps, each whole or not at all.
+    /// Before that it is copied to `archive-schema-<version>.db` in `backups`: one file, which holds all of it. There
+    /// is one copy for each version that an archive was brought from, and none is ever removed. A step that is tried
+    /// again replaces the copy of its version, but only with one that passes the integrity check of the database.
+    ///
+    /// To put one back, stop the daemon, move the database away *with the `-wal` next to it*, and copy the file to
+    /// where the database was: a log that stays is read as if it belonged to the copy.
     ///
     /// # Errors
     ///
-    /// [`OpenArchiveError`] says which part failed. Nothing of the file is changed by an opening that fails.
+    /// [`OpenArchiveError`] says which part failed. The archive has the version it had, or that of the last step
+    /// that was taken whole.
     pub async fn open(database: impl AsRef<Path>) -> Result<Self, OpenArchiveError> {
         let database = database.as_ref();
         make_directory(database)?;
-        Self::open_made(database).await
+        former::set_aside_log_without_database(database)?;
+        let backups = database.with_file_name("backups");
+        Self::open_looked_at(Before::look(schema::STEPS, database, &backups).await?).await
     }
 
-    /// Opens the archive at `database` as [`open`](Self::open) does, after moving the database that a daemon kept
-    /// at `former` before the archive had its name, `workspace.db`, to `database`, with the files next to it.
+    /// Opens the archive at `database` as [`open`](Self::open) does, with its copies in `backups`, after moving the
+    /// database that a daemon kept at `former` before the archive had its name, `workspace.db`, to `database`, with
+    /// the files next to it.
     ///
     /// It moves the database once: when `former` is there and `database` is not.
-    /// The database file itself is moved last, so a move that was cut off is finished by the next opening.
+    /// It is copied to `backups` first, so where no copy can be made, nothing is moved.
+    /// It is locked while it is moved, and the database file itself is moved last: until then `former` is whole, and a
+    /// move that was cut off is made again or finished by the next opening.
     ///
     /// # Errors
     ///
-    /// [`OpenArchiveError::NotMoved`] when a file could not be moved, and the errors of [`open`](Self::open).
+    /// [`OpenArchiveError::FormerInUse`] when another process has `former` open, [`OpenArchiveError::NotMoved`] when a
+    /// file could not be moved, and the errors of [`open`](Self::open).
     pub async fn open_moving(
         database: impl AsRef<Path>,
         former: impl AsRef<Path>,
+        backups: impl AsRef<Path>,
     ) -> Result<Self, OpenArchiveError> {
         let database = database.as_ref();
         make_directory(database)?;
-        move_former(former.as_ref(), database)?;
-        Self::open_made(database).await
+        let (former, backups) = (former.as_ref(), backups.as_ref());
+        let before = if former::is_to_be_moved(former, database)? {
+            former::copy_and_move(schema::STEPS, former, database, backups).await?
+        } else {
+            Before::look(schema::STEPS, database, backups).await?
+        };
+        Self::open_looked_at(before).await
     }
 
-    async fn open_made(database: &Path) -> Result<Self, OpenArchiveError> {
-        let unusable = |reason: String| OpenArchiveError::Unusable {
-            database: database.to_path_buf(),
-            reason,
-        };
-        let path = database
-            .to_str()
-            .ok_or_else(|| unusable("its path is not UTF-8".into()))?;
-        let opened = Builder::new_local(path)
-            .build()
-            .await
-            .map_err(|error| unusable(error.to_string()))?;
-        let connection = opened
-            .connect()
-            .map_err(|error| unusable(error.to_string()))?;
-        for schema in [
-            known_pull_requests::SCHEMA,
-            change_marks::SCHEMA,
-            fleet_directory::SCHEMA,
-            workspaces::SCHEMA,
-            workspaces::FORGOTTEN_SCHEMA,
-        ] {
-            connection
-                .execute(schema, ())
-                .await
-                .map_err(|error| OpenArchiveError::NotLaidOut {
-                    database: database.to_path_buf(),
-                    reason: error.to_string(),
-                })?;
-        }
+    async fn open_looked_at(before: Before<'_>) -> Result<Self, OpenArchiveError> {
+        let opened = before.open().await?;
         Ok(Self {
             known_pull_requests: SqliteKnownPullRequestsStore::new(opened.clone()),
             change_marks: SqliteChangeMarksStore::new(opened.clone()),
@@ -135,44 +162,6 @@ fn make_directory(database: &Path) -> Result<(), OpenArchiveError> {
         database: database.to_path_buf(),
         reason: error.to_string(),
     })
-}
-
-/// Moves the database at `former` and the files next to it to `database`, unless `database` is there.
-fn move_former(former: &Path, database: &Path) -> Result<(), OpenArchiveError> {
-    if !former.exists() {
-        return Ok(());
-    }
-    if database.exists() {
-        tracing::warn!(
-            former = %former.display(),
-            database = %database.display(),
-            "the archive is there, so the database of before it is left behind, and nothing reads it"
-        );
-        return Ok(());
-    }
-    let next_to = |path: &Path, suffix: &str| {
-        let mut name = path.as_os_str().to_owned();
-        name.push(suffix);
-        PathBuf::from(name)
-    };
-    let moves = NEXT_TO_A_DATABASE
-        .iter()
-        .map(|suffix| (next_to(former, suffix), next_to(database, suffix)))
-        .filter(|(from, _)| from.exists())
-        .chain([(former.to_path_buf(), database.to_path_buf())]);
-    for (from, to) in moves {
-        std::fs::rename(&from, &to).map_err(|error| OpenArchiveError::NotMoved {
-            former: from.clone(),
-            database: to.clone(),
-            reason: error.to_string(),
-        })?;
-    }
-    tracing::info!(
-        former = %former.display(),
-        database = %database.display(),
-        "the database of before the archive was moved to it"
-    );
-    Ok(())
 }
 
 impl ReviewStores for SqliteArchive {

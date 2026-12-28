@@ -6200,6 +6200,7 @@ dependencies = [
  "komrade_review",
  "komrade_workspaces",
  "komrade_workspaces_conformance",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "tempfile",

@@ -6,14 +6,6 @@ use turso::{Database, Row};
 
 use crate::kept_marks;
 
-/// The table of this store: the document of each root, under the repository and the branch of its change.
-pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS review_change_marks (
-    repository TEXT NOT NULL,
-    branch TEXT NOT NULL,
-    root TEXT NOT NULL,
-    PRIMARY KEY (repository, branch)
-)";
-
 /// [`ChangeMarksStore`] in the database of the archive: the marks of each change, one row for each change.
 ///
 /// A root is one row, so a save replaces it whole in one statement.

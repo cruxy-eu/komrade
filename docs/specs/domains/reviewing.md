@@ -317,6 +317,62 @@ They were kept in the archive of the daemon I review on, the one the app talks t
 - **An agent on another machine hears of a review as a message of the Walkie Talkie**, which is handed over until it has arrived.
 - **Nothing copies an archive between machines.**
 
+### The move from `workspace.db`
+
+- **A second daemon does not start while another one runs**, one of `v0.1.0` too.
+  It stops at `komrade.db`, which every daemon opens first, before it looks at the archive, and says how to take the place of the other: `komrade daemon install`, with the options it had, stops the service and starts this komrade as it, and ctrl-c stops a daemon that was started by hand.
+- **The database is copied before it is moved**, as [every archive of an earlier version](#the-version-of-the-archive) is.
+  Where no copy can be made, with a full disk for example, `workspace.db` stays where it is.
+- **It is locked while it is moved**, so it is safe by itself once `komrade.db` is gone.
+- **A move that was cut off is made again or finished by the next start.**
+  The log next to the database is copied first, and then the database is renamed, so `workspace.db` is whole until `archive.db` is.
+- **A log without its database is set aside, and never removed or joined to another one.**
+  A log at `archive.db-wal` with no `archive.db` may be the last of what I had, and nothing says which database it belongs to.
+  The daemon moves it to `archive.db-wal.without-database`, warns with that name, and starts.
+  It removes such a log only when it is the same, byte for byte, as the one next to `workspace.db`, which is what a cut-off move leaves.
+- **A file that cannot be looked at is not one that is not there.**
+  When `archive.db` or `workspace.db`, or the log of one, is a link that leads nowhere, as to a disk that is not mounted, the daemon does not start, and changes nothing.
+
+A log that was set aside is put back only next to the very database that it was written for, as that was when they were parted: then I stop the daemon, move what is at `archive.db` and `archive.db-wal` away together, copy the database to `archive.db` and its log to `archive.db-wal`, and start the daemon.
+It is not put next to any other database, nor next to one that a daemon has opened since: its pages would be written over those that are there, and break it.
+When I do not know which database it belongs to, it stays aside.
+
+### The version of the archive
+
+`archive.db` says which version its tables have, in the `user_version` of SQLite.
+An archive with no version, which counts as 0, is what [`v0.1.0`](../plan.md#a0-releases) wrote, or a build before versions.
+
+- **A daemon brings an earlier archive up to date in steps, one for each version.**
+  A step is one transaction with the version it leads to, so a step that fails, or a daemon that is killed, leaves the version before it, whole.
+  A step never changes once a release has it.
+- **The archive is copied before a step changes it.**
+  The copy is `backups/archive-schema-<version>.db` in komrade's data directory: one file, which also holds what was only in the log that SQLite keeps next to the database.
+  It counts once the archive is locked, and only when nothing wrote to the archive since: another daemon may still run while komrade is upgraded.
+  Without a copy nothing is changed, and the daemon does not start, and says why.
+- *Assumed*: **there is one copy for each version that an archive was brought from, and komrade removes none.**
+  A step that is tried again replaces the copy of its own version, so a daemon that starts over and over does not fill the disk.
+  Only a copy that passes the integrity check of the database does: an archive that went bad between two tries leaves the good copy, and the daemon does not start, and says why.
+- **An archive of a later komrade is refused, and never touched.**
+  The daemon does not start, and says which version it found and which it knows.
+
+To put a copy back:
+
+1. Note the options of the service, `--listen`, `--socket` and `--orchestrator`: the next step removes the file that has them.
+   It is `~/Library/LaunchAgents/eu.cruxy.komrade.daemon.plist` on macOS, under `ProgramArguments`, and `~/.config/systemd/user/komrade.service` on Linux, at `ExecStart`.
+2. Stop the daemon with `komrade daemon uninstall`, or with ctrl-c where it was started by hand.
+   Killing it is not enough: the service starts it again.
+   It is gone when `pgrep -fl "komrade daemon"` lists nothing.
+3. Move `archive.db` to a name with the date and the time, as `archive-2026-12-28-1430.db`, and `archive.db-wal`, when it is there, to the same name with `-wal` after it, `archive-2026-12-28-1430.db-wal`.
+   They hold everything since the copy was made, so they are not removed, and they belong together.
+   The log may not stay, or it is read as if it belonged to the copy.
+4. Copy `backups/archive-schema-<version>.db` to `archive.db`.
+5. Run `komrade daemon install` of a komrade of that version, with the options of step 1.
+   It also makes the daemon start at login again, which step 2 ended.
+   A later komrade brings the archive up to date again.
+
+For `v0.1.0`, which reads `workspace.db`, step 4 is another: move a `workspace.db` and a `workspace.db-wal` that are there away as in step 3, and copy `backups/archive-schema-0.db` to `workspace.db`.
+No `archive.db` may stay then: a later komrade that finds one never looks at `workspace.db`, and what `v0.1.0` wrote would be left out.
+
 ## Aggregates
 
 The rule for all of them is in [changes](changes.md#aggregates): a store works on an aggregate root, and on nothing inside one.

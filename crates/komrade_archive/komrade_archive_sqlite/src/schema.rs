@@ -1,0 +1,78 @@
+//! The tables of the archive, as the steps that bring an archive from one version to the next.
+//!
+//! An archive says its version in the `user_version` of SQLite, which is 0 where nobody set it: that is what komrade
+//! v0.1.0 wrote, and what the builds after it wrote before an archive had a version.
+//!
+//! A step never changes once a release has it. What a table becomes is a new step at the end of [`STEPS`].
+
+/// What brings an archive from the version before to `version`. It is taken whole or not at all.
+pub(crate) struct Step {
+    pub(crate) version: i64,
+    /// One SQL statement each.
+    pub(crate) statements: &'static [&'static str],
+}
+
+/// Every step, in order: the first brings an archive to version 1, and each next one a version further.
+pub(crate) const STEPS: &[Step] = &[Step {
+    version: 1,
+    // An archive with no version has some of these tables, or all.
+    statements: &[
+        KNOWN_PULL_REQUESTS,
+        CHANGE_MARKS,
+        FLEET_DIRECTORY,
+        WORKSPACES,
+        WORKSPACES_FORGOTTEN,
+    ],
+}];
+
+/// The version that `steps` bring an archive to.
+pub(crate) fn newest(steps: &[Step]) -> i64 {
+    steps.last().map_or(0, |step| step.version)
+}
+
+/// The document of each root of review's known pull requests, under the host of its forge.
+const KNOWN_PULL_REQUESTS: &str = "CREATE TABLE IF NOT EXISTS review_known_pull_requests (
+    host TEXT PRIMARY KEY,
+    root TEXT NOT NULL
+)";
+
+/// The document of the marks of each change, under its repository and its branch.
+const CHANGE_MARKS: &str = "CREATE TABLE IF NOT EXISTS review_change_marks (
+    repository TEXT NOT NULL,
+    branch TEXT NOT NULL,
+    root TEXT NOT NULL,
+    PRIMARY KEY (repository, branch)
+)";
+
+/// The document of the fleet directory, in one row.
+const FLEET_DIRECTORY: &str = "CREATE TABLE IF NOT EXISTS fleet_directory (
+    id INTEGER PRIMARY KEY,
+    root TEXT NOT NULL
+)";
+
+/// The table of this store: the document of each workspace under its address, and none where one was removed.
+pub(crate) const WORKSPACES: &str = "CREATE TABLE IF NOT EXISTS workspaces (
+    address TEXT PRIMARY KEY,
+    project TEXT NOT NULL,
+    root TEXT
+)";
+
+/// The directory of each workspace that was forgotten and stayed on the disk. A row counts only while the one of its
+/// address in `workspaces` holds nothing.
+pub(crate) const WORKSPACES_FORGOTTEN: &str = "CREATE TABLE IF NOT EXISTS workspaces_forgotten (
+    address TEXT PRIMARY KEY,
+    project TEXT NOT NULL,
+    directory TEXT NOT NULL
+)";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_step_goes_one_version_further() {
+        let versions: Vec<i64> = STEPS.iter().map(|step| step.version).collect();
+
+        assert_eq!(versions, (1..=newest(STEPS)).collect::<Vec<_>>());
+    }
+}
