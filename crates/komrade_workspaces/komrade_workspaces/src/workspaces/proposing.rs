@@ -315,8 +315,22 @@ impl Workspaces {
         let (_, workspaces, _) = self.loaded_project(&asked.project)?;
         let is_there = |workspace: &&Workspace| workspace.archived_at.is_none();
         let branches = branches_of(asked, clones, taken);
-        let read = read(asked)?;
         let mut proposals = Vec::new();
+        let read = match read(asked) {
+            Ok(read) => read,
+            Err(error) => {
+                // What gives no name may still be words of a title.
+                let (of_items, not_to_start) = self.of_titles(asked, items, clones, taken);
+                add(&mut proposals, of_items.into_iter().chain(not_to_start));
+                return match proposals.is_empty() {
+                    true => Err(error),
+                    false => Ok(Proposals {
+                        proposals,
+                        refused: Some(Box::new(error)),
+                    }),
+                };
+            }
+        };
 
         let name = asked.name.as_ref().or(read.name.as_ref());
         let of_name = name.map(|name| WorkspaceAddress {
@@ -368,39 +382,35 @@ impl Workspaces {
             workspace: it.address.clone(),
             branch: None,
         });
-        let of_items = items
-            .iter()
-            .map(|item| self.of_item(asked, item, clones, taken))
-            .filter(|it| !it.is_there());
-        // One of a pull request is that pull request.
-        let is_of_an_item = |of: &BranchName| {
-            items.iter().any(|item| {
-                matches!(&item.kind, ItemKind::PullRequest { branch, from_fork: false, .. } if branch == of)
-            })
-        };
         let words = words_of(&asked.input);
         let branches_alike = branches
             .iter()
             .filter(|(branch, _)| **branch != read.branch && has_every(branch.as_str(), &words))
-            .filter(|(branch, _)| !is_of_an_item(branch))
             .filter_map(|(branch, having)| {
                 let name = name_on(asked, branch).ok()?;
-                self.on_branch(asked, branch, name, having, clones, taken)
-                    .ok()
+                let proposal = self.on_branch(asked, branch, name, having, clones, taken);
+                Some((branch, proposal.ok()?))
             });
         // With a name or a branch that I set, what else my words may mean is nothing I ask for, but for an item: the name
         // may be for the one that I chose.
         let is_open = asked.name.is_none() && asked.branch.is_none();
         let alike = is_open.then_some(alike).into_iter().flatten();
         let branches_alike = is_open.then_some(branches_alike).into_iter().flatten();
-        for proposal in alike.chain(of_items).chain(branches_alike) {
-            if proposals.len() >= MOST_PROPOSALS {
-                break;
-            }
-            if !proposals.iter().any(|other| other.is_same_as(&proposal)) {
-                proposals.push(proposal);
-            }
-        }
+        let (with_a_workspace, to_check_out): (Vec<_>, Vec<_>) =
+            branches_alike.partition(|(_, proposal)| proposal.is_there());
+        let with_a_workspace = with_a_workspace.into_iter().map(|(_, proposal)| proposal);
+        let (of_items, not_to_start) = self.of_titles(asked, items, clones, taken);
+        add(
+            &mut proposals,
+            alike.chain(with_a_workspace).chain(of_items),
+        );
+        // One of a pull request that is listed is that pull request.
+        let to_check_out: Vec<_> = to_check_out
+            .into_iter()
+            .filter(|(branch, _)| !proposals.iter().any(|it| it.is_of_pull_request_on(branch)))
+            .map(|(_, proposal)| proposal)
+            .collect();
+        add(&mut proposals, to_check_out.into_iter().chain(not_to_start));
         match refused {
             Some(error) if proposals.is_empty() => Err(error),
             refused => Ok(Proposals {
@@ -408,6 +418,21 @@ impl Workspaces {
                 refused: refused.map(Box::new),
             }),
         }
+    }
+
+    /// What can be made of each of `items`, whose titles have my words, and apart from that the ones of which nothing
+    /// can. One that has a workspace is in neither.
+    fn of_titles(
+        &self,
+        asked: &ProposeWorkspace,
+        items: &[ForgeItem],
+        clones: &Clones,
+        taken: &Taken,
+    ) -> (Vec<Proposal>, Vec<Proposal>) {
+        let mut all = self.of_items(asked, items, clones, taken);
+        all.retain(|it| !it.is_there());
+        all.into_iter()
+            .partition(|it| !matches!(it, Proposal::Refused { .. }))
     }
 
     /// What there is to do with `branch`, which the repositories `having` have, in a workspace called `name`.
@@ -545,12 +570,35 @@ impl Proposal {
         }
     }
 
+    /// Whether it is an item that is a pull request of `on`, which is a branch of its repository.
+    fn is_of_pull_request_on(&self, on: &BranchName) -> bool {
+        match self {
+            Self::OfItem { item, .. } => matches!(
+                &item.kind,
+                ItemKind::PullRequest { branch, from_fork: false, .. } if branch == on
+            ),
+            _ => false,
+        }
+    }
+
     /// Whether it is a workspace that is there, or an item that has one.
     fn is_there(&self) -> bool {
         match self {
             Self::Open { .. } => true,
             Self::OfItem { makes, .. } => makes.is_there(),
             _ => false,
+        }
+    }
+}
+
+/// Adds what `proposals` do not have yet of `more`, while they are fewer than fit.
+fn add(proposals: &mut Vec<Proposal>, more: impl IntoIterator<Item = Proposal>) {
+    for proposal in more {
+        if proposals.len() >= MOST_PROPOSALS {
+            break;
+        }
+        if !proposals.iter().any(|other| other.is_same_as(&proposal)) {
+            proposals.push(proposal);
         }
     }
 }
@@ -665,6 +713,11 @@ fn release_of(folder: &FolderName) -> Option<BranchName> {
     is_version
         .then(|| BranchName::new(&format!("release/{version}")).ok())
         .flatten()
+}
+
+/// Whether what I typed, or set, can be the name of a workspace.
+pub(super) fn gives_a_name(asked: &ProposeWorkspace) -> bool {
+    read(asked).is_ok_and(|read| read.name.is_some())
 }
 
 /// What I typed, or set, as a branch and a name.

@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use komrade_kernel::Repository;
 
 use super::looking_up::REMEMBERED_FOR;
-use super::proposing::{MOST_PROPOSALS, ProposeWorkspace, alike};
+use super::proposing::{MOST_PROPOSALS, ProposeWorkspace, alike, gives_a_name};
 use super::{Output, RequestId, Workspaces};
 use crate::item::{AskForge, Extent, ForgeItem, FoundTitles, ItemKind, TitleWords};
 
@@ -102,9 +102,10 @@ impl Workspaces {
         if repositories.is_empty() {
             return None;
         }
-        // The first one is what I typed itself.
+        // The first one is what I typed itself. What gives no name leaves room.
         let others = MOST_PROPOSALS - 1;
-        let is_full = asked.name.is_none()
+        let is_full = gives_a_name(asked)
+            && asked.name.is_none()
             && asked.branch.is_none()
             && alike(asked, workspaces.values()).take(others).count() == others;
         let search = TitleSearch {
