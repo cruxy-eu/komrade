@@ -9,7 +9,7 @@ use super::{LoadedSummary, Stage, Step, WalkieTalkie, Wanted};
 use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::{Among, InList, ListFilter, MailOf};
 use crate::mailbox::Mailbox;
-use crate::message::{Holder, MessageSummary};
+use crate::message::{Holder, MessageSummary, Writer};
 use crate::requests::{Answer, MyMail, MyMailError};
 
 /// The messages that wait for me, and the safehouses of those that cannot be read.
@@ -101,7 +101,7 @@ pub(super) fn my_mail(
 ) -> MyMail {
     let ids: BTreeSet<_> = to_do.iter().map(|it| id_of(it).clone()).collect();
     let others = newest.into_iter().filter(|it| !ids.contains(id_of(it)));
-    let left = left_in([&mine.mailbox], Some(&mine.addresses));
+    let left = left_in([&mine.mailbox], Some(&mine.addresses), &Writer::Me);
     let mut mine = MyMail {
         unread: mine.mailbox.unread().count(),
         me: mine.addresses.my_address(),

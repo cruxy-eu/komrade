@@ -143,6 +143,12 @@ impl Mailbox {
             .filter(|entry| entry.read == Read::Unread)
     }
 
+    /// What is unread and is handed to `reader`: nobody is handed what they wrote themselves, which a session may have done
+    /// to its workspace before it was the main one there.
+    pub fn unread_for<'a>(&'a self, reader: &'a Writer) -> impl Iterator<Item = &'a Entry> {
+        self.unread().filter(move |it| it.by != *reader)
+    }
+
     /// What `request` was handed, when it is one of the last.
     pub fn handed_to(&self, request: &RequestId) -> Option<&Handed> {
         self.checks.iter().find(|handed| handed.request == *request)

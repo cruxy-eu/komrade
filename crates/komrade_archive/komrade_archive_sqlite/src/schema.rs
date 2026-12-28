@@ -85,14 +85,14 @@ pub(crate) const STEPS: &[Step] = &[
     Step {
         version: 9,
         // A question that was read says by whom now. In my mailbox and in that of a session it is whoever has it. Which
-        // session read one to a workspace was not kept, so that one is unread again, and comes once more.
-        statements: &[
-            r#"UPDATE mailboxes SET mailbox = replace(mailbox, '"read":"read"', '"read":"unread"')
-                WHERE holder LIKE 'workspace:%'"#,
-            r#"UPDATE mailboxes
-                SET mailbox = replace(mailbox, '"read":"read"', '"read":{"read":{"by":"' || holder || '"}}')
-                WHERE holder NOT LIKE 'workspace:%'"#,
-        ],
+        // session read one to a workspace was not kept. No session has the ID that is written there, so the main one of
+        // now is handed the question once more, when somebody waits for the answer.
+        statements: &[r#"UPDATE mailboxes SET mailbox = replace(
+                mailbox,
+                '"read":"read"',
+                '"read":{"read":{"by":"' ||
+                    CASE WHEN holder LIKE 'workspace:%' THEN 'session:not-kept' ELSE holder END || '"}}'
+            )"#],
     },
 ];
 

@@ -877,7 +877,7 @@ async fn mail_of_version_7_is_let_go_and_leaves_no_mailbox_damaged() {
 }
 
 #[tokio::test]
-async fn a_question_of_version_8_says_who_read_it_and_one_to_a_workspace_comes_again() {
+async fn a_question_of_version_8_says_who_read_it_and_one_to_a_workspace_that_nobody_there_did() {
     let data = Data::new();
     drop(data.open().await.expect("the archive opens"));
     let of_version_8 = [
@@ -894,6 +894,9 @@ async fn a_question_of_version_8_says_who_read_it_and_one_to_a_workspace_comes_a
     let session = Writer::Session {
         id: "0c7e55aa".into(),
     };
+    let not_kept = Writer::Session {
+        id: "not-kept".into(),
+    };
     let workspace = Holder::Workspace {
         address: "kp/main".parse().expect("an address"),
         placed_at: None,
@@ -904,7 +907,7 @@ async fn a_question_of_version_8_says_who_read_it_and_one_to_a_workspace_comes_a
             Holder::from(&session),
             vec![mail::Read::Read { by: session }, mail::Read::Unread],
         ),
-        (workspace, vec![mail::Read::Unread]),
+        (workspace, vec![mail::Read::Read { by: not_kept }]),
     ] {
         let mailbox = archive.mail().mailbox(&holder).await.expect("it is read");
         let found: Vec<_> = (mailbox.entries().iter())

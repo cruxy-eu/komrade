@@ -537,7 +537,7 @@ impl WalkieTalkie {
                     Writer::Me => None,
                     Writer::Session { id } => self.given.get(id),
                 };
-                Step::done(Answer::LookedFor(looked(&mailboxes, given)))
+                Step::done(Answer::LookedFor(looked(&by, &mailboxes, given)))
             }
             (Stage::ToLookForAnswers { question, by }, Loaded::Safehouse(safehouse)) => {
                 let looked = looked_for_answers(&question, &by, safehouse.as_deref());

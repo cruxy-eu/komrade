@@ -29,6 +29,7 @@ pub(super) struct LeftIn {
 
 #[derive(Debug)]
 pub(super) struct Listing {
+    by: Writer,
     /// What was asked for, in full.
     pub(super) address: Address,
     pub(super) of: MailOf,
@@ -137,6 +138,7 @@ impl WalkieTalkie {
             }
         };
         Ok(Listing {
+            by,
             address,
             of,
             only: list.only,
@@ -148,14 +150,17 @@ impl WalkieTalkie {
     }
 }
 
-/// What is left to do in the safehouses of `mailboxes`. A session that ended waits for no answer any more, as
+/// What is left to do in the safehouses of `mailboxes`, as `by` lists them. What a session wrote to its own workspace is
+/// left to the next main session, and not to that one. A session that ended waits for no answer any more, as
 /// `addresses` say.
 pub(super) fn left_in<'a>(
     mailboxes: impl IntoIterator<Item = &'a Mailbox>,
     addresses: Option<&AddressBook>,
+    by: &Writer,
 ) -> Left {
     let mut left = Left::new();
-    for entry in mailboxes.into_iter().flat_map(Mailbox::entries) {
+    let entries = mailboxes.into_iter().flat_map(Mailbox::entries);
+    for entry in entries.filter(|it| *by == Writer::Me || it.by != *by) {
         let left = left.entry(entry.safehouse.clone()).or_default();
         left.unread += usize::from(entry.read == Read::Unread);
         let waits = addresses.map_or_else(|| entry.waits(), |it| it.waits(entry));
@@ -169,7 +174,7 @@ pub(super) fn left_in<'a>(
 }
 
 pub(super) fn list(listing: Listing, mailboxes: &[Mailbox]) -> Step {
-    let left = left_in(mailboxes, listing.addresses.as_ref());
+    let left = left_in(mailboxes, listing.addresses.as_ref(), &listing.by);
     let holds = |only: &Only, left: &LeftIn| match only {
         Only::Unread => left.unread > 0,
         Only::Waiting => left.waits,

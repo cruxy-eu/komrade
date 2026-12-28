@@ -31,7 +31,7 @@ pub(super) struct Checking {
     pub(super) by: Writer,
     /// Why it is not known whether they read the mail of their workspace too.
     workspace_not_known: Option<String>,
-    /// Whether a session ended that read a question to their workspace is found in it, when it is known.
+    /// Which session reads the mail of their workspace now is found in it, when it is known.
     addresses: Option<AddressBook>,
     /// The workspace they are in, when no main session is known there. Its mailbox is looked at and handed to nobody.
     without_main: Option<Holder>,
@@ -49,7 +49,7 @@ impl Checking {
         };
         for mailbox in loaded.extract_if(.., is_without_main) {
             if let LoadedMailbox::Read(mailbox) = mailbox {
-                self.waits_for_main = waits_for_main(&mailbox);
+                self.waits_for_main = waits_for_main(&mailbox, &self.by);
             }
         }
         let (mailboxes, not_read) = mailboxes_of(&self.by, loaded)?;
@@ -94,14 +94,19 @@ pub(super) fn mailboxes_of(
             LoadedMailbox::Unreadable { reason, .. } => not_read = Some(reason),
         }
     }
-    Ok((Mailboxes { own, of_workspace }, not_read))
+    let mailboxes = Mailboxes {
+        by: by.clone(),
+        own,
+        of_workspace,
+    };
+    Ok((mailboxes, not_read))
 }
 
-fn waits_for_main(mailbox: &Mailbox) -> Option<WaitsForMain> {
+fn waits_for_main(mailbox: &Mailbox, by: &Writer) -> Option<WaitsForMain> {
     let Holder::Workspace { address, .. } = mailbox.holder() else {
         return None;
     };
-    let unread = mailbox.unread().count();
+    let unread = mailbox.unread_for(by).count();
     (unread > 0).then(|| WaitsForMain {
         workspace: address.clone(),
         unread,
@@ -111,40 +116,36 @@ fn waits_for_main(mailbox: &Mailbox) -> Option<WaitsForMain> {
 /// The mailboxes that one session reads.
 #[derive(Debug)]
 pub(super) struct Mailboxes {
+    by: Writer,
     /// It knows what its requests were handed, from the others too.
     own: Mailbox,
     of_workspace: Vec<Mailbox>,
 }
 
 impl Mailboxes {
-    /// What is unread in them, in the order in which it was kept.
+    /// What is unread in them for their reader, in the order in which it was kept.
     pub(super) fn unread(&self) -> Vec<&MessageId> {
         let all = std::iter::once(&self.own).chain(&self.of_workspace);
-        let mut unread: Vec<_> = all.flat_map(Mailbox::unread).collect();
+        let mut unread: Vec<_> = all.flat_map(|it| it.unread_for(&self.by)).collect();
         unread.sort_by_key(|it| it.position);
         unread.into_iter().map(|it| &it.message).collect()
     }
 
-    pub(super) fn mark_read(mut self, messages: &[MessageId], by: &Writer) -> Vec<Mailbox> {
-        self.own.mark_read(messages, by);
+    pub(super) fn mark_read(mut self, messages: &[MessageId]) -> Vec<Mailbox> {
+        self.own.mark_read(messages, &self.by);
         for mailbox in &mut self.of_workspace {
-            mailbox.mark_read(messages, by);
+            mailbox.mark_read(messages, &self.by);
         }
         let mut all = vec![self.own];
         all.extend(self.of_workspace);
         all
     }
 
-    fn hand_over(
-        mut self,
-        request: RequestId,
-        messages: Vec<MessageId>,
-        by: &Writer,
-    ) -> Vec<Mailbox> {
+    fn hand_over(mut self, request: RequestId, messages: Vec<MessageId>) -> Vec<Mailbox> {
         for mailbox in &mut self.of_workspace {
-            mailbox.mark_read(&messages, by);
+            mailbox.mark_read(&messages, &self.by);
         }
-        self.own.hand_over(request, messages, by);
+        self.own.hand_over(request, messages, &self.by);
         let mut all = vec![self.own];
         all.extend(self.of_workspace);
         all
@@ -317,7 +318,7 @@ impl WalkieTalkie {
         }
         let changes = MailChanges {
             sent: None,
-            mailboxes: mailboxes.hand_over(checking.check.request.clone(), ids, &checking.by),
+            mailboxes: mailboxes.hand_over(checking.check.request.clone(), ids),
         };
         Step::Save(
             Box::new(Stage::KeepRead {
@@ -445,10 +446,11 @@ pub(super) fn begin_look(
     }
 }
 
-/// Whether something is unread in the mailboxes that were `loaded`, their own first, but what the agent was just
+/// Whether something is unread for `by` in the mailboxes that were `loaded`, their own first, but what the agent was just
 /// `given`: whoever waits for mail waits for more than that. A damaged one of the workspace
 /// brings nothing, and a check says that of it.
 pub(super) fn looked(
+    by: &Writer,
     loaded: &[LoadedMailbox],
     given: Option<&Given>,
 ) -> Result<Arrived, CheckError> {
@@ -459,7 +461,7 @@ pub(super) fn looked(
     }
     let is_new = |id: &MessageId| given.is_none_or(|it| !it.was_printed(id));
     let has_unread = |it: &LoadedMailbox| match it {
-        LoadedMailbox::Read(mailbox) => mailbox.unread().any(|it| is_new(&it.message)),
+        LoadedMailbox::Read(mailbox) => mailbox.unread_for(by).any(|it| is_new(&it.message)),
         LoadedMailbox::Unreadable { .. } => false,
     };
     Ok(match loaded.iter().any(has_unread) {

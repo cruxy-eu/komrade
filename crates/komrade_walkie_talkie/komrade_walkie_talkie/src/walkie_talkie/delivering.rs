@@ -234,12 +234,9 @@ impl WalkieTalkie {
             self.remember_nothing(&delivering, leaves);
             return Step::done(Answer::Delivered(Ok(delivery)));
         }
-        let by = Writer::Session {
-            id: delivering.session.clone(),
-        };
         let changes = MailChanges {
             sent: None,
-            mailboxes: mailboxes.mark_read(&read, &by),
+            mailboxes: mailboxes.mark_read(&read),
         };
         let stage = Stage::KeepDelivered {
             delivering,
