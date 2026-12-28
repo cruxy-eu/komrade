@@ -642,7 +642,11 @@ where
                     if view.sizing == api::Sizing::Fits {
                         agents.look(&id, now());
                     }
-                    Ok(MachineTerminal(attached))
+                    Ok(MachineTerminal {
+                        attached,
+                        session: id,
+                        agents,
+                    })
                 }
                 Err(error) => Err(why_not_attached(&client, &terminal, error).await),
             }
@@ -894,11 +898,15 @@ fn terminal_not_started(error: OpenSessionError) -> api::StartTerminalError {
 }
 
 /// The terminal of a session, attached for one follower. The threads of its own do what waits for tmux.
-pub struct MachineTerminal(AttachedPty);
+pub struct MachineTerminal {
+    attached: AttachedPty,
+    session: SessionId,
+    agents: Arc<AgentsSeen>,
+}
 
 impl AttachedTerminal for MachineTerminal {
     async fn next(&self) -> Output<api::TerminalEnd> {
-        match self.0.next().await {
+        match self.attached.next().await {
             FromTerminal::Bytes(bytes) => Output::Bytes(bytes),
             FromTerminal::Ended(AttachEnd::TerminalEnded) => {
                 Output::Ended(api::TerminalEnd::SessionEnded)
@@ -912,18 +920,24 @@ impl AttachedTerminal for MachineTerminal {
 
     async fn type_bytes(&self, bytes: Vec<u8>) {
         // It fails only once the terminal ended, and what comes next says why.
-        let _ = self.0.type_bytes(bytes).await;
+        let _ = self.attached.type_bytes(bytes).await;
     }
 
     async fn resize(&self, size: api::TerminalSize) {
-        if let Err(error) = self.0.resize(terminal_size(size)).await {
+        if let Err(error) = self.attached.resize(terminal_size(size)).await {
             tracing::warn!(%error, "an attached terminal keeps the size that it had");
         }
     }
 
     async fn set_sizing(&self, to: api::Sizing) {
-        if let Err(error) = self.0.set_sizing(sizing(to)).await {
+        if let Err(error) = self.attached.set_sizing(sizing(to)).await {
             tracing::warn!(%error, "an attached terminal counts for its size as before");
+        }
+        // I went to a window that was attached already, as to another tab of HQ.
+        if to == api::Sizing::Fits {
+            let (agents, session) = (Arc::clone(&self.agents), self.session.clone());
+            let looked = tokio::task::spawn_blocking(move || agents.look(&session, now()));
+            let _ = looked.await;
         }
     }
 }
@@ -1178,13 +1192,19 @@ pub(crate) mod tests {
 
         sessions.report_agent(done(2)).await.unwrap();
         let behind = view(80, 24, api::Sizing::GivesWay);
-        let _behind = sessions.attach(id(), behind).await.unwrap();
+        let tab = sessions.attach(id(), behind).await.ok().unwrap();
         assert_eq!(status().await, api::AgentState::Done);
-        let front = view(80, 24, api::Sizing::Fits);
-        let _front = sessions.attach(id(), front).await.unwrap();
+        tab.set_sizing(api::Sizing::Fits).await;
         assert_eq!(status().await, api::AgentState::Idle);
 
         sessions.report_agent(done(3)).await.unwrap();
+        tab.set_sizing(api::Sizing::GivesWay).await;
+        assert_eq!(status().await, api::AgentState::Done);
+        let front = view(80, 24, api::Sizing::Fits);
+        let _front = sessions.attach(id(), front).await.ok().unwrap();
+        assert_eq!(status().await, api::AgentState::Idle);
+
+        sessions.report_agent(done(4)).await.unwrap();
         assert_eq!(status().await, api::AgentState::Done);
         sessions.open(by_id(SESSION)).await.unwrap();
         assert_eq!(status().await, api::AgentState::Idle);

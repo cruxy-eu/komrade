@@ -70,6 +70,7 @@ impl Told {
     /// submits one itself when a subagent in the background reports back, while another one may wait.
     fn ends_the_subagents(&self) -> bool {
         match self.hook_event_name.as_str() {
+            // Of the starts, only that of a cleared conversation gets here.
             "SessionStart" | "Interrupt" => true,
             "Stop" => self.background_tasks.as_ref().is_some_and(|tasks| {
                 let mut kinds = tasks.iter().map(|task| task.r#type.as_deref());
@@ -77,6 +78,10 @@ impl Told {
             }),
             _ => false,
         }
+    }
+
+    fn is_of_a_subagent(&self) -> bool {
+        self.agent_id.as_ref().is_some_and(|id| !id.is_empty())
     }
 
     /// Whether a subagent works on, whose end begins the next turn. A teammate is there also while it does nothing, and
@@ -93,7 +98,8 @@ pub fn read_hook(input: &str) -> Option<AgentEvent> {
     let state = match told.hook_event_name.as_str() {
         // Its context is compacted in the middle of a turn, which goes on.
         "SessionStart" if told.source.as_deref() == Some("compact") => return None,
-        "SessionStart" if told.source.as_deref() == Some("startup") => {
+        // It may have been started with a prompt, whose hook runs next to this one.
+        "SessionStart" if matches!(told.source.as_deref(), Some("startup" | "resume" | "fork")) => {
             return Some(AgentEvent::Opened);
         }
         "SessionStart" => AgentState::Idle,
@@ -112,6 +118,9 @@ pub fn read_hook(input: &str) -> Option<AgentEvent> {
         }
         // Every tool that ran next to another is through, so none of them waits for me.
         "PostToolBatch" => AgentState::Working,
+        // That a batch of a subagent is told is not documented, so each tool of it counts too. One that ends may hide
+        // another that waits.
+        "PostToolUse" | "PostToolUseFailure" if told.is_of_a_subagent() => AgentState::Working,
         // Whatever kept the subagent from going on does so no more.
         "SubagentStop" => AgentState::Working,
         "Stop" if told.waits_for_a_subagent() => AgentState::Working,
@@ -161,7 +170,7 @@ mod tests {
         for (event, more, after) in [
             (
                 "SessionStart",
-                r#", "source": "resume""#,
+                r#", "source": "clear""#,
                 Some(AgentState::Idle),
             ),
             ("SessionStart", r#", "source": "compact""#, None),
@@ -189,6 +198,7 @@ mod tests {
                 Some(AgentState::Working),
             ),
             ("PostToolUse", r#", "tool_name": "Bash""#, None),
+            ("PostToolUseFailure", r#", "tool_name": "Bash""#, None),
             ("Stop", "", Some(AgentState::Done)),
             ("StopFailure", "", Some(AgentState::Error)),
             (
@@ -225,8 +235,10 @@ mod tests {
         };
         let waits = |on| Some(AgentEvent::Waits { on });
 
-        let start = told("SessionStart", r#", "source": "startup""#);
-        assert_eq!(start, Some(AgentEvent::Opened));
+        for source in ["startup", "resume", "fork"] {
+            let start = told("SessionStart", &format!(r#", "source": "{source}""#));
+            assert_eq!(start, Some(AgentEvent::Opened), "{source}");
+        }
         let permission = waits(BlockedOn::Permission);
         assert_eq!(notified("permission_prompt"), permission);
         let question = waits(BlockedOn::Question);
@@ -277,17 +289,23 @@ mod tests {
     }
 
     #[test]
-    fn a_subagent_is_named_by_its_id_and_ends_as_itself_alone() {
+    fn a_subagent_is_named_by_its_id_and_goes_on_and_ends_as_itself_alone() {
         let who = Speaker::Helper {
             id: "a7".to_owned(),
         };
-        assert_eq!(
-            told("SubagentStop", r#", "agent_id": "a7""#),
-            Some(AgentEvent::Became {
-                state: AgentState::Working,
-                who,
-            })
-        );
+        let works = AgentEvent::Became {
+            state: AgentState::Working,
+            who,
+        };
+        for event in [
+            "SubagentStop",
+            "PostToolBatch",
+            "PostToolUse",
+            "PostToolUseFailure",
+        ] {
+            let said = told(event, r#", "agent_id": "a7""#);
+            assert_eq!(said.as_ref(), Some(&works), "{event}");
+        }
         assert_eq!(told("SubagentStop", ""), None);
     }
 

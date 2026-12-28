@@ -58,6 +58,28 @@
         ]
       }
     ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$KOMRADE_BIN\" hook claude >/dev/null 2>&1 || true",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$KOMRADE_BIN\" hook claude >/dev/null 2>&1 || true",
+            "async": true
+          }
+        ]
+      }
+    ],
     "PostToolBatch": [
       {
         "hooks": [

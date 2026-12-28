@@ -47,6 +47,7 @@ It needs a daemon, refuses outside a session of komrade's, and refuses while an 
 What follows `--` goes on to `claude` as it is.
 The brief is always the prompt, also when it begins with a dash: `claude` gets it last, after two dashes of its own.
 A brief of one word is refused, because `claude update` is a command, and Claude Code does not document that two dashes change that; `/review` is no such word.
+One that begins with a dash is refused too, as `--continue` is most likely an option of `claude` with the two dashes before it forgotten.
 
 - **`komrade agent` becomes the agent.**
   It replaces itself with `claude`, so the agent is the job of my shell: `Ctrl-C`, `Ctrl-Z`, a new size, every signal and the exit code go between the two as if komrade were not there.
@@ -140,14 +141,15 @@ For Claude Code, the hook events set it so:
 
 | Hook event | Status after it | Why |
 |---|---|---|
-| `SessionStart`, at the start of `claude` | idle, when nothing was said yet | The agent has no turn yet, unless it was started with a brief: the hook of that prompt runs next to this one, and counts. |
-| `SessionStart`, resumed, cleared or forked | idle | It has no turn yet. One after its context was compacted changes nothing: the turn goes on. |
+| `SessionStart`, at a start, resumed or forked | idle, when nothing was said yet | The agent has no turn yet, unless it was started with a brief: the hook of that prompt runs next to this one, and counts. So when I resume another conversation inside a `claude` that runs, what it said last stands until my next prompt. |
+| `SessionStart`, cleared | idle | It has no turn yet. One after its context was compacted changes nothing: the turn goes on. |
 | `UserPromptSubmit` | working | A turn began. |
 | `PreToolUse` of `AskUserQuestion` | blocked, on a question | It waits for my answer in its terminal. |
 | `PermissionRequest` | blocked, on a permission | It cannot go on until a permission is granted. |
 | `Notification`, a permission prompt | blocked, on a permission, when nothing is blocked | For a prompt with no `PermissionRequest`, as that of a sandboxed command for the network. After any other it comes too, some six seconds later, and does not say which subagent asks. |
 | `Notification`, a dialog of an MCP server | blocked, on a question, when nothing is blocked | It waits for what I fill in. |
 | `PostToolBatch` | working | Every tool that ran next to another is through: a permission was granted or denied, or a question answered. |
+| `PostToolUse`, `PostToolUseFailure` of a subagent | that subagent works | Claude Code does not document that `PostToolBatch` comes for a subagent, and one that I granted something would else count as blocked until it ends. When a subagent runs several tools next to each other, one that ends may so hide another that waits. Of the agent itself they change nothing. |
 | `Stop` | done | The turn ended. |
 | `Stop`, while a subagent or a workflow works on in the background | working | What it reports begins the next turn. A teammate and a shell do not count: they may be there for ever. |
 | `StopFailure` | error | The turn ended with an error. |
@@ -160,7 +162,7 @@ For Claude Code, the hook events set it so:
 - **There is no hook at the end of a session**: the process next to the agent sees it exit.
   What it was doing is gone then, and done and error stay until I look.
 - **A subagent that waits for me makes the session blocked**, also while the agent itself works or is done, until that subagent goes on or ends.
-  One that vanished without a word holds nothing up for long: an interrupt, a new conversation, the end of a turn with no subagent running, and the exit of the agent clear it.
+  One that vanished without a word holds nothing up for long: an interrupt, a conversation that is cleared, the end of a turn with no subagent running, and the exit of the agent clear it.
   A prompt does not, because Claude Code submits one itself when a subagent reports back, while another may still wait for me.
   Whatever else a subagent does says nothing of the agent.
 - **A session has no status until its agent said something**, and an agent that I started by hand never does.
@@ -169,7 +171,7 @@ For Claude Code, the hook events set it so:
 Two more things are not from a hook:
 
 - **done and error become idle when I look**, or none when the agent exited.
-  Looking is opening the session through komrade, with `komrade session open`, the picker or HQ, or attaching to it in a window that I am in.
+  Looking is opening the session through komrade, with `komrade session open`, the picker or HQ, or attaching to it in a window that I am in, or going to one that is attached already, as to another tab of HQ.
   A tab of HQ that is behind attaches too, and does not count.
   Until HQ says which session I am at, that is all: what ends while the session is in front of me stays done until I open it again or prompt it.
   Switching to its tmux session by tmux alone is not seen.

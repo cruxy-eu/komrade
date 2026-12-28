@@ -86,13 +86,8 @@ pub struct AgentWatchArgs {
 /// Becomes Claude Code, so it returns only why it did not.
 pub async fn agent_claude(args: AgentClaudeArgs) -> Result<(), CmdError> {
     let cli = AgentCli::Claude;
-    if let Some(brief) = &args.brief
-        && cli.may_be_a_command(brief)
-    {
-        let program = cli.program();
-        bail!(CmdError::failed(format!(
-            "`{program}` may take `{brief}` for a command of its own. Say it in more than one word."
-        )));
+    if let Some(brief) = &args.brief {
+        check_brief(cli, brief)?;
     }
     let socket = daemon_socket(args.daemon.socket.clone())?;
     let session = session_here(&ControlPlane::at(args.daemon.clone())?).await?;
@@ -154,6 +149,22 @@ pub async fn agent_claude(args: AgentClaudeArgs) -> Result<(), CmdError> {
         ErrorKind::NotFound => format!("`{program}` is not on your PATH"),
         _ => format!("`{program}` did not run: {error}"),
     }))
+}
+
+/// Whether `brief` is a prompt without a doubt.
+fn check_brief(cli: AgentCli, brief: &str) -> Result<(), CmdError> {
+    let program = cli.program();
+    if brief.starts_with('-') && !brief.contains(char::is_whitespace) {
+        bail!(CmdError::failed(format!(
+            "`{brief}` is no option of komrade. What is for `{program}` comes after two dashes: `-- {brief}`."
+        )));
+    }
+    if cli.may_be_a_command(brief) {
+        bail!(CmdError::failed(format!(
+            "`{program}` may take `{brief}` for a command of its own. Say it in more than one word."
+        )));
+    }
+    Ok(())
 }
 
 fn not_watched() -> CmdError {
@@ -297,6 +308,22 @@ mod tests {
                 "--bg: fix it"
             ]
         );
+    }
+
+    #[test]
+    fn a_word_that_may_be_no_prompt_is_refused() {
+        let check = |brief| check_brief(AgentCli::Claude, brief);
+        for brief in ["fix the inbox", "- fix the inbox", "/review"] {
+            assert!(check(brief).is_ok(), "{brief}");
+        }
+        for (brief, why) in [
+            ("--continue", "`-- --continue`"),
+            ("-c", "`-- -c`"),
+            ("update", "a command of its own"),
+        ] {
+            let refused = check(brief).unwrap_err().to_string();
+            assert!(refused.contains(why), "{refused}");
+        }
     }
 
     #[test]
