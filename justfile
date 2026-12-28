@@ -55,13 +55,14 @@ hq-needed base:
 install:
     cargo install --path komrade
 
-# Install komrade and restart its services on the new binaries: here, or on `host` over ssh (`just deploy devbox`)
+# Install komrade, on macOS with HQ and the menu bar item, and restart its services on the new binaries: here, or on `host` over ssh (`just deploy devbox`)
 deploy host="":
     #!/usr/bin/env bash
     set -euo pipefail
     services='
         komrade daemon install
         if [ "$(uname)" = Darwin ]; then
+            cargo install --path komrade_hq
             # Cargo does not replace the binary of a package with another name: this one was `komrade-menubar`.
             cargo install --path komrade_menubar --force
             komrade menubar install

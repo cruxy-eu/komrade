@@ -90,6 +90,11 @@ enum Commands {
         #[command(subcommand)]
         command: MachineCommands,
     },
+    /// Open komrade HQ, the desktop app, on macOS
+    Hq {
+        #[command(flatten)]
+        args: cmd::SocketArgs,
+    },
     /// The macOS menu bar item showing whether the daemon is active
     Menubar {
         #[command(subcommand)]
@@ -412,6 +417,7 @@ async fn carry_out(cli: Cli) -> ExitCode {
             MachineCommands::List { args } => run(cmd::machine_list(args).await),
             MachineCommands::Rm { args } => run(cmd::machine_rm(args).await),
         },
+        Commands::Hq { args } => run(cmd::hq(args)),
         Commands::Menubar { command } => match command {
             MenubarCommands::Install { args } => run(cmd::menubar_install(args)),
             MenubarCommands::Uninstall => run(cmd::menubar_uninstall()),

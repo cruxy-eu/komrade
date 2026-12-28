@@ -5,6 +5,7 @@ mod end_workspace;
 mod factory;
 mod fleet;
 mod global;
+mod hq;
 mod init;
 mod list;
 mod lobby;
@@ -39,6 +40,7 @@ pub use factory::{
     FactoryAddArgs, FactoryRmArgs, FactorySetArgs, FactoryShowArgs, factory_add, factory_list,
     factory_rm, factory_set, factory_show,
 };
+pub use hq::hq;
 pub use init::{InitArgs, init};
 pub use list::{ListArgs, list};
 pub use lobby::lobby;
