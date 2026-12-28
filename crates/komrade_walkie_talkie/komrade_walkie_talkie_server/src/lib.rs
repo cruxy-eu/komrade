@@ -9,6 +9,9 @@
 //! after each request that changed something of it, and when the daemon says that [addresses](WalkieTalkieServer::addresses_changed)
 //! are others: nobody waits any more in a workspace that ended.
 //!
+//! The subject `messages` says where the newest message of a scope is, to me alone. The task publishes that once a message
+//! was kept, under a revision that is its position.
+//!
 //! | Type | Is |
 //! |---|---|
 //! | [`WalkieTalkieContext`] | The parts the mail is handed: its store and its limits. |
@@ -22,26 +25,29 @@
 
 mod wire;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::pin::Pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use chrono::Utc;
 use komrade_control_api::{Actor, Revision, RunId, Snapshot};
 use komrade_control_server::{
-    FeatureServer, MayFollow, Publisher, Reply, SnapshotError, SnapshotResult,
+    FeatureServer, MayFollow, Publisher, Reply, SnapshotError, SnapshotResult, SubjectPublisher,
+    SubjectServer, SubjectSnapshotError, SubjectSnapshotResult,
 };
 use komrade_kernel::MailMark;
 use komrade_walkie_talkie::{
-    AddressBook, Addresses, AddressesError, Answer, Arrived, Input, Loaded, LoadedMailbox,
-    LoadedMessage, LoadedSummary, MailBook, MailConfig, MailOf, MailStore, MailStoreError,
-    MailStores, Output, Reference, Request, Sought, Ticket, ToSend, WalkieTalkie,
-    WalkieTalkieEvent, Wanted,
+    AddressBook, Addresses, AddressesError, Answer, Arrived, HearError, HearMail, Input, Loaded,
+    LoadedMailbox, LoadedMessage, LoadedSummary, MailBook, MailConfig, MailOf, MailStore,
+    MailStoreError, MailStores, Output, Reference, Request, Since, Sought, Ticket, ToHear, ToSend,
+    WalkieTalkie, WalkieTalkieEvent, Wanted,
 };
 pub use komrade_walkie_talkie_api::WalkieTalkie as WalkieTalkieFeature;
-use komrade_walkie_talkie_api::{MyMail, MyMailChange, WalkieTalkieOperation};
+use komrade_walkie_talkie_api::{
+    Messages, MyMail, MyMailChange, Newest, NewestChange, Scope, WalkieTalkieOperation,
+};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
@@ -70,10 +76,13 @@ pub struct WalkieTalkieServer<A> {
     messages: mpsc::UnboundedSender<Message>,
     publisher: Arc<Publisher<MyMailChange>>,
     is_followed: Arc<AtomicBool>,
+    heard: SubjectPublisher<Messages>,
+    listened_to: ListenedTo,
     addresses: Arc<A>,
     /// Changes when somebody who waits for mail has to look again. It ends with the task.
     news: watch::Receiver<()>,
     waits_within: Duration,
+    run: RunId,
 }
 
 impl<A> Clone for WalkieTalkieServer<A> {
@@ -82,10 +91,23 @@ impl<A> Clone for WalkieTalkieServer<A> {
             messages: self.messages.clone(),
             publisher: Arc::clone(&self.publisher),
             is_followed: Arc::clone(&self.is_followed),
+            heard: self.heard.clone(),
+            listened_to: self.listened_to.clone(),
             addresses: Arc::clone(&self.addresses),
             news: self.news.clone(),
             waits_within: self.waits_within,
+            run: self.run,
         }
+    }
+}
+
+/// The scopes that somebody follows. A clone holds the same ones.
+#[derive(Clone, Default)]
+struct ListenedTo(Arc<Mutex<BTreeSet<Scope>>>);
+
+impl ListenedTo {
+    fn scopes(&self) -> MutexGuard<'_, BTreeSet<Scope>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -135,6 +157,8 @@ impl<A: Addresses + 'static> WalkieTalkieServer<A> {
         let (emitted, events) = mpsc::unbounded_channel();
         let publisher = Arc::new(Publisher::new());
         let is_followed = Arc::new(AtomicBool::new(false));
+        let heard = SubjectPublisher::new();
+        let listened_to = ListenedTo::default();
         let addresses = Arc::new(addresses);
         let (tells, news) = watch::channel(());
         let waits_within = context.waits_within();
@@ -146,6 +170,8 @@ impl<A: Addresses + 'static> WalkieTalkieServer<A> {
             tells,
             publisher: Arc::clone(&publisher),
             is_followed: Arc::clone(&is_followed),
+            heard: heard.clone(),
+            listened_to: listened_to.clone(),
             run,
             published: None,
             revision: Revision::INITIAL,
@@ -159,9 +185,12 @@ impl<A: Addresses + 'static> WalkieTalkieServer<A> {
             messages,
             publisher,
             is_followed,
+            heard,
+            listened_to,
             addresses,
             news,
             waits_within,
+            run,
         };
         (server, WalkieTalkieEvents { events })
     }
@@ -266,6 +295,50 @@ impl<A: Addresses + 'static> FeatureServer for WalkieTalkieServer<A> {
     }
 }
 
+impl<A: Addresses + 'static> SubjectServer for WalkieTalkieServer<A> {
+    type Subject = Messages;
+
+    /// An agent reads what was sent to it, and nothing of anybody else's.
+    fn may_follow(&self, actor: &Actor) -> MayFollow {
+        FeatureServer::may_follow(self, actor)
+    }
+
+    async fn snapshot(&self, scope: &Scope) -> SubjectSnapshotResult<Newest> {
+        let newest = Request::Hear(HearMail {
+            what: ToHear::Within(wire::scope_from(scope.clone())),
+            since: Since::Last(0),
+            most: 0,
+        });
+        match self.ask(komrade_walkie_talkie::Actor::Me, newest).await {
+            Some(Answer::Heard(Ok(heard))) => {
+                let position = heard.page.newest;
+                Ok(Snapshot {
+                    run: self.run,
+                    revision: Revision::new(position.unwrap_or(0)),
+                    state: Newest { position },
+                })
+            }
+            Some(Answer::Heard(Err(HearError::NoSuchSafehouse { .. }))) => {
+                Err(SubjectSnapshotError::NotKnown.into())
+            }
+            _ => Err(SubjectSnapshotError::Unavailable.into()),
+        }
+    }
+
+    fn publisher(&self) -> &SubjectPublisher<Messages> {
+        &self.heard
+    }
+
+    fn followers_changed(&self, scope: &Scope, followers: usize) {
+        let mut scopes = self.listened_to.scopes();
+        if followers == 0 {
+            scopes.remove(scope);
+        } else {
+            scopes.insert(scope.clone());
+        }
+    }
+}
+
 async fn addresses_now(addresses: &impl Addresses) -> Result<AddressBook, AddressesError> {
     let known = tokio::time::timeout(ADDRESSES_WITHIN, addresses.now()).await;
     known.unwrap_or_else(|_| {
@@ -315,6 +388,8 @@ struct Task<C, A> {
     tells: watch::Sender<()>,
     publisher: Arc<Publisher<MyMailChange>>,
     is_followed: Arc<AtomicBool>,
+    heard: SubjectPublisher<Messages>,
+    listened_to: ListenedTo,
     run: RunId,
     /// The live state as it was last published: none before anybody asked for it.
     published: Option<MyMail>,
@@ -330,6 +405,8 @@ impl<C: WalkieTalkieContext, A: Addresses + 'static> Task<C, A> {
     async fn run(mut self, mut inbox: mpsc::UnboundedReceiver<Message>) {
         let publisher = Arc::clone(&self.publisher);
         let _closing = publisher.close_on_drop();
+        let heard = self.heard.clone();
+        let _closing_heard = heard.close_on_drop();
         let mut is_open = true;
         loop {
             tokio::select! {
@@ -435,6 +512,14 @@ impl<C: WalkieTalkieContext, A: Addresses + 'static> Task<C, A> {
                     // Nobody may take the events: the mail goes on.
                     let _ = self.emitted.send(event);
                 }
+                Output::Filed { position, filed } => {
+                    let scopes = self.listened_to.scopes();
+                    let holds = |scope: &&Scope| wire::scope_from((*scope).clone()).holds(&filed);
+                    for scope in scopes.iter().filter(holds) {
+                        let newest = NewestChange::Newest { position };
+                        self.heard.publish(scope, Revision::new(position), newest);
+                    }
+                }
                 Output::MyMailChanged => {
                     if self.is_followed.load(Ordering::SeqCst) {
                         self.look(None);
@@ -485,6 +570,7 @@ impl<C: WalkieTalkieContext, A: Addresses + 'static> Task<C, A> {
 
 async fn load(store: &impl MailStore, wanted: Wanted) -> Result<Loaded, MailStoreError> {
     Ok(match wanted {
+        Wanted::Page { scope, since, most } => Loaded::Page(store.page(&scope, since, most).await?),
         Wanted::SentBefore { by, request } => {
             Loaded::SentBefore(store.sent_with(&by, &request).await?.map(Box::new))
         }

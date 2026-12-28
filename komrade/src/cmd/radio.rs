@@ -2,6 +2,8 @@
 //!
 //! What I read is in the theme of the Walkie Talkie, and what an agent reads is plain. The facts come first in both.
 
+mod listen;
+
 use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::io::{IsTerminal, Read as _};
@@ -41,6 +43,8 @@ const TRIES: usize = 3;
 
 /// How long a daemon that broke off has to come back before the next try.
 const BETWEEN_TRIES: Duration = Duration::from_secs(1);
+
+pub use listen::{RadioListenArgs, radio_listen};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum RadioOutput {
@@ -1930,7 +1934,7 @@ mod tests {
     }
 
     /// A daemon with nothing but the mail of `store`.
-    fn mail_at(socket: &Path, store: &MemoryMailStore) -> ControlServer {
+    pub(super) fn mail_at(socket: &Path, store: &MemoryMailStore) -> ControlServer {
         mail_among(socket, store, with_the_workspace())
     }
 
@@ -1942,14 +1946,15 @@ mod tests {
             RunId::from_random_bits(1),
         );
         let mut plane = Plane::new(ControlServerConfiguration::default());
-        plane.mount(mail).unwrap();
+        plane.mount(mail.clone()).unwrap();
+        plane.mount_subject(mail).unwrap();
         plane.prove_with(AnyToken);
         let listener = tokio::net::UnixListener::bind(socket).unwrap();
         ControlServer::start(plane, listener)
     }
 
     /// The radio of `claude@kp/api`, and mine.
-    fn both_at(socket: &Path) -> (Radio, Radio) {
+    pub(super) fn both_at(socket: &Path) -> (Radio, Radio) {
         let token = Token::new("of-an-agent").unwrap();
         let agent = Radio {
             daemon: ControlPlane::showing(at(socket), token).unwrap(),

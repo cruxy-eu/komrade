@@ -334,6 +334,13 @@ impl FeatureServer for NotesServer {
 impl SubjectServer for NotesServer {
     type Subject = Note;
 
+    fn may_follow(&self, actor: &Actor) -> MayFollow {
+        match actor {
+            Actor::Me => MayFollow::Yes,
+            Actor::Session { .. } => self.for_sessions,
+        }
+    }
+
     async fn snapshot(
         &self,
         note: &NoteName,
@@ -653,6 +660,34 @@ mod who_asks {
         );
         let mine = served.client(None).follow::<Notes>().await;
         assert!(mine.is_ok(), "{:?}", mine.err());
+    }
+
+    #[tokio::test]
+    async fn a_subject_that_is_mine_alone_opens_for_no_session() {
+        for (for_sessions, theirs) in [
+            (MayFollow::No, Err(SubjectStreamError::NotAllowed)),
+            (MayFollow::Yes, Ok(())),
+        ] {
+            let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+            plane.prove_with(OneSession);
+            let notes = NotesServer {
+                for_sessions,
+                ..NotesServer::new()
+            };
+            let served = Asked::serving(notes, plane);
+            let follow = async |token| {
+                let client = served.client(token);
+                let opened = client.follow_subject::<Note>(&named("first")).await;
+                opened.map(|_| ()).map_err(|error| (*error).clone())
+            };
+
+            assert_eq!(follow(Some(HOLDS)).await, theirs);
+            assert_eq!(follow(None).await, Ok(()));
+            assert_eq!(
+                follow(Some("another")).await,
+                Err(SubjectStreamError::NotProven)
+            );
+        }
     }
 
     #[tokio::test]

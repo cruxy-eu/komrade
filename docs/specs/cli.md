@@ -194,6 +194,7 @@ The [skill](architecture/agents.md#the-skill) teaches an agent these.
 | `komrade radio check [--wait [--timeout <t>]] [--peek]` | Prints the unread mail of this address and marks it read. `--peek` leaves it unread. `--wait` blocks until there is some. |
 | `komrade radio list [--address <a>] [--unread] [--waits-for-me]` | Lists safehouses, and marks nothing. `--address` is for me alone. |
 | `komrade radio show <safehouse>` | One safehouse, whole, also by a message in it. It marks nothing. |
+| `komrade radio listen [<address>\|<safehouse>] [--last <n>]` | Prints each message as it is sent, until Ctrl-C: of everybody on this daemon, or of one session, one workspace or one safehouse. `--last` prints that many of the last ones first, 1,000 at most. It marks nothing, and is for me alone. |
 
 *Built*.
 
@@ -220,6 +221,15 @@ The [skill](architecture/agents.md#the-skill) teaches an agent these.
 - `check` says how many messages are left, and which ones the daemon cannot read.
   It is never silent about mail that it could not hand over.
 - `-o json` prints the answer of the daemon as one document.
+- **`listen` never leaves a gap without saying so.**
+  When the daemon stops, it says "Lost contact", and tries again ever later, every five seconds in the end.
+  Once the daemon is back, it says how many messages came meanwhile, and prints them all.
+  When the archive of that daemon is older than what was printed, it says that too, and goes on from there.
+- **A message that cannot be read is named in its place.**
+- **A line of komrade starts with `-- ` in `listen`, and a line of a sender with `> `.**
+  A message has the form that it has in `show`.
+- **`listen -o json` prints one document on each line**: a message with its `position`, or a `notice`, which is `listening`, `lost`, `back`, `older` or `renamed`.
+- Ctrl-C ends `listen` as it ends any command. It ends with 0 when whatever reads its lines is gone, and with 1 when no daemon runs as it starts.
 
 ## Orchestration
 

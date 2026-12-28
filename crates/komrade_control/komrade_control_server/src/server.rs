@@ -286,6 +286,7 @@ async fn stream(
 /// Opens the stream of one follower of the subject that the query names.
 async fn subject_stream(
     State(shared): State<SharedKind>,
+    Extension(actor): Extension<Actor>,
     RawQuery(query): RawQuery,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
@@ -293,18 +294,20 @@ async fn subject_stream(
         Ok(upgrade) => upgrade,
         Err(rejection) => return rejection.into_response(),
     };
-    open_subject(shared, query, upgrade)
+    open_subject(shared, &actor, query, upgrade)
 }
 
 /// Opens the stream of the bytes of the subject that the query names, for one follower.
 async fn subject_bytes(
     State(shared): State<SharedKind>,
+    Extension(actor): Extension<Actor>,
     RawQuery(query): RawQuery,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
     match upgrade {
         Ok(upgrade) => open_subject(
             shared,
+            &actor,
             query,
             upgrade
                 .max_message_size(BYTES_PER_FRAME)
@@ -314,10 +317,15 @@ async fn subject_bytes(
     }
 }
 
-/// Upgrades a request to the stream of the subject that `query` names.
-fn open_subject(shared: SharedKind, query: Option<String>, upgrade: WebSocketUpgrade) -> Response {
+/// Upgrades a request of `actor` to the stream of the subject that `query` names.
+fn open_subject(
+    shared: SharedKind,
+    actor: &Actor,
+    query: Option<String>,
+    upgrade: WebSocketUpgrade,
+) -> Response {
     let SharedKind { mounted, stream } = shared;
-    match mounted.open(query.as_deref().unwrap_or_default()) {
+    match mounted.open(actor, query.as_deref().unwrap_or_default()) {
         Ok(opening) => upgrade.on_upgrade(move |socket| opening(socket, stream)),
         Err(error) => refused(&error),
     }

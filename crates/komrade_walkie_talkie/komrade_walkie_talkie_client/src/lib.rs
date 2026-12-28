@@ -1,5 +1,5 @@
 //! A typed client of the Walkie Talkie on the control plane: one method for each operation, and my own mailbox, as it is
-//! now or as it changes.
+//! now or as it changes. [`Listening`] goes through the messages of a daemon as they are sent, and misses none.
 //!
 //! Whose mail it sends and reads is whoever its [`ControlClient`] asks as: the session whose token it shows, or else me.
 //! It re-exports the types of `komrade_walkie_talkie_api` that its methods name, so its callers depend on it alone.
@@ -8,17 +8,23 @@
 //!
 //! It does none of its own: it calls `komrade_control_client`.
 
+mod listening;
+
 use komrade_control_api::Operation;
-use komrade_control_client::{ControlClient, LiveStream, SendError as Unsent, StreamError};
+use komrade_control_client::{
+    ControlClient, LiveStream, SendError as Unsent, StreamError, SubjectStream, SubjectStreamError,
+};
 
 pub use komrade_walkie_talkie_api::{
-    Address, Ask, Check, CheckError, Checked, Cut, Ended, Field, Kind, ListError, ListSafehouses,
-    ListedSafehouse, ListedSafehouses, MailReference, MailReferenceError, MailText, Message,
-    MessageId, MessageReference, MessageReferenceError, MyMail, MyMailChange, NotMarked, Only,
-    Opener, Reaches, Read, ReadError, ReadSafehouse, Reply, SafehouseId, Send, SendError, SendKind,
-    Sent, SessionAddress, Then, Timestamp, WaitForMail, Waited, Waiting, WaitsForMain,
-    WalkieTalkie, WorkspaceAddress, WorkspaceNotKnown, Writer,
+    Address, Ask, Check, CheckError, Checked, Cut, Ended, Field, KeptMessage, Kind, ListError,
+    ListMessages, ListSafehouses, ListedMessages, ListedSafehouse, ListedSafehouses, MailReference,
+    MailReferenceError, MailText, Message, MessageId, MessageReference, MessageReferenceError,
+    Messages, MessagesError, MessagesOf, MyMail, MyMailChange, Newest, NewestChange, NotMarked,
+    Only, Opener, Reaches, Read, ReadError, ReadSafehouse, Reply, SafehouseId, Scope, Send,
+    SendError, SendKind, Sent, SessionAddress, SessionId, Since, Then, Timestamp, WaitForMail,
+    Waited, Waiting, WaitsForMain, WalkieTalkie, WorkspaceAddress, WorkspaceNotKnown, Writer,
 };
+pub use listening::{Heard, Listening, Notice, Step};
 
 /// A client of the mail, over a client of the control plane. A clone shares its connections.
 #[derive(Debug, Clone)]
@@ -99,6 +105,31 @@ impl WalkieTalkieClient {
     /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
     pub async fn read(&self, read: &Read) -> Result<Result<ReadSafehouse, ReadError>, Unsent> {
         self.carry_out(read).await
+    }
+
+    /// Reads messages of others too, one after the other, and marks nothing. It is refused to a session.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn messages(
+        &self,
+        list: &ListMessages,
+    ) -> Result<Result<ListedMessages, MessagesError>, Unsent> {
+        self.carry_out(list).await
+    }
+
+    /// Follows where the newest message of `scope` is. It is refused to a session.
+    ///
+    /// # Errors
+    ///
+    /// As [`ControlClient::follow_subject`] says.
+    pub async fn follow_messages(
+        &self,
+        scope: &Scope,
+    ) -> Result<SubjectStream<Messages>, SubjectStreamError> {
+        let stream = self.control.follow_subject(scope).await;
+        stream.map_err(|error| (*error).clone())
     }
 
     /// Follows my mailbox: the whole of it first, then what changes in it. It is refused to a session.

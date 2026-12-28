@@ -5,9 +5,9 @@ use std::num::NonZeroU64;
 
 use komrade_kernel::{Address, MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
-    Among, Holder, InList, KeptSafehouse, ListFilter, MailBook, MailChanges, MailOf, MailStore,
-    MailStoreError, Mailbox, Message, MessageSummary, NewMessage, Reader, RequestId, Safehouse,
-    Writer,
+    Among, Holder, InList, KeptAt, KeptSafehouse, ListFilter, MailBook, MailChanges, MailOf,
+    MailStore, MailStoreError, Mailbox, Message, MessageSummary, NewMessage, Reader, RequestId,
+    Safehouse, Scope, ScopePage, Since, Writer,
 };
 use turso::transaction::TransactionBehavior;
 use turso::{Connection, Row, Value};
@@ -351,6 +351,31 @@ impl MailStore for SqliteMailStore {
         Ok(listed)
     }
 
+    async fn page(
+        &self,
+        scope: &Scope,
+        since: Since,
+        most: usize,
+    ) -> Result<ScopePage, MailStoreError> {
+        let connection = self.database.connect().map_err(failed)?;
+        let held = Held::by(scope);
+        let newest = held.position_before(&connection, 0).await?;
+        // What is kept from here on is in no statement below, so all of them speak of the same messages.
+        let last = newest.unwrap_or(0);
+        let after = match since {
+            Since::After(after) => i64::try_from(after).unwrap_or(i64::MAX),
+            Since::Last(count) => held.position_before(&connection, count).await?.unwrap_or(0),
+        };
+        let messages = held.messages(&connection, after, last, most).await?;
+        let following = held.count(&connection, after, last).await?;
+        Ok(ScopePage {
+            after: position(after)?,
+            left: following.saturating_sub(messages.len()),
+            messages,
+            newest: newest.map(position).transpose()?,
+        })
+    }
+
     async fn save(&self, changes: &MailChanges) -> Result<(), MailStoreError> {
         let mut connection = self.database.connect_to_write().await.map_err(failed)?;
         let transaction = connection
@@ -363,6 +388,109 @@ impl MailStore for SqliteMailStore {
             Err(_) => transaction.rollback().await,
         };
         kept.and(ended.map_err(failed))
+    }
+}
+
+fn position(of: i64) -> Result<u64, MailStoreError> {
+    u64::try_from(of).map_err(failed)
+}
+
+/// What selects the messages of a scope.
+struct Held {
+    condition: &'static str,
+    values: Vec<Value>,
+}
+
+impl Held {
+    fn by(scope: &Scope) -> Self {
+        let (condition, values) = match scope {
+            Scope::Everything => ("1 = 1", vec![]),
+            Scope::Of(writer) => {
+                let holder = kept_message::write_holder(&Holder::from(writer));
+                ("(writer = ?1 OR holder = ?1)", vec![holder])
+            }
+            // No name holds a `%` or a `_`, which stand for any text here.
+            Scope::In(workspace) => (
+                "(sender = ?1 OR recipient = ?1 OR sender LIKE ?2 OR recipient LIKE ?2)",
+                vec![workspace.to_string(), format!("%@{workspace}")],
+            ),
+            Scope::Called(address) => {
+                ("(sender = ?1 OR recipient = ?1)", vec![address.to_string()])
+            }
+            Scope::Safehouse(id) => ("safehouse = ?1", vec![id.to_string()]),
+        };
+        Self {
+            condition,
+            values: values.into_iter().map(Value::Text).collect(),
+        }
+    }
+
+    /// The position of the message that has `count` newer ones. None when there are not as many.
+    async fn position_before(
+        &self,
+        connection: &Connection,
+        count: usize,
+    ) -> Result<Option<i64>, MailStoreError> {
+        let count = i64::try_from(count).unwrap_or(i64::MAX);
+        let query = format!(
+            "SELECT position FROM mail_messages WHERE {} ORDER BY position DESC LIMIT 1 OFFSET {count}",
+            self.condition
+        );
+        let rows = connection.query(&query, self.values.clone()).await;
+        let row = rows.map_err(failed)?.next().await.map_err(failed)?;
+        row.map(|row| number(&row, 0)).transpose()
+    }
+
+    /// The condition of those after a position up to another one, with its values.
+    fn between(&self, after: i64, last: i64) -> (String, Vec<Value>) {
+        let mut values = self.values.clone();
+        values.extend([after, last].map(Value::Integer));
+        let (after, last) = (values.len() - 1, values.len());
+        let condition = format!(
+            "{} AND position > ?{after} AND position <= ?{last}",
+            self.condition
+        );
+        (condition, values)
+    }
+
+    async fn count(
+        &self,
+        connection: &Connection,
+        after: i64,
+        last: i64,
+    ) -> Result<usize, MailStoreError> {
+        let (condition, values) = self.between(after, last);
+        let query = format!("SELECT COUNT(*) FROM mail_messages WHERE {condition}");
+        let rows = connection.query(&query, values).await;
+        let row = rows.map_err(failed)?.next().await.map_err(failed)?;
+        let row = row.ok_or_else(|| failed("a count has no row"))?;
+        usize::try_from(number(&row, 0)?).map_err(failed)
+    }
+
+    async fn messages(
+        &self,
+        connection: &Connection,
+        after: i64,
+        last: i64,
+        most: usize,
+    ) -> Result<Vec<KeptAt>, MailStoreError> {
+        let (condition, values) = self.between(after, last);
+        let query = format!(
+            "SELECT {COLUMNS}, position FROM mail_messages WHERE {condition} ORDER BY position LIMIT {most}"
+        );
+        let mut rows = connection.query(&query, values).await.map_err(failed)?;
+        let mut messages = Vec::new();
+        while let Some(row) = rows.next().await.map_err(failed)? {
+            let message = FoundRow::new(texts(&row, 9)?).read();
+            let message = message.inspect_err(
+                |error| tracing::warn!(%error, "a message that is listened to cannot be read"),
+            );
+            messages.push(KeptAt {
+                position: position(number(&row, 9)?)?,
+                message: message.ok(),
+            });
+        }
+        Ok(messages)
     }
 }
 

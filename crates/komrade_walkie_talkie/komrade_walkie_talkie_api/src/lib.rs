@@ -14,16 +14,25 @@
 //! | [`WaitForMail`] | Waits until some is there, answered with [`Waited`]. |
 //! | [`ListSafehouses`] | Lists the safehouses of an address, answered with [`ListedSafehouses`]. |
 //! | [`Read`] | Reads one safehouse, answered with [`ReadSafehouse`]. |
+//! | [`ListMessages`] | Reads the messages of a [`Scope`] one after the other, for me alone, answered with [`ListedMessages`]. |
+//! | [`Messages`] | The kind of subject whose stream says that a scope has another message. |
 //! | [`MyMail`], [`MyMailChange`] | The live state, and what one part of it is now. |
 //! | [`MailText`] | What somebody wrote, whose `Debug` never says it. |
 
+mod messages;
 mod mine;
 mod operation;
 mod text;
 
 use komrade_control_api::Feature;
 /// The names that mail speaks of, which its types carry.
-pub use komrade_kernel::{Address, MessageId, SafehouseId, SessionAddress, WorkspaceAddress};
+pub use komrade_kernel::{
+    Address, MessageId, SafehouseId, SessionAddress, SessionId, WorkspaceAddress,
+};
+pub use messages::{
+    KeptMessage, ListMessages, ListedMessages, Messages, MessagesError, MessagesOf, Newest,
+    NewestChange, Scope, Since,
+};
 pub use mine::{MyMail, MyMailChange, Waiting};
 pub use operation::{
     Ask, Check, CheckError, Checked, Cut, Ended, Field, Kind, ListError, ListSafehouses,

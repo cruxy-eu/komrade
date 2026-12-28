@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use komrade_control_api::{Actor, RunId, StreamMessage, Token};
-use komrade_control_client::{ControlClient, ControlClientConfiguration, StreamError};
+use komrade_control_client::{
+    ControlClient, ControlClientConfiguration, StreamError, SubjectStreamError,
+};
 use komrade_control_server::{
     ControlPlane, ControlServer, ControlServerConfiguration, NotProven, Proofs,
 };
@@ -15,9 +17,10 @@ use komrade_walkie_talkie::{
     KnownWorkspaces, MailStores, MemoryMailStore, Placed, Stands, WalkieTalkieEvent,
 };
 use komrade_walkie_talkie_client::{
-    self as wire, Ask, Check, Field, ListError, ListSafehouses, MailText, MessageReference,
-    MyMailChange, Reaches, Read, ReadError, Reply, Send, SendError, SendKind, Then, WaitForMail,
-    Waited, WalkieTalkieClient, Writer,
+    self as wire, Ask, Check, Field, ListError, ListMessages, ListSafehouses, MailText,
+    MessageReference, MessagesError, MessagesOf, MyMailChange, NewestChange, Reaches, Read,
+    ReadError, Reply, Scope, Send, SendError, SendKind, Since, Then, WaitForMail, Waited,
+    WalkieTalkieClient, Writer,
 };
 use komrade_walkie_talkie_server::{WalkieTalkieContext, WalkieTalkieEvents, WalkieTalkieServer};
 use tempfile::TempDir;
@@ -145,6 +148,7 @@ impl Served {
         );
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
         plane.mount(mail.clone()).unwrap();
+        plane.mount_subject(mail.clone()).unwrap();
         plane.prove_with(ByAddress);
         let directory = tempfile::tempdir().unwrap();
         let listener = UnixListener::bind(directory.path().join("daemon.sock")).unwrap();
@@ -366,6 +370,80 @@ async fn a_question_is_answered_and_the_first_answer_closes_it() {
     assert_eq!(soon(me.my_mail()).await.unwrap().waits, []);
     let bodies: Vec<_> = answers.messages.iter().map(|it| it.body.as_str()).collect();
     assert_eq!(bodies, ["main", "release"]);
+}
+
+#[tokio::test]
+async fn a_stream_of_messages_says_that_one_came_to_whoever_follows_a_scope_that_holds_it() {
+    let served = Served::start();
+    let (me, api, main) = (served.me(), served.agent(API), served.agent(MAIN));
+    let session = Scope::Session { id: MAIN.into() };
+    let safehouse = Scope::Safehouse {
+        id: "sh-7f3a9c-1".parse().unwrap(),
+    };
+    let not_there = soon(me.follow_messages(&safehouse)).await;
+    let not_there = soon(not_there.unwrap().next()).await.unwrap_err();
+    assert_eq!(*not_there, SubjectStreamError::NotKnown);
+    let mut everything = soon(me.follow_messages(&Scope::Everything)).await.unwrap();
+    let mut of_main = soon(me.follow_messages(&session)).await.unwrap();
+    for stream in [&mut everything, &mut of_main] {
+        let Ok(StreamMessage::Snapshot(first)) = soon(stream.next()).await else {
+            panic!("a stream starts with a snapshot")
+        };
+        assert_eq!(first.state.position, None);
+    }
+
+    let to_me = message("1", "tom", SendKind::Note);
+    soon(api.send(&to_me)).await.unwrap().unwrap();
+    let to_main = message("2", MAIN, SendKind::Note);
+    soon(api.send(&to_main)).await.unwrap().unwrap();
+
+    for (stream, expected) in [(&mut everything, vec![1, 2]), (&mut of_main, vec![2])] {
+        for expected in expected {
+            let Ok(StreamMessage::Change(change)) = soon(stream.next()).await else {
+                panic!("a message is a change")
+            };
+            let position = expected;
+            assert_eq!(change.change, NewestChange::Newest { position });
+        }
+    }
+    let mut later = soon(me.follow_messages(&safehouse)).await.unwrap();
+    let Ok(StreamMessage::Snapshot(first)) = soon(later.next()).await else {
+        panic!("a stream starts with a snapshot")
+    };
+    assert_eq!(first.state.position, Some(1));
+    let unread = soon(main.check(&check("a"))).await.unwrap().unwrap();
+    assert_eq!(unread.messages.len(), 1, "whoever listens marks nothing");
+}
+
+#[tokio::test]
+async fn the_messages_of_others_are_mine_alone_to_hear() {
+    let served = Served::start();
+    let (me, api) = (served.me(), served.agent(API));
+    let not_proven = served.agent("nobody");
+    let sent = message("1", MAIN, SendKind::Note);
+    soon(api.send(&sent)).await.unwrap().unwrap();
+    let own = Scope::Session { id: API.into() };
+    let list = ListMessages {
+        of: MessagesOf::Typed {
+            typed: "claude@api".to_owned(),
+            near: None,
+        },
+        since: Since::Last(1),
+        most: 10,
+    };
+
+    let mine = soon(me.messages(&list)).await.unwrap().unwrap();
+    let theirs = soon(api.messages(&list)).await.unwrap();
+    let stream = soon(api.follow_messages(&own)).await.err();
+    let nobodys = soon(not_proven.follow_messages(&own)).await.err();
+
+    assert_eq!(mine.scope, own);
+    assert_eq!(mine.messages[0].position, 1);
+    assert_eq!(theirs, Err(MessagesError::NotYours));
+    assert_eq!(stream, Some(SubjectStreamError::NotAllowed));
+    assert_eq!(nobodys, Some(SubjectStreamError::NotProven));
+    let refused = soon(not_proven.messages(&list)).await;
+    assert!(refused.is_err(), "{refused:?}");
 }
 
 #[tokio::test]

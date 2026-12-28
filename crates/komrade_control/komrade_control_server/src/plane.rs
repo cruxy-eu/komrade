@@ -264,16 +264,20 @@ impl<F: FeatureServer> Mounted for MountedFeature<F> {
     }
 
     fn admit(&self, actor: &Actor) -> Result<(), RequestError> {
-        match self.feature.may_follow(actor) {
-            MayFollow::Yes => Ok(()),
-            MayFollow::No => Err(RequestError::NotAllowed {
-                feature: <F::Feature as Feature>::NAME.to_owned(),
-            }),
-        }
+        admitted::<F::Feature>(self.feature.may_follow(actor))
     }
 
     fn follow(self: Arc<Self>, socket: WebSocket, context: StreamContext) -> Boxed<'static, ()> {
         Box::pin(stream::serve(FeatureStream(self), socket, context))
+    }
+}
+
+fn admitted<F: Feature>(may_follow: MayFollow) -> Result<(), RequestError> {
+    match may_follow {
+        MayFollow::Yes => Ok(()),
+        MayFollow::No => Err(RequestError::NotAllowed {
+            feature: F::NAME.to_owned(),
+        }),
     }
 }
 
@@ -289,8 +293,8 @@ pub(crate) type Opening = Box<dyn FnOnce(WebSocket, StreamContext) -> Boxed<'sta
 
 /// The mounted streams of one kind of subject, of whichever type.
 pub(crate) trait MountedKind: Send + Sync {
-    /// Reads `query` as the name of a subject of the kind, and returns what serves the stream of one follower of it.
-    fn open(self: Arc<Self>, query: &str) -> Result<Opening, RequestError>;
+    /// Reads `query` as the name of a subject of the kind, and returns what serves the stream of `actor`, a follower of it.
+    fn open(self: Arc<Self>, actor: &Actor, query: &str) -> Result<Opening, RequestError>;
 }
 
 /// One kind of subject, with the count of the followers of each subject that has any.
@@ -343,7 +347,8 @@ impl<S: SubjectServer> Drop for CountedSubject<S> {
 }
 
 impl<S: SubjectServer> MountedKind for MountedSubjects<S> {
-    fn open(self: Arc<Self>, query: &str) -> Result<Opening, RequestError> {
+    fn open(self: Arc<Self>, actor: &Actor, query: &str) -> Result<Opening, RequestError> {
+        admitted::<<S::Subject as Subject>::Feature>(self.server.may_follow(actor))?;
         let subject = read_name(<S::Subject as Subject>::KIND, query)?;
         Ok(Box::new(move |socket, context| {
             let stream = SubjectStream {
@@ -361,7 +366,7 @@ struct MountedByteSubjects<S> {
 }
 
 impl<S: ByteSubjectServer> MountedKind for MountedByteSubjects<S> {
-    fn open(self: Arc<Self>, query: &str) -> Result<Opening, RequestError> {
+    fn open(self: Arc<Self>, _: &Actor, query: &str) -> Result<Opening, RequestError> {
         let subject = read_name(<S::Subject as ByteSubject>::KIND, query)?;
         Ok(Box::new(move |socket, context| {
             Box::pin(async move {

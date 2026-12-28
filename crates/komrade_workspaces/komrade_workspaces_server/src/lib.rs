@@ -489,6 +489,10 @@ impl WorkspacesServer {
 impl SubjectServer for WorkspacesServer {
     type Subject = BuildDirectories;
 
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
+    }
+
     async fn snapshot(&self, name: &BuildDirectoriesIn) -> SubjectSnapshotResult<BuildSizes> {
         let (answer, answered) = oneshot::channel();
         let asked = Message::Sizes(name.project.clone(), answer);
@@ -514,6 +518,10 @@ impl SubjectServer for WorkspacesServer {
 
 impl SubjectServer for WorktreeFilesServer {
     type Subject = WorktreeFiles;
+
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
+    }
 
     async fn snapshot(&self, name: &FilesIn) -> SubjectSnapshotResult<FileList> {
         let (answer, answered) = oneshot::channel();
@@ -549,6 +557,10 @@ impl SubjectServer for WorktreeFilesServer {
 
 impl SubjectServer for LayoutsServer {
     type Subject = WorkspaceLayouts;
+
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
+    }
 
     /// Answered once what was kept of them was read.
     async fn snapshot(&self, _: &EveryWorkspace) -> SubjectSnapshotResult<LayoutList> {

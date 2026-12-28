@@ -10,8 +10,9 @@ use komrade_kernel::{
 };
 
 use crate::addresses::FindAddressError;
-use crate::contracts::KeptSafehouse;
+use crate::contracts::{KeptSafehouse, ScopePage, Since};
 use crate::message::{Message, MessageSummary, Says};
+use crate::scope::Scope;
 use crate::text::{Body, Options, Question, ReplyBody, RequestId, Subject};
 
 /// Who asks, as it was proven.
@@ -36,6 +37,8 @@ pub enum Request {
     LookFor(Sought),
     List(ListSafehouses),
     Read(Reference),
+    /// The messages of a scope one after the other, for me alone. It marks nothing.
+    Hear(HearMail),
     /// What of my mail is left to do, and what is new in it. It is the same whoever asks.
     Mine,
 }
@@ -47,6 +50,7 @@ pub enum Answer {
     LookedFor(Result<Arrived, CheckError>),
     Listed(Result<ListedSafehouses, ListError>),
     Read(Result<ReadSafehouse, ReadError>),
+    Heard(Result<HeardMail, HearError>),
     Mine(Result<MyMail, MyMailError>),
 }
 
@@ -382,6 +386,48 @@ pub enum ReadError {
     /// Also when whoever asks is not in it, so nobody learns what is there.
     #[error("you have no safehouse and no message `{named}`")]
     NotFound { named: String },
+    #[error("the mail could not be read: {reason}")]
+    NotRead { reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HearMail {
+    pub what: ToHear,
+    pub since: Since,
+    pub most: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToHear {
+    /// An address as it was typed, with the workspace that a short form starts from.
+    Address {
+        address: String,
+        near: Option<WorkspaceAddress>,
+    },
+    /// What an earlier answer said that the address means.
+    Within(Scope),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeardMail {
+    /// It stays the same when somebody is renamed, so whoever goes on listening names this and no address.
+    pub scope: Scope,
+    /// What whoever it is about is called now. None when it is about nobody, or they have no address.
+    pub address: Option<Address>,
+    pub page: ScopePage,
+}
+
+/// Why nothing can be listened to.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum HearError {
+    #[error("listening is for the user alone")]
+    NotYours,
+    #[error("{error}")]
+    Address { error: FindAddressError },
+    #[error("which addresses there are is not known now: {reason}")]
+    AddressesNotKnown { reason: String },
+    #[error("there is no safehouse `{safehouse}`")]
+    NoSuchSafehouse { safehouse: SafehouseId },
     #[error("the mail could not be read: {reason}")]
     NotRead { reason: String },
 }

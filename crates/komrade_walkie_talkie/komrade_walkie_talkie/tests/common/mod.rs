@@ -9,12 +9,13 @@ use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
     Actor, AddressBook, AddressesError, Answer, Arrived, AskQuestion, Body, CheckError, CheckMail,
-    CheckedMail, Ended, Input, KnownProject, KnownWorkspace, KnownWorkspaces, ListError,
-    ListSafehouses, ListedSafehouses, Loaded, LoadedMailbox, LoadedMessage, LoadedSummary,
-    MailBook, MailConfig, MailOf, MailStore, MailStoreError, MemoryMailStore, MessageReference,
-    MyMail, MyMailError, Only, Output, Placed, ReadError, ReadSafehouse, Reference, ReplyBody,
-    ReplyToMessage, Request, RequestId, Says, SendError, SendMessage, Sent, Sought, Stands,
-    Subject, Then, Ticket, ToSend, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
+    CheckedMail, Ended, Filed, HearError, HearMail, HeardMail, Input, KnownProject, KnownWorkspace,
+    KnownWorkspaces, ListError, ListSafehouses, ListedSafehouses, Loaded, LoadedMailbox,
+    LoadedMessage, LoadedSummary, MailBook, MailConfig, MailOf, MailStore, MailStoreError,
+    MemoryMailStore, MessageReference, MyMail, MyMailError, Only, Output, Placed, ReadError,
+    ReadSafehouse, Reference, ReplyBody, ReplyToMessage, Request, RequestId, Says, SendError,
+    SendMessage, Sent, Sought, Stands, Subject, Then, Ticket, ToSend, WalkieTalkie,
+    WalkieTalkieEvent, Wanted, Whose,
 };
 
 pub const API: &str = "claude@kp/0.19/api";
@@ -151,6 +152,8 @@ pub struct Mail {
     pub addresses: Result<AddressBook, AddressesError>,
     pub now: DateTime<Utc>,
     pub events: Vec<WalkieTalkieEvent>,
+    /// Where each message was filed.
+    pub filed: Vec<(u64, Filed)>,
     /// How often my mail was said to be another one.
     pub mine_changed: usize,
     /// Fails to read what this says.
@@ -170,6 +173,7 @@ impl Mail {
             addresses: Ok(book()),
             now: DateTime::UNIX_EPOCH,
             events: Vec::new(),
+            filed: Vec::new(),
             mine_changed: 0,
             unreadable: |_| false,
             tickets: 0,
@@ -218,6 +222,10 @@ impl Mail {
                 },
                 Output::Event(event) => {
                     self.events.push(event);
+                    continue;
+                }
+                Output::Filed { position, filed } => {
+                    self.filed.push((position, *filed));
                     continue;
                 }
                 Output::Answer { ticket, answer } => {
@@ -300,6 +308,13 @@ impl Mail {
         }
     }
 
+    pub async fn hear(&mut self, actor: Actor, hear: HearMail) -> Result<HeardMail, HearError> {
+        match self.ask(actor, Request::Hear(hear)).await {
+            Answer::Heard(heard) => heard,
+            other => panic!("another answer: {other:?}"),
+        }
+    }
+
     pub async fn mine(&mut self) -> Result<MyMail, MyMailError> {
         match self.ask(Actor::Me, Request::Mine).await {
             Answer::Mine(mine) => mine,
@@ -321,6 +336,7 @@ impl Mail {
 
 async fn load(store: &MemoryMailStore, wanted: Wanted) -> Result<Loaded, MailStoreError> {
     Ok(match wanted {
+        Wanted::Page { scope, since, most } => Loaded::Page(store.page(&scope, since, most).await?),
         Wanted::SentBefore { by, request } => {
             Loaded::SentBefore(store.sent_with(&by, &request).await?.map(Box::new))
         }

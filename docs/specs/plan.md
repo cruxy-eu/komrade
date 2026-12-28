@@ -760,7 +760,7 @@ Delivers:
 
 - `komrade_walkie_talkie`, its `_api`, `_server`, `_client` and `_conformance`: messages, mailboxes, safehouses and read state, kept in the archive.
   Built, for mail to a session, to a workspace and to me.
-- [`komrade radio`](cli.md#the-walkie-talkie): send, ask, reply, check, list and show.
+- [`komrade radio`](cli.md#the-walkie-talkie): send, ask, reply, check, list, show and listen.
   Built.
 - The part of komrade's skill that teaches an agent its mail, and how to [add a repository](domains/workspaces.md#adding-a-repository) to its workspace.
 
@@ -796,6 +796,13 @@ Delivers:
 - `komrade_hq_mail`: safehouses, the one that is open, what waits for me, and my answer.
 - The tab Walkie Talkie of a workspace, and the questions to me in `Inbox`.
 - [How a place is reached](open-questions.md#how-a-place-is-reached), because this is the first one.
+- `Listening`, which `komrade radio listen` goes by, moves to a sans-IO crate: a feature of HQ may not depend on a client.
+
+Later:
+
+- Which session may attach to [the bytes](architecture/control-plane.md#byte-streams) of which terminal, a question to Tom.
+  Until then every one may, also to the terminal in which I listen.
+- `komrade radio listen | head -1` ends with the next message, and not once `head` is gone.
 
 Depends on: B2.
 

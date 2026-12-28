@@ -12,6 +12,7 @@ mod mailbox;
 mod memory;
 mod message;
 mod requests;
+mod scope;
 mod text;
 mod walkie_talkie;
 
@@ -20,8 +21,8 @@ pub use addresses::{
     KnownWorkspaces, Placed, Stands,
 };
 pub use contracts::{
-    Among, InList, KeptSafehouse, ListFilter, MailBook, MailChanges, MailOf, MailStore,
-    MailStoreError, MailStores, NewMessage,
+    Among, InList, KeptAt, KeptSafehouse, ListFilter, MailBook, MailChanges, MailOf, MailStore,
+    MailStoreError, MailStores, NewMessage, ScopePage, Since,
 };
 pub use events::{Moved, MovedKind, WalkieTalkieEvent};
 pub use mailbox::{Entry, Handed, Mailbox, MailboxError, Read, Wants};
@@ -33,10 +34,12 @@ pub use message::{
 };
 pub use requests::{
     Actor, Answer, Arrived, AskQuestion, CheckError, CheckMail, CheckedMail, HandedMessage,
-    ListError, ListSafehouses, ListedSafehouse, ListedSafehouses, MessageReference, MyMail,
-    MyMailError, Only, Reaches, ReadError, ReadSafehouse, Reference, ReplyToMessage, Request,
-    SendError, SendMessage, Sent, Sought, Then, WaitsForMain, Whose,
+    HearError, HearMail, HeardMail, ListError, ListSafehouses, ListedSafehouse, ListedSafehouses,
+    MessageReference, MyMail, MyMailError, Only, Reaches, ReadError, ReadSafehouse, Reference,
+    ReplyToMessage, Request, SendError, SendMessage, Sent, Sought, Then, ToHear, WaitsForMain,
+    Whose,
 };
+pub use scope::{Filed, Scope};
 pub use text::{
     Body, BodyError, Options, OptionsError, Question, QuestionError, ReplyBody, ReplyBodyError,
     RequestId, RequestIdError, Subject, SubjectError,
