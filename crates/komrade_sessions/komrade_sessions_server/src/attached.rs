@@ -57,8 +57,8 @@ impl<A: AttachedTerminal> ByteInput for TerminalInput<A> {
         self.terminal.type_bytes(bytes.to_vec()).await;
     }
 
-    /// Tells the terminal what is news. A size alone says nothing of whether it counts, because the terminal would take
-    /// that for coming to the front again, and a window that I drag says one after the other.
+    /// Tells the terminal what is news, or that it counts once more when nothing is. A new size needs no word on whether
+    /// it counts: with it a follower that the terminal fits takes the size back from another client by itself.
     async fn change_view(&mut self, view: TerminalView) {
         let before = std::mem::replace(&mut self.view, view);
         let resized = view.size != before.size;

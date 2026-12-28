@@ -25,10 +25,15 @@ use komrade_sessions_server::{
     SessionsSeen, TerminalsSeen,
 };
 use komrade_workspaces::Checkouts;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore};
 
 use crate::control::Mounted;
 use crate::made_worktrees::{ClientIn, MERGED_WITHIN, MadeWorktrees};
+
+/// How many followers are attached to a terminal at a time. The others wait for their turn, which is short: tmux answers
+/// in milliseconds. While it hangs, each attach holds a thread of the daemon until it answers, also when nobody waits
+/// for that one any more, so these are the most that it takes.
+const ATTACHED_AT_ONCE: usize = 4;
 
 /// The sessions of this machine, over `komrade_machine`.
 ///
@@ -46,6 +51,8 @@ pub struct MachineSessions<C: Context, K> {
     /// Held while a worktree is made for a session, so that no two get one name. It is taken before
     /// [`changing`](Self::changing) too. It does not wait for a removal, which may take minutes.
     making: Arc<Mutex<()>>,
+    /// A permit for each attach that is under way: [`ATTACHED_AT_ONCE`].
+    attaching: Arc<Semaphore>,
     going: Going,
     made: Arc<MadeWorktrees<C, K>>,
     /// The features next to the sessions.
@@ -145,6 +152,7 @@ impl<C: Context, K: Checkouts> MachineSessions<C, K> {
             changing: Arc::default(),
             removing: Arc::default(),
             making: Arc::default(),
+            attaching: Arc::new(Semaphore::new(ATTACHED_AT_ONCE)),
             going: Going::default(),
             made: Arc::new(MadeWorktrees {
                 client_in,
@@ -187,6 +195,25 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
                 tracing::error!(%error, "work on the sessions broke off");
                 error.to_string()
             })
+    }
+
+    /// Runs `work`, which attaches to a terminal, once fewer than [`ATTACHED_AT_ONCE`] others do. It counts until it is
+    /// done, also when whoever asked stops waiting.
+    async fn attach_in_turn<T, F>(
+        &self,
+        work: impl FnOnce(Arc<Client<C>>) -> F + Send + 'static,
+    ) -> Result<T, String>
+    where
+        T: Send + 'static,
+        F: Future<Output = T>,
+    {
+        let turn = Arc::clone(&self.attaching).acquire_owned().await;
+        let turn = turn.map_err(|error| error.to_string())?;
+        self.carry_out(|client| async move {
+            let _turn = turn;
+            work(client).await
+        })
+        .await
     }
 
     /// Runs `work` while nothing else changes a session. It goes on when whoever asked stops waiting, and nothing else
@@ -563,28 +590,23 @@ where
             })
     }
 
-    /// It waits for no other request, and holds none up: it changes no session. Attaching asks tmux a few things, so it
+    /// It waits for no other request but an attach, and holds none up: it changes no session. Attaching asks tmux a few things, so it
     /// is done where it may wait, and goes on when whoever asked stops waiting: what it attached is dropped then.
     async fn attach(
         &self,
         id: SessionId,
         view: api::TerminalView,
     ) -> Result<MachineTerminal, AttachError<api::TerminalEnd>> {
-        self.carry_out(move |client| async move {
+        self.attach_in_turn(move |client| async move {
             let now = client.sessions_now().await;
             let now = now.map_err(|error| not_attached(error.reason))?;
             let session = now.records().iter().find(|session| session.id == id);
             let terminal = session.ok_or(AttachError::NotKnown)?.terminal();
-            client
-                .attach_terminal(&terminal, terminal_size(view.size), sizing(view.sizing))
-                .await
-                .map(MachineTerminal)
-                .map_err(|error| match error {
-                    AttachTerminalError::NotThere { .. } => AttachError::Ended {
-                        end: api::TerminalEnd::SessionEnded,
-                    },
-                    AttachTerminalError::NotAttached { reason, .. } => not_attached(reason),
-                })
+            let (size, sizing) = (terminal_size(view.size), sizing(view.sizing));
+            match client.attach_terminal(&terminal, size, sizing).await {
+                Ok(attached) => Ok(MachineTerminal(attached)),
+                Err(error) => Err(why_not_attached(&client, &terminal, error).await),
+            }
         })
         .await
         .map_err(not_attached)?
@@ -877,6 +899,26 @@ fn sizing(sizing: api::Sizing) -> Sizing {
     match sizing {
         api::Sizing::Fits => Sizing::Fits,
         api::Sizing::GivesWay => Sizing::GivesWay,
+    }
+}
+
+/// Why nobody is attached to `terminal`, which may have ended while tmux attached to it: it is looked for again.
+async fn why_not_attached<C: Context>(
+    client: &Client<C>,
+    terminal: &TerminalName,
+    error: AttachTerminalError,
+) -> AttachError<api::TerminalEnd> {
+    let ended = AttachError::Ended {
+        end: api::TerminalEnd::SessionEnded,
+    };
+    match error {
+        AttachTerminalError::NotThere { .. } => ended,
+        AttachTerminalError::NotAttached { reason, .. } => {
+            match client.read_terminal(terminal).await {
+                Err(ReadTerminalError::NotThere { .. }) => ended,
+                Ok(_) | Err(ReadTerminalError::NotRead { .. }) => not_attached(reason),
+            }
+        }
     }
 }
 
@@ -1227,7 +1269,80 @@ pub(crate) mod tests {
             sessions.list().await.unwrap();
 
             assert!(attached.is_err());
+            let is_attach = |call: &MockPtyCall| matches!(call, MockPtyCall::Stream { .. });
+            assert!(pty.calls().iter().any(is_attach), "it was attached");
             all_let_go(pty).await;
+        });
+    }
+
+    #[tokio::test]
+    async fn a_terminal_that_ends_while_it_is_attached_to_is_one_that_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
+        let terminal = TerminalName::new(TMUX);
+        let why = async || {
+            let error = AttachTerminalError::NotAttached {
+                name: terminal.clone(),
+                reason: "tmux does not know the session any more".to_owned(),
+            };
+            why_not_attached(&sessions.client, &terminal, error).await
+        };
+
+        let while_it_runs = why().await;
+        sessions
+            .client
+            .pty()
+            .unwrap()
+            .mark_dead(&PtyName::from(TMUX));
+        let once_it_ended = why().await;
+
+        assert_eq!(
+            while_it_runs,
+            not_attached("tmux does not know the session any more".to_owned())
+        );
+        assert_eq!(
+            once_it_ended,
+            AttachError::Ended {
+                end: api::TerminalEnd::SessionEnded
+            }
+        );
+    }
+
+    #[test]
+    fn attaches_that_hang_leave_the_other_threads_to_the_daemon() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(ATTACHED_AT_ONCE + 1)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
+            let front = view(80, 24, api::Sizing::Fits);
+            let a_moment = std::time::Duration::from_millis(50);
+            let limit = std::time::Duration::from_secs(10);
+
+            // As a tmux that hangs, while followers give up and come again.
+            let mut recovers = Vec::new();
+            for _ in 0..ATTACHED_AT_ONCE {
+                let (answers, hangs) = std::sync::mpsc::channel::<()>();
+                recovers.push(answers);
+                let attaching = sessions.attach_in_turn(move |_| async move { hangs.recv() });
+                let given_up = tokio::time::timeout(a_moment, attaching).await;
+                assert!(given_up.is_err());
+            }
+            for _ in 0..3 {
+                let attaching = sessions.attach(SessionId::from(SESSION), front);
+                let given_up = tokio::time::timeout(a_moment, attaching).await;
+                assert!(given_up.is_err(), "it waits for its turn");
+            }
+            let listed = tokio::time::timeout(limit, sessions.list()).await;
+            drop(recovers);
+            let attaching = sessions.attach(SessionId::from(SESSION), front);
+            let attached = tokio::time::timeout(limit, attaching).await;
+
+            assert!(listed.is_ok(), "there is a thread for it");
+            assert!(attached.unwrap().is_ok(), "it has its turn again");
         });
     }
 

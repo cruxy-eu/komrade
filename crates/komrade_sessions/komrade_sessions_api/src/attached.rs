@@ -97,7 +97,8 @@ impl From<TerminalSize> for Cells {
 #[serde(rename_all = "kebab-case")]
 pub enum Sizing {
     /// The terminal fits this follower, until I use another client that shows it. For the window that I am in.
-    /// Saying the same view again takes the size back from that client.
+    /// A view with another size takes the size back from that client, and so does the same view said again.
+    /// So a window that I am not in says [`GivesWay`](Self::GivesWay).
     Fits,
     /// The size gives way to that of my terminal windows, and the terminal is drawn cut off, or with room to spare.
     /// While none is open, it fits this follower after all.

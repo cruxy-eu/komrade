@@ -1135,8 +1135,9 @@ The bytes that come out are what a terminal draws, and those that go in are what
 | The end | Its `kind`: `session-ended`, `detached` when the session goes on without this follower, or `not-shown` with a `reason`. |
 
 - **A new view tells the terminal what is news.**
-  Another size alone does not say again that it counts, so dragging a window takes the size from nobody.
-  The same view once more does: `fits` takes the size back from the client that I used since.
+  With `fits`, another size takes the size back from the client that I used since, because tmux takes a client that is resized for the one I use.
+  The same view said once more does so too.
+  So a window that I am not in says `gives-way`.
 - **Following starts no terminal.**
   A session whose terminal is down gets the end `session-ended`, and `start-terminal` starts it again.
 - **A session that nobody knows** closes the stream with `4404`.
