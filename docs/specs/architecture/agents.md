@@ -423,17 +423,19 @@ Every operation of the [control plane](control-plane.md) says who asks, and a fe
   An agent that got none starts all the same, and says so: a command in it asks for the token by `KOMRADE_SESSION`.
 - **A proof that does not hold never becomes me.**
   The daemon refuses the request, whatever it asks.
-- **A command that an agent runs is never me by accident.**
-  A request without a token is mine, so the CLI looks first, in this order:
+- **`komrade whoami` never takes an agent for me by accident.**
+  A request without a token is mine, so it looks first, in this order:
 
-  | `komrade whoami` finds | It asks |
+  | It finds | It asks |
   |---|---|
   | `KOMRADE_TOKEN` | As that session. |
   | `KOMRADE_SESSION`, and no token | The daemon for the token of that session, and then as that session. |
   | Neither, and `CLAUDECODE`, by which Claude Code marks what it runs | Nothing: it refuses, and says how to start the agent with komrade. |
   | None of these | As me. |
 
-  `komrade radio` will look in the same way.
+- *Built today*: `komrade whoami` alone looks, and no feature but the sessions, which answer it, uses the actor.
+  Every other command that an agent runs asks as me, and so does a hook, until [C2](../plan.md#c2-who-asks).
+  What follows says what a session may do then.
 - **A session acts as itself, and as nothing else.**
   It may send mail from its address, reply, check its own mailbox, ask and wait, report on its own dispatch, and, as a coordinator, start missions, tasks and dispatches in its factory.
   It may [add a repository](../domains/workspaces.md#adding-a-repository) of the project to its own workspace, and to no other.

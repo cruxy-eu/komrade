@@ -119,6 +119,9 @@ impl SqliteArchive {
     /// is one copy for each version that an archive was brought from, and none is ever removed. A step that is tried
     /// again replaces the copy of its version, but only with one that passes the integrity check of the database.
     ///
+    /// The database, its log and the copies are for the user who runs this alone, also those that others could read
+    /// before. The rights of a directory stay as they are.
+    ///
     /// To put one back, stop the daemon, move the database away *with the `-wal` next to it*, and copy the file to
     /// where the database was: a log that stays is read as if it belonged to the copy.
     ///

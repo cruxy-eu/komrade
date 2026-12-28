@@ -35,13 +35,16 @@ A command that changes something takes `--request <id>`: sent twice with the sam
 | `KOMRADE_ADDRESS` | The address of the session as the agent started: `claude@komrade/fix-inbox`. It is for reading. |
 | `KOMRADE_TOKEN` | What proves that a request comes from this session. |
 
-So a command that an agent runs [says who asks](architecture/agents.md#who-asks), and an agent never passes its own address.
+An agent never passes its own address: the token says [who asks](architecture/agents.md#who-asks).
 In my own shell neither is set, also in a session, and a command there is mine.
+
+*Built today*: `komrade whoami` alone looks at them.
+Every other command asks as me, also when an agent runs it, until [C2](plan.md#c2-who-asks).
 
 | Command | Does |
 |---|---|
 | `komrade stop [-f]` | Removes the workspace of this session, as `komrade workspace rm .` does, with every other session of komrade's in it. In an adopted clone it ends only this session. A free session goes with the worktree that was made for it, when there is one. It switches my terminal to the [lobby](architecture/fleet.md#removing-a-session-and-the-lobby), which runs the picker. When work would be lost it asks in a tmux popup over my client, so an agent can run it too. `-f` asks nothing. |
-| `komrade whoami` | Prints the address of this session, its workspace, its project with its factory, what I am called, and the dispatch it works on when it has one. In my shell it prints my name. `-o json` prints it as JSON, and `-o name` the address alone. |
+| `komrade whoami` | Prints the address of this session, its workspace, its project with its factory, what I am called, and the dispatch it works on when it has one. In my shell it prints my name. `-o json` prints it as JSON, and `-o name` the address alone, which fails in a free session. |
 | `komrade agent <cli> [<brief>] [--model <m>] [--brief-file <f>] [--resume] [-- <arguments>...]` | Starts an agent in this session, with komrade's hooks and its skill, so that it has a status and gets its mail. What follows `--` goes to the agent CLI as it is. The command becomes the agent, so keys, signals and the exit code are the agent's own. `--resume` continues [the last conversation](architecture/agents.md#resuming) of this session. |
 | `komrade agent list` | Lists the agent CLIs komrade knows, and which are installed here. |
 | `komrade hook <cli>` | What a hook of an agent CLI runs. It reads the event of that CLI from its input, tells the daemon, and prints what the daemon answers for the hook. Nobody types it. |

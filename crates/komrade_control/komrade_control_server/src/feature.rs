@@ -1,5 +1,7 @@
 //! What a feature gives the control server to be mounted, and what it answers an operation with.
 
+use std::fmt;
+
 use komrade_control_api::{Actor, Feature, Operation, Snapshot};
 
 use crate::{Publisher, SnapshotError};
@@ -70,7 +72,7 @@ pub trait FeatureServer: Send + Sync + 'static {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reply(pub(crate) Outcome);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Outcome {
     /// The operation succeeded, and this is the form of its answer.
     Answered(String),
@@ -80,6 +82,18 @@ pub(crate) enum Outcome {
     Unwritable,
     /// The feature is not running. The server answers `503 Service Unavailable`.
     Unavailable,
+}
+
+/// Says how the operation went and never what is in the reply, which may be a token.
+impl fmt::Debug for Outcome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Answered(_) => "Answered(..)",
+            Self::Failed(_) => "Failed(..)",
+            Self::Unwritable => "Unwritable",
+            Self::Unavailable => "Unavailable",
+        })
+    }
 }
 
 impl Reply {
@@ -110,6 +124,19 @@ impl Reply {
                 tracing::error!(feature = <O::Feature as Feature>::NAME, operation = O::NAME, %error, "the reply has no JSON form");
                 Self(Outcome::Unwritable)
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reply_that_is_shown_does_not_say_what_is_in_it() {
+        for outcome in [Outcome::Answered, Outcome::Failed] {
+            let shown = format!("{:?}", Reply(outcome("a1b2c3d4.5f0c".to_owned())));
+            assert!(!shown.contains("5f0c"), "{shown}");
         }
     }
 }

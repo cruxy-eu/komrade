@@ -32,6 +32,10 @@ const FALLBACK_ME: &str = "me";
 impl FleetParts {
     /// The parts over `archive`, for the machine called `host_name` and the user whose login name is `login`, with new
     /// directories of projects in the `workspaces_root` of `config`, its `[daemon]`, or in the data directory of `dirs`.
+    ///
+    /// # Errors
+    ///
+    /// [`ProjectDirError`] when `workspaces_root` is no absolute path.
     pub fn new(
         archive: SqliteArchive,
         pairing: MeshPairing,

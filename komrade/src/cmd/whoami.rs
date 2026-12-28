@@ -18,6 +18,9 @@ use crate::cmd::agent::{SESSION, TOKEN};
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::fmt::output::OutputFormat;
 
+/// What is said of a free session.
+const NO_ADDRESS: &str = "a session in no workspace, which has no address";
+
 /// Arguments for `komrade whoami`.
 #[derive(Args)]
 pub struct WhoamiArgs {
@@ -36,7 +39,7 @@ pub async fn whoami(args: WhoamiArgs) -> Result<(), CmdError> {
         OutputFormat::Table => who.in_words(),
         OutputFormat::Json => serde_json::to_string_pretty(&who)
             .or_raise(|| CmdError::failed("Failed to print who you are"))?,
-        OutputFormat::Name => who.address_in_words(),
+        OutputFormat::Name => who.address_alone()?,
     };
     println!("{printed}");
     Ok(())
@@ -164,8 +167,14 @@ impl Who {
     fn address_in_words(&self) -> String {
         match &self.address {
             Some(address) => address.to_string(),
-            None => "a session in no workspace, which has no address".to_owned(),
+            None => NO_ADDRESS.to_owned(),
         }
+    }
+
+    /// For a script, which would take the words for an address.
+    fn address_alone(&self) -> Result<String, CmdError> {
+        let address = self.address.as_ref().map(ToString::to_string);
+        address.ok_or_raise(|| CmdError::failed(NO_ADDRESS))
     }
 
     fn in_words(&self) -> String {
@@ -306,6 +315,9 @@ mod tests {
             json!({ "address": null, "me": "tom" })
         );
         assert!(free.in_words().starts_with("a session in no workspace"));
+        assert_eq!(mine.address_alone().unwrap(), "tom");
+        let refused = free.address_alone().unwrap_err().to_string();
+        assert!(refused.contains("has no address"), "{refused}");
     }
 
     #[tokio::test]

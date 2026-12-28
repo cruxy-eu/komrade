@@ -354,9 +354,8 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
     /// The address of the session `id`, when it is in a workspace, or `None` when no such session is kept.
     async fn address_of(&self, id: SessionId) -> Result<Option<Option<Address>>, String> {
         self.carry_out(|client| async move {
-            let sessions = client.sessions_kept().await.map_err(|error| error.reason)?;
-            let session = sessions.records().iter().find(|session| session.id == id);
-            Ok(session.map(|session| sessions.address_of(session)))
+            let address = client.address_kept(&id).await;
+            address.map_err(|error| error.reason)
         })
         .await?
     }

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use futures::{SinkExt, StreamExt};
-use komrade_control_api::{AnyOperation, BYTES_PER_FRAME, ByteSubject, Feature};
+use komrade_control_api::{AnyOperation, BYTES_PER_FRAME, ByteSubject, Feature, Token};
 use komrade_control_client::{
     ByteReader, ByteWriter, ControlClient, ControlClientConfiguration, Received, SubjectStreamError,
 };
@@ -260,6 +260,7 @@ async fn soon<T>(wait: impl Future<Output = T>) -> T {
 struct Running {
     server: ControlServer,
     client: ControlClient,
+    socket: std::path::PathBuf,
     far_ends: mpsc::UnboundedReceiver<FarEnd>,
     _directory: TempDir,
 }
@@ -274,10 +275,12 @@ fn start(configuration: ControlServerConfiguration) -> Running {
         .mount_byte_subject(Pipes { attached })
         .expect("the pipes mount");
     let server = ControlServer::start(plane, listener);
-    let client = ControlClient::new(ControlClientConfiguration::new(socket)).expect("a client");
+    let client =
+        ControlClient::new(ControlClientConfiguration::new(socket.clone())).expect("a client");
     Running {
         server,
         client,
+        socket,
         far_ends,
         _directory: directory,
     }
@@ -335,6 +338,22 @@ fn numbered(start: usize, length: usize) -> Vec<u8> {
 
 /// Far more bytes than the sockets and the buffers between a client and an attach hold.
 const MANY: usize = 32 * 1024 * 1024;
+
+#[tokio::test]
+async fn a_token_that_does_not_hold_attaches_to_nothing() {
+    let mut running = start(ControlServerConfiguration::default());
+    let configuration = ControlClientConfiguration {
+        token: Some(Token::new("a1b2c3d4.77").expect("a token")),
+        ..ControlClientConfiguration::new(running.socket.clone())
+    };
+    let client = ControlClient::new(configuration).expect("a client");
+
+    let refused = soon(client.follow_bytes::<Pipe>(&named(OPEN), &Width { width: 80 })).await;
+
+    let error = refused.map(|_| ()).expect_err("refused");
+    assert_eq!(*error, SubjectStreamError::NotProven);
+    assert!(running.far_ends.try_recv().is_err(), "nothing was attached");
+}
 
 #[tokio::test]
 async fn bytes_go_both_ways() {

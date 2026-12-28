@@ -7,7 +7,9 @@
 
 use std::collections::BTreeSet;
 
-use komrade_fleet::{DirectoryStore, Factory, FleetDirectory, Project, ProjectDir};
+use komrade_fleet::{
+    DirectoryStore, Factory, FleetDirectory, LoadedDirectory, Project, ProjectDir, ReadBack,
+};
 use komrade_kernel::{FactoryName, MachineName, NamedRepository, ProjectName, RepositoryCode};
 
 /// A store to check, made empty for each part of the check.
@@ -115,6 +117,13 @@ async fn an_empty_store_holds_no_directory<T: StoreUnderTest>() {
     assert_eq!(loaded, None, "an empty store holds no directory");
 }
 
+fn whole(directory: FleetDirectory) -> LoadedDirectory {
+    LoadedDirectory {
+        directory,
+        read: ReadBack::Whole,
+    }
+}
+
 async fn a_saved_directory_is_loaded_whole<T: StoreUnderTest>() {
     let under_test = T::new().await;
     let store = under_test.store();
@@ -122,7 +131,11 @@ async fn a_saved_directory_is_loaded_whole<T: StoreUnderTest>() {
     store.save(&directory()).await.expect("saved");
     let loaded = store.load().await.expect("loaded");
 
-    assert_eq!(loaded, Some(directory()), "the directory is loaded whole");
+    assert_eq!(
+        loaded,
+        Some(whole(directory())),
+        "the directory is loaded whole"
+    );
 }
 
 async fn saving_again_replaces_the_directory<T: StoreUnderTest>() {
@@ -137,7 +150,7 @@ async fn saving_again_replaces_the_directory<T: StoreUnderTest>() {
 
     assert_eq!(
         loaded,
-        Some(later),
+        Some(whole(later)),
         "the later directory replaces the one before"
     );
 }

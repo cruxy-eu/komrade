@@ -5,9 +5,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 
 use chrono::Utc;
+use komrade_kernel::Address;
 use komrade_session::{
-    Answer, EndTerminalError, EnterLobby, Input, LiveTerminals, Output, Place, Request,
-    SessionStore, SessionStoreError, Sessions, Sight, Terminals, Ticket,
+    Answer, EndTerminalError, EnterLobby, Input, LiveTerminals, Output, Place, Request, Session,
+    SessionId, SessionStore, SessionStoreError, Sessions, Sight, Terminals, Ticket,
 };
 
 use crate::client::Context;
@@ -32,11 +33,10 @@ async fn loaded<C: Context>(
     Ok(sessions)
 }
 
-/// The directory of each session that is reached through a symbolic link, as it is without one.
-fn resolved_of(sessions: &Sessions) -> BTreeMap<PathBuf, PathBuf> {
+/// The directory of each of `sessions` that is reached through a symbolic link, as it is without one.
+fn resolved_of<'a>(sessions: impl IntoIterator<Item = &'a Session>) -> BTreeMap<PathBuf, PathBuf> {
     sessions
-        .records()
-        .iter()
+        .into_iter()
         .filter_map(|session| {
             let resolved = session.path.canonicalize().ok()?;
             (resolved != session.path).then(|| (session.path.clone(), resolved))
@@ -44,21 +44,30 @@ fn resolved_of(sessions: &Sessions) -> BTreeMap<PathBuf, PathBuf> {
         .collect()
 }
 
-/// The sessions as they are kept, of which nothing says whether their terminals run.
-pub(crate) async fn sessions_kept<C: Context>(
+/// The address of the session `id` by its record, when it is in a workspace, or `None` when no such session is kept.
+///
+/// The disk is only asked when the record names no place, and only for the directory of that session: another one may
+/// be on a disk that does not answer.
+pub(crate) async fn address_kept<C: Context>(
     context: &C,
     places: BTreeMap<PathBuf, Place>,
-) -> Result<Sessions, SessionStoreError> {
+    id: &SessionId,
+) -> Result<Option<Option<Address>>, SessionStoreError> {
     let mut sessions = loaded(context, places).await?;
-    let sight = Sight {
-        live: LiveTerminals::NotListed {
-            reason: "nobody asked".to_owned(),
-        },
-        resolved: resolved_of(&sessions),
-        ..Sight::default()
+    let Some(session) = sessions.records().iter().find(|it| it.id == *id).cloned() else {
+        return Ok(None);
     };
-    sessions.handle(Input::Seen { sight }, Utc::now());
-    Ok(sessions)
+    if session.place == Place::Free {
+        let sight = Sight {
+            live: LiveTerminals::NotListed {
+                reason: "nobody asked".to_owned(),
+            },
+            resolved: resolved_of([&session]),
+            ..Sight::default()
+        };
+        sessions.handle(Input::Seen { sight }, Utc::now());
+    }
+    Ok(Some(sessions.address_of(&session)))
 }
 
 impl<'a, C: Context> Run<'a, C> {
@@ -98,7 +107,7 @@ impl<'a, C: Context> Run<'a, C> {
                 }
             }
         }
-        let resolved = resolved_of(&sessions);
+        let resolved = resolved_of(sessions.records());
         sessions.handle(
             Input::Seen {
                 sight: Sight {

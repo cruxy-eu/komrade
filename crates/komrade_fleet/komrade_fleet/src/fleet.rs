@@ -7,7 +7,10 @@ use komrade_kernel::{
     WorkspaceAddress,
 };
 
-use crate::contracts::{DirectoryStoreError, FoundClone, ProjectDirsError, ProjectWorkspacesError};
+use crate::contracts::{
+    DirectoryStoreError, FoundClone, LoadedDirectory, ProjectDirsError, ProjectWorkspacesError,
+    ReadBack,
+};
 use crate::directory::{
     ChangeProjectError, DeclareProjectError, FleetDirectory, Project, ProjectChange,
     RemoveProjectError,
@@ -221,21 +224,25 @@ impl Fleet {
     /// The fleet over the directory that was kept, with the directories of new projects below `workspaces_root`.
     ///
     /// A name that was kept for me stays. In a directory without one I am called `me` from now on, and the first output
-    /// saves that. The others ask for a search of the directory of each project.
+    /// saves that, unless the directory was read in part: nobody asked for a change that loses the rest. The others ask for a search of the directory of each project.
     pub fn kept(
-        directory: FleetDirectory,
+        loaded: LoadedDirectory,
         me: KomradeName,
         workspaces_root: ProjectDir,
     ) -> (Self, Vec<Output>) {
+        let LoadedDirectory { directory, read } = loaded;
         let (directory, save) = if directory.me().is_some() {
             (directory, None)
         } else {
             let directory = directory.with_me(me);
-            let save = Output::Save {
-                id: None,
-                directory: directory.clone(),
+            let save = match read {
+                ReadBack::Whole => Some(Output::Save {
+                    id: None,
+                    directory: directory.clone(),
+                }),
+                ReadBack::InPart => None,
             };
-            (directory, Some(save))
+            (directory, save)
         };
         let fleet = Self {
             directory,
@@ -261,7 +268,11 @@ impl Fleet {
         me: KomradeName,
         workspaces_root: ProjectDir,
     ) -> (Self, Vec<Output>) {
-        Self::kept(FleetDirectory::new(this_machine), me, workspaces_root)
+        let made = LoadedDirectory {
+            directory: FleetDirectory::new(this_machine),
+            read: ReadBack::Whole,
+        };
+        Self::kept(made, me, workspaces_root)
     }
 
     /// The directory as it is now: as it was last kept.

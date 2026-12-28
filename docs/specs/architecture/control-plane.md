@@ -89,7 +89,7 @@ The actor is an [address](../domains/workspaces.md#address), a [free session](..
 - **The token travels in the header `Authorization`, as `Bearer <token>`.**
   A request with no such header is mine, and one with another kind of proof, or with several, is refused.
   The daemon fills the contract `Proofs`, which says whose a token is, over [the sessions](../domains/sessions.md); a control server without one refuses every token.
-- *Built today*: me and a session, free or not, for every operation.
+- *Built today*: a feature is handed me or a session, free or not, with every operation, and only `who-am-i` uses it.
   A Komrade and a machine come with [C2](../plan.md#c2-who-asks), and so does handing a feature the actor of a stream: the proof of one is checked already.
 - **An actor acts as itself.**
   A session sends mail as its own address and reports on its own dispatch.

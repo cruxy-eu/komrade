@@ -51,6 +51,7 @@ mod known_pull_requests;
 mod layouts;
 mod migration;
 mod polling;
+mod private;
 mod schema;
 mod sessions;
 mod token_key;

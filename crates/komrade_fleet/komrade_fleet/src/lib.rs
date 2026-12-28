@@ -84,8 +84,9 @@ mod pairing;
 mod project_dir;
 
 pub use contracts::{
-    DirectoryStore, DirectoryStoreError, FleetStores, FoundClone, PollingStore, PollingStoreError,
-    ProjectDirs, ProjectDirsError, ProjectWorkspaces, ProjectWorkspacesError,
+    DirectoryStore, DirectoryStoreError, FleetStores, FoundClone, LoadedDirectory, PollingStore,
+    PollingStoreError, ProjectDirs, ProjectDirsError, ProjectWorkspaces, ProjectWorkspacesError,
+    ReadBack,
 };
 pub use directory::{
     ChangeProjectError, DeclareProjectError, FleetDirectory, FleetDirectoryError, Machine, Project,

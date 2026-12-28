@@ -125,11 +125,12 @@ pub(in crate::client) async fn sessions_now<C: Context>(
     Ok(Run::load_in(ctx, places).await?.sessions)
 }
 
-pub(in crate::client) async fn sessions_kept<C: Context>(
+pub(in crate::client) async fn address_kept<C: Context>(
     ctx: &C,
     places: Places,
-) -> Result<Sessions, SessionStoreError> {
-    run::sessions_kept(ctx, places).await
+    id: &komrade_session::SessionId,
+) -> Result<Option<Option<komrade_kernel::Address>>, SessionStoreError> {
+    run::address_kept(ctx, places, id).await
 }
 
 #[tracing::instrument(skip_all)]

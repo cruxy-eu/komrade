@@ -1,6 +1,8 @@
 //! The fleet directory, in the table `fleet_directory`: one row, which is the whole directory.
 
-use komrade_fleet::{DirectoryStore, DirectoryStoreError, FleetDirectory};
+use komrade_fleet::{
+    DirectoryStore, DirectoryStoreError, FleetDirectory, LoadedDirectory, ReadBack,
+};
 
 use crate::connection::SharedDatabase;
 use crate::kept_directory::{self, LeftOut};
@@ -33,7 +35,7 @@ fn failed(reason: impl ToString) -> DirectoryStoreError {
 }
 
 impl DirectoryStore for SqliteDirectoryStore {
-    async fn load(&self) -> Result<Option<FleetDirectory>, DirectoryStoreError> {
+    async fn load(&self) -> Result<Option<LoadedDirectory>, DirectoryStoreError> {
         let connection = self.database.connect().map_err(failed)?;
         let mut rows = connection
             .query("SELECT root FROM fleet_directory WHERE id = ?1", [ROW])
@@ -47,10 +49,15 @@ impl DirectoryStore for SqliteDirectoryStore {
             .as_text()
             .ok_or_else(|| failed("the directory is kept as no text"))?;
         let (directory, left_out) = kept_directory::read(root).map_err(failed)?;
+        let read = if left_out.is_empty() {
+            ReadBack::Whole
+        } else {
+            ReadBack::InPart
+        };
         for LeftOut { project, error } in left_out {
             tracing::warn!(%project, %error, "a part that was kept of a project is left out");
         }
-        Ok(Some(directory))
+        Ok(Some(LoadedDirectory { directory, read }))
     }
 
     async fn save(&self, directory: &FleetDirectory) -> Result<(), DirectoryStoreError> {
@@ -96,5 +103,32 @@ mod tests {
         let loaded = store.load().await;
 
         assert!(loaded.is_err(), "{loaded:?}");
+    }
+
+    #[tokio::test]
+    async fn a_start_keeps_what_this_build_does_not_read_of_a_directory_without_my_name() {
+        const KEPT: &str = r#"{"this_machine":"laptop","machines":[{"name":"laptop","directories":{}}],"factories":[{"name":"acme","aliases":[],"hub":"laptop"}],"projects":[{"name":"komrade","factory":"acme","aliases":[],"repositories":["../of/a/later/build"]}]}"#;
+        let directory = tempfile::tempdir().expect("a directory");
+        let archive = SqliteArchive::open(directory.path().join("archive.db"))
+            .await
+            .expect("an archive");
+        let store = archive.directory();
+        let connection = store.database.connect().expect("a connection");
+        connection
+            .execute(
+                "INSERT INTO fleet_directory (id, root) VALUES (?1, ?2)",
+                (ROW, KEPT),
+            )
+            .await
+            .expect("the row is written");
+
+        let loaded = store.load().await.expect("loaded").expect("a directory");
+        assert_eq!(loaded.read, ReadBack::InPart);
+        let tom = komrade_kernel::KomradeName::new("tom").expect("a name");
+        let root = komrade_fleet::ProjectDir::new("/projects").expect("a directory");
+        let (fleet, outputs) = komrade_fleet::Fleet::kept(loaded, tom.clone(), root);
+
+        assert_eq!(fleet.directory().me(), Some(&tom));
+        assert_eq!(outputs, [], "nothing is saved over what was not read");
     }
 }

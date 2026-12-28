@@ -5,9 +5,9 @@ use std::path::PathBuf;
 
 use komrade_fleet::{
     Answer, ChangeProjectError, DeclareProjectError, DirectoryStoreError, Factory, Fleet,
-    FleetDirectory, FleetEvent, FoundClone, Input, NamedRepositories, Output, Project,
-    ProjectChange, ProjectDir, ProjectDirsError, ProjectWorkspacesError, RemoveFactoryError,
-    RemoveProjectError, Request, RequestId,
+    FleetDirectory, FleetEvent, FoundClone, Input, LoadedDirectory, NamedRepositories, Output,
+    Project, ProjectChange, ProjectDir, ProjectDirsError, ProjectWorkspacesError, ReadBack,
+    RemoveFactoryError, RemoveProjectError, Request, RequestId,
 };
 use komrade_kernel::{
     FactoryName, KomradeName, MachineName, ProjectName, Repository, WorkspaceAddress,
@@ -36,7 +36,7 @@ fn directory_with_acme() -> FleetDirectory {
 
 /// The fleet of `laptop` with the factory `acme`, and no project.
 fn fleet_with_acme() -> Fleet {
-    Fleet::kept(directory_with_acme(), tom(), root()).0
+    Fleet::kept(whole(directory_with_acme()), tom(), root()).0
 }
 
 fn laptop() -> MachineName {
@@ -118,7 +118,7 @@ fn fleet() -> Fleet {
             Some(dir("/git/cruxy/komrade")),
         )
         .expect("declared");
-    Fleet::kept(directory, tom(), root()).0
+    Fleet::kept(whole(directory), tom(), root()).0
 }
 
 fn repositories_of(fleet: &Fleet, called: &str) -> Vec<String> {
@@ -145,10 +145,30 @@ fn the_first_start_makes_the_directory_of_this_machine_with_no_factory() {
     );
 }
 
+fn whole(directory: FleetDirectory) -> LoadedDirectory {
+    LoadedDirectory {
+        directory,
+        read: ReadBack::Whole,
+    }
+}
+
+#[test]
+fn a_directory_that_was_read_in_part_has_my_name_and_is_not_saved_at_the_start() {
+    let loaded = LoadedDirectory {
+        directory: directory_with_acme(),
+        read: ReadBack::InPart,
+    };
+
+    let (fleet, outputs) = Fleet::kept(loaded, tom(), root());
+
+    assert_eq!(fleet.directory().me(), Some(&tom()));
+    assert_eq!(outputs, []);
+}
+
 #[test]
 fn a_directory_that_was_kept_without_my_name_gets_it_and_keeps_it() {
     let kept = directory_with_acme();
-    let (fleet, outputs) = Fleet::kept(kept.clone(), tom(), root());
+    let (fleet, outputs) = Fleet::kept(whole(kept.clone()), tom(), root());
 
     let directory = kept.with_me(tom());
     assert_eq!(fleet.directory(), &directory);
@@ -161,7 +181,7 @@ fn a_directory_that_was_kept_without_my_name_gets_it_and_keeps_it() {
     );
 
     let another = KomradeName::new("thomas").expect("a name");
-    let (fleet, outputs) = Fleet::kept(directory, another, root());
+    let (fleet, outputs) = Fleet::kept(whole(directory), another, root());
     assert_eq!(fleet.directory().me(), Some(&tom()));
     assert_eq!(outputs, []);
 }
@@ -191,7 +211,7 @@ fn a_factory_is_declared_and_goes_again_without_a_directory_of_its_own() {
     );
     let (removed, without) = kept(2, Request::RemoveFactory { factory: acme() });
 
-    assert_eq!(with_it, directory_with_acme());
+    assert_eq!(with_it, directory_with_acme().with_me(tom()));
     assert_eq!(
         declared,
         [
