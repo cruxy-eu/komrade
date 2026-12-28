@@ -328,7 +328,7 @@ For a session, what the recipient is doing decides how and when.
 
 | What the session is doing | How the mail is handed over |
 |---|---|
-| Its agent is mid-turn | At the next tool boundary: the `PostToolUse` hook answers with the mail as text for the model, which reads it on its next request. |
+| Its agent is mid-turn | At the next tool boundary: the `PostToolBatch` hook answers with the mail as text for the model, which reads it on its next request. |
 | Its agent's turn ends | The `Stop` hook holds the stop, with the mail as its reason, so the turn goes on and the agent reads it. |
 | Its agent is idle | It is woken: the waiter, a hook that runs in the background from the end of every turn, exits with the mail, and the agent starts a turn with it. |
 | Its agent is blocked on a permission, or waits for my answer in its terminal | The mail waits, and is handed over at the next tool boundary after I answered. |
@@ -348,9 +348,11 @@ For a session, what the recipient is doing decides how and when.
   Its timeout is long; when it runs out with no mail, an idle agent gets its next mail as the typed line.
 - **Nothing is ever typed into my own shell.**
   A line is typed only into an agent CLI with no hooks, only while it is idle, only on an empty prompt.
-- **A message is handed over once.**
-  The hook's answer says which messages it carried, and the Walkie Talkie marks them delivered when the daemon has answered the hook.
-  A message that the agent was handed and did not act on is still in `komrade radio check`.
+- **A message is read once the agent is seen to go on, not when it is printed.**
+  The hook says that it printed the message, and a later hook of the same turn, at a tool boundary or at the end of the turn, shows that the agent went on.
+  Until then it is unread, and it may be handed over again: see [when a message handed over counts as read](../domains/walkie-talkie.md#when-a-message-handed-over-counts-as-read).
+- **Only the agent itself is handed its mail.**
+  What it runs has the token of its session too, so a hook also says which start of the agent it is from, and the process of that agent.
 
 ```mermaid
 sequenceDiagram
@@ -364,14 +366,17 @@ sequenceDiagram
   D-->>H: nothing to answer
   H-->>A: go on
   A->>A: runs cargo check
-  A->>H: PostToolUse
+  A->>H: PostToolBatch
   H->>D: event
   D->>W: mail for this session?
   W-->>D: message 813 from yuri, an answer
   D-->>H: the message, as text for the model
   H-->>A: additionalContext
-  D->>W: 813 delivered
+  H->>D: 813 is printed
   A->>A: reads it on its next request
+  A->>H: PostToolBatch, of the next tools
+  H->>D: event
+  D->>W: the agent went on: 813 is read
 ```
 
 ## How mail leaves an agent

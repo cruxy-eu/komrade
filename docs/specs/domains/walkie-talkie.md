@@ -120,7 +120,7 @@ Each has one, and an address is what they are called now.
 - **It waits while no main session is known there**, and the first one gets it.
   A `check` of any other session in the workspace says how much waits for that, and hands none of it over.
 - **When another session becomes the main one, that one reads it from then on.**
-  What the one before was handed counts as read.
+  What the one before read does not come again.
   It no longer lists or reads the safehouses of the workspace, but for those that it wrote in.
 - **A mailbox belongs to its workspace, and not to the address of it.**
   A workspace is known by its address and by when it was placed there, so the next one with that address has none of its mail.
@@ -156,7 +156,7 @@ Its identity is a `SafehouseId`, handed out with its first message.
 Each received message is read or unread, for its recipient alone.
 
 - **A message is unread until its recipient read it.**
-  For an agent, being handed the message is reading it.
+  An agent read it once it [went on](#when-a-message-handed-over-counts-as-read) after it was handed the message, or when it checked its mail.
   For me, opening the safehouse in HQ, or `komrade radio check`, is.
 - **Only the side of the recipient writes whether a message was read.**
   The sender never learns it, and does not need to.
