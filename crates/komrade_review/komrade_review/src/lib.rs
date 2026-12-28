@@ -33,6 +33,7 @@ mod review;
 mod source;
 mod stores;
 mod vocabulary;
+mod whole_file;
 
 pub use change::ChangeId;
 pub use changes::StackPlace;
@@ -65,3 +66,4 @@ pub use vocabulary::{
     BranchName, BranchNameError, CommitId, CommitIdError, DiffState, DiffStateError, ForgeHost,
     ForgeHostError, PullRequestNumber, PullRequestNumberError, SourceId, Timestamp,
 };
+pub use whole_file::FileAtHead;

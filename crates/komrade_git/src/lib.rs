@@ -20,7 +20,9 @@ pub use mock_clone::{MockFetch, MockGitClone};
 
 pub use around::{is_checkout, repository_around};
 pub use branches::{BranchHead, BranchHeadsError};
-pub use clone::{Access, CommitInfo, FetchError, FetchRef, GitClone, GitCloneError, OwnAccess};
+pub use clone::{
+    Access, CommitInfo, FetchError, FetchRef, GitClone, GitCloneError, GitFile, OwnAccess,
+};
 pub use gitoxide::GitoxideBackend;
 pub use gitoxide_clone::GitoxideClone;
 pub use head_watch::{HeadWatch, HeadWatchError, HeadsChange};

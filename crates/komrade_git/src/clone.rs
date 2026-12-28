@@ -69,6 +69,48 @@ pub trait GitClone: Debug {
     ///
     /// [`GitCloneError::Failed`] when the clone lacks one of the two, or could not be read.
     fn diff(&self, base: &str, head: &str) -> exn::Result<String, GitCloneError>;
+
+    /// What is at `path` in the tree of `commit`, or `None` when no file is. `path` is written as git writes it, with
+    /// `/` between its parts. It is looked up in the tree alone and never on the disk, and no link in it is followed.
+    ///
+    /// # Errors
+    ///
+    /// [`GitCloneError::Failed`] when the clone lacks the commit, or could not be read.
+    fn file(
+        &self,
+        commit: &str,
+        path: &str,
+        most_bytes: u64,
+    ) -> exn::Result<Option<GitFile>, GitCloneError>;
+}
+
+/// What the tree of a commit holds at the path of a file. Its `Debug` says only how long a content is.
+#[derive(Clone, PartialEq, Eq)]
+pub enum GitFile {
+    Content(Vec<u8>),
+    /// It has more bytes than were asked for, and was not read.
+    TooLarge {
+        bytes: u64,
+    },
+    /// A symbolic link, with what it points at as it is written.
+    SymbolicLink(Vec<u8>),
+    /// Another repository, at this commit.
+    Submodule {
+        commit: String,
+    },
+}
+
+impl Debug for GitFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Content(content) => write!(f, "Content({} bytes)", content.len()),
+            Self::TooLarge { bytes } => write!(f, "TooLarge({bytes} bytes)"),
+            Self::SymbolicLink(target) => {
+                write!(f, "SymbolicLink({:?})", String::from_utf8_lossy(target))
+            }
+            Self::Submodule { commit } => write!(f, "Submodule({commit})"),
+        }
+    }
 }
 
 /// How a fetch gets in to the repository it fetches from.

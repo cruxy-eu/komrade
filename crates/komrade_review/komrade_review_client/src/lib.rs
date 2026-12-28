@@ -29,11 +29,11 @@ use komrade_control_client::{
 pub use komrade_review_api::{
     Attachment, BranchToCheck, Change, ChangeContent, ChangeFiles, ChangeName, ChangeSummary,
     ChangedFile, CheckPullRequests, CheckPullRequestsError, CheckedBranch, CheckedPullRequest,
-    CheckoutAt, Checks, Commit, Concern, ContentChange, CountedInbox, FetchFailure, FileStatus,
-    FilesAtHead, ForgeError, Group, HeadAt, Heads, HeadsNow, Inbox, InboxChange, InboxName,
-    ItemText, MarkError, MarkRead, MarkUnread, MergedDetails, PullRequest, ReadItemText,
-    ReadItemTextError, ReadState, Refresh, RefreshError, Review, Row, Source, SourceStatus,
-    StackPlace, Timestamp, UnmergedState, Unread,
+    CheckoutAt, Checks, Commit, Concern, ContentChange, CountedInbox, FetchFailure, FileAtHead,
+    FileStatus, FileText, FilesAtHead, ForgeError, Group, HeadAt, Heads, HeadsNow, Inbox,
+    InboxChange, InboxName, ItemText, MarkError, MarkRead, MarkUnread, MergedDetails, PullRequest,
+    ReadFile, ReadFileError, ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError,
+    Review, Row, Source, SourceStatus, StackPlace, Timestamp, UnmergedState, Unread,
 };
 
 /// The live stream of review: a snapshot of the inbox, then what its sources and each of its groups are now.
@@ -110,6 +110,19 @@ impl ReviewClient {
         check: CheckPullRequests,
     ) -> exn::Result<Result<Vec<CheckedBranch>, CheckPullRequestsError>, SendError> {
         self.control.send(check).await
+    }
+
+    /// Reads one file of a change whole, as the head that is on the screen has it.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says:
+    /// [`SendError::NotServed`] from a daemon that does not know the operation yet.
+    pub async fn read_file(
+        &self,
+        read: ReadFile,
+    ) -> exn::Result<Result<FileAtHead, ReadFileError>, SendError> {
+        self.control.send(read).await
     }
 
     /// How long [`read_item_text`](Self::read_item_text) waits. The daemon gives the forge five seconds, and its answer

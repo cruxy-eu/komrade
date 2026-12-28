@@ -1,5 +1,6 @@
 //! Sessions on a tmux server of the test itself, which reads no configuration and ends with the test.
-//! tmux gets no environment but the way to its program, as from a daemon that the system starts.
+//! tmux gets no environment but the way to its program, as from a daemon that the system starts, and `/bin/sh` as its
+//! shell.
 
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -33,6 +34,8 @@ impl Backend for WithoutEnvironment {
         for (name, _) in std::env::vars_os().filter(|(name, _)| name != "PATH") {
             command.env_remove(name);
         }
+        // Without one, tmux runs the lines of these tests with the login shell of the user, and fish refuses them.
+        command.env("SHELL", "/bin/sh");
         command
     }
 }

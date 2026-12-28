@@ -445,6 +445,7 @@ For looking at changes, in the first milestone:
 | `mark-unread` | Removes the read mark. | The read mark it removed. | The change is not known. |
 | `check-pull-requests` | Asks the forges now how the pull request of each of some branches stands, before something is done that only a merge makes safe. | Each branch, with its pull request: `merged`, `open` or `closed` and its number, `none`, `not-answered` and why, or `no-forge`. | One is no name of a branch. |
 | `read-item-text` | Asks the forge now for the text of the pull request or the issue that has a number in a repository, for an [agent that starts on it](agents.md#starting-an-agent). Review keeps nothing of it. | The text, empty when there is none. | The repository is on a host without a forge. Nothing that can be read there has the number. The forge is switched off, and is not asked. It gave no answer within five seconds, or another reason why not. |
+| `read-file` | Reads one file whole as a `head` that review [has in its clone](../domains/changes.md#the-whole-of-one-file) has it, by its `path` there. | What is there, by its `kind`: `text` with the `text`, `binary` with its `bytes`, `too-large` with its `bytes` and the `most` that is read, `symbolic-link` with its `target`, or `submodule` with its `commit`. | `no-such-file`: that head has no file there. `not-held`: review does not have that head. `not-read`, and why. |
 | `mark-seen` | Sets the [seen mark](../domains/reviewing.md#seen-mark) to the head that was on the screen, and the commit it was compared with. | The seen mark it replaced. | The change is not known. Review's clone does not have that head. |
 | `unmark-seen` | Removes the seen mark. | The seen mark it removed. | The change is not known. |
 | `mark-viewed`, `unmark-viewed` | Sets or removes the [viewed mark](../domains/reviewing.md#viewed-mark) of a file. | Whether the file was viewed before. | The change or the file is not known. |
@@ -460,7 +461,7 @@ For reviews, in the second milestone:
 | `review-as-text` | Returns a review, a draft or a finished one, as text for a session: each comment with its file, its lines, the code it is on and its suggestion. | The text. | The change or the review is not known. |
 | `merge` | Merges the pull request of a change on its forge, with the method the repository prefers. | Nothing. | The change has no pull request. Its forge cannot merge, cannot be reached, or refused, and why. |
 
-Every operation but `read-item-text` names a change by its repository and its branch.
+Every operation but `read-item-text` and `read-file` names a change by its repository and its branch.
 "Not known" means that review holds no such change: no checkout has its branch, and no forge has an open pull request of it.
 None names a forge: review finds it from the repository.
 None names a row, a group or an item either: those are words of the inbox, and review has no type for them.

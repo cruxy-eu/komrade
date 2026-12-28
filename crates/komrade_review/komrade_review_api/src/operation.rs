@@ -28,6 +28,7 @@ pub enum ReviewOperation {
     MarkUnread(MarkUnread),
     CheckPullRequests(CheckPullRequests),
     ReadItemText(ReadItemText),
+    ReadFile(ReadFile),
 }
 
 impl AnyOperation for ReviewOperation {
@@ -37,6 +38,7 @@ impl AnyOperation for ReviewOperation {
         MarkUnread::NAME,
         CheckPullRequests::NAME,
         ReadItemText::NAME,
+        ReadFile::NAME,
     ];
 }
 
@@ -259,4 +261,89 @@ pub enum ReadItemTextError {
     SwitchedOff,
     #[error("{reason}")]
     NotAnswered { reason: String },
+}
+
+/// `read-file`: read one file of a change whole, as its head has it.
+///
+/// `{ "operation": "read-file", "repository": "github.com/acme/widgets", "head": "9f86d081…", "path": "src/lib.rs" }`
+///
+/// `head` and `path` are those of the [`FilesAtHead`](crate::FilesAtHead) and the [`ChangedFile`](crate::ChangedFile)
+/// that are on the screen, so the lines are the ones that its patch has on the new side. A commit never changes: when the
+/// branch moved on since, the answer is still the file of that patch. A file that the change does not touch is read
+/// too. It reaches no forge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadFile {
+    pub repository: Repository,
+    pub head: String,
+    pub path: String,
+}
+
+impl Operation for ReadFile {
+    type Feature = Review;
+    const NAME: &'static str = "read-file";
+    type Answer = FileAtHead;
+    type Error = ReadFileError;
+}
+
+/// What a head has at the path of a file.
+///
+/// With `serde`, its `kind` key names it: `{ "kind": "text", "text": "fn main() {}\n" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum FileAtHead {
+    /// The whole text. A line ends with `\n`, and a `\r` before it is part of the line, as in the patch.
+    Text { text: FileText },
+    /// It is no text: a NUL is among its first 8000 bytes, by which git tells.
+    Binary { bytes: u64 },
+    /// It has more than the `most` bytes that a file is read whole with.
+    TooLarge { bytes: u64, most: u64 },
+    /// A symbolic link, with what it points at as it is written. It is not followed.
+    SymbolicLink { target: String },
+    /// Another repository, at this commit.
+    Submodule { commit: String },
+}
+
+/// The text of a file. What is not UTF-8 in it is replaced by `U+FFFD`, as in the patch. With `serde` it is that text.
+///
+/// Code is nobody's business but its reader's, so its `Debug` says only how long it is.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct FileText(String);
+
+impl FileText {
+    pub fn new(text: impl Into<String>) -> Self {
+        Self(text.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl fmt::Debug for FileText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "FileText({} bytes)", self.0.len())
+    }
+}
+
+/// Why a file was not read.
+///
+/// With `serde`: `{ "error": "no-such-file", "path": "src/lib.rs" }`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum ReadFileError {
+    /// The change deleted it, or moved it: then it is at its new path. Or the path is one of a directory. Or the name of
+    /// the file is not UTF-8: the patch then has it with `U+FFFD` in it, which is the name of no file.
+    #[error("the commit has no file `{path}`")]
+    NoSuchFile { path: String },
+    /// Review never fetched it as the head of a change, its clone was deleted since, or it is no commit. Whoever still
+    /// shows its patch keeps showing it, and says why there is no more.
+    #[error("review does not have the commit `{head}`")]
+    NotHeld { head: String },
+    #[error("{reason}")]
+    NotRead { reason: String },
 }

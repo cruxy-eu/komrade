@@ -23,8 +23,8 @@ use chrono::TimeZone;
 use komrade_kernel::{Repository, SessionId};
 use komrade_review::{
     BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FetchSource,
-    ForgeHost, LocalHead, MergedDetails, MergedPullRequest, PullRequestNumber, PullRequestSummary,
-    SourceId, Timestamp, Unmerged, UnmergedState,
+    FileAtHead, ForgeHost, LocalHead, MergedDetails, MergedPullRequest, PullRequestNumber,
+    PullRequestSummary, SourceId, Timestamp, Unmerged, UnmergedState,
 };
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
 use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows};
@@ -448,7 +448,7 @@ impl DevReview {
         Self {
             row_sources: BTreeMap::from([(SourceId::new("seeds"), Titled::new("Seeds", seeds))]),
             forges: BTreeMap::from([(forge, Titled::new("GitHub, seeded", feed))]),
-            clones: MemoryClones::new(SEEDS.iter().filter_map(head)),
+            clones: clones(),
             archive,
         }
     }
@@ -457,6 +457,18 @@ impl DevReview {
 /// The commit that is made of `digit`.
 fn commit(digit: char) -> CommitId {
     CommitId::new(&digit.to_string().repeat(40)).expect("a commit")
+}
+
+/// The clones with every head that a seed says the changes of, and the files of each.
+fn clones() -> MemoryClones {
+    let clones = MemoryClones::default();
+    for head in SEEDS.iter().filter_map(head) {
+        for (path, file) in files_of(&head.diff.patch) {
+            clones.hold_file(&head.repository, &head.range.head, &path, file);
+        }
+        clones.hold(head);
+    }
+    clones
 }
 
 /// The head of a seeded pull request as the clones hold it, when the seed says what it changes.
@@ -484,6 +496,37 @@ fn head(seed: &Seed) -> Option<MemoryHead> {
             patch: diff.patch.to_owned(),
         },
     })
+}
+
+/// Each file of `patch` whole, as far as the patch tells: a line that it leaves out is there, and says so.
+fn files_of(patch: &str) -> BTreeMap<String, FileAtHead> {
+    let mut files: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    let mut path = None;
+    for line in patch.lines() {
+        if line.starts_with("diff --git ") {
+            path = None;
+        } else if let Some(new) = line.strip_prefix("+++ b/") {
+            path = Some(new.to_owned());
+        } else if let Some(path) = &path {
+            let lines = files.entry(path.clone()).or_default();
+            if let Some(ranges) = line.strip_prefix("@@ ") {
+                let start = ranges.split_once('+').map(|(_, new)| new);
+                let start = start.and_then(|new| new.split([',', ' ']).next());
+                let start: usize = start.and_then(|start| start.parse().ok()).unwrap_or(1);
+                lines.resize(
+                    start.saturating_sub(1),
+                    "// a line that the seed leaves out",
+                );
+            } else if let Some(text) = line.strip_prefix(['+', ' ']) {
+                lines.push(text);
+            }
+        }
+    }
+    let whole = |lines: Vec<&str>| lines.iter().map(|line| format!("{line}\n")).collect();
+    files
+        .into_iter()
+        .map(|(path, lines)| (path, FileAtHead::Text(whole(lines))))
+        .collect()
 }
 
 /// The summary of a seeded pull request. One that I did not open asks for my review.

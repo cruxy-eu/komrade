@@ -7,8 +7,8 @@ use std::process::Command;
 use komrade_git::GitoxideBackend;
 use komrade_kernel::Repository;
 use komrade_review::{
-    BranchName, Clones, CommitId, CommitRange, CommitsSince, FetchError, FetchSource, HeadToFetch,
-    ReadError,
+    BranchName, Clones, CommitId, CommitRange, CommitsSince, FetchError, FetchSource, FileAtHead,
+    HeadToFetch, ReadError,
 };
 use komrade_review_git::{Access, GitClones, GitClonesConfiguration, OwnAccess};
 use tempfile::TempDir;
@@ -39,7 +39,7 @@ impl Forge {
             .arg("-C")
             .arg(self.path())
             .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
-            .args(["-c", "commit.gpgsign=false"])
+            .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
             .args(arguments)
             .env("GIT_AUTHOR_DATE", "2026-11-28T09:14:02Z")
             .env("GIT_COMMITTER_DATE", "2026-11-28T09:14:02Z")
@@ -54,7 +54,7 @@ impl Forge {
     }
 
     /// Writes `content` to `file` on the branch that is checked out, commits it, and returns the commit.
-    fn commit(&self, file: &str, content: &str, title: &str) -> CommitId {
+    fn commit(&self, file: &str, content: impl AsRef<[u8]>, title: &str) -> CommitId {
         let path = self.path().join(file);
         std::fs::create_dir_all(path.parent().expect("a file in the repository"))
             .expect("its directory is made");
@@ -196,7 +196,7 @@ async fn the_patch_of_a_head_reads_as_the_files_that_it_changes() {
     let forge = Forge::new();
     forge.commit(
         "docs/guide.md",
-        &"a line of the guide\n".repeat(8),
+        "a line of the guide\n".repeat(8),
         "write the guide",
     );
     forge.commit("old.txt", "to go\n", "add what goes");
@@ -247,6 +247,126 @@ async fn the_patch_of_a_head_reads_as_the_files_that_it_changes() {
             ("old.txt", FileStatus::Deleted, 0, 1),
         ]
     );
+}
+
+/// The lines that the patch of one file has on the new side, each with its number and with its end.
+fn new_side(patch: &str) -> Vec<(usize, String)> {
+    let mut lines: Vec<(usize, String)> = Vec::new();
+    let mut next = None;
+    for line in patch.split_inclusive('\n') {
+        if let Some(header) = line.strip_prefix("@@ ") {
+            let (_, new) = header.split_once('+').expect("a new side");
+            let start = new.split([',', ' ']).next().expect("a start");
+            next = Some(start.parse().expect("a number"));
+        } else if let Some(number) = &mut next
+            && let Some(text) = line.strip_prefix(['+', ' '])
+        {
+            lines.push((*number, text.to_owned()));
+            *number += 1;
+        }
+    }
+    lines
+}
+
+#[tokio::test]
+async fn each_line_of_a_whole_file_is_the_one_that_the_patch_of_that_head_has() {
+    use komrade_review_diff::Patch;
+
+    /// Twelve lines that end with `end`, of which the sixth is `sixth`.
+    fn twelve(sixth: &[u8], end: &[u8]) -> Vec<u8> {
+        let line = |number: u8| match number {
+            6 => sixth.to_vec(),
+            _ => format!("line {number}").into_bytes(),
+        };
+        (1..=12)
+            .flat_map(|number| [line(number), end.to_vec()].concat())
+            .collect()
+    }
+
+    let forge = Forge::new();
+    let files: [(&str, &[u8], &[u8]); 4] = [
+        ("crlf.txt", b"new", b"\r\n"),
+        // A byte of another encoding, and a character of UTF-8 that is cut off at the end of its line.
+        ("latin.txt", b"caf\xe9", b"\n"),
+        ("cut_off.txt", b"5 \xe2\x82", b"\n"),
+        ("plain.txt", b"new", b"\n"),
+    ];
+    for (path, _, end) in files {
+        forge.commit(path, twelve(b"old", end), path);
+    }
+    forge.commit("no_end.txt", "one\ntwo\n", "add one that has an end");
+    forge.commit("film.bin", b"a\0b", "add a film");
+    forge.branch("feature/one", "main");
+    for (path, new, end) in files {
+        forge.commit(path, twelve(new, end), path);
+    }
+    forge.commit("no_end.txt", "one\nthree", "take its end");
+    let head = forge.commit("film.bin", b"a\0c", "change the film");
+    forge.pull_request(7);
+    let kept = Kept::new();
+    let range = kept
+        .clones
+        .fetch(&forge.wanted(7, &head, "main"))
+        .await
+        .expect("fetched");
+    let diff = kept.clones.read(&repository(), &range).await.expect("read");
+
+    let changed = Patch::split(&diff.patch).expect("a patch that review reads");
+    assert_eq!(changed.len(), 6, "{}", diff.patch);
+    for (file, patch) in changed {
+        let whole = kept
+            .clones
+            .file(&repository(), &head, file.path())
+            .await
+            .expect("read");
+        if file.path() == "film.bin" {
+            assert!(file.is_binary());
+            assert_eq!(whole, Some(FileAtHead::Binary { bytes: 3 }));
+            continue;
+        }
+        let Some(FileAtHead::Text(text)) = whole else {
+            panic!("{} is no text: {whole:?}", file.path());
+        };
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        let shown = new_side(patch);
+        assert!(!shown.is_empty(), "{patch}");
+        for (number, line) in shown {
+            // The patch ends each of its own lines, and says apart that the file does not.
+            let no_end = file.path() == "no_end.txt" && number == lines.len();
+            let line = if no_end { line.trim_end() } else { &line };
+            assert_eq!(lines[number - 1], line, "{}:{number}", file.path());
+        }
+    }
+    let text = |text: &str| Some(FileAtHead::Text(text.to_owned()));
+    let file = async |path: &str| {
+        let read = kept.clones.file(&repository(), &head, path).await;
+        read.expect("read")
+    };
+    assert_eq!(file("no_end.txt").await, text("one\nthree"));
+    assert!(diff.patch.contains("+caf\u{fffd}\n"), "{}", diff.patch);
+    assert!(diff.patch.contains("+new\r\n"), "{}", diff.patch);
+}
+
+#[tokio::test]
+async fn a_head_that_the_clone_no_longer_has_is_not_held() {
+    let forge = Forge::new();
+    forge.branch("feature/one", "main");
+    let head = forge.commit("one.txt", "one\n", "add one");
+    forge.pull_request(7);
+    let kept = Kept::new();
+    let read = async || {
+        let read = kept.clones.file(&repository(), &head, "one.txt").await;
+        read.map_err(|error| (*error).clone())
+    };
+    kept.clones
+        .fetch(&forge.wanted(7, &head, "main"))
+        .await
+        .expect("fetched");
+    assert_eq!(read().await, Ok(Some(FileAtHead::Text("one\n".to_owned()))));
+
+    std::fs::remove_dir_all(kept.clone_path()).expect("the clone is gone");
+
+    assert_eq!(read().await, Err(ReadError::NotFetched));
 }
 
 #[tokio::test]

@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use exn::OptionExt;
 use komrade_kernel::Repository;
 use komrade_review::{
-    ChangeDiff, Clones, CommitId, CommitRange, CommitsSince, FetchError, HeadToFetch, ReadError,
+    ChangeDiff, Clones, CommitId, CommitRange, CommitsSince, FetchError, FileAtHead, HeadToFetch,
+    ReadError,
 };
 
 /// One head that the clones in memory hold: the commits that make its change, and what they change.
@@ -18,6 +19,9 @@ pub struct MemoryHead {
     pub diff: ChangeDiff,
 }
 
+/// The path of a file at a head of a repository.
+type FileAt = (Repository, CommitId, String);
+
 /// Review's clones from a list: they hold the heads they are told, and fetch nothing.
 ///
 /// A head that they hold is there at once, and one that they do not hold cannot be fetched: nothing is behind them
@@ -26,6 +30,7 @@ pub struct MemoryHead {
 #[derive(Debug, Clone, Default)]
 pub struct MemoryClones {
     heads: Arc<Mutex<BTreeMap<(Repository, CommitId), MemoryHead>>>,
+    files: Arc<Mutex<BTreeMap<FileAt, FileAtHead>>>,
 }
 
 impl MemoryClones {
@@ -45,6 +50,21 @@ impl MemoryClones {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(key, head);
+    }
+
+    /// `head` has `file` at `path` from now on. It is read once the clones hold that head, which has no other file.
+    pub fn hold_file(
+        &self,
+        repository: &Repository,
+        head: &CommitId,
+        path: &str,
+        file: FileAtHead,
+    ) {
+        let at = (repository.clone(), head.clone(), path.to_owned());
+        self.files
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(at, file);
     }
 
     fn held(&self, repository: &Repository, head: &CommitId) -> Option<MemoryHead> {
@@ -80,6 +100,19 @@ impl Clones for MemoryClones {
             .filter(|held| held.range == *range)
             .ok_or_raise(|| ReadError::NotFetched)?;
         Ok(held.diff)
+    }
+
+    async fn file(
+        &self,
+        repository: &Repository,
+        head: &CommitId,
+        path: &str,
+    ) -> exn::Result<Option<FileAtHead>, ReadError> {
+        self.held(repository, head)
+            .ok_or_raise(|| ReadError::NotFetched)?;
+        let at = (repository.clone(), head.clone(), path.to_owned());
+        let files = self.files.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(files.get(&at).cloned())
     }
 
     /// Counts in the commits of the held head `to`: from its base, from one of its commits, or from itself.

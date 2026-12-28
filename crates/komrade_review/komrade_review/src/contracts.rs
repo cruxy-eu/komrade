@@ -15,6 +15,7 @@ use crate::item::{ForgeItem, ItemText};
 use crate::marks::CommitsSince;
 use crate::pull_request::{FeedNews, MergedBranch, PullRequestId};
 use crate::vocabulary::{CommitId, Timestamp};
+use crate::whole_file::FileAtHead;
 
 /// The feed of one forge: the open pull requests that concern me there, wherever on the forge they are.
 ///
@@ -124,6 +125,16 @@ pub trait Clones: Send + Sync {
         from: &CommitId,
         to: &CommitId,
     ) -> impl Future<Output = Result<CommitsSince, Exn<ReadError>>> + Send;
+
+    /// What `head` has at `path`, whole, or `None` when it has no file there. Only a head that was
+    /// [fetched](Self::fetch) is read, also when its branch moved on since: no other commit of the clone. The path is
+    /// looked up in that commit and never on the disk. It reaches no network.
+    fn file(
+        &self,
+        repository: &Repository,
+        head: &CommitId,
+        path: &str,
+    ) -> impl Future<Output = Result<Option<FileAtHead>, Exn<ReadError>>> + Send;
 }
 
 /// Why a head is not in review's clone. What the clone held stays as it was.
@@ -154,10 +165,11 @@ pub enum FetchError {
     SwitchedOff,
 }
 
-/// Why the commits and the diff of a range could not be read in review's clone.
+/// Why the commits, the diff or a file could not be read in review's clone.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ReadError {
-    /// The clone does not hold both ends of the range: the head was never fetched, or it was let go.
+    /// The clone does not hold a commit that was asked for: an end of the range, or the head of the file. It was never
+    /// fetched, or the clone was deleted since.
     #[error("the commits are not in review's clone")]
     NotFetched,
     /// The clone holds them, and could not be read.

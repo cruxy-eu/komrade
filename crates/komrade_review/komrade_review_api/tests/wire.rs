@@ -10,10 +10,11 @@ use komrade_control_api::{
 use komrade_kernel::{ItemNumber, Repository, SessionId};
 use komrade_review_api::{
     Adoption, Attachment, BranchToCheck, CheckPullRequests, CheckPullRequestsError, CheckedBranch,
-    CheckedPullRequest, CheckoutAt, Checks, Concern, CountedInbox, ForgeError, Group, Inbox,
-    InboxChange, InboxName, ItemText, MarkError, MarkRead, MarkUnread, MergedDetails, PullRequest,
-    ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError, Review, ReviewOperation,
-    Row, Source, SourceStatus, Timestamp, UnmergedState, Unread,
+    CheckedPullRequest, CheckoutAt, Checks, Concern, CountedInbox, FileAtHead, FileText,
+    ForgeError, Group, Inbox, InboxChange, InboxName, ItemText, MarkError, MarkRead, MarkUnread,
+    MergedDetails, PullRequest, ReadFile, ReadFileError, ReadItemText, ReadItemTextError,
+    ReadState, Refresh, RefreshError, Review, ReviewOperation, Row, Source, SourceStatus,
+    Timestamp, UnmergedState, Unread,
 };
 use serde_json::{Value, json};
 
@@ -326,6 +327,7 @@ fn name(operation: &ReviewOperation) -> &'static str {
         ReviewOperation::MarkUnread(_) => MarkUnread::NAME,
         ReviewOperation::CheckPullRequests(_) => CheckPullRequests::NAME,
         ReviewOperation::ReadItemText(_) => ReadItemText::NAME,
+        ReviewOperation::ReadFile(_) => ReadFile::NAME,
     }
 }
 
@@ -348,6 +350,14 @@ fn read_item_text() -> ReadItemText {
     ReadItemText {
         repository: repository(WIDGETS),
         number: ItemNumber::new(88).unwrap(),
+    }
+}
+
+fn read_file() -> ReadFile {
+    ReadFile {
+        repository: repository(WIDGETS),
+        head: HEAD.into(),
+        path: "src/lib.rs".into(),
     }
 }
 
@@ -382,6 +392,10 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
         (
             ReadItemText::NAME,
             serde_json::to_string(&OperationRequest::new(&read_item_text())).unwrap(),
+        ),
+        (
+            ReadFile::NAME,
+            serde_json::to_string(&OperationRequest::new(&read_file())).unwrap(),
         ),
     ];
 
@@ -935,6 +949,69 @@ fn a_text_is_asked_for_by_its_number_and_answered_as_it_is_or_with_why_there_is_
         assert_eq!(serde_json::to_value(&error).unwrap(), json);
         assert_eq!(
             serde_json::from_value::<ReadItemTextError>(json).unwrap(),
+            error
+        );
+    }
+}
+
+#[test]
+fn a_file_is_asked_for_by_its_head_and_its_path_and_answered_by_its_kind() {
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&read_file())).unwrap(),
+        json!({ "operation": "read-file", "repository": WIDGETS, "head": HEAD, "path": "src/lib.rs" })
+    );
+    let text = FileText::new("one\r\ntwo");
+    assert_eq!(format!("{text:?}"), "FileText(8 bytes)");
+    for (file, json) in [
+        (
+            FileAtHead::Text { text },
+            json!({ "kind": "text", "text": "one\r\ntwo" }),
+        ),
+        (
+            FileAtHead::Binary { bytes: 5120 },
+            json!({ "kind": "binary", "bytes": 5120 }),
+        ),
+        (
+            FileAtHead::TooLarge { bytes: 9, most: 8 },
+            json!({ "kind": "too-large", "bytes": 9, "most": 8 }),
+        ),
+        (
+            FileAtHead::SymbolicLink {
+                target: "../other".into(),
+            },
+            json!({ "kind": "symbolic-link", "target": "../other" }),
+        ),
+        (
+            FileAtHead::Submodule {
+                commit: HEAD.into(),
+            },
+            json!({ "kind": "submodule", "commit": HEAD }),
+        ),
+    ] {
+        assert_eq!(serde_json::to_value(&file).unwrap(), json);
+        assert_eq!(serde_json::from_value::<FileAtHead>(json).unwrap(), file);
+    }
+    for (error, json) in [
+        (
+            ReadFileError::NoSuchFile {
+                path: "src/lib.rs".into(),
+            },
+            json!({ "error": "no-such-file", "path": "src/lib.rs" }),
+        ),
+        (
+            ReadFileError::NotHeld { head: HEAD.into() },
+            json!({ "error": "not-held", "head": HEAD }),
+        ),
+        (
+            ReadFileError::NotRead {
+                reason: "a bad disk".into(),
+            },
+            json!({ "error": "not-read", "reason": "a bad disk" }),
+        ),
+    ] {
+        assert_eq!(serde_json::to_value(&error).unwrap(), json);
+        assert_eq!(
+            serde_json::from_value::<ReadFileError>(json).unwrap(),
             error
         );
     }
