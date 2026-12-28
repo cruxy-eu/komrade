@@ -1837,16 +1837,23 @@ mod tests {
     }
 
     /// `tom`, and the project `kp` with these workspaces.
-    struct Known(KnownWorkspaces);
+    struct Known {
+        workspaces: KnownWorkspaces,
+        mains: BTreeMap<WorkspaceAddress, SessionId>,
+    }
 
     /// The workspace `kp/api`.
     fn with_the_workspace() -> Known {
-        Known(KnownWorkspaces::Read(vec![KnownWorkspace {
+        let workspaces = KnownWorkspaces::Read(vec![KnownWorkspace {
             address: "kp/api".parse().unwrap(),
             placed: Placed::NotSaid,
             stands: Stands::Living,
             sessions: [("claude".parse().unwrap(), "a1b2c3d4".into())].into(),
-        }]))
+        }]);
+        Known {
+            workspaces,
+            mains: BTreeMap::new(),
+        }
     }
 
     impl Addresses for Known {
@@ -1856,11 +1863,11 @@ mod tests {
                 projects: vec![KnownProject {
                     name: "kp".parse().unwrap(),
                     aliases: BTreeSet::new(),
-                    workspaces: self.0.clone(),
+                    workspaces: self.workspaces.clone(),
                 }],
                 without_address: BTreeSet::new(),
                 not_read: BTreeSet::new(),
-                mains: BTreeMap::new(),
+                mains: self.mains.clone(),
             })
         }
     }
@@ -2054,25 +2061,31 @@ mod tests {
 
     #[tokio::test]
     async fn whoever_waits_is_told_once_that_the_mail_of_their_workspace_is_not_known() {
-        let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("daemon.sock");
-        let known = Known(KnownWorkspaces::NotRead {
-            reason: "the disk is away".to_owned(),
-        });
-        let _daemon = mail_among(&socket, &MemoryMailStore::new(), known);
-        let (agent, _) = both_at(&socket);
-        let said = RefCell::new(Vec::new());
-        let say = |what: &str| said.borrow_mut().push(what.to_owned());
-        // Longer than the daemon lets one wait take, so it is asked more than once.
-        let until = Until::after(Some(Duration::from_millis(500)));
+        let as_the_main_session = [("kp/api".parse().unwrap(), "a1b2c3d4".into())];
+        for mains in [as_the_main_session.into(), BTreeMap::new()] {
+            let dir = tempfile::tempdir().unwrap();
+            let socket = dir.path().join("daemon.sock");
+            let known = Known {
+                workspaces: KnownWorkspaces::NotRead {
+                    reason: "the disk is away".to_owned(),
+                },
+                mains,
+            };
+            let _daemon = mail_among(&socket, &MemoryMailStore::new(), known);
+            let (agent, _) = both_at(&socket);
+            let said = RefCell::new(Vec::new());
+            let say = |what: &str| said.borrow_mut().push(what.to_owned());
+            // Longer than the daemon lets one wait take, so it is asked more than once.
+            let until = Until::after(Some(Duration::from_millis(500)));
 
-        let check = check();
-        let waited = soon(agent.check_until(&check, Patience::Tries, until, &say)).await;
+            let check = check();
+            let waited = soon(agent.check_until(&check, Patience::Tries, until, &say)).await;
 
-        assert_eq!(heard(&waited.unwrap()), Heard::NothingInTime);
-        let said = said.into_inner();
-        assert_eq!(said.len(), 1, "{said:?}");
-        assert!(said[0].contains("the disk is away"), "{said:?}");
+            assert_eq!(heard(&waited.unwrap()), Heard::NothingInTime);
+            let said = said.into_inner();
+            assert_eq!(said.len(), 1, "{said:?}");
+            assert!(said[0].contains("the disk is away"), "{said:?}");
+        }
     }
 
     #[tokio::test]

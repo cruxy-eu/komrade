@@ -571,7 +571,7 @@ async fn whoever_waits_hears_of_mail_as_it_arrives_and_a_check_hands_it_over() {
         soon(looked_again).await.expect("a note is no answer");
     }
     let reply = Reply {
-        request: "request-2".to_owned(),
+        request: "request-4".to_owned(),
         message: MessageReference::Id(asked.id),
         body: MailText::new("main"),
     };
