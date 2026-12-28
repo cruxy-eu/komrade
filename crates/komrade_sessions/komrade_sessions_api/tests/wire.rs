@@ -10,10 +10,10 @@ use komrade_sessions_api::{
     OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal,
     ReadTerminalError, RenameSession, RenameSessionError, ReportAgent, ReportAgentError, Reported,
     Screen, Session, SessionList, SessionListChange, SessionTerminal, SessionTerminalName,
-    SessionsOperation, Sizing, StartSession, StartSessionError, StartSessionInWorktree, StartShell,
-    StartShellError, StartTerminal, StartTerminalError, StartedBy, StartedShell, StartedTerminal,
-    Terminal, TerminalEnd, TerminalName, TerminalOf, TerminalOutcome, TerminalSize,
-    TerminalSizeError, TerminalState, TerminalView, Window, WorkToLose,
+    SessionsOperation, Sizing, Speaker, StartSession, StartSessionError, StartSessionInWorktree,
+    StartShell, StartShellError, StartTerminal, StartTerminalError, StartedBy, StartedShell,
+    StartedTerminal, Terminal, TerminalEnd, TerminalName, TerminalOf, TerminalOutcome,
+    TerminalSize, TerminalSizeError, TerminalState, TerminalView, Window, WorkToLose,
 };
 use serde_json::json;
 
@@ -136,7 +136,10 @@ fn report(event: AgentEvent) -> ReportAgent {
     ReportAgent {
         session: SessionId::from(SESSION),
         cli: AgentCli::Claude,
+        run: "1f-65a0".to_owned(),
+        process: Some(31),
         at: "2026-12-28T09:15:00Z".parse().unwrap(),
+        order: 81_250_000,
         event,
     }
 }
@@ -146,15 +149,20 @@ fn a_report_says_what_happened_to_the_agent_of_a_session() {
     is_written_as(
         report(AgentEvent::Became {
             status: AgentState::Working,
-            helper: Some("a7".to_owned()),
+            who: Speaker::Helper("a7".to_owned()),
         }),
         json!({
             "session": SESSION,
             "cli": "claude",
+            "run": "1f-65a0",
+            "process": 31,
             "at": "2026-12-28T09:15:00Z",
-            "event": { "kind": "became", "status": { "state": "working" }, "helper": "a7" },
+            "order": 81_250_000,
+            "event": { "kind": "became", "status": { "state": "working" }, "who": { "helper": "a7" } },
         }),
     );
+    is_written_as(Speaker::Agent, json!("agent"));
+    is_written_as(Speaker::AgentAlone, json!("agent-alone"));
     is_written_as(AgentEvent::Started, json!({ "kind": "started" }));
     is_written_as(AgentEvent::Ended, json!({ "kind": "ended" }));
     is_written_as(Reported::Changed, json!("changed"));

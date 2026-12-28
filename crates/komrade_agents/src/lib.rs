@@ -14,11 +14,12 @@
 //! nothing: it says which state follows, and which helper of the agent it is about.
 //!
 //! ```
-//! use komrade_agents::{AgentCli, AgentEvent, AgentState};
+//! use komrade_agents::{AgentCli, AgentEvent, AgentState, Speaker};
 //!
 //! let told = r#"{ "hook_event_name": "UserPromptSubmit", "prompt": "fix the inbox" }"#;
 //! let event = AgentCli::Claude.read_hook(told);
-//! assert_eq!(event, Some(AgentEvent::Became { state: AgentState::Working, helper: None }));
+//! let working = AgentEvent::Became { state: AgentState::Working, who: Speaker::AgentAlone };
+//! assert_eq!(event, Some(working));
 //! ```
 
 mod claude;
@@ -63,13 +64,21 @@ pub enum BlockedOn {
 pub enum AgentEvent {
     /// komrade starts it. What it does is not known until it says so.
     Started,
-    /// It, or the `helper` of it that works by itself and has this ID, is in `state` now.
-    Became {
-        state: AgentState,
-        helper: Option<String>,
-    },
+    /// `who` is in `state` now.
+    Became { state: AgentState, who: Speaker },
     /// It exited.
     Ended,
+}
+
+/// Whose state an [`AgentEvent`] says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Speaker {
+    /// The agent itself. What its helpers do is not said.
+    Agent,
+    /// The agent itself, and no helper of it waits for me any more.
+    AgentAlone,
+    /// A helper of the agent, which works by itself, by the ID that the agent CLI gave it.
+    Helper { id: String },
 }
 
 /// A file of the plugin that hands an agent CLI its hooks.
@@ -106,6 +115,13 @@ impl AgentCli {
     pub fn arguments(self, plugin: &Path) -> Vec<std::ffi::OsString> {
         match self {
             Self::Claude => claude::arguments(plugin),
+        }
+    }
+
+    /// The variable in which it tells its hooks its own process ID.
+    pub const fn process_variable(self) -> &'static str {
+        match self {
+            Self::Claude => "CLAUDE_PID",
         }
     }
 

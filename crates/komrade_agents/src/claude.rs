@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::{AgentEvent, AgentState, BlockedOn, PluginFile};
+use crate::{AgentEvent, AgentState, BlockedOn, PluginFile, Speaker};
 
 /// Its hooks run in the background, so Claude Code waits for none, but for `Interrupt`, which it always waits for.
 ///
@@ -40,6 +40,27 @@ struct Told {
     notification_type: Option<String>,
     /// How a session started.
     source: Option<String>,
+    /// What runs on when a turn ends.
+    background_tasks: Option<Vec<Task>>,
+}
+
+#[derive(Deserialize)]
+struct Task {
+    r#type: Option<String>,
+}
+
+impl Told {
+    /// Whether no subagent waits for me after this event of the agent itself.
+    fn ends_the_subagents(&self) -> bool {
+        match self.hook_event_name.as_str() {
+            "SessionStart" | "UserPromptSubmit" | "Interrupt" => true,
+            "Stop" => self.background_tasks.as_ref().is_some_and(|tasks| {
+                let mut kinds = tasks.iter().map(|task| task.r#type.as_deref());
+                kinds.all(|kind| matches!(kind, Some("shell" | "monitor" | "MCP task")))
+            }),
+            _ => false,
+        }
+    }
 }
 
 pub fn read_hook(input: &str) -> Option<AgentEvent> {
@@ -68,10 +89,14 @@ pub fn read_hook(input: &str) -> Option<AgentEvent> {
         _ => return None,
     };
     let is_of_a_subagent = told.hook_event_name == "SubagentStop";
-    match told.agent_id.filter(|id| !id.is_empty()) {
-        None if is_of_a_subagent => None,
-        helper => Some(AgentEvent::Became { state, helper }),
-    }
+    let ends_the_subagents = told.ends_the_subagents();
+    let who = match told.agent_id.filter(|id| !id.is_empty()) {
+        Some(id) => Speaker::Helper { id },
+        None if is_of_a_subagent => return None,
+        None if ends_the_subagents => Speaker::AgentAlone,
+        None => Speaker::Agent,
+    };
+    Some(AgentEvent::Became { state, who })
 }
 
 #[cfg(test)]
@@ -162,15 +187,44 @@ mod tests {
 
     #[test]
     fn a_subagent_is_named_by_its_id_and_ends_as_itself_alone() {
-        let helper = Some("a7".to_owned());
+        let who = Speaker::Helper {
+            id: "a7".to_owned(),
+        };
         assert_eq!(
             told("SubagentStop", r#", "agent_id": "a7""#),
             Some(AgentEvent::Became {
                 state: AgentState::Working,
-                helper,
+                who,
             })
         );
         assert_eq!(told("SubagentStop", ""), None);
+    }
+
+    #[test]
+    fn a_prompt_and_an_end_with_no_subagent_say_that_none_waits_for_me() {
+        let who = |event, more| match told(event, more) {
+            Some(AgentEvent::Became { who, .. }) => who,
+            other => panic!("{other:?}"),
+        };
+        for (event, more, speaker) in [
+            ("UserPromptSubmit", "", Speaker::AgentAlone),
+            ("Interrupt", "", Speaker::AgentAlone),
+            ("PostToolUse", "", Speaker::Agent),
+            ("Stop", r#", "background_tasks": []"#, Speaker::AgentAlone),
+            (
+                "Stop",
+                r#", "background_tasks": [{ "id": "1", "type": "shell" }]"#,
+                Speaker::AgentAlone,
+            ),
+            (
+                "Stop",
+                r#", "background_tasks": [{ "id": "1", "type": "subagent" }]"#,
+                Speaker::Agent,
+            ),
+            ("Stop", "", Speaker::Agent),
+        ] {
+            assert_eq!(who(event, more), speaker, "{event}{more}");
+        }
     }
 
     #[test]

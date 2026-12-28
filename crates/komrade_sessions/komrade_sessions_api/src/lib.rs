@@ -42,6 +42,7 @@ pub use komrade_kernel::{KomradeName, SessionId, SessionName, WorkspaceAddress};
 
 pub use agent::{
     Agent, AgentCli, AgentEvent, AgentState, BlockedOn, ReportAgent, ReportAgentError, Reported,
+    Speaker,
 };
 pub use attached::{
     SessionTerminal, SessionTerminalName, Sizing, TerminalEnd, TerminalSize, TerminalSizeError,

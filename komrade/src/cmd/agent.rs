@@ -1,33 +1,40 @@
 //! `komrade agent claude`: an agent in the session I am in, with komrade's hooks.
 //!
-//! This process stays the parent of the agent, so it sees the agent exit, however it does, and says so. It holds the
-//! lock that says that the agent runs, which goes with this process too.
+//! This process becomes the agent, so my shell, my keys, the size of the terminal and every signal reach the agent as
+//! if komrade were not there, and so does its exit code my shell. What stays of komrade is [`agent_watch`], a process
+//! next to it that the agent does not need: it holds the lock that says that the agent runs, and says when it exited.
 
 use std::ffi::OsString;
 use std::io::{ErrorKind, Write as _};
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use backon::{ConstantBuilder, Retryable};
-use chrono::Utc;
 use clap::Args;
 use komrade_agents::{AgentCli, AgentEvent};
 use komrade_dirs::KomradeDirs;
-use komrade_machine::agent_files::{AgentFiles, AgentFilesError, AgentRuns};
+use komrade_machine::agent_files::{AgentFiles, AgentFilesError, AgentRuns, now};
 use komrade_machine::prelude::*;
-use komrade_session::AgentReport;
+use komrade_session::{AgentReport, AgentRun};
 use komrade_sessions_client::{Session, SessionId, SessionList};
-use rustix::process::{Pid, Signal, WaitOptions, getpid, kill_process, waitpid};
-use tokio::signal::unix::{SignalKind, signal};
+use rustix::process::getppid;
 
 use crate::cmd::CmdError;
 use crate::cmd::agent_report::Reports;
+use crate::cmd::hook::HookCli;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs, daemon_socket};
 use crate::cmd::tmux;
 
 /// The ID of the session that an agent runs in, in its environment, where its hooks find it.
 pub const SESSION: &str = "KOMRADE_SESSION";
+
+/// The start of an agent, in its environment.
+pub const RUN: &str = "KOMRADE_AGENT_RUN";
+
+/// How often the watcher looks whether the agent is still there.
+const LOOKED_FOR_EVERY: Duration = Duration::from_millis(200);
 
 /// This komrade, in the environment of an agent: what its hooks run.
 const PROGRAM: &str = "KOMRADE_BIN";
@@ -50,14 +57,37 @@ pub struct AgentClaudeArgs {
     pub daemon: SocketArgs,
 }
 
-/// Runs Claude Code until it exits, and exits as it did.
-pub async fn agent_claude(args: AgentClaudeArgs) -> Result<ExitCode, CmdError> {
+/// Arguments for the process that watches an agent.
+#[derive(Args)]
+pub struct AgentWatchArgs {
+    /// The session that the agent runs in
+    #[arg(long)]
+    pub session: String,
+
+    /// The start of the agent
+    #[arg(long)]
+    pub run: String,
+
+    /// The process ID of the agent, which started this one
+    #[arg(long)]
+    pub process: u32,
+
+    /// The agent CLI
+    #[arg(value_enum)]
+    pub cli: HookCli,
+
+    #[command(flatten)]
+    pub daemon: SocketArgs,
+}
+
+/// Becomes Claude Code, so it returns only why it did not.
+pub async fn agent_claude(args: AgentClaudeArgs) -> Result<(), CmdError> {
     let cli = AgentCli::Claude;
     let socket = daemon_socket(args.daemon.socket.clone())?;
     let session = session_here(&ControlPlane::at(args.daemon.clone())?).await?;
     let dirs = KomradeDirs::from_env().or_raise(|| CmdError::failed("No home directory"))?;
     let reports = Reports::to(&dirs, socket.clone());
-    let _runs = say_it_runs(&reports.files, &session.id).await?;
+    let runs = say_it_runs(&reports.files, &session.id).await?;
     let plugin = dirs.agent_plugin(cli.name());
     write_plugin(cli, &plugin).or_raise(|| {
         let plugin = plugin.display();
@@ -66,29 +96,81 @@ pub async fn agent_claude(args: AgentClaudeArgs) -> Result<ExitCode, CmdError> {
     let komrade = std::env::current_exe()
         .or_raise(|| CmdError::failed("This program does not know where it is"))?;
 
-    let mut command = Command::new(cli.program());
-    command
+    let moment = now();
+    let run = AgentRun::new(format!(
+        "{:x}-{:x}",
+        std::process::id(),
+        moment.at.timestamp_micros()
+    ));
+    let started = AgentReport {
+        cli,
+        run: run.clone(),
+        process: None,
+        moment,
+        event: AgentEvent::Started,
+    };
+    reports.send(session.id.clone(), started).await;
+    let watch = Command::new(&komrade)
+        .args(["agent-watch", cli.name(), "--session", session.id.as_str()])
+        .args([
+            "--run",
+            run.as_str(),
+            "--process",
+            &std::process::id().to_string(),
+        ])
+        .arg("--socket")
+        .arg(&socket)
+        .stdin(runs.as_input().or_raise(not_watched)?)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        // A key that interrupts or suspends the agent is not for it.
+        .process_group(0)
+        .spawn();
+    watch.or_raise(not_watched)?;
+    let error = Command::new(cli.program())
         .args(arguments(cli, &plugin, args))
         .env(SESSION, session.id.as_str())
+        .env(RUN, run.as_str())
         .env(PROGRAM, komrade)
-        .env("KOMRADE_SOCKET", socket);
-    let report = |event| AgentReport {
-        cli,
-        at: Utc::now(),
-        event,
+        .env("KOMRADE_SOCKET", socket)
+        .exec();
+    let program = cli.program();
+    bail!(CmdError::failed(match error.kind() {
+        ErrorKind::NotFound => format!("`{program}` is not on your PATH"),
+        _ => format!("`{program}` did not run: {error}"),
+    }))
+}
+
+fn not_watched() -> CmdError {
+    CmdError::failed("Nothing would say when the agent exits, so it was not started")
+}
+
+/// Waits until the agent that started this process exited, and says so. Its standard input is the lock that says that
+/// the agent runs, which it holds for as long as it is there.
+pub async fn agent_watch(args: AgentWatchArgs) -> Result<(), CmdError> {
+    let dirs = KomradeDirs::from_env().or_raise(|| CmdError::failed("No home directory"))?;
+    let reports = Reports::to(&dirs, daemon_socket(args.daemon.socket)?);
+    exit_of(args.process).await;
+    let ended = AgentReport {
+        cli: args.cli.into(),
+        run: AgentRun::new(args.run),
+        process: None,
+        moment: now(),
+        event: AgentEvent::Ended,
     };
-    let started = report(AgentEvent::Started);
-    reports.send(session.id.clone(), started).await;
-    let code = run(command).await;
-    reports.send(session.id, report(AgentEvent::Ended)).await;
-    code.map_err(|error| {
-        let program = cli.program();
-        CmdError::failed(match error.kind() {
-            ErrorKind::NotFound => format!("`{program}` is not on your PATH"),
-            _ => format!("`{program}` did not run: {error}"),
-        })
-        .into()
-    })
+    reports.send(SessionId::from(args.session), ended).await;
+    Ok(())
+}
+
+/// Returns once `parent` is the parent of this process no more: a process whose parent exits is handed to another one.
+async fn exit_of(parent: u32) {
+    let is_there = || {
+        let now = getppid().map(|it| it.as_raw_nonzero().get().unsigned_abs());
+        now == Some(parent)
+    };
+    while is_there() {
+        tokio::time::sleep(LOOKED_FOR_EVERY).await;
+    }
 }
 
 /// The arguments of the agent. The brief comes before mine: one of those may take every word that follows it.
@@ -121,11 +203,12 @@ fn session_in(list: SessionList, terminal: &str) -> Result<Session, CmdError> {
         })
 }
 
-/// Holds that the agent of `session` runs. A daemon that looks whether one does is in the way for a moment.
+/// Holds that the agent of `session` runs. One that just exited is in the way until its watcher said so, and a daemon
+/// that looks whether one runs is for a moment.
 async fn say_it_runs(files: &AgentFiles, session: &SessionId) -> Result<AgentRuns, CmdError> {
     let again = ConstantBuilder::default()
-        .with_delay(Duration::from_millis(50))
-        .with_max_times(5);
+        .with_delay(Duration::from_millis(100))
+        .with_max_times(20);
     let runs = (|| async { files.run(session) })
         .retry(again)
         .when(|error| *error == AgentFilesError::AgentRuns)
@@ -152,38 +235,6 @@ fn write_plugin(cli: AgentCli, directory: &Path) -> std::io::Result<()> {
         std::fs::rename(&next, &path)?;
     }
     Ok(())
-}
-
-/// Runs `command` in the foreground of my shell, and returns the code it exits with.
-async fn run(mut command: Command) -> std::io::Result<ExitCode> {
-    // A key that interrupts reaches both, and it is the agent that decides what it does. An agent starts with neither
-    // of these handled.
-    let _interrupt = signal(SignalKind::interrupt())?;
-    let _quit = signal(SignalKind::quit())?;
-    let child = command.spawn()?;
-    let agent = Pid::from_child(&child);
-    let waited = tokio::task::spawn_blocking(move || wait_for(agent)).await;
-    waited.map_err(std::io::Error::other)?
-}
-
-/// Waits until `agent` exits. When it is suspended this process is too, so that my shell is back at its prompt.
-fn wait_for(agent: Pid) -> std::io::Result<ExitCode> {
-    loop {
-        let status = match waitpid(Some(agent), WaitOptions::UNTRACED) {
-            Ok(Some((_, status))) => status,
-            Ok(None) | Err(rustix::io::Errno::INTR) => continue,
-            Err(error) => return Err(error.into()),
-        };
-        if status.stopped() {
-            kill_process(getpid(), Signal::STOP)?;
-            continue;
-        }
-        let code = status
-            .exit_status()
-            .or_else(|| status.terminating_signal().map(|signal| 128 + signal));
-        let code = code.and_then(|code| u8::try_from(code).ok());
-        return Ok(code.map_or(ExitCode::FAILURE, ExitCode::from));
-    }
 }
 
 #[cfg(test)]
@@ -245,16 +296,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn it_exits_as_the_agent_does() {
-        let mut exits = Command::new("sh");
-        exits.args(["-c", "exit 7"]);
-        assert_eq!(run(exits).await.unwrap(), ExitCode::from(7));
+    async fn an_agent_is_waited_for_while_it_is_the_parent() {
+        let moment = Duration::from_millis(50);
+        let parent = getppid().unwrap().as_raw_nonzero().get().unsigned_abs();
 
-        let mut killed = Command::new("sh");
-        killed.args(["-c", "kill -TERM $$"]);
-        assert_eq!(run(killed).await.unwrap(), ExitCode::from(143));
-
-        let gone = run(Command::new("/no/such/agent")).await;
-        assert_eq!(gone.unwrap_err().kind(), ErrorKind::NotFound);
+        assert!(tokio::time::timeout(moment, exit_of(parent)).await.is_err());
+        let limit = Duration::from_secs(10);
+        let gone = tokio::time::timeout(limit, exit_of(std::process::id())).await;
+        assert!(gone.is_ok());
     }
 }

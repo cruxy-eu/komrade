@@ -3,11 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use chrono::{DateTime, Utc};
-use komrade_agents::{AgentCli, AgentEvent, AgentState, BlockedOn};
+use komrade_agents::{AgentCli, AgentEvent, AgentState, BlockedOn, Speaker};
 use komrade_kernel::SessionId;
 use komrade_machine::agent_files::AgentFiles;
-use komrade_session::{AgentReport, AgentStanding};
+use komrade_session::{AgentReport, AgentRun, AgentStanding, Moment};
 use komrade_sessions_api as api;
 
 /// What was heard of the agent of each session, held in memory. What the hooks left on disk fills in what this daemon
@@ -29,8 +28,8 @@ impl AgentsSeen {
 
     /// Takes what happened to the agent of `session`, and says whether it does something else now. It waits for the disk.
     pub(crate) fn take(&self, session: SessionId, report: AgentReport) -> api::Reported {
-        let left = self.left(&session);
         let mut known = self.known();
+        let left = self.left(&session);
         let held = known.get(&session).cloned();
         let before = held.as_ref().and_then(AgentStanding::status);
         let Some(after) = AgentStanding::after(AgentStanding::later(held, left), report) else {
@@ -45,8 +44,23 @@ impl AgentsSeen {
         }
     }
 
+    /// Takes that I look at `session` at `now`. It waits for the disk.
+    pub(crate) fn look(&self, session: &SessionId, now: Moment) {
+        let mut known = self.known();
+        if let Some(files) = &self.files
+            && let Err(error) = files.look(session, now)
+        {
+            tracing::warn!(%error, "that I looked at a session is forgotten with this daemon");
+        }
+        let held = known.remove(session);
+        if let Some(mut standing) = AgentStanding::later(held, self.left(session)) {
+            standing.look(now);
+            known.insert(session.clone(), standing);
+        }
+    }
+
     /// What the agent of each of `sessions` does, which are all there are, at `now`. It waits for the disk.
-    pub(crate) fn of_all(&self, sessions: &mut [api::Session], now: DateTime<Utc>) {
+    pub(crate) fn of_all(&self, sessions: &mut [api::Session], now: Moment) {
         let ids: BTreeSet<SessionId> = sessions.iter().map(|it| it.id.clone()).collect();
         if let Some(files) = &self.files
             && let Err(error) = files.keep_only(&ids)
@@ -59,14 +73,11 @@ impl AgentsSeen {
         self.known().retain(|id, _| ids.contains(id));
     }
 
-    fn of(&self, session: &SessionId, now: DateTime<Utc>) -> Option<api::Agent> {
-        let left = self.left(session);
-        let is_running = self.is_running(session);
+    fn of(&self, session: &SessionId, now: Moment) -> Option<api::Agent> {
         let mut known = self.known();
-        let held = known.remove(session);
-        let mut standing = AgentStanding::later(held, left)?;
-        // An agent that started after it was looked for runs.
-        if !is_running && standing.started_at < now {
+        let mut standing = AgentStanding::later(known.remove(session), self.left(session))?;
+        // Whoever says that an agent started holds it as running by then, so this is asked last.
+        if !self.is_running(session) {
             standing.end(now);
         }
         let said = standing.status().map(|status| api::Agent {
@@ -107,12 +118,21 @@ pub(crate) fn report_from(report: api::ReportAgent) -> (SessionId, AgentReport) 
         cli: match report.cli {
             api::AgentCli::Claude => AgentCli::Claude,
         },
-        at: report.at,
+        run: AgentRun::new(report.run),
+        process: report.process,
+        moment: Moment {
+            at: report.at,
+            order: report.order,
+        },
         event: match report.event {
             api::AgentEvent::Started => AgentEvent::Started,
-            api::AgentEvent::Became { status, helper } => AgentEvent::Became {
+            api::AgentEvent::Became { status, who } => AgentEvent::Became {
                 state: state_from(status),
-                helper,
+                who: match who {
+                    api::Speaker::Agent => Speaker::Agent,
+                    api::Speaker::AgentAlone => Speaker::AgentAlone,
+                    api::Speaker::Helper(id) => Speaker::Helper { id },
+                },
             },
             api::AgentEvent::Ended => AgentEvent::Ended,
         },
@@ -166,26 +186,29 @@ mod tests {
         SessionId::from("a1b2c3d4")
     }
 
-    fn at(second: i64) -> DateTime<Utc> {
-        DateTime::from_timestamp(second, 0).unwrap()
+    fn at(second: u32) -> Moment {
+        Moment {
+            at: chrono::DateTime::from_timestamp(second.into(), 0).unwrap(),
+            order: second.into(),
+        }
     }
 
-    fn report(second: i64, event: AgentEvent) -> AgentReport {
+    fn report(second: u32, event: AgentEvent) -> AgentReport {
         AgentReport {
             cli: AgentCli::Claude,
-            at: at(second),
+            run: AgentRun::new("one"),
+            process: None,
+            moment: at(second),
             event,
         }
     }
 
     fn own(state: AgentState) -> AgentEvent {
-        AgentEvent::Became {
-            state,
-            helper: None,
-        }
+        let who = Speaker::Agent;
+        AgentEvent::Became { state, who }
     }
 
-    fn state(agents: &AgentsSeen, now: i64) -> Option<api::AgentState> {
+    fn state(agents: &AgentsSeen, now: u32) -> Option<api::AgentState> {
         Some(agents.of(&id(), at(now))?.status)
     }
 
@@ -225,6 +248,24 @@ mod tests {
         let next = report(6, own(AgentState::Working));
         files.take(&id(), next).unwrap();
         assert_eq!(state(&agents, 7), Some(api::AgentState::Working));
+    }
+
+    #[test]
+    fn what_i_looked_at_is_no_news_to_the_next_daemon_either() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = AgentFiles::new(dir.path());
+        let _runs = files.run(&id()).unwrap();
+        files.take(&id(), report(1, AgentEvent::Started)).unwrap();
+        let done = report(2, own(AgentState::Done));
+        files.take(&id(), done).unwrap();
+        let agents = AgentsSeen::over(files.clone());
+        assert_eq!(state(&agents, 3), Some(api::AgentState::Done));
+
+        agents.look(&id(), at(4));
+
+        assert_eq!(state(&agents, 5), Some(api::AgentState::Idle));
+        let next = AgentsSeen::over(files);
+        assert_eq!(state(&next, 6), Some(api::AgentState::Idle));
     }
 
     #[test]

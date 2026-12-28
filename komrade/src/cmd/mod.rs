@@ -37,7 +37,7 @@ mod workspace_show;
 mod workspace_start;
 mod workspaces;
 
-pub use agent::{AgentClaudeArgs, agent_claude};
+pub use agent::{AgentClaudeArgs, AgentWatchArgs, agent_claude, agent_watch};
 pub use config::{ConfigViewArgs, view};
 pub use daemon::{DaemonArgs, daemon, daemon_install, daemon_uninstall};
 pub use factory::{

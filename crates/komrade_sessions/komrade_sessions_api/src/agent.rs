@@ -60,16 +60,24 @@ pub enum BlockedOn {
 /// `report-agent`: something happened to the agent of the session `session`. `komrade hook` sends it, and so does
 /// `komrade agent` when the agent starts and exits.
 ///
-/// `{ "operation": "report-agent", "session": "a1b2c3d4", "cli": "claude", "at": "2026-12-28T09:15:00Z",
-/// "event": { "kind": "became", "status": { "state": "working" } } }`
+/// `{ "operation": "report-agent", "session": "a1b2c3d4", "cli": "claude", "run": "1f-65a0", "process": 31,
+/// "at": "2026-12-28T09:15:00Z", "order": 81250000,
+/// "event": { "kind": "became", "status": { "state": "working" }, "who": "agent" } }`
 ///
 /// It holds nothing of what was said: no prompt, no message and nothing of a tool.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReportAgent {
     pub session: SessionId,
     pub cli: AgentCli,
-    /// When it happened. A report that a later one overtook changes nothing.
+    /// Which start of an agent it is about. No other start has this ID.
+    pub run: String,
+    /// The process ID of the agent that says it. What an agent says that this one runs is not taken.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<u32>,
+    /// When it happened, by the clock on the wall.
     pub at: Timestamp,
+    /// When it happened, by a clock of the machine that nobody sets. A report that a later one overtook changes nothing.
+    pub order: u64,
     pub event: AgentEvent,
 }
 
@@ -79,16 +87,23 @@ pub struct ReportAgent {
 pub enum AgentEvent {
     /// It starts: `{ "kind": "started" }`.
     Started,
-    /// It is in another state now, or a helper of it is, which works by itself:
-    /// `{ "kind": "became", "status": { "state": "working" }, "helper": "a7" }`.
-    Became {
-        status: AgentState,
-        /// The ID that the agent CLI gave the helper.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        helper: Option<String>,
-    },
+    /// `who` is in another state now:
+    /// `{ "kind": "became", "status": { "state": "working" }, "who": { "helper": "a7" } }`.
+    Became { status: AgentState, who: Speaker },
     /// It exited: `{ "kind": "ended" }`.
     Ended,
+}
+
+/// Whose state a report says. With `serde`: `"agent"`, `"agent-alone"` or `{ "helper": "a7" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Speaker {
+    /// The agent itself. What its helpers do is not said.
+    Agent,
+    /// The agent itself, and no helper of it waits for me any more.
+    AgentAlone,
+    /// A helper of the agent, which works by itself, by the ID that the agent CLI gave it.
+    Helper(String),
 }
 
 impl Operation for ReportAgent {

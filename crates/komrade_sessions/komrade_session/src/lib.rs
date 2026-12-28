@@ -22,7 +22,9 @@ mod session;
 mod sessions;
 mod terminal;
 
-pub use agent::{AgentReport, AgentStanding, AgentStatus, HelperBlocked};
+pub use agent::{
+    AgentReport, AgentRun, AgentStanding, AgentStatus, HelperBlocked, HelperStanding, Moment,
+};
 pub use contracts::{
     AnnounceError, AttachEnd, AttachTerminalError, AttachedTerminal, EndTerminalError,
     FromTerminal, ListTerminalsError, LiveTerminal, ReadTerminalError, RenameTerminalError,

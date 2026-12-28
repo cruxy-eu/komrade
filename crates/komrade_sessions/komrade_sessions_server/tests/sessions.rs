@@ -17,10 +17,11 @@ use komrade_sessions_client::{
     Lobby, OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError,
     Pruned, ReadTerminal, ReadTerminalError, Received, RenameSession, RenameSessionError,
     ReportAgent, ReportAgentError, Reported, Screen, Session, SessionId, SessionList,
-    SessionListChange, SessionName, SessionsClient, Sizing, StartSession, StartSessionError,
-    StartShell, StartShellError, StartTerminal, StartTerminalError, StartedBy, StartedShell,
-    StartedTerminal, StreamMessage, SubjectStreamError, Terminal, TerminalEnd, TerminalName,
-    TerminalOf, TerminalOutcome, TerminalSize, TerminalState, TerminalView, Timestamp, Window,
+    SessionListChange, SessionName, SessionsClient, Sizing, Speaker, StartSession,
+    StartSessionError, StartShell, StartShellError, StartTerminal, StartTerminalError, StartedBy,
+    StartedShell, StartedTerminal, StreamMessage, SubjectStreamError, Terminal, TerminalEnd,
+    TerminalName, TerminalOf, TerminalOutcome, TerminalSize, TerminalState, TerminalView,
+    Timestamp, Window,
 };
 use komrade_sessions_server::{
     AttachedTerminal, EndAllError, KeepPlacesError, ListSessionsError, SessionsContext,
@@ -698,10 +699,13 @@ async fn what_an_agent_does_is_published_when_it_is_news_and_looked_at_only_then
     let works = ReportAgent {
         session: SessionId::from(SESSION),
         cli: AgentCli::Claude,
+        run: "one".to_owned(),
+        process: None,
         at: Timestamp::UNIX_EPOCH,
+        order: 1,
         event: AgentEvent::Became {
             status: AgentState::Working,
-            helper: None,
+            who: Speaker::Agent,
         },
     };
 

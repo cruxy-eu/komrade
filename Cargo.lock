@@ -6614,6 +6614,7 @@ dependencies = [
  "komrade_tmux",
  "komrade_workspaces",
  "nanoid",
+ "rustix 1.1.6",
  "serde",
  "tempfile",
  "thiserror 2.0.17",

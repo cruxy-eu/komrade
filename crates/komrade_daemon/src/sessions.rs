@@ -6,7 +6,7 @@ use std::sync::{Arc, PoisonError, Weak};
 
 use komrade_control_server::{AttachError, Output};
 use komrade_kernel::{SessionId, WorkspaceAddress};
-use komrade_machine::agent_files::AgentFiles;
+use komrade_machine::agent_files::{AgentFiles, now};
 use komrade_machine::attached::AttachedPty;
 use komrade_machine::{
     Caller, Client, Context, EndSessionError, Lobby, OpenSessionError, OpenSessionOutput,
@@ -260,11 +260,11 @@ where
     async fn list(&self) -> Result<SessionsSeen, ListSessionsError> {
         let agents = Arc::clone(&self.agents);
         self.carry_out(move |client| async move {
-            let now = client.sessions_now().await;
-            let mut seen = seen(&now.map_err(|error| ListSessionsError {
+            let sessions = client.sessions_now().await;
+            let mut seen = seen(&sessions.map_err(|error| ListSessionsError {
                 reason: error.reason,
             })?);
-            agents.of_all(&mut seen.sessions, chrono::Utc::now());
+            agents.of_all(&mut seen.sessions, now());
             Ok(seen)
         })
         .await
@@ -548,11 +548,14 @@ where
             });
         let not_shown = |reason| api::OpenTerminalError::NotShown { reason };
         let going = self.going.clone();
+        let agents = Arc::clone(&self.agents);
         match open.of {
             api::TerminalOf::Session { id } => self
                 .change(move |client| async move {
                     check_not_going(&going, &client, &id).await?;
-                    client.show_session(id, show_in).await
+                    let shown = client.show_session(id.clone(), show_in).await?;
+                    agents.look(&id, now());
+                    Ok(shown)
                 })
                 .await
                 .map_err(not_shown)?
@@ -624,14 +627,21 @@ where
         id: SessionId,
         view: api::TerminalView,
     ) -> Result<MachineTerminal, AttachError<api::TerminalEnd>> {
+        let agents = Arc::clone(&self.agents);
         self.attach_in_turn(move |client| async move {
-            let now = client.sessions_now().await;
-            let now = now.map_err(|error| not_attached(error.reason))?;
-            let session = now.records().iter().find(|session| session.id == id);
+            let sessions = client.sessions_now().await;
+            let sessions = sessions.map_err(|error| not_attached(error.reason))?;
+            let session = sessions.records().iter().find(|session| session.id == id);
             let terminal = session.ok_or(AttachError::NotKnown)?.terminal();
             let (size, sizing) = (terminal_size(view.size), sizing(view.sizing));
             match client.attach_terminal(&terminal, size, sizing).await {
-                Ok(attached) => Ok(MachineTerminal(attached)),
+                Ok(attached) => {
+                    // A window that I am not in attaches too, as each tab of HQ does after a restart of the daemon.
+                    if view.sizing == api::Sizing::Fits {
+                        agents.look(&id, now());
+                    }
+                    Ok(MachineTerminal(attached))
+                }
                 Err(error) => Err(why_not_attached(&client, &terminal, error).await),
             }
         })
@@ -1116,7 +1126,10 @@ pub(crate) mod tests {
         let report = |second, event| api::ReportAgent {
             session: SessionId::from(SESSION),
             cli: api::AgentCli::Claude,
+            run: "one".to_owned(),
+            process: None,
             at: chrono::DateTime::from_timestamp(second, 0).unwrap(),
+            order: u64::try_from(second).unwrap(),
             event,
         };
         assert_eq!(sessions.list().await.unwrap().sessions[0].agent, None);
@@ -1126,14 +1139,53 @@ pub(crate) mod tests {
         let status = api::AgentState::Blocked {
             on: Some(api::BlockedOn::Auth),
         };
-        let helper = None;
-        let blocked = report(2, api::AgentEvent::Became { status, helper });
+        let who = api::Speaker::Agent;
+        let blocked = report(2, api::AgentEvent::Became { status, who });
         let reported = sessions.report_agent(blocked).await.unwrap();
 
         assert_eq!(reported, api::Reported::Changed);
         let agent = sessions.list().await.unwrap().sessions[0].agent.unwrap();
         assert_eq!(agent.status, status);
         assert_eq!(agent.since.timestamp(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_session_that_i_open_or_attach_to_in_front_is_looked_at() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
+        let report = |order, event| api::ReportAgent {
+            session: SessionId::from(SESSION),
+            cli: api::AgentCli::Claude,
+            run: "one".to_owned(),
+            process: None,
+            at: api::Timestamp::UNIX_EPOCH,
+            order,
+            event,
+        };
+        let done = |order| {
+            let (status, who) = (api::AgentState::Done, api::Speaker::Agent);
+            report(order, api::AgentEvent::Became { status, who })
+        };
+        let status = async || {
+            let seen = sessions.list().await.unwrap();
+            seen.sessions[0].agent.unwrap().status
+        };
+        let id = || SessionId::from(SESSION);
+        let started = report(1, api::AgentEvent::Started);
+        sessions.report_agent(started).await.unwrap();
+
+        sessions.report_agent(done(2)).await.unwrap();
+        let behind = view(80, 24, api::Sizing::GivesWay);
+        let _behind = sessions.attach(id(), behind).await.unwrap();
+        assert_eq!(status().await, api::AgentState::Done);
+        let front = view(80, 24, api::Sizing::Fits);
+        let _front = sessions.attach(id(), front).await.unwrap();
+        assert_eq!(status().await, api::AgentState::Idle);
+
+        sessions.report_agent(done(3)).await.unwrap();
+        assert_eq!(status().await, api::AgentState::Done);
+        sessions.open(by_id(SESSION)).await.unwrap();
+        assert_eq!(status().await, api::AgentState::Idle);
     }
 
     #[test]

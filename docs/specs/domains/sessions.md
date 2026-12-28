@@ -219,12 +219,12 @@ The status of a session follows its agent.
 | Working | A turn of its agent runs. |
 | Blocked | Its agent cannot go on without me. It says on what: a permission, a question that it asked me in its terminal, or a login. |
 | Done | Its agent's turn ended, and I have not looked at the session since. |
-| Error | Its agent's turn failed. |
+| Error | Its agent's turn failed, and I have not looked at the session since. |
 | Idle | Its agent's turn ended and I looked, or I stopped it, or it started and has had no turn yet. |
 | None | No agent runs in it, or komrade does not know what it does, as of one that I started by hand. It is shown as nothing. |
 
 The lists say it in words: `works`, `blocked`, `waits for you` when it is blocked on a question, `done`, `failed`, `idle`, or nothing.
-Until komrade knows that I looked, done and error stay until the agent's next turn.
+What counts as looking is in [agents, hooks and status](../architecture/agents.md#status).
 
 - **A status is live state, and never kept.**
   The machine of the session learns it from the agent's hooks, or from its terminal, and `sessions` states it.

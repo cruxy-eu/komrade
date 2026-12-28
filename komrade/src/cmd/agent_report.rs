@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use komrade_agents::{AgentCli, AgentEvent, AgentState, BlockedOn};
+use komrade_agents::{AgentCli, AgentEvent, AgentState, BlockedOn, Speaker};
 use komrade_control_client::{ControlClient, ControlClientConfiguration};
 use komrade_dirs::KomradeDirs;
 use komrade_machine::agent_files::AgentFiles;
@@ -57,12 +57,19 @@ fn as_told(session: SessionId, report: AgentReport) -> ReportAgent {
         cli: match report.cli {
             AgentCli::Claude => wire::AgentCli::Claude,
         },
-        at: report.at,
+        run: report.run.as_str().to_owned(),
+        process: report.process,
+        at: report.moment.at,
+        order: report.moment.order,
         event: match report.event {
             AgentEvent::Started => wire::AgentEvent::Started,
-            AgentEvent::Became { state, helper } => wire::AgentEvent::Became {
+            AgentEvent::Became { state, who } => wire::AgentEvent::Became {
                 status: state_as_told(state),
-                helper,
+                who: match who {
+                    Speaker::Agent => wire::Speaker::Agent,
+                    Speaker::AgentAlone => wire::Speaker::AgentAlone,
+                    Speaker::Helper { id } => wire::Speaker::Helper(id),
+                },
             },
             AgentEvent::Ended => wire::AgentEvent::Ended,
         },
@@ -87,6 +94,7 @@ fn state_as_told(state: AgentState) -> wire::AgentState {
 
 #[cfg(test)]
 mod tests {
+    use komrade_session::{AgentRun, Moment};
     use komrade_sessions_client::Place;
 
     use super::*;
@@ -96,17 +104,26 @@ mod tests {
     fn works() -> AgentReport {
         AgentReport {
             cli: AgentCli::Claude,
-            at: "2026-12-28T09:15:00Z".parse().unwrap(),
+            run: AgentRun::new("one"),
+            process: Some(31),
+            moment: Moment {
+                at: "2026-12-28T09:15:00Z".parse().unwrap(),
+                order: 9,
+            },
             event: AgentEvent::Became {
                 state: AgentState::Working,
-                helper: None,
+                who: Speaker::Agent,
             },
         }
     }
 
     fn starts() -> AgentReport {
         AgentReport {
-            at: "2026-12-28T09:14:00Z".parse().unwrap(),
+            process: None,
+            moment: Moment {
+                at: "2026-12-28T09:14:00Z".parse().unwrap(),
+                order: 8,
+            },
             event: AgentEvent::Started,
             ..works()
         }
@@ -126,8 +143,8 @@ mod tests {
         assert_eq!(
             daemon.asked(),
             [
-                r#"{"session":"a1b2c3d4","cli":"claude","at":"2026-12-28T09:14:00Z","event":{"kind":"started"}}"#,
-                r#"{"session":"a1b2c3d4","cli":"claude","at":"2026-12-28T09:15:00Z","event":{"kind":"became","status":{"state":"working"}}}"#,
+                r#"{"session":"a1b2c3d4","cli":"claude","run":"one","at":"2026-12-28T09:14:00Z","order":8,"event":{"kind":"started"}}"#,
+                r#"{"session":"a1b2c3d4","cli":"claude","run":"one","process":31,"at":"2026-12-28T09:15:00Z","order":9,"event":{"kind":"became","status":{"state":"working"},"who":"agent"}}"#,
             ]
         );
         let left = reports.files.read(&id).unwrap().unwrap();

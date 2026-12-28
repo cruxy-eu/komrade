@@ -67,6 +67,12 @@ enum Commands {
         #[command(subcommand)]
         command: AgentCommands,
     },
+    /// What stays next to an agent, to say when it exits
+    #[command(name = "agent-watch", hide = true)]
+    AgentWatch {
+        #[command(flatten)]
+        args: cmd::AgentWatchArgs,
+    },
     /// What the hooks of an agent run
     #[command(hide = true)]
     Hook {
@@ -405,11 +411,9 @@ async fn carry_out(cli: Cli) -> ExitCode {
             SessionCommands::Pick { args } => run(cmd::pick(args).await),
         },
         Commands::Agent { command } => match command {
-            AgentCommands::Claude { args } => match cmd::agent_claude(args).await {
-                Ok(code) => code,
-                Err(error) => run(Err(error)),
-            },
+            AgentCommands::Claude { args } => run(cmd::agent_claude(args).await),
         },
+        Commands::AgentWatch { args } => run(cmd::agent_watch(args).await),
         Commands::Hook { cli } => cmd::hook(cli).await,
         Commands::Daemon { args, command } => match command {
             None => run(cmd::daemon(args).await),
@@ -526,12 +530,10 @@ mod tests {
         assert_eq!(args.model.as_deref(), Some("opus"));
         assert_eq!(args.brief.as_deref(), Some("brief"));
         assert_eq!(args.arguments, ["--verbose", "--model", "x"]);
-        assert!(
-            Cli::command()
-                .find_subcommand("hook")
-                .unwrap()
-                .is_hide_set()
-        );
+        for hidden in ["hook", "agent-watch"] {
+            let cli = Cli::command();
+            assert!(cli.find_subcommand(hidden).unwrap().is_hide_set());
+        }
     }
 
     #[test]

@@ -5,7 +5,7 @@
 //! | File | Is |
 //! |---|---|
 //! | `<id>.toml` | What is known of the agent, an [`AgentStanding`], without anything that was said. It is replaced whole. |
-//! | `<id>.running` | Empty. Whoever started the agent holds a lock on it while the agent runs, which the system lets go of however that process ends. |
+//! | `<id>.running` | Empty. Whoever watches the agent holds a lock on it while the agent runs, which the system lets go of however that process ends. |
 //!
 //! It is no state that komrade keeps: it lies in the runtime directory, goes with its session, and says nothing once
 //! something later was heard.
@@ -15,11 +15,15 @@ use std::fs::{DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Write as _};
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 use chrono::{DateTime, Utc};
 use komrade_agents::{AgentCli, AgentState, BlockedOn};
 use komrade_kernel::SessionId;
-use komrade_session::{AgentReport, AgentStanding, AgentStatus, HelperBlocked};
+use komrade_session::{
+    AgentReport, AgentRun, AgentStanding, AgentStatus, HelperBlocked, HelperStanding, Moment,
+};
+use rustix::time::{ClockId, clock_gettime};
 use serde::{Deserialize, Serialize};
 
 /// Held while a file is replaced, because the hooks of one agent run next to each other.
@@ -34,7 +38,29 @@ pub struct AgentFiles {
 /// The agent of a session runs for as long as this is held.
 #[derive(Debug)]
 pub struct AgentRuns {
-    _lock: File,
+    lock: File,
+}
+
+impl AgentRuns {
+    /// This, for another process to hold as its standard input. It is held until every process that has it is gone or
+    /// let go of it.
+    ///
+    /// # Errors
+    ///
+    /// What the system said when it gave no second handle.
+    pub fn as_input(&self) -> std::io::Result<Stdio> {
+        self.lock.try_clone().map(Stdio::from)
+    }
+}
+
+/// Now, on this machine.
+pub fn now() -> Moment {
+    let since = clock_gettime(ClockId::Monotonic);
+    let micros = since.tv_sec * 1_000_000 + since.tv_nsec / 1_000;
+    Moment {
+        at: Utc::now(),
+        order: u64::try_from(micros).unwrap_or_default(),
+    }
 }
 
 /// Why a file was not read or written.
@@ -60,17 +86,45 @@ impl AgentFiles {
     ///
     /// # Errors
     ///
-    /// [`AgentFilesError`] when what is known was not read or not written. It is as it was then.
+    /// [`AgentFilesError`] when it was not written. Nothing is left then, rather than what is not so any more.
     pub fn take(&self, session: &SessionId, report: AgentReport) -> Result<(), AgentFilesError> {
+        self.change(session, |before| AgentStanding::after(before, report))
+    }
+
+    /// Takes that I look at `session` at `now`.
+    ///
+    /// # Errors
+    ///
+    /// The same as of [`take`](Self::take).
+    pub fn look(&self, session: &SessionId, now: Moment) -> Result<(), AgentFilesError> {
+        if self.read(session)?.is_none() {
+            return Ok(());
+        }
+        self.change(session, |mut standing| {
+            if let Some(standing) = &mut standing {
+                standing.look(now);
+            }
+            standing
+        })
+    }
+
+    fn change(
+        &self,
+        session: &SessionId,
+        change: impl FnOnce(Option<AgentStanding>) -> Option<AgentStanding>,
+    ) -> Result<(), AgentFilesError> {
         let path = self.file(session, "toml")?;
         self.make_directory()?;
         let writing = self.directory.join(WRITING);
         let lock = open(&writing)?;
         lock.lock().map_err(|error| disk(&writing, &error))?;
         let before = read(&path)?;
-        let after = AgentStanding::after(before.clone(), report);
-        match after {
-            Some(after) if Some(&after) != before.as_ref() => replace(&path, &after),
+        match change(before.clone()) {
+            Some(after) if Some(&after) != before.as_ref() => {
+                replace(&path, &after).inspect_err(|_| {
+                    let _ = std::fs::remove_file(&path);
+                })
+            }
             _ => Ok(()),
         }
     }
@@ -94,7 +148,7 @@ impl AgentFiles {
         self.make_directory()?;
         let lock = open(&path)?;
         match lock.try_lock() {
-            Ok(()) => Ok(AgentRuns { _lock: lock }),
+            Ok(()) => Ok(AgentRuns { lock }),
             Err(TryLockError::WouldBlock) => Err(AgentFilesError::AgentRuns),
             Err(TryLockError::Error(error)) => Err(disk(&path, &error)),
         }
@@ -224,15 +278,18 @@ fn replace(path: &Path, standing: &AgentStanding) -> Result<(), AgentFilesError>
 #[derive(Serialize, Deserialize)]
 struct Written {
     cli: WrittenCli,
-    started_at: DateTime<Utc>,
-    heard_at: DateTime<Utc>,
-    last_at: DateTime<Utc>,
+    run: String,
+    heard: u64,
+    alone: u64,
+    last: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    ended_at: Option<DateTime<Utc>>,
+    ended: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    process: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     own: Option<WrittenStatus>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    blocked: BTreeMap<String, WrittenHelper>,
+    helpers: BTreeMap<String, WrittenHelper>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -271,6 +328,13 @@ enum WrittenOn {
 
 #[derive(Serialize, Deserialize)]
 struct WrittenHelper {
+    heard: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    blocked: Option<WrittenBlocked>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WrittenBlocked {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     on: Option<WrittenOn>,
     since: DateTime<Utc>,
@@ -282,10 +346,12 @@ impl From<&AgentStanding> for Written {
             cli: match standing.cli {
                 AgentCli::Claude => WrittenCli::Claude,
             },
-            started_at: standing.started_at,
-            heard_at: standing.heard_at,
-            last_at: standing.last_at,
-            ended_at: standing.ended_at,
+            run: standing.run.as_str().to_owned(),
+            process: standing.process,
+            heard: standing.heard,
+            alone: standing.alone,
+            last: standing.last,
+            ended: standing.ended,
             own: standing.own.map(|own| WrittenStatus {
                 state: match own.state {
                     AgentState::Idle => WrittenState::Idle,
@@ -296,13 +362,16 @@ impl From<&AgentStanding> for Written {
                 },
                 since: own.since,
             }),
-            blocked: standing
-                .blocked
+            helpers: standing
+                .helpers
                 .iter()
                 .map(|(id, helper)| {
                     let written = WrittenHelper {
-                        on: helper.on.map(on_to),
-                        since: helper.since,
+                        heard: helper.heard,
+                        blocked: helper.blocked.map(|blocked| WrittenBlocked {
+                            on: blocked.on.map(on_to),
+                            since: blocked.since,
+                        }),
                     };
                     (id.clone(), written)
                 })
@@ -317,10 +386,12 @@ impl From<Written> for AgentStanding {
             cli: match written.cli {
                 WrittenCli::Claude => AgentCli::Claude,
             },
-            started_at: written.started_at,
-            heard_at: written.heard_at,
-            last_at: written.last_at,
-            ended_at: written.ended_at,
+            run: AgentRun::new(written.run),
+            process: written.process,
+            heard: written.heard,
+            alone: written.alone,
+            last: written.last,
+            ended: written.ended,
             own: written.own.map(|own| AgentStatus {
                 state: match own.state {
                     WrittenState::Idle => AgentState::Idle,
@@ -333,13 +404,16 @@ impl From<Written> for AgentStanding {
                 },
                 since: own.since,
             }),
-            blocked: written
-                .blocked
+            helpers: written
+                .helpers
                 .into_iter()
                 .map(|(id, helper)| {
-                    let read = HelperBlocked {
-                        on: helper.on.map(on_from),
-                        since: helper.since,
+                    let read = HelperStanding {
+                        heard: helper.heard,
+                        blocked: helper.blocked.map(|blocked| HelperBlocked {
+                            on: blocked.on.map(on_from),
+                            since: blocked.since,
+                        }),
                     };
                     (id, read)
                 })
@@ -368,7 +442,7 @@ fn on_from(on: WrittenOn) -> BlockedOn {
 mod tests {
     use std::os::unix::fs::PermissionsExt as _;
 
-    use komrade_agents::AgentEvent;
+    use komrade_agents::{AgentEvent, Speaker};
 
     use super::*;
 
@@ -376,19 +450,46 @@ mod tests {
         SessionId::from("a1b2c3d4")
     }
 
-    fn report(second: i64, event: AgentEvent) -> AgentReport {
+    fn report(second: u32, event: AgentEvent) -> AgentReport {
         AgentReport {
             cli: AgentCli::Claude,
-            at: DateTime::from_timestamp(second, 123_456_789).unwrap(),
+            run: AgentRun::new("one"),
+            process: Some(100),
+            moment: Moment {
+                at: DateTime::from_timestamp(second.into(), 123_456_789).unwrap(),
+                order: second.into(),
+            },
             event,
         }
     }
 
-    fn became(state: AgentState, helper: Option<&str>) -> AgentEvent {
-        AgentEvent::Became {
-            state,
-            helper: helper.map(ToOwned::to_owned),
-        }
+    fn became(state: AgentState, who: Speaker) -> AgentEvent {
+        AgentEvent::Became { state, who }
+    }
+
+    #[test]
+    fn a_later_moment_has_a_later_order() {
+        let first = now();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        assert!(now().order > first.order);
+    }
+
+    #[test]
+    fn it_runs_while_another_process_holds_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = AgentFiles::new(dir.path());
+        let runs = files.run(&id()).unwrap();
+        let mut other = std::process::Command::new("sleep")
+            .arg("60")
+            .stdin(runs.as_input().unwrap())
+            .spawn()
+            .unwrap();
+        drop(runs);
+        assert_eq!(files.is_running(&id()), Ok(true));
+
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert_eq!(files.is_running(&id()), Ok(false));
     }
 
     #[test]
@@ -398,20 +499,27 @@ mod tests {
         let on_permission = AgentState::Blocked {
             on: Some(BlockedOn::Permission),
         };
+        let helper = || Speaker::Helper {
+            id: "a7".to_owned(),
+        };
         let mut known = None;
         for (second, event) in [
             (1, AgentEvent::Started),
-            (2, became(AgentState::Working, None)),
-            (3, became(on_permission, Some("a7"))),
-            (4, became(AgentState::Blocked { on: None }, None)),
-            (5, became(AgentState::Done, None)),
-            (6, AgentEvent::Ended),
+            (2, became(AgentState::Working, Speaker::Agent)),
+            (3, became(on_permission, helper())),
+            (4, became(AgentState::Blocked { on: None }, Speaker::Agent)),
+            (5, became(AgentState::Working, helper())),
+            (6, became(AgentState::Done, Speaker::Agent)),
+            (7, AgentEvent::Ended),
         ] {
             let report = report(second, event);
             known = AgentStanding::after(known, report.clone());
             files.take(&id(), report).unwrap();
             assert_eq!(files.read(&id()).unwrap(), known);
         }
+        assert!(known.unwrap().status().is_some());
+        files.look(&id(), now()).unwrap();
+        assert_eq!(files.read(&id()).unwrap().unwrap().status(), None);
     }
 
     #[test]

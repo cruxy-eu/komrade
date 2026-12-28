@@ -33,10 +33,10 @@ pub use komrade_sessions_api::{
     PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RenameSession,
     RenameSessionError, ReportAgent, ReportAgentError, Reported, Screen, Session, SessionId,
     SessionList, SessionListChange, SessionName, SessionTerminal, SessionTerminalName, Sessions,
-    Sizing, StartSession, StartSessionError, StartSessionInWorktree, StartShell, StartShellError,
-    StartTerminal, StartTerminalError, StartedBy, StartedShell, StartedTerminal, Terminal,
-    TerminalEnd, TerminalName, TerminalNameError, TerminalOf, TerminalOutcome, TerminalSize,
-    TerminalSizeError, TerminalState, TerminalView, Timestamp, Window, WorkToLose,
+    Sizing, Speaker, StartSession, StartSessionError, StartSessionInWorktree, StartShell,
+    StartShellError, StartTerminal, StartTerminalError, StartedBy, StartedShell, StartedTerminal,
+    Terminal, TerminalEnd, TerminalName, TerminalNameError, TerminalOf, TerminalOutcome,
+    TerminalSize, TerminalSizeError, TerminalState, TerminalView, Timestamp, Window, WorkToLose,
     WorkspaceAddress,
 };
 
