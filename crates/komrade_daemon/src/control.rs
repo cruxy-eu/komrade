@@ -11,7 +11,7 @@ use komrade_control_server::{ControlPlane, ControlServerConfiguration, ControlSt
 use komrade_events::{Bus, ReceiveError, Subscription};
 use komrade_fleet::{FleetDirectory, FleetEvent};
 use komrade_fleet_server::{FleetContext, FleetEvents, FleetServer};
-use komrade_kernel::SessionId;
+use komrade_kernel::{MailMark, SessionId};
 use komrade_machine::Context;
 use komrade_machine::config::ProjectsConfig;
 use komrade_review::ReviewEvent;
@@ -19,6 +19,10 @@ use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer};
 use komrade_session::SessionsEvent;
 use komrade_sessions_api::Sessions;
 use komrade_sessions_server::{SessionsContext, SessionsHandle, SessionsServer};
+use komrade_walkie_talkie::WalkieTalkieEvent;
+use komrade_walkie_talkie_server::{
+    WalkieTalkieContext, WalkieTalkieEvents, WalkieTalkieFeature, WalkieTalkieServer,
+};
 use komrade_workspaces::{Checkouts, OutsideProjects, WorkspacesEvent};
 use komrade_workspaces_api::Workspaces;
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
@@ -27,6 +31,7 @@ use tokio::sync::{mpsc, watch};
 use crate::checkouts::{Attention, WorkspaceRows};
 use crate::configured_projects::InConfiguredProjectsAndSessions;
 use crate::health::PollingHealth;
+use crate::mail_addresses::AddressesHere;
 use crate::repo_codes::RepoCodesFile;
 use crate::sessions::MachineSessions;
 use crate::upkeep;
@@ -37,7 +42,7 @@ use crate::workspaces::{
 
 /// Every event that the daemon's bus carries: what each feature states, under the feature's name.
 ///
-/// Review, the fleet, the workspaces and the sessions state events today.
+/// Review, the fleet, the workspaces, the sessions and the Walkie Talkie state events today.
 /// What review knows comes to it through contracts, a source of rows and the feeds of forges, and not over the bus.
 /// The inbox hears review's events before they are put on the bus, in review's own task: the bus may drop one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +51,7 @@ pub enum FeatureEvent {
     Fleet(FleetEvent),
     Workspaces(Box<WorkspacesEvent>),
     Sessions(Box<SessionsEvent>),
+    WalkieTalkie(Box<WalkieTalkieEvent>),
 }
 
 /// Why the control plane was not made.
@@ -88,6 +94,8 @@ pub(crate) struct Mounted {
     repo_codes: OnceLock<RepoCodesFile>,
     pub(crate) sessions: OnceLock<SessionsHandle>,
     pub(crate) served_sessions: OnceLock<Box<dyn ServedSessions>>,
+    /// The mail, in which nobody waits for me any more from a workspace that ended.
+    mail: OnceLock<WalkieTalkieServer<AddressesHere>>,
 }
 
 /// A control plane that mounts no feature, with the default configuration.
@@ -324,6 +332,34 @@ impl Control {
         self.with_sessions(sessions.next_to(mounted))
     }
 
+    /// The same control plane, which also mounts the Walkie Talkie over `context`, with its events put on `bus`: the bus
+    /// that the events of the others go on.
+    ///
+    /// Which addresses there are, it asks the fleet, the workspaces and the sessions, so they are mounted first. Without
+    /// one of them, it says that no address is known.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NotMounted`] when the Walkie Talkie is mounted already.
+    pub fn with_walkie_talkie<C, B>(mut self, context: C, bus: B) -> exn::Result<Self, ControlError>
+    where
+        C: WalkieTalkieContext,
+        B: Bus<Event = FeatureEvent>,
+    {
+        let addresses = AddressesHere {
+            fleet: self.fleet.clone(),
+            mounted: Arc::clone(&self.mounted),
+        };
+        let (mail, events) = WalkieTalkieServer::start(context, addresses, random_mark(), self.run);
+        let not_mounted = || ControlError::NotMounted {
+            feature: <WalkieTalkieFeature as komrade_control_api::Feature>::NAME,
+        };
+        self.plane.mount(mail.clone()).or_raise(not_mounted)?;
+        self.mounted.mail.get_or_init(|| mail);
+        tokio::spawn(put_mail_on_bus(events, bus));
+        Ok(self)
+    }
+
     /// The same control plane, which puts `events`, what the sessions say happened, on `bus`: the bus that the events
     /// of the others go on. The workspaces close the tab of a session that ended.
     #[must_use]
@@ -447,6 +483,9 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             if let Some(workspaces) = mounted.workspaces.get() {
                 workspaces.state_projects(hub_projects(&directory));
             }
+            if let Some(mail) = mounted.mail.get() {
+                mail.addresses_changed();
+            }
         }
         // It comes before the directory without it. When it is lost, the clones are workspaces again once their project is
         // declared again.
@@ -473,12 +512,22 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             // For whoever tells me of it: a window follows the sessions themselves.
             SessionsEvent::SessionStarted { .. } => {}
         },
+        // For whoever comes: the journal, and who hands an agent its mail.
+        FeatureEvent::WalkieTalkie(event) => match *event {
+            WalkieTalkieEvent::MessageSent(_)
+            | WalkieTalkieEvent::MessageArrived(_)
+            | WalkieTalkieEvent::MessageHandedOver { .. } => {}
+        },
         FeatureEvent::Workspaces(event) => {
             // The rows are told also where no sessions are served.
             if let (WorkspacesEvent::TreeStated { tree, .. }, Some(rows)) =
                 (&*event, mounted.rows.get())
             {
                 rows.state(tree.clone());
+            }
+            if let (WorkspacesEvent::TreeStated { .. }, Some(mail)) = (&*event, mounted.mail.get())
+            {
+                mail.addresses_changed();
             }
             let Some(sessions) = mounted.sessions.get() else {
                 return;
@@ -544,6 +593,27 @@ async fn put_sessions_on_bus<B: Bus<Event = FeatureEvent>>(
             tracing::warn!(error = ?error, "an event of the sessions did not reach the bus");
         }
     }
+}
+
+/// Puts every event of the mail on the bus, until the mail is gone.
+async fn put_mail_on_bus<B: Bus<Event = FeatureEvent>>(mut events: WalkieTalkieEvents, bus: B) {
+    while let Some(event) = events.next().await {
+        if let Err(error) = bus
+            .publish(FeatureEvent::WalkieTalkie(Box::new(event)))
+            .await
+        {
+            tracing::warn!(error = ?error, "an event of the mail did not reach the bus");
+        }
+    }
+}
+
+/// A mark for the mail of a daemon that kept none yet.
+fn random_mark() -> MailMark {
+    let characters = MailMark::CHARACTERS.as_bytes();
+    let mark: String = (0..MailMark::LENGTH)
+        .map(|_| char::from(characters[rand::random_range(0..characters.len())]))
+        .collect();
+    MailMark::new(&mark).expect("a mark is made of those characters")
 }
 
 /// Has the workspaces search each time the rows say that the tree may miss something, until either is gone.
@@ -922,6 +992,15 @@ pub(crate) mod tests {
         ) -> Result<komrade_sessions_server::SessionsSeen, komrade_sessions_server::ListSessionsError>
         {
             Ok(komrade_sessions_server::SessionsSeen::default())
+        }
+
+        async fn addresses(
+            &self,
+        ) -> Result<
+            BTreeSet<komrade_kernel::SessionAddress>,
+            komrade_sessions_server::ListSessionsError,
+        > {
+            Ok(BTreeSet::new())
         }
 
         async fn start(

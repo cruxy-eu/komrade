@@ -21,6 +21,7 @@ mod former_polling;
 mod health;
 mod machines;
 mod made_worktrees;
+mod mail_addresses;
 mod mesh;
 mod open_files;
 mod ops;

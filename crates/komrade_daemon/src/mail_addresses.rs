@@ -1,0 +1,197 @@
+//! Which addresses there are: what the fleet, the workspaces and the sessions know, as the mail asks for it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use komrade_control_server::FeatureServer;
+use komrade_fleet_server::FleetServer;
+use komrade_kernel::{ProjectName, SessionAddress, SessionName, WorkspaceAddress};
+use komrade_walkie_talkie::{
+    AddressBook, Addresses, AddressesError, Ended, KnownProject, KnownWorkspace, KnownWorkspaces,
+    Stands,
+};
+use komrade_workspaces_api::{
+    Contents, ProjectStatus, ProjectTree, Tree, UnfinishedWork, Workspace,
+};
+
+use crate::control::Mounted;
+use crate::workspaces::hub_projects;
+
+/// The addresses of this daemon.
+pub(crate) struct AddressesHere {
+    pub(crate) fleet: Option<FleetServer>,
+    pub(crate) mounted: Arc<Mounted>,
+}
+
+impl Addresses for AddressesHere {
+    async fn now(&self) -> Result<AddressBook, AddressesError> {
+        let not_running = |feature: &str| AddressesError {
+            reason: format!("the {feature} of this daemon does not run"),
+        };
+        let fleet = self.fleet.as_ref().ok_or_else(|| not_running("fleet"))?;
+        let directory = fleet.directory().await;
+        let directory = directory.ok_or_else(|| not_running("fleet"))?;
+        let sessions = self.mounted.served_sessions.get();
+        let sessions = sessions.ok_or_else(|| not_running("feature `sessions`"))?;
+        let sessions = sessions.addresses().await.map_err(|error| AddressesError {
+            reason: error.to_string(),
+        })?;
+        let tree = match self.mounted.workspaces.get() {
+            Some(workspaces) => workspaces.snapshot().await.ok(),
+            None => None,
+        };
+        let tree = tree.ok_or_else(|| not_running("feature `workspaces`"))?;
+        let mut known = known_workspaces(&tree.state, sessions);
+        let projects = hub_projects(&directory).into_iter().map(|project| {
+            let workspaces = known.remove(&project.name);
+            KnownProject {
+                // The workspaces hear of a new project a moment after the fleet has it.
+                workspaces: workspaces.unwrap_or_else(being_read),
+                name: project.name,
+                aliases: project.aliases,
+            }
+        });
+        Ok(AddressBook {
+            me: directory.me().clone(),
+            projects: projects.collect(),
+        })
+    }
+}
+
+fn being_read() -> KnownWorkspaces {
+    KnownWorkspaces::NotRead {
+        reason: "the workspaces of the project are being read".to_owned(),
+    }
+}
+
+/// The workspaces of each project of `tree`, each with those of `sessions` that are in it.
+fn known_workspaces(
+    tree: &Tree,
+    sessions: BTreeSet<SessionAddress>,
+) -> BTreeMap<ProjectName, KnownWorkspaces> {
+    let mut within: BTreeMap<WorkspaceAddress, BTreeSet<SessionName>> = BTreeMap::new();
+    for address in sessions {
+        let names = within.entry(address.workspace).or_default();
+        names.insert(address.session);
+    }
+    let known = |project: &ProjectTree| match &project.status {
+        ProjectStatus::Ready => {
+            let mut workspaces = Vec::new();
+            list(&project.contents, &mut within, &mut workspaces);
+            KnownWorkspaces::Read(workspaces)
+        }
+        ProjectStatus::Reading => being_read(),
+        ProjectStatus::Unavailable { reason } => KnownWorkspaces::NotRead {
+            reason: reason.clone(),
+        },
+    };
+    let mut known = known;
+    let projects = tree.projects.iter();
+    projects.map(|it| (it.name.clone(), known(it))).collect()
+}
+
+fn list(
+    contents: &Contents,
+    sessions: &mut BTreeMap<WorkspaceAddress, BTreeSet<SessionName>>,
+    known: &mut Vec<KnownWorkspace>,
+) {
+    let readable = contents.workspaces.iter();
+    let readable = readable.map(|it| (&it.address, stands(it)));
+    // One whose record cannot be read keeps its address, and what runs in it goes on.
+    let unreadable = contents.unreadable.iter();
+    let unreadable = unreadable.map(|it| (&it.address, Stands::Living));
+    for (address, stands) in readable.chain(unreadable) {
+        known.push(KnownWorkspace {
+            address: address.clone(),
+            stands,
+            sessions: sessions.remove(address).unwrap_or_default(),
+        });
+    }
+    for folder in &contents.folders {
+        list(&folder.contents, sessions, known);
+    }
+}
+
+fn stands(workspace: &Workspace) -> Stands {
+    let ends = workspace.unfinished.as_ref().map(|it| it.work);
+    match ends {
+        Some(UnfinishedWork::Removing) => Stands::Ended(Ended::Removed),
+        Some(UnfinishedWork::Archiving) => Stands::Ended(Ended::Archived),
+        Some(UnfinishedWork::Making) | None if workspace.archived_at.is_some() => {
+            Stands::Ended(Ended::Archived)
+        }
+        Some(UnfinishedWork::Making) | None => Stands::Living,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_workspace_is_known_with_its_sessions_and_how_it_stands() {
+        let workspace = |address: &str, more: serde_json::Value| {
+            let mut workspace = json!({
+                "address": address, "title": "One", "placement": { "machine": "any" }, "machine": "laptop",
+                "repositories": [], "worktrees": [],
+            });
+            let keys = workspace.as_object_mut().unwrap();
+            keys.extend(more.as_object().unwrap().clone());
+            workspace
+        };
+        let tree: Tree = serde_json::from_value(json!({
+            "projects": [
+                {
+                    "name": "kp", "status": "ready", "discovered": [],
+                    "workspaces": [
+                        workspace("kp/going", json!({ "unfinished": { "work": "removing" } })),
+                        workspace("kp/new", json!({ "unfinished": { "work": "making" } })),
+                        workspace("kp/old", json!({ "archived_at": "2026-12-28T10:00:00Z" })),
+                    ],
+                    "unreadable": [{ "address": "kp/torn", "reason": "it is torn" }],
+                    "folders": [{
+                        "name": "0.19", "discovered": [], "folders": [],
+                        "workspaces": [workspace("kp/0.19/api", json!({}))],
+                    }],
+                },
+                { "name": "gmq", "status": "reading", "workspaces": [], "discovered": [], "folders": [] },
+                {
+                    "name": "ui", "status": "unavailable", "reason": "the disk is full",
+                    "workspaces": [], "discovered": [], "folders": [],
+                },
+            ],
+            "outside": [],
+        }))
+        .unwrap();
+        let sessions = ["claude@kp/0.19/api", "shell@kp/0.19/api", "claude@kp/torn"];
+
+        let known = known_workspaces(&tree, sessions.map(|it| it.parse().unwrap()).into());
+
+        let is_not_read = |project: &str| {
+            matches!(
+                known[&project.parse().unwrap()],
+                KnownWorkspaces::NotRead { .. }
+            )
+        };
+        assert!(is_not_read("gmq") && is_not_read("ui"));
+        let KnownWorkspaces::Read(workspaces) = &known[&"kp".parse().unwrap()] else {
+            panic!("the project was read")
+        };
+        let said = workspaces.iter().map(|it| {
+            let sessions: Vec<_> = it.sessions.iter().map(SessionName::as_str).collect();
+            (it.address.to_string(), it.stands, sessions.join(" "))
+        });
+        let expected = [
+            ("kp/going", Stands::Ended(Ended::Removed), ""),
+            ("kp/new", Stands::Living, ""),
+            ("kp/old", Stands::Ended(Ended::Archived), ""),
+            ("kp/torn", Stands::Living, "claude"),
+            ("kp/0.19/api", Stands::Living, "claude shell"),
+        ];
+        let expected =
+            expected.map(|(address, stands, it)| (address.to_owned(), stands, it.to_owned()));
+        assert_eq!(said.collect::<Vec<_>>(), expected);
+    }
+}
