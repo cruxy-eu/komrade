@@ -28,6 +28,14 @@ pub(crate) const FROM_THE_INPUT: &str = "from the input";
 
 pub(crate) const CREATE: &str = "Create";
 pub(crate) const CREATING: &str = "Creating…";
+/// While the text of what the workspace starts from is read, before anything is made.
+pub(crate) fn reading(item: &ForgeItem) -> &'static str {
+    match item.kind {
+        ItemKind::PullRequest { .. } => "Reading the pull request…",
+        ItemKind::Issue { .. } => "Reading the issue…",
+    }
+}
+
 pub(crate) const OPEN: &str = "Open workspace";
 pub(crate) const START_AGAIN: &str = "Start the session again";
 
@@ -109,8 +117,8 @@ pub(crate) fn told(told: Told, from: StartsFrom<'_>) -> &'static str {
     match (told, from) {
         (Told::Nothing, _) => "Nothing",
         (Told::WhatItStartsFrom, StartsFrom::Item(item)) => match item.kind {
-            ItemKind::PullRequest { .. } => "Title of the pull request",
-            ItemKind::Issue { .. } => "Title of the issue",
+            ItemKind::PullRequest { .. } => "Text of the pull request",
+            ItemKind::Issue { .. } => "Text of the issue",
         },
         (Told::WhatItStartsFrom, _) => "What it starts from",
     }
@@ -120,8 +128,8 @@ pub(crate) fn told(told: Told, from: StartsFrom<'_>) -> &'static str {
 pub(crate) fn gets(from: StartsFrom<'_>) -> Option<&'static str> {
     match from {
         StartsFrom::Item(item) => Some(match item.kind {
-            ItemKind::PullRequest { .. } => "gets the title of the pull request",
-            ItemKind::Issue { .. } => "gets the title of the issue",
+            ItemKind::PullRequest { .. } => "gets the pull request",
+            ItemKind::Issue { .. } => "gets the issue",
         }),
         StartsFrom::Words => Some("gets your words"),
         StartsFrom::Name | StartsFrom::Nothing => None,
@@ -224,7 +232,12 @@ fn named(item: &ForgeItem) -> String {
         ItemKind::Issue { .. } => "Issue",
         ItemKind::PullRequest { .. } => "Pull request",
     };
-    format!("{kind} {}#{}", item.repository.name(), item.number)
+    format!("{kind} {}", in_short(item))
+}
+
+/// `widgets#34`.
+fn in_short(item: &ForgeItem) -> String {
+    format!("{}#{}", item.repository.name(), item.number)
 }
 
 /// What `item` is, how it stands, and whose it is.
@@ -425,8 +438,8 @@ pub(crate) struct HalfWay {
     pub(crate) go_on: String,
 }
 
-/// What to say of `outcome`, or none when it left nothing or everything.
-pub(crate) fn half_way(outcome: &Outcome) -> Option<HalfWay> {
+/// What to say of `outcome`, or none when it left nothing or everything. `not_told` is what its agent was not told.
+pub(crate) fn half_way(outcome: &Outcome, not_told: Option<&NotTold>) -> Option<HalfWay> {
     match outcome {
         Outcome::Unfinished { workspace, reason } => Some(HalfWay {
             title: format!("{workspace} is there, and not all of its worktrees"),
@@ -444,7 +457,13 @@ pub(crate) fn half_way(outcome: &Outcome) -> Option<HalfWay> {
         }),
         Outcome::SessionNotAnswered { workspace, reason } => Some(HalfWay {
             title: format!("{workspace} is made, and it is not known whether its session started"),
-            reason: sentence(reason),
+            reason: match not_told {
+                Some(NotTold { starts, why }) => format!(
+                    "{} If Claude started, it did so {starts}. {why}",
+                    sentence(reason)
+                ),
+                None => sentence(reason),
+            },
             go_on: "Go to the workspace: its card says which sessions it has.".to_owned(),
         }),
         Outcome::CommandNotStarted {
@@ -466,8 +485,13 @@ pub(crate) fn half_way(outcome: &Outcome) -> Option<HalfWay> {
     }
 }
 
-/// The toast about a workspace that ended other than I asked, once its dialog is closed.
-pub(crate) fn toast(workspace: &WorkspaceAddress, outcome: &Outcome) -> Option<Toast> {
+/// The toast about a workspace that ended other than I asked, once its dialog is closed. `not_told` is what its agent was
+/// not told.
+pub(crate) fn toast(
+    workspace: &WorkspaceAddress,
+    outcome: &Outcome,
+    not_told: Option<&NotTold>,
+) -> Option<Toast> {
     let (tone, title, reason) = match outcome {
         Outcome::Made { .. } => return None,
         Outcome::NotMade { reason } => (
@@ -485,7 +509,7 @@ pub(crate) fn toast(workspace: &WorkspaceAddress, outcome: &Outcome) -> Option<T
         | Outcome::SessionNotAnswered { .. }
         | Outcome::CommandNotStarted { .. }
         | Outcome::AgentNotStarted { .. } => {
-            let said = half_way(outcome)?;
+            let said = half_way(outcome, not_told)?;
             (
                 ToastTone::Failed,
                 said.title,
@@ -500,6 +524,49 @@ pub(crate) fn toast(workspace: &WorkspaceAddress, outcome: &Outcome) -> Option<T
         reason,
         button: None,
     })
+}
+
+/// What an agent that starts on an item is not told of its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NotTold {
+    /// As in "Claude started without the text of widgets#34".
+    starts: String,
+    why: String,
+}
+
+impl NotTold {
+    /// Nothing of the text, for `reason`.
+    pub(crate) fn text(item: &ForgeItem, reason: &str) -> Self {
+        Self {
+            starts: format!("without the text of {}", in_short(item)),
+            why: format!(
+                "{} It was told the number and the title alone.",
+                sentence(reason)
+            ),
+        }
+    }
+
+    /// The beginning of the text at most.
+    pub(crate) fn whole_text(item: &ForgeItem) -> Self {
+        Self {
+            starts: format!("without the whole text of {}", in_short(item)),
+            why: format!(
+                "It is too long, or a comment in it is never closed. Claude was told to read the rest on {}.",
+                item.repository.host()
+            ),
+        }
+    }
+
+    /// Once the agent started in `workspace`.
+    pub(crate) fn toast(self, workspace: &WorkspaceAddress) -> Toast {
+        Toast {
+            about: ToastSubject::new(format!("text:{workspace}")),
+            tone: ToastTone::Warning,
+            title: format!("Claude started {}", self.starts),
+            reason: self.why,
+            button: None,
+        }
+    }
 }
 
 pub(crate) fn not_answered(reason: &str) -> String {

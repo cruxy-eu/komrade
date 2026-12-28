@@ -35,6 +35,7 @@ use komrade_hq_terminal::{
     TerminalInput, TerminalState, TerminalsView, WhenDown,
 };
 use komrade_kernel::{Repository, SessionId, WorkspaceAddress};
+use komrade_review_client::{ItemText, ReadItemText};
 use komrade_workspaces_client::{
     BranchesToStartFrom, ListBranches, Proposal, ProposeWorkspace, StartWorkspace,
 };
@@ -122,6 +123,11 @@ pub enum Input {
     Proposals {
         question: Question,
         answer: Result<Vec<Proposal>, NoAnswer>,
+    },
+    /// The answer to [`Effect::ReadItemText`], or why there is none.
+    ItemText {
+        question: Question,
+        answer: Result<ItemText, String>,
     },
     /// What came of [`Effect::StartWorkspace`] or [`Effect::StartSession`].
     WorkStarted {
@@ -281,6 +287,11 @@ pub enum Effect {
         question: Question,
         propose: ProposeWorkspace,
         after: Duration,
+    },
+    /// Ask review what a pull request or an issue says. It comes back as [`Input::ItemText`].
+    ReadItemText {
+        question: Question,
+        read: ReadItemText,
     },
     /// Make this workspace, and start a session in it that runs `session`, or none. What comes of it all comes back as
     /// one [`Input::WorkStarted`].
@@ -521,6 +532,9 @@ pub fn route(event: Event) -> Vec<Routed> {
                 propose,
                 after,
             })]
+        }
+        Event::Start(StartEvent::ItemTextAsked { question, read }) => {
+            vec![Routed::Task(Effect::ReadItemText { question, read })]
         }
         Event::Start(StartEvent::WorkspaceAsked {
             question,
@@ -854,6 +868,9 @@ impl Hq {
             }
             Input::Proposals { question, answer } => {
                 vec![Routed::Start(StartInput::Proposals { question, answer })]
+            }
+            Input::ItemText { question, answer } => {
+                vec![Routed::Start(StartInput::ItemText { question, answer })]
             }
             Input::WorkStarted { question, outcome } => {
                 vec![Routed::Start(StartInput::Ended { question, outcome })]
@@ -1519,6 +1536,10 @@ pub mod fixtures {
                     question,
                     answer: fixtures::proposals(&propose),
                 }),
+                Effect::ReadItemText { question, read } => {
+                    let answer = self.creating.item_text(&read)?;
+                    Some(Input::ItemText { question, answer })
+                }
                 Effect::StartWorkspace {
                     question,
                     start,

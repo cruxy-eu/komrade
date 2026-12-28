@@ -4,9 +4,10 @@ use komrade_hq_start::fixtures::{self, Creating};
 use komrade_hq_start::{
     BaseView, BesideView, ButtonView, Field, FirstSession, FormView, MenuOf, Model, NoAnswer,
     Outcome, Places, ProjectPlace, Question, SessionRuns, SessionsView, Setting, StartCommand,
-    StartEvent, StartInput, StartState, StartView, Symbol, repeats,
+    StartEvent, StartInput, StartState, StartView, Symbol, Told, repeats,
 };
 use komrade_kernel::{BranchName, FolderName, ProjectName, SessionId, WorkspaceAddress};
+use komrade_review_api::ItemText;
 use komrade_sessions_api::{AgentCli, AgentToStart, CommandLine, FirstMessage, ModelName};
 use komrade_workspaces_api::{AskForge, Proposal, ProposeWorkspace, StartOn, StartWorkspace};
 
@@ -80,6 +81,12 @@ impl Window {
                         inputs.push(StartInput::Proposals {
                             question,
                             answer: fixtures::proposals(&propose),
+                        });
+                    }
+                    StartEvent::ItemTextAsked { question, .. } => {
+                        inputs.push(StartInput::ItemText {
+                            question,
+                            answer: Ok(ItemText::new("It fails after a minute.")),
                         });
                     }
                     other => self.said.push(other),
@@ -1338,13 +1345,16 @@ fn claude_is_told_what_the_workspace_starts_from_unless_that_is_only_a_name() {
     let mut window = Window::in_0_19();
     window.type_in(Field::StartFrom, "widgets#34");
     let hint = &window.form().session.hint;
-    assert_eq!(hint, "gets the title of the pull request");
-    let told = "example.com/acme/widgets#34: fix(client): retry after a timeout";
-    assert_eq!(
-        window.create_with_an_agent(),
-        claude(None, Some(told)),
-        "as `komrade workspace start` tells it"
-    );
+    assert_eq!(hint, "gets the pull request");
+    window.press("tab");
+    window.press("enter");
+    assert_eq!(window.settings()[3], "[Text of the pull request]");
+    window.press("escape");
+    let message = window.create_with_an_agent().message;
+    let message = message.expect("it starts on something");
+    let named = format!("{NAMED}\n\nThe text of this pull request follows.");
+    assert!(message.as_str().starts_with(&named), "{}", message.as_str());
+    assert!(message.as_str().ends_with("\n\nIt fails after a minute."));
 
     let mut window = Window::in_0_19();
     window.type_in(Field::StartFrom, " Partition metrics ");
@@ -1356,6 +1366,181 @@ fn claude_is_told_what_the_workspace_starts_from_unless_that_is_only_a_name() {
     window.type_in(Field::StartFrom, "login");
     assert_eq!(window.form().session.hint, "");
     assert_eq!(window.create_with_an_agent(), claude(None, None));
+}
+
+/// What Claude is told of the pull request `widgets#34` when its text cannot be read.
+const NAMED: &str = "example.com/acme/widgets#34: fix(client): retry after a timeout";
+
+/// The dialog that waits for the text of `widgets#34`, for Claude to start on it.
+fn reading() -> (Window, Question) {
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "widgets#34");
+    window.said();
+    // Not through the window, which answers at once.
+    let mut events = create(&mut window.start);
+    events.retain(|it| *it != StartEvent::PreferencesChanged);
+    let [StartEvent::ItemTextAsked { question, read }] = events.as_slice() else {
+        panic!("the text is read before anything is made: {events:?}");
+    };
+    assert_eq!(read.repository.to_string(), "example.com/acme/widgets");
+    assert_eq!(read.number.get(), 34);
+    let question = *question;
+    (window, question)
+}
+
+fn no_text(question: Question) -> StartInput {
+    let answer = Err("its forge is switched off".to_owned());
+    StartInput::ItemText { question, answer }
+}
+
+#[test]
+fn the_dialog_says_that_it_reads_and_a_second_create_makes_no_other() {
+    let (mut window, question) = reading();
+    let button = ButtonView::Running("Reading the pull request…");
+    assert_eq!(window.form().button, button);
+    assert_eq!(create(&mut window.start), []);
+
+    let answer = Ok(ItemText::new("It fails."));
+    let events = window
+        .start
+        .handle(StartInput::ItemText { question, answer });
+    let [StartEvent::WorkspaceAsked { question: made, .. }] = events.as_slice() else {
+        panic!("one workspace is asked for: {events:?}");
+    };
+    assert_eq!(window.form().button, ButtonView::Running("Creating…"));
+    assert_eq!(create(&mut window.start), []);
+    assert_eq!(window.start.handle(no_text(question)), [], "it is read");
+    let workspace = address("platform/retry");
+    let session = Some(SessionId::from("a1b2c3d4"));
+    window.end(*made, Outcome::Made { workspace, session });
+    let said = window.said();
+    assert!(!said.iter().any(|it| matches!(it, StartEvent::Say(_))));
+}
+
+#[test]
+fn without_the_text_claude_starts_with_the_title_and_i_am_told_why_once_it_did() {
+    enum Then {
+        Waits,
+        ClosesTheDialog,
+        StartsTheSessionAgain,
+    }
+    for then in [
+        Then::Waits,
+        Then::ClosesTheDialog,
+        Then::StartsTheSessionAgain,
+    ] {
+        let (mut window, question) = reading();
+        if matches!(then, Then::ClosesTheDialog) {
+            window.press("escape");
+            assert_eq!(window.said(), [StartEvent::Closed]);
+        }
+        window.take(no_text(question));
+        let said = window.said();
+        let [StartEvent::WorkspaceAsked { start, session, .. }] = said.as_slice() else {
+            panic!("the workspace is made all the same: {said:?}");
+        };
+        let agent = claude(None, Some(NAMED));
+        assert_eq!(*session, Some(SessionRuns::Agent { agent }));
+
+        let mut question = question;
+        if matches!(then, Then::StartsTheSessionAgain) {
+            let outcome = Creating::SessionNotStarted.outcome(start, session.as_ref());
+            window.end(question, outcome.expect("it is answered"));
+            assert_eq!(window.said(), [], "nothing started yet");
+            window.press("cmd-enter");
+            let said = window.said();
+            let [
+                StartEvent::SessionAsked {
+                    question: again, ..
+                },
+            ] = said.as_slice()
+            else {
+                panic!("its session is asked for: {said:?}");
+            };
+            question = *again;
+        }
+        let workspace = address("platform/retry");
+        let session = Some(SessionId::from("a1b2c3d4"));
+        window.end(question, Outcome::Made { workspace, session });
+        let said = window.said();
+        let Some(StartEvent::Say(toast)) = said.last() else {
+            panic!("a toast says it: {said:?}");
+        };
+        assert_eq!(toast.title, "Claude started without the text of widgets#34");
+        assert_eq!(
+            toast.reason,
+            "Its forge is switched off. It was told the number and the title alone."
+        );
+    }
+}
+
+#[test]
+fn when_it_is_not_known_whether_claude_started_i_am_still_told_that_it_has_no_text() {
+    for closes_the_dialog in [true, false] {
+        let (mut window, question) = reading();
+        if closes_the_dialog {
+            window.press("escape");
+        }
+        window.take(no_text(question));
+        window.said();
+        let outcome = Outcome::SessionNotAnswered {
+            workspace: address("platform/retry"),
+            reason: "the daemon gave no answer".to_owned(),
+        };
+        window.end(question, outcome);
+
+        let said = window.said();
+        let reason = match said.as_slice() {
+            [StartEvent::Say(toast)] => &toast.reason,
+            _ => {
+                &window
+                    .form()
+                    .half_way
+                    .as_ref()
+                    .expect("what is there")
+                    .reason
+            }
+        };
+        let expected = "The daemon gave no answer. If Claude started, it did so without the text of \
+                        widgets#34. Its forge is switched off.";
+        assert!(reason.starts_with(expected), "{reason}");
+    }
+}
+
+#[test]
+fn of_a_text_that_is_too_long_claude_gets_the_beginning_and_i_am_told() {
+    let (mut window, question) = reading();
+    let answer = Ok(ItemText::new("é".repeat(FirstMessage::LONGEST)));
+    window.take(StartInput::ItemText { question, answer });
+    let said = window.said();
+    assert!(!format!("{said:?}").contains('é'), "no log gets it");
+    let workspace = address("platform/retry");
+    let session = Some(SessionId::from("a1b2c3d4"));
+    window.end(question, Outcome::Made { workspace, session });
+    let said = window.said();
+    let Some(StartEvent::Say(toast)) = said.last() else {
+        panic!("a toast says it: {said:?}");
+    };
+    assert_eq!(
+        toast.title,
+        "Claude started without the whole text of widgets#34"
+    );
+}
+
+#[test]
+fn no_text_is_read_for_a_shell_or_for_claude_that_is_told_nothing() {
+    for is_told_nothing in [true, false] {
+        let mut window = Window::in_0_19();
+        window.type_in(Field::StartFrom, "widgets#34");
+        if is_told_nothing {
+            window.run(StartCommand::Set(Setting::Told(Told::Nothing)));
+        } else {
+            window.choose_session(FirstSession::Shell);
+        }
+        let events = create(&mut window.start);
+        let reads = |it: &StartEvent| matches!(it, StartEvent::ItemTextAsked { .. });
+        assert!(!events.iter().any(reads), "{events:?}");
+    }
 }
 
 #[test]

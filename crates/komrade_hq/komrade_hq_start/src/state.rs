@@ -3,11 +3,14 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use komrade_agents::TextTold;
 use komrade_hq_shell::{Focus, Toast, bound_to};
 use komrade_kernel::{
     BranchName, FolderName, ItemReference, ProjectName, Repository, SessionId, WorkspaceAddress,
     WorkspaceName,
 };
+use komrade_review_api::{ItemText, ReadItemText};
+use komrade_sessions_api::{AgentToStart, FirstMessage};
 use komrade_workspaces_api::{
     AskForge, BranchesToStartFrom, ForgeItem, ListBranches, Placement, Proposal, ProposeWorkspace,
     RepositoryBranches, StartOn, StartWorkspace, StartWorkspaceError,
@@ -19,7 +22,7 @@ use crate::places::{Places, WorkPlace};
 use crate::preferences::{FirstSession, Model, SessionRuns, Setting, StartPreferences, Told};
 use crate::sessions::{self, InSessions, Unfit};
 use crate::view::{self, StartView};
-use crate::words;
+use crate::words::{self, NotTold};
 
 /// What names a question to the daemon. Its answer comes back with it, and is left out when another one was asked since.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -229,6 +232,11 @@ pub enum StartInput {
         question: Question,
         answer: Result<Vec<Proposal>, NoAnswer>,
     },
+    /// The answer to [`StartEvent::ItemTextAsked`], or why there is none.
+    ItemText {
+        question: Question,
+        answer: Result<ItemText, String>,
+    },
     /// What came of [`StartEvent::WorkspaceAsked`] or [`StartEvent::SessionAsked`].
     Ended {
         question: Question,
@@ -259,6 +267,12 @@ pub enum StartEvent {
         question: Question,
         propose: ProposeWorkspace,
         after: Duration,
+    },
+    /// What does the pull request or the issue say that an agent is about to start on? The workspace is asked for once
+    /// that is answered.
+    ItemTextAsked {
+        question: Question,
+        read: ReadItemText,
     },
     /// Make this workspace, and then start a session in it that runs `session`, or none.
     WorkspaceAsked {
@@ -462,13 +476,70 @@ fn at_first(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Stage {
     Filling,
-    /// `workspace` is being made, or its session started.
-    Making {
-        question: Question,
-        workspace: WorkspaceAddress,
-    },
+    Making(Making),
     /// Not all of it was done. What is there stays, and making it again is not offered.
     HalfWay(Outcome),
+}
+
+/// A workspace that is being made, or whose session is being started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Making {
+    /// The one that its [`Outcome`] answers.
+    question: Question,
+    workspace: WorkspaceAddress,
+    /// What waits for the text of an item, while that is read. Nothing is made before.
+    once_read: Option<Box<OnceRead>>,
+    /// What I am told once its agent started: that it was not told the whole text.
+    not_told: Option<NotTold>,
+}
+
+/// A workspace to make once the text of `item` is read, which its agent is told.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OnceRead {
+    start: Box<StartWorkspace>,
+    agent: AgentToStart,
+    /// It names the item, and is all that the agent is told when the text cannot be read.
+    message: FirstMessage,
+    item: ForgeItem,
+}
+
+impl Making {
+    pub(crate) fn item_that_is_read(&self) -> Option<&ForgeItem> {
+        self.once_read.as_ref().map(|it| &it.item)
+    }
+
+    /// Takes in the text of the item, or why there is none, and returns what to make now. None when it did not wait for
+    /// one.
+    fn take_the_text(
+        &mut self,
+        answer: Result<ItemText, String>,
+    ) -> Option<(Box<StartWorkspace>, SessionRuns)> {
+        let OnceRead {
+            start,
+            agent,
+            message,
+            item,
+        } = *self.once_read.take()?;
+        let told = answer.and_then(|text| {
+            sessions::told(&message, &item, &text).map_err(|error| error.to_string())
+        });
+        let message = match told {
+            Ok((message, TextTold::Whole)) => message,
+            Ok((message, TextTold::Beginning)) => {
+                self.not_told = Some(NotTold::whole_text(&item));
+                message
+            }
+            Err(reason) => {
+                self.not_told = Some(NotTold::text(&item, &reason));
+                message
+            }
+        };
+        let agent = AgentToStart {
+            message: Some(message),
+            ..agent
+        };
+        Some((start, SessionRuns::Agent { agent }))
+    }
 }
 
 /// The question for proposals that has no answer yet.
@@ -519,6 +590,8 @@ pub(crate) struct Dialog {
     pub(crate) creates_once_proposed: bool,
     /// What the first session runs of the workspace that I last asked for, or none.
     asked_to_run: Option<SessionRuns>,
+    /// What I am told once its agent started, when it starts at the second time.
+    pub(crate) not_told: Option<NotTold>,
     pub(crate) stage: Stage,
     pub(crate) field: Field,
     pub(crate) menu: Option<Menu>,
@@ -585,7 +658,7 @@ pub struct StartState {
     /// The projects as they were last said. A dialog that opens starts with them.
     places: Option<Places>,
     /// The workspaces that are being made with no dialog about them any more.
-    in_the_background: Vec<(Question, WorkspaceAddress)>,
+    in_the_background: Vec<Making>,
     preferences: StartPreferences,
     asked: u64,
     view: Option<StartView>,
@@ -614,6 +687,9 @@ impl StartState {
             StartInput::Proposals { question, answer } => {
                 self.take_proposals(question, answer);
                 self.create_what_i_waited_for(&mut events);
+            }
+            StartInput::ItemText { question, answer } => {
+                self.make_what_waited_for_the_text(question, answer, &mut events);
             }
             StartInput::Ended { question, outcome } => self.end(question, outcome, &mut events),
         }
@@ -676,6 +752,7 @@ impl StartState {
             problem: None,
             creates_once_proposed: false,
             asked_to_run: None,
+            not_told: None,
             stage: Stage::Filling,
             field: Field::StartFrom,
             menu: None,
@@ -1259,7 +1336,7 @@ impl StartState {
             return;
         };
         match &dialog.stage {
-            Stage::Making { .. } => {}
+            Stage::Making(_) => {}
             Stage::HalfWay(Outcome::SessionNotStarted {
                 workspace,
                 directory: Some(directory),
@@ -1267,8 +1344,14 @@ impl StartState {
             }) => {
                 let (workspace, directory) = (workspace.clone(), directory.clone());
                 let runs = dialog.asked_to_run.clone();
+                let not_told = dialog.not_told.clone();
                 let question = self.ask();
-                self.make(question, workspace.clone());
+                self.make(Making {
+                    question,
+                    workspace: workspace.clone(),
+                    once_read: None,
+                    not_told,
+                });
                 events.push(StartEvent::SessionAsked {
                     question,
                     workspace,
@@ -1304,6 +1387,7 @@ impl StartState {
                     Ok(session) => session,
                     Err(why) => return self.say_what_is_unfit(&why),
                 };
+                let item = dialog.chosen_item().cloned();
                 // It becomes the title of the workspace.
                 let prompt = match (dialog.chosen_item(), form.input.trim()) {
                     (Some(item), _) => item.title.clone(),
@@ -1328,12 +1412,49 @@ impl StartState {
                 if let Some(dialog) = &mut self.dialog {
                     dialog.asked_to_run.clone_from(&session);
                 }
-                self.make(question, workspace);
-                events.push(StartEvent::WorkspaceAsked {
+                let mut making = Making {
                     question,
-                    start,
-                    session,
+                    workspace,
+                    once_read: None,
+                    not_told: None,
+                };
+                // An agent that is told of an item gets its text too.
+                events.push(match (session, item) {
+                    (
+                        Some(SessionRuns::Agent {
+                            agent:
+                                AgentToStart {
+                                    message: Some(message),
+                                    cli,
+                                    model,
+                                },
+                        }),
+                        Some(item),
+                    ) => {
+                        let read = ReadItemText {
+                            repository: item.repository.clone(),
+                            number: item.number,
+                        };
+                        let agent = AgentToStart {
+                            cli,
+                            model,
+                            message: None,
+                        };
+                        making.once_read = Some(Box::new(OnceRead {
+                            start,
+                            agent,
+                            message,
+                            item,
+                        }));
+                        StartEvent::ItemTextAsked { question, read }
+                    }
+                    (session, _) => StartEvent::WorkspaceAsked {
+                        question,
+                        start,
+                        session,
+                    },
                 });
+                self.make(making);
             }
         }
     }
@@ -1406,14 +1527,45 @@ impl StartState {
         }
     }
 
-    fn make(&mut self, question: Question, workspace: WorkspaceAddress) {
+    /// Makes what `question` waited for, now that it is known what the item says, or that it cannot be read. It goes on
+    /// also when I closed the dialog.
+    fn make_what_waited_for_the_text(
+        &mut self,
+        question: Question,
+        answer: Result<ItemText, String>,
+        events: &mut Vec<StartEvent>,
+    ) {
+        let in_the_dialog = self
+            .dialog
+            .as_mut()
+            .and_then(|dialog| match &mut dialog.stage {
+                Stage::Making(making) => Some((making, Some(&mut dialog.asked_to_run))),
+                Stage::Filling | Stage::HalfWay(_) => None,
+            });
+        let behind = self.in_the_background.iter_mut().map(|it| (it, None));
+        let mut all = in_the_dialog.into_iter().chain(behind);
+        let Some((making, asked_to_run)) = all.find(|(it, _)| it.question == question) else {
+            return;
+        };
+        let Some((start, session)) = making.take_the_text(answer) else {
+            return;
+        };
+        let session = Some(session);
+        if let Some(asked_to_run) = asked_to_run {
+            asked_to_run.clone_from(&session);
+        }
+        events.push(StartEvent::WorkspaceAsked {
+            question,
+            start,
+            session,
+        });
+    }
+
+    fn make(&mut self, making: Making) {
         if let Some(dialog) = &mut self.dialog {
             dialog.menu = None;
             dialog.problem = None;
-            dialog.stage = Stage::Making {
-                question,
-                workspace,
-            };
+            dialog.stage = Stage::Making(making);
         }
     }
 
@@ -1451,41 +1603,47 @@ impl StartState {
 
     fn close(&mut self, events: &mut Vec<StartEvent>) {
         if let Some(dialog) = self.dialog.take() {
-            if let Stage::Making {
-                question,
-                workspace,
-            } = dialog.stage
-            {
-                self.in_the_background.push((question, workspace));
+            if let Stage::Making(making) = dialog.stage {
+                self.in_the_background.push(making);
             }
             events.push(StartEvent::Closed);
         }
     }
 
     fn end(&mut self, question: Question, outcome: Outcome, events: &mut Vec<StartEvent>) {
-        let is_it = |(asked, _): &(Question, _)| *asked == question;
+        let is_it = |making: &Making| making.question == question;
         if let Some(at) = self.in_the_background.iter().position(is_it) {
-            let (_, workspace) = self.in_the_background.remove(at);
-            events.extend(words::toast(&workspace, &outcome).map(StartEvent::Say));
+            let making = self.in_the_background.remove(at);
+            let toast = match &outcome {
+                Outcome::Made { workspace, .. } => making.not_told.map(|it| it.toast(workspace)),
+                other => words::toast(&making.workspace, other, making.not_told.as_ref()),
+            };
+            events.extend(toast.map(StartEvent::Say));
             return;
         }
         let Some(dialog) = &mut self.dialog else {
             return;
         };
-        if !matches!(&dialog.stage, Stage::Making { question: it, .. } if *it == question) {
-            return;
-        }
+        let not_told = match &dialog.stage {
+            Stage::Making(making) if is_it(making) => making.not_told.clone(),
+            _ => return,
+        };
         match outcome {
             Outcome::Made { workspace, session } => {
                 dialog.stage = Stage::Filling;
                 self.close(events);
+                let not_told = not_told.map(|it| it.toast(&workspace));
                 events.push(StartEvent::WorkspaceChosen { workspace, session });
+                events.extend(not_told.map(StartEvent::Say));
             }
             Outcome::NotMade { reason } => dialog.fill_in_again(reason),
             Outcome::NotAnswered { reason } => {
                 dialog.fill_in_again(words::not_answered(&reason));
             }
-            half_way => dialog.stage = Stage::HalfWay(half_way),
+            half_way => {
+                dialog.not_told = not_told;
+                dialog.stage = Stage::HalfWay(half_way);
+            }
         }
     }
 }

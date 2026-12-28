@@ -12,3 +12,9 @@ exn.workspace = true
 komrade_control_api.workspace = true
 komrade_control_client.workspace = true
 komrade_review_api.workspace = true
+tokio = { workspace = true, features = ["time"] }
+
+[dev-dependencies]
+komrade_kernel.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt", "test-util"] }

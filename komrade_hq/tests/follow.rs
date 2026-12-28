@@ -25,7 +25,7 @@ use komrade_hq_shell::{
 };
 use komrade_hq_start::{ButtonView, Field, FormView, StartCommand, StartView};
 use komrade_hq_terminal::{End, Stand, TerminalCommand, TerminalInput};
-use komrade_kernel::{ItemReference, Repository};
+use komrade_kernel::{ItemNumber, ItemReference, Repository};
 use komrade_review::{
     BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FeedError,
     FetchSource, ForgeHost, PullRequestNumber, PullRequestSummary, SourceId, Timestamp,
@@ -42,9 +42,9 @@ use komrade_sessions_client::{
 use komrade_sessions_server::{AttachedTerminal, SessionsContext, SessionsServer};
 use komrade_workspaces_api::{
     AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, BranchesToStartFrom,
-    FileList, FilesIn, ListBranches, Placement, Proposal, Proposals, ProposeWorkspace,
-    StartWorkspace, StartWorkspaceError, Tree, TreeChange, Workspace, Workspaces,
-    WorkspacesOperation, WorktreeFiles,
+    FileList, FilesIn, ForgeItem, IssueState, ItemKind, ListBranches, Placement, Proposal,
+    Proposals, ProposeWorkspace, StartWorkspace, StartWorkspaceError, Tree, TreeChange, Workspace,
+    Workspaces, WorkspacesOperation, WorktreeFiles,
 };
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -1509,6 +1509,32 @@ impl FeatureServer for Making {
             }
             WorkspacesOperation::ProposeWorkspace(propose) => {
                 let _ = self.proposed.send(propose.input.clone());
+                if propose.input == "#88" {
+                    let makes = Proposal::New {
+                        workspace: format!("{}/retry", propose.project).parse().unwrap(),
+                        branch: "88-retry".parse().unwrap(),
+                        repositories: vec![widgets()],
+                        to_clone: Vec::new(),
+                        starts_from: Vec::new(),
+                    };
+                    let proposal = Proposal::OfItem {
+                        item: ForgeItem {
+                            repository: widgets(),
+                            number: ItemNumber::new(88).unwrap(),
+                            title: "retry failed uploads".to_owned(),
+                            author: "ada".to_owned(),
+                            kind: ItemKind::Issue {
+                                state: IssueState::Open,
+                            },
+                            as_of: None,
+                        },
+                        makes: Box::new(makes),
+                    };
+                    return Reply::of::<ProposeWorkspace>(Ok(Proposals {
+                        proposals: vec![proposal],
+                        refused: None,
+                    }));
+                }
                 if let Ok(ItemReference::Number { number }) = propose.input.parse() {
                     let error = Box::new(StartWorkspaceError::NoItem {
                         number,
@@ -1805,6 +1831,74 @@ async fn a_workspace_is_made_once_and_a_session_that_does_not_start_in_it_is_sai
     assert_eq!(start.name, Some("login".parse().unwrap()));
     assert!(asked.try_recv().is_err(), "it is asked for once");
     server.stop().await;
+}
+
+#[tokio::test]
+async fn claude_is_told_the_text_of_an_issue_and_starts_without_it_on_a_daemon_that_reads_none() {
+    for reads in [true, false] {
+        let dir = TempDir::new().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let (opened, _) = tokio::sync::mpsc::unbounded_channel();
+        let (session, mut did) = Echoing::start();
+        let context = Opening {
+            opened,
+            seen: komrade_sessions_server::SessionsSeen::default(),
+            session,
+            rows: None,
+        };
+        let run = RunId::from_random_bits(FIRST_RUN);
+        let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+        plane.mount(OneProject(Publisher::new())).unwrap();
+        plane
+            .mount(Making {
+                proposed: tokio::sync::mpsc::unbounded_channel().0,
+                made: tokio::sync::mpsc::unbounded_channel().0,
+                was_asked: false.into(),
+                changes: Publisher::new(),
+            })
+            .unwrap();
+        plane.mount(SessionsServer::new(context, run)).unwrap();
+        if reads {
+            let feed = MemoryFeed::new(forge(), []);
+            let text = komrade_review::ItemText::new("They stop.");
+            feed.hold_text(widgets(), ItemNumber::new(88).unwrap(), text);
+            let memory = Memory {
+                row_sources: BTreeMap::new(),
+                forges: BTreeMap::from([(forge(), Titled::new("Example", feed))]),
+                clones: MemoryClones::default(),
+                stores: MemoryStores::new(),
+            };
+            let (review, _events) = ReviewServer::start(memory, run);
+            plane.mount(review).unwrap();
+        }
+        let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
+        let mut app = App::open(&socket);
+
+        let command = app.hq.command_for("n").expect("N runs a command");
+        app.take(Input::Command(command), nine());
+        app.until(|view| dialog(view).is_some()).await;
+        let typed = StartCommand::Type {
+            field: Field::StartFrom,
+            text: "#88".to_owned(),
+        };
+        app.take(Input::Command(Command::Start(typed)), nine());
+        app.until(|view| dialog(view).is_some_and(|it| it.makes.is_some()))
+            .await;
+        let command = app.hq.command_for("cmd-enter").expect("it creates");
+        app.take(Input::Command(command), nine());
+        app.until(|view| dialog(view).is_some_and(|it| it.half_way.is_some()))
+            .await;
+
+        let Did::AskedToStartAgent(start) = next(&mut did).await else {
+            panic!("Claude is asked for first");
+        };
+        let message = start.agent.message.expect("it starts on an issue");
+        let named = "example.com/acme/widgets#88: retry failed uploads";
+        assert!(message.as_str().starts_with(named));
+        assert_eq!(message.as_str().ends_with("\n\nThey stop."), reads);
+        assert_eq!(message.as_str() == named, !reads);
+        server.stop().await;
+    }
 }
 
 #[tokio::test]

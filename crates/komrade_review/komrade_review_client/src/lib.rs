@@ -17,8 +17,11 @@
 //!
 //! # IO
 //!
-//! It does none of its own: it calls `komrade_control_client`.
+//! None of its own but a timer for [`ReviewClient::read_item_text`]: it calls `komrade_control_client`.
 
+use std::time::Duration;
+
+use komrade_control_api::{Feature, Operation};
 use komrade_control_client::{
     ControlClient, LiveStream, SendError, StreamError, SubjectStream, SubjectStreamError,
 };
@@ -109,16 +112,30 @@ impl ReviewClient {
         self.control.send(check).await
     }
 
+    /// How long [`read_item_text`](Self::read_item_text) waits. The daemon gives the forge five seconds, and its answer
+    /// has to come back too.
+    pub const READ_ITEM_TEXT_LIMIT: Duration = Duration::from_secs(7);
+
     /// Has the forge asked now for the text of a pull request or an issue, which others may have written.
     ///
     /// # Errors
     ///
-    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says, and
+    /// [`SendError::Unanswered`] already after [`READ_ITEM_TEXT_LIMIT`](Self::READ_ITEM_TEXT_LIMIT): an agent waits to
+    /// start.
     pub async fn read_item_text(
         &self,
         read: ReadItemText,
     ) -> exn::Result<Result<ItemText, ReadItemTextError>, SendError> {
-        self.control.send(read).await
+        tokio::time::timeout(Self::READ_ITEM_TEXT_LIMIT, self.control.send(read))
+            .await
+            .unwrap_or_else(|_| {
+                Err(SendError::Unanswered {
+                    feature: <Review as Feature>::NAME,
+                    operation: <ReadItemText as Operation>::NAME,
+                }
+                .into())
+            })
     }
 
     /// Opens the stream of the inbox for the head that counts as unread, which starts with a snapshot.

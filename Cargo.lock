@@ -6557,6 +6557,7 @@ dependencies = [
  "komrade_hq_shell",
  "komrade_hq_theme",
  "komrade_kernel",
+ "komrade_review_api",
  "komrade_sessions_api",
  "komrade_workspaces_api",
 ]
@@ -6705,7 +6706,10 @@ dependencies = [
  "exn",
  "komrade_control_api",
  "komrade_control_client",
+ "komrade_kernel",
  "komrade_review_api",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
