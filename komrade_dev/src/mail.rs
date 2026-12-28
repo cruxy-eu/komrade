@@ -123,7 +123,7 @@ async fn kept(archive: &DevArchive, seed: &Seed, book: MailBook) -> MailChanges 
         holder: holder.clone(),
         typed_to: Some(seed.to.to_owned()),
         kind: (seed.kind)(),
-        subject: Subject::new(seed.subject).expect("a subject"),
+        subject: Some(Subject::new(seed.subject).expect("a subject")),
         body: Body::new(seed.body).expect("a body"),
         in_reply_to: None,
         sent_at,

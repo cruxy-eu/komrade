@@ -336,7 +336,13 @@ pub struct Message {
     pub to: Address,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_reply_to: Option<MessageId>,
-    pub subject: MailText,
+    /// Who asked the question that this answers. Missing when it is no answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_by: Option<Address>,
+    /// In the words of whoever wrote it. Missing in a reply: `safehouses` says what its safehouse is about, and who said
+    /// that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<MailText>,
     pub body: MailText,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<MailText>,
@@ -344,6 +350,14 @@ pub struct Message {
     /// Missing when the body is whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cut: Option<Cut>,
+}
+
+/// Who opened a safehouse, and so wrote its subject.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Opener {
+    /// What they were called then.
+    pub from: Address,
+    pub written_by: Writer,
 }
 
 /// That only the beginning of a body is there.
@@ -427,7 +441,9 @@ pub struct ListedSafehouses {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListedSafehouse {
     pub id: SafehouseId,
+    /// In the words of whoever opened it.
     pub subject: MailText,
+    pub opened_by: Opener,
     /// Everybody who sent or received a message in it.
     pub with: Vec<Address>,
     pub messages: usize,

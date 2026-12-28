@@ -166,15 +166,17 @@ impl MailStore for MemoryMailStore {
             .filter(|(_, messages)| messages.iter().any(|it| is_of(it, &filter.of)))
             .map(|(newest, messages)| {
                 let id = newest.safehouse.clone();
-                if [&newest.id, &messages[0].id]
-                    .iter()
-                    .any(|it| mail.unreadable.contains(it))
-                {
+                let first = messages[0];
+                let is_damaged = |it: &Message| mail.unreadable.contains(&it.id);
+                let subject = first.subject.clone().filter(|_| !is_damaged(first));
+                let Some(subject) = subject.filter(|_| !is_damaged(newest)) else {
                     return InList::Unreadable { id };
-                }
+                };
                 InList::Safehouse(KeptSafehouse {
                     id,
-                    subject: messages[0].subject.clone(),
+                    subject,
+                    opened_by: first.by.clone(),
+                    opened_from: first.from.clone(),
                     with: messages
                         .iter()
                         .flat_map(|it| [it.from.clone(), it.to.clone()])

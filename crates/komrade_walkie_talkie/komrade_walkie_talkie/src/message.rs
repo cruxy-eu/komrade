@@ -98,7 +98,9 @@ pub struct Message {
     /// goes to whoever is at the other end of what it replies to.
     pub typed_to: Option<String>,
     pub kind: Kind,
-    pub subject: Subject,
+    /// In the words of whoever wrote the message. None in a reply: what its safehouse is about, somebody else may have
+    /// said.
+    pub subject: Option<Subject>,
     pub body: Body,
     pub in_reply_to: Option<MessageId>,
     /// What its sender calls the request that sent it.
@@ -126,7 +128,7 @@ impl Draft {
         safehouse: SafehouseId,
         in_reply_to: Option<MessageId>,
         kind: Kind,
-        subject: Subject,
+        subject: Option<Subject>,
     ) -> Message {
         Message {
             id: self.id,
@@ -152,8 +154,10 @@ pub struct MessageSummary {
     pub id: MessageId,
     pub safehouse: SafehouseId,
     pub from: Address,
+    pub by: Writer,
     pub kind: Kind,
-    pub subject: Subject,
+    /// As in a [`Message`].
+    pub subject: Option<Subject>,
     pub sent_at: DateTime<Utc>,
 }
 
@@ -163,6 +167,7 @@ impl From<&Message> for MessageSummary {
             id: message.id.clone(),
             safehouse: message.safehouse.clone(),
             from: message.from.clone(),
+            by: message.by.clone(),
             kind: message.kind.clone(),
             subject: message.subject.clone(),
             sent_at: message.sent_at,
@@ -171,6 +176,12 @@ impl From<&Message> for MessageSummary {
 }
 
 impl Message {
+    /// Who asked what this answers. Nothing when it is no answer.
+    pub fn asked_by(&self) -> Option<&Address> {
+        // An answer goes to whoever asked.
+        matches!(self.kind, Kind::Answer { .. }).then_some(&self.to)
+    }
+
     /// Whether `holder` sent or received it, whatever they were called then.
     pub fn concerns(&self, holder: &Holder) -> bool {
         Holder::from(&self.by) == *holder || self.holder == *holder
@@ -191,7 +202,9 @@ pub struct Safehouse {
 pub enum SafehouseError {
     #[error("a safehouse has a message")]
     Empty,
-    #[error("the first message of a safehouse opens it and answers none, and `{message}` does not")]
+    #[error(
+        "the first message of a safehouse opens it with a subject and answers none, and `{message}` does not"
+    )]
     NotOpened { message: MessageId },
     #[error("`{message}` is in the safehouse `{safehouse}`")]
     InAnother {
@@ -220,7 +233,7 @@ impl Safehouse {
     /// The first message of a new safehouse.
     pub fn open(draft: Draft, says: Says, subject: Subject) -> Message {
         let safehouse = SafehouseId::opened_by(&draft.id);
-        draft.into_message(safehouse, None, says.into(), subject)
+        draft.into_message(safehouse, None, says.into(), Some(subject))
     }
 
     /// One more message in this one, after the message `last`, about whatever its sender likes.
@@ -237,11 +250,11 @@ impl Safehouse {
     ) -> Result<Message, NotInSafehouse> {
         self.holds(last)?;
         let after = Some(last.clone());
-        Ok(draft.into_message(self.id().clone(), after, says.into(), subject))
+        Ok(draft.into_message(self.id().clone(), after, says.into(), Some(subject)))
     }
 
-    /// The reply to `message`: the answer when that is a question of somebody else, and a note otherwise. It is about
-    /// what the safehouse is about.
+    /// The reply to `message`: the answer when that is a question of somebody else, and a note otherwise. It has no
+    /// subject, so nothing that somebody else wrote is said by whoever replies.
     ///
     /// # Errors
     ///
@@ -254,8 +267,7 @@ impl Safehouse {
         } else {
             Kind::Note
         };
-        let subject = self.subject().clone();
-        Ok(draft.into_message(self.id().clone(), Some(message.clone()), kind, subject))
+        Ok(draft.into_message(self.id().clone(), Some(message.clone()), kind, None))
     }
 
     fn holds(&self, message: &MessageId) -> Result<&Message, NotInSafehouse> {
@@ -274,6 +286,7 @@ impl Safehouse {
         let mut messages = messages.into_iter();
         let first = messages.next().ok_or(SafehouseError::Empty)?;
         if first.in_reply_to.is_some()
+            || first.subject.is_none()
             || matches!(first.kind, Kind::Answer { .. })
             || first.safehouse != SafehouseId::opened_by(&first.id)
         {
@@ -310,11 +323,6 @@ impl Safehouse {
 
     pub fn id(&self) -> &SafehouseId {
         &self.first.safehouse
-    }
-
-    /// The subject of its first message.
-    pub fn subject(&self) -> &Subject {
-        &self.first.subject
     }
 
     pub fn messages(&self) -> impl DoubleEndedIterator<Item = &Message> {
@@ -361,7 +369,7 @@ mod tests {
             },
             typed_to: Some("claude@main".to_owned()),
             kind: Kind::Note,
-            subject: Subject::new("The port").unwrap(),
+            subject: Some(Subject::new("The port").unwrap()),
             body: Body::default(),
             in_reply_to: answers.map(id),
             request: RequestId::new("r-00000001").unwrap(),
@@ -445,18 +453,21 @@ mod tests {
             (made.kind, made.subject)
         };
 
-        let answer = |comes| (Kind::Answer { comes }, subject("Which base?"));
+        let answer = |comes| (Kind::Answer { comes }, None);
         assert_eq!(
             grow(2, Writer::Me, Some(1)),
-            (Kind::Note, subject("Which base?")),
+            (Kind::Note, None),
             "nobody answers themselves"
         );
-        assert_eq!(grow(3, agent(), None), (Kind::Note, subject("The port")));
+        assert_eq!(
+            grow(3, agent(), None),
+            (Kind::Note, Some(subject("The port")))
+        );
         assert_eq!(grow(4, agent(), Some(1)), answer(Comes::First));
         assert_eq!(grow(5, agent(), Some(1)), answer(Comes::Later));
         assert_eq!(
             grow(6, Writer::Me, Some(4)),
-            (Kind::Note, subject("Which base?")),
+            (Kind::Note, None),
             "an answer is no question"
         );
         let safehouse = Safehouse::new(messages).unwrap();

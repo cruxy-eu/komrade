@@ -22,7 +22,7 @@ const ROW: i64 = 1;
 const COLUMNS: &str = "id, safehouse, sender, message, writer, recipient, holder, request, body";
 
 /// The columns of a [`SummaryRow`], in its order, which are the first ones of [`COLUMNS`].
-const SUMMARY_COLUMNS: &str = "id, safehouse, sender, message";
+const SUMMARY_COLUMNS: &str = "id, safehouse, sender, message, writer";
 
 /// [`MailStore`] in the database of the archive: one row for each message and one for each mailbox.
 ///
@@ -82,7 +82,6 @@ async fn rows(
     while let Some(row) = rows.next().await.map_err(failed)? {
         messages.push(MessageRow {
             summary: summary_row(&row)?,
-            writer: text(&row, 4)?,
             recipient: text(&row, 5)?,
             holder: text(&row, 6)?,
             request: text(&row, 7)?,
@@ -98,6 +97,7 @@ fn summary_row(row: &Row) -> Result<SummaryRow, MailStoreError> {
         safehouse: text(row, 1)?,
         sender: text(row, 2)?,
         message: text(row, 3)?,
+        writer: text(row, 4)?,
     })
 }
 
@@ -352,9 +352,14 @@ async fn kept_safehouse(
             );
         }
     }
+    let subject = first
+        .subject
+        .ok_or_else(|| unreadable(format!("the safehouse `{id}`"), "it has no subject"))?;
     Ok(KeptSafehouse {
         id: id.clone(),
-        subject: first.subject,
+        subject,
+        opened_by: first.by,
+        opened_from: first.from,
         with,
         messages: usize::try_from(spans.messages).map_err(failed)?,
         last_at,
@@ -409,7 +414,7 @@ async fn keep_message(connection: &Connection, sent: &NewMessage) -> Result<(), 
                 row.summary.safehouse,
                 row.summary.sender,
                 row.summary.message,
-                row.writer,
+                row.summary.writer,
                 row.recipient,
                 row.holder,
                 row.request,
@@ -440,7 +445,7 @@ mod tests {
             holder: Holder::Me,
             typed_to: Some("tom".to_owned()),
             kind: Kind::Note,
-            subject: Subject::new("The port").unwrap(),
+            subject: Some(Subject::new("The port").unwrap()),
             body: Body::default(),
             in_reply_to: None,
             request: RequestId::new(&format!("r-{number:08}")).unwrap(),

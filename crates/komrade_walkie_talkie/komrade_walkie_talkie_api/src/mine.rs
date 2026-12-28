@@ -29,7 +29,9 @@ pub struct Waiting {
     #[serde(rename = "type")]
     pub kind: Kind,
     pub from: Address,
-    pub subject: MailText,
+    /// In the words of whoever it is from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<MailText>,
     pub sent_at: Timestamp,
 }
 
@@ -44,7 +46,7 @@ pub enum MyMailChange {
         waits: Vec<Waiting>,
     },
     SafehouseChanged {
-        safehouse: ListedSafehouse,
+        safehouse: Box<ListedSafehouse>,
     },
     /// It is not among those that are listed any more. It is still there.
     SafehouseLeft {
@@ -72,7 +74,7 @@ impl MyMail {
         let changed = later.safehouses.iter();
         let changed = changed.filter(|it| !self.safehouses.contains(it));
         changes.extend(changed.map(|it| MyMailChange::SafehouseChanged {
-            safehouse: it.clone(),
+            safehouse: Box::new(it.clone()),
         }));
         let is_listed = |id: &SafehouseId| later.safehouses.iter().any(|it| it.id == *id);
         let left = self.safehouses.iter().filter(|it| !is_listed(&it.id));
@@ -97,8 +99,8 @@ impl MyMail {
                     .safehouses
                     .binary_search_by(|it| it.id.cmp(&safehouse.id))
                 {
-                    Ok(at) => self.safehouses[at] = safehouse,
-                    Err(at) => self.safehouses.insert(at, safehouse),
+                    Ok(at) => self.safehouses[at] = *safehouse,
+                    Err(at) => self.safehouses.insert(at, *safehouse),
                 }
             }
             MyMailChange::SafehouseLeft { id } => self.safehouses.retain(|it| it.id != id),

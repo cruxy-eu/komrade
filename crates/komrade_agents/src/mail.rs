@@ -3,6 +3,8 @@
 //! Every line that somebody else wrote starts with `> `, also one that a terminal would break, so what a sender writes
 //! never looks like a line of komrade.
 
+use std::fmt;
+
 use unicode_width::UnicodeWidthChar;
 
 /// What stands in front of each line of a sender.
@@ -28,12 +30,15 @@ pub struct MailToRead<'a> {
     pub kind: String,
     /// What it answers.
     pub in_reply_to: Option<String>,
+    /// Who asked that, when it is the answer to a question.
+    pub asked_by: Option<String>,
     pub from: String,
     pub by: MailWriter,
     pub to: String,
     /// When it was sent, in the time of whoever reads.
     pub sent_at: String,
-    pub subject: &'a str,
+    /// In the words of whoever wrote the message, as the body is.
+    pub subject: Option<&'a str>,
     pub body: &'a str,
     pub options: Vec<&'a str>,
     /// How many characters the whole body has, when this is its beginning alone.
@@ -83,6 +88,16 @@ fn columns_of(c: char) -> usize {
     c.width().unwrap_or(0)
 }
 
+impl fmt::Display for MailWriter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Agent => "an agent",
+            Self::User => "the user",
+            Self::Unknown => "an unknown writer",
+        })
+    }
+}
+
 /// `messages` below `heading`, a line of komrade, with whose words they are.
 pub fn mail_text(heading: &str, messages: &[MailToRead<'_>], width: LineWidth) -> String {
     let mut lines = vec![heading.to_owned()];
@@ -101,23 +116,25 @@ pub fn mail_text(heading: &str, messages: &[MailToRead<'_>], width: LineWidth) -
 }
 
 fn message_lines(message: &MailToRead<'_>, width: LineWidth, lines: &mut Vec<String>) {
-    let kind = match &message.in_reply_to {
-        Some(answered) => format!("{} to {answered}", message.kind),
-        None => message.kind.clone(),
-    };
-    let by = match message.by {
-        MailWriter::Agent => "an agent",
-        MailWriter::User => "the user",
-        MailWriter::Unknown => "an unknown writer",
-    };
+    let mut kind = message.kind.clone();
+    if let Some(answered) = &message.in_reply_to {
+        kind.push_str(&format!(" to {answered}"));
+    }
+    if let Some(asked_by) = &message.asked_by {
+        kind.push_str(&format!(" of {asked_by}"));
+    }
     lines.push(format!(
-        "{}  {kind}  from {} ({by})  to {}  {}",
-        message.id, message.from, message.to, message.sent_at
+        "{}  {kind}  from {} ({})  to {}  {}",
+        message.id, message.from, message.by, message.to, message.sent_at
     ));
     lines.push(format!("safehouse {}", message.safehouse));
-    quote(message.subject, width, lines);
+    if let Some(subject) = message.subject {
+        quote(subject, width, lines);
+    }
     if !message.body.is_empty() {
-        lines.push(QUOTE.trim_end().to_owned());
+        if message.subject.is_some() {
+            lines.push(QUOTE.trim_end().to_owned());
+        }
         quote(message.body, width, lines);
     }
     if let Some(whole) = message.cut_of {
@@ -181,11 +198,12 @@ mod tests {
             safehouse: "sh-7f3a9c-813".to_owned(),
             kind: "question".to_owned(),
             in_reply_to: None,
+            asked_by: None,
             from: "claude@kp/0.19/api".to_owned(),
             by: MailWriter::Agent,
             to: "claude@kp/0.19/main".to_owned(),
             sent_at: "2026-12-28 14:02".to_owned(),
-            subject,
+            subject: Some(subject),
             body,
             options: Vec::new(),
             cut_of: None,
@@ -204,10 +222,12 @@ mod tests {
         let answer = MailToRead {
             kind: "answer".to_owned(),
             in_reply_to: Some("msg-7f3a9c-809".to_owned()),
+            asked_by: Some("claude@kp/0.19/main".to_owned()),
+            subject: None,
             by: MailWriter::User,
             from: "tom".to_owned(),
             cut_of: Some(41_200),
-            ..message("Port 7001", "Yes")
+            ..message("", "Yes")
         };
 
         let text = mail_text(
@@ -231,10 +251,8 @@ answers to choose from:
 > 1. release/0.19
 > 2. main
 
-msg-7f3a9c-813  answer to msg-7f3a9c-809  from tom (the user)  to claude@kp/0.19/main  2026-12-28 14:02
+msg-7f3a9c-813  answer to msg-7f3a9c-809 of claude@kp/0.19/main  from tom (the user)  to claude@kp/0.19/main  2026-12-28 14:02
 safehouse sh-7f3a9c-813
-> Port 7001
->
 > Yes
 this is the beginning of 41200 characters: `komrade radio show msg-7f3a9c-813` prints all of it"#;
         assert_eq!(text, expected);

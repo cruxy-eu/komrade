@@ -187,22 +187,31 @@ fn message_to(message: mail::Message) -> wire::Message {
         | mail::Kind::Escalation => Vec::new(),
     };
     wire::Message {
+        asked_by: message.asked_by().cloned(),
         kind: kind_to(&message.kind),
         id: message.id,
         safehouse: message.safehouse,
         from: message.from,
-        written_by: match message.by {
-            mail::Writer::Me => wire::Writer::User,
-            mail::Writer::Session { .. } => wire::Writer::Agent,
-        },
+        written_by: writer_to(&message.by),
         to: message.to,
         in_reply_to: message.in_reply_to,
-        subject: MailText::new(message.subject.as_str()),
+        subject: message.subject.map(subject_to),
         body: MailText::new(message.body.as_str()),
         options,
         sent_at: message.sent_at,
         cut: None,
     }
+}
+
+fn writer_to(by: &mail::Writer) -> wire::Writer {
+    match by {
+        mail::Writer::Me => wire::Writer::User,
+        mail::Writer::Session { .. } => wire::Writer::Agent,
+    }
+}
+
+fn subject_to(subject: mail::Subject) -> MailText {
+    MailText::new(subject.as_str())
 }
 
 fn kind_to(kind: &mail::Kind) -> wire::Kind {
@@ -227,13 +236,19 @@ fn safehouse_to(listed: mail::ListedSafehouse) -> wire::ListedSafehouse {
     let mail::KeptSafehouse {
         id,
         subject,
+        opened_by,
+        opened_from,
         with,
         messages,
         last_at,
     } = listed.safehouse;
     wire::ListedSafehouse {
         id,
-        subject: MailText::new(subject.as_str()),
+        subject: subject_to(subject),
+        opened_by: wire::Opener {
+            from: opened_from,
+            written_by: writer_to(&opened_by),
+        },
         with: with.into_iter().collect(),
         messages,
         unread: listed.unread,
@@ -256,7 +271,7 @@ pub(crate) fn my_mail(mine: mail::MyMail) -> wire::MyMail {
         message: message.id,
         safehouse: message.safehouse,
         from: message.from,
-        subject: MailText::new(message.subject.as_str()),
+        subject: message.subject.map(subject_to),
         sent_at: message.sent_at,
     });
     let mut safehouses: Vec<_> = mine.safehouses.into_iter().map(safehouse_to).collect();

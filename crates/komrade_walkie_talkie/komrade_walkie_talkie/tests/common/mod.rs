@@ -350,7 +350,7 @@ async fn load(store: &MemoryMailStore, wanted: Wanted) -> Result<Loaded, MailSto
             let mut summaries = Vec::new();
             for id in ids {
                 summaries.push(match store.summary(&id).await {
-                    Ok(Some(summary)) => LoadedSummary::Read(summary),
+                    Ok(Some(summary)) => LoadedSummary::Read(Box::new(summary)),
                     _ => LoadedSummary::Unreadable { id },
                 });
             }

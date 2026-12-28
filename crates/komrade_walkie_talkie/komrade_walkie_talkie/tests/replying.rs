@@ -56,7 +56,8 @@ async fn the_first_answer_closes_a_question_and_a_later_one_still_arrives() {
     assert!(comes.eq([answer(Comes::First), answer(Comes::Later)]));
     let answer = &checked.messages[0].message;
     assert_eq!(answer.in_reply_to, Some(message_id(1)));
-    assert_eq!(answer.subject.as_str(), "Which base?");
+    assert_eq!(answer.subject, None);
+    assert_eq!(answer.asked_by(), Some(&API.parse().unwrap()));
 }
 
 #[tokio::test]
@@ -336,7 +337,7 @@ async fn an_agent_asks_and_i_send_a_question() {
     assert_eq!(sent.to.to_string(), MAIN);
     let kept = mail.store.message(&sent.id).await.unwrap().unwrap();
     assert!(matches!(kept.kind, Kind::Question { options: Some(_) }));
-    assert_eq!(kept.subject.as_str(), "Which base?");
+    assert_eq!(kept.subject.unwrap().as_str(), "Which base?");
     assert_eq!(kept.body.as_str(), "Which base?\nRelease or main?");
     assert_eq!(mine, Err(SendError::NotASession));
     assert_eq!(waiting(&mut mail, agent(MAIN)).await, 1);

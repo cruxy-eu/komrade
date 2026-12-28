@@ -26,7 +26,7 @@ pub use komrade_kernel::{Address, MessageId, SafehouseId, SessionAddress, Worksp
 pub use mine::{MyMail, MyMailChange, Waiting};
 pub use operation::{
     Ask, Check, CheckError, Checked, Cut, Ended, Field, Kind, ListError, ListSafehouses,
-    ListedSafehouse, ListedSafehouses, Message, NotMarked, Only, Reaches, Read, ReadError,
+    ListedSafehouse, ListedSafehouses, Message, NotMarked, Only, Opener, Reaches, Read, ReadError,
     ReadSafehouse, Reply, Send, SendError, SendKind, Sent, Then, WalkieTalkieOperation, Writer,
 };
 pub use text::{

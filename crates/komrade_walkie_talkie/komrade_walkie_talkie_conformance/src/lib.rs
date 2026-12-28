@@ -96,7 +96,7 @@ fn message(of: u64, from: &str, to: &str, answers: Option<&Message>) -> Message 
         holder: holder(to),
         typed_to: Some(format!("as typed: {to}")),
         kind: Kind::Note,
-        subject: Subject::new(&format!("Message {of}")).expect("a subject"),
+        subject: Some(Subject::new(&format!("Message {of}")).expect("a subject")),
         body: Body::new("One line.\n\n\t> \"Another\" one, with 'quotes' and é.\n")
             .expect("a body"),
         in_reply_to: answers.map(|it| it.id.clone()),
@@ -194,6 +194,10 @@ async fn a_message_is_kept_whole_whatever_it_is<T: StoreUnderTest>() {
     let mut messages = vec![first];
     for (kind, of) in kinds.into_iter().zip(2..) {
         messages.push(Message {
+            subject: match kind {
+                Kind::Answer { .. } => None,
+                _ => Subject::new("Another subject").ok(),
+            },
             kind,
             body: Body::default(),
             typed_to: None,
@@ -370,7 +374,9 @@ async fn a_list_has_the_newest_message_first<T: StoreUnderTest>() {
     let safehouse = |of: &Message, with: &[&str], messages, last: &Message| {
         InList::Safehouse(KeptSafehouse {
             id: of.safehouse.clone(),
-            subject: of.subject.clone(),
+            subject: of.subject.clone().expect("a subject"),
+            opened_by: of.by.clone(),
+            opened_from: of.from.clone(),
             with: with.iter().map(|it| address(it)).collect(),
             messages,
             last_at: last.sent_at,
@@ -382,7 +388,7 @@ async fn a_list_has_the_newest_message_first<T: StoreUnderTest>() {
             safehouse(&first, &[API, MAIN, ME], 2, &third),
             safehouse(&second, &[MAIN, ME], 1, &second),
         ],
-        "each has the subject of its first message, everybody in it, and the time of its last"
+        "each has the subject of its first message, who wrote that, everybody in it, and the time of its last"
     );
 }
 

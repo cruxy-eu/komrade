@@ -125,7 +125,11 @@ Its identity is a `SafehouseId`, handed out with its first message.
   The side of the sender keeps a message as sent, and the side of the recipient keeps it as received.
   A message never changes, so the two copies never differ, and nothing is merged.
 - **Its `SafehouseId` has the number of that first message**: `msg-7f3a9c-813` opens `sh-7f3a9c-813`.
-- **It has a subject: the subject of its first message.**
+- **It has a subject: the subject of its first message**, in the words of whoever opened it.
+  Whoever shows it says who that was.
+- **A reply has no subject.**
+  It names its safehouse and the message it answers by their IDs, and an answer names who asked.
+  A subject stands next to whoever wrote it alone, so what an agent wrote is never printed as mine.
 - **It has no state of its own.**
   It is never closed: a safehouse that nobody writes to any more is simply quiet.
 
@@ -286,7 +290,7 @@ The CLI has them as `komrade radio`: see [the CLI](../cli.md).
   The parts of an emoji count one by one, because a terminal may draw each of them.
 - **A list has the subject on the line of its safehouse, with `> ` before it, cut to the room that is left.**
   So a long subject never reaches a line of its own, where it would look like one of komrade.
-  An agent that lists is told that these are the words of the sender.
+  The line says who opened the safehouse, whose words these are, and an agent that lists is told so.
 - **A `check` says its request ID, before it asks and with the messages.**
   The messages count as read once they are handed over, and with that ID they are handed over again when the output is lost.
 - **It says who wrote it as the daemon knows it**: an agent, or the user.

@@ -473,7 +473,7 @@ async fn load(store: &impl MailStore, wanted: Wanted) -> Result<Loaded, MailStor
             let mut summaries = Vec::with_capacity(ids.len());
             for id in ids {
                 summaries.push(match store.summary(&id).await {
-                    Ok(Some(summary)) => LoadedSummary::Read(summary),
+                    Ok(Some(summary)) => LoadedSummary::Read(Box::new(summary)),
                     Ok(None) => {
                         tracing::warn!(message = %id, "a message in a mailbox is not there");
                         LoadedSummary::Unreadable { id }

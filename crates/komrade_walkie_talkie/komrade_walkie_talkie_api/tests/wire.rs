@@ -7,7 +7,7 @@ use komrade_control_api::{AnyOperation, Operation, OperationRequest};
 use komrade_walkie_talkie_api::{
     Ask, Check, CheckError, Checked, Cut, Ended, Field, Kind, ListError, ListSafehouses,
     ListedSafehouse, ListedSafehouses, MailText, Message, MyMail, MyMailChange, NotMarked, Only,
-    Reaches, Read, ReadError, ReadSafehouse, Reply, Send, SendError, SendKind, Sent, Then,
+    Opener, Reaches, Read, ReadError, ReadSafehouse, Reply, Send, SendError, SendKind, Sent, Then,
     Timestamp, Waiting, WalkieTalkieOperation, Writer,
 };
 use serde::Serialize;
@@ -46,7 +46,8 @@ fn message() -> Message {
         written_by: Writer::Agent,
         to: "tom".parse().unwrap(),
         in_reply_to: Some("msg-7f3a9c-813".parse().unwrap()),
-        subject: text("Which base?"),
+        asked_by: None,
+        subject: Some(text("Which base?")),
         body: text("Release"),
         options: vec![text("release/0.19"), text("main")],
         sent_at: Timestamp::UNIX_EPOCH,
@@ -67,6 +68,10 @@ fn safehouse(number: u64, messages: usize) -> ListedSafehouse {
     ListedSafehouse {
         id: format!("sh-7f3a9c-{number}").parse().unwrap(),
         subject: text("Which base?"),
+        opened_by: Opener {
+            from: "claude@kp/0.19/api".parse().unwrap(),
+            written_by: Writer::Agent,
+        },
         with: vec![
             "claude@kp/0.19/api".parse().unwrap(),
             "tom".parse().unwrap(),
@@ -80,7 +85,8 @@ fn safehouse(number: u64, messages: usize) -> ListedSafehouse {
 
 fn safehouse_json() -> Value {
     json!({
-        "id": "sh-7f3a9c-813", "subject": "Which base?", "with": ["claude@kp/0.19/api", "tom"],
+        "id": "sh-7f3a9c-813", "subject": "Which base?",
+        "opened_by": { "from": "claude@kp/0.19/api", "written_by": "agent" }, "with": ["claude@kp/0.19/api", "tom"],
         "messages": 2, "unread": 1, "open_question": "msg-7f3a9c-815", "last_at": "1970-01-01T00:00:00Z",
     })
 }
@@ -273,6 +279,31 @@ fn a_check_is_the_messages_and_how_many_are_left() {
 }
 
 #[test]
+fn an_answer_says_whose_question_it_answers_and_no_subject() {
+    let answer = Message {
+        kind: Kind::Answer,
+        from: "tom".parse().unwrap(),
+        written_by: Writer::User,
+        to: "claude@kp/0.19/api".parse().unwrap(),
+        asked_by: Some("claude@kp/0.19/api".parse().unwrap()),
+        subject: None,
+        body: text("Yes."),
+        options: vec![],
+        cut: None,
+        ..message()
+    };
+
+    travels(
+        &answer,
+        json!({
+            "id": "msg-7f3a9c-815", "safehouse": "sh-7f3a9c-813", "type": "answer", "from": "tom",
+            "written_by": "user", "to": "claude@kp/0.19/api", "in_reply_to": "msg-7f3a9c-813",
+            "asked_by": "claude@kp/0.19/api", "body": "Yes.", "sent_at": "1970-01-01T00:00:00Z",
+        }),
+    );
+}
+
+#[test]
 fn a_message_of_a_later_version_holds_up_no_other() {
     let mut later = message_json();
     later["type"] = json!("done");
@@ -444,7 +475,7 @@ fn my_mail_is_brought_to_a_later_one_by_its_changes() {
         safehouse: "sh-7f3a9c-813".parse().unwrap(),
         kind: Kind::Question,
         from: "claude@kp/0.19/api".parse().unwrap(),
-        subject: text("Which base?"),
+        subject: Some(text("Which base?")),
         sent_at: Timestamp::UNIX_EPOCH,
     };
     let before = MyMail {
@@ -491,7 +522,7 @@ fn my_mail_is_brought_to_a_later_one_by_its_changes() {
     );
     travels(
         &MyMailChange::SafehouseChanged {
-            safehouse: safehouse(813, 2),
+            safehouse: Box::new(safehouse(813, 2)),
         },
         json!({ "change": "safehouse-changed", "safehouse": safehouse_json() }),
     );

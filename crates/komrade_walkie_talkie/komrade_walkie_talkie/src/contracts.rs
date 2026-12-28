@@ -77,7 +77,12 @@ pub enum Among {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeptSafehouse {
     pub id: SafehouseId,
+    /// That of its first message.
     pub subject: Subject,
+    /// Who wrote that message, and so the subject.
+    pub opened_by: Writer,
+    /// What they were called then.
+    pub opened_from: Address,
     /// Everybody who sent or received a message in it.
     pub with: BTreeSet<Address>,
     pub messages: usize,

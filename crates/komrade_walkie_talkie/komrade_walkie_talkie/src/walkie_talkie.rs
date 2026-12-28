@@ -175,7 +175,7 @@ pub enum LoadedMessage {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoadedSummary {
-    Read(MessageSummary),
+    Read(Box<MessageSummary>),
     /// It is not there, or it is nothing that this build reads.
     Unreadable {
         id: MessageId,
@@ -1273,7 +1273,7 @@ fn is_the_same(before: &Message, message: &SendMessage) -> bool {
     let is_to_the_same =
         *typed_to == message.to || message.to.parse().is_ok_and(|to: Address| before.to == to);
     let opened = SafehouseId::opened_by(&before.id);
-    before.subject == message.subject
+    before.subject.as_ref() == Some(&message.subject)
         && before.body == message.body
         && before.kind == Kind::from(message.says.clone())
         && before.safehouse == *message.within.as_ref().unwrap_or(&opened)
@@ -1381,10 +1381,12 @@ fn characters_of(handed: &HandedMessage) -> usize {
         Kind::Question { options: None } | Kind::Note | Kind::Answer { .. } | Kind::Escalation => 0,
     };
     let id = message.id.to_string().len();
-    let names = message.from.to_string().len() + message.to.to_string().len();
+    let asked_by = (message.asked_by()).map_or(0, |it| it.to_string().len());
+    let names = message.from.to_string().len() + message.to.to_string().len() + asked_by;
+    let subject = (message.subject.as_ref()).map_or(0, |it| printed(it.as_str()));
     // Its own ID stands there again when it is cut, and it may name the one that it answers, whose ID is as long.
     let around = AROUND_A_MESSAGE + names + 4 * id;
-    around + printed(message.subject.as_str()) + printed(message.body.as_str()) + options
+    around + subject + printed(message.body.as_str()) + options
 }
 
 /// What is left to do in the safehouses of `mailboxes`.
@@ -1525,7 +1527,7 @@ fn mine_to_do(mine: MyMailbox, summaries: Vec<LoadedSummary>) -> Step {
     };
     for summary in summaries {
         match summary {
-            LoadedSummary::Read(summary) => waits.messages.push(summary),
+            LoadedSummary::Read(summary) => waits.messages.push(*summary),
             LoadedSummary::Unreadable { id } => {
                 let mut entries = mine.mailbox.entries().iter();
                 let entry = entries.find(|it| it.message == id);
