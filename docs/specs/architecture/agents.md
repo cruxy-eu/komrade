@@ -71,6 +71,7 @@ The first ends in the same command, which asks the daemon for the model and the 
   It says in the terminal that the message is gone, and how I start the agent by hand.
 - **A shell that is slow to start is waited for**, ten seconds at most, and then nothing is typed.
   The refusal says so, and `komrade` says with it how I start the agent in that terminal.
+  What I type there meanwhile is [dropped](../domains/sessions.md#what-the-feature-serves), so that it never runs with the line.
 - **A question that the configuration of my shell asks can get the line as its answer**, as with [any command that is typed](../domains/sessions.md#what-the-feature-serves).
   The agent does not start then, and `start-session-with-agent` refuses ten seconds later, saying that something else may have read the line.
   When the question took its first letter alone, the shell may wait for the end of the quote: `Ctrl-C` ends that.
@@ -124,6 +125,7 @@ Nothing that was said in it is kept.
 - **The line is typed in a terminal that was just started, once.**
   The shell starts and is shown, and the daemon types `komrade agent claude --resume` in it, with the whole path as [above](#starting-an-agent).
   The command becomes `claude --resume <id>`, so I see the conversation as I left it, and it waits for my prompt.
+  For a long one Claude Code can first ask "Resume this conversation?", and waits for my answer.
   A terminal that started and could not be shown is typed in too, because the next open finds it running.
 - **Several opens at once give one agent.**
   The daemon does one at a time: the first starts the terminal, and each later one finds that it runs, also while the line is still to be typed.
@@ -137,7 +139,7 @@ Nothing that was said in it is kept.
   Claude Code removes a conversation after 30 days, unless I set that otherwise; it then says that it found none, and exits, and the shell stays.
 - **When `claude` is not on the `PATH`, the terminal says so**, and the conversation stays kept.
 - **When the shell does not read what is typed within ten seconds, nothing is typed**, and the status line of that terminal says so in place of what it showed.
-  What I type in the moment before the line comes stands in front of it.
+  What I type there before the line comes is [dropped](../domains/sessions.md#what-the-feature-serves), so that it never runs with it.
 - **The directory of the session has to be there**, as for any terminal.
   Claude Code finds a conversation by its ID from any directory, since 2.1.223.
 - **komrade does not hand the model again**, because Claude Code goes on with the one that the conversation had, also when I changed it with `/model`.
@@ -145,7 +147,8 @@ Nothing that was said in it is kept.
 - **Arguments that I gave after `--` are not kept**, since they may hold anything.
   Claude Code does not restore the likes of `--allowedTools`, `--add-dir`, `--mcp-config` and `--settings`, so I give them again: `komrade agent claude --resume -- <arguments>`.
 - **A conversation that is open elsewhere is resumed all the same**: in another session, after I resumed it there, or in a terminal of my own.
-  komrade does not look for it, and Claude Code documents no refusal.
+  When the agent of another session may have it open, the command names that session before it becomes `claude`, and refuses nothing; of a terminal of my own komrade knows nothing.
+  Claude Code documents no refusal either.
   Both then write into one conversation, neither sees what the other does, and what one of them said can be missing when I resume it later.
   Claude Code has a notice that begins with "This conversation is also open in", and does not document when it shows it.
   To go on with a copy, I type `komrade agent claude --resume -- --fork-session`.

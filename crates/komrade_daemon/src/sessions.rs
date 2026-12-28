@@ -114,23 +114,17 @@ fn shell_in_going(directory: PathBuf) -> OpenShellError {
     }
 }
 
-/// Refuses to start the terminal of the session `id` again in a worktree that is `going`. One that runs is left to be
-/// shown.
-/// The terminal that opening a session started again, also when it could not be shown then, and the session.
-fn started_again(opened: &Result<RunningSession, OpenSessionError>) -> Option<&Session> {
-    let opened = match opened {
-        Ok(running) => &running.opened,
-        Err(OpenSessionError::Refused {
-            error: Refusal::NotShown { opened, .. },
-        }) => opened,
+/// The session whose terminal was started again, also when its record could not be kept then.
+fn started_again(started: &Result<RunningSession, OpenSessionError>) -> Option<&Session> {
+    match started {
+        Ok(running) => match &running.opened {
+            OpenSessionOutput::Shown { .. } => None,
+            OpenSessionOutput::Restarted { session } => Some(session),
+        },
         Err(OpenSessionError::Refused {
             error: Refusal::RestartedNotKept { session, .. },
-        }) => return Some(session),
-        Err(_) => return None,
-    };
-    match opened {
-        OpenSessionOutput::Shown { .. } => None,
-        OpenSessionOutput::Restarted { session } => Some(session),
+        }) => Some(session),
+        Err(_) => None,
     }
 }
 
@@ -138,7 +132,8 @@ fn started_again(opened: &Result<RunningSession, OpenSessionError>) -> Option<&S
 /// there. `komrade` is this program, as words of a shell.
 ///
 /// It is for whoever changes the sessions at that moment, so each terminal that starts again is typed in once, and that
-/// one alone. Nobody waits for the shell.
+/// one alone. It comes before the terminal is shown, because my keys do not reach that until the line is typed. Nobody
+/// waits for the shell.
 fn go_on<C: Context + Send + Sync + 'static>(
     client: &Client<C>,
     agents: &AgentsSeen,
@@ -151,7 +146,7 @@ fn go_on<C: Context + Send + Sync + 'static>(
         return;
     };
     let not_there = "an agent does not go on with its conversation";
-    let terminal = match client.hold_terminal(&session.terminal()) {
+    let mut terminal = match client.hold_terminal(&session.terminal()) {
         Ok(terminal) => terminal,
         Err(error) => {
             tracing::warn!(%error, "{not_there}");
@@ -176,6 +171,8 @@ fn go_on<C: Context + Send + Sync + 'static>(
     });
 }
 
+/// Refuses to start the terminal of the session `id` again in a worktree that is `going`. One that runs is left to be
+/// shown.
 async fn check_not_going<C: Context>(
     going: &Going,
     client: &Client<C>,
@@ -353,9 +350,15 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
                             reason: IS_GOING.to_owned(),
                         });
                     }
-                    client.start_in_directory(opts).await
+                    let started = client.start_in_directory(opts).await;
+                    started.map(|started| {
+                        let terminal = started.session.terminal();
+                        let held = (!matches!(runs, RunsFirst::Nothing))
+                            .then(|| client.hold_terminal(&terminal));
+                        (started, held)
+                    })
                 };
-                let started = started.map_err(|error| match error {
+                let (started, held) = started.map_err(|error| match error {
                     StartInDirectoryError::DirectoryUnusable { directory, reason } => {
                         api::StartSessionError::DirectoryUnusable { directory, reason }
                     }
@@ -363,11 +366,14 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
                 })?;
                 // The shell may take seconds to start, and other sessions change meanwhile.
                 let id = started.session.id.clone();
-                let terminal = started.session.terminal();
+                let type_line = async |line: &str| match held {
+                    Some(held) => held?.type_line(line).await,
+                    None => Ok(()),
+                };
                 let taken = match runs {
                     RunsFirst::Nothing => None,
                     RunsFirst::Command(command) => {
-                        let typed = client.type_line(&terminal, &command).await;
+                        let typed = type_line(&command).await;
                         typed.map_err(|error| api::StartSessionError::CommandNotStarted {
                             id,
                             reason: error.reason,
@@ -377,7 +383,7 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
                     RunsFirst::Agent { line, agent } => {
                         let expected = starting.expect(id.clone(), agent);
                         let line = format!("{line} {}", expected.ticket().as_str());
-                        let typed = client.type_line(&terminal, &line).await;
+                        let typed = type_line(&line).await;
                         typed.map_err(|error| api::StartSessionError::AgentNotStarted {
                             id,
                             reason: error.reason,
@@ -775,18 +781,17 @@ where
             api::TerminalOf::Session { id } => self
                 .change(move |client| async move {
                     check_not_going(&going, &client, &id).await?;
-                    let shown = client.show_session(id.clone(), show_in).await;
-                    if let Some(session) = started_again(&shown) {
+                    let started = client.start_terminal(id.clone()).await;
+                    if let Some(session) = started_again(&started) {
                         go_on(&client, &agents, komrade.as_deref(), session);
                     }
-                    if shown.is_ok() {
-                        agents.look(&id, now());
-                    }
-                    shown
+                    let opened = opened_as(&started?.opened);
+                    client.show_session(id.clone(), show_in).await?;
+                    agents.look(&id, now());
+                    Ok(opened)
                 })
                 .await
                 .map_err(not_shown)?
-                .map(|running| opened_as(&running.opened))
                 .map_err(session_not_shown),
             api::TerminalOf::Terminal { name } => self
                 .change(|client| async move {
@@ -1546,6 +1551,34 @@ pub(crate) mod tests {
 
         soon(async || !typed(&sessions).is_empty()).await;
         assert_eq!(typed(&sessions), ["'/bin/komrade' agent claude --resume"]);
+        let calls = sessions.client.pty().unwrap().calls();
+        let kept_out = calls
+            .iter()
+            .position(|call| matches!(call, MockPtyCall::KeepKeysOut { .. }));
+        let shown = calls
+            .iter()
+            .position(|call| matches!(call, MockPtyCall::SwitchClient { .. }));
+        assert!(kept_out.unwrap() < shown.unwrap(), "{calls:?}");
+    }
+
+    #[tokio::test]
+    async fn an_agent_goes_on_also_when_its_session_could_not_be_kept() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = with_a_conversation(&dir).await;
+        let id = || SessionId::from(SESSION);
+        soon(async || sessions.agents.unkept(&id()).is_none()).await;
+        let records = dir.path().join("sessions");
+        let allow = |mode| std::fs::set_permissions(&records, PermissionsExt::from_mode(mode));
+
+        allow(0o500).unwrap();
+        let started = sessions.start_terminal(id()).await;
+        allow(0o700).unwrap();
+
+        let not_kept = matches!(started, Err(api::StartTerminalError::StartedNotKept { .. }));
+        assert!(not_kept, "{started:?}");
+        soon(async || !typed(&sessions).is_empty()).await;
     }
 
     #[tokio::test]

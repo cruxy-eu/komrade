@@ -443,9 +443,6 @@ fn a_terminal_that_cannot_be_shown_says_how_it_was_to_be_shown() {
             name: name("fix-login"),
             how: Show::Attach,
             reason: "no client".to_owned(),
-            opened: Box::new(Opened::Shown {
-                session: session("abc123", "fix-login"),
-            }),
         })))]
     );
 }

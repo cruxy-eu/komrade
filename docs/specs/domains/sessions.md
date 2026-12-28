@@ -343,8 +343,12 @@ Those that are built are described in [the control plane](../architecture/contro
 - **The command waits until the shell reads what is typed**, which may take seconds with a configuration of its own.
   Until then the terminal itself would show the line, and the shell once more.
   tmux does not say when that is, so three things are asked: that the terminal of the pane hands on each key as it comes, as a line editor wants it; that the shell itself is in front there, and no program that it started; and that the pane is not in a mode of tmux, as while I scroll back.
+- **What I type in the terminal meanwhile is dropped.**
+  Otherwise it would stand in front of the command and run with it, and no key empties the line in every shell, with the keys of vi too.
+  So tmux takes no key for that pane until it types the command, in one step, and at most the ten seconds after which nothing is typed.
+  When the daemon ends meanwhile, tmux takes my keys again fifteen seconds after it began to drop them.
 - **A question that the shell's own configuration asks can still get the command.**
-  In zsh, a program that my configuration starts and that asks something is waited for.
+  I cannot answer it before those ten seconds are over, and in zsh, where a program that asks is waited for, nothing is typed then.
   bash and fish run such a program in their own process group, where nothing tells it from a job in the background, as `sleep 1000 &` leaves one.
   So a program there only delays the command, by two seconds from when everything else is ready, and a question that stands longer than that gets it.
   When the shell itself asks by single keys, as `read -k` in zsh does, nothing tells that from its line editor: the first letter of the command answers, and the shell runs the rest.

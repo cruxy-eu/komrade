@@ -272,11 +272,20 @@ pub(in crate::client) async fn attach_terminal<C: Context>(
         .await
 }
 
-/// One terminal that runs, and no other: also when it ends and another one gets its name.
+/// One terminal that runs, and no other: also when it ends and another one gets its name. No key that I press reaches it
+/// until something was typed in it, or could not be.
 #[derive(Debug)]
-pub struct HeldTerminal<P> {
+pub struct HeldTerminal<P: Pty> {
     name: TerminalName,
     pty: P,
+    keys: Keys,
+}
+
+/// What becomes of the keys that I press in a terminal.
+#[derive(Debug, PartialEq, Eq)]
+enum Keys {
+    KeptOut,
+    LetIn,
 }
 
 pub(in crate::client) fn hold_terminal<C: Context>(
@@ -291,9 +300,12 @@ pub(in crate::client) fn hold_terminal<C: Context>(
     let pty = backend
         .connect(&pty_name(name))
         .map_err(|error| failed(error.to_string()))?;
+    pty.keep_keys_out()
+        .map_err(|error| failed(error.to_string()))?;
     Ok(HeldTerminal {
         name: name.clone(),
         pty,
+        keys: Keys::KeptOut,
     })
 }
 
@@ -305,7 +317,7 @@ impl<P: Pty> HeldTerminal<P> {
     ///
     /// [`TypeLineError`] when the terminal ended, or its shell did not read within ten seconds.
     #[tracing::instrument(skip_all, fields(name = %self.name))]
-    pub async fn type_line(&self, line: &str) -> Result<(), TypeLineError> {
+    pub async fn type_line(&mut self, line: &str) -> Result<(), TypeLineError> {
         // A look takes time too, so the time is what ends it, and not how many there were.
         let began = Instant::now();
         let until_it_reads = ConstantBuilder::default()
@@ -317,10 +329,24 @@ impl<P: Pty> HeldTerminal<P> {
                 matches!(**error, TypeError::NotReady) && began.elapsed() < SHELL_READS_WITHIN
             })
             .await;
+        match &typed {
+            Ok(()) => self.keys = Keys::LetIn,
+            Err(_) => self.let_keys_in(),
+        }
         typed.map_err(|error| TypeLineError {
             name: self.name.clone(),
             reason: error.to_string(),
         })
+    }
+
+    fn let_keys_in(&mut self) {
+        if self.keys == Keys::LetIn {
+            return;
+        }
+        self.keys = Keys::LetIn;
+        if let Err(error) = self.pty.let_keys_in() {
+            tracing::warn!(name = %self.name, %error, "the keys come into a terminal some seconds later");
+        }
     }
 
     /// Shows `lines` on its status line, in place of what that shows.
@@ -333,5 +359,11 @@ impl<P: Pty> HeldTerminal<P> {
             name: self.name.clone(),
             reason: error.to_string(),
         })
+    }
+}
+
+impl<P: Pty> Drop for HeldTerminal<P> {
+    fn drop(&mut self) {
+        self.let_keys_in();
     }
 }

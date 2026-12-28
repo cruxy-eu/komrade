@@ -430,7 +430,7 @@ impl<C: Context> Client<C> {
         self.hold_terminal(name)?.type_line(line).await
     }
 
-    /// The terminal that is called `name` now, to type in.
+    /// The terminal that is called `name` now, to type in. My keys do not reach it before that.
     pub fn hold_terminal(
         &self,
         name: &komrade_session::TerminalName,

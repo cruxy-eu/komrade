@@ -1,4 +1,5 @@
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use crate::prelude::*;
 
@@ -49,6 +50,8 @@ pub trait Operations<B: Backend> {
     fn rename_session(&self, new_name: &str) -> RenameSession<'_, B>;
     fn rename_window(&self, new_name: &str) -> RenameWindow<'_, B>;
     fn respawn_pane(&self, target: WindowId) -> RespawnPane<'_, B>;
+    fn run_later(&self, delay: Duration, command: &str) -> RunLater<'_, B>;
+    fn select_pane(&self, input: PaneInput) -> SelectPane<'_, B>;
     fn select_window(&self) -> SelectWindow<'_, B>;
     fn send_keys(&self) -> SendKeys<'_, B>;
     fn set_option(&self, option: &str) -> SetOption<'_, B>;
@@ -134,6 +137,14 @@ impl<B: Backend> Operations<B> for Client<B> {
 
     fn respawn_pane(&self, target: WindowId) -> RespawnPane<'_, B> {
         RespawnPane::new(&self.backend, target)
+    }
+
+    fn run_later(&self, delay: Duration, command: &str) -> RunLater<'_, B> {
+        RunLater::new(&self.backend, delay, command)
+    }
+
+    fn select_pane(&self, input: PaneInput) -> SelectPane<'_, B> {
+        SelectPane::new(&self.backend, input)
     }
 
     fn select_window(&self) -> SelectWindow<'_, B> {

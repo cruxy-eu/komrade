@@ -25,6 +25,7 @@ use komrade_session::{AgentReport, AgentRun};
 use komrade_sessions_client::{
     AgentToStart, FirstMessage, ModelName, Place, Session, SessionId, SessionList, SessionName,
     StartSession, StartSessionError, StartSessionWithAgent, StartTicket, TakeAgentStart,
+    TerminalState,
 };
 use rustix::io::Errno;
 use rustix::process::{Pid, getppid, setsid, test_kill_process};
@@ -106,7 +107,7 @@ pub async fn agent_claude(args: AgentClaudeArgs) -> Result<(), CmdError> {
     }
     let socket = daemon_socket(args.daemon.socket.clone())?;
     let daemon = ControlPlane::at(args.daemon.clone())?;
-    let session = session_here(&daemon).await?;
+    let (session, others) = session_here(&daemon).await?;
     let dirs = KomradeDirs::from_env().or_raise(|| CmdError::failed("No home directory"))?;
     let reports = Reports::to(&dirs, socket.clone());
     // Whoever asked for it hears what is in the way, so all that can be is looked at first.
@@ -138,6 +139,12 @@ pub async fn agent_claude(args: AgentClaudeArgs) -> Result<(), CmdError> {
             "Going on with the conversation {conversation}. `komrade agent {}` starts a new one.",
             cli.name()
         );
+        if let Some(other) = open_in(&others, &session) {
+            println!(
+                "The agent in `{other}` may have it open too. Both then write into it, and what one of them said can be \
+                 missing later."
+            );
+        }
     }
     let started = become_agent(cli, &session.id, socket, &reports, prepared, arguments).await;
     let Err(error) = started;
@@ -162,6 +169,19 @@ fn last_conversation(cli: AgentCli, session: &Session) -> Result<ConversationId,
                 cli = cli.name()
             ))
         })
+}
+
+/// The terminal of one of `others` whose agent runs in the last conversation of `session`.
+fn open_in<'a>(others: &'a [Session], session: &Session) -> Option<&'a str> {
+    let is_open = |other: &&Session| {
+        other.state == TerminalState::Live
+            && other.agent.is_some()
+            && other.conversation == session.conversation
+    };
+    others
+        .iter()
+        .find(is_open)
+        .map(|other| other.terminal.as_str())
 }
 
 /// Starts what watches the agent, and becomes the agent, so it returns only why it did not.
@@ -457,23 +477,25 @@ fn arguments_of(
     arguments
 }
 
-/// The session that this command runs in.
-async fn session_here(daemon: &ControlPlane) -> Result<Session, CmdError> {
+/// The session that this command runs in, and the others.
+async fn session_here(daemon: &ControlPlane) -> Result<(Session, Vec<Session>), CmdError> {
     let here = tmux::Here::find().ok_or_raise(|| {
         CmdError::failed("You are in no tmux session. Start one with `komrade session start`.")
     })?;
     session_in(daemon.session_list().await?, here.terminal.as_str())
 }
 
-fn session_in(list: SessionList, terminal: &str) -> Result<Session, CmdError> {
-    let mut sessions = list.sessions.into_iter();
-    sessions
-        .find(|session| session.terminal == terminal)
-        .ok_or_raise(|| {
-            CmdError::failed(format!(
-                "The tmux session `{terminal}` is no session of komrade. Start one with `komrade session start`."
-            ))
-        })
+fn session_in(list: SessionList, terminal: &str) -> Result<(Session, Vec<Session>), CmdError> {
+    let mut sessions = list.sessions;
+    let here = sessions
+        .iter()
+        .position(|session| session.terminal == terminal);
+    let here = here.ok_or_raise(|| {
+        CmdError::failed(format!(
+            "The tmux session `{terminal}` is no session of komrade. Start one with `komrade session start`."
+        ))
+    })?;
+    Ok((sessions.remove(here), sessions))
 }
 
 /// Holds that the agent of `session` runs. One that just exited is in the way until its watcher said so, and a daemon
@@ -566,6 +588,40 @@ mod tests {
     }
 
     #[test]
+    fn a_conversation_that_is_open_in_another_session_is_told_from_one_that_was() {
+        let conversation = |id: &str| komrade_sessions_client::Conversation {
+            cli: komrade_sessions_client::AgentCli::Claude,
+            id: id.to_owned(),
+        };
+        let agent = komrade_sessions_client::Agent {
+            cli: komrade_sessions_client::AgentCli::Claude,
+            status: komrade_sessions_client::AgentState::Working,
+            since: komrade_sessions_client::Timestamp::UNIX_EPOCH,
+        };
+        let mine = Session {
+            conversation: Some(conversation("7c41e0b2")),
+            state: TerminalState::Live,
+            ..session_of(Place::Free)
+        };
+        let other = Session {
+            terminal: "fix/claude".to_owned(),
+            agent: Some(agent),
+            ..mine.clone()
+        };
+        let in_another = Session {
+            conversation: Some(conversation("5f0c")),
+            ..other.clone()
+        };
+        let exited = Session {
+            agent: None,
+            ..other.clone()
+        };
+
+        assert_eq!(open_in(&[in_another, exited], &mine), None);
+        assert_eq!(open_in(&[other], &mine), Some("fix/claude"));
+    }
+
+    #[test]
     fn what_a_session_starts_with_reaches_the_agent_whole() {
         let message = "- say \"hi\"\n\t'there' $(rm x) `y`; #z";
         let asked = AgentToStart {
@@ -641,7 +697,10 @@ mod tests {
             ..SessionList::default()
         };
 
-        assert_eq!(session_in(list(), "login").unwrap().id.as_str(), "a1b2c3d4");
+        assert_eq!(
+            session_in(list(), "login").unwrap().0.id.as_str(),
+            "a1b2c3d4"
+        );
         let refused = session_in(list(), "scratch").unwrap_err().to_string();
         assert!(refused.contains("`scratch` is no session"), "{refused}");
     }

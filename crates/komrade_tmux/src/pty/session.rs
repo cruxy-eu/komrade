@@ -9,7 +9,7 @@ use komrade_pty::{
     RenameError, ScreenError, Sizing, StreamError, TypeError, WindowError, WindowState,
 };
 
-use crate::client::{Client, Execute, Operations};
+use crate::client::{Client, Execute, Operations, PaneInput, Then};
 use crate::{Context, TmuxError, WindowId};
 
 use super::clients::Draws;
@@ -20,6 +20,9 @@ use super::{TmuxSession, TmuxStream, clients, exact};
 /// How long a program that the shell runs in its own group is taken for one that asks something. After that it is
 /// taken for one in the background, which may run for ever.
 const CHILD_MAY_ASK_FOR: Duration = Duration::from_secs(2);
+
+/// When tmux itself lets keys into a pane again that they were kept out of: whoever kept them out may be gone.
+const KEYS_KEPT_OUT_FOR: Duration = Duration::from_secs(15);
 
 /// Handle to a komrade session running as a tmux session.
 pub struct TmuxPty<C: Context> {
@@ -253,17 +256,35 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
         if !self.is_ready(pane)? {
             bail!(TypeError::NotReady);
         }
-        self.client()
-            .send_keys()
-            .target(&pane.id)
-            .literal()
-            .key(&as_one_argument(line))
+        let client = self.client();
+        let keys_in = client.select_pane(PaneInput::On).target(&pane.id);
+        let text = client.send_keys().target(&pane.id).literal();
+        let enter = client.send_keys().target(&pane.id).key("Enter");
+        Then(keys_in, Then(text.key(&as_one_argument(line)), enter))
             .execute()
             .map_err(not_typed)?;
+        Ok(())
+    }
+
+    fn keep_keys_out(&self) -> exn::Result<(), TypeError> {
+        let pane = &self.pane()?.id;
+        let client = self.client();
+        // The pane may be gone by then, which is no error to show me.
+        let when_forgotten =
+            format!("if-shell -F -t {pane} '##{{pane_input_off}}' 'select-pane -e -t {pane}'");
+        Then(
+            client.select_pane(PaneInput::Off).target(pane),
+            client.run_later(KEYS_KEPT_OUT_FOR, &when_forgotten),
+        )
+        .execute()
+        .map_err(not_typed)?;
+        Ok(())
+    }
+
+    fn let_keys_in(&self) -> exn::Result<(), TypeError> {
         self.client()
-            .send_keys()
-            .target(&pane.id)
-            .key("Enter")
+            .select_pane(PaneInput::On)
+            .target(&self.pane()?.id)
             .execute()
             .map_err(not_typed)?;
         Ok(())
@@ -522,8 +543,12 @@ mod tests {
                 vec![
                     vec!["display-message", "-p", "-t", "=fix-login:", format],
                     vec!["display-message", "-p", "-t", "%3", "#{pane_in_mode}"],
-                    vec!["send-keys", "-l", "-t", "%3", "--", sent],
-                    vec!["send-keys", "-t", "%3", "Enter"],
+                    [
+                        &["select-pane", "-e", "-t", "%3", ";"][..],
+                        &["send-keys", "-l", "-t", "%3", "--", sent, ";"],
+                        &["send-keys", "-t", "%3", "Enter"],
+                    ]
+                    .concat(),
                 ]
             );
         }
@@ -543,8 +568,28 @@ mod tests {
         shell.reads_each_key();
         pty.type_line("npm run dev").unwrap();
         let calls = pty.ctx.backend().all_args();
-        assert_eq!(calls.len(), 4);
-        assert_eq!(calls[2][..4], ["send-keys", "-l", "-t", "%3"]);
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[2][..4], ["select-pane", "-e", "-t", "%3"]);
+    }
+
+    #[test]
+    fn keys_are_kept_out_of_its_pane_until_it_is_let_go_of_or_forgotten() {
+        let shell = TestTty::new();
+        let pty = pty_saying(&shell, &["", ""]);
+
+        pty.keep_keys_out().unwrap();
+        pty.let_keys_in().unwrap();
+
+        let later = "if-shell -F -t %3 '##{pane_input_off}' 'select-pane -e -t %3'";
+        let off = ["select-pane", "-d", "-t", "%3", ";"];
+        let forgotten = ["run-shell", "-b", "-C", "-d", "15", later];
+        assert_eq!(
+            pty.ctx.backend().all_args()[1..],
+            [
+                [&off[..], &forgotten].concat(),
+                vec!["select-pane", "-e", "-t", "%3"],
+            ]
+        );
     }
 
     #[test]
@@ -558,8 +603,8 @@ mod tests {
         pty.type_line("npm run dev").unwrap();
 
         let calls = pty.ctx.backend().all_args();
-        let sent = calls.iter().filter(|call| call[0] == "send-keys");
-        assert_eq!(sent.count(), 2, "the line, and Enter");
+        let sent = calls.iter().filter(|call| call[0] == "select-pane");
+        assert_eq!(sent.count(), 1);
     }
 
     #[test]
@@ -603,8 +648,8 @@ mod tests {
         pty.type_line("npm run dev").unwrap();
 
         let calls = pty.ctx.backend().all_args();
-        let sent = calls.iter().filter(|call| call[0] == "send-keys");
-        assert_eq!(sent.count(), 2, "the line, and Enter");
+        let sent = calls.iter().filter(|call| call[0] == "select-pane");
+        assert_eq!(sent.count(), 1);
     }
 
     #[test]

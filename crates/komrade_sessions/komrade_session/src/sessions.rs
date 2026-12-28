@@ -428,8 +428,6 @@ pub enum OpenSessionError {
         name: TerminalName,
         how: Show,
         reason: String,
-        /// What came of it before: it runs.
-        opened: Box<Opened>,
     },
 }
 
@@ -1763,12 +1761,11 @@ impl About {
     fn failed(self, ticket: Ticket, step: &Step, reason: String) -> Vec<Output> {
         let answer = |answer| Output::Answer { ticket, answer };
         match (self, step) {
-            (About::Open { opened }, Step::Show(name, how)) => {
+            (About::Open { .. }, Step::Show(name, how)) => {
                 vec![answer(Answer::Opened(Err(OpenSessionError::NotShown {
                     name: name.clone(),
                     how: how.clone(),
                     reason,
-                    opened: Box::new(opened),
                 })))]
             }
             (About::OpenTerminal { name }, _) => {

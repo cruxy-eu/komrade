@@ -39,6 +39,10 @@ mod rename_window;
 pub use rename_window::RenameWindow;
 mod respawn_pane;
 pub use respawn_pane::RespawnPane;
+mod run_later;
+pub use run_later::RunLater;
+mod select_pane;
+pub use select_pane::{PaneInput, SelectPane};
 mod select_window;
 pub use select_window::SelectWindow;
 mod send_keys;
@@ -51,6 +55,8 @@ mod split_window;
 pub use split_window::{SplitWindow, SplitWindowOutput};
 mod switch_client;
 pub use switch_client::SwitchClient;
+mod then;
+pub use then::Then;
 
 pub mod test_helpers;
 
@@ -74,6 +80,19 @@ pub trait CmdBuilder: Sized {
 pub trait Execute {
     type Output;
     fn execute(&self) -> Result<Self::Output, TmuxError>;
+}
+
+/// Waits for a command that says nothing but why it failed.
+fn succeeded(mut process: CmdProcess) -> Result<(), TmuxError> {
+    if let Some(mut child) = process.child {
+        let status = child.wait()?;
+        if !status.success() {
+            let mut err = String::new();
+            process.stderr.read_to_string(&mut err)?;
+            return Err(TmuxError::CommandError(err));
+        }
+    }
+    Ok(())
 }
 
 pub trait HasBackend {

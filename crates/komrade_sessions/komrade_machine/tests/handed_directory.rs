@@ -68,7 +68,11 @@ async fn a_line_is_typed_once_when_the_shell_reads_and_a_failure_ends_nothing() 
         name: session.pty(),
         line: line.to_owned(),
     };
-    assert_eq!(typed(), [once]);
+    assert_eq!(typed(), std::slice::from_ref(&once));
+    let name = session.pty();
+    let out = MockPtyCall::KeepKeysOut { name: name.clone() };
+    let calls = pty.calls();
+    assert_eq!(calls[calls.len() - 2..], [out, once], "no key is before it");
 
     pty.is_not_ready(usize::MAX);
     let began = tokio::time::Instant::now();
@@ -76,6 +80,7 @@ async fn a_line_is_typed_once_when_the_shell_reads_and_a_failure_ends_nothing() 
     let waited = began.elapsed();
     let ten = std::time::Duration::from_secs(10);
     assert!(waited >= ten && waited < ten * 11 / 10, "{waited:?}");
+    assert_eq!(pty.calls().last(), Some(&MockPtyCall::LetKeysIn { name }));
     let reason = never.unwrap_err().to_string();
     assert!(reason.contains("does not read"), "{reason}");
     assert_eq!(typed().len(), 1);
