@@ -648,8 +648,8 @@ Delivers:
 - "Move the tab right" in the menu of a session.
 - The [layout](domains/hq.md#aggregates) of each workspace, kept by the app: its panes, and which tabs are open.
 
-Built so far: the panes themselves, with `⌘D`, the keys of the arrows, the menu, and how they fold.
-Still to come: dragging a tab, dragging the line between two panes, and the layout that is kept.
+Built so far: the panes themselves, with `⌘D`, the keys of the arrows, the menu, how they fold, and dragging a tab and the line between two panes.
+Still to come: the layout that is kept.
 
 Needs of the daemon: nothing more than A7.
 Depends on: A7.

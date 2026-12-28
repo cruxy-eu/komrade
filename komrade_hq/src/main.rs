@@ -108,6 +108,12 @@ mod mac {
         #[arg(long, value_name = "FROM..TO", requires = "screenshot", value_parser = selection)]
         select: Option<(komrade_hq_change::CodePoint, komrade_hq_change::CodePoint)>,
 
+        /// Hold the mouse down at one point of the window and move it to another, after the keys, and draw the window
+        /// before it is let go: `600x20..1200x450`
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "FROM..TO", requires = "screenshot", value_parser = drag)]
+        drag: Option<komrade_hq::Drag>,
+
         /// The keys to press before the window is drawn, as gpui writes them: `j`, `/`, `escape`
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "KEY", num_args = 1.., requires = "screenshot", value_parser = key)]
@@ -213,6 +219,14 @@ mod mac {
         };
         let (from, to) = points.split_once("..").ok_or_else(no_selection)?;
         Ok((point(from)?, point(to)?))
+    }
+
+    #[cfg(feature = "screenshot")]
+    fn drag(written: &str) -> Result<komrade_hq::Drag, String> {
+        let (from, to) = written
+            .split_once("..")
+            .ok_or_else(|| format!("`{written}` is no drag, as `600x20..1200x450` is"))?;
+        Ok((size(from)?, size(to)?))
     }
 
     #[cfg(feature = "screenshot")]
@@ -322,7 +336,9 @@ mod mac {
                 .into_iter()
                 .chain(selected)
                 .collect();
-            return match komrade_hq::draw(source, args.size, commands, args.keys, then, into) {
+            return match komrade_hq::draw(
+                source, args.size, commands, args.keys, then, args.drag, into,
+            ) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("komrade_hq: {error:?}");

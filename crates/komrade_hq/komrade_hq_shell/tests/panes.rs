@@ -1,8 +1,9 @@
 //! The panes of the main area: splitting it, moving tabs from pane to pane, and what is in sight of them.
 
 use komrade_hq_shell::{
-    Focus, MenuAt, OpenWorkspace, PaneId, PanePlace, Room, RowId, SessionName, Shell, ShellCommand,
-    ShellEffect, ShellInput, ShellStart, Tab, TabCommand, TabsEvent, Timestamp, WorkspaceKind,
+    Direction, DragCommand, Focus, LandsAt, MenuAt, OpenWorkspace, PaneId, PanePlace, Pointer,
+    Room, RowId, SessionName, Shell, ShellCommand, ShellEffect, ShellInput, ShellStart, Tab,
+    TabCommand, TabPlace, TabsEvent, Timestamp, WorkspaceKind,
 };
 use komrade_kernel::SessionId;
 
@@ -123,7 +124,8 @@ fn a_tab_that_i_move_makes_a_pane_and_comes_back_when_it_goes_the_other_way() {
         height: 801,
     };
     assert_eq!(places(&shell), [place(0, 450), place(451, 450)]);
-    assert_eq!(shell.tabs().lines, [place(450, 1)]);
+    let lines: Vec<PanePlace> = shell.tabs().lines.iter().map(|it| it.place).collect();
+    assert_eq!(lines, [place(450, 1)]);
 
     // It is the only one of its pane, which would only be made again.
     assert_eq!(press(&mut shell, "cmd-shift-down"), []);
@@ -287,6 +289,317 @@ fn every_pane_is_as_large_as_it_has_to_be_where_two_halves_would_not_be() {
     );
     let widths: Vec<u32> = places(&shell).iter().map(|it| it.width).collect();
     assert_eq!(widths, [320, 320, 358]);
+}
+
+fn drag(shell: &mut Shell, command: DragCommand) -> Vec<TabsEvent> {
+    run(shell, ShellCommand::Drag(command))
+}
+
+/// How wide a tab is drawn here, the first one at the left of its pane.
+const TAB: u32 = 100;
+
+/// Holds `tab` at `(x, y)`, over tabs of [`TAB`] each.
+fn hold(shell: &mut Shell, tab: Tab, (x, y): (i32, i32)) -> Option<LandsAt> {
+    let shown = shell.tabs();
+    let tabs = shown.panes.iter().flat_map(|pane| {
+        let lefts = (pane.place.left..).step_by(TAB as usize);
+        let tabs = pane.tabs.iter().zip(lefts);
+        tabs.map(|(shown, left)| TabPlace {
+            tab: shown.tab.clone(),
+            left,
+            width: TAB,
+        })
+    });
+    let tabs = tabs.collect();
+    let row = RowId::new("one");
+    let at = Pointer { x, y };
+    let command = DragCommand::Tab { row, tab, at, tabs };
+    assert_eq!(drag(shell, command), []);
+    shell.tabs().dragged.expect("it is held").lands_at
+}
+
+/// Drags `tab` to `(x, y)`, and lets go of it there.
+fn drop_at(shell: &mut Shell, tab: &str, at: (i32, i32)) -> Vec<TabsEvent> {
+    hold(shell, session(tab), at);
+    let events = drag(shell, DragCommand::Drop);
+    assert_eq!(shell.tabs().dragged, None);
+    events
+}
+
+fn line_at(left: u32) -> Option<LandsAt> {
+    Some(LandsAt::Line(PanePlace {
+        left,
+        top: 9,
+        width: 2,
+        height: 28,
+    }))
+}
+
+fn room_at(left: u32, top: u32, width: u32, height: u32) -> Option<LandsAt> {
+    Some(LandsAt::Room(PanePlace {
+        left,
+        top,
+        width,
+        height,
+    }))
+}
+
+#[test]
+fn a_tab_lands_before_the_one_whose_first_half_the_mouse_is_on() {
+    let mut shell = with(&["a", "b", "c"]);
+    assert_eq!(hold(&mut shell, session("c"), (40, 20)), line_at(0));
+    assert_eq!(hold(&mut shell, session("c"), (60, 20)), line_at(98));
+    assert_eq!(panes(&shell), "*[a] b c", "it is held still");
+
+    drag(&mut shell, DragCommand::Drop);
+    assert_eq!(panes(&shell), "*a [c] b");
+    assert_eq!(shell.focus(), Focus::Session, "it has the keys");
+    drop_at(&mut shell, "a", (800, 20));
+    assert_eq!(panes(&shell), "*c b [a]");
+
+    // On both sides of its own place it stays, and so does the one in front.
+    for x in [120, 240] {
+        assert_eq!(hold(&mut shell, session("b"), (x, 20)), None);
+        assert_eq!(drag(&mut shell, DragCommand::Drop), []);
+        assert_eq!(panes(&shell), "*c b [a]");
+    }
+}
+
+#[test]
+fn a_tab_lands_in_the_row_of_another_pane_or_after_its_tabs() {
+    let mut shell = with(&["a", "b", "c", "d"]);
+    press(&mut shell, "cmd-shift-right");
+    assert_eq!(panes(&shell), "[b] c d | *[a]");
+
+    assert_eq!(hold(&mut shell, session("c"), (460, 20)), line_at(449));
+    drag(&mut shell, DragCommand::Drop);
+    assert_eq!(panes(&shell), "[b] d | *[c] a");
+
+    // The middle of a pane, under its row.
+    let body = room_at(451, 46, 450, 755);
+    assert_eq!(hold(&mut shell, session("d"), (670, 400)), body);
+    drag(&mut shell, DragCommand::Drop);
+    assert_eq!(panes(&shell), "[b] | *c a [d]");
+    assert_eq!(hold(&mut shell, session("a"), (670, 400)), None, "its own");
+
+    // The last one takes its pane with it.
+    drop_at(&mut shell, "b", (670, 400));
+    assert_eq!(panes(&shell), "*c a d [b]");
+}
+
+#[test]
+fn a_tab_lands_in_a_new_pane_at_the_edge_that_the_mouse_is_nearest_to() {
+    for (at, room, after) in [
+        ((50, 400), room_at(0, 0, 450, 801), "*[b] | [a] c"),
+        ((850, 400), room_at(451, 0, 450, 801), "[a] c | *[b]"),
+        ((450, 60), room_at(0, 0, 901, 400), "*[b] | [a] c"),
+        ((450, 790), room_at(0, 401, 901, 400), "[a] c | *[b]"),
+    ] {
+        let mut shell = with(&["a", "b", "c"]);
+        assert_eq!(hold(&mut shell, session("b"), at), room, "{at:?}");
+        drag(&mut shell, DragCommand::Drop);
+        assert_eq!(panes(&shell), after, "{at:?}");
+    }
+
+    let mut shell = with(&["a"]);
+    assert_eq!(hold(&mut shell, session("a"), (50, 400)), None, "alone");
+    assert_eq!(hold(&mut shell, session("a"), (50, -5)), None, "outside");
+}
+
+#[test]
+fn an_edge_at_which_no_pane_fits_offers_none() {
+    let mut shell = with(&["a", "b", "c"]);
+    press(&mut shell, "cmd-shift-right");
+    assert_eq!(panes(&shell), "[b] c | *[a]");
+
+    // Each pane is 450 wide, so another one fits over it or under it alone.
+    let in_it = room_at(451, 46, 450, 755);
+    assert_eq!(hold(&mut shell, session("c"), (460, 400)), in_it);
+    let under_it = room_at(451, 401, 450, 400);
+    assert_eq!(hold(&mut shell, session("c"), (670, 770)), under_it);
+}
+
+#[test]
+fn at_an_edge_of_the_main_area_a_tab_lands_beside_all_the_panes() {
+    let mut shell = with(&["a", "b", "c"]);
+    press(&mut shell, "cmd-shift-right");
+    let under_all = room_at(0, 401, 901, 400);
+    assert_eq!(hold(&mut shell, session("c"), (200, 790)), under_all);
+    drag(&mut shell, DragCommand::Drop);
+    assert_eq!(panes(&shell), "[b] | [a] | *[c]");
+    let last = places(&shell)[2];
+    assert_eq!((last.left, last.width, last.height), (0, 901, 400));
+
+    // Three next to each other do not fit.
+    assert_eq!(
+        hold(&mut shell, session("c"), (5, 200)),
+        room_at(0, 46, 450, 354)
+    );
+}
+
+#[test]
+fn a_tab_that_i_let_go_of_stays_and_one_that_is_gone_lands_nowhere() {
+    let mut shell = with(&["a", "b"]);
+    hold(&mut shell, session("b"), (850, 400));
+    assert_eq!(drag(&mut shell, DragCommand::LetGo), []);
+    assert_eq!(drag(&mut shell, DragCommand::Drop), []);
+    assert_eq!(panes(&shell), "*[a] b");
+
+    hold(&mut shell, session("b"), (850, 400));
+    open(&mut shell, &["a"]);
+    assert_eq!(shell.tabs().dragged, None);
+    assert_eq!(drag(&mut shell, DragCommand::Drop), []);
+    assert_eq!(panes(&shell), "*[a]");
+}
+
+#[test]
+fn the_changes_that_i_hold_are_those_of_the_workspace_i_took_them_from() {
+    let mut shell = with(&["a"]);
+    press(&mut shell, "cmd-shift-d");
+    let hold = |shell: &mut Shell| {
+        let row = RowId::new("one");
+        let (tab, at, tabs) = (Tab::Changes, Pointer { x: 850, y: 400 }, Vec::new());
+        assert_eq!(drag(shell, DragCommand::Tab { row, tab, at, tabs }), []);
+        shell.tabs().dragged.is_some()
+    };
+    assert!(hold(&mut shell));
+
+    let open = Some(OpenWorkspace {
+        row: RowId::new("two"),
+        ..workspace(&["b"])
+    });
+    let sessions_at = [("a", "one"), ("b", "two")];
+    let sessions_at = sessions_at.map(|(id, row)| (SessionId::from(id), RowId::new(row)));
+    let sessions_at = sessions_at.into_iter().collect();
+    shell.handle(ShellInput::Opened { open, sessions_at }, now());
+    press(&mut shell, "cmd-shift-d");
+    assert_eq!(panes(&shell), "*b [Changes]");
+    assert!(!hold(&mut shell));
+    assert_eq!(drag(&mut shell, DragCommand::Drop), []);
+    assert_eq!(panes(&shell), "*b [Changes]");
+}
+
+#[test]
+fn a_pane_that_would_stand_where_it_stands_lands_nowhere() {
+    let mut shell = with(&["a", "b", "c"]);
+    let height = 1601;
+    told(&mut shell, ShellInput::Resized(Room { height, ..ROOM }));
+    press(&mut shell, "cmd-shift-down");
+    drop_at(&mut shell, "b", (450, 60));
+    assert_eq!(panes(&shell), "*[b] | [c] | [a]");
+    let line = shell.tabs().lines[0].id;
+    let at = Pointer { x: 0, y: 380 };
+    drag(&mut shell, DragCommand::Line { line, at });
+    let before = places(&shell);
+
+    let above = |place: &PanePlace| (450, place.top as i32 + 60);
+    let under = |place: &PanePlace| (450, (place.top + place.height) as i32 - 30);
+    for (tab, at) in [
+        ("b", above(&before[1])),
+        ("c", under(&before[0])),
+        ("c", above(&before[2])),
+        ("a", under(&before[1])),
+        ("a", (450, 1595)),
+    ] {
+        assert_eq!(hold(&mut shell, session(tab), at), None, "{tab} at {at:?}");
+        assert_eq!(drag(&mut shell, DragCommand::Drop), []);
+        assert_eq!(places(&shell), before);
+    }
+    assert_ne!(hold(&mut shell, session("a"), above(&before[0])), None);
+}
+
+#[test]
+fn a_tab_that_i_drag_is_opened_and_the_one_it_leaves_behind_is_not() {
+    let mut shell = with(&["a", "b"]);
+    let in_sight = |tabs: Vec<Tab>, at: &str, opened: Vec<Tab>| TabsEvent::InSight {
+        row: Some(RowId::new("one")),
+        tabs,
+        at: Some(session(at)),
+        opened,
+    };
+    let drops = drop_at(&mut shell, "a", (850, 400));
+    let both = vec![session("b"), session("a")];
+    assert_eq!(drops, [in_sight(both, "a", Vec::new())]);
+
+    let mut shell = with(&["a", "b"]);
+    let drops = drop_at(&mut shell, "b", (850, 400));
+    let both = vec![session("a"), session("b")];
+    assert_eq!(drops, [in_sight(both, "b", vec![session("b")])]);
+}
+
+#[test]
+fn folded_panes_take_a_tab_in_their_row_alone() {
+    let mut shell = with(&["a", "b", "c"]);
+    press(&mut shell, "cmd-shift-right");
+    told(&mut shell, ShellInput::Resized(Room { width: 640, ..ROOM }));
+    assert_eq!(panes(&shell), "*b c [a]");
+    assert_eq!(hold(&mut shell, session("b"), (600, 400)), None);
+
+    // Before a, where it is: that it would be in the pane of a then is not to be seen.
+    assert_eq!(hold(&mut shell, session("c"), (210, 20)), None);
+    assert_eq!(drag(&mut shell, DragCommand::Drop), []);
+    told(&mut shell, ShellInput::Resized(ROOM));
+    assert_eq!(panes(&shell), "[b] c | *[a]");
+    told(&mut shell, ShellInput::Resized(Room { width: 640, ..ROOM }));
+
+    drop_at(&mut shell, "b", (600, 20));
+    assert_eq!(panes(&shell), "*c a [b]");
+    told(&mut shell, ShellInput::Resized(ROOM));
+    assert_eq!(panes(&shell), "[c] | *a [b]");
+}
+
+#[test]
+fn a_line_goes_with_the_mouse_as_far_as_the_panes_allow_and_its_share_stays() {
+    let mut shell = with(&["a", "b", "c"]);
+    press(&mut shell, "cmd-shift-right");
+    let drag_to = |shell: &mut Shell, x: i32| {
+        let line = shell.tabs().lines[0].id;
+        let at = Pointer { x, y: 100 };
+        assert_eq!(drag(shell, DragCommand::Line { line, at }), []);
+    };
+    let widths = |shell: &Shell| -> Vec<u32> {
+        let places = places(shell).into_iter();
+        places.map(|it| it.width).collect()
+    };
+    drag_to(&mut shell, 400);
+    assert_eq!(widths(&shell), [400, 500]);
+    assert_eq!(shell.tabs().lines[0].place.left, 400);
+    drag_to(&mut shell, -50);
+    assert_eq!(widths(&shell), [320, 580]);
+    drag_to(&mut shell, 5000);
+    assert_eq!(widths(&shell), [580, 320]);
+
+    drag_to(&mut shell, 360);
+    let wide = |width| ShellInput::Resized(Room { width, ..ROOM });
+    told(&mut shell, wide(1801));
+    assert_eq!(widths(&shell), [720, 1080]);
+    told(&mut shell, wide(700));
+    assert_eq!(widths(&shell), [320, 379]);
+    told(&mut shell, wide(901));
+    assert_eq!(widths(&shell), [360, 540], "it comes back");
+
+    let line = shell.tabs().lines[0].id;
+    drag(&mut shell, DragCommand::Halve(line));
+    assert_eq!(widths(&shell), [450, 450]);
+}
+
+#[test]
+fn the_line_that_i_drag_is_the_one_that_moves() {
+    let mut shell = with(&["a", "b", "c"]);
+    press(&mut shell, "cmd-shift-right");
+    let go = TabCommand::GoTo(session("b"));
+    run(&mut shell, ShellCommand::Tabs(go));
+    press(&mut shell, "cmd-shift-down");
+    assert_eq!(panes(&shell), "[c] | *[b] | [a]");
+    let lines: Vec<Direction> = shell.tabs().lines.iter().map(|it| it.direction).collect();
+    assert_eq!(lines, [Direction::Down, Direction::Across]);
+
+    let line = shell.tabs().lines[0].id;
+    let at = Pointer { x: 0, y: 300 };
+    drag(&mut shell, DragCommand::Line { line, at });
+    let sizes = places(&shell).into_iter().map(|it| (it.width, it.height));
+    let sizes: Vec<(u32, u32)> = sizes.collect();
+    assert_eq!(sizes, [(450, 300), (450, 500), (450, 801)]);
 }
 
 /// Asks for a plain shell beside me, and returns what is to be started.

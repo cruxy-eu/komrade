@@ -13,8 +13,8 @@ use crate::new_tab;
 use crate::palette::{Done, Offer, Page, Palette, PaletteCommand, PaletteView, Symbol, Then};
 use crate::panes::{PaneId, Room, Way};
 use crate::tabs::{
-    AllTabs, Failure, KeysGo, OpenWorkspace, SessionName, ShellStart, Tab, TabCommand, TabsEvent,
-    TabsView,
+    AllTabs, DragCommand, Failure, KeysGo, OpenWorkspace, SessionName, ShellStart, Tab, TabCommand,
+    TabsEvent, TabsView,
 };
 use crate::toasts::{ShownToast, Toast, ToastCommand, ToastId, ToastSubject, Toasts};
 use crate::words;
@@ -116,6 +116,8 @@ pub enum Area {
 pub enum ShellCommand {
     /// Do something with the tabs of the main area.
     Tabs(TabCommand),
+    /// Drag a tab, or the line between two panes.
+    Drag(DragCommand),
     /// Ask review to ask its forges now, as when the window comes to the front.
     Refresh,
     /// Open the palette on this page, or close it when it is open on it.
@@ -647,6 +649,10 @@ impl Shell {
                     return Vec::new();
                 }
                 let done = self.tabs.run(command);
+                self.tell(done)
+            }
+            ShellInput::Command(ShellCommand::Drag(command)) => {
+                let done = self.tabs.drag(command);
                 self.tell(done)
             }
             ShellInput::Opened { open, sessions_at } => {

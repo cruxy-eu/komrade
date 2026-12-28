@@ -3,18 +3,24 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Div, FontWeight, MouseButton, MouseDownEvent, SharedString, Stateful, div,
+    AnyElement, Div, FontWeight, MouseButton, MouseDownEvent, SharedString, Stateful, canvas, div,
     prelude::*, px,
 };
 use gpui_component::tooltip::Tooltip;
-use komrade_hq_shell::{Area, MenuAt, PaneView, ShellCommand, Tab, TabCommand, TabView, TabsView};
+use komrade_hq_shell::{
+    Area, MenuAt, PaneView, ShellCommand, TABS_HEIGHT, Tab, TabCommand, TabView, TabsView,
+};
 use komrade_hq_theme::bits::{HEAD_HEIGHT, icon_button, once};
 use komrade_hq_theme::{Icon, Theme};
 use komrade_kernel::SessionId;
 
+use super::drag::Hand;
 use super::factories::OnShell;
 
 const WIDEST_TAB: f32 = 220.;
+
+/// The state places the panes under a row of this height.
+const _: () = assert!(HEAD_HEIGHT == TABS_HEIGHT as f32);
 
 /// How many characters a short name has at most: that of an agent, of a shell and of Changes.
 const SHORT_NAME: usize = 8;
@@ -46,6 +52,7 @@ pub(crate) fn tabs(
     pane: &PaneView<'_>,
     keys_in: Area,
     beside: Beside,
+    hand: &Rc<Hand>,
     theme: &Theme,
     run: &OnShell,
 ) -> Div {
@@ -55,6 +62,7 @@ pub(crate) fn tabs(
         false => theme.line,
     };
     let tabs = pane.tabs.iter().enumerate();
+    let dragged = view.dragged.map(|it| it.tab);
     let id = pane.id;
     div()
         .relative()
@@ -73,7 +81,10 @@ pub(crate) fn tabs(
             row.child(second.bg(underline))
         })
         .children(beside.before)
-        .children(tabs.map(|(at, shown)| tab(at + 1, *shown, pane.is_mine, theme, run)))
+        .children(tabs.map(|(at, shown)| {
+            let is_dragged = dragged == Some(shown.tab);
+            tab(at + 1, *shown, pane.is_mine, is_dragged, hand, theme, run)
+        }))
         .children(view.is_of_a_workspace().then(|| {
             let run = Rc::clone(run);
             let button = icon_button("new-tab", Icon::Plus, "New tab  ⌘T", theme)
@@ -118,6 +129,8 @@ fn tab(
     place: usize,
     shown: TabView<'_>,
     is_in_my_pane: bool,
+    is_dragged: bool,
+    hand: &Rc<Hand>,
     theme: &Theme,
     run: &OnShell,
 ) -> Stateful<Div> {
@@ -178,11 +191,19 @@ fn tab(
                 .group_hover(group.clone(), |cross| cross.visible()),
         })
         .tooltip(|window, cx| Tooltip::new("Close the tab  ⌘W").build(window, cx))
+        // The tab is not dragged by it.
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
             close(window, cx);
         })
         .child(Icon::Cross.in_colour(theme.muted).size(px(13.)));
+    let (grabbed, drawn, clicked) = (Rc::clone(hand), Rc::clone(hand), Rc::clone(hand));
+    let (grabs, is) = (tab.clone(), tab.clone());
+    let place_of_it = canvas(
+        move |bounds, _, _| drawn.tab_is_at(is, bounds),
+        |_, (), _, _| {},
+    );
     let mut shown = div().id(("tab", place));
     // In a narrow pane the long names give all the room that is missing, and a short one is cut only when they have no
     // more to give.
@@ -207,7 +228,17 @@ fn tab(
         .when(is_in_my_pane && place <= TABS_WITH_A_KEY, |it| {
             it.tooltip(move |window, cx| Tooltip::new(format!("⌘{place}")).build(window, cx))
         })
-        .on_click(move |_, window, cx| go(window, cx))
+        .when(is_dragged, |it| it.opacity(0.35))
+        .on_mouse_down(MouseButton::Left, move |press, window, _| {
+            if !window.default_prevented() {
+                grabbed.grab_the_tab(grabs.clone(), press.position);
+            }
+        })
+        .on_click(move |_, window, cx| {
+            if !clicked.has_dragged() {
+                go(window, cx);
+            }
+        })
         .when_some(menu, |it, menu| {
             it.on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 // The keys stay where they are until the state moves them.
@@ -216,6 +247,7 @@ fn tab(
                 menu(event, window, cx);
             })
         })
+        .child(place_of_it.absolute().inset_0())
         .child(
             div()
                 .size(px(18.))

@@ -70,7 +70,10 @@ pub use order::{by_number, by_path};
 pub use palette::{
     Mark, Offer, PALETTE_KEYS, Page, Palette, PaletteCommand, PaletteView, Symbol, Then,
 };
-pub use panes::{PaneId, PanePlace, Room, Way};
+pub use panes::{
+    Direction, LandsAt, LineId, LineView, PaneId, PanePlace, Pointer, Room, TABS_HEIGHT, TabPlace,
+    Way,
+};
 pub use shell::{
     Area, COMMANDS, Connection, NEXT_KEY_WITHIN, Over, PANES_BY_ARROW, Panel, REFRESH_SHOWN_FOR,
     REFRESH_WITHOUT_FORGE_SHOWN_FOR, RESTS_AFTER, Refreshing, Refusal, Screen, SelectedBy, Shell,
@@ -78,8 +81,8 @@ pub use shell::{
     UnreadCounts,
 };
 pub use tabs::{
-    Failure, OpenWorkspace, PaneView, SessionName, ShellStart, StartId, Tab, TabCommand, TabView,
-    TabsEvent, TabsView, WorkspaceKind,
+    DragCommand, DraggedTab, Failure, OpenWorkspace, PaneView, SessionName, ShellStart, StartId,
+    Tab, TabCommand, TabView, TabsEvent, TabsView, WorkspaceKind,
 };
 pub use toasts::{
     CopyButton, ShownToast, TOASTS_IN_SIGHT, Toast, ToastCommand, ToastId, ToastSubject, ToastTone,
