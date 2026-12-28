@@ -1850,20 +1850,23 @@ pub(crate) mod tests {
         served.adopt_by_hand().await;
         let id = komrade_session::SessionId::from("a1b2c3d4");
         let (agent, another) = (100, 200);
-        let report = ReportAgent {
+        let report = |order, event| ReportAgent {
             session: id.clone(),
             cli: AgentCli::Claude,
             run: "run-1".to_owned(),
             process: Some(agent),
             at: nine(),
-            order: 1,
+            order,
             conversation: None,
-            event: AgentEvent::Became {
-                status: AgentState::Working,
-                who: Speaker::Agent,
-            },
+            event,
         };
-        served.sessions.report_agent(report).await.unwrap().unwrap();
+        let works = AgentEvent::Became {
+            status: AgentState::Working,
+            who: Speaker::Agent,
+        };
+        for report in [report(1, AgentEvent::Started), report(2, works)] {
+            served.sessions.report_agent(report).await.unwrap().unwrap();
+        }
         let token = served.sessions.take_session_token(id.clone()).await;
         let address = token.unwrap().unwrap().address;
         let mail = served.mounted.mail.get().unwrap();
