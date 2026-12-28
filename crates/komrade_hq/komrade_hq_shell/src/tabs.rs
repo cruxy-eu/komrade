@@ -116,8 +116,8 @@ pub enum TabsEvent {
         tabs: Vec<Tab>,
         /// The one in front in the pane I am in.
         at: Option<Tab>,
-        /// Those that I opened: I went to it, or it came in sight by what I did, and not with its workspace, because the
-        /// one before it is gone, or because the window got larger.
+        /// Those that I opened: I went to it, or closed the one before it. One that came in sight with its workspace,
+        /// because I moved the one before it, because that is gone, or because the window got larger is not.
         opened: Vec<Tab>,
     },
     /// The tab of this session was closed, or no workspace has the session any more.
@@ -525,6 +525,14 @@ impl AllTabs {
         if starts && !self.can_start_a_shell() {
             return (Vec::new(), KeysGo::Nowhere);
         }
+        let has_no_pane_there = self.shown().is_some_and(|(_, panes)| match command {
+            TabCommand::Go(way) => panes.neighbour(way, self.room).is_none(),
+            TabCommand::Move(way) => !panes.can_move(way, self.room),
+            _ => false,
+        });
+        if has_no_pane_there {
+            return (Vec::new(), KeysGo::Nowhere);
+        }
         self.stay_here();
         let before = self.in_sight();
         let mut events = Vec::new();
@@ -572,7 +580,8 @@ impl AllTabs {
             TabCommand::Move(way) => {
                 tabs.move_the_front(way, room, new);
                 self.last_pane = new;
-                self.say_what_is_in_sight(before, SelectedBy::Me, &mut events);
+                // I am at the tab that I moved, and did not go to the one that was behind it.
+                self.say_what_is_in_sight(before, SelectedBy::Itself, &mut events);
                 return (events, KeysGo::Nowhere);
             }
             TabCommand::GoToSession => first_session.map(Tab::Session),

@@ -466,7 +466,8 @@ pub struct TerminalState {
     terminals: BTreeMap<SessionId, Terminal>,
     /// How many attaches there were: the name of the last one.
     attaches: u64,
-    /// How many cells there is room for in the pane of each session, once the window said so.
+    /// How many cells there is room for in the pane of each session, once the window drew it there. One that left the
+    /// sight has none: it may come back in another pane, or in the same one in another size.
     rooms: BTreeMap<SessionId, Size>,
     attention: Attention,
     keys: KeysAt,
@@ -638,6 +639,7 @@ impl TerminalState {
             if self.in_sight.contains(&left) {
                 continue;
             }
+            self.rooms.remove(&left);
             events.extend(terminal.let_go_of_the_mouse());
             // One that I only passed was never attached to, and has nothing to keep.
             if terminal.attach.is_none() && terminal.stand == Stand::Connecting {
@@ -687,7 +689,8 @@ impl TerminalState {
         events
     }
 
-    /// Gives each terminal in sight the room of its pane, and has every other one give way.
+    /// Gives each terminal in sight the room of its pane, and has every other one give way, also one whose pane did not
+    /// say yet how large it is: a size that it does not keep would only have its program draw twice.
     fn settle(&mut self) -> Vec<TerminalEvent> {
         let weight = self.weight();
         let Self {
@@ -700,12 +703,10 @@ impl TerminalState {
             .iter_mut()
             .filter_map(|(session, terminal)| {
                 let (told, _) = terminal.told;
-                match in_sight.contains(session) {
-                    true => {
-                        let room = rooms.get(session).copied();
-                        terminal.settle(room.unwrap_or(told), weight)
-                    }
-                    false => terminal.settle(told, SizeWeight::GivesWay),
+                let room = rooms.get(session).filter(|_| in_sight.contains(session));
+                match room {
+                    Some(room) => terminal.settle(*room, weight),
+                    None => terminal.settle(told, SizeWeight::GivesWay),
                 }
             })
             .collect()

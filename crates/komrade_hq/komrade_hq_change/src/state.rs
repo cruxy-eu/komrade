@@ -104,8 +104,8 @@ pub enum ChangeInput {
     /// that is not is read when it comes back, if I am at it or see the whole of it then.
     Window(Attention),
     /// The tab of Changes of the workspace that `row` names came to the front, or another one of it did. Only a change
-    /// whose tab is in front is read: going to that tab myself opens the change I am at, and one that comes there by
-    /// itself has what I selected meanwhile read. An app that never says it has Changes always in sight.
+    /// whose tab is in front is read: going to that tab myself opens the change I am at, and when what was in front of
+    /// it goes by itself nothing is read until I go there. An app that never says it has Changes always in sight.
     Tab {
         row: RowId,
         tab: Attention,
@@ -572,7 +572,13 @@ impl ChangeState {
     }
 
     fn tab_is(&mut self, row: RowId, tab: Attention, by: SelectedBy) {
-        self.tab = Some((row, tab));
+        let was_behind = self.tab.replace((row.clone(), tab)) == Some((row, Attention::Behind));
+        if was_behind && tab == Attention::InFront && by == SelectedBy::Itself {
+            // What was in front of it is gone or moved aside, and I did not go there.
+            self.selected_by = by;
+            self.went_by = by;
+            self.opening.clear();
+        }
         // I went to the tab, so what it shows is what I chose, also when the selection had come there by itself.
         if by == SelectedBy::Me && self.is_in_front() {
             self.selected_by = by;

@@ -112,9 +112,9 @@ fn a_tab_that_i_move_makes_a_pane_and_comes_back_when_it_goes_the_other_way() {
         row: Some(RowId::new("one")),
         tabs: vec![session("b"), session("a")],
         at: Some(session("a")),
-        opened: vec![session("b")],
+        opened: Vec::new(),
     };
-    assert_eq!(events, [b_beside_it]);
+    assert_eq!(events, [b_beside_it], "I did not go to b");
     assert_eq!(shell.focus(), Focus::Session, "the keys go with it");
     let place = |left, width| PanePlace {
         left,
@@ -177,6 +177,40 @@ fn of_several_panes_that_way_the_closest_one_is_next() {
     assert_eq!(panes(&shell), "[c] d | *[a] | [b]", "the upper one");
     press(&mut shell, "alt-cmd-down");
     assert_eq!(panes(&shell), "[c] d | [a] | *[b]");
+}
+
+#[test]
+fn an_arrow_goes_to_the_pane_that_is_next_to_mine_and_skips_none() {
+    let mut shell = with(&["a", "b", "c", "d", "e"]);
+    let room = Room {
+        width: 834,
+        height: 900,
+    };
+    told(&mut shell, ShellInput::Resized(room));
+    // A row of two, one over the whole width, and a row of two.
+    for (id, key) in [
+        ("d", "cmd-shift-down"),
+        ("e", "cmd-shift-down"),
+        ("a", "cmd-shift-up"),
+        ("b", "cmd-shift-up"),
+        ("b", "cmd-shift-right"),
+        ("e", "cmd-shift-right"),
+    ] {
+        let go = TabCommand::GoTo(session(id));
+        run(&mut shell, ShellCommand::Tabs(go));
+        press(&mut shell, key);
+    }
+    assert_eq!(panes(&shell), "[a] | [b] | [c] | [d] | *[e]");
+
+    press(&mut shell, "alt-cmd-up");
+    assert_eq!(panes(&shell), "[a] | [b] | *[c] | [d] | [e]");
+    press(&mut shell, "alt-cmd-up");
+    assert_eq!(panes(&shell), "*[a] | [b] | [c] | [d] | [e]");
+    press(&mut shell, "alt-cmd-right");
+    press(&mut shell, "alt-cmd-down");
+    assert_eq!(panes(&shell), "[a] | [b] | *[c] | [d] | [e]");
+    press(&mut shell, "alt-cmd-down");
+    assert_eq!(panes(&shell), "[a] | [b] | [c] | *[d] | [e]");
 }
 
 #[test]
@@ -284,6 +318,18 @@ fn a_shell_beside_me_comes_in_a_pane_of_its_own_whichever_says_so_first() {
     assert_eq!(panes(&shell), "*[a] c");
     started(&mut shell, start, "c");
     assert_eq!(panes(&shell), "[a] | *[c]");
+}
+
+#[test]
+fn an_arrow_that_leads_nowhere_leaves_the_shell_that_i_wait_for_to_come_beside_me() {
+    for key in ["alt-cmd-right", "cmd-shift-right"] {
+        let mut shell = with(&["a"]);
+        let start = ask_beside(&mut shell);
+        assert_eq!(press(&mut shell, key), [], "there is no pane");
+        open(&mut shell, &["a", "c"]);
+        started(&mut shell, start, "c");
+        assert_eq!(panes(&shell), "[a] | *[c]", "{key}");
+    }
 }
 
 #[test]

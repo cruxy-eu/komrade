@@ -92,9 +92,9 @@ pub fn by_whom_and_into(author: Option<&str>, base: Option<&str>) -> Option<Stri
 /// How the checks of a pull request stand.
 pub fn checks(checks: ChecksMark) -> &'static str {
     match checks {
-        ChecksMark::Passed => "passed",
-        ChecksMark::Running => "running",
-        ChecksMark::Failed => "failed",
+        ChecksMark::Passed => "checks passed",
+        ChecksMark::Running => "checks run",
+        ChecksMark::Failed => "a check failed",
     }
 }
 

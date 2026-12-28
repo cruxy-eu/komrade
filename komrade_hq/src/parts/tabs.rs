@@ -16,6 +16,14 @@ use super::factories::OnShell;
 
 const WIDEST_TAB: f32 = 220.;
 
+/// How many characters a short name has at most: that of an agent, of a shell and of Changes.
+const SHORT_NAME: usize = 8;
+
+/// How much of the room that is missing a tab with a longer name gives, next to one with a short name: all of it, down
+/// to the width at which a few characters are left.
+const LONG_NAMES_GIVE: f32 = 1e9;
+const NARROWEST_LONG_TAB: f32 = 90.;
+
 /// The keys go to the first nine tabs of the pane I am in by their place.
 const TABS_WITH_A_KEY: usize = 9;
 
@@ -176,15 +184,17 @@ fn tab(
         })
         .child(Icon::Cross.in_colour(theme.muted).size(px(13.)));
     let mut shown = div().id(("tab", place));
-    // In a narrow pane a long name is cut before a short one, of which nothing would be left.
-    shown.style().flex_shrink = Some(name.chars().count().pow(2) as f32);
+    // In a narrow pane the long names give all the room that is missing, and a short one is cut only when they have no
+    // more to give.
+    let is_short = name.chars().count() <= SHORT_NAME;
+    shown.style().flex_shrink = Some(if is_short { 1. } else { LONG_NAMES_GIVE });
     shown
         .group(group)
         // A press on it does not move the window.
         .occlude()
         .relative()
         .h(px(30.))
-        .min_w_0()
+        .min_w(px(if is_short { 0. } else { NARROWEST_LONG_TAB }))
         .max_w(px(WIDEST_TAB))
         .flex()
         .items_center()

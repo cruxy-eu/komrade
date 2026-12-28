@@ -307,9 +307,15 @@ fn a_session_that_is_not_shown_stays_attached_and_gives_way_on_its_size() {
 
     // It is there at once when I come back, and nothing attaches to it again.
     let back = window.take(show("claude"));
-    assert_eq!(back.len(), 2);
-    assert!(back.contains(&told(20, 5, SizeWeight::Decides)));
+    let shell_gives_way = TerminalEvent::Resize {
+        attach: shell,
+        size: size(30, 6),
+        weight: SizeWeight::GivesWay,
+    };
+    assert_eq!(back, [shell_gives_way], "its pane may have another size");
     assert_eq!(window.text()[0], "hello you");
+    let drawn = window.take(resized("claude", size(40, 8)));
+    assert_eq!(drawn, [told(40, 8, SizeWeight::Decides)], "one size");
     assert_eq!(window.shown().stand, Stand::Live);
     assert_eq!(rest(&mut window.state), []);
 }

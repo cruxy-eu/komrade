@@ -1943,7 +1943,7 @@ fn a_change_behind_another_tab_is_read_when_i_go_to_its_tab() {
 }
 
 #[test]
-fn a_tab_that_comes_in_front_by_itself_reads_what_i_selected_and_nothing_of_the_workspace_before() {
+fn a_tab_that_comes_in_front_by_itself_reads_nothing_until_i_go_there() {
     let mut change = ChangeState::new();
     said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
     tab_is(&mut change, Attention::Behind, SelectedBy::Itself);
@@ -1957,8 +1957,14 @@ fn a_tab_that_comes_in_front_by_itself_reads_what_i_selected_and_nothing_of_the_
     });
     assert_eq!(read_in(&tabs_of_another), []);
 
-    let back = tab_is(&mut change, Attention::InFront, SelectedBy::Itself);
-    assert_eq!(read_in(&back), [change_in("gizmos")]);
+    tab_is(&mut change, Attention::Behind, SelectedBy::Itself);
+    let revealed = tab_is(&mut change, Attention::InFront, SelectedBy::Itself);
+    assert_eq!(read_in(&revealed), []);
+    let in_sight = command(&mut change, whole_in_sight(&["gizmos"]));
+    assert_eq!(read_in(&in_sight), []);
+
+    let went = tab_is(&mut change, Attention::InFront, SelectedBy::Me);
+    assert_eq!(read_in(&went), [change_in("gizmos")]);
 }
 
 fn whole_in_sight(changes: &[&str]) -> ChangeCommand {

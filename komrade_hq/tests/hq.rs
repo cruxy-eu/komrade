@@ -663,6 +663,7 @@ fn t_goes_into_the_session_and_closing_its_tab_lets_go_of_the_terminal() {
     assert_eq!(hq.focus(), Focus::Commands, "no tab is left");
 
     press(&mut hq, "t");
+    has_room(&mut hq);
     assert_ne!(attached(&mut hq, &session), attach);
 }
 
@@ -1988,6 +1989,31 @@ fn passing_a_workspace_whose_changes_are_in_sight_reads_nothing_until_the_select
     assert!(!reads(&early, &change));
     let rested = hq.handle(Input::TimePassed, back + RESTS_AFTER);
     assert!(reads(&rested, &change));
+}
+
+#[test]
+fn a_session_that_i_move_aside_reads_none_of_the_changes_behind_it_until_i_go_there() {
+    let (mut hq, change, row) = left_with_new_commits(false);
+    // I choose the workspace while its session is in front of Changes.
+    pass(&mut hq, InboxCommand::PreviousWorkspace, morning());
+    press(&mut hq, "t");
+    pass(&mut hq, InboxCommand::NextWorkspace, morning());
+    pass(&mut hq, InboxCommand::SelectRow { row }, morning());
+    press(&mut hq, "t");
+
+    let moves = press(&mut hq, "cmd-shift-right");
+    let shown = hq.view().tabs;
+    let in_front = shown.panes.iter().filter_map(|pane| pane.front());
+    let in_front: Vec<&Tab> = in_front.map(|it| it.tab).collect();
+    assert_eq!(in_front, [&Tab::Changes, &Tab::Session(first_session())]);
+    assert_eq!(hq.focus(), Focus::Session);
+    assert!(!reads(&moves, &change));
+    let changes = vec![change.clone()];
+    let in_sight = Command::Change(ChangeCommand::WholeInSight { changes });
+    let in_sight = hq.handle(Input::Command(in_sight), morning());
+    assert!(!reads(&in_sight, &change), "I am in the session");
+
+    assert!(reads(&press(&mut hq, "alt-cmd-left"), &change));
 }
 
 #[test]

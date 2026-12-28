@@ -1034,6 +1034,9 @@ impl Render for HqWindow {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::sync::Arc;
+
     use gpui::{
         AppContext, Entity, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point,
         size,
@@ -1043,8 +1046,10 @@ mod tests {
     use komrade_hq_shell::{RowId, WARNING_SHOWN_FOR};
     use komrade_hq_start::StartView;
     use komrade_hq_theme::theme;
+    use tokio::sync::Semaphore;
 
     use super::*;
+    use crate::follow::Batch;
 
     /// A window over the fixtures, in memory.
     fn window(cx: &mut TestAppContext) -> (Entity<HqWindow>, VisualTestContext) {
@@ -1367,6 +1372,45 @@ mod tests {
                 "each click goes on: {values:?}"
             );
         }
+    }
+
+    #[gpui::test]
+    fn what_i_do_waits_for_one_batch_of_a_terminal_and_not_for_all_that_came(
+        cx: &mut TestAppContext,
+    ) {
+        const BATCHES: usize = 20;
+        let (effects, _asked) = Effects::held();
+        let (to_the_window, inputs) = futures::channel::mpsc::unbounded();
+        let feed = Feed::Review {
+            socket: "/run/daemon.sock".into(),
+            effects,
+            inputs,
+        };
+        let (_hq, mut cx) = window_over(feed, KeptIn::Nowhere, cx);
+        let waiting = Arc::new(Semaphore::new(BATCHES));
+        for _ in 0..BATCHES {
+            let permit = Arc::clone(&waiting).try_acquire_owned();
+            let batch = Batch {
+                _permit: permit.expect("there is one for each"),
+            };
+            let arrived = Arrived {
+                batch: Some(batch),
+                ..Arrived::now(Input::TimePassed)
+            };
+            to_the_window.unbounded_send(arrived).unwrap();
+        }
+
+        // A key is one more thing for the main thread, which comes after what is there.
+        let taken_in = Rc::new(Cell::new(None));
+        let (at_the_key, seen) = (Arc::clone(&waiting), Rc::clone(&taken_in));
+        cx.update(|_, cx| {
+            cx.spawn(async move |_| seen.set(Some(at_the_key.available_permits())))
+                .detach();
+        });
+        cx.run_until_parked();
+
+        assert!(taken_in.get().is_some_and(|taken| taken <= 1));
+        assert_eq!(waiting.available_permits(), BATCHES, "all came in time");
     }
 
     #[gpui::test]

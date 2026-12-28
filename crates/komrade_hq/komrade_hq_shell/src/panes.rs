@@ -86,8 +86,20 @@ impl PanePlace {
         }
     }
 
-    fn distance_to(self, other: Self) -> u32 {
-        self.left.abs_diff(other.left) + self.top.abs_diff(other.top)
+    /// How far `other` is that way: the gap between the edges that face each other, and then how far apart the two
+    /// begin along that edge.
+    fn distance(self, way: Way, other: Self) -> (u32, u32) {
+        let gap = match way {
+            Way::Left => self.left.saturating_sub(other.right()),
+            Way::Right => other.left.saturating_sub(self.right()),
+            Way::Up => self.top.saturating_sub(other.bottom()),
+            Way::Down => other.top.saturating_sub(self.bottom()),
+        };
+        let along = match way {
+            Way::Left | Way::Right => self.top.abs_diff(other.top),
+            Way::Up | Way::Down => self.left.abs_diff(other.left),
+        };
+        (gap, along)
     }
 }
 
@@ -496,7 +508,7 @@ impl Panes {
         panes
             .iter()
             .filter(|(_, place)| mine.has_on_its(way, *place))
-            .min_by_key(|(_, place)| mine.distance_to(*place))
+            .min_by_key(|(_, place)| mine.distance(way, *place))
             .map(|(id, _)| *id)
     }
 

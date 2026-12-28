@@ -479,6 +479,7 @@ Quietly behind the title it says who opened the pull request when I did not, and
   Passing a workspace in the list with the keys reads nothing.
   I chose it once the selection rests there, by the same moment as [attaching to its session](#terminal-panes), or before that when I go into it with `Enter`, `T` or a click.
   Working in a session of the workspace reads nothing, also not in the pane beside Changes.
+  Neither does Changes that comes in sight because the session in front of it ended or went to another pane: it is read when I go there.
   Of several repositories, the one I am at is read, and each other one when I come to it, or when the whole of what it changes is in sight at once.
   A repository that joins the workspace or leaves it changes nothing of that: the workspace that I chose stays chosen, and a repository that is selected by itself is not read.
   Only a window that is in front reads: what arrived while it was behind another one stays unread, and is read when the window is in front again and I am at it, or see the whole of it.
