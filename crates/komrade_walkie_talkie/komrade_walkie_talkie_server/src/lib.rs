@@ -147,7 +147,7 @@ impl<A: Addresses + 'static> WalkieTalkieServer<A> {
         (server, WalkieTalkieEvents { events })
     }
 
-    /// A workspace came or went, or a project: who waits for me may be others.
+    /// A workspace came or went, or a project, or a session ended: who waits for me may be others.
     pub fn addresses_changed(&self) {
         self.look();
     }
