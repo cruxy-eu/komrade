@@ -29,6 +29,9 @@ pub struct GitHubClientConfig {
     /// How long to wait when GitHub refuses for a rate limit and names no time.
     /// GitHub asks for a minute at least.
     pub wait_when_unsaid: Duration,
+    /// How many titles one search brings: more than anybody reads below a field, so that some are left when others are
+    /// listed already.
+    pub titles_per_search: u32,
 }
 
 impl Default for GitHubClientConfig {
@@ -39,6 +42,7 @@ impl Default for GitHubClientConfig {
             timeout: Duration::from_secs(30),
             token_timeout: Duration::from_secs(10),
             wait_when_unsaid: Duration::from_secs(60),
+            titles_per_search: 20,
         }
     }
 }
@@ -258,7 +262,8 @@ impl GitHubApi for GitHubClient {
         words: &[String],
         repositories: &[RepositoryName],
     ) -> exn::Result<TitlesPage, AskError> {
-        let Some(question) = titles::question(words, repositories) else {
+        let Some(question) = titles::question(words, repositories, self.config.titles_per_search)
+        else {
             return Ok(TitlesPage::default());
         };
         let response = self.post(&question).await?;

@@ -53,15 +53,16 @@ const QUERY: &str = "query ($search: String!, $first: Int!) {
   }
 }";
 
-/// More than anybody reads below a field, so that some are left when others are listed already.
-const FIRST: u32 = 20;
-
 /// GitHub refuses a search of more text than this, qualifiers left out.
 const LONGEST: usize = 256;
 
-/// The question which open titles in `repositories` have every one of `words`. `None` when nothing can be searched
+/// The question which open titles in `repositories` have every one of `words`, for the `first` ones. `None` when nothing can be searched
 /// for: no word has a letter or a digit, or they are more than a title and than GitHub takes.
-pub(super) fn question(words: &[String], repositories: &[RepositoryName]) -> Option<Value> {
+pub(super) fn question(
+    words: &[String],
+    repositories: &[RepositoryName],
+    first: u32,
+) -> Option<Value> {
     // In quotes a word is no qualifier and no operator, and GitHub documents no way to have a quote in one.
     let words: Vec<String> = words
         .iter()
@@ -82,7 +83,7 @@ pub(super) fn question(words: &[String], repositories: &[RepositoryName]) -> Opt
         "{words} in:title is:open {} sort:updated-desc",
         within.join(" ")
     );
-    Some(json!({ "query": QUERY, "variables": { "search": search, "first": FIRST } }))
+    Some(json!({ "query": QUERY, "variables": { "search": search, "first": first } }))
 }
 
 #[derive(Deserialize)]
@@ -156,7 +157,8 @@ mod tests {
 
     fn search(words: &[&str]) -> Option<String> {
         let words: Vec<String> = words.iter().map(|it| (*it).to_owned()).collect();
-        let question = question(&words, &[repository("widgets"), repository("gizmos")])?;
+        let question = question(&words, &[repository("widgets"), repository("gizmos")], 5)?;
+        assert_eq!(question["variables"]["first"], 5);
         question["variables"]["search"].as_str().map(str::to_owned)
     }
 
