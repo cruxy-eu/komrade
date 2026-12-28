@@ -13,8 +13,8 @@ use gpui::{
     Stateful, StyledText, TextLayout, UniformList, UniformListDecoration, UniformListScrollHandle,
     Window, combine_highlights, div, pattern_slash, prelude::*, px, uniform_list,
 };
+use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::nothing;
-use komrade_hq_theme::{Icon, Theme};
 use komrade_review_diff::{Layout, LineKind};
 
 use super::code::{Painted, PaintedCell, PaintedLine};
@@ -23,7 +23,7 @@ use super::{Run, Streams, head};
 use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side};
 use crate::state::ChangeCommand;
 use crate::view::{ChangePart, DiffView, FileHead, FilesView, Fold, Gutter};
-use crate::whole::{Part, Place, WholeDiff, WholeRow};
+use crate::whole::{HEAD_ROWS, Part, Place, WholeDiff, WholeRow};
 use crate::words;
 
 /// The height of a line of code of the mockup, at its size.
@@ -161,9 +161,7 @@ pub(super) fn diff(
             .children(code)
             .into_any_element()
     };
-    let head = file_head(&diff.head, drawing, run)
-        .flex_none()
-        .text_size(drawing.code_size());
+    let head = file_head(&diff.head, Stand::IAmHere, drawing, run).flex_none();
     let with_its_head = div()
         .flex_1()
         .min_h_0()
@@ -255,9 +253,16 @@ fn whole_row(
         return no_code(line(drawing)).into_any_element();
     };
     match part {
-        Part::Head => file_head(&head, drawing, run)
-            .on_mouse_move(dragged(row, Vec::new(), drawing, run))
-            .into_any_element(),
+        // Its first row draws all of it, over its other ones.
+        Part::Head => {
+            let is_first = whole.first_row(file) == Some(row);
+            let head = is_first.then(|| {
+                let stand = stand_with(whole, file);
+                let head = file_head(&head, stand, drawing, run);
+                head.absolute().top_0().left_0()
+            });
+            no_code(line(drawing).relative().children(head)).into_any_element()
+        }
         Part::Line(at) => match sight.painted(whole, file, &drawing.theme).lines().get(at) {
             Some(painted) => match whole.layout() {
                 Layout::Unified => in_one_column(painted, row, head.gutter, drawing, run),
@@ -269,7 +274,6 @@ fn whole_row(
         Part::Note => note(&head, drawing, run)
             .on_mouse_move(dragged(row, Vec::new(), drawing, run))
             .into_any_element(),
-        Part::Gap => no_code(line(drawing)).into_any_element(),
     }
 }
 
@@ -318,31 +322,47 @@ fn why_no_files(change: usize, drawing: &Drawing) -> Div {
 
 /// The head of one file: its path, what it gains and loses, and what became of it. A click shows
 /// its lines or hides them.
-fn file_head(head: &FileHead, drawing: &Drawing, run: &Run) -> Stateful<Div> {
+fn file_head(head: &FileHead, stand: Stand, drawing: &Drawing, run: &Run) -> Stateful<Div> {
     let theme = &drawing.theme;
     let quiet = |words: String| {
         div()
             .flex_none()
+            .font_family(theme.sans.clone())
             .text_size(theme.small_size)
             .text_color(theme.muted)
             .child(words)
     };
-    let chevron = match head.fold {
-        Fold::Expanded => Icon::ChevronDown,
-        Fold::Collapsed => Icon::Chevron,
-    };
     let path = head.path.clone();
     let run = Rc::clone(run);
-    line(drawing)
+    let zoomed = |points: f32| drawing.line * (points / LINE_HEIGHT);
+    let (colour, mark) = match stand {
+        Stand::IAmHere => {
+            let mark = div()
+                .absolute()
+                .left(px(12.))
+                .top(zoomed(20.))
+                .size(zoomed(4.));
+            (theme.text, Some(mark.rounded_full().bg(theme.text_2)))
+        }
+        Stand::Another => (theme.text_2, None),
+    };
+    div()
         .id(SharedString::from(format!("head:{}", head.path)))
+        .relative()
+        .w_full()
+        .h(drawing.line * HEAD_ROWS as f32)
+        .flex()
         .cursor_pointer()
         .items_center()
-        .gap(px(8.))
-        .px(px(10.))
-        .bg(theme.panel)
-        .border_y_1()
-        .border_color(theme.line)
-        .font_family(theme.sans.clone())
+        .gap(px(12.))
+        .px(px(24.))
+        // There is more room above the words than under them: they are of the lines below.
+        .pt(zoomed(4.))
+        // The lines go by under it while it stays at the top.
+        .bg(theme.bg)
+        .text_color(colour)
+        .font_family(theme.mono.clone())
+        .text_size(zoomed(12.5))
         .on_click(move |_, window, cx| {
             run(
                 ChangeCommand::ToggleFoldOf { path: path.clone() },
@@ -350,18 +370,31 @@ fn file_head(head: &FileHead, drawing: &Drawing, run: &Run) -> Stateful<Div> {
                 cx,
             )
         })
-        .child(chevron.in_colour(theme.muted))
+        .children(mark)
         .child(
             div()
                 .min_w_0()
                 .truncate()
-                .font_family(theme.mono.clone())
-                .text_size(px(12.5))
                 .child(head.path_in_repository.to_string()),
         )
-        .child(lines(head.added, head.removed, theme).text_size(theme.small_size))
+        .child(lines(head.added, head.removed, theme).text_size(zoomed(12.5)))
         .children(words::file_status(&head.status).map(quiet))
         .children(words::remarks(head).into_iter().map(quiet))
+}
+
+/// Whether I am at a file.
+#[derive(Clone, Copy)]
+enum Stand {
+    IAmHere,
+    Another,
+}
+
+/// How I stand with the listed file `file` of `whole`.
+fn stand_with(whole: &WholeDiff, file: usize) -> Stand {
+    match whole.at() == Some(file) {
+        true => Stand::IAmHere,
+        false => Stand::Another,
+    }
 }
 
 /// What stands where the lines of a file would be among every file, when it shows none. A click on a collapsed
@@ -549,7 +582,7 @@ impl UniformListDecoration for Sticky {
         visible_range: Range<usize>,
         bounds: Bounds<Pixels>,
         scroll_offset: Point<Pixels>,
-        _: Pixels,
+        line: Pixels,
         _: usize,
         window: &mut Window,
         cx: &mut App,
@@ -576,21 +609,28 @@ impl UniformListDecoration for Sticky {
             let run = Rc::clone(&self.run);
             window.defer(cx, move |window, cx| run(command, window, cx));
         }
-        let stuck = self
-            .whole
-            .row(top)
-            .filter(|row| matches!(row.part(), Some(Part::Line(_) | Part::Note)))
-            .and_then(WholeRow::file);
+        let stuck = self.whole.row(top).and_then(WholeRow::file);
+        let stuck = stuck.and_then(|file| {
+            let (rows, head) = (self.whole.rows_of(file)?, self.whole.head(file)?);
+            // The head of the next file pushes it out.
+            let at_most = line * (rows.end - HEAD_ROWS) as f32;
+            let y = (-scroll_offset.y)
+                .min(at_most)
+                .max(line * rows.start as f32);
+            let stand = stand_with(&self.whole, file);
+            // It lies over the head in the rows, or over a note: a click is for this one alone.
+            let head = file_head(&head, stand, &self.drawing, &self.run)
+                .block_mouse_except_scroll()
+                .on_mouse_move(dragged(top, Vec::new(), &self.drawing, &self.run));
+            Some((y, div().id("stuck").w_full().child(head)))
+        });
         // A decoration is placed where the rows are, as they are scrolled: the head is put back at the top of
         // what is in sight.
+        let (y, head) = stuck.unzip();
         div()
             .w(bounds.size.width)
-            .pt(-scroll_offset.y)
-            .children(
-                stuck
-                    .and_then(|file| self.whole.head(file))
-                    .map(|head| file_head(&head, &self.drawing, &self.run)),
-            )
+            .pt(y.unwrap_or_default())
+            .children(head)
             .into_any_element()
     }
 }

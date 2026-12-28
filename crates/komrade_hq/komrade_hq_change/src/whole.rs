@@ -17,8 +17,8 @@ use crate::view::{self, DiffKey, DiffView, FileHead, Fold};
 
 /// The diff of every file of a change, one after the other, each under its head.
 ///
-/// Each file takes its head, then its lines or a note that says why they are not shown, then a gap before the
-/// next file. Every row is as high as every other.
+/// Each file takes its head, then its lines or a note that says why they are not shown. Every row is as high as every
+/// other, and a head has room above its words, so it takes [`HEAD_ROWS`] of them.
 /// In a workspace of several repositories the files of each change are together, under a row for the head of that change.
 /// The head of the change I am at stands above the code too, and that one may be further down than the top.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +42,9 @@ pub struct WholeDiff {
     /// Where the code scrolls to.
     jump: Jump,
 }
+
+/// How many rows the head of a file takes.
+pub const HEAD_ROWS: usize = 2;
 
 /// Where I can be in the whole diff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,7 +95,7 @@ pub enum WholeRow {
     Change { change: usize },
     /// Why that change has no files to show.
     NoFiles { change: usize },
-    /// The space after that.
+    /// The space before the head of a change that is not the first.
     Gap,
 }
 
@@ -117,14 +120,12 @@ impl WholeRow {
 /// A part of a file in the whole diff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
-    /// Its head: its path, what it gains and loses, and what became of it.
+    /// Its head: its path, what it gains and loses, and what became of it. Each of its rows is that.
     Head,
     /// The line at this place among its laid out lines: the header of each hunk, then its rows.
     Line(usize),
     /// What stands where its lines would be, when it shows none: it is collapsed, no text, or no line changed.
     Note,
-    /// The space after it.
-    Gap,
 }
 
 impl WholeDiff {
@@ -154,11 +155,12 @@ impl WholeDiff {
         starts.push(row);
         for (place, block) in blocks.iter().enumerate() {
             row += match *block {
-                Block::Change(_) => 1,
-                Block::NoFiles(_) => 2,
+                // Only the first one has nothing before it to keep away from.
+                Block::Change(0) | Block::NoFiles(_) => 1,
+                Block::Change(_) => 2,
                 Block::File(file) => {
                     of_files.push(place);
-                    2 + body_rows(&files, file, layout, folds[file])
+                    HEAD_ROWS + body_rows(&files, file, layout, folds[file])
                 }
             };
             starts.push(row);
@@ -253,22 +255,28 @@ impl WholeDiff {
         self.starts.get(*self.of_files.get(file)?).copied()
     }
 
+    /// Every row of the listed file `file`.
+    pub fn rows_of(&self, file: usize) -> Option<Range<usize>> {
+        let block = *self.of_files.get(file)?;
+        Some(self.starts[block]..self.starts[block + 1])
+    }
+
     /// The file and the part of it at `row`. It costs a search over where the files start, and nothing else.
     pub fn row(&self, row: usize) -> Option<WholeRow> {
         let block = self.block_of(row)?;
         let within = row - self.starts[block];
-        let last = self.starts[block + 1] - self.starts[block] - 1;
         let file = match self.blocks[block] {
-            Block::Change(change) => return Some(WholeRow::Change { change }),
-            Block::NoFiles(change) if within == 0 => return Some(WholeRow::NoFiles { change }),
-            Block::NoFiles(_) => return Some(WholeRow::Gap),
+            Block::Change(change) if row + 1 == self.starts[block + 1] => {
+                return Some(WholeRow::Change { change });
+            }
+            Block::Change(_) => return Some(WholeRow::Gap),
+            Block::NoFiles(change) => return Some(WholeRow::NoFiles { change }),
             Block::File(file) => file,
         };
         let part = match within {
-            0 => Part::Head,
-            _ if within == last => Part::Gap,
+            _ if within < HEAD_ROWS => Part::Head,
             _ if shows_lines(&self.files, file, self.layout, self.folds[file]) => {
-                Part::Line(within - 1)
+                Part::Line(within - HEAD_ROWS)
             }
             _ => Part::Note,
         };
@@ -323,8 +331,8 @@ impl WholeDiff {
             let (Some(first), Some(last)) = (files.clone().next(), files.last()) else {
                 return false;
             };
-            let gap = self.starts[self.of_files[last] + 1] - 1;
-            self.first_row(first).is_some_and(|row| row >= rows.start) && gap <= rows.end
+            let end = self.starts[self.of_files[last] + 1];
+            self.first_row(first).is_some_and(|row| row >= rows.start) && end <= rows.end
         };
         (0..self.files.changes()).filter(is_whole).collect()
     }
@@ -356,7 +364,7 @@ impl WholeDiff {
             Block::Change(_) => {
                 let head = Block::Change(change);
                 let head = self.blocks.iter().position(|block| *block == head);
-                return head.map_or_else(start, |head| self.starts[head]);
+                return head.map_or_else(start, |head| self.starts[head + 1] - 1);
             }
             Block::NoFiles(_) if self.blocks.contains(&Block::NoFiles(change)) => {
                 return start() + within;
@@ -368,17 +376,16 @@ impl WholeDiff {
             return start();
         };
         let head = self.starts[self.of_files[now]];
-        let gap = self.starts[self.of_files[now] + 1] - 1;
         if !self.is_the_file_of(now, before, file) {
             return head;
         }
         match before.row(row).and_then(WholeRow::part) {
             Some(Part::Line(at)) => self
                 .line_from(now, before, file, at, side)
-                .map_or(head + 1, |line| head + 1 + line),
-            Some(Part::Note) => head + 1,
-            Some(Part::Gap) => gap,
-            Some(Part::Head) | None => head,
+                .map_or(head + HEAD_ROWS, |line| head + HEAD_ROWS + line),
+            Some(Part::Note) => head + HEAD_ROWS,
+            Some(Part::Head) => head + within,
+            None => head,
         }
     }
 
@@ -496,7 +503,7 @@ fn shows_lines(files: &ReadFiles, position: usize, layout: Layout, fold: Fold) -
     fold == Fold::Expanded && text && files.hunk_rows(position, layout) > 0
 }
 
-/// How many rows the file at `position` takes between its head and its gap: its lines, or one note.
+/// How many rows the file at `position` takes under its head: its lines, or one note.
 fn body_rows(files: &ReadFiles, position: usize, layout: Layout, fold: Fold) -> usize {
     if shows_lines(files, position, layout, fold) {
         files.hunk_rows(position, layout)

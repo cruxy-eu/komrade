@@ -14,7 +14,7 @@ use std::ops::Range;
 use komrade_review_diff::Layout;
 
 use crate::view::{Code, CodeCell, CodeRow, DiffView};
-use crate::whole::{Part, WholeDiff, WholeRow};
+use crate::whole::{HEAD_ROWS, Part, WholeDiff, WholeRow};
 
 /// The side of the code that a point is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,7 +197,7 @@ impl Selection {
             Code::File(diff) => self.lines_of(diff, 0, &mut lines),
             Code::Whole(whole) => {
                 for file in whole.files_in(self.rows()) {
-                    let first = whole.first_row(file).map(|head| head + 1);
+                    let first = whole.first_row(file).map(|head| head + HEAD_ROWS);
                     if let (Some(first), Some(diff)) = (first, whole.lay_out(file)) {
                         self.lines_of(&diff, first, &mut lines);
                     }

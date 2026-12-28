@@ -752,6 +752,7 @@ The choice is a [setting](#settings), kept in `hq.toml`.
 - **Each file is under its own head**: its path, what it gains and loses, and what became of it.
   The head of the file whose lines are at the top stays at the top while I scroll through them.
   A click on a head shows its lines or hides them.
+  The head of the file I am at has a dot before it, and is brighter than the others.
 - **A file that shows no lines says why** in one line under its head: it is collapsed, it is no text, or no line of it changed.
   A lockfile or a generated file starts collapsed here too, and `X` or a click shows its lines.
 - **The code stays where I read it when a change moves on**, mine or that of another repository.

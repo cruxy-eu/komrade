@@ -8,7 +8,7 @@ use komrade_hq_change::{
     About, Attention, COMMANDS, ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage,
     ChangeOptions, ChangeState, ChangeView, Code, CodeCell, CodePoint, CodeRow, DiffScope,
     DiffStyle, DiffView, FetchFailure, FileStatus, FileView, FilesView, Fold, FolderPath,
-    HIGHLIGHTED_UP_TO_LINES, Layout, LineKind, LineRange, Missing, Part, Place, Press,
+    HEAD_ROWS, HIGHLIGHTED_UP_TO_LINES, Layout, LineKind, LineRange, Missing, Part, Place, Press,
     SPLIT_FROM_COLUMNS, Side, Subject, Syntax, TreeRow, UnseenLines, WholeDiff, WholeRow, fixtures,
 };
 use komrade_hq_shell::{
@@ -1469,6 +1469,7 @@ fn every_file_of_a_workspace_has_a_head_before_each_repository_and_says_which_ha
         between,
         [
             WholeRow::Change { change: 0 },
+            WholeRow::Gap,
             WholeRow::Change { change: 1 },
             WholeRow::NoFiles { change: 1 },
             WholeRow::Gap,
@@ -1550,7 +1551,7 @@ fn files_changed(
 fn row_of_line(whole: &WholeDiff, path: &str, at: usize) -> usize {
     let is_it = |file: &usize| whole.head(*file).is_some_and(|it| it.path.as_str() == path);
     let file = (0..whole.count()).find(is_it).expect("a file at the path");
-    whole.first_row(file).expect("its head") + 1 + at
+    whole.first_row(file).expect("its head") + HEAD_ROWS + at
 }
 
 /// The path of the file of `row`, and which part of it that is.

@@ -6,8 +6,8 @@ use std::sync::Arc;
 use komrade_control_api::StreamMessage;
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeOptions, ChangeState, ChangeView,
-    Code, DiffScope, DiffStyle, FileTree, FilesView, Fold, Gutter, Layout, Part, Subject,
-    WholeDiff, WholeRow, fixtures,
+    Code, DiffScope, DiffStyle, FileTree, FilesView, Fold, Gutter, HEAD_ROWS, Layout, Part,
+    Subject, WholeDiff, WholeRow, fixtures,
 };
 use komrade_hq_shell::{ChangeRef, FilePath, RowId, SelectedBy, Zoom, ZoomError};
 
@@ -46,15 +46,15 @@ diff --git a/src/greeting.rs b/src/greeting.rs
 +    goodbye()
 ";
 
-/// How many rows a file of the large change takes: its head, five hunks each under its header, and the gap after
-/// it. A hunk keeps 3 lines on each side, and removes 8 lines and adds 12, in one column one row each, and in two
+/// How many rows a file of the large change takes: its head, and five hunks each under its header.
+/// A hunk keeps 3 lines on each side, and removes 8 lines and adds 12, in one column one row each, and in two
 /// side by side.
-const LARGE_FILE_UNIFIED: usize = 1 + 5 * (1 + 3 + 8 + 12 + 3) + 1;
-const LARGE_FILE_SPLIT: usize = 1 + 5 * (1 + 3 + 12 + 3) + 1;
+const LARGE_FILE_UNIFIED: usize = HEAD_ROWS + 5 * (1 + 3 + 8 + 12 + 3);
+const LARGE_FILE_SPLIT: usize = HEAD_ROWS + 5 * (1 + 3 + 12 + 3);
 
-/// How many files of the large change are lockfiles, which start collapsed: a head, a note and a gap.
+/// How many files of the large change are lockfiles, which start collapsed: a head and a note.
 const LARGE_LOCKFILES: usize = fixtures::LARGE_FILES / 50;
-const COLLAPSED_FILE: usize = 3;
+const COLLAPSED_FILE: usize = HEAD_ROWS + 1;
 
 /// How many rows of code a window shows at most: a tall window of rows of 20 points.
 const ROWS_IN_SIGHT: usize = 60;
@@ -166,14 +166,15 @@ fn every_file_follows_the_one_before_each_under_its_head_and_a_collapsed_file_sh
         rows(&whole),
         [
             row(README, Part::Head),
+            row(README, Part::Head),
             // The header of its hunk, its removed line and its added one.
             row(README, Part::Line(0)),
             row(README, Part::Line(1)),
             row(README, Part::Line(2)),
-            row(README, Part::Gap),
+            row(LOCKFILE, Part::Head),
             row(LOCKFILE, Part::Head),
             row(LOCKFILE, Part::Note),
-            row(LOCKFILE, Part::Gap),
+            row(GREETING, Part::Head),
             row(GREETING, Part::Head),
             row(GREETING, Part::Line(0)),
             row(GREETING, Part::Line(1)),
@@ -184,7 +185,6 @@ fn every_file_follows_the_one_before_each_under_its_head_and_a_collapsed_file_sh
             row(GREETING, Part::Line(6)),
             row(GREETING, Part::Line(7)),
             row(GREETING, Part::Line(8)),
-            row(GREETING, Part::Gap),
         ]
     );
     assert_eq!(whole.count(), 3);
@@ -345,7 +345,7 @@ fn a_click_on_the_head_of_a_file_below_folds_it_and_the_code_stays_and_x_folds_t
         opened.jump().row,
         opened.first_row(1).expect("the lockfile")
     );
-    assert_eq!(rows(&opened)[6], (LOCKFILE.to_owned(), Part::Line(0)));
+    assert_eq!(rows(&opened)[7], (LOCKFILE.to_owned(), Part::Line(0)));
 }
 
 #[test]

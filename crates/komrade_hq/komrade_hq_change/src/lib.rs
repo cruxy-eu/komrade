@@ -85,7 +85,7 @@ pub use view::{
     DEFAULT_BRANCHES, DiffKey, DiffView, FileHead, FileView, FilesView, Fold, Gutter,
     HIGHLIGHTED_UP_TO_LINES, HunkView, Missing, Syntax,
 };
-pub use whole::{Jump, Part, Place, WholeDiff, WholeRow};
+pub use whole::{HEAD_ROWS, Jump, Part, Place, WholeDiff, WholeRow};
 
 /// The words of a diff that the view is made of: they are `komrade_review_diff`'s.
 pub use komrade_review_diff::{FileStatus, Layout, LineKind, LineRange};
