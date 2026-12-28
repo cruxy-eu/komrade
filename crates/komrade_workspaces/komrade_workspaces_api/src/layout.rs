@@ -270,12 +270,20 @@ impl WorkspaceLayout {
     }
 
     /// Gives each of `sessions`, those of the workspace that are there, its tab when this neither names it nor has it
-    /// closed. Every client shows them there, and the daemon keeps them there with the next change.
+    /// closed, as [`PaneTree::settle`] does. Every client shows them there, and the daemon keeps them there with the next
+    /// change.
+    pub fn settle(&mut self, sessions: &[SessionId]) {
+        self.root.settle(&self.closed, sessions);
+    }
+}
+
+impl PaneTree {
+    /// Gives each of `sessions`, those that are there, its tab when no pane names it and it is not among `closed`.
     ///
     /// They go behind the tabs of the first pane, from the top left, that has a session that is there, or else of the
     /// first pane.
-    pub fn settle(&mut self, sessions: &[SessionId]) {
-        let panes = self.root.panes();
+    pub fn settle(&mut self, closed: &BTreeSet<SessionId>, sessions: &[SessionId]) {
+        let panes = self.panes();
         let has_one = |pane: &&&Pane| {
             pane.tabs.iter().any(|tab| match tab {
                 PaneTab::Session { id } => sessions.contains(id),
@@ -286,13 +294,13 @@ impl WorkspaceLayout {
         let Some(home) = home.map(|pane| pane.id) else {
             return;
         };
-        let mut known = self.closed.clone();
+        let mut known = closed.clone();
         for tab in panes.iter().flat_map(|pane| &pane.tabs) {
             if let PaneTab::Session { id } = tab {
                 known.insert(id.clone());
             }
         }
-        let Some(home) = self.root.pane_mut(home) else {
+        let Some(home) = self.pane_mut(home) else {
             return;
         };
         for id in sessions {
@@ -301,9 +309,7 @@ impl WorkspaceLayout {
             }
         }
     }
-}
 
-impl PaneTree {
     /// Every pane, from the top left: the first part of each split before the second.
     pub fn panes(&self) -> Vec<&Pane> {
         match self {
