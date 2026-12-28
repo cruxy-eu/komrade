@@ -7,7 +7,7 @@ use crate::rows::{
     Directory, Listing, PickerPullRequest, PickerPullRequestState, PickerSession, PickerWorktree,
     PickerWorktreeKind, Row, ended_with, left_running, owns_worktree,
 };
-use komrade_sessions_api::{Session, TerminalState};
+use komrade_sessions_api::{AgentState, BlockedOn, Session, TerminalState};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
@@ -72,6 +72,42 @@ struct Columns {
     /// has any.
     build: usize,
     status: usize,
+}
+
+/// What a row ends with.
+struct Status<'a> {
+    /// What the agent of a session does, in one character at the left of the column.
+    sign: Option<Span<'a>>,
+    /// At the right of the column.
+    word: Span<'a>,
+}
+
+impl<'a> From<Span<'a>> for Status<'a> {
+    fn from(word: Span<'a>) -> Self {
+        Self { sign: None, word }
+    }
+}
+
+/// The sign of what the agent of `session` does, when it is known.
+fn agent_sign(session: &Session) -> Option<Span<'static>> {
+    // What it does now is not known when its terminal is not, and these words leave no room for a sign.
+    if matches!(
+        session.state,
+        TerminalState::Unknown | TerminalState::Unreachable
+    ) {
+        return None;
+    }
+    let (sign, colour) = match session.agent?.status {
+        AgentState::Working => ("◐", Color::Yellow),
+        AgentState::Blocked {
+            on: Some(BlockedOn::Question),
+        } => ("?", Color::LightBlue),
+        AgentState::Blocked { .. } => ("!", Color::Red),
+        AgentState::Error => ("✗", Color::Red),
+        AgentState::Done => ("✓", Color::Green),
+        AgentState::Idle => ("·", Color::DarkGray),
+    };
+    Some(Span::styled(sign, Style::default().fg(colour)))
 }
 
 impl App {
@@ -254,7 +290,7 @@ impl App {
             }
             Row::Session { session, .. } => {
                 let entry = &self.sessions[session];
-                let status = if entry.directory == Directory::Gone {
+                let word = if entry.directory == Directory::Gone {
                     Span::styled("stale", Style::default().fg(Color::Red))
                 } else if entry.live {
                     Span::styled("● live", Style::default().fg(Color::Green))
@@ -271,7 +307,10 @@ impl App {
                     entry.session.branch.as_deref().unwrap_or_default(),
                     self.pull_request_at(&entry.session.directory),
                     self.build_size_at(&entry.session.directory),
-                    status,
+                    Status {
+                        sign: agent_sign(&entry.session),
+                        word,
+                    },
                     columns,
                 )
             }
@@ -286,7 +325,7 @@ impl App {
                     1 => "1 window".to_string(),
                     count => format!("{count} windows"),
                 };
-                Self::entry_line(&label, marked, &windows, None, None, status, columns)
+                Self::entry_line(&label, marked, &windows, None, None, status.into(), columns)
             }
             Row::Worktree { worktree, .. } => {
                 let entry = &self.worktrees[worktree];
@@ -301,7 +340,7 @@ impl App {
                     entry.branch.as_deref().unwrap_or("detached"),
                     entry.pull_request.as_ref(),
                     entry.build_size(),
-                    status,
+                    status.into(),
                     columns,
                 )
             }
@@ -323,7 +362,7 @@ impl App {
         branch: &str,
         pull_request: Option<&PickerPullRequest>,
         build: Option<u64>,
-        status: Span<'a>,
+        status: Status<'a>,
         columns: &Columns,
     ) -> Line<'a> {
         let dir_name = Self::fit(dir_name, columns.dir);
@@ -346,7 +385,7 @@ impl App {
             Some(bytes) if bytes >= Self::LARGE_BUILD => Style::default(),
             _ => Self::dim(),
         };
-        Line::from(vec![
+        let mut line = Line::from(vec![
             Span::styled(
                 if marked { "✓ " } else { "  " },
                 Style::default().fg(Color::Yellow),
@@ -358,11 +397,17 @@ impl App {
                 marker_style,
             ),
             Span::styled(build_size, build_style),
-            Span::styled(
-                format!("{:>sw$}", status.content, sw = columns.status),
-                status.style,
-            ),
-        ])
+        ]);
+        let width = match &status.sign {
+            Some(sign) => columns.status.saturating_sub(sign.width()),
+            None => columns.status,
+        };
+        line.spans.extend(status.sign);
+        line.spans.push(Span::styled(
+            format!("{:>width$}", status.word.content),
+            status.word.style,
+        ));
+        line
     }
 
     fn fit(text: &str, width: usize) -> String {
@@ -1034,7 +1079,9 @@ mod tests {
     use ratatui::buffer::Buffer;
     use ratatui::style::Color;
 
-    use komrade_sessions_api::{Place, Session, TerminalState};
+    use komrade_sessions_api::{
+        Agent, AgentCli, AgentState, BlockedOn, Place, Session, TerminalState,
+    };
 
     use crate::rows::{
         Directory, Here, PickerBuildDir, PickerData, PickerSession, PickerWorktree,
@@ -1160,6 +1207,64 @@ mod tests {
         let (row, _) = row_of(terminal.backend().buffer(), "wt-00", "wt-00");
 
         assert!(row.contains("unreachable"), "{row:?}");
+    }
+
+    /// The row of a session whose agent is in `status`, and the colour of `needle` in it.
+    fn row_with(
+        state: TerminalState,
+        status: Option<AgentState>,
+        needle: &str,
+    ) -> (String, Option<Color>) {
+        let agent = status.map(|status| Agent {
+            cli: AgentCli::Claude,
+            status,
+            since: Default::default(),
+        });
+        let mut terminal = Terminal::new(TestBackend::new(100, 12)).unwrap();
+        let mut app = App::new(Here::default(), 0);
+        app.set_data(PickerData {
+            sessions: vec![PickerSession::from(Session {
+                agent,
+                ..session(state)
+            })],
+            ..PickerData::default()
+        });
+        terminal.draw(|frame| app.render(frame, None)).unwrap();
+        row_of(terminal.backend().buffer(), "wt-00", needle)
+    }
+
+    #[test]
+    fn the_row_of_a_session_has_a_sign_of_what_its_agent_does_and_is_else_as_without_one() {
+        let (without, _) = row_with(TerminalState::Live, None, "wt-00");
+        assert!(without.contains("    ● live"), "{without:?}");
+
+        let on = |on| AgentState::Blocked { on };
+        for (status, sign, colour) in [
+            (AgentState::Working, "◐", Color::Yellow),
+            (on(Some(BlockedOn::Question)), "?", Color::LightBlue),
+            (on(Some(BlockedOn::Permission)), "!", Color::Red),
+            (on(None), "!", Color::Red),
+            (AgentState::Error, "✗", Color::Red),
+            (AgentState::Done, "✓", Color::Green),
+        ] {
+            let (row, shown) = row_with(TerminalState::Live, Some(status), sign);
+            assert!(row.contains(&format!("{sign} ● live")), "{row:?}");
+            assert_eq!(row.replacen(sign, " ", 1), without);
+            assert_eq!(shown, Some(colour), "{row:?}");
+        }
+        let (idle, _) = row_with(TerminalState::Live, Some(AgentState::Idle), "·");
+        assert!(idle.contains("· ● live"), "{idle:?}");
+        let (down, _) = row_with(TerminalState::Down, Some(AgentState::Done), "✓");
+        assert!(down.contains("✓ ○ down"), "{down:?}");
+    }
+
+    #[test]
+    fn a_session_whose_terminal_is_not_known_has_no_sign() {
+        for state in [TerminalState::Unknown, TerminalState::Unreachable] {
+            let (without, _) = row_with(state, None, "wt-00");
+            let (row, _) = row_with(state, Some(AgentState::Working), "wt-00");
+            assert_eq!(row, without);
+        }
     }
 
     fn session(state: TerminalState) -> Session {

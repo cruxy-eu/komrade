@@ -29,6 +29,18 @@ Each entry shows its directory, its branch, its pull request, the size of its bu
 | `unknown` | tmux does not say whether it runs. |
 | `worktree` | A worktree without a komrade session. Enter opens a shell in it. |
 
+In front of the state of a session is a sign of what its agent does, as in `? ● live`.
+A session has none when komrade does not know what runs in it, or whether it runs.
+
+| Sign | Its agent |
+| --- | --- |
+| `◐` | Works. |
+| `?` | Asked you a question, and waits for you. |
+| `!` | Is blocked on a permission or a login. |
+| `✗` | Failed, and you did not look since. |
+| `✓` | Is done, and you did not look since. |
+| `·` | Is idle. |
+
 ## Keys
 
 | Key | Action |

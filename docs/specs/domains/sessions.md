@@ -150,6 +150,9 @@ It reads no directory, no record and no tmux session itself.
 - **It opens at once, and stays current.**
   Its rows are what the daemon knows at that moment, and rows come, move and go after that: its title says that worktrees are looked for, or looked for again, until [that search](workspaces.md#how-a-worktree-is-found) ends.
   The pull requests and the sizes of the build directories come in after them.
+- **The row of a session has a sign of [what its agent does](#status)**, in front of how its terminal stands: `◐` works, `?` waits for me, `!` blocked, `✗` failed, `✓` done, `·` idle.
+  A session with no status has none, and so has one whose terminal is unknown or whose directory cannot be reached.
+  The signs move no row: the order of the picker does not follow them.
 - **The cursor and the marks stay on their rows when rows move.**
   When the daemon starts again and does not list them yet, no row is selected and nothing happens to the marked ones, until they are there or the search ended without them.
   A key that would work on the row says so.
