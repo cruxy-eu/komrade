@@ -124,7 +124,8 @@ mod tests {
         assert_eq!(quoted(Path::new(r"/a\")), r"'/a'\\''");
     }
 
-    /// A shell that is not on this machine is left out, which is said past what the test harness captures.
+    /// A shell that is not on this machine is left out, which is said past what the test harness captures. CI has them
+    /// all.
     #[test]
     fn every_shell_reads_the_same_word() {
         let path = r"/it's a/$HOME \\ `x` !! *;#/komrade\";
@@ -145,7 +146,8 @@ mod tests {
             match said {
                 Ok(said) => assert_eq!(String::from_utf8_lossy(&said.stdout), path, "{shell}"),
                 Err(error) => {
-                    assert!(shell != "sh", "{error}");
+                    let is_ci = std::env::var_os("CI").is_some();
+                    assert!(shell != "sh" && !is_ci, "`{shell}`: {error}");
                     let _ = writeln!(std::io::stderr(), "not tried with `{shell}`: {error}");
                 }
             }
