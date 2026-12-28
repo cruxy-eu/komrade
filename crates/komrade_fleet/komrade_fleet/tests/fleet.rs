@@ -9,10 +9,16 @@ use komrade_fleet::{
     ProjectChange, ProjectDir, ProjectDirsError, ProjectWorkspacesError, RemoveFactoryError,
     RemoveProjectError, Request, RequestId,
 };
-use komrade_kernel::{FactoryName, MachineName, ProjectName, Repository, WorkspaceAddress};
+use komrade_kernel::{
+    FactoryName, KomradeName, MachineName, ProjectName, Repository, WorkspaceAddress,
+};
 
 fn name(text: &str) -> ProjectName {
     ProjectName::new(text).expect("a project name")
+}
+
+fn tom() -> KomradeName {
+    KomradeName::new("tom").expect("a name")
 }
 
 fn acme() -> FactoryName {
@@ -30,7 +36,7 @@ fn directory_with_acme() -> FleetDirectory {
 
 /// The fleet of `laptop` with the factory `acme`, and no project.
 fn fleet_with_acme() -> Fleet {
-    Fleet::kept(directory_with_acme(), root()).0
+    Fleet::kept(directory_with_acme(), tom(), root()).0
 }
 
 fn laptop() -> MachineName {
@@ -112,7 +118,7 @@ fn fleet() -> Fleet {
             Some(dir("/git/cruxy/komrade")),
         )
         .expect("declared");
-    Fleet::kept(directory, root()).0
+    Fleet::kept(directory, tom(), root()).0
 }
 
 fn repositories_of(fleet: &Fleet, called: &str) -> Vec<String> {
@@ -126,9 +132,9 @@ fn repositories_of(fleet: &Fleet, called: &str) -> Vec<String> {
 
 #[test]
 fn the_first_start_makes_the_directory_of_this_machine_with_no_factory() {
-    let (fleet, outputs) = Fleet::founded(laptop(), root());
+    let (fleet, outputs) = Fleet::founded(laptop(), tom(), root());
 
-    let directory = FleetDirectory::new(laptop());
+    let directory = FleetDirectory::new(laptop()).with_me(tom());
     assert_eq!(fleet.directory(), &directory);
     assert_eq!(
         outputs,
@@ -140,8 +146,29 @@ fn the_first_start_makes_the_directory_of_this_machine_with_no_factory() {
 }
 
 #[test]
+fn a_directory_that_was_kept_without_my_name_gets_it_and_keeps_it() {
+    let kept = directory_with_acme();
+    let (fleet, outputs) = Fleet::kept(kept.clone(), tom(), root());
+
+    let directory = kept.with_me(tom());
+    assert_eq!(fleet.directory(), &directory);
+    assert_eq!(
+        outputs,
+        [Output::Save {
+            id: None,
+            directory: directory.clone()
+        }]
+    );
+
+    let another = KomradeName::new("thomas").expect("a name");
+    let (fleet, outputs) = Fleet::kept(directory, another, root());
+    assert_eq!(fleet.directory().me(), Some(&tom()));
+    assert_eq!(outputs, []);
+}
+
+#[test]
 fn a_factory_is_declared_and_goes_again_without_a_directory_of_its_own() {
-    let (mut fleet, _) = Fleet::founded(laptop(), root());
+    let (mut fleet, _) = Fleet::founded(laptop(), tom(), root());
     let factory = Factory::new(acme(), BTreeSet::new(), laptop()).expect("a factory");
     let mut kept = |id: u64, request: Request| {
         let saving = fleet.handle(asked(id, request));
@@ -195,7 +222,7 @@ fn a_factory_is_declared_and_goes_again_without_a_directory_of_its_own() {
 fn a_factory_with_a_project_stays_and_a_project_needs_a_factory() {
     let id = RequestId::new(1);
     let refused = fleet().handle(asked(1, Request::RemoveFactory { factory: acme() }));
-    let (mut empty, _) = Fleet::founded(laptop(), root());
+    let (mut empty, _) = Fleet::founded(laptop(), tom(), root());
     let homeless = empty.handle(asked(1, declare("gmq", Some("/git/gmq"))));
 
     assert_eq!(

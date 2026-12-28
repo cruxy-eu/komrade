@@ -1640,6 +1640,7 @@ pub mod fixtures {
             revision: Revision::new(1),
             state: Directory {
                 this_machine: here.clone(),
+                me: None,
                 machines: Vec::new(),
                 factories: factories.collect(),
                 projects: projects.collect(),

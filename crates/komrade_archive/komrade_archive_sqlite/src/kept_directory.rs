@@ -11,8 +11,8 @@ use komrade_fleet::{
     ProjectError,
 };
 use komrade_kernel::{
-    FactoryName, MachineName, NamedRepository, NamedRepositoryError, ProjectName, RepositoryCode,
-    RepositoryCodeError,
+    FactoryName, KomradeName, MachineName, NamedRepository, NamedRepositoryError, ProjectName,
+    RepositoryCode, RepositoryCodeError,
 };
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +27,7 @@ pub(crate) struct KeptDirectoryError {
 pub(crate) fn write(directory: &FleetDirectory) -> Result<String, KeptDirectoryError> {
     let document = KeptDirectory {
         this_machine: directory.this_machine().clone(),
+        me: directory.me().cloned(),
         machines: directory
             .machines()
             .map(|machine| KeptMachine {
@@ -165,12 +166,19 @@ pub(crate) fn read(document: &str) -> Result<(FleetDirectory, Vec<LeftOut>), Kep
         .map_err(|error| unreadable(error.to_string()))?;
     let directory = FleetDirectory::restore(document.this_machine, machines, factories, projects)
         .map_err(|error| unreadable(error.to_string()))?;
+    let directory = match document.me {
+        Some(me) => directory.with_me(me),
+        None => directory,
+    };
     Ok((directory, left_out))
 }
 
 #[derive(Serialize, Deserialize)]
 struct KeptDirectory {
     this_machine: MachineName,
+    /// What I am called, and no such key in a directory from before it had that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    me: Option<KomradeName>,
     machines: Vec<KeptMachine>,
     factories: Vec<KeptFactory>,
     projects: Vec<KeptProject>,
@@ -254,6 +262,18 @@ mod tests {
     fn the_document_of_a_directory_is_fixed() {
         assert_eq!(write(&directory()).expect("written"), DOCUMENT);
         assert_eq!(read(DOCUMENT).expect("read"), (directory(), vec![]));
+    }
+
+    #[test]
+    fn my_name_is_kept_in_it() {
+        let document = DOCUMENT.replace(
+            r#""this_machine":"laptop","#,
+            r#""this_machine":"laptop","me":"tom","#,
+        );
+        let directory = directory().with_me(KomradeName::new("tom").expect("a name"));
+
+        assert_eq!(write(&directory).expect("written"), document);
+        assert_eq!(read(&document).expect("read"), (directory, vec![]));
     }
 
     #[test]

@@ -62,6 +62,7 @@ pub fn holding(uncommitted: usize) -> EndSessionError {
 pub fn empty_fleet() -> Directory {
     Directory {
         this_machine: "laptop".parse().unwrap(),
+        me: None,
         machines: Vec::new(),
         factories: Vec::new(),
         projects: Vec::new(),

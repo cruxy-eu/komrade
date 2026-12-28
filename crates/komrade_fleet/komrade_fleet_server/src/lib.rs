@@ -51,7 +51,7 @@ use komrade_fleet_api::{
     ChangeFactory, ChangeProject, DeclareFactory, DeclareProject, Directory, DirectoryChange,
     FleetOperation, RemoveFactory, RemoveProject,
 };
-use komrade_kernel::MachineName;
+use komrade_kernel::{KomradeName, MachineName};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
@@ -85,6 +85,10 @@ pub trait FleetContext: Send + Sync + 'static {
 
     /// What this machine is called, for the directory of a first start. A kept directory names its machine itself.
     fn this_machine(&self) -> MachineName;
+
+    /// What I am called, for a directory that has no name for me yet: that of a first start, or one that was kept before
+    /// it had one. A name that is kept wins.
+    fn me(&self) -> KomradeName;
 }
 
 /// The fleet inside a daemon: the handle of the task that owns it. A clone reaches the same task.
@@ -238,10 +242,13 @@ async fn run_fleet<C: FleetContext, W: ProjectWorkspaces>(
 ) {
     let _closing = publisher.close_on_drop();
     let (fleet, outputs) = match context.stores().directory().load().await {
-        Ok(Some(directory)) => Fleet::kept(directory, context.workspaces_root()),
+        Ok(Some(directory)) => Fleet::kept(directory, context.me(), context.workspaces_root()),
         Ok(None) => {
-            let (fleet, outputs) =
-                Fleet::founded(context.this_machine(), context.workspaces_root());
+            let (fleet, outputs) = Fleet::founded(
+                context.this_machine(),
+                context.me(),
+                context.workspaces_root(),
+            );
             tracing::info!(
                 machine = %fleet.directory().this_machine(),
                 "the fleet directory is made, with no factory in it"

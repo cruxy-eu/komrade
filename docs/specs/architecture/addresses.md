@@ -78,7 +78,7 @@ A session can be written without its project: `claude@fix-inbox`.
 
 | Name | Unique in | Handed out by | Reused |
 |---|---|---|---|
-| My name, a Komrade's name | The fleet | Whoever declares it, in the fleet directory. | A Komrade's name is free again once the Komrade is removed. |
+| My name, a Komrade's name | The fleet | Mine is my login name on the machine that makes the fleet directory, in lowercase and with a `-` for each character that no name has. A Komrade's is given by whoever declares it, in the fleet directory. | A Komrade's name is free again once the Komrade is removed. |
 | A factory's name, and its aliases | The factories of the fleet. It is in no address, so a project or a Komrade may have the same one. | Whoever declares the factory. | No, while the factory exists. |
 | A project's name, and its aliases | The projects of the fleet, of every factory. | Whoever declares the project. | No, while the project exists. |
 | A workspace's name | Its folder of its project | The hub of its factory, from the prompt or from what I asked for. | Never. A name that was used is retired, so old mail and an old directory never reach a newcomer. Only a clone that was [forgotten with its project](../domains/workspaces.md#removing-a-project) gets its own back, in the same directory. |

@@ -207,6 +207,10 @@ mod tests {
         fn this_machine(&self) -> komrade_kernel::MachineName {
             komrade_kernel::MachineName::new("laptop").unwrap()
         }
+
+        fn me(&self) -> komrade_kernel::KomradeName {
+            komrade_kernel::KomradeName::new("tom").unwrap()
+        }
     }
 
     /// The menu bar item holds the stream open all day.

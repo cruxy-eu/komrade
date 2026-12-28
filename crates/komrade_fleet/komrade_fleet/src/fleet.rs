@@ -3,7 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use komrade_kernel::{
-    FactoryName, MachineName, ProjectName, Repository, RepositoryCode, WorkspaceAddress,
+    FactoryName, KomradeName, MachineName, ProjectName, Repository, RepositoryCode,
+    WorkspaceAddress,
 };
 
 use crate::contracts::{DirectoryStoreError, FoundClone, ProjectDirsError, ProjectWorkspacesError};
@@ -61,7 +62,7 @@ enum Pending {
     },
     Saving {
         id: RequestId,
-        change: Change,
+        change: Box<Change>,
     },
 }
 
@@ -219,8 +220,23 @@ pub enum FleetEvent {
 impl Fleet {
     /// The fleet over the directory that was kept, with the directories of new projects below `workspaces_root`.
     ///
-    /// The outputs ask for a search of the directory of each project.
-    pub fn kept(directory: FleetDirectory, workspaces_root: ProjectDir) -> (Self, Vec<Output>) {
+    /// A name that was kept for me stays. In a directory without one I am called `me` from now on, and the first output
+    /// saves that. The others ask for a search of the directory of each project.
+    pub fn kept(
+        directory: FleetDirectory,
+        me: KomradeName,
+        workspaces_root: ProjectDir,
+    ) -> (Self, Vec<Output>) {
+        let (directory, save) = if directory.me().is_some() {
+            (directory, None)
+        } else {
+            let directory = directory.with_me(me);
+            let save = Output::Save {
+                id: None,
+                directory: directory.clone(),
+            };
+            (directory, Some(save))
+        };
         let fleet = Self {
             directory,
             workspaces_root,
@@ -231,23 +247,21 @@ impl Fleet {
         let searches = fleet
             .directories()
             .into_iter()
-            .map(|directory| Output::Search { directory })
-            .collect();
-        (fleet, searches)
+            .map(|directory| Output::Search { directory });
+        let outputs = save.into_iter().chain(searches).collect();
+        (fleet, outputs)
     }
 
-    /// The fleet of a daemon that starts for the first time: `this_machine` in the directory, with no factory and no
-    /// project.
+    /// The fleet of a daemon that starts for the first time: `this_machine` in the directory, in which I am called
+    /// `me`, with no factory and no project.
     ///
     /// The output saves the directory.
-    pub fn founded(this_machine: MachineName, workspaces_root: ProjectDir) -> (Self, Vec<Output>) {
-        let directory = FleetDirectory::new(this_machine);
-        let save = Output::Save {
-            id: None,
-            directory: directory.clone(),
-        };
-        let (fleet, _) = Self::kept(directory, workspaces_root);
-        (fleet, vec![save])
+    pub fn founded(
+        this_machine: MachineName,
+        me: KomradeName,
+        workspaces_root: ProjectDir,
+    ) -> (Self, Vec<Output>) {
+        Self::kept(FleetDirectory::new(this_machine), me, workspaces_root)
     }
 
     /// The directory as it is now: as it was last kept.
@@ -404,7 +418,10 @@ impl Fleet {
         match self.changed_by(request) {
             Ok(change) => {
                 let directory = change.directory.clone();
-                self.pending = Some(Pending::Saving { id, change });
+                self.pending = Some(Pending::Saving {
+                    id,
+                    change: Box::new(change),
+                });
                 vec![Output::Save {
                     id: Some(id),
                     directory,
@@ -419,7 +436,7 @@ impl Fleet {
 
     fn saved(&mut self, id: RequestId, saved: Result<(), DirectoryStoreError>) -> Vec<Output> {
         let change = match self.pending.take() {
-            Some(Pending::Saving { id: asked, change }) if asked == id => change,
+            Some(Pending::Saving { id: asked, change }) if asked == id => *change,
             other => {
                 self.pending = other;
                 return Vec::new();

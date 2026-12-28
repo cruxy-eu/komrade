@@ -154,6 +154,13 @@ fn hostname() -> String {
     }
 }
 
+/// The login name of the user whose daemon this is, as every login and service manager says it.
+fn login() -> Option<String> {
+    ["USER", "LOGNAME"]
+        .iter()
+        .find_map(|name| std::env::var(name).ok().filter(|login| !login.is_empty()))
+}
+
 pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     komrade_daemon::raise_open_files();
     let dirs = KomradeDirs::from_env().or_raise(|| CmdError::failed("No home directory"))?;
@@ -232,6 +239,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         MeshPairing::new(mesh.clone()),
         ops.health(),
         &hostname(),
+        login().as_deref(),
         &daemon_config,
         &dirs,
     )

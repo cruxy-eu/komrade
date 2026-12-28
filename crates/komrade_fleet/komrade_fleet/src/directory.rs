@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use komrade_kernel::{
-    FactoryName, MachineName, ProjectName, Repository, RepositoryCode, WorkspaceAddress,
+    FactoryName, KomradeName, MachineName, ProjectName, Repository, RepositoryCode,
+    WorkspaceAddress,
 };
 
 use crate::contracts::{DirectoryStoreError, ProjectWorkspacesError};
@@ -205,6 +206,8 @@ pub struct ProjectChange {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FleetDirectory {
     this_machine: MachineName,
+    /// What I am called. `None` in a directory that was kept before I had a name in it.
+    me: Option<KomradeName>,
     machines: BTreeMap<MachineName, Machine>,
     factories: BTreeMap<FactoryName, Factory>,
     projects: BTreeMap<ProjectName, Project>,
@@ -412,6 +415,7 @@ impl FleetDirectory {
         Self {
             machines: BTreeMap::from([(this_machine.clone(), Machine::new(this_machine.clone()))]),
             this_machine,
+            me: None,
             factories: BTreeMap::new(),
             projects: BTreeMap::new(),
         }
@@ -430,6 +434,7 @@ impl FleetDirectory {
     ) -> Result<Self, FleetDirectoryError> {
         let mut directory = Self {
             this_machine,
+            me: None,
             machines: BTreeMap::new(),
             factories: BTreeMap::new(),
             projects: BTreeMap::new(),
@@ -480,6 +485,20 @@ impl FleetDirectory {
             }
         }
         Ok(directory)
+    }
+
+    /// The directory, in which I am called `me`.
+    #[must_use]
+    pub fn with_me(self, me: KomradeName) -> Self {
+        Self {
+            me: Some(me),
+            ..self
+        }
+    }
+
+    /// What I am called, in the namespace of the Komrades. `None` until a [`Fleet`](crate::Fleet) starts from it.
+    pub fn me(&self) -> Option<&KomradeName> {
+        self.me.as_ref()
     }
 
     /// The machine that holds this copy of the directory.

@@ -1084,6 +1084,10 @@ pub(crate) mod tests {
         fn this_machine(&self) -> komrade_kernel::MachineName {
             komrade_kernel::MachineName::new("laptop").unwrap()
         }
+
+        fn me(&self) -> komrade_kernel::KomradeName {
+            komrade_kernel::KomradeName::new("tom").unwrap()
+        }
     }
 
     /// The stores of the workspaces in memory. Whoever holds `removal` holds up the removal of a workspace, and
@@ -1467,6 +1471,10 @@ pub(crate) mod tests {
 
         fn this_machine(&self) -> komrade_kernel::MachineName {
             self.1.this_machine()
+        }
+
+        fn me(&self) -> komrade_kernel::KomradeName {
+            self.1.me()
         }
     }
 
