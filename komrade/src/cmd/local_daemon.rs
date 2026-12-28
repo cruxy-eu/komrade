@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use clap::Args;
-use komrade_api_client::{ApiClient, RequestError};
 use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError, StreamError};
 use komrade_dirs::KomradeDirs;
 use komrade_fleet_client::{Directory, FleetClient};
@@ -197,40 +196,6 @@ fn not_running(feature: &str) -> CmdError {
     CmdError::failed(format!(
         "The daemon runs, but its {feature} do not. Its log says why."
     ))
-}
-
-pub struct LocalDaemon {
-    pub client: ApiClient,
-    socket: PathBuf,
-}
-
-impl LocalDaemon {
-    /// The daemon listening on `socket`, or on the default socket.
-    pub fn at(socket: Option<PathBuf>) -> Result<Self, CmdError> {
-        let socket = daemon_socket(socket)?;
-        let client = ApiClient::unix(&socket)
-            .or_raise(|| CmdError::failed("Failed to create API client"))?;
-        Ok(Self { client, socket })
-    }
-
-    /// What the daemon answered. That no daemon is running is said as
-    /// such; anything else that went wrong is `failed`.
-    pub fn answer<T, E>(
-        &self,
-        answer: std::result::Result<T, RequestError<E>>,
-        failed: &str,
-    ) -> Result<T, CmdError>
-    where
-        E: std::error::Error + Send + Sync + 'static,
-    {
-        match answer {
-            Ok(answer) => Ok(answer),
-            Err(RequestError::Transport(e)) if e.is_connect() => {
-                bail!(no_daemon(&self.socket))
-            }
-            Err(e) => Err(e).or_raise(|| CmdError::failed(failed)),
-        }
-    }
 }
 
 #[cfg(test)]

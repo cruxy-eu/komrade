@@ -5981,7 +5981,6 @@ dependencies = [
  "exn",
  "gethostname",
  "humantime-serde",
- "komrade-api-client",
  "komrade-net",
  "komrade-store-sqlite",
  "komrade_archive_sqlite",

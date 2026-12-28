@@ -310,7 +310,8 @@ Delivers:
 
 - HQ's sidebar with factories, folders and workspaces as tiles, which is built.
   What HQ becomes from there is [the main screen](#the-main-screen), in steps of its own.
-- The discovered worktrees in HQ's sidebar and in the picker, each with Adopt.
+- The discovered worktrees in HQ's sidebar and in the picker, with Adopt in HQ.
+  Adopting from the picker is no part of this step any more: the picker stays as it is, and `komrade workspace adopt` does it in a terminal.
   The worktrees outside every factory's directory, listed apart.
 - The CLI of [workspaces and sessions](cli.md#workspaces): `komrade workspace`, `komrade session`, `komrade start`, `komrade attach`.
 - Starting a workspace gets a command of its own, `komrade workspace start`, with `komrade start` for short.
@@ -366,8 +367,15 @@ Built so far, of the picker, in place of `komrade-session-picker`:
   Its keys, its order and its search are as they were, and so is all it lists while I declared no factory.
 - `d` and `D` over `end-session-with-worktree`, `remove-worktree` and `remove-clone`.
 - `m` says that merging is not there, until [step 26](#26-merging-through-a-forge).
-- Adopting a worktree from the picker is not built yet.
 - The overview is gone, with its routes, the cache of pull requests over `gh`, and what only it and the picker used in `komrade_machine`.
+
+Built so far, of the CLI of workspaces:
+
+- [`komrade workspace start`](cli.md#workspaces), and `komrade start` for short, over `propose-workspace` and `start-workspace`.
+  It starts the best of what was proposed, and nothing when that is no new workspace.
+  Its first session is a terminal: `--agent` and `--model` come with [step B1](#b1-hooks-and-status), and `--label` with labels on machines.
+- `komrade start` made an issue of the old factory, with a `--description`, and no command does that any more.
+  Nothing in the workspace uses `komrade-api-client` since.
 
 Built so far, of the inbox:
 

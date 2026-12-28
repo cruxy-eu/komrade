@@ -180,15 +180,32 @@ pub fn unfinished(workspace: &Workspace) -> Option<String> {
     })
 }
 
-/// Every workspace of `tree`.
-pub fn workspaces_of(tree: &Tree) -> impl Iterator<Item = &Workspace> {
+/// What is in each project of `tree`, and in each of its folders.
+fn contents_of(tree: &Tree) -> Vec<&Contents> {
     let mut contents: Vec<&Contents> = tree.projects.iter().map(|it| &it.contents).collect();
     let mut at = 0;
     while let Some(here) = contents.get(at).copied() {
         contents.extend(here.folders.iter().map(|folder| &folder.contents));
         at += 1;
     }
-    contents.into_iter().flat_map(|it| &it.workspaces)
+    contents
+}
+
+/// Every workspace of `tree`.
+pub fn workspaces_of(tree: &Tree) -> impl Iterator<Item = &Workspace> {
+    contents_of(tree).into_iter().flat_map(|it| &it.workspaces)
+}
+
+/// The directory of every workspace of `tree` that is not archived, and of every worktree that nobody adopted.
+pub fn directories_of(tree: &Tree) -> impl Iterator<Item = &Path> {
+    let workspaces = workspaces_of(tree)
+        .filter(|it| it.archived_at.is_none())
+        .filter_map(|it| it.directory.as_deref());
+    let discovered = contents_of(tree)
+        .into_iter()
+        .flat_map(|it| &it.discovered)
+        .map(|it| it.worktree.path.as_path());
+    workspaces.chain(discovered)
 }
 
 /// A workspace that a command names.

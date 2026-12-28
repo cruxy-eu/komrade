@@ -25,10 +25,10 @@ enum Commands {
         #[command(flatten)]
         args: cmd::InitArgs,
     },
-    /// Start work: create an enabled issue in the workflow's entry phase
+    /// Start a workspace: short for `komrade workspace start`
     Start {
         #[command(flatten)]
-        args: cmd::StartArgs,
+        args: cmd::WorkspaceStartArgs,
     },
     /// Stop the session you are in: remove it and go to the lobby
     Stop {
@@ -198,6 +198,11 @@ enum ProjectCommands {
 
 #[derive(Subcommand)]
 enum WorkspaceCommands {
+    /// Start a workspace for a piece of work: a name, a branch, a worktree for each repository, and a terminal in it
+    Start {
+        #[command(flatten)]
+        args: cmd::WorkspaceStartArgs,
+    },
     /// Make a worktree that is there already a workspace. Nothing on disk changes
     Adopt {
         #[command(flatten)]
@@ -314,7 +319,7 @@ async fn carry_out(cli: Cli) -> ExitCode {
 
     match cli.command {
         Commands::Init { args } => run(cmd::init(args)),
-        Commands::Start { args } => run(cmd::start(args).await),
+        Commands::Start { args } => run(cmd::workspace_start(args).await),
         Commands::Stop { args } => run(cmd::stop(args).await),
         Commands::StopAsk { args } => cmd::stop_ask(args),
         Commands::Lobby { args } => run(cmd::lobby(args).await),
@@ -345,6 +350,7 @@ async fn carry_out(cli: Cli) -> ExitCode {
             ProjectCommands::Rm { args } => run(cmd::project_rm(args).await),
         },
         Commands::Workspace { command } => match command {
+            WorkspaceCommands::Start { args } => run(cmd::workspace_start(args).await),
             WorkspaceCommands::Adopt { args } => run(cmd::workspace_adopt(args).await),
             WorkspaceCommands::AddRepo { args } => run(cmd::workspace_add_repo(args).await),
             WorkspaceCommands::List { args } => run(cmd::workspace_list(args).await),
