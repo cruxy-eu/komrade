@@ -696,23 +696,7 @@ impl WalkieTalkie {
         };
         let within = goes_on.as_ref().map(|(safehouse, _)| safehouse);
         let mut mailbox = found.mailbox;
-        if let Writer::Session { id } = &by {
-            let most = self.config.messages_in_a_safehouse;
-            if within.is_some_and(|safehouse| safehouse.count() >= most) {
-                return Err(SendError::SafehouseFull { most });
-            }
-            self.check_sends(id, now)?;
-            let most = self.config.entries_in_a_mailbox;
-            if mailbox.entries().len() >= most {
-                mailbox.drop_questions_of(|asker| addresses.is_gone(asker));
-            }
-            if to.holder != Holder::Me && mailbox.entries().len() >= most {
-                return Err(SendError::MailboxFull {
-                    address: to.address,
-                    most,
-                });
-            }
-        }
+        let before = within.map_or(0, Safehouse::count);
         let is_mine = sender == Holder::Me
             || to.holder == Holder::Me
             || within
@@ -748,7 +732,7 @@ impl WalkieTalkie {
                 }
             }
             (Writes::Reply(reply), Some((safehouse, to))) => safehouse
-                .answer(&to, draft(reply.request, None, reply.body))
+                .answer(&to, draft(reply.request, None, reply.body.into()))
                 .map_err(|_| SendError::NoSuchMessage {
                     message: reply.message,
                 })?,
@@ -758,6 +742,31 @@ impl WalkieTalkie {
                 });
             }
         };
+        if let Writer::Session { id } = &by {
+            // Whoever took a question gets its answer: without it, the question would stay open for ever.
+            let closes = matches!(
+                message.kind,
+                Kind::Answer {
+                    comes: Comes::First
+                }
+            );
+            let most = self.config.messages_in_a_safehouse;
+            if before >= most && !closes {
+                return Err(SendError::SafehouseFull { most });
+            }
+            self.check_sends(id, now)?;
+            let most = self.config.entries_in_a_mailbox;
+            if mailbox.entries().len() >= most {
+                mailbox.drop_questions_of(|asker| addresses.is_gone(asker));
+            }
+            let is_full = mailbox.entries().len() >= most;
+            if is_full && message.holder != Holder::Me && !closes {
+                return Err(SendError::MailboxFull {
+                    address: message.to,
+                    most,
+                });
+            }
+        }
         mailbox.receive(Entry {
             message: message.id.clone(),
             safehouse: message.safehouse.clone(),
@@ -1275,7 +1284,7 @@ fn is_the_same_reply(before: &Message, reply: &ReplyToMessage) -> bool {
     let replied_to = before.in_reply_to.as_ref();
     before.typed_to.is_none()
         && replied_to.is_some_and(|it| reply.message.names(it))
-        && before.body == reply.body
+        && before.body == *reply.body.as_body()
 }
 
 /// What is answered about `message`, by the `addresses` of now.

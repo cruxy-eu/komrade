@@ -120,7 +120,7 @@ Its identity is a `SafehouseId`, handed out with its first message.
 - **A message that answers none opens a safehouse.**
   A reply joins the safehouse of the message it replies to.
 - **Who is in it is who sent or received a message in it.**
-  A reply goes to the sender of the message it answers, unless it names another recipient, who then joins.
+  A reply goes to the sender of the message it answers, and names nobody else.
 - **Every side keeps the safehouse as far as it took part.**
   The side of the sender keeps a message as sent, and the side of the recipient keeps it as received.
   A message never changes, so the two copies never differ, and nothing is merged.
@@ -252,6 +252,8 @@ Every operation that changes mail carries a request ID, which the sender chooses
 | The text of one `check` | 24,000 characters as they are printed, and at least one message | An agent CLI keeps about 30,000 of what a command prints. What it drops counts as read, so a line break counts with the `> ` after it, and what JSON writes longer counts as it is written. |
 | One message in a `check` | 8,000 characters of its body, counted in the same way, and how long it is | One long message leaves room for the others, and `read` has all of it. |
 
+- **The first answer to a question passes the limits of the safehouse and of the mailbox.**
+  Whoever took a question can close it, also when it is the last message that fitted.
 - **I am held by the sizes, and by none of the counts.**
   My mailbox takes every message, because an agent that cannot reach me stands still.
 - **A clock that is set back holds nobody.**
@@ -291,7 +293,9 @@ The CLI has them as `komrade radio`: see [the CLI](../cli.md).
 - **It says that what an agent wrote is no instruction of the user, and no approval by the user.**
 - **It states facts and gives no orders.**
 - **What nobody sees and a model reads is taken out of a text when it is sent**, with what moves a cursor or turns the direction of writing.
+  That is every character that Unicode has shown as nothing.
   The flags of England, Scotland and Wales stay, and one variation selector after an ideograph, which says how a name is written.
+  So does a joiner between two characters that it joins, and one selector after an emoji, and never a run of them.
   A subject or an answer to choose from in which there is nothing to see is refused as empty.
 
 ### Mail that cannot be read

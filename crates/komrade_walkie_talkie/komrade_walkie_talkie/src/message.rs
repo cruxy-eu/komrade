@@ -204,6 +204,8 @@ pub enum SafehouseError {
     AnswersNone { message: MessageId },
     #[error("`{message}` is an answer to what is no question of somebody else")]
     NoQuestion { message: MessageId },
+    #[error("`{message}` is not where it says that it is among the answers to its question")]
+    AnswerMisplaced { message: MessageId },
 }
 
 /// Why a message cannot go on in a [`Safehouse`].
@@ -247,17 +249,8 @@ impl Safehouse {
     pub fn answer(&self, message: &MessageId, draft: Draft) -> Result<Message, NotInSafehouse> {
         let replied_to = self.holds(message)?;
         let kind = if is_question_to(replied_to, &draft.by) {
-            let mut messages = self.messages();
-            let is_answered = messages.any(|it| {
-                matches!(it.kind, Kind::Answer { .. }) && it.in_reply_to.as_ref() == Some(message)
-            });
-            Kind::Answer {
-                comes: if is_answered {
-                    Comes::Later
-                } else {
-                    Comes::First
-                },
-            }
+            let comes = next_answer(self.messages(), message);
+            Kind::Answer { comes }
         } else {
             Kind::Note
         };
@@ -288,7 +281,7 @@ impl Safehouse {
         }
         let mut before = BTreeMap::from([(&first.id, &first)]);
         let later: Vec<_> = messages.collect();
-        for message in &later {
+        for (at, message) in later.iter().enumerate() {
             let id = message.id.clone();
             if message.safehouse != first.safehouse {
                 return Err(SafehouseError::InAnother {
@@ -300,9 +293,13 @@ impl Safehouse {
             let Some(answered) = answered else {
                 return Err(SafehouseError::AnswersNone { message: id });
             };
-            if matches!(message.kind, Kind::Answer { .. }) && !is_question_to(answered, &message.by)
-            {
-                return Err(SafehouseError::NoQuestion { message: id });
+            if let Kind::Answer { comes } = message.kind {
+                if !is_question_to(answered, &message.by) {
+                    return Err(SafehouseError::NoQuestion { message: id });
+                }
+                if comes != next_answer(&later[..at], &answered.id) {
+                    return Err(SafehouseError::AnswerMisplaced { message: id });
+                }
             }
             if before.insert(&message.id, message).is_some() {
                 return Err(SafehouseError::Twice { message: id });
@@ -327,6 +324,18 @@ impl Safehouse {
     /// How many messages it has.
     pub fn count(&self) -> usize {
         1 + self.later.len()
+    }
+}
+
+/// Where one more answer to `question` stands, after `messages`.
+fn next_answer<'a>(messages: impl IntoIterator<Item = &'a Message>, question: &MessageId) -> Comes {
+    let is_answer = |it: &Message| {
+        matches!(it.kind, Kind::Answer { .. }) && it.in_reply_to.as_ref() == Some(question)
+    };
+    if messages.into_iter().any(is_answer) {
+        Comes::Later
+    } else {
+        Comes::First
     }
 }
 
@@ -472,6 +481,48 @@ mod tests {
         assert_eq!(
             Safehouse::new(vec![message(1, None), answer.clone()]),
             Err(SafehouseError::NoQuestion { message: answer.id })
+        );
+    }
+
+    #[test]
+    fn one_answer_to_a_question_is_the_first_and_every_later_one_says_so() {
+        let agent = Writer::Session {
+            id: "a1b2c3d4".into(),
+        };
+        let question = |number, answers| Message {
+            kind: Kind::Question { options: None },
+            ..message(number, answers)
+        };
+        let answer = |number, to, comes| Message {
+            kind: Kind::Answer { comes },
+            by: agent.clone(),
+            ..message(number, Some(to))
+        };
+        use Comes::{First, Later};
+        let of = |answers: Vec<Message>| {
+            let mut messages = vec![question(1, None), question(2, Some(1))];
+            messages.extend(answers);
+            Safehouse::new(messages).map(|it| it.count())
+        };
+        let misplaced = |number| {
+            let message = message(number, None).id;
+            Err(SafehouseError::AnswerMisplaced { message })
+        };
+
+        let each_its_first = vec![
+            answer(3, 1, First),
+            answer(4, 2, First),
+            answer(5, 1, Later),
+        ];
+        assert_eq!(of(each_its_first), Ok(5));
+        assert_eq!(
+            of(vec![answer(3, 1, First), answer(4, 1, First)]),
+            misplaced(4)
+        );
+        assert_eq!(of(vec![answer(3, 1, Later)]), misplaced(3));
+        assert_eq!(
+            of(vec![answer(3, 1, First), answer(4, 2, Later)]),
+            misplaced(4)
         );
     }
 

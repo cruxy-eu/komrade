@@ -88,17 +88,13 @@ fn question(ask: wire::Ask) -> Result<mail::AskQuestion, wire::SendError> {
 }
 
 fn reply_to(reply: wire::Reply) -> Result<mail::ReplyToMessage, wire::SendError> {
-    let body = mail::Body::new(reply.body.as_str()).map_err(not_valid(wire::Field::Body))?;
-    if body.is_blank() {
-        return Err(not_valid(wire::Field::Body)("a reply has words"));
-    }
     Ok(mail::ReplyToMessage {
         request: mail::RequestId::new(&reply.request).map_err(not_valid(wire::Field::Request))?,
         message: match reply.message {
             wire::MessageReference::Id(id) => mail::MessageReference::Id(id),
             wire::MessageReference::Number(number) => mail::MessageReference::Number(number),
         },
-        body,
+        body: mail::ReplyBody::new(reply.body.as_str()).map_err(not_valid(wire::Field::Body))?,
     })
 }
 

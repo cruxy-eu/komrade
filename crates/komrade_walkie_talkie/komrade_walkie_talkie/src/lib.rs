@@ -38,8 +38,8 @@ pub use requests::{
     Sent, Then, Whose,
 };
 pub use text::{
-    Body, BodyError, Options, OptionsError, Question, QuestionError, RequestId, RequestIdError,
-    Subject, SubjectError,
+    Body, BodyError, Options, OptionsError, Question, QuestionError, ReplyBody, ReplyBodyError,
+    RequestId, RequestIdError, Subject, SubjectError,
 };
 pub use walkie_talkie::{
     Input, Loaded, LoadedMessage, LoadedSummary, MailConfig, Output, Ticket, ToSend, WalkieTalkie,

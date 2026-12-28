@@ -12,7 +12,7 @@ use komrade_kernel::{
 use crate::addresses::FindAddressError;
 use crate::contracts::KeptSafehouse;
 use crate::message::{Message, MessageSummary, Says};
-use crate::text::{Body, Options, Question, RequestId, Subject};
+use crate::text::{Body, Options, Question, ReplyBody, RequestId, Subject};
 
 /// Who asks, as it was proven.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,7 +76,7 @@ pub struct AskQuestion {
 pub struct ReplyToMessage {
     pub request: RequestId,
     pub message: MessageReference,
-    pub body: Body,
+    pub body: ReplyBody,
 }
 
 /// What names a message.

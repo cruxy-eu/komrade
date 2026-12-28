@@ -12,9 +12,9 @@ use komrade_walkie_talkie::{
     CheckedMail, Ended, Input, KnownProject, KnownWorkspace, KnownWorkspaces, ListError,
     ListSafehouses, ListedSafehouses, Loaded, LoadedMessage, LoadedSummary, MailBook, MailConfig,
     MailOf, MailStore, MailStoreError, MemoryMailStore, MessageReference, MyMail, MyMailError,
-    Only, Output, ReadError, ReadSafehouse, Reference, ReplyToMessage, Request, RequestId, Says,
-    SendError, SendMessage, Sent, Stands, Subject, Then, Ticket, ToSend, WalkieTalkie,
-    WalkieTalkieEvent, Wanted, Whose,
+    Only, Output, ReadError, ReadSafehouse, Reference, ReplyBody, ReplyToMessage, Request,
+    RequestId, Says, SendError, SendMessage, Sent, Stands, Subject, Then, Ticket, ToSend,
+    WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
 };
 
 pub const API: &str = "claude@kp/0.19/api";
@@ -110,7 +110,7 @@ pub fn replying(request: &str, to: u64, body: &str) -> ReplyToMessage {
     ReplyToMessage {
         request: request_id(request),
         message: MessageReference::Id(message_id(to)),
-        body: Body::new(body).unwrap(),
+        body: ReplyBody::new(body).unwrap(),
     }
 }
 

@@ -27,7 +27,12 @@ fn cleaned(text: &str) -> String {
             '\u{e0100}'..='\u{e01ef}' if kept.chars().next_back().is_some_and(is_ideograph) => {
                 kept.push(c);
             }
-            c if c.is_control() || turns_writing_around(c) || hides_text(c) => {}
+            c if (is_joiner(c) || is_variation_selector(c))
+                && changes_what_is_seen(c, &kept, rest) =>
+            {
+                kept.push(c);
+            }
+            c if c.is_control() || hides_text(c) => {}
             c => kept.push(c),
         }
     }
@@ -58,38 +63,64 @@ fn is_ideograph(c: char) -> bool {
     )
 }
 
-/// Whether there is nothing to see in `text`: what stays of it only joins or changes characters that are not there.
+/// Whether there is nothing to see in `text`, which was cleaned.
 fn is_blank(text: &str) -> bool {
-    text.chars().all(|c| {
-        c.is_whitespace() || matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe0e}' | '\u{fe0f}')
-    })
+    text.trim().is_empty()
 }
 
-fn turns_writing_around(c: char) -> bool {
-    matches!(
-        c,
-        '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
-    )
+/// Says how the character before it looks, as an emoji or as text.
+fn is_variation_selector(c: char) -> bool {
+    matches!(c, '\u{fe0e}' | '\u{fe0f}')
 }
 
-/// The characters that show as nothing and can spell a text. The joiners of emoji and of some scripts stay, and the two
-/// that say how an emoji looks.
+/// Joins the characters around it, or keeps them apart.
+fn is_joiner(c: char) -> bool {
+    matches!(c, '\u{200c}' | '\u{200d}')
+}
+
+/// Whether `c` is something to see that a joiner or a variation selector changes: an emoji, or a letter of a script that
+/// has them. No letter of ASCII is.
+fn can_be_joined(c: char) -> bool {
+    !(c.is_ascii() || c.is_whitespace() || c.is_control() || hides_text(c))
+}
+
+/// Whether `c`, a joiner or a variation selector between `before` and `after`, changes what is seen. In a run of them only
+/// one of each does, so the others can spell nothing.
+fn changes_what_is_seen(c: char, before: &str, after: &str) -> bool {
+    let (Some(last), next) = (before.chars().next_back(), after.chars().next()) else {
+        return false;
+    };
+    if is_variation_selector(c) {
+        // A digit with a selector and a frame around it is an emoji too.
+        let is_keycap = matches!(last, '0'..='9' | '#' | '*') && next == Some('\u{20e3}');
+        return is_keycap || can_be_joined(last);
+    }
+    let joins_the_next = next.is_some_and(can_be_joined);
+    joins_the_next && (can_be_joined(last) || is_variation_selector(last))
+}
+
+/// The characters that Unicode has programs show as nothing (`Default_Ignorable_Code_Point`), which can spell a text to a
+/// model. Those among them that say something of the characters around them are looked at first.
 fn hides_text(c: char) -> bool {
     matches!(
         c,
         '\u{ad}'
             | '\u{34f}'
-            | '\u{115f}'
-            | '\u{1160}'
-            | '\u{200b}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{206a}'..='\u{206f}'
+            | '\u{61c}'
+            | '\u{115f}'..='\u{1160}'
+            | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
             | '\u{3164}'
-            | '\u{fe00}'..='\u{fe0d}'
+            | '\u{fe00}'..='\u{fe0f}'
             | '\u{feff}'
-            | '\u{fff9}'..='\u{fffb}'
-            | '\u{e0000}'..='\u{e007f}'
-            | '\u{e0100}'..='\u{e01ef}'
+            | '\u{ffa0}'
+            | '\u{fff0}'..='\u{fffb}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}'
     )
 }
 
@@ -264,11 +295,6 @@ impl Body {
         &self.0
     }
 
-    /// Whether there is nothing to see in it.
-    pub fn is_blank(&self) -> bool {
-        is_blank(&self.0)
-    }
-
     pub fn characters(&self) -> usize {
         self.0.chars().count()
     }
@@ -287,6 +313,39 @@ impl Body {
 impl fmt::Debug for Body {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Body({} characters)", self.characters())
+    }
+}
+
+/// What a reply says, which is never nothing: a reply has no subject.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplyBody(Body);
+
+/// Why a text is no [`ReplyBody`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ReplyBodyError {
+    #[error("a reply has words")]
+    Empty,
+    #[error("{error}")]
+    TooLong { error: BodyError },
+}
+
+impl ReplyBody {
+    pub fn new(text: &str) -> Result<Self, ReplyBodyError> {
+        let body = Body::new(text).map_err(|error| ReplyBodyError::TooLong { error })?;
+        if is_blank(body.as_str()) {
+            return Err(ReplyBodyError::Empty);
+        }
+        Ok(Self(body))
+    }
+
+    pub fn as_body(&self) -> &Body {
+        &self.0
+    }
+}
+
+impl From<ReplyBody> for Body {
+    fn from(reply: ReplyBody) -> Self {
+        reply.0
     }
 }
 
@@ -394,9 +453,63 @@ mod tests {
         for blank in ["\u{200d}", " \u{200c}\u{fe0f} ", "\u{fe0e}\n\u{200d}"] {
             assert_eq!(Subject::new(blank), Err(SubjectError::Empty));
             assert_eq!(Options::new(&["yes", blank]), Err(OptionsError::Empty));
-            assert!(Body::new(blank).unwrap().is_blank());
+            assert_eq!(ReplyBody::new(blank), Err(ReplyBodyError::Empty));
         }
-        assert!(!Body::new("👩\u{200d}👧").unwrap().is_blank());
+        assert!(ReplyBody::new("👩\u{200d}👧").is_ok());
+    }
+
+    #[test]
+    fn nothing_that_unicode_has_shown_as_nothing_is_kept() {
+        let ranges = [
+            ('\u{17b4}', '\u{17b5}'),
+            ('\u{180b}', '\u{180f}'),
+            ('\u{2060}', '\u{206f}'),
+            ('\u{ffa0}', '\u{ffa0}'),
+            ('\u{fff0}', '\u{fffb}'),
+            ('\u{1d173}', '\u{1d17a}'),
+            ('\u{e0000}', '\u{e0fff}'),
+        ];
+        for hidden in ranges.into_iter().flat_map(|(first, last)| first..=last) {
+            let hidden_in = format!("a{hidden}b");
+            assert_eq!(Body::new(&hidden_in).unwrap().as_str(), "ab", "{hidden:?}");
+            let alone = Subject::new(&hidden.to_string());
+            assert_eq!(alone, Err(SubjectError::Empty), "{hidden:?}");
+        }
+    }
+
+    #[test]
+    fn a_joiner_stays_where_it_joins_and_no_run_of_them_does() {
+        let cleaned = |text: &str| Body::new(text).unwrap().0;
+        // A heart on fire, a flag of two parts, a keycap, a Persian word and a conjunct of Devanagari.
+        for whole in [
+            "❤\u{fe0f}\u{200d}🔥",
+            "🏳\u{fe0f}\u{200d}🌈",
+            "1\u{fe0f}\u{20e3}",
+            "👩🏽\u{200d}🔧",
+            "می\u{200c}خواهم",
+            "क\u{94d}\u{200d}ष",
+        ] {
+            assert_eq!(cleaned(whole), whole);
+        }
+        let run = "\u{200c}\u{200d}\u{fe0e}\u{fe0f}\u{200d}\u{200d}\u{200c}".repeat(20);
+        assert_eq!(cleaned(&format!("a{run}b")), "ab");
+        assert_eq!(cleaned(&format!("{run}b {run}")), "b ");
+        let joined = cleaned(&format!("👩{run}👧"));
+        assert!(joined.chars().count() <= 4, "{joined:?}");
+        assert!(joined.starts_with('👩') && joined.ends_with('👧'));
+    }
+
+    #[test]
+    fn a_reply_has_words() {
+        for empty in ["", " \n\t", "\u{1b}\u{202e}", "\u{ffa0}"] {
+            assert_eq!(ReplyBody::new(empty), Err(ReplyBodyError::Empty));
+        }
+        let words = ReplyBody::new("\u{1b}[1mYes\n").unwrap();
+        assert_eq!(Body::from(words).as_str(), "[1mYes\n");
+        assert!(matches!(
+            ReplyBody::new(&"a".repeat(65_537)),
+            Err(ReplyBodyError::TooLong { .. })
+        ));
     }
 
     #[test]

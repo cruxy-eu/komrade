@@ -166,7 +166,7 @@ async fn a_reply_that_comes_again_sends_nothing_and_has_the_first_answer() {
         ..note("1", API, "Which base?")
     };
     assert_eq!(mail.send(agent(MAIN), sent).await, used);
-    let of_a_send = replying("1", 1, "");
+    let of_a_send = replying("1", 1, "On main.");
     assert_eq!(mail.reply(agent(API), of_a_send).await, used);
 }
 
@@ -270,18 +270,51 @@ async fn nothing_is_sent_to_a_workspace_that_ended_or_is_not_known_now() {
 }
 
 #[tokio::test]
-async fn a_safehouse_that_is_full_takes_no_reply_of_an_agent() {
+async fn a_safehouse_that_is_full_takes_the_first_answer_and_no_other_reply_of_an_agent() {
     let mut mail = Mail::with(MailConfig {
         messages_in_a_safehouse: 1,
         ..MailConfig::default()
     });
     mail.send(agent(API), question("1", MAIN)).await.unwrap();
+    let full = || Err(SendError::SafehouseFull { most: 1 });
 
-    let refused = mail.reply(agent(MAIN), replying("1", 1, "On main.")).await;
-    let mine = mail.reply(Actor::Me, replying("1", 1, "On main.")).await;
+    let to_my_own = mail
+        .reply(agent(API), replying("2", 1, "Or release?"))
+        .await;
+    let first = mail.reply(agent(MAIN), replying("1", 1, "On main.")).await;
+    let later = mail.reply(agent(MAIN), replying("2", 1, "Sorry.")).await;
+    let mine = mail.reply(Actor::Me, replying("1", 1, "On release.")).await;
 
-    assert_eq!(refused, Err(SendError::SafehouseFull { most: 1 }));
-    assert_eq!(mine.unwrap().closes, Some(message_id(1)));
+    assert_eq!(to_my_own, full());
+    assert_eq!(first.unwrap().closes, Some(message_id(1)));
+    assert_eq!(later, full());
+    assert_eq!(mine.unwrap().closes, None);
+}
+
+#[tokio::test]
+async fn a_mailbox_that_is_full_takes_the_first_answer_and_nothing_else() {
+    let mut mail = Mail::with(MailConfig {
+        entries_in_a_mailbox: 1,
+        ..MailConfig::default()
+    });
+    mail.send(agent(API), question("1", MAIN)).await.unwrap();
+    mail.send(agent(REVIEWER), note("1", API, "The port"))
+        .await
+        .unwrap();
+    let full = || {
+        let address = API.parse().unwrap();
+        Err(SendError::MailboxFull { address, most: 1 })
+    };
+
+    let another = mail.send(agent(REVIEWER), note("2", API, "It is up")).await;
+    let first = mail.reply(agent(MAIN), replying("1", 1, "On main.")).await;
+    let later = mail.reply(agent(MAIN), replying("2", 1, "Sorry.")).await;
+
+    assert_eq!(another, full());
+    assert_eq!(first.unwrap().closes, Some(message_id(1)));
+    assert_eq!(later, full());
+    let checked = mail.check(agent(API), checking("a")).await.unwrap();
+    assert_eq!(numbers(&checked), [2, 3]);
 }
 
 #[tokio::test]
