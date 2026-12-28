@@ -17,7 +17,7 @@ use crate::OpenArchiveError;
 use crate::schema::{self, Step};
 
 /// What SQLite adds to the name of a database for its log: what was written and is not in the database file yet.
-const LOG: &str = "-wal";
+pub(crate) const LOG: &str = "-wal";
 
 /// What the file of an SQLite database begins with.
 const MAGIC: &[u8] = b"SQLite format 3\0";

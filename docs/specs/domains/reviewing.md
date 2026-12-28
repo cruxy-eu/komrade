@@ -317,6 +317,13 @@ They were kept in the archive of the daemon I review on, the one the app talks t
 - **An agent on another machine hears of a review as a message of the Walkie Talkie**, which is handed over until it has arrived.
 - **Nothing copies an archive between machines.**
 
+### The move from `workspace.db`
+
+- **The database is locked before it is moved.**
+  When a daemon of `v0.1.0` still runs, nothing is moved or changed, and the new daemon does not start, and says how to stop the older one.
+- **A move that was cut off is finished by the next start.**
+  The log next to the database is copied first, and then the database is renamed, so `workspace.db` is whole until `archive.db` is.
+
 ### The version of the archive
 
 `archive.db` says which version its tables have, in the `user_version` of SQLite.

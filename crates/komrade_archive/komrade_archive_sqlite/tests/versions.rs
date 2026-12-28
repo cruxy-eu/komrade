@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 use komrade_archive_sqlite::{OpenArchiveError, SqliteArchive};
 use komrade_review::{ChangeMarksStore, KnownPullRequestsStore, ReviewStores};
@@ -255,7 +255,7 @@ async fn a_copy_that_a_killed_daemon_left_half_made_is_made_again() {
 /// The variable that tells [`another_daemon`] which database to hold.
 const HELD: &str = "KOMRADE_TEST_ARCHIVE_HELD";
 
-/// The other process of the test below, which starts it: it has the database open until its input ends.
+/// The other process of [`AnotherDaemon`], which starts it: it has the database open until its input ends.
 #[tokio::test]
 #[ignore = "another test runs it in a process of its own"]
 async fn another_daemon() {
@@ -269,6 +269,33 @@ async fn another_daemon() {
         .expect("the end of the input");
 }
 
+/// Another process that has a database open.
+struct AnotherDaemon(Child);
+
+impl AnotherDaemon {
+    fn holding(database: &Path) -> Self {
+        let mut process = Command::new(std::env::current_exe().expect("this test"))
+            .args(["another_daemon", "--exact", "--ignored", "--nocapture"])
+            .env(HELD, database)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("another process");
+        let said = BufReader::new(process.stdout.take().expect("its output"));
+        assert!(
+            said.lines()
+                .any(|line| line.expect("a line").trim() == "open"),
+            "the other process opened it"
+        );
+        Self(process)
+    }
+
+    fn stop(mut self) {
+        drop(self.0.stdin.take());
+        self.0.wait().expect("it ends");
+    }
+}
+
 #[tokio::test]
 async fn an_archive_that_another_daemon_has_open_is_left_alone_with_the_copy_of_before() {
     let data = Data::new();
@@ -276,25 +303,12 @@ async fn an_archive_that_another_daemon_has_open_is_left_alone_with_the_copy_of_
     std::fs::create_dir(data.file("backups")).expect("made");
     let copy = data.file("backups/archive-schema-0.db");
     std::fs::write(&copy, "a copy of before").expect("written");
-    let mut other = Command::new(std::env::current_exe().expect("this test"))
-        .args(["another_daemon", "--exact", "--ignored", "--nocapture"])
-        .env(HELD, data.file("archive.db"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("another process");
-    let said = BufReader::new(other.stdout.take().expect("its output"));
-    assert!(
-        said.lines()
-            .any(|line| line.expect("a line").trim() == "open"),
-        "the other process opened it"
-    );
+    let other = AnotherDaemon::holding(&data.file("archive.db"));
 
     let refused = data.open().await.err().expect("it is not opened");
     let kept = std::fs::read_to_string(&copy).expect("the copy");
     let copies = data.copies();
-    drop(other.stdin.take());
-    other.wait().expect("it ends");
+    other.stop();
     let archive = data.open().await.expect("the archive opens");
 
     assert!(
@@ -304,4 +318,58 @@ async fn an_archive_that_another_daemon_has_open_is_left_alone_with_the_copy_of_
     assert_eq!(kept, "a copy of before");
     assert_eq!(copies, std::slice::from_ref(&copy));
     assert_holds_what_v0_1_0_wrote(&archive).await;
+}
+
+#[tokio::test]
+async fn a_database_that_an_older_daemon_has_open_is_not_moved() {
+    let data = Data::new();
+    data.left_behind("workspace.db", &V0_1_0).await;
+    let before = data.files();
+    let older = AnotherDaemon::holding(&data.file("workspace.db"));
+
+    let refused = data.open().await.err().expect("it is not opened");
+    let after = data.files();
+    let copies = data.copies();
+    older.stop();
+    let archive = data.open().await.expect("the archive opens");
+
+    assert!(
+        matches!(&refused, OpenArchiveError::FormerInUse { .. }),
+        "{refused:?}"
+    );
+    assert!(
+        refused.to_string().contains("komrade daemon uninstall"),
+        "{refused}"
+    );
+    assert_eq!(after, before);
+    assert_eq!(copies, Vec::<PathBuf>::new());
+    assert_holds_what_v0_1_0_wrote(&archive).await;
+    assert!(!data.file("workspace.db").exists());
+    assert!(!data.file("workspace.db-wal").exists());
+}
+
+#[tokio::test]
+async fn a_move_that_was_cut_off_with_half_the_log_copied_is_made_again() {
+    let data = Data::new();
+    data.left_behind("workspace.db", &V0_1_0).await;
+    let log = std::fs::read(data.file("workspace.db-wal")).expect("the log");
+    std::fs::write(data.file("archive.db-wal"), &log[..log.len() / 2]).expect("half of it");
+
+    let archive = data.open().await.expect("the archive opens");
+
+    assert_holds_what_v0_1_0_wrote(&archive).await;
+    assert!(!data.file("workspace.db").exists());
+}
+
+#[tokio::test]
+async fn a_move_that_was_cut_off_before_the_log_was_removed_is_finished() {
+    let data = Data::new();
+    data.left_behind("workspace.db", &V0_1_0).await;
+    std::fs::copy(data.file("workspace.db-wal"), data.file("archive.db-wal")).expect("copied");
+    std::fs::rename(data.file("workspace.db"), data.file("archive.db")).expect("moved");
+
+    let archive = data.open().await.expect("the archive opens");
+
+    assert_holds_what_v0_1_0_wrote(&archive).await;
+    assert!(!data.file("workspace.db-wal").exists());
 }

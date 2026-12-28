@@ -31,6 +31,7 @@
 mod archive;
 mod change_marks;
 mod fleet_directory;
+mod former;
 mod kept;
 mod kept_directory;
 mod kept_marks;
