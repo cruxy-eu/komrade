@@ -116,6 +116,11 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_tmux_server_that_a_command_starts_gets_nothing_of_an_agent() {
+        assert_eq!(server().dropped(), OF_AN_AGENT);
+    }
+
+    #[test]
     fn a_path_is_one_word_of_the_shell_whatever_it_holds() {
         assert_eq!(
             quoted(Path::new("/Users/me/.cargo/bin/komrade")),

@@ -21,6 +21,11 @@ impl RawBackend {
         }
     }
 
+    /// The variables that its commands drop from their environment.
+    pub fn dropped(&self) -> &'static [&'static str] {
+        self.dropped
+    }
+
     /// tmux on a server of its own, at `socket`, which reads no configuration of the user.
     pub fn on_socket(socket: impl Into<PathBuf>) -> Self {
         Self {

@@ -619,4 +619,17 @@ mod tests {
         assert_send::<Client<InMemory>>();
         assert_sync::<Client<InMemory>>();
     }
+
+    #[test]
+    fn a_tmux_server_that_the_daemon_starts_gets_nothing_of_an_agent() {
+        let context = InMemory::in_worktree(
+            Config::default(),
+            komrade_session::MemorySessionStore::default(),
+            std::path::Path::new("/nowhere"),
+        );
+
+        let dropped = context.pty().expect("it has terminals").dropped();
+
+        assert_eq!(dropped, komrade_agents::environment::OF_AN_AGENT);
+    }
 }
