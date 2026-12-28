@@ -9,7 +9,7 @@ use crate::client::{Backend, Client, Execute, Operations};
 /// The option of the server that holds the process of each client that draws a stream, each between two spaces.
 pub(super) const STREAMS: &str = "@komrade_streams";
 
-pub(super) const FORMAT: &str = "#{client_name}\t#{client_pid}\t#{session_id}\t#{client_activity}\t#{m:* #{client_pid} *,#{@komrade_streams}}";
+pub(super) const FORMAT: &str = "#{client_name}\t#{client_pid}\t#{session_id}\t#{client_activity}\t#{m:* #{client_pid} *,#{@komrade_streams}}\t#{client_flags}";
 
 /// A client that shows a session.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,7 +33,7 @@ pub(super) enum Draws {
     Stream,
 }
 
-/// Every client.
+/// Every client that is not suspended.
 pub(super) fn all<B: Backend>(tmux: &Client<B>) -> Result<Vec<TmuxClient>, TmuxError> {
     Ok(parse(&tmux.list_clients().format(FORMAT).execute()?))
 }
@@ -88,11 +88,12 @@ pub(super) fn strike_gone<B: Backend>(tmux: &Client<B>) -> Result<(), TmuxError>
     Ok(())
 }
 
-/// Reads lines in [`FORMAT`]. Lines that do not parse are left out.
+/// Reads lines in [`FORMAT`]. Lines that do not parse are left out, and so are the clients that are suspended or locked:
+/// they show nothing and take no command. tmux 3.8 does not list those itself, and tmux 3.6 does.
 fn parse(lines: &[String]) -> Vec<TmuxClient> {
     let read = |line: &String| {
         let mut fields = line.split('\t');
-        Some(TmuxClient {
+        let client = TmuxClient {
             name: fields.next()?.to_owned(),
             process: fields.next()?.parse().ok()?,
             session: fields.next()?.to_owned(),
@@ -101,7 +102,9 @@ fn parse(lines: &[String]) -> Vec<TmuxClient> {
                 "1" => Draws::Stream,
                 _ => Draws::Window,
             },
-        })
+        };
+        let is_suspended = fields.next()?.split(',').any(|flag| flag == "suspended");
+        (!is_suspended).then_some(client)
     };
     lines.iter().filter_map(read).collect()
 }
@@ -151,10 +154,22 @@ mod tests {
     }
 
     #[test]
+    fn a_client_that_is_suspended_is_none() {
+        let lines = [
+            "/dev/pts/1\t40\t$1\t10\t1\tattached,focused,suspended,UTF-8".to_owned(),
+            "/dev/pts/2\t41\t$1\t20\t0\tattached,focused,UTF-8".to_owned(),
+        ];
+
+        let mut there = client("/dev/pts/2", "$1", 20, Draws::Window);
+        there.process = 41;
+        assert_eq!(parse(&lines), [there]);
+    }
+
+    #[test]
     fn only_the_streams_that_are_gone_are_struck() {
         let backend = MockBackend::new().with_responses(vec![
             " 40  41 \n",
-            "/dev/ttys009\t41\t$1\t10\t1\n",
+            "/dev/ttys009\t41\t$1\t10\t1\tattached,UTF-8\n",
             "",
         ]);
 

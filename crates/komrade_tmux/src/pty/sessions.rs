@@ -239,7 +239,7 @@ mod tests {
     #[test]
     fn a_popup_asks_on_the_client_of_the_session_that_was_used_last() {
         let ctx = Arc::new(MockContext::new(MockBackend::new().with_responses(vec![
-            "/dev/ttys004\t40\t$1\t20\t0\n/dev/ttys009\t90\t$1\t10\t0\n",
+            "/dev/ttys004\t40\t$1\t20\t0\tattached,UTF-8\n/dev/ttys009\t90\t$1\t10\t0\tattached,UTF-8\n",
             "",
         ])));
         let backend = TmuxPtyBackend::new(Arc::clone(&ctx));
