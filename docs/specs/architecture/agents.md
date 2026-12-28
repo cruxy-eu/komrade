@@ -356,6 +356,7 @@ For a session, what the recipient is doing decides how and when.
 - **An agent waits 200 ms at most for what the daemon says of its mail**, from when the hook starts.
   What was not said by then comes with a later hook.
   The report of its status goes next to it, and gives up on the daemon at the same moment.
+  That the mail was printed is said last, once the report is done, and the daemon has 200 ms again to hear it: Claude Code throws away what a hook that takes too long has printed.
   Reading the event and writing the report to disk have a second in all, so on a disk that hangs an agent waits that long at each batch of its tools.
 - **The first hook of an agent may bring no mail.**
   Its report and its question go side by side, and the daemon hands over nothing before a report said which process the agent is.

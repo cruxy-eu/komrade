@@ -130,7 +130,7 @@ A session is a tmux session with my shell, in the directory of its [place](../do
   Killing that tmux session, or the tmux server, ends it.
 - **It is an ordinary tmux session**, so it shows up in `C-b s` next to my own, and I attach to it from any terminal.
 - **The screen lives in tmux**, so the machine reads it without attaching, and can type a line into it from outside.
-  The picker's preview reads it, and an agent CLI with no hooks gets its mail as [one typed line](agents.md#how-mail-reaches-an-agent).
+  The picker's preview reads it. An agent CLI with no hooks would get its mail as [one typed line](agents.md#how-mail-reaches-an-agent), which is in no step yet.
 
 ### An agent inside the shell
 
