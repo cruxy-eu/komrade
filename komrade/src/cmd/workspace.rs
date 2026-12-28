@@ -184,18 +184,29 @@ fn not_added(refused: &AddRepositoryError) -> String {
 /// Archive a workspace.
 pub async fn workspace_archive(args: WorkspaceArchiveArgs) -> Result<(), CmdError> {
     let here = Here::find();
-    archive_from(args, here.as_ref(), asked_from(here.as_ref())).await
+    archive_from(
+        args,
+        here.as_ref(),
+        asked_from(prompt::in_terminal(), here.as_ref()),
+    )
+    .await
 }
 
 /// Remove a workspace.
 pub async fn workspace_rm(args: WorkspaceRmArgs) -> Result<(), CmdError> {
     let here = Here::find();
-    remove_from(args, here.as_ref(), asked_from(here.as_ref())).await
+    remove_from(
+        args,
+        here.as_ref(),
+        asked_from(prompt::in_terminal(), here.as_ref()),
+    )
+    .await
 }
 
-/// How whoever runs this is asked, `here` when that is in a tmux session.
-fn asked_from(here: Option<&Here>) -> HowIAmAsked<'static> {
-    match (prompt::in_terminal(), here) {
+/// How whoever runs this is asked: in their terminal when they can `agree` there, and otherwise over the tmux session that
+/// they are in, `here`.
+fn asked_from<'a>(agree: Option<Agree<'a>>, here: Option<&Here>) -> HowIAmAsked<'a> {
+    match (agree, here) {
         (Some(agree), _) => HowIAmAsked::InTerminal { agree },
         (None, Some(here)) => HowIAmAsked::InPopup { here: here.clone() },
         (None, None) => HowIAmAsked::NobodyIsThere,
@@ -500,6 +511,22 @@ mod tests {
             daemon.asked(),
             ["call `kp/login` \"Log in again\"", "call `kp/main` \"\""]
         );
+    }
+
+    #[test]
+    fn whoever_ends_a_workspace_is_asked_in_a_popup_when_only_tmux_can_reach_them() {
+        let yes = |_: &str| true;
+        let here = Here::in_terminal("kp/login/claude");
+
+        for here in [None, Some(&here)] {
+            let asked = asked_from(Some(&yes), here);
+            assert!(matches!(asked, HowIAmAsked::InTerminal { .. }), "{here:?}");
+        }
+        assert!(matches!(
+            asked_from(None, Some(&here)),
+            HowIAmAsked::InPopup { here: asked } if asked == here
+        ));
+        assert!(matches!(asked_from(None, None), HowIAmAsked::NobodyIsThere));
     }
 
     /// `komrade workspace archive` and `rm`.

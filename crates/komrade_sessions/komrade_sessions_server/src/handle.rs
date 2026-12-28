@@ -121,8 +121,9 @@ impl SessionsHandle {
             caller,
             answer,
         });
+        // The task that ends them broke off, so how far it came is not known.
         answered.await.unwrap_or_else(|_| {
-            Err(EndAllError {
+            Err(EndAllError::NotAllEnded {
                 reason: "the sessions do not run".to_owned(),
             })
         })

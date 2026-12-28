@@ -22,8 +22,8 @@ fn now() -> DateTime<Utc> {
 }
 
 /// These are part of the workspace that the request `id` is about.
-fn there(id: RequestId, occupants: impl IntoIterator<Item = Occupant>) -> Input {
-    Input::OccupantsRead {
+fn there(id: RequestId, occupants: impl IntoIterator<Item = (Occupant, AgentIs)>) -> Input {
+    Input::OccupantsOfRead {
         id,
         occupants: Ok(occupants.into_iter().collect()),
     }
@@ -797,12 +797,12 @@ fn premises_of_authz() -> Premises {
     }
 }
 
-fn occupant(id: &str, agent: AgentIs) -> Occupant {
-    Occupant {
+fn occupant(id: &str, agent: AgentIs) -> (Occupant, AgentIs) {
+    let occupant = Occupant {
         id: id.into(),
         name: format!("kp/0.19/authz/{id}"),
-        agent,
-    }
+    };
+    (occupant, agent)
 }
 
 /// What the end of `kp/0.19/authz` comes to with this `consent`, when these are in it by then, and its worktree holds
@@ -812,7 +812,7 @@ fn ending_with(
     how: End,
     consent: Consent,
     uncommitted: usize,
-    occupants: &[Occupant],
+    occupants: &[(Occupant, AgentIs)],
 ) -> Vec<Output> {
     hub.handle(end(how, consent), now());
     let asked = hub.handle(work_read(uncommitted), now());
@@ -863,8 +863,8 @@ fn an_agent_that_works_holds_back_the_end_together_with_the_work_that_would_be_l
 
         let everything = [needs(ToGiveUp {
             work: vec![work_at_authz(2)],
-            working: [claude.clone()].into(),
-            may_work: [docs.clone()].into(),
+            working: [claude.0.clone()].into(),
+            may_work: [docs.0.clone()].into(),
             ..ToGiveUp::default()
         })];
         assert_eq!(refused, everything);
@@ -889,7 +889,7 @@ fn whoever_vacates_a_workspace_is_told_which_sessions_i_agreed_to_and_where_they
         id: END,
         saved: Ok(()),
     };
-    let vacating = hub.handle(saved, now());
+    let vacating = hub.hears(saved);
 
     assert_eq!(
         vacating,
@@ -934,7 +934,7 @@ fn an_agent_that_works_by_the_time_that_i_agreed_to_another_one_is_refused_again
     );
 
     let both = ToGiveUp {
-        working: [claude, docs].into(),
+        working: [claude.0, docs.0].into(),
         ..ToGiveUp::default()
     };
     assert_eq!(refused, [needs(both)]);
@@ -950,7 +950,7 @@ fn a_workspace_stays_as_it_was_when_nobody_can_say_what_runs_in_it() {
     hub.handle(end(End::Remove, to_lose_authz()), now());
     hub.handle(work_read(0), now());
     let occupants = Err(error.clone());
-    let refused = hub.handle(Input::OccupantsRead { id: END, occupants }, now());
+    let refused = hub.handle(Input::OccupantsOfRead { id: END, occupants }, now());
 
     assert_eq!(
         refused,

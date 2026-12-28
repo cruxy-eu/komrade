@@ -7,10 +7,9 @@ use komrade_agents::{AgentCli, AgentEvent, AgentState, BlockedOn, ConversationId
 use komrade_kernel::SessionId;
 use komrade_machine::agent_files::AgentFiles;
 use komrade_session::{
-    AgentReport, AgentRun, AgentStanding, Conversation, Moment, Session, TerminalState,
+    AgentIs, AgentReport, AgentRun, AgentStanding, Conversation, Moment, Session, TerminalState,
 };
 use komrade_sessions_api as api;
-use komrade_sessions_server::AgentIs;
 
 /// What was heard of the agent of each session, held in memory. What the hooks left on disk fills in what this daemon
 /// did not hear, as before it ran.
@@ -126,18 +125,7 @@ impl AgentsSeen {
 
     /// Whether an agent works in `session`, whose terminal is in `state`, at `now`. It waits for the disk.
     pub(crate) fn agent_is(&self, session: &Session, state: TerminalState, now: Moment) -> AgentIs {
-        let standing = self.standing(&session.id, now);
-        if standing.as_ref().is_some_and(AgentStanding::works) {
-            return AgentIs::Working;
-        }
-        let spoke = |it: &AgentStanding| it.conversation.is_some();
-        let had_one = session.conversation.is_some() || standing.as_ref().is_some_and(spoke);
-        let says_nothing = standing.is_none_or(|it| it.status().is_none());
-        let may_run = matches!(state, TerminalState::Live | TerminalState::Unknown);
-        match had_one && says_nothing && may_run {
-            true => AgentIs::NotKnown,
-            false => AgentIs::NotWorking,
-        }
+        AgentIs::of(session, state, self.standing(&session.id, now).as_ref())
     }
 
     /// All that is known of the agent of `session` at `now`. It waits for the disk.

@@ -552,6 +552,7 @@ pub enum EndAllError {
         listed(sessions)
     )]
     HeldBack { sessions: Vec<Session> },
+    /// None ended.
     #[error("the terminals could not be listed to end those of the workspace: {reason}")]
     TerminalsNotListed { reason: String },
     #[error("the terminal `{name}` did not end: {reason}")]
@@ -972,6 +973,15 @@ impl Sessions {
         self.records.iter().find(|session| {
             session.owner.as_ref() == Some(owner) && !self.has_no_directory(session)
         })
+    }
+
+    /// The sessions that are part of `workspace`: those that end with it.
+    pub fn part_of(&self, workspace: &WorkspaceAddress) -> impl Iterator<Item = &Session> + Clone {
+        let place = Place::Workspace {
+            workspace: workspace.clone(),
+        };
+        let records = self.records.iter();
+        records.filter(move |session| self.place_of(session) == place)
     }
 
     /// The session whose terminal is `name`.
@@ -1422,7 +1432,9 @@ impl Sessions {
         held_back: &BTreeSet<SessionId>,
         caller: &Caller,
     ) -> Plan {
-        let place = Place::Workspace { workspace };
+        let place = Place::Workspace {
+            workspace: workspace.clone(),
+        };
         let sessions = self.others_inside(going, &place);
         if !sessions.is_empty() {
             return Plan::answer(Answer::EndedAll(Err(EndAllError::OthersInside {
@@ -1434,8 +1446,7 @@ impl Sessions {
                 reason,
             })));
         }
-        let own = self.records.iter();
-        let own = own.filter(|session| self.place_of(session) == place);
+        let own = self.part_of(&workspace);
         let holding = own
             .clone()
             .filter(|session| held_back.contains(&session.id));

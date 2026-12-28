@@ -790,7 +790,9 @@ The stream carries review's state to its clients, and the bus carries what happe
 - **`archive-workspace` and `remove-workspace` end every session of the workspace first**, one whose agent works only when `end_sessions` names it.
   After `consent-needed` and `found-again`, as those are answered before anything goes, every session still runs.
   A session that is not part of the workspace, with its directory in the workspace's, is named in `not-ended`, and then no session ended.
-  When a session does not end, or not within 30 seconds, the answer is `not-ended` too, with the reason, and every worktree is still there.
+  An agent that begins to work after the sessions were read, and that `end_sessions` does not name, is answered with `consent-needed` too, with everything else that I agreed to, and no session ended.
+  In both cases the workspace is [as it was before](../domains/workspaces.md#the-life-of-a-workspace).
+  When a session does not end, or not within 30 seconds, the answer is `not-ended`, with the reason, every worktree is still there, and the workspace is unfinished.
   A tmux session that I started there by hand goes on, and the answer does not name it.
 - **`archive-workspace` and `remove-workspace` take the `caller` as `end-session` does**, when they are in a tmux session.
   When it is one of the workspace, it ends after the others, and its clients go to the lobby right before that.

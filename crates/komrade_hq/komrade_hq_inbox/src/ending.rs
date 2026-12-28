@@ -206,7 +206,7 @@ impl Holding {
 
     /// Whether anything but the work of agents goes with it.
     pub(crate) fn loses_work(&self) -> bool {
-        words::loses_work(&self.now)
+        self.now.loses_work()
     }
 
     /// When `one` came, which is a part of what the workspace holds now.
@@ -576,12 +576,11 @@ pub(crate) fn view(inbox: &InboxState) -> Option<QuestionView> {
     })
 }
 
-/// The agent that works in the sessions that `to_give_up` names, by its name when each is known to be that one.
-fn who_works(inbox: &InboxState, to_give_up: &ToGiveUp) -> &'static str {
+fn who_works(inbox: &InboxState, to_give_up: &ToGiveUp) -> words::Works {
     let said = inbox.listing(&[]).said_sessions;
     let is_claude = |id| offers::symbol(said.and_then(|said| said.get(id))) == Symbol::Claude;
     match to_give_up.working.iter().all(|it| is_claude(&it.id)) {
-        true => "Claude",
-        false => "An agent",
+        true => words::Works::Claude,
+        false => words::Works::AnAgent,
     }
 }

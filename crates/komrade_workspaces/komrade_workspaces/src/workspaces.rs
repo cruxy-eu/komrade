@@ -12,10 +12,11 @@ use komrade_kernel::{
 };
 
 use crate::contracts::{
-    AgentIs, BranchAt, Caller, EnrollError, FetchBranchError, FindOutsideError, IfOneFails,
-    IfWorkIsLost, KeptWorkspaces, LeftBehind, MakeCloneError, MakeWorktreeError, MergedAt, Nested,
-    Occupant, Premises, ReadOccupantsError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError,
-    Taken, VacateError, WorkAt, WorkToLose, WorkspaceStoreError, WorktreeToMake, WorktreesNotMade,
+    AgentIs, BranchAt, Caller, EndOccupantsError, EnrollError, FetchBranchError, FindOutsideError,
+    IfOneFails, IfWorkIsLost, KeptWorkspaces, LeftBehind, MakeCloneError, MakeWorktreeError,
+    MergedAt, Nested, Occupant, Premises, ReadOccupantsError, ReadTakenError, ReadWorktreeError,
+    RemoveWorktreeError, Taken, VacateError, WorkAt, WorkToLose, WorkspaceStoreError,
+    WorktreeToMake, WorktreesNotMade,
 };
 use crate::discovered::{self, Discovered, FoundCheckouts, OutsideWorktree, WorktreeKind};
 use crate::item::{AskForge, FoundTitles, LookedUp, TitleWords};
@@ -198,9 +199,9 @@ enum Step {
     /// What is part of it is read, with what is known of its merges, and nothing changed yet.
     Counting(Ending, Looked, BTreeMap<PathBuf, MergedAt>),
     /// That it goes is being kept.
-    Marking(Ending),
+    Marking(Marked),
     /// What komrade runs in it is ending.
-    Vacating(Ending),
+    Vacating(Marked),
     /// Its worktrees are being removed.
     Clearing(Ending),
     /// That they were all removed is being kept, of a workspace that is archived.
@@ -208,6 +209,13 @@ enum Step {
     /// That its work may be lost no more is being kept, because its end failed with `error`.
     Withdrawing {
         workspace: Workspace,
+        error: Box<EndWorkspaceError>,
+    },
+    /// That it goes is being taken back, because its end failed with `error` before anything of it ended.
+    TakingMarkBack {
+        before: Workspace,
+        /// As it is kept until then.
+        marked: Workspace,
         error: Box<EndWorkspaceError>,
     },
     /// Its record is being removed.
@@ -255,6 +263,16 @@ struct Ending {
     merged: BTreeMap<PathBuf, Merge>,
     /// The directory that held its worktrees, when it stays.
     left: Option<LeftBehind>,
+}
+
+/// A workspace of which it is kept that it goes, or is about to be, and of which nothing ended yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Marked {
+    ending: Ending,
+    /// As it was kept before that.
+    before: Workspace,
+    /// Everything that was agreed to.
+    gives_up: ToGiveUp,
 }
 
 /// A merge of what a worktree had checked out when it was looked at.
@@ -593,11 +611,21 @@ pub enum EndWorkspaceError {
         workspace: WorkspaceAddress,
         error: WorkspaceStoreError,
     },
-    /// It is kept that it goes, and asking again goes on. No worktree went.
+    /// No worktree went. When nothing ended, it is as it was. Otherwise it is kept that it goes, and asking again goes
+    /// on.
     #[error("not everything that komrade runs in the workspace `{workspace}` ended: {error}")]
     Occupied {
         workspace: WorkspaceAddress,
         error: VacateError,
+    },
+    /// Nothing ended, and it is still kept that it goes.
+    #[error(
+        "the workspace `{workspace}` did not end, and the next start of the daemon may end it, because it could not \
+         be kept that it stays: {error}"
+    )]
+    NotTakenBack {
+        workspace: WorkspaceAddress,
+        error: WorkspaceStoreError,
     },
     /// It is kept that it goes, and asking again goes on. What komrade ran there may have ended.
     #[error("a worktree of the workspace `{workspace}` is still there: {error}")]
@@ -813,15 +841,20 @@ pub enum Input {
         id: RequestId,
         resolved: BTreeMap<PathBuf, PathBuf>,
     },
-    /// What runs in the directory, or is part of the workspace, that the request `id` asked about.
+    /// What runs in the directory that the request `id` asked about.
     OccupantsRead {
         id: RequestId,
         occupants: Result<BTreeSet<Occupant>, ReadOccupantsError>,
     },
+    /// What is part of the workspace that the request `id` asked about, each with what its agent does.
+    OccupantsOfRead {
+        id: RequestId,
+        occupants: Result<BTreeMap<Occupant, AgentIs>, ReadOccupantsError>,
+    },
     /// What the request `id` named ended, or something may still run there.
     OccupantsEnded {
         id: RequestId,
-        ended: Result<(), VacateError>,
+        ended: Result<(), EndOccupantsError>,
     },
     /// The clone of the request `id` was removed, or stayed.
     CloneRemoved {
@@ -1178,7 +1211,8 @@ impl Workspaces {
             Input::WorkRead { id, work } => self.work_read(id, work),
             Input::CloneRead { id, read } => self.clone_read(id, read),
             Input::PathsResolved { id, resolved } => self.paths_resolved(id, &resolved),
-            Input::OccupantsRead { id, occupants } => self.occupants_read(id, occupants, now),
+            Input::OccupantsRead { id, occupants } => self.occupants_read(id, occupants),
+            Input::OccupantsOfRead { id, occupants } => self.occupants_of_read(id, occupants, now),
             Input::OccupantsEnded { id, ended } => self.occupants_ended(id, ended),
             Input::CloneRemoved { id, removed } => self.clone_removed(id, removed),
             Input::MergedTold { id, merged } => self.merged_told(id, merged),
@@ -1453,7 +1487,8 @@ impl Workspaces {
                 };
                 vec![self.give_up(id, &workspace, error)]
             }
-            (Some(Step::Marking(ending)), Ok(())) => {
+            (Some(Step::Marking(marked)), Ok(())) => {
+                let ending = &marked.ending;
                 self.keep(&ending.workspace);
                 self.not_finished.remove(&ending.workspace.address);
                 let output = Output::Vacate {
@@ -1463,10 +1498,10 @@ impl Workspaces {
                     agreed: ending.consent.end_sessions.clone(),
                     caller: ending.caller.clone(),
                 };
-                vec![self.wait(id, Step::Vacating(ending), output)]
+                vec![self.wait(id, Step::Vacating(marked), output)]
             }
-            (Some(Step::Marking(ending)), Err(error)) => {
-                let workspace = ending.workspace.address;
+            (Some(Step::Marking(marked)), Err(error)) => {
+                let workspace = marked.before.address;
                 let error = EndWorkspaceError::NotKept {
                     workspace: workspace.clone(),
                     error,
@@ -1476,6 +1511,19 @@ impl Workspaces {
             (Some(Step::Withdrawing { workspace, error }), _) => {
                 self.keep(&workspace);
                 vec![not_ended(id, *error)]
+            }
+            (Some(Step::TakingMarkBack { before, error, .. }), Ok(())) => {
+                self.keep(&before);
+                vec![not_ended(id, *error)]
+            }
+            (Some(Step::TakingMarkBack { mut marked, .. }), Err(error)) => {
+                lose_no_more(&mut marked);
+                self.keep(&marked);
+                let workspace = marked.address;
+                vec![not_ended(
+                    id,
+                    EndWorkspaceError::NotTakenBack { workspace, error },
+                )]
             }
             (step, _) => self.not_now(id, step),
         }
@@ -1654,6 +1702,20 @@ impl Workspaces {
         self.wait(id, Step::Counting(ending, looked, merged), output)
     }
 
+    fn occupants_of_read(
+        &mut self,
+        id: RequestId,
+        occupants: Result<BTreeMap<Occupant, AgentIs>, ReadOccupantsError>,
+        now: DateTime<Utc>,
+    ) -> Vec<Output> {
+        match self.take_step(id) {
+            Some(Step::Counting(ending, looked, merged)) => {
+                vec![self.decide_end(id, ending, looked, merged, occupants, now)]
+            }
+            step => self.not_now(id, step),
+        }
+    }
+
     /// Goes on with the end when everything that it would lose or cut off was agreed to, and refuses it otherwise.
     fn decide_end(
         &mut self,
@@ -1661,7 +1723,7 @@ impl Workspaces {
         mut ending: Ending,
         looked: Looked,
         mut merged: BTreeMap<PathBuf, MergedAt>,
-        occupants: Result<BTreeSet<Occupant>, ReadOccupantsError>,
+        occupants: Result<BTreeMap<Occupant, AgentIs>, ReadOccupantsError>,
         now: DateTime<Utc>,
     ) -> Output {
         let workspace = ending.workspace.address.clone();
@@ -1676,8 +1738,8 @@ impl Workspaces {
             }
         };
         let whose_agent = |is: AgentIs| {
-            let occupants = occupants.iter().filter(move |it| it.agent == is);
-            occupants.cloned().collect::<BTreeSet<_>>()
+            let occupants = occupants.iter().filter(move |(_, agent)| **agent == is);
+            occupants.map(|(it, _)| it.clone()).collect::<BTreeSet<_>>()
         };
         let working = whose_agent(AgentIs::Working);
         let may_end = working
@@ -1712,20 +1774,21 @@ impl Workspaces {
         let is_agreed_to = to_lose.all(|path| ending.consent.lose_work.contains(path))
             && ending.is_to_forget(&not_found)
             && may_end;
+        merged.retain(|path, _| known.iter().any(|at| at.path == *path));
+        let gives_up = ToGiveUp {
+            work: known,
+            merged,
+            nested,
+            worktrees: of_others,
+            not_read,
+            not_found,
+            working,
+            may_work: whose_agent(AgentIs::NotKnown),
+        };
         let error = if !is_agreed_to {
-            merged.retain(|path, _| known.iter().any(|at| at.path == *path));
             EndWorkspaceError::ConsentNeeded {
                 workspace: workspace.clone(),
-                to_give_up: Box::new(ToGiveUp {
-                    work: known,
-                    merged,
-                    nested,
-                    worktrees: of_others,
-                    not_read,
-                    not_found,
-                    working,
-                    may_work: whose_agent(AgentIs::NotKnown),
-                }),
+                to_give_up: Box::new(gives_up),
             }
         } else if let Some(path) = found_again {
             EndWorkspaceError::FoundAgain {
@@ -1734,8 +1797,8 @@ impl Workspaces {
             }
         } else {
             ending.losing_clone = worktrees;
-            ending.forget(not_found);
-            return self.mark(id, ending, now);
+            ending.forget(gives_up.not_found.clone());
+            return self.mark(id, ending, gives_up, now);
         };
         self.give_up(id, &workspace, error)
     }
@@ -1748,20 +1811,15 @@ impl Workspaces {
         workspace: &WorkspaceAddress,
         error: EndWorkspaceError,
     ) -> Output {
-        let forced = Unfinished::Ending {
-            if_work_is_lost: IfWorkIsLost::LoseIt,
-        };
         let kept = self
             .projects
             .get(&workspace.project)
             .and_then(|project| project.loaded()?.get(workspace))
-            .filter(|kept| kept.machine == self.this_machine && kept.unfinished == Some(forced));
+            .filter(|kept| kept.machine == self.this_machine && may_lose_work(kept));
         let Some(mut workspace) = kept.cloned() else {
             return not_ended(id, error);
         };
-        workspace.unfinished = Some(Unfinished::Ending {
-            if_work_is_lost: IfWorkIsLost::Refuse,
-        });
+        lose_no_more(&mut workspace);
         let output = Output::Save {
             id,
             workspace: workspace.clone(),
@@ -1770,8 +1828,42 @@ impl Workspaces {
         self.wait(id, Step::Withdrawing { workspace, error }, output)
     }
 
+    /// The answer that the workspace of `marked` did not end, when nothing of it did: it is kept as it was before, so
+    /// that no later start of the daemon ends it. An end that was unfinished before stays unfinished.
+    fn take_mark_back(
+        &mut self,
+        id: RequestId,
+        marked: Marked,
+        error: EndWorkspaceError,
+    ) -> Output {
+        let mut before = marked.before;
+        lose_no_more(&mut before);
+        let marked = marked.ending.workspace;
+        if before == marked {
+            return not_ended(id, error);
+        }
+        let output = Output::Save {
+            id,
+            workspace: before.clone(),
+        };
+        let error = Box::new(error);
+        let step = Step::TakingMarkBack {
+            before,
+            marked,
+            error,
+        };
+        self.wait(id, step, output)
+    }
+
     /// Keeps that the workspace of `ending` goes, before anything of it does.
-    fn mark(&mut self, id: RequestId, mut ending: Ending, now: DateTime<Utc>) -> Output {
+    fn mark(
+        &mut self,
+        id: RequestId,
+        mut ending: Ending,
+        gives_up: ToGiveUp,
+        now: DateTime<Utc>,
+    ) -> Output {
+        let before = ending.workspace.clone();
         if ending.workspace.may_have_worktrees() {
             ending.workspace.unfinished = Some(Unfinished::Ending {
                 if_work_is_lost: ending.if_work_is_lost(),
@@ -1785,7 +1877,12 @@ impl Workspaces {
         }
         let workspace = ending.workspace.clone();
         self.begun.insert(workspace.address.clone());
-        self.wait(id, Step::Marking(ending), Output::Save { id, workspace })
+        let marked = Marked {
+            ending,
+            before,
+            gives_up,
+        };
+        self.wait(id, Step::Marking(marked), Output::Save { id, workspace })
     }
 
     /// Answers an adoption, once what runs in the workspace is part of it.
@@ -1805,18 +1902,37 @@ impl Workspaces {
 
     /// Removes the worktrees, once nothing that komrade ran in them does any more.
     fn vacated(&mut self, id: RequestId, vacated: Result<(), VacateError>) -> Vec<Output> {
-        let ending = match self.take_step(id) {
-            Some(Step::Vacating(ending)) => ending,
+        let mut marked = match self.take_step(id) {
+            Some(Step::Vacating(marked)) => marked,
             step => return self.not_now(id, step),
         };
-        if let Err(error) = vacated {
-            let workspace = ending.workspace.address;
-            let error = EndWorkspaceError::Occupied {
-                workspace: workspace.clone(),
-                error,
-            };
-            return vec![self.give_up(id, &workspace, error)];
+        let workspace = marked.before.address.clone();
+        match vacated {
+            Ok(()) => {}
+            Err(VacateError::HeldBack { working }) => {
+                let mut to_give_up = std::mem::take(&mut marked.gives_up);
+                let is_known = |it: &Occupant| working.iter().any(|works| works.id == it.id);
+                to_give_up.may_work.retain(|it| !is_known(it));
+                to_give_up.working.extend(working);
+                let error = EndWorkspaceError::ConsentNeeded {
+                    workspace,
+                    to_give_up: Box::new(to_give_up),
+                };
+                return vec![self.take_mark_back(id, marked, error)];
+            }
+            Err(error @ VacateError::NothingEnded { .. }) => {
+                let error = EndWorkspaceError::Occupied { workspace, error };
+                return vec![self.take_mark_back(id, marked, error)];
+            }
+            Err(error @ VacateError::NotAllEnded { .. }) => {
+                let error = EndWorkspaceError::Occupied {
+                    workspace: workspace.clone(),
+                    error,
+                };
+                return vec![self.give_up(id, &workspace, error)];
+            }
         }
+        let ending = marked.ending;
         let output = Output::RemoveWorktrees {
             id,
             worktrees: ending.to_remove(),
@@ -2568,6 +2684,24 @@ fn ended(id: RequestId, ending: Ending) -> Output {
                 left: ending.left,
             }
         },
+    }
+}
+
+const LOSE_IT: Option<Unfinished> = Some(Unfinished::Ending {
+    if_work_is_lost: IfWorkIsLost::LoseIt,
+});
+
+/// Whether the end of `workspace` was cut off, and may lose its work when it goes on.
+fn may_lose_work(workspace: &Workspace) -> bool {
+    workspace.unfinished == LOSE_IT
+}
+
+/// Agreeing to that counts for one try.
+fn lose_no_more(workspace: &mut Workspace) {
+    if may_lose_work(workspace) {
+        workspace.unfinished = Some(Unfinished::Ending {
+            if_work_is_lost: IfWorkIsLost::Refuse,
+        });
     }
 }
 

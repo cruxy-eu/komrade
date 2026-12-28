@@ -100,6 +100,15 @@ impl Told {
         self.agent_id.as_ref().is_some_and(|id| !id.is_empty())
     }
 
+    /// Whether it is about a subagent or a teammate also when it does not say which: a teammate is named by Claude Code
+    /// 2.1.290 and later, and may not be then either.
+    fn ends_a_turn_of_a_subagent(&self) -> bool {
+        matches!(
+            self.hook_event_name.as_str(),
+            "SubagentStop" | "TeammateIdle"
+        )
+    }
+
     /// Whether a subagent works on, whose end begins the next turn. A teammate is there also while it does nothing, and
     /// a shell may serve for ever, so these do not count.
     fn waits_for_a_subagent(&self) -> bool {
@@ -112,7 +121,7 @@ impl Told {
 /// documented. So the start of a session names one only when it was resumed.
 pub fn read_conversation(input: &str) -> Option<ConversationId> {
     let told: Told = serde_json::from_str(input).ok()?;
-    let is_of_a_subagent = told.is_of_a_subagent() || told.hook_event_name == "SubagentStop";
+    let is_of_a_subagent = told.is_of_a_subagent() || told.ends_a_turn_of_a_subagent();
     let begins = told.hook_event_name == "SessionStart" && told.source.as_deref() != Some("resume");
     if is_of_a_subagent || begins {
         return None;
@@ -149,7 +158,7 @@ pub fn read_hook(input: &str) -> Option<AgentEvent> {
         // That a batch of a subagent is told is not documented, so each tool of it counts too. One that ends may hide
         // another that waits.
         "PostToolUse" | "PostToolUseFailure" if told.is_of_a_subagent() => AgentState::Working,
-        "SubagentStop" => AgentState::Done,
+        "SubagentStop" | "TeammateIdle" => AgentState::Done,
         "Stop" if told.waits_for_a_subagent() => AgentState::Working,
         "Stop" => AgentState::Done,
         "StopFailure" => match told.error.as_deref() {
@@ -161,7 +170,7 @@ pub fn read_hook(input: &str) -> Option<AgentEvent> {
         "Interrupt" => AgentState::Idle,
         _ => return None,
     };
-    let is_of_a_subagent = told.hook_event_name == "SubagentStop";
+    let is_of_a_subagent = told.ends_a_turn_of_a_subagent();
     let ends_the_subagents = told.ends_the_subagents();
     let who = match told.agent_id.filter(|id| !id.is_empty()) {
         Some(id) => Speaker::Helper { id },
@@ -268,6 +277,7 @@ mod tests {
             ("Stop", "", true),
             ("PostToolUse", r#", "agent_id": "a7""#, false),
             ("SubagentStop", "", false),
+            ("TeammateIdle", "", false),
         ] {
             assert_eq!(named(event, more), is_named, "{event}{more}");
         }
@@ -355,12 +365,14 @@ mod tests {
             ("PostToolUse", AgentState::Working),
             ("PostToolUseFailure", AgentState::Working),
             ("SubagentStop", AgentState::Done),
+            ("TeammateIdle", AgentState::Done),
         ] {
             let said = told(event, r#", "agent_id": "a7""#);
             let who = who.clone();
             assert_eq!(said, Some(AgentEvent::Became { state, who }), "{event}");
         }
         assert_eq!(told("SubagentStop", ""), None);
+        assert_eq!(told("TeammateIdle", r#", "teammate_name": "yuri""#), None);
     }
 
     #[test]

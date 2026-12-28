@@ -34,8 +34,8 @@ fn hears(hub: &mut Workspaces, input: Input) -> Vec<Output> {
         // Nothing runs in any workspace.
         [Output::ReadOccupantsOf { id, .. }] => {
             let id = *id;
-            let occupants = Ok(BTreeSet::new());
-            hears(hub, Input::OccupantsRead { id, occupants })
+            let occupants = Ok(BTreeMap::new());
+            hears(hub, Input::OccupantsOfRead { id, occupants })
         }
         [Output::Search { directory, .. }] if is_start => {
             let worktrees = hub.discovered().map(|found| found.worktree);

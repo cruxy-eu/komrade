@@ -12,14 +12,15 @@ use komrade_fleet::{FleetDirectory, ProjectWorkspaces, ProjectWorkspacesError};
 use komrade_kernel::{ItemNumber, ProjectName, Repository, SessionId, WorkspaceAddress};
 use komrade_review::{self as review, ChangeId, CommitId, FeedError, MergedAt as ReviewSays};
 use komrade_review_server::ReviewServer;
-use komrade_sessions_api::{
-    self as sessions_api, Place, SessionList, StartSession, TerminalState,
-};
+use komrade_sessions_api::{self as sessions_api, Place, SessionList, StartSession, TerminalState};
 use komrade_sessions_server::{
-    ListSessionsError, SessionOfWorkspace, SessionsContext, SessionsServer,
+    EndAllError, ListSessionsError, SessionOfWorkspace, SessionsContext, SessionsServer,
 };
 use komrade_workspaces::{
-    AgentIs, AskForge, BranchAt, Caller, Contents, EnrollError, Extent, FirstSession, ForgeItem, ForgeItems, FoundTitles, HubProject, IssueState, ItemKind, LookedUp, MergedAt, Merges, Occupant, Occupants, Premises, PullRequestState, ReadOccupantsError, TitleWords, Tree, VacateError, Workspace,
+    AgentIs, AskForge, BranchAt, Caller, Contents, EndOccupantsError, EnrollError, Extent,
+    FirstSession, ForgeItem, ForgeItems, FoundTitles, HubProject, IssueState, ItemKind, LookedUp,
+    MergedAt, Merges, Occupant, Occupants, Premises, PullRequestState, ReadOccupantsError,
+    TitleWords, Tree, VacateError, Workspace,
 };
 
 use crate::control::Mounted;
@@ -96,7 +97,7 @@ impl Occupants for SessionsInWorkspaces {
     ) -> Result<(), VacateError> {
         let Some(sessions) = self.0.sessions.get() else {
             let reason = NO_SESSIONS.to_owned();
-            return Err(VacateError { reason });
+            return Err(VacateError::NothingEnded { reason });
         };
         let places = places_of(workspace, premises.directory.as_ref(), &premises.of_others);
         let going = premises.worktrees.clone();
@@ -109,8 +110,12 @@ impl Occupants for SessionsInWorkspaces {
                 caller.and_then(caller_in),
             )
             .await;
-        vacated.map_err(|error| VacateError {
-            reason: error.reason,
+        vacated.map_err(|error| match error {
+            EndAllError::HeldBack { sessions } => VacateError::HeldBack {
+                working: sessions.into_iter().map(|it| occupant_of(it).0).collect(),
+            },
+            EndAllError::NothingEnded { reason } => VacateError::NothingEnded { reason },
+            EndAllError::NotAllEnded { reason } => VacateError::NotAllEnded { reason },
         })
     }
 
@@ -118,7 +123,7 @@ impl Occupants for SessionsInWorkspaces {
         &self,
         workspace: &WorkspaceAddress,
         premises: &Premises,
-    ) -> Result<BTreeSet<Occupant>, ReadOccupantsError> {
+    ) -> Result<BTreeMap<Occupant, AgentIs>, ReadOccupantsError> {
         let Some(sessions) = self.0.served_sessions.get() else {
             let reason = NO_SESSIONS.to_owned();
             return Err(ReadOccupantsError { reason });
@@ -128,12 +133,7 @@ impl Occupants for SessionsInWorkspaces {
         let of_it = of_it.map_err(|error| ReadOccupantsError {
             reason: error.reason,
         })?;
-        let of_it = of_it.into_iter().map(|session| Occupant {
-            id: session.id,
-            name: session.terminal,
-            agent: agent_is(session.agent),
-        });
-        Ok(of_it.collect())
+        Ok(of_it.into_iter().map(occupant_of).collect())
     }
 
     async fn within(&self, directory: &Path) -> Result<BTreeSet<Occupant>, ReadOccupantsError> {
@@ -141,8 +141,12 @@ impl Occupants for SessionsInWorkspaces {
         there.map_err(|reason| ReadOccupantsError { reason })
     }
 
-    async fn end(&self, directory: &Path, named: &BTreeSet<SessionId>) -> Result<(), VacateError> {
-        let not_ended = |reason| VacateError { reason };
+    async fn end(
+        &self,
+        directory: &Path,
+        named: &BTreeSet<SessionId>,
+    ) -> Result<(), EndOccupantsError> {
+        let not_ended = |reason| EndOccupantsError { reason };
         let there = self.sessions_in(directory).await.map_err(not_ended)?;
         if let Some(other) = there.iter().find(|it| !named.contains(&it.id)) {
             let reason = format!("the session `{}` is there too", other.name);
@@ -213,21 +217,24 @@ fn sessions_within(list: &SessionList, directory: &Path) -> BTreeSet<Occupant> {
         .collect()
 }
 
-/// Whether its agent works is not asked: whoever removes a directory names each session in it, busy or not.
 fn occupant(session: &sessions_api::Session) -> Occupant {
     Occupant {
         id: session.id.clone(),
         name: session.terminal.clone(),
-        agent: AgentIs::NotKnown,
     }
 }
 
-fn agent_is(agent: komrade_sessions_server::AgentIs) -> AgentIs {
-    match agent {
+fn occupant_of(session: SessionOfWorkspace) -> (Occupant, AgentIs) {
+    let agent = match session.agent {
         komrade_sessions_server::AgentIs::Working => AgentIs::Working,
         komrade_sessions_server::AgentIs::NotWorking => AgentIs::NotWorking,
         komrade_sessions_server::AgentIs::NotKnown => AgentIs::NotKnown,
-    }
+    };
+    let occupant = Occupant {
+        id: session.id,
+        name: session.terminal,
+    };
+    (occupant, agent)
 }
 
 type Answered<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;

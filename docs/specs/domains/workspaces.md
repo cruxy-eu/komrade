@@ -589,7 +589,12 @@ stateDiagram-v2
     An agent that works by then, and that I did not agree to, refuses it again.
   - What ends is what was read: both look for the sessions by the same directories, and the sessions are told which ones I agreed to end.
     They look once more right before the first one ends, and end none while an agent works in another.
-    The workspace is [unfinished](#what-was-cut-off) then, with every session and every worktree in place, and when I ask again it names that agent.
+    The answer is the same question again, with that agent in it.
+  - **An end of which nothing ended leaves the workspace as it was.**
+    That it goes is kept before the first session ends, and is taken back when none does: because of an agent that works, a session of somebody else in its directory, or tmux that cannot list its sessions.
+    So no later start of the daemon goes on with an end that was refused.
+    One that was [unfinished](#what-was-cut-off) before stays unfinished.
+    When it cannot be taken back, because the disk is full for one, komrade says so, and the workspace is listed as unfinished.
   - An agent that removes its own workspace works itself, so I am asked.
   - When nobody can say what runs there, nothing ends.
 - **Commits that a merged pull request holds are not lost.**
@@ -674,6 +679,8 @@ What it began is kept before it touches the first one, and the daemon that start
 
 - **Work that would be lost is looked at again.**
   It is lost only when I agreed to lose the work of every worktree of the workspace, none was forgotten, and the removal really was cut off, and only while every worktree that is left still has a branch of the workspace checked out, which is read again right before.
+- **An end is unfinished once something of it ended, or may have.**
+  A session that does not end, and an answer that takes longer than 30 seconds, do not tell whether another one ended by then, so the next start goes on with it.
 - **Forcing counts for one try.**
   A forced removal is one with the consent to lose the work of the worktrees that it names.
   Once komrade said that a forced removal failed, the next try, also the one of the next start, refuses when work would be lost, until I force it again.

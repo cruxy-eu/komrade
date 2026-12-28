@@ -298,16 +298,24 @@ pub(crate) fn becomes(stage: &Stage, end: WorkspaceEnd, sessions: SessionsAreSai
     says.into_iter().map(str::to_owned).collect()
 }
 
-/// Whether anything but the work of agents goes with what `to_give_up` names.
-pub(crate) fn loses_work(to_give_up: &ToGiveUp) -> bool {
-    !held(to_give_up, Came::Before).is_empty()
-}
-
 /// What the line of a session says whose agent may work: nothing was heard of it, or it exited.
 pub(crate) const MAY_WORK: &str = "may be working";
 
+/// Who works in the sessions of a workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Works {
+    /// Claude, in each of them.
+    Claude,
+    /// Another agent, or one that is not known, in one of them.
+    AnAgent,
+}
+
 /// In how many sessions `who` works, and in how many an agent may.
-pub(crate) fn agents(to_give_up: &ToGiveUp, who: &str) -> Vec<String> {
+pub(crate) fn agents(to_give_up: &ToGiveUp, who: Works) -> Vec<String> {
+    let who = match who {
+        Works::Claude => "Claude",
+        Works::AnAgent => "An agent",
+    };
     let sessions = |there: &[SessionThere]| count(there.len(), "session", "sessions");
     let (working, may_work) = (&to_give_up.working, &to_give_up.may_work);
     let works = || format!("{who} is still working in {}.", sessions(working));
@@ -467,7 +475,7 @@ pub(crate) fn holds_back(
     end: WorkspaceEnd,
     to_give_up: &ToGiveUp,
 ) -> Toast {
-    let holds = match (loses_work(to_give_up), to_give_up.working.is_empty()) {
+    let holds = match (to_give_up.loses_work(), to_give_up.working.is_empty()) {
         (true, true) => "It holds work that would be lost",
         (true, false) => "It holds work that would be lost, and an agent works in it",
         (false, _) => "An agent works in it",

@@ -6,11 +6,11 @@ use std::path::Path;
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{Repository, WorkspaceAddress};
 use komrade_workspaces::{
-    AdoptError, Answer, BranchNaming, Consent, Contents, End, EndWorkspaceError, FoundCheckouts,
-    FoundWorktree, HubProject, Input, KeptWorkspaces, Layout, Output, OutsideWorktree, Placement,
-    Premises, ProjectStatus, ProjectUnavailable, RemoveWorktreeError, Request, RequestId, Tree,
-    Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
-    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
+    AdoptError, AgentIs, Answer, BranchNaming, Consent, Contents, End, EndWorkspaceError,
+    FoundCheckouts, FoundWorktree, HubProject, Input, KeptWorkspaces, Layout, Occupant, Output,
+    OutsideWorktree, Placement, Premises, ProjectStatus, ProjectUnavailable, RemoveWorktreeError,
+    Request, RequestId, Tree, Unfinished, VacateError, WorkAt, WorkToLose, Workspace, WorkspaceDir,
+    WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
 };
 
 const AUTHZ: &str = "/git/kp/0.19/authz";
@@ -160,9 +160,9 @@ fn work_read(uncommitted: usize) -> Input {
 
 /// Nothing runs in the workspace.
 fn nobody_there() -> Input {
-    Input::OccupantsRead {
+    Input::OccupantsOfRead {
         id: ID,
-        occupants: Ok(BTreeSet::new()),
+        occupants: Ok(BTreeMap::new()),
     }
 }
 
@@ -453,6 +453,50 @@ fn a_workspace_says_why_it_is_not_finished_until_it_is_tried_again() {
         "{failed:?}"
     );
     assert_eq!(tried_again, None);
+}
+
+#[test]
+fn an_end_that_an_agent_holds_back_is_stated_while_it_is_tried_and_that_the_workspace_stays_after_it()
+ {
+    let claude = Occupant {
+        id: "claude".into(),
+        name: "claude".into(),
+    };
+    for how in [End::Archive, End::Remove] {
+        let mut hub = hub_of(vec![authz()], vec![worktree(AUTHZ, "authz")]);
+        let before = hub.tree();
+        hub.handle(end("kp/0.19/authz", how, Consent::default()), now());
+        hub.handle(work_read(0), now());
+        let there = Input::OccupantsOfRead {
+            id: ID,
+            occupants: Ok([(claude.clone(), AgentIs::NotWorking)].into()),
+        };
+        hub.handle(there, now());
+        let vacating = hub.handle(saved(), now());
+        let held_back = Input::Vacated {
+            id: ID,
+            vacated: Err(VacateError::HeldBack {
+                working: [claude.clone()].into(),
+            }),
+        };
+        hub.handle(held_back, now());
+        let answered = hub.handle(saved(), now());
+
+        let (tried, _) = stated(&vacating).expect("stated");
+        assert!(in_0_19(tried).workspaces[0].workspace.is_ending());
+        let (stays, _) = stated(&answered).expect("stated");
+        assert_eq!(*stays, before);
+        assert!(
+            matches!(
+                answered.last(),
+                Some(Output::Answer {
+                    answer: Answer::Ended(Err(EndWorkspaceError::ConsentNeeded { .. })),
+                    ..
+                })
+            ),
+            "{answered:?}"
+        );
+    }
 }
 
 #[test]

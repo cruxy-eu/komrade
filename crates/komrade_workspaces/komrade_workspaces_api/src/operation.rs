@@ -1361,6 +1361,24 @@ impl ToGiveUp {
         }
     }
 
+    /// Whether anything but the work of agents goes with it.
+    pub fn loses_work(&self) -> bool {
+        let Self {
+            work,
+            nested,
+            worktrees,
+            not_read,
+            not_found,
+            working: _,
+            may_work: _,
+        } = self;
+        !(work.is_empty()
+            && nested.is_empty()
+            && worktrees.is_empty()
+            && not_read.is_empty()
+            && not_found.is_empty())
+    }
+
     /// Whether everything that a workspace has to give up `now` is among this, which I agreed to. Files and commits are
     /// only counted. A [`Consent`] names paths and not what is there, so whoever asks me looks again before they send one.
     pub fn covers(&self, now: &Self) -> bool {
@@ -1544,6 +1562,7 @@ mod tests {
             not_read: "denied".into(),
         });
 
+        assert!(agreed.loses_work() && not_read.loses_work());
         assert!(agreed.covers(&agreed));
         assert!(agreed.covers(&holding(1, 1)));
         assert!(agreed.covers(&ToGiveUp::default()));
@@ -1573,6 +1592,7 @@ mod tests {
         };
         let agreed = holding(&["claude"], &["docs"]);
 
+        assert!(!agreed.loses_work());
         assert!(agreed.covers(&agreed));
         assert!(agreed.covers(&holding(&["docs"], &["claude"])));
         assert!(!agreed.covers(&holding(&["claude", "tests"], &[])));

@@ -682,7 +682,8 @@ pub(crate) fn end_error(error: core::EndWorkspaceError) -> api::EndWorkspaceErro
             path: readable(&path),
         },
         Core::HoldsWorkspace { ref workspace, .. }
-        | Core::OccupantsNotRead { ref workspace, .. } => Wire::NotEnded {
+        | Core::OccupantsNotRead { ref workspace, .. }
+        | Core::NotTakenBack { ref workspace, .. } => Wire::NotEnded {
             workspace: workspace.clone(),
             reason: error.to_string(),
             worktrees: Vec::new(),

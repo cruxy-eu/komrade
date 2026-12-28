@@ -188,15 +188,15 @@ impl Occupants for Nobody {
         &self,
         _: &WorkspaceAddress,
         _: &Premises,
-    ) -> Result<BTreeSet<core::Occupant>, core::ReadOccupantsError> {
-        Ok(BTreeSet::new())
+    ) -> Result<BTreeMap<core::Occupant, core::AgentIs>, core::ReadOccupantsError> {
+        Ok(BTreeMap::new())
     }
 
     async fn within(&self, _: &Path) -> Result<BTreeSet<core::Occupant>, core::ReadOccupantsError> {
         Ok(BTreeSet::new())
     }
 
-    async fn end(&self, _: &Path, _: &BTreeSet<SessionId>) -> Result<(), VacateError> {
+    async fn end(&self, _: &Path, _: &BTreeSet<SessionId>) -> Result<(), core::EndOccupantsError> {
         Ok(())
     }
 }

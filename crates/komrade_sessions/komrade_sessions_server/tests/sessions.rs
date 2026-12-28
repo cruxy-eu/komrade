@@ -438,7 +438,7 @@ impl SessionsContext for Told {
         }
         self.of_workspaces.lock().unwrap().push(told);
         match self.stays.lock().unwrap().clone() {
-            Some(reason) => Err(EndAllError { reason }),
+            Some(reason) => Err(EndAllError::NotAllEnded { reason }),
             None => Ok(()),
         }
     }
@@ -988,7 +988,7 @@ async fn what_the_sessions_are_told_of_workspaces_is_done_in_order_and_who_follo
     assert_eq!(told_of, Some(caller));
     assert_eq!(
         left,
-        Err(EndAllError {
+        Err(EndAllError::NotAllEnded {
             reason: "tmux did not answer".to_owned()
         })
     );

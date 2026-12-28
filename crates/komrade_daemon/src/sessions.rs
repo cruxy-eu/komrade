@@ -16,7 +16,7 @@ use komrade_machine::{
     RunningSession, ShowIn, StartInDirectoryError, StartInDirectoryOpts,
 };
 use komrade_session::{
-    AttachEnd, AttachTerminalError, AttachedTerminal as _, ClientName,
+    AgentIs, AttachEnd, AttachTerminalError, AttachedTerminal as _, ClientName,
     EndSessionError as EndRefusal, ForgetSessionsError, FromTerminal, OpenSessionError as Refusal,
     OpenShellError as ShellRefusal, OpenTerminalError as TerminalRefusal, OpenedShell, Place,
     ReadTerminalError, RenameSessionError as RenameRefusal, Session, Sessions, Sizing, StartedBy,
@@ -24,8 +24,8 @@ use komrade_session::{
 };
 use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::{
-    AttachedTerminal, EndAllError, KeepPlacesError, ListSessionsError, SessionOfWorkspace,
-    SessionsContext, SessionsSeen, TerminalsSeen, WhileWorking,
+    AttachedTerminal, EndAllError, EndShellsError, KeepPlacesError, ListSessionsError,
+    SessionOfWorkspace, SessionsContext, SessionsSeen, TerminalsSeen, WhileWorking,
 };
 use komrade_workspaces::Checkouts;
 use tokio::sync::{Mutex, Semaphore};
@@ -897,12 +897,12 @@ where
         }
     }
 
-    async fn end_shells(&self, directory: PathBuf) -> Result<(), EndAllError> {
+    async fn end_shells(&self, directory: PathBuf) -> Result<(), EndShellsError> {
         let directory = resolved_when_gone(&directory);
         self.change(move |client| async move { client.end_shells(directory).await })
             .await
-            .map_err(|reason| EndAllError { reason })?
-            .map_err(|error| EndAllError {
+            .map_err(|reason| EndShellsError { reason })?
+            .map_err(|error| EndShellsError {
                 reason: error.to_string(),
             })
     }
@@ -988,19 +988,15 @@ where
     ) -> Result<Vec<SessionOfWorkspace>, ListSessionsError> {
         let places = places_from(places);
         let workspace = workspace.clone();
-        let place = Place::Workspace { workspace };
         let agents = Arc::clone(&self.agents);
         self.carry_out(move |client| async move {
             let sessions = client.sessions_in_places(places).await;
             let sessions = sessions.map_err(|error| ListSessionsError {
                 reason: error.reason,
             })?;
-            let of_it = sessions.records().iter();
-            let of_it = of_it.filter(|session| sessions.place_of(session) == place);
-            let of_it = of_it.map(|session| SessionOfWorkspace {
-                id: session.id.clone(),
-                terminal: session.terminal().to_string(),
-                agent: agents.agent_is(session, sessions.state_of(session), now()),
+            let of_it = sessions.part_of(&workspace).map(|session| {
+                let agent = agents.agent_is(session, sessions.state_of(session), now());
+                of_workspace(session, agent)
             });
             Ok(of_it.collect())
         })
@@ -1034,10 +1030,8 @@ where
                     .await
             })
             .await
-            .map_err(|reason| EndAllError { reason })?
-            .map_err(|error| EndAllError {
-                reason: error.to_string(),
-            })?;
+            .map_err(|reason| EndAllError::NotAllEnded { reason })?
+            .map_err(not_all_ended)?;
         for session in ended {
             tracing::info!(id = %session.id, terminal = %session.terminal(), "a session ended with its workspace");
         }
@@ -1096,6 +1090,42 @@ fn seen(sessions: &Sessions) -> SessionsSeen {
     SessionsSeen {
         sessions: listed,
         terminals,
+    }
+}
+
+fn of_workspace(session: &Session, agent: AgentIs) -> SessionOfWorkspace {
+    SessionOfWorkspace {
+        id: session.id.clone(),
+        terminal: session.terminal().to_string(),
+        agent: match agent {
+            AgentIs::Working => komrade_sessions_server::AgentIs::Working,
+            AgentIs::NotWorking => komrade_sessions_server::AgentIs::NotWorking,
+            AgentIs::NotKnown => komrade_sessions_server::AgentIs::NotKnown,
+        },
+    }
+}
+
+fn not_all_ended(error: komrade_machine::EndAllError) -> EndAllError {
+    use komrade_machine::EndAllError as OnMachine;
+    use komrade_session::EndAllError as Refused;
+    let reason = error.to_string();
+    match error {
+        OnMachine::Refused {
+            error: Refused::HeldBack { sessions },
+        } => {
+            let held_back = sessions.iter().map(|it| of_workspace(it, AgentIs::Working));
+            EndAllError::HeldBack {
+                sessions: held_back.collect(),
+            }
+        }
+        OnMachine::NotLoaded { .. }
+        | OnMachine::Refused {
+            error: Refused::OthersInside { .. } | Refused::TerminalsNotListed { .. },
+        } => EndAllError::NothingEnded { reason },
+        OnMachine::Refused {
+            error: Refused::TerminalLeft { .. } | Refused::NotForgotten { .. },
+        }
+        | OnMachine::NotAnswered { .. } => EndAllError::NotAllEnded { reason },
     }
 }
 
@@ -1599,12 +1629,23 @@ pub(crate) mod tests {
         };
         let later = sessions.start(start).await.unwrap();
         works(&sessions, later.id.as_str()).await;
-        let refused = end(&read).await.unwrap_err().reason;
+        let refused = end(&read).await;
         let alive = sessions.list().await.unwrap().sessions;
         let ended = end(&[read[0].clone(), later.id.clone()]).await;
 
         assert_eq!(read, [SessionId::from(SESSION)]);
-        assert!(refused.contains(&later.terminal), "{refused}");
+        let held_back = SessionOfWorkspace {
+            id: later.id.clone(),
+            terminal: later.terminal.clone(),
+            agent: komrade_sessions_server::AgentIs::Working,
+        };
+        let sessions_held = vec![held_back];
+        assert_eq!(
+            refused,
+            Err(EndAllError::HeldBack {
+                sessions: sessions_held
+            })
+        );
         assert_eq!(alive.len(), 2);
         let is_live = |it: &api::Session| it.state == api::TerminalState::Live;
         assert!(alive.iter().all(is_live), "{alive:?}");

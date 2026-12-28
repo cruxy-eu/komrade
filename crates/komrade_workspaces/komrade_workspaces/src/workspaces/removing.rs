@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
 use komrade_kernel::{ProjectName, SessionId, WorkspaceAddress};
 
 use super::claimed::HeldBack;
@@ -14,8 +13,8 @@ use super::{
     WorktreeToRemove, not_removed, take_out_merged, to_ask,
 };
 use crate::contracts::{
-    IfWorkIsLost, LeftBehind, MergedAt, Occupant, ReadOccupantsError, ReadWorktreeError,
-    RemoveWorktreeError, VacateError, WorkAt, WorkspaceStoreError,
+    EndOccupantsError, IfWorkIsLost, LeftBehind, MergedAt, Occupant, ReadOccupantsError,
+    ReadWorktreeError, RemoveWorktreeError, WorkAt, WorkspaceStoreError,
 };
 use crate::discovered::WorktreeKind;
 
@@ -449,13 +448,9 @@ impl Workspaces {
         &mut self,
         id: RequestId,
         occupants: Result<BTreeSet<Occupant>, ReadOccupantsError>,
-        now: DateTime<Utc>,
     ) -> Vec<Output> {
         let mut removing = match self.take_step(id) {
             Some(Step::CheckingCheckout(removing)) => removing,
-            Some(Step::Counting(ending, looked, merged)) => {
-                return vec![self.decide_end(id, ending, looked, merged, occupants, now)];
-            }
             Some(Step::RecountingCheckout { removing, reason }) => {
                 return vec![not_removed(id, recounted(removing, reason, occupants))];
             }
@@ -487,13 +482,13 @@ impl Workspaces {
     pub(super) fn occupants_ended(
         &mut self,
         id: RequestId,
-        ended: Result<(), VacateError>,
+        ended: Result<(), EndOccupantsError>,
     ) -> Vec<Output> {
         match (self.take_step(id), ended) {
             (Some(Step::ClearingCheckout(removing)), Ok(())) => {
                 vec![self.remove_checkout(id, removing)]
             }
-            (Some(Step::ClearingCheckout(removing)), Err(VacateError { reason })) => {
+            (Some(Step::ClearingCheckout(removing)), Err(EndOccupantsError { reason })) => {
                 let output = Output::ReadOccupants {
                     id,
                     directory: removing.path.clone(),

@@ -224,11 +224,11 @@ pub trait SessionsContext: Send + Sync + 'static {
     ///
     /// # Errors
     ///
-    /// [`EndAllError`] when one of them may still run.
+    /// [`EndShellsError`] when one of them may still run.
     fn end_shells(
         &self,
         _directory: PathBuf,
-    ) -> impl Future<Output = Result<(), EndAllError>> + Send {
+    ) -> impl Future<Output = Result<(), EndShellsError>> + Send {
         std::future::ready(Ok(()))
     }
 
@@ -419,10 +419,35 @@ pub struct KeepPlacesError {
     pub reason: String,
 }
 
-/// Why a session of a workspace, or a shell in a directory that is gone, may still run.
+/// Why a session of a workspace may still run.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EndAllError {
+    /// None ended: agents work in these, which were not to end while they do.
+    #[error(
+        "agents work in sessions that were not agreed to end: {}",
+        terminals(sessions)
+    )]
+    HeldBack { sessions: Vec<SessionOfWorkspace> },
+    /// None ended.
+    #[error("{reason}")]
+    NothingEnded { reason: String },
+    /// One ended, or may have.
+    #[error("{reason}")]
+    NotAllEnded { reason: String },
+}
+
+fn terminals(sessions: &[SessionOfWorkspace]) -> String {
+    let each: Vec<_> = sessions
+        .iter()
+        .map(|session| format!("`{}`", session.terminal))
+        .collect();
+    each.join(", ")
+}
+
+/// Why a shell in a directory that is gone may still run.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{reason}")]
-pub struct EndAllError {
+pub struct EndShellsError {
     pub reason: String,
 }
 

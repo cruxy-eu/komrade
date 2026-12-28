@@ -25,8 +25,8 @@ mod terminal;
 mod token;
 
 pub use agent::{
-    AgentReport, AgentRun, AgentStanding, AgentStatus, Conversation, HelperBlocked, HelperStanding,
-    Moment,
+    AgentIs, AgentReport, AgentRun, AgentStanding, AgentStatus, Conversation, HelperBlocked,
+    HelperStanding, Moment,
 };
 pub use contracts::{
     AnnounceError, AttachEnd, AttachTerminalError, AttachedTerminal, EndTerminalError,
