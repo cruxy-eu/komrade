@@ -157,7 +157,7 @@ An address is also who a request comes from, and nobody states their own.
 | Who | Proves it with |
 |---|---|
 | Me | The Unix socket of the daemon, which only my user opens. |
-| A session | The token komrade started it with, in `KOMRADE_TOKEN`. The daemon knows which session holds which token. |
+| A session | The token komrade started its agent with, in `KOMRADE_TOKEN`: the ID of the session, signed. The daemon looks up the address that the session has now. |
 | A Komrade | The token of the session it runs in. |
 | A machine | Its key, on the mesh. It is never the sender of mail: it passes on what a session or I sent. |
 
@@ -165,7 +165,7 @@ An address is also who a request comes from, and nobody states their own.
   The `from` of a message is the address of the token it came with.
   An agent cannot write as another session, as a Komrade it is not, or as me.
 - **A session learns its address from its environment.**
-  komrade sets `KOMRADE_ADDRESS` when it starts the session, and `komrade whoami` prints it.
+  `komrade agent` sets `KOMRADE_ADDRESS` when it starts the agent, and `komrade whoami` prints the address that the session has now, also after a rename.
   An agent that I start by hand, outside komrade, has no address and sends no mail.
   Neither has an agent in a free session.
 

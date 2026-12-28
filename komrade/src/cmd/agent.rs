@@ -24,8 +24,8 @@ use komrade_machine::prelude::*;
 use komrade_session::{AgentReport, AgentRun};
 use komrade_sessions_client::{
     AgentToStart, FirstMessage, ModelName, Place, Session, SessionId, SessionList, SessionName,
-    StartSession, StartSessionError, StartSessionWithAgent, StartTicket, TakeAgentStart,
-    TerminalState,
+    SessionToken, StartSession, StartSessionError, StartSessionWithAgent, StartTicket,
+    TakeAgentStart, TerminalState,
 };
 use rustix::io::Errno;
 use rustix::process::{Pid, getppid, setsid, test_kill_process};
@@ -41,6 +41,13 @@ pub const SESSION: &str = "KOMRADE_SESSION";
 
 /// The start of an agent, in its environment.
 pub const RUN: &str = "KOMRADE_AGENT_RUN";
+
+/// The address of the session that an agent runs in, in its environment, for it to read. It is that of its start: the
+/// daemon never looks at it.
+const ADDRESS: &str = "KOMRADE_ADDRESS";
+
+/// What proves that a command comes from the session of an agent, in its environment.
+pub const TOKEN: &str = "KOMRADE_TOKEN";
 
 /// How often the watcher looks whether the agent is still there.
 const LOOKED_FOR_EVERY: Duration = Duration::from_millis(200);
@@ -146,7 +153,17 @@ pub async fn agent_claude(args: AgentClaudeArgs) -> Result<(), CmdError> {
             );
         }
     }
-    let started = become_agent(cli, &session.id, socket, &reports, prepared, arguments).await;
+    let proof = proof_of(&daemon, &session.id).await;
+    let started = become_agent(
+        cli,
+        &session.id,
+        proof,
+        socket,
+        &reports,
+        prepared,
+        arguments,
+    );
+    let started = started.await;
     let Err(error) = started;
     // Whoever asked was told by then that it starts, so only this terminal says it.
     if was_asked {
@@ -188,6 +205,7 @@ fn open_in<'a>(others: &'a [Session], session: &Session) -> Option<&'a str> {
 async fn become_agent(
     cli: AgentCli,
     session: &SessionId,
+    proof: Option<SessionToken>,
     socket: PathBuf,
     reports: &Reports,
     prepared: Prepared,
@@ -228,7 +246,9 @@ async fn become_agent(
     if !watch.or_raise(not_watched)?.success() {
         return Err(not_watched().into());
     }
-    let error = Command::new(cli.program())
+    let mut agent = Command::new(cli.program());
+    prove_with(&mut agent, proof);
+    let error = agent
         .args(arguments)
         .env(SESSION, session.as_str())
         .env(RUN, run.as_str())
@@ -241,6 +261,31 @@ async fn become_agent(
     bail!(CmdError::failed(format!(
         "`{program}` did not run: {error}"
     )))
+}
+
+/// What `session` proves with that its commands come from it. An agent also starts without: its commands then ask for it
+/// themselves.
+async fn proof_of(daemon: &ControlPlane, session: &SessionId) -> Option<SessionToken> {
+    let taken = daemon.sessions().take_session_token(session.clone()).await;
+    let reason = match taken {
+        Ok(Ok(proof)) => return Some(proof),
+        Ok(Err(refused)) => refused.to_string(),
+        Err(error) => daemon.unread_answer(&error).to_string(),
+    };
+    eprintln!("The agent starts without what proves who it is: {reason}");
+    None
+}
+
+/// Has `agent` start with `proof`. What this shell may have of another session, as in one that an agent started, is
+/// never handed on.
+fn prove_with(agent: &mut Command, proof: Option<SessionToken>) {
+    agent.env_remove(TOKEN).env_remove(ADDRESS);
+    if let Some(SessionToken { token, address }) = proof {
+        agent.env(TOKEN, token.reveal());
+        if let Some(address) = address {
+            agent.env(ADDRESS, address.to_string());
+        }
+    }
 }
 
 /// What an agent needs before it is started.
@@ -666,6 +711,35 @@ mod tests {
         assert!(refused.contains("`komrade agent claude \""), "{refused}");
         let told = r#"{"session":"a1b2c3d4","ticket":"5f0c","cli":"claude","refused":"no claude"}"#;
         assert_eq!(daemon.asked(), [told]);
+    }
+
+    #[test]
+    fn an_agent_starts_with_the_proof_of_its_own_session_or_with_none() {
+        let set = |proof| {
+            let mut agent = Command::new("claude");
+            // What the shell of another agent has.
+            agent
+                .env(TOKEN, "b1b2c3d4.77")
+                .env(ADDRESS, "claude@kp/other");
+            prove_with(&mut agent, proof);
+            [TOKEN, ADDRESS].map(|name| {
+                let (_, value) = agent.get_envs().find(|(it, _)| *it == name).unwrap();
+                value.map(|value| value.to_str().unwrap().to_owned())
+            })
+        };
+        let proof = |address: Option<&str>| SessionToken {
+            token: komrade_sessions_client::Token::new("a1b2c3d4.5f0c").unwrap(),
+            address: address.map(|address| address.parse().unwrap()),
+        };
+        let token = Some("a1b2c3d4.5f0c".to_owned());
+
+        let address = "claude@kp/authz";
+        assert_eq!(
+            set(Some(proof(Some(address)))),
+            [token.clone(), Some(address.to_owned())]
+        );
+        assert_eq!(set(Some(proof(None))), [token, None]);
+        assert_eq!(set(None), [None, None]);
     }
 
     #[test]

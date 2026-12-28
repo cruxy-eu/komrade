@@ -3,21 +3,22 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use komrade_control_api::{Actor, Feature, OperationRequest, Revision, RunId, Snapshot};
+use komrade_control_api::{Actor, Feature, OperationRequest, Revision, RunId, Snapshot, Token};
 use komrade_control_server::{
-    ControlPlane as Served, ControlServer, ControlServerConfiguration, FeatureServer, Publisher,
-    Reply, SnapshotError,
+    ControlPlane as Served, ControlServer, ControlServerConfiguration, FeatureServer, NotProven,
+    Proofs, Publisher, Reply, SnapshotError,
 };
 use komrade_fleet_client::{Directory, DirectoryChange, Fleet, Mesh};
+use komrade_kernel::Address;
 use komrade_review_api::{
     Inbox, InboxChange, ItemText, ReadItemText, ReadItemTextError, Review, ReviewOperation,
 };
 use komrade_sessions_api::{
     EndSession, EndSessionError, EndSessionWithWorktree, OpenTerminal, Opened, Place, ReadTerminal,
     RenameSession, ReportAgent, Reported, Screen, Session, SessionId, SessionList,
-    SessionListChange, Sessions, SessionsOperation, StartSession, StartSessionError,
-    StartSessionInWorktree, StartSessionWithAgent, TakeAgentStart, TakeAgentStartError, TerminalOf,
-    TerminalState, Timestamp, WorkToLose,
+    SessionListChange, SessionToken, Sessions, SessionsOperation, StartSession, StartSessionError,
+    StartSessionInWorktree, StartSessionWithAgent, TakeAgentStart, TakeAgentStartError,
+    TakeSessionToken, TerminalOf, TerminalState, Timestamp, WhoAmI, WorkToLose,
 };
 use komrade_workspaces_api::{
     EndWorkspaceError, Ended, Proposals, ProposeWorkspace, RemoveWorkspace, RenameWorkspace,
@@ -29,6 +30,9 @@ use tokio::net::UnixListener;
 use crate::cmd::local_daemon::tests::at;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::workspace_list::workspaces_of;
+
+/// What the session of the daemon proves with who it is. No other token holds.
+pub const TOKEN_OF_THE_SESSION: &str = "a1b2c3d4.5f0c";
 
 /// The session of the daemon, which lives in `place`, in a worktree that was made for it.
 pub fn session_in(place: Place) -> Session {
@@ -132,10 +136,38 @@ impl Script {
 
 struct ScriptedSessions(Arc<Script>, Publisher<SessionListChange>);
 
+/// The address of `session`, when it is in a workspace.
+fn address_of(session: &Session) -> Option<Address> {
+    let Place::Workspace { workspace } = &session.place else {
+        return None;
+    };
+    Some(Address::Session {
+        session: session.name.parse().unwrap(),
+        workspace: workspace.clone(),
+    })
+}
+
+struct ScriptedProofs(Arc<Script>);
+
+impl Proofs for ScriptedProofs {
+    async fn prove(&self, token: Token) -> Result<Actor, NotProven> {
+        if token.reveal() != TOKEN_OF_THE_SESSION {
+            return Err(NotProven {
+                reason: "the script knows another token".to_owned(),
+            });
+        }
+        let session = &self.0.has.session;
+        Ok(Actor::Session {
+            id: session.id.clone(),
+            address: address_of(session),
+        })
+    }
+}
+
 impl FeatureServer for ScriptedSessions {
     type Feature = Sessions;
 
-    async fn carry_out(&self, _: Actor, operation: SessionsOperation) -> Reply {
+    async fn carry_out(&self, actor: Actor, operation: SessionsOperation) -> Reply {
         let session = self.0.has.session.clone();
         let of = |id: &SessionId| {
             let found = self.0.has.sessions().find(|it| it.id == *id);
@@ -210,6 +242,13 @@ impl FeatureServer for ScriptedSessions {
                 self.0.ask(serde_json::to_string(&take).unwrap());
                 Reply::of::<TakeAgentStart>(Err(TakeAgentStartError::NothingAsked))
             }
+            SessionsOperation::TakeSessionToken(_) => {
+                Reply::of::<TakeSessionToken>(Ok(SessionToken {
+                    token: Token::new(TOKEN_OF_THE_SESSION).unwrap(),
+                    address: address_of(&session),
+                }))
+            }
+            SessionsOperation::WhoAmI(_) => Reply::of::<WhoAmI>(Ok(actor)),
             other => panic!("the script has no answer to {other:?}"),
         }
     }
@@ -389,6 +428,7 @@ impl ScriptedDaemon {
         let sessions = ScriptedSessions(Arc::clone(&script), Publisher::new());
         let workspaces = ScriptedWorkspaces(Arc::clone(&script), Publisher::new());
         served.mount(sessions).unwrap();
+        served.prove_with(ScriptedProofs(Arc::clone(&script)));
         served.mount(workspaces).unwrap();
         served
             .mount(ScriptedFleet(Arc::clone(&script), Publisher::new()))

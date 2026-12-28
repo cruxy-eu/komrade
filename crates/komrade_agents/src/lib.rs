@@ -160,6 +160,13 @@ impl AgentCli {
         }
     }
 
+    /// The variable by which it marks every command that it runs: whoever finds it is not in a shell of mine.
+    pub const fn shell_variable(self) -> &'static str {
+        match self {
+            Self::Claude => "CLAUDECODE",
+        }
+    }
+
     /// The variable that it sets for a session that it runs in the background, which is in no terminal, and for whatever
     /// that session runs.
     pub const fn background_variable(self) -> &'static str {

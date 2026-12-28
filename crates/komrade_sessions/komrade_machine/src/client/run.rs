@@ -21,6 +21,46 @@ pub(crate) struct Run<'a, C: Context> {
     tickets: u64,
 }
 
+async fn loaded<C: Context>(
+    context: &C,
+    places: BTreeMap<PathBuf, Place>,
+) -> Result<Sessions, SessionStoreError> {
+    let mut sessions = Sessions::new();
+    sessions.handle(Input::PlacesStated { places }, Utc::now());
+    let records = context.sessions().load().await?;
+    sessions.handle(Input::Loaded { sessions: records }, Utc::now());
+    Ok(sessions)
+}
+
+/// The directory of each session that is reached through a symbolic link, as it is without one.
+fn resolved_of(sessions: &Sessions) -> BTreeMap<PathBuf, PathBuf> {
+    sessions
+        .records()
+        .iter()
+        .filter_map(|session| {
+            let resolved = session.path.canonicalize().ok()?;
+            (resolved != session.path).then(|| (session.path.clone(), resolved))
+        })
+        .collect()
+}
+
+/// The sessions as they are kept, of which nothing says whether their terminals run.
+pub(crate) async fn sessions_kept<C: Context>(
+    context: &C,
+    places: BTreeMap<PathBuf, Place>,
+) -> Result<Sessions, SessionStoreError> {
+    let mut sessions = loaded(context, places).await?;
+    let sight = Sight {
+        live: LiveTerminals::NotListed {
+            reason: "nobody asked".to_owned(),
+        },
+        resolved: resolved_of(&sessions),
+        ..Sight::default()
+    };
+    sessions.handle(Input::Seen { sight }, Utc::now());
+    Ok(sessions)
+}
+
 impl<'a, C: Context> Run<'a, C> {
     /// The sessions as they are kept, with the terminals that are alive and the directories that are gone.
     ///
@@ -34,10 +74,7 @@ impl<'a, C: Context> Run<'a, C> {
         context: &'a C,
         places: BTreeMap<PathBuf, Place>,
     ) -> Result<Self, SessionStoreError> {
-        let mut sessions = Sessions::new();
-        sessions.handle(Input::PlacesStated { places }, Utc::now());
-        let records = context.sessions().load().await?;
-        sessions.handle(Input::Loaded { sessions: records }, Utc::now());
+        let mut sessions = loaded(context, places).await?;
         let live = match PtyTerminals::new(context.pty()).live().await {
             Ok(live) => LiveTerminals::Listed(live),
             Err(error) => {
@@ -61,14 +98,7 @@ impl<'a, C: Context> Run<'a, C> {
                 }
             }
         }
-        let resolved = sessions
-            .records()
-            .iter()
-            .filter_map(|session| {
-                let resolved = session.path.canonicalize().ok()?;
-                (resolved != session.path).then(|| (session.path.clone(), resolved))
-            })
-            .collect();
+        let resolved = resolved_of(&sessions);
         sessions.handle(
             Input::Seen {
                 sight: Sight {

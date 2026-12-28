@@ -9,7 +9,7 @@ use komrade_dirs::KomradeDirs;
 use komrade_fleet_client::{Directory, FleetClient};
 use komrade_machine::prelude::*;
 use komrade_review_client::{Inbox, Review, ReviewClient};
-use komrade_sessions_client::{SessionList, SessionsClient};
+use komrade_sessions_client::{SessionList, SessionsClient, Token};
 use komrade_workspaces_client::{Tree, WorkspacesClient};
 
 use crate::cmd::CmdError;
@@ -82,11 +82,21 @@ pub struct ControlPlane {
 }
 
 impl ControlPlane {
-    /// That of the daemon listening on the socket of `args`, or on the default socket.
+    /// That of the daemon listening on the socket of `args`, or on the default socket, asked by me.
     pub fn at(args: SocketArgs) -> Result<Self, CmdError> {
+        Self::asked_by(args, None)
+    }
+
+    /// The same, asked by the session whose `token` this is.
+    pub fn showing(args: SocketArgs, token: Token) -> Result<Self, CmdError> {
+        Self::asked_by(args, Some(token))
+    }
+
+    fn asked_by(args: SocketArgs, token: Option<Token>) -> Result<Self, CmdError> {
         let socket = daemon_socket(args.socket)?;
         let configuration = ControlClientConfiguration {
             silence_limit: Some(SILENCE_LIMIT),
+            token,
             ..ControlClientConfiguration::new(socket.clone())
         };
         let failed = || CmdError::failed("Failed to create the client of the daemon");
@@ -208,7 +218,7 @@ fn not_running(feature: &str) -> CmdError {
 pub(crate) mod tests {
     use std::sync::{Arc, Mutex};
 
-    use komrade_control_api::{AnyOperation, Feature, Revision, RunId, Snapshot};
+    use komrade_control_api::{Actor, AnyOperation, Feature, Revision, RunId, Snapshot};
     use komrade_control_server::{
         ControlPlane as Served, ControlServer, ControlServerConfiguration, FeatureServer,
         Publisher, Reply, SnapshotError,
@@ -261,7 +271,7 @@ pub(crate) mod tests {
     impl FeatureServer for OlderDaemon {
         type Feature = SessionsOfBefore;
 
-        async fn carry_out(&self, _: komrade_control_api::Actor, operation: OperationOfBefore) -> Reply {
+        async fn carry_out(&self, _: Actor, operation: OperationOfBefore) -> Reply {
             self.asked.lock().unwrap().push(format!("{operation:?}"));
             panic!("an older daemon was asked {operation:?}")
         }

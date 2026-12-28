@@ -20,6 +20,7 @@ use crate::migration::Before;
 use crate::polling::SqlitePollingStore;
 use crate::schema;
 use crate::sessions::SqliteSessionStore;
+use crate::token_key::SqliteTokenKeyStore;
 use crate::workspaces::SqliteWorkspaceStore;
 
 /// The archive of a daemon in one SQLite database: the stores of every feature, over one file.
@@ -39,6 +40,7 @@ pub struct SqliteArchive {
     workspaces: SqliteWorkspaceStore,
     layouts: SqliteLayoutStore,
     sessions: SqliteSessionStore,
+    token_key: SqliteTokenKeyStore,
 }
 
 /// Why the database of an archive was not opened.
@@ -176,7 +178,8 @@ impl SqliteArchive {
             polling: SqlitePollingStore::new(opened.clone()),
             workspaces: SqliteWorkspaceStore::new(opened.clone()),
             layouts: SqliteLayoutStore::new(opened.clone()),
-            sessions: SqliteSessionStore::new(opened),
+            sessions: SqliteSessionStore::new(opened.clone()),
+            token_key: SqliteTokenKeyStore::new(opened),
         }
     }
 }
@@ -232,9 +235,14 @@ impl WorkspaceStores for SqliteArchive {
 
 impl SessionStores for SqliteArchive {
     type SessionStore = SqliteSessionStore;
+    type TokenKeyStore = SqliteTokenKeyStore;
 
     fn sessions(&self) -> &SqliteSessionStore {
         &self.sessions
+    }
+
+    fn token_key(&self) -> &SqliteTokenKeyStore {
+        &self.token_key
     }
 }
 

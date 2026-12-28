@@ -192,7 +192,7 @@ What komrade hands the agent, in both cases:
 
 | What | How |
 |---|---|
-| Its address | `KOMRADE_ADDRESS` in its environment: `claude@komrade/fix-inbox`. A [free session](../domains/sessions.md#the-free-session) has none, and its agent gets no mail. |
+| Its address | `KOMRADE_ADDRESS` in its environment: `claude@komrade/fix-inbox`. It is for reading, and that of the start: `komrade whoami` says the one of now. A [free session](../domains/sessions.md#the-free-session) has none, and its agent gets no mail. |
 | Its session, today | `KOMRADE_SESSION` in its environment, the ID of the session, `KOMRADE_AGENT_RUN`, the ID of this start, and `KOMRADE_BIN`, the komrade that its hooks run. |
 | A token | `KOMRADE_TOKEN` in its environment. It proves which session asks; see [who asks](#who-asks). |
 | Its hooks | Installed for that session alone. For Claude Code, the plugin that `--plugin-dir` names, whose hooks merge with my own. |
@@ -203,7 +203,7 @@ What komrade hands the agent, in both cases:
   `~/.claude/settings.json` and the configuration of any other agent CLI stay as I wrote them.
   An agent that I start by hand, outside komrade, has none of komrade's hooks.
 - **A hook process inherits the agent's environment**, so `komrade hook` finds the address and the token there.
-- **Until there is a token, a hook names its session by its ID, and nothing proves it.**
+- **A hook names its session by its ID, and nothing proves it yet**, though the token is in its environment.
   Whoever can open the daemon's Unix socket can report for any session: that is me, and every program that runs as me.
 - **An agent that the agent runs does not speak for it**, though it inherits the environment.
   A `claude` that a script or the agent starts has no hooks of komrade's, because the plugin is an argument and not a setting.
@@ -387,7 +387,7 @@ sequenceDiagram
 komrade ships one skill, in the plugin that every agent it starts is handed.
 It teaches any agent komrade's CLI, in the agent's own terms:
 
-- **Who am I**: `komrade whoami` prints the address, the workspace, and the task and dispatch when there is one.
+- **Who am I**: `komrade whoami` prints the address, the workspace, the project and what I am called, and the task and dispatch when there is one.
 - **Check my mail**: `komrade radio check`, and what each type of message asks of me.
 - **Send, reply, ask and wait**: `komrade radio send`, `reply` and `ask`, which waits for the answer.
 - **Add a repository**: `komrade workspace add-repo . <repo>`, when the work turns out to touch another repository of the project.
@@ -409,10 +409,31 @@ Every operation of the [control plane](control-plane.md) says who asks, and a fe
 | A Komrade | The token of its home session, which names the Komrade. |
 | A machine | Its key on the mesh. |
 
-- **The token is the session's address, signed by its machine's daemon.**
-  A free session has no address, and its token is its name on its machine, signed the same way.
-  The daemon keeps no list of tokens, and still knows one after a restart.
-  The signature also covers when the session started, so the token of a session that ended is refused, even when a later session has the same name.
+- **The token is the session's ID, signed by its machine's daemon.**
+  It is `<session id>.<signature>`, and the signature is a keyed BLAKE3 hash.
+  The ID is signed and not the address, because an address changes while the agent runs: when I rename the session, and when the worktree it is in is adopted.
+  A token that named the address would then prove nothing any more, and the agent would fall silent until it was started again.
+  The daemon looks up the address with each request, so an agent always speaks under the name that its session has now.
+  A free session has an ID as every session does, so its token is made the same way, and it proves a session with no address.
+- **The daemon keeps no list of tokens**, and still knows one after a restart.
+  It keeps the key alone: 32 random bytes, made once, in [its archive](../domains/reviewing.md#the-archive).
+  A key that cannot be read is never replaced: the daemon then gives no tokens and takes none, and its log says why.
+- **The token of a session that ended is refused**: the session must have a record, and no later session gets its ID.
+- **`komrade agent` asks for the token**, with [`take-session-token`](control-plane.md#the-operations-of-sessions), and starts the agent with it.
+  An agent that got none starts all the same, and says so: a command in it asks for the token by `KOMRADE_SESSION`.
+- **A proof that does not hold never becomes me.**
+  The daemon refuses the request, whatever it asks.
+- **A command that an agent runs is never me by accident.**
+  A request without a token is mine, so the CLI looks first, in this order:
+
+  | `komrade whoami` finds | It asks |
+  |---|---|
+  | `KOMRADE_TOKEN` | As that session. |
+  | `KOMRADE_SESSION`, and no token | The daemon for the token of that session, and then as that session. |
+  | Neither, and `CLAUDECODE`, by which Claude Code marks what it runs | Nothing: it refuses, and says how to start the agent with komrade. |
+  | None of these | As me. |
+
+  `komrade radio` will look in the same way.
 - **A session acts as itself, and as nothing else.**
   It may send mail from its address, reply, check its own mailbox, ask and wait, report on its own dispatch, and, as a coordinator, start missions, tasks and dispatches in its factory.
   It may [add a repository](../domains/workspaces.md#adding-a-repository) of the project to its own workspace, and to no other.
@@ -420,6 +441,7 @@ Every operation of the [control plane](control-plane.md) says who asks, and a fe
   A gate and a verdict wait for a human: for me.
 - **The token is no sandbox.**
   An agent runs as my user, so it can reach the socket without its token, and is then me.
+  It can also ask for the token of another session.
   The actor says who asks, for the rules of mail and orchestration and for the journal; keeping an agent from what my user may do is not komrade's job.
 
 ## Other agent CLIs

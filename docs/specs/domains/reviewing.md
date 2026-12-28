@@ -348,6 +348,7 @@ An archive with no version, which counts as 0, is what [`v0.1.0`](../plan.md#a0-
 | 2 | [The sessions](sessions.md#where-the-records-are), taken over from their files. |
 | 3 | [What the daemon was last told to poll](../architecture/fleet.md#where-that-is-kept), taken over from its file. |
 | 4 | [How the tabs of each workspace are laid out](workspaces.md#its-tabs-and-panes). |
+| 5 | The key that signs [the tokens of the sessions](../architecture/agents.md#who-asks), made by the daemon as it starts. |
 
 - **A daemon brings an earlier archive up to date in steps, one for each version.**
   A step is one transaction with the version it leads to, so a step that fails, or a daemon that is killed, leaves the version before it, whole.

@@ -6795,6 +6795,7 @@ dependencies = [
 name = "komrade_session"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "chrono",
  "komrade_agents",
  "komrade_kernel",

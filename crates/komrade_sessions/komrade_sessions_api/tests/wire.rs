@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use komrade_control_api::{AnyOperation, ByteSubject, Feature, Operation, OperationRequest};
+use komrade_control_api::{AnyOperation, ByteSubject, Feature, Operation, OperationRequest, Token};
 use komrade_kernel::{Address, SessionId, SessionName};
 use komrade_sessions_api::{
     Agent, AgentCli, AgentEvent, AgentStartTaken, AgentState, AgentToStart, BlockedOn, Caller,
@@ -10,12 +10,13 @@ use komrade_sessions_api::{
     FirstMessage, Lobby, ModelName, NestedRepository, OpenTerminal, OpenTerminalError, Opened,
     Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError,
     RenameSession, RenameSessionError, ReportAgent, ReportAgentError, Reported, Screen, Session,
-    SessionList, SessionListChange, SessionTerminal, SessionTerminalName, SessionsOperation,
-    Sizing, Speaker, StartSession, StartSessionError, StartSessionInWorktree,
+    SessionList, SessionListChange, SessionTerminal, SessionTerminalName, SessionToken,
+    SessionsOperation, Sizing, Speaker, StartSession, StartSessionError, StartSessionInWorktree,
     StartSessionWithAgent, StartShell, StartShellError, StartTerminal, StartTerminalError,
     StartTicket, StartedBy, StartedShell, StartedTerminal, TakeAgentStart, TakeAgentStartError,
-    Terminal, TerminalEnd, TerminalName, TerminalOf, TerminalOutcome, TerminalSize,
-    TerminalSizeError, TerminalState, TerminalView, Window, WorkToLose,
+    TakeSessionToken, TakeSessionTokenError, Terminal, TerminalEnd, TerminalName, TerminalOf,
+    TerminalOutcome, TerminalSize, TerminalSizeError, TerminalState, TerminalView, WhoAmI, Window,
+    WorkToLose,
 };
 use serde_json::json;
 
@@ -37,6 +38,8 @@ fn name(operation: &SessionsOperation) -> &'static str {
         SessionsOperation::ReadTerminal(_) => ReadTerminal::NAME,
         SessionsOperation::ReportAgent(_) => ReportAgent::NAME,
         SessionsOperation::TakeAgentStart(_) => TakeAgentStart::NAME,
+        SessionsOperation::TakeSessionToken(_) => TakeSessionToken::NAME,
+        SessionsOperation::WhoAmI(_) => WhoAmI::NAME,
     }
 }
 
@@ -147,6 +150,14 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
                 cli: AgentCli::Claude,
                 refused: None,
             })),
+        ),
+        (
+            TakeSessionToken::NAME,
+            serde_json::to_string(&OperationRequest::new(&TakeSessionToken { session: id() })),
+        ),
+        (
+            WhoAmI::NAME,
+            serde_json::to_string(&OperationRequest::new(&WhoAmI {})),
         ),
     ];
 
@@ -1109,4 +1120,38 @@ fn a_terminal_says_why_it_ended() {
         assert_eq!(serde_json::to_value(&end).unwrap(), json);
         assert_eq!(serde_json::from_value::<TerminalEnd>(json).unwrap(), end);
     }
+}
+
+#[test]
+fn a_session_takes_what_it_proves_with_that_it_is_the_one_who_asks() {
+    is_written_as(
+        TakeSessionToken {
+            session: SessionId::from(SESSION),
+        },
+        json!({ "session": SESSION }),
+    );
+    let token = |address: Option<&str>| SessionToken {
+        token: Token::new("a1b2c3d4.5f0c").unwrap(),
+        address: address.map(|address| address.parse().unwrap()),
+    };
+    is_written_as(
+        token(Some("claude@kp/authz")),
+        json!({ "token": "a1b2c3d4.5f0c", "address": "claude@kp/authz" }),
+    );
+    is_written_as(token(None), json!({ "token": "a1b2c3d4.5f0c" }));
+    assert!(!format!("{:?}", token(None)).contains("5f0c"));
+    is_written_as(
+        TakeSessionTokenError::UnknownSession,
+        json!({ "error": "unknown-session" }),
+    );
+    is_written_as(
+        TakeSessionTokenError::NotGiven {
+            reason: "no key".to_owned(),
+        },
+        json!({ "error": "not-given", "reason": "no key" }),
+    );
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&WhoAmI {})).unwrap(),
+        json!({ "operation": "who-am-i" })
+    );
 }

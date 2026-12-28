@@ -345,6 +345,14 @@ impl<C: Context> Client<C> {
         handed::sessions_now(&self.context, self.places()).await
     }
 
+    /// The sessions of this machine as they are kept, and whose each directory is. Nothing says which terminals run: no
+    /// tmux is asked, so whoever only needs to know which session it is does not wait for one.
+    pub async fn sessions_kept(
+        &self,
+    ) -> std::result::Result<komrade_session::Sessions, komrade_session::SessionStoreError> {
+        handed::sessions_kept(&self.context, self.places()).await
+    }
+
     /// Start a session in a directory that is there, with my shell in it. No worktree is made, and nothing shows it.
     pub async fn start_in_directory(
         &self,

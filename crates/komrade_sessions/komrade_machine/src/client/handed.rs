@@ -10,7 +10,7 @@ use komrade_session::{
 };
 
 use crate::client::Context;
-use crate::client::run::{NotAnswered, Run};
+use crate::client::run::{self, NotAnswered, Run};
 use crate::client::start::new_session_id;
 
 /// A session that was started or renamed, and the sessions of the machine as that left them.
@@ -123,6 +123,13 @@ pub(in crate::client) async fn sessions_now<C: Context>(
     places: Places,
 ) -> Result<Sessions, SessionStoreError> {
     Ok(Run::load_in(ctx, places).await?.sessions)
+}
+
+pub(in crate::client) async fn sessions_kept<C: Context>(
+    ctx: &C,
+    places: Places,
+) -> Result<Sessions, SessionStoreError> {
+    run::sessions_kept(ctx, places).await
 }
 
 #[tracing::instrument(skip_all)]

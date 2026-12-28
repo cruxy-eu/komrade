@@ -13,6 +13,7 @@ use crate::command_line::CommandLine;
 use crate::list::{Place, Session};
 use crate::made_worktree::{EndSessionWithWorktree, StartSessionInWorktree, WorkToLose};
 use crate::names::{ClientName, TerminalName};
+use crate::token::{TakeSessionToken, WhoAmI};
 
 /// Every operation of the sessions, as the server reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,6 +32,8 @@ pub enum SessionsOperation {
     ReadTerminal(ReadTerminal),
     ReportAgent(ReportAgent),
     TakeAgentStart(TakeAgentStart),
+    TakeSessionToken(TakeSessionToken),
+    WhoAmI(WhoAmI),
 }
 
 impl AnyOperation for SessionsOperation {
@@ -48,6 +51,8 @@ impl AnyOperation for SessionsOperation {
         ReadTerminal::NAME,
         ReportAgent::NAME,
         TakeAgentStart::NAME,
+        TakeSessionToken::NAME,
+        WhoAmI::NAME,
     ];
 }
 

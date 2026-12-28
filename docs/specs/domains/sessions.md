@@ -324,6 +324,7 @@ Its crates are `komrade_sessions_api`, `komrade_sessions_server` and `komrade_se
 | Showing my shell in a directory, with no session, or starting it shown to nobody | `open-terminal`, `start-shell` | Yes. |
 | Starting a session in a place and a directory, with an agent or with none | `start-session-with-agent`, `start-session` | Yes. |
 | Handing the command that becomes the agent of a new session what it starts with, once | `take-agent-start`, from `komrade agent` | Yes. |
+| What a session proves with that it asks, and who asks | `take-session-token`, `who-am-i` | Yes. |
 | Ending one, renaming one | `end-session`, `rename-session` | Yes. |
 | Forgetting the sessions whose directory is gone, of those I saw | `prune-sessions` | Yes. |
 | Starting an agent in a session | `start-agent` | Not yet. |

@@ -232,6 +232,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         tokio::spawn(reconciler.run());
     }
 
+    let token_key = komrade_daemon::token_key(archive.token_key()).await;
     let sessions = archive.sessions().clone();
     let recorded_sessions = sessions.ids().await;
     let fleet = FleetParts::new(
@@ -265,7 +266,8 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     .with_machine_sessions(
         ops.sessions(client_in(sessions), GitCheckouts)
             .with_agents(AgentFiles::new(dirs.agent_files()))
-            .starting_agents_with(&this_komrade),
+            .starting_agents_with(&this_komrade)
+            .with_token_key(token_key),
     )
     .or_raise(|| CmdError::failed("Failed to mount the sessions"))?
     .with_session_events(session_events, bus.clone());

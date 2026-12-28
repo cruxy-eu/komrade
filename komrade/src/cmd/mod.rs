@@ -30,6 +30,7 @@ pub mod sessions;
 mod stop;
 mod stop_ask;
 mod tmux;
+mod whoami;
 mod workspace;
 mod workspace_list;
 mod workspace_open;
@@ -68,6 +69,7 @@ pub use session::{
 pub use session_start::{SessionStartArgs, session_start};
 pub use stop::{StopArgs, stop};
 pub use stop_ask::{StopAskArgs, stop_ask};
+pub use whoami::{WhoamiArgs, whoami};
 pub use workspace::{
     WorkspaceAddRepoArgs, WorkspaceAdoptArgs, WorkspaceArchiveArgs, WorkspaceForgetArgs,
     WorkspaceRenameArgs, WorkspaceRmArgs, workspace_add_repo, workspace_adopt, workspace_archive,

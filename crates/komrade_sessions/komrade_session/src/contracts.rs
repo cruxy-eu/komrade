@@ -11,6 +11,7 @@ use komrade_kernel::SessionId;
 use crate::place::Place;
 use crate::session::Session;
 use crate::terminal::{ClientName, TerminalName};
+use crate::token::TokenKey;
 
 /// Where the records of the sessions of this machine are kept, one for each session.
 pub trait SessionStore: Send + Sync {
@@ -45,8 +46,26 @@ pub struct SessionStoreError {
 /// Every store of the sessions, as one trait: what the feature keeps in a daemon's archive.
 pub trait SessionStores: Send + Sync {
     type SessionStore: SessionStore;
+    type TokenKeyStore: TokenKeyStore;
 
     fn sessions(&self) -> &Self::SessionStore;
+    fn token_key(&self) -> &Self::TokenKeyStore;
+}
+
+/// Where the key is kept that signs the tokens of the sessions, so that a token outlives the daemon that made it.
+pub trait TokenKeyStore: Send + Sync {
+    /// The key, or `None` when none was kept yet. One that cannot be read is an error, and never none.
+    fn load(&self) -> impl Future<Output = Result<Option<TokenKey>, TokenKeyStoreError>> + Send;
+
+    /// Keeps the first key. It fails when one is kept already: every token that is out would stop to hold.
+    fn save(&self, key: &TokenKey) -> impl Future<Output = Result<(), TokenKeyStoreError>> + Send;
+}
+
+/// Why the key of the tokens was not read or written.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the key of the sessions' tokens could not be read or written where it is kept: {reason}")]
+pub struct TokenKeyStoreError {
+    pub reason: String,
 }
 
 /// The terminals of this machine: tmux sessions on its default server.

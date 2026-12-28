@@ -279,7 +279,7 @@ impl Control {
     }
 
     /// The same control plane, which also mounts the sessions over `sessions`, with the terminal of each, and tells
-    /// them of the workspaces.
+    /// them of the workspaces. They say who shows a token, whichever feature is asked.
     ///
     /// What they say happened goes on the bus [apart from this](Self::with_session_events).
     ///
@@ -297,6 +297,7 @@ impl Control {
         let handle = sessions.handle();
         let served = Box::new(sessions.clone());
         self.plane.mount(sessions.clone()).or_raise(not_mounted)?;
+        self.plane.prove_with(sessions.clone());
         self.plane
             .mount_byte_subject(sessions)
             .or_raise(not_mounted)?;
