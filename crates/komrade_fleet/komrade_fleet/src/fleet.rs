@@ -3,7 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use komrade_kernel::{
-    FactoryName, MachineName, ProjectName, Repository, RepositoryCode, WorkspaceAddress,
+    FactoryName, KomradeName, MachineName, ProjectName, Repository, RepositoryCode,
+    WorkspaceAddress,
 };
 
 use crate::contracts::{DirectoryStoreError, FoundClone, ProjectDirsError, ProjectWorkspacesError};
@@ -61,7 +62,7 @@ enum Pending {
     },
     Saving {
         id: RequestId,
-        change: Change,
+        change: Box<Change>,
     },
 }
 
@@ -217,9 +218,10 @@ pub enum FleetEvent {
 }
 
 impl Fleet {
-    /// The fleet over the directory that was kept, with the directories of new projects below `workspaces_root`.
+    /// The fleet over the `directory` that was kept, with the directories of new projects below `workspaces_root`.
     ///
-    /// The outputs ask for a search of the directory of each project.
+    /// The outputs ask for a search of the directory of each project. None saves: a start changes nothing of what was
+    /// kept.
     pub fn kept(directory: FleetDirectory, workspaces_root: ProjectDir) -> (Self, Vec<Output>) {
         let fleet = Self {
             directory,
@@ -236,16 +238,21 @@ impl Fleet {
         (fleet, searches)
     }
 
-    /// The fleet of a daemon that starts for the first time: `this_machine` in the directory, with no factory and no
-    /// project.
+    /// The fleet of a daemon that starts for the first time: `this_machine` in the directory, in which I am called
+    /// `me`, with no factory and no project.
     ///
     /// The output saves the directory.
-    pub fn founded(this_machine: MachineName, workspaces_root: ProjectDir) -> (Self, Vec<Output>) {
-        let directory = FleetDirectory::new(this_machine);
+    pub fn founded(
+        this_machine: MachineName,
+        me: KomradeName,
+        workspaces_root: ProjectDir,
+    ) -> (Self, Vec<Output>) {
+        let directory = FleetDirectory::new(this_machine, me);
         let save = Output::Save {
             id: None,
             directory: directory.clone(),
         };
+        // It has no project, so there is nothing to search.
         let (fleet, _) = Self::kept(directory, workspaces_root);
         (fleet, vec![save])
     }
@@ -404,7 +411,10 @@ impl Fleet {
         match self.changed_by(request) {
             Ok(change) => {
                 let directory = change.directory.clone();
-                self.pending = Some(Pending::Saving { id, change });
+                self.pending = Some(Pending::Saving {
+                    id,
+                    change: Box::new(change),
+                });
                 vec![Output::Save {
                     id: Some(id),
                     directory,
@@ -419,7 +429,7 @@ impl Fleet {
 
     fn saved(&mut self, id: RequestId, saved: Result<(), DirectoryStoreError>) -> Vec<Output> {
         let change = match self.pending.take() {
-            Some(Pending::Saving { id: asked, change }) if asked == id => change,
+            Some(Pending::Saving { id: asked, change }) if asked == id => *change,
             other => {
                 self.pending = other;
                 return Vec::new();

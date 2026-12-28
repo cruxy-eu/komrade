@@ -5,9 +5,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 
 use chrono::Utc;
+use komrade_kernel::SessionAddress;
 use komrade_session::{
-    Answer, EndTerminalError, EnterLobby, Input, LiveTerminals, Output, Place, Request,
-    SessionStore, SessionStoreError, Sessions, Sight, Terminals, Ticket,
+    Answer, EndTerminalError, EnterLobby, Input, LiveTerminals, Output, Place, Request, Session,
+    SessionId, SessionStore, SessionStoreError, Sessions, Sight, Terminals, Ticket,
 };
 
 use crate::client::Context;
@@ -19,6 +20,62 @@ pub(crate) struct Run<'a, C: Context> {
     context: &'a C,
     pub(crate) sessions: Sessions,
     tickets: u64,
+}
+
+async fn loaded<C: Context>(
+    context: &C,
+    places: BTreeMap<PathBuf, Place>,
+) -> Result<Sessions, SessionStoreError> {
+    let mut sessions = Sessions::new();
+    sessions.handle(Input::PlacesStated { places }, Utc::now());
+    let records = context.sessions().load().await?;
+    sessions.handle(Input::Loaded { sessions: records }, Utc::now());
+    Ok(sessions)
+}
+
+/// The directory of each of `sessions` that is reached through a symbolic link, as it is without one.
+fn resolved_of<'a>(sessions: impl IntoIterator<Item = &'a Session>) -> BTreeMap<PathBuf, PathBuf> {
+    sessions
+        .into_iter()
+        .filter_map(|session| {
+            let resolved = session.path.canonicalize().ok()?;
+            (resolved != session.path).then(|| (session.path.clone(), resolved))
+        })
+        .collect()
+}
+
+/// What is kept of a session, with its address when it is in a workspace.
+#[derive(Debug, Clone)]
+pub struct KeptSession {
+    pub session: Session,
+    pub address: Option<SessionAddress>,
+}
+
+/// The session `id` by its record, or `None` when no such session is kept.
+///
+/// The disk is only asked when the record names no place, and only for the directory of that session: another one may
+/// be on a disk that does not answer.
+pub(crate) async fn session_kept<C: Context>(
+    context: &C,
+    places: BTreeMap<PathBuf, Place>,
+    id: &SessionId,
+) -> Result<Option<KeptSession>, SessionStoreError> {
+    let mut sessions = loaded(context, places).await?;
+    let Some(session) = sessions.records().iter().find(|it| it.id == *id).cloned() else {
+        return Ok(None);
+    };
+    if session.place == Place::Free {
+        let sight = Sight {
+            live: LiveTerminals::NotListed {
+                reason: "nobody asked".to_owned(),
+            },
+            resolved: resolved_of([&session]),
+            ..Sight::default()
+        };
+        sessions.handle(Input::Seen { sight }, Utc::now());
+    }
+    let address = sessions.address_of(&session);
+    Ok(Some(KeptSession { session, address }))
 }
 
 impl<'a, C: Context> Run<'a, C> {
@@ -34,10 +91,7 @@ impl<'a, C: Context> Run<'a, C> {
         context: &'a C,
         places: BTreeMap<PathBuf, Place>,
     ) -> Result<Self, SessionStoreError> {
-        let mut sessions = Sessions::new();
-        sessions.handle(Input::PlacesStated { places }, Utc::now());
-        let records = context.sessions().load().await?;
-        sessions.handle(Input::Loaded { sessions: records }, Utc::now());
+        let mut sessions = loaded(context, places).await?;
         let live = match PtyTerminals::new(context.pty()).live().await {
             Ok(live) => LiveTerminals::Listed(live),
             Err(error) => {
@@ -61,14 +115,7 @@ impl<'a, C: Context> Run<'a, C> {
                 }
             }
         }
-        let resolved = sessions
-            .records()
-            .iter()
-            .filter_map(|session| {
-                let resolved = session.path.canonicalize().ok()?;
-                (resolved != session.path).then(|| (session.path.clone(), resolved))
-            })
-            .collect();
+        let resolved = resolved_of(sessions.records());
         sessions.handle(
             Input::Seen {
                 sight: Sight {

@@ -262,6 +262,7 @@ mod tests {
             revision: Revision::new(1),
             state: Directory {
                 this_machine: "here".parse().unwrap(),
+                me: "tom".parse().unwrap(),
                 machines: Vec::new(),
                 factories: factories.iter().map(|it| factory(it)).collect(),
                 projects: projects.iter().map(|(it, of)| project(it, of)).collect(),

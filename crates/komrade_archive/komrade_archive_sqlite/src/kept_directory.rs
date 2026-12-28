@@ -11,8 +11,8 @@ use komrade_fleet::{
     ProjectError,
 };
 use komrade_kernel::{
-    FactoryName, MachineName, NamedRepository, NamedRepositoryError, ProjectName, RepositoryCode,
-    RepositoryCodeError,
+    FactoryName, KomradeName, MachineName, NamedRepository, NamedRepositoryError, ProjectName,
+    RepositoryCode, RepositoryCodeError,
 };
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +27,7 @@ pub(crate) struct KeptDirectoryError {
 pub(crate) fn write(directory: &FleetDirectory) -> Result<String, KeptDirectoryError> {
     let document = KeptDirectory {
         this_machine: directory.this_machine().clone(),
+        me: directory.me().clone(),
         machines: directory
             .machines()
             .map(|machine| KeptMachine {
@@ -163,14 +164,22 @@ pub(crate) fn read(document: &str) -> Result<(FleetDirectory, Vec<LeftOut>), Kep
         })
         .collect::<Result<Vec<_>, ProjectDirError>>()
         .map_err(|error| unreadable(error.to_string()))?;
-    let directory = FleetDirectory::restore(document.this_machine, machines, factories, projects)
-        .map_err(|error| unreadable(error.to_string()))?;
+    let directory = FleetDirectory::restore(
+        document.this_machine,
+        document.me,
+        machines,
+        factories,
+        projects,
+    )
+    .map_err(|error| unreadable(error.to_string()))?;
     Ok((directory, left_out))
 }
 
 #[derive(Serialize, Deserialize)]
 struct KeptDirectory {
     this_machine: MachineName,
+    /// What I am called.
+    me: KomradeName,
     machines: Vec<KeptMachine>,
     factories: Vec<KeptFactory>,
     projects: Vec<KeptProject>,
@@ -210,7 +219,7 @@ struct KeptProject {
 mod tests {
     use super::*;
 
-    const DOCUMENT: &str = r#"{"this_machine":"laptop","machines":[{"name":"laptop","directories":{"komrade":"/git/komrade"}}],"factories":[{"name":"acme","aliases":["ac"],"hub":"laptop"}],"projects":[{"name":"komrade","factory":"acme","aliases":["kp"],"repositories":["github.com/cruxy-eu/docs","git@github.com:cruxy-eu/komrade.git"]}]}"#;
+    const DOCUMENT: &str = r#"{"this_machine":"laptop","me":"tom","machines":[{"name":"laptop","directories":{"komrade":"/git/komrade"}}],"factories":[{"name":"acme","aliases":["ac"],"hub":"laptop"}],"projects":[{"name":"komrade","factory":"acme","aliases":["kp"],"repositories":["github.com/cruxy-eu/docs","git@github.com:cruxy-eu/komrade.git"]}]}"#;
 
     /// What the project of [`DOCUMENT`] ends with.
     const REPOSITORIES: &str =
@@ -225,7 +234,8 @@ mod tests {
         let laptop = MachineName::new("laptop").expect("a machine name");
         let acme = FactoryName::new("acme").expect("a name");
         let aliases = BTreeSet::from([FactoryName::new("ac").expect("a name")]);
-        let mut directory = FleetDirectory::new(laptop.clone());
+        let mut directory =
+            FleetDirectory::new(laptop.clone(), KomradeName::new("tom").expect("a name"));
         directory
             .declare_factory(Factory::new(acme.clone(), aliases, laptop).expect("a factory"))
             .expect("declared");
@@ -355,10 +365,12 @@ mod tests {
 
         let factory_unknown = DOCUMENT.replace(r#""factory":"acme""#, r#""factory":"home""#);
         let relative = DOCUMENT.replace("/git/komrade", "git/komrade");
+        let nameless = DOCUMENT.replace(r#""me":"tom","#, "");
 
         assert!(read(&hub_elsewhere).is_err());
         assert!(read(&factory_unknown).is_err());
         assert!(read(&relative).is_err());
+        assert!(read(&nameless).is_err());
         assert!(read("not a document").is_err());
     }
 }

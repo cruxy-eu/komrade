@@ -80,7 +80,7 @@ A Komrade sleeps until a trigger fires, and then wakes with a brief.
 
 - **A wake is a brief built from what triggered it.**
   It says which trigger fired and when, and holds what came with it: the messages, the journal entries that matched, the project when it names one.
-  It never holds the text of a message twice: the Komrade reads its mail with `komrade mail check`.
+  It never holds the text of a message twice: the Komrade reads its mail with `komrade radio check`.
 - **One wake at a time.**
   While a Komrade works, a trigger that fires waits, and the next wake holds everything that waited, in the order it came.
   Two triggers that fired for the same entry are one.

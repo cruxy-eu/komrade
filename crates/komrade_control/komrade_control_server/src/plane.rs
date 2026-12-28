@@ -7,12 +7,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use axum::body::Bytes;
 use axum::extract::ws::WebSocket;
 use komrade_control_api::{
-    AnyOperation, ByteSubject, Feature, RequestError, RequestedOperation, Subject,
+    Actor, AnyOperation, ByteSubject, Feature, RequestError, RequestedOperation, Subject,
 };
 use serde::de::DeserializeOwned;
 
 use crate::byte_stream;
 use crate::feature::{Outcome, Reply};
+use crate::proof::{AnyProofs, NoProofs, Proofs};
 use crate::stream::{self, FeatureStream, StreamContext, SubjectStream};
 use crate::{
     ByteSubjectServer, ControlServerConfiguration, FeatureServer, MountError, MountSubjectError,
@@ -41,6 +42,7 @@ pub struct ControlPlane {
     pub(crate) subjects: Kinds,
     /// The kinds of subject whose bytes are mounted, in the same way.
     pub(crate) byte_subjects: Kinds,
+    pub(crate) proofs: Arc<dyn AnyProofs>,
 }
 
 impl ControlPlane {
@@ -51,7 +53,13 @@ impl ControlPlane {
             features: BTreeMap::new(),
             subjects: BTreeMap::new(),
             byte_subjects: BTreeMap::new(),
+            proofs: Arc::new(NoProofs),
         }
+    }
+
+    /// Has `proofs` say who shows a token, in place of what did before. Until then every request with one is refused.
+    pub fn prove_with(&mut self, proofs: impl Proofs) {
+        self.proofs = Arc::new(proofs);
     }
 
     /// Mounts `feature`, under the [name](Feature::NAME) of its feature.
@@ -166,8 +174,8 @@ pub(crate) enum Answer {
 
 /// A mounted feature, of whichever type.
 pub(crate) trait Mounted: Send + Sync {
-    /// Reads the body of a request as an operation of the feature, and carries it out.
-    fn answer(&self, body: Bytes) -> Boxed<'_, Answer>;
+    /// Reads the body of a request of `actor` as an operation of the feature, and carries it out.
+    fn answer(&self, actor: Actor, body: Bytes) -> Boxed<'_, Answer>;
 
     /// Serves the live stream of one follower over `socket`, until one side ends it.
     fn follow(self: Arc<Self>, socket: WebSocket, context: StreamContext) -> Boxed<'static, ()>;
@@ -211,7 +219,7 @@ impl<F: FeatureServer> Drop for Counted<F> {
 }
 
 impl<F: FeatureServer> Mounted for MountedFeature<F> {
-    fn answer(&self, body: Bytes) -> Boxed<'_, Answer> {
+    fn answer(&self, actor: Actor, body: Bytes) -> Boxed<'_, Answer> {
         Box::pin(async move {
             let feature = <F::Feature as Feature>::NAME;
             let unreadable = |error: serde_json::Error| {
@@ -241,9 +249,9 @@ impl<F: FeatureServer> Mounted for MountedFeature<F> {
                 Err(error) => return unreadable(error),
             };
             let reply = if self.feature.publisher().is_closed() {
-                self.feature.carry_out_closed(operation).await
+                self.feature.carry_out_closed(actor, operation).await
             } else {
-                self.feature.carry_out(operation).await
+                self.feature.carry_out(actor, operation).await
             };
             match reply {
                 Reply(Outcome::Unavailable) => unavailable(),

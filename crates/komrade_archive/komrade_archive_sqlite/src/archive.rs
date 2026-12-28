@@ -20,6 +20,7 @@ use crate::migration::Before;
 use crate::polling::SqlitePollingStore;
 use crate::schema;
 use crate::sessions::SqliteSessionStore;
+use crate::token_key::SqliteTokenKeyStore;
 use crate::workspaces::SqliteWorkspaceStore;
 
 /// The archive of a daemon in one SQLite database: the stores of every feature, over one file.
@@ -39,6 +40,7 @@ pub struct SqliteArchive {
     workspaces: SqliteWorkspaceStore,
     layouts: SqliteLayoutStore,
     sessions: SqliteSessionStore,
+    token_key: SqliteTokenKeyStore,
 }
 
 /// Why the database of an archive was not opened.
@@ -117,6 +119,9 @@ impl SqliteArchive {
     /// is one copy for each version that an archive was brought from, and none is ever removed. A step that is tried
     /// again replaces the copy of its version, but only with one that passes the integrity check of the database.
     ///
+    /// The database, its log and the copies are for the user who runs this alone, also those that others could read
+    /// before. The rights of a directory stay as they are.
+    ///
     /// To put one back, stop the daemon, move the database away *with the `-wal` next to it*, and copy the file to
     /// where the database was: a log that stays is read as if it belonged to the copy.
     ///
@@ -176,7 +181,8 @@ impl SqliteArchive {
             polling: SqlitePollingStore::new(opened.clone()),
             workspaces: SqliteWorkspaceStore::new(opened.clone()),
             layouts: SqliteLayoutStore::new(opened.clone()),
-            sessions: SqliteSessionStore::new(opened),
+            sessions: SqliteSessionStore::new(opened.clone()),
+            token_key: SqliteTokenKeyStore::new(opened),
         }
     }
 }
@@ -232,9 +238,14 @@ impl WorkspaceStores for SqliteArchive {
 
 impl SessionStores for SqliteArchive {
     type SessionStore = SqliteSessionStore;
+    type TokenKeyStore = SqliteTokenKeyStore;
 
     fn sessions(&self) -> &SqliteSessionStore {
         &self.sessions
+    }
+
+    fn token_key(&self) -> &SqliteTokenKeyStore {
+        &self.token_key
     }
 }
 

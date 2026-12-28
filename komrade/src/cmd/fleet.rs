@@ -7,7 +7,7 @@ use komrade_daemon::{MachineProjectDirs, MeshPairing, PollingHealth};
 use komrade_dirs::KomradeDirs;
 use komrade_fleet::{ProjectDir, ProjectDirError};
 use komrade_fleet_server::FleetContext;
-use komrade_kernel::MachineName;
+use komrade_kernel::{KomradeName, MachineName};
 use komrade_machine::config::DaemonConfig;
 use komrade_machine::worktree::expand_path;
 
@@ -19,15 +19,19 @@ pub struct FleetParts {
     pairing: MeshPairing,
     health: PollingHealth,
     this_machine: MachineName,
+    me: KomradeName,
     workspaces_root: ProjectDir,
 }
 
 /// What this machine is called when its host name is no name of a machine.
 pub const FALLBACK_MACHINE: &str = "machine";
 
+/// What I am called when my login name is no name.
+const FALLBACK_ME: &str = "me";
+
 impl FleetParts {
-    /// The parts over `archive`, for the machine called `host_name`, with new directories of
-    /// projects in the `workspaces_root` of `config`, its `[daemon]`, or in the data directory of `dirs`.
+    /// The parts over `archive`, for the machine called `host_name` and the user whose login name is `login`, with new
+    /// directories of projects in the `workspaces_root` of `config`, its `[daemon]`, or in the data directory of `dirs`.
     ///
     /// # Errors
     ///
@@ -37,6 +41,7 @@ impl FleetParts {
         pairing: MeshPairing,
         health: PollingHealth,
         host_name: &str,
+        login: Option<&str>,
         config: &DaemonConfig,
         dirs: &KomradeDirs,
     ) -> Result<Self, ProjectDirError> {
@@ -56,9 +61,31 @@ impl FleetParts {
             pairing,
             health,
             this_machine,
+            me: my_name(login),
             workspaces_root,
         })
     }
+}
+
+/// What I am called in a fleet directory that has no name for me yet: my login name, in lowercase and with a `-` for
+/// each character that a name cannot have.
+fn my_name(login: Option<&str>) -> KomradeName {
+    let written: String = login
+        .unwrap_or_default()
+        .chars()
+        .map(|it| match it.to_ascii_lowercase() {
+            it @ ('a'..='z' | '0'..='9') => it,
+            _ => '-',
+        })
+        .collect();
+    KomradeName::new(&written).unwrap_or_else(|error| {
+        tracing::warn!(
+            %error,
+            fallback = FALLBACK_ME,
+            "the login name is no name for me: a directory that has none yet keeps the fallback for good"
+        );
+        KomradeName::new(FALLBACK_ME).expect("the fallback is a name")
+    })
 }
 
 /// Where the directory of a project is made that is declared with none.
@@ -107,11 +134,26 @@ impl FleetContext for FleetParts {
     fn this_machine(&self) -> MachineName {
         self.this_machine.clone()
     }
+
+    fn me(&self) -> KomradeName {
+        self.me.clone()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn i_am_called_by_my_login_name_made_a_name() {
+        let called = |login| my_name(login).as_str().to_owned();
+
+        assert_eq!(called(Some("tom")), "tom");
+        assert_eq!(called(Some("Tom.Verelst")), "tom-verelst");
+        for none in [None, Some(""), Some("_www"), Some("1000")] {
+            assert_eq!(called(none), FALLBACK_ME, "{none:?}");
+        }
+    }
 
     #[test]
     fn new_directories_go_where_the_configuration_says_or_in_the_data_directory() {

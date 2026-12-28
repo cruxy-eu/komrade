@@ -152,6 +152,7 @@ pub(crate) fn directory(fleet: &Fleet, mesh: &MeshState) -> Directory {
     let directory = fleet.directory();
     Directory {
         this_machine: directory.this_machine().clone(),
+        me: directory.me().clone(),
         machines: directory
             .machines()
             .map(|machine| api::Machine {

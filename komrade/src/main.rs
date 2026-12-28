@@ -67,6 +67,11 @@ enum Commands {
         #[command(subcommand)]
         command: AgentCommands,
     },
+    /// Print who the daemon takes you for: the address of the session you are in, with its workspace and its project
+    Whoami {
+        #[command(flatten)]
+        args: cmd::WhoamiArgs,
+    },
     /// What stays next to an agent, to say when it exits
     #[command(name = "agent-watch", hide = true)]
     AgentWatch {
@@ -413,6 +418,7 @@ async fn carry_out(cli: Cli) -> ExitCode {
         Commands::Agent { command } => match command {
             AgentCommands::Claude { args } => run(cmd::agent_claude(args).await),
         },
+        Commands::Whoami { args } => run(cmd::whoami(args).await),
         Commands::AgentWatch { args } => run(cmd::agent_watch(args).await),
         Commands::Hook { cli } => cmd::hook(cli).await,
         Commands::Daemon { args, command } => match command {

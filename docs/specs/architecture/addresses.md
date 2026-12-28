@@ -78,7 +78,7 @@ A session can be written without its project: `claude@fix-inbox`.
 
 | Name | Unique in | Handed out by | Reused |
 |---|---|---|---|
-| My name, a Komrade's name | The fleet | Whoever declares it, in the fleet directory. | A Komrade's name is free again once the Komrade is removed. |
+| My name, a Komrade's name | The fleet | Mine is my login name on the machine that makes the fleet directory, in lowercase and with a `-` for each character that no name has. A Komrade's is given by whoever declares it, in the fleet directory. | A Komrade's name is free again once the Komrade is removed. |
 | A factory's name, and its aliases | The factories of the fleet. It is in no address, so a project or a Komrade may have the same one. | Whoever declares the factory. | No, while the factory exists. |
 | A project's name, and its aliases | The projects of the fleet, of every factory. | Whoever declares the project. | No, while the project exists. |
 | A workspace's name | Its folder of its project | The hub of its factory, from the prompt or from what I asked for. | Never. A name that was used is retired, so old mail and an old directory never reach a newcomer. Only a clone that was [forgotten with its project](../domains/workspaces.md#removing-a-project) gets its own back, in the same directory. |
@@ -97,7 +97,7 @@ A session started as `terminal` that later runs Claude Code is still `terminal@k
 
 | A message to | Reaches | Waits when |
 |---|---|---|
-| `tom` | Me. It shows in HQ under [`Inbox`](../domains/hq.md#the-inbox-is-a-filter) and in `komrade mail check` when I run it as myself. | Always, until I read it. |
+| `tom` | Me. It shows in HQ under [`Inbox`](../domains/hq.md#the-inbox-is-a-filter) and in `komrade radio check` when I run it as myself. | Always, until I read it. |
 | `yuri` | The Komrade's mailbox. It wakes the Komrade when it has a trigger on mail. | The Komrade works, is paused, or its machine is off. |
 | `claude@komrade/fix-inbox` | The mailbox of that session, and through it whatever agent runs there. | No agent runs in the session, or the agent is blocked on a permission, or I am typing in it. |
 | `komrade/fix-inbox` | The workspace's main session. | The workspace has no session with an agent. |
@@ -157,7 +157,7 @@ An address is also who a request comes from, and nobody states their own.
 | Who | Proves it with |
 |---|---|
 | Me | The Unix socket of the daemon, which only my user opens. |
-| A session | The token komrade started it with, in `KOMRADE_TOKEN`. The daemon knows which session holds which token. |
+| A session | The token komrade started its agent with, in `KOMRADE_TOKEN`: the ID of the session, signed. The daemon looks up the address that the session has now. |
 | A Komrade | The token of the session it runs in. |
 | A machine | Its key, on the mesh. It is never the sender of mail: it passes on what a session or I sent. |
 
@@ -165,7 +165,7 @@ An address is also who a request comes from, and nobody states their own.
   The `from` of a message is the address of the token it came with.
   An agent cannot write as another session, as a Komrade it is not, or as me.
 - **A session learns its address from its environment.**
-  komrade sets `KOMRADE_ADDRESS` when it starts the session, and `komrade whoami` prints it.
+  `komrade agent` sets `KOMRADE_ADDRESS` when it starts the agent, and `komrade whoami` prints the address that the session has now, also after a rename.
   An agent that I start by hand, outside komrade, has no address and sends no mail.
   Neither has an agent in a free session.
 

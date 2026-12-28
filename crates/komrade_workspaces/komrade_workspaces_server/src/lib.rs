@@ -53,7 +53,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use kibernetika_controller_runtime::{Controller, Nudge, run};
-use komrade_control_api::{Revision, RunId, Snapshot};
+use komrade_control_api::{Actor, Revision, RunId, Snapshot};
 use komrade_control_server::{
     FeatureServer, Publisher, Reply, SnapshotError, SnapshotResult, SubjectPublisher,
     SubjectServer, SubjectSnapshotError, SubjectSnapshotResult,
@@ -572,7 +572,7 @@ impl SubjectServer for LayoutsServer {
 impl FeatureServer for WorkspacesServer {
     type Feature = komrade_workspaces_api::Workspaces;
 
-    async fn carry_out(&self, operation: WorkspacesOperation) -> Reply {
+    async fn carry_out(&self, _: Actor, operation: WorkspacesOperation) -> Reply {
         let (answer, answered) = oneshot::channel();
         if self
             .messages

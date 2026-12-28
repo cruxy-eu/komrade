@@ -51,6 +51,16 @@ pub struct WorkspaceAddress {
     pub name: WorkspaceName,
 }
 
+/// The address of one session in a workspace: `claude@komrade/fix-inbox`. It is for whoever can only mean a session.
+///
+/// Its text is the one it has as an [`Address`], also in its serde form.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct SessionAddress {
+    pub session: SessionName,
+    pub workspace: WorkspaceAddress,
+}
+
 /// What can be wrong with the text of an [`Address`]: which part, and what is wrong with it.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AddressError {
@@ -86,6 +96,10 @@ pub enum AddressError {
         "`{text}` names no project: an address is written with it, as `claude@komrade/fix-inbox`"
     )]
     NoProject { text: String },
+    #[error(
+        "`{text}` names no session: the address of one is written as `claude@komrade/fix-inbox`"
+    )]
+    NoSession { text: String },
 }
 
 impl Address {
@@ -133,13 +147,8 @@ impl FromStr for Address {
         if text.is_empty() {
             return Err(AddressError::Empty);
         }
-        if let Some((session, path)) = text.split_once('@') {
-            let session = SessionName::new(session).map_err(|error| AddressError::Session {
-                text: text.into(),
-                error,
-            })?;
-            let workspace = workspace_at(path, text)?;
-            return Ok(Self::Session { session, workspace });
+        if text.contains('@') {
+            return text.parse::<SessionAddress>().map(Self::from);
         }
         if text.contains('/') {
             let workspace = workspace_at(text, text)?;
@@ -164,6 +173,45 @@ impl TryFrom<String> for Address {
 impl From<Address> for String {
     fn from(address: Address) -> Self {
         address.to_string()
+    }
+}
+
+impl FromStr for SessionAddress {
+    type Err = AddressError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        if text.is_empty() {
+            return Err(AddressError::Empty);
+        }
+        let Some((session, path)) = text.split_once('@') else {
+            return Err(AddressError::NoSession { text: text.into() });
+        };
+        let session = SessionName::new(session).map_err(|error| AddressError::Session {
+            text: text.into(),
+            error,
+        })?;
+        let workspace = workspace_at(path, text)?;
+        Ok(Self { session, workspace })
+    }
+}
+
+impl TryFrom<String> for SessionAddress {
+    type Error = AddressError;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.parse()
+    }
+}
+
+impl From<SessionAddress> for String {
+    fn from(address: SessionAddress) -> Self {
+        address.to_string()
+    }
+}
+
+impl From<SessionAddress> for Address {
+    fn from(SessionAddress { session, workspace }: SessionAddress) -> Self {
+        Self::Session { session, workspace }
     }
 }
 
@@ -199,6 +247,12 @@ impl fmt::Display for Address {
             Self::Workspace { workspace } => write!(f, "{workspace}"),
             Self::Session { session, workspace } => write!(f, "{session}@{workspace}"),
         }
+    }
+}
+
+impl fmt::Display for SessionAddress {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}@{}", self.session, self.workspace)
     }
 }
 
@@ -309,6 +363,31 @@ mod tests {
             let json = serde_json::to_string(&address).unwrap();
             assert_eq!(json, format!("\"{text}\""));
             assert_eq!(serde_json::from_str::<Address>(&json).unwrap(), address);
+        }
+    }
+
+    #[test]
+    fn the_address_of_a_session_is_read_alone_and_nothing_else_is_one() {
+        let text = "claude@kp/0.19/main";
+        let claude = SessionAddress {
+            session: SessionName::new("claude").unwrap(),
+            workspace: workspace("kp", &["0.19"], "main"),
+        };
+
+        assert_eq!(text.parse(), Ok(claude.clone()));
+        assert_eq!(claude.to_string(), text);
+        let json = serde_json::to_string(&claude).unwrap();
+        assert_eq!(json, format!("\"{text}\""));
+        assert_eq!(
+            serde_json::from_str::<SessionAddress>(&json).unwrap(),
+            claude
+        );
+        assert_eq!(Address::from(claude), text.parse().unwrap());
+        assert_eq!("".parse::<SessionAddress>(), Err(AddressError::Empty));
+        for text in ["tom", "kp/0.19/main"] {
+            let refused = text.parse::<SessionAddress>();
+            assert_eq!(refused, Err(AddressError::NoSession { text: text.into() }));
+            assert!(serde_json::from_str::<SessionAddress>(&format!("\"{text}\"")).is_err());
         }
     }
 

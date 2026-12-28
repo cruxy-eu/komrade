@@ -311,6 +311,10 @@ mod tests {
         fn this_machine(&self) -> MachineName {
             MachineName::new("laptop").unwrap()
         }
+
+        fn me(&self) -> komrade_kernel::KomradeName {
+            komrade_kernel::KomradeName::new("tom").unwrap()
+        }
     }
 
     /// A daemon on a runtime of its own, as the probe blocks the thread it is

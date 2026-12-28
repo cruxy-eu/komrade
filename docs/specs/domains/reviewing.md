@@ -348,10 +348,14 @@ An archive with no version, which counts as 0, is what [`v0.1.0`](../plan.md#a0-
 | 2 | [The sessions](sessions.md#where-the-records-are), taken over from their files. |
 | 3 | [What the daemon was last told to poll](../architecture/fleet.md#where-that-is-kept), taken over from its file. |
 | 4 | [How the tabs of each workspace are laid out](workspaces.md#its-tabs-and-panes). |
+| 5 | The key that signs [the tokens of the sessions](../architecture/agents.md#who-asks), made by the daemon as it starts. |
 
 - **A daemon brings an earlier archive up to date in steps, one for each version.**
   A step is one transaction with the version it leads to, so a step that fails, or a daemon that is killed, leaves the version before it, whole.
   A step never changes once a release has it.
+- **The archive is for me alone**, because it holds [a key](../architecture/agents.md#who-asks).
+  The database, the files that SQLite keeps next to it and every copy have the mode 0600, and one from before that others could read is changed as the daemon starts.
+  The mode of a directory stays as it is.
 - **The archive is copied before a step changes it.**
   The copy is `backups/archive-schema-<version>.db` in komrade's data directory: one file, which also holds what was only in the log that SQLite keeps next to the database.
   It counts once the archive is locked, and only when nothing wrote to the archive since: another daemon may still run while komrade is upgraded.

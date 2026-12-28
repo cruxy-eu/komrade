@@ -8,15 +8,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use komrade_control_api::{
-    AnyOperation, Change, Feature, Operation, Revision, RunId, Snapshot, StreamMessage, Subject,
+    Actor, AnyOperation, Change, Feature, Operation, Revision, RunId, Snapshot, StreamMessage,
+    Subject, Token,
 };
 use komrade_control_client::{
     ControlClient, ControlClientConfiguration, SendError, StreamError, SubjectStreamError,
 };
 use komrade_control_server::{
-    ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, PingInterval,
-    Publisher, Reply, SnapshotError, StreamBacklog, SubjectPublisher, SubjectServer,
-    SubjectSnapshotError,
+    ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, NotProven,
+    PingInterval, Proofs, Publisher, Reply, SnapshotError, StreamBacklog, SubjectPublisher,
+    SubjectServer, SubjectSnapshotError,
 };
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
@@ -212,6 +213,8 @@ struct NotesServer {
     edits: Arc<Mutex<BTreeMap<String, Revision>>>,
     note_publisher: SubjectPublisher<Note>,
     note_followers: Arc<watch::Sender<BTreeMap<String, usize>>>,
+    /// Who asked each operation that it carried out.
+    asked_by: Arc<Mutex<Vec<Actor>>>,
 }
 
 impl NotesServer {
@@ -223,6 +226,7 @@ impl NotesServer {
             edits: Arc::new(Mutex::new(BTreeMap::new())),
             note_publisher: SubjectPublisher::new(),
             note_followers: Arc::new(watch::Sender::new(BTreeMap::new())),
+            asked_by: Arc::default(),
         }
     }
 
@@ -289,7 +293,8 @@ impl NotesServer {
 impl FeatureServer for NotesServer {
     type Feature = Notes;
 
-    async fn carry_out(&self, operation: NoteOperation) -> Reply {
+    async fn carry_out(&self, actor: Actor, operation: NoteOperation) -> Reply {
+        self.asked_by.lock().expect("who asked").push(actor);
         match operation {
             NoteOperation::AddNote(add) => Reply::of::<AddNote>(self.add(add)),
         }
@@ -508,6 +513,157 @@ mod operations {
                 operation: Look::NAME
             }
         );
+    }
+}
+
+mod who_asks {
+    use super::*;
+
+    const HOLDS: &str = "a1b2c3d4.5f0c";
+
+    /// One session, with one token.
+    struct OneSession;
+
+    fn session() -> Actor {
+        Actor::Session {
+            id: "a1b2c3d4".into(),
+            address: Some("claude@komrade/fix-inbox".parse().expect("an address")),
+        }
+    }
+
+    impl Proofs for OneSession {
+        async fn prove(&self, token: Token) -> Result<Actor, NotProven> {
+            if token.reveal() == HOLDS {
+                return Ok(session());
+            }
+            Err(NotProven {
+                reason: "this session ended".to_owned(),
+            })
+        }
+    }
+
+    /// The notes on a plane that knows the one session, or that was handed no proofs.
+    struct Asked {
+        notes: NotesServer,
+        socket: std::path::PathBuf,
+        _server: ControlServer,
+        _directory: TempDir,
+    }
+
+    impl Asked {
+        fn on(mut plane: ControlPlane) -> Self {
+            let directory = tempfile::tempdir().expect("a directory for the socket");
+            let socket = directory.path().join("daemon.sock");
+            let listener = UnixListener::bind(&socket).expect("a socket");
+            let notes = NotesServer::new();
+            plane.mount(notes.clone()).expect("the feature mounts");
+            plane
+                .mount_subject(notes.clone())
+                .expect("its subjects mount");
+            Self {
+                notes,
+                socket,
+                _server: ControlServer::start(plane, listener),
+                _directory: directory,
+            }
+        }
+
+        fn with_proofs() -> Self {
+            let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+            plane.prove_with(OneSession);
+            Self::on(plane)
+        }
+
+        fn client(&self, token: Option<&str>) -> ControlClient {
+            let configuration = ControlClientConfiguration {
+                token: token.map(|token| Token::new(token).expect("a token")),
+                ..ControlClientConfiguration::new(self.socket.clone())
+            };
+            ControlClient::new(configuration).expect("a client")
+        }
+
+        fn asked_by(&self) -> Vec<Actor> {
+            self.notes.asked_by.lock().expect("who asked").clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_feature_hears_which_session_asks_and_that_nobody_else_is_me() {
+        let served = Asked::with_proofs();
+
+        for (token, name) in [(Some(HOLDS), "first"), (None, "second")] {
+            let added = served.client(token).send(note(name)).await;
+            assert!(matches!(added, Ok(Ok(_))), "{added:?}");
+        }
+
+        assert_eq!(served.asked_by(), [session(), Actor::Me]);
+    }
+
+    #[tokio::test]
+    async fn a_token_that_does_not_hold_reaches_no_feature_and_opens_no_stream() {
+        let known = Asked::with_proofs();
+        let without_proofs = Asked::on(ControlPlane::new(ControlServerConfiguration::default()));
+
+        for (served, token) in [(&known, "a1b2c3d4.77"), (&without_proofs, HOLDS)] {
+            let client = served.client(Some(token));
+
+            let refused = client.send(note("first")).await.expect_err("refused");
+            let SendError::NotProven { reason } = &*refused else {
+                panic!("it is refused for another reason: {refused:?}")
+            };
+            assert!(!reason.contains(token), "the reason repeats the token");
+            let no_stream = client.follow::<Notes>().await.map(|_| ());
+            assert_eq!(*no_stream.expect_err("refused"), StreamError::NotProven);
+            let no_subject = client.follow_subject::<Note>(&named("first")).await;
+            assert_eq!(
+                *no_subject.map(|_| ()).expect_err("refused"),
+                SubjectStreamError::NotProven
+            );
+            assert_eq!(served.asked_by(), []);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_proof_of_another_kind_or_several_are_not_me() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let served = Asked::with_proofs();
+        let body = r#"{"operation":"add-note","name":"first","text":"one"}"#;
+        for proofs in [
+            "Authorization: Basic dG9t\r\n",
+            "Authorization: \r\n",
+            "Authorization: Bearer \r\n",
+            "Authorization: Bearer a1b2c3d4.5f0c\r\nAuthorization: Bearer a1b2c3d4.5f0c\r\n",
+        ] {
+            let mut connection = tokio::net::UnixStream::connect(&served.socket)
+                .await
+                .expect("a connection");
+            let request = format!(
+                "POST /api/notes/operations HTTP/1.1\r\nHost: komrade\r\nConnection: close\r\n\
+                 Content-Type: application/json\r\n{proofs}Content-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            connection
+                .write_all(request.as_bytes())
+                .await
+                .expect("written");
+            let mut answer = String::new();
+            connection
+                .read_to_string(&mut answer)
+                .await
+                .expect("an answer");
+
+            assert!(answer.starts_with("HTTP/1.1 401"), "{proofs:?}: {answer}");
+        }
+        assert_eq!(served.asked_by(), []);
+    }
+
+    #[tokio::test]
+    async fn what_is_written_for_a_programmer_does_not_say_the_token() {
+        let client = Asked::with_proofs().client(Some(HOLDS));
+
+        let said = format!("{client:?}");
+        assert!(!said.contains(HOLDS), "{said}");
     }
 }
 
@@ -1358,7 +1514,7 @@ mod without_an_answer {
     impl FeatureServer for Speechless {
         type Feature = Notes;
 
-        async fn carry_out(&self, _: NoteOperation) -> Reply {
+        async fn carry_out(&self, _: Actor, _: NoteOperation) -> Reply {
             std::future::pending().await
         }
 

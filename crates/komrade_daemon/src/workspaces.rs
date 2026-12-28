@@ -12,10 +12,7 @@ use komrade_fleet::{FleetDirectory, ProjectWorkspaces, ProjectWorkspacesError};
 use komrade_kernel::{ItemNumber, ProjectName, Repository, SessionId, WorkspaceAddress};
 use komrade_review::{self as review, ChangeId, CommitId, FeedError, MergedAt as ReviewSays};
 use komrade_review_server::ReviewServer;
-use komrade_sessions_api::{
-    self as sessions_api, EndSession, Place, SessionList, SessionsOperation, StartSession,
-    TerminalState,
-};
+use komrade_sessions_api::{self as sessions_api, Place, SessionList, StartSession, TerminalState};
 use komrade_sessions_server::{SessionsContext, SessionsServer};
 use komrade_workspaces::{
     AskForge, BranchAt, Caller, Contents, EnrollError, FirstSession, ForgeItem, ForgeItems,
@@ -192,7 +189,7 @@ pub(crate) trait ServedSessions: Send + Sync {
     /// The sessions as they are now, or none when they cannot be listed.
     fn list(&self) -> Answered<'_, Option<SessionList>>;
 
-    /// Ends the session `id`, as a client would have it ended. Its directory stays.
+    /// Ends the session `id`, of the daemon's own accord. Its directory stays.
     fn end(&self, id: SessionId) -> Answered<'_, ()>;
 }
 
@@ -203,9 +200,9 @@ impl<C: SessionsContext> ServedSessions for SessionsServer<C> {
 
     fn end(&self, id: SessionId) -> Answered<'_, ()> {
         Box::pin(async {
-            let end = SessionsOperation::EndSession(EndSession { id, caller: None });
-            let reply = self.carry_out(end).await;
-            tracing::debug!(?reply, "a session was to end with its worktree");
+            if let Err(error) = self.end_session(id).await {
+                tracing::debug!(%error, "a session did not end with its worktree");
+            }
         })
     }
 }
@@ -428,6 +425,7 @@ mod tests {
         };
         let mut directory = FleetDirectory::restore(
             laptop.clone(),
+            "tom".parse().unwrap(),
             [Machine::new(laptop.clone()), Machine::new(studio.clone())],
             [factory("acme", &laptop), factory("away", &studio)],
             [named("gmq", "away")],

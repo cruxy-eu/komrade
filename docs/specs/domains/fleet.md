@@ -94,12 +94,18 @@ The fleet directory says who is where.
 | Factories | The factory's [declaration](workspaces.md#factory): its name, its aliases, its hub, and who works its board. |
 | Projects | The project's [declaration](workspaces.md#project), with its factory, with its [default set](workspaces.md#the-default-set), whose repositories are the project's too, and with the URL of each repository that I named by one, so that every machine [clones](workspaces.md#cloning-one) from it. |
 | Komrades | The Komrade's declaration, with its factory and its home machine. |
+| Me | What I am called, in the namespace of the Komrades: [my address](../architecture/addresses.md). |
 
 - **Every machine holds a copy.**
   A daemon reads its own copy to know its roles, and whom to ask about a factory, a project or a Komrade.
   Whoever asks about a project asks the hub of its factory.
 - **Any machine may write an entry, and the later write of an entry wins.**
   Copies are settled entry by entry, so two machines that wrote two different entries both keep theirs.
+- **My name is my login name**, made a name: `Tom.Verelst` becomes `tom-verelst`, and one that cannot be a name becomes `me`.
+  The daemon that makes the directory writes it, and a start saves nothing in a directory that is kept.
+  A directory without my name is one that cannot be read: the daemon says so in its log, serves no fleet, and never replaces it.
+  What is kept stays, also when the login name is another one later.
+  No command changes it yet.
 - **It is small and changes rarely.**
   It holds no workspace, no session and no message: those have a hub or a home, and one writer.
 - **It is the only state that is merged.**
@@ -251,7 +257,7 @@ komrade takes the model of Kubernetes, through the kibernetika crates, and none 
 | **Root** | `FleetDirectory`, in `komrade_fleet`. |
 | **Identifier** | The daemon that holds the copy. There is one. |
 | **Entities** | A machine entry, by its `MachineName`. A factory entry, by its `FactoryName`, and a project entry, by its `ProjectName`: the [factory](workspaces.md#factory) and the [project](workspaces.md#project) that the workspaces district declares. A Komrade entry, by its `KomradeName`. |
-| **Value objects** | The key, labels and capacity of a machine, and the directory of each project on it, the hub of a factory, the factory of a project and of a Komrade, the home of a Komrade, and when each entry was written. |
+| **Value objects** | My name, a `KomradeName`. The key, labels and capacity of a machine, and the directory of each project on it, the hub of a factory, the factory of a project and of a Komrade, the home of a Komrade, and when each entry was written. |
 | **Store** | `DirectoryStore`, in the [archive](reviewing.md#the-archive) of each daemon: one document, read and written whole. |
 
 Invariants:

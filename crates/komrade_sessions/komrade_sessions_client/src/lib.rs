@@ -24,7 +24,7 @@ use komrade_control_client::{
     ByteReader, ByteWriter, ControlClient, LiveStream, SendError, StreamError,
 };
 
-pub use komrade_control_api::StreamMessage;
+pub use komrade_control_api::{Actor, StreamMessage, Token};
 pub use komrade_control_client::{Received, SubjectStreamError, WriteError};
 pub use komrade_sessions_api::{
     Agent, AgentCli, AgentEvent, AgentStartTaken, AgentState, AgentToStart, BlockedOn, Caller,
@@ -33,12 +33,13 @@ pub use komrade_sessions_api::{
     ModelName, ModelNameError, NestedRepository, OpenTerminal, OpenTerminalError, Opened, Place,
     PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RenameSession,
     RenameSessionError, ReportAgent, ReportAgentError, Reported, Screen, Session, SessionId,
-    SessionList, SessionListChange, SessionName, SessionTerminal, SessionTerminalName, Sessions,
-    Sizing, Speaker, StartSession, StartSessionError, StartSessionInWorktree,
-    StartSessionWithAgent, StartShell, StartShellError, StartTerminal, StartTerminalError,
-    StartTicket, StartedBy, StartedShell, StartedTerminal, TakeAgentStart, TakeAgentStartError,
-    Terminal, TerminalEnd, TerminalName, TerminalNameError, TerminalOf, TerminalOutcome,
-    TerminalSize, TerminalSizeError, TerminalState, TerminalView, Timestamp, Window, WorkToLose,
+    SessionList, SessionListChange, SessionName, SessionTerminal, SessionTerminalName,
+    SessionToken, Sessions, Sizing, Speaker, StartSession, StartSessionError,
+    StartSessionInWorktree, StartSessionWithAgent, StartShell, StartShellError, StartTerminal,
+    StartTerminalError, StartTicket, StartedBy, StartedShell, StartedTerminal, TakeAgentStart,
+    TakeAgentStartError, TakeSessionToken, TakeSessionTokenError, Terminal, TerminalEnd,
+    TerminalName, TerminalNameError, TerminalOf, TerminalOutcome, TerminalSize, TerminalSizeError,
+    TerminalState, TerminalView, Timestamp, WhoAmI, WhoAmIError, Window, WorkToLose,
     WorkspaceAddress,
 };
 
@@ -161,6 +162,28 @@ impl SessionsClient {
         take: TakeAgentStart,
     ) -> exn::Result<Result<AgentStartTaken, TakeAgentStartError>, SendError> {
         self.control.send(take).await
+    }
+
+    /// Takes the token of a session, which proves that a request comes from it.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn take_session_token(
+        &self,
+        session: SessionId,
+    ) -> exn::Result<Result<SessionToken, TakeSessionTokenError>, SendError> {
+        self.control.send(TakeSessionToken { session }).await
+    }
+
+    /// Whom the daemon takes this client for, by the token it was made with.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says: a token that does not
+    /// hold is [`SendError::NotProven`].
+    pub async fn who_am_i(&self) -> exn::Result<Result<Actor, WhoAmIError>, SendError> {
+        self.control.send(WhoAmI {}).await
     }
 
     /// Ends a session. Its directory stays, and a caller who is in it goes to the lobby.

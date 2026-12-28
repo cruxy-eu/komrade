@@ -5,7 +5,6 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
@@ -13,7 +12,8 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use komrade_control_api::{BYTES_PER_FRAME, RequestError};
+use axum::{Extension, Router, middleware};
+use komrade_control_api::{Actor, BYTES_PER_FRAME, RequestError};
 use serde::Serialize;
 use tokio::net::UnixListener;
 use tokio::sync::watch;
@@ -21,6 +21,7 @@ use tokio::task::JoinHandle;
 
 use crate::feature::Outcome;
 use crate::plane::{Answer, Mounted, MountedKind};
+use crate::proof;
 use crate::stream::StreamContext;
 use crate::{ControlPlane, RequestSizeLimit};
 
@@ -73,6 +74,7 @@ impl ControlPlane {
             features,
             subjects,
             byte_subjects,
+            proofs,
         } = self;
         let (stopping, stopped) = watch::channel(false);
         let open = Arc::new(watch::Sender::new(0));
@@ -145,6 +147,8 @@ impl ControlPlane {
                     .with_state(shared);
                 router.merge(subject)
             });
+        // Around every route, so that no way to a feature is without it.
+        let router = router.route_layer(middleware::from_fn_with_state(proofs, proof::check));
         (router, streams)
     }
 }
@@ -234,9 +238,13 @@ impl fmt::Debug for ControlServer {
 }
 
 /// Answers one request to the operations of a mounted feature.
-async fn operation(State(shared): State<Shared>, body: Body) -> Response {
+async fn operation(
+    State(shared): State<Shared>,
+    Extension(actor): Extension<Actor>,
+    body: Body,
+) -> Response {
     let answer = match to_bytes(body, shared.request_limit.bytes()).await {
-        Ok(body) => shared.mounted.answer(body).await,
+        Ok(body) => shared.mounted.answer(actor, body).await,
         Err(error) => Answer::Refused(RequestError::Unreadable {
             reason: format!(
                 "the body was not read, and the server takes {}: {error}",
@@ -335,10 +343,11 @@ async fn kind_not_mounted(
 }
 
 /// A [`RequestError`], with the status that says which one it is.
-fn refused(error: &RequestError) -> Response {
+pub(crate) fn refused(error: &RequestError) -> Response {
     let status = match error {
         RequestError::NotServed { .. } => StatusCode::NOT_IMPLEMENTED,
         RequestError::Unreadable { .. } => StatusCode::BAD_REQUEST,
+        RequestError::NotProven { .. } => StatusCode::UNAUTHORIZED,
         RequestError::Unavailable { .. } => StatusCode::SERVICE_UNAVAILABLE,
     };
     json(status, form(error))

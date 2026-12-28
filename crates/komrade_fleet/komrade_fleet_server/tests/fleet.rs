@@ -22,6 +22,7 @@ use komrade_fleet_client::{
     RemoveProject, RemoveProjectError, Repository, RepositoryCode,
 };
 use komrade_fleet_server::{FleetContext, FleetEvents, FleetServer};
+use komrade_kernel::KomradeName;
 use tempfile::TempDir;
 use tokio::net::UnixListener;
 
@@ -45,13 +46,17 @@ fn code(text: &str) -> RepositoryCode {
     RepositoryCode::new(text).expect("a code")
 }
 
+fn tom() -> KomradeName {
+    KomradeName::new("tom").expect("a name")
+}
+
 fn acme() -> FactoryName {
     FactoryName::new("acme").expect("a factory name")
 }
 
 /// The directory of `laptop` with the factory `acme`, and no project.
 fn directory_with_acme() -> FleetDirectory {
-    let mut directory = FleetDirectory::new(laptop());
+    let mut directory = FleetDirectory::new(laptop(), tom());
     directory
         .declare_factory(DeclaredFactory::new(acme(), [].into(), laptop()).expect("a factory"))
         .expect("declared");
@@ -145,6 +150,10 @@ impl FleetContext for Parts {
 
     fn this_machine(&self) -> MachineName {
         laptop()
+    }
+
+    fn me(&self) -> KomradeName {
+        tom()
     }
 }
 
@@ -249,11 +258,12 @@ async fn the_first_start_keeps_the_directory_of_this_machine_with_no_factory() {
     let directory = served.client.directory().await.expect("the directory");
 
     assert_eq!(directory.this_machine, laptop());
+    assert_eq!(directory.me, tom());
     assert_eq!(directory.factories, []);
     assert_eq!(directory.projects, []);
     assert_eq!(
         stores.directory().kept(),
-        Some(FleetDirectory::new(laptop()))
+        Some(FleetDirectory::new(laptop(), tom()))
     );
     served.server.stop().await;
 }
@@ -335,7 +345,7 @@ async fn a_factory_is_declared_changed_and_removed_once_it_has_no_project() {
     );
     assert_eq!(removed, Ok(Ok(factory(vec![ac]))));
     let kept = stores.directory().kept().expect("the directory is kept");
-    assert_eq!(kept, FleetDirectory::new(laptop()));
+    assert_eq!(kept, FleetDirectory::new(laptop(), tom()));
     served.server.stop().await;
 }
 

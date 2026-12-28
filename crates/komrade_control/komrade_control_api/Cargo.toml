@@ -8,6 +8,7 @@ rust-version.workspace = true
 description = "The control plane of komrade as types that every feature shares"
 
 [dependencies]
+komrade_kernel.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 

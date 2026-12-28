@@ -8,7 +8,9 @@
 use std::collections::BTreeSet;
 
 use komrade_fleet::{DirectoryStore, Factory, FleetDirectory, Project, ProjectDir};
-use komrade_kernel::{FactoryName, MachineName, NamedRepository, ProjectName, RepositoryCode};
+use komrade_kernel::{
+    FactoryName, KomradeName, MachineName, NamedRepository, ProjectName, RepositoryCode,
+};
 
 /// A store to check, made empty for each part of the check.
 pub trait StoreUnderTest {
@@ -48,7 +50,8 @@ fn repository(text: &str) -> NamedRepository {
 /// directory, `gmq`, and `empty`, with neither. The default set of `komrade` is one of its two.
 /// The first repository of each has the name of its project as its code.
 fn directory() -> FleetDirectory {
-    let mut directory = FleetDirectory::new(machine("laptop"));
+    let mut directory =
+        FleetDirectory::new(machine("laptop"), KomradeName::new("tom").expect("a name"));
     for (called, aliases) in [("acme", vec!["ac"]), ("home", vec![])] {
         let factory = Factory::new(
             factory_name(called),

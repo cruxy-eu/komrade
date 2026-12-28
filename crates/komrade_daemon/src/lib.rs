@@ -32,6 +32,7 @@ mod rows;
 mod serve;
 mod service;
 mod sessions;
+mod token_key;
 mod upkeep;
 mod workspaces;
 
@@ -55,3 +56,4 @@ pub use repo_codes::RepoCodesFile;
 pub use serve::{Listeners, ServeOpts, serve, serve_on};
 pub use service::{Service, ServiceError, ServiceKind, ServiceManager};
 pub use sessions::MachineSessions;
+pub use token_key::token_key;

@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use komrade_kernel::{
-    FactoryName, MachineName, ProjectName, Repository, RepositoryCode, WorkspaceAddress,
+    FactoryName, KomradeName, MachineName, ProjectName, Repository, RepositoryCode,
+    WorkspaceAddress,
 };
 
 use crate::contracts::{DirectoryStoreError, ProjectWorkspacesError};
@@ -205,6 +206,8 @@ pub struct ProjectChange {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FleetDirectory {
     this_machine: MachineName,
+    /// What I am called.
+    me: KomradeName,
     machines: BTreeMap<MachineName, Machine>,
     factories: BTreeMap<FactoryName, Factory>,
     projects: BTreeMap<ProjectName, Project>,
@@ -407,11 +410,13 @@ enum CodeClash {
 }
 
 impl FleetDirectory {
-    /// The directory of a daemon that starts for the first time: this machine, with no factory and no project.
-    pub fn new(this_machine: MachineName) -> Self {
+    /// The directory of a daemon that starts for the first time: this machine, on which I am called `me`, with no
+    /// factory and no project.
+    pub fn new(this_machine: MachineName, me: KomradeName) -> Self {
         Self {
             machines: BTreeMap::from([(this_machine.clone(), Machine::new(this_machine.clone()))]),
             this_machine,
+            me,
             factories: BTreeMap::new(),
             projects: BTreeMap::new(),
         }
@@ -424,12 +429,14 @@ impl FleetDirectory {
     /// [`FleetDirectoryError`] when what was kept breaks an invariant of the directory.
     pub fn restore(
         this_machine: MachineName,
+        me: KomradeName,
         machines: impl IntoIterator<Item = Machine>,
         factories: impl IntoIterator<Item = Factory>,
         projects: impl IntoIterator<Item = Project>,
     ) -> Result<Self, FleetDirectoryError> {
         let mut directory = Self {
             this_machine,
+            me,
             machines: BTreeMap::new(),
             factories: BTreeMap::new(),
             projects: BTreeMap::new(),
@@ -480,6 +487,11 @@ impl FleetDirectory {
             }
         }
         Ok(directory)
+    }
+
+    /// What I am called, in the namespace of the Komrades.
+    pub fn me(&self) -> &KomradeName {
+        &self.me
     }
 
     /// The machine that holds this copy of the directory.
@@ -918,6 +930,10 @@ impl FleetDirectory {
 mod tests {
     use super::*;
 
+    fn tom() -> KomradeName {
+        KomradeName::new("tom").expect("a name")
+    }
+
     fn name(text: &str) -> ProjectName {
         ProjectName::new(text).expect("a project name")
     }
@@ -937,7 +953,7 @@ mod tests {
 
     /// The directory of `laptop` with the factory `acme`, and no project.
     fn with_acme() -> FleetDirectory {
-        let mut directory = FleetDirectory::new(machine("laptop"));
+        let mut directory = FleetDirectory::new(machine("laptop"), tom());
         directory
             .declare_factory(factory("acme", &[], "laptop"))
             .expect("declared");
@@ -964,7 +980,7 @@ mod tests {
 
     #[test]
     fn a_new_directory_holds_this_machine_with_no_factory_and_no_project() {
-        let directory = FleetDirectory::new(machine("laptop"));
+        let directory = FleetDirectory::new(machine("laptop"), tom());
 
         assert_eq!(directory.this_machine(), "laptop");
         assert_eq!(
@@ -1039,7 +1055,7 @@ mod tests {
 
     #[test]
     fn a_hub_is_a_machine_of_the_directory_and_a_project_names_a_factory_of_it() {
-        let mut directory = FleetDirectory::new(machine("laptop"));
+        let mut directory = FleetDirectory::new(machine("laptop"), tom());
 
         assert_eq!(
             directory.declare_factory(factory("acme", &[], "minipc")),
@@ -1101,7 +1117,7 @@ mod tests {
 
     #[test]
     fn a_new_project_belongs_to_the_factory_i_name_or_to_the_only_one() {
-        let mut directory = FleetDirectory::new(machine("laptop"));
+        let mut directory = FleetDirectory::new(machine("laptop"), tom());
         let none = directory.factory_for_new(None);
         directory
             .declare_factory(factory("acme", &["ac"], "laptop"))
@@ -1141,7 +1157,8 @@ mod tests {
         ];
         let kp = project("kp", &[], &[]);
         let mut directory =
-            FleetDirectory::restore(machine("laptop"), machines, factories, [kp]).expect("kept");
+            FleetDirectory::restore(machine("laptop"), tom(), machines, factories, [kp])
+                .expect("kept");
         let mut goes_to = |text: &str| {
             let change = ProjectChange {
                 factory: Some(factory_name(text)),
@@ -1191,7 +1208,7 @@ mod tests {
         );
         assert!(refused.to_string().contains("`kp`"), "{refused}");
         assert_eq!(removed, Ok(factory("acme", &[], "laptop")));
-        assert_eq!(directory, FleetDirectory::new(machine("laptop")));
+        assert_eq!(directory, FleetDirectory::new(machine("laptop"), tom()));
     }
 
     #[test]
@@ -1418,7 +1435,13 @@ mod tests {
     fn what_was_kept_of_a_factory_with_an_unknown_hub_or_a_project_with_none_is_not_restored() {
         let restored = |factories: Vec<Factory>, projects: Vec<Project>| {
             let laptop = machine("laptop");
-            FleetDirectory::restore(laptop.clone(), [Machine::new(laptop)], factories, projects)
+            FleetDirectory::restore(
+                laptop.clone(),
+                tom(),
+                [Machine::new(laptop)],
+                factories,
+                projects,
+            )
         };
 
         assert_eq!(
@@ -1445,11 +1468,17 @@ mod tests {
     fn what_was_kept_is_checked_as_it_is_restored() {
         let laptop = Machine::new(machine("laptop"));
 
-        let missing = FleetDirectory::restore(machine("devbox"), [laptop.clone()], [], []);
-        let twice =
-            FleetDirectory::restore(machine("laptop"), [laptop.clone(), laptop.clone()], [], []);
+        let missing = FleetDirectory::restore(machine("devbox"), tom(), [laptop.clone()], [], []);
+        let twice = FleetDirectory::restore(
+            machine("laptop"),
+            tom(),
+            [laptop.clone(), laptop.clone()],
+            [],
+            [],
+        );
         let clash = FleetDirectory::restore(
             machine("laptop"),
+            tom(),
             [laptop],
             [factory("acme", &[], "laptop")],
             [
@@ -1567,10 +1596,16 @@ mod tests {
             )
         };
 
-        let of_none =
-            FleetDirectory::restore(machine("laptop"), [laptop(&[("kp", "/git/kp")])], [], []);
+        let of_none = FleetDirectory::restore(
+            machine("laptop"),
+            tom(),
+            [laptop(&[("kp", "/git/kp")])],
+            [],
+            [],
+        );
         let twice = FleetDirectory::restore(
             machine("laptop"),
+            tom(),
             [laptop(&[("kp", "/git/kp"), ("gmq", "/git/kp")])],
             [factory("acme", &[], "laptop")],
             [project("kp", &[], &[]), project("gmq", &[], &[])],

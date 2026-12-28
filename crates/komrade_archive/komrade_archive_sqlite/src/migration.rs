@@ -17,7 +17,7 @@ use turso::{Builder, Connection, Database};
 
 use crate::former_files::{FormerFiles, ToTakeOver};
 use crate::schema::{self, Step};
-use crate::{OpenArchiveError, polling, sessions};
+use crate::{OpenArchiveError, polling, private, sessions};
 
 /// What SQLite adds to the name of a database for its log: what was written and is not in the database file yet.
 pub(crate) const LOG: &str = "-wal";
@@ -32,6 +32,9 @@ const HEADER: u64 = VERSION_AT as u64 + 4;
 /// What the name of a copy that is being made begins with. The ID of the process that makes it follows, so two of them
 /// never write to one file.
 const STAGED: &str = "archive.db.copying-";
+
+/// What the name of a copy begins with. Its version follows.
+const COPY: &str = "archive-schema-";
 
 /// The path of the file that SQLite keeps next to `database` under its name with `suffix`.
 pub(crate) fn next_to(database: &Path, suffix: &str) -> PathBuf {
@@ -114,7 +117,7 @@ struct Staged {
 impl Staged {
     /// Makes the copy the one of its version, in place of an earlier one.
     fn keep(self, backups: &Path) -> io::Result<PathBuf> {
-        let copy = backups.join(format!("archive-schema-{}.db", self.version));
+        let copy = backups.join(format!("{COPY}{}.db", self.version));
         fs::rename(&self.path, &copy)?;
         sync_directory_of(&copy)?;
         Ok(copy)
@@ -150,6 +153,14 @@ impl<'a> Before<'a> {
             is_there(&next_to(database, suffix))?;
         }
         remove_abandoned(backups);
+        // A copy has the rights of what it is copied from.
+        private::tighten(database).map_err(|error| {
+            let reason = format!("others may read it, and that could not be changed: {error}");
+            unusable(database, reason)
+        })?;
+        private::tighten_in(backups, |name| {
+            name.starts_with(COPY) || name.starts_with(STAGED)
+        });
         let known = schema::newest(steps);
         let mut before = Self {
             steps,
@@ -245,6 +256,7 @@ impl<'a> Before<'a> {
         former_files: impl FormerFiles,
     ) -> Result<Database, OpenArchiveError> {
         let database = self.database;
+        private::make(database).map_err(|error| unusable(database, error.to_string()))?;
         let opened = open(database)
             .await
             .map_err(|error| unusable(database, error.to_string()))?;
@@ -316,6 +328,7 @@ async fn stage(database: &Path, backups: &Path) -> Result<Staged, NotStaged> {
             Ok(_) | Err(_) => {}
         }
     }
+    private::make(&staged.path).map_err(failed)?;
     staged.version = {
         let not_opened = |error: turso::Error| NotStaged::NotOpened(error.to_string());
         let opened = open(&staged.path).await.map_err(not_opened)?;
@@ -630,6 +643,25 @@ mod tests {
         let version = version_of(&connection).await.expect("a version");
         let rows = first(&connection, &format!("SELECT count(*) FROM {table}")).await;
         (version, rows.ok())
+    }
+
+    #[tokio::test]
+    async fn an_archive_that_the_steps_before_the_key_made_gets_a_table_for_it() {
+        let data = data();
+        let of_before = &schema::STEPS[..4];
+        assert_eq!(schema::newest(of_before), 4);
+        migrate(&data, of_before).await.expect("made");
+        let before = state(&data.database, "sessions_token_key").await;
+
+        migrate(&data, schema::STEPS)
+            .await
+            .expect("brought up to date");
+
+        assert_eq!(before, (4, None));
+        let now = state(&data.database, "sessions_token_key").await;
+        assert_eq!(now, (schema::newest(schema::STEPS), Some(0)));
+        let copy = data.backups.join("archive-schema-4.db");
+        assert_eq!(state(&copy, "sessions_token_key").await, (4, None));
     }
 
     #[tokio::test]

@@ -11,6 +11,7 @@ description = "The sessions of one machine, sans-IO: the core of the feature ses
 memory = []
 
 [dependencies]
+blake3.workspace = true
 komrade_agents.workspace = true
 komrade_kernel.workspace = true
 thiserror.workspace = true

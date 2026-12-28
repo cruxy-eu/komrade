@@ -214,6 +214,10 @@ mod tests {
         fn this_machine(&self) -> MachineName {
             name("laptop")
         }
+
+        fn me(&self) -> komrade_kernel::KomradeName {
+            komrade_kernel::KomradeName::new("tom").unwrap()
+        }
     }
 
     /// Listens on `socket` for as long as the server is held.

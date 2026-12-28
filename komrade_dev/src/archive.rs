@@ -8,7 +8,7 @@ use komrade_fleet::{
 };
 use komrade_review::ReviewStores;
 use komrade_review_memory::{MemoryChangeMarksStore, MemoryKnownPullRequestsStore, MemoryStores};
-use komrade_session::{MemorySessionStore, SessionStores};
+use komrade_session::{MemorySessionStore, MemoryTokenKeyStore, SessionStores};
 use komrade_workspaces::{MemoryWorkspaceStore, MemoryWorkspaceStores, Workspace, WorkspaceStores};
 
 /// What `komrade-dev` keeps: a store in memory for everything a komrade keeps, gone when it stops.
@@ -21,6 +21,7 @@ pub struct DevArchive {
     fleet: Arc<MemoryFleetStores>,
     workspaces: Arc<MemoryWorkspaceStores>,
     sessions: Arc<MemorySessionStore>,
+    token_key: Arc<MemoryTokenKeyStore>,
 }
 
 impl DevArchive {
@@ -82,9 +83,14 @@ impl WorkspaceStores for DevArchive {
 
 impl SessionStores for DevArchive {
     type SessionStore = MemorySessionStore;
+    type TokenKeyStore = MemoryTokenKeyStore;
 
     fn sessions(&self) -> &MemorySessionStore {
         &self.sessions
+    }
+
+    fn token_key(&self) -> &MemoryTokenKeyStore {
+        &self.token_key
     }
 }
 

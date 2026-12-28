@@ -69,14 +69,15 @@ The sketch shows the shape of the interface, not its final names.
 ## Who asks
 
 Every request says who asks: its **actor**.
-The actor is an [address](../domains/workspaces.md#address), a [free session](../domains/sessions.md#the-free-session), or a machine.
+The actor is me, a [session](../domains/sessions.md#session), a Komrade, or a machine.
+A session is named by its ID, and comes with the [address](../domains/workspaces.md#address) it has now, when it is in a workspace.
 
 | Actor | Example | Asks from | Proves it by |
 |---|---|---|---|
 | Me | `tom` | HQ, the picker, the CLI and the menu bar item, on the Unix socket of my machine. | The owner of the Unix socket: only I can connect to it. |
-| A session | `claude@komrade/fix-inbox` | `komrade hook` and `komrade mail`, run in the session, on the Unix socket of its machine. | The token it was started with, which komrade put in its environment. |
-| A free session | `notes` on `laptop` | `komrade hook`, run in the session, on the Unix socket of its machine. It has no address, so it only reports what its agent does. | The token it was started with, which names it on its machine. |
-| A Komrade | `yuri` | Its own session, on the Unix socket of its home machine. | The token of its session, which names the Komrade. |
+| A session | `claude@komrade/fix-inbox` | `komrade hook` and `komrade radio`, run in the session, on the Unix socket of its machine. | The token it was started with, which komrade put in its environment. |
+| A free session | `notes` on `laptop` | `komrade hook`, run in the session, on the Unix socket of its machine. It has no address, so it only reports what its agent does. | The token it was started with. As for every session, that is its ID, signed: it names no address and no machine. |
+| A Komrade | `yuri` | Its own session, on the Unix socket of its home machine. | The token of its session, which is the ID of that session, signed. The session is in the home of the Komrade, so its machine knows who that is. |
 | A machine | `minipc` | Another daemon, [over the mesh](#over-the-mesh). | The key of its daemon, which the trust list holds. |
 
 - **A feature receives the actor with every operation.**
@@ -84,6 +85,13 @@ The actor is an [address](../domains/workspaces.md#address), a [free session](..
   The feature's `server` crate passes it to its core as part of the input, and the core decides what that actor may do.
 - **A request whose proof does not hold reaches no feature.**
   A token that names no session is refused by the control server, as a key that the trust list does not hold is refused by the mesh.
+  On the socket that is a `401` and a `RequestError::NotProven` with a `reason`, for an operation and for every stream, before the upgrade.
+  It never counts as me.
+- **The token travels in the header `Authorization`, as `Bearer <token>`.**
+  A request with no such header is mine, and one with another kind of proof, or with several, is refused.
+  The daemon fills the contract `Proofs`, which says whose a token is, over [the sessions](../domains/sessions.md); a control server without one refuses every token.
+- *Built today*: a feature is handed me or a session, free or not, with every operation, and only `who-am-i` uses it.
+  A Komrade and a machine come with [C2](../plan.md#c2-who-asks), and so does handing a feature the actor of a stream: the proof of one is checked already.
 - **An actor acts as itself.**
   A session sends mail as its own address and reports on its own dispatch.
   It never acts as another address: what it may not do is an error of the operation, in the words of its feature.
@@ -287,6 +295,7 @@ The status of the response says what its body is.
 | `200 OK` | The answer of the operation, in the form of its `Answer`. An answer of `()` is `null`. |
 | `422 Unprocessable Content` | The error of the operation, in the form of its `Error`. Its `error` key names the variant. |
 | `400 Bad Request` | A `RequestError::Unreadable`: the body is too large, or it is no operation that the feature knows the shape of. |
+| `401 Unauthorized` | A `RequestError::NotProven`: the request came with a [proof](#who-asks) that does not hold. Its `reason` says why, and never repeats the token. |
 | `501 Not Implemented` | A `RequestError::NotServed`: the daemon does not mount the feature, or the feature does not serve the operation. |
 | `503 Service Unavailable` | A `RequestError::Unavailable`: the daemon mounts the feature, and the feature is not running, so it cannot answer. The operation may not have been done. |
 
@@ -1096,6 +1105,8 @@ A change that the CLI, the picker or tmux made without the daemon comes five sec
 | `start-session` | A `directory` that is there, as an absolute path. Its `place`: when it is left out or `free`, whose the directory is, so a session is free only in a directory of no place. Its `name`, `terminal` when it is left out, with a number when that is taken. The `prompt` it is started for, when there is one. The `command` that my shell runs first, as if I typed it, when there is one: one line of 16,000 bytes at most, with no control character. A daemon of before leaves the command out, and starts the shell alone. | `directory-unusable`, `not-started`, and `command-not-started` with the `id` of the session, which is there with my shell |
 | `start-session-with-agent` | The `directory`, the `place` and the `name` as `start-session` takes them; without a name the session is called after the CLI, `claude`. The `agent` that my shell runs first: its `cli`, and the `model` and the first `message` when there are any. A message has 100,000 bytes at most, and one word that the CLI may take for a command of its own is refused with `not-started`. It answers once the command that becomes the agent took these. It is an operation of its own, and no field of `start-session`: an older daemon refuses it, where it would leave out a field without a word. | As `start-session`, with `agent-not-started` in place of `command-not-started` |
 | `take-agent-start` | The `session` that the caller runs in, the `ticket` that the daemon typed there, and the `cli` it is about to become, from `komrade agent --asked`. It answers the `agent` that `start-session-with-agent` was given, once, while that operation runs. With `refused`, which says why it cannot start, it answers none, and `start-session-with-agent` refuses with that. | `nothing-asked` |
+| `take-session-token` | The `session`. It answers the `token` with which a request [comes from that session](#who-asks), the same one each time, and its `address`, which a free session has none of. | `unknown-session`. `not-given` when the daemon has no key to sign one with. |
+| `who-am-i` | Nothing. It answers the actor that the request came from: `{ "actor": "me" }`, or `{ "actor": "session", "id": "a1b2c3d4", "address": "claude@komrade/fix-inbox" }`. | — |
 | `rename-session` | The `id` and the new `name`. Its tmux session is renamed with it, also while it runs. | `unknown-session`, `name-taken`, `not-renamed` |
 | `end-session` | The `id`, and the `caller` when they are in a tmux session. The directory stays. | `unknown-session`. `not-ended` when it could not be forgotten: it runs on. `terminal-left` when its tmux session did not end: the session stays, and can be ended again. `terminal-left-forgotten` when it could not be kept then either. |
 | `prune-sessions` | The `ids` of the sessions that I saw as `gone` in the live state. It forgets those whose directory is gone still, and ends the tmux session of each that still runs. It leaves out the others, and prunes none that became gone since. | `not-pruned`, with the IDs of those that were `pruned` before one could not be forgotten or its tmux session did not end. That one stays |

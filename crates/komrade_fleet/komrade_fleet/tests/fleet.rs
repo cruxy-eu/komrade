@@ -9,10 +9,16 @@ use komrade_fleet::{
     ProjectChange, ProjectDir, ProjectDirsError, ProjectWorkspacesError, RemoveFactoryError,
     RemoveProjectError, Request, RequestId,
 };
-use komrade_kernel::{FactoryName, MachineName, ProjectName, Repository, WorkspaceAddress};
+use komrade_kernel::{
+    FactoryName, KomradeName, MachineName, ProjectName, Repository, WorkspaceAddress,
+};
 
 fn name(text: &str) -> ProjectName {
     ProjectName::new(text).expect("a project name")
+}
+
+fn tom() -> KomradeName {
+    KomradeName::new("tom").expect("a name")
 }
 
 fn acme() -> FactoryName {
@@ -21,7 +27,7 @@ fn acme() -> FactoryName {
 
 /// The directory of `laptop` with the factory `acme`, and no project.
 fn directory_with_acme() -> FleetDirectory {
-    let mut directory = FleetDirectory::new(laptop());
+    let mut directory = FleetDirectory::new(laptop(), tom());
     directory
         .declare_factory(Factory::new(acme(), BTreeSet::new(), laptop()).expect("a factory"))
         .expect("declared");
@@ -126,9 +132,9 @@ fn repositories_of(fleet: &Fleet, called: &str) -> Vec<String> {
 
 #[test]
 fn the_first_start_makes_the_directory_of_this_machine_with_no_factory() {
-    let (fleet, outputs) = Fleet::founded(laptop(), root());
+    let (fleet, outputs) = Fleet::founded(laptop(), tom(), root());
 
-    let directory = FleetDirectory::new(laptop());
+    let directory = FleetDirectory::new(laptop(), tom());
     assert_eq!(fleet.directory(), &directory);
     assert_eq!(
         outputs,
@@ -140,8 +146,16 @@ fn the_first_start_makes_the_directory_of_this_machine_with_no_factory() {
 }
 
 #[test]
+fn a_start_from_a_kept_directory_saves_nothing() {
+    let (fleet, outputs) = Fleet::kept(directory_with_acme(), root());
+
+    assert_eq!(fleet.directory(), &directory_with_acme());
+    assert_eq!(outputs, []);
+}
+
+#[test]
 fn a_factory_is_declared_and_goes_again_without_a_directory_of_its_own() {
-    let (mut fleet, _) = Fleet::founded(laptop(), root());
+    let (mut fleet, _) = Fleet::founded(laptop(), tom(), root());
     let factory = Factory::new(acme(), BTreeSet::new(), laptop()).expect("a factory");
     let mut kept = |id: u64, request: Request| {
         let saving = fleet.handle(asked(id, request));
@@ -195,7 +209,7 @@ fn a_factory_is_declared_and_goes_again_without_a_directory_of_its_own() {
 fn a_factory_with_a_project_stays_and_a_project_needs_a_factory() {
     let id = RequestId::new(1);
     let refused = fleet().handle(asked(1, Request::RemoveFactory { factory: acme() }));
-    let (mut empty, _) = Fleet::founded(laptop(), root());
+    let (mut empty, _) = Fleet::founded(laptop(), tom(), root());
     let homeless = empty.handle(asked(1, declare("gmq", Some("/git/gmq"))));
 
     assert_eq!(

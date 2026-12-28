@@ -12,8 +12,10 @@
 //! | [`SqliteWorkspaceStore`] | `komrade_workspaces::WorkspaceStore` | The workspaces of each project: one root for each, by its address, which stays when it is removed, and the directory of each that was only forgotten. | `workspaces`, `workspaces_forgotten` |
 //! | [`SqliteLayoutStore`] | `komrade_workspaces::LayoutStore` | How the panes of each workspace are laid out: one root for each, by the address of its workspace, which goes with that. | `workspace_layouts` |
 //! | [`SqliteSessionStore`] | `komrade_session::SessionStore` | The records of the sessions of this machine: one root for each, by its ID. | `sessions` |
+//! | [`SqliteTokenKeyStore`] | `komrade_session::TokenKeyStore` | The key that signs the tokens of the sessions, in one row. | `sessions_token_key` |
 //!
-//! A store works on whole roots. A root is one row, written as one JSON document that is this crate's own,
+//! A store works on whole roots. A root is one row, written as one JSON document that is this crate's own (the key is
+//! its bytes),
 //! so a save is one statement and a root is never kept in part.
 //! A store checks nothing: it hands back what it was handed.
 //! An implementation returns only the errors of its contract, and no error here names the database behind it:
@@ -49,8 +51,10 @@ mod known_pull_requests;
 mod layouts;
 mod migration;
 mod polling;
+mod private;
 mod schema;
 mod sessions;
+mod token_key;
 mod workspaces;
 
 pub use archive::{OpenArchiveError, SqliteArchive};
@@ -61,4 +65,5 @@ pub use known_pull_requests::SqliteKnownPullRequestsStore;
 pub use layouts::SqliteLayoutStore;
 pub use polling::SqlitePollingStore;
 pub use sessions::SqliteSessionStore;
+pub use token_key::SqliteTokenKeyStore;
 pub use workspaces::SqliteWorkspaceStore;

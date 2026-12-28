@@ -97,4 +97,26 @@ mod tests {
 
         assert!(loaded.is_err(), "{loaded:?}");
     }
+
+    #[tokio::test]
+    async fn a_directory_without_my_name_is_an_error_that_says_so() {
+        const KEPT: &str = r#"{"this_machine":"laptop","machines":[{"name":"laptop","directories":{}}],"factories":[],"projects":[]}"#;
+        let directory = tempfile::tempdir().expect("a directory");
+        let archive = SqliteArchive::open(directory.path().join("archive.db"))
+            .await
+            .expect("an archive");
+        let store = archive.directory();
+        let connection = store.database.connect().expect("a connection");
+        connection
+            .execute(
+                "INSERT INTO fleet_directory (id, root) VALUES (?1, ?2)",
+                (ROW, KEPT),
+            )
+            .await
+            .expect("the row is written");
+
+        let refused = store.load().await.expect_err("it is no directory");
+
+        assert!(refused.reason.contains("missing field `me`"), "{refused}");
+    }
 }

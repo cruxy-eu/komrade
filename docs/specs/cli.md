@@ -28,27 +28,43 @@ A command that changes something takes `--request <id>`: sent twice with the sam
 
 ## Inside a session
 
-komrade starts every session with two variables, and a free session with the second alone:
+`komrade agent` starts the agent of a session with two variables, and that of a free session with the second alone:
 
 | Variable | Holds |
 |---|---|
-| `KOMRADE_ADDRESS` | The address of the session: `claude@komrade/fix-inbox`. |
+| `KOMRADE_ADDRESS` | The address of the session as the agent started: `claude@komrade/fix-inbox`. It is for reading. |
 | `KOMRADE_TOKEN` | What proves that a request comes from this session. |
 
-So a command typed in a session knows who asks, and an agent never passes its own address.
+An agent never passes its own address: the token says [who asks](architecture/agents.md#who-asks).
+In my own shell neither is set, also in a session, and a command there is mine.
+
+*Built today*: `komrade whoami` alone looks at them.
+Every other command asks as me, also when an agent runs it, until [C2](plan.md#c2-who-asks).
 
 | Command | Does |
 |---|---|
 | `komrade stop [-f]` | Removes the workspace of this session, as `komrade workspace rm .` does, with every other session of komrade's in it. In an adopted clone it ends only this session. A free session goes with the worktree that was made for it, when there is one. It switches my terminal to the [lobby](architecture/fleet.md#removing-a-session-and-the-lobby), which runs the picker. When work would be lost it asks in a tmux popup over my client, so an agent can run it too. `-f` asks nothing. |
-| `komrade whoami` | Prints the address of this session, its workspace, its project with its factory, and the dispatch it works on when it has one. |
+| `komrade whoami` | Prints the address of this session, its workspace, its project with its factory, what I am called, and the dispatch it works on when it has one. In my shell it prints my name. `-o json` prints it as JSON, and `-o name` the address alone, which fails in a free session. |
 | `komrade agent <cli> [<brief>] [--model <m>] [--brief-file <f>] [--resume] [-- <arguments>...]` | Starts an agent in this session, with komrade's hooks and its skill, so that it has a status and gets its mail. What follows `--` goes to the agent CLI as it is. The command becomes the agent, so keys, signals and the exit code are the agent's own. `--resume` continues [the last conversation](architecture/agents.md#resuming) of this session. |
 | `komrade agent list` | Lists the agent CLIs komrade knows, and which are installed here. |
 | `komrade hook <cli>` | What a hook of an agent CLI runs. It reads the event of that CLI from its input, tells the daemon, and prints what the daemon answers for the hook. Nobody types it. |
 
 - **`komrade agent` runs in a session of komrade's alone**, needs a daemon, and refuses while an agent that it started runs in that session.
+- **`komrade whoami` asks the daemon**, so it says what the daemon takes the caller for, and needs one that runs:
+
+  ```
+  claude@kp/0.19/main
+    workspace  kp/0.19/main
+    project    kp, of the factory acme
+    the user   tom
+  ```
+
+  With `-o json` the same is `{ "address": "claude@kp/0.19/main", "workspace": "kp/0.19/main", "project": "kp", "factory": "acme", "me": "tom" }`.
+  In my shell the `address` is `tom`, and in a free session it is `null`; both leave the workspace, the project and the factory out.
+  It fails when the token does not hold, and in an agent that komrade did not start.
 - **The one agent CLI is `claude`.**
-- *Not built yet*: `--brief-file`, komrade's skill, `komrade agent list`, `komrade whoami`, the two variables above, and an answer to a hook.
-  Today an agent has `KOMRADE_SESSION`, the ID of its session, and `KOMRADE_AGENT_RUN`, that of its start, for its hooks.
+- *Not built yet*: `--brief-file`, komrade's skill, `komrade agent list`, the dispatch in `komrade whoami`, and an answer to a hook.
+  Next to the two variables above, an agent has `KOMRADE_SESSION`, the ID of its session, and `KOMRADE_AGENT_RUN`, that of its start, for its hooks.
 
 ## Factories
 
@@ -166,12 +182,12 @@ The [skill](architecture/agents.md#the-skill) teaches an agent these.
 
 | Command | Does |
 |---|---|
-| `komrade mail send --to <address> --subject <s> [--body <text> \| --body-file <f>] [--type note\|question\|escalation] [--in <safehouse>]` | Sends a message. |
-| `komrade mail ask --to <address> <question>... [--options <a,b,c>] [--wait [--timeout <t>]]` | Asks, and with `--wait` blocks until the answer is there. |
-| `komrade mail reply <message> [--body <text> \| --body-file <f>]` | Answers a message, in its safehouse. |
-| `komrade mail check [--wait] [--peek]` | Prints the unread mail of this address and marks it read. `--peek` leaves it unread. `--wait` blocks until there is some. |
-| `komrade mail list [--address <a>] [--unread] [--waits-for-me]` | Lists safehouses. |
-| `komrade mail show <safehouse>` | One safehouse, whole. |
+| `komrade radio send --to <address> --subject <s> [--body <text> \| --body-file <f>] [--type note\|question\|escalation] [--in <safehouse>]` | Sends a message. |
+| `komrade radio ask --to <address> <question>... [--options <a,b,c>] [--wait [--timeout <t>]]` | Asks, and with `--wait` blocks until the answer is there. |
+| `komrade radio reply <message> [--body <text> \| --body-file <f>]` | Answers a message, in its safehouse. |
+| `komrade radio check [--wait] [--peek]` | Prints the unread mail of this address and marks it read. `--peek` leaves it unread. `--wait` blocks until there is some. |
+| `komrade radio list [--address <a>] [--unread] [--waits-for-me]` | Lists safehouses. |
+| `komrade radio show <safehouse>` | One safehouse, whole. |
 
 ## Orchestration
 

@@ -8,7 +8,7 @@ use komrade_fleet::{
     NamedRepositories, Project, ProjectDir,
 };
 use komrade_fleet_server::FleetContext;
-use komrade_kernel::{FactoryName, MachineName, ProjectName, Repository};
+use komrade_kernel::{FactoryName, KomradeName, MachineName, ProjectName, Repository};
 
 use crate::archive::DevArchive;
 
@@ -40,12 +40,17 @@ pub fn machine() -> MachineName {
     MachineName::new(MACHINE).expect("a machine name")
 }
 
+/// What I am called there.
+fn me() -> KomradeName {
+    KomradeName::new("dev").expect("a name")
+}
+
 /// The fleet directory that the archive of `komrade-dev` has kept: its machine, and its factory with the seeded
 /// projects.
 pub fn directory() -> FleetDirectory {
     let name = |text: &str| ProjectName::new(text).expect("a project name");
     let factory = FactoryName::new(FACTORY).expect("a factory name");
-    let mut directory = FleetDirectory::new(machine());
+    let mut directory = FleetDirectory::new(machine(), me());
     directory
         .declare_factory(
             Factory::new(factory.clone(), BTreeSet::new(), machine()).expect("a factory"),
@@ -112,5 +117,9 @@ impl FleetContext for DevFleet {
 
     fn this_machine(&self) -> MachineName {
         machine()
+    }
+
+    fn me(&self) -> KomradeName {
+        me()
     }
 }

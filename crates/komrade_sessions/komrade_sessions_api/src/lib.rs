@@ -11,6 +11,7 @@
 //! | [`StartTerminal`], [`OpenTerminal`], [`ReadTerminal`] | The operations on the terminal of a session, or on one that I started by hand. |
 //! | [`Agent`], [`ReportAgent`] | What the agent of a session does, and the operation with which its hooks say so. |
 //! | [`AgentToStart`], [`TakeAgentStart`] | The agent that a session starts with, and the operation with which the command that becomes it asks what to start it with. |
+//! | [`TakeSessionToken`], [`WhoAmI`] | What a session proves with that a request comes from it, and whom the daemon takes the one who asks for. |
 //! | [`SessionTerminal`], [`TerminalView`], [`TerminalEnd`] | The terminal of one session, whose stream carries bytes both ways, how a follower looks at it, and why it ended. |
 //! | [`SessionList`], [`SessionListChange`] | The live state, and what one part of it is now. |
 //! | [`Session`], [`Terminal`], [`Place`] | A session, a terminal that I started by hand, and where either lives. |
@@ -37,6 +38,7 @@ mod list;
 mod made_worktree;
 mod names;
 mod operation;
+mod token;
 
 use komrade_control_api::Feature;
 /// The names that the sessions speak of, which their types carry.
@@ -70,6 +72,7 @@ pub use operation::{
     StartShellError, StartTerminal, StartTerminalError, StartedShell, StartedTerminal, TerminalOf,
     TerminalOutcome,
 };
+pub use token::{SessionToken, TakeSessionToken, TakeSessionTokenError, WhoAmI, WhoAmIError};
 
 /// The sessions, as a feature of the control plane: `/api/sessions/operations` and `/api/sessions/stream`, and next to
 /// them the [terminal of each](SessionTerminal).

@@ -38,6 +38,10 @@ pub enum SendError {
     /// The daemon could not read the request, and did nothing. `reason` is what it said.
     #[error("the daemon did not read the request: {reason}")]
     NotRead { reason: String },
+    /// The [token](crate::ControlClientConfiguration::token) of the client does not hold, so nothing was done. `reason` is
+    /// what the daemon said.
+    #[error("the daemon does not know who asks: {reason}")]
+    NotProven { reason: String },
     /// The daemon answered what the client cannot read: no answer of the operation.
     #[error("the daemon answered what the client cannot read")]
     Unreadable,
@@ -63,6 +67,9 @@ pub enum StreamError {
     /// The daemon does not mount the feature. The daemon is older than the client.
     #[error("the daemon does not serve the feature `{feature}`")]
     NotServed { feature: &'static str },
+    /// The [token](crate::ControlClientConfiguration::token) of the client does not hold.
+    #[error("the daemon does not know who asks")]
+    NotProven,
     /// The daemon stops.
     #[error("the daemon stopped")]
     Stopped,
@@ -104,6 +111,9 @@ pub enum SubjectStreamError {
         feature: &'static str,
         kind: &'static str,
     },
+    /// The [token](crate::ControlClientConfiguration::token) of the client does not hold.
+    #[error("the daemon does not know who asks")]
+    NotProven,
     /// The feature does not know the subject that the stream was opened for.
     /// The stream opened, and ended before its snapshot.
     #[error("the feature does not know the subject")]

@@ -5,21 +5,22 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, Weak};
 use std::time::Duration;
 
-use komrade_control_server::{AttachError, Output};
+use komrade_control_api::{Actor, Token};
+use komrade_control_server::{AttachError, NotProven, Output};
 use komrade_kernel::{SessionId, WorkspaceAddress};
 use komrade_machine::agent_files::{AgentFiles, now};
 use komrade_machine::attached::AttachedPty;
 use komrade_machine::{
-    Caller, Client, Context, EndSessionError, Lobby, OpenSessionError, OpenSessionOutput,
-    OpenShellError, OpenTerminalError, PruneSessionsError, RenameSessionError, RunningSession,
-    ShowIn, StartInDirectoryError, StartInDirectoryOpts,
+    Caller, Client, Context, EndSessionError, KeptSession, Lobby, OpenSessionError,
+    OpenSessionOutput, OpenShellError, OpenTerminalError, PruneSessionsError, RenameSessionError,
+    RunningSession, ShowIn, StartInDirectoryError, StartInDirectoryOpts,
 };
 use komrade_session::{
     AttachEnd, AttachTerminalError, AttachedTerminal as _, ClientName,
     EndSessionError as EndRefusal, ForgetSessionsError, FromTerminal, OpenSessionError as Refusal,
     OpenShellError as ShellRefusal, OpenTerminalError as TerminalRefusal, OpenedShell, Place,
     ReadTerminalError, RenameSessionError as RenameRefusal, Session, Sessions, Sizing, StartedBy,
-    TerminalName, TerminalSize, TerminalState,
+    TerminalName, TerminalSize, TerminalState, TokenKey, proven_by,
 };
 use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::{
@@ -42,6 +43,9 @@ const ATTACHED_AT_ONCE: usize = 4;
 /// How long the command that becomes an agent may take to ask what it starts with, once it was typed. It is there in a
 /// moment, and with the ten seconds that a shell has to start this is less than a client waits.
 const TAKEN_WITHIN: Duration = Duration::from_secs(10);
+
+/// Why there are no tokens. The log says what is wrong with the key.
+const NO_TOKEN_KEY: &str = "this daemon has no key for tokens, and its log says why";
 
 /// The sessions of this machine, over `komrade_machine`.
 ///
@@ -67,6 +71,8 @@ pub struct MachineSessions<C: Context, K> {
     starting: Arc<AgentsStarting>,
     /// The komrade that a shell runs to start an agent, as words of a shell. `None` starts none.
     komrade: Option<Arc<str>>,
+    /// What signs the tokens of the sessions. `None` gives none, and takes none.
+    token_key: Option<TokenKey>,
     /// The features next to the sessions.
     mounted: Arc<Mounted>,
 }
@@ -237,6 +243,7 @@ impl<C: Context, K: Checkouts> MachineSessions<C, K> {
             agents: Arc::default(),
             starting: Arc::default(),
             komrade: None,
+            token_key: None,
             mounted: Arc::default(),
         }
     }
@@ -255,6 +262,16 @@ impl<C: Context, K: Checkouts> MachineSessions<C, K> {
     pub fn starting_agents_with(self, komrade: &str) -> Self {
         Self {
             komrade: Some(komrade.into()),
+            ..self
+        }
+    }
+
+    /// The same sessions, whose tokens `key` signs, as [`token_key`](crate::token_key) hands it out. Without one they have
+    /// no token.
+    #[must_use]
+    pub fn with_token_key(self, key: Option<TokenKey>) -> Self {
+        Self {
+            token_key: key,
             ..self
         }
     }
@@ -334,6 +351,15 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
 }
 
 impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions<C, K> {
+    /// The session `id` as it is kept, or `None` when no such session is.
+    async fn kept(&self, id: SessionId) -> Result<Option<KeptSession>, String> {
+        self.carry_out(|client| async move {
+            let kept = client.session_kept(&id).await;
+            kept.map_err(|error| error.reason)
+        })
+        .await?
+    }
+
     /// Starts a session in a directory that is there, whose shell `runs` something first.
     async fn start_running(
         &self,
@@ -564,6 +590,39 @@ where
         take: api::TakeAgentStart,
     ) -> Result<api::AgentStartTaken, api::TakeAgentStartError> {
         self.starting.take(take)
+    }
+
+    async fn take_token(
+        &self,
+        id: SessionId,
+    ) -> Result<api::SessionToken, api::TakeSessionTokenError> {
+        let not_given = |reason: String| api::TakeSessionTokenError::NotGiven { reason };
+        let key = self
+            .token_key
+            .as_ref()
+            .ok_or_else(|| not_given(NO_TOKEN_KEY.to_owned()))?;
+        let KeptSession { address, .. } = self
+            .kept(id.clone())
+            .await
+            .map_err(not_given)?
+            .ok_or(api::TakeSessionTokenError::UnknownSession)?;
+        let token = Token::new(key.token_of(&id)).map_err(|error| not_given(error.to_string()))?;
+        Ok(api::SessionToken { token, address })
+    }
+
+    async fn prove(&self, token: Token) -> Result<Actor, NotProven> {
+        let not_proven = |reason: String| NotProven { reason };
+        let key = self.token_key.as_ref();
+        let key = key.ok_or_else(|| not_proven(NO_TOKEN_KEY.to_owned()))?;
+        let kept = match key.session_of(token.reveal()) {
+            Some(id) => self.kept(id).await.map_err(not_proven)?,
+            None => None,
+        };
+        let record = kept.as_ref().map(|kept| &kept.session);
+        let id = proven_by(key, token.reveal(), record)
+            .map_err(|refused| not_proven(refused.to_string()))?;
+        let address = kept.and_then(|kept| kept.address);
+        Ok(Actor::Session { id, address })
     }
 
     async fn rename(
@@ -2189,6 +2248,115 @@ pub(crate) mod tests {
         let list = sessions.list().await.unwrap().sessions;
         let there = list.iter().find(|session| session.id == id).unwrap();
         assert_eq!(there.state, api::TerminalState::Live);
+    }
+
+    const KEY: TokenKey = TokenKey::from_bytes([7; TokenKey::LENGTH]);
+
+    /// Whom the token of the session `id` proves, and that token.
+    async fn proven(sessions: &Machine, id: &SessionId) -> (Token, Option<String>) {
+        let token = sessions.take_token(id.clone()).await.unwrap().token;
+        (token.clone(), address_proven(sessions, token, id).await)
+    }
+
+    async fn address_proven(sessions: &Machine, token: Token, whose: &SessionId) -> Option<String> {
+        let Ok(Actor::Session { id, address }) = sessions.prove(token).await else {
+            panic!("the token proves no session")
+        };
+        assert_eq!(id, *whose);
+        address.map(|address| address.to_string())
+    }
+
+    #[tokio::test]
+    async fn a_token_holds_through_a_rename_and_a_restart_until_its_session_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new()).await;
+        let sessions = sessions.with_token_key(Some(KEY));
+        let started = sessions
+            .start(api::StartSession {
+                directory: dir.path().join("one"),
+                place: Some(api::Place::Workspace {
+                    workspace: "komrade/0.19/one".parse().unwrap(),
+                }),
+                name: Some(name("claude")),
+                prompt: None,
+                command: None,
+            })
+            .await
+            .unwrap();
+
+        let (token, address) = proven(&sessions, &started.id).await;
+        assert_eq!(address.as_deref(), Some("claude@komrade/0.19/one"));
+
+        let rename = api::RenameSession {
+            id: started.id.clone(),
+            name: name("login"),
+        };
+        sessions.rename(rename).await.unwrap();
+        let (again, address) = proven(&sessions, &started.id).await;
+        assert_eq!(again, token);
+        assert_eq!(address.as_deref(), Some("login@komrade/0.19/one"));
+
+        let restarted = Client::new(Sessions {
+            config: Config::default(),
+            registry: SessionFiles::open(dir.path().join("sessions")).unwrap(),
+            pty: MockPtyBackend::new(),
+            git: None,
+            told: None,
+        });
+        let restarted: Machine = MachineSessions::new(
+            Arc::new(restarted),
+            in_no_repository(),
+            MemoryCheckouts::default(),
+        );
+        let restarted = restarted.with_token_key(Some(KEY));
+        let address = address_proven(&restarted, token.clone(), &started.id).await;
+        assert_eq!(address.as_deref(), Some("login@komrade/0.19/one"));
+
+        sessions
+            .end(ending(started.id.clone(), None))
+            .await
+            .unwrap();
+        let ended = sessions.prove(token).await.unwrap_err();
+        assert_eq!(ended.reason, "this session ended");
+        assert_eq!(
+            sessions.take_token(started.id).await,
+            Err(api::TakeSessionTokenError::UnknownSession)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_in_no_workspace_proves_who_it_is_and_has_no_address() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new()).await;
+        let sessions = sessions.with_token_key(Some(KEY));
+
+        let (_, address) = proven(&sessions, &SessionId::from(SESSION)).await;
+
+        assert_eq!(address, None);
+    }
+
+    #[tokio::test]
+    async fn a_token_that_this_daemon_did_not_give_is_nobodys() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new()).await;
+        let sessions = sessions.with_token_key(Some(KEY));
+        let id = SessionId::from(SESSION);
+        let given = proven(&sessions, &id).await.0;
+        let with_another_key = TokenKey::from_bytes([8; TokenKey::LENGTH]).token_of(&id);
+        let changed = given.reveal().replacen(SESSION, "b1b2c3d4", 1);
+
+        for text in [with_another_key, changed, SESSION.to_owned()] {
+            let refused = sessions.prove(Token::new(text.clone()).unwrap()).await;
+            let reason = refused.unwrap_err().reason;
+            assert!(!reason.contains(&text), "the reason repeats the token");
+        }
+
+        let keyless = sessions.with_token_key(None);
+        assert!(keyless.prove(given).await.is_err());
+        assert!(matches!(
+            keyless.take_token(id).await,
+            Err(api::TakeSessionTokenError::NotGiven { .. })
+        ));
     }
 
     #[tokio::test]

@@ -13,6 +13,7 @@
 //! | [`FeatureServer`], [`Reply`], [`Publisher`] | What a feature gives to be mounted: how it carries out an operation, its live state, and its count of followers. |
 //! | [`SubjectServer`], [`SubjectPublisher`] | What a feature gives to have the streams of one kind of [subject](komrade_control_api::Subject) served: the live state of each subject, and the count of its followers. |
 //! | [`ByteSubjectServer`], [`Attached`], [`ByteOutput`], [`ByteInput`] | What a feature gives to have the bytes of one kind of [subject](komrade_control_api::ByteSubject) served, both ways: an attach for each follower. |
+//! | [`Proofs`] | What the daemon gives to have the token of a request checked: who asks, or why the token proves nothing. |
 //! | [`ControlServerConfiguration`], [`StreamBacklog`], [`RequestSizeLimit`], [`PingInterval`] | What the server is configured with. |
 //!
 //! # What the server does
@@ -25,6 +26,8 @@
 //! | `GET /api/<feature>/subjects/<kind>/bytes?<name>`, a WebSocket | The bytes of the subject that the query names, both ways, and why they ended. The follower says its view first. A query that is no name is refused in the same way. |
 //! | Any of them, for a feature or a kind of subject that is not mounted | `501` with a `RequestError::NotServed`, and no upgrade. |
 //!
+//! - **Who asks is checked before anything else.** A request with a token that does not hold is answered with `401` and
+//!   a `RequestError::NotProven`, and reaches no feature. A feature gets the actor with every operation.
 //! - **The snapshot comes first.** The server follows the feature's [`Publisher`] before it takes the snapshot,
 //!   so no change falls between the two, and drops every change that the snapshot holds already.
 //! - **A follower that falls behind gets a resync.** Its backlog is dropped, and the stream goes on from a new
@@ -75,6 +78,7 @@ mod error;
 mod feature;
 mod liveness;
 mod plane;
+mod proof;
 mod publisher;
 mod server;
 mod stream;
@@ -90,6 +94,7 @@ pub use error::{
 };
 pub use feature::{FeatureServer, Reply, SnapshotResult};
 pub use plane::ControlPlane;
+pub use proof::{NotProven, Proofs};
 pub use publisher::{Closing, Publisher, SubjectPublisher};
 pub use server::{ControlServer, ControlStreams};
 pub use subject::{SubjectServer, SubjectSnapshotResult};

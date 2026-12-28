@@ -13,11 +13,12 @@ use crate::contracts::{
     FromTerminal, ListTerminalsError, LiveTerminal, ReadTerminalError, RenameTerminalError,
     ResizeTerminalError, SendClientsError, SessionStore, SessionStoreError, SetSizingError, Show,
     ShowTerminalError, Sizing, StartTerminal, StartTerminalError, TerminalSize, Terminals,
-    TypeBytesError,
+    TokenKeyStore, TokenKeyStoreError, TypeBytesError,
 };
 use crate::place::Place;
 use crate::session::Session;
 use crate::terminal::TerminalName;
+use crate::token::TokenKey;
 
 /// A [`SessionStore`] that keeps its records in memory, for as long as it lives.
 #[derive(Debug, Default)]
@@ -41,6 +42,41 @@ impl MemorySessionStore {
         self.sessions
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// A [`TokenKeyStore`] that keeps its key in memory, for as long as it lives.
+#[derive(Debug, Default)]
+pub struct MemoryTokenKeyStore {
+    key: Mutex<Option<TokenKey>>,
+}
+
+impl MemoryTokenKeyStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn key(&self) -> MutexGuard<'_, Option<TokenKey>> {
+        self.key
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+impl TokenKeyStore for MemoryTokenKeyStore {
+    async fn load(&self) -> Result<Option<TokenKey>, TokenKeyStoreError> {
+        Ok(self.key().clone())
+    }
+
+    async fn save(&self, key: &TokenKey) -> Result<(), TokenKeyStoreError> {
+        let mut kept = self.key();
+        if kept.is_some() {
+            return Err(TokenKeyStoreError {
+                reason: "a key is kept already".to_owned(),
+            });
+        }
+        *kept = Some(key.clone());
+        Ok(())
     }
 }
 

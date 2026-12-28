@@ -1019,3 +1019,70 @@ fn a_session_that_does_not_run_and_whose_directory_cannot_be_reached_holds_up_no
     assert!(!is_refused(&ask(&mut down, end_all())));
     assert!(is_refused(&ask(&mut live, end_all())));
 }
+
+/// The address of the session `id`, as text.
+fn address_of(sessions: &Sessions, id: &str) -> Option<String> {
+    let mut records = sessions.records().iter();
+    let session = records.find(|it| it.id.as_str() == id).unwrap();
+    sessions.address_of(session).map(|it| it.to_string())
+}
+
+#[test]
+fn a_session_that_came_along_when_its_worktree_was_adopted_has_an_address_while_its_terminal_runs()
+{
+    let came_along = session(ID, "by-hand");
+    let mut sessions = sessions(&[came_along], &[("by-hand", WORKTREE)]);
+    assert_eq!(address_of(&sessions, ID), None, "it is in no workspace");
+
+    adopt(&mut sessions);
+
+    let address = address_of(&sessions, ID);
+    assert_eq!(address.as_deref(), Some("by-hand@komrade/fix-inbox"));
+}
+
+#[test]
+fn a_session_whose_terminal_has_a_name_that_no_address_can_hold_has_none_until_it_is_given_one() {
+    let mut named = session(ID, "Fix_Inbox");
+    let sessions_of = |record: &Session| {
+        let mut sessions = sessions(std::slice::from_ref(record), &[]);
+        adopt(&mut sessions);
+        address_of(&sessions, ID)
+    };
+    assert_eq!(sessions_of(&named), None);
+
+    named.name = Some(name("claude"));
+    let address = sessions_of(&named);
+    assert_eq!(address.as_deref(), Some("claude@komrade/fix-inbox"));
+}
+
+#[test]
+fn no_two_sessions_have_one_address() {
+    let mut given = session("other", "komrade/fix-inbox/by-hand");
+    given.name = Some(name("by-hand"));
+    let mut both = sessions(&[session(ID, "by-hand"), given], &[]);
+    adopt(&mut both);
+    assert_eq!(address_of(&both, ID), None);
+    let address = address_of(&both, "other");
+    assert_eq!(address.as_deref(), Some("by-hand@komrade/fix-inbox"));
+
+    // Nor is another one given the name of one that came along.
+    let mut second = session("other", "komrade/fix-inbox/claude");
+    second.name = Some(name("claude"));
+    let mut both = sessions(&[session(ID, "by-hand"), second], &[]);
+    adopt(&mut both);
+    let rename = Request::Rename {
+        id: "other".into(),
+        name: name("by-hand"),
+    };
+    let outputs = ask(&mut both, rename);
+    assert!(
+        matches!(
+            &outputs[..],
+            [Output::Answer {
+                answer: Answer::Renamed(Err(RenameSessionError::NameTaken { .. })),
+                ..
+            }]
+        ),
+        "{outputs:?}"
+    );
+}

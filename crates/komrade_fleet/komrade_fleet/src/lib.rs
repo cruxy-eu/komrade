@@ -25,12 +25,13 @@
 //! use komrade_fleet::{
 //!     Answer, ProjectDir, Fleet, Input, NamedRepositories, Output, Request, RequestId,
 //! };
-//! use komrade_kernel::{FactoryName, MachineName, ProjectName};
+//! use komrade_kernel::{FactoryName, KomradeName, MachineName, ProjectName};
 //!
 //! let laptop = MachineName::new("laptop").expect("a machine name");
+//! let tom = KomradeName::new("tom").expect("a name");
 //! let root = ProjectDir::new("/srv/projects").expect("a directory");
 //! let kp = ProjectDir::new("/git/kp").expect("a directory");
-//! let (mut fleet, _) = Fleet::founded(laptop, root);
+//! let (mut fleet, _) = Fleet::founded(laptop, tom, root);
 //!
 //! let acme = RequestId::new(1);
 //! fleet.handle(Input::Asked {

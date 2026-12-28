@@ -11,6 +11,11 @@
 //! gets an [attach](SessionsContext::attach) of its own, which is dropped with its stream, also while it waits. No
 //! follower of a terminal counts as one of the live state, and none makes the server look.
 //!
+//! # Who asks
+//!
+//! A request that shows the token of a session comes from that session. The server is the `Proofs` of the control plane,
+//! and its context gives the tokens and knows whose each is.
+//!
 //! # What it is told of the workspaces
 //!
 //! The sessions live in workspaces, which another feature owns. The daemon tells them through a [`SessionsHandle`]:
@@ -42,17 +47,20 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use komrade_control_api::{Revision, RunId, Snapshot};
-use komrade_control_server::{AttachError, FeatureServer, Publisher, Reply, SnapshotError};
+use komrade_control_api::{Actor, Revision, RunId, Snapshot, Token};
+use komrade_control_server::{
+    AttachError, FeatureServer, NotProven, Proofs, Publisher, Reply, SnapshotError,
+};
 use komrade_kernel::SessionId;
 use komrade_sessions_api::{
     AgentStartTaken, Caller, EndSession, EndSessionError, EndSessionWithWorktree, OpenTerminal,
     OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal,
     ReadTerminalError, RenameSession, RenameSessionError, ReportAgent, ReportAgentError, Reported,
-    Screen, Session, SessionList, SessionListChange, Sessions, SessionsOperation, StartSession,
-    StartSessionError, StartSessionInWorktree, StartSessionWithAgent, StartShell, StartShellError,
-    StartTerminal, StartTerminalError, StartedShell, StartedTerminal, TakeAgentStart,
-    TakeAgentStartError, Terminal, TerminalEnd, TerminalName, TerminalView, WorkspaceAddress,
+    Screen, Session, SessionList, SessionListChange, SessionToken, Sessions, SessionsOperation,
+    StartSession, StartSessionError, StartSessionInWorktree, StartSessionWithAgent, StartShell,
+    StartShellError, StartTerminal, StartTerminalError, StartedShell, StartedTerminal,
+    TakeAgentStart, TakeAgentStartError, TakeSessionToken, TakeSessionTokenError, Terminal,
+    TerminalEnd, TerminalName, TerminalView, WhoAmI, WorkspaceAddress,
 };
 use tokio::task::JoinHandle;
 
@@ -97,6 +105,9 @@ pub enum TerminalsSeen {
 
 /// Why a context that makes no worktree makes and removes none.
 const MAKES_NO_WORKTREE: &str = "no worktree is made for a session here";
+
+/// Why a context without tokens has none.
+const GIVES_NO_TOKENS: &str = "this daemon gives out no tokens";
 
 /// The sessions of a machine, as the feature reaches them.
 pub trait SessionsContext: Send + Sync + 'static {
@@ -267,6 +278,32 @@ pub trait SessionsContext: Send + Sync + 'static {
         std::future::ready(Err(TakeAgentStartError::NothingAsked))
     }
 
+    /// What the session `id` proves with that a request comes from it. A context whose sessions run nowhere has none to
+    /// give.
+    ///
+    /// # Errors
+    ///
+    /// The case of [`TakeSessionTokenError`] that kept it from having one.
+    fn take_token(
+        &self,
+        _id: SessionId,
+    ) -> impl Future<Output = Result<SessionToken, TakeSessionTokenError>> + Send {
+        std::future::ready(Err(TakeSessionTokenError::NotGiven {
+            reason: GIVES_NO_TOKENS.to_owned(),
+        }))
+    }
+
+    /// The session that shows `token`, as it is now.
+    ///
+    /// # Errors
+    ///
+    /// [`NotProven`] when this context did not give it, when its session ended, and when either is not known.
+    fn prove(&self, _token: Token) -> impl Future<Output = Result<Actor, NotProven>> + Send {
+        std::future::ready(Err(NotProven {
+            reason: GIVES_NO_TOKENS.to_owned(),
+        }))
+    }
+
     /// Attaches one follower to the terminal of the session `id`, which looks at it as `view` says. It is not started when
     /// it does not run.
     ///
@@ -418,6 +455,22 @@ impl<C: SessionsContext, T> SessionsServer<C, T> {
     pub fn handle(&self) -> SessionsHandle {
         SessionsHandle::over(Arc::clone(&self.shared))
     }
+
+    /// Ends the session `id` for the host itself: no actor asks for it, and no terminal client is in it that would have
+    /// to go elsewhere first.
+    ///
+    /// # Errors
+    ///
+    /// The case of [`EndSessionError`] that kept it from being ended.
+    pub async fn end_session(&self, id: SessionId) -> Result<Session, EndSessionError> {
+        let ended = self
+            .shared
+            .context
+            .end(EndSession { id, caller: None })
+            .await;
+        self.shared.changed().await;
+        ended
+    }
 }
 
 impl<C: SessionsContext> Shared<C> {
@@ -465,10 +518,17 @@ impl<C: SessionsContext> Shared<C> {
     }
 }
 
+/// Who shows a token, for the control plane: the sessions are the ones who have them.
+impl<C: SessionsContext, T: Ticks> Proofs for SessionsServer<C, T> {
+    async fn prove(&self, token: Token) -> Result<Actor, NotProven> {
+        self.shared.context.prove(token).await
+    }
+}
+
 impl<C: SessionsContext, T: Ticks> FeatureServer for SessionsServer<C, T> {
     type Feature = Sessions;
 
-    async fn carry_out(&self, operation: SessionsOperation) -> Reply {
+    async fn carry_out(&self, actor: Actor, operation: SessionsOperation) -> Reply {
         let context = &self.shared.context;
         let reply = match operation {
             SessionsOperation::StartSession(start) => {
@@ -507,6 +567,11 @@ impl<C: SessionsContext, T: Ticks> FeatureServer for SessionsServer<C, T> {
             SessionsOperation::TakeAgentStart(take) => {
                 return Reply::of::<TakeAgentStart>(context.take_agent_start(take).await);
             }
+            // Neither changes a session.
+            SessionsOperation::TakeSessionToken(TakeSessionToken { session }) => {
+                return Reply::of::<TakeSessionToken>(context.take_token(session).await);
+            }
+            SessionsOperation::WhoAmI(WhoAmI {}) => return Reply::of::<WhoAmI>(Ok(actor)),
             // An agent reports after each tool that it calls, and mostly that it still works.
             SessionsOperation::ReportAgent(report) => {
                 let reported = context.report_agent(report).await;

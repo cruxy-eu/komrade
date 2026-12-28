@@ -1,5 +1,6 @@
 //! What every [`SessionStore`] does, as one check: the store in memory, the one in the archive and the files of
-//! before it pass it, so a test over memory says something about a machine.
+//! before it pass it, so a test over memory says something about a machine. [`check_token_key`] is the same for every
+//! [`TokenKeyStore`](komrade_session::TokenKeyStore).
 //!
 //! ```ignore
 //! komrade_session_conformance::check::<MyStoreUnderTest>().await;
@@ -7,6 +8,10 @@
 
 use chrono::DateTime;
 use komrade_session::{Place, Session, SessionName, SessionStore, TerminalName};
+
+mod token_key;
+
+pub use token_key::{TokenKeyStoreUnderTest, check_token_key};
 
 /// A store to check, made empty for each part of the check.
 pub trait StoreUnderTest {
@@ -180,7 +185,7 @@ async fn removing_a_session_that_is_not_kept_changes_nothing<T: StoreUnderTest>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use komrade_session::MemorySessionStore;
+    use komrade_session::{MemorySessionStore, MemoryTokenKeyStore};
 
     struct Memory(MemorySessionStore);
 
@@ -199,5 +204,24 @@ mod tests {
     #[tokio::test]
     async fn the_store_in_memory_keeps_the_contract() {
         check::<Memory>().await;
+    }
+
+    struct KeyInMemory(MemoryTokenKeyStore);
+
+    impl TokenKeyStoreUnderTest for KeyInMemory {
+        type Store = MemoryTokenKeyStore;
+
+        async fn new() -> Self {
+            Self(MemoryTokenKeyStore::new())
+        }
+
+        fn store(&self) -> &MemoryTokenKeyStore {
+            &self.0
+        }
+    }
+
+    #[tokio::test]
+    async fn the_key_in_memory_keeps_the_contract() {
+        check_token_key::<KeyInMemory>().await;
     }
 }

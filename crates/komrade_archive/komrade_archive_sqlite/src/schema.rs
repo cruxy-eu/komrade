@@ -37,6 +37,10 @@ pub(crate) const STEPS: &[Step] = &[
         version: 4,
         statements: &[WORKSPACE_LAYOUTS],
     },
+    Step {
+        version: 5,
+        statements: &[SESSIONS_TOKEN_KEY],
+    },
 ];
 
 /// The version that has the sessions. The step to it also takes over those that were kept in files before, in the same
@@ -104,6 +108,12 @@ const POLLING: &str = "CREATE TABLE polling (
 const WORKSPACE_LAYOUTS: &str = "CREATE TABLE workspace_layouts (
     address TEXT PRIMARY KEY,
     root TEXT NOT NULL
+)";
+
+/// The key that signs the tokens of the sessions, in one row.
+const SESSIONS_TOKEN_KEY: &str = "CREATE TABLE sessions_token_key (
+    id INTEGER PRIMARY KEY,
+    key BLOB NOT NULL
 )";
 
 #[cfg(test)]

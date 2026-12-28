@@ -84,6 +84,8 @@ A session lives in one of three places, and its place never changes, but for one
 - **A session that comes along when a worktree is adopted keeps the name of its running tmux session until its terminal is started again.**
   Tom decided it on 2026-12-22.
   Its tmux session is then named after its place, and it takes its name by the rule for every session: the one I gave it, else that of the agent CLI it runs, else `terminal`, with a number when it is taken.
+  Until then its name is what that tmux session is called, and so is its address, `fix-inbox@komrade/fix-inbox`, so its agent has mail and speaks as itself from the moment of the adoption.
+  A name that no address can hold, such as `Fix_Inbox` or `1234`, or that another session of the workspace was given, gives none until the session is renamed or its terminal is started again.
   No record says yet which agent CLI a session runs, so today `fix-inbox` becomes `komrade/fix-inbox/terminal`, and a second session of that workspace becomes `komrade/fix-inbox/terminal-2`.
 - **A session of a workspace is listed under it**, in HQ, in the picker and in the CLI.
 - **A home session is the Komrade's own.**
@@ -324,6 +326,7 @@ Its crates are `komrade_sessions_api`, `komrade_sessions_server` and `komrade_se
 | Showing my shell in a directory, with no session, or starting it shown to nobody | `open-terminal`, `start-shell` | Yes. |
 | Starting a session in a place and a directory, with an agent or with none | `start-session-with-agent`, `start-session` | Yes. |
 | Handing the command that becomes the agent of a new session what it starts with, once | `take-agent-start`, from `komrade agent` | Yes. |
+| What a session proves with that it asks, and who asks | `take-session-token`, `who-am-i` | Yes. |
 | Ending one, renaming one | `end-session`, `rename-session` | Yes. |
 | Forgetting the sessions whose directory is gone, of those I saw | `prune-sessions` | Yes. |
 | Starting an agent in a session | `start-agent` | Not yet. |
@@ -454,6 +457,21 @@ Invariants:
 - Its place never changes, but from none to a workspace, when its worktree is adopted.
 - A workspace has one main session at most.
 - A free session has no address.
+
+### The key of the tokens
+
+| | |
+|---|---|
+| **Root** | `TokenKey`, in `komrade_session`: a root of its own, and no part of a `Session`. |
+| **Identifier** | None: a machine has one. |
+| **Entities** | None. |
+| **Value objects** | Its 32 random bytes. |
+| **Store** | `TokenKeyStore`, a contract of `komrade_session`: load the key, or none, and save the first one. The [archive](reviewing.md#the-archive) of the daemon fills it. |
+
+Invariants:
+
+- It is made once, on the first start of the daemon, and is never replaced or removed: every [token](../architecture/agents.md#who-asks) that is out would stop to hold.
+- One that cannot be read is an error, and never none.
 
 ### What is found and not kept
 

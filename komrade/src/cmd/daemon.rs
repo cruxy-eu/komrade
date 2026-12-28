@@ -154,6 +154,13 @@ fn hostname() -> String {
     }
 }
 
+/// The login name of the user whose daemon this is, as every login and service manager says it.
+fn login() -> Option<String> {
+    ["USER", "LOGNAME"]
+        .iter()
+        .find_map(|name| std::env::var(name).ok().filter(|login| !login.is_empty()))
+}
+
 pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     komrade_daemon::raise_open_files();
     let dirs = KomradeDirs::from_env().or_raise(|| CmdError::failed("No home directory"))?;
@@ -225,6 +232,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         tokio::spawn(reconciler.run());
     }
 
+    let token_key = komrade_daemon::token_key(archive.token_key()).await;
     let sessions = archive.sessions().clone();
     let recorded_sessions = sessions.ids().await;
     let fleet = FleetParts::new(
@@ -232,6 +240,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         MeshPairing::new(mesh.clone()),
         ops.health(),
         &hostname(),
+        login().as_deref(),
         &daemon_config,
         &dirs,
     )
@@ -257,7 +266,8 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     .with_machine_sessions(
         ops.sessions(client_in(sessions), GitCheckouts)
             .with_agents(AgentFiles::new(dirs.agent_files()))
-            .starting_agents_with(&this_komrade),
+            .starting_agents_with(&this_komrade)
+            .with_token_key(token_key),
     )
     .or_raise(|| CmdError::failed("Failed to mount the sessions"))?
     .with_session_events(session_events, bus.clone());

@@ -11,6 +11,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use tokio::sync::mpsc;
 
 mod run;
+pub use run::KeptSession;
 
 pub use komrade_session::{Caller, Lobby};
 
@@ -343,6 +344,15 @@ impl<C: Context> Client<C> {
         &self,
     ) -> std::result::Result<komrade_session::Sessions, komrade_session::SessionStoreError> {
         handed::sessions_now(&self.context, self.places()).await
+    }
+
+    /// The session `id` as it is kept, with its address when it is in a workspace, or `None` when no such session is.
+    /// Neither tmux nor the disk of another session is asked, so nobody waits for one.
+    pub async fn session_kept(
+        &self,
+        id: &komrade_session::SessionId,
+    ) -> std::result::Result<Option<KeptSession>, komrade_session::SessionStoreError> {
+        handed::session_kept(&self.context, self.places(), id).await
     }
 
     /// Start a session in a directory that is there, with my shell in it. No worktree is made, and nothing shows it.

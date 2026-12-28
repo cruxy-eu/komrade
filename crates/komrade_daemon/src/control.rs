@@ -279,7 +279,7 @@ impl Control {
     }
 
     /// The same control plane, which also mounts the sessions over `sessions`, with the terminal of each, and tells
-    /// them of the workspaces.
+    /// them of the workspaces. They say who shows a token, whichever feature is asked.
     ///
     /// What they say happened goes on the bus [apart from this](Self::with_session_events).
     ///
@@ -297,6 +297,7 @@ impl Control {
         let handle = sessions.handle();
         let served = Box::new(sessions.clone());
         self.plane.mount(sessions.clone()).or_raise(not_mounted)?;
+        self.plane.prove_with(sessions.clone());
         self.plane
             .mount_byte_subject(sessions)
             .or_raise(not_mounted)?;
@@ -1084,6 +1085,10 @@ pub(crate) mod tests {
         fn this_machine(&self) -> komrade_kernel::MachineName {
             komrade_kernel::MachineName::new("laptop").unwrap()
         }
+
+        fn me(&self) -> komrade_kernel::KomradeName {
+            komrade_kernel::KomradeName::new("tom").unwrap()
+        }
     }
 
     /// The stores of the workspaces in memory. Whoever holds `removal` holds up the removal of a workspace, and
@@ -1468,11 +1473,16 @@ pub(crate) mod tests {
         fn this_machine(&self) -> komrade_kernel::MachineName {
             self.1.this_machine()
         }
+
+        fn me(&self) -> komrade_kernel::KomradeName {
+            self.1.me()
+        }
     }
 
     /// The project `widgets` in `dir`, with a clone and a worktree that a session was started for before, which is
     /// alive in the terminal `by-hand`. I started the terminal `Mine` in that worktree myself.
     struct WithSessions {
+        socket: PathBuf,
         root: PathBuf,
         machine: Arc<komrade_machine::Client<crate::sessions::tests::Sessions>>,
         fleet: komrade_fleet_client::FleetClient,
@@ -1553,7 +1563,8 @@ pub(crate) mod tests {
                 Arc::clone(&machine),
                 crate::sessions::tests::in_no_repository(),
                 made,
-            );
+            )
+            .with_token_key(Some(komrade_session::TokenKey::from_bytes([7; 32])));
             let bus = MemoryBus::default();
             let review = Memory::with_the_worktree(forges, MemoryStores::new());
             let control =
@@ -1573,7 +1584,8 @@ pub(crate) mod tests {
             let socket = dir.path().join("daemon.sock");
             let listener = UnixListener::bind(&socket).unwrap();
             tokio::spawn(async move { axum::serve(listener, router).await });
-            let client = ControlClient::new(ControlClientConfiguration::new(socket)).unwrap();
+            let client =
+                ControlClient::new(ControlClientConfiguration::new(socket.clone())).unwrap();
             let fleet = komrade_fleet_client::FleetClient::new(client.clone());
             declare_acme(&fleet).await;
             fleet
@@ -1590,6 +1602,7 @@ pub(crate) mod tests {
                 .unwrap()
                 .unwrap();
             let served = Self {
+                socket,
                 root,
                 machine,
                 fleet,
@@ -1693,6 +1706,57 @@ pub(crate) mod tests {
         );
         assert_eq!(served.alive(), ["Mine"]);
         assert!(served.kept_once(|_| true).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_session_shows_its_token_on_the_socket_and_a_changed_one_reaches_no_feature() {
+        use komrade_control_client::{SendError, StreamError, SubjectStreamError};
+        use komrade_sessions_client::{Actor, SessionsClient, Token};
+
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+        let adopted = served.adopt_by_hand().await;
+        let showing = |token: Token| {
+            let configuration = ControlClientConfiguration {
+                token: Some(token),
+                ..ControlClientConfiguration::new(served.socket.clone())
+            };
+            ControlClient::new(configuration).unwrap()
+        };
+
+        let id = komrade_session::SessionId::from("a1b2c3d4");
+        let taken = served.sessions.take_session_token(id.clone()).await;
+        let taken = taken.unwrap().unwrap();
+        let mine = served.sessions.who_am_i().await.unwrap().unwrap();
+        let client = SessionsClient::new(showing(taken.token.clone()));
+        let its = client.who_am_i().await.unwrap().unwrap();
+
+        assert_eq!(mine, Actor::Me);
+        let Actor::Session { id: of, address } = its else {
+            panic!("the token proves a session, and not {its:?}")
+        };
+        assert_eq!(of, id);
+        assert_eq!(address, taken.address);
+        let expected = komrade_kernel::SessionAddress {
+            session: "by-hand".parse().unwrap(),
+            workspace: adopted,
+        };
+        assert_eq!(address, Some(expected));
+
+        let changed = Token::new(format!("{}0", taken.token.reveal())).unwrap();
+        let client = showing(changed);
+        let sessions = SessionsClient::new(client.clone());
+        let workspaces = komrade_workspaces_client::WorkspacesClient::new(client);
+        let asked = sessions.who_am_i().await.unwrap_err();
+        assert!(matches!(&*asked, SendError::NotProven { .. }), "{asked:?}");
+        let followed = workspaces.follow().await.map(|_| ()).unwrap_err();
+        assert_eq!(followed, StreamError::NotProven);
+        let view = komrade_sessions_client::TerminalView {
+            size: komrade_sessions_client::TerminalSize::new(80, 24).unwrap(),
+            sizing: komrade_sessions_client::Sizing::GivesWay,
+        };
+        let attached = sessions.follow_terminal(id, view).await.map(|_| ());
+        assert_eq!(*attached.unwrap_err(), SubjectStreamError::NotProven);
     }
 
     #[tokio::test]

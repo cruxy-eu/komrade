@@ -216,8 +216,68 @@ mod operations {
     }
 }
 
+mod who_asks {
+    use komrade_control_api::{Actor, Token};
+
+    use super::*;
+
+    #[test]
+    fn an_actor_names_its_kind() {
+        let session = |address: Option<&str>| Actor::Session {
+            id: "a1b2c3d4".into(),
+            address: address.map(|address| address.parse().expect("an address")),
+        };
+        for (actor, form) in [
+            (Actor::Me, json!({ "actor": "me" })),
+            (
+                session(Some("claude@komrade/fix-inbox")),
+                json!({ "actor": "session", "id": "a1b2c3d4", "address": "claude@komrade/fix-inbox" }),
+            ),
+            (
+                session(None),
+                json!({ "actor": "session", "id": "a1b2c3d4" }),
+            ),
+        ] {
+            assert_eq!(serde_json::to_value(&actor).expect("a form"), form);
+            assert_eq!(serde_json::from_value::<Actor>(form).expect("read"), actor);
+        }
+        for of_none in ["tom", "komrade/fix-inbox"] {
+            let form = json!({ "actor": "session", "id": "a1b2c3d4", "address": of_none });
+            assert!(serde_json::from_value::<Actor>(form).is_err(), "{of_none}");
+        }
+    }
+
+    #[test]
+    fn a_token_travels_and_is_shown_to_nobody() {
+        let token = Token::new("a1b2c3d4.5f0c").expect("a token");
+
+        assert_eq!(
+            serde_json::to_value(&token).expect("a form"),
+            json!("a1b2c3d4.5f0c")
+        );
+        assert_eq!(format!("{token:?}"), "Token(..)");
+        for none in ["", "two words", "a\nb", "é"] {
+            assert!(Token::new(none).is_err(), "{none:?}");
+        }
+    }
+}
+
 mod request_errors {
     use super::*;
+
+    #[test]
+    fn a_proof_that_does_not_hold_is_told_with_why() {
+        let error = RequestError::NotProven {
+            reason: "this session ended".to_owned(),
+        };
+
+        let form = json!({ "error": "not-proven", "reason": "this session ended" });
+        assert_eq!(serde_json::to_value(&error).expect("a form"), form);
+        assert_eq!(
+            serde_json::from_value::<RequestError>(form).expect("a request error"),
+            error
+        );
+    }
 
     #[test]
     fn a_feature_that_is_not_running_is_unavailable() {

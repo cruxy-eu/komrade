@@ -959,6 +959,7 @@ mod tests {
             refuse(&mut picker);
             picker.handle(Input::Fleet(snapshot(Directory {
                 this_machine: "laptop".parse().unwrap(),
+                me: "tom".parse().unwrap(),
                 machines: Vec::new(),
                 factories: Vec::new(),
                 projects: Vec::new(),

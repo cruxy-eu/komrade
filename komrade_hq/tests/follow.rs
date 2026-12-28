@@ -10,7 +10,7 @@ use std::time::Duration;
 use chrono::TimeZone;
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
-use komrade_control_api::{Feature, Revision, RunId, Snapshot, StreamMessage};
+use komrade_control_api::{Actor, Feature, Revision, RunId, Snapshot, StreamMessage};
 use komrade_control_server::{
     AttachError, ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, Output,
     Publisher, Reply, SnapshotResult, SubjectPublisher, SubjectServer, SubjectSnapshotError,
@@ -1263,7 +1263,7 @@ struct Refusing {
 impl FeatureServer for Refusing {
     type Feature = Workspaces;
 
-    async fn carry_out(&self, operation: WorkspacesOperation) -> Reply {
+    async fn carry_out(&self, _: Actor, operation: WorkspacesOperation) -> Reply {
         match operation {
             WorkspacesOperation::AdoptWorktree(adopt) => {
                 let _ = self.asked.send(adopt);
@@ -1448,7 +1448,7 @@ struct OneProject(Publisher<DirectoryChange>);
 impl FeatureServer for OneProject {
     type Feature = Fleet;
 
-    async fn carry_out(&self, operation: <Fleet as Feature>::Operation) -> Reply {
+    async fn carry_out(&self, _: Actor, operation: <Fleet as Feature>::Operation) -> Reply {
         panic!("the app changes no project: {operation:?}");
     }
 
@@ -1469,6 +1469,7 @@ impl FeatureServer for OneProject {
         };
         Ok(first_snapshot(Directory {
             this_machine: "here".parse().unwrap(),
+            me: "tom".parse().unwrap(),
             machines: Vec::new(),
             factories: vec![factory("acme"), factory("workshop")],
             projects: vec![project],
@@ -1496,7 +1497,7 @@ struct Making {
 impl FeatureServer for Making {
     type Feature = Workspaces;
 
-    async fn carry_out(&self, operation: WorkspacesOperation) -> Reply {
+    async fn carry_out(&self, _: Actor, operation: WorkspacesOperation) -> Reply {
         match operation {
             WorkspacesOperation::ListBranches(list) => {
                 let was_asked = &self.was_asked;
@@ -1659,7 +1660,7 @@ impl Keeping {
 impl FeatureServer for Keeping {
     type Feature = Workspaces;
 
-    async fn carry_out(&self, operation: WorkspacesOperation) -> Reply {
+    async fn carry_out(&self, _: Actor, operation: WorkspacesOperation) -> Reply {
         let WorkspacesOperation::CloseTab(close) = operation else {
             panic!("the app only closes a tab: {operation:?}");
         };

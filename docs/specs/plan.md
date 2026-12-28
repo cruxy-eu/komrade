@@ -759,7 +759,7 @@ Depends on: A5, on [H4](#h4-the-dialog) and [A7](#a7-the-terminal-in-hq) for its
 Delivers:
 
 - `komrade_walkie_talkie`, its `_api`, `_server`, `_client` and `_conformance`: messages, mailboxes, safehouses and read state, kept in the archive.
-- [`komrade mail`](cli.md#the-walkie-talkie): send, ask, reply, check, list.
+- [`komrade radio`](cli.md#the-walkie-talkie): send, ask, reply, check, list.
 - The part of komrade's skill that teaches an agent its mail, and how to [add a repository](domains/workspaces.md#adding-a-repository) to its workspace.
 
 Depends on: A5.
@@ -802,7 +802,10 @@ Depends on: A5.
 
 Delivers:
 
-- Every request of the control plane says [who asks](architecture/control-plane.md#who-asks): me, a session, a Komrade or a machine, and a feature receives it with every operation.
+- A Komrade and a machine as [who asks](architecture/control-plane.md#who-asks), next to me and a session, and the actor of a stream handed to its feature.
+  Me and a session are built, ahead of this step for the mail of [phase B](#phase-b-status-and-the-walkie-talkie): a feature receives the actor with every operation, and a session proves itself with its token.
+- Every command of the CLI that an agent runs, and its hooks, prove their session with its token, and each feature decides by the actor what it may do.
+  `komrade whoami` does so already.
 - An entry of the journal has its actor from it.
 
 Depends on: C1 and B1.
