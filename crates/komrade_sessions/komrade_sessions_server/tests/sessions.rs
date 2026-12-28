@@ -11,7 +11,7 @@ use komrade_control_client::{ControlClient, ControlClientConfiguration, SendErro
 use komrade_control_server::{
     AttachError, ControlPlane, ControlServer, ControlServerConfiguration, Output,
 };
-use komrade_kernel::WorkspaceAddress;
+use komrade_kernel::{SessionAddress, WorkspaceAddress};
 use komrade_sessions_client::{
     Agent, AgentCli, AgentEvent, AgentState, Caller, ClientName, EndSession, EndSessionError,
     Lobby, OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError,
@@ -233,6 +233,10 @@ impl SessionsContext for Told {
         let (columns, rows) = (view.size.columns(), view.size.rows());
         terminal.tell(format!("attach {columns}x{rows} {:?}", view.sizing));
         Ok(terminal)
+    }
+
+    async fn addresses(&self) -> Result<BTreeSet<SessionAddress>, ListSessionsError> {
+        Ok(BTreeSet::new())
     }
 
     async fn list(&self) -> Result<SessionsSeen, ListSessionsError> {

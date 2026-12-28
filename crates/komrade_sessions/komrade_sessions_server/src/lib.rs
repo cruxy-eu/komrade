@@ -51,7 +51,7 @@ use komrade_control_api::{Actor, Revision, RunId, Snapshot, Token};
 use komrade_control_server::{
     AttachError, FeatureServer, MayFollow, NotProven, Proofs, Publisher, Reply, SnapshotError,
 };
-use komrade_kernel::SessionId;
+use komrade_kernel::{SessionAddress, SessionId};
 use komrade_sessions_api::{
     AgentStartTaken, Caller, EndSession, EndSessionError, EndSessionWithWorktree, OpenTerminal,
     OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal,
@@ -116,6 +116,15 @@ pub trait SessionsContext: Send + Sync + 'static {
 
     /// The sessions as they are now.
     fn list(&self) -> impl Future<Output = Result<SessionsSeen, ListSessionsError>> + Send;
+
+    /// The address of each session that has one, by what is kept of the sessions: whether a terminal runs is not asked.
+    ///
+    /// # Errors
+    ///
+    /// [`ListSessionsError`] when the sessions that are kept cannot be read.
+    fn addresses(
+        &self,
+    ) -> impl Future<Output = Result<BTreeSet<SessionAddress>, ListSessionsError>> + Send;
 
     /// Starts a session in a directory that is there. Nothing shows it.
     ///
@@ -520,6 +529,15 @@ impl<C: SessionsContext, T> SessionsServer<C, T> {
     /// runs on, which ends once every clone of the handle is gone.
     pub fn handle(&self) -> SessionsHandle {
         SessionsHandle::over(Arc::clone(&self.shared))
+    }
+
+    /// The address of each session that has one, for the host itself.
+    ///
+    /// # Errors
+    ///
+    /// [`ListSessionsError`] when the sessions that are kept cannot be read.
+    pub async fn addresses(&self) -> Result<BTreeSet<SessionAddress>, ListSessionsError> {
+        self.shared.context.addresses().await
     }
 
     /// Ends the session `id` for the host itself: no actor asks for it, and no terminal client is in it that would have

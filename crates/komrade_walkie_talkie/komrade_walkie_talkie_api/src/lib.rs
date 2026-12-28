@@ -1,0 +1,43 @@
+//! What the Walkie Talkie says over the control plane, as types of its own.
+//!
+//! The feature `walkie-talkie` sends and hands over mail between the addresses of a daemon. Whoever asks is the sender
+//! or the reader: no operation has a field that says who it is. Its live state is my own mailbox, which no session may
+//! follow.
+//!
+//! | Type | Is |
+//! |---|---|
+//! | [`WalkieTalkie`] | The feature, as the types that travel for it. |
+//! | [`Send`] | Sends a message, answered with [`Sent`]. |
+//! | [`Check`] | Hands over the unread mail of whoever asks, answered with [`Checked`]. |
+//! | [`ListSafehouses`] | Lists the safehouses of an address, answered with [`ListedSafehouses`]. |
+//! | [`Read`] | Reads one safehouse, answered with [`ReadSafehouse`]. |
+//! | [`MyMail`], [`MyMailChange`] | The live state, and what one part of it is now. |
+//! | [`MailText`] | What somebody wrote, whose `Debug` never says it. |
+
+mod mine;
+mod operation;
+mod text;
+
+use komrade_control_api::Feature;
+/// The names that mail speaks of, which its types carry.
+pub use komrade_kernel::{Address, MessageId, SafehouseId, SessionAddress, WorkspaceAddress};
+pub use mine::{MyMail, MyMailChange, Waiting};
+pub use operation::{
+    Check, CheckError, Checked, Cut, Ended, Field, Kind, ListError, ListSafehouses,
+    ListedSafehouse, ListedSafehouses, Message, NotMarked, Only, Reaches, Read, ReadError,
+    ReadSafehouse, Send, SendError, SendKind, Sent, Then, WalkieTalkieOperation, Writer,
+};
+pub use text::{MailReference, MailReferenceError, MailText};
+
+pub type Timestamp = chrono::DateTime<chrono::Utc>;
+
+/// Mail, as a feature of the control plane: `/api/walkie-talkie/operations` and `/api/walkie-talkie/stream`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WalkieTalkie;
+
+impl Feature for WalkieTalkie {
+    const NAME: &'static str = "walkie-talkie";
+    type Operation = WalkieTalkieOperation;
+    type State = MyMail;
+    type Change = MyMailChange;
+}

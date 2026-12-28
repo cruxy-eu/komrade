@@ -21,7 +21,7 @@ fn visible_width(s: &str) -> usize {
 /// Simple table formatter with aligned columns
 pub struct Table {
     pub(super) headers: Vec<String>,
-    pub(super) rows: Vec<Vec<String>>,
+    pub(crate) rows: Vec<Vec<String>>,
 }
 
 impl Table {
@@ -88,7 +88,8 @@ impl Table {
                     format!("{}{}", cell, " ".repeat(padding))
                 })
                 .collect();
-            println!("{}", formatted.join("  "));
+            // Spaces up to the widest cell could go on past the edge of a terminal.
+            println!("{}", formatted.join("  ").trim_end());
         }
     }
 }

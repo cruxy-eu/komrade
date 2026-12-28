@@ -1,7 +1,7 @@
 //! The sessions of `komrade-dev`, which run nowhere: they are listed, opening one shows nothing, and the terminal of
 //! each is made up.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use komrade_control_api::{Actor, Token};
@@ -186,6 +186,10 @@ impl SessionsContext for DevSessions {
             sessions: self.seeded.clone(),
             terminals: TerminalsSeen::Listed(vec![self.by_hand.clone()]),
         })
+    }
+
+    async fn addresses(&self) -> Result<BTreeSet<SessionAddress>, ListSessionsError> {
+        Ok(self.seeded.iter().filter_map(address_of).collect())
     }
 
     async fn start(&self, _: StartSession) -> Result<Session, StartSessionError> {

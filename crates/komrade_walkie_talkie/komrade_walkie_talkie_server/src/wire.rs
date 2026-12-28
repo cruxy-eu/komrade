@@ -1,0 +1,335 @@
+//! Mail as the wire has it, and what the wire asks as requests of the mail.
+
+use komrade_control_api::Actor;
+use komrade_control_server::Reply;
+use komrade_walkie_talkie as mail;
+use komrade_walkie_talkie_api as wire;
+use mail::{Answer, FindAddressError, Request};
+use wire::{MailReference, MailText, WalkieTalkieOperation};
+
+/// Who asks, as the control plane proved it.
+pub(crate) fn actor(actor: Actor) -> mail::Actor {
+    match actor {
+        Actor::Me => mail::Actor::Me,
+        Actor::Session { id, address } => mail::Actor::Session { id, address },
+    }
+}
+
+/// The request that `operation` is, or the reply that refuses it because it can be none.
+pub(crate) fn asked(operation: WalkieTalkieOperation) -> Result<Request, Reply> {
+    match operation {
+        WalkieTalkieOperation::Send(send) => message(send)
+            .map(|message| Request::Send(Box::new(message)))
+            .map_err(|refused| Reply::of::<wire::Send>(Err(refused))),
+        WalkieTalkieOperation::Check(check) => {
+            let request = mail::RequestId::new(&check.request).map_err(|error| {
+                Reply::of::<wire::Check>(Err(wire::CheckError::NotValid {
+                    reason: error.to_string(),
+                }))
+            })?;
+            Ok(Request::Check(mail::CheckMail {
+                request,
+                then: match check.then {
+                    wire::Then::MarkRead => mail::Then::MarkRead,
+                    wire::Then::LeaveUnread => mail::Then::LeaveUnread,
+                },
+                characters: check.characters,
+            }))
+        }
+        WalkieTalkieOperation::Safehouses(list) => Ok(Request::List(mail::ListSafehouses {
+            of: match list.of {
+                None => mail::Whose::Own,
+                Some(address) => mail::Whose::Of {
+                    address,
+                    near: list.near,
+                },
+            },
+            only: list.only.into_iter().map(only).collect(),
+            most: list.most,
+        })),
+        WalkieTalkieOperation::Read(read) => Ok(Request::Read(match read.of {
+            MailReference::Safehouse(id) => mail::Reference::Safehouse(id),
+            MailReference::Message(id) => mail::Reference::Message(id),
+            MailReference::Number(number) => mail::Reference::Number(number),
+        })),
+    }
+}
+
+fn only(only: wire::Only) -> mail::Only {
+    match only {
+        wire::Only::Unread => mail::Only::Unread,
+        wire::Only::WaitsForMe => mail::Only::Waiting,
+    }
+}
+
+fn message(send: wire::Send) -> Result<mail::SendMessage, wire::SendError> {
+    let options = match send.options.as_slice() {
+        [] => None,
+        options => {
+            let options: Vec<_> = options.iter().map(MailText::as_str).collect();
+            let options = mail::Options::new(&options);
+            Some(options.map_err(not_valid(wire::Field::Options))?)
+        }
+    };
+    let says = match (send.kind, options) {
+        (wire::SendKind::Question, options) => mail::Says::Question { options },
+        (_, Some(_)) => {
+            return Err(not_valid(wire::Field::Options)(
+                "a question alone gives answers to choose from",
+            ));
+        }
+        (wire::SendKind::Note, None) => mail::Says::Note,
+        (wire::SendKind::Escalation, None) => mail::Says::Escalation,
+    };
+    Ok(mail::SendMessage {
+        request: mail::RequestId::new(&send.request).map_err(not_valid(wire::Field::Request))?,
+        to: send.to,
+        near: send.near,
+        says,
+        subject: mail::Subject::new(send.subject.as_str())
+            .map_err(not_valid(wire::Field::Subject))?,
+        body: mail::Body::new(send.body.as_str()).map_err(not_valid(wire::Field::Body))?,
+        within: send.r#in,
+    })
+}
+
+fn not_valid<E: ToString>(field: wire::Field) -> impl FnOnce(E) -> wire::SendError {
+    move |reason| wire::SendError::NotValid {
+        field,
+        reason: reason.to_string(),
+    }
+}
+
+/// The reply that `answer` is, in the words of its operation. None for my own mail, which is no operation.
+pub(crate) fn answered(answer: Answer) -> Option<Reply> {
+    Some(match answer {
+        Answer::Sent(sent) => Reply::of::<wire::Send>(sent.map(sent_to).map_err(send_error)),
+        Answer::Checked(checked) => {
+            Reply::of::<wire::Check>(checked.map(checked_to).map_err(check_error))
+        }
+        Answer::Listed(listed) => {
+            Reply::of::<wire::ListSafehouses>(listed.map(listed_to).map_err(list_error))
+        }
+        Answer::Read(read) => Reply::of::<wire::Read>(read.map(read_to).map_err(read_error)),
+        Answer::Mine(_) => return None,
+    })
+}
+
+fn sent_to(sent: mail::Sent) -> wire::Sent {
+    wire::Sent {
+        id: sent.id,
+        safehouse: sent.safehouse,
+        to: sent.to,
+        reaches: match sent.reaches {
+            mail::Reaches::Me => wire::Reaches::Me,
+            mail::Reaches::Session(session) => wire::Reaches::Session { session },
+            mail::Reaches::NobodyYet => wire::Reaches::NobodyYet,
+        },
+    }
+}
+
+fn checked_to(checked: mail::CheckedMail) -> wire::Checked {
+    let messages = checked.messages.into_iter();
+    wire::Checked {
+        address: checked.address,
+        messages: messages
+            .map(|handed| wire::Message {
+                cut: handed.cut_of.map(|of| wire::Cut { of }),
+                ..message_to(handed.message)
+            })
+            .collect(),
+        unreadable: checked.unreadable,
+        left: checked.left,
+        not_marked: checked.not_marked.map(|reason| wire::NotMarked { reason }),
+    }
+}
+
+fn message_to(message: mail::Message) -> wire::Message {
+    let options = match &message.kind {
+        mail::Kind::Question {
+            options: Some(options),
+        } => options.iter().map(MailText::new).collect(),
+        mail::Kind::Question { options: None }
+        | mail::Kind::Note
+        | mail::Kind::Answer
+        | mail::Kind::Escalation => Vec::new(),
+    };
+    wire::Message {
+        kind: kind_to(&message.kind),
+        id: message.id,
+        safehouse: message.safehouse,
+        from: message.from,
+        written_by: match message.by {
+            mail::Writer::Me => wire::Writer::User,
+            mail::Writer::Session { .. } => wire::Writer::Agent,
+        },
+        to: message.to,
+        in_reply_to: message.in_reply_to,
+        subject: MailText::new(message.subject.as_str()),
+        body: MailText::new(message.body.as_str()),
+        options,
+        sent_at: message.sent_at,
+        cut: None,
+    }
+}
+
+fn kind_to(kind: &mail::Kind) -> wire::Kind {
+    match kind {
+        mail::Kind::Note => wire::Kind::Note,
+        mail::Kind::Question { .. } => wire::Kind::Question,
+        mail::Kind::Answer => wire::Kind::Answer,
+        mail::Kind::Escalation => wire::Kind::Escalation,
+    }
+}
+
+fn listed_to(listed: mail::ListedSafehouses) -> wire::ListedSafehouses {
+    wire::ListedSafehouses {
+        of: listed.of,
+        safehouses: listed.safehouses.into_iter().map(safehouse_to).collect(),
+        unreadable: listed.unreadable,
+        more: listed.more,
+    }
+}
+
+fn safehouse_to(listed: mail::ListedSafehouse) -> wire::ListedSafehouse {
+    let mail::KeptSafehouse {
+        id,
+        subject,
+        with,
+        messages,
+        last_at,
+    } = listed.safehouse;
+    wire::ListedSafehouse {
+        id,
+        subject: MailText::new(subject.as_str()),
+        with: with.into_iter().collect(),
+        messages,
+        unread: listed.unread,
+        open_question: listed.open_question,
+        last_at,
+    }
+}
+
+fn read_to(read: mail::ReadSafehouse) -> wire::ReadSafehouse {
+    wire::ReadSafehouse {
+        id: read.id,
+        messages: read.messages.into_iter().map(message_to).collect(),
+    }
+}
+
+/// My mailbox, with its safehouses by ID.
+pub(crate) fn my_mail(mine: mail::MyMail) -> wire::MyMail {
+    let waits = mine.waits.into_iter().map(|message| wire::Waiting {
+        kind: kind_to(&message.kind),
+        message: message.id,
+        safehouse: message.safehouse,
+        from: message.from,
+        subject: MailText::new(message.subject.as_str()),
+        sent_at: message.sent_at,
+    });
+    let mut safehouses: Vec<_> = mine.safehouses.into_iter().map(safehouse_to).collect();
+    safehouses.sort_by(|one, other| one.id.cmp(&other.id));
+    wire::MyMail {
+        me: mine.me,
+        unread: mine.unread,
+        waits: waits.collect(),
+        safehouses,
+        unreadable: mine.unreadable.into_iter().collect(),
+    }
+}
+
+fn ended_to(how: mail::Ended) -> wire::Ended {
+    match how {
+        mail::Ended::Archived => wire::Ended::Archived,
+        mail::Ended::Removed => wire::Ended::Removed,
+    }
+}
+
+fn send_error(error: mail::SendError) -> wire::SendError {
+    match error {
+        mail::SendError::NoAddress => wire::SendError::NoAddress,
+        mail::SendError::Address { error } => match error {
+            FindAddressError::Unknown { address, nearest } => {
+                wire::SendError::UnknownAddress { address, nearest }
+            }
+            FindAddressError::Ambiguous { address, matches } => {
+                wire::SendError::AmbiguousAddress { address, matches }
+            }
+            FindAddressError::NotKnownNow { reason, .. } => {
+                wire::SendError::AddressesNotKnown { reason }
+            }
+            FindAddressError::WorkspaceGone { workspace, how } => wire::SendError::WorkspaceGone {
+                workspace,
+                how: ended_to(how),
+            },
+        },
+        mail::SendError::AddressesNotKnown { reason } => {
+            wire::SendError::AddressesNotKnown { reason }
+        }
+        mail::SendError::ToYourself { .. } => wire::SendError::ToYourself,
+        mail::SendError::NoSuchSafehouse { safehouse } => {
+            wire::SendError::NoSuchSafehouse { safehouse }
+        }
+        mail::SendError::RequestUsed { request } => wire::SendError::RequestUsed {
+            request: request.to_string(),
+        },
+        mail::SendError::SafehouseFull { most } => wire::SendError::SafehouseFull { most },
+        mail::SendError::MailboxFull { most, .. } => wire::SendError::MailboxFull { most },
+        mail::SendError::TooMany { most, again_at } => wire::SendError::TooMany { most, again_at },
+        mail::SendError::NotKept { request, reason } => wire::SendError::NotKept {
+            request: request.to_string(),
+            reason,
+        },
+        mail::SendError::EarlierNotRead { request, reason } => wire::SendError::EarlierNotRead {
+            request: request.to_string(),
+            reason,
+        },
+    }
+}
+
+fn check_error(error: mail::CheckError) -> wire::CheckError {
+    match error {
+        mail::CheckError::NoAddress => wire::CheckError::NoAddress,
+        mail::CheckError::AddressesNotKnown { reason } => {
+            wire::CheckError::AddressesNotKnown { reason }
+        }
+        mail::CheckError::NotRead { reason } => wire::CheckError::NotRead { reason },
+    }
+}
+
+fn list_error(error: mail::ListError) -> wire::ListError {
+    match error {
+        mail::ListError::NoAddress => wire::ListError::NoAddress,
+        mail::ListError::Address { error } => match error {
+            FindAddressError::Unknown { address, nearest } => {
+                wire::ListError::UnknownAddress { address, nearest }
+            }
+            FindAddressError::Ambiguous { address, matches } => {
+                wire::ListError::AmbiguousAddress { address, matches }
+            }
+            FindAddressError::NotKnownNow { reason, .. } => {
+                wire::ListError::AddressesNotKnown { reason }
+            }
+            FindAddressError::WorkspaceGone { workspace, how } => wire::ListError::WorkspaceGone {
+                workspace,
+                how: ended_to(how),
+            },
+        },
+        mail::ListError::AddressesNotKnown { reason } => {
+            wire::ListError::AddressesNotKnown { reason }
+        }
+        mail::ListError::NotYours { address } => wire::ListError::NotYours { address },
+        mail::ListError::NotRead { reason } => wire::ListError::NotRead { reason },
+    }
+}
+
+fn read_error(error: mail::ReadError) -> wire::ReadError {
+    match error {
+        mail::ReadError::NoAddress => wire::ReadError::NoAddress,
+        mail::ReadError::AddressesNotKnown { reason } => {
+            wire::ReadError::AddressesNotKnown { reason }
+        }
+        mail::ReadError::NotFound { named } => wire::ReadError::NotFound { of: named },
+        mail::ReadError::NotRead { reason } => wire::ReadError::NotRead { reason },
+    }
+}

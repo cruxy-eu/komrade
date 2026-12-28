@@ -72,6 +72,11 @@ enum Commands {
         #[command(flatten)]
         args: cmd::WhoamiArgs,
     },
+    /// Mail between the sessions and you
+    Radio {
+        #[command(subcommand)]
+        command: RadioCommands,
+    },
     /// What stays next to an agent, to say when it exits
     #[command(name = "agent-watch", hide = true)]
     AgentWatch {
@@ -127,6 +132,30 @@ enum Commands {
     Config {
         #[command(subcommand)]
         command: ConfigCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum RadioCommands {
+    /// Send a message to a session or to the user
+    Send {
+        #[command(flatten)]
+        args: cmd::RadioSendArgs,
+    },
+    /// Print your unread mail, and mark it read
+    Check {
+        #[command(flatten)]
+        args: cmd::RadioCheckArgs,
+    },
+    /// List safehouses, which are the threads of your mail, and mark nothing
+    List {
+        #[command(flatten)]
+        args: cmd::RadioListArgs,
+    },
+    /// Print every message of a safehouse, and mark nothing
+    Show {
+        #[command(flatten)]
+        args: cmd::RadioShowArgs,
     },
 }
 
@@ -419,6 +448,12 @@ async fn carry_out(cli: Cli) -> ExitCode {
             AgentCommands::Claude { args } => run(cmd::agent_claude(args).await),
         },
         Commands::Whoami { args } => run(cmd::whoami(args).await),
+        Commands::Radio { command } => match command {
+            RadioCommands::Send { args } => run(cmd::radio_send(args).await),
+            RadioCommands::Check { args } => run(cmd::radio_check(args).await),
+            RadioCommands::List { args } => run(cmd::radio_list(args).await),
+            RadioCommands::Show { args } => run(cmd::radio_show(args).await),
+        },
         Commands::AgentWatch { args } => run(cmd::agent_watch(args).await),
         Commands::Hook { cli } => cmd::hook(cli).await,
         Commands::Daemon { args, command } => match command {

@@ -27,6 +27,8 @@ komrade_review_client.workspace = true
 komrade_review_git.workspace = true
 komrade_review_github.workspace = true
 komrade_review_server.workspace = true
+komrade_walkie_talkie_client.workspace = true
+komrade_walkie_talkie_server.workspace = true
 komrade_workspaces.workspace = true
 komrade_workspaces_client.workspace = true
 komrade_workspaces_git.workspace = true
@@ -44,6 +46,7 @@ komrade_github.workspace = true
 komrade_picker = { workspace = true, features = ["ui"] }
 komrade_pty.workspace = true
 komrade_logging.workspace = true
+rand.workspace = true
 ratatui.workspace = true
 rustix.workspace = true
 komrade-store-sqlite.workspace = true
@@ -61,5 +64,7 @@ exn.workspace = true
 komrade_fleet = { workspace = true, features = ["memory"] }
 komrade_review_api.workspace = true
 komrade_sessions_api.workspace = true
+komrade_walkie_talkie = { workspace = true, features = ["memory"] }
+komrade_walkie_talkie_api.workspace = true
 komrade_workspaces_api.workspace = true
 tempfile.workspace = true

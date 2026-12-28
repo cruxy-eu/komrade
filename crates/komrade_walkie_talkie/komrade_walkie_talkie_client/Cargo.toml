@@ -1,0 +1,13 @@
+[package]
+name = "komrade_walkie_talkie_client"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "A typed client of the Walkie Talkie on komrade's control plane"
+
+[dependencies]
+komrade_control_api.workspace = true
+komrade_control_client.workspace = true
+komrade_walkie_talkie_api.workspace = true

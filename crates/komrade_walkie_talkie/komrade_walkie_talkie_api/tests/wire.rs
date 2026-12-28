@@ -1,0 +1,454 @@
+//! The JSON of the Walkie Talkie, as another version of komrade reads and writes it.
+
+use std::collections::BTreeSet;
+use std::fmt::Debug;
+
+use komrade_control_api::{AnyOperation, Operation, OperationRequest};
+use komrade_walkie_talkie_api::{
+    Check, CheckError, Checked, Cut, Ended, Field, Kind, ListError, ListSafehouses,
+    ListedSafehouse, ListedSafehouses, MailText, Message, MyMail, MyMailChange, NotMarked, Only,
+    Reaches, Read, ReadError, ReadSafehouse, Send, SendError, SendKind, Sent, Then, Timestamp,
+    Waiting, WalkieTalkieOperation, Writer,
+};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+#[track_caller]
+fn travels<T: Serialize + DeserializeOwned + PartialEq + Debug>(value: &T, json: Value) {
+    assert_eq!(serde_json::to_value(value).expect("written"), json);
+    assert_eq!(serde_json::from_value::<T>(json).expect("read"), *value);
+}
+
+fn text(text: &str) -> MailText {
+    MailText::new(text)
+}
+
+fn question() -> Send {
+    Send {
+        request: "r-8f2k1q9z".to_owned(),
+        to: "claude@api".to_owned(),
+        kind: SendKind::Question,
+        subject: text("Which base?"),
+        body: text("Release or main?"),
+        options: vec![text("release/0.19"), text("main")],
+        near: Some("kp/0.19/main".parse().unwrap()),
+        r#in: Some("sh-7f3a9c-813".parse().unwrap()),
+    }
+}
+
+fn message() -> Message {
+    Message {
+        id: "msg-7f3a9c-815".parse().unwrap(),
+        safehouse: "sh-7f3a9c-813".parse().unwrap(),
+        kind: Kind::Question,
+        from: "claude@kp/0.19/api".parse().unwrap(),
+        written_by: Writer::Agent,
+        to: "tom".parse().unwrap(),
+        in_reply_to: Some("msg-7f3a9c-813".parse().unwrap()),
+        subject: text("Which base?"),
+        body: text("Release"),
+        options: vec![text("release/0.19"), text("main")],
+        sent_at: Timestamp::UNIX_EPOCH,
+        cut: Some(Cut { of: 41_200 }),
+    }
+}
+
+fn message_json() -> Value {
+    json!({
+        "id": "msg-7f3a9c-815", "safehouse": "sh-7f3a9c-813", "type": "question",
+        "from": "claude@kp/0.19/api", "written_by": "agent", "to": "tom", "in_reply_to": "msg-7f3a9c-813",
+        "subject": "Which base?", "body": "Release", "options": ["release/0.19", "main"],
+        "sent_at": "1970-01-01T00:00:00Z", "cut": { "of": 41_200 },
+    })
+}
+
+fn safehouse(number: u64, messages: usize) -> ListedSafehouse {
+    ListedSafehouse {
+        id: format!("sh-7f3a9c-{number}").parse().unwrap(),
+        subject: text("Which base?"),
+        with: vec![
+            "claude@kp/0.19/api".parse().unwrap(),
+            "tom".parse().unwrap(),
+        ],
+        messages,
+        unread: 1,
+        open_question: Some("msg-7f3a9c-815".parse().unwrap()),
+        last_at: Timestamp::UNIX_EPOCH,
+    }
+}
+
+fn safehouse_json() -> Value {
+    json!({
+        "id": "sh-7f3a9c-813", "subject": "Which base?", "with": ["claude@kp/0.19/api", "tom"],
+        "messages": 2, "unread": 1, "open_question": "msg-7f3a9c-815", "last_at": "1970-01-01T00:00:00Z",
+    })
+}
+
+fn name(operation: &WalkieTalkieOperation) -> &'static str {
+    match operation {
+        WalkieTalkieOperation::Send(_) => Send::NAME,
+        WalkieTalkieOperation::Check(_) => Check::NAME,
+        WalkieTalkieOperation::Safehouses(_) => ListSafehouses::NAME,
+        WalkieTalkieOperation::Read(_) => Read::NAME,
+    }
+}
+
+#[test]
+fn every_operation_is_its_name_and_its_keys() {
+    fn request<O: Operation>(operation: &O) -> Value {
+        serde_json::to_value(OperationRequest::new(operation)).expect("written")
+    }
+    let list = ListSafehouses {
+        of: Some("claude@api".to_owned()),
+        near: None,
+        only: BTreeSet::from([Only::Unread, Only::WaitsForMe]),
+        most: 50,
+    };
+    let every = [
+        (
+            request(&question()),
+            json!({
+                "operation": "send", "request": "r-8f2k1q9z", "to": "claude@api", "type": "question",
+                "subject": "Which base?", "body": "Release or main?", "options": ["release/0.19", "main"],
+                "near": "kp/0.19/main", "in": "sh-7f3a9c-813",
+            }),
+        ),
+        (
+            request(&Check {
+                request: "r-0d4f7b12".to_owned(),
+                then: Then::MarkRead,
+                characters: 24_000,
+            }),
+            json!({ "operation": "check", "request": "r-0d4f7b12", "then": "mark-read", "characters": 24_000 }),
+        ),
+        (
+            request(&list),
+            json!({
+                "operation": "safehouses", "of": "claude@api", "only": ["unread", "waits-for-me"], "most": 50,
+            }),
+        ),
+        (
+            request(&Read {
+                of: "813".parse().unwrap(),
+            }),
+            json!({ "operation": "read", "of": "813" }),
+        ),
+    ];
+
+    let mut names = BTreeSet::new();
+    for (written, json) in every {
+        assert_eq!(written, json);
+        let read: WalkieTalkieOperation = serde_json::from_value(written).expect("read");
+        assert_eq!(json["operation"], name(&read));
+        names.insert(name(&read));
+    }
+    assert_eq!(
+        names,
+        WalkieTalkieOperation::NAMES.iter().copied().collect()
+    );
+}
+
+#[test]
+fn a_note_says_nothing_that_it_does_not_have_and_no_request_says_who_asks() {
+    let note = json!({
+        "operation": "send", "request": "r-8f2k1q9z", "to": "tom", "type": "note", "subject": "Done",
+        "from": "tom",
+    });
+
+    let WalkieTalkieOperation::Send(read) = serde_json::from_value(note).expect("read") else {
+        panic!("it is a message to send")
+    };
+
+    let written = serde_json::to_value(OperationRequest::new(&read)).expect("written");
+    assert_eq!(
+        written,
+        json!({ "operation": "send", "request": "r-8f2k1q9z", "to": "tom", "type": "note", "subject": "Done" })
+    );
+}
+
+#[test]
+fn an_answer_has_the_whole_address_and_who_reads_it() {
+    let sent = |to: &str, reaches| Sent {
+        id: "msg-7f3a9c-813".parse().unwrap(),
+        safehouse: "sh-7f3a9c-813".parse().unwrap(),
+        to: to.parse().unwrap(),
+        reaches,
+    };
+    let json = |to: &str, reaches: Value| json!({ "id": "msg-7f3a9c-813", "safehouse": "sh-7f3a9c-813", "to": to, "reaches": reaches });
+    let session = Reaches::Session {
+        session: "claude@kp/api".parse().unwrap(),
+    };
+
+    travels(
+        &sent("claude@kp/api", session),
+        json(
+            "claude@kp/api",
+            json!({ "state": "session", "session": "claude@kp/api" }),
+        ),
+    );
+    travels(
+        &sent("tom", Reaches::Me),
+        json("tom", json!({ "state": "me" })),
+    );
+    travels(
+        &sent("kp/api", Reaches::NobodyYet),
+        json("kp/api", json!({ "state": "nobody-yet" })),
+    );
+}
+
+#[test]
+fn a_check_is_the_messages_and_how_many_are_left() {
+    let checked = Checked {
+        address: "tom".parse().unwrap(),
+        messages: vec![message()],
+        unreadable: vec!["msg-7f3a9c-814".parse().unwrap()],
+        left: 3,
+        not_marked: Some(NotMarked {
+            reason: "the disk is full".to_owned(),
+        }),
+    };
+    let none = Checked {
+        messages: vec![],
+        unreadable: vec![],
+        left: 0,
+        not_marked: None,
+        ..checked.clone()
+    };
+
+    travels(
+        &checked,
+        json!({
+            "address": "tom", "messages": [message_json()], "unreadable": ["msg-7f3a9c-814"], "left": 3,
+            "not_marked": { "reason": "the disk is full" },
+        }),
+    );
+    travels(
+        &none,
+        json!({ "address": "tom", "messages": [], "left": 0 }),
+    );
+}
+
+#[test]
+fn a_message_of_a_later_version_holds_up_no_other() {
+    let mut later = message_json();
+    later["type"] = json!("done");
+    later["written_by"] = json!("komrade");
+    let checked = json!({ "address": "tom", "messages": [later, message_json()], "left": 0 });
+
+    let read: Checked = serde_json::from_value(checked).expect("read");
+
+    let first = &read.messages[0];
+    assert_eq!(
+        (first.kind, first.written_by),
+        (Kind::Unknown, Writer::Unknown)
+    );
+    assert_eq!(read.messages[1], message());
+}
+
+#[test]
+fn a_list_and_a_safehouse_have_their_form() {
+    let listed = ListedSafehouses {
+        of: "tom".parse().unwrap(),
+        safehouses: vec![safehouse(813, 2)],
+        unreadable: vec![],
+        more: true,
+    };
+    let torn = ListedSafehouses {
+        unreadable: vec!["sh-7f3a9c-811".parse().unwrap()],
+        ..listed.clone()
+    };
+    let read = ReadSafehouse {
+        id: "sh-7f3a9c-813".parse().unwrap(),
+        messages: vec![message()],
+    };
+
+    travels(
+        &listed,
+        json!({ "of": "tom", "safehouses": [safehouse_json()], "more": true }),
+    );
+    travels(
+        &torn,
+        json!({
+            "of": "tom", "safehouses": [safehouse_json()], "unreadable": ["sh-7f3a9c-811"], "more": true,
+        }),
+    );
+    travels(
+        &read,
+        json!({ "id": "sh-7f3a9c-813", "messages": [message_json()] }),
+    );
+}
+
+#[test]
+fn every_refusal_is_named_and_holds_what_a_client_needs() {
+    let reason = || "the disk is full".to_owned();
+    let api = || "claude@kp/0.19/api".parse().unwrap();
+    let old = || "kp/old".parse().unwrap();
+
+    travels(&SendError::NoAddress, json!({ "error": "no-address" }));
+    travels(
+        &SendError::UnknownAddress {
+            address: "claude@apy".to_owned(),
+            nearest: vec![api()],
+        },
+        json!({ "error": "unknown-address", "address": "claude@apy", "nearest": ["claude@kp/0.19/api"] }),
+    );
+    travels(
+        &SendError::AmbiguousAddress {
+            address: "claude@api".to_owned(),
+            matches: vec![api()],
+        },
+        json!({ "error": "ambiguous-address", "address": "claude@api", "matches": ["claude@kp/0.19/api"] }),
+    );
+    travels(
+        &SendError::AddressesNotKnown { reason: reason() },
+        json!({ "error": "addresses-not-known", "reason": "the disk is full" }),
+    );
+    travels(
+        &SendError::WorkspaceGone {
+            workspace: old(),
+            how: Ended::Archived,
+        },
+        json!({ "error": "workspace-gone", "workspace": "kp/old", "how": "archived" }),
+    );
+    travels(&SendError::ToYourself, json!({ "error": "to-yourself" }));
+    travels(
+        &SendError::NoSuchSafehouse {
+            safehouse: "sh-7f3a9c-813".parse().unwrap(),
+        },
+        json!({ "error": "no-such-safehouse", "safehouse": "sh-7f3a9c-813" }),
+    );
+    travels(
+        &SendError::NotValid {
+            field: Field::Subject,
+            reason: "it is empty".to_owned(),
+        },
+        json!({ "error": "not-valid", "field": "subject", "reason": "it is empty" }),
+    );
+    travels(
+        &SendError::RequestUsed {
+            request: "r-8f2k1q9z".to_owned(),
+        },
+        json!({ "error": "request-used", "request": "r-8f2k1q9z" }),
+    );
+    travels(
+        &SendError::SafehouseFull { most: 200 },
+        json!({ "error": "safehouse-full", "most": 200 }),
+    );
+    travels(
+        &SendError::MailboxFull { most: 500 },
+        json!({ "error": "mailbox-full", "most": 500 }),
+    );
+    travels(
+        &SendError::TooMany {
+            most: 60,
+            again_at: Timestamp::UNIX_EPOCH,
+        },
+        json!({ "error": "too-many", "most": 60, "again_at": "1970-01-01T00:00:00Z" }),
+    );
+    travels(
+        &SendError::NotKept {
+            request: "r-8f2k1q9z".to_owned(),
+            reason: reason(),
+        },
+        json!({ "error": "not-kept", "request": "r-8f2k1q9z", "reason": "the disk is full" }),
+    );
+    travels(
+        &SendError::EarlierNotRead {
+            request: "r-8f2k1q9z".to_owned(),
+            reason: reason(),
+        },
+        json!({ "error": "earlier-not-read", "request": "r-8f2k1q9z", "reason": "the disk is full" }),
+    );
+    travels(
+        &CheckError::NotRead { reason: reason() },
+        json!({ "error": "not-read", "reason": "the disk is full" }),
+    );
+    travels(
+        &ListError::NotYours { address: api() },
+        json!({ "error": "not-yours", "address": "claude@kp/0.19/api" }),
+    );
+    travels(
+        &ReadError::NotFound {
+            of: "813".to_owned(),
+        },
+        json!({ "error": "not-found", "of": "813" }),
+    );
+}
+
+#[test]
+fn my_mail_is_brought_to_a_later_one_by_its_changes() {
+    let waiting = Waiting {
+        message: "msg-7f3a9c-815".parse().unwrap(),
+        safehouse: "sh-7f3a9c-813".parse().unwrap(),
+        kind: Kind::Question,
+        from: "claude@kp/0.19/api".parse().unwrap(),
+        subject: text("Which base?"),
+        sent_at: Timestamp::UNIX_EPOCH,
+    };
+    let before = MyMail {
+        me: "tom".parse().unwrap(),
+        unread: 1,
+        waits: vec![waiting],
+        safehouses: vec![safehouse(811, 1), safehouse(813, 2)],
+        unreadable: vec![],
+    };
+    let later = MyMail {
+        unread: 0,
+        waits: vec![],
+        safehouses: vec![safehouse(812, 1), safehouse(813, 3)],
+        unreadable: vec!["sh-7f3a9c-810".parse().unwrap()],
+        ..before.clone()
+    };
+
+    let changes = before.changes_to(&later);
+    let mut brought = before.clone();
+    for change in changes.clone() {
+        brought.apply(change);
+    }
+
+    assert_eq!(brought, later);
+    assert_eq!(changes.len(), 5);
+    assert_eq!(later.changes_to(&later), []);
+    travels(
+        &MyMail {
+            safehouses: vec![safehouse(813, 2)],
+            ..before
+        },
+        json!({
+            "me": "tom", "unread": 1,
+            "waits": [{
+                "message": "msg-7f3a9c-815", "safehouse": "sh-7f3a9c-813", "type": "question",
+                "from": "claude@kp/0.19/api", "subject": "Which base?", "sent_at": "1970-01-01T00:00:00Z",
+            }],
+            "safehouses": [safehouse_json()],
+        }),
+    );
+    travels(
+        &changes[0],
+        json!({ "change": "waits-changed", "unread": 0, "waits": [] }),
+    );
+    travels(
+        &MyMailChange::SafehouseChanged {
+            safehouse: safehouse(813, 2),
+        },
+        json!({ "change": "safehouse-changed", "safehouse": safehouse_json() }),
+    );
+    travels(
+        &changes[3],
+        json!({ "change": "safehouse-left", "id": "sh-7f3a9c-811" }),
+    );
+    travels(
+        &changes[4],
+        json!({ "change": "unreadable-changed", "unreadable": ["sh-7f3a9c-810"] }),
+    );
+}
+
+#[test]
+fn no_debug_says_what_was_written() {
+    let said = format!("{:?} {:?} {:?}", question(), message(), safehouse(813, 2));
+
+    for written in ["Which base", "Release", "release/0.19"] {
+        assert!(!said.contains(written), "{said}");
+    }
+}

@@ -1,13 +1,13 @@
 //! The sessions of this machine, as the sessions feature of the control plane reaches them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, Weak};
 use std::time::Duration;
 
 use komrade_control_api::{Actor, Token};
 use komrade_control_server::{AttachError, NotProven, Output};
-use komrade_kernel::{SessionId, WorkspaceAddress};
+use komrade_kernel::{SessionAddress, SessionId, WorkspaceAddress};
 use komrade_machine::agent_files::{AgentFiles, now};
 use komrade_machine::attached::AttachedPty;
 use komrade_machine::{
@@ -532,6 +532,14 @@ where
             self.keep_conversation(id);
         }
         Ok(seen)
+    }
+
+    async fn addresses(&self) -> Result<BTreeSet<SessionAddress>, ListSessionsError> {
+        let kept = self.carry_out(|client| async move { client.addresses_kept().await });
+        let kept = kept.await.map_err(|reason| ListSessionsError { reason })?;
+        kept.map_err(|error| ListSessionsError {
+            reason: error.reason,
+        })
     }
 
     async fn report_agent(

@@ -188,12 +188,29 @@ The [skill](architecture/agents.md#the-skill) teaches an agent these.
 
 | Command | Does |
 |---|---|
-| `komrade radio send --to <address> --subject <s> [--body <text> \| --body-file <f>] [--type note\|question\|escalation] [--in <safehouse>]` | Sends a message. |
+| `komrade radio send --to <address> --subject <s> [--body <text> \| --body-file <f>] [--type note\|question\|escalation] [--options <a,b,c>] [--in <safehouse>]` | Sends a message. `--body-file -` reads the standard input. |
 | `komrade radio ask --to <address> <question>... [--options <a,b,c>] [--wait [--timeout <t>]]` | Asks, and with `--wait` blocks until the answer is there. |
 | `komrade radio reply <message> [--body <text> \| --body-file <f>]` | Answers a message, in its safehouse. |
 | `komrade radio check [--wait] [--peek]` | Prints the unread mail of this address and marks it read. `--peek` leaves it unread. `--wait` blocks until there is some. |
-| `komrade radio list [--address <a>] [--unread] [--waits-for-me]` | Lists safehouses. |
-| `komrade radio show <safehouse>` | One safehouse, whole. |
+| `komrade radio list [--address <a>] [--unread] [--waits-for-me]` | Lists safehouses, and marks nothing. `--address` is for me alone. |
+| `komrade radio show <safehouse>` | One safehouse, whole, also by a message in it. It marks nothing. |
+
+*Built*: `send`, `check` without `--wait`, `list` and `show`.
+`ask`, `reply` and `--wait` are not.
+
+- **A command asks as whoever runs it.**
+  In a session it shows the token of that session, and in my shell it is me.
+  A command of an agent that komrade does not know is refused, because it would speak in my name.
+- **What I read is in the theme, and what an agent reads is plain.**
+  I read "Radio silence. No unread mail for tom.", and an agent "No unread mail for claude@kp/0.19/main."
+  Of a line that both read, the facts come first and the theme only closes it: "Sent to tom: msg-7f3a9c-820. Over."
+- **A message is sent once.**
+  When the daemon gives no answer, the command asks it three times under one ID, and then prints that ID for `--request`.
+  When no daemon runs, it says that nothing was sent, and keeps nothing to send later.
+  With `--request` it never says so, because an earlier try may have sent it.
+- `check` says how many messages are left, and which ones the daemon cannot read.
+  It is never silent about mail that it could not hand over.
+- `-o json` prints the answer of the daemon as one document.
 
 ## Orchestration
 

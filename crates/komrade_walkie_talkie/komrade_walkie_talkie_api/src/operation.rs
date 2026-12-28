@@ -1,0 +1,451 @@
+use std::collections::BTreeSet;
+use std::fmt;
+
+use komrade_control_api::{AnyOperation, Operation};
+use komrade_kernel::{Address, MessageId, SafehouseId, SessionAddress, WorkspaceAddress};
+use serde::{Deserialize, Serialize};
+
+use crate::{MailReference, MailText, Timestamp, WalkieTalkie};
+
+/// Every operation of the Walkie Talkie, as one value: what a server reads.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "operation", rename_all = "kebab-case")]
+pub enum WalkieTalkieOperation {
+    Send(Send),
+    Check(Check),
+    Safehouses(ListSafehouses),
+    Read(Read),
+}
+
+impl AnyOperation for WalkieTalkieOperation {
+    const NAMES: &'static [&'static str] =
+        &[Send::NAME, Check::NAME, ListSafehouses::NAME, Read::NAME];
+}
+
+/// `send`: sends a message.
+///
+/// `{ "operation": "send", "request": "r-8f2k1q9z", "to": "claude@api", "type": "note", "subject": "…", "body": "…" }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Send {
+    /// Made by the client for one message. The same one again has the first answer, and sends nothing more.
+    pub request: String,
+    /// The address as it was typed, a short form too.
+    pub to: String,
+    #[serde(rename = "type")]
+    pub kind: SendKind,
+    pub subject: MailText,
+    #[serde(default, skip_serializing_if = "MailText::is_empty")]
+    pub body: MailText,
+    /// The answers that a question gives to choose from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<MailText>,
+    /// The workspace that my own short forms start from. That of a session is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub near: Option<WorkspaceAddress>,
+    /// The safehouse that it goes on in, which the sender is in. A new one without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#in: Option<SafehouseId>,
+}
+
+impl Operation for Send {
+    type Feature = WalkieTalkie;
+    const NAME: &'static str = "send";
+    type Answer = Sent;
+    type Error = SendError;
+}
+
+/// What a new message can be. An answer replies to a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SendKind {
+    Note,
+    Question,
+    Escalation,
+}
+
+/// What a message is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Kind {
+    Note,
+    Question,
+    Answer,
+    Escalation,
+    /// A kind of a later version, whose message is readable all the same.
+    #[serde(other)]
+    Unknown,
+}
+
+impl fmt::Display for Kind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Note => "note",
+            Self::Question => "question",
+            Self::Answer => "answer",
+            Self::Escalation => "escalation",
+            Self::Unknown => "unknown",
+        })
+    }
+}
+
+/// A message that was kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sent {
+    pub id: MessageId,
+    pub safehouse: SafehouseId,
+    /// In full.
+    pub to: Address,
+    pub reaches: Reaches,
+}
+
+/// Who reads a message that was sent.
+///
+/// `{ "state": "session", "session": "claude@kp/0.19/api" }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum Reaches {
+    Me,
+    Session {
+        session: SessionAddress,
+    },
+    /// It is for a workspace in which no session gets its mail yet, so it waits.
+    NobodyYet,
+}
+
+/// Why nothing was sent now.
+///
+/// `{ "error": "unknown-address", "address": "claude@apy", "nearest": ["claude@kp/0.19/api"] }`
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum SendError {
+    #[error("this session is in no workspace, so it has no address and sends no mail")]
+    NoAddress,
+    #[error("{}", not_known(address, nearest))]
+    UnknownAddress {
+        address: String,
+        nearest: Vec<Address>,
+    },
+    #[error("{}", several(address, matches))]
+    AmbiguousAddress {
+        address: String,
+        matches: Vec<Address>,
+    },
+    #[error("whom that address means is not known now: {reason}")]
+    AddressesNotKnown { reason: String },
+    #[error("{}", gone(workspace, *how))]
+    WorkspaceGone {
+        workspace: WorkspaceAddress,
+        how: Ended,
+    },
+    #[error("that is your own address")]
+    ToYourself,
+    /// Also when the sender is not in it.
+    #[error("you are in no safehouse `{safehouse}`")]
+    NoSuchSafehouse { safehouse: SafehouseId },
+    /// The reason never repeats what was written.
+    #[error("the {field} cannot be sent: {reason}")]
+    NotValid { field: Field, reason: String },
+    #[error(
+        "you sent something else with the request `{request}` before: another message takes another ID"
+    )]
+    RequestUsed { request: String },
+    #[error(
+        "this safehouse has {most} messages, and takes no more: start another one, or ask the user"
+    )]
+    SafehouseFull { most: usize },
+    #[error("{most} messages wait there, and no more fit: write to somebody else, or ask the user")]
+    MailboxFull { most: usize },
+    #[error(
+        "you sent {most} messages in a short time: the next one can be sent at {}",
+        again_at.format("%H:%M:%S UTC")
+    )]
+    TooMany { most: usize, again_at: Timestamp },
+    /// It may be kept all the same. The same request finds out.
+    #[error("whether it was kept with the request `{request}` is not known: {reason}")]
+    NotKept { request: String, reason: String },
+    /// An earlier try with the same request may have sent it.
+    #[error("whether it was sent with the request `{request}` before could not be read: {reason}")]
+    EarlierNotRead { request: String, reason: String },
+}
+
+/// What of a message cannot be as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Field {
+    Request,
+    Subject,
+    Body,
+    Options,
+}
+
+impl fmt::Display for Field {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Request => "ID of the request",
+            Self::Subject => "subject",
+            Self::Body => "body",
+            Self::Options => "answers to choose from",
+        })
+    }
+}
+
+/// How a workspace ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Ended {
+    Archived,
+    Removed,
+}
+
+/// `check`: hands over the unread mail of whoever asks, the oldest first.
+///
+/// `{ "operation": "check", "request": "r-0d4f7b12", "then": "mark-read", "characters": 24000 }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Check {
+    /// Made by the client for one check. The same one again has the same messages.
+    pub request: String,
+    pub then: Then,
+    /// How much text the reader takes. At least one message is handed over.
+    pub characters: usize,
+}
+
+/// What becomes of the messages that are handed over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Then {
+    MarkRead,
+    LeaveUnread,
+}
+
+impl Operation for Check {
+    type Feature = WalkieTalkie;
+    const NAME: &'static str = "check";
+    type Answer = Checked;
+    type Error = CheckError;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Checked {
+    /// Whose mail it is.
+    pub address: Address,
+    pub messages: Vec<Message>,
+    /// Those that are there and that the daemon cannot read. They stay unread. Missing when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unreadable: Vec<MessageId>,
+    /// How many more are unread.
+    pub left: usize,
+    /// Missing when the messages count as read, or were to stay unread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_marked: Option<NotMarked>,
+}
+
+/// Why messages that were handed over stay unread, and come again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotMarked {
+    pub reason: String,
+}
+
+/// A message, as whoever may read it gets it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Message {
+    pub id: MessageId,
+    pub safehouse: SafehouseId,
+    #[serde(rename = "type")]
+    pub kind: Kind,
+    pub from: Address,
+    /// As the daemon knows it, and never as the message says.
+    pub written_by: Writer,
+    pub to: Address,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_reply_to: Option<MessageId>,
+    pub subject: MailText,
+    pub body: MailText,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<MailText>,
+    pub sent_at: Timestamp,
+    /// Missing when the body is whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut: Option<Cut>,
+}
+
+/// That only the beginning of a body is there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cut {
+    /// How many characters the whole body has.
+    pub of: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Writer {
+    /// Whoever sent it with the token of a session.
+    Agent,
+    /// The user of the machine.
+    User,
+    /// A writer of a later version.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Why no mail was handed over. That is never the same as there being none.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum CheckError {
+    #[error("this session is in no workspace, so it has no address and gets no mail")]
+    NoAddress,
+    #[error("the ID of the request cannot be one: {reason}")]
+    NotValid { reason: String },
+    #[error("whose mail that is is not known now: {reason}")]
+    AddressesNotKnown { reason: String },
+    #[error("the mail could not be read: {reason}")]
+    NotRead { reason: String },
+}
+
+/// `safehouses`: lists the safehouses of an address, the one with the newest message first. It marks nothing.
+///
+/// `{ "operation": "safehouses", "of": "claude@kp/0.19/main", "only": ["unread"], "most": 50 }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListSafehouses {
+    /// The address as it was typed, of whoever asks without it. Another one's is for me alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<String>,
+    /// The workspace that my own short forms start from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub near: Option<WorkspaceAddress>,
+    /// Those alone for which all of these hold.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub only: BTreeSet<Only>,
+    pub most: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Only {
+    Unread,
+    /// Somebody waits for the address to answer or to act.
+    WaitsForMe,
+}
+
+impl Operation for ListSafehouses {
+    type Feature = WalkieTalkie;
+    const NAME: &'static str = "safehouses";
+    type Answer = ListedSafehouses;
+    type Error = ListError;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListedSafehouses {
+    /// Whose they are, in full.
+    pub of: Address,
+    pub safehouses: Vec<ListedSafehouse>,
+    /// Those among them that the daemon cannot read. Missing when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unreadable: Vec<SafehouseId>,
+    /// Whether there are more than were asked for.
+    pub more: bool,
+}
+
+/// A safehouse as one address has it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListedSafehouse {
+    pub id: SafehouseId,
+    pub subject: MailText,
+    /// Everybody who sent or received a message in it.
+    pub with: Vec<Address>,
+    pub messages: usize,
+    pub unread: usize,
+    /// The oldest question in it that waits for an answer of that address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_question: Option<MessageId>,
+    pub last_at: Timestamp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum ListError {
+    #[error("this session is in no workspace, so it has no address and no mail")]
+    NoAddress,
+    #[error("nobody is at `{address}`{}", listed(". There is: ", nearest))]
+    UnknownAddress {
+        address: String,
+        nearest: Vec<Address>,
+    },
+    #[error("{}", several(address, matches))]
+    AmbiguousAddress {
+        address: String,
+        matches: Vec<Address>,
+    },
+    #[error("whom that address means is not known now: {reason}")]
+    AddressesNotKnown { reason: String },
+    /// The workspace ended, and no mail of the address is kept.
+    #[error("{}", gone(workspace, *how))]
+    WorkspaceGone {
+        workspace: WorkspaceAddress,
+        how: Ended,
+    },
+    #[error("the mail of `{address}` is for the user alone")]
+    NotYours { address: Address },
+    #[error("the mail could not be read: {reason}")]
+    NotRead { reason: String },
+}
+
+/// `read`: reads one safehouse, as far as whoever asks took part in it. It marks nothing.
+///
+/// `{ "operation": "read", "of": "sh-7f3a9c-813" }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Read {
+    pub of: MailReference,
+}
+
+impl Operation for Read {
+    type Feature = WalkieTalkie;
+    const NAME: &'static str = "read";
+    type Answer = ReadSafehouse;
+    type Error = ReadError;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadSafehouse {
+    pub id: SafehouseId,
+    /// The oldest first.
+    pub messages: Vec<Message>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum ReadError {
+    #[error("this session is in no workspace, so it has no address and no mail")]
+    NoAddress,
+    #[error("whose mail that is is not known now: {reason}")]
+    AddressesNotKnown { reason: String },
+    /// Also when whoever asks is not in it, so nobody learns what is there.
+    #[error("you have no safehouse and no message `{of}`")]
+    NotFound { of: String },
+    #[error("the mail could not be read: {reason}")]
+    NotRead { reason: String },
+}
+
+fn not_known(address: &str, nearest: &[Address]) -> String {
+    let nearest = listed(". There is: ", nearest);
+    format!("mail cannot be sent to `{address}`{nearest}")
+}
+
+fn several(address: &str, matches: &[Address]) -> String {
+    format!("`{address}` can mean several{}", listed(": ", matches))
+}
+
+fn gone(workspace: &WorkspaceAddress, how: Ended) -> String {
+    let how = match how {
+        Ended::Archived => "archived",
+        Ended::Removed => "removed",
+    };
+    format!("the workspace `{workspace}` was {how}, so nobody reads mail there")
+}
+
+fn listed(before: &str, addresses: &[Address]) -> String {
+    if addresses.is_empty() {
+        return String::new();
+    }
+    let each: Vec<_> = addresses.iter().map(|it| format!("`{it}`")).collect();
+    format!("{before}{}", each.join(", "))
+}

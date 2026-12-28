@@ -6012,11 +6012,16 @@ dependencies = [
  "komrade_sessions_api",
  "komrade_sessions_client",
  "komrade_tmux",
+ "komrade_walkie_talkie",
+ "komrade_walkie_talkie_api",
+ "komrade_walkie_talkie_client",
+ "komrade_walkie_talkie_server",
  "komrade_workspaces",
  "komrade_workspaces_api",
  "komrade_workspaces_client",
  "komrade_workspaces_git",
  "komrade_workspaces_server",
+ "rand 0.10.3",
  "ratatui",
  "rustix 1.1.6",
  "serde",
@@ -6171,6 +6176,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.17",
+ "unicode-width 0.2.3",
 ]
 
 [[package]]
@@ -6317,6 +6323,8 @@ dependencies = [
  "komrade_sessions_client",
  "komrade_sessions_server",
  "komrade_tmux",
+ "komrade_walkie_talkie",
+ "komrade_walkie_talkie_server",
  "komrade_workspaces",
  "komrade_workspaces_api",
  "komrade_workspaces_client",
@@ -6325,6 +6333,7 @@ dependencies = [
  "rand 0.10.3",
  "rustix 1.1.6",
  "serde",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.17",
  "tokio",
@@ -6345,6 +6354,7 @@ dependencies = [
  "komrade-store-sqlite",
  "komrade_archive",
  "komrade_control_api",
+ "komrade_control_client",
  "komrade_control_server",
  "komrade_daemon",
  "komrade_dirs",
@@ -6359,10 +6369,14 @@ dependencies = [
  "komrade_review_server",
  "komrade_session",
  "komrade_sessions_api",
+ "komrade_sessions_client",
  "komrade_sessions_server",
  "komrade_walkie_talkie",
+ "komrade_walkie_talkie_client",
+ "komrade_walkie_talkie_server",
  "komrade_workspaces",
  "komrade_workspaces_server",
+ "tempfile",
  "tokio",
  "tracing",
 ]
@@ -6902,6 +6916,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_walkie_talkie_api"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "komrade_control_api",
+ "komrade_kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.17",
+]
+
+[[package]]
+name = "komrade_walkie_talkie_client"
+version = "0.1.0"
+dependencies = [
+ "komrade_control_api",
+ "komrade_control_client",
+ "komrade_walkie_talkie_api",
+]
+
+[[package]]
 name = "komrade_walkie_talkie_conformance"
 version = "0.1.0"
 dependencies = [
@@ -6909,6 +6944,24 @@ dependencies = [
  "komrade_kernel",
  "komrade_walkie_talkie",
  "tokio",
+]
+
+[[package]]
+name = "komrade_walkie_talkie_server"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "komrade_control_api",
+ "komrade_control_client",
+ "komrade_control_server",
+ "komrade_kernel",
+ "komrade_walkie_talkie",
+ "komrade_walkie_talkie_api",
+ "komrade_walkie_talkie_client",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

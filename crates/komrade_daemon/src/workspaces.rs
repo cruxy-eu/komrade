@@ -9,7 +9,9 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use komrade_control_server::FeatureServer;
 use komrade_fleet::{FleetDirectory, ProjectWorkspaces, ProjectWorkspacesError};
-use komrade_kernel::{ItemNumber, ProjectName, Repository, SessionId, WorkspaceAddress};
+use komrade_kernel::{
+    ItemNumber, ProjectName, Repository, SessionAddress, SessionId, WorkspaceAddress,
+};
 use komrade_review::{self as review, ChangeId, CommitId, FeedError, MergedAt as ReviewSays};
 use komrade_review_server::ReviewServer;
 use komrade_sessions_api::{self as sessions_api, Place, SessionList, StartSession, TerminalState};
@@ -251,6 +253,9 @@ pub(crate) trait ServedSessions: Send + Sync {
         places: BTreeMap<PathBuf, Place>,
     ) -> Answered<'a, Result<Vec<SessionOfWorkspace>, ListSessionsError>>;
 
+    /// The address of each session that has one.
+    fn addresses(&self) -> Answered<'_, Result<BTreeSet<SessionAddress>, ListSessionsError>>;
+
     /// Ends the session `id`, of the daemon's own accord. Its directory stays.
     fn end(&self, id: SessionId) -> Answered<'_, ()>;
 }
@@ -266,6 +271,10 @@ impl<C: SessionsContext> ServedSessions for SessionsServer<C> {
         places: BTreeMap<PathBuf, Place>,
     ) -> Answered<'a, Result<Vec<SessionOfWorkspace>, ListSessionsError>> {
         Box::pin(self.sessions_of(workspace, places))
+    }
+
+    fn addresses(&self) -> Answered<'_, Result<BTreeSet<SessionAddress>, ListSessionsError>> {
+        Box::pin(self.addresses())
     }
 
     fn end(&self, id: SessionId) -> Answered<'_, ()> {
