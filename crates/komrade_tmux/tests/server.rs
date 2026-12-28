@@ -582,10 +582,13 @@ fn keys_that_nobody_lets_in_again_come_in_by_themselves() {
     let server = Server::with(&["fix", "gone"]);
     let gone = server.session("gone");
     let session = server.session("fix");
+    // tmux may take it for the client of whoever keeps them out, and it closes before they come in.
+    let window = server.window("fix");
 
     gone.keep_keys_out().unwrap();
     session.keep_keys_out().unwrap();
     gone.kill().unwrap();
+    drop(window);
 
     let is_off = || server.says("fix", "#{pane_input_off}").trim() == "1";
     assert!(is_off());

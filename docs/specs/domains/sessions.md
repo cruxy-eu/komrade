@@ -346,7 +346,7 @@ Those that are built are described in [the control plane](../architecture/contro
 - **What I type in the terminal meanwhile is dropped.**
   Otherwise it would stand in front of the command and run with it, and no key empties the line in every shell, with the keys of vi too.
   So tmux takes no key for that pane until it types the command, in one step, and at most the ten seconds after which nothing is typed.
-  When the daemon ends meanwhile, tmux takes my keys again fifteen seconds after it began to drop them.
+  The terminal opens again whatever ends meanwhile, the daemon and my own window included: before tmux drops a key, its server is told to take them again fifteen seconds later, and that needs nobody else.
 - **A question that the shell's own configuration asks can still get the command.**
   I cannot answer it before those ten seconds are over, and in zsh, where a program that asks is waited for, nothing is typed then.
   bash and fish run such a program in their own process group, where nothing tells it from a job in the background, as `sleep 1000 &` leaves one.

@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -9,7 +10,7 @@ use komrade_pty::{
     RenameError, ScreenError, Sizing, StreamError, TypeError, WindowError, WindowState,
 };
 
-use crate::client::{Client, Execute, Operations, PaneInput, Then};
+use crate::client::{Backend as _, Client, Execute, Operations, PaneInput, Then};
 use crate::{Context, TmuxError, WindowId};
 
 use super::clients::Draws;
@@ -163,6 +164,23 @@ fn not_typed(error: impl fmt::Display) -> TypeError {
     }
 }
 
+/// The line of `sh` with which the server lets the keys into `pane` again, by the program `tmux`. It says nothing when the
+/// pane is gone by then, because tmux would show me that.
+fn lets_keys_in(tmux: &Path, pane: &str) -> String {
+    let tmux = tmux.to_string_lossy().replace('\'', r"'\''");
+    let tmux = tmux.replace('#', "##");
+    format!("'{tmux}' -S #{{q:socket_path}} select-pane -e -t '{pane}' >/dev/null 2>&1 || :")
+}
+
+/// Where `program` is, for a server that may have another `PATH`.
+fn on_the_path(program: &OsStr) -> PathBuf {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .map(|directory| directory.join(program))
+        .find(|file| file.is_file())
+        .unwrap_or_else(|| program.into())
+}
+
 /// `text` as tmux reads it back. A `;` at the end of an argument ends a tmux command, unless a `\` is before it.
 fn as_one_argument(text: &str) -> String {
     match text.strip_suffix(';') {
@@ -269,12 +287,13 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
     fn keep_keys_out(&self) -> exn::Result<(), TypeError> {
         let pane = &self.pane()?.id;
         let client = self.client();
-        // The pane may be gone by then, which is no error to show me.
-        let when_forgotten =
-            format!("if-shell -F -t {pane} '##{{pane_input_off}}' 'select-pane -e -t {pane}'");
+        let keys_in = client.select_pane(PaneInput::On).target(pane);
+        let tmux = self.ctx.backend().command(&keys_in);
+        let forgotten = lets_keys_in(&on_the_path(tmux.get_program()), pane);
+        // No key is kept out unless the server is sure to let them in again.
         Then(
+            client.run_later(KEYS_KEPT_OUT_FOR, &forgotten),
             client.select_pane(PaneInput::Off).target(pane),
-            client.run_later(KEYS_KEPT_OUT_FOR, &when_forgotten),
         )
         .execute()
         .map_err(not_typed)?;
@@ -580,16 +599,25 @@ mod tests {
         pty.keep_keys_out().unwrap();
         pty.let_keys_in().unwrap();
 
-        let later = "if-shell -F -t %3 '##{pane_input_off}' 'select-pane -e -t %3'";
-        let off = ["select-pane", "-d", "-t", "%3", ";"];
-        let forgotten = ["run-shell", "-b", "-C", "-d", "15", later];
+        let calls = pty.ctx.backend().all_args();
+        let [.., out, let_in] = &calls[..] else {
+            panic!("{calls:?}");
+        };
+        assert_eq!(out[..4], ["run-shell", "-b", "-d", "15"]);
+        assert!(out[4].contains("select-pane -e -t '%3'"), "{out:?}");
+        assert_eq!(out[5..], [";", "select-pane", "-d", "-t", "%3"]);
+        assert_eq!(let_in[..], ["select-pane", "-e", "-t", "%3"]);
+    }
+
+    #[test]
+    fn the_server_lets_the_keys_in_with_the_same_tmux_on_its_own_socket() {
         assert_eq!(
-            pty.ctx.backend().all_args()[1..],
-            [
-                [&off[..], &forgotten].concat(),
-                vec!["select-pane", "-e", "-t", "%3"],
-            ]
+            lets_keys_in(Path::new("/it's #1/tmux"), "%3"),
+            r"'/it'\''s ##1/tmux' -S #{q:socket_path} select-pane -e -t '%3' >/dev/null 2>&1 || :"
         );
+        assert!(on_the_path(OsStr::new("sh")).is_absolute());
+        let missing = OsStr::new("no-such-program");
+        assert_eq!(on_the_path(missing), Path::new(missing));
     }
 
     #[test]

@@ -2,9 +2,9 @@ use std::time::Duration;
 
 use super::*;
 
-/// run-shell -b -C -d delay tmux-command
-/// Have the server run a tmux command later, whether this program still runs or not. The command is expanded as a format
-/// now, so a `#` for later is written `##`.
+/// run-shell -b -d delay shell-command
+/// Have the server run a line of `sh` later, whether this program still runs or not. The line is expanded as a format
+/// now. A tmux command (`-C`) would not do: tmux forgets that when the client that it picked for it is gone by then.
 pub struct RunLater<'b, B: Backend> {
     backend: &'b B,
     delay: Duration,
@@ -33,7 +33,6 @@ impl<B: Backend> Args for RunLater<'_, B> {
         builder
             .arg("run-shell")
             .arg("-b")
-            .arg("-C")
             .arg("-d")
             .arg(&self.delay.as_secs().to_string())
             .arg(&self.command);
