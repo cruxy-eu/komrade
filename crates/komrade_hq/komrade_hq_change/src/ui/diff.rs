@@ -20,10 +20,10 @@ use komrade_review_diff::{Layout, LineKind};
 use super::code::{Painted, PaintedCell, PaintedLine};
 use super::files::lines_of_both_sides;
 use super::{Run, Streams, head};
+use crate::all_files::{AllFiles, AllFilesRow, HEAD_ROWS, Part, Place};
 use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side};
 use crate::state::ChangeCommand;
 use crate::view::{ChangePart, DiffView, FileHead, FilesView, Fold, Gutter};
-use crate::whole::{HEAD_ROWS, Part, Place, WholeDiff, WholeRow};
 use crate::words;
 
 /// The height of a line of code of the mockup, at its size.
@@ -192,9 +192,9 @@ fn under_the_head(
 
 /// The code of every file, one after the other, each under its head: its rows are drawn as they come in sight, and
 /// a file is laid out and painted when one of its rows does.
-pub(super) fn whole(
+pub(super) fn all_files(
     scroll: &UniformListScrollHandle,
-    whole: &WholeDiff,
+    all: &AllFiles,
     sight: &Rc<RefCell<Sight>>,
     drawing: &Rc<Drawing>,
     left_over: &Rc<Cell<f32>>,
@@ -202,21 +202,21 @@ pub(super) fn whole(
 ) -> impl IntoElement + use<> {
     let theme = &drawing.theme;
     let rows = {
-        let whole = whole.clone();
+        let all = all.clone();
         let sight = Rc::clone(sight);
         let drawing = Rc::clone(drawing);
         let run = Rc::clone(run);
         move |range: Range<usize>, _: &mut Window, _: &mut App| {
             let mut sight = sight.borrow_mut();
             range
-                .map(|row| whole_row(&whole, row, &mut sight, &drawing, &run))
+                .map(|row| whole_row(&all, row, &mut sight, &drawing, &run))
                 .collect::<Vec<AnyElement>>()
         }
     };
-    let list = to_its_axis(uniform_list("every-file", whole.rows(), rows))
+    let list = to_its_axis(uniform_list("every-file", all.rows(), rows))
         .track_scroll(scroll)
         .with_decoration(Sticky {
-            whole: whole.clone(),
+            all: all.clone(),
             sight: Rc::clone(sight),
             drawing: Rc::clone(drawing),
             run: Rc::clone(run),
@@ -231,7 +231,7 @@ pub(super) fn whole(
 
 /// One row of every file.
 fn whole_row(
-    whole: &WholeDiff,
+    all: &AllFiles,
     row: usize,
     sight: &mut Sight,
     drawing: &Drawing,
@@ -239,32 +239,32 @@ fn whole_row(
 ) -> AnyElement {
     // A row with no code follows the mouse too, so that a selection runs over it.
     let no_code = |this: Div| follows_the_mouse(this, row, Vec::new(), drawing, run);
-    let (file, part) = match whole.row(row) {
-        Some(WholeRow::File { file, part }) => (file, part),
-        Some(WholeRow::Change { change }) => {
+    let (file, part) = match all.row(row) {
+        Some(AllFilesRow::File { file, part }) => (file, part),
+        Some(AllFilesRow::Change { change }) => {
             return no_code(head_of_a_change(change, drawing)).into_any_element();
         }
-        Some(WholeRow::NoFiles { change }) => {
+        Some(AllFilesRow::NoFiles { change }) => {
             return no_code(why_no_files(change, drawing)).into_any_element();
         }
-        Some(WholeRow::Gap) | None => return no_code(line(drawing)).into_any_element(),
+        Some(AllFilesRow::Gap) | None => return no_code(line(drawing)).into_any_element(),
     };
-    let Some(head) = whole.head(file) else {
+    let Some(head) = all.head(file) else {
         return no_code(line(drawing)).into_any_element();
     };
     match part {
         // Its first row draws all of it, over its other ones.
         Part::Head => {
-            let is_first = whole.first_row(file) == Some(row);
+            let is_first = all.first_row(file) == Some(row);
             let head = is_first.then(|| {
-                let stand = stand_with(whole, file);
+                let stand = stand_with(all, file);
                 let head = file_head(&head, stand, drawing, run);
                 head.absolute().top_0().left_0()
             });
             no_code(line(drawing).relative().children(head)).into_any_element()
         }
-        Part::Line(at) => match sight.painted(whole, file, &drawing.theme).lines().get(at) {
-            Some(painted) => match whole.layout() {
+        Part::Line(at) => match sight.painted(all, file, &drawing.theme).lines().get(at) {
+            Some(painted) => match all.layout() {
                 Layout::Unified => in_one_column(painted, row, head.gutter, drawing, run),
                 Layout::Split => in_two_columns(painted, row, head.gutter, drawing, run),
             }
@@ -393,9 +393,9 @@ enum Stand {
     Another,
 }
 
-/// How I stand with the listed file `file` of `whole`.
-fn stand_with(whole: &WholeDiff, file: usize) -> Stand {
-    match whole.at() == Some(file) {
+/// How I stand with the listed file `file` of `all`.
+fn stand_with(all: &AllFiles, file: usize) -> Stand {
+    match all.at() == Some(file) {
         true => Stand::IAmHere,
         false => Stand::Another,
     }
@@ -444,8 +444,8 @@ fn note(head: &FileHead, drawing: &Drawing, run: &Run) -> Stateful<Div> {
 /// What every file holds between two frames: the files it painted, and how the code stands with where I am.
 #[derive(Default)]
 pub(super) struct Sight {
-    /// The whole diff whose files are painted: a whole diff that lays its files out otherwise is painted anew.
-    of: Option<WholeDiff>,
+    /// The one whose files are painted: one that lays its files out otherwise is painted anew.
+    of: Option<AllFiles>,
     /// The files that are painted, by where they are among the listed files, the one painted last at the end.
     painted: Vec<(usize, Painted)>,
     /// The key of the jump that the code made last.
@@ -479,29 +479,29 @@ enum Settled {
 const PAINTED_FILES: usize = 32;
 
 impl Sight {
-    /// Takes in the whole diff that the view shows, of lines that are `line` high, while the code is scrolled to `offset`,
+    /// Takes in the diff of every file that the view shows, of lines that are `line` high, while the code is scrolled to `offset`,
     /// and says where it has to scroll: to where the state asks it to jump, or, when other rows came or went, to where
     /// what I look at is now.
     pub(super) fn show(
         &mut self,
-        whole: &WholeDiff,
+        all: &AllFiles,
         offset: Pixels,
         line: Pixels,
     ) -> Option<ScrollTo> {
-        if !self.of.as_ref().is_some_and(|of| of.lays_out_as(whole)) {
+        if !self.of.as_ref().is_some_and(|of| of.lays_out_as(all)) {
             self.painted.clear();
         }
-        let before = self.of.replace(whole.clone());
-        let jump = whole.jump();
+        let before = self.of.replace(all.clone());
+        let jump = all.jump();
         if self.jumped != Some(jump.key) {
             self.jumped = Some(jump.key);
             self.settled = Some(Settled::Asked);
-            self.said = whole.place();
+            self.said = all.place();
             self.said_whole = None;
             return Some(ScrollTo::Row(jump.row));
         }
-        let before = before.filter(|before| !whole.has_the_rows_of(before))?;
-        self.said = whole.place();
+        let before = before.filter(|before| !all.has_the_rows_of(before))?;
+        self.said = all.place();
         self.said_whole = None;
         let did_not_scroll = match self.settled {
             Some(Settled::Asked) => true,
@@ -513,17 +513,17 @@ impl Sight {
             return Some(ScrollTo::Row(jump.row));
         }
         self.settled = None;
-        let scrolled = whole.scrolled_from(&before, f32::from(-offset), f32::from(line));
+        let scrolled = all.scrolled_from(&before, f32::from(-offset), f32::from(line));
         Some(ScrollTo::Offset(px(-scrolled)))
     }
 
-    /// Takes in `whole`, in which a file was opened whole or closed, while the code is put where it has to be.
-    pub(super) fn stay(&mut self, whole: &WholeDiff) {
+    /// Takes in `all`, in which a file was opened whole or closed, while the code is put where it has to be.
+    pub(super) fn stay(&mut self, all: &AllFiles) {
         self.painted.clear();
-        self.of = Some(whole.clone());
-        self.jumped = Some(whole.jump().key);
+        self.of = Some(all.clone());
+        self.jumped = Some(all.jump().key);
         self.settled = None;
-        self.said = whole.place();
+        self.said = all.place();
         self.said_whole = None;
     }
 
@@ -532,13 +532,13 @@ impl Sight {
         *self = Self::default();
     }
 
-    /// The file at `file` of `whole`, painted: once, for as long as it is among the files painted last.
-    fn painted(&mut self, whole: &WholeDiff, file: usize, theme: &Theme) -> &Painted {
+    /// The file at `file` of `all`, painted: once, for as long as it is among the files painted last.
+    fn painted(&mut self, all: &AllFiles, file: usize, theme: &Theme) -> &Painted {
         let found = self.painted.iter().position(|(of, _)| *of == file);
         let painted = match found {
             Some(at) => self.painted.remove(at),
             None => {
-                let diff = whole.lay_out(file).map(|mut diff| {
+                let diff = all.lay_out(file).map(|mut diff| {
                     // A file that is collapsed has no lines to paint, and is painted as it is shown.
                     if diff.head.fold == Fold::Collapsed {
                         diff.hunks.clear();
@@ -558,7 +558,7 @@ impl Sight {
 
     /// What is in view while the code shows `rows`, scrolled to `offset`, when I scrolled there myself and it is
     /// something else than the code said last.
-    fn in_view(&mut self, whole: &WholeDiff, rows: Range<usize>, offset: Pixels) -> Option<Place> {
+    fn in_view(&mut self, all: &AllFiles, rows: Range<usize>, offset: Pixels) -> Option<Place> {
         match self.settled {
             Some(Settled::Asked) => {
                 self.settled = Some(Settled::At(offset));
@@ -567,13 +567,13 @@ impl Sight {
             Some(Settled::At(settled)) if settled == offset => return None,
             Some(Settled::At(_)) | None => self.settled = None,
         }
-        let place = whole.in_view(rows)?;
+        let place = all.in_view(rows)?;
         (self.said.replace(place) != Some(place)).then_some(place)
     }
 
     /// The changes that are whole in sight while the code shows `rows`, when they are others than the code said last.
-    fn whole_in_sight(&mut self, whole: &WholeDiff, rows: Range<usize>) -> Option<Vec<usize>> {
-        let changes = whole.whole_in(rows);
+    fn whole_in_sight(&mut self, all: &AllFiles, rows: Range<usize>) -> Option<Vec<usize>> {
+        let changes = all.whole_in(rows);
         let is_said = self.said_whole.as_ref() == Some(&changes);
         (!is_said).then(|| self.said_whole.insert(changes).clone())
     }
@@ -582,7 +582,7 @@ impl Sight {
 /// What is drawn over the top of every file: the head of the file whose lines are at the top, so that it stays in
 /// sight while I scroll through them. It is also where the code says what is in view as I scroll.
 struct Sticky {
-    whole: WholeDiff,
+    all: AllFiles,
     sight: Rc<RefCell<Sight>>,
     drawing: Rc<Drawing>,
     run: Run,
@@ -600,20 +600,20 @@ impl UniformListDecoration for Sticky {
         cx: &mut App,
     ) -> AnyElement {
         let top = visible_range.start;
-        let of = |change: usize| self.whole.changes().get(change).cloned();
+        let of = |change: usize| self.all.changes().get(change).cloned();
         let mut sight = self.sight.borrow_mut();
-        let in_view = sight.in_view(&self.whole, visible_range.clone(), scroll_offset.y);
+        let in_view = sight.in_view(&self.all, visible_range.clone(), scroll_offset.y);
         let in_view = in_view.and_then(|place| {
             Some(match place {
                 Place::File(file) => ChangeCommand::InView {
-                    path: self.whole.head(file)?.path,
+                    path: self.all.head(file)?.path,
                 },
                 Place::NoFiles(change) => ChangeCommand::ChangeInView {
                     change: of(change)?,
                 },
             })
         });
-        let whole_in_sight = sight.whole_in_sight(&self.whole, visible_range);
+        let whole_in_sight = sight.whole_in_sight(&self.all, visible_range);
         let whole_in_sight = whole_in_sight.map(|changes| ChangeCommand::WholeInSight {
             changes: changes.into_iter().filter_map(of).collect(),
         });
@@ -622,10 +622,10 @@ impl UniformListDecoration for Sticky {
             window.defer(cx, move |window, cx| run(command, window, cx));
         }
         let scrolled = f32::from(-scroll_offset.y);
-        let stuck = self.whole.stuck_head(scrolled, f32::from(line));
+        let stuck = self.all.stuck_head(scrolled, f32::from(line));
         let stuck = stuck.and_then(|stuck| {
-            let head = self.whole.head(stuck.file)?;
-            let stand = stand_with(&self.whole, stuck.file);
+            let head = self.all.head(stuck.file)?;
+            let stand = stand_with(&self.all, stuck.file);
             // It lies over the head in the rows, or over a note: a click is for this one alone. What is around the code
             // does not hear of the mouse then, so this ends a drag of the selection too.
             let head = file_head(&head, stand, &self.drawing, &self.run)

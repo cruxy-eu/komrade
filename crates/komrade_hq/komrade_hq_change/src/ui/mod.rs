@@ -148,8 +148,8 @@ impl ChangePane {
         let key = files.code.key();
         if let Some(stays) = files.stays.as_ref().filter(|_| key != self.stayed) {
             self.stayed = key;
-            if let Code::Whole(whole) = &files.code {
-                self.sight.borrow_mut().stay(whole);
+            if let Code::AllFiles(all) = &files.code {
+                self.sight.borrow_mut().stay(all);
             }
             let handle = self.code.0.borrow().base_handle.clone();
             let offset = handle.offset();
@@ -163,12 +163,12 @@ impl ChangePane {
             return;
         }
         match &files.code {
-            Code::Whole(whole) => {
+            Code::AllFiles(all) => {
                 self.reading = None;
                 let handle = self.code.0.borrow().base_handle.clone();
                 let offset = handle.offset();
                 let line = diff::line_height(files);
-                match self.sight.borrow_mut().show(whole, offset.y, line) {
+                match self.sight.borrow_mut().show(all, offset.y, line) {
                     Some(ScrollTo::Row(row)) => {
                         self.code.scroll_to_item_strict(row, ScrollStrategy::Top);
                     }
@@ -217,9 +217,9 @@ impl ChangePane {
                     &self.dragged_to,
                 ));
                 match &changed.code {
-                    Code::Whole(whole) => diff::whole(
+                    Code::AllFiles(all) => diff::all_files(
                         &self.code,
-                        whole,
+                        all,
                         &self.sight,
                         &drawing,
                         &self.left_over,

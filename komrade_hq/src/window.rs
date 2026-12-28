@@ -1908,7 +1908,7 @@ mod tests {
 
         let fold = |cx: &mut VisualTestContext| {
             let files = files(cx);
-            let whole = files.code.whole().expect("every file");
+            let whole = files.code.all_files().expect("every file");
             whole.head(0).expect("the first file").fold
         };
         assert_eq!(fold(&mut cx), Fold::Expanded);

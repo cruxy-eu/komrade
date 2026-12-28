@@ -5,9 +5,9 @@ use std::sync::Arc;
 
 use komrade_control_api::StreamMessage;
 use komrade_hq_change::{
-    ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeOptions, ChangeState, ChangeView,
-    Code, DiffScope, DiffStyle, FileTree, FilesView, Fold, Gutter, HEAD_ROWS, Layout, Part,
-    StuckHead, Subject, WholeDiff, WholeRow, fixtures,
+    AllFiles, AllFilesRow, ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeOptions,
+    ChangeState, ChangeView, Code, DiffScope, DiffStyle, FileTree, FilesView, Fold, Gutter,
+    HEAD_ROWS, Layout, Part, StuckHead, Subject, fixtures,
 };
 use komrade_hq_shell::{ChangeRef, FilePath, RowId, SelectedBy, Zoom, ZoomError};
 
@@ -125,31 +125,31 @@ fn files(change: &ChangeState) -> FilesView {
     }
 }
 
-fn whole(change: &ChangeState) -> WholeDiff {
+fn all_files(change: &ChangeState) -> AllFiles {
     match files(change).code {
-        Code::Whole(whole) => whole,
+        Code::AllFiles(all) => all,
         other => panic!("every file, and not {other:?}"),
     }
 }
 
 /// The path of the file I am at.
 fn at(change: &ChangeState) -> String {
-    let whole = whole(change);
-    let head = whole
+    let all = all_files(change);
+    let head = all
         .at()
-        .and_then(|at| whole.head(at))
+        .and_then(|at| all.head(at))
         .expect("a file I am at");
     head.path.to_string()
 }
 
-/// Every row of the whole diff, by the path of its file and its part.
-fn rows(whole: &WholeDiff) -> Vec<(String, Part)> {
-    (0..whole.rows())
+/// Every row of the diff of every file, by the path of its file and its part.
+fn rows(all: &AllFiles) -> Vec<(String, Part)> {
+    (0..all.rows())
         .map(|row| {
-            let Some(WholeRow::File { file, part }) = whole.row(row) else {
+            let Some(AllFilesRow::File { file, part }) = all.row(row) else {
                 panic!("a row of a file");
             };
-            let head = whole.head(file).expect("a file");
+            let head = all.head(file).expect("a file");
             (head.path.to_string(), part)
         })
         .collect()
@@ -159,11 +159,11 @@ fn rows(whole: &WholeDiff) -> Vec<(String, Part)> {
 fn every_file_follows_the_one_before_each_under_its_head_and_a_collapsed_file_shows_a_note() {
     let change = showing_every_file(small());
 
-    let whole = whole(&change);
+    let all = all_files(&change);
 
     let row = |path: &str, part| (path.to_owned(), part);
     assert_eq!(
-        rows(&whole),
+        rows(&all),
         [
             row(README, Part::Head),
             row(README, Part::Head),
@@ -187,8 +187,8 @@ fn every_file_follows_the_one_before_each_under_its_head_and_a_collapsed_file_sh
             row(GREETING, Part::Line(8)),
         ]
     );
-    assert_eq!(whole.count(), 3);
-    assert_eq!(whole.head(1).expect("the lockfile").fold, Fold::Collapsed);
+    assert_eq!(all.count(), 3);
+    assert_eq!(all.head(1).expect("the lockfile").fold, Fold::Collapsed);
 }
 
 /// How high a line is here.
@@ -196,7 +196,7 @@ const LINE: f32 = 20.;
 
 #[test]
 fn the_head_of_the_file_at_the_top_stays_there_until_the_next_one_pushes_it_out() {
-    let whole = whole(&showing_every_file(small()));
+    let all = all_files(&showing_every_file(small()));
     // The readme has rows 0 to 4, the lockfile 5 to 7, and the greeting 8 to 18.
     for (scrolled, file, top) in [
         (0., 0, 0.),
@@ -210,24 +210,27 @@ fn the_head_of_the_file_at_the_top_stays_there_until_the_next_one_pushes_it_out(
         (300., 2, 300.),
         (350., 2, 340.),
     ] {
-        let stuck = whole.stuck_head(scrolled, LINE);
+        let stuck = all.stuck_head(scrolled, LINE);
         assert_eq!(stuck, Some(StuckHead { file, top }), "at {scrolled}");
     }
-    assert_eq!(whole.stuck_head(380., LINE), None, "past the end");
+    assert_eq!(all.stuck_head(380., LINE), None, "past the end");
 }
 
 #[test]
 fn the_first_line_that_i_see_under_the_head_at_the_top_stays_where_it_is() {
-    let before = whole(&showing_every_file(small()));
+    let before = all_files(&showing_every_file(small()));
     let longer = PATCH.replace(
         "@@ -4,3 +4,4 @@ fn greeting() -> String {\n     let name = \"world\";\n",
         "@@ -4,3 +4,6 @@ fn greeting() -> String {\n     let name = \"world\";\n+    // One.\n+    // Two.\n",
     );
     assert_ne!(longer, PATCH);
-    let after = whole(&showing_every_file(with_patch(&longer)));
+    let after = all_files(&showing_every_file(with_patch(&longer)));
 
     // The head hides `let name` and the line under it, and the two new lines come between those and what I see.
-    assert_eq!(before.row(11).and_then(WholeRow::part), Some(Part::Line(1)));
+    assert_eq!(
+        before.row(11).and_then(AllFilesRow::part),
+        Some(Part::Line(1))
+    );
     assert_eq!(after.scrolled_from(&before, 220., LINE), 260.);
     assert_eq!(after.scrolled_from(&before, 225., LINE), 265.);
     // Nothing is hidden while the head is where it belongs.
@@ -236,11 +239,11 @@ fn the_first_line_that_i_see_under_the_head_at_the_top_stays_where_it_is() {
 
 #[test]
 fn what_comes_for_a_file_that_is_gone_goes_to_the_top() {
-    let before = whole(&showing_every_file(small()));
+    let before = all_files(&showing_every_file(small()));
     let from = PATCH.find("diff --git a/Cargo.lock").expect("the lockfile");
     let to = PATCH.find("diff --git a/src").expect("the greeting");
     let without = format!("{}{}", &PATCH[..from], &PATCH[to..]);
-    let after = whole(&showing_every_file(with_patch(&without)));
+    let after = all_files(&showing_every_file(with_patch(&without)));
 
     let greeting = LINE * after.first_row(1).expect("the greeting") as f32;
     assert_eq!(after.scrolled_from(&before, 110., LINE), greeting);
@@ -263,12 +266,12 @@ fn a_file_among_every_file_is_laid_out_as_it_is_alone() {
         command(&mut every, ChangeCommand::LayOut { style });
 
         let one = files(&alone).code.file().cloned().expect("the greeting");
-        let laid_out = whole(&every).lay_out(2).expect("the greeting");
+        let laid_out = all_files(&every).lay_out(2).expect("the greeting");
 
         assert_eq!(laid_out.head, one.head);
         assert_eq!(laid_out.hunks, one.hunks);
         let lines: usize = one.hunks.iter().map(|hunk| 1 + hunk.rows.len()).sum();
-        let shown = rows(&whole(&every))
+        let shown = rows(&all_files(&every))
             .into_iter()
             .filter(|(path, part)| path == GREETING && matches!(part, Part::Line(_)))
             .count();
@@ -279,12 +282,12 @@ fn a_file_among_every_file_is_laid_out_as_it_is_alone() {
 #[test]
 fn a_click_in_the_tree_jumps_to_the_head_of_a_file_and_lay_nothing_out() {
     let mut change = showing_every_file(small());
-    let before = whole(&change);
+    let before = all_files(&change);
     assert_eq!(before.jump().row, 0, "a change opens at its first file");
 
     let events = go_to(&mut change, LOCKFILE);
 
-    let after = whole(&change);
+    let after = all_files(&change);
     assert_eq!(at(&change), LOCKFILE);
     assert_eq!(after.jump().row, after.first_row(1).expect("the lockfile"));
     assert_ne!(after.jump(), before.jump());
@@ -312,7 +315,7 @@ fn a_click_in_the_tree_jumps_to_the_head_of_a_file_and_lay_nothing_out() {
     );
     assert_eq!(at(&change), GREETING);
     assert_eq!(
-        whole(&change).jump().row,
+        all_files(&change).jump().row,
         after.first_row(2).expect("the greeting")
     );
     // The rows of the tree are the readme, the lockfile, the folder `src` and the greeting in it.
@@ -320,13 +323,13 @@ fn a_click_in_the_tree_jumps_to_the_head_of_a_file_and_lay_nothing_out() {
 
     go_to(&mut change, README);
     assert_eq!(at(&change), README);
-    assert_eq!(whole(&change).jump().row, 0);
+    assert_eq!(all_files(&change).jump().row, 0);
 }
 
 #[test]
 fn scrolling_to_a_file_brings_me_to_it_and_the_code_stays_where_i_scrolled() {
     let mut change = showing_every_file(small());
-    let before = whole(&change);
+    let before = all_files(&change);
 
     let events = command(
         &mut change,
@@ -336,7 +339,7 @@ fn scrolling_to_a_file_brings_me_to_it_and_the_code_stays_where_i_scrolled() {
     );
 
     assert_eq!(at(&change), GREETING);
-    assert_eq!(whole(&change).jump(), before.jump(), "no jump");
+    assert_eq!(all_files(&change).jump(), before.jump(), "no jump");
     assert_eq!(
         events,
         [ChangeEvent::FileOpened {
@@ -347,7 +350,7 @@ fn scrolling_to_a_file_brings_me_to_it_and_the_code_stays_where_i_scrolled() {
 
     go_to(&mut change, LOCKFILE);
     assert_eq!(at(&change), LOCKFILE);
-    assert_ne!(whole(&change).jump(), before.jump(), "a click jumps");
+    assert_ne!(all_files(&change).jump(), before.jump(), "a click jumps");
 }
 
 #[test]
@@ -375,7 +378,7 @@ fn a_click_on_the_head_of_a_file_below_folds_it_and_the_code_stays_and_x_folds_t
             path: FilePath::new(LOCKFILE),
         },
     );
-    let before = whole(&change);
+    let before = all_files(&change);
 
     command(
         &mut change,
@@ -384,7 +387,7 @@ fn a_click_on_the_head_of_a_file_below_folds_it_and_the_code_stays_and_x_folds_t
         },
     );
 
-    let folded = whole(&change);
+    let folded = all_files(&change);
     assert_eq!(folded.head(2).expect("the greeting").fold, Fold::Collapsed);
     assert_eq!(
         folded.jump(),
@@ -395,7 +398,7 @@ fn a_click_on_the_head_of_a_file_below_folds_it_and_the_code_stays_and_x_folds_t
 
     command(&mut change, ChangeCommand::ToggleFold);
 
-    let opened = whole(&change);
+    let opened = all_files(&change);
     assert_eq!(opened.head(1).expect("the lockfile").fold, Fold::Expanded);
     assert_ne!(opened.jump(), before.jump());
     assert_eq!(
@@ -426,11 +429,11 @@ fn the_tree_and_every_file_are_options_that_are_said_when_i_choose_them_and_a_wi
     assert_eq!(every, [ChangeEvent::OptionsChanged(chosen)]);
     assert_eq!(change.options(), chosen);
     assert_eq!(files(&change).options, chosen);
-    assert!(matches!(files(&change).code, Code::Whole(_)));
+    assert!(matches!(files(&change).code, Code::AllFiles(_)));
 
     let next_run = showing(chosen, small());
     assert_eq!(files(&next_run).options, chosen);
-    assert!(matches!(files(&next_run).code, Code::Whole(_)));
+    assert!(matches!(files(&next_run).code, Code::AllFiles(_)));
 
     command(&mut change, ChangeCommand::ToggleScope);
     assert!(matches!(files(&change).code, Code::File(_)));
@@ -442,14 +445,14 @@ fn the_large_change_counts_its_rows_from_what_was_worked_out_when_it_arrived_in_
     let lockfile_rows = LARGE_LOCKFILES * COLLAPSED_FILE;
     let other_files = fixtures::LARGE_FILES - LARGE_LOCKFILES;
 
-    let unified = whole(&change);
+    let unified = all_files(&change);
     command(
         &mut change,
         ChangeCommand::LayOut {
             style: DiffStyle::Split,
         },
     );
-    let split = whole(&change);
+    let split = all_files(&change);
 
     assert_eq!(unified.count(), fixtures::LARGE_FILES);
     assert_eq!(unified.layout(), Layout::Unified);
@@ -472,22 +475,22 @@ fn the_large_change_counts_its_rows_from_what_was_worked_out_when_it_arrived_in_
 #[test]
 fn a_frame_of_the_large_change_touches_only_the_files_in_sight() {
     let change = showing_every_file(large());
-    let whole = whole(&change);
+    let all = all_files(&change);
 
-    for top in [0, whole.rows() / 2, whole.rows() - ROWS_IN_SIGHT] {
+    for top in [0, all.rows() / 2, all.rows() - ROWS_IN_SIGHT] {
         let in_sight = top..top + ROWS_IN_SIGHT;
 
-        let files = whole.files_in(in_sight.clone());
+        let files = all.files_in(in_sight.clone());
 
         assert!(
             files.len() <= 2,
             "{ROWS_IN_SIGHT} rows show at most two files of {LARGE_FILE_UNIFIED} rows, and not {files:?}"
         );
         for row in in_sight {
-            let file = whole.row(row).and_then(WholeRow::file).expect("a file");
+            let file = all.row(row).and_then(AllFilesRow::file).expect("a file");
             assert!(files.contains(&file));
         }
-        let laid_out = whole.lay_out(files.start).expect("a file");
+        let laid_out = all.lay_out(files.start).expect("a file");
         assert!(
             laid_out
                 .hunks
@@ -498,14 +501,14 @@ fn a_frame_of_the_large_change_touches_only_the_files_in_sight() {
             "laying out a file lays out that file alone"
         );
     }
-    assert_eq!(whole.row(whole.rows()), None);
-    assert_eq!(whole.files_in(whole.rows()..whole.rows() + 1), 0..0);
+    assert_eq!(all.row(all.rows()), None);
+    assert_eq!(all.files_in(all.rows()..all.rows() + 1), 0..0);
 }
 
 #[test]
 fn jumping_through_the_large_change_works_out_nothing_of_it_again() {
     let mut change = showing_every_file(large());
-    let opened = whole(&change);
+    let opened = all_files(&change);
     let tree = files(&change).tree.rows;
 
     for file in 1..fixtures::LARGE_FILES {
@@ -513,7 +516,7 @@ fn jumping_through_the_large_change_works_out_nothing_of_it_again() {
         command(&mut change, ChangeCommand::SelectFile { path });
     }
 
-    let at_the_end = whole(&change);
+    let at_the_end = all_files(&change);
     let last = fixtures::LARGE_FILES - 1;
     assert_eq!(at_the_end.at(), Some(last));
     assert_eq!(
@@ -563,7 +566,7 @@ fn with_patch(patch: &str) -> ChangeMessage {
 #[test]
 fn a_column_of_numbers_is_as_wide_as_its_widest_number_and_a_made_or_removed_file_has_one_side() {
     let change = showing_every_file(made_removed_and_long());
-    let every = whole(&change);
+    let every = all_files(&change);
 
     let gutter = |file| every.head(file).expect("a file").gutter;
 
@@ -591,7 +594,7 @@ fn a_column_of_numbers_is_as_wide_as_its_widest_number_and_a_made_or_removed_fil
     );
     let small = showing_every_file(small());
     assert_eq!(
-        whole(&small).head(2).expect("the greeting").gutter,
+        all_files(&small).head(2).expect("the greeting").gutter,
         Gutter {
             old: Some(2),
             new: Some(2)

@@ -15,6 +15,7 @@ use komrade_review_api::{
 };
 use komrade_review_diff::{FilePatch, Layout};
 
+use crate::all_files::{AllFiles, At, Place};
 use crate::commands::{self, COMMANDS};
 use crate::files::{DiffStyle, Files, ReadFiles, UnseenLines};
 use crate::options::{ChangeOptions, DiffScope, FileTree};
@@ -27,7 +28,6 @@ use crate::view::{
     self, About, ChangeHead, ChangePart, ChangeView, Code, DiffKey, Extent, FilesView, Fold,
     Missing, Stays,
 };
-use crate::whole::{At, Place, WholeDiff};
 use crate::words;
 
 /// A message of the stream of one change.
@@ -1070,8 +1070,8 @@ impl ChangeState {
         self.shown = Some(Arc::clone(&read));
         let (at, mut code) = self.lay_out();
         let selection = before.and_then(|before| {
-            if let (Code::Whole(whole), Code::Whole(before)) = (&mut code, &before.code) {
-                whole.keep_the_jump_of(before);
+            if let (Code::AllFiles(all), Code::AllFiles(before)) = (&mut code, &before.code) {
+                all.keep_the_jump_of(before);
             }
             let moved = |point| code.row_from(&before.code, point);
             before.selection?.moved(moved)
@@ -1114,10 +1114,10 @@ impl ChangeState {
         let ChangeView::Files(files) = &mut self.view else {
             return;
         };
-        if let (Jumping::Stays, Code::Whole(whole), Code::Whole(before)) =
+        if let (Jumping::Stays, Code::AllFiles(all), Code::AllFiles(before)) =
             (jumping, &mut code, &files.code)
         {
-            whole.keep_the_jump_of(before);
+            all.keep_the_jump_of(before);
         }
         files.at = at;
         files.code = code;
@@ -1251,8 +1251,8 @@ impl ChangeState {
         let ChangeView::Files(files) = &mut self.view else {
             return;
         };
-        if let (Code::Whole(whole), Code::Whole(before)) = (&mut code, &files.code) {
-            whole.keep_the_jump_of(before);
+        if let (Code::AllFiles(all), Code::AllFiles(before)) = (&mut code, &files.code) {
+            all.keep_the_jump_of(before);
         }
         let before = Arc::new(std::mem::replace(&mut files.code, code));
         files.selection = match extent {
@@ -1299,7 +1299,7 @@ impl ChangeState {
                     .went_to_in(&read)
                     .map_or(At::Change(self.change_here()), At::File);
                 let folds = self.folds_in(&read);
-                Code::Whole(WholeDiff::new(
+                Code::AllFiles(AllFiles::new(
                     Arc::clone(&read),
                     self.subject.changes().into(),
                     self.layout(),
@@ -1479,7 +1479,7 @@ impl ChangeState {
                 let position = match &files.code {
                     Code::NoFile => return None,
                     Code::File(_) => self.position_in(self.shown()?)?,
-                    Code::Whole(whole) => whole.row(row)?.file()?,
+                    Code::AllFiles(all) => all.row(row)?.file()?,
                 };
                 return self.toggle_whole(position, Some(row + 1));
             }
@@ -1571,7 +1571,7 @@ impl ChangeState {
         let rows = match &files.code {
             Code::NoFile => 0,
             Code::File(diff) => diff.lines().count(),
-            Code::Whole(whole) => whole.rows(),
+            Code::AllFiles(all) => all.rows(),
         };
         let Some(last) = rows.checked_sub(1) else {
             return;
@@ -1642,7 +1642,7 @@ impl ChangeState {
                 let at = self.position_in(read).unwrap_or_default();
                 (read.widest_in(at), diff.head.gutter)
             }
-            Code::Whole(_) => (read.widest(), read.widest_gutter()),
+            Code::AllFiles(_) => (read.widest(), read.widest_gutter()),
         };
         let room = self.code_columns.unwrap_or(0);
         let side = match layout {
@@ -1692,16 +1692,16 @@ impl ChangeState {
         let ChangeView::Files(files) = &mut self.view else {
             return;
         };
-        let Code::Whole(whole) = &mut files.code else {
+        let Code::AllFiles(all) = &mut files.code else {
             // Another file alone shows from the start of its lines.
             self.sideways = 0;
             self.renew_the_code(jumping);
             return;
         };
-        whole.set_at(Place::File(position));
+        all.set_at(Place::File(position));
         files.at = Some(file.row);
         if jumping == Jumping::ToTheFile {
-            whole.jump_to_at(jumps);
+            all.jump_to_at(jumps);
             self.jumps = jumps;
         }
     }
@@ -1712,7 +1712,7 @@ impl ChangeState {
         let ChangeView::Files(files) = &mut self.view else {
             return;
         };
-        let (Some(here), Code::Whole(whole)) = (here, &mut files.code) else {
+        let (Some(here), Code::AllFiles(all)) = (here, &mut files.code) else {
             return;
         };
         if self
@@ -1722,7 +1722,7 @@ impl ChangeState {
         {
             return;
         }
-        whole.set_at(Place::NoFiles(here));
+        all.set_at(Place::NoFiles(here));
         files.at = None;
         self.on = Some(change);
         self.file = None;

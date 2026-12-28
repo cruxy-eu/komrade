@@ -2,7 +2,7 @@
 //!
 //! A selection is two points of the code, where I pressed and where I am, each a row of the code and a column of
 //! its line. A row is a row of the list that the code draws: of the diff of one file, the header of each hunk and
-//! then its rows; of every file, the rows of [`WholeDiff`]. Laying the code out another way makes other rows, so it
+//! then its rows; of every file, the rows of [`AllFiles`]. Laying the code out another way makes other rows, so it
 //! ends the selection; scrolling, zooming and drawing only the rows in sight change none. When the files of a change
 //! arrive, it is at the rows that hold now what it was at.
 //!
@@ -14,8 +14,8 @@ use std::ops::Range;
 
 use komrade_review_diff::Layout;
 
+use crate::all_files::{AllFiles, AllFilesRow, HEAD_ROWS, Part};
 use crate::view::{Code, CodeCell, CodeRow, DiffView};
-use crate::whole::{HEAD_ROWS, Part, WholeDiff, WholeRow};
 
 /// The side of the code that a point is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,10 +196,10 @@ impl Selection {
         match code {
             Code::NoFile => {}
             Code::File(diff) => self.lines_of(diff, 0, &mut lines),
-            Code::Whole(whole) => {
-                for file in whole.files_in(self.rows()) {
-                    let first = whole.first_row(file).map(|head| head + HEAD_ROWS);
-                    if let (Some(first), Some(diff)) = (first, whole.lay_out(file)) {
+            Code::AllFiles(all) => {
+                for file in all.files_in(self.rows()) {
+                    let first = all.first_row(file).map(|head| head + HEAD_ROWS);
+                    if let (Some(first), Some(diff)) = (first, all.lay_out(file)) {
                         self.lines_of(&diff, first, &mut lines);
                     }
                 }
@@ -254,24 +254,24 @@ pub(crate) fn line_of(code: &Code, row: usize, side: Side) -> Option<String> {
     match code {
         Code::NoFile => None,
         Code::File(diff) => text(diff, row),
-        Code::Whole(whole) => line_of_every_file(whole, row, text),
+        Code::AllFiles(all) => line_of_every_file(all, row, text),
     }
 }
 
 fn line_of_every_file(
-    whole: &WholeDiff,
+    all: &AllFiles,
     row: usize,
     text: impl Fn(&DiffView, usize) -> Option<String>,
 ) -> Option<String> {
-    let found = whole.row(row)?;
-    let WholeRow::File {
+    let found = all.row(row)?;
+    let AllFilesRow::File {
         file,
         part: Part::Line(at),
     } = found
     else {
         return None;
     };
-    text(&whole.lay_out(file)?, at)
+    text(&all.lay_out(file)?, at)
 }
 
 /// Where the line `at` of the diff `before` of a file is in `now`, another diff of that file in the same layout: the line

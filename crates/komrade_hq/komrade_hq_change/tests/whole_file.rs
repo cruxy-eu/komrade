@@ -163,7 +163,7 @@ fn row_of(code: &Code, number: u32) -> usize {
     let row = match code {
         Code::NoFile => None,
         Code::File(diff) => place(diff),
-        Code::Whole(whole) => (0..whole.count()).find_map(|file| {
+        Code::AllFiles(whole) => (0..whole.count()).find_map(|file| {
             let head = whole.head(file)?;
             let is_it = head.path_in_repository.as_str() == NOTES;
             let first = whole.first_row(file).filter(|_| is_it)?;

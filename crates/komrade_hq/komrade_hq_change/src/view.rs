@@ -9,11 +9,11 @@ use komrade_kernel::RepositoryCode;
 use komrade_review_api::{ChangeSummary, Checks, Concern, FetchFailure};
 use komrade_review_diff::{Cell, FileStatus, Hunk, Layout, LineKind, LineRange};
 
+use crate::all_files::{AllFiles, row_at};
 use crate::files::{ListedFile, UnseenLines};
 use crate::options::ChangeOptions;
 use crate::selection::{self, CodePoint, Selection, Side};
 use crate::tree::TreeView;
-use crate::whole::{WholeDiff, row_at};
 
 /// What the window shows of what the shown row changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -227,7 +227,7 @@ pub enum Code {
     /// The diff of the file I am at, alone. It holds the lines of a file, so it is kept apart.
     File(Box<DiffView>),
     /// The diff of every file, one after the other, laid out a file at a time as it comes in sight.
-    Whole(WholeDiff),
+    AllFiles(AllFiles),
 }
 
 impl Code {
@@ -235,14 +235,14 @@ impl Code {
     pub fn file(&self) -> Option<&DiffView> {
         match self {
             Self::File(diff) => Some(diff),
-            Self::NoFile | Self::Whole(_) => None,
+            Self::NoFile | Self::AllFiles(_) => None,
         }
     }
 
     /// The diff of every file, when the code shows them all.
-    pub fn whole(&self) -> Option<&WholeDiff> {
+    pub fn all_files(&self) -> Option<&AllFiles> {
         match self {
-            Self::Whole(whole) => Some(whole),
+            Self::AllFiles(all) => Some(all),
             Self::NoFile | Self::File(_) => None,
         }
     }
@@ -252,7 +252,7 @@ impl Code {
         match self {
             Self::NoFile => None,
             Self::File(diff) => Some(diff.key),
-            Self::Whole(whole) => Some(whole.key()),
+            Self::AllFiles(all) => Some(all.key()),
         }
     }
 
@@ -263,7 +263,7 @@ impl Code {
             (Self::File(before), Self::File(now)) => {
                 selection::first_shared_line(before, now, rows)
             }
-            (Self::Whole(before), Self::Whole(now)) => before.first_shared_line(now, rows),
+            (Self::AllFiles(before), Self::AllFiles(now)) => before.first_shared_line(now, rows),
             _ => None,
         }
     }
@@ -272,7 +272,7 @@ impl Code {
     /// not there any more.
     pub(crate) fn row_from(&self, before: &Self, point: CodePoint) -> Option<usize> {
         match (self, before) {
-            (Self::Whole(now), Self::Whole(before)) => now
+            (Self::AllFiles(now), Self::AllFiles(before)) => now
                 .has_the_file_of(before, point.row)
                 .then(|| now.row_from(before, point.row, point.side)),
             (Self::File(now), Self::File(before))
@@ -289,7 +289,7 @@ impl Code {
         match self {
             Self::NoFile => None,
             Self::File(diff) => Some(diff.head.clone()),
-            Self::Whole(whole) => whole.head(whole.at()?),
+            Self::AllFiles(all) => all.head(all.at()?),
         }
     }
 }

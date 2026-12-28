@@ -24,7 +24,7 @@ pub(super) fn head(
     let layout = match view {
         ChangeView::Files(files) => match &files.code {
             Code::File(diff) => Some(diff.layout),
-            Code::Whole(whole) => Some(whole.layout()),
+            Code::AllFiles(whole) => Some(whole.layout()),
             Code::NoFile => None,
         },
         _ => None,
