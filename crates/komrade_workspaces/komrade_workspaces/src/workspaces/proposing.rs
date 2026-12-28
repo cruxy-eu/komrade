@@ -393,22 +393,26 @@ impl Workspaces {
             .filter_map(|(branch, having)| {
                 let name = name_on(asked, branch).ok()?;
                 let proposal = self.on_branch(asked, branch, name, having, clones, taken);
-                Some((branch, proposal.ok()?))
+                Some((branch, having, proposal.ok()?))
             });
         let branches_alike = is_open.then_some(branches_alike).into_iter().flatten();
         let (with_a_workspace, to_check_out): (Vec<_>, Vec<_>) =
-            branches_alike.partition(|(_, proposal)| proposal.is_there());
-        let with_a_workspace = with_a_workspace.into_iter().map(|(_, proposal)| proposal);
+            branches_alike.partition(|(.., proposal)| proposal.is_there());
+        let with_a_workspace = with_a_workspace.into_iter().map(|(.., proposal)| proposal);
         let (of_items, not_to_start) = self.of_titles(asked, items, clones, taken);
         add(
             &mut proposals,
             alike.chain(with_a_workspace).chain(of_items),
         );
-        // One of a pull request that is listed is that pull request.
+        // One of a pull request that is listed is that pull request, but for the repositories where it is not.
+        let is_listed = |branch: &BranchName, of: &Repository| {
+            let mut listed = proposals.iter();
+            listed.any(|it| it.is_of_pull_request_on(branch, of))
+        };
         let to_check_out: Vec<_> = to_check_out
             .into_iter()
-            .filter(|(branch, _)| !proposals.iter().any(|it| it.is_of_pull_request_on(branch)))
-            .map(|(_, proposal)| proposal)
+            .filter(|(branch, having, _)| !having.iter().all(|of| is_listed(branch, of)))
+            .map(|(.., proposal)| proposal)
             .collect();
         add(&mut proposals, to_check_out.into_iter().chain(not_to_start));
         match refused {
@@ -570,10 +574,10 @@ impl Proposal {
         }
     }
 
-    /// Whether it is an item that is a pull request of `on`, which is a branch of its repository.
-    fn is_of_pull_request_on(&self, on: &BranchName) -> bool {
+    /// Whether it is an item that is a pull request of the branch `on` of the repository `of`.
+    fn is_of_pull_request_on(&self, on: &BranchName, of: &Repository) -> bool {
         match self {
-            Self::OfItem { item, .. } => matches!(
+            Self::OfItem { item, .. } if item.repository == *of => matches!(
                 &item.kind,
                 ItemKind::PullRequest { branch, from_fork: false, .. } if branch == on
             ),

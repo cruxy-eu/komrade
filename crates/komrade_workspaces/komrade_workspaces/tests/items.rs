@@ -1072,3 +1072,67 @@ fn words_that_give_no_name_list_the_workspace_that_has_them_in_its_title() {
 
     assert_eq!(in_short(&proposals), ["open kp/metrics"]);
 }
+
+#[test]
+fn a_branch_that_another_repository_has_too_is_listed_below_its_pull_request() {
+    let on = "fix/failed-uploads";
+    let in_both = [("widgets", WIDGETS), ("gizmos", GIZMOS)];
+    let mut hub = hub();
+    let worktrees = in_both.map(|(name, of)| clone(&format!("/git/kp/{name}"), of));
+    let checkouts = FoundCheckouts {
+        worktrees: worktrees.into(),
+        ..FoundCheckouts::default()
+    };
+    let directory = "/git/kp".into();
+    hears(
+        &mut hub,
+        Input::Found {
+            directory,
+            checkouts,
+        },
+    );
+    let mut lines = |having: &[&str]| {
+        let taken = |name: &str| {
+            let branches = match having.contains(&name) {
+                true => vec!["main", on],
+                false => vec!["main"],
+            };
+            let branches: BTreeSet<_> = branches.into_iter().map(branch).collect();
+            (
+                std::path::PathBuf::from(format!("/git/kp/{name}")),
+                branches,
+            )
+        };
+        let taken = Taken {
+            branches: in_both.map(|(name, _)| taken(name)).into(),
+            ..Taken::default()
+        };
+        let request = Request::Propose(thinking_of("failed uploads"));
+        hears(&mut hub, Input::Asked { id: ID, request });
+        let its_own = ForgeItem {
+            title: "Failed uploads".into(),
+            ..pull_request(WIDGETS, on)
+        };
+        let mut outputs = hears(&mut hub, titles(&[its_own], Some(Extent::Everything)));
+        while let [Output::ReadTaken { .. }] = outputs.as_slice() {
+            let taken = Ok(taken.clone());
+            outputs = hears(&mut hub, Input::TakenRead { id: ID, taken });
+        }
+        match outputs.as_slice() {
+            [
+                Output::Answer {
+                    answer: Answer::Proposed(Ok(proposed)),
+                    ..
+                },
+            ] => in_short(&proposed.proposals),
+            other => panic!("nothing proposed: {other:?}"),
+        }
+    };
+
+    let of_the_item = ["new failed-uploads", "pull request 88"];
+    assert_eq!(lines(&["widgets"]), of_the_item);
+    assert_eq!(
+        lines(&["widgets", "gizmos"]),
+        [&of_the_item[..], &["checkout fix/failed-uploads"]].concat()
+    );
+}
