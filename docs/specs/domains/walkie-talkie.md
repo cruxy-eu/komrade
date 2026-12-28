@@ -369,7 +369,7 @@ No daemon mounts them yet, so there is no feature `walkie-talkie` and no `komrad
 | `read` | Whole. I read every safehouse, because every address of this daemon is mine. |
 | Mail to a workspace | Refused, with the sessions that are there. Decided: its main session gets it. |
 | `reply`, `ask`, `mark` | Not there, so nothing closes a question yet. |
-| A session that is renamed | Its unread mail stays at its old address, where I can list it. |
+| A session that is renamed | Its mail stays at its old address, and it neither lists nor reads its former safehouses. The next session that gets the old name reads that mail, as if it were its own. Mail that follows a rename comes with [the next part](../plan.md#b2-mail). |
 | Delivery, mail between machines, Komrades | Not there. |
 
 ## Decided and open

@@ -763,6 +763,17 @@ Delivers:
 - [`komrade radio`](cli.md#the-walkie-talkie): send, ask, reply, check, list.
 - The part of komrade's skill that teaches an agent its mail, and how to [add a repository](domains/workspaces.md#adding-a-repository) to its workspace.
 
+What is left to build starts with these, and may not leave the first one out:
+
+- **Mail follows a session that is renamed.**
+  Today its mail stays at its old address, and the next session with that name can read it.
+  A mailbox keeps its former addresses, and the core and `ListFilter` take a set of addresses, so a renamed session lists and reads its own safehouses, and nobody else does.
+- **`Safehouse::open` and `Safehouse::answer` make a message**, and hold what must be true of it, where `send` of the state machine does so today.
+  This is the first commit, because `reply` and `ask` build on it.
+- **Requests wait in one queue.**
+  They wait twice today, in the core and in the task of the server, which asks for one after the other.
+  `--wait` needs answers that are kept by ticket, with the queue of the core as the only one.
+
 Depends on: A5.
 
 ### B3. Delivery
