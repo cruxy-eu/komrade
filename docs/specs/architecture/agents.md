@@ -337,7 +337,7 @@ For a session, what the recipient is doing decides how and when.
 | What the session is doing | How the mail is handed over |
 |---|---|
 | Its agent is mid-turn | *Built.* At the next tool boundary: the `PostToolBatch` hook answers with the mail as text for the model, which reads it on its next request. |
-| Its agent's turn ends | *Built.* The `Stop` hook answers with the mail as text for the model, so the turn goes on and the agent reads it. |
+| Its agent's turn ends | *Built, and no try with Claude Code has confirmed it yet.* The `Stop` hook answers with the mail as text for the model, so the turn goes on and the agent reads it. |
 | Its agent is idle | It is woken: the waiter, a hook that runs in the background from the end of every turn, exits with the mail, and the agent starts a turn with it. |
 | Its agent is blocked on a permission, or waits for my answer in its terminal | *Built.* The mail waits, and is handed over at the next tool boundary after I answered. |
 | I am typing in it | *Built.* The mail waits until I have submitted my prompt, and is then handed over with it, by the `UserPromptSubmit` hook. |
@@ -359,7 +359,11 @@ For a session, what the recipient is doing decides how and when.
   The report of its status goes next to it, and gives up on the daemon at the same moment.
   At the end of a turn the report comes after it, because the mail decides whether the turn ends, and has 200 ms of its own.
   That the mail was printed is said last, once the report is done, and the daemon has 200 ms again to hear it: Claude Code throws away what a hook that takes too long has printed.
+  So the end of a turn takes 400 ms on a daemon that never answers, and 600 ms on one that hands over mail and then hangs, each with the write to disk.
   Reading the event and writing the report to disk have a second in all, so on a disk that hangs an agent waits that long at each batch of its tools.
+- **Two things go wrong on a machine that is that slow, and are known.**
+  A disk that takes some 800 ms for the report leaves no time to say that the mail was printed, so it comes a second time, or to tell the daemon that the agent is done.
+  When the hook at the end of a turn takes some 1.8 seconds to start, Claude Code, which counts from before that, throws away what it prints: the agent stops, and counts as working until my next prompt.
 - **The first hook of an agent may bring no mail.**
   Its report and its question go side by side, and the daemon hands over nothing before a report said which process the agent is.
   The mail then comes at the next batch.
@@ -373,8 +377,10 @@ For a session, what the recipient is doing decides how and when.
   When the agent's turn already goes on because of a held stop, the next stop goes through, and the mail that is left waits for the waiter, and until that is built for my next prompt.
   Claude Code says so in `stop_hook_active`, also when the hook of another plugin held it.
   Should it not say so, a turn still ends: each stop is held for a message at least, and [a turn is handed 20](../domains/walkie-talkie.md#when-a-message-handed-over-counts-as-read).
+  That depends on Claude Code giving a turn that goes on the same `prompt_id`.
+  With neither, two agents that answer each other have no fixed end, and only the limit of what a session sends slows them.
 - **A stop is held for a message, and not for a word about one.**
-  That a message cannot be read, or that more waits for a check, is said at the next tool boundary or with my next prompt.
+  That a message cannot be read, that one is too long to print, or that more waits for a check, is said at the next tool boundary or with my next prompt.
 - **I can stop an agent whose stop was held**, with `Esc` as ever.
   No hook runs at the end of such a turn, so nothing holds it, and the mail that the agent did not go on with comes with my next prompt.
 - **The waiter is answered only when it is safe to wake.**

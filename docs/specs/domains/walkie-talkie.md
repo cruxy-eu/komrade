@@ -716,7 +716,7 @@ Invariants:
 
 Mail between the sessions and the workspaces of one daemon and me: the feature `walkie-talkie`, and `komrade radio send`, `ask`, `reply`, `check`, `list`, `show` and `listen`.
 [Step B2](../plan.md#b2-mail) says what comes next.
-An agent that works is handed its mail by its hooks, at a tool boundary and with my prompt.
+An agent that works is handed its mail by its hooks, at a tool boundary, at the end of a turn and with my prompt.
 
 | Part | Today |
 |---|---|

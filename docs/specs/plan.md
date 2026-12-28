@@ -781,6 +781,7 @@ Delivers:
 - **What a feature does after the bus of the daemon dropped events** is one question for all of them.
   Until then the mail only logs it.
   When it misses that a session ended, it still remembers that nothing is unread for an agent, so the hooks bring that agent nothing until the addresses change again, and `check` finds its mail.
+  The same happens when the record of a session becomes unreadable, or can be read again: no event says so, although another session may be the main one then.
 
 Depends on: A5.
 
@@ -790,6 +791,7 @@ Delivers:
 
 - Mail [reaches an agent](architecture/agents.md#how-mail-reaches-an-agent) through its hooks: at a tool boundary, when its turn ends, or by waking it.
   Built at a tool boundary, at the end of a turn and with my prompt.
+  No try with Claude Code has confirmed the end of a turn yet.
 - A session with no agent keeps its mail.
 - What [the skills](architecture/agents.md#the-skills) say of when to check changes with it: that nothing tells an agent of mail, and that an answer is there the next time it checks.
   Built for an agent that works. Until an idle agent is woken, the skill `mail` says to check before the end of a turn.
