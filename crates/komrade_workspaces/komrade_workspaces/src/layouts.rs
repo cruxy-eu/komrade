@@ -19,6 +19,8 @@ pub struct Layouts {
     saving: BTreeMap<WorkspaceAddress, Option<PaneLayout>>,
     /// The sessions that ended while this ran, for a client that did not hear of it yet.
     ended: BTreeSet<SessionId>,
+    /// The sessions that had a record as the daemon started, once that was said.
+    recorded: Option<BTreeSet<SessionId>>,
     /// Why nothing that was kept could be read.
     not_read: Option<String>,
 }
@@ -61,6 +63,8 @@ pub enum ChangePanesError {
 pub enum LayoutsOutput {
     /// Tell whoever follows the layouts that this is one now.
     Changed(PaneLayout),
+    /// Tell them that what was kept was read after all: every layout there is, in place of none.
+    Read(Vec<PaneLayout>),
     /// Tell them that the workspace has none any more.
     Removed(WorkspaceAddress),
     /// Keep it, and say so with [`Layouts::saved`]. No other of the same workspace is saved until then.
@@ -85,6 +89,33 @@ impl Layouts {
             not_read: Some(reason),
             ..Self::default()
         }
+    }
+
+    /// Why nothing that was kept could be read, when it could not. Until it [is](Self::read_again), none is changed.
+    pub fn why_not_read(&self) -> Option<&str> {
+        self.not_read.as_deref()
+    }
+
+    /// What was kept could be read after all.
+    pub fn read_again(&mut self, kept: Vec<PaneLayout>) -> Vec<LayoutsOutput> {
+        self.not_read = None;
+        let kept = kept.into_iter();
+        self.layouts = kept
+            .map(|layout| (layout.workspace().clone(), layout))
+            .collect();
+        let mut outputs = vec![LayoutsOutput::Read(self.all().cloned().collect())];
+        outputs.extend(self.forget_unrecorded());
+        for id in self.ended.clone() {
+            outputs.extend(self.forget(&id));
+        }
+        outputs
+    }
+
+    /// `recorded` are all the sessions that had a record as the daemon started, also one whose record cannot be read. A
+    /// layout names no other: that one ended, and nobody heard of it. It is said before any layout is changed.
+    pub fn sessions_recorded(&mut self, recorded: BTreeSet<SessionId>) -> Vec<LayoutsOutput> {
+        self.recorded = Some(recorded);
+        self.forget_unrecorded()
     }
 
     /// Every layout that somebody made, by the address of its workspace.
@@ -136,16 +167,9 @@ impl Layouts {
 
     /// The session `id` ended: no layout names it any more, and none will.
     pub fn session_ended(&mut self, id: SessionId) -> Vec<LayoutsOutput> {
-        let without: Vec<_> = self
-            .layouts
-            .values()
-            .filter_map(|layout| layout.forgetting(&id))
-            .collect();
+        let outputs = self.forget(&id);
         self.ended.insert(id);
-        without
-            .into_iter()
-            .flat_map(|layout| self.became(layout))
-            .collect()
+        outputs
     }
 
     /// The record of `workspace` was removed, and its layout with it.
@@ -162,6 +186,28 @@ impl Layouts {
         let next = self.saving.remove(workspace)??;
         self.saving.insert(workspace.clone(), None);
         Some(LayoutsOutput::Save(next))
+    }
+
+    fn forget(&mut self, id: &SessionId) -> Vec<LayoutsOutput> {
+        let layouts = self.layouts.values();
+        let without: Vec<_> = layouts.filter_map(|layout| layout.forgetting(id)).collect();
+        without
+            .into_iter()
+            .flat_map(|layout| self.became(layout))
+            .collect()
+    }
+
+    fn forget_unrecorded(&mut self) -> Vec<LayoutsOutput> {
+        let Some(recorded) = &self.recorded else {
+            return Vec::new();
+        };
+        let named: BTreeSet<_> = self
+            .layouts
+            .values()
+            .flat_map(PaneLayout::sessions)
+            .collect();
+        let gone: Vec<_> = named.difference(recorded).cloned().collect();
+        gone.iter().flat_map(|id| self.forget(id)).collect()
     }
 
     fn not_ended(&self, mut sessions: Vec<SessionId>) -> Vec<SessionId> {

@@ -1,11 +1,13 @@
 //! How the panes of the workspaces are laid out, as it travels. Sans-IO.
 
+use std::collections::BTreeSet;
+
 use komrade_control_api::{Revision, RunId, Snapshot};
 use komrade_kernel::{SessionId, WorkspaceAddress};
 use komrade_workspaces::{self as core, LayoutStoreError, Layouts, LayoutsOutput, PaneLayout};
 use komrade_workspaces_api::{
-    self as api, ChangeLayoutError, CloseTab, LayoutChange, LayoutList, PlaceTab, ShareSplit,
-    WorkspaceLayout,
+    self as api, ChangeLayoutError, CloseTab, LaidOut, LayoutChange, LayoutList, PlaceTab,
+    ShareSplit, WorkspaceLayout,
 };
 
 /// One change of the layout of a workspace, as a client asks for it.
@@ -88,14 +90,31 @@ impl ServedLayouts {
             revision: self.revision,
             state: LayoutList {
                 layouts: self.layouts.all().map(layout).collect(),
+                not_read: self.layouts.why_not_read().map(ToOwned::to_owned),
             },
         }
     }
 
+    pub(crate) fn is_read(&self) -> bool {
+        self.layouts.why_not_read().is_none()
+    }
+
+    pub(crate) fn read_again(&mut self, kept: Vec<PaneLayout>) -> Vec<LayoutStep> {
+        let outputs = self.layouts.read_again(kept);
+        self.steps(outputs)
+    }
+
+    pub(crate) fn sessions_recorded(&mut self, recorded: BTreeSet<SessionId>) -> Vec<LayoutStep> {
+        let outputs = self.layouts.sessions_recorded(recorded);
+        self.steps(outputs)
+    }
+
+    /// Carries out `change`. The answer says the revision that it left, or the one that stays when nothing changed.
     pub(crate) fn change(
         &mut self,
         change: ChangeLayout,
-    ) -> (Result<WorkspaceLayout, ChangeLayoutError>, Vec<LayoutStep>) {
+        run: RunId,
+    ) -> (Result<LaidOut, ChangeLayoutError>, Vec<LayoutStep>) {
         let workspace = change.workspace().clone();
         let changed = change.into_change().and_then(|change| {
             self.layouts
@@ -103,7 +122,15 @@ impl ServedLayouts {
                 .map_err(change_error)
         });
         match changed {
-            Ok((now, outputs)) => (Ok(layout(&now)), self.steps(outputs)),
+            Ok((now, outputs)) => {
+                let steps = self.steps(outputs);
+                let answer = LaidOut {
+                    run,
+                    revision: self.revision,
+                    layout: layout(&now),
+                };
+                (Ok(answer), steps)
+            }
             Err(error) => (Err(error), Vec::new()),
         }
     }
@@ -133,6 +160,9 @@ impl ServedLayouts {
             .map(|output| match output {
                 LayoutsOutput::Changed(now) => publish(LayoutChange::LayoutChanged {
                     layout: layout(&now),
+                }),
+                LayoutsOutput::Read(layouts) => publish(LayoutChange::LayoutsRead {
+                    layouts: layouts.iter().map(layout).collect(),
                 }),
                 LayoutsOutput::Removed(workspace) => {
                     publish(LayoutChange::LayoutRemoved { workspace })

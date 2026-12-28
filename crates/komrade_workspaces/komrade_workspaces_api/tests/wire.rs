@@ -1,6 +1,6 @@
 //! The JSON of workspaces on the control plane, fixed.
 
-use komrade_control_api::{AnyOperation, OperationRequest};
+use komrade_control_api::{AnyOperation, OperationRequest, Revision};
 use komrade_kernel::{Repository, WorkspaceAddress};
 use komrade_workspaces_api::{
     AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace,
@@ -8,14 +8,14 @@ use komrade_workspaces_api::{
     BuildSizes, Caller, ChangeLayoutError, CleanBuildDirectories, Cleaned, CloseTab, Consent,
     Contents, Direction, Discovered, EndWorkspaceError, Ended, EveryWorkspace, FileList,
     FileListChange, FilesIn, FilesLeft, FirstSession, Folder, ForgetWorkspace,
-    ForgetWorkspaceError, InConfiguredProject, LayoutChange, LayoutList, LeftBehind, Lobby,
-    MergedAt, MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Pane, PaneId, PaneTab,
-    PaneTree, PlaceTab, Placement, ProjectStatus, ProjectTree, Proposals, ProposeWorkspace,
-    RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed, RenameWorkspace,
-    RenameWorkspaceError, SessionThere, ShareSplit, Split, SplitId, StartOn, StartWorkspace,
-    StartWorkspaceError, TabPlace, ToGiveUp, Tree, TreeChange, TreeSearch, Unfinished,
-    UnfinishedWork, Unknown, UnreadableWorkspace, Way, WorkToLose, Workspace, WorkspaceLayout,
-    WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
+    ForgetWorkspaceError, InConfiguredProject, LaidOut, LayoutChange, LayoutList, LeftBehind,
+    Lobby, MergedAt, MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Pane, PaneId,
+    PaneTab, PaneTree, PlaceTab, Placement, ProjectStatus, ProjectTree, Proposals,
+    ProposeWorkspace, RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed,
+    RenameWorkspace, RenameWorkspaceError, SessionThere, ShareSplit, Split, SplitId, StartOn,
+    StartWorkspace, StartWorkspaceError, TabPlace, ToGiveUp, Tree, TreeChange, TreeSearch,
+    Unfinished, UnfinishedWork, Unknown, UnreadableWorkspace, Way, WorkToLose, Workspace,
+    WorkspaceLayout, WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
 };
 use serde_json::json;
 
@@ -1411,6 +1411,44 @@ fn the_layout_of_panes_travels_whole() {
     );
     let every = serde_json::to_value(EveryWorkspace {}).expect("written");
     assert_eq!(every, json!({}));
+}
+
+#[test]
+fn an_answer_says_its_revision_and_a_list_that_it_was_not_read() {
+    let layout = WorkspaceLayout::new("kp/main".parse().expect("an address"));
+    let json = json!({ "workspace": "kp/main", "root": { "pane": { "id": 1, "tabs": [] } } });
+    let answer = LaidOut {
+        run: "9f86d081884c7d65".parse().expect("a run"),
+        revision: Revision::INITIAL.next(),
+        layout: layout.clone(),
+    };
+    let mut held = LayoutList {
+        layouts: vec![],
+        not_read: Some("a bad disk".into()),
+    };
+    let read = LayoutChange::LayoutsRead {
+        layouts: vec![layout.clone()],
+    };
+
+    assert_eq!(
+        serde_json::to_value(&answer).expect("written"),
+        json!({
+            "run": "9f86d081884c7d65",
+            "revision": Revision::INITIAL.next(),
+            "layout": json,
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(&held).expect("written"),
+        json!({ "layouts": [], "not_read": "a bad disk" })
+    );
+    assert_eq!(
+        serde_json::to_value(&read).expect("written"),
+        json!({ "change": "layouts-read", "layouts": [json] })
+    );
+    held.apply(read);
+    assert_eq!(held.layouts, [layout]);
+    assert_eq!(held.not_read, None);
 }
 
 #[test]

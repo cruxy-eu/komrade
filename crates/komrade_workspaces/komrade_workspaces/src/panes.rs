@@ -381,6 +381,13 @@ impl PaneLayout {
         (was_closed || had_a_tab).then_some(now)
     }
 
+    /// Every session that it names, or has closed.
+    pub(crate) fn sessions(&self) -> BTreeSet<SessionId> {
+        let panes = self.root.panes();
+        let named = panes.iter().flat_map(|pane| &pane.tabs).filter_map(session);
+        named.chain(self.closed.iter().cloned()).collect()
+    }
+
     fn known_pane(&self, pane: PaneId) -> Result<&Pane, PanesError> {
         let found = self.root.panes().into_iter().find(|it| it.id == pane);
         found.ok_or(PanesError::UnknownPane { pane })
@@ -407,19 +414,9 @@ impl PaneLayout {
         number
     }
 
-    /// Lets go of every pane without tabs, but for the first when all are.
     fn prune(&mut self) {
-        let Some(first) = self.root.panes().first().map(|pane| pane.id) else {
-            return;
-        };
-        let alone = PaneTree::Pane(Pane {
-            id: first,
-            tabs: Vec::new(),
-        });
-        let before = std::mem::replace(&mut self.root, alone);
-        if let Some(pruned) = before.pruned() {
-            self.root = pruned;
-        }
+        let root = std::mem::replace(&mut self.root, PaneTree::empty(PaneId(0)));
+        self.root = root.without_empty_panes();
     }
 
     fn checked(self) -> Result<Self, PanesError> {
@@ -485,6 +482,20 @@ impl PaneTree {
                 panes
             }
         }
+    }
+
+    /// Without the panes that have no tab, but for the first when none has any.
+    #[must_use]
+    pub fn without_empty_panes(self) -> Self {
+        let first = self.panes().first().map_or(PaneId(1), |pane| pane.id);
+        self.pruned().unwrap_or_else(|| Self::empty(first))
+    }
+
+    fn empty(id: PaneId) -> Self {
+        Self::Pane(Pane {
+            id,
+            tabs: Vec::new(),
+        })
     }
 
     /// The numbers of its panes and its splits.

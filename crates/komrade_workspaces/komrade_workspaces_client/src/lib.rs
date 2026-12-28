@@ -36,15 +36,15 @@ pub use komrade_workspaces_api::{
     CleanBuildDirectoriesError, Cleaned, CloseTab, Consent, Contents, Direction, Discovered,
     EndWorkspaceError, Ended, EveryWorkspace, FileList, FileListChange, FilesIn, FirstSession,
     Folder, ForgeItem, ForgetWorkspace, ForgetWorkspaceError, Forgotten, InConfiguredProject,
-    IssueState, ItemKind, LayoutChange, LayoutList, LeftBehind, ListBranches, Lobby, MergedAt,
-    MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Pane, PaneId, PaneTab, PaneTree,
-    PlaceTab, Placement, ProjectStatus, ProjectTree, Proposal, Proposals, ProposeWorkspace,
-    PullRequestState, RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed,
-    RenameWorkspace, RenameWorkspaceError, RepositoryBranches, SessionThere, ShareSplit, Split,
-    SplitId, Standing, StartOn, StartWorkspace, StartWorkspaceError, TabPlace, Timestamp, ToGiveUp,
-    Tree, TreeChange, TreeSearch, Unfinished, UnfinishedWork, Unknown, UnreadableWorkspace, Way,
-    WorkToLose, Workspace, WorkspaceLayout, WorkspaceLayouts, WorkspaceRepository, Workspaces,
-    Worktree, WorktreeFiles, WorktreeKind,
+    IssueState, ItemKind, LaidOut, LayoutChange, LayoutList, LeftBehind, ListBranches, Lobby,
+    MergedAt, MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Pane, PaneId, PaneTab,
+    PaneTree, PlaceTab, Placement, ProjectStatus, ProjectTree, Proposal, Proposals,
+    ProposeWorkspace, PullRequestState, RemoveClone, RemoveWorkspace, RemoveWorktree,
+    RemoveWorktreeError, Removed, RenameWorkspace, RenameWorkspaceError, RepositoryBranches,
+    SessionThere, ShareSplit, Split, SplitId, Standing, StartOn, StartWorkspace,
+    StartWorkspaceError, TabPlace, Timestamp, ToGiveUp, Tree, TreeChange, TreeSearch, Unfinished,
+    UnfinishedWork, Unknown, UnreadableWorkspace, Way, WorkToLose, Workspace, WorkspaceLayout,
+    WorkspaceLayouts, WorkspaceRepository, Workspaces, Worktree, WorktreeFiles, WorktreeKind,
 };
 pub use komrade_workspaces_api::{
     BranchName, FolderName, MachineName, ProjectName, Repository, SessionId, WorkspaceAddress,
@@ -323,7 +323,7 @@ impl WorkspacesClient {
     pub async fn place_tab(
         &self,
         place: PlaceTab,
-    ) -> Result<Result<WorkspaceLayout, ChangeLayoutError>, SendError> {
+    ) -> Result<Result<LaidOut, ChangeLayoutError>, SendError> {
         self.control
             .send(place)
             .await
@@ -338,7 +338,7 @@ impl WorkspacesClient {
     pub async fn close_tab(
         &self,
         close: CloseTab,
-    ) -> Result<Result<WorkspaceLayout, ChangeLayoutError>, SendError> {
+    ) -> Result<Result<LaidOut, ChangeLayoutError>, SendError> {
         self.control
             .send(close)
             .await
@@ -353,7 +353,7 @@ impl WorkspacesClient {
     pub async fn share_split(
         &self,
         share: ShareSplit,
-    ) -> Result<Result<WorkspaceLayout, ChangeLayoutError>, SendError> {
+    ) -> Result<Result<LaidOut, ChangeLayoutError>, SendError> {
         self.control
             .send(share)
             .await

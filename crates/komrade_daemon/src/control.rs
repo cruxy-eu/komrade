@@ -1,6 +1,7 @@
 //! The control plane a daemon serves on its Unix socket, the features it mounts there,
 //! and the composition root of their events: the bus it is handed, and the one function that routes them.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock, Weak};
 
 use axum::Router;
@@ -10,6 +11,7 @@ use komrade_control_server::{ControlPlane, ControlServerConfiguration, ControlSt
 use komrade_events::{Bus, ReceiveError, Subscription};
 use komrade_fleet::{FleetDirectory, FleetEvent};
 use komrade_fleet_server::{FleetContext, FleetEvents, FleetServer};
+use komrade_kernel::SessionId;
 use komrade_machine::Context;
 use komrade_machine::config::ProjectsConfig;
 use komrade_review::ReviewEvent;
@@ -80,6 +82,8 @@ pub(crate) struct Mounted {
     rows: OnceLock<WorkspaceRows>,
     /// The projects configured in `[projects]`, whose worktrees are listed where they are in no project.
     configured_projects: OnceLock<ProjectsConfig>,
+    /// The sessions that had a record as the daemon started, when every one of them is known.
+    recorded_sessions: OnceLock<BTreeSet<SessionId>>,
     /// The file of the codes of the repositories, for scripts.
     repo_codes: OnceLock<RepoCodesFile>,
     pub(crate) sessions: OnceLock<SessionsHandle>,
@@ -246,6 +250,10 @@ impl Control {
                 self.run,
             );
             tokio::spawn(put_workspaces_on_bus(events, bus));
+            // Nobody changes a layout before this is served, so none names a session that started since.
+            if let Some(recorded) = self.mounted.recorded_sessions.get() {
+                workspaces.sessions_recorded(recorded.clone());
+            }
             let workspaces = self.mounted.workspaces.get_or_init(|| workspaces).clone();
             if let Some(rows) = self.mounted.rows.get() {
                 let mounted = Arc::downgrade(&self.mounted);
@@ -356,6 +364,15 @@ impl Control {
     #[must_use]
     pub fn with_configured_projects(self, projects: ProjectsConfig) -> Self {
         self.mounted.configured_projects.get_or_init(|| projects);
+        self
+    }
+
+    /// The same control plane, whose workspaces show no tab of a session that is not among `recorded`: every session that
+    /// has a record as the daemon starts. A session may have ended without them hearing of it. It is said before the
+    /// workspaces are mounted, and not at all when one may be missing.
+    #[must_use]
+    pub fn with_recorded_sessions(self, recorded: BTreeSet<SessionId>) -> Self {
+        self.mounted.recorded_sessions.get_or_init(|| recorded);
         self
     }
 
@@ -1725,14 +1742,19 @@ pub(crate) mod tests {
             let panes = layout.root.panes();
             panes.iter().map(|pane| pane.tabs.clone()).collect()
         };
-        assert_eq!(tabs(&placed), [vec![session], vec![PaneTab::Changes]]);
+        assert_eq!(
+            tabs(&placed.layout),
+            [vec![session], vec![PaneTab::Changes]]
+        );
         let layout_in = |message: StreamMessage<_, LayoutChange>| match message {
             StreamMessage::Change(change) => change.change,
             other => panic!("no other message: {other:?}"),
         };
         assert_eq!(
             layout_in(told),
-            LayoutChange::LayoutChanged { layout: placed }
+            LayoutChange::LayoutChanged {
+                layout: placed.layout
+            }
         );
         let LayoutChange::LayoutChanged { layout } = layout_in(without) else {
             panic!("it is another layout");

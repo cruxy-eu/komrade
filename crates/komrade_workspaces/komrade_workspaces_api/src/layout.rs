@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use komrade_control_api::{Operation, Subject};
+use komrade_control_api::{Operation, Revision, RunId, Subject};
 use komrade_kernel::{ProjectName, SessionId, WorkspaceAddress};
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +35,10 @@ pub struct EveryWorkspace {}
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LayoutList {
     pub layouts: Vec<WorkspaceLayout>,
+    /// Why what was kept could not be read, when it could not: no layout is known then, which is not to say that nobody
+    /// laid out any. The daemon reads them again with the next change that somebody asks for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_read: Option<String>,
 }
 
 /// What became of the layout of one workspace.
@@ -48,6 +52,22 @@ pub enum LayoutChange {
     LayoutChanged { layout: WorkspaceLayout },
     /// Its workspace was removed.
     LayoutRemoved { workspace: WorkspaceAddress },
+    /// What was kept [could not be read](LayoutList::not_read), and now it was: every layout, in place of what was known.
+    LayoutsRead { layouts: Vec<WorkspaceLayout> },
+}
+
+/// What an operation on a layout answers: the layout as it is then, and where that is in the stream of
+/// [`WorkspaceLayouts`].
+///
+/// `{ "run": "9f86d081884c7d65", "revision": 7, "layout": { … } }`
+///
+/// A client that holds this revision of this run, or a later one, has seen the change. One that changed nothing answers
+/// the revision that the layouts are at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaidOut {
+    pub run: RunId,
+    pub revision: Revision,
+    pub layout: WorkspaceLayout,
 }
 
 /// The tabs of one workspace, in the panes they are in.
@@ -154,8 +174,7 @@ pub enum TabPlace {
     BesideAll { way: Way },
 }
 
-/// `place-tab`: open a tab, open one again that was closed, or move one. Answered with the [`WorkspaceLayout`] as it is
-/// then.
+/// `place-tab`: open a tab, open one again that was closed, or move one. Answered with the [`LaidOut`] of then.
 ///
 /// `{ "operation": "place-tab", "workspace": "kp/0.19/authz", "sessions": ["a1b2c3d4"], "tab": { "tab": "changes" }, "at": { "in": { "pane": 1 } } }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,7 +192,7 @@ pub struct PlaceTab {
 impl Operation for PlaceTab {
     type Feature = Workspaces;
     const NAME: &'static str = "place-tab";
-    type Answer = WorkspaceLayout;
+    type Answer = LaidOut;
     type Error = ChangeLayoutError;
 }
 
@@ -193,12 +212,12 @@ pub struct CloseTab {
 impl Operation for CloseTab {
     type Feature = Workspaces;
     const NAME: &'static str = "close-tab";
-    type Answer = WorkspaceLayout;
+    type Answer = LaidOut;
     type Error = ChangeLayoutError;
 }
 
-/// `share-split`: give the first part of a split another share of it. Answered with the [`WorkspaceLayout`] as it is
-/// then. It is for when I let go of the line: until then, draw it and say nothing.
+/// `share-split`: give the first part of a split another share of it. Answered with the [`LaidOut`] of then. It is
+/// for when I let go of the line: until then, draw it and say nothing.
 ///
 /// `{ "operation": "share-split", "workspace": "kp/0.19/authz", "split": 3, "share": 300000 }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -212,7 +231,7 @@ pub struct ShareSplit {
 impl Operation for ShareSplit {
     type Feature = Workspaces;
     const NAME: &'static str = "share-split";
-    type Answer = WorkspaceLayout;
+    type Answer = LaidOut;
     type Error = ChangeLayoutError;
 }
 
@@ -251,7 +270,7 @@ pub enum ChangeLayoutError {
     TooManyTabs { most: usize },
     #[error("the ID of a session has {longest} bytes at most, and this one has {length}")]
     SessionIdTooLong { length: usize, longest: usize },
-    /// What was kept of every layout is not known, and a change would overwrite it.
+    /// What was kept of every layout is not known, also when it was just read again, and a change would overwrite it.
     #[error("the layouts that were kept could not be read: {reason}")]
     NotRead { reason: String },
 }
@@ -347,6 +366,12 @@ impl LayoutList {
                 Ok(at) => self.layouts[at] = layout,
                 Err(at) => self.layouts.insert(at, layout),
             },
+            LayoutChange::LayoutsRead { layouts } => {
+                *self = Self {
+                    layouts,
+                    not_read: None,
+                };
+            }
             LayoutChange::LayoutRemoved { workspace } => {
                 if let Ok(at) = self.position(&workspace) {
                     self.layouts.remove(at);

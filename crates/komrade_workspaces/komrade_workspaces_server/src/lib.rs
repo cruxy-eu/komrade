@@ -235,6 +235,7 @@ enum LayoutWork {
     Change(ChangeLayout, oneshot::Sender<Reply>),
     Snapshot(oneshot::Sender<Snapshot<LayoutList>>),
     SessionEnded(SessionId),
+    SessionsRecorded(BTreeSet<SessionId>),
     WorkspaceRemoved(WorkspaceAddress),
 }
 
@@ -347,6 +348,7 @@ impl WorkspacesServer {
             files_publisher: Arc::clone(&files),
             readings: BTreeMap::new(),
             layouts: None,
+            is_reading_layouts: false,
             waiting_for_layouts: Vec::new(),
             layouts_publisher: Arc::clone(&layouts),
             messages: messages.downgrade(),
@@ -412,6 +414,14 @@ impl WorkspacesServer {
     pub fn session_ended(&self, id: SessionId) {
         let ended = LayoutWork::SessionEnded(id);
         let _ = self.messages.send(Message::Layouts(ended));
+    }
+
+    /// `recorded` are all the sessions that komrade keeps a record of, as the daemon starts: a tab of any other goes,
+    /// because that session ended and nobody heard of it. It is said before anything is served, and not at all when one
+    /// may be missing.
+    pub fn sessions_recorded(&self, recorded: BTreeSet<SessionId>) {
+        let recorded = LayoutWork::SessionsRecorded(recorded);
+        let _ = self.messages.send(Message::Layouts(recorded));
     }
 
     /// The workspaces that are left in `project`, by its own name: see [`Workspaces::left_in`]. `None` when the
@@ -627,7 +637,9 @@ struct Task<C, O, M, W> {
     readings: BTreeMap<PathBuf, JoinSet<()>>,
     /// None until they were read.
     layouts: Option<ServedLayouts>,
-    /// What was asked and told until then, in order.
+    /// Whether they are being read, the first time or again.
+    is_reading_layouts: bool,
+    /// What was asked and told meanwhile, in order.
     waiting_for_layouts: Vec<LayoutWork>,
     layouts_publisher: Arc<SubjectPublisher<WorkspaceLayouts>>,
     /// What those tasks tell this one, which holds no handle of itself.
@@ -748,9 +760,18 @@ where
                 self.take(*input);
             }
             Done::LayoutsRead(kept) => {
-                self.layouts = Some(ServedLayouts::read(kept));
+                self.is_reading_layouts = false;
+                match (&mut self.layouts, kept) {
+                    (None, kept) => self.layouts = Some(ServedLayouts::read(kept)),
+                    (Some(layouts), Ok(kept)) => {
+                        let steps = layouts.read_again(kept);
+                        self.carry_out_layouts(steps);
+                    }
+                    // Each change that waited is told so.
+                    (Some(_), Err(_)) => {}
+                }
                 for work in std::mem::take(&mut self.waiting_for_layouts) {
-                    self.lay_out(work);
+                    self.lay_out_now(work);
                 }
             }
             Done::LayoutSaved(workspace) => {
@@ -782,6 +803,7 @@ where
     }
 
     fn read_layouts(&mut self) {
+        self.is_reading_layouts = true;
         let context = Arc::clone(&self.context);
         self.work.spawn(async move {
             let kept = context.stores().layouts().load().await;
@@ -792,10 +814,27 @@ where
         });
     }
 
-    /// Does `work` on the layouts, once they were read.
+    /// Does `work` on the layouts, once they were read. When they could not be, a change has them read again first.
     fn lay_out(&mut self, work: LayoutWork) {
-        let Some(layouts) = &mut self.layouts else {
+        let is_read = self.layouts.as_ref().is_some_and(ServedLayouts::is_read);
+        if let LayoutWork::Change(change, _) = &work
+            && !is_read
+            && !self.is_reading_layouts
+            && self.workspaces.check_kept(change.workspace()).is_ok()
+        {
+            self.read_layouts();
+        }
+        // Whoever follows them hears what is known by now, and the rest when it was read.
+        let may_go_now = matches!(work, LayoutWork::Snapshot(_)) && self.layouts.is_some();
+        if self.is_reading_layouts && !may_go_now {
             self.waiting_for_layouts.push(work);
+        } else {
+            self.lay_out_now(work);
+        }
+    }
+
+    fn lay_out_now(&mut self, work: LayoutWork) {
+        let Some(layouts) = &mut self.layouts else {
             return;
         };
         let steps = match work {
@@ -804,11 +843,12 @@ where
                 return;
             }
             LayoutWork::SessionEnded(id) => layouts.session_ended(id),
+            LayoutWork::SessionsRecorded(recorded) => layouts.sessions_recorded(recorded),
             LayoutWork::WorkspaceRemoved(workspace) => layouts.workspace_removed(&workspace),
             LayoutWork::Change(change, reply) => {
                 let is_kept = self.workspaces.check_kept(change.workspace());
                 let (answer, steps) = match is_kept {
-                    Ok(()) => layouts.change(change),
+                    Ok(()) => layouts.change(change, self.run),
                     Err(error) => (Err(crate::layouts::no_such_workspace(error)), Vec::new()),
                 };
                 self.carry_out_layouts(steps);

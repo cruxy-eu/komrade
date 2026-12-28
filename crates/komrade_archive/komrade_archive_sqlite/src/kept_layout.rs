@@ -26,7 +26,7 @@ struct KeptLayout {
 enum KeptTree {
     Pane {
         id: u64,
-        tabs: Vec<KeptTab>,
+        tabs: Vec<TabOfAnyKomrade>,
     },
     Split {
         id: u64,
@@ -36,6 +36,14 @@ enum KeptTree {
         first: Box<KeptTree>,
         second: Box<KeptTree>,
     },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum TabOfAnyKomrade {
+    Known(KeptTab),
+    /// A kind of tab that this build does not know.
+    Later(serde_json::Value),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -63,19 +71,33 @@ pub(crate) fn write(layout: &PaneLayout) -> Result<String, KeptLayoutError> {
     serde_json::to_string(&document).map_err(failed)
 }
 
+/// A layout as it was kept, but for the tabs that this build cannot show.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ReadLayout {
+    pub(crate) layout: PaneLayout,
+    /// How many tabs of a kind that this build does not know are not in it, nor the panes that had nothing else.
+    pub(crate) left_out: usize,
+}
+
 /// The layout of `workspace` of which `document` is the document.
 pub(crate) fn read(
     workspace: WorkspaceAddress,
     document: &str,
-) -> Result<PaneLayout, KeptLayoutError> {
+) -> Result<ReadLayout, KeptLayoutError> {
     let KeptLayout { root, closed, next } = serde_json::from_str(document).map_err(failed)?;
-    PaneLayout::from_parts(PaneLayoutParts {
+    let mut left_out = 0;
+    let root = tree(root, &mut left_out)?;
+    let layout = PaneLayout::from_parts(PaneLayoutParts {
         workspace,
-        root: tree(root)?,
+        root: match left_out {
+            0 => root,
+            _ => root.without_empty_panes(),
+        },
         closed: closed.into_iter().map(SessionId::from).collect(),
         next,
     })
-    .map_err(failed)
+    .map_err(failed)?;
+    Ok(ReadLayout { layout, left_out })
 }
 
 fn kept(tree: PaneTree) -> KeptTree {
@@ -84,9 +106,11 @@ fn kept(tree: PaneTree) -> KeptTree {
             id: id.0,
             tabs: tabs
                 .into_iter()
-                .map(|tab| match tab {
-                    Tab::Session { id } => KeptTab::Session(id.to_string()),
-                    Tab::Changes => KeptTab::Changes,
+                .map(|tab| {
+                    TabOfAnyKomrade::Known(match tab {
+                        Tab::Session { id } => KeptTab::Session(id.to_string()),
+                        Tab::Changes => KeptTab::Changes,
+                    })
                 })
                 .collect(),
         },
@@ -103,15 +127,22 @@ fn kept(tree: PaneTree) -> KeptTree {
     }
 }
 
-fn tree(kept: KeptTree) -> Result<PaneTree, KeptLayoutError> {
+/// The panes of `kept`, and how many tabs it left out of them.
+fn tree(kept: KeptTree, left_out: &mut usize) -> Result<PaneTree, KeptLayoutError> {
     Ok(match kept {
         KeptTree::Pane { id, tabs } => PaneTree::Pane(Pane {
             id: PaneId(id),
             tabs: tabs
                 .into_iter()
-                .map(|tab| match tab {
-                    KeptTab::Session(id) => Tab::Session { id: id.into() },
-                    KeptTab::Changes => Tab::Changes,
+                .filter_map(|tab| match tab {
+                    TabOfAnyKomrade::Known(KeptTab::Session(id)) => {
+                        Some(Tab::Session { id: id.into() })
+                    }
+                    TabOfAnyKomrade::Known(KeptTab::Changes) => Some(Tab::Changes),
+                    TabOfAnyKomrade::Later(_) => {
+                        *left_out += 1;
+                        None
+                    }
                 })
                 .collect(),
         }),
@@ -128,8 +159,8 @@ fn tree(kept: KeptTree) -> Result<PaneTree, KeptLayoutError> {
                 KeptDirection::Down => Direction::Down,
             },
             share: Share::new(share).map_err(failed)?,
-            first: tree(*first)?,
-            second: tree(*second)?,
+            first: tree(*first, left_out)?,
+            second: tree(*second, left_out)?,
         })),
     })
 }
@@ -152,18 +183,36 @@ mod tests {
 
     #[test]
     fn a_layout_is_kept_as_this_document() {
-        let layout = read(main(), DOCUMENT).expect("it reads");
+        let ReadLayout { layout, left_out } = read(main(), DOCUMENT).expect("it reads");
 
+        assert_eq!(left_out, 0);
         assert_eq!(write(&layout).as_deref(), Ok(DOCUMENT));
         assert_eq!(layout.root().panes().len(), 2);
     }
 
     #[test]
-    fn a_document_that_is_no_layout_or_has_a_tab_of_a_later_komrade_is_not_read() {
-        let later = DOCUMENT.replace(r#""changes""#, r#"{"file":"README.md"}"#);
+    fn a_tab_of_a_later_komrade_is_left_out_alone_and_so_is_a_pane_with_nothing_else() {
+        let file = r#"{"file":"README.md"}"#;
+        let next_to_another = DOCUMENT.replace(r#""changes""#, file);
+        let alone = DOCUMENT.replace(r#"{"session":"b2c3d4e5"}"#, file);
+
+        let next_to_another = read(main(), &next_to_another).expect("it reads");
+        let alone = read(main(), &alone).expect("it reads");
+
+        assert_eq!((next_to_another.left_out, alone.left_out), (1, 1));
+        assert_eq!(
+            write(&next_to_another.layout),
+            Ok(DOCUMENT.replace(r#","changes""#, ""))
+        );
+        let one_pane = r#"{"root":{"pane":{"id":1,"tabs":[{"session":"a1b2c3d4"},"changes"]}},"closed":["c3d4e5f6"],"next":4}"#;
+        assert_eq!(write(&alone.layout).as_deref(), Ok(one_pane));
+    }
+
+    #[test]
+    fn a_document_that_is_no_layout_is_not_read() {
         let no_share = DOCUMENT.replace("300000", "1000000");
         let used = DOCUMENT.replace(r#""next":4"#, r#""next":3"#);
-        for document in ["{}", "not a document", &later, &no_share, &used] {
+        for document in ["{}", "not a document", &no_share, &used] {
             assert!(read(main(), document).is_err(), "{document}");
         }
     }

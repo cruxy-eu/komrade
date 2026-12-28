@@ -3,11 +3,13 @@
 use komrade_workspaces::{LayoutStore, LayoutStoreError, PaneLayout};
 
 use crate::connection::SharedDatabase;
+use crate::kept_layout::ReadLayout;
 use crate::{kept_layout, kept_workspace};
 
 /// [`LayoutStore`] in the database of the archive: one row for each layout, in a table next to that of the workspaces.
 ///
 /// A row that this build cannot read is left out and logged, and stays as it is until its workspace has another layout.
+/// A tab of a kind that it does not know is left out alone, and is lost once that layout is saved.
 /// The rows go with those of the workspaces, which the store of those does. A clone is the same store.
 #[derive(Clone)]
 pub struct SqliteLayoutStore {
@@ -48,7 +50,16 @@ impl LayoutStore for SqliteLayoutStore {
                     kept_layout::read(workspace, &root).map_err(|error| error.to_string())
                 });
             match layout {
-                Ok(layout) => layouts.push(layout),
+                Ok(ReadLayout { layout, left_out }) => {
+                    if left_out > 0 {
+                        tracing::warn!(
+                            workspace = address,
+                            left_out,
+                            "tabs of a kind that a later komrade kept are left out"
+                        );
+                    }
+                    layouts.push(layout);
+                }
                 Err(reason) => {
                     tracing::error!(
                         workspace = address,

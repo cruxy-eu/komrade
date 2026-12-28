@@ -1791,6 +1791,12 @@ async fn how_panes_are_laid_out_is_the_same_for_every_client_and_after_a_restart
 
     let placed = daemon.client.place_tab(changes_beside(&main)).await;
     let placed = placed.expect("answered").expect("placed");
+    let nothing_new = daemon.client.share_split(ShareSplit {
+        workspace: main.clone(),
+        split: SplitId(3),
+        share: 500_000,
+    });
+    let nothing_new = nothing_new.await.expect("answered").expect("as it was");
     let share = ShareSplit {
         workspace: main.clone(),
         split: SplitId(3),
@@ -1826,14 +1832,17 @@ async fn how_panes_are_laid_out_is_the_same_for_every_client_and_after_a_restart
     drop(daemon);
     let next = Daemon::on(machine, vec![project("kp", &[DOCS])]);
 
-    let PaneTree::Split(split) = &placed.root else {
+    let PaneTree::Split(split) = &placed.layout.root else {
         panic!("two panes: {placed:?}");
     };
     assert_eq!((split.id, split.share), (SplitId(3), 500_000));
     let split = SplitId(9);
     assert_eq!(gone, Err(ChangeLayoutError::UnknownSplit { split }));
     assert_eq!(nothing, Err(ChangeLayoutError::BadShare { share: 0 }));
-    assert_eq!(seen.of(&main), Some(&shared));
+    assert_eq!(nothing_new, placed);
+    assert_eq!(shared.run, placed.run);
+    assert_eq!(shared.revision, placed.revision.next());
+    assert_eq!(seen.of(&main), Some(&shared.layout));
     assert_eq!(layouts(&next).await, seen);
 }
 
@@ -1876,5 +1885,83 @@ async fn the_layout_of_no_workspace_and_layouts_that_were_not_read_are_not_chang
         matches!(&not_read, Err(ChangeLayoutError::NotRead { .. })),
         "{not_read:?}"
     );
-    assert_eq!(layouts(&daemon).await, LayoutList::default());
+    let known = layouts(&daemon).await;
+    assert_eq!(known.layouts, []);
+    assert!(
+        known
+            .not_read
+            .is_some_and(|reason| reason.contains("a bad disk"))
+    );
+}
+
+#[tokio::test]
+async fn layouts_that_were_not_read_are_read_again_with_the_next_change() {
+    let machine = Machine::default();
+    let kept = core::Workspace {
+        address: "kp/main".parse().expect("an address"),
+        directory: WorkspaceDir::new(Path::new("main")).expect("a directory"),
+        unfinished: None,
+        ..cut_off()
+    };
+    let store = machine.stores.workspaces();
+    WorkspaceStore::save(store, &kept).await.expect("saved");
+    let layout = core::PaneLayout::new(kept.address.clone());
+    core::LayoutStore::save(store, &layout)
+        .await
+        .expect("saved");
+    store.break_layouts("a bad disk");
+    let daemon = Daemon::of_kp(machine).await;
+    let mut stream = daemon.client.follow_layouts().await.expect("followed");
+    let mut next = async || {
+        let message = tokio::time::timeout(LONG_ENOUGH, stream.next()).await;
+        message.expect("told in time").expect("a message")
+    };
+    let StreamMessage::Snapshot(first) = next().await else {
+        panic!("the snapshot comes first");
+    };
+    let mut held = first.state;
+    let was_not_read = held.not_read.is_some();
+
+    daemon.machine.stores.workspaces().mend_layouts();
+    let placed = daemon.client.place_tab(changes_beside(&kept.address)).await;
+    let placed = placed.expect("answered").expect("placed");
+    let StreamMessage::Change(read) = next().await else {
+        panic!("they were read");
+    };
+    held.apply(read.change);
+    let after_it_was_read = held.clone();
+    let StreamMessage::Change(changed) = next().await else {
+        panic!("one is another");
+    };
+    held.apply(changed.change);
+
+    assert!(was_not_read);
+    assert_eq!(after_it_was_read.not_read, None);
+    assert_eq!(after_it_was_read.layouts.len(), 1);
+    assert_eq!(changed.revision, placed.revision);
+    assert_eq!(held.of(&kept.address), Some(&placed.layout));
+}
+
+#[tokio::test]
+async fn a_session_without_a_record_leaves_its_layout_as_the_daemon_starts() {
+    let daemon = Daemon::of_kp(Machine::default()).await;
+    let main = daemon.adopt("/git/kp/main").await.expect("adopted").address;
+    let placed = daemon.client.place_tab(changes_beside(&main)).await;
+    placed.expect("answered").expect("placed");
+
+    let with_it = BTreeSet::from([SessionId::from("a1b2c3d4"), SessionId::from("b2c3d4e5")]);
+    daemon.workspaces.sessions_recorded(with_it);
+    let kept = layouts(&daemon).await;
+    daemon.workspaces.sessions_recorded(BTreeSet::new());
+    let without = layouts(&daemon).await;
+
+    let tabs = |list: &LayoutList| -> Vec<PaneTab> {
+        let panes = list.of(&main).expect("a layout").root.panes();
+        panes.iter().flat_map(|pane| pane.tabs.clone()).collect()
+    };
+    let session = PaneTab::Session {
+        id: "a1b2c3d4".into(),
+    };
+    assert_eq!(tabs(&kept), [session, PaneTab::Changes]);
+    assert_eq!(tabs(&without), [PaneTab::Changes]);
 }

@@ -387,3 +387,22 @@ fn what_no_change_makes_is_no_layout() {
         Err(PaneLayoutError::EmptyPane { pane: PaneId(3) })
     );
 }
+
+#[test]
+fn what_was_read_after_all_names_no_session_that_ended_or_had_no_record() {
+    let mut window = Window::seeing(&["a", "b", "c"]);
+    window.close(session("a")).expect("changed");
+    let kept: Vec<_> = window.layouts.all().cloned().collect();
+    let mut layouts = Layouts::not_read("the disk is gone".into());
+
+    let recorded = layouts.sessions_recorded(ids(&["b", "c", "d"]).into_iter().collect());
+    let ended = layouts.session_ended("c".into());
+    let outputs = layouts.read_again(kept.clone());
+
+    assert_eq!((recorded, ended), (vec![], vec![]));
+    assert_eq!(outputs.first(), Some(&LayoutsOutput::Read(kept)));
+    assert_eq!(layouts.why_not_read(), None);
+    let layout = layouts.all().next().expect("a layout");
+    assert_eq!(drawn(layout.root()), "1[b]");
+    assert!(layout.closed().is_empty());
+}

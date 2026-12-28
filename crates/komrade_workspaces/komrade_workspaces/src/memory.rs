@@ -58,21 +58,24 @@ impl MemoryWorkspaceStore {
 
     /// No layout can be read or written any more, because of `reason`.
     pub fn break_layouts(&self, reason: &str) {
-        let mut unavailable = self
-            .layouts_unavailable
+        *self.layouts_unavailable() = Some(reason.to_owned());
+    }
+
+    /// The layouts can be read and written again.
+    pub fn mend_layouts(&self) {
+        *self.layouts_unavailable() = None;
+    }
+
+    fn layouts_unavailable(&self) -> MutexGuard<'_, Option<String>> {
+        self.layouts_unavailable
             .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        *unavailable = Some(reason.to_owned());
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn layouts(
         &self,
     ) -> Result<MutexGuard<'_, BTreeMap<WorkspaceAddress, PaneLayout>>, LayoutStoreError> {
-        let unavailable = self
-            .layouts_unavailable
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        match &*unavailable {
+        match &*self.layouts_unavailable() {
             Some(reason) => Err(LayoutStoreError {
                 reason: reason.clone(),
             }),
