@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use komrade_hq_shell::{Focus, Toast, bound_to};
 use komrade_kernel::{
-    BranchName, FolderName, ItemReference, ProjectName, Repository, WorkspaceAddress, WorkspaceName,
+    BranchName, FolderName, ItemReference, ProjectName, Repository, SessionId, WorkspaceAddress,
+    WorkspaceName,
 };
 use komrade_sessions_api::{CommandLine, CommandLineError};
 use komrade_workspaces_api::{
@@ -116,8 +117,11 @@ pub enum StartCommand {
 /// What came of making a workspace and its first session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
-    /// Everything that I asked for is there.
-    Made { workspace: WorkspaceAddress },
+    /// Everything that I asked for is there, with `session` as its first one when I asked for one.
+    Made {
+        workspace: WorkspaceAddress,
+        session: Option<SessionId>,
+    },
     /// Nothing was made. `reason` is why, in the words of the daemon, or why the daemon was not asked.
     NotMade { reason: String },
     /// The daemon was asked, and did not say what came of it.
@@ -143,11 +147,7 @@ pub enum Outcome {
     /// The workspace is made and its session runs, and its command was not started in it.
     CommandNotStarted {
         workspace: WorkspaceAddress,
-        reason: String,
-    },
-    /// The workspace is made and its session runs, and my terminal does not show it.
-    SessionNotShown {
-        workspace: WorkspaceAddress,
+        session: SessionId,
         reason: String,
     },
 }
@@ -252,9 +252,10 @@ pub enum StartEvent {
         directory: PathBuf,
         runs: SessionRuns,
     },
-    /// Go to this workspace, once the list has it.
+    /// Go to this workspace, once the list has it, and into `session` when that is its first one.
     WorkspaceChosen {
         workspace: WorkspaceAddress,
+        session: Option<SessionId>,
     },
     /// The next dialog starts with something else than this one did: [`StartState::preferences`] says with what.
     PreferencesChanged,
@@ -1316,22 +1317,26 @@ impl StartState {
         let Some(dialog) = &self.dialog else {
             return;
         };
-        let workspace = match (&dialog.stage, dialog.chosen()) {
+        let (workspace, session) = match (&dialog.stage, dialog.chosen()) {
+            (
+                Stage::HalfWay(Outcome::CommandNotStarted {
+                    workspace, session, ..
+                }),
+                _,
+            ) => (workspace.clone(), Some(session.clone())),
             (
                 Stage::HalfWay(
                     Outcome::Unfinished { workspace, .. }
                     | Outcome::SessionNotStarted { workspace, .. }
-                    | Outcome::SessionNotAnswered { workspace, .. }
-                    | Outcome::CommandNotStarted { workspace, .. }
-                    | Outcome::SessionNotShown { workspace, .. },
+                    | Outcome::SessionNotAnswered { workspace, .. },
                 ),
                 _,
             )
-            | (Stage::Filling, Some(Proposal::Open { workspace, .. })) => workspace.clone(),
+            | (Stage::Filling, Some(Proposal::Open { workspace, .. })) => (workspace.clone(), None),
             _ => return,
         };
         self.close(events);
-        events.push(StartEvent::WorkspaceChosen { workspace });
+        events.push(StartEvent::WorkspaceChosen { workspace, session });
     }
 
     fn close(&mut self, events: &mut Vec<StartEvent>) {
@@ -1361,10 +1366,10 @@ impl StartState {
             return;
         }
         match outcome {
-            Outcome::Made { workspace } => {
+            Outcome::Made { workspace, session } => {
                 dialog.stage = Stage::Filling;
                 self.close(events);
-                events.push(StartEvent::WorkspaceChosen { workspace });
+                events.push(StartEvent::WorkspaceChosen { workspace, session });
             }
             Outcome::NotMade { reason } => dialog.fill_in_again(reason),
             Outcome::NotAnswered { reason } => {

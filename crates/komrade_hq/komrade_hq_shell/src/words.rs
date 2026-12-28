@@ -5,6 +5,8 @@
 use chrono::{DateTime, FixedOffset};
 
 use crate::shell::{Connection, Timestamp};
+use crate::tabs::{Failure, SessionName, ShellStart};
+use crate::toasts::{Toast, ToastSubject, ToastTone};
 
 /// What the window says above an inbox that is not live, or nothing while it is.
 ///
@@ -39,6 +41,64 @@ pub fn moment(at: Timestamp, now: Timestamp, zone: FixedOffset) -> String {
     } else {
         at.format("%-d %b %H:%M").to_string()
     }
+}
+
+pub(crate) fn no_shell(start: &ShellStart, failure: Failure) -> Toast {
+    let workspace = &start.workspace;
+    let (title, reason) = match failure {
+        Failure::NotDone { reason } => (format!("A shell did not start in {workspace}"), reason),
+        Failure::NotKnown { reason } => (
+            format!("It is not known whether a shell started in {workspace}"),
+            and_then(
+                &reason,
+                "Look at its sessions before you start another one.",
+            ),
+        ),
+    };
+    failed(format!("shell:{workspace}"), title, reason)
+}
+
+pub(crate) fn did_not_end(session: &SessionName, failure: Failure) -> Toast {
+    let name = &session.name;
+    let (title, reason) = match failure {
+        Failure::NotDone { reason } => (format!("{name} did not end"), reason),
+        Failure::NotKnown { reason } => (
+            format!("It is not known whether {name} ended"),
+            and_then(&reason, "It has its tab for as long as it is there."),
+        ),
+    };
+    failed(format!("end:{}", session.id), title, reason)
+}
+
+pub(crate) fn not_in_my_terminal(session: &SessionName, failure: Failure) -> Toast {
+    let name = &session.name;
+    let (title, reason) = match failure {
+        Failure::NotDone { reason } => (format!("{name} did not open in your terminal"), reason),
+        Failure::NotKnown { reason } => (
+            format!("It is not known whether {name} opened in your terminal"),
+            reason,
+        ),
+    };
+    failed(format!("terminal:{}", session.id), title, reason)
+}
+
+/// `reason`, with what to do about it after it.
+fn and_then(reason: &str, what_to_do: &str) -> String {
+    format!("{}. {what_to_do}", reason.trim_end_matches('.'))
+}
+
+fn failed(about: String, title: String, reason: String) -> Toast {
+    Toast {
+        about: ToastSubject::new(about),
+        tone: ToastTone::Failed,
+        title,
+        reason,
+        button: None,
+    }
+}
+
+pub(crate) fn opened_in_my_terminal(session: &SessionName) -> String {
+    format!("Opened {} in your terminal", session.name)
 }
 
 #[cfg(test)]

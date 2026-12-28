@@ -2,11 +2,15 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, Div, FontWeight, SharedString, Stateful, div, prelude::*, px};
+use gpui::{
+    AnyElement, Div, FontWeight, MouseButton, MouseDownEvent, SharedString, Stateful, div,
+    prelude::*, px,
+};
 use gpui_component::tooltip::Tooltip;
-use komrade_hq_shell::{Area, OpenWorkspace, ShellCommand, Tab, TabCommand, TabView, TabsView};
-use komrade_hq_theme::bits::HEAD_HEIGHT;
+use komrade_hq_shell::{Area, MenuAt, Page, ShellCommand, Tab, TabCommand, TabView, TabsView};
+use komrade_hq_theme::bits::{HEAD_HEIGHT, icon_button, once};
 use komrade_hq_theme::{Icon, Theme};
+use komrade_kernel::SessionId;
 
 use super::factories::OnShell;
 
@@ -22,6 +26,10 @@ pub(crate) struct Beside {
     pub before: Option<AnyElement>,
     /// At its right: how the files come back, while those are hidden.
     pub after: Option<AnyElement>,
+    /// The menu of the "+" after the tabs, while it is open.
+    pub new_tab: Option<AnyElement>,
+    /// The menu of the session in front, while it is open.
+    pub session_menu: Option<AnyElement>,
 }
 
 /// The tabs of the open workspace, underlined while the keys are in the main area.
@@ -55,8 +63,40 @@ pub(crate) fn tabs(
         })
         .children(beside.before)
         .children(tabs.map(|(at, shown)| tab(at + 1, *shown, theme, run)))
+        .children(view.is_of_a_workspace().then(|| {
+            let run = Rc::clone(run);
+            let button = icon_button("new-tab", Icon::Plus, "New tab  ⌘T", theme)
+                .on_click(move |_, window, cx| run(NEW_TAB, window, cx));
+            holding(button, beside.new_tab)
+        }))
         .child(div().flex_1())
+        .children(session_in_front(view).map(|(session, name)| {
+            let (run, session) = (Rc::clone(run), session.clone());
+            let says = format!("Menu of {name}");
+            let button = icon_button("session-menu-button", Icon::More, says, theme);
+            let button = button.on_click(move |_, window, cx| {
+                let (session, at) = (session.clone(), MenuAt::Button);
+                run(ShellCommand::OpenSessionMenu { session, at }, window, cx);
+            });
+            holding(button, beside.session_menu)
+        }))
         .children(beside.after)
+}
+
+const NEW_TAB: ShellCommand = ShellCommand::Open(Page::NEW_TAB);
+
+/// `button`, with the menu that drops from it.
+fn holding(button: Stateful<Div>, menu: Option<AnyElement>) -> Div {
+    div().relative().flex_none().child(button).children(menu)
+}
+
+fn session_in_front<'a>(view: &TabsView<'a>) -> Option<(&'a SessionId, &'a str)> {
+    let mut tabs = view.tabs.iter();
+    let front = tabs.find(|it| it.in_front)?;
+    match front.tab {
+        Tab::Session(session) => Some((session, front.name)),
+        Tab::Changes => None,
+    }
 }
 
 /// The tab at `place`, counted from one, with the button that closes it while it is in front or the mouse is on it.
@@ -80,6 +120,22 @@ fn tab(place: usize, shown: TabView<'_>, theme: &Theme, run: &OnShell) -> Statef
         does(TabCommand::GoTo(tab.clone())),
         does(TabCommand::Close(tab.clone())),
     );
+    let menu = match tab {
+        Tab::Session(session) => {
+            let (run, session) = (Rc::clone(run), session.clone());
+            Some(
+                move |event: &MouseDownEvent, window: &mut gpui::Window, cx: &mut gpui::App| {
+                    let at = MenuAt::Pointer {
+                        x: f32::from(event.position.x) as i32,
+                        y: f32::from(event.position.y) as i32,
+                    };
+                    let session = session.clone();
+                    run(ShellCommand::OpenSessionMenu { session, at }, window, cx);
+                },
+            )
+        }
+        Tab::Changes => None,
+    };
     let (colour, hovered) = match in_front {
         true => (theme.text, theme.text),
         false => (theme.muted, theme.text),
@@ -121,6 +177,14 @@ fn tab(place: usize, shown: TabView<'_>, theme: &Theme, run: &OnShell) -> Statef
             it.tooltip(move |window, cx| Tooltip::new(format!("⌘{place}")).build(window, cx))
         })
         .on_click(move |_, window, cx| go(window, cx))
+        .when_some(menu, |it, menu| {
+            it.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                // The keys stay where they are until the state moves them.
+                window.prevent_default();
+                cx.stop_propagation();
+                menu(event, window, cx);
+            })
+        })
         .child(
             div()
                 .size(px(18.))
@@ -134,19 +198,53 @@ fn tab(place: usize, shown: TabView<'_>, theme: &Theme, run: &OnShell) -> Statef
         .child(cross)
 }
 
-/// What the main area says while no tab is open in `open`, with the button that opens Changes when there are any.
-pub(crate) fn no_tab(open: Option<&OpenWorkspace>, theme: &Theme, run: &OnShell) -> Div {
-    let (line, under) = match open {
+/// What the main area says while no tab is open, with a button for each thing that can be opened in the workspace.
+pub(crate) fn no_tab(view: &TabsView<'_>, theme: &Theme, run: &OnShell) -> Div {
+    let (line, under) = match view.open {
         None => ("No workspace is selected".to_owned(), None),
         Some(open) => {
-            let under = match open.sessions.is_empty() {
+            let under = match view.without_a_tab.is_empty() {
                 true => "It has no session yet.",
                 false => "Its sessions run on.",
             };
             (format!("No tab is open in {}", open.name), Some(under))
         }
     };
-    let has_changes = open.is_some_and(|open| open.has_changes);
+    let shell = view.can_start_a_shell.then_some((
+        "start a shell",
+        Icon::Session,
+        "Plain shell",
+        TabCommand::StartShell,
+    ));
+    let changes = view.has_changes().then_some((
+        "open Changes",
+        Icon::File,
+        "Changes",
+        TabCommand::GoTo(Tab::Changes),
+    ));
+    let buttons = shell.into_iter().chain(changes);
+    let buttons = buttons.map(|(id, icon, says, command)| {
+        let run = Rc::clone(run);
+        let (select, text) = (theme.select, theme.text);
+        div()
+            .id(id)
+            .h(px(34.))
+            .px(px(13.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .rounded(px(8.))
+            .cursor_pointer()
+            .bg(theme.raised)
+            .text_color(theme.text_2)
+            .hover(move |it| it.bg(select).text_color(text))
+            .debug_selector(|| id.to_owned())
+            .on_click(once(move |window, cx| {
+                run(ShellCommand::Tabs(command.clone()), window, cx);
+            }))
+            .child(icon.in_colour(theme.text_2))
+            .child(says)
+    });
     div()
         .flex_1()
         .min_h_0()
@@ -165,27 +263,5 @@ pub(crate) fn no_tab(open: Option<&OpenWorkspace>, theme: &Theme, run: &OnShell)
                 .child(line),
         )
         .children(under)
-        .children(has_changes.then(|| {
-            let run = Rc::clone(run);
-            let (select, text) = (theme.select, theme.text);
-            div()
-                .id("open Changes")
-                .mt(px(16.))
-                .h(px(34.))
-                .px(px(13.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .rounded(px(8.))
-                .cursor_pointer()
-                .bg(theme.raised)
-                .text_color(theme.text_2)
-                .hover(move |it| it.bg(select).text_color(text))
-                .on_click(move |_, window, cx| {
-                    let changes = TabCommand::GoTo(Tab::Changes);
-                    run(ShellCommand::Tabs(changes), window, cx);
-                })
-                .child(Icon::File.in_colour(theme.text_2))
-                .child("Changes")
-        }))
+        .child(div().mt(px(16.)).flex().gap(px(8.)).children(buttons))
 }

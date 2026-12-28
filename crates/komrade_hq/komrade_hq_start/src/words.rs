@@ -80,10 +80,10 @@ pub(crate) fn session(session: FirstSession) -> &'static str {
     }
 }
 
-/// What a session does once the workspace is there.
+/// What a session does once the workspace is there, where its name does not say it.
 pub(crate) fn session_does(session: FirstSession) -> &'static str {
     match session {
-        FirstSession::Shell => "opens in your terminal",
+        FirstSession::Shell => "",
         FirstSession::Command => "runs in your shell, which stays",
         FirstSession::None => "only the workspace is made",
     }
@@ -408,15 +408,12 @@ pub(crate) fn half_way(outcome: &Outcome) -> Option<HalfWay> {
             reason: sentence(reason),
             go_on: "Go to the workspace: its card says which sessions it has.",
         }),
-        Outcome::CommandNotStarted { workspace, reason } => Some(HalfWay {
+        Outcome::CommandNotStarted {
+            workspace, reason, ..
+        } => Some(HalfWay {
             title: format!("{workspace} is made, and its command was not started"),
             reason: format!("Its session runs with a plain shell: {}", sentence(reason)),
-            go_on: "Go to the workspace, press T there to open the session, and type the command.",
-        }),
-        Outcome::SessionNotShown { workspace, reason } => Some(HalfWay {
-            title: format!("{workspace} is made, and its session runs"),
-            reason: format!("Your terminal does not show it: {}", sentence(reason)),
-            go_on: "Go to the workspace, and press T there to open the session.",
+            go_on: "Go to the workspace, whose session is open there, and type the command.",
         }),
         Outcome::Made { .. } | Outcome::NotMade { .. } | Outcome::NotAnswered { .. } => None,
     }
@@ -439,8 +436,7 @@ pub(crate) fn toast(workspace: &WorkspaceAddress, outcome: &Outcome) -> Option<T
         Outcome::Unfinished { .. }
         | Outcome::SessionNotStarted { .. }
         | Outcome::SessionNotAnswered { .. }
-        | Outcome::CommandNotStarted { .. }
-        | Outcome::SessionNotShown { .. } => {
+        | Outcome::CommandNotStarted { .. } => {
             let said = half_way(outcome)?;
             (
                 ToastTone::Failed,

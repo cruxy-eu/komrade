@@ -10,15 +10,15 @@ use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{
     App, ClipboardItem, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent,
-    Keystroke, MouseDownEvent, OperatingSystem, Pixels, Render, Subscription, Task, Window, div,
-    font, prelude::*, px, relative,
+    Keystroke, MouseDownEvent, OperatingSystem, Pixels, Render, SharedString, Subscription, Task,
+    Window, div, font, prelude::*, px, relative,
 };
 use gpui_component::input::{InputEvent, InputState};
 use komrade_hq_change::FileTree;
 use komrade_hq_change::ui::{ChangePane, Shown, Streams};
 use komrade_hq_inbox::ui::{Around, InboxPane};
 use komrade_hq_shell::{
-    Focus, Panel, ShellCommand, ShownToast, Tab, TabCommand, ToastCommand, ToastTone,
+    Focus, Page, Panel, ShellCommand, ShownToast, Tab, TabCommand, ToastCommand, ToastTone,
 };
 use komrade_hq_start::StartCommand;
 use komrade_hq_start::ui::StartPane;
@@ -782,6 +782,20 @@ impl Render for HqWindow {
                 let run = &run_in_the_change;
                 komrade_hq_change::ui::files_button(view.files, &theme, run).into_any_element()
             }),
+            ..Beside::default()
+        };
+        // The menu of the "+" drops from there, and the palette is over the window.
+        let (menu, palette) = match view.palette {
+            Some(menu) if menu.page == Page::NEW_TAB => (Some(menu), None),
+            palette => (None, palette),
+        };
+        let beside = Beside {
+            new_tab: menu.map(|it| self.palette.menu(it, window, &theme, &run_in_the_palette)),
+            session_menu: view
+                .session_menu
+                .as_ref()
+                .map(|it| parts::session_menu(it, window, &theme, &run_in_the_shell)),
+            ..beside
         };
         let tabs = parts::tabs(&view.tabs, view.keys_in, beside, &theme, &run_in_the_shell);
         let notice = is_without.then(|| komrade_hq_inbox::ui::notice(around, &theme));
@@ -804,16 +818,26 @@ impl Render for HqWindow {
                 .terminal(shown, &theme, &run_in_the_terminal)
                 .into_any_element(),
             (Some(Tab::Session(_)) | None, _) => {
-                parts::no_tab(view.tabs.open, &theme, &run_in_the_shell).into_any_element()
+                parts::no_tab(&view.tabs, &theme, &run_in_the_shell).into_any_element()
             }
         };
         let pressed_in = |command: TabCommand| {
             let run = Rc::clone(&run_in_the_shell);
-            move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
-                run(ShellCommand::Tabs(command.clone()), window, cx);
+            move |press: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+                // The second press of a double click goes nowhere that the first one did not mean.
+                if press.click_count <= 1 {
+                    run(ShellCommand::Tabs(command.clone()), window, cx);
+                }
             }
         };
-        let asking = self.hq.asking(around.now);
+        let asking = self.hq.asking(around.now).map(SharedString::from);
+        let told = || {
+            self.hq
+                .told(around.now)
+                .map(str::to_owned)
+                .map(SharedString::from)
+        };
+        let says = asking.or_else(told);
         div()
             .id("hq")
             .relative()
@@ -890,7 +914,7 @@ impl Render for HqWindow {
                         parts::factories(switch, &theme, &run_in_the_switch, close as _)
                     }),
             )
-            .children(view.palette.map(|palette| {
+            .children(palette.map(|palette| {
                 self.palette
                     .draw(palette, window, &theme, &run_in_the_palette)
             }))
@@ -923,7 +947,7 @@ impl Render for HqWindow {
                 });
                 parts::keys(&keys, window, &theme, &(close as _))
             }))
-            .children(asking.map(|says| parts::message(says, &theme)))
+            .children(says.map(|says| parts::message(says, &theme)))
             .child(toast::toasts(
                 view.toasts.iter().map(card).collect(),
                 &theme,
@@ -1122,6 +1146,209 @@ mod tests {
             assert_eq!(hq.hq.view().inbox.search, None);
             let palette = hq.hq.view().palette.expect("it is open");
             assert_eq!(palette.query, "el");
+        });
+    }
+
+    #[gpui::test]
+    fn the_menu_of_the_plus_takes_what_i_type_and_a_click_beside_it_closes_it_alone(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = window(cx);
+        cx.simulate_keystrokes("t cmd-t");
+        cx.simulate_input("changes");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let hq = hq.read(cx);
+            assert!(hq.palette.has_the_keys(window, cx));
+            let menu = hq.hq.view().palette.expect("it is open");
+            assert_eq!((menu.page.clone(), menu.lines.len()), (Page::NEW_TAB, 1));
+        });
+        cx.simulate_keystrokes("enter");
+        cx.update(|_, cx| {
+            let view = hq.read(cx).hq.view();
+            assert_eq!(view.tabs.front(), Some(&Tab::Changes));
+            assert_eq!(view.focus, Focus::Tab);
+        });
+
+        cx.simulate_keystrokes("cmd-t");
+        cx.run_until_parked();
+        let in_the_list = point(px(100.), px(300.));
+        let before = cx.update(|_, cx| hq.read(cx).hq.view().inbox.clone());
+        cx.simulate_click(in_the_list, gpui::Modifiers::default());
+        cx.update(|_, cx| {
+            let view = hq.read(cx).hq.view();
+            assert_eq!(view.palette, None);
+            assert_eq!(*view.inbox, before, "the click only closed it");
+            assert_eq!(view.focus, Focus::Tab);
+        });
+    }
+
+    #[gpui::test]
+    fn the_menu_of_a_session_has_the_keys_and_gives_them_back_to_it(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        let session = fixtures::first_session();
+        let at = komrade_hq_shell::MenuAt::Button;
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                let open = ShellCommand::OpenSessionMenu { session, at };
+                hq.command(Command::Shell(open), window, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("tab j up enter");
+        cx.update(|window, cx| {
+            let hq = hq.read(cx);
+            assert!(hq.focus.is_focused(window));
+            let menu = hq.hq.view().session_menu.expect("it is open");
+            assert!(menu.asks.is_some(), "it asks first");
+        });
+        cx.simulate_keystrokes("escape");
+        cx.update(|window, cx| {
+            let hq = hq.read(cx);
+            assert_eq!(hq.hq.view().session_menu, None);
+            assert!(hq.terminal.has_the_keys(window));
+        });
+    }
+
+    /// Clicks at `position`, as the click of this number in a row there.
+    fn click(cx: &mut VisualTestContext, position: gpui::Point<Pixels>, click_count: usize) {
+        let (button, modifiers) = (gpui::MouseButton::Left, gpui::Modifiers::default());
+        cx.simulate_event(MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            button,
+            position,
+            modifiers,
+            click_count,
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn a_double_click_on_ending_a_session_only_asks(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        let session = fixtures::first_session();
+        let at = komrade_hq_shell::MenuAt::Pointer { x: 600, y: 200 };
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                let open = ShellCommand::OpenSessionMenu { session, at };
+                hq.command(Command::Shell(open), window, cx);
+            });
+        });
+        cx.run_until_parked();
+        let menu =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| hq.read(cx).hq.view().session_menu);
+        let ask = cx.debug_bounds("AskToEnd").expect("it is a line").center();
+        click(&mut cx, ask, 1);
+        assert!(menu(&mut cx).expect("it is open").asks.is_some());
+        let end = cx.debug_bounds("End").expect("it is a line").center();
+        click(&mut cx, end, 2);
+        assert!(menu(&mut cx).expect("it is still open").asks.is_some());
+
+        // A click of its own there does end it, so the line takes clicks.
+        click(&mut cx, end, 1);
+        assert_eq!(menu(&mut cx), None);
+        let is_said = cx.update(|_, cx| {
+            let toasts = hq.read(cx).hq.view().toasts;
+            toasts
+                .iter()
+                .any(|it| it.toast.title.ends_with(" did not end"))
+        });
+        assert!(is_said, "the fixtures end nothing");
+    }
+
+    #[gpui::test]
+    fn every_quick_click_on_a_line_of_display_options_counts_but_not_the_one_that_opened_them(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = window(cx);
+        let changed_in = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| hq.read(cx).hq.settings().display.changed_in)
+        };
+        let before = changed_in(&mut cx);
+        cx.simulate_keystrokes("cmd-k");
+        cx.simulate_input("display options");
+        cx.run_until_parked();
+        let opens = cx.debug_bounds("Display options").expect("it is a line");
+        click(&mut cx, opens.center(), 1);
+        let line = cx.debug_bounds("Changed in").expect("it is a line");
+        click(&mut cx, line.center(), 2);
+        assert_eq!(changed_in(&mut cx), before, "it was for the line before");
+
+        let mut values = vec![before];
+        for click_count in 1..=3 {
+            click(&mut cx, line.center(), click_count);
+            values.push(changed_in(&mut cx));
+        }
+        for (at, value) in values.iter().enumerate() {
+            assert!(
+                !values[..at].contains(value),
+                "each click goes on: {values:?}"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn a_double_click_on_plain_shell_starts_one_that_comes_to_the_front(cx: &mut TestAppContext) {
+        let (effects, mut asked) = Effects::held();
+        let (_to_the_window, inputs) = futures::channel::mpsc::unbounded();
+        let feed = Feed::Review {
+            socket: "/run/daemon.sock".into(),
+            effects,
+            inputs,
+        };
+        let (hq, mut cx) = window_over(feed, KeptIn::Nowhere, cx);
+        let arrives = |cx: &mut VisualTestContext, input: Input| {
+            cx.update(|window, cx| {
+                hq.update(cx, |hq, cx| hq.arrive(input, Utc::now(), window, cx));
+            });
+            cx.run_until_parked();
+        };
+        arrives(&mut cx, Input::Review(fixtures::snapshot()));
+        cx.simulate_keystrokes("cmd-w");
+        cx.run_until_parked();
+        let button = cx.debug_bounds("start a shell").expect("it is offered");
+        click(&mut cx, button.center(), 1);
+        click(&mut cx, button.center(), 2);
+        assert_eq!(cx.debug_bounds("start a shell"), None, "one is on its way");
+        let mut starts = Vec::new();
+        while let Ok(effect) = asked.try_recv() {
+            if let Effect::StartShell(start) = effect {
+                starts.push(start);
+            }
+        }
+        assert_eq!(starts.len(), 1);
+
+        let session = komrade_kernel::SessionId::from("b2c3d4e5");
+        let start = starts.remove(0);
+        let answer = Ok(session.clone());
+        arrives(&mut cx, Input::ShellAnswered { start, answer });
+        let InboxMessage::Snapshot(mut snapshot) = fixtures::snapshot() else {
+            panic!("the fixtures are a snapshot");
+        };
+        let mut rows = snapshot.state.groups.iter_mut().flat_map(|it| &mut it.rows);
+        let has_the_first = |row: &&mut komrade_review_client::Row| {
+            row.attachments.iter().any(|it| {
+                matches!(it, komrade_review_client::Attachment::Session { id, .. }
+                    if *id == fixtures::first_session())
+            })
+        };
+        let row = rows.find(has_the_first).expect("a workspace has it");
+        let attached = komrade_review_client::Attachment::Session {
+            id: session.clone(),
+            name: Some("another".to_owned()),
+        };
+        row.attachments.push(attached);
+        arrives(&mut cx, Input::Review(InboxMessage::Snapshot(snapshot)));
+        cx.update(|_, cx| {
+            let view = hq.read(cx).hq.view();
+            assert_eq!(view.tabs.front(), Some(&Tab::Session(session)));
+            assert_eq!(view.focus, Focus::Session);
         });
     }
 

@@ -1,10 +1,10 @@
-//! The short message at the bottom of the window: what komrade is doing because I asked for it.
+//! The short message at the bottom of the window: what komrade is doing because I asked for it, or did outside the window.
 
-use gpui::{IntoElement, div, prelude::*, px};
+use gpui::{IntoElement, SharedString, div, prelude::*, px};
 use komrade_hq_theme::Theme;
 
 /// `says`, in the middle at the bottom of the window. The mouse goes through beside it.
-pub(crate) fn message(says: &'static str, theme: &Theme) -> impl IntoElement + use<> {
+pub(crate) fn message(says: SharedString, theme: &Theme) -> impl IntoElement + use<> {
     div()
         .absolute()
         .bottom(px(18.))

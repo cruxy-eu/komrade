@@ -87,6 +87,11 @@ mod mac {
         #[arg(long, requires = "screenshot")]
         factories: bool,
 
+        /// Open the menu of the first session before the window is drawn
+        #[cfg(feature = "screenshot")]
+        #[arg(long, requires = "screenshot", requires = "fixtures")]
+        session_menu: bool,
+
         /// Scroll the code this many columns of its font to the right, after the keys, before the window is drawn
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "COLUMNS", requires = "screenshot")]
@@ -273,6 +278,12 @@ mod mac {
             let factories = args
                 .factories
                 .then_some(Command::Shell(ShellCommand::ToggleFactories));
+            let session_menu = args.session_menu.then(|| {
+                Command::Shell(ShellCommand::OpenSessionMenu {
+                    session: komrade_hq::hq::fixtures::first_session(),
+                    at: komrade_hq_shell::MenuAt::Button,
+                })
+            });
             let collapsed = args
                 .collapse
                 .map(|heading| Command::Inbox(InboxCommand::ToggleHeading { heading }));
@@ -282,6 +293,7 @@ mod mac {
                 .chain(laid_out)
                 .chain(options)
                 .chain(factories)
+                .chain(session_menu)
                 .collect();
             let selected = args.select.into_iter().flat_map(|(from, to)| {
                 [

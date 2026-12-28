@@ -20,7 +20,7 @@ use komrade_hq::follow::{self, Arrived, Effects, FollowConfiguration};
 use komrade_hq::hq::{Command, Hq, Input, View};
 use komrade_hq_change::{ChangeView, FetchFailure};
 use komrade_hq_inbox::InboxCommand;
-use komrade_hq_shell::{Connection, ShellCommand, TabCommand, Toast, ToastTone};
+use komrade_hq_shell::{Connection, Focus, ShellCommand, Tab, TabCommand, Toast, ToastTone};
 use komrade_hq_start::{ButtonView, Field, FormView, StartCommand, StartView};
 use komrade_hq_terminal::{End, Stand, TerminalCommand, TerminalInput, TerminalView as InFront};
 use komrade_kernel::{ItemReference, Repository};
@@ -33,8 +33,8 @@ use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, 
 use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows, MemoryStores};
 use komrade_review_server::{ReviewContext, ReviewServer, Titled};
 use komrade_sessions_client::{
-    OpenTerminal, OpenTerminalError, Opened, SessionId, Sizing, TerminalEnd, TerminalOf,
-    TerminalSize, TerminalView,
+    EndSession, EndSessionError, OpenTerminal, OpenTerminalError, Opened, SessionId, Sizing,
+    StartSession, TerminalEnd, TerminalOf, TerminalSize, TerminalView,
 };
 use komrade_sessions_server::{AttachedTerminal, SessionsContext, SessionsServer};
 use komrade_workspaces_api::{
@@ -563,6 +563,8 @@ enum Did {
     Weighed(Sizing),
     LetGo,
     Started,
+    AskedToStart(StartSession),
+    AskedToEnd(SessionId),
 }
 
 /// The one session of a test, whose terminal says again what is typed there until that is `exit`. It tells the test what
@@ -641,6 +643,33 @@ struct Opening {
     opened: tokio::sync::mpsc::UnboundedSender<OpenTerminal>,
     seen: komrade_sessions_server::SessionsSeen,
     session: Echoing,
+    /// The rows that say which sessions there are, for sessions that start and end. The first one does not end.
+    rows: Option<MemoryRows>,
+}
+
+/// The session that [`Opening`] starts.
+const ANOTHER: &str = "b2c3d4e5";
+
+/// What the rows of [`Opening`] say `seconds` after the first time, while these sessions are there.
+fn stated_with(sessions: &[&str], seconds: i64) -> RowsStated {
+    let attached = |id: &&str| Attachment::Session {
+        id: SessionId::from(*id),
+        name: match *id {
+            ANOTHER => "widgets/one-2".to_owned(),
+            _ => "widgets/one".to_owned(),
+        },
+    };
+    let path = "/work/one".into();
+    let worktree = Attachment::Worktree { path };
+    let sessions = sessions.iter().map(attached);
+    let row = StatedRow {
+        attachments: [worktree].into_iter().chain(sessions).collect(),
+        ..row("one")
+    };
+    RowsStated {
+        as_of: nine() + chrono::TimeDelta::seconds(seconds),
+        ..stated(vec![row])
+    }
 }
 
 impl SessionsContext for Opening {
@@ -675,8 +704,16 @@ impl SessionsContext for Opening {
 
     async fn start(
         &self,
-        _: komrade_sessions_client::StartSession,
+        start: StartSession,
     ) -> Result<komrade_sessions_client::Session, komrade_sessions_client::StartSessionError> {
+        self.session.tell(Did::AskedToStart(start));
+        if let Some(rows) = &self.rows {
+            rows.state(stated_with(&["a1b2c3d4", ANOTHER], 1));
+            return Ok(komrade_sessions_client::Session {
+                id: SessionId::from(ANOTHER),
+                ..self.seen.sessions[0].clone()
+            });
+        }
         Err(komrade_sessions_client::StartSessionError::NotStarted {
             reason: "these sessions are only opened".to_owned(),
         })
@@ -691,9 +728,17 @@ impl SessionsContext for Opening {
 
     async fn end(
         &self,
-        _: komrade_sessions_client::EndSession,
-    ) -> Result<komrade_sessions_client::Session, komrade_sessions_client::EndSessionError> {
-        Err(komrade_sessions_client::EndSessionError::UnknownSession)
+        end: EndSession,
+    ) -> Result<komrade_sessions_client::Session, EndSessionError> {
+        self.session.tell(Did::AskedToEnd(end.id.clone()));
+        let first = &self.seen.sessions[0];
+        if end.id == first.id {
+            let reason = "the disk is full".to_owned();
+            return Err(EndSessionError::NotEnded { reason });
+        }
+        let rows = self.rows.as_ref().ok_or(EndSessionError::UnknownSession)?;
+        rows.state(stated_with(&["a1b2c3d4"], 2));
+        Ok(first.clone())
     }
 
     async fn prune(
@@ -778,18 +823,9 @@ fn serve_a_session(
     session: Echoing,
     opened: tokio::sync::mpsc::UnboundedSender<OpenTerminal>,
 ) -> ControlServer {
-    let in_session = StatedRow {
-        attachments: vec![Attachment::Session {
-            id: SessionId::from("a1b2c3d4"),
-            name: "widgets/one".to_owned(),
-        }],
-        ..row("one")
-    };
+    let rows = MemoryRows::new(stated_with(&["a1b2c3d4"], 0));
     let memory = Memory {
-        row_sources: BTreeMap::from([(
-            SourceId::new("rows"),
-            Titled::new("Rows", MemoryRows::new(stated(vec![in_session]))),
-        )]),
+        row_sources: BTreeMap::from([(SourceId::new("rows"), Titled::new("Rows", rows.clone()))]),
         forges: BTreeMap::new(),
         clones: MemoryClones::default(),
         stores: MemoryStores::new(),
@@ -814,6 +850,7 @@ fn serve_a_session(
         opened,
         seen,
         session,
+        rows: Some(rows),
     };
     let sessions = SessionsServer::new(context, run);
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());
@@ -861,6 +898,65 @@ async fn a_row_says_what_its_session_is_about_and_the_daemon_opens_it_in_my_term
         client: None,
     };
     assert_eq!(open, Some(in_the_client_i_used_last));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_shell_starts_in_front_and_a_session_that_does_not_end_comes_back_with_why() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let (opened, _asked) = tokio::sync::mpsc::unbounded_channel();
+    let (session, mut did) = Echoing::start();
+    let server = serve_a_session(&socket, FIRST_RUN, session, opened);
+    let mut app = App::open(&socket);
+    let is_in_front = |id: &str| {
+        let tab = Tab::Session(SessionId::from(id));
+        move |view: &View| view.tabs.front() == Some(&tab)
+    };
+    app.until(is_in_front("a1b2c3d4")).await;
+    let run = |app: &mut App, command: ShellCommand| {
+        app.take(Input::Command(Command::Shell(command)), nine());
+    };
+
+    run(&mut app, ShellCommand::Tabs(TabCommand::StartShell));
+    app.until(is_in_front(ANOTHER)).await;
+    assert_eq!(app.hq.focus(), Focus::Session);
+    let start = StartSession {
+        directory: "/work/one".into(),
+        place: None,
+        name: None,
+        prompt: None,
+        command: None,
+    };
+    assert_eq!(next(&mut did).await, Did::AskedToStart(start));
+
+    let end = |app: &mut App| {
+        run(app, ShellCommand::AskToEnd);
+        for key in ["down", "enter"] {
+            let command = app.hq.command_for(key).expect("the key runs a command");
+            app.take(Input::Command(command), nine());
+        }
+    };
+    end(&mut app);
+    assert!(is_in_front("a1b2c3d4")(&app.hq.view()));
+    assert_eq!(
+        next(&mut did).await,
+        Did::AskedToEnd(SessionId::from(ANOTHER))
+    );
+    let has_ended = |view: &View| view.tabs.open.is_some_and(|open| open.sessions.len() == 1);
+    app.until(has_ended).await;
+
+    end(&mut app);
+    assert_eq!(app.hq.view().tabs.front(), None);
+    let view = app.until(|view| !view.toasts.is_empty()).await;
+    let toast = &view.toasts[0].toast;
+    assert!(toast.title.ends_with(" did not end"), "{}", toast.title);
+    assert!(
+        toast.reason.contains("the disk is full"),
+        "{}",
+        toast.reason
+    );
+    assert!(is_in_front("a1b2c3d4")(&view), "it is the only one");
     server.stop().await;
 }
 
@@ -1419,6 +1515,7 @@ async fn a_workspace_is_made_once_and_a_session_that_does_not_start_in_it_is_sai
         opened,
         seen: komrade_sessions_server::SessionsSeen::default(),
         session: Echoing::start().0,
+        rows: None,
     };
     let run = RunId::from_random_bits(FIRST_RUN);
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());

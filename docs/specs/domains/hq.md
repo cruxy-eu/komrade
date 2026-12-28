@@ -344,7 +344,7 @@ The main area is the open workspace, as tabs.
 - **"Add widgets" [adds that repository](workspaces.md#adding-a-repository) to the workspace**, on the branch of the workspace.
   The card then has a line for it, and the files at the side a folder.
   While it is made the line says so, and when it cannot be made a [toast](#toasts) says why, in the words of the daemon.
-  It is a command of the palette too, and until the "+" is there, only there.
+  It is a command of the palette too.
 - *Assumed*: **it is not offered where it would be [refused](workspaces.md#adding-a-repository)**: for a pull request with no workspace, and for a workspace whose directory is a worktree itself, that is archived, or whose worktrees are not all made.
   The daemon says [which can join](../architecture/control-plane.md#the-live-state-of-workspaces).
 - *Assumed*: **closing a tab leaves its session running.**
@@ -353,6 +353,16 @@ The main area is the open workspace, as tabs.
 - **A session has a menu**, behind the `…` at the right of the tabs or with a right click on its tab: open it in my terminal, move its tab, close its tab, and end it.
 - **A workspace with no tab says so**, and offers an agent, a plain shell, and Changes when it has any.
   Opening a workspace starts nothing by itself.
+- *Assumed*: **a session that I start here comes to the front with the keys**, as soon as the list has it in its workspace.
+  When I went to another tab, to the list or to a text field meanwhile, it only gets its tab.
+  Of two that I start, the last one comes to the front.
+  A workspace starts one at a time: until the daemon answers, a plain shell is not offered there again.
+- **What the daemon refuses is said in a [toast](#toasts)**: a shell that does not start, a session that does not end, and one that does not open in my terminal.
+  When the daemon gave no answer, the toast says that it is not known, and there is none when the list already shows how it went.
+- **The second click of a double click does nothing in a menu, in the dialog and on the buttons of a workspace with no tab**, because something else may be under the mouse by then.
+  A line of [Display options](#display-options) stays where it is, so there every click counts.
+- **Agents come with [step B1](../plan.md#b1-hooks-and-status)**, and moving a tab with [step H6](../plan.md#h6-panes).
+  Until then no menu names them.
 - *Assumed*: **the tabs and the panes are kept for each workspace, by each HQ**, in a file of the app.
   A tab whose session is gone is dropped when the workspace is opened.
   No daemon knows of them, so two HQs may show one workspace in two ways.
@@ -377,6 +387,8 @@ It has no key.
 - **It asks first**, in the same menu: "End claude? What runs in it stops."
   "Keep it running" is the choice I am on.
 - **Its tab goes with it**, and the workspace, its worktrees and its other sessions stay.
+  *Assumed*: it goes at once, and the keys go where they go when I close a tab.
+  When the session does not end, its tab comes back behind the others, and a [toast](#toasts) says why.
 
 ## Terminal panes
 
@@ -522,8 +534,7 @@ One dialog starts a workspace.
   What it refused is not asked again.
   While it is not known which branch a new one starts from, the dialog says so and creates nothing.
 - **The dialog stays open until the daemon answers**, so what cannot be made is said in it, in the words of the daemon, and nothing I typed is lost.
-  Then it closes, the card is selected as soon as the list has it, its heading is expanded, and its first session is in front.
-  Until [A7](../plan.md#a7-the-terminal-in-hq) that session opens in my terminal, as opening one does today.
+  Then it closes, the card is selected as soon as the list has it, its heading is expanded, and its first session is in front, with the keys.
 - **`esc` closes it while it works, and the work goes on.**
   It takes minutes when a repository is cloned first.
   When something goes wrong after that, a [toast](#toasts) says it, and when all went well the card is there and the selection stays where I am.

@@ -6,10 +6,16 @@ use komrade_kernel::SessionId;
 
 use crate::commands::{Group, KeyLine, Kind, Named, command_for};
 use crate::keymap::Focus;
+use crate::menu::{Chosen, MenuAt, MenuCommand, MenuLine, SessionMenu, SessionMenuView};
 use crate::names::{ChangeRef, RowId};
+use crate::new_tab;
 use crate::palette::{Done, Offer, Page, Palette, PaletteCommand, PaletteView, Symbol, Then};
-use crate::tabs::{AllTabs, KeysGo, OpenWorkspace, Tab, TabCommand, TabsEvent, TabsView};
+use crate::tabs::{
+    AllTabs, Failure, KeysGo, OpenWorkspace, SessionName, ShellStart, Tab, TabCommand, TabsEvent,
+    TabsView,
+};
 use crate::toasts::{ShownToast, Toast, ToastCommand, ToastId, ToastSubject, Toasts};
+use crate::words;
 
 /// A moment. Review writes its moments as the same type.
 pub type Timestamp = chrono::DateTime<chrono::Utc>;
@@ -105,8 +111,14 @@ pub enum ShellCommand {
     Tabs(TabCommand),
     /// Ask review to ask its forges now, as when the window comes to the front.
     Refresh,
-    /// Open the palette on this page.
+    /// Open the palette on this page, or close it when it is open on it.
     Open(Page),
+    /// Go to `session`, and open its menu.
+    OpenSessionMenu { session: SessionId, at: MenuAt },
+    /// Ask whether the session in front ends, in its menu.
+    AskToEnd,
+    /// Do something in the menu of a session that is open.
+    Menu(MenuCommand),
     /// Open the list of every key, or close it.
     ToggleKeys,
     /// Hide the list at the left, or show it.
@@ -131,6 +143,8 @@ pub enum Over {
     #[default]
     Nothing,
     Palette(Palette),
+    /// The menu of the session in front.
+    SessionMenu(SessionMenu),
     /// The list of every key.
     Keys,
     /// The list of the factories.
@@ -170,6 +184,16 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
     )
     .with_symbol(Symbol::Refresh)
     .with_keys("⌘R", &["cmd-r"])
+    .in_fields_too(),
+    Named::new(
+        "New session",
+        Group::Workspace,
+        Kind::Often,
+        ShellCommand::Open(Page::NEW_TAB),
+        |shell: &Shell| shell.tabs().is_of_a_workspace(),
+    )
+    .with_symbol(Symbol::New)
+    .with_keys("⌘T", &["cmd-t"])
     .in_fields_too(),
     Named::new(
         "Go to its session",
@@ -227,6 +251,14 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
     )
     .with_keys("⌘W", &["cmd-w"])
     .in_fields_too(),
+    Named::new(
+        "End the session…",
+        Group::Tabs,
+        Kind::Acts,
+        ShellCommand::AskToEnd,
+        |shell: &Shell| matches!(shell.tabs.front(), Some(Tab::Session(_))),
+    )
+    .with_symbol(Symbol::Stop),
     Named::new(
         "Open Changes",
         Group::Changes,
@@ -288,6 +320,9 @@ pub const REFRESH_SHOWN_FOR: chrono::TimeDelta = chrono::TimeDelta::seconds(15);
 pub const REFRESH_WITHOUT_FORGE_SHOWN_FOR: chrono::TimeDelta =
     chrono::TimeDelta::milliseconds(1600);
 
+/// How long the window tells that something is done which happened outside it.
+pub const TOLD_FOR: chrono::TimeDelta = chrono::TimeDelta::milliseconds(1600);
+
 /// What reaches the shell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShellInput {
@@ -322,6 +357,24 @@ pub enum ShellInput {
     Opened {
         open: Option<OpenWorkspace>,
         sessions_at: BTreeMap<SessionId, RowId>,
+    },
+    /// What came of [`TabsEvent::ShellAsked`]: the session that it is, or why it did not start.
+    ShellAnswered {
+        start: ShellStart,
+        answer: Result<SessionId, Failure>,
+    },
+    /// This session started because I asked a feature for it. It comes to the front with the keys once the open
+    /// workspace has it, unless I go elsewhere before.
+    SessionComes(SessionId),
+    /// What came of [`TabsEvent::EndAsked`]: it ended, or why it did not.
+    EndAnswered {
+        session: SessionName,
+        answer: Result<(), Failure>,
+    },
+    /// What came of [`TabsEvent::TerminalAsked`]: my terminal shows it, or why it does not.
+    TerminalAnswered {
+        session: SessionName,
+        answer: Result<(), Failure>,
     },
     /// A feature opened its dialog, which has the keys until it closes.
     DialogOpened,
@@ -385,6 +438,8 @@ pub struct Shell {
     /// Until when a refresh that I asked for shows as asking, while the sources did not answer it.
     refresh_shown_until: Option<Timestamp>,
     toasts: Toasts,
+    /// What the window tells for a moment, and until when.
+    told: Option<(String, Timestamp)>,
 }
 
 /// The first of two keys that are pressed one after the other.
@@ -424,6 +479,7 @@ impl Shell {
             counting: UnreadCounts::default(),
             refresh_shown_until: None,
             toasts: Toasts::default(),
+            told: None,
         }
     }
 
@@ -439,6 +495,7 @@ impl Shell {
     pub fn handle(&mut self, input: ShellInput, now: Timestamp) -> Vec<ShellEffect> {
         self.toasts.pass(now);
         self.refresh_shown_until.take_if(|until| now >= *until);
+        self.told.take_if(|(_, until)| now >= *until);
         match input {
             ShellInput::TimePassed => Vec::new(),
             ShellInput::Say(toast) => {
@@ -467,9 +524,80 @@ impl Shell {
                 let done = self.tabs.open(open, sessions_at);
                 self.tell(done)
             }
-            ShellInput::WentToTheList => self.tell((Vec::new(), KeysGo::ToTheList)),
+            ShellInput::WentToTheList => {
+                self.tabs.stay_here();
+                self.tell((Vec::new(), KeysGo::ToTheList))
+            }
+            ShellInput::ShellAnswered { start, answer } => {
+                let session = match answer {
+                    Ok(session) => Some(session),
+                    // The workspace says itself that one started after all.
+                    Err(Failure::NotKnown { .. })
+                        if self.tabs.has_another_session_since(start.id) =>
+                    {
+                        None
+                    }
+                    Err(failure) => {
+                        self.toasts.say(words::no_shell(&start, failure), now);
+                        None
+                    }
+                };
+                let done = self.tabs.shell_answered(start.id, session);
+                self.tell(done)
+            }
+            ShellInput::SessionComes(session) => {
+                let done = self.tabs.comes(session);
+                self.tell(done)
+            }
+            ShellInput::EndAnswered { session, answer } => {
+                let Err(failure) = answer else {
+                    return Vec::new();
+                };
+                // One that no workspace has any more did end.
+                if self.tabs.has_session(&session.id) {
+                    self.toasts.say(words::did_not_end(&session, failure), now);
+                }
+                let done = self.tabs.did_not_end(&session.id);
+                self.tell(done)
+            }
+            ShellInput::TerminalAnswered { session, answer } => {
+                match answer {
+                    Ok(()) => {
+                        let says = words::opened_in_my_terminal(&session);
+                        self.told = Some((says, now + TOLD_FOR));
+                    }
+                    Err(failure) => {
+                        let toast = words::not_in_my_terminal(&session, failure);
+                        self.toasts.say(toast, now);
+                    }
+                }
+                Vec::new()
+            }
+            ShellInput::Command(ShellCommand::OpenSessionMenu { session, at }) => {
+                let tab = Tab::Session(session.clone());
+                let done = self.tabs.run(TabCommand::GoTo(tab));
+                let effects = self.tell(done);
+                // The one that I pressed may have left just before.
+                let front = self.session_in_front().filter(|it| it.id == session);
+                if let Some(session) = front {
+                    self.open(Over::SessionMenu(SessionMenu::of(session, at)));
+                }
+                effects
+            }
+            ShellInput::Command(ShellCommand::AskToEnd) => {
+                self.tabs.stay_here();
+                if let Some(session) = self.session_in_front() {
+                    let menu = SessionMenu::asking(session, MenuAt::Button);
+                    self.open(Over::SessionMenu(menu));
+                }
+                Vec::new()
+            }
+            ShellInput::Command(ShellCommand::Menu(command)) => self.in_the_menu(command),
             ShellInput::Command(ShellCommand::Open(page)) => {
-                self.open(Over::Palette(Palette::on(page, String::new())));
+                match &self.over {
+                    Over::Palette(palette) if *palette.page() == page => self.close(),
+                    _ => self.open(Over::Palette(Palette::on(page, String::new()))),
+                }
                 Vec::new()
             }
             ShellInput::Open { page, query } => {
@@ -580,6 +708,7 @@ impl Shell {
                 // The field that they go to is in the list.
                 if focus == Focus::Text {
                     self.list = Panel::Shown;
+                    self.tabs.stay_here();
                 }
                 self.put_the_keys(focus);
                 Vec::new()
@@ -619,7 +748,11 @@ impl Shell {
     fn put_the_keys(&mut self, focus: Focus) {
         match self.over {
             Over::Nothing => self.focus = focus,
-            Over::Palette(_) | Over::Keys | Over::Factories | Over::Dialog => self.beneath = focus,
+            Over::Palette(_)
+            | Over::SessionMenu(_)
+            | Over::Keys
+            | Over::Factories
+            | Over::Dialog => self.beneath = focus,
         }
     }
 
@@ -640,7 +773,64 @@ impl Shell {
             (KeysGo::ToTheList, Area::Main) => self.put_the_keys(Focus::Commands),
             (KeysGo::ToTheList, Area::List) | (KeysGo::Nowhere, _) => {}
         }
+        if let Over::SessionMenu(menu) = &self.over {
+            let is_in_front =
+                matches!(self.tabs.front(), Some(Tab::Session(id)) if id == menu.session());
+            if !is_in_front {
+                self.close();
+            }
+        }
         events.into_iter().map(ShellEffect::Tell).collect()
+    }
+
+    fn session_in_front(&self) -> Option<SessionName> {
+        match self.tabs.front()? {
+            Tab::Session(id) => self.tabs.named(id),
+            Tab::Changes => None,
+        }
+    }
+
+    /// Does `command` in the menu of the session in front.
+    fn in_the_menu(&mut self, command: MenuCommand) -> Vec<ShellEffect> {
+        let Over::SessionMenu(menu) = &mut self.over else {
+            return Vec::new();
+        };
+        let line = match menu.run(command) {
+            Chosen::Nothing => return Vec::new(),
+            Chosen::Closes => {
+                self.close();
+                return Vec::new();
+            }
+            Chosen::Line(line) => line,
+        };
+        let session = menu.session().clone();
+        self.close();
+        let done = match line {
+            MenuLine::OpenInMyTerminal => self.tabs.run(TabCommand::OpenInMyTerminal),
+            MenuLine::CloseTheTab => self.tabs.run(TabCommand::CloseFront),
+            MenuLine::End => self.tabs.end(&session),
+            MenuLine::AskToEnd | MenuLine::KeepRunning => return Vec::new(),
+        };
+        self.tell(done)
+    }
+
+    /// The menu of the session in front, while it is open.
+    pub fn session_menu(&self) -> Option<SessionMenuView> {
+        match &self.over {
+            Over::SessionMenu(menu) => Some(menu.view()),
+            _ => None,
+        }
+    }
+
+    /// What the "+" offers that is no feature's.
+    pub fn new_tab_offers(&self) -> Vec<Offer<ShellCommand>> {
+        new_tab::offers(&self.tabs())
+    }
+
+    /// What the window tells at `now` of something that is done and happened outside it.
+    pub fn told(&self, now: Timestamp) -> Option<&str> {
+        let told = self.told.as_ref().filter(|(_, until)| now < *until);
+        told.map(|(says, _)| says.as_str())
     }
 
     /// Opens `over`, which takes the keys. When something is open already, it takes its place.
@@ -761,7 +951,9 @@ impl Shell {
     /// When the shell has to be told that [time passed](ShellInput::TimePassed), if it has to.
     pub fn wakes_at(&self) -> Option<Timestamp> {
         let toast = self.toasts.next_goes_at();
-        toast.into_iter().chain(self.refresh_shown_until).min()
+        let told = self.told.as_ref().map(|(_, until)| *until);
+        let wakes = toast.into_iter().chain(self.refresh_shown_until);
+        wakes.chain(told).min()
     }
 
     /// What `key` does with the toasts when nothing else wants it: `escape` dismisses the newest, while the keys are
@@ -785,12 +977,21 @@ impl Shell {
         };
         match &self.over {
             Over::Nothing => named(self.focus).or_else(place),
+            // The "+" closes by its own key, and the whole palette takes its place by that of the palette.
+            Over::Palette(palette) if *palette.page() == Page::NEW_TAB => {
+                named(Focus::Commands).filter(|command| matches!(command, ShellCommand::Open(_)))
+            }
             Over::Palette(_) | Over::Dialog => None,
             Over::Keys if key == "escape" => Some(ShellCommand::ToggleKeys),
             Over::Factories if key == "escape" => Some(ShellCommand::ToggleFactories),
-            Over::Keys | Over::Factories => named(Focus::Commands).filter(|command| {
-                matches!(command, ShellCommand::ToggleKeys | ShellCommand::Open(_))
-            }),
+            Over::SessionMenu(_) if let Some(command) = MenuCommand::of_key(key) => {
+                Some(ShellCommand::Menu(command))
+            }
+            Over::Keys | Over::Factories | Over::SessionMenu(_) => {
+                named(Focus::Commands).filter(|command| {
+                    matches!(command, ShellCommand::ToggleKeys | ShellCommand::Open(_))
+                })
+            }
         }
     }
 
@@ -813,7 +1014,11 @@ impl Shell {
     pub fn area(&self) -> Area {
         let focus = match self.over {
             Over::Nothing => self.focus,
-            Over::Palette(_) | Over::Keys | Over::Factories | Over::Dialog => self.beneath,
+            Over::Palette(_)
+            | Over::SessionMenu(_)
+            | Over::Keys
+            | Over::Factories
+            | Over::Dialog => self.beneath,
         };
         match focus {
             Focus::Tab | Focus::Session => Area::Main,

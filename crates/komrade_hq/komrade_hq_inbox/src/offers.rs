@@ -1,11 +1,13 @@
 //! What the palette offers of the inbox next to its commands: every workspace, session and pull request to go to, the
-//! lines of Display options that are the inbox's, and the worktrees of a project to adopt.
+//! lines of Display options that are the inbox's, the worktrees of a project to adopt, and
+//! the repositories to add to the open workspace.
 
 use std::borrow::Cow;
 
-use komrade_hq_shell::{Mark, Offer, Page, RowId, Symbol, Then, UnreadCounts};
+use komrade_hq_shell::{Mark, Offer, Page, RowId, Symbol, THIS_WORKSPACE, Then, UnreadCounts};
 use komrade_review_api::{Group, PullRequest, Row};
 
+use crate::adding;
 use crate::apart::Worktree;
 use crate::arrange::{self, Attached, ChangedIn, Filter, Listing, Show, Within};
 use crate::state::{InboxCommand, InboxState};
@@ -34,6 +36,16 @@ pub(crate) fn offers(inbox: &InboxState, page: &Page) -> Vec<Offer<InboxCommand>
         places(inbox)
     } else if *page == Page::DISPLAY_OPTIONS {
         display_options(inbox)
+    } else if *page == Page::NEW_TAB {
+        // The page is about the open workspace, so a line does not say so again.
+        let commands = adding::commands(inbox).into_iter();
+        let line = |offer| Offer {
+            under: THIS_WORKSPACE,
+            kind: None,
+            beside: String::new(),
+            ..offer
+        };
+        commands.map(line).collect()
     } else if let Some(group) = page.name.strip_prefix(NOT_ADOPTED) {
         not_adopted(inbox, group)
     } else {

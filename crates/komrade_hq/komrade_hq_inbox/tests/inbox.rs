@@ -1816,6 +1816,7 @@ fn the_main_area_is_about_the_selected_tile_with_its_sessions_by_name() {
             name: session.to_owned(),
         }],
         has_changes: true,
+        directory: None,
     };
 
     assert_eq!(named(Some("gmq/main")), Some(login("gmq/main")));
@@ -3735,9 +3736,17 @@ fn a_repository_is_offered_to_the_open_workspace_that_can_take_it_and_to_no_othe
     let offers = additions(&inbox);
     assert_eq!(titles(&offers), ["Add tools", "Add widgets"]);
     assert_eq!(offers[0].beside, "to links");
+    let of_the_plus = inbox.offers(&Page::NEW_TAB);
+    assert_eq!(titles(&of_the_plus), ["Add tools", "Add widgets"]);
+    assert!(
+        of_the_plus
+            .iter()
+            .all(|it| it.beside.is_empty() && it.kind.is_none())
+    );
 
     command(&mut inbox, select("other"));
     assert_eq!(additions(&inbox), []);
+    assert_eq!(inbox.offers(&Page::NEW_TAB), []);
 }
 
 #[test]

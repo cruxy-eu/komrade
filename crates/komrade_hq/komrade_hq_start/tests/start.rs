@@ -6,7 +6,7 @@ use komrade_hq_start::{
     ProjectPlace, Question, SessionRuns, StartCommand, StartEvent, StartInput, StartState,
     StartView, Symbol, repeats,
 };
-use komrade_kernel::{BranchName, FolderName, ProjectName, WorkspaceAddress};
+use komrade_kernel::{BranchName, FolderName, ProjectName, SessionId, WorkspaceAddress};
 use komrade_sessions_api::CommandLine;
 use komrade_workspaces_api::{AskForge, Proposal, ProposeWorkspace, StartOn, StartWorkspace};
 
@@ -254,7 +254,8 @@ fn a_workspace_that_is_there_is_opened_and_another_name_is_one_line_below() {
         [
             StartEvent::Closed,
             StartEvent::WorkspaceChosen {
-                workspace: address("platform/0.19/scratch")
+                workspace: address("platform/0.19/scratch"),
+                session: None,
             }
         ]
     );
@@ -1339,13 +1340,17 @@ fn everything_made_closes_the_dialog_and_goes_to_the_workspace() {
         question,
         Outcome::Made {
             workspace: workspace.clone(),
+            session: Some(SessionId::from("a1b2c3d4")),
         },
     );
     assert_eq!(
         window.said(),
         [
             StartEvent::Closed,
-            StartEvent::WorkspaceChosen { workspace }
+            StartEvent::WorkspaceChosen {
+                workspace,
+                session: Some(SessionId::from("a1b2c3d4")),
+            }
         ]
     );
 }
@@ -1389,6 +1394,7 @@ fn a_session_that_did_not_start_is_started_again_and_the_workspace_is_not_made_t
 
     let made = Outcome::Made {
         workspace: workspace.clone(),
+        session: Some(SessionId::from("a1b2c3d4")),
     };
     window.end(*question, made);
     assert_eq!(window.start.view(), None);
@@ -1398,7 +1404,8 @@ fn a_session_that_did_not_start_is_started_again_and_the_workspace_is_not_made_t
 fn after_any_other_failure_half_way_the_button_goes_to_the_workspace() {
     let workspace = || address("platform/0.19/login");
     let reason = || "the disk is full".to_owned();
-    for outcome in [
+    let session = || SessionId::from("a1b2c3d4");
+    for (outcome, comes) in [
         Outcome::Unfinished {
             workspace: workspace(),
             reason: reason(),
@@ -1412,15 +1419,17 @@ fn after_any_other_failure_half_way_the_button_goes_to_the_workspace() {
             workspace: workspace(),
             reason: reason(),
         },
+    ]
+    .map(|outcome| (outcome, None))
+    .into_iter()
+    .chain([(
         Outcome::CommandNotStarted {
             workspace: workspace(),
+            session: session(),
             reason: reason(),
         },
-        Outcome::SessionNotShown {
-            workspace: workspace(),
-            reason: reason(),
-        },
-    ] {
+        Some(session()),
+    )]) {
         let (mut window, question) = making("login");
         window.end(question, outcome.clone());
         assert_eq!(window.form().button, ButtonView::On("Open workspace"));
@@ -1430,7 +1439,8 @@ fn after_any_other_failure_half_way_the_button_goes_to_the_workspace() {
             [
                 StartEvent::Closed,
                 StartEvent::WorkspaceChosen {
-                    workspace: workspace()
+                    workspace: workspace(),
+                    session: comes,
                 }
             ],
             "{outcome:?}"
@@ -1459,7 +1469,8 @@ fn a_dialog_that_i_close_goes_on_making_and_a_toast_says_only_what_went_wrong() 
     window.press("escape");
     window.said();
     let workspace = address("platform/0.19/login");
-    window.end(question, Outcome::Made { workspace });
+    let session = Some(SessionId::from("a1b2c3d4"));
+    window.end(question, Outcome::Made { workspace, session });
     assert_eq!(window.said(), []);
 }
 

@@ -792,6 +792,7 @@ fn main(tile: &Tile<'_>, said: &Sessions) -> OpenWorkspace {
             .map(|TileSession { id, name, .. }| SessionName { id, name })
             .collect(),
         has_changes: tile.opens().iter().any(|row| row.change_ref().is_some()),
+        directory: tile.row.worktree().map(str::to_owned),
     }
 }
 

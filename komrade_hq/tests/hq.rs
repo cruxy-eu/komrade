@@ -13,10 +13,10 @@ use komrade_hq_change::{
 use komrade_hq_inbox::{AdditionOutcome, DisplayOptions, InboxCommand, InboxEvent, SelectedRow};
 use komrade_hq_shell::{
     ChangeRef, Connection, FilePath, Focus, NEXT_KEY_WITHIN, Named, Page, PaletteCommand,
-    PaletteView, Panel, REFRESH_WITHOUT_FORGE_SHOWN_FOR, Refusal, RowId, SelectedBy, ShellCommand,
-    ShellInput, Tab, TabCommand, Timestamp, ToastCommand, UnreadCounts, Zoom,
+    PaletteView, Panel, REFRESH_WITHOUT_FORGE_SHOWN_FOR, Refusal, RowId, SelectedBy, SessionName,
+    ShellCommand, ShellInput, Tab, TabCommand, Timestamp, ToastCommand, UnreadCounts, Zoom,
 };
-use komrade_hq_start::{Field, FirstSession, MenuOf, NoAnswer, StartCommand, StartView};
+use komrade_hq_start::{Field, FirstSession, MenuOf, NoAnswer, Outcome, StartCommand, StartView};
 use komrade_hq_terminal::{
     AttachId, Size, SizeWeight, StreamSaid, TerminalCommand, TerminalInput, TerminalView, WhenDown,
 };
@@ -768,9 +768,143 @@ fn a_session_opens_in_my_terminal_when_i_ask_for_that() {
     assert_eq!(
         hq.handle(Input::Command(Command::Shell(command)), morning()),
         [Effect::OpenSession {
-            session: first_session()
+            session: named("gadgets/operations")
         }]
     );
+}
+
+/// The first session, by what it is called.
+fn named(name: &str) -> SessionName {
+    SessionName {
+        id: first_session(),
+        name: name.to_owned(),
+    }
+}
+
+#[test]
+fn the_plus_has_what_can_be_opened_with_how_it_stands_and_a_search_finds_it() {
+    let mut hq = over_the_fixtures();
+    let sessions = Input::Sessions(fixtures::sessions_at(morning()));
+    hq.handle(sessions, morning());
+    press(&mut hq, "t");
+    press(&mut hq, "cmd-w");
+
+    press(&mut hq, "cmd-t");
+    let lines = palette(&hq).lines.iter();
+    let lines: Vec<_> = lines
+        .map(|it| (it.title.as_str(), it.right.as_str()))
+        .collect();
+    assert_eq!(lines[0], ("gadgets/operations", "runs"));
+    assert_eq!(lines[1], ("Plain shell", ""));
+    assert_eq!(lines[2].0, "Changes");
+    assert!(lines[2].1.ends_with(" files"), "{lines:?}");
+    let last = lines.len() - 1;
+    press(&mut hq, "up");
+    assert_eq!(palette(&hq).at, Some(last), "around the ends");
+
+    typed(&mut hq, "new shell");
+    assert_eq!(under(&hq, "New session"), ["Plain shell"]);
+    let effects = press(&mut hq, "enter");
+    let [Effect::StartShell(start)] = effects.as_slice() else {
+        panic!("a shell is started, and nothing else: {effects:?}");
+    };
+    assert!(start.directory.starts_with("/work/"), "{start:?}");
+    assert_eq!(hq.view().palette, None);
+
+    press(&mut hq, "cmd-t");
+    press(&mut hq, "cmd-k");
+    assert_eq!(palette(&hq).page, Page::EVERYTHING);
+}
+
+#[test]
+fn a_session_that_i_end_is_asked_about_and_let_go_of() {
+    let mut hq = over_the_fixtures();
+    has_room(&mut hq);
+    let attach = attached(&mut hq, &first_session());
+    hq.handle(says(attach, StreamSaid::Opened), morning());
+    press(&mut hq, "t");
+    let ask = Command::Shell(ShellCommand::AskToEnd);
+    assert_eq!(hq.handle(Input::Command(ask), morning()), []);
+    assert_eq!(hq.command_for("j"), None, "the menu has the keys");
+    assert_eq!(press(&mut hq, "down"), []);
+    let effects = press(&mut hq, "enter");
+    assert!(effects.contains(&Effect::Detach { attach }), "{effects:?}");
+    let end = effects
+        .iter()
+        .find(|it| matches!(it, Effect::EndSession { .. }));
+    assert!(end.is_some(), "{effects:?}");
+    assert_eq!(hq.focus(), Focus::Commands);
+
+    answered(&mut hq, effects, fixtures::MadeUp::default());
+    let toasts = hq.view().toasts;
+    assert_eq!(toasts.len(), 1, "the fixtures end nothing");
+    assert_eq!(hq.view().tabs.tabs.len(), 1, "it has its tab again");
+}
+
+/// The fixtures, with the workspace `gadgets/login` next to the one that is selected, and `session` in it.
+fn with_the_new_workspace(session: &SessionId) -> komrade_hq_inbox::InboxMessage {
+    let StreamMessage::Snapshot(mut snapshot) = fixtures::snapshot() else {
+        panic!("the fixtures are a snapshot");
+    };
+    let rows = &mut snapshot.state.groups[0].rows;
+    let path = "/work/gadgets/login".to_owned();
+    let login = Row {
+        id: format!("worktree:{path}"),
+        title: "login".to_owned(),
+        full_title: Some("gadgets/login".to_owned()),
+        folders: Vec::new(),
+        adoption: None,
+        attachments: vec![
+            Attachment::Worktree { path },
+            Attachment::Session {
+                id: session.clone(),
+                name: Some("gadgets/login/terminal".to_owned()),
+            },
+        ],
+        children: Vec::new(),
+        ..rows[0].clone()
+    };
+    rows.push(login);
+    StreamMessage::Snapshot(snapshot)
+}
+
+#[test]
+fn the_first_session_of_a_new_workspace_is_in_front_with_the_keys_once_the_list_has_it() {
+    let session = SessionId::from("b2c3d4e5");
+    for closed_before in [false, true] {
+        let mut hq = over_the_fixtures();
+        let made_up = fixtures::MadeUp::default();
+        let effects = press(&mut hq, "n");
+        answered(&mut hq, effects, made_up);
+        type_a_name(&mut hq, "login", made_up);
+        let effects = press(&mut hq, "cmd-enter");
+        let [Effect::StartWorkspace { question, .. }] = effects.as_slice() else {
+            panic!("a workspace is made: {effects:?}");
+        };
+        if closed_before {
+            press(&mut hq, "escape");
+        }
+        let before = open(&hq);
+        let outcome = Outcome::Made {
+            workspace: "gadgets/login".parse().unwrap(),
+            session: Some(session.clone()),
+        };
+        let question = *question;
+        let made = Input::WorkStarted { question, outcome };
+        assert_eq!(hq.handle(made, morning()), []);
+        assert_eq!(open(&hq), before);
+
+        hq.handle(Input::Review(with_the_new_workspace(&session)), morning());
+        if closed_before {
+            assert_eq!(open(&hq), before, "I went on with something else");
+            assert_eq!(hq.focus(), Focus::Commands);
+        } else {
+            assert_eq!(open(&hq), RowId::new("worktree:/work/gadgets/login"));
+            let tab = Tab::Session(session.clone());
+            assert_eq!(hq.view().tabs.front(), Some(&tab));
+            assert_eq!(hq.focus(), Focus::Session);
+        }
+    }
 }
 
 /// The name of every command, with its keys and with whether these work in a text field too.
@@ -853,11 +987,12 @@ fn the_palette_has_what_every_feature_can_do_now_and_every_place() {
 
     let commands = under(&hq, "Commands");
     assert_eq!(
-        commands[..9],
+        commands[..10],
         [
             "Filter: Inbox",
             "New workspace",
             "Refresh",
+            "New session",
             "Go to its session",
             "Open in my terminal",
             "Open Changes",
