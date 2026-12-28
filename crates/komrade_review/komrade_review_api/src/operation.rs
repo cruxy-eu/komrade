@@ -336,11 +336,12 @@ impl fmt::Debug for FileText {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "error", rename_all = "kebab-case")]
 pub enum ReadFileError {
-    /// The change deleted it, or moved it: then it is at its new path. Or the path is one of a directory.
+    /// The change deleted it, or moved it: then it is at its new path. Or the path is one of a directory. Or the name of
+    /// the file is not UTF-8: the patch then has it with `U+FFFD` in it, which is the name of no file.
     #[error("the commit has no file `{path}`")]
     NoSuchFile { path: String },
-    /// Review never fetched it as the head of a change, let go of it since, or it is no commit. Whoever still shows its
-    /// patch keeps showing it, and says why there is no more.
+    /// Review never fetched it as the head of a change, its clone was deleted since, or it is no commit. Whoever still
+    /// shows its patch keeps showing it, and says why there is no more.
     #[error("review does not have the commit `{head}`")]
     NotHeld { head: String },
     #[error("{reason}")]

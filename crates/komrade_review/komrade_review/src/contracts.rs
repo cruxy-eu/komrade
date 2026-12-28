@@ -165,10 +165,11 @@ pub enum FetchError {
     SwitchedOff,
 }
 
-/// Why the commits and the diff of a range could not be read in review's clone.
+/// Why the commits, the diff or a file could not be read in review's clone.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ReadError {
-    /// The clone does not hold both ends of the range: the head was never fetched, or it was let go.
+    /// The clone does not hold a commit that was asked for: an end of the range, or the head of the file. It was never
+    /// fetched, or the clone was deleted since.
     #[error("the commits are not in review's clone")]
     NotFetched,
     /// The clone holds them, and could not be read.

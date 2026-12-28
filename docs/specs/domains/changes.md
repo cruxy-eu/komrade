@@ -204,12 +204,15 @@ From a diff I open a whole file, and it is read in review's own clone when I do,
   The file is asked for by the head and the path that the diff on the screen has, so each line has the number it has in the patch.
   When the branch is pushed again in between, the old head is still read, and still fits the old diff.
 - **Only a head that was fetched is read**, and no other commit of the clone.
-- **A head that review let go of is not held**, also while its diff is still on a screen.
-  The answer says so, and HQ then keeps the diff as it is and says why the file does not open.
+- **A head that the clone does not have is not held**: review never fetched it as the head of a change, or its clone was deleted since, also while its diff is still on a screen.
+  Review itself lets go of no head today, and [later](../plan.md#18-new-since-my-last-look) only of one that no mark names and no pull request has.
+  The answer says that the head is not held, and HQ then keeps the diff as it is and says why the file does not open.
   Nothing is fetched for it: the newest head comes with the stream of the change.
 - **It is the new side, whole**: what was removed is in the patch.
   A file that the change deleted is not there, and one that it moved is at its new path.
   A file that the change does not touch is read too.
+- **A file whose name is not UTF-8 does not open.**
+  The diff has its name with what is not UTF-8 replaced, and the commit has no file of that name, so the answer is that no file is there.
 - **The text is as git has it, with its line ends.**
   What is not UTF-8 is replaced, as in the diff.
 - **What is no text says what it is**: a binary file, by the rule of the diff, a symbolic link with what it points at, and a submodule with its commit.

@@ -1440,6 +1440,35 @@ mod changes {
     }
 
     #[tokio::test]
+    async fn the_largest_text_that_is_read_whole_arrives_whole() {
+        let line = "\t\"0123456789ab\"\n";
+        let most = usize::try_from(FileAtHead::MOST_BYTES).unwrap();
+        let mut text = line.repeat(most / line.len());
+        text.push_str(&"a".repeat(most - text.len()));
+        let clones = MemoryClones::new([held(HEAD)]);
+        let head = CommitId::new(HEAD).unwrap();
+        clones.hold_file(
+            &widgets(),
+            &head,
+            "most.txt",
+            FileAtHead::Text(text.clone()),
+        );
+        let (rows, feed) = (MemoryRows::silent(), MemoryFeed::silent(forge()));
+        let served = Served::start(Memory::of(&rows, &feed).with_clones(&clones)).await;
+
+        let read = wire::ReadFile {
+            repository: widgets(),
+            head: HEAD.into(),
+            path: "most.txt".into(),
+        };
+        let read = served.client.read_file(read).await.unwrap();
+
+        let text = wire::FileText::new(text);
+        assert_eq!(read, Ok(wire::FileAtHead::Text { text }));
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
     async fn a_head_that_the_clones_cannot_fetch_says_why_and_a_refresh_asks_for_it_again() {
         let rows = MemoryRows::silent();
         let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);

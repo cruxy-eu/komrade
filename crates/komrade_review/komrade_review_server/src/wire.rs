@@ -426,3 +426,70 @@ fn pull_request(pull_request: &PullRequestSummary) -> api::PullRequest {
         }),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_head_has_at_a_path_is_said_by_its_kind_or_why_it_was_not_read() {
+        const HEAD: &str = "1111111111111111111111111111111111111111";
+        const OTHER: &str = "2222222222222222222222222222222222222222";
+        let path = || "src/lib.rs".to_owned();
+
+        for (read, said) in [
+            (
+                Ok(Some(FileAtHead::Text("one\n".to_owned()))),
+                Ok(api::FileAtHead::Text {
+                    text: api::FileText::new("one\n"),
+                }),
+            ),
+            (
+                Ok(Some(FileAtHead::Binary { bytes: 5120 })),
+                Ok(api::FileAtHead::Binary { bytes: 5120 }),
+            ),
+            (
+                Ok(Some(FileAtHead::TooLarge { bytes: 9_000_000 })),
+                Ok(api::FileAtHead::TooLarge {
+                    bytes: 9_000_000,
+                    most: FileAtHead::MOST_BYTES,
+                }),
+            ),
+            (
+                Ok(Some(FileAtHead::SymbolicLink {
+                    target: "../other".to_owned(),
+                })),
+                Ok(api::FileAtHead::SymbolicLink {
+                    target: "../other".to_owned(),
+                }),
+            ),
+            (
+                Ok(Some(FileAtHead::Submodule {
+                    commit: OTHER.to_owned(),
+                })),
+                Ok(api::FileAtHead::Submodule {
+                    commit: OTHER.to_owned(),
+                }),
+            ),
+            (
+                Ok(None),
+                Err(api::ReadFileError::NoSuchFile { path: path() }),
+            ),
+            (
+                Err(ReadError::NotFetched),
+                Err(api::ReadFileError::NotHeld {
+                    head: HEAD.to_owned(),
+                }),
+            ),
+            (
+                Err(ReadError::Failed),
+                Err(api::ReadFileError::NotRead {
+                    reason: "review's clone of the repository could not be read".to_owned(),
+                }),
+            ),
+        ] {
+            let head = CommitId::new(HEAD).expect("a commit");
+            assert_eq!(file_at_head(read, &head, path()), said);
+        }
+    }
+}

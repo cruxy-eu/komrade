@@ -16,7 +16,8 @@ use komrade_review::{
     Answer, AskForge, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, FeedError,
     FeedNews, FetchError, FetchFrom, ForgeHost, ForgeSwitch, HeadToFetch, Input,
     KnownPullRequestsStore, LookedUp, MarkError, MergedAt, MergedBranch, Output, PullRequestFeed,
-    Request, RequestId, Review, ReviewConfig, ReviewEvent, ReviewStores, SinceMark, SourceId,
+    ReadError, Request, RequestId, Review, ReviewConfig, ReviewEvent, ReviewStores, SinceMark,
+    SourceId,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
@@ -553,7 +554,9 @@ impl<C: ReviewContext> Task<C> {
                     let context = Arc::clone(&self.context);
                     tokio::spawn(async move {
                         let read = context.clones().file(&repository, &head, &path).await;
-                        if let Err(error) = &read {
+                        if let Err(error) = &read
+                            && **error == ReadError::Failed
+                        {
                             tracing::warn!(%repository, %head, ?error, "a file was not read");
                         }
                         let read = read.map_err(|error| (*error).clone());

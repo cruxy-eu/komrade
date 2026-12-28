@@ -428,6 +428,8 @@ mod tests {
                     "user.email=ada@example.com",
                     "-c",
                     "commit.gpgsign=false",
+                    "-c",
+                    "core.autocrlf=false",
                 ])
                 .args(arguments)
                 .env("GIT_AUTHOR_DATE", "2026-11-28T09:14:02Z")

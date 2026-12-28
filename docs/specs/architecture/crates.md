@@ -550,6 +550,7 @@ The sketch shows the shape of the interface, not its final names.
   `handle` returns at once, with everything that follows from the input.
 - **An operation is answered by an output.**
   Nothing an operation asks for waits for a forge or for a fetch: what arrives later comes on a stream.
+  `read-file` is the exception: it is no input, and the server answers it from review's clones, because a commit never changes and review has nothing to decide about it.
 - **Review sets no timer.**
   Neither does an adapter: GitHub's asks when review says that someone looks, and Forgejo's is told.
   Review reads the time for what it remembers: when a repository was last current, and when a mark may go.

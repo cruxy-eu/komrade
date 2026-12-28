@@ -542,4 +542,50 @@ mod tests {
         // The clone holds the commit of the base branch, which is the head of no change.
         assert_eq!(file(MAIN, "one.txt").await, Err(ReadError::NotFetched));
     }
+
+    #[tokio::test]
+    async fn a_file_that_is_too_large_or_no_file_of_the_repository_says_what_it_is() {
+        let most = usize::try_from(FileAtHead::MOST_BYTES).expect("a size");
+        let of_size = |bytes: usize| GitFile::Content(vec![b'a'; bytes]);
+        let link = GitFile::SymbolicLink(b"../caf\xe9".to_vec());
+        let submodule = GitFile::Submodule {
+            commit: PUSHED.to_owned(),
+        };
+        let clones = clones(
+            git()
+                .with_file(HEAD, "most.txt", of_size(most))
+                .with_file(HEAD, "more.txt", of_size(most + 1))
+                .with_file(HEAD, "link", link)
+                .with_file(HEAD, "vendor", submodule),
+        );
+        clones
+            .fetch(&wanted(ADDRESS, 7, HEAD))
+            .await
+            .expect("fetched");
+
+        for (path, file) in [
+            ("most.txt", FileAtHead::Text("a".repeat(most))),
+            (
+                "more.txt",
+                FileAtHead::TooLarge {
+                    bytes: FileAtHead::MOST_BYTES + 1,
+                },
+            ),
+            (
+                "link",
+                FileAtHead::SymbolicLink {
+                    target: "../caf\u{fffd}".to_owned(),
+                },
+            ),
+            (
+                "vendor",
+                FileAtHead::Submodule {
+                    commit: PUSHED.to_owned(),
+                },
+            ),
+        ] {
+            let read = clones.file(&repository(), &commit_id(HEAD), path).await;
+            assert_eq!(read.expect("read"), Some(file), "{path}");
+        }
+    }
 }
