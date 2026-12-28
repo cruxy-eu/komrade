@@ -42,7 +42,7 @@ Its identity is its place and its name: `claude@komrade/fix-inbox`.
   A session of a workspace runs on the machine of its workspace.
 - **Its name is unique in its place, and the machine that starts it hands it out.**
   A workspace is on one machine, so that machine is the one writer of the names of its sessions.
-  It is the name I gave, or the agent CLI it was started with, `claude` or `codex`, or `terminal`, with a number when it is taken: `claude-2`.
+  It is the name I gave, or the agent CLI it was started with, `claude`, or `terminal`, with a number when it is taken: `claude-2`.
   A Komrade that sits in a workspace has a session under its own name: `yuri`.
 - **A session keeps its name when its agent changes.**
   A session started as `terminal` that later runs Claude Code is still `terminal@komrade/fix-inbox`.
@@ -197,7 +197,7 @@ It reads no directory, no record and no tmux session itself.
 
 ## Agent
 
-An agent is an agent CLI, such as Claude Code or Codex, with a model and a brief, running in a session.
+An agent is an agent CLI, such as Claude Code, with a model and a brief, running in a session.
 It is the session's occupant, or the session has none.
 
 - **An agent has hooks only when komrade started it, and the session's address when the session has one.**

@@ -46,7 +46,8 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 | `komrade hook <cli>` | What a hook of an agent CLI runs. It reads the event of that CLI from its input, tells the daemon, and prints what the daemon answers for the hook. Nobody types it. |
 
 - **`komrade agent` runs in a session of komrade's alone**, needs a daemon, and refuses while an agent that it started runs in that session.
-- *Not built yet*: any agent CLI but `claude`, `--brief-file`, komrade's skill, `komrade agent list`, `komrade whoami`, the two variables above, and an answer to a hook.
+- **The one agent CLI is `claude`.**
+- *Not built yet*: `--brief-file`, komrade's skill, `komrade agent list`, `komrade whoami`, the two variables above, and an answer to a hook.
   Today an agent has `KOMRADE_SESSION`, the ID of its session, and `KOMRADE_AGENT_RUN`, that of its start, for its hooks.
 
 ## Factories

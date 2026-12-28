@@ -62,7 +62,7 @@ A session is a terminal, and an agent is what may run in it.
 - A session can also run in a plain directory, outside every workspace: a free session.
   Nobody can write to it, and it is listed apart.
 - A session is a tmux session with my shell, so it stays alive when I close everything, and I reach it with plain tmux too.
-- I start an agent in a session, with a model and a brief: Claude Code, Codex, or any agent CLI komrade knows.
+- I start an agent in a session, with a model and a brief: Claude Code, the one agent CLI that komrade knows.
 - A session with no agent is a terminal of my own, for `cargo`, `git` and a dev server, next to the agents.
 - When an agent exits, its session stays, and I can start the agent again where it left off.
 
@@ -81,7 +81,7 @@ Design: [a terminal in HQ](architecture/fleet.md#a-terminal-in-hq), [HQ](domains
 
 ## Status
 
-- Every session with an agent shows what the agent is doing: working, blocked on a permission, waiting for me, done, idle.
+- Every session with an agent shows what the agent is doing: working, blocked on a permission, waiting for me, failed, done, idle.
 - It comes from the agent's own hooks, which komrade installs for the sessions it starts, and my own settings are not touched.
 - A workspace shows the roll-up of its sessions, and the inbox is sorted by it: what needs me first.
 

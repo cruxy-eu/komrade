@@ -20,7 +20,7 @@ komrade is built on it until he says otherwise, and the open questions list them
 
 ```text
 ┌ list ──────────────────────┬ main area ──────────────────────────────┬ files ───────────┐
-│ All factories ⌄          • │ ✳ claude ×   ⬡ codex   >_ shell   +   … │ Files  Changed 4 │
+│ All factories ⌄          • │ ✳ claude ×   ✳ fixes   >_ shell   +   … │ Files  Changed 4 │
 │ ⌕ Search                   ├─────────────────────────────────────────┤ ▸ docs           │
 │ Workspaces   Inbox 5     + │ > Give every change of the stream a     │ ▾ gadgets_api    │
 │ G gadgets ⌄              + │   revision …                            │   ▾ src          │
@@ -695,7 +695,7 @@ The cases in which it is something else:
 | No session | Nothing: only the workspace is made. |
 
 - **They are one list**: who can start at its left, and what the one that is chosen starts with at its right.
-- **Codex is not in it** until komrade [can start it](../plan.md#b1-hooks-and-status).
+- **It names no agent CLI but Claude**, because komrade [supports no other](../plan.md#b1-hooks-and-status).
 - *Assumed*: **the largest and the fastest model are the names that the agent CLI itself has for them**, so they do not go stale: `opus` and `haiku` for Claude.
   Its default is no name at all: the agent CLI takes what I configured there.
 - *Assumed*: **an agent gets the text of the issue or the pull request as its first message**, and "Nothing" switches that off.
