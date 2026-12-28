@@ -442,10 +442,21 @@ impl Proposed {
         self.answer.as_ref().ok().and_then(|it| none_found(it))
     }
 
+    /// Whether the daemon said what my words are, or that they are nothing.
+    fn is_said(&self) -> bool {
+        matches!(self.answer, Ok(_) | Err(NoAnswer::Refused { .. }))
+    }
+
+    /// The line that I went to, or that is mine to choose: not the first one, which I am at by itself.
+    fn mine(&self) -> Option<&Proposal> {
+        let one = self.one()?;
+        (self.at != Some(0) || one.item().is_some()).then_some(one)
+    }
+
     /// The question to the forges which titles have the words that I typed, when they were not asked yet.
     fn next_question(&self) -> Option<ProposeWorkspace> {
         let is_long_enough = self.of.input.chars().count() >= FEWEST_SEARCHED;
-        let is_next = self.asked == AskForge::Known && self.answer.is_ok() && is_long_enough;
+        let is_next = self.asked == AskForge::Known && self.is_said() && is_long_enough;
         is_next.then(|| ProposeWorkspace {
             ask: AskForge::IfOn,
             ..self.of.clone()
@@ -466,7 +477,8 @@ fn none_found(proposals: &[Proposal]) -> Option<&StartWorkspaceError> {
 }
 
 /// The one of `proposals` to be at: where I was `before`, for as long as that is proposed. Otherwise the first, unless
-/// they are what several repositories have under one number, or none has it.
+/// they are what several repositories have under one number, or none has it, or that is an item which I named no number
+/// of.
 fn at_first(
     of: &ProposeWorkspace,
     proposals: &[Proposal],
@@ -480,7 +492,10 @@ fn at_first(
     }
     let before = before.and_then(Proposed::one);
     let is_the_same = |it: &Proposal| before.is_some_and(|before| is_same(it, before));
-    let is_mine_to_choose = proposals.len() > 1 && proposals.iter().all(|it| it.item().is_some());
+    let is_mine_to_choose = match of.input.parse::<ItemReference>() {
+        Ok(_) => proposals.len() > 1 && proposals.iter().all(|it| it.item().is_some()),
+        Err(_) => proposals.first().is_some_and(|it| it.item().is_some()),
+    };
     let first = (!is_mine_to_choose).then_some(0);
     proposals.iter().position(is_the_same).or(first)
 }
@@ -910,12 +925,13 @@ impl StartState {
         }
         if let Some(before) = &mut dialog.proposed
             && before.of == of
-            && before.answer.is_ok()
+            && before.is_said()
         {
             // The forges add to what was known. A line that I went to stays, also when theirs take its place.
             let is_mine = |proposals: &Vec<Proposal>| {
-                let mine = before.at.filter(|at| *at > 0).and_then(|_| before.one());
-                mine.is_none_or(|mine| proposals.iter().any(|it| is_same(it, mine)))
+                before
+                    .mine()
+                    .is_none_or(|mine| proposals.iter().any(|it| is_same(it, mine)))
             };
             if !answer.as_ref().is_ok_and(is_mine) {
                 before.asked = asks;

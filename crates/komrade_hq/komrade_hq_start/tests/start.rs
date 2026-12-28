@@ -819,6 +819,81 @@ fn a_late_answer_of_a_forge_takes_no_line_away_that_i_went_to_and_a_failure_none
     }
 }
 
+/// The first question about `text` is answered with `known`, and the one to the forges after that with `found`.
+fn answered_twice(
+    text: &str,
+    known: Result<Vec<Proposal>, NoAnswer>,
+    between: impl FnOnce(&mut StartState),
+    found: Result<Vec<Proposal>, NoAnswer>,
+) -> StartState {
+    let mut start = without_proposals();
+    let (question, _) = asked(&typed(&mut start, text));
+    let answer = known;
+    let then = start.handle(StartInput::Proposals { question, answer });
+    let (question, propose) = asked(&then);
+    assert_eq!(propose.ask, AskForge::IfOn);
+    between(&mut start);
+    let answer = found;
+    assert_eq!(start.handle(StartInput::Proposals { question, answer }), []);
+    start
+}
+
+/// What the fixtures have under `words` without the name that those are.
+fn items_under(words: &str) -> Vec<Proposal> {
+    let (_, propose) = asked(&typed(&mut without_proposals(), words));
+    let ask = AskForge::IfOn;
+    let mut found = fixtures::proposals(&ProposeWorkspace { ask, ..propose }).expect("proposed");
+    found.retain(|it| it.item().is_some());
+    found
+}
+
+#[test]
+fn words_that_are_no_name_are_looked_for_and_nothing_is_started_that_i_did_not_choose() {
+    let refused = || {
+        let reason = "git takes no such branch".to_owned();
+        Err(NoAnswer::Refused { reason })
+    };
+    let found = items_under("after a");
+    assert_eq!(found.len(), 2);
+
+    let mut start = answered_twice("panic:", refused(), |_| {}, Ok(found.clone()));
+    let lines = [
+        "fix(client): retry after a timeout",
+        "Live tail stops after a while",
+    ];
+    assert_eq!(titles(form(&start)), lines);
+    assert_eq!(form(&start).button, ButtonView::Off("Create"));
+    assert_eq!(create(&mut start), []);
+    start.handle(StartInput::Command(StartCommand::Next));
+    assert_eq!(form(&start).button, ButtonView::On("Create"));
+
+    let one = answered_twice("panic:", refused(), |_| {}, Ok(found[1..].to_vec()));
+    assert_eq!(titles(form(&one)), ["Live tail stops after a while"]);
+    assert_eq!(form(&one).button, ButtonView::Off("Create"));
+
+    let none = answered_twice("panic:", refused(), |_| {}, refused());
+    let note = form(&none).results.note.as_deref();
+    assert_eq!(note, Some("Git takes no such branch."));
+    let silent = answered_twice("panic:", refused(), |_| {}, Err(no_daemon()));
+    assert_eq!(form(&silent).results, form(&none).results);
+}
+
+#[test]
+fn the_first_line_stays_too_when_i_went_to_it_and_it_is_an_item() {
+    let found = items_under("after a");
+    let goes_to_it = |start: &mut StartState| {
+        start.handle(StartInput::Command(StartCommand::Next));
+    };
+    let known = Ok(found[..1].to_vec());
+
+    let start = answered_twice("panic:", known, goes_to_it, Ok(found[1..].to_vec()));
+
+    assert_eq!(
+        titles(form(&start)),
+        ["> fix(client): retry after a timeout"]
+    );
+}
+
 #[test]
 fn a_dialog_that_i_close_asks_nothing_any_more() {
     let mut start = without_proposals();

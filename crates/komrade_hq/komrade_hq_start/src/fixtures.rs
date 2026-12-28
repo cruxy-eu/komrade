@@ -161,11 +161,11 @@ pub fn proposals(asked: &ProposeWorkspace) -> Result<Vec<Proposal>, NoAnswer> {
 /// What `asked` is, and under it the pull requests and the issues that have every word of it in their titles: the open
 /// pull requests are known, and the issues only to the forge.
 fn of_words(asked: &ProposeWorkspace) -> Result<Vec<Proposal>, String> {
-    let mut proposals = proposed(asked)?;
+    let (mut proposals, refused) = match proposed(asked) {
+        Ok(proposals) => (proposals, None),
+        Err(refused) => (Vec::new(), Some(refused)),
+    };
     let input = asked.input.trim().to_lowercase();
-    if input.chars().count() < 3 {
-        return Ok(proposals);
-    }
     let places = places();
     let project = places.project(&asked.project);
     let is_found = |item: &ForgeItem| {
@@ -173,19 +173,26 @@ fn of_words(asked: &ProposeWorkspace) -> Result<Vec<Proposal>, String> {
             asked.ask != AskForge::Known || matches!(item.kind, ItemKind::PullRequest { .. });
         let title = item.title.to_lowercase();
         is_known
+            && input.chars().count() >= 3
             && project.is_some_and(|it| it.repositories.contains(&item.repository))
             && input.split_whitespace().all(|word| title.contains(word))
     };
     let mut found: Vec<ForgeItem> = items().into_iter().filter(is_found).collect();
     found.sort_by_key(|item| matches!(item.kind, ItemKind::Issue { .. }));
+    let mut of_items = Vec::new();
     for item in found {
         let proposal = of_item(asked, item)?;
-        let is_there = matches!(proposal.makes(), Some(Proposal::Open { .. }));
-        if proposals.len() < 3 && !is_there {
-            proposals.push(proposal);
+        if !matches!(proposal.makes(), Some(Proposal::Open { .. })) {
+            of_items.push(proposal);
         }
     }
-    Ok(proposals)
+    of_items.sort_by_key(|it| matches!(it, Proposal::Refused { .. }));
+    let room = 3_usize.saturating_sub(proposals.len());
+    proposals.extend(of_items.into_iter().take(room));
+    match refused {
+        Some(refused) if proposals.is_empty() => Err(refused),
+        _ => Ok(proposals),
+    }
 }
 
 /// The pull requests and the issues of the fixtures: `#88` is in two repositories, `#56` comes from a fork, `#61` has a
