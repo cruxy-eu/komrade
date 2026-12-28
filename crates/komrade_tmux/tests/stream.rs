@@ -1,0 +1,507 @@
+//! Streams of sessions on a tmux server of the test itself, which reads no configuration and ends with the test.
+//! tmux gets no environment but the way to its program, as from a daemon that the system starts.
+
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
+
+use backon::{BlockingRetryable, ConstantBuilder};
+use komrade_pty::{
+    AttachError, Pty, PtyBackend, PtyName, PtySize, PtyStream, Sizing, StreamEnd, Streamed,
+};
+use komrade_tmux::client::{Args, Backend, Client, CmdBuilder, Execute, Operations, RawBackend};
+use komrade_tmux::{Context, TmuxConfig, TmuxPty, TmuxPtyBackend, TmuxStream};
+use tempfile::TempDir;
+
+const SIZE: PtySize = PtySize {
+    columns: 100,
+    rows: 30,
+};
+
+/// How long anything may take until a test fails.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+struct WithoutEnvironment(RawBackend);
+
+impl Backend for WithoutEnvironment {
+    fn command<A: Args>(&self, args: &A) -> Command {
+        let mut command = self.0.command(args);
+        // One by one, because whoever starts it another way can read that, and not `env_clear`.
+        for (name, _) in std::env::vars_os().filter(|(name, _)| name != "PATH") {
+            command.env_remove(name);
+        }
+        command
+    }
+}
+
+struct Tmux {
+    backend: WithoutEnvironment,
+    config: TmuxConfig,
+}
+
+impl Tmux {
+    fn on(socket: &Path) -> Arc<Self> {
+        Arc::new(Self {
+            backend: WithoutEnvironment(RawBackend::on_socket(socket)),
+            config: TmuxConfig::default(),
+        })
+    }
+}
+
+impl Context for Tmux {
+    type Backend = WithoutEnvironment;
+
+    fn backend(&self) -> &WithoutEnvironment {
+        &self.backend
+    }
+
+    fn config(&self) -> &TmuxConfig {
+        &self.config
+    }
+}
+
+struct Server {
+    tmux: Arc<Tmux>,
+    dir: TempDir,
+}
+
+/// The arguments of a tmux command as they are.
+struct Line<'a>(&'a [&'a str]);
+
+impl Args for Line<'_> {
+    fn apply<C: CmdBuilder>(&self, builder: &mut C) {
+        for arg in self.0 {
+            builder.arg(arg);
+        }
+    }
+}
+
+impl Server {
+    /// A server with a session for each of `names`, in which `cat` runs.
+    fn with(names: &[&str]) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let tmux = Tmux::on(&dir.path().join("tmux"));
+        let server = Self { tmux, dir };
+        for name in names {
+            server
+                .sessions()
+                .spawn("cat", &PtyName::new(*name), server.dir.path())
+                .unwrap();
+        }
+        server
+    }
+
+    fn sessions(&self) -> TmuxPtyBackend<Tmux> {
+        TmuxPtyBackend::new(Arc::clone(&self.tmux))
+    }
+
+    fn session(&self, name: &str) -> TmuxPty<Tmux> {
+        self.sessions().connect(&PtyName::new(name)).unwrap()
+    }
+
+    fn stream(&self, name: &str) -> Arc<TmuxStream<Tmux>> {
+        let stream = self.session(name).stream(SIZE, Sizing::Fits);
+        Arc::new(stream.unwrap())
+    }
+
+    fn run(&self, args: &[&str]) {
+        let ran = self.tmux.backend().command(&Line(args)).output().unwrap();
+        assert!(ran.status.success(), "{args:?}: {ran:?}");
+    }
+
+    fn says(&self, session: &str, format: &str) -> String {
+        Client::with_backend(self.tmux.backend())
+            .display_message(format)
+            .target(&format!("={session}:"))
+            .execute()
+            .unwrap()
+    }
+
+    /// The process of each client that shows `session`.
+    fn clients_of(&self, session: &str) -> Vec<u32> {
+        let listed = Client::with_backend(self.tmux.backend())
+            .list_clients()
+            .format("#{client_session} #{client_pid}")
+            .execute()
+            .unwrap();
+        let shown = listed.iter().filter_map(|line| line.split_once(' '));
+        shown
+            .filter(|(shows, _)| *shows == session)
+            .map(|(_, process)| process.parse().unwrap())
+            .collect()
+    }
+
+    /// A terminal window of the user that shows `session`: a client that is no stream.
+    fn window(&self, session: &str) -> Window {
+        let target = format!("={session}:");
+        let mut attach =
+            self.tmux
+                .backend()
+                .command(&Line(&["-C", "attach-session", "-t", &target]));
+        attach.stdin(Stdio::piped()).stdout(Stdio::null());
+        let window = Window(attach.spawn().unwrap());
+        until("the window is open", || {
+            self.clients_of(session).contains(&window.0.id())
+        });
+        window
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self
+            .tmux
+            .backend()
+            .command(&Line(&["kill-server"]))
+            .output();
+    }
+}
+
+struct Window(Child);
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[track_caller]
+fn until(what: &str, is_so: impl Fn() -> bool) {
+    let every = Duration::from_millis(50);
+    let looks = (PATIENCE.as_millis() / every.as_millis()) as usize;
+    let seen = (|| is_so().then_some(()).ok_or(()))
+        .retry(
+            ConstantBuilder::default()
+                .with_delay(every)
+                .with_max_times(looks),
+        )
+        .call();
+    assert!(seen.is_ok(), "it does not come to this: {what}");
+}
+
+/// What a stream draws, read on a thread, so that a test that waits in vain fails. The stream is detached with it.
+struct Drawn {
+    stream: Arc<TmuxStream<Tmux>>,
+    received: Receiver<Streamed>,
+}
+
+impl Drop for Drawn {
+    fn drop(&mut self) {
+        self.stream.detach();
+    }
+}
+
+impl Drawn {
+    fn by(stream: &Arc<TmuxStream<Tmux>>) -> Self {
+        let read = Arc::clone(stream);
+        let (send, received) = channel();
+        std::thread::spawn(move || {
+            loop {
+                let next = read.next();
+                let is_end = matches!(next, Streamed::Ended(_));
+                if send.send(next).is_err() || is_end {
+                    return;
+                }
+            }
+        });
+        Self {
+            stream: Arc::clone(stream),
+            received,
+        }
+    }
+
+    #[track_caller]
+    fn until(&self, text: &str) {
+        let mut drawn = Vec::new();
+        while !String::from_utf8_lossy(&drawn).contains(text) {
+            match self.received.recv_timeout(PATIENCE).unwrap() {
+                Streamed::Bytes(bytes) => drawn.extend(bytes),
+                Streamed::Ended(end) => panic!("it ended without `{text}`: {end:?}"),
+            }
+        }
+    }
+
+    #[track_caller]
+    fn end(&self) -> StreamEnd {
+        loop {
+            if let Streamed::Ended(end) = self.received.recv_timeout(PATIENCE).unwrap() {
+                return end;
+            }
+        }
+    }
+}
+
+#[test]
+fn a_session_is_drawn_and_typed_in_without_any_environment() {
+    let server = Server::with(&["fix"]);
+    let stream = server.stream("fix");
+    let drawn = Drawn::by(&stream);
+
+    stream.write("één ☭\r".as_bytes()).unwrap();
+
+    drawn.until("één ☭");
+}
+
+#[test]
+fn a_session_has_the_size_of_its_stream() {
+    let server = Server::with(&["fix"]);
+    let stream = server.stream("fix");
+    let _drawn = Drawn::by(&stream);
+    // One line is the status line.
+    let has = |size: &str| server.says("fix", "#{window_width}x#{window_height}") == size;
+    until("it is as big as the stream", || has("100x29"));
+
+    let size = PtySize {
+        columns: 120,
+        rows: 40,
+    };
+    stream.resize(size).unwrap();
+
+    until("it is resized", || has("120x39"));
+}
+
+#[test]
+fn a_stream_that_gives_way_leaves_a_session_as_it_is_next_to_a_client_of_another() {
+    let server = Server::with(&["fix", "notes"]);
+    let before = server.says("fix", "#{window_width}x#{window_height}");
+    let other = server.stream("notes");
+    let _other_drawn = Drawn::by(&other);
+    until("the other is there", || {
+        !server.clients_of("notes").is_empty()
+    });
+
+    let stream = server.session("fix").stream(SIZE, Sizing::GivesWay);
+    let stream = Arc::new(stream.unwrap());
+    let drawn = Drawn::by(&stream);
+    stream.write(b"drawn\r").unwrap();
+    drawn.until("drawn");
+
+    let after = server.says("fix", "#{window_width}x#{window_height}");
+    assert_eq!(after, before);
+}
+
+#[test]
+fn a_session_is_shown_in_the_window_of_the_user_and_never_in_a_stream() {
+    let server = Server::with(&["fix", "notes", "main"]);
+    let window = server.window("notes");
+    let stream = server.stream("fix");
+    let drawn = Drawn::by(&stream);
+    // tmux would take the client that was used last.
+    stream.write(b"used last\r").unwrap();
+    drawn.until("used last");
+    let streams = server.clients_of("fix");
+
+    server.session("main").switch_to().unwrap();
+
+    assert_eq!(server.clients_of("main"), [window.0.id()]);
+    assert_eq!(server.clients_of("fix"), streams);
+
+    drop(window);
+    until("the window is closed", || {
+        server.clients_of("main").is_empty()
+    });
+    let error = server.session("main").switch_to().unwrap_err();
+    assert!(matches!(*error, AttachError::NoClient), "{error}");
+    assert_eq!(server.sessions().current_client().unwrap(), None);
+}
+
+#[test]
+fn a_stream_ends_with_its_session_whose_windows_go_to_the_lobby() {
+    let server = Server::with(&["fix", "lobby"]);
+    let window = server.window("fix");
+    let stream = server.stream("fix");
+    let drawn = Drawn::by(&stream);
+    drawn.until("fix");
+
+    let session = server.session("fix");
+    session.send_clients_to(&PtyName::new("lobby")).unwrap();
+    session.kill().unwrap();
+
+    assert_eq!(drawn.end(), StreamEnd::SessionEnded);
+    assert_eq!(server.clients_of("lobby"), [window.0.id()]);
+}
+
+#[test]
+fn a_stream_ends_with_its_session_when_tmux_would_show_the_next_one() {
+    let server = Server::with(&["fix", "notes"]);
+    server.run(&["set-option", "-g", "detach-on-destroy", "off"]);
+    let stream = server.stream("fix");
+    let drawn = Drawn::by(&stream);
+    drawn.until("fix");
+
+    server.session("fix").kill().unwrap();
+
+    assert_eq!(drawn.end(), StreamEnd::SessionEnded);
+    until("nobody shows the other", || {
+        server.clients_of("notes").is_empty()
+    });
+}
+
+#[test]
+fn a_stream_that_is_sent_to_another_session_ends_and_its_own_goes_on() {
+    let server = Server::with(&["fix", "notes"]);
+    let stream = server.stream("fix");
+    let drawn = Drawn::by(&stream);
+    drawn.until("fix");
+
+    // As the list of sessions on `C-b s` does.
+    let client = server.says("fix", "#{client_name}");
+    server.run(&["switch-client", "-c", &client, "-t", "=notes:"]);
+
+    assert_eq!(drawn.end(), StreamEnd::Detached);
+    assert!(server.session("fix").is_alive().unwrap());
+}
+
+#[test]
+fn dropping_a_stream_detaches_its_client_and_leaves_the_session_and_no_mark() {
+    let server = Server::with(&["fix"]);
+    let stream = server.stream("fix");
+    until("it is attached", || !server.clients_of("fix").is_empty());
+
+    drop(stream);
+
+    assert!(server.clients_of("fix").is_empty());
+    assert!(server.session("fix").is_alive().unwrap());
+    assert_eq!(server.says("fix", "#{@komrade_streams}").trim(), "");
+}
+
+#[test]
+fn a_stream_is_detached_promptly_while_somebody_waits_for_what_comes_next() {
+    let server = Server::with(&["fix"]);
+    let stream = server.stream("fix");
+    let drawn = Drawn::by(&stream);
+    drawn.until("fix");
+    // Nothing is drawn any more, so whoever reads waits.
+    while drawn
+        .received
+        .recv_timeout(Duration::from_millis(500))
+        .is_ok()
+    {}
+
+    let began = Instant::now();
+    stream.detach();
+
+    assert_eq!(drawn.end(), StreamEnd::Detached);
+    assert!(began.elapsed() < Duration::from_secs(5));
+    until("it is detached", || server.clients_of("fix").is_empty());
+}
+
+#[test]
+fn a_session_fits_the_window_that_i_am_in_without_a_key_typed_there() {
+    let server = Server::with(&["fix"]);
+    let has = |size: &str| server.says("fix", "#{window_width}x#{window_height}") == size;
+    let bigger = PtySize {
+        columns: 120,
+        rows: 40,
+    };
+    // It stands for the terminal window of the user: to tmux a client is a client.
+    let window = server.session("fix").stream(bigger, Sizing::Fits);
+    let window = Arc::new(window.unwrap());
+    let in_window = Drawn::by(&window);
+    let hq = server.session("fix").stream(SIZE, Sizing::GivesWay);
+    let hq = Arc::new(hq.unwrap());
+    let _in_hq = Drawn::by(&hq);
+
+    for (focus_events, typed) in [("off", "one"), ("on", "two"), ("on", "three")] {
+        server.run(&["set-option", "-s", "focus-events", focus_events]);
+        // From here on tmux has the window as the client that was used last.
+        window.write(format!("{typed}\r").as_bytes()).unwrap();
+        in_window.until(typed);
+        until("it fits the window", || has("120x39"));
+
+        hq.set_sizing(Sizing::Fits).unwrap();
+        until("it fits HQ", || has("100x29"));
+
+        hq.set_sizing(Sizing::GivesWay).unwrap();
+        until("it fits the window again", || has("120x39"));
+    }
+
+    // `cat` would show an escape as `^[`.
+    let screen = server.session("fix").screen().unwrap();
+    assert!(
+        !screen.contains("^["),
+        "nothing reached the program: {screen}"
+    );
+}
+
+#[test]
+fn whether_the_size_counts_can_be_said_as_soon_as_a_stream_is_open() {
+    let server = Server::with(&["fix", "notes"]);
+    let other = server.stream("notes");
+    let _in_other = Drawn::by(&other);
+    until("the other is there", || {
+        !server.clients_of("notes").is_empty()
+    });
+
+    let stream = server
+        .session("fix")
+        .stream(SIZE, Sizing::GivesWay)
+        .unwrap();
+    stream.set_sizing(Sizing::Fits).unwrap();
+
+    let has = |size: &str| server.says("fix", "#{window_width}x#{window_height}") == size;
+    until("it fits", || has("100x29"));
+}
+
+#[test]
+fn a_stream_that_is_detached_with_its_parent_does_not_stop_the_daemon() {
+    let server = Server::with(&["fix"]);
+    let stream = server.stream("fix");
+    let drawn = Drawn::by(&stream);
+    drawn.until("fix");
+
+    // The parent of the client is sent a `SIGHUP`, which would end this test.
+    server.run(&["detach-client", "-P", "-s", "=fix:"]);
+
+    assert_eq!(drawn.end(), StreamEnd::Detached);
+}
+
+#[test]
+fn a_stream_whose_client_is_suspended_ends() {
+    let server = Server::with(&["fix"]);
+    let stream = server.stream("fix");
+    let drawn = Drawn::by(&stream);
+    drawn.until("fix");
+
+    // C-b C-z.
+    stream.write(b"\x02\x1a").unwrap();
+
+    assert_eq!(drawn.end(), StreamEnd::Detached);
+    assert!(server.session("fix").is_alive().unwrap());
+}
+
+/// The socket of the server that [`stands_for_a_daemon`] opens a stream on.
+const DAEMON_SOCKET: &str = "KOMRADE_TEST_DAEMON_SOCKET";
+
+/// No test of its own: the next one runs it in a process that it kills. It does nothing in any other.
+#[test]
+fn stands_for_a_daemon() {
+    let Some(socket) = std::env::var_os(DAEMON_SOCKET) else {
+        return;
+    };
+    let sessions = TmuxPtyBackend::new(Tmux::on(Path::new(&socket)));
+    let session = sessions.connect(&PtyName::new("fix")).unwrap();
+    let stream = session.stream(SIZE, Sizing::Fits).unwrap();
+    while let Streamed::Bytes(_) = stream.next() {}
+}
+
+#[test]
+fn a_client_goes_when_the_daemon_is_killed() {
+    let server = Server::with(&["fix"]);
+    let mut daemon = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "stands_for_a_daemon"])
+        .env(DAEMON_SOCKET, server.dir.path().join("tmux"))
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    until("it is attached", || !server.clients_of("fix").is_empty());
+
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+
+    until("the client is gone", || server.clients_of("fix").is_empty());
+    assert!(server.session("fix").is_alive().unwrap());
+}

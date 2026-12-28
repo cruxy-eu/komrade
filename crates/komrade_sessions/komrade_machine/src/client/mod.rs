@@ -1,3 +1,4 @@
+use crate::attached::AttachedPty;
 use crate::config::Config;
 use crate::prelude::*;
 use crate::worktree::WorktreeManager;
@@ -423,6 +424,17 @@ impl<C: Context> Client<C> {
         name: &komrade_session::TerminalName,
     ) -> std::result::Result<String, komrade_session::ReadTerminalError> {
         terminal::read_terminal(&self.context, name).await
+    }
+
+    /// Attach to the terminal that is called `name` as a stream of bytes, drawn at `size`, whoever started it. It is not
+    /// started when it is down. Dropping what this returns detaches, and ends nothing.
+    pub async fn attach_terminal(
+        &self,
+        name: &komrade_session::TerminalName,
+        size: komrade_session::TerminalSize,
+        sizing: komrade_session::Sizing,
+    ) -> std::result::Result<AttachedPty, komrade_session::AttachTerminalError> {
+        terminal::attach_terminal(&self.context, name, size, sizing).await
     }
 
     /// Type `line`, which is one line, in the terminal that is called `name`, and press Enter, once the shell in it

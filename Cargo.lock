@@ -6814,6 +6814,7 @@ dependencies = [
 name = "komrade_tmux"
 version = "0.1.0"
 dependencies = [
+ "backon",
  "exn",
  "komrade_pty",
  "rustix 1.1.6",

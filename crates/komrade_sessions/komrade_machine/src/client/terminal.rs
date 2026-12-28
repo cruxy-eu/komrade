@@ -6,12 +6,14 @@ use std::time::Duration;
 use backon::{ConstantBuilder, Retryable};
 use komrade_pty::{Pty, PtyBackend, TypeError};
 use komrade_session::{
-    Answer, ClientName, EndShellsError as ShellsLeft, OpenShellError as ShellRefusal,
-    OpenTerminalError as Refusal, Opened, OpenedShell, ReadTerminalError, Request, SessionId,
-    Sessions, Show, TerminalName, Terminals,
+    Answer, AttachTerminalError, ClientName, EndShellsError as ShellsLeft,
+    OpenShellError as ShellRefusal, OpenTerminalError as Refusal, Opened, OpenedShell,
+    ReadTerminalError, Request, SessionId, Sessions, Show, Sizing, TerminalName, TerminalSize,
+    Terminals,
 };
 use tokio::time::Instant;
 
+use crate::attached::AttachedPty;
 use crate::client::Context;
 use crate::client::handed::{Places, UnusableDirectory, usable};
 use crate::client::open::OpenSessionError;
@@ -256,6 +258,18 @@ pub(in crate::client) async fn read_terminal<C: Context>(
     name: &TerminalName,
 ) -> Result<String, ReadTerminalError> {
     PtyTerminals::new(ctx.pty()).read(name).await
+}
+
+/// Nothing is decided to attach to a terminal, so no record is read for it.
+pub(in crate::client) async fn attach_terminal<C: Context>(
+    ctx: &C,
+    name: &TerminalName,
+    size: TerminalSize,
+    sizing: Sizing,
+) -> Result<AttachedPty, AttachTerminalError> {
+    PtyTerminals::new(ctx.pty())
+        .attach(name, size, sizing)
+        .await
 }
 
 /// Its pane is found once, so that the line goes nowhere else while the shell starts.

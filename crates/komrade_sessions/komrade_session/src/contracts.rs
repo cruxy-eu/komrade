@@ -44,6 +44,8 @@ pub struct SessionStoreError {
 
 /// The terminals of this machine: tmux sessions on its default server.
 pub trait Terminals: Send + Sync {
+    type Attached: AttachedTerminal;
+
     /// The terminals that are alive, whoever started them.
     fn live(
         &self,
@@ -69,6 +71,19 @@ pub trait Terminals: Send + Sync {
         how: Show,
     ) -> impl Future<Output = Result<(), ShowTerminalError>> + Send;
 
+    /// Attaches to a terminal as a stream of bytes, for whoever draws it themselves.
+    ///
+    /// It is a client of its own, and none of mine: [`Show::Switch`] never takes it, and [`send_clients`] leaves it, so
+    /// it ends with its terminal.
+    ///
+    /// [`send_clients`]: Self::send_clients
+    fn attach(
+        &self,
+        name: &TerminalName,
+        size: TerminalSize,
+        sizing: Sizing,
+    ) -> impl Future<Output = Result<Self::Attached, AttachTerminalError>> + Send;
+
     /// Gives a terminal another name. What runs in it and the clients that show it stay.
     fn rename(
         &self,
@@ -76,7 +91,7 @@ pub trait Terminals: Send + Sync {
         to: &TerminalName,
     ) -> impl Future<Output = Result<(), RenameTerminalError>> + Send;
 
-    /// Shows `to` in every client that shows `from`, so that ending `from` closes no terminal window.
+    /// Shows `to` in every client of mine that shows `from`, so that ending `from` closes no terminal window.
     fn send_clients(
         &self,
         from: &TerminalName,
@@ -95,6 +110,73 @@ pub trait Terminals: Send + Sync {
     -> impl Future<Output = Result<(), EndTerminalError>> + Send;
 }
 
+/// A terminal that is attached to as a stream.
+///
+/// Every method takes `&self`, so that whoever waits for what comes next can type meanwhile. Dropping it detaches, and
+/// never ends the terminal.
+pub trait AttachedTerminal: Send + Sync {
+    /// What comes next. It can be given up while it waits, and nothing is lost. One waits for it at a time.
+    ///
+    /// Little is read ahead: while nobody asks, the terminal is held back, and its runtime goes on from what the screen
+    /// shows by then. Once it ended, it says so again each time.
+    fn next(&self) -> impl Future<Output = FromTerminal> + Send;
+
+    /// Types `bytes`, as a terminal sends the keys that I press. Waits while what was typed before is not taken yet.
+    /// What is typed while the terminal ends may be lost without an error.
+    fn type_bytes(&self, bytes: Vec<u8>)
+    -> impl Future<Output = Result<(), TypeBytesError>> + Send;
+
+    /// Draws at another size from now on. Does nothing once it ended.
+    fn resize(
+        &self,
+        size: TerminalSize,
+    ) -> impl Future<Output = Result<(), ResizeTerminalError>> + Send;
+
+    /// Changes whether its size counts, from now on. [`Sizing::Fits`] takes effect also when another client was used
+    /// since, and saying it again takes the size back from one. Does nothing once it ended.
+    /// It takes its turn after what was typed before.
+    fn set_sizing(&self, sizing: Sizing)
+    -> impl Future<Output = Result<(), SetSizingError>> + Send;
+}
+
+/// What an attached terminal hands out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FromTerminal {
+    /// What to draw, in the escape sequences of an xterm. A chunk ends anywhere, also within a character.
+    Bytes(Vec<u8>),
+    Ended(AttachEnd),
+}
+
+/// Why nothing comes from an attached terminal any more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AttachEnd {
+    /// The terminal ended.
+    TerminalEnded,
+    /// The terminal goes on without it: it was detached, or it was sent to another terminal, from inside this one or by
+    /// a script. It shows the one that it was opened for, and no other.
+    Detached,
+    /// It failed, and the terminal goes on.
+    Failed { reason: String },
+}
+
+/// How big a terminal is drawn, in cells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalSize {
+    pub columns: u16,
+    pub rows: u16,
+}
+
+/// Whose size a terminal takes, of those it is shown in: it looks the same in all of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sizing {
+    /// The terminal fits here, until I use another client that shows it. For the window that I am in.
+    Fits,
+    /// The size here gives way to that of my other terminal windows. The terminal is then drawn cut off, or with room to
+    /// spare. One window that is open anywhere is enough, also when it shows another terminal: this one then keeps the
+    /// size that it has. While none is open, the terminal fits here after all.
+    GivesWay,
+}
+
 /// A terminal that is alive.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveTerminal {
@@ -104,7 +186,7 @@ pub struct LiveTerminal {
     /// by hand says nothing.
     pub is_marked: bool,
     pub started_by: StartedBy,
-    /// Whether a terminal client shows it.
+    /// Whether a terminal client shows it. One that is [attached](Terminals::attach) as a stream counts.
     pub attached: bool,
     /// When something last happened in it, in seconds: of two, the greater one is later.
     pub last_active: u64,
@@ -198,6 +280,32 @@ pub struct StartTerminalError {
 #[error("the terminal `{name}` could not be shown: {reason}")]
 pub struct ShowTerminalError {
     pub name: TerminalName,
+    pub reason: String,
+}
+
+/// Why a terminal was not attached to.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AttachTerminalError {
+    #[error("no terminal is called `{name}`")]
+    NotThere { name: TerminalName },
+    #[error("the terminal `{name}` could not be attached to: {reason}")]
+    NotAttached { name: TerminalName, reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("whether the size of an attached terminal counts could not be changed: {reason}")]
+pub struct SetSizingError {
+    pub reason: String,
+}
+
+/// Why something was not typed: the attached terminal ended, and [`AttachedTerminal::next`] says why.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("nothing is typed in a terminal that is not attached any more")]
+pub struct TypeBytesError;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the terminal could not be drawn at another size: {reason}")]
+pub struct ResizeTerminalError {
     pub reason: String,
 }
 

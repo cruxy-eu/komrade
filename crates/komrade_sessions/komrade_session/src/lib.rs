@@ -21,15 +21,17 @@ mod sessions;
 mod terminal;
 
 pub use contracts::{
-    AnnounceError, EndTerminalError, ListTerminalsError, LiveTerminal, ReadTerminalError,
-    RenameTerminalError, Runs, SendClientsError, SessionStore, SessionStoreError, Show,
-    ShowTerminalError, StartTerminal, StartTerminalError, StartedBy, TerminalWindow, Terminals,
+    AnnounceError, AttachEnd, AttachTerminalError, AttachedTerminal, EndTerminalError,
+    FromTerminal, ListTerminalsError, LiveTerminal, ReadTerminalError, RenameTerminalError,
+    ResizeTerminalError, Runs, SendClientsError, SessionStore, SessionStoreError, SetSizingError,
+    Show, ShowTerminalError, Sizing, StartTerminal, StartTerminalError, StartedBy, TerminalSize,
+    TerminalWindow, Terminals, TypeBytesError,
 };
 pub use komrade_kernel::{SessionId, SessionName, WorkspaceAddress};
 pub use lobby::{Bulletin, Lobby, Shift};
 pub use matcher::SessionMatch;
 #[cfg(feature = "memory")]
-pub use memory::{MemorySessionStore, MemoryTerminals, TerminalCall};
+pub use memory::{MemoryAttached, MemorySessionStore, MemoryTerminals, TerminalCall};
 pub use owner::Owner;
 pub use place::Place;
 pub use session::{Session, SessionBuilder};

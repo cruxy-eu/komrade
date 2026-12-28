@@ -1,3 +1,5 @@
+use std::process::{Command, Stdio};
+
 use crate::prelude::*;
 
 mod cmd;
@@ -6,7 +8,26 @@ mod raw;
 pub use raw::RawBackend;
 
 pub trait Backend: Send + Sync {
-    fn call<A: Args>(&self, args: &A) -> Result<CmdProcess, TmuxError>;
+    /// tmux with `args`, ready to be started.
+    fn command<A: Args>(&self, args: &A) -> Command;
+
+    /// Starts tmux with `args`, whose output is read from here.
+    fn call<A: Args>(&self, args: &A) -> Result<CmdProcess, TmuxError> {
+        let mut child = self
+            .command(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+
+        let stdout = child.stdout.take().unwrap();
+        let stderr = child.stderr.take().unwrap();
+
+        Ok(CmdProcess {
+            stdout: Box::new(stdout),
+            stderr: Box::new(stderr),
+            child: Some(child),
+        })
+    }
 }
 
 pub trait Operations<B: Backend> {
@@ -24,6 +45,7 @@ pub trait Operations<B: Backend> {
     fn move_window(&self, source: &str, target: &str) -> MoveWindow<'_, B>;
     fn new_session(&self) -> NewSession<'_, B>;
     fn new_window(&self) -> NewWindow<'_, B>;
+    fn refresh_client(&self, client: &str, flags: &str) -> RefreshClient<'_, B>;
     fn rename_session(&self, new_name: &str) -> RenameSession<'_, B>;
     fn rename_window(&self, new_name: &str) -> RenameWindow<'_, B>;
     fn respawn_pane(&self, target: WindowId) -> RespawnPane<'_, B>;
@@ -98,6 +120,10 @@ impl<B: Backend> Operations<B> for Client<B> {
         NewWindow::new(&self.backend)
     }
 
+    fn refresh_client(&self, client: &str, flags: &str) -> RefreshClient<'_, B> {
+        RefreshClient::new(&self.backend, client, flags)
+    }
+
     fn rename_session(&self, new_name: &str) -> RenameSession<'_, B> {
         RenameSession::new(&self.backend, new_name)
     }
@@ -146,6 +172,10 @@ impl Client<RawBackend> {
 }
 
 impl<B: Backend> Backend for &B {
+    fn command<A: Args>(&self, args: &A) -> Command {
+        (*self).command(args)
+    }
+
     fn call<A: Args>(&self, args: &A) -> Result<CmdProcess, TmuxError> {
         (*self).call(args)
     }

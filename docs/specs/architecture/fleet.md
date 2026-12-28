@@ -159,7 +159,8 @@ Built today, on today's sessions, where a session is a worktree with its tmux se
   It refuses when work would be lost and I did not force it, then removes the worktree and the session's entry.
   `komrade session rm` may run inside the very tmux session it ends, so a komrade that dies with it has already cleaned up.
 - **Removing the session I am in drops me in the lobby.**
-  Before the session ends, every client that shows it is switched to the lobby, `komrade-lobby`, a tmux session komrade owns, so the terminal stays open.
+  Before the session ends, every terminal window of mine that shows it is switched to the lobby, `komrade-lobby`, a tmux session komrade owns, so the terminal stays open.
+  A client that a [tab of HQ](#a-terminal-in-hq) draws ends with the session.
   Removing a session from anywhere else sends nobody to the lobby.
   Ending a session through the daemon drops me there too, when the request says that I am in that session.
   So does removing or archiving the workspace I am in.
