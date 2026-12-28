@@ -10,7 +10,7 @@ use komrade_workspaces_client::{
 
 use crate::cmd::CmdError;
 use crate::cmd::local_daemon::ControlPlane;
-use crate::cmd::stop_ask::{WHAT_GOES, ask_in_popup};
+use crate::cmd::stop_ask::{NOT_ANSWERED, WHAT_GOES, ask_in_popup};
 use crate::cmd::tmux::Here;
 use crate::prompt;
 
@@ -125,6 +125,7 @@ fn is_agreed(
                 Ok(PopupAnswer::Yes) => return Ok(true),
                 Ok(PopupAnswer::No) => return Ok(false),
                 Ok(PopupAnswer::NobodyToAsk) => "nobody is looking to answer".to_owned(),
+                Ok(PopupAnswer::NotAnswered) => NOT_ANSWERED.to_owned(),
                 Err(error) => error.to_string(),
             }
         }

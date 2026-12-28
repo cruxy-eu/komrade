@@ -123,7 +123,7 @@ So a command typed in a session knows who asks, and an agent never passes its ow
   It too names only the paths that komrade just reported.
   When something else turned up meanwhile, it is refused, says what, and does not try again by itself.
 - **They ask in my terminal, or in a tmux popup when they run in a tmux session without one**, as an agent runs them.
-  When nobody can be asked, nothing goes, and `rm` names `--force`.
+  When nobody can be asked, or the popup gives no answer because another one is open, nothing goes, and `rm` names `--force`.
 - **A workspace that I name by words of it is asked about first**, unless I force it.
   `rename` asks too, and in no terminal it is refused.
 - **No consent ends a workspace while the directory of its project is missing or cannot be read**, and `--force` does not either.

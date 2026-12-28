@@ -15,6 +15,10 @@ use crate::cmd::tmux::{quoted, quoted_text, server};
 pub const WHAT_GOES: &str = "What is not committed is lost, and so is every repository inside.\n\
      The commits of its branch stay on it: on no remote, in this clone alone.";
 
+/// Why there is no answer to a question that somebody could have seen.
+pub const NOT_ANSWERED: &str =
+    "the question in the tmux popup got no answer: another popup may be open";
+
 /// Arguments for the question in the popup.
 #[derive(Args)]
 pub struct StopAskArgs {
@@ -50,7 +54,7 @@ fn height(holds: &[String]) -> u16 {
     u16::try_from(lines.sum::<usize>() + 11).unwrap_or(u16::MAX)
 }
 
-/// The question in the popup: success only on a `y`.
+/// The question in the popup, which is answered with the exit code: yes only on a `y`.
 pub fn stop_ask(args: StopAskArgs) -> ExitCode {
     println!();
     println!(" Komrade, {} still holds", args.what);
@@ -65,9 +69,9 @@ pub fn stop_ask(args: StopAskArgs) -> ExitCode {
     let mut answer = String::new();
     let _ = std::io::stdin().lock().read_line(&mut answer);
     if answer.trim().eq_ignore_ascii_case("y") {
-        ExitCode::SUCCESS
+        ExitCode::from(PopupAnswer::YES)
     } else {
-        ExitCode::FAILURE
+        ExitCode::from(PopupAnswer::NO)
     }
 }
 
