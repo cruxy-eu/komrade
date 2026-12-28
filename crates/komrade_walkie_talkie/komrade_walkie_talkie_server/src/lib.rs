@@ -423,9 +423,13 @@ async fn load(store: &impl MailStore, wanted: Wanted) -> Result<Loaded, MailStor
         Wanted::SentBefore { by, request } => {
             Loaded::SentBefore(store.sent_with(&by, &request).await?.map(Box::new))
         }
-        Wanted::ToSend { to, within } => Loaded::ToSend(Box::new(ToSend {
+        Wanted::ToSend { to, asked, within } => Loaded::ToSend(Box::new(ToSend {
             book: store.book().await?,
             mailbox: store.mailbox(&to).await?,
+            asked: match asked {
+                Some(asked) => Some(store.mailbox(&asked).await?),
+                None => None,
+            },
             within: match within {
                 Some(id) => store.safehouse(&id).await?,
                 None => None,

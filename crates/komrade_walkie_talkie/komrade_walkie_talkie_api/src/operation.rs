@@ -5,21 +5,29 @@ use komrade_control_api::{AnyOperation, Operation};
 use komrade_kernel::{Address, MessageId, SafehouseId, SessionAddress, WorkspaceAddress};
 use serde::{Deserialize, Serialize};
 
-use crate::{MailReference, MailText, Timestamp, WalkieTalkie};
+use crate::{MailReference, MailText, MessageReference, Timestamp, WalkieTalkie};
 
 /// Every operation of the Walkie Talkie, as one value: what a server reads.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "operation", rename_all = "kebab-case")]
 pub enum WalkieTalkieOperation {
     Send(Send),
+    Ask(Ask),
+    Reply(Reply),
     Check(Check),
     Safehouses(ListSafehouses),
     Read(Read),
 }
 
 impl AnyOperation for WalkieTalkieOperation {
-    const NAMES: &'static [&'static str] =
-        &[Send::NAME, Check::NAME, ListSafehouses::NAME, Read::NAME];
+    const NAMES: &'static [&'static str] = &[
+        Send::NAME,
+        Ask::NAME,
+        Reply::NAME,
+        Check::NAME,
+        ListSafehouses::NAME,
+        Read::NAME,
+    ];
 }
 
 /// `send`: sends a message.
@@ -63,6 +71,49 @@ pub enum SendKind {
     Escalation,
 }
 
+/// `ask`: sends a question, which opens a safehouse. Only a session asks: I send a question.
+///
+/// `{ "operation": "ask", "request": "r-1c77x0ab", "to": "tom", "question": "…", "options": ["yes", "no"] }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ask {
+    /// As in [`Send`].
+    pub request: String,
+    /// The address as it was typed, a short form too.
+    pub to: String,
+    /// Its first line is the subject, and all of it is the body when it says more than that.
+    pub question: MailText,
+    /// The answers to choose from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<MailText>,
+}
+
+impl Operation for Ask {
+    type Feature = WalkieTalkie;
+    const NAME: &'static str = "ask";
+    type Answer = Sent;
+    type Error = SendError;
+}
+
+/// `reply`: replies to a message, which goes to whoever wrote it, or to whom one's own message went. The reply to a question
+/// of somebody else is its answer, and the first one closes it.
+///
+/// `{ "operation": "reply", "request": "r-55e0aa21", "message": "msg-7f3a9c-813", "body": "…" }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reply {
+    /// As in [`Send`].
+    pub request: String,
+    /// One that whoever replies sent or received. I reply to any.
+    pub message: MessageReference,
+    pub body: MailText,
+}
+
+impl Operation for Reply {
+    type Feature = WalkieTalkie;
+    const NAME: &'static str = "reply";
+    type Answer = Sent;
+    type Error = SendError;
+}
+
 /// What a message is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -96,6 +147,9 @@ pub struct Sent {
     /// In full.
     pub to: Address,
     pub reaches: Reaches,
+    /// The question that it closes, as the first answer to it. Missing when it closes none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closes: Option<MessageId>,
 }
 
 /// Who reads a message that was sent.
@@ -106,6 +160,10 @@ pub struct Sent {
 pub enum Reaches {
     Me,
     Session {
+        session: SessionAddress,
+    },
+    /// The session that it is for ended, so the user alone can read it.
+    SessionEnded {
         session: SessionAddress,
     },
     /// It is for a workspace in which no session gets its mail yet, so it waits.
@@ -120,6 +178,8 @@ pub enum Reaches {
 pub enum SendError {
     #[error("this session is in no workspace, so it has no address and sends no mail")]
     NoAddress,
+    #[error("only an agent asks. The user sends a question: `komrade radio send --type question`")]
+    NotASession,
     #[error("{}", not_known(address, nearest))]
     UnknownAddress {
         address: String,
@@ -139,6 +199,9 @@ pub enum SendError {
     },
     #[error("that is your own address")]
     ToYourself,
+    /// Also when the sender neither sent nor received it, so nobody learns what is there.
+    #[error("you have no message `{message}`")]
+    NoSuchMessage { message: MessageReference },
     /// Also when the sender is not in it.
     #[error("you are in no safehouse `{safehouse}`")]
     NoSuchSafehouse { safehouse: SafehouseId },
@@ -174,6 +237,7 @@ pub enum SendError {
 pub enum Field {
     Request,
     Subject,
+    Question,
     Body,
     Options,
 }
@@ -183,6 +247,7 @@ impl fmt::Display for Field {
         f.write_str(match self {
             Self::Request => "ID of the request",
             Self::Subject => "subject",
+            Self::Question => "question",
             Self::Body => "body",
             Self::Options => "answers to choose from",
         })

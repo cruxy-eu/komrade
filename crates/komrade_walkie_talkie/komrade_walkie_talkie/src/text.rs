@@ -138,6 +138,39 @@ impl Subject {
     }
 }
 
+/// A question as it was typed: what stands in its first line is the subject, and all of it is the body when it says more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Question {
+    pub subject: Subject,
+    pub body: Body,
+}
+
+/// Why a text is no [`Question`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum QuestionError {
+    #[error("a question has words")]
+    Empty,
+    #[error("{error}")]
+    TooLong { error: BodyError },
+}
+
+impl Question {
+    pub fn new(text: &str) -> Result<Self, QuestionError> {
+        let body = Body::new(text.trim()).map_err(|error| QuestionError::TooLong { error })?;
+        let mut lines = body.as_str().lines().map(one_line);
+        let first = lines
+            .find(|line| !line.is_empty())
+            .ok_or(QuestionError::Empty)?;
+        let subject: String = first.chars().take(Subject::LONGEST).collect();
+        let subject = Subject::new(&subject).map_err(|_| QuestionError::Empty)?;
+        let says_more = one_line(body.as_str()) != subject.as_str();
+        Ok(Self {
+            subject,
+            body: if says_more { body } else { Body::default() },
+        })
+    }
+}
+
 impl fmt::Debug for Subject {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Subject({} characters)", self.0.chars().count())
@@ -311,6 +344,30 @@ mod tests {
                 given: 201
             })
         );
+    }
+
+    #[test]
+    fn the_first_line_of_a_question_is_its_subject() {
+        let asked = |text: &str| {
+            let asked = Question::new(text).unwrap();
+            (asked.subject.0, asked.body.0)
+        };
+        let split = |subject: &str, body: &str| (subject.to_owned(), body.to_owned());
+
+        assert_eq!(asked(" Which base?\n"), split("Which base?", ""));
+        assert_eq!(
+            asked("\nWhich base?\n\nRelease or main?\n"),
+            split("Which base?", "Which base?\n\nRelease or main?")
+        );
+        let long = "é".repeat(201);
+        assert_eq!(asked(&long), split(&"é".repeat(200), &long));
+        for empty in ["", " \n\t\n", "\u{1b}\u{202e}"] {
+            assert_eq!(Question::new(empty), Err(QuestionError::Empty));
+        }
+        assert!(matches!(
+            Question::new(&"a".repeat(65_537)),
+            Err(QuestionError::TooLong { .. })
+        ));
     }
 
     #[test]

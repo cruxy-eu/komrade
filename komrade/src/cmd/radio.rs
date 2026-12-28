@@ -14,9 +14,9 @@ use komrade_agents::{LineWidth, MailToRead, MailWriter, mail_text, quoted_cell};
 use komrade_control_client::SendError as Unsent;
 use komrade_machine::prelude::*;
 use komrade_walkie_talkie_client::{
-    Address, Check, Checked, ListSafehouses, ListedSafehouse, ListedSafehouses, MailReference,
-    MailText, Message, Only, Reaches, Read, SafehouseId, Send, SendError, SendKind, Sent, Then,
-    Timestamp, WorkspaceAddress, Writer,
+    Address, Ask, Check, Checked, ListSafehouses, ListedSafehouse, ListedSafehouses, MailReference,
+    MailText, Message, MessageReference, Only, Reaches, Read, Reply, SafehouseId, Send, SendError,
+    SendKind, Sent, Then, Timestamp, WorkspaceAddress, Writer,
 };
 use serde::Serialize;
 
@@ -104,6 +104,55 @@ pub enum SentKind {
     Question,
     /// Work stands still until somebody acts
     Escalation,
+}
+
+/// Arguments for `komrade radio ask`.
+#[derive(Args)]
+pub struct RadioAskArgs {
+    /// Who is asked: a session, as `claude@kp/0.19/api`, or `claude@api` for one near you, or the name of the user
+    #[arg(long)]
+    pub to: String,
+
+    /// The question. Its first line is what a list shows of it
+    #[arg(required = true)]
+    pub question: Vec<String>,
+
+    /// The answers to choose from, as `release/0.19,main`
+    #[arg(long, value_delimiter = ',')]
+    pub options: Vec<String>,
+
+    /// The ID that an earlier try printed, so that the question is not sent twice
+    #[arg(long)]
+    pub request: Option<String>,
+
+    #[command(flatten)]
+    pub radio: RadioArgs,
+}
+
+/// Arguments for `komrade radio reply`.
+#[derive(Args)]
+pub struct RadioReplyArgs {
+    /// The message, as `msg-7f3a9c-815` or `815`
+    pub message: MessageReference,
+
+    /// What you say to it
+    #[arg(
+        long,
+        conflicts_with = "body_file",
+        required_unless_present = "body_file"
+    )]
+    pub body: Option<String>,
+
+    /// The file that holds what you say, or `-` for the standard input
+    #[arg(long)]
+    pub body_file: Option<PathBuf>,
+
+    /// The ID that an earlier try printed, so that the reply is not sent twice
+    #[arg(long)]
+    pub request: Option<String>,
+
+    #[command(flatten)]
+    pub radio: RadioArgs,
 }
 
 /// Arguments for `komrade radio check`.
@@ -212,11 +261,35 @@ impl Radio {
 
     async fn send(&self, send: &Send, tried: Tried) -> Result<Sent, CmdError> {
         let client = self.daemon.walkie_talkie();
-        let sent = until_answered(BETWEEN_TRIES, || client.send(send)).await;
+        self.sent(&send.request, tried, || client.send(send)).await
+    }
+
+    async fn ask(&self, ask: &Ask, tried: Tried) -> Result<Sent, CmdError> {
+        let client = self.daemon.walkie_talkie();
+        self.sent(&ask.request, tried, || client.ask(ask)).await
+    }
+
+    async fn reply(&self, reply: &Reply, tried: Tried) -> Result<Sent, CmdError> {
+        let client = self.daemon.walkie_talkie();
+        self.sent(&reply.request, tried, || client.reply(reply))
+            .await
+    }
+
+    /// Sends what `ask` sends with `request`, or says what is known of it.
+    async fn sent<F>(
+        &self,
+        request: &str,
+        tried: Tried,
+        ask: impl Fn() -> F,
+    ) -> Result<Sent, CmdError>
+    where
+        F: Future<Output = std::result::Result<std::result::Result<Sent, SendError>, Unsent>>,
+    {
+        let sent = until_answered(BETWEEN_TRIES, ask).await;
         let sent = sent.map_err(|untold| match untold {
             // What came of the try before is not known.
             Untold::NotAsked(error) if tried == Tried::Before => {
-                may_be_sent(&self.why(&error), &send.request)
+                may_be_sent(&self.why(&error), request)
             }
             Untold::NotAsked(Unsent::Unreachable) => match self.reader {
                 Reader::Me => CmdError::failed("Nothing was sent: the daemon does not run."),
@@ -226,7 +299,7 @@ impl Radio {
                 )),
             },
             Untold::NotAsked(error) => self.daemon.unsent(&error),
-            Untold::MayBeDone(error) => may_be_sent(&self.why(&error), &send.request),
+            Untold::MayBeDone(error) => may_be_sent(&self.why(&error), request),
         })?;
         sent.map_err(|refused| {
             match refused {
@@ -290,6 +363,16 @@ enum Tried {
     Never,
 }
 
+impl Tried {
+    /// Whether an ID was given, and the ID to ask with.
+    fn with(request: Option<String>) -> (Self, String) {
+        match request {
+            Some(request) => (Self::Before, request),
+            None => (Self::Never, request_id()),
+        }
+    }
+}
+
 fn may_be_sent(why: &str, request: &str) -> CmdError {
     CmdError::failed(format!(
         "{why} It may have been sent. Run it again with --request {request}, which sends it once."
@@ -350,12 +433,9 @@ fn request_id() -> String {
 pub async fn radio_send(args: RadioSendArgs) -> Result<(), CmdError> {
     let body = body(args.body, args.body_file)?;
     let radio = Radio::tuned(args.radio.daemon, Asks::from_env()?).await?;
-    let tried = match args.request {
-        Some(_) => Tried::Before,
-        None => Tried::Never,
-    };
+    let (tried, request) = Tried::with(args.request);
     let send = Send {
-        request: args.request.unwrap_or_else(request_id),
+        request,
         near: radio.near().await,
         to: args.to,
         kind: match args.kind {
@@ -369,6 +449,34 @@ pub async fn radio_send(args: RadioSendArgs) -> Result<(), CmdError> {
         r#in: args.within,
     };
     let sent = radio.send(&send, tried).await?;
+    print(args.radio.output, &sent, || sent_line(&sent))
+}
+
+/// Ask a question, and do not wait for the answer.
+pub async fn radio_ask(args: RadioAskArgs) -> Result<(), CmdError> {
+    let radio = Radio::tuned(args.radio.daemon, Asks::from_env()?).await?;
+    let (tried, request) = Tried::with(args.request);
+    let ask = Ask {
+        request,
+        to: args.to,
+        question: MailText::new(args.question.join(" ")),
+        options: args.options.into_iter().map(MailText::new).collect(),
+    };
+    let sent = radio.ask(&ask, tried).await?;
+    print(args.radio.output, &sent, || sent_line(&sent))
+}
+
+/// Reply to a message.
+pub async fn radio_reply(args: RadioReplyArgs) -> Result<(), CmdError> {
+    let body = body(args.body, args.body_file)?;
+    let radio = Radio::tuned(args.radio.daemon, Asks::from_env()?).await?;
+    let (tried, request) = Tried::with(args.request);
+    let reply = Reply {
+        request,
+        message: args.message,
+        body: MailText::new(body),
+    };
+    let sent = radio.reply(&reply, tried).await?;
     print(args.radio.output, &sent, || sent_line(&sent))
 }
 
@@ -504,12 +612,28 @@ fn body(text: Option<String>, file: Option<PathBuf>) -> Result<String, CmdError>
 /// The facts first, and the theme only closes them: an agent reads this line too.
 fn sent_line(sent: &Sent) -> String {
     let Sent {
-        id, to, reaches, ..
+        id,
+        to,
+        reaches,
+        closes,
+        ..
     } = sent;
+    if let Some(question) = closes {
+        let ended = match reaches {
+            Reaches::SessionEnded { .. } => {
+                " That session ended, so the user alone can read the answer."
+            }
+            Reaches::Me | Reaches::Session { .. } | Reaches::NobodyYet => "",
+        };
+        return format!("Answered {question} with {id}, to {to}.{ended} Over and out.");
+    }
     match reaches {
         Reaches::Me => format!("Sent to {to}: {id}. Over."),
         Reaches::Session { .. } => {
             format!("Sent to {to}: {id}, which is read when that session checks its mail. Over.")
+        }
+        Reaches::SessionEnded { .. } => {
+            format!("Sent to {to}: {id}. That session ended, so the user alone can read it. Over.")
         }
         Reaches::NobodyYet => {
             format!("Sent to {to}: {id}. Nobody works there yet, so it waits. Over.")
@@ -674,7 +798,7 @@ mod tests {
     use komrade_control_api::{Actor, RunId, Token};
     use komrade_control_server::{
         ControlPlane as Plane, ControlServer, ControlServerConfiguration, FeatureServer, MayFollow,
-        NotProven, Proofs, Publisher, Reply, SnapshotResult,
+        NotProven, Proofs, Publisher, Reply as Answered, SnapshotResult,
     };
     use komrade_sessions_client::Place;
     use komrade_walkie_talkie::{
@@ -728,6 +852,7 @@ mod tests {
             safehouse: "sh-7f3a9c-813".parse().unwrap(),
             to: to.parse().unwrap(),
             reaches,
+            closes: None,
         }
     }
 
@@ -787,6 +912,65 @@ mod tests {
             sent_line(&sent("kp/docs", Reaches::NobodyYet)),
             "Sent to kp/docs: msg-7f3a9c-813. Nobody works there yet, so it waits. Over."
         );
+    }
+
+    #[test]
+    fn an_answer_that_closes_a_question_ends_the_exchange() {
+        let session = || "claude@kp/api".parse().unwrap();
+        let answered = |reaches| Sent {
+            closes: Some("msg-7f3a9c-809".parse().unwrap()),
+            ..sent("claude@kp/api", reaches)
+        };
+
+        assert_eq!(
+            sent_line(&answered(Reaches::Session { session: session() })),
+            "Answered msg-7f3a9c-809 with msg-7f3a9c-813, to claude@kp/api. Over and out."
+        );
+        assert_eq!(
+            sent_line(&answered(Reaches::SessionEnded { session: session() })),
+            "Answered msg-7f3a9c-809 with msg-7f3a9c-813, to claude@kp/api. That session ended, so the user alone can \
+             read the answer. Over and out."
+        );
+        let later = sent(
+            "claude@kp/api",
+            Reaches::SessionEnded { session: session() },
+        );
+        assert_eq!(
+            sent_line(&later),
+            "Sent to claude@kp/api: msg-7f3a9c-813. That session ended, so the user alone can read it. Over."
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reply_and_a_question_go_out_with_a_request_that_finds_out_what_became_of_them() {
+        let (request, reason) = ("r-8f2k1q9z".to_owned(), "the disk is gone".to_owned());
+        let torn = daemon(Mail {
+            sent: Err(SendError::NotKept { request, reason }),
+            ..Mail::default()
+        });
+        let radio = tuned(&torn, as_session()).await;
+        let ask = Ask {
+            request: "r-8f2k1q9z".to_owned(),
+            to: "tom".to_owned(),
+            question: text("Which base?"),
+            options: vec![text("release/0.19"), text("main")],
+        };
+        let reply = Reply {
+            request: "r-8f2k1q9z".to_owned(),
+            message: "813".parse().unwrap(),
+            body: text("On main."),
+        };
+
+        let asked = soon(radio.ask(&ask, Tried::Never)).await;
+        let replied = soon(radio.reply(&reply, Tried::Never)).await;
+
+        for refused in [asked, replied] {
+            is_said_to_be_maybe_sent(&refused.unwrap_err(), "the disk is gone");
+        }
+        let sent = torn.asked();
+        assert!(sent[0].starts_with("login@kp/main: {"), "{sent:?}");
+        assert!(sent[0].contains(r#""question":"Which base?""#), "{sent:?}");
+        assert!(sent[1].contains(r#""message":"813""#), "{sent:?}");
     }
 
     #[test]
@@ -1068,8 +1252,8 @@ mod tests {
     impl FeatureServer for Stopped {
         type Feature = WalkieTalkie;
 
-        async fn carry_out(&self, _: Actor, _: WalkieTalkieOperation) -> Reply {
-            Reply::unavailable()
+        async fn carry_out(&self, _: Actor, _: WalkieTalkieOperation) -> Answered {
+            Answered::unavailable()
         }
 
         fn may_follow(&self, _: &Actor) -> MayFollow {

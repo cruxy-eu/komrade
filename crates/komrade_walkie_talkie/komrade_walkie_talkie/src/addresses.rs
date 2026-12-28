@@ -260,6 +260,28 @@ impl AddressBook {
         })
     }
 
+    /// What `holder` is called now, or else the address that they had `last` when their session ended in a workspace that
+    /// is there.
+    ///
+    /// # Errors
+    ///
+    /// [`FindAddressError`] when nobody reads mail there any more, or when that is not known.
+    pub(crate) fn last_of(
+        &self,
+        holder: &Holder,
+        last: &Address,
+    ) -> Result<Address, FindAddressError> {
+        match self.address_of(holder) {
+            Some(address) => Ok(address),
+            None => self.place(&last.to_string(), None).map(|_| last.clone()),
+        }
+    }
+
+    /// Whether `holder` is a session that ended, which was called `last` in a workspace that is there.
+    pub(crate) fn has_ended(&self, holder: &Holder, last: &Address) -> bool {
+        self.address_of(holder).is_none() && self.place(&last.to_string(), None).is_ok()
+    }
+
     /// The address that `typed` writes in full, by the name of its project and not by an alias, whether there is
     /// anybody or not: that of a session that ended still has its mail.
     pub fn in_full(&self, typed: &str) -> Option<Address> {

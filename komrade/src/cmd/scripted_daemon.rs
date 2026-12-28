@@ -21,8 +21,9 @@ use komrade_sessions_api::{
     TakeSessionToken, TerminalOf, TerminalState, Timestamp, WhoAmI, WorkToLose,
 };
 use komrade_walkie_talkie_api::{
-    Check, CheckError, Checked, ListError, ListSafehouses, ListedSafehouses, MyMail, MyMailChange,
-    Send, SendError, Sent, WalkieTalkie, WalkieTalkieOperation,
+    Ask, Check, CheckError, Checked, ListError, ListSafehouses, ListedSafehouses, MyMail,
+    MyMailChange, Reply as ReplyToMessage, Send, SendError, Sent, WalkieTalkie,
+    WalkieTalkieOperation,
 };
 use komrade_workspaces_api::{
     ArchiveWorkspace, Consent, EndWorkspaceError, Ended, Proposals, ProposeWorkspace,
@@ -459,6 +460,14 @@ impl FeatureServer for ScriptedMail {
             WalkieTalkieOperation::Send(send) => {
                 ask(serde_json::to_string(&send).unwrap());
                 Reply::of::<Send>(mail.sent.clone())
+            }
+            WalkieTalkieOperation::Ask(question) => {
+                ask(serde_json::to_string(&question).unwrap());
+                Reply::of::<Ask>(mail.sent.clone())
+            }
+            WalkieTalkieOperation::Reply(reply) => {
+                ask(serde_json::to_string(&reply).unwrap());
+                Reply::of::<ReplyToMessage>(mail.sent.clone())
             }
             WalkieTalkieOperation::Check(check) => {
                 ask(serde_json::to_string(&check).unwrap());

@@ -12,11 +12,11 @@ use komrade_control_api::Operation;
 use komrade_control_client::{ControlClient, LiveStream, SendError as Unsent, StreamError};
 
 pub use komrade_walkie_talkie_api::{
-    Address, Check, CheckError, Checked, Cut, Ended, Field, Kind, ListError, ListSafehouses,
+    Address, Ask, Check, CheckError, Checked, Cut, Ended, Field, Kind, ListError, ListSafehouses,
     ListedSafehouse, ListedSafehouses, MailReference, MailReferenceError, MailText, Message,
-    MessageId, MyMail, MyMailChange, NotMarked, Only, Reaches, Read, ReadError, ReadSafehouse,
-    SafehouseId, Send, SendError, SendKind, Sent, SessionAddress, Then, Timestamp, Waiting,
-    WalkieTalkie, WorkspaceAddress, Writer,
+    MessageId, MessageReference, MessageReferenceError, MyMail, MyMailChange, NotMarked, Only,
+    Reaches, Read, ReadError, ReadSafehouse, Reply, SafehouseId, Send, SendError, SendKind, Sent,
+    SessionAddress, Then, Timestamp, Waiting, WalkieTalkie, WorkspaceAddress, Writer,
 };
 
 /// A client of the mail, over a client of the control plane. A clone shares its connections.
@@ -36,7 +36,26 @@ impl WalkieTalkieClient {
     ///
     /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
     pub async fn send(&self, send: &Send) -> Result<Result<Sent, SendError>, Unsent> {
-        self.ask(send).await
+        self.carry_out(send).await
+    }
+
+    /// Sends a question of a session, and does not wait for the answer. When no answer of the daemon came, the same [`Ask`]
+    /// can be asked again, and sends it once.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn ask(&self, ask: &Ask) -> Result<Result<Sent, SendError>, Unsent> {
+        self.carry_out(ask).await
+    }
+
+    /// Replies to a message. When no answer came, the same [`Reply`] can be asked again, and sends it once.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn reply(&self, reply: &Reply) -> Result<Result<Sent, SendError>, Unsent> {
+        self.carry_out(reply).await
     }
 
     /// Hands over the unread mail of whoever asks. When no answer came, the same [`Check`] has the same messages.
@@ -45,7 +64,7 @@ impl WalkieTalkieClient {
     ///
     /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
     pub async fn check(&self, check: &Check) -> Result<Result<Checked, CheckError>, Unsent> {
-        self.ask(check).await
+        self.carry_out(check).await
     }
 
     /// Lists safehouses, and marks nothing.
@@ -57,7 +76,7 @@ impl WalkieTalkieClient {
         &self,
         list: &ListSafehouses,
     ) -> Result<Result<ListedSafehouses, ListError>, Unsent> {
-        self.ask(list).await
+        self.carry_out(list).await
     }
 
     /// Reads one safehouse, and marks nothing.
@@ -66,7 +85,7 @@ impl WalkieTalkieClient {
     ///
     /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
     pub async fn read(&self, read: &Read) -> Result<Result<ReadSafehouse, ReadError>, Unsent> {
-        self.ask(read).await
+        self.carry_out(read).await
     }
 
     /// Follows my mailbox: the whole of it first, then what changes in it. It is refused to a session.
@@ -89,7 +108,7 @@ impl WalkieTalkieClient {
         mine.map_err(|error| (*error).clone())
     }
 
-    async fn ask<O: Operation + Clone>(
+    async fn carry_out<O: Operation + Clone>(
         &self,
         operation: &O,
     ) -> Result<Result<O::Answer, O::Error>, Unsent> {

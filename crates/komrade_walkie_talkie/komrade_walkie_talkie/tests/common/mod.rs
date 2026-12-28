@@ -8,12 +8,13 @@ use std::collections::BTreeSet;
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
-    Actor, AddressBook, AddressesError, Answer, Body, CheckError, CheckMail, CheckedMail, Ended,
-    Input, KnownProject, KnownWorkspace, KnownWorkspaces, ListError, ListSafehouses,
-    ListedSafehouses, Loaded, LoadedMessage, LoadedSummary, MailBook, MailConfig, MailOf,
-    MailStore, MailStoreError, MemoryMailStore, MyMail, MyMailError, Only, Output, ReadError,
-    ReadSafehouse, Reference, Request, RequestId, Says, SendError, SendMessage, Sent, Stands,
-    Subject, Then, Ticket, ToSend, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
+    Actor, AddressBook, AddressesError, Answer, AskQuestion, Body, CheckError, CheckMail,
+    CheckedMail, Ended, Input, KnownProject, KnownWorkspace, KnownWorkspaces, ListError,
+    ListSafehouses, ListedSafehouses, Loaded, LoadedMessage, LoadedSummary, MailBook, MailConfig,
+    MailOf, MailStore, MailStoreError, MemoryMailStore, MessageReference, MyMail, MyMailError,
+    Only, Output, ReadError, ReadSafehouse, Reference, ReplyToMessage, Request, RequestId, Says,
+    SendError, SendMessage, Sent, Stands, Subject, Then, Ticket, ToSend, WalkieTalkie,
+    WalkieTalkieEvent, Wanted, Whose,
 };
 
 pub const API: &str = "claude@kp/0.19/api";
@@ -102,6 +103,14 @@ pub fn note(request: &str, to: &str, subject: &str) -> SendMessage {
         subject: Subject::new(subject).unwrap(),
         body: Body::default(),
         within: None,
+    }
+}
+
+pub fn replying(request: &str, to: u64, body: &str) -> ReplyToMessage {
+    ReplyToMessage {
+        request: request_id(request),
+        message: MessageReference::Id(message_id(to)),
+        body: Body::new(body).unwrap(),
     }
 }
 
@@ -226,6 +235,24 @@ impl Mail {
         }
     }
 
+    pub async fn ask_question(
+        &mut self,
+        actor: Actor,
+        question: AskQuestion,
+    ) -> Result<Sent, SendError> {
+        match self.ask(actor, Request::Ask(Box::new(question))).await {
+            Answer::Sent(sent) => sent,
+            other => panic!("another answer: {other:?}"),
+        }
+    }
+
+    pub async fn reply(&mut self, actor: Actor, reply: ReplyToMessage) -> Result<Sent, SendError> {
+        match self.ask(actor, Request::Reply(Box::new(reply))).await {
+            Answer::Sent(sent) => sent,
+            other => panic!("another answer: {other:?}"),
+        }
+    }
+
     pub async fn check(
         &mut self,
         actor: Actor,
@@ -281,9 +308,13 @@ async fn load(store: &MemoryMailStore, wanted: Wanted) -> Result<Loaded, MailSto
         Wanted::SentBefore { by, request } => {
             Loaded::SentBefore(store.sent_with(&by, &request).await?.map(Box::new))
         }
-        Wanted::ToSend { to, within } => Loaded::ToSend(Box::new(ToSend {
+        Wanted::ToSend { to, asked, within } => Loaded::ToSend(Box::new(ToSend {
             book: store.book().await?,
             mailbox: store.mailbox(&to).await?,
+            asked: match asked {
+                Some(asked) => Some(store.mailbox(&asked).await?),
+                None => None,
+            },
             within: match within {
                 Some(id) => store.safehouse(&id).await?,
                 None => None,

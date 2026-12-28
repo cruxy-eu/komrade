@@ -66,8 +66,8 @@ pub use project::{
 };
 pub use prune::{PruneArgs, prune};
 pub use radio::{
-    RadioCheckArgs, RadioListArgs, RadioSendArgs, RadioShowArgs, radio_check, radio_list,
-    radio_send, radio_show,
+    RadioAskArgs, RadioCheckArgs, RadioListArgs, RadioReplyArgs, RadioSendArgs, RadioShowArgs,
+    radio_ask, radio_check, radio_list, radio_reply, radio_send, radio_show,
 };
 pub use rm::{RmArgs, rm};
 pub use session::{

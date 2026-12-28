@@ -331,7 +331,7 @@ impl Safehouse {
 }
 
 /// Whether `message` asks something that `writer` can answer: nobody answers themselves.
-fn is_question_to(message: &Message, writer: &Writer) -> bool {
+pub(crate) fn is_question_to(message: &Message, writer: &Writer) -> bool {
     matches!(message.kind, Kind::Question { .. }) && message.by != *writer
 }
 

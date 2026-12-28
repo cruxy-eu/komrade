@@ -5,10 +5,10 @@ use std::fmt::Debug;
 
 use komrade_control_api::{AnyOperation, Operation, OperationRequest};
 use komrade_walkie_talkie_api::{
-    Check, CheckError, Checked, Cut, Ended, Field, Kind, ListError, ListSafehouses,
+    Ask, Check, CheckError, Checked, Cut, Ended, Field, Kind, ListError, ListSafehouses,
     ListedSafehouse, ListedSafehouses, MailText, Message, MyMail, MyMailChange, NotMarked, Only,
-    Reaches, Read, ReadError, ReadSafehouse, Send, SendError, SendKind, Sent, Then, Timestamp,
-    Waiting, WalkieTalkieOperation, Writer,
+    Reaches, Read, ReadError, ReadSafehouse, Reply, Send, SendError, SendKind, Sent, Then,
+    Timestamp, Waiting, WalkieTalkieOperation, Writer,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -88,6 +88,8 @@ fn safehouse_json() -> Value {
 fn name(operation: &WalkieTalkieOperation) -> &'static str {
     match operation {
         WalkieTalkieOperation::Send(_) => Send::NAME,
+        WalkieTalkieOperation::Ask(_) => Ask::NAME,
+        WalkieTalkieOperation::Reply(_) => Reply::NAME,
         WalkieTalkieOperation::Check(_) => Check::NAME,
         WalkieTalkieOperation::Safehouses(_) => ListSafehouses::NAME,
         WalkieTalkieOperation::Read(_) => Read::NAME,
@@ -112,6 +114,28 @@ fn every_operation_is_its_name_and_its_keys() {
                 "operation": "send", "request": "r-8f2k1q9z", "to": "claude@api", "type": "question",
                 "subject": "Which base?", "body": "Release or main?", "options": ["release/0.19", "main"],
                 "near": "kp/0.19/main", "in": "sh-7f3a9c-813",
+            }),
+        ),
+        (
+            request(&Ask {
+                request: "r-1c77x0ab".to_owned(),
+                to: "tom".to_owned(),
+                question: text("Which base?"),
+                options: vec![text("release/0.19"), text("main")],
+            }),
+            json!({
+                "operation": "ask", "request": "r-1c77x0ab", "to": "tom", "question": "Which base?",
+                "options": ["release/0.19", "main"],
+            }),
+        ),
+        (
+            request(&Reply {
+                request: "r-55e0aa21".to_owned(),
+                message: "msg-7f3a9c-813".parse().unwrap(),
+                body: text("On main."),
+            }),
+            json!({
+                "operation": "reply", "request": "r-55e0aa21", "message": "msg-7f3a9c-813", "body": "On main.",
             }),
         ),
         (
@@ -174,6 +198,7 @@ fn an_answer_has_the_whole_address_and_who_reads_it() {
         safehouse: "sh-7f3a9c-813".parse().unwrap(),
         to: to.parse().unwrap(),
         reaches,
+        closes: None,
     };
     let json = |to: &str, reaches: Value| json!({ "id": "msg-7f3a9c-813", "safehouse": "sh-7f3a9c-813", "to": to, "reaches": reaches });
     let session = Reaches::Session {
@@ -194,6 +219,21 @@ fn an_answer_has_the_whole_address_and_who_reads_it() {
     travels(
         &sent("kp/api", Reaches::NobodyYet),
         json("kp/api", json!({ "state": "nobody-yet" })),
+    );
+    let ended = Reaches::SessionEnded {
+        session: "claude@kp/api".parse().unwrap(),
+    };
+    let mut closing = json(
+        "claude@kp/api",
+        json!({ "state": "session-ended", "session": "claude@kp/api" }),
+    );
+    closing["closes"] = json!("msg-7f3a9c-809");
+    travels(
+        &Sent {
+            closes: Some("msg-7f3a9c-809".parse().unwrap()),
+            ..sent("claude@kp/api", ended)
+        },
+        closing,
     );
 }
 
@@ -310,6 +350,13 @@ fn every_refusal_is_named_and_holds_what_a_client_needs() {
             how: Ended::Archived,
         },
         json!({ "error": "workspace-gone", "workspace": "kp/old", "how": "archived" }),
+    );
+    travels(&SendError::NotASession, json!({ "error": "not-a-session" }));
+    travels(
+        &SendError::NoSuchMessage {
+            message: "813".parse().unwrap(),
+        },
+        json!({ "error": "no-such-message", "message": "813" }),
     );
     travels(&SendError::ToYourself, json!({ "error": "to-yourself" }));
     travels(

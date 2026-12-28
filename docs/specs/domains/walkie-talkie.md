@@ -149,8 +149,11 @@ A question is open until it has an answer.
   The question wakes the recipient, and the answer wakes the asker.
   An agent that asks never polls for the answer.
 - **An answer names the question in `in reply to`.**
-  The first answer closes the question.
+  The first answer closes the question, whoever gives it, and is kept together with that.
   A later answer is still delivered, and wakes the asker again.
+- **An answer to a session that ended closes the question too.**
+  It stays kept, for me alone to read, and whoever answered is told so.
+  When the workspace of the asker ended, nobody waits there, and the answer is refused.
 - **A question to me waits for me.**
   "Waits for me" in HQ is every open question to `tom`, every unread escalation to `tom`, and every pending [gate](orchestration.md#gate).
   Answering from HQ sends an `answer` from `tom`, as any reply is sent.
@@ -263,9 +266,9 @@ The CLI has them as `komrade radio`: see [the CLI](../cli.md).
 | Operation | Does | Asked by |
 |---|---|---|
 | `send` | Sends a new message, which opens a safehouse. | Any address, as itself. |
-| `reply` | Sends a message in reply to one, in its safehouse. | Any address that received the message, or sent it. |
+| `reply` | Sends a message in reply to one, in its safehouse: to whoever wrote that, or to whom the caller's own message went. It is the answer when that is a question of somebody else, and a note otherwise. | Any address that received the message, or sent it. I reply to every message. |
 | `check` | Hands over the unread mail of the caller's own mailbox, and marks it read. | Any address, for its own mailbox. |
-| `ask` | Sends a question, and says that the caller waits for its answer. | A session or a Komrade. The caller then ends its turn. |
+| `ask` | Sends a question. Its first line is the subject, cut at 200 characters, and all of it is the body when it says more than that. | A session or a Komrade. The caller then ends its turn. I send a question with `send`. |
 | `safehouses` | Lists the safehouses of the caller, newest first, with their read state. | Any address, for its own. |
 | `read` | Gives one safehouse, as far as the caller took part in it. | Any address in it. |
 | `mark` | Marks a message or a safehouse read or unread. | Me. |
@@ -386,7 +389,7 @@ Invariants:
 
 ## What is built
 
-Mail between the sessions of one daemon and me: the feature `walkie-talkie`, and `komrade radio send`, `check`, `list` and `show`.
+Mail between the sessions of one daemon and me: the feature `walkie-talkie`, and `komrade radio send`, `ask`, `reply`, `check`, `list` and `show`.
 [Step B2](../plan.md#b2-mail) says what comes next.
 
 | Part | Today |
@@ -398,7 +401,9 @@ Mail between the sessions of one daemon and me: the feature `walkie-talkie`, and
 | The live state | My own mailbox: how much is unread, what waits for me, and each safehouse with something left to do, with the 50 newest of the others, by their subjects and never their bodies. It is worked out again only after a request that changed something of it. A session that follows it is refused. No window shows it yet. |
 | A safehouse as a subject | Not there. |
 | Mail to a workspace | Refused, with the sessions that are there. Decided: its main session gets it. |
-| `reply`, `ask`, `mark` | Not there, so nothing closes a question yet. |
+| `reply` | Whole. |
+| `ask` | It sends the question. Waiting for the answer is not there. |
+| `mark` | Not there. |
 | A session that is renamed | Whole: its mail follows it, and the next session with its old name has none of it. |
 | Delivery, mail between machines, Komrades | Not there. |
 

@@ -15,8 +15,8 @@ use komrade_walkie_talkie::{
     MailStores, MemoryMailStore, Stands, WalkieTalkieEvent,
 };
 use komrade_walkie_talkie_client::{
-    self as wire, Check, Field, ListError, ListSafehouses, MailText, MyMailChange, Reaches, Read,
-    ReadError, Send, SendError, SendKind, Then, WalkieTalkieClient, Writer,
+    self as wire, Ask, Check, Field, ListError, ListSafehouses, MailText, MyMailChange, Reaches,
+    Read, ReadError, Reply, Send, SendError, SendKind, Then, WalkieTalkieClient, Writer,
 };
 use komrade_walkie_talkie_server::{WalkieTalkieContext, WalkieTalkieEvents, WalkieTalkieServer};
 use tempfile::TempDir;
@@ -301,6 +301,50 @@ async fn an_agent_sees_its_own_mail_alone() {
     assert_eq!(mine.unwrap().safehouses, own.safehouses);
     assert_eq!(read_by_reader.messages[0].written_by, Writer::User);
     assert!(matches!(read_by_another, Err(ReadError::NotFound { .. })));
+}
+
+#[tokio::test]
+async fn a_question_is_answered_and_the_first_answer_closes_it() {
+    let served = Served::start();
+    let (me, api) = (served.me(), served.agent(API));
+    let ask = Ask {
+        request: "request-1".to_owned(),
+        to: "tom".to_owned(),
+        question: MailText::new("Which base?"),
+        options: vec![MailText::new("release"), MailText::new("main")],
+    };
+    let reply = |request: &str, body: &str| Reply {
+        request: request.to_owned(),
+        message: "1".parse().unwrap(),
+        body: MailText::new(body),
+    };
+
+    let asked = soon(api.ask(&ask)).await.unwrap().unwrap();
+    let mine = soon(me.ask(&ask)).await.unwrap();
+    let waits = soon(me.my_mail()).await.unwrap().waits.len();
+    let empty = soon(me.reply(&reply("request-1", " \n"))).await.unwrap();
+    let first = soon(me.reply(&reply("request-1", "main"))).await;
+    let first = first.unwrap().unwrap();
+    let again = soon(me.reply(&reply("request-1", "main"))).await;
+    let later = soon(me.reply(&reply("request-2", "release"))).await;
+    let answers = soon(api.check(&check("a"))).await.unwrap().unwrap();
+
+    assert_eq!(asked.reaches, Reaches::Me);
+    assert_eq!(mine, Err(SendError::NotASession));
+    assert_eq!(waits, 1);
+    assert!(matches!(
+        empty,
+        Err(SendError::NotValid {
+            field: Field::Body,
+            ..
+        })
+    ));
+    assert_eq!(first.closes, Some(asked.id));
+    assert_eq!(again.unwrap(), Ok(first));
+    assert_eq!(later.unwrap().unwrap().closes, None);
+    assert_eq!(soon(me.my_mail()).await.unwrap().waits, []);
+    let bodies: Vec<_> = answers.messages.iter().map(|it| it.body.as_str()).collect();
+    assert_eq!(bodies, ["main", "release"]);
 }
 
 #[tokio::test]

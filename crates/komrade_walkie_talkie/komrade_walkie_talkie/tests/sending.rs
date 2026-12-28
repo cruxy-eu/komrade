@@ -27,6 +27,7 @@ async fn a_message_opens_a_safehouse_and_waits_for_its_recipient() {
             safehouse: safehouse_id(1),
             to: API.parse().unwrap(),
             reaches: Reaches::Session(API.parse().unwrap()),
+            closes: None,
         })
     );
     let kept = mail.store.message(&message_id(1)).await.unwrap().unwrap();

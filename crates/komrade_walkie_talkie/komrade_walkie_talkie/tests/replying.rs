@@ -1,0 +1,310 @@
+//! Questions, and the replies that close them.
+
+mod common;
+
+use common::{
+    API, MAIN, Mail, REVIEWER, agent, checking, message_id, not_read, note, numbers, project,
+    replying, request_id, safehouse_id, workspace,
+};
+use komrade_walkie_talkie::{
+    Actor, AskQuestion, Body, Comes, Ended, FindAddressError, Kind, KnownWorkspaces, MailConfig,
+    MailStore, MessageReference, Only, Options, Question, Reaches, ReplyToMessage, Says, SendError,
+    SendMessage, Stands,
+};
+
+fn question(request: &str, to: &str) -> SendMessage {
+    SendMessage {
+        says: Says::Question { options: None },
+        ..note(request, to, "Which base?")
+    }
+}
+
+fn workspaces(mail: &mut Mail) -> &mut Vec<komrade_walkie_talkie::KnownWorkspace> {
+    match &mut mail.addresses.as_mut().unwrap().projects[0].workspaces {
+        KnownWorkspaces::Read(workspaces) => workspaces,
+        KnownWorkspaces::NotRead { .. } => panic!("they are read"),
+    }
+}
+
+async fn waiting(mail: &mut Mail, actor: Actor) -> usize {
+    let waiting = mail.list(actor, None, &[Only::Waiting]).await.unwrap();
+    waiting.safehouses.len()
+}
+
+#[tokio::test]
+async fn the_first_answer_closes_a_question_and_a_later_one_still_arrives() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), question("1", MAIN)).await.unwrap();
+    mail.check(agent(MAIN), checking("a")).await.unwrap();
+    assert_eq!(waiting(&mut mail, agent(MAIN)).await, 1, "it was only read");
+
+    let first = replying("1", 1, "On main.");
+    let first = mail.reply(agent(MAIN), first).await.unwrap();
+    let later = replying("2", 1, "On release, sorry.");
+    let later = mail.reply(agent(MAIN), later).await.unwrap();
+
+    assert_eq!(first.closes, Some(message_id(1)));
+    assert_eq!(first.to.to_string(), API);
+    assert_eq!(first.reaches, Reaches::Session(API.parse().unwrap()));
+    assert_eq!(first.safehouse, safehouse_id(1));
+    assert_eq!(later.closes, None);
+    assert_eq!(waiting(&mut mail, agent(MAIN)).await, 0);
+    let checked = mail.check(agent(API), checking("b")).await.unwrap();
+    assert_eq!(numbers(&checked), [2, 3]);
+    let comes = checked.messages.iter().map(|it| it.message.kind.clone());
+    let answer = |comes| Kind::Answer { comes };
+    assert!(comes.eq([answer(Comes::First), answer(Comes::Later)]));
+    let answer = &checked.messages[0].message;
+    assert_eq!(answer.in_reply_to, Some(message_id(1)));
+    assert_eq!(answer.subject.as_str(), "Which base?");
+}
+
+#[tokio::test]
+async fn a_question_that_was_answered_unread_is_still_read_once() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), question("1", MAIN)).await.unwrap();
+    mail.reply(agent(MAIN), replying("1", 1, "On main."))
+        .await
+        .unwrap();
+
+    assert_eq!(waiting(&mut mail, agent(MAIN)).await, 0);
+    let checked = mail.check(agent(MAIN), checking("a")).await.unwrap();
+    assert_eq!(numbers(&checked), [1]);
+    let nothing = mail.check(agent(MAIN), checking("b")).await.unwrap();
+    assert_eq!(numbers(&nothing), []);
+}
+
+#[tokio::test]
+async fn i_answer_a_question_to_me_and_one_that_an_agent_asked_another() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), question("1", "tom")).await.unwrap();
+    mail.send(agent(API), question("2", MAIN)).await.unwrap();
+    mail.check(agent(MAIN), checking("a")).await.unwrap();
+    assert_eq!(mail.mine().await.unwrap().waits.len(), 1);
+    let changed = mail.mine_changed;
+
+    let to_me = mail.reply(Actor::Me, replying("1", 1, "On main.")).await;
+    let to_another = mail.reply(Actor::Me, replying("2", 2, "On main.")).await;
+
+    assert_eq!(to_me.unwrap().closes, Some(message_id(1)));
+    assert_eq!(mail.mine().await.unwrap().waits, []);
+    assert_eq!(mail.mine_changed, changed + 2);
+    let to_another = to_another.unwrap();
+    assert_eq!(to_another.closes, Some(message_id(2)));
+    assert_eq!(to_another.to.to_string(), API, "it goes to who asked");
+    assert_eq!(waiting(&mut mail, agent(MAIN)).await, 0);
+    let checked = mail.check(agent(API), checking("b")).await.unwrap();
+    assert_eq!(numbers(&checked), [3, 4]);
+}
+
+#[tokio::test]
+async fn a_reply_to_what_is_no_question_of_somebody_else_is_a_note() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), question("1", MAIN)).await.unwrap();
+    mail.send(agent(API), note("2", MAIN, "The port"))
+        .await
+        .unwrap();
+
+    let to_my_own = replying("3", 1, "Or on release?");
+    let to_my_own = mail.reply(agent(API), to_my_own).await.unwrap();
+    let to_a_note = replying("1", 2, "Thanks.");
+    let to_a_note = mail.reply(agent(MAIN), to_a_note).await.unwrap();
+
+    assert_eq!(to_my_own.to.to_string(), MAIN, "to whom it was sent");
+    assert_eq!(to_a_note.to.to_string(), API);
+    for sent in [to_my_own, to_a_note] {
+        assert_eq!(sent.closes, None);
+        let kept = mail.store.message(&sent.id).await.unwrap().unwrap();
+        assert_eq!(kept.kind, Kind::Note);
+    }
+    assert_eq!(waiting(&mut mail, agent(MAIN)).await, 1, "it stays open");
+}
+
+#[tokio::test]
+async fn nobody_replies_to_mail_that_they_do_not_have() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), question("1", MAIN)).await.unwrap();
+
+    for (actor, number) in [(agent(REVIEWER), 1), (agent(MAIN), 2), (Actor::Me, 7)] {
+        let refused = mail.reply(actor, replying("1", number, "On main.")).await;
+        let message = MessageReference::Id(message_id(number));
+        assert_eq!(refused, Err(SendError::NoSuchMessage { message }));
+    }
+    assert_eq!(waiting(&mut mail, agent(MAIN)).await, 1);
+}
+
+#[tokio::test]
+async fn a_reply_that_comes_again_sends_nothing_and_has_the_first_answer() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), question("1", MAIN)).await.unwrap();
+    let reply = replying("1", 1, "On main.");
+    let first = mail.reply(agent(MAIN), reply.clone()).await;
+    mail.reply(agent(MAIN), replying("2", 1, "Really."))
+        .await
+        .unwrap();
+
+    let by_number = ReplyToMessage {
+        message: MessageReference::Number(1.try_into().unwrap()),
+        ..reply.clone()
+    };
+    for again in [reply.clone(), by_number] {
+        assert_eq!(mail.reply(agent(MAIN), again).await, first);
+    }
+    let book = mail.store.book().await.unwrap().unwrap();
+    assert_eq!(book.last.get(), 3);
+
+    let used = Err(SendError::RequestUsed {
+        request: request_id("1"),
+    });
+    let other_words = replying("1", 1, "On release.");
+    assert_eq!(mail.reply(agent(MAIN), other_words).await, used);
+    let other_message = replying("1", 3, "On main.");
+    assert_eq!(mail.reply(agent(MAIN), other_message).await, used);
+    // A message with the same words to the same address is no reply.
+    let sent = SendMessage {
+        body: Body::new("On main.").unwrap(),
+        ..note("1", API, "Which base?")
+    };
+    assert_eq!(mail.send(agent(MAIN), sent).await, used);
+    let of_a_send = replying("1", 1, "");
+    assert_eq!(mail.reply(agent(API), of_a_send).await, used);
+}
+
+#[tokio::test]
+async fn a_reply_that_is_not_kept_closes_nothing() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), question("1", MAIN)).await.unwrap();
+    mail.store.fail_saves();
+    let reply = replying("1", 1, "On main.");
+
+    let refused = mail.reply(agent(MAIN), reply.clone()).await;
+    assert!(matches!(refused, Err(SendError::NotKept { .. })));
+    assert_eq!(waiting(&mut mail, agent(MAIN)).await, 1);
+
+    mail.store.keep_saves();
+    let sent = mail.reply(agent(MAIN), reply).await.unwrap();
+    assert_eq!(sent.closes, Some(message_id(1)));
+    assert_eq!(waiting(&mut mail, agent(MAIN)).await, 0);
+}
+
+#[tokio::test]
+async fn an_answer_finds_a_session_that_was_renamed_and_not_the_next_one_of_its_name() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), question("1", MAIN)).await.unwrap();
+    let api = &mut workspaces(&mut mail)[0].sessions;
+    let id = api.remove(&"claude".parse().unwrap()).unwrap();
+    api.insert("worker".parse().unwrap(), id);
+    api.insert("claude".parse().unwrap(), "the next".into());
+
+    let sent = mail.reply(agent(MAIN), replying("1", 1, "On main.")).await;
+
+    assert_eq!(sent.unwrap().to.to_string(), "worker@kp/0.19/api");
+    let next = Actor::Session {
+        id: "the next".into(),
+        address: Some(API.parse().unwrap()),
+    };
+    let checked = mail.check(next, checking("a")).await.unwrap();
+    assert_eq!(numbers(&checked), []);
+    let checked = mail.check(agent(API), checking("a")).await.unwrap();
+    assert_eq!(numbers(&checked), [2]);
+}
+
+#[tokio::test]
+async fn an_answer_to_a_session_that_ended_closes_the_question_and_says_who_reads_it() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), question("1", MAIN)).await.unwrap();
+    // The next session has the address, and none of this is for it.
+    let api = &mut workspaces(&mut mail)[0].sessions;
+    api.insert("claude".parse().unwrap(), "the next".into());
+    let reply = replying("1", 1, "On main.");
+
+    let sent = mail.reply(agent(MAIN), reply.clone()).await.unwrap();
+    let again = mail.reply(agent(MAIN), reply).await.unwrap();
+
+    assert_eq!(sent.reaches, Reaches::SessionEnded(API.parse().unwrap()));
+    assert_eq!(sent.closes, Some(message_id(1)));
+    assert_eq!(again, sent);
+    assert_eq!(waiting(&mut mail, agent(MAIN)).await, 0);
+    let next = Actor::Session {
+        id: "the next".into(),
+        address: Some(API.parse().unwrap()),
+    };
+    let checked = mail.check(next, checking("a")).await.unwrap();
+    assert_eq!(numbers(&checked), []);
+}
+
+#[tokio::test]
+async fn nothing_is_sent_to_a_workspace_that_ended_or_is_not_known_now() {
+    let mut mail = Mail::new();
+    let far = "claude@far/login";
+    let living = workspace("far/login", Stands::Living, &["claude"]);
+    let read = project("far", "fr", KnownWorkspaces::Read(vec![living]));
+    mail.addresses.as_mut().unwrap().projects.push(read);
+    mail.send(agent(API), question("1", MAIN)).await.unwrap();
+    mail.send(agent(far), question("1", MAIN)).await.unwrap();
+    workspaces(&mut mail)[0].stands = Stands::Ended(Ended::Archived);
+    mail.addresses.as_mut().unwrap().projects[2] = not_read();
+
+    let gone = mail.reply(agent(MAIN), replying("1", 1, "On main.")).await;
+    let not_known = mail.reply(agent(MAIN), replying("2", 2, "On main.")).await;
+
+    assert!(
+        matches!(
+            gone,
+            Err(SendError::Address {
+                error: FindAddressError::WorkspaceGone { .. }
+            })
+        ),
+        "{gone:?}"
+    );
+    assert!(
+        matches!(
+            not_known,
+            Err(SendError::Address {
+                error: FindAddressError::NotKnownNow { .. }
+            })
+        ),
+        "{not_known:?}"
+    );
+    assert_eq!(waiting(&mut mail, agent(MAIN)).await, 2);
+}
+
+#[tokio::test]
+async fn a_safehouse_that_is_full_takes_no_reply_of_an_agent() {
+    let mut mail = Mail::with(MailConfig {
+        messages_in_a_safehouse: 1,
+        ..MailConfig::default()
+    });
+    mail.send(agent(API), question("1", MAIN)).await.unwrap();
+
+    let refused = mail.reply(agent(MAIN), replying("1", 1, "On main.")).await;
+    let mine = mail.reply(Actor::Me, replying("1", 1, "On main.")).await;
+
+    assert_eq!(refused, Err(SendError::SafehouseFull { most: 1 }));
+    assert_eq!(mine.unwrap().closes, Some(message_id(1)));
+}
+
+#[tokio::test]
+async fn an_agent_asks_and_i_send_a_question() {
+    let mut mail = Mail::new();
+    let ask = |to: &str| AskQuestion {
+        request: request_id("1"),
+        to: to.to_owned(),
+        question: Question::new("Which base?\nRelease or main?").unwrap(),
+        options: Some(Options::new(&["release", "main"]).unwrap()),
+    };
+
+    let sent = mail.ask_question(agent(API), ask("claude@main")).await;
+    let again = mail.ask_question(agent(API), ask("claude@main")).await;
+    let mine = mail.ask_question(Actor::Me, ask(API)).await;
+
+    assert_eq!(again, sent);
+    let sent = sent.unwrap();
+    assert_eq!(sent.to.to_string(), MAIN);
+    let kept = mail.store.message(&sent.id).await.unwrap().unwrap();
+    assert!(matches!(kept.kind, Kind::Question { options: Some(_) }));
+    assert_eq!(kept.subject.as_str(), "Which base?");
+    assert_eq!(kept.body.as_str(), "Which base?\nRelease or main?");
+    assert_eq!(mine, Err(SendError::NotASession));
+    assert_eq!(waiting(&mut mail, agent(MAIN)).await, 1);
+}
