@@ -20,7 +20,7 @@ use komrade_review::{
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
-    MarkRead, MarkUnread, Refresh, ReviewOperation,
+    MarkRead, MarkUnread, ReadItemText, Refresh, ReviewOperation,
 };
 use komrade_review_inbox::{InboxProjection, RowSource, RowsStated};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -248,7 +248,7 @@ impl ReviewServer {
     }
 
     /// For how long a forge is waited for when someone asks whether a commit was merged, how the pull requests of some
-    /// branches stand, or what has a number.
+    /// branches stand, what has a number, or what its text is.
     pub const MERGED_AT_LIMIT: Duration = Duration::from_secs(5);
 
     /// Whether `change` was merged with its head at exactly `commit`, the commit that is checked out.
@@ -379,6 +379,9 @@ impl FeatureServer for ReviewServer {
                 Ok(branches) => self.ask(Request::CheckPullRequests { branches }).await,
                 Err(error) => Reply::of::<CheckPullRequests>(Err(error)),
             },
+            ReviewOperation::ReadItemText(ReadItemText { repository, number }) => {
+                self.ask(Request::ReadItemText { repository, number }).await
+            }
             ReviewOperation::MarkUnread(mark) => match wire::marked_unread(&mark) {
                 Some(change) => self.ask(Request::MarkUnread { change }).await,
                 None => Reply::of::<MarkUnread>(Err(api::MarkError::UnknownChange {
@@ -806,6 +809,21 @@ impl<C: ReviewContext> Task<C> {
                 let context = Arc::clone(&self.context);
                 tokio::spawn(ask_items(context, question, self.messages.clone()));
             }
+            Output::AskItemText {
+                id,
+                host,
+                repository,
+                number,
+            } => {
+                let question = ReadText {
+                    id,
+                    host,
+                    repository,
+                    number,
+                };
+                let context = Arc::clone(&self.context);
+                tokio::spawn(ask_item_text(context, question, self.messages.clone()));
+            }
             Output::AnswerLookUp { id, answer } => {
                 if let Some(pending) = self.look_ups_pending.remove(&id) {
                     // Whoever asked and went away takes no answer.
@@ -930,6 +948,7 @@ fn reply(answer: Answer) -> Reply {
         Answer::PullRequestsChecked(checked) => {
             Reply::of::<CheckPullRequests>(Ok(checked.iter().map(wire::checked_branch).collect()))
         }
+        Answer::ItemTextRead(read) => Reply::of::<ReadItemText>(wire::item_text(read)),
     }
 }
 
@@ -1095,6 +1114,55 @@ async fn ask_items<C: ReviewContext>(
             id,
             host,
             repositories,
+            answer,
+        }));
+    }
+}
+
+/// What a forge is asked while someone waits: the text of `number`, and the number of the one who waits.
+struct ReadText {
+    id: RequestId,
+    host: ForgeHost,
+    repository: Repository,
+    number: ItemNumber,
+}
+
+/// Asks a forge for a text, and hands review the answer, or that there was none in time.
+async fn ask_item_text<C: ReviewContext>(
+    context: Arc<C>,
+    question: ReadText,
+    messages: mpsc::WeakUnboundedSender<Message>,
+) {
+    let ReadText {
+        id,
+        host,
+        repository,
+        number,
+    } = question;
+    let limit = ReviewServer::MERGED_AT_LIMIT;
+    let answer = match context.forges().get(&host) {
+        None => Err(FeedError::Unreachable {
+            reason: "it is no forge of this machine".into(),
+        }),
+        Some(forge) => {
+            let asked = forge.source.item_text(number, repository.clone());
+            match tokio::time::timeout(limit, asked).await {
+                Ok(answered) => answered.map_err(|error| {
+                    tracing::warn!(%host, error = ?error, "a forge did not say the text of a number");
+                    (*error).clone()
+                }),
+                Err(_) => Err(FeedError::Unreachable {
+                    reason: format!("it did not answer within {} seconds", limit.as_secs()),
+                }),
+            }
+        }
+    };
+    if let Some(messages) = messages.upgrade() {
+        // Review may be gone by now, and then nobody waits for the answer.
+        let _ = messages.send(Message::Input(Input::ItemTextAnswered {
+            id,
+            repository,
+            number,
             answer,
         }));
     }

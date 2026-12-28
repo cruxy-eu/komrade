@@ -3,12 +3,15 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use komrade_control_api::{Feature, Revision, RunId, Snapshot};
+use komrade_control_api::{Feature, OperationRequest, Revision, RunId, Snapshot};
 use komrade_control_server::{
     ControlPlane as Served, ControlServer, ControlServerConfiguration, FeatureServer, Publisher,
     Reply, SnapshotError,
 };
 use komrade_fleet_client::{Directory, DirectoryChange, Fleet, Mesh};
+use komrade_review_api::{
+    Inbox, InboxChange, ItemText, ReadItemText, ReadItemTextError, Review, ReviewOperation,
+};
 use komrade_sessions_api::{
     EndSession, EndSessionError, EndSessionWithWorktree, OpenTerminal, Opened, Place, ReadTerminal,
     RenameSession, ReportAgent, Reported, Screen, Session, SessionId, SessionList,
@@ -77,6 +80,8 @@ pub struct Scripted {
     /// None when no workspace is to be started.
     pub started: Option<Result<Workspace, StartWorkspaceError>>,
     pub terminals: Terminals,
+    /// What review answers to whoever reads the text of a number. None when the daemon serves no review.
+    pub text: Option<Result<ItemText, ReadItemTextError>>,
 }
 
 /// Whether the daemon starts sessions.
@@ -99,6 +104,7 @@ impl Default for Scripted {
             proposed: Ok(Proposals::default()),
             started: None,
             terminals: Terminals::Start,
+            text: None,
         }
     }
 }
@@ -304,6 +310,39 @@ impl FeatureServer for ScriptedFleet {
     fn followers_changed(&self, _: usize) {}
 }
 
+/// Review, which only says the text of a number.
+struct ScriptedReview(Arc<Script>, Publisher<InboxChange>);
+
+impl FeatureServer for ScriptedReview {
+    type Feature = Review;
+
+    async fn carry_out(&self, operation: ReviewOperation) -> Reply {
+        match operation {
+            ReviewOperation::ReadItemText(read) => {
+                self.0
+                    .ask(serde_json::to_string(&OperationRequest::new(&read)).unwrap());
+                let answer = self.0.has.text.clone();
+                Reply::of::<ReadItemText>(answer.expect("an answer in the script"))
+            }
+            other => panic!("the script has no answer to {other:?}"),
+        }
+    }
+
+    async fn snapshot(&self) -> exn::Result<Snapshot<Inbox>, SnapshotError> {
+        Ok(Snapshot {
+            run: RunId::from_random_bits(1),
+            revision: Revision::INITIAL,
+            state: Inbox::default(),
+        })
+    }
+
+    fn publisher(&self) -> &Publisher<InboxChange> {
+        &self.1
+    }
+
+    fn followers_changed(&self, _: usize) {}
+}
+
 /// The daemon, for as long as it is held.
 pub struct ScriptedDaemon {
     pub plane: ControlPlane,
@@ -353,6 +392,10 @@ impl ScriptedDaemon {
         served
             .mount(ScriptedFleet(Arc::clone(&script), Publisher::new()))
             .unwrap();
+        if script.has.text.is_some() {
+            let review = ScriptedReview(Arc::clone(&script), Publisher::new());
+            served.mount(review).unwrap();
+        }
         Self {
             plane: ControlPlane::at(at(&socket)).unwrap(),
             script,

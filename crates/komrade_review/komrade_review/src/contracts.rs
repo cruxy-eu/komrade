@@ -11,7 +11,7 @@ use komrade_kernel::{ItemNumber, Repository};
 
 use crate::change::ChangeId;
 use crate::commits::{ChangeDiff, CommitRange, HeadToFetch};
-use crate::item::ForgeItem;
+use crate::item::{ForgeItem, ItemText};
 use crate::marks::CommitsSince;
 use crate::pull_request::{FeedNews, MergedBranch, PullRequestId};
 use crate::vocabulary::{CommitId, Timestamp};
@@ -55,6 +55,14 @@ pub trait PullRequestFeed: Send + Sync {
         number: ItemNumber,
         repositories: Vec<Repository>,
     ) -> impl Future<Output = Result<BTreeMap<Repository, Option<ForgeItem>>, Exn<FeedError>>> + Send;
+
+    /// The text of the pull request or the issue that has `number` in `repository`, asked at once, or `None` when
+    /// nothing that I may read has it. A feed that rests asks too, and what it answers is not in [`next`](Self::next).
+    fn item_text(
+        &self,
+        number: ItemNumber,
+        repository: Repository,
+    ) -> impl Future<Output = Result<Option<ItemText>, Exn<FeedError>>> + Send;
 
     /// Bring the forge up to date at once: I asked for a refresh, or came back to the window.
     fn ask_now(&self) -> impl Future<Output = ()> + Send;

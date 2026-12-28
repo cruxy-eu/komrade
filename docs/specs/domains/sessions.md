@@ -280,7 +280,7 @@ HQ follows it as it follows a change, and a [tab](hq.md#the-tabs-of-a-workspace)
 - **A session that starts with a command of mine runs it first**, and is my shell after that.
 - *Assumed*: **an agent that starts for an issue or a pull request gets its text as its first message**, unless I switch that off.
   It is the first message of the agent in [`start-session-with-agent`](#what-the-feature-serves), and it is not typed into a terminal.
-  *Not built yet* is the text: komrade knows the title and the number, and `komrade start '#88' --agent claude` tells the agent these.
+  `komrade start '#88' --agent claude` does so, as [agents, hooks and status](../architecture/agents.md#starting-an-agent) says, and HQ does not yet.
 
 ## Where the records are
 

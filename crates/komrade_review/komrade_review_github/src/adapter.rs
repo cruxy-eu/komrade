@@ -10,7 +10,8 @@ use futures::stream::FuturesUnordered;
 use komrade_github::{AskError, BRANCHES_PER_QUESTION, GitHubApi, HeadBranch, NumberIn};
 use komrade_kernel::{ItemNumber, Repository};
 use komrade_review::{
-    ChangeId, FeedError, FeedNews, ForgeItem, MergedBranch, PullRequestFeed, PullRequestId,
+    ChangeId, FeedError, FeedNews, ForgeItem, ItemText, MergedBranch, PullRequestFeed,
+    PullRequestId,
 };
 use tokio::sync::{Mutex, mpsc, oneshot};
 
@@ -89,6 +90,17 @@ impl PullRequestFeed for GitHubFeed {
         answered_by_the_task(answered).await
     }
 
+    async fn item_text(
+        &self,
+        number: ItemNumber,
+        repository: Repository,
+    ) -> exn::Result<Option<ItemText>, FeedError> {
+        let (answer, answered) = oneshot::channel();
+        // The task runs while the feed lives, so it answers.
+        let _ = self.told.send(Told::ItemText(number, repository, answer));
+        answered_by_the_task(answered).await
+    }
+
     async fn next(&self) -> exn::Result<FeedNews, FeedError> {
         let mut delivered = self.delivered.lock().await;
         match delivered.recv().await {
@@ -118,6 +130,8 @@ enum Told {
     MergedFrom(Vec<ChangeId>, MergedReply),
     /// Someone waits to hear what has this number in these repositories.
     Items(ItemNumber, Vec<Repository>, ItemsReply),
+    /// Someone waits for the text of what has this number in this repository.
+    ItemText(ItemNumber, Repository, TextReply),
 }
 
 /// Where the one who asked what was merged from some branches waits.
@@ -125,6 +139,9 @@ type MergedReply = oneshot::Sender<Result<Vec<MergedBranch>, FeedError>>;
 
 /// Where the one who asked what has a number waits.
 type ItemsReply = oneshot::Sender<Result<BTreeMap<Repository, Option<ForgeItem>>, FeedError>>;
+
+/// Where the one who asked for a text waits.
+type TextReply = oneshot::Sender<Result<Option<ItemText>, FeedError>>;
 
 /// What GitHub answered.
 enum Answered {
@@ -140,6 +157,11 @@ enum Answered {
         number: ItemNumber,
         answer: Result<Vec<NumberIn>, AskError>,
         reply: ItemsReply,
+    },
+    /// The answer to someone who asked for a text.
+    ItemText {
+        answer: Result<Option<komrade_github::ItemText>, AskError>,
+        reply: TextReply,
     },
 }
 
@@ -186,6 +208,20 @@ async fn run<G: GitHubApi + 'static>(
                     }
                     continue;
                 }
+                Some(Told::ItemText(number, repository, answer)) => {
+                    match feed.asked_to_wait(chrono::Utc::now()) {
+                        Some(error) => {
+                            let _ = answer.send(Err(error));
+                        }
+                        None => asked.push(Box::pin(ask_item_text(
+                            Arc::clone(&github),
+                            number,
+                            repository,
+                            answer,
+                        ))),
+                    }
+                    continue;
+                }
                 None => return,
             },
             Some(answered) = asked.next() => match answered {
@@ -211,6 +247,14 @@ async fn run<G: GitHubApi + 'static>(
                         Err(error) => Err(feed.failed(error)),
                     };
                     let _ = reply.send(items);
+                    continue;
+                }
+                Answered::ItemText { answer, reply } => {
+                    let text = match answer {
+                        Ok(found) => Ok(found.map(|text| ItemText::new(text.0))),
+                        Err(error) => Err(feed.failed(error)),
+                    };
+                    let _ = reply.send(text);
                     continue;
                 }
             },
@@ -314,6 +358,22 @@ async fn ask_items<G: GitHubApi>(
     }
 }
 
+/// Asks GitHub for the text of what has `number` in `repository`, for the one who waits for `reply`.
+async fn ask_item_text<G: GitHubApi>(
+    github: Arc<G>,
+    number: ItemNumber,
+    repository: Repository,
+    reply: TextReply,
+) -> Answered {
+    let repository = items::name_of(&repository);
+    let answer = github.item_text(number.get(), &repository).await;
+    let answer = answer.map_err(|error| {
+        tracing::warn!(error = ?error, "GitHub did not say the text of a number");
+        (*error).clone()
+    });
+    Answered::ItemText { answer, reply }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -387,6 +447,14 @@ mod tests {
         ) -> exn::Result<Vec<NumberIn>, AskError> {
             Ok(Vec::new())
         }
+
+        async fn item_text(
+            &self,
+            _number: u64,
+            _repository: &RepositoryName,
+        ) -> exn::Result<Option<komrade_github::ItemText>, AskError> {
+            Ok(None)
+        }
     }
 
     /// GitHub for a login that `gh` hands out no token for.
@@ -409,6 +477,14 @@ mod tests {
             _number: u64,
             _repositories: &[RepositoryName],
         ) -> exn::Result<Vec<NumberIn>, AskError> {
+            Err(Exn::new(AskError::NotSignedIn))
+        }
+
+        async fn item_text(
+            &self,
+            _number: u64,
+            _repository: &RepositoryName,
+        ) -> exn::Result<Option<komrade_github::ItemText>, AskError> {
             Err(Exn::new(AskError::NotSignedIn))
         }
     }
@@ -521,6 +597,14 @@ mod tests {
             self.asked.fetch_add(1, Ordering::SeqCst);
             self.answer.clone().map(|_| Vec::new()).map_err(Exn::new)
         }
+
+        async fn item_text(
+            &self,
+            _number: u64,
+            _repository: &RepositoryName,
+        ) -> exn::Result<Option<komrade_github::ItemText>, AskError> {
+            panic!("no text is asked for");
+        }
     }
 
     /// GitHub that has issue [`NUMBER`] in `acme/widgets`, and lets its login read no other repository.
@@ -560,6 +644,14 @@ mod tests {
             };
             Ok(repositories.iter().map(of).collect())
         }
+
+        async fn item_text(
+            &self,
+            _number: u64,
+            _repository: &RepositoryName,
+        ) -> exn::Result<Option<komrade_github::ItemText>, AskError> {
+            Ok(Some(komrade_github::ItemText("It stops.".into())))
+        }
     }
 
     #[tokio::test]
@@ -583,6 +675,20 @@ mod tests {
         };
         assert_eq!(answer.get(&widgets), Some(&Some(item)));
         assert_eq!(answer.get(&gears), None);
+    }
+
+    #[tokio::test]
+    async fn a_resting_feed_says_the_text_of_a_number_or_why_it_cannot() {
+        let widgets: Repository = "github.com/acme/widgets".parse().unwrap();
+        let number = ItemNumber::new(NUMBER).unwrap();
+
+        let feed = GitHubFeed::start(OneIssue, config());
+        let text = feed.item_text(number, widgets.clone()).await.unwrap();
+        assert_eq!(text, Some(ItemText::new("It stops.")));
+
+        let feed = GitHubFeed::start(SignedOut, config());
+        let refused = feed.item_text(number, widgets).await.unwrap_err();
+        assert_eq!(*refused, FeedError::NotSignedIn);
     }
 
     fn login_form() -> ChangeId {

@@ -14,7 +14,7 @@ use crate::contracts::{FeedError, FetchError};
 use crate::event::{ChangeHead, ReviewEvent};
 use crate::files::{ChangeFiles, FilesAtHead};
 use crate::forge::KnownPullRequests;
-use crate::item::{AskForge, ForgeItem, LookUp, LookedUp};
+use crate::item::{AskForge, ForgeItem, ItemText, ItemTextError, LookUp, LookedUp};
 use crate::marks::{ChangeMarks, CommitsSince, ReadState, SinceMark};
 use crate::pull_request::{
     CheckedBranch, CheckedPullRequest, Delivery, MergedAt, MergedBranch, MergedPullRequest,
@@ -166,6 +166,14 @@ pub enum Input {
         repositories: Vec<Repository>,
         answer: Result<BTreeMap<Repository, Option<ForgeItem>>, FeedError>,
     },
+    /// The forge answered the [question](Output::AskItemText) that was asked for the request `id`, or gave no answer in
+    /// time.
+    ItemTextAnswered {
+        id: RequestId,
+        repository: Repository,
+        number: ItemNumber,
+        answer: Result<Option<ItemText>, FeedError>,
+    },
     /// A client asks something, under a number that its answer names.
     Requested { id: RequestId, request: Request },
 }
@@ -226,6 +234,15 @@ pub enum Output {
         host: ForgeHost,
         number: ItemNumber,
         repositories: Vec<Repository>,
+    },
+    /// Ask the feed of the forge of `host` at once for the text of what has `number` in `repository`, also while it rests,
+    /// for the request `id`, and hand the answer back as [`Input::ItemTextAnswered`]. Someone waits, so the edge gives
+    /// the forge a short time.
+    AskItemText {
+        id: RequestId,
+        host: ForgeHost,
+        repository: Repository,
+        number: ItemNumber,
     },
     /// Answer the one who asked what has a number, under theirs: for each repository that they asked about.
     AnswerLookUp {
@@ -528,6 +545,20 @@ impl Review {
                 self.items_answered(id, &host, repositories, answer);
                 self.answer_look_up(id, &mut outputs);
             }
+            Input::ItemTextAnswered {
+                id,
+                repository,
+                number,
+                answer,
+            } => {
+                let read = match answer {
+                    Ok(Some(text)) => Ok(text),
+                    Ok(None) => Err(ItemTextError::NoItem { repository, number }),
+                    Err(error) => Err(ItemTextError::NotAnswered { error }),
+                };
+                let answer = Answer::ItemTextRead(read);
+                outputs.push(Output::Answer { id, answer });
+            }
             Input::FeedFailed { host, error } => {
                 self.told_by(&host, &mut outputs, |known| known.failed(error, now));
             }
@@ -621,6 +652,20 @@ impl Review {
                         Request::CheckPullRequests { branches } => {
                             self.asked_to_check(id, branches, &mut outputs);
                             None
+                        }
+                        Request::ReadItemText { repository, number } => {
+                            match self.forge_to_ask(&repository) {
+                                Ok(host) => {
+                                    outputs.push(Output::AskItemText {
+                                        id,
+                                        host,
+                                        repository,
+                                        number,
+                                    });
+                                    None
+                                }
+                                Err(error) => Some(Answer::ItemTextRead(Err(error))),
+                            }
                         }
                     };
                 outputs.extend(answer.map(|answer| Output::Answer { id, answer }));
@@ -1241,6 +1286,20 @@ impl Review {
             return;
         }
         outputs.push(Output::AskMergedFrom { id, host, branches });
+    }
+
+    /// The forge of `repository`, when there is one and it is switched on.
+    fn forge_to_ask(&self, repository: &Repository) -> Result<ForgeHost, ItemTextError> {
+        let host = ForgeHost::of(repository);
+        if !self.known.contains_key(&host) {
+            let repository = repository.clone();
+            return Err(ItemTextError::NoForge { repository });
+        }
+        if self.is_off(&host) {
+            let error = FeedError::SwitchedOff;
+            return Err(ItemTextError::NotAnswered { error });
+        }
+        Ok(host)
     }
 
     /// Asks each forge of `repositories` what has `number` in those that it has, for the one who asked under `id`.

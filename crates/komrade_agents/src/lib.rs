@@ -5,6 +5,7 @@
 //! | [`AgentCli`] | An agent CLI, with its [program](AgentCli::program), its [arguments](AgentCli::arguments) and the [files](AgentCli::plugin) that hand it komrade's hooks. |
 //! | [`ModelSize`] | The largest or the fastest model of an agent CLI, for [`AgentCli::model`]. |
 //! | [`first_message`] | What an agent is told first about the work that a workspace is for, which may be a [`ForgeItem`]. |
+//! | [`with_text`] | The first message of an agent that starts on a pull request or an issue, with the [`ItemText`] of that. |
 //! | [`AgentState`], [`BlockedOn`] | What an agent does: the states and the kinds of the Program Status Protocol. |
 //! | [`ConversationId`] | What an agent CLI calls one of its conversations. [`AgentCli::read_conversation`] reads it, and [`AgentCli::resume`] goes on with it. |
 //! | [`AgentEvent`] | What happened to an agent. [`AgentCli::read_hook`] reads one from what a hook is told. |
@@ -28,11 +29,12 @@
 mod claude;
 mod conversation;
 mod first_message;
+mod harmless;
 
 use std::path::Path;
 
 pub use conversation::{ConversationId, ConversationIdError};
-pub use first_message::{ForgeItem, first_message};
+pub use first_message::{ForgeItem, ItemKind, ItemText, TextTold, first_message, with_text};
 
 /// An agent CLI that komrade starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

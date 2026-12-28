@@ -8,6 +8,6 @@ mod api;
 pub use api::{
     AskError, BRANCHES_PER_QUESTION, CommitChecks, Cursor, FoundPullRequests, GitHubApi,
     GitHubClient, GitHubClientConfig, GitHubClientError, HeadBranch, Item, ItemKind, ItemState,
-    ListPage, MergedBranch, MergedPullRequest, NumberIn, OpenPullRequest, PAGE_SIZE, Page, Pages,
-    RepositoryName, StackPlace, UnmergedPullRequest,
+    ItemText, ListPage, MergedBranch, MergedPullRequest, NumberIn, OpenPullRequest, PAGE_SIZE,
+    Page, Pages, RepositoryName, StackPlace, UnmergedPullRequest,
 };

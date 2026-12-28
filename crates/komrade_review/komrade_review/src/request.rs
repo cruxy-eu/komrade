@@ -1,8 +1,9 @@
 //! What a client asks of review, and what review answers.
 
-use komrade_kernel::Repository;
+use komrade_kernel::{ItemNumber, Repository};
 
 use crate::change::ChangeId;
+use crate::item::{ItemText, ItemTextError};
 use crate::pull_request::CheckedBranch;
 use crate::vocabulary::CommitId;
 
@@ -33,6 +34,11 @@ pub enum Request {
     MarkUnread { change: ChangeId },
     /// Ask the forges now how the pull request of each of `branches` stands, also of one that review does not know.
     CheckPullRequests { branches: Vec<ChangeId> },
+    /// Ask the forge of `repository` now for the text of the pull request or the issue that has `number` there.
+    ReadItemText {
+        repository: Repository,
+        number: ItemNumber,
+    },
 }
 
 /// What review answers a [`Request`] with.
@@ -45,6 +51,7 @@ pub enum Answer {
     MarkedUnread(Result<Option<CommitId>, MarkError>),
     /// Each branch that was asked about, in the order it was asked in.
     PullRequestsChecked(Vec<CheckedBranch>),
+    ItemTextRead(Result<ItemText, ItemTextError>),
 }
 
 /// Why review set no mark.

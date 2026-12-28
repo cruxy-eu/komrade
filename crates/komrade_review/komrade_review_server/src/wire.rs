@@ -3,8 +3,8 @@
 use komrade_review::{
     BranchName, ChangeContent, ChangeFiles, ChangeHead, ChangeHeads, ChangeId, ChangeSummary,
     ChangeUpdate, ChangedFile, CheckedBranch, CheckedPullRequest, Commit, CommitId, Concern,
-    FeedError, FetchError, FileStatus, FilesAtHead, HeadAt, MarkError, PullRequestSummary,
-    ReadState, RefreshError, Source, SourceStatus, StackPlace, UnmergedState,
+    FeedError, FetchError, FileStatus, FilesAtHead, HeadAt, ItemText, ItemTextError, MarkError,
+    PullRequestSummary, ReadState, RefreshError, Source, SourceStatus, StackPlace, UnmergedState,
 };
 use komrade_review_api as api;
 use komrade_review_inbox::{Adoption, Attachment, CheckoutAt, Group, Inbox, Row};
@@ -14,6 +14,24 @@ pub(crate) fn inbox(inbox: &Inbox) -> api::Inbox {
         sources: inbox.sources.iter().map(source).collect(),
         groups: inbox.groups.iter().map(group).collect(),
     }
+}
+
+pub(crate) fn item_text(
+    read: Result<ItemText, ItemTextError>,
+) -> Result<api::ItemText, api::ReadItemTextError> {
+    read.map(|text| api::ItemText::new(text.into_string()))
+        .map_err(|error| match error {
+            ItemTextError::NoForge { repository } => api::ReadItemTextError::NoForge { repository },
+            ItemTextError::NoItem { repository, number } => {
+                api::ReadItemTextError::NoItem { repository, number }
+            }
+            ItemTextError::NotAnswered {
+                error: FeedError::SwitchedOff,
+            } => api::ReadItemTextError::SwitchedOff,
+            ItemTextError::NotAnswered { error } => api::ReadItemTextError::NotAnswered {
+                reason: error.to_string(),
+            },
+        })
 }
 
 pub(crate) fn refresh_error(error: RefreshError) -> api::RefreshError {

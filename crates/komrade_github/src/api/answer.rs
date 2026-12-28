@@ -53,11 +53,12 @@ struct Body<T> {
     errors: Vec<GraphError>,
 }
 
-#[derive(Deserialize)]
-struct GraphError {
+/// What GitHub says went wrong with a part of an answer.
+#[derive(Debug, Clone, Deserialize)]
+pub(super) struct GraphError {
     #[serde(rename = "type")]
-    kind: Option<String>,
-    message: String,
+    pub(super) kind: Option<String>,
+    pub(super) message: String,
 }
 
 #[derive(Deserialize)]
@@ -182,17 +183,28 @@ impl Response {
         })
     }
 
+    /// The data of this answer, read at `now`, and what GitHub said went wrong next to it, in its words, as
+    /// [`data_and_errors`](Self::data_and_errors) reads them.
+    pub(crate) fn data<T: DeserializeOwned>(
+        &self,
+        now: DateTime<Utc>,
+        wait_when_unsaid: Duration,
+    ) -> exn::Result<(T, Vec<String>), AskError> {
+        let (data, errors) = self.data_and_errors(now, wait_when_unsaid)?;
+        Ok((data, errors.into_iter().map(|it| it.message).collect()))
+    }
+
     /// The data of this answer, read at `now`, and what GitHub said went wrong next to it.
     ///
     /// GitHub says how long to wait in one of three ways, and they are read in its order:
     /// a `Retry-After`, a rate limit that ran out with the moment it is reset,
     /// and a refusal that names a rate limit and no time, which asks for `wait_when_unsaid`.
     /// It refuses with a status, and also with the status `200` and an error in place of the data.
-    pub(crate) fn data<T: DeserializeOwned>(
+    pub(super) fn data_and_errors<T: DeserializeOwned>(
         &self,
         now: DateTime<Utc>,
         wait_when_unsaid: Duration,
-    ) -> exn::Result<(T, Vec<String>), AskError> {
+    ) -> exn::Result<(T, Vec<GraphError>), AskError> {
         match self.status {
             status if (200..300).contains(&status) => {}
             UNAUTHORIZED => return Err(Exn::new(AskError::NotSignedIn)),
@@ -210,16 +222,12 @@ impl Response {
         let body: Body<T> = serde_json::from_slice(&self.body)
             .or_raise(|| UnreadableBody::NotTheJson)
             .or_raise(unreadable)?;
-        let messages: Vec<String> = body
-            .errors
-            .iter()
-            .map(|error| error.message.clone())
-            .collect();
         let Some(data) = body.data else {
             let refused_for_a_limit = body.errors.iter().any(GraphError::names_a_rate_limit);
             if let Some(wait) = self.wait(now, wait_when_unsaid, refused_for_a_limit) {
                 return Err(Exn::new(wait));
             }
+            let messages: Vec<String> = body.errors.into_iter().map(|it| it.message).collect();
             return Err(Exn::new(UnreadableBody::Refused {
                 messages: messages.join("; "),
             })
@@ -227,7 +235,7 @@ impl Response {
                 reason: "GitHub refused the question".into(),
             }));
         };
-        Ok((data, messages))
+        Ok((data, body.errors))
     }
 
     /// Until when GitHub asks to wait, when it does.

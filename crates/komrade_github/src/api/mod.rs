@@ -1,5 +1,5 @@
-//! GitHub's GraphQL API, asked three questions: which open pull requests concern the login, which ones of some
-//! branches were merged, and what has one number.
+//! GitHub's GraphQL API, asked four questions: which open pull requests concern the login, which ones of some
+//! branches were merged, what has one number, and what its text is.
 //!
 //! [`GitHubApi`] is the port; [`GitHubClient`] is the real thing: one HTTP client, with the token that `gh` hands out.
 //!
@@ -12,12 +12,14 @@ mod answer;
 mod client;
 mod items;
 mod merged;
+mod text;
 
 use std::fmt;
 
 use chrono::{DateTime, Utc};
 
 pub use client::{GitHubClient, GitHubClientConfig, GitHubClientError};
+pub use text::ItemText;
 
 /// GitHub as its login sees it: the questions that review's adapter asks.
 pub trait GitHubApi: Send + Sync {
@@ -43,6 +45,14 @@ pub trait GitHubApi: Send + Sync {
         number: u64,
         repositories: &[RepositoryName],
     ) -> impl Future<Output = exn::Result<Vec<NumberIn>, AskError>> + Send;
+
+    /// The text of the pull request or the issue that has `number` in `repository`, or `None` when nothing that the
+    /// login may read has it.
+    fn item_text(
+        &self,
+        number: u64,
+        repository: &RepositoryName,
+    ) -> impl Future<Output = exn::Result<Option<ItemText>, AskError>> + Send;
 }
 
 /// What has a number in one repository.

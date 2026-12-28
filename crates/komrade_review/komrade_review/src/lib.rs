@@ -43,7 +43,9 @@ pub use contracts::{Clones, FeedError, FetchError, PullRequestFeed, ReadError};
 pub use event::{ChangeHead, ReviewEvent};
 pub use files::{ChangeFiles, ChangedFile, FilesAtHead};
 pub use forge::{KnownMerges, KnownPullRequests};
-pub use item::{AskForge, ForgeItem, IssueState, ItemKind, LookedUp, PullRequestState};
+pub use item::{
+    AskForge, ForgeItem, IssueState, ItemKind, ItemText, ItemTextError, LookedUp, PullRequestState,
+};
 /// What happened to a file in a change, in the words of the diff: they are `komrade_review_diff`'s.
 pub use komrade_review_diff::FileStatus;
 pub use marks::{ChangeMarks, CommitsSince, ReadState, SinceMark};
