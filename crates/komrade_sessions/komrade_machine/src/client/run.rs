@@ -78,6 +78,19 @@ pub(crate) async fn session_kept<C: Context>(
     Ok(Some(KeptSession { session, address }))
 }
 
+/// The address of each session that is kept and has one.
+///
+/// Neither tmux nor a disk is asked. A session whose place was not kept yet, and whose directory was named through a
+/// symbolic link, has none until it was.
+pub(crate) async fn addresses_kept<C: Context>(
+    context: &C,
+    places: BTreeMap<PathBuf, Place>,
+) -> Result<BTreeSet<SessionAddress>, SessionStoreError> {
+    let sessions = loaded(context, places).await?;
+    let records = sessions.records().iter();
+    Ok(records.filter_map(|it| sessions.address_of(it)).collect())
+}
+
 impl<'a, C: Context> Run<'a, C> {
     /// The sessions as they are kept, with the terminals that are alive and the directories that are gone.
     ///
