@@ -720,7 +720,11 @@ The cases in which it is something else:
   - What I see of a forge that is switched off or does not answer is what komrade knew, with as of when, and nothing else is said of it.
   - Its answer takes no line away that I went to with `↑` and `↓` or a click.
     The name stays the first line, so `⌘⏎` makes what I typed until I choose another one.
-  - A pull request stands for its branch, which is no line of its own then.
+  - A pull request that is listed stands for its branch, which is no line of its own then.
+  - A workspace whose branch has the words is listed with the workspaces.
+  - What cannot be started, as a pull request from a fork, comes last.
+  - Words that give no name, as `panic:`, are looked for in titles all the same, and only what has them there is listed.
+    None of it is chosen until I choose it, so `⌘⏎` makes nothing then.
   - A pull request or an issue that has a workspace is not listed: the workspace is found by its own name and title, and the item by its number or its link.
   - One that I chose stays chosen when I set another name for its workspace.
 - **A number is taken as the name only when I choose that line.**
