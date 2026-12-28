@@ -309,4 +309,4 @@ Then HQ reaches review on that hub over the mesh, and the verdict is stated wher
 | `ChangeAppeared` and `ChangeLeft` mean that a row names a branch, or that none does any more. | They mean that a change is known, or is not any more: by a checkout or by a pull request. |
 | Three verdict events. | One, `ChangeReviewed`, with the verdict in it. |
 | The app sends two operations to get a review to a session. | It still does, for the key I press. What happens by itself when a review is finished is a route of the host. |
-| The event bus of `komrade_daemon` that feeds `GET /api/events`. | It stays as it is, for today's API, until that API [leaves](control-plane.md#the-features). The new bus is beside it and does not use it. |
+| An event bus of `komrade_daemon` that fed `GET /api/events` of the old API. | Gone, with that route. |

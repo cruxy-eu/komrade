@@ -63,7 +63,7 @@ impl ControlPlane {
     /// | `POST /api/{feature}/operations`, `GET /api/{feature}/stream`, `GET /api/{feature}/subjects/{kind}/stream`, `GET /api/{feature}/subjects/{kind}/bytes` | Any other name: `501` with a `RequestError::NotServed`. |
     ///
     /// A router that already serves a path under `/api/<name>/` with a parameter in the place of `operations` or
-    /// `stream`, such as `/api/sessions/{id}`, answers a request to an unmounted feature of that name itself.
+    /// `stream`, such as `/api/issues/{number}`, answers a request to an unmounted feature of that name itself.
     ///
     /// The router keeps serving a stream that is open until [`ControlStreams::stop`] ends it:
     /// whoever serves the router stops the streams before it waits for its connections to end.

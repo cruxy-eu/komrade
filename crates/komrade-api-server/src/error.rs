@@ -20,16 +20,6 @@ impl ServerError {
         }
     }
 
-    /// A 404 Not Found.
-    pub fn not_found(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::NOT_FOUND, message)
-    }
-
-    /// A 409 Conflict (request valid but the current state forbids it).
-    pub fn conflict(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::CONFLICT, message)
-    }
-
     /// A 500 Internal Server Error carrying `message`.
     pub fn internal(message: impl Into<String>) -> Self {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, message)
