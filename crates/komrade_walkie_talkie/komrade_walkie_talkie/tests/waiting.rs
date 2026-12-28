@@ -136,7 +136,7 @@ async fn mail_that_cannot_be_looked_at_is_never_said_to_be_missing() {
     for sought in [Sought::Unread, answers_to(1)] {
         let looked = mail.look_for(agent(API), sought).await;
         assert!(
-            matches!(looked, Err(CheckError::NotRead { .. })),
+            matches!(looked, Err(CheckError::NotReadNow { .. })),
             "{looked:?}"
         );
     }

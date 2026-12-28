@@ -524,6 +524,10 @@ fn every_refusal_is_named_and_holds_what_a_client_needs() {
         json!({ "error": "not-read", "reason": "the disk is full" }),
     );
     travels(
+        &CheckError::NotReadNow { reason: reason() },
+        json!({ "error": "not-read-now", "reason": "the disk is full" }),
+    );
+    travels(
         &ListError::NotYours { address: api() },
         json!({ "error": "not-yours", "address": "claude@kp/0.19/api" }),
     );

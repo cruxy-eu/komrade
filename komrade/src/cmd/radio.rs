@@ -149,6 +149,16 @@ impl Until {
             Self::Moment(moment) => Instant::now() >= moment,
         }
     }
+
+    /// Lets some time go by before the next try, and no more than there is.
+    async fn pause(self) {
+        let next = Instant::now() + BETWEEN_TRIES;
+        tokio::time::sleep_until(match self {
+            Self::ItIsThere => next,
+            Self::Moment(moment) => next.min(moment),
+        })
+        .await;
+    }
 }
 
 /// Arguments for `komrade radio ask`.
@@ -373,7 +383,7 @@ impl Radio {
     }
 
     /// Checks until `check` is handed something or the time is over. It checks once more at the end, so the last answer says
-    /// how things stand.
+    /// how things stand. What there is to know while it waits goes to `say`.
     ///
     /// The daemon may restart meanwhile. Nothing is taken while it waits, so a command that is stopped then loses nothing.
     async fn check_until(
@@ -381,25 +391,44 @@ impl Radio {
         check: &Check,
         first: Patience,
         until: Until,
+        say: &dyn Fn(&str),
     ) -> Result<Checked, CmdError> {
         let wait = WaitForMail {
             answer_to: check.answer_to.clone(),
         };
         let mut patience = first;
-        loop {
-            let checked = self.check(check, patience).await?;
-            if has_something(&checked) || until.is_over() {
-                return Ok(checked);
+        let mut said = None;
+        let mut say_once = |what: String| {
+            if !what.is_empty() && said.as_ref() != Some(&what) {
+                say(&what);
+                said = Some(what);
             }
-            self.wait(&wait, until).await?;
+        };
+        loop {
+            match self.try_check(check, patience).await? {
+                Ok(checked) if has_something(&checked) || until.is_over() => return Ok(checked),
+                Ok(checked) => {
+                    say_once(before_waiting(&checked, check));
+                    self.wait(&wait, until, &mut say_once).await?;
+                }
+                Err(refused) if may_pass(&refused) && !until.is_over() => {
+                    say_once(asked_again(&refused));
+                    until.pause().await;
+                }
+                Err(refused) => return Err(no_mail(&refused).into()),
+            }
             patience = Patience::Restart(until);
         }
     }
 
     /// Returns once there is something, or once the time is over.
-    async fn wait(&self, wait: &WaitForMail, until: Until) -> Result<(), CmdError> {
+    async fn wait(
+        &self,
+        wait: &WaitForMail,
+        until: Until,
+        say_once: &mut impl FnMut(String),
+    ) -> Result<(), CmdError> {
         let client = self.daemon.walkie_talkie();
-        let mut was_said = false;
         while !until.is_over() {
             let patience = Patience::Restart(until);
             let told = until_answered(BETWEEN_TRIES, patience, || client.wait_for_mail(wait));
@@ -416,24 +445,27 @@ impl Radio {
             match told {
                 Ok(Waited { arrived: true }) => return Ok(()),
                 Ok(Waited { arrived: false }) => {}
-                // A daemon that just started may not know them yet.
-                Err(refused @ CheckError::AddressesNotKnown { .. }) => {
-                    if !std::mem::replace(&mut was_said, true) {
-                        eprintln!(
-                            "No mail comes now: {refused}. It is asked again until some does."
-                        );
-                    }
-                    tokio::time::sleep(BETWEEN_TRIES).await;
+                Err(refused) if may_pass(&refused) => {
+                    say_once(asked_again(&refused));
+                    until.pause().await;
                 }
-                Err(refused) => {
-                    return Err(CmdError::failed(format!("No mail came: {refused}.")).into());
-                }
+                Err(refused) => return Err(no_mail(&refused).into()),
             }
         }
         Ok(())
     }
 
     async fn check(&self, check: &Check, patience: Patience) -> Result<Checked, CmdError> {
+        let checked = self.try_check(check, patience).await?;
+        checked.map_err(|refused| no_mail(&refused).into())
+    }
+
+    /// The answer of the daemon, which may be that it cannot say.
+    async fn try_check(
+        &self,
+        check: &Check,
+        patience: Patience,
+    ) -> Result<std::result::Result<Checked, CheckError>, CmdError> {
         let client = self.daemon.walkie_talkie();
         let checked = until_answered(BETWEEN_TRIES, patience, || client.check(check)).await;
         let checked = checked.map_err(|untold| match untold {
@@ -446,7 +478,7 @@ impl Radio {
                 CmdError::failed(format!("{} {became}", self.why(&error)))
             }
         })?;
-        checked.map_err(|refused| CmdError::failed(format!("No mail came: {refused}.")).into())
+        Ok(checked)
     }
 
     async fn list(&self, args: &RadioListArgs) -> Result<ListedSafehouses, CmdError> {
@@ -469,6 +501,36 @@ impl Radio {
         let listed = listed.map_err(|error| self.unread(&error))?;
         listed.map_err(|refused| CmdError::failed(format!("Nothing is listed: {refused}.")).into())
     }
+}
+
+/// Whether the daemon may say more the next time: one that just started may not know the addresses yet, and a disk may be
+/// back.
+fn may_pass(refused: &CheckError) -> bool {
+    match refused {
+        CheckError::AddressesNotKnown { .. } | CheckError::NotReadNow { .. } => true,
+        CheckError::NoSuchQuestion { .. }
+        | CheckError::NoAddress
+        | CheckError::NotValid { .. }
+        | CheckError::NotRead { .. } => false,
+    }
+}
+
+fn asked_again(refused: &CheckError) -> String {
+    format!("It is not known now whether mail came: {refused}. It is asked again until it is.")
+}
+
+/// That a check handed nothing over. Mail that could not be read may have come all the same.
+fn no_mail(refused: &CheckError) -> CmdError {
+    CmdError::failed(match refused {
+        CheckError::AddressesNotKnown { .. }
+        | CheckError::NotRead { .. }
+        | CheckError::NotReadNow { .. } => {
+            format!("It is not known whether mail came: {refused}.")
+        }
+        CheckError::NoSuchQuestion { .. } | CheckError::NoAddress | CheckError::NotValid { .. } => {
+            format!("No mail came: {refused}.")
+        }
+    })
 }
 
 /// Whether a request was made before, by a command that did not learn what came of it.
@@ -622,7 +684,7 @@ pub async fn radio_ask(args: RadioAskArgs) -> Result<Heard, CmdError> {
     say_how_to_have_again(&check);
     let until = Until::after(args.waits.timeout);
     let checked = radio
-        .check_until(&check, Patience::Restart(until), until)
+        .check_until(&check, Patience::Restart(until), until, &on_standard_error)
         .await;
     let checked = match checked {
         Ok(checked) => checked,
@@ -694,7 +756,9 @@ pub async fn radio_check(args: RadioCheckArgs) -> Result<Heard, CmdError> {
     say_how_to_have_again(&check);
     let checked = if args.waits.wait {
         let until = Until::after(args.waits.timeout);
-        radio.check_until(&check, Patience::Tries, until).await?
+        radio
+            .check_until(&check, Patience::Tries, until, &on_standard_error)
+            .await?
     } else {
         radio.check(&check, Patience::Tries).await?
     };
@@ -706,6 +770,10 @@ pub async fn radio_check(args: RadioCheckArgs) -> Result<Heard, CmdError> {
     } else {
         Heard::Done
     })
+}
+
+fn on_standard_error(what: &str) {
+    eprintln!("{what}");
 }
 
 /// What is printed of `check` can be lost, by a pipe that ends early or a command that is killed, and counts as read then.
@@ -908,6 +976,15 @@ fn answer_text(
     )];
     lines.extend(notes(checked));
     lines.join("\n")
+}
+
+/// What there is to say of a check that was handed nothing, before it waits: mail that it does not hear of is not waited
+/// for in silence. An answer comes to whoever asked, whatever becomes of the mail of their workspace.
+fn before_waiting(checked: &Checked, check: &Check) -> String {
+    match check.answer_to {
+        Some(_) => String::new(),
+        None => notes(checked).join("\n"),
+    }
 }
 
 /// What there is to say of a check next to its messages.
@@ -1759,8 +1836,18 @@ mod tests {
         }
     }
 
-    /// `tom`, and the workspace `kp/api`.
-    struct Known;
+    /// `tom`, and the project `kp` with these workspaces.
+    struct Known(KnownWorkspaces);
+
+    /// The workspace `kp/api`.
+    fn with_the_workspace() -> Known {
+        Known(KnownWorkspaces::Read(vec![KnownWorkspace {
+            address: "kp/api".parse().unwrap(),
+            placed: Placed::NotSaid,
+            stands: Stands::Living,
+            sessions: [("claude".parse().unwrap(), "a1b2c3d4".into())].into(),
+        }]))
+    }
 
     impl Addresses for Known {
         async fn now(&self) -> std::result::Result<AddressBook, AddressesError> {
@@ -1769,12 +1856,7 @@ mod tests {
                 projects: vec![KnownProject {
                     name: "kp".parse().unwrap(),
                     aliases: BTreeSet::new(),
-                    workspaces: KnownWorkspaces::Read(vec![KnownWorkspace {
-                        address: "kp/api".parse().unwrap(),
-                        placed: Placed::NotSaid,
-                        stands: Stands::Living,
-                        sessions: [("claude".parse().unwrap(), "a1b2c3d4".into())].into(),
-                    }]),
+                    workspaces: self.0.clone(),
                 }],
                 without_address: BTreeSet::new(),
                 not_read: BTreeSet::new(),
@@ -1842,9 +1924,13 @@ mod tests {
 
     /// A daemon with nothing but the mail of `store`.
     fn mail_at(socket: &Path, store: &MemoryMailStore) -> ControlServer {
+        mail_among(socket, store, with_the_workspace())
+    }
+
+    fn mail_among(socket: &Path, store: &MemoryMailStore, known: Known) -> ControlServer {
         let (mail, _events) = WalkieTalkieServer::start(
             InMemory(store.clone()),
-            Known,
+            known,
             komrade_kernel::MailMark::new("7f3a9c").unwrap(),
             RunId::from_random_bits(1),
         );
@@ -1906,7 +1992,7 @@ mod tests {
             mine.reply(&reply, Tried::Never).await.unwrap();
             daemon
         };
-        let waits = agent.check_until(&check, Patience::Restart(until), until);
+        let waits = agent.check_until(&check, Patience::Restart(until), until, &|_| ());
         let (answer, _daemon) = soon(async { tokio::join!(waits, restarts) }).await;
 
         let answer = answer.unwrap();
@@ -1936,7 +2022,7 @@ mod tests {
         let timeout = Duration::from_millis(100);
 
         let until = Until::after(Some(timeout));
-        let waited = soon(agent.check_until(&check, Patience::Tries, until)).await;
+        let waited = soon(agent.check_until(&check, Patience::Tries, until, &|_| ())).await;
 
         let waited = waited.unwrap();
         assert_eq!(heard(&waited), Heard::NothingInTime);
@@ -1955,15 +2041,78 @@ mod tests {
         let (agent, _) = both_at(&dir.path().join("daemon.sock"));
 
         let check = check();
-        let at_once = agent.check_until(&check, Patience::Tries, Until::ItIsThere);
+        let at_once = agent.check_until(&check, Patience::Tries, Until::ItIsThere, &|_| ());
         let at_once = soon(at_once).await.unwrap_err();
         let until = Until::after(Some(Duration::from_millis(10)));
-        let later = agent.check_until(&check, Patience::Restart(until), until);
+        let later = agent.check_until(&check, Patience::Restart(until), until, &|_| ());
         let later = soon(later).await.unwrap_err();
 
         for said in [at_once, later] {
             assert!(said.to_string().contains("In a sandbox"), "{said}");
         }
+    }
+
+    #[tokio::test]
+    async fn whoever_waits_is_told_once_that_the_mail_of_their_workspace_is_not_known() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let known = Known(KnownWorkspaces::NotRead {
+            reason: "the disk is away".to_owned(),
+        });
+        let _daemon = mail_among(&socket, &MemoryMailStore::new(), known);
+        let (agent, _) = both_at(&socket);
+        let said = RefCell::new(Vec::new());
+        let say = |what: &str| said.borrow_mut().push(what.to_owned());
+        // Longer than the daemon lets one wait take, so it is asked more than once.
+        let until = Until::after(Some(Duration::from_millis(500)));
+
+        let check = check();
+        let waited = soon(agent.check_until(&check, Patience::Tries, until, &say)).await;
+
+        assert_eq!(heard(&waited.unwrap()), Heard::NothingInTime);
+        let said = said.into_inner();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("the disk is away"), "{said:?}");
+    }
+
+    #[tokio::test]
+    async fn mail_that_cannot_be_read_now_is_asked_for_again_and_is_never_said_to_be_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let store = MemoryMailStore::new();
+        let _daemon = mail_at(&socket, &store);
+        let (agent, mine) = both_at(&socket);
+        let note = Send {
+            to: "claude@kp/api".to_owned(),
+            ..note()
+        };
+        soon(mine.send(&note, Tried::Never)).await.unwrap();
+        store.fail_mailboxes();
+
+        let check = check();
+        let refused = soon(agent.check(&check, Patience::Tries)).await;
+        let until = Until::after(Some(Duration::from_millis(10)));
+        let in_vain = agent.check_until(&check, Patience::Tries, until, &|_| ());
+        let in_vain = soon(in_vain).await;
+        let said = RefCell::new(Vec::new());
+        let say = |what: &str| {
+            said.borrow_mut().push(what.to_owned());
+            store.read_mailboxes();
+        };
+        let waits = agent.check_until(&check, Patience::Tries, Until::ItIsThere, &say);
+        let came = soon(waits).await.unwrap();
+
+        for refused in [refused, in_vain] {
+            let refused = refused.unwrap_err().to_string();
+            assert!(
+                refused.starts_with("It is not known whether mail came: "),
+                "{refused}"
+            );
+        }
+        assert_eq!(came.messages.len(), 1);
+        let said = said.into_inner();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("the disk is gone"), "{said:?}");
     }
 
     #[test]

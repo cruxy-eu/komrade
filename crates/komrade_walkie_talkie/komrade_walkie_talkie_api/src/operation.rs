@@ -453,8 +453,12 @@ pub enum CheckError {
     NotValid { reason: String },
     #[error("whose mail that is is not known now: {reason}")]
     AddressesNotKnown { reason: String },
+    /// It is damaged, and is so the next time too.
     #[error("the mail could not be read: {reason}")]
     NotRead { reason: String },
+    /// It may be read the next time.
+    #[error("the mail cannot be read now: {reason}")]
+    NotReadNow { reason: String },
 }
 
 /// `safehouses`: lists the safehouses of an address, the one with the newest message first. It marks nothing.

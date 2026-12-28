@@ -588,6 +588,10 @@ impl Stage {
             MailStoreError::Unreadable { .. } => SendError::NotRead { reason },
             MailStoreError::Unavailable { .. } => SendError::NotKept { request, reason },
         };
+        let not_checked = |reason| match error {
+            MailStoreError::Unreadable { .. } => CheckError::NotRead { reason },
+            MailStoreError::Unavailable { .. } => CheckError::NotReadNow { reason },
+        };
         match self {
             Self::BeforeSending(Unsent { writes, .. }) => {
                 let request = writes.request().clone();
@@ -612,9 +616,9 @@ impl Stage {
             Self::ToCheck(_)
             | Self::ToHandOverAnswers { .. }
             | Self::ToHandOver { .. }
-            | Self::KeepRead { .. } => Answer::Checked(Err(CheckError::NotRead { reason })),
+            | Self::KeepRead { .. } => Answer::Checked(Err(not_checked(reason))),
             Self::ToLook | Self::ToLookForAnswers { .. } => {
-                Answer::LookedFor(Err(CheckError::NotRead { reason }))
+                Answer::LookedFor(Err(not_checked(reason)))
             }
             Self::ToList(_) | Self::List { .. } => {
                 Answer::Listed(Err(ListError::NotRead { reason }))

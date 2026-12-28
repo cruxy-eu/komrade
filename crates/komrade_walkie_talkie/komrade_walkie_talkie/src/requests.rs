@@ -277,8 +277,12 @@ pub enum CheckError {
     NoAddress,
     #[error("which addresses there are is not known now: {reason}")]
     AddressesNotKnown { reason: String },
+    /// What is kept is damaged, and is so the next time too.
     #[error("the mail could not be read: {reason}")]
     NotRead { reason: String },
+    /// Where it is kept could not be read, which may be over the next time.
+    #[error("the mail cannot be read now: {reason}")]
+    NotReadNow { reason: String },
 }
 
 /// Lists the safehouses of an address, the one with the newest message first.

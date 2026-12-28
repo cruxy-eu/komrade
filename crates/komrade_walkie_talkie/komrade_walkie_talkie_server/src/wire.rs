@@ -381,6 +381,7 @@ fn check_error(error: mail::CheckError) -> wire::CheckError {
             wire::CheckError::AddressesNotKnown { reason }
         }
         mail::CheckError::NotRead { reason } => wire::CheckError::NotRead { reason },
+        mail::CheckError::NotReadNow { reason } => wire::CheckError::NotReadNow { reason },
     }
 }
 
