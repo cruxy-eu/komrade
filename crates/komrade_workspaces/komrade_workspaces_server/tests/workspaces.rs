@@ -28,9 +28,9 @@ use komrade_workspaces_client::{
     AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, AskForge, BuildDirectoriesIn,
     BuildDirectoriesStream, BuildSizes, CleanBuildDirectories, CleanBuildDirectoriesError, Consent,
     EndWorkspaceError, ForgetWorkspace, MergedAt, MergedWorktree, Placement, ProjectStatus,
-    Proposal, ProposeWorkspace, RemoveClone, RemoveWorkspace, RemoveWorktree, SessionThere,
-    StartWorkspace, StartWorkspaceError, ToGiveUp, Tree, TreeSearch, UnfinishedWork, WorkToLose,
-    Workspace, WorkspacesClient, WorktreeKind,
+    Proposal, ProposeWorkspace, RemoveClone, RemoveWorkspace, RemoveWorktree, RenameWorkspace,
+    SessionThere, StartWorkspace, StartWorkspaceError, ToGiveUp, Tree, TreeSearch, UnfinishedWork,
+    WorkToLose, Workspace, WorkspacesClient, WorktreeKind,
 };
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 use tempfile::TempDir;
@@ -1366,6 +1366,36 @@ async fn a_discovered_worktree_and_a_whole_clone_are_removed_with_the_sessions_t
     daemon
         .once(|tree| tree.projects[0].contents.discovered.is_empty())
         .await;
+}
+
+#[tokio::test]
+async fn a_renamed_workspace_is_listed_and_kept_with_its_title() {
+    let daemon = Daemon::of_kp(Machine::default()).await;
+    let started = daemon.start(PLATFORM).await.expect("started");
+
+    let renamed = daemon
+        .client
+        .rename_workspace(RenameWorkspace {
+            workspace: started.address.clone(),
+            title: "Roles for everyone".into(),
+        })
+        .await
+        .expect("answered")
+        .expect("renamed");
+
+    let expected = Workspace {
+        title: "Roles for everyone".into(),
+        ..started
+    };
+    assert_eq!(renamed, expected);
+    daemon
+        .once(|tree| in_0_19(tree) == std::slice::from_ref(&expected))
+        .await;
+    let kept = daemon.machine.stores.workspaces();
+    let kept = kept.load(&"kp".parse().expect("a name")).await;
+    let kept = kept.expect("loaded").workspaces;
+    let title = kept.iter().find(|it| it.address == expected.address);
+    assert_eq!(title.expect("kept").title, "Roles for everyone");
 }
 
 #[tokio::test]

@@ -254,6 +254,11 @@ enum WorkspaceCommands {
         #[command(flatten)]
         args: cmd::WorkspaceOpenArgs,
     },
+    /// Change the title that a workspace is listed with. Its name stays
+    Rename {
+        #[command(flatten)]
+        args: cmd::WorkspaceRenameArgs,
+    },
     /// Remove the worktrees of a workspace and end its sessions. Its branches and its record stay
     Archive {
         #[command(flatten)]
@@ -396,6 +401,7 @@ async fn carry_out(cli: Cli) -> ExitCode {
             WorkspaceCommands::List { args } => run(cmd::workspace_list(args).await),
             WorkspaceCommands::Show { args } => run(cmd::workspace_show(args).await),
             WorkspaceCommands::Open { args } => run(cmd::workspace_open(args).await),
+            WorkspaceCommands::Rename { args } => run(cmd::workspace_rename(args).await),
             WorkspaceCommands::Archive { args } => run(cmd::workspace_archive(args).await),
             WorkspaceCommands::Rm { args } => run(cmd::workspace_rm(args).await),
             WorkspaceCommands::Forget { args } => run(cmd::workspace_forget(args).await),

@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use clap::Args;
 use komrade_machine::prelude::*;
 use komrade_workspaces_client::{
-    AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, ForgetWorkspace, Tree,
-    Workspace, WorkspaceAddress, WorkspaceName,
+    AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, ForgetWorkspace,
+    RenameWorkspace, Tree, Workspace, WorkspaceAddress, WorkspaceName,
 };
 
 use crate::cmd::CmdError;
@@ -65,6 +65,17 @@ pub struct WorkspaceRmArgs {
     /// Do not ask, also when work would be lost or a worktree is forgotten
     #[arg(short, long)]
     pub force: bool,
+}
+
+/// Arguments for `komrade workspace rename`.
+#[derive(Args)]
+pub struct WorkspaceRenameArgs {
+    #[command(flatten)]
+    pub workspace: WorkspaceArg,
+
+    /// What it is listed as
+    #[arg(long)]
+    pub title: String,
 }
 
 /// Arguments for `komrade workspace forget`.
@@ -238,6 +249,28 @@ async fn end(
     Ok(())
 }
 
+/// Give a workspace another title.
+pub async fn workspace_rename(args: WorkspaceRenameArgs) -> Result<(), CmdError> {
+    let daemon = ControlPlane::at(args.workspace.daemon.clone())?;
+    let workspace = named_in(&daemon.tree().await?, &args.workspace)?;
+    let renamed = daemon
+        .patient_workspaces()
+        .rename_workspace(RenameWorkspace {
+            workspace: workspace.address,
+            title: args.title,
+        })
+        .await
+        .map_err(|error| daemon.unsent(&error))?;
+    match renamed {
+        Ok(renamed) => println!(
+            "The title of `{}` is \"{}\" now.",
+            renamed.address, renamed.title
+        ),
+        Err(refused) => bail!(CmdError::failed(refused.to_string())),
+    }
+    Ok(())
+}
+
 /// Drop the record of a workspace that cannot be read.
 pub async fn workspace_forget(args: WorkspaceForgetArgs) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(args.daemon)?;
@@ -322,6 +355,9 @@ mod tests {
     use std::fs;
 
     use super::*;
+    use crate::cmd::local_daemon::tests::soon;
+    use crate::cmd::scripted_daemon::{Scripted, ScriptedDaemon};
+    use crate::cmd::workspace_list::tests::{tree_of, workspace};
 
     #[test]
     fn a_directory_in_a_worktree_is_the_nearest_worktree_around_it() {
@@ -374,6 +410,38 @@ mod tests {
         assert_eq!(around(clone.join("vendor/lib/src")), clone);
         assert_eq!(around(linked.join("vendor/lib")), linked);
         assert_eq!(around(fix.clone()), fix);
+    }
+
+    #[tokio::test]
+    async fn a_workspace_that_words_name_gets_the_title_and_a_refusal_is_said() {
+        let daemon = ScriptedDaemon::with(Scripted {
+            tree: tree_of(vec![workspace("kp/login"), workspace("kp/main")]),
+            ..Scripted::default()
+        });
+        let rename = |words: &str, title: &str| {
+            workspace_rename(WorkspaceRenameArgs {
+                workspace: WorkspaceArg {
+                    workspace: vec![words.to_owned()],
+                    daemon: daemon.socket(),
+                },
+                title: title.to_owned(),
+            })
+        };
+
+        let renamed = soon(rename("login", "Log in again")).await;
+        let refused = soon(rename("kp/main", "")).await;
+
+        assert!(renamed.is_ok(), "{renamed:?}");
+        assert!(
+            refused
+                .unwrap_err()
+                .to_string()
+                .contains("a title says something")
+        );
+        assert_eq!(
+            daemon.asked(),
+            ["call `kp/login` \"Log in again\"", "call `kp/main` \"\""]
+        );
     }
 
     #[tokio::test]

@@ -46,6 +46,9 @@ komrade session pick
 komrade workspace show login-bug
 komrade workspace open login-bug
 
+# Change the title it is listed with; its name stays
+komrade workspace rename login-bug --title "Log in with a passkey"
+
 # Rename a session, print what is on its screen, or end it and keep its worktree
 komrade session rename terminal@login-bug claude
 komrade session read claude@login-bug --lines 20

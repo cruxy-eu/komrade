@@ -8,9 +8,10 @@ use komrade_kernel::{Address, MachineName, ProjectName, WorkspaceAddress, Worksp
 use komrade_workspaces::{
     AdoptError, Answer, BranchNaming, Consent, End, EndWorkspaceError, EnrollError, FoundCheckouts,
     FoundWorktree, HubProject, IfWorkIsLost, Input, KeptWorkspaces, Layout, LeftInError, Output,
-    Placement, Premises, ProjectUnavailable, RemoveWorktreeError, Request, RequestId, ToGiveUp,
-    Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
-    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToRemove,
+    Placement, Premises, ProjectUnavailable, RemoveWorktreeError, RenameWorkspaceError, Request,
+    RequestId, ToGiveUp, Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir,
+    WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
+    WorktreeToRemove,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -1098,4 +1099,139 @@ fn what_is_left_is_not_known_before_it_was_read_and_while_a_workspace_is_being_m
         adopting.left_in(&kp),
         Err(LeftInError::BeingMade { project: kp })
     );
+}
+
+fn rename(address: &str, title: &str) -> Input {
+    Input::Asked {
+        id: RequestId::new(1),
+        request: Request::Rename {
+            workspace: at(address),
+            title: title.into(),
+        },
+    }
+}
+
+fn renamed(outputs: &[Output]) -> &Result<Workspace, RenameWorkspaceError> {
+    match outputs {
+        [
+            Output::Answer {
+                answer: Answer::Renamed(renamed),
+                ..
+            },
+        ] => renamed,
+        other => panic!("no answer to a rename: {other:?}"),
+    }
+}
+
+fn keeping_authz() -> KeptWorkspaces {
+    KeptWorkspaces {
+        workspaces: vec![workspace("kp/authz", "authz", "feat/authz")],
+        ..KeptWorkspaces::default()
+    }
+}
+
+#[test]
+fn a_renamed_workspace_has_another_title_once_that_was_kept_and_nothing_else_changes() {
+    let mut hub = hub(
+        keeping_authz(),
+        vec![worktree("/git/kp/authz", "feat/authz")],
+    );
+    let id = RequestId::new(1);
+    let before = workspace("kp/authz", "authz", "feat/authz");
+    let after = Workspace {
+        title: "Roles for everyone".into(),
+        ..before.clone()
+    };
+
+    let saving = hub.hears(rename("kp/authz", " Roles  for\neveryone "));
+    let error = WorkspaceStoreError {
+        reason: "the disk is full".into(),
+    };
+    let not_kept = hub.hears(Input::Saved {
+        id,
+        saved: Err(error.clone()),
+    });
+    let still: Vec<_> = hub.of_project(&name("kp")).cloned().collect();
+    hub.hears(rename("kp/authz", "Roles for everyone"));
+    let kept = hub.hears(Input::Saved { id, saved: Ok(()) });
+
+    assert_eq!(
+        saving,
+        [Output::Save {
+            id,
+            workspace: after.clone()
+        }]
+    );
+    assert_eq!(
+        *renamed(&not_kept),
+        Err(RenameWorkspaceError::NotKept {
+            workspace: at("kp/authz"),
+            error
+        })
+    );
+    assert_eq!(still, [before]);
+    assert_eq!(*renamed(&kept), Ok(after.clone()));
+    assert_eq!(hub.of_project(&name("kp")).collect::<Vec<_>>(), [&after]);
+}
+
+#[test]
+fn a_title_that_says_nothing_or_too_much_is_refused_and_so_is_an_unknown_workspace() {
+    let mut hub = hub(
+        keeping_authz(),
+        vec![worktree("/git/kp/authz", "feat/authz")],
+    );
+    let longest = "é".repeat(60);
+    let too_long = "é".repeat(61);
+
+    let mut refused = |address: &str, title: &str| {
+        let outputs = hub.hears(rename(address, title));
+        renamed(&outputs).clone().expect_err("refused")
+    };
+
+    assert_eq!(refused("kp/authz", " \n "), RenameWorkspaceError::NoTitle);
+    assert_eq!(
+        refused("kp/authz", &too_long),
+        RenameWorkspaceError::TitleTooLong {
+            length: 61,
+            longest: 60
+        }
+    );
+    for unknown in ["kp/gone", "other/authz"] {
+        assert_eq!(
+            refused(unknown, "Roles"),
+            RenameWorkspaceError::NoWorkspace {
+                workspace: at(unknown)
+            }
+        );
+    }
+    assert!(matches!(
+        hub.hears(rename("kp/authz", &longest)).as_slice(),
+        [Output::Save { .. }]
+    ));
+}
+
+#[test]
+fn a_clone_that_is_being_renamed_holds_the_removal_of_its_project_back() {
+    let main = FoundWorktree {
+        kind: WorktreeKind::Clone,
+        ..worktree("/git/kp/main", "main")
+    };
+    let kept = KeptWorkspaces {
+        workspaces: vec![workspace("kp/main", "main", "main")],
+        ..KeptWorkspaces::default()
+    };
+    let mut hub = hub(kept, vec![main]);
+    let id = RequestId::new(1);
+
+    hub.hears(rename("kp/main", "The platform"));
+    let while_saving = hub.left_in(&name("kp"));
+    hub.hears(Input::Saved { id, saved: Ok(()) });
+
+    assert_eq!(
+        while_saving,
+        Err(LeftInError::BeingMade {
+            project: name("kp")
+        })
+    );
+    assert_eq!(hub.left_in(&name("kp")), Ok(BTreeSet::new()));
 }

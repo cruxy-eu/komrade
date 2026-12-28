@@ -216,6 +216,7 @@ impl Workspaces {
             Request::Propose(asked) => self.name_project(&mut asked.project),
             Request::ListBranches(asked) => self.name_project(&mut asked.project),
             Request::AddRepository(AddRepository { workspace, .. })
+            | Request::Rename { workspace, .. }
             | Request::End { workspace, .. }
             | Request::Finish { workspace }
             | Request::Forget { workspace } => {

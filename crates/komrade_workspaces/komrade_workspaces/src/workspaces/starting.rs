@@ -25,7 +25,7 @@ use crate::workspace::{
 };
 
 /// The most characters of a prompt in a title.
-const LONGEST_TITLE: usize = 60;
+pub(super) const LONGEST_TITLE: usize = 60;
 
 /// A workspace that a client asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]

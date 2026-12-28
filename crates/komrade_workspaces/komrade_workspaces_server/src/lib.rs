@@ -62,8 +62,8 @@ use komrade_workspaces::{
 use komrade_workspaces_api::{
     AddRepository, AdoptWorktree, BuildDirectories, BuildDirectoriesIn, BuildDirectory, BuildSizes,
     CleanBuildDirectories, CleanBuildDirectoriesError, Ended, ForgetWorkspace, Forgotten,
-    ListBranches, ProposeWorkspace, RemoveWorkspace, RemoveWorktree, StartWorkspace, Tree,
-    TreeChange, WorkspacesOperation,
+    ListBranches, ProposeWorkspace, RemoveWorkspace, RemoveWorktree, RenameWorkspace,
+    StartWorkspace, Tree, TreeChange, WorkspacesOperation,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
@@ -929,6 +929,7 @@ where
                 | Answer::Branches(_)
                 | Answer::EndedNoting { .. }
                 | Answer::NothingToFinish { .. }
+                | Answer::Renamed(_)
                 | Answer::Forgotten(_)
                 | Answer::Removed(_) => {}
             }
@@ -950,6 +951,9 @@ where
             }
             Answer::Adopted(adopted) => {
                 Reply::of::<AdoptWorktree>(adopted.map(listed).map_err(wire::adopt_error))
+            }
+            Answer::Renamed(renamed) => {
+                Reply::of::<RenameWorkspace>(renamed.map(listed).map_err(wire::rename_error))
             }
             // Archiving has the same answer and the same error.
             Answer::Ended(ended) => {

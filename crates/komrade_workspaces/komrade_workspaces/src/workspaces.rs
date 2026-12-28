@@ -32,6 +32,7 @@ mod leaving;
 mod looking_up;
 mod proposing;
 mod removing;
+mod renaming;
 mod searching;
 mod starting;
 mod stating;
@@ -49,6 +50,7 @@ pub use proposing::{
 };
 use removing::Removing;
 pub use removing::{CloneToRemove, FilesLeft, RemoveCheckoutError, Removed, WhatToRemove};
+pub use renaming::RenameWorkspaceError;
 use searching::{LookedFor, Outside, Search, Searched};
 use starting::{Held, Making, Starting};
 pub use starting::{StartOn, StartWorkspace, StartWorkspaceError};
@@ -199,6 +201,8 @@ enum Step {
     },
     /// Its record is being removed.
     Forgetting(Ending),
+    /// The workspace is being kept with another title.
+    Renaming(Workspace),
     /// The record of a workspace that cannot be read is being removed.
     Dropping(WorkspaceAddress),
     /// A worktree or a clone that is no workspace is looked at, and nothing changed yet.
@@ -420,6 +424,11 @@ pub enum Request {
     ListBranches(ListBranches),
     /// Add a repository to a workspace.
     AddRepository(AddRepository),
+    /// Call `workspace` by another title. Its name stays.
+    Rename {
+        workspace: WorkspaceAddress,
+        title: String,
+    },
     /// Archive or remove `workspace`. One that was asked for before, and did not end, goes on.
     End {
         workspace: WorkspaceAddress,
@@ -456,6 +465,7 @@ pub enum Answer {
     Branches(Result<BranchesToStartFrom, StartWorkspaceError>),
     /// The workspace, with the worktree of its new repository made.
     RepositoryAdded(Result<Workspace, AddRepositoryError>),
+    Renamed(Result<Workspace, RenameWorkspaceError>),
     /// The workspace as it was last.
     Ended(Result<Workspace, EndWorkspaceError>),
     /// The workspace as it was last, which ended, with what I may want to know of its worktrees and its directory.
@@ -1180,6 +1190,7 @@ impl Workspaces {
                     outputs.extend(self.finish(id, workspace));
                     continue;
                 }
+                Request::Rename { workspace, title } => self.rename(id, &workspace, &title),
                 Request::Forget { workspace } => self.forget(id, workspace),
                 Request::Remove {
                     path,
@@ -1369,6 +1380,9 @@ impl Workspaces {
                     error,
                 };
                 vec![not_made(id, &workspace, error)]
+            }
+            (Some(Step::Renaming(workspace)), saved) => {
+                vec![self.rename_kept(id, workspace, saved)]
             }
             (Some(Step::Archiving(ending)), Ok(())) => {
                 self.keep(&ending.workspace);

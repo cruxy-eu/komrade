@@ -15,13 +15,15 @@ use komrade_sessions_api::{
     StartSession, TerminalState, Timestamp, WorkToLose,
 };
 use komrade_workspaces_api::{
-    EndWorkspaceError, Ended, Proposals, ProposeWorkspace, RemoveWorkspace, StartWorkspace,
-    StartWorkspaceError, Tree, TreeChange, Workspace, Workspaces, WorkspacesOperation,
+    EndWorkspaceError, Ended, Proposals, ProposeWorkspace, RemoveWorkspace, RenameWorkspace,
+    RenameWorkspaceError, StartWorkspace, StartWorkspaceError, Tree, TreeChange, Workspace,
+    Workspaces, WorkspacesOperation,
 };
 use tokio::net::UnixListener;
 
 use crate::cmd::local_daemon::tests::at;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
+use crate::cmd::workspace_list::workspaces_of;
 
 /// The session of the daemon, which lives in `place`, in a worktree that was made for it.
 pub fn session_in(place: Place) -> Session {
@@ -193,6 +195,20 @@ impl FeatureServer for ScriptedWorkspaces {
                 self.0.ask(format!("remove `{}`", remove.workspace));
                 let answer = self.0.of_workspace.lock().unwrap().pop_front();
                 Reply::of::<RemoveWorkspace>(answer.expect("an answer in the script"))
+            }
+            WorkspacesOperation::RenameWorkspace(rename) => {
+                let RenameWorkspace { workspace, title } = rename;
+                self.0.ask(format!("call `{workspace}` \"{title}\""));
+                let found = workspaces_of(&self.0.has.tree).find(|it| it.address == workspace);
+                let renamed = match found {
+                    None => Err(RenameWorkspaceError::UnknownWorkspace { workspace }),
+                    Some(_) if title.is_empty() => Err(RenameWorkspaceError::NoTitle),
+                    Some(found) => Ok(Workspace {
+                        title,
+                        ..found.clone()
+                    }),
+                };
+                Reply::of::<RenameWorkspace>(renamed)
             }
             WorkspacesOperation::ProposeWorkspace(propose) => {
                 self.0.ask(serde_json::to_string(&propose).unwrap());
