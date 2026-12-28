@@ -3,7 +3,7 @@
 //! The core calls neither: it says what to ask in its outputs, and the edge asks.
 //! The traits are there so that the edge and every implementation agree on the words.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use komrade_kernel::{SessionId, SessionName};
@@ -17,6 +17,9 @@ use crate::token::TokenKey;
 pub trait SessionStore: Send + Sync {
     /// Every record that is kept, the newest first. A record that cannot be read is left out.
     fn load(&self) -> impl Future<Output = Result<Vec<Session>, SessionStoreError>> + Send;
+
+    /// The ID of every record that is kept, also of one that [`load`](Self::load) leaves out because it cannot be read.
+    fn ids(&self) -> impl Future<Output = Result<BTreeSet<SessionId>, SessionStoreError>> + Send;
 
     /// Keeps `session`, in place of the record of the same ID.
     fn save(&self, session: &Session)

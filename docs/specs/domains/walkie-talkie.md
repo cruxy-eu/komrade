@@ -179,6 +179,8 @@ A question is open until it has an answer.
 - **A question waits for as long as the session that asked is there.**
   Once that session ended, or its workspace did, the question is in no list of what waits.
   Whoever has it can still read it.
+  A session whose record cannot be read did not end, so its question goes on waiting.
+- **An escalation waits until I read it**, also when whoever sent it ended: it wants me to act, and not to answer.
 - **A question to me waits for me.**
   "Waits for me" in HQ is every open question to `tom`, every unread escalation to `tom`, and every pending [gate](orchestration.md#gate).
   Answering from HQ sends an `answer` from `tom`, as any reply is sent.

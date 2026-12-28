@@ -28,6 +28,8 @@ use crate::terminal::TerminalName;
 pub struct SessionAddresses {
     /// Each session that is kept, with the address that it has now, when it has one.
     pub of: BTreeMap<SessionId, Option<SessionAddress>>,
+    /// Those whose record cannot be read, which did not end.
+    pub not_read: BTreeSet<SessionId>,
     /// The main session of each workspace that has one.
     pub mains: BTreeMap<WorkspaceAddress, SessionId>,
 }

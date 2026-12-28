@@ -114,6 +114,8 @@ const GIVES_NO_TOKENS: &str = "this daemon gives out no tokens";
 pub struct SessionAddresses {
     /// Each session that is kept, with the address that it has now, when it has one.
     pub of: BTreeMap<SessionId, Option<SessionAddress>>,
+    /// Those whose record cannot be read, which did not end.
+    pub not_read: BTreeSet<SessionId>,
     /// The main session of each workspace that has one: the first that an agent ran in.
     pub mains: BTreeMap<WorkspaceAddress, SessionId>,
 }

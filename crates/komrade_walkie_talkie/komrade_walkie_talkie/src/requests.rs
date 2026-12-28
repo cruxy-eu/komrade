@@ -366,8 +366,8 @@ pub struct MyMail {
     pub me: Address,
     /// How many messages to me I did not read.
     pub unread: usize,
-    /// The messages that want an answer or an action of me, the oldest first. One from a workspace that ended is not among
-    /// them: nobody waits there.
+    /// The messages that want an answer or an action of me, the oldest first. A question of a session that ended is
+    /// not among them: nobody waits for its answer.
     pub waits: Vec<MessageSummary>,
     /// Those with something unread or a question to me, and the newest of the others.
     pub safehouses: Vec<ListedSafehouse>,

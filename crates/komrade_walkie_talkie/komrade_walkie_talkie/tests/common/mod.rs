@@ -76,6 +76,7 @@ pub fn book() -> AddressBook {
             ),
         ],
         without_address: BTreeSet::new(),
+        not_read: BTreeSet::new(),
         mains: BTreeMap::from([
             ("kp/0.19/api".parse().unwrap(), API.into()),
             ("kp/0.19/main".parse().unwrap(), MAIN.into()),

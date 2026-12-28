@@ -8,8 +8,9 @@ use common::{
 };
 use komrade_walkie_talkie::{
     Actor, AddressesError, Answer, Body, CheckError, CheckMail, Ended, Entry, FindAddressError,
-    Holder, KnownProject, KnownWorkspaces, ListError, MailChanges, MailConfig, MailStore, Mailbox,
-    Only, Read, ReadError, Reference, Request, Says, SendMessage, Stands, Then, Wants, Writer,
+    Holder, KnownProject, KnownWorkspace, KnownWorkspaces, ListError, MailChanges, MailConfig,
+    MailStore, Mailbox, Only, Read, ReadError, Reference, Request, Says, SendMessage, Stands, Then,
+    Wants, Writer,
 };
 
 /// A message from the session at `API` to me, whose body has so many characters.
@@ -499,14 +500,50 @@ async fn a_question_waits_as_long_as_its_session_is_there_whatever_the_clock_say
     projects_of(&mut mail).insert(0, kp);
     let again = mail.mine().await.unwrap().waits.len();
 
-    // It ended, and its workspace did not.
+    // Its record is damaged.
     let KnownWorkspaces::Read(workspaces) = &mut projects_of(&mut mail)[0].workspaces else {
         panic!("the project was read")
     };
     workspaces[0].sessions.clear();
+    let not_read = &mut mail.addresses.as_mut().unwrap().not_read;
+    not_read.insert(API.into());
+    let damaged = mail.mine().await.unwrap().waits.len();
+
+    // It ended, and its workspace did not.
+    mail.addresses.as_mut().unwrap().not_read.clear();
     let ended = mail.mine().await.unwrap().waits.len();
 
-    assert_eq!((there, without_project, again, ended), (1, 1, 1, 0));
+    let waits = (there, without_project, again, damaged, ended);
+    assert_eq!(waits, (1, 1, 1, 1, 0));
+}
+
+#[tokio::test]
+async fn an_escalation_waits_until_it_is_read_also_when_its_session_or_its_workspace_ended() {
+    let the_session_alone = |workspaces: &mut Vec<KnownWorkspace>| workspaces[0].sessions.clear();
+    let archived = |workspaces: &mut Vec<KnownWorkspace>| {
+        workspaces[0].stands = Stands::Ended(Ended::Archived);
+    };
+    let removed = |workspaces: &mut Vec<KnownWorkspace>| drop(workspaces.remove(0));
+    for ends in [the_session_alone, archived, removed] {
+        let mut mail = Mail::new();
+        let escalation = SendMessage {
+            says: Says::Escalation,
+            ..note("1", "tom", "It is on fire")
+        };
+        mail.send(agent(API), escalation).await.unwrap();
+        let KnownWorkspaces::Read(workspaces) = &mut projects_of(&mut mail)[0].workspaces else {
+            panic!("the project was read")
+        };
+        ends(workspaces);
+
+        let mine = mail.mine().await.unwrap().waits.len();
+        let waiting = mail.list(Actor::Me, None, &[Only::Waiting]).await.unwrap();
+        let read = mail.check(Actor::Me, checking("a")).await.unwrap();
+        let after = mail.mine().await.unwrap().waits.len();
+
+        assert_eq!((mine, waiting.safehouses.len()), (1, 1));
+        assert_eq!((numbers(&read), after), (vec![1], 0));
+    }
 }
 
 fn projects_of(mail: &mut Mail) -> &mut Vec<KnownProject> {

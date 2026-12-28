@@ -12,7 +12,7 @@
 
 mod kept;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -269,6 +269,12 @@ fn write_beside(path: &Path, text: &str) -> std::io::Result<PathBuf> {
 }
 
 impl SessionStore for SessionFiles {
+    async fn ids(&self) -> Result<BTreeSet<SessionId>, SessionStoreError> {
+        let files = files_left_in(&self.dir)?;
+        let names = files.iter().filter_map(|path| path.file_stem()?.to_str());
+        Ok(names.map(SessionId::from).collect())
+    }
+
     async fn load(&self) -> Result<Vec<Session>, SessionStoreError> {
         let entries = fs::read_dir(&self.dir).map_err(|error| SessionStoreError {
             reason: format!("`{}`: {error}", self.dir.display()),

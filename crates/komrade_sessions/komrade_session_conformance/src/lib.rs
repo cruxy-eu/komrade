@@ -30,6 +30,7 @@ pub async fn check<T: StoreUnderTest>() {
     saving_a_session_again_replaces_it::<T>().await;
     sessions_are_loaded_the_newest_first::<T>().await;
     a_removed_session_is_not_loaded::<T>().await;
+    the_ids_are_those_of_every_kept_session::<T>().await;
     removing_a_session_that_is_not_kept_changes_nothing::<T>().await;
     a_place_is_kept_in_the_record_as_it_is_now_and_brings_none_back::<T>().await;
 }
@@ -118,6 +119,29 @@ async fn sessions_are_loaded_the_newest_first<T: StoreUnderTest>() {
         store.load().await.expect("the store loads"),
         [new, middle, old],
         "sessions are loaded the newest first"
+    );
+}
+
+async fn the_ids_are_those_of_every_kept_session<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let none = store.ids().await.expect("an empty store has its IDs");
+    let [one, two, removed] = ["one", "two", "removed"].map(|id| session(id, 10));
+    for session in [&one, &two, &removed] {
+        store.save(session).await.expect("a session is saved");
+    }
+    store
+        .remove(&removed.id)
+        .await
+        .expect("a session is removed");
+
+    let ids = store.ids().await.expect("the store has its IDs");
+
+    assert!(none.is_empty(), "an empty store has no ID");
+    assert_eq!(
+        ids,
+        [one.id, two.id].into(),
+        "the IDs are those that are kept"
     );
 }
 

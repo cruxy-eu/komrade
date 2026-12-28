@@ -1536,6 +1536,7 @@ mod tests {
                     }]),
                 }],
                 without_address: BTreeSet::new(),
+                not_read: BTreeSet::new(),
                 mains: BTreeMap::new(),
             })
         }

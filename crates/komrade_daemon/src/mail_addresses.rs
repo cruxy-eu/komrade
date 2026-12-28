@@ -55,6 +55,7 @@ impl Addresses for AddressesHere {
             me: directory.me().clone(),
             projects: projects.collect(),
             without_address,
+            not_read: sessions.not_read,
             mains: sessions.mains,
         })
     }

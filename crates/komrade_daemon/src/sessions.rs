@@ -543,6 +543,7 @@ where
         })?;
         Ok(SessionAddresses {
             of: kept.of,
+            not_read: kept.not_read,
             mains: kept.mains,
         })
     }

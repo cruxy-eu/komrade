@@ -8,6 +8,7 @@ use komrade_kernel::{
     WorkspaceAddress, WorkspaceName,
 };
 
+use crate::mailbox::{Entry, Wants};
 use crate::message::{Holder, Reader, Writer};
 use crate::requests::Reaches;
 
@@ -18,6 +19,8 @@ pub struct AddressBook {
     pub projects: Vec<KnownProject>,
     /// The sessions that are there and have no address now. Each reads its mail once it has one again.
     pub without_address: BTreeSet<SessionId>,
+    /// The sessions whose record cannot be read, so that nothing is known of them but that they did not end.
+    pub not_read: BTreeSet<SessionId>,
     /// The main session of each workspace that has one, which reads the mail to the workspace. It is known also while the
     /// workspaces of a project are not.
     pub mains: BTreeMap<WorkspaceAddress, SessionId>,
@@ -422,6 +425,9 @@ impl AddressBook {
         if self.without_address.contains(id) {
             return SessionStands::WithoutAddress;
         }
+        if self.not_read.contains(id) {
+            return SessionStands::NotKnown;
+        }
         // It ended for certain only when the workspace that it was in is known.
         match self.place(&last.to_string(), None) {
             Ok(_) => SessionStands::Ended,
@@ -476,13 +482,23 @@ impl AddressBook {
         }
     }
 
+    /// Whether somebody waits for the recipient of `entry` to do something. A session that ended waits for no answer, and
+    /// what it wanted done is still to do.
+    pub(crate) fn waits(&self, entry: &Entry) -> bool {
+        match entry.wants {
+            Wants::AnAnswer => !self.is_gone(&entry.by, &entry.from),
+            Wants::Action | Wants::Nothing => entry.waits(),
+        }
+    }
+
     /// Whether whoever wrote something, as `from` then, never reads an answer: their session ended, or the workspace that
     /// it is in did.
-    pub fn is_gone(&self, by: &Writer, from: &Address) -> bool {
+    pub(crate) fn is_gone(&self, by: &Writer, from: &Address) -> bool {
         let (Writer::Session { id }, Address::Session { workspace, .. }) = (by, from) else {
             return false;
         };
-        if self.session(id).is_some() || self.without_address.contains(id) {
+        let is_there = self.session(id).is_some() || self.without_address.contains(id);
+        if is_there || self.not_read.contains(id) {
             return false;
         }
         // A session of a project that was not read, or that was removed, is nowhere in this book while it goes on.
