@@ -16,15 +16,16 @@ use std::time::Duration;
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line, Point, Side};
-use alacritty_terminal::selection::{Selection, SelectionType};
+use alacritty_terminal::selection::{Selection, SelectionRange, SelectionType};
 use alacritty_terminal::term::cell::{Cell as TermCell, Flags};
-use alacritty_terminal::term::{Config, Term, TermDamage, TermMode};
+use alacritty_terminal::term::{ClipboardType, Config, Term, TermDamage, TermMode};
 use alacritty_terminal::vte::ansi::{self, Color, NamedColor, Processor, Timeout};
 
 use crate::colour::{Palette, Rgb};
 use crate::modes::{Modes, MouseEncoding, MouseReports};
 use crate::mouse::{Half, Pointed};
 use crate::size::Size;
+use crate::state::KeysAt;
 use crate::view::{
     Cell, Cursor, CursorShape, Place, Row, Screen, Selected, Style, Underline, UnderlineShape,
     Width,
@@ -40,6 +41,9 @@ pub(crate) struct Emulator {
     title: Option<String>,
     /// The rows as they were last drawn.
     rows: Vec<Arc<Row>>,
+    /// How often they were drawn.
+    #[cfg(test)]
+    pub draws: usize,
 }
 
 /// What a program wants of the terminal, next to what it draws.
@@ -101,17 +105,20 @@ pub(crate) struct HeldUpdate {
     pub at_most: Duration,
 }
 
-impl Dimensions for Size {
+/// A size as the emulator asks for it.
+struct Cells(Size);
+
+impl Dimensions for Cells {
     fn total_lines(&self) -> usize {
         self.screen_lines()
     }
 
     fn screen_lines(&self) -> usize {
-        usize::from(self.rows())
+        usize::from(self.0.rows())
     }
 
     fn columns(&self) -> usize {
-        usize::from(Size::columns(*self))
+        usize::from(self.0.columns())
     }
 }
 
@@ -132,13 +139,15 @@ impl Emulator {
             ..Config::default()
         };
         let mut emulator = Self {
-            term: Term::new(config, &size, heard.clone()),
+            term: Term::new(config, &Cells(size), heard.clone()),
             parser: Processor::new(),
             heard,
             palette,
             size,
             title: None,
             rows: Vec::new(),
+            #[cfg(test)]
+            draws: 0,
         };
         emulator.draw();
         emulator
@@ -146,14 +155,14 @@ impl Emulator {
 
     /// Reads what the program wrote. However much it is, the rows are drawn once, after all of it.
     pub fn read(&mut self, bytes: &[u8]) -> Vec<Wanted> {
-        self.parser.advance(&mut self.term, bytes);
-        self.after_reading()
+        self.change(|it| it.parser.advance(&mut it.term, bytes));
+        self.all_wanted()
     }
 
     /// Shows an update whose end did not come in time.
     pub fn stop_waiting(&mut self) -> Vec<Wanted> {
-        self.parser.stop_sync(&mut self.term);
-        self.after_reading()
+        self.change(|it| it.parser.stop_sync(&mut it.term));
+        self.all_wanted()
     }
 
     /// The update that is held back now.
@@ -167,10 +176,29 @@ impl Emulator {
 
     pub fn resize(&mut self, size: Size) {
         if size != self.size {
-            self.size = size;
-            self.term.resize(size);
-            self.draw();
+            self.change(|it| {
+                it.size = size;
+                it.term.resize(Cells(size));
+            });
         }
+    }
+
+    /// Makes `change` and draws what it changed. What I selected moves along when its rows do, and is let go of once
+    /// one of them says something else: a copy would hold text that I never selected.
+    fn change(&mut self, change: impl FnOnce(&mut Self)) {
+        let before = self.selected_rows();
+        change(self);
+        self.draw();
+        if before.is_some() && self.selected_rows() != before {
+            self.select_nothing();
+        }
+    }
+
+    /// What the rows say that the selection covers, as they were last drawn.
+    fn selected_rows(&self) -> Option<Vec<String>> {
+        let Selected { from, to } = self.selected()?;
+        let rows = &self.rows[from.row..=to.row];
+        Some(rows.iter().map(|row| row.text()).collect())
     }
 
     pub fn size(&self) -> Size {
@@ -209,9 +237,13 @@ impl Emulator {
     /// The cell nearest to `place`.
     pub fn nearest(&self, place: Place) -> Place {
         Place {
-            row: place.row.min(self.size.screen_lines() - 1),
-            column: place.column.min(Dimensions::columns(&self.size) - 1),
+            row: place.row.min(usize::from(self.size.rows()) - 1),
+            column: place.column.min(self.last_column()),
         }
+    }
+
+    fn last_column(&self) -> usize {
+        usize::from(self.size.columns()) - 1
     }
 
     fn point(&self, at: Pointed) -> (Point, Side) {
@@ -265,15 +297,38 @@ impl Emulator {
         self.term.selection = None;
     }
 
-    fn selected(&self) -> Option<Selected> {
+    /// The first and the last cell of the selection, with the whole of a wide character that it has half of.
+    fn selected_points(&self) -> Option<(Point, Point)> {
         let range = self.term.selection.as_ref()?.to_range(&self.term)?;
+        let SelectionRange {
+            mut start, mut end, ..
+        } = range;
+        // From after the last cell of a row to before the first one of the next there is nothing.
+        if start > end {
+            return None;
+        }
+        if self.flags(start).contains(Flags::WIDE_CHAR_SPACER) {
+            start.column = Column(start.column.0.saturating_sub(1));
+        }
+        if self.flags(end).contains(Flags::WIDE_CHAR) {
+            end.column = Column((end.column.0 + 1).min(self.last_column()));
+        }
+        Some((start, end))
+    }
+
+    fn flags(&self, at: Point) -> Flags {
+        self.term.grid()[at.line][at.column].flags
+    }
+
+    fn selected(&self) -> Option<Selected> {
+        let (start, end) = self.selected_points()?;
         let place = |point: Point| Place {
             row: usize::try_from(point.line.0).unwrap_or(0),
             column: point.column.0,
         };
         Some(Selected {
-            from: place(range.start),
-            to: place(range.end),
+            from: place(start),
+            to: place(end),
         })
     }
 
@@ -284,30 +339,38 @@ impl Emulator {
 
     /// What is selected, with no line break after its last row.
     pub fn selected_text(&self) -> Option<String> {
-        self.selected()?;
-        let text = self.term.selection_to_string()?;
+        let (start, mut end) = self.selected_points()?;
+        // The blank at the end of a row, where a wide character did not fit any more. The emulator reads the row above
+        // for it, and there may be none.
+        if self.flags(end).contains(Flags::LEADING_WIDE_CHAR_SPACER) {
+            if start == end {
+                return None;
+            }
+            end.column = Column(end.column.0.saturating_sub(1));
+        }
+        let text = self.term.bounds_to_string(start, end);
         let text = text.trim_end_matches('\n');
         (!text.is_empty()).then(|| text.to_owned())
     }
 
     /// What is on it now. Its cursor is hollow while the keys are elsewhere.
-    pub fn screen(&self, keys_are_here: bool) -> Screen {
+    pub fn screen(&self, keys: KeysAt) -> Screen {
         Screen {
             size: self.size,
             background: self.colour(Color::Named(NamedColor::Background)),
             rows: self.rows.clone(),
-            cursor: self.cursor(keys_are_here),
+            cursor: self.cursor(keys),
             selected: self.selected(),
         }
     }
 
-    fn cursor(&self, keys_are_here: bool) -> Option<Cursor> {
+    fn cursor(&self, keys: KeysAt) -> Option<Cursor> {
         if !self.term.mode().contains(TermMode::SHOW_CURSOR) {
             return None;
         }
         let shape = match self.term.cursor_style().shape {
             ansi::CursorShape::Hidden => return None,
-            _ if !keys_are_here => CursorShape::Hollow,
+            _ if keys == KeysAt::Elsewhere => CursorShape::Hollow,
             ansi::CursorShape::Block => CursorShape::Block,
             ansi::CursorShape::HollowBlock => CursorShape::Hollow,
             ansi::CursorShape::Underline => CursorShape::Underline,
@@ -327,14 +390,13 @@ impl Emulator {
         })
     }
 
-    fn after_reading(&mut self) -> Vec<Wanted> {
+    /// What the program asked for in what was read.
+    fn all_wanted(&mut self) -> Vec<Wanted> {
         let events = self.heard.0.take();
-        let wanted = events
+        events
             .into_iter()
             .filter_map(|event| self.wanted(event))
-            .collect();
-        self.draw();
-        wanted
+            .collect()
     }
 
     fn wanted(&mut self, event: Event) -> Option<Wanted> {
@@ -349,7 +411,11 @@ impl Emulator {
                 };
                 Some(Wanted::Answer(answer(colour).into_bytes()))
             }
-            Event::ClipboardStore(_, text) => Some(Wanted::Copy(text)),
+            // An empty one would clear my clipboard, and the primary selection of X11 is not the clipboard.
+            Event::ClipboardStore(ClipboardType::Clipboard, text) if !text.is_empty() => {
+                Some(Wanted::Copy(text))
+            }
+            Event::ClipboardStore(..) => None,
             Event::Title(title) => {
                 self.title = Some(title);
                 None
@@ -372,7 +438,11 @@ impl Emulator {
 
     /// Draws the rows that changed since the last time.
     fn draw(&mut self) {
-        let rows = self.size.screen_lines();
+        #[cfg(test)]
+        {
+            self.draws += 1;
+        }
+        let rows = usize::from(self.size.rows());
         let changed: Vec<usize> = match self.term.damage() {
             TermDamage::Partial(lines) if self.rows.len() == rows => {
                 lines.map(|line| line.line).collect()

@@ -385,7 +385,7 @@ Each session is a terminal, and HQ is one more tmux client of it: see [a termina
 A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject of the feature `sessions`, from when it was in front for a moment until it is closed.
 
 - **Passing through the list attaches to nothing.**
-  *Assumed*: a session is attached to once it was in front for a quarter of a second, `ATTACH_AFTER`.
+  *Assumed*: a session is attached to once it was in front for a quarter of a second, `attach_after` of its configuration.
   tmux runs the hooks of my configuration for each attach, so there are as few as can be.
 - **A tab that is not in front stays attached**, so it is there at once when I come back.
   Closing the tab lets go of its session.
@@ -404,6 +404,7 @@ A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject
 - **tmux's status line is shown in the tab** for now, as my configuration of tmux has it.
 - **HQ keeps no history of a terminal.**
   tmux has it, and the wheel goes to tmux, which scrolls when its `mouse` option is on.
+  With it off, the wheel sends the arrow keys, as other terminals do for a program that has the whole screen.
 - **With tmux's mouse on, a drag selects in tmux**, and what tmux copies is put on the clipboard.
   A drag with `⇧` selects in HQ, and `⌘C` copies that.
   With it off, a drag selects in HQ.
@@ -1032,7 +1033,7 @@ The app holds it as features, each a crate of its own that has its state and the
 |---|---|---|
 | **The inbox** | `komrade_hq_inbox` | The rows of review as the [cards](#cards) of the list under their [headings](#headings), in the order of what needs me and of their last activity, the selection of a card or a heading, what is collapsed, the search, `Workspaces` and `Inbox`, and the filters of Display options with what they leave out. |
 | **The change** | `komrade_hq_change` | What the open workspace changes: its files as the tree at the side, the file I am at, and the diff of that file or of every file, in one column or two. |
-| **The terminal** | `komrade_hq_terminal` | The grid of each session that is in sight, from a terminal emulator, and what is typed into it. |
+| **The terminal** | `komrade_hq_terminal` | The grid of each session that I looked at, from a terminal emulator, for as long as its tab is open, and what is typed into it. |
 | **Starting work** | `komrade_hq_start` | The [dialog](#starting-a-workspace-and-a-session): its fields, what the smart input understood, and what will be made. |
 | **The Walkie Talkie** | `komrade_hq_mail` | The safehouses I am in, what waits for me, and what I answer. Also the Walkie Talkie of a workspace. |
 | **The board** | `komrade_hq_board` | The board of one factory, its gates, and who works it. Also the tasks of a workspace. |
@@ -1078,7 +1079,7 @@ The app holds one aggregate, and it is all in memory.
 | **Root** | `Hq`, in `komrade_hq`: the state of one window. It is the shell and every feature side by side: `Shell`, `InboxState`, `ChangeState` and the state of each other feature, each of its own crate. |
 | **Identifier** | The window. There is one. |
 | **Entities** | None. |
-| **Value objects** | In the shell: the screen in front, where the keys are, the state of the connection, and later the tabs and the panes of each workspace, the panels that are shown, focus mode, the state of the palette, the [undo history](#undo-and-redo). In the inbox: the selection, what is collapsed, the search, `Workspaces` or `Inbox`, the window of time, whether only items with a pull request are shown, and what the inbox last sent, as the wire types hold it. In the change: the row it shows, what each row changes, the file I am at and how I want a diff laid out. In the terminal: the grid of each session in sight. In the dialog: its fields and what the input was read as. In each place: what it shows, and what is selected in it. |
+| **Value objects** | In the shell: the screen in front, where the keys are, the state of the connection, and later the tabs and the panes of each workspace, the panels that are shown, focus mode, the state of the palette, the [undo history](#undo-and-redo). In the inbox: the selection, what is collapsed, the search, `Workspaces` or `Inbox`, the window of time, whether only items with a pull request are shown, and what the inbox last sent, as the wire types hold it. In the change: the row it shows, what each row changes, the file I am at and how I want a diff laid out. In the terminal: the grid of each session whose tab I looked at. In the dialog: its fields and what the input was read as. In each place: what it shows, and what is selected in it. |
 | **Store** | None. It is live state, and a window that opens again starts from what the stream brings. |
 
 Three small things outlive the window, and each is a root of its own:

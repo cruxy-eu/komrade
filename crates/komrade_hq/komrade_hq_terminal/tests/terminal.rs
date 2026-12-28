@@ -5,10 +5,10 @@ use std::sync::Arc;
 use komrade_hq_shell::Timestamp;
 use komrade_hq_terminal::fixtures::Fixture;
 use komrade_hq_terminal::{
-    ATTACH_AFTER, AttachId, Attention, COMMANDS, CursorShape, End, Half, Key, KeyPress, KeysAt,
-    Modifiers, MouseButton, MouseDid, MouseInput, Palette, Place, Pointed, Rgb, Screen,
-    ShownTerminal, Size, SizeWeight, Stand, StreamSaid, TerminalCommand, TerminalEvent,
-    TerminalInput, TerminalState, TerminalView, UnderlineShape, Width,
+    AttachId, Attention, COMMANDS, CursorShape, End, Half, Key, KeyPress, KeysAt, Modifiers,
+    MouseButton, MouseDid, MouseInput, Palette, Place, Pointed, Rgb, Screen, ShownTerminal, Size,
+    SizeWeight, Stand, StreamSaid, TerminalCommand, TerminalConfig, TerminalEvent, TerminalInput,
+    TerminalState, TerminalView, UnderlineShape, Width,
 };
 use komrade_kernel::SessionId;
 
@@ -20,6 +20,11 @@ fn size(columns: u16, rows: u16) -> Size {
 fn at(milliseconds: u64) -> Timestamp {
     let start: Timestamp = "2026-01-01T09:00:00Z".parse().unwrap();
     start + std::time::Duration::from_millis(milliseconds)
+}
+
+/// How long a session is in front before it is attached to.
+fn attach_after() -> std::time::Duration {
+    TerminalConfig::default().attach_after
 }
 
 const SHIFT: Modifiers = Modifiers {
@@ -114,7 +119,7 @@ fn show(session: &str) -> TerminalInput {
 
 /// The session in front was there for long enough.
 fn rest(state: &mut TerminalState) -> Vec<TerminalEvent> {
-    state.handle(TerminalInput::Woke, at(0) + ATTACH_AFTER)
+    state.handle(TerminalInput::Woke, at(0) + attach_after())
 }
 
 fn shown(state: &TerminalState) -> &ShownTerminal {
@@ -172,7 +177,7 @@ fn what_a_session_writes_is_on_the_screen_and_what_i_type_is_written_to_it() {
 #[test]
 fn a_session_is_attached_to_once_it_rested_in_front_and_there_is_room_for_it() {
     let mut state = TerminalState::new();
-    let rested = at(0) + ATTACH_AFTER;
+    let rested = at(0) + attach_after();
     let shows = state.handle(show("claude"), at(0));
     assert_eq!(shows, [TerminalEvent::WakeAt(rested)]);
     assert_eq!(shown(&state).stand, Stand::Connecting);
@@ -200,8 +205,9 @@ fn passing_a_session_attaches_to_nothing() {
     state.handle(show("shell"), at(100));
 
     // The moment of the one that I passed.
-    assert_eq!(rest(&mut state), []);
-    let events = state.handle(TerminalInput::Woke, at(100) + ATTACH_AFTER);
+    let shell_rested = at(100) + attach_after();
+    assert_eq!(rest(&mut state), [TerminalEvent::WakeAt(shell_rested)]);
+    let events = state.handle(TerminalInput::Woke, shell_rested);
     assert!(matches!(
         &events[..],
         [TerminalEvent::Attach { session, .. }] if *session == SessionId::from("shell")
@@ -262,7 +268,7 @@ fn a_session_that_is_not_shown_stays_attached_and_gives_way_on_its_size() {
     assert_eq!(
         leaves,
         [
-            TerminalEvent::WakeAt(at(0) + ATTACH_AFTER),
+            TerminalEvent::WakeAt(at(0) + attach_after()),
             resized(20, 5, SizeWeight::GivesWay)
         ]
     );
@@ -660,4 +666,248 @@ fn every_fixture_is_live_and_fills_its_screen() {
         let status = shown(&state).screen.rows[29].text();
         assert!(status.starts_with("[gadgets/live-stream/"), "{status}");
     }
+}
+
+#[test]
+fn a_timer_that_is_early_is_set_again() {
+    let mut state = TerminalState::new();
+    state.handle(TerminalInput::Resized(size(20, 5)), at(0));
+    state.handle(show("claude"), at(0));
+    let rested = at(0) + attach_after();
+    let early = state.handle(TerminalInput::Woke, at(249));
+    assert_eq!(early, [TerminalEvent::WakeAt(rested)]);
+    let attach = attached(&rest(&mut state));
+
+    let mut window = Window { state, attach };
+    window.hear(StreamSaid::Opened);
+    window.reads("\x1b[?2026hone");
+    let early = window.state.handle(TerminalInput::Woke, at(100));
+    assert_eq!(early, [TerminalEvent::WakeAt(at(150))]);
+    assert_eq!(window.state.handle(TerminalInput::Woke, at(150)), []);
+    assert_eq!(window.text()[0], "one");
+}
+
+#[test]
+fn a_clock_that_is_set_back_makes_nothing_wait_longer() {
+    const HOUR: u64 = 3_600_000;
+    let mut state = TerminalState::new();
+    state.handle(TerminalInput::Resized(size(20, 5)), at(HOUR));
+    state.handle(show("claude"), at(HOUR));
+    let again = state.handle(TerminalInput::Woke, at(0));
+    let rested = at(0) + attach_after();
+    assert_eq!(again, [TerminalEvent::WakeAt(rested)]);
+    let attach = attached(&rest(&mut state));
+
+    let mut window = Window { state, attach };
+    window.hear(StreamSaid::Opened);
+    let said = StreamSaid::Bytes(b"\x1b[?2026hone".to_vec());
+    let bytes = TerminalInput::Stream { attach, said };
+    window.state.handle(bytes, at(HOUR));
+    let again = window.state.handle(TerminalInput::Woke, at(0));
+    assert_eq!(again, [TerminalEvent::WakeAt(at(150))]);
+    window.state.handle(TerminalInput::Woke, at(150));
+    assert_eq!(window.text()[0], "one");
+}
+
+#[test]
+fn a_selection_goes_when_a_row_of_it_says_something_else() {
+    let mut window = Window::live();
+    window.reads("one two\r\nthree\r\nfour");
+    let select = |window: &mut Window| {
+        window.mouse(PRESSED, (0, 4));
+        window.mouse(MouseDid::Moved, (1, 3));
+        window.mouse(RELEASED, (1, 3));
+    };
+
+    // Another row, and the same text in another colour.
+    select(&mut window);
+    window.reads("\x1b[3;1HFOUR\x1b[2;1H\x1b[31mthree\x1b[m");
+    assert_eq!(window.copied(), copied("two\nthr"));
+
+    window.reads("\x1b[2;1Hthose");
+    assert_eq!(window.screen().selected, None);
+    assert_eq!(window.copied(), []);
+}
+
+#[test]
+fn a_selection_moves_along_with_its_rows() {
+    let mut window = Window::live();
+    window.reads("one\r\ntwo\r\nthree\r\nfour\r\nfive");
+    window.mouse(PRESSED, (1, 0));
+    window.mouse(MouseDid::Moved, (2, 5));
+    window.mouse(RELEASED, (2, 5));
+
+    window.reads("\r\nsix");
+    assert_eq!(window.screen().selected_in(0), Some(0..20));
+    assert_eq!(window.copied(), copied("two\nthree"));
+    // Its first row leaves the screen.
+    window.reads("\r\nseven");
+    assert_eq!(window.copied(), []);
+}
+
+#[test]
+fn a_selection_stays_through_a_resize_only_when_its_rows_do() {
+    let mut window = Window::live();
+    window.reads("one\r\ntwo");
+    let select = |window: &mut Window| {
+        window.mouse(PRESSED, (0, 0));
+        window.mouse(MouseDid::Moved, (1, 3));
+        window.mouse(RELEASED, (1, 3));
+    };
+
+    select(&mut window);
+    window.take(TerminalInput::Resized(size(20, 8)));
+    assert_eq!(window.copied(), copied("one\ntwo"));
+    window.take(TerminalInput::Resized(size(20, 1)));
+    assert_eq!(window.screen().selected, None);
+    assert_eq!(window.copied(), []);
+
+    window.take(TerminalInput::Resized(size(20, 5)));
+    window.reads("\x1b[2J\x1b[Hone\r\ntwo");
+    select(&mut window);
+    window.take(TerminalInput::Resized(size(10, 5)));
+    assert_eq!(window.copied(), []);
+}
+
+#[test]
+fn half_a_wide_character_is_selected_whole() {
+    let mut window = Window::live();
+    window.reads("a漢字b");
+    // From the second half of the first one to the first half of the second one.
+    window.mouse(PRESSED, (0, 2));
+    window.mouse(MouseDid::Moved, (0, 4));
+    window.mouse(RELEASED, (0, 4));
+    assert_eq!(window.screen().selected_in(0), Some(1..5));
+    assert_eq!(window.copied(), copied("漢字"));
+
+    window.mouse(PRESSED, (0, 1));
+    window.mouse(MouseDid::Moved, (0, 2));
+    window.mouse(RELEASED, (0, 2));
+    assert_eq!(window.screen().selected_in(0), Some(1..3));
+    assert_eq!(window.copied(), copied("漢"));
+}
+
+#[test]
+fn a_row_is_copied_alone_when_a_wide_character_did_not_fit_at_its_end() {
+    let mut window = Window::live();
+    let first = "a".repeat(19);
+    window.reads(&format!("{first}漢"));
+    assert_eq!(window.text()[..2], [first.clone(), "漢".to_owned()]);
+
+    window.mouse(PRESSED, (0, 0));
+    window.mouse(MouseDid::Moved, (0, 99));
+    window.mouse(RELEASED, (0, 99));
+    assert_eq!(window.screen().selected_in(0), Some(0..20));
+    assert_eq!(window.copied(), copied(&first));
+
+    // The blank there alone is no text, and both rows are one line.
+    window.mouse(PRESSED, (0, 19));
+    window.mouse(MouseDid::Moved, (0, 99));
+    window.mouse(RELEASED, (0, 99));
+    assert_eq!(window.copied(), []);
+    window.take(TerminalInput::Command(TerminalCommand::SelectAll));
+    assert_eq!(window.copied(), copied(&format!("{first}漢")));
+}
+
+#[test]
+fn a_stream_that_opened_again_has_none_of_the_modes_of_before() {
+    let mut window = Window::live();
+    window.reads("one\x1b[?1h\x1b[?2004h\x1b[?1000h\x1b[?1006h");
+    let up = || key("up", Modifiers::default(), None);
+    assert_eq!(window.take(up()), window.wrote("\x1bOA"));
+
+    let reason = "the daemon went away".to_owned();
+    window.hear(StreamSaid::Lost { reason });
+    window.hear(StreamSaid::Opened);
+    assert_eq!(window.text()[0], "one");
+    assert_eq!(window.take(up()), window.wrote("\x1b[A"));
+    let text = "a".to_owned();
+    assert_eq!(
+        window.take(TerminalInput::Paste { text }),
+        window.wrote("a")
+    );
+    assert_eq!(window.mouse(PRESSED, (0, 0)), []);
+}
+
+#[test]
+fn a_program_hears_of_each_button_that_is_let_go() {
+    let mut window = Window::live();
+    window.reads("\x1b[?1002h\x1b[?1006h");
+    let right = MouseButton::Right;
+    let right_pressed = MouseDid::Pressed {
+        button: right,
+        clicks: 1,
+    };
+    let right_released = MouseDid::Released { button: right };
+
+    window.mouse(PRESSED, (0, 0));
+    assert_eq!(
+        window.mouse(right_pressed, (0, 0)),
+        window.wrote("\x1b[<2;1;1M")
+    );
+    assert_eq!(window.mouse(RELEASED, (0, 0)), window.wrote("\x1b[<0;1;1m"));
+    assert_eq!(
+        window.mouse(MouseDid::Moved, (0, 1)),
+        window.wrote("\x1b[<34;2;1M")
+    );
+    assert_eq!(
+        window.mouse(right_released, (0, 1)),
+        window.wrote("\x1b[<2;2;1m")
+    );
+    assert_eq!(window.mouse(MouseDid::Moved, (0, 2)), []);
+
+    window.mouse(PRESSED, (0, 0));
+    window.mouse(right_pressed, (0, 0));
+    let leaves = window.take(show("shell"));
+    let released = [window.wrote("\x1b[<0;1;1m"), window.wrote("\x1b[<2;1;1m")];
+    assert_eq!(leaves[..2], released.concat());
+}
+
+#[test]
+fn only_text_for_the_clipboard_itself_is_put_there() {
+    let mut window = Window::live();
+    assert_eq!(window.reads("\x1b]52;c;aGVsbG8=\x07"), copied("hello"));
+    for elsewhere in ["p", "s"] {
+        assert_eq!(
+            window.reads(&format!("\x1b]52;{elsewhere};aGVsbG8=\x07")),
+            []
+        );
+    }
+    assert_eq!(window.reads("\x1b]52;c;\x07"), []);
+}
+
+#[test]
+fn what_a_session_last_wrote_is_shown_when_its_stream_stops_in_an_update() {
+    let reason = "the daemon went away".to_owned();
+    for stops in [
+        StreamSaid::Ended(End::SessionEnded),
+        StreamSaid::Lost { reason },
+    ] {
+        let mut window = Window::live();
+        // The question in it has no one left to answer.
+        window.reads("\x1b[?2026hbye\x1b[6n");
+        assert_eq!(window.text()[0], "");
+        assert_eq!(window.hear(stops), []);
+        assert_eq!(window.text()[0], "bye");
+        assert_eq!(window.state.handle(TerminalInput::Woke, at(150)), []);
+    }
+}
+
+#[test]
+fn a_wheel_says_nothing_of_shift() {
+    let mut window = Window::live();
+    window.reads("\x1b[?1000h\x1b[?1006h");
+    let up = MouseDid::Scrolled { rows: 1 };
+    let held = Modifiers {
+        control: true,
+        ..SHIFT
+    };
+    assert_eq!(
+        window.mouse_with(up, (0, 0), SHIFT),
+        window.wrote("\x1b[<64;1;1M")
+    );
+    assert_eq!(
+        window.mouse_with(up, (0, 0), held),
+        window.wrote("\x1b[<80;1;1M")
+    );
 }

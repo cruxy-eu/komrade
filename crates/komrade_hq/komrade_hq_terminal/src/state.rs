@@ -8,15 +8,11 @@ use komrade_kernel::SessionId;
 
 use crate::colour::Palette;
 use crate::emulator::{Emulator, SelectBy, Wanted};
-use crate::keys::{self, KeyPress, Modifiers, OPTION_KEY};
-use crate::modes::MouseReports;
+use crate::keys::{self, KeyPress, Modifiers, OptionKey};
+use crate::modes::{Modes, MouseReports};
 use crate::mouse::{self, Half, MouseButton, MouseDid, MouseInput, Pointed, Reported};
 use crate::size::{Size, SizeWeight};
 use crate::view::{End, Place, ShownTerminal, Stand, TerminalView};
-
-/// How long a session is in front before the window attaches to it, so that passing through the list attaches to
-/// nothing on the way: tmux runs the hooks of its configuration for each attach.
-pub const ATTACH_AFTER: Duration = Duration::from_millis(250);
 
 /// What names one attach to a session, so that what a stream says after I left it is not taken for the next one's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -135,9 +131,25 @@ pub enum TerminalEvent {
 }
 
 /// How the terminals of a window are set up.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalConfig {
     pub palette: Palette,
+    /// How long a session is in front before the window attaches to it, a quarter of a second by default, so that
+    /// passing through the list attaches to nothing on the way: tmux runs the hooks of its configuration for each
+    /// attach.
+    pub attach_after: Duration,
+    /// *Assumed*: it types the character of the keyboard by default.
+    pub option_key: OptionKey,
+}
+
+impl Default for TerminalConfig {
+    fn default() -> Self {
+        Self {
+            palette: Palette::default(),
+            attach_after: Duration::from_millis(250),
+            option_key: OptionKey::default(),
+        }
+    }
 }
 
 /// The terminal of one session, for as long as the window knows it.
@@ -172,6 +184,15 @@ impl Terminal {
     /// The attach that takes what I type.
     fn live(&self) -> Option<AttachId> {
         self.attach.filter(|_| self.stand == Stand::Live)
+    }
+
+    /// What its program asked for. That of a stream that opened again asked for nothing yet, whatever is still on the
+    /// screen.
+    fn modes(&self) -> Modes {
+        match self.starts_anew {
+            true => Modes::default(),
+            false => self.emulator.modes(),
+        }
     }
 
     fn write(&self, bytes: Vec<u8>) -> Vec<TerminalEvent> {
@@ -212,20 +233,31 @@ impl Terminal {
             StreamSaid::Ended(end) => {
                 self.stand = Stand::Ended(end);
                 self.attach = None;
-                self.held = None;
-                Vec::new()
+                self.stop_holding(now)
             }
             StreamSaid::Lost { reason } => {
                 self.stand = Stand::Lost { reason };
-                self.held = None;
-                Vec::new()
+                self.stop_holding(now)
             }
         }
     }
 
     /// Shows an update that was held back for as long as it may be.
     fn wake(&mut self, now: Timestamp) -> Vec<TerminalEvent> {
-        if self.held.is_none_or(|(_, until)| now < until) {
+        let (Some((number, until)), Some(update)) = (self.held, self.emulator.held()) else {
+            return Vec::new();
+        };
+        if now < until {
+            // The clock may have been set back, and an update waits no longer for that.
+            self.held = Some((number, until.min(now + update.at_most)));
+            return Vec::new();
+        }
+        self.stop_holding(now)
+    }
+
+    /// Shows what is held back of an update, whose end may never come.
+    fn stop_holding(&mut self, now: Timestamp) -> Vec<TerminalEvent> {
+        if self.emulator.held().is_none() {
             return Vec::new();
         }
         let wanted = self.emulator.stop_waiting();
@@ -253,13 +285,13 @@ impl Terminal {
     }
 }
 
-/// Who has the mouse while a button is down.
+/// Who has a button from when it goes down until it is let go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Pressed {
-    /// The program hears of it until this button is let go.
-    Program(MouseButton),
-    /// I am selecting.
-    Selecting,
+enum Presser {
+    /// The program, which hears of it.
+    Program,
+    /// I do, and I am selecting.
+    Me,
 }
 
 /// What one window holds of the terminals of its sessions.
@@ -277,7 +309,8 @@ pub struct TerminalState {
     room: Option<Size>,
     attention: Attention,
     keys: KeysAt,
-    pressed: Option<Pressed>,
+    /// The buttons that are down, each with who has it.
+    pressed: BTreeMap<MouseButton, Presser>,
     /// Where the program was last told that the mouse is.
     told_mouse: Option<Place>,
     view: TerminalView,
@@ -305,7 +338,7 @@ impl TerminalState {
             room: None,
             attention: Attention::default(),
             keys: KeysAt::default(),
-            pressed: None,
+            pressed: BTreeMap::new(),
             told_mouse: None,
             view: TerminalView::default(),
         }
@@ -317,6 +350,7 @@ impl TerminalState {
     }
 
     pub fn handle(&mut self, input: TerminalInput, now: Timestamp) -> Vec<TerminalEvent> {
+        let woke = input == TerminalInput::Woke;
         let mut events = match input {
             TerminalInput::Show { session } => self.show(session, now),
             TerminalInput::Forget { session } => self.forget(&session),
@@ -338,16 +372,33 @@ impl TerminalState {
             TerminalInput::Paste { text } => self.paste(&text),
             TerminalInput::Mouse(mouse) => self.mouse(mouse),
             TerminalInput::Command(command) => self.run(command, now),
-            TerminalInput::Woke => self
-                .terminals
-                .values_mut()
-                .flat_map(|terminal| terminal.wake(now))
-                .collect(),
+            TerminalInput::Woke => self.wake(now),
         };
         events.extend(self.settle());
         events.extend(self.attach_when_due(now));
+        if woke {
+            events.extend(self.wake_again(now));
+        }
         self.view = self.look_again();
         events
+    }
+
+    fn wake(&mut self, now: Timestamp) -> Vec<TerminalEvent> {
+        // The clock may have been set back, and a session waits no longer for that.
+        let at_most = now + self.config.attach_after;
+        self.attach_at = self.attach_at.map(|at| at.min(at_most));
+        let terminals = self.terminals.values_mut();
+        terminals.flat_map(|terminal| terminal.wake(now)).collect()
+    }
+
+    /// The next moment that something waits for. The timer that just went may have been the one for it, and early.
+    fn wake_again(&self, now: Timestamp) -> Option<TerminalEvent> {
+        let held = self.terminals.values().filter_map(|terminal| terminal.held);
+        held.map(|(_, until)| until)
+            .chain(self.attach_at)
+            .filter(|at| *at > now)
+            .min()
+            .map(TerminalEvent::WakeAt)
     }
 
     fn in_front(&self) -> Option<&Terminal> {
@@ -408,7 +459,7 @@ impl TerminalState {
             let size = self.room.unwrap_or(Size::UNTIL_TOLD);
             let terminal = Terminal::new(size, self.config.palette.clone());
             self.terminals.insert(session, terminal);
-            let at = now + ATTACH_AFTER;
+            let at = now + self.config.attach_after;
             self.attach_at = Some(at);
             events.push(TerminalEvent::WakeAt(at));
         }
@@ -417,16 +468,21 @@ impl TerminalState {
 
     /// Ends what the mouse does in the terminal in front. Its program stays attached, and would wait for the end.
     fn let_go_of_the_mouse(&mut self) -> Vec<TerminalEvent> {
-        let events = match (self.pressed.take(), self.told_mouse) {
-            (Some(Pressed::Program(button)), Some(place)) => {
-                let at = Pointed {
-                    place,
-                    half: Half::Left,
-                };
-                self.report(Reported::Released(button), at, Modifiers::default())
-            }
-            _ => Vec::new(),
+        let pressed = std::mem::take(&mut self.pressed);
+        let Some(place) = self.told_mouse else {
+            return Vec::new();
         };
+        let at = Pointed {
+            place,
+            half: Half::Left,
+        };
+        let events = pressed
+            .into_iter()
+            .filter(|(_, by)| *by == Presser::Program)
+            .flat_map(|(button, _)| {
+                self.report(Reported::Released(button), at, Modifiers::default())
+            })
+            .collect();
         self.told_mouse = None;
         events
     }
@@ -476,7 +532,7 @@ impl TerminalState {
         if self.shown.as_ref() == Some(session) {
             self.shown = None;
             self.attach_at = None;
-            self.pressed = None;
+            self.pressed.clear();
             self.told_mouse = None;
         }
         let attach = self
@@ -502,14 +558,14 @@ impl TerminalState {
         let Some(terminal) = self.in_front() else {
             return Vec::new();
         };
-        let bytes = keys::bytes(press, terminal.emulator.modes(), OPTION_KEY);
+        let bytes = keys::bytes(press, terminal.modes(), self.config.option_key);
         self.type_bytes(bytes)
     }
 
     fn paste(&mut self, text: &str) -> Vec<TerminalEvent> {
         match self.in_front() {
             Some(terminal) if !text.is_empty() => {
-                let bytes = keys::pasted(text, terminal.emulator.modes());
+                let bytes = keys::pasted(text, terminal.modes());
                 self.type_bytes(bytes)
             }
             _ => Vec::new(),
@@ -534,20 +590,18 @@ impl TerminalState {
     /// Whoever has it when a button goes down has it until that button is let go.
     fn mouse(&mut self, mouse: MouseInput) -> Vec<TerminalEvent> {
         let MouseInput { did, at, modifiers } = mouse;
-        let pressed = self.pressed;
+        let i_select = self.pressed.values().any(|by| *by == Presser::Me);
+        // The one that a move is reported with, when several are down.
+        let first = self.pressed.keys().next().copied();
         let Some(terminal) = self.in_front_mut() else {
             return Vec::new();
         };
-        let reports = terminal
-            .emulator
-            .modes()
-            .mouse
-            .filter(|_| terminal.live().is_some());
+        let reports = terminal.modes().mouse.filter(|_| terminal.live().is_some());
         let is_the_programs = reports.is_some() && !modifiers.shift;
         match did {
             MouseDid::Pressed { button, .. } if is_the_programs => {
                 terminal.emulator.select_nothing();
-                self.pressed = Some(Pressed::Program(button));
+                self.pressed.insert(button, Presser::Program);
                 self.report(Reported::Pressed(button), at, modifiers)
             }
             MouseDid::Pressed {
@@ -560,27 +614,20 @@ impl TerminalState {
                 } else {
                     terminal.emulator.select(by_clicks(clicks), at);
                 }
-                self.pressed = Some(Pressed::Selecting);
+                self.pressed.insert(MouseButton::Left, Presser::Me);
                 Vec::new()
             }
             MouseDid::Pressed { .. } => Vec::new(),
-            MouseDid::Released { button } => match pressed {
-                Some(Pressed::Program(held)) if held == button => {
-                    self.pressed = None;
-                    self.report(Reported::Released(button), at, modifiers)
-                }
-                Some(Pressed::Selecting) if button == MouseButton::Left => {
-                    self.pressed = None;
-                    Vec::new()
-                }
-                _ => Vec::new(),
+            MouseDid::Released { button } => match self.pressed.remove(&button) {
+                Some(Presser::Program) => self.report(Reported::Released(button), at, modifiers),
+                Some(Presser::Me) | None => Vec::new(),
             },
-            MouseDid::Moved => match pressed {
-                Some(Pressed::Selecting) => {
-                    terminal.emulator.select_to(at);
-                    Vec::new()
-                }
-                Some(Pressed::Program(button)) if reports >= Some(MouseReports::Drags) => {
+            MouseDid::Moved if i_select => {
+                terminal.emulator.select_to(at);
+                Vec::new()
+            }
+            MouseDid::Moved => match first {
+                Some(button) if reports >= Some(MouseReports::Drags) => {
                     self.report_move(Some(button), at, modifiers)
                 }
                 None if is_the_programs && reports == Some(MouseReports::Moves) => {
@@ -613,7 +660,7 @@ impl TerminalState {
             return Vec::new();
         };
         let place = terminal.emulator.nearest(at.place);
-        let modes = terminal.emulator.modes();
+        let modes = terminal.modes();
         // The program may have stopped asking for the mouse while a button was down.
         let bytes = match modes.mouse {
             Some(_) => mouse::report(what, place, held, modes),
@@ -624,12 +671,17 @@ impl TerminalState {
         events
     }
 
-    /// A wheel is the program's, also while I hold shift: nothing is kept here to scroll through.
+    /// A wheel is the program's, also while I hold shift: nothing is kept here to scroll through. It does not hear of
+    /// the shift, because tmux scrolls for a wheel alone: with shift it is another key, which has no binding.
     fn scroll(&mut self, rows: i32, at: Pointed, held: Modifiers) -> Vec<TerminalEvent> {
+        let held = Modifiers {
+            shift: false,
+            ..held
+        };
         let Some(terminal) = self.in_front() else {
             return Vec::new();
         };
-        let modes = terminal.emulator.modes();
+        let modes = terminal.modes();
         let screen = u32::from(terminal.emulator.size().rows());
         let times = rows.unsigned_abs().min(screen) as usize;
         let up = rows > 0;
@@ -648,7 +700,7 @@ impl TerminalState {
                 modifiers: Modifiers::default(),
                 text: None,
             };
-            keys::bytes(&arrow, modes, OPTION_KEY)
+            keys::bytes(&arrow, modes, self.config.option_key)
         } else {
             Vec::new()
         };
@@ -687,14 +739,16 @@ impl TerminalState {
         let (Some(session), Some(terminal)) = (&self.shown, self.in_front()) else {
             return TerminalView::Nothing;
         };
-        let keys_are_here = self.keys == KeysAt::Terminal
-            && self.attention == Attention::InFront
-            && terminal.live().is_some();
+        // A key goes nowhere while the window is behind, or the terminal is not live.
+        let keys = match self.attention {
+            Attention::InFront if terminal.live().is_some() => self.keys,
+            Attention::InFront | Attention::Behind => KeysAt::Elsewhere,
+        };
         TerminalView::Terminal(ShownTerminal {
             session: session.clone(),
             stand: terminal.stand.clone(),
             title: terminal.emulator.title().map(str::to_owned),
-            screen: terminal.emulator.screen(keys_are_here),
+            screen: terminal.emulator.screen(keys),
         })
     }
 }
@@ -705,5 +759,29 @@ fn by_clicks(clicks: usize) -> SelectBy {
         0 | 1 => SelectBy::Character,
         2 => SelectBy::Word,
         _ => SelectBy::Row,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_burst_is_drawn_once_however_long_it_is() {
+        let now = "2026-01-01T09:00:00Z".parse().unwrap();
+        let mut state = crate::fixtures::Fixture::Shell.state(Size::new(80, 24).unwrap(), now);
+        let draws = |state: &TerminalState| state.in_front().unwrap().emulator.draws;
+        let attach = state.in_front().unwrap().attach.unwrap();
+        let before = draws(&state);
+
+        let lines: String = (0..10_000).map(|line| format!("{line}\r\n")).collect();
+        let said = StreamSaid::Bytes(lines.into_bytes());
+        state.handle(TerminalInput::Stream { attach, said }, now);
+        assert_eq!(draws(&state), before + 1);
+
+        // What writes nothing draws nothing.
+        state.handle(TerminalInput::Keys(KeysAt::Elsewhere), now);
+        state.handle(TerminalInput::Woke, now);
+        assert_eq!(draws(&state), before + 1);
     }
 }

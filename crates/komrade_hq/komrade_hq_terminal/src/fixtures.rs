@@ -4,7 +4,9 @@ use komrade_hq_shell::Timestamp;
 use komrade_kernel::SessionId;
 
 use crate::size::Size;
-use crate::state::{ATTACH_AFTER, KeysAt, StreamSaid, TerminalEvent, TerminalInput, TerminalState};
+use crate::state::{
+    KeysAt, StreamSaid, TerminalConfig, TerminalEvent, TerminalInput, TerminalState,
+};
 
 /// A session that is made up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,12 +68,14 @@ impl Fixture {
 
     /// A window that shows the session in a terminal of `size`, with the keys in it.
     pub fn state(self, size: Size, now: Timestamp) -> TerminalState {
-        let mut state = TerminalState::new();
+        let config = TerminalConfig::default();
+        let rested = now + config.attach_after;
+        let mut state = TerminalState::with_config(config);
         state.handle(TerminalInput::Resized(size), now);
         state.handle(TerminalInput::Keys(KeysAt::Terminal), now);
         let session = Some(self.session());
         state.handle(TerminalInput::Show { session }, now);
-        let events = state.handle(TerminalInput::Woke, now + ATTACH_AFTER);
+        let events = state.handle(TerminalInput::Woke, rested);
         for event in events {
             if let TerminalEvent::Attach { attach, .. } = event {
                 for said in [StreamSaid::Opened, StreamSaid::Bytes(self.bytes(size))] {

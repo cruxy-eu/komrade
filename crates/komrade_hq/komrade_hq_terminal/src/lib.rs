@@ -9,11 +9,11 @@
 //! | Type | Is |
 //! |---|---|
 //! | [`TerminalState`] | The state: [`TerminalState::handle`] takes a [`TerminalInput`] and returns [`TerminalEvent`]s. |
-//! | [`AttachId`], [`StreamSaid`], [`ATTACH_AFTER`] | One attach to a session, what its stream says, and how long a session is in front before it is attached to. |
-//! | [`TerminalConfig`], [`Palette`], [`Rgb`] | The colours that a program means by a number, and that it is told when it asks. |
+//! | [`AttachId`], [`StreamSaid`] | One attach to a session, and what its stream says. |
+//! | [`TerminalConfig`], [`OptionKey`] | How long a session is in front before it is attached to, what the option key does, and the colours. |
+//! | [`Palette`], [`Rgb`] | The colours that a program means by a number, and that it is told when it asks. |
 //! | [`Size`], [`SizeWeight`] | How many cells there are, and whether the session gets that size: it does while it is shown and the window is in front. |
 //! | [`KeyPress`], [`Key`], [`Modifiers`] | A key that I pressed. |
-//! | [`OPTION_KEY`], [`OptionKey`] | What the option key does, in one place. |
 //! | [`MouseInput`], [`MouseDid`], [`Pointed`] | What the mouse did, and where. |
 //! | [`TerminalCommand`], [`COMMANDS`] | What I do that is no key for the session, with its names and its keys. |
 //! | [`TerminalView`], [`ShownTerminal`], [`Stand`], [`End`] | What the window shows, and how the stream stands. |
@@ -64,12 +64,12 @@ pub mod words;
 
 pub use colour::{Palette, Rgb};
 pub use commands::COMMANDS;
-pub use keys::{Key, KeyPress, Modifiers, OPTION_KEY, OptionKey};
+pub use keys::{Key, KeyPress, Modifiers, OptionKey};
 pub use mouse::{Half, MouseButton, MouseDid, MouseInput, Pointed};
 pub use size::{Size, SizeError, SizeWeight};
 pub use state::{
-    ATTACH_AFTER, AttachId, Attention, KeysAt, StreamSaid, TerminalCommand, TerminalConfig,
-    TerminalEvent, TerminalInput, TerminalState,
+    AttachId, Attention, KeysAt, StreamSaid, TerminalCommand, TerminalConfig, TerminalEvent,
+    TerminalInput, TerminalState,
 };
 pub use view::{
     Cell, Cursor, CursorShape, End, Place, Row, Screen, Selected, ShownTerminal, Stand, Style,

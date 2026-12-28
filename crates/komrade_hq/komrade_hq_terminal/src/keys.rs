@@ -20,18 +20,16 @@
 
 use crate::modes::Modes;
 
-/// What the option key does with a character. This is the one place that says so.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What the option key does with a character.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum OptionKey {
     /// It types the character that my keyboard has there: `\`, `[` and `|` are behind it on a French and a German one.
     /// `esc` before a key does what Meta does.
+    #[default]
     TypesACharacter,
     /// It is Meta: the character without it, with an `ESC` before it.
     IsMeta,
 }
-
-/// *Assumed*, and not decided by Tom.
-pub const OPTION_KEY: OptionKey = OptionKey::TypesACharacter;
 
 /// A key that I pressed, or that goes on while I hold it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -219,10 +217,16 @@ fn controlled(character: char) -> Option<u8> {
 
 /// The bytes of a paste of `text`.
 ///
-/// No `ESC` of it goes along: one could end the paste early, and have the rest of the text typed as keys.
+/// Of its control characters only tabs and the ends of lines go along. An `ESC` could end the paste early, and have the
+/// rest of the text typed as keys, and a program that marks no paste would take `^C` and `^D` for what I typed.
 pub(crate) fn pasted(text: &str, modes: Modes) -> Vec<u8> {
-    let text = text.replace(['\x1b', '\u{9b}'], "");
-    if modes.bracketed_paste {
+    let text = text.replace(
+        |c: char| c.is_control() && !matches!(c, '\t' | '\r' | '\n'),
+        "",
+    );
+    if text.is_empty() {
+        Vec::new()
+    } else if modes.bracketed_paste {
         format!("\x1b[200~{text}\x1b[201~").into_bytes()
     } else {
         text.replace("\r\n", "\r").replace('\n', "\r").into_bytes()
@@ -251,7 +255,13 @@ mod tests {
     };
 
     fn press(name: &str, modifiers: Modifiers, text: &str) -> String {
-        with(name, modifiers, text, OPTION_KEY, Modes::default())
+        with(
+            name,
+            modifiers,
+            text,
+            OptionKey::default(),
+            Modes::default(),
+        )
     }
 
     fn with(
@@ -335,7 +345,7 @@ mod tests {
             application_cursor: true,
             ..Modes::default()
         };
-        let press = |modifiers| with("up", modifiers, "", OPTION_KEY, application);
+        let press = |modifiers| with("up", modifiers, "", OptionKey::default(), application);
         assert_eq!(press(Modifiers::default()), "\x1bOA");
         assert_eq!(press(SHIFT), "\x1b[1;2A");
     }
@@ -369,5 +379,20 @@ mod tests {
             b"\x1b[200~one\ntwo[201~rm\x1b[201~"
         );
         assert_eq!(pasted("one\r\ntwo\n", Modes::default()), b"one\rtwo\r");
+    }
+
+    #[test]
+    fn a_paste_presses_no_control_key() {
+        let text = "a\x03\x04\tb\x7f\x08\u{9b}\u{85}é\x1a\n";
+        assert_eq!(pasted(text, Modes::default()), "a\tbé\r".as_bytes());
+        let bracketed = Modes {
+            bracketed_paste: true,
+            ..Modes::default()
+        };
+        assert_eq!(
+            pasted(text, bracketed),
+            "\x1b[200~a\tbé\n\x1b[201~".as_bytes()
+        );
+        assert_eq!(pasted("\x03", bracketed), b"");
     }
 }
