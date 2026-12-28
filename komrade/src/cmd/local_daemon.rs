@@ -10,6 +10,7 @@ use komrade_fleet_client::{Directory, FleetClient};
 use komrade_machine::prelude::*;
 use komrade_review_client::{Inbox, Review, ReviewClient};
 use komrade_sessions_client::{SessionList, SessionsClient, Token};
+use komrade_walkie_talkie_client::WalkieTalkieClient;
 use komrade_workspaces_client::{Tree, WorkspacesClient};
 
 use crate::cmd::CmdError;
@@ -68,6 +69,9 @@ impl From<Option<PathBuf>> for SocketArgs {
 /// merged, and removes worktrees, which are as slow as the disk and the network.
 const WORKTREES_TIMEOUT: Duration = Duration::from_hours(1);
 
+/// How long one try to send or to read mail may take. A command makes three, and an agent waits half a minute at most.
+const MAIL_TIMEOUT: Duration = Duration::from_secs(9);
+
 /// How long an open stream may bring nothing, not even the ping that a daemon sends every fifteen seconds, before the
 /// daemon counts as one that hangs.
 const SILENCE_LIMIT: Duration = Duration::from_secs(45);
@@ -78,6 +82,8 @@ pub struct ControlPlane {
     control: ControlClient,
     /// Waits as long as an operation on worktrees takes.
     patient: ControlClient,
+    /// Gives up early, because what it asks can be asked again.
+    impatient: ControlClient,
     socket: PathBuf,
 }
 
@@ -105,10 +111,16 @@ impl ControlPlane {
             ..configuration.clone()
         })
         .or_raise(failed)?;
+        let impatient = ControlClient::new(ControlClientConfiguration {
+            request_timeout: MAIL_TIMEOUT,
+            ..configuration.clone()
+        })
+        .or_raise(failed)?;
         let control = ControlClient::new(configuration).or_raise(failed)?;
         Ok(Self {
             control,
             patient,
+            impatient,
             socket,
         })
     }
@@ -128,6 +140,15 @@ impl ControlPlane {
 
     pub fn review(&self) -> ReviewClient {
         ReviewClient::new(self.control.clone())
+    }
+
+    pub fn walkie_talkie(&self) -> WalkieTalkieClient {
+        WalkieTalkieClient::new(self.impatient.clone())
+    }
+
+    /// Where the daemon listens.
+    pub fn socket(&self) -> &Path {
+        &self.socket
     }
 
     pub fn workspaces(&self) -> WorkspacesClient {

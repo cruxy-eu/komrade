@@ -7,6 +7,7 @@ use std::ffi::OsString;
 
 use komrade_agents::AgentCli;
 use komrade_agents::environment::{SESSION, TOKEN};
+use komrade_control_client::SendError;
 use komrade_machine::prelude::*;
 use komrade_sessions_client::{SessionId, Token};
 
@@ -64,6 +65,14 @@ impl Asks {
     }
 }
 
+/// That a command of an agent did not reach the `daemon`, in words: it may run where the agent CLI lets nothing out.
+pub fn not_reached_by_an_agent(daemon: &ControlPlane) -> CmdError {
+    CmdError::failed(format!(
+        "The daemon could not be reached. In a sandbox the socket {} has to be allowed. Outside of one, no daemon runs.",
+        daemon.socket().display()
+    ))
+}
+
 /// The daemon, asked as `asks`.
 pub async fn as_who_asks(args: SocketArgs, asks: Asks) -> Result<ControlPlane, CmdError> {
     let token = match asks {
@@ -73,7 +82,10 @@ pub async fn as_who_asks(args: SocketArgs, asks: Asks) -> Result<ControlPlane, C
             let daemon = ControlPlane::at(args.clone())?;
             let taken = daemon.sessions().take_session_token(session).await;
             taken
-                .map_err(|error| daemon.unread_answer(&error))?
+                .map_err(|error| match &*error {
+                    SendError::Unreachable => not_reached_by_an_agent(&daemon),
+                    error => daemon.unread_answer(error),
+                })?
                 .map_err(|refused| {
                     CmdError::failed(format!("komrade does not know who asks: {refused}"))
                 })?

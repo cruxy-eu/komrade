@@ -15,11 +15,13 @@ mod list;
 mod lobby;
 mod local_daemon;
 mod machine;
+mod mail;
 mod menubar;
 mod open;
 mod pick;
 mod project;
 mod prune;
+mod radio;
 mod review;
 mod rm;
 #[cfg(test)]
@@ -63,6 +65,10 @@ pub use project::{
     project_rm, project_set,
 };
 pub use prune::{PruneArgs, prune};
+pub use radio::{
+    RadioCheckArgs, RadioListArgs, RadioSendArgs, RadioShowArgs, radio_check, radio_list,
+    radio_send, radio_show,
+};
 pub use rm::{RmArgs, rm};
 pub use session::{
     SessionEndArgs, SessionReadArgs, SessionRenameArgs, session_end, session_read, session_rename,

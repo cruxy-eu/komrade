@@ -20,6 +20,10 @@ use komrade_sessions_api::{
     StartSessionInWorktree, StartSessionWithAgent, TakeAgentStart, TakeAgentStartError,
     TakeSessionToken, TerminalOf, TerminalState, Timestamp, WhoAmI, WorkToLose,
 };
+use komrade_walkie_talkie_api::{
+    Check, CheckError, Checked, ListError, ListSafehouses, ListedSafehouses, MyMail, MyMailChange,
+    Send, SendError, Sent, WalkieTalkie, WalkieTalkieOperation,
+};
 use komrade_workspaces_api::{
     ArchiveWorkspace, Consent, EndWorkspaceError, Ended, Proposals, ProposeWorkspace,
     RemoveWorkspace, RenameWorkspace, RenameWorkspaceError, StartWorkspace, StartWorkspaceError,
@@ -87,6 +91,25 @@ pub struct Scripted {
     pub terminals: Terminals,
     /// What review answers to whoever reads the text of a number. None when the daemon serves no review.
     pub text: Option<Result<ItemText, ReadItemTextError>>,
+    /// What the Walkie Talkie answers. None when the daemon serves none.
+    pub mail: Option<Mail>,
+}
+
+/// What the Walkie Talkie answers, each time it is asked.
+pub struct Mail {
+    pub sent: Result<Sent, SendError>,
+    pub checked: Result<Checked, CheckError>,
+    pub listed: Result<ListedSafehouses, ListError>,
+}
+
+impl Default for Mail {
+    fn default() -> Self {
+        Self {
+            sent: Err(SendError::NoAddress),
+            checked: Err(CheckError::NoAddress),
+            listed: Err(ListError::NoAddress),
+        }
+    }
 }
 
 /// Whether the daemon starts sessions.
@@ -110,6 +133,7 @@ impl Default for Scripted {
             started: None,
             terminals: Terminals::Start,
             text: None,
+            mail: None,
         }
     }
 }
@@ -418,6 +442,53 @@ impl FeatureServer for ScriptedReview {
     fn followers_changed(&self, _: usize) {}
 }
 
+/// The Walkie Talkie, which says who asked what.
+struct ScriptedMail(Arc<Script>, Publisher<MyMailChange>);
+
+impl FeatureServer for ScriptedMail {
+    type Feature = WalkieTalkie;
+
+    async fn carry_out(&self, actor: Actor, operation: WalkieTalkieOperation) -> Reply {
+        let mail = self.0.has.mail.as_ref().expect("the script has mail");
+        let who = match actor {
+            Actor::Me => "me".to_owned(),
+            Actor::Session { address, .. } => address.expect("an address").to_string(),
+        };
+        let ask = |request: String| self.0.ask(format!("{who}: {request}"));
+        match operation {
+            WalkieTalkieOperation::Send(send) => {
+                ask(serde_json::to_string(&send).unwrap());
+                Reply::of::<Send>(mail.sent.clone())
+            }
+            WalkieTalkieOperation::Check(check) => {
+                ask(serde_json::to_string(&check).unwrap());
+                Reply::of::<Check>(mail.checked.clone())
+            }
+            WalkieTalkieOperation::Safehouses(list) => {
+                ask(serde_json::to_string(&list).unwrap());
+                Reply::of::<ListSafehouses>(mail.listed.clone())
+            }
+            other @ WalkieTalkieOperation::Read(_) => {
+                panic!("the script has no answer to {other:?}")
+            }
+        }
+    }
+
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::No
+    }
+
+    async fn snapshot(&self) -> exn::Result<Snapshot<MyMail>, SnapshotError> {
+        panic!("nobody follows the mail of the script")
+    }
+
+    fn publisher(&self) -> &Publisher<MyMailChange> {
+        &self.1
+    }
+
+    fn followers_changed(&self, _: usize) {}
+}
+
 /// The daemon, for as long as it is held.
 pub struct ScriptedDaemon {
     pub plane: ControlPlane,
@@ -472,6 +543,10 @@ impl ScriptedDaemon {
         if script.has.text.is_some() {
             let review = ScriptedReview(Arc::clone(&script), Publisher::new());
             served.mount(review).unwrap();
+        }
+        if script.has.mail.is_some() {
+            let mail = ScriptedMail(Arc::clone(&script), Publisher::new());
+            served.mount(mail).unwrap();
         }
         Self {
             plane: ControlPlane::at(at(&socket)).unwrap(),
