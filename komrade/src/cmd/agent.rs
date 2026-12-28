@@ -242,17 +242,21 @@ async fn asked_for(
         session: session.clone(),
         ticket: StartTicket::new(ticket),
         cli: cli_as_told(cli),
-        refused: in_the_way,
+        refused: in_the_way.clone(),
     };
     let taken = daemon.sessions().take_agent_start(take).await;
     match taken.map_err(|error| daemon.unsent(&error))? {
         Ok(taken) => Ok(taken.agent),
         // It does not start without what it was to be told: I would take it for one that works on that.
-        Err(refused) => bail!(CmdError::failed(format!(
-            "{refused}: it was started before, or this shell was not ready in time, and then what it was to be told is \
-             gone. {}",
-            by_hand(cli)
-        ))),
+        Err(refused) => {
+            let too = in_the_way.map(|reason| format!(" This is in the way too: {reason}"));
+            bail!(CmdError::failed(format!(
+                "{refused}: it was started before, or this shell was not ready in time, and then what it was to be \
+                 told is gone. {}{}",
+                by_hand(cli),
+                too.unwrap_or_default()
+            )))
+        }
     }
 }
 
@@ -537,6 +541,7 @@ mod tests {
 
         let refused = soon(asked).await.unwrap_err().to_string();
         assert!(refused.contains("no agent waits"), "{refused}");
+        assert!(refused.contains("in the way too: no claude"), "{refused}");
         assert!(refused.contains("`komrade agent claude \""), "{refused}");
         let told = r#"{"session":"a1b2c3d4","ticket":"5f0c","cli":"claude","refused":"no claude"}"#;
         assert_eq!(daemon.asked(), [told]);

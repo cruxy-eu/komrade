@@ -1065,7 +1065,7 @@ A change that the CLI, the picker or tmux made without the daemon comes five sec
 
 ```json
 { "operation": "start-session", "directory": "/home/me/git/komrade/fix-inbox", "place": { "kind": "workspace", "workspace": "komrade/fix-inbox" }, "name": "claude" }
-{ "operation": "start-session", "directory": "/home/me/git/komrade/fix-inbox", "agent": { "cli": "claude", "model": "opus", "message": "fix the inbox" } }
+{ "operation": "start-session-with-agent", "directory": "/home/me/git/komrade/fix-inbox", "agent": { "cli": "claude", "model": "opus", "message": "fix the inbox" } }
 ```
 
 The `caller` of `end-session` says which tmux session they are in, and how the [lobby](../domains/sessions.md#the-lobby) starts when it does not run.
